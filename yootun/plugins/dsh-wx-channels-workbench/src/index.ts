@@ -9,7 +9,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-host-webserver'
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@yootun/dsh-workbench-mcp'
 import type { WxWorkbenchFace } from './ingest.ts'
 import { createBatchCollectController } from './collect-all.ts'

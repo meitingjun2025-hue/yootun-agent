@@ -12,7 +12,7 @@
  * @module
  */
 import { useCallback, useRef, useState, type ReactNode } from 'react'
-import { Button, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { DataState, KpiCard, Pager, isOnInteractiveTarget } from '@yootun/dsh-client-ui-kit'
 import { formatCount, formatDateTime, formatPair, formatPct, formatSeconds, reasonText, type Translate } from './format.ts'
 import css from './workbench.module.css'

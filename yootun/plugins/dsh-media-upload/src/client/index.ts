@@ -9,7 +9,7 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import { NS, en, zh, type HandoffLocaleKey } from './locales.ts'
 import { HandoffCard } from './handoff-card.tsx'
 
@@ -17,7 +17,7 @@ export { NS, zh, en, type HandoffLocaleKey } from './locales.ts'
 export { HandoffCard, type HandoffCardProps } from './handoff-card.tsx'
 export { pendingUploads, cancelUpload, sendUploadBytes, pollUploadStatus, type PendingUploadSession, type UploadStatusSnapshot } from './upload-api.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** media_upload 承接卡片文案。 */
     'yootun.mediaUpload': HandoffLocaleKey

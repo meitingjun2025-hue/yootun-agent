@@ -10,7 +10,7 @@
  * @module
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Button, Modal, RiskConfirmation, Tag, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Modal, RiskConfirmation, Tag, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { ChartFrame, DataCard, DataState, FilterMenu, isOnInteractiveTarget } from '@yootun/dsh-client-ui-kit'
 import { hostAction } from './api.ts'
 import {

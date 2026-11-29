@@ -8,7 +8,7 @@
  * @module
  */
 import { useState, type ReactNode } from 'react'
-import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Translate } from './format.ts'
 import css from './workbench.module.css'
 

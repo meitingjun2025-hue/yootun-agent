@@ -7,7 +7,7 @@
  * @module
  */
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
-import { Button, StateDot, observeComposition } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, StateDot, observeComposition } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { useKitLocale } from './kit-locale.ts'
 import { composerKeyAction, sendDisabledReason, shouldStickToBottom } from './composer-logic.ts'
 import css from './assistant-dock.module.css'

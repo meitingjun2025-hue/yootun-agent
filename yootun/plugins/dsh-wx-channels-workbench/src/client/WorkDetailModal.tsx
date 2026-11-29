@@ -9,7 +9,7 @@
  * @module
  */
 import { type ReactNode } from 'react'
-import { Modal, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Modal, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { ChartLegend, DataState, KpiCard, ytChartStyle, type YtChartColor } from '@yootun/dsh-client-ui-kit'
 import { formatCount, formatDateTime, formatPct, formatSeconds, type Translate } from './format.ts'
 import css from './workbench.module.css'

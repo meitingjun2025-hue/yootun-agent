@@ -1,6 +1,6 @@
 /** 设置页激活管理区块（分册 05 §3.4）：激活状态、智能体工具、更换 Key、移除 Key。 */
 import { useSyncExternalStore, useEffect, useState, type ReactNode } from 'react'
-import { Button, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { AccessForm, type Translate } from './form.tsx'
 import { agentStatusPresentation, createAgentStatusPoller, documentVisibility, fetchAgentStatus } from './agent-status.ts'
 import { describeKeyConfigured, isAuthorized, removeAccess, type AccessForms, type CredentialsFace, type AccessSettings } from './logic.ts'

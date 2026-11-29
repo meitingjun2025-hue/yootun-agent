@@ -98,7 +98,7 @@ export const en: Record<AccessLocaleKey, string> = {
   'agent.notLoaded': 'Not loaded, restart the app',
 }
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** yootun activation and gate copy. */
     'yootun.access': AccessLocaleKey

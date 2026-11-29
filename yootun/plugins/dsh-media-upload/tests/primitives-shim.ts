@@ -3,4 +3,4 @@
  * primitives 全量桶（shiki/katex/markdown 运行时）拖进测试图。
  * @module
  */
-export { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/Button.tsx'
+export { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'

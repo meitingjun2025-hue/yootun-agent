@@ -7,7 +7,7 @@
  * @module
  */
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { Button, Input, Modal, SegmentedControl, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Input, Modal, SegmentedControl, Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { hostAction, pollUploadStatus, sendUploadBytes, startUploadSession } from './api.ts'
 import { composeFullText, formatBytes, machineErrorText, stepLabel, toXhsPlainText, failureHint, type Translate } from './format.ts'
 import css from './workbench.module.css'

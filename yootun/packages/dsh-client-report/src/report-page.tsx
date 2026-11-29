@@ -12,7 +12,7 @@
  * @module
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Button, Menu, RiskConfirmation, SegmentedControl, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Menu, RiskConfirmation, SegmentedControl, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { DataState } from '@yootun/dsh-client-ui-kit'
 import css from './report.module.css'
 import { attemptId, formatDateTime, shiftDay } from './format.ts'

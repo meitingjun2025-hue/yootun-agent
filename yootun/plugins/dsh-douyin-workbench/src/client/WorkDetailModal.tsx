@@ -9,7 +9,7 @@
  * @module
  */
 import { useState, type ReactNode } from 'react'
-import { Button, Modal, Tag, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Modal, Tag, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { DataState, ytChartStyle } from '@yootun/dsh-client-ui-kit'
 import {
   EMPTY, formatCount, formatDateTime, formatDuration, formatPercent, formatSeconds,

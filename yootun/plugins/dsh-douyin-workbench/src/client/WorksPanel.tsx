@@ -13,7 +13,7 @@
  * @module
  */
 import { type ReactNode } from 'react'
-import { Button, Tag, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Tag, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { ReasonButton, isOnInteractiveTarget } from '@yootun/dsh-client-ui-kit'
 import { DataState, KpiCard, Pager } from '@yootun/dsh-client-ui-kit'
 import {

@@ -7,8 +7,8 @@
  * @module
  */
 import { useId, type ButtonHTMLAttributes, type ReactNode } from 'react'
-import { Button, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { ButtonVariant } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { ButtonVariant } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
 /** ReasonButton 的 props：官方 Button 的 props 加 reason。 */
 export interface ReasonButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {

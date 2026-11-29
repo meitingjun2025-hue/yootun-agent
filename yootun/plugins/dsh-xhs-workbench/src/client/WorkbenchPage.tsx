@@ -6,7 +6,7 @@
  * @module
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { SegmentedTabs, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
+import { SegmentedTabs, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { createKitTranslate, DataState, KitLocaleProvider, PluginHeader, PluginPageShell } from '@yootun/dsh-client-ui-kit'
 import { en as kitEn, zh as kitZh } from '@yootun/dsh-client-ui-kit'
 import { hostAction } from './api.ts'

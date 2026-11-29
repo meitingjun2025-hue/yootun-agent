@@ -5,7 +5,7 @@
  * @module
  */
 import { useRef, type ReactNode } from 'react'
-import { Input } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Input } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { useKitLocale } from './kit-locale.ts'
 import css from './filter-bar.module.css'
 

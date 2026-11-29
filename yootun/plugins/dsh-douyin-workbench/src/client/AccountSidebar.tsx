@@ -12,9 +12,9 @@
  * @module
  */
 import { useCallback, useState, type ReactNode } from 'react'
-import { Button, RiskConfirmation, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, RiskConfirmation, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { ReasonButton } from '@yootun/dsh-client-ui-kit'
-import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { hostAction } from './api.ts'
 import { avatarFallbackChar, batchReasonKey, formatCount, formatDateTime, reasonText, safeHttpUrl, type Translate } from './format.ts'
 import css from './workbench.module.css'

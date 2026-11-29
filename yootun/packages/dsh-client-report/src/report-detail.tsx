@@ -12,7 +12,7 @@
  * @module
  */
 import type { ReactNode } from 'react'
-import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { ChartFrame, ChartLegend, DataCard, DataState, KpiCard } from '@yootun/dsh-client-ui-kit'
 import { formatCount, formatDateTime, formatPercent, shiftDay } from './format.ts'
 import css from './report.module.css'

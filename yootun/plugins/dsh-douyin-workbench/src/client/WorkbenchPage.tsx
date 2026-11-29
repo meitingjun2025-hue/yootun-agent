@@ -15,7 +15,7 @@
  * @module
  */
 import { type ReactNode } from 'react'
-import { SegmentedControl, SegmentedTabs, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
+import { SegmentedControl, SegmentedTabs, Toast } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { ReportPage, en as reportEn, zh as reportZh, type ReportLocaleKey, type ReportWorkLayout } from '@yootun/dsh-client-report'
 import { DataState, KitLocaleProvider, PluginHeader, PluginPageShell } from '@yootun/dsh-client-ui-kit'
 import css from './workbench.module.css'

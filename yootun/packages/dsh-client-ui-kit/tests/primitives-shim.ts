@@ -4,13 +4,13 @@
  * bundle 走包根导入，不受本文件影响。
  * @module
  */
-export { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/Button.tsx'
-export type { ButtonVariant } from '@deepseek-ai/dsh-client-ui-primitives/src/Button.tsx'
-export { Input } from '@deepseek-ai/dsh-client-ui-primitives/src/Input.tsx'
-export { Menu } from '@deepseek-ai/dsh-client-ui-primitives/src/Menu.tsx'
-export { StateDot } from '@deepseek-ai/dsh-client-ui-primitives/src/StateDot.tsx'
-export type { StateDotState } from '@deepseek-ai/dsh-client-ui-primitives/src/StateDot.tsx'
-export { Tag } from '@deepseek-ai/dsh-client-ui-primitives/src/Tag.tsx'
-export type { TagTone } from '@deepseek-ai/dsh-client-ui-primitives/src/Tag.tsx'
-export { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/src/Tooltip.tsx'
-export { observeComposition } from '@deepseek-ai/dsh-client-ui-primitives/src/keyboard-composition.ts'
+export { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
+export type { ButtonVariant } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
+export { Input } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Input.tsx'
+export { Menu } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Menu.tsx'
+export { StateDot } from '@deepseek-ai/dsh-client-ui-primitives/src/client/StateDot.tsx'
+export type { StateDotState } from '@deepseek-ai/dsh-client-ui-primitives/src/client/StateDot.tsx'
+export { Tag } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Tag.tsx'
+export type { TagTone } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Tag.tsx'
+export { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Tooltip.tsx'
+export { observeComposition } from '@deepseek-ai/dsh-client-ui-primitives/src/client/keyboard-composition.ts'

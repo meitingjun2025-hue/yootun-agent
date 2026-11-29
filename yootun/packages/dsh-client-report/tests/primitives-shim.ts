@@ -4,10 +4,10 @@
  * bundle 走包根导入，不受本文件影响。
  * @module
  */
-export { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/Button.tsx'
-export type { ButtonVariant } from '@deepseek-ai/dsh-client-ui-primitives/src/Button.tsx'
-export { Menu } from '@deepseek-ai/dsh-client-ui-primitives/src/Menu.tsx'
-export { RiskConfirmation } from '@deepseek-ai/dsh-client-ui-primitives/src/RiskConfirmation.tsx'
-export { SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives/src/SegmentedControl.tsx'
-export { Tag } from '@deepseek-ai/dsh-client-ui-primitives/src/Tag.tsx'
-export type { TagTone } from '@deepseek-ai/dsh-client-ui-primitives/src/Tag.tsx'
+export { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
+export type { ButtonVariant } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
+export { Menu } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Menu.tsx'
+export { RiskConfirmation } from '@deepseek-ai/dsh-client-ui-primitives/src/client/RiskConfirmation.tsx'
+export { SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives/src/client/SegmentedControl.tsx'
+export { Tag } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Tag.tsx'
+export type { TagTone } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Tag.tsx'

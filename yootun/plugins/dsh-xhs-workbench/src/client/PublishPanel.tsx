@@ -6,7 +6,7 @@
  * @module
  */
 import { useEffect, useState, type ReactNode } from 'react'
-import { Button, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { hostAction } from './api.ts'
 import { reasonText, type Translate } from './format.ts'
 import css from './workbench.module.css'

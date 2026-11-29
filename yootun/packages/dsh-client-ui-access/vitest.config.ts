@@ -10,7 +10,7 @@ export default defineConfig({
     alias: [
       // 官方 primitives 桶拖入 shiki/katex 全图；门禁只需 React 组件，指向受控入口。
       {
-        find: /^@deepseek-ai\/dsh-client-ui-primitives$/u,
+        find: /^@deepseek-ai\/dsh-client-ui-primitives\/client$/u,
         replacement: fileURLToPath(new URL('./tests/client/primitives-shim.ts', import.meta.url)),
       },
     ],

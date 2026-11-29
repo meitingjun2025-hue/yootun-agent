@@ -1,6 +1,6 @@
 /** 激活表单：key 维护 + 模型加载选择（分册 03 决策点 8 范围），门禁与设置区块共用。移除流程独立在设置区块（分册 05 §3.4 三行结构）。 */
 import { useRef, useState } from 'react'
-import { Button, Input, Menu, Switch, IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Input, Menu, Switch, IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { GatewayModel } from '../route.ts'
 import { accessFailureKey, existingProviderModels, providerCatalogReadable, providerDeclaresModel, validateAndLoadModels, saveActivation, type AccessForms, type CredentialsFace } from './logic.ts'
 import css from './access.module.css'

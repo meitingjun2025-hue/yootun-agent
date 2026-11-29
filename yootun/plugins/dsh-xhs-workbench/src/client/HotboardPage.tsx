@@ -8,7 +8,7 @@
  * @module
  */
 import { useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { Button, Checkbox, Input, MarkdownText, Modal, StateDot, type StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Checkbox, Input, MarkdownText, Modal, StateDot, type StateDotState } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { KpiCard, isOnInteractiveTarget } from '@yootun/dsh-client-ui-kit'
 import { hostAction } from './api.ts'
 import css from './workbench.module.css'

@@ -17,7 +17,7 @@ export default defineConfig({
     alias: [
       {
         // 测试把官方 primitives 桶指到受控桶文件，避免拖入 shiki/katex 全图。
-        find: /^@deepseek-ai\/dsh-client-ui-primitives$/u,
+        find: /^@deepseek-ai\/dsh-client-ui-primitives\/client$/u,
         replacement: fileURLToPath(new URL('./tests/primitives-shim.ts', import.meta.url)),
       },
       { find: '@deepseek-ai/dsh-client-ui-primitives/src', replacement: primitivesSrc },

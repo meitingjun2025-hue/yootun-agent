@@ -8,7 +8,7 @@
  * @module
  */
 import { useCallback, useState, type ReactNode } from 'react'
-import { StateDot, Button, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { StateDot, Button, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { ReasonButton } from '@yootun/dsh-client-ui-kit'
 import { hostAction } from './api.ts'
 import { formatCount, formatDateTime, reasonText, type Translate } from './format.ts'

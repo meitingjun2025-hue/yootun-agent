@@ -12,7 +12,7 @@
  * @module
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
   ChartFrame, ChartLegend, DataCard, DataState, FilterBar, FilterMenu, KpiCard,
 } from '@yootun/dsh-client-ui-kit'

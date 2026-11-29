@@ -9,7 +9,7 @@
  * @module
  */
 import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
-import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { ChartTooltip, type ChartTooltipRow } from '@yootun/dsh-client-ui-kit'
 import type { DistRow, TrendPoint } from './schema.ts'
 import css from './workbench.module.css'

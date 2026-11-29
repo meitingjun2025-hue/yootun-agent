@@ -5,7 +5,7 @@
  * @module
  */
 import type { ReactNode } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { useKitLocale } from './kit-locale.ts'
 import css from './data-state.module.css'
 

@@ -4,8 +4,8 @@
  * tests/primitives-shim.ts 口径）。
  * @module
  */
-export { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/Button.tsx'
-export { Input } from '@deepseek-ai/dsh-client-ui-primitives/src/Input.tsx'
-export { Menu } from '@deepseek-ai/dsh-client-ui-primitives/src/Menu.tsx'
-export { Switch } from '@deepseek-ai/dsh-client-ui-primitives/src/Switch.tsx'
-export { IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/src/icons/index.tsx'
+export { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
+export { Input } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Input.tsx'
+export { Menu } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Menu.tsx'
+export { Switch } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Switch.tsx'
+export { IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/src/client/icons/index.tsx'

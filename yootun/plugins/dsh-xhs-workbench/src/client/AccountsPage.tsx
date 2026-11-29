@@ -10,7 +10,7 @@
  * @module
  */
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { Modal, StateDot, Button, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Modal, StateDot, Button, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { ReasonButton } from '@yootun/dsh-client-ui-kit'
 import { reasonText, type Translate } from './format.ts'
 import css from './workbench.module.css'

@@ -10,8 +10,8 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { KIND_EXTENSIONS } from '../constants.ts'
 import { cancelUpload, pendingUploads, pollUploadStatus, sendUploadBytes } from './upload-api.ts'
 import type { HandoffLocaleKey } from './locales.ts'

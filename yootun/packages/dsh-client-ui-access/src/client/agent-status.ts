@@ -4,7 +4,7 @@
  * 投影。轮询器的可见性与定时依赖可注入，测试用受控替身驱动。
  * @module
  */
-import type { StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { StateDotState } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { ACCESS_AGENT_STATUS_PATH } from '../access-constants.ts'
 import type { AccessLocaleKey } from './locales.ts'
 

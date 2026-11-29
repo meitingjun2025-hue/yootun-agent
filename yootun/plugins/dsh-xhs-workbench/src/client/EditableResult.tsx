@@ -5,7 +5,7 @@
  * @module
  */
 import { useState, type ReactNode } from 'react'
-import { Input, MarkdownText, SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Input, MarkdownText, SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { issueKeys, type Translate } from './format.ts'
 import css from './workbench.module.css'
 import type { TaskVersion } from './task-machine.ts'

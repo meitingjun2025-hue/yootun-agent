@@ -5,7 +5,7 @@
  * @module
  */
 import { useState, type ReactNode } from 'react'
-import { Button, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import css from './filter-menu.module.css'
 
 /** One selectable option in the filter menu. */

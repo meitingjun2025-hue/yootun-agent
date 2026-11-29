@@ -11,7 +11,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import { zh, en, NS, type WxLocaleKey } from './locales.ts'
 import { WorkbenchPage, type WorkbenchLocale, type WorkbenchPageProps } from './WorkbenchPage.tsx'
 import './kit-styles.ts'
@@ -20,7 +20,7 @@ import { WorkbenchIcon } from './WorkbenchIcon.tsx'
 export { HOST_PATH, hostAction, type HostResponse } from './api.ts'
 export { NS, zh, en, type WxLocaleKey } from './locales.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** 视频号工作台文案。 */
     'yootun.wxWorkbench': WxLocaleKey

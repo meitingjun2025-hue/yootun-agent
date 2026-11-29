@@ -10,7 +10,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import { zh, en, NS, type XhsLocaleKey } from './locales.ts'
 import './kit-styles.ts'
 import { WorkbenchIcon } from './WorkbenchIcon.tsx'
@@ -26,7 +26,7 @@ export { createHotboardHub, type HotboardMachine, type HotboardSnapshot, type Ho
 export { EditableResult, type EditedCopy } from './EditableResult.tsx'
 export { createTaskMachine, type TaskMachine, type TaskMachineSnapshot, type TaskCreateInput, type TaskVersion, type TaskFailure } from './task-machine.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** 小红书工作台文案。 */
     'yootun.xhsWorkbench': XhsLocaleKey

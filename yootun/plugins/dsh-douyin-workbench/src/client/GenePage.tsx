@@ -11,7 +11,7 @@
  * @module
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Button, Input, Modal, Tag, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Input, Modal, Tag, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { DataCard, DataState, FilterMenu, KpiCard } from '@yootun/dsh-client-ui-kit'
 import { hostAction } from './api.ts'
 import { domainErrorText, formatCount, type Translate, attemptId } from './format.ts'
