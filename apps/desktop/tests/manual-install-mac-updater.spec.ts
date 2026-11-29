@@ -26,6 +26,7 @@ const fixture = await vi.hoisted(async () => {
     quit: vi.fn(),
   }
   const shell = { showItemInFolder: vi.fn(), openPath: vi.fn(async () => '') }
+  const dialog = { showMessageBox: vi.fn() }
   // Native updater stand-in: the manual handoff must never touch any of these methods.
   const nativeUpdater = { quitAndInstall: vi.fn(), checkForUpdates: vi.fn(), setFeedURL: vi.fn() }
   // Base-class download stand-in: emits the downloaded event and resolves with the verified
@@ -82,11 +83,11 @@ const fixture = await vi.hoisted(async () => {
     }
     callback(new Error(`unexpected command ${file}`), '')
   })
-  return { app, shell, nativeUpdater, FakeMacUpdater, superDownload, superQuitAndInstall, superCloseServer,
+  return { app, shell, dialog, nativeUpdater, FakeMacUpdater, superDownload, superQuitAndInstall, superCloseServer,
     childProcess, execFile, paths, existsSync }
 })
 
-vi.mock('electron', () => ({ app: fixture.app, shell: fixture.shell, autoUpdater: fixture.nativeUpdater }))
+vi.mock('electron', () => ({ app: fixture.app, shell: fixture.shell, dialog: fixture.dialog, autoUpdater: fixture.nativeUpdater }))
 vi.mock('electron-updater', () => ({ MacUpdater: fixture.FakeMacUpdater, default: { autoUpdater: fixture.nativeUpdater } }))
 vi.mock('node:child_process', () => ({ execFile: fixture.execFile }))
 

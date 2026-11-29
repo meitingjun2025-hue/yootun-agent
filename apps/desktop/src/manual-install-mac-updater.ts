@@ -6,12 +6,14 @@
 // See yootun/docs/inline-changes.md and yootun/docs/1110/18-macos-manual-update.md.
 
 import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { lstat, mkdir, readdir, rm } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
-import { app, shell } from 'electron'
+import { basename, dirname, join, resolve } from 'node:path'
+import { app, dialog, shell } from 'electron'
 import { MacUpdater, type AppUpdater, type UpdateDownloadedEvent } from 'electron-updater'
 import type { DownloadUpdateOptions } from 'electron-updater/out/AppUpdater.js'
 import { valid } from 'semver'
+import { formatDesktopMessage, type DesktopMessages } from './locale.ts'
 import { DesktopUpdateHttpExecutor } from './updates/electron-updater/http-executor.ts'
 
 /** Packaged install mode resolved from the application manifest. */
@@ -60,6 +62,51 @@ export function manualDesktopUpdater(manifest: unknown, platform: string): Manua
   return updater
 }
 
+/** Where the running macOS executable's .app bundle lives, and whether that location is installed. */
+export type MacOSInstallLocation = { appPath: string; installed: boolean }
+
+/**
+ * Resolve the .app bundle around one macOS executable path and whether it sits in an installed
+ * location (/Applications or <homeDirectory>/Applications). A bundle anywhere else — the Downloads
+ * extraction target, an App Translocation copy, a mounted dmg volume — is not installed. Paths
+ * outside a .app bundle, such as a development layout, return undefined.
+ * @param execPath - Absolute executable path shaped <App>.app/Contents/MacOS/<binary>.
+ * @param homeDirectory - User home directory hosting the per-user Applications folder.
+ * @returns The bundle path with its installed flag, or undefined for non-bundle layouts.
+ */
+export function resolveMacOSInstallLocation(execPath: string, homeDirectory: string): MacOSInstallLocation | undefined {
+  const appPath = dirname(dirname(dirname(execPath)))
+  if (!appPath.endsWith('.app')) return undefined
+  const userApplications = join(homeDirectory, 'Applications')
+  return { appPath, installed: appPath.startsWith('/Applications/') || appPath.startsWith(`${userApplications}/`) }
+}
+
+/**
+ * Show the replace-in-place dialog when the running app sits outside an installed location while
+ * an installed same-named copy exists: double-clicking the downloaded bundle only runs the new
+ * version, so the dialog walks the user to the Applications folder to drag the replacement into
+ * place. Resolves once the dialog is answered; answering never throws and an open failure is a
+ * warning that does not block startup.
+ * @param messages - Desktop dictionary providing the localized copy.
+ * @param applicationsFolder - Folder holding the installed copy, normally /Applications.
+ */
+export async function promptMacOSInstallReplacement(messages: DesktopMessages, applicationsFolder: string): Promise<void> {
+  const location = resolveMacOSInstallLocation(app.getPath('exe'), app.getPath('home'))
+  if (location === undefined || location.installed) return
+  const bundle = basename(location.appPath)
+  if (!existsSync(join(applicationsFolder, bundle))) return
+  const { response } = await dialog.showMessageBox({
+    type: 'info', title: messages.updateTitle,
+    message: messages.updateNotInstalledMessage,
+    detail: formatDesktopMessage(messages.updateNotInstalledDetail, { app: bundle }),
+    buttons: [messages.updateOpenApplicationsFolder, messages.updateLater],
+    defaultId: 0, cancelId: 1,
+  })
+  if (response !== 0) return
+  const openFailure = await shell.openPath(applicationsFolder)
+  if (openFailure !== '') console.warn(`desktop update: could not open the Applications folder ${applicationsFolder}: ${openFailure}`)
+}
+
 /**
  * Extracts one SHA-512-verified update zip and returns the extracted .app bundle path.
  * @param zipPath - Verified zip reported by the updater's downloaded event.
@@ -75,8 +122,8 @@ const UNSAFE_DIRECTORY_CHARACTERS = /[/\\:\u0000-\u001f]/gu
 /** Directory under the application-data path tried when Downloads is unavailable. */
 const EXTRACTION_FALLBACK_DIRECTORY_NAME = 'updates'
 
-/** Finder folder opened when the installed app's own folder cannot be derived. */
-const MACOS_APPLICATIONS_FOLDER = '/Applications'
+/** System Applications folder: the replacement prompt names and opens its same-named installed copy. */
+export const MACOS_APPLICATIONS_FOLDER = '/Applications'
 
 /** Bound on waiting for the folder handoff before quitting; expiry and failure still quit. */
 const FOLDER_OPEN_LIMIT_MS = 3_000

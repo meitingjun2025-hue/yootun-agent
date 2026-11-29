@@ -40,7 +40,7 @@ import { BRAND_PRODUCT_NAME, desktopUpdateReadyConfirmation, formatDesktopMessag
 import type { DesktopMessages } from './locale.ts'
 import { claimDesktopSingleInstance } from './single-instance.ts'
 import { desktopUpdateChannel } from './update-channel.ts'
-import { manualDesktopUpdater } from './manual-install-mac-updater.ts'
+import { MACOS_APPLICATIONS_FOLDER, manualDesktopUpdater, promptMacOSInstallReplacement } from './manual-install-mac-updater.ts'
 import { DesktopUpdateCoordinator } from './update-coordinator.ts'
 import { prepareDesktopUpdateWindow } from './update-window.ts'
 import { DesktopCommandManager } from './command-management.ts'
@@ -1596,6 +1596,16 @@ async function main(): Promise<void> {
     void mandatoryPolicy.check('launch').then((state) => {
       if (app.isPackaged && state.error === 'authentication-required' && !isQuitting()) queuePolicyAuthentication()
     }).catch((error: unknown) => { console.error(error) })
+  }
+  // yootun enterprise tier (registered inline change): double-clicking the downloaded bundle runs
+  // the new version from its download location without replacing the installed copy, and the old
+  // Dock icon then fails on the single-instance lock. Packages with a mandatory-update policy
+  // keep that flow untouched: policyConfig is the synchronous startup signal, and the blocking
+  // check still covers a policy state visible before its first response.
+  // See yootun/docs/inline-changes.md and yootun/docs/1110/18-macos-manual-update.md.
+  if (process.platform === 'darwin' && app.isPackaged && manualInstall
+    && policyConfig === undefined && !isMandatory()) {
+    await promptMacOSInstallReplacement(locale.messages, MACOS_APPLICATIONS_FOLDER)
   }
   automaticCheck()
   await reconcileBackend().catch(() => undefined)
