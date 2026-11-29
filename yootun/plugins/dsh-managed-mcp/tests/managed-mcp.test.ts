@@ -8,8 +8,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import type { PreToolDecision, ToolExecution, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import { credentialRef, type CredentialRef } from '@deepseek-ai/dsh-credentials'
@@ -65,7 +66,7 @@ async function waitFor(check: () => boolean, what: string, timeoutMs = 15_000): 
 
 /**
  * Boot a real composition: fake settings/credentials services, official
- * SystemPrompt + ToolRuntime + NativeToolExecutor, and the managed-mcp
+ * SystemPrompt + ToolRuntime + NativeToolRegistry, and the managed-mcp
  * plugin pointing at the fixture via YOOTUN_AGENT_MCP_URL.
  */
 async function boot(options: BootOptions = {}): Promise<Booted> {
@@ -85,13 +86,14 @@ async function boot(options: BootOptions = {}): Promise<Booted> {
   }
   if (options.webServer !== undefined) ctx.reflect.provide('webServer', options.webServer)
   try {
+    await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(NativeToolRegistry)
     if (options.foreignHost === true) new McpClientHost(ctx)
     const pluginFiber = await ctx.plugin(ManagedMcp)
     const registeredNames = (): string[] =>
-      (ctx.tools.schemas() as Array<{ name: string }>).map(schema => schema.name)
+      ctx.tools.getAll().map(definition => definition.name)
     return {
       ctx,
       fixture,
@@ -163,9 +165,10 @@ async function bootSupervisor(options: SupervisorBootOptions): Promise<Superviso
     resolve: async () => keyValue === undefined ? undefined : { source: 'test' as const, value: keyValue },
   })
   try {
+    await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(NativeToolRegistry)
     const supervisor = ManagedMcp.createSupervisor(ctx, {
       rebuildBackoffMs: options.rebuildBackoffMs,
       ...(options.random !== undefined ? { random: options.random } : {}),
@@ -174,7 +177,7 @@ async function bootSupervisor(options: SupervisorBootOptions): Promise<Superviso
     })
     supervisor.reevaluate('test boot')
     const registeredNames = (): string[] =>
-      (ctx.tools.schemas() as Array<{ name: string }>).map(schema => schema.name)
+      ctx.tools.getAll().map(definition => definition.name)
     return {
       ctx,
       fixture,

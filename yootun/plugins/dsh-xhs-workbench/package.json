@@ -51,8 +51,8 @@
     "@yootun/dsh-workbench-host-kit": "workspace:*",
     "@yootun/dsh-workbench-mcp": "workspace:*",
     "jsdom": "29.1.1",
-    "react": "^18.2.0",
-    "react-dom": "^18.2.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "tsdown": "^0.22.2",
     "typescript": "^5.9.3",
     "vitest": "^4.1.11"

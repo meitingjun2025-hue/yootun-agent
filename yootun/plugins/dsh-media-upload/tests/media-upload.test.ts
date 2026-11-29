@@ -15,8 +15,9 @@ import type { RequestOptions } from 'node:http'
 import { Socket } from 'node:net'
 import { test, after } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
@@ -707,11 +708,12 @@ test('media_upload 工具：真实组合注册、不接受路径参数、人机�
   ctx.reflect.provide('yootunWorkbench', wb)
   const browser = await startRouteServer(routes)
   try {
+    await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(NativeToolRegistry)
     await ctx.plugin({ inject: ['tools'], apply: scope => { MediaUpload.applyUploaderWiring(scope, deps, 30_000) } })
-    const schema = ctx.tools.schemas().find(entry => entry.name === 'media_upload')
+    const schema = ctx.tools.getAll().find(entry => entry.name === 'media_upload')
     assert.ok(schema !== undefined, 'media_upload 已注册')
     const { properties } = schema.parameters
     if (typeof properties !== 'object' || properties === null) throw new Error('media_upload schema 缺 properties 表')
@@ -780,9 +782,10 @@ test('media_upload 工具：调用方取消投影取消错误；上传失败回�
   })
   ctx.reflect.provide('yootunWorkbench', wb)
   try {
+    await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(NativeToolRegistry)
     await ctx.plugin({ inject: ['tools'], apply: scope => { MediaUpload.applyUploaderWiring(scope, deps, 30_000) } })
     const controller = new AbortController()
     const pending = ctx.tools.execute({
@@ -810,9 +813,10 @@ test('media_upload 工具：调用方取消投影取消错误；上传失败回�
     ctx2.reflect.provide('webServer', { getOrigin: () => ORIGIN, register: () => () => undefined })
     ctx2.reflect.provide('yootunWorkbench', wb2)
     try {
+      await ctx2.plugin(SessionProjectionRegistry)
       await ctx2.plugin(SystemPrompt)
       await ctx2.plugin(ToolRuntime)
-      await ctx2.plugin(NativeToolExecutor)
+      await ctx2.plugin(NativeToolRegistry)
       await ctx2.plugin({ inject: ['tools'], apply: scope => { MediaUpload.applyUploaderWiring(scope, deps2, 30_000) } })
       const pending2 = ctx2.tools.execute({
         signal: new AbortController().signal,
@@ -1134,9 +1138,10 @@ test('media_upload 输出 schema 收紧为 additionalProperties:false', async ()
   ctx.reflect.provide('webServer', { getOrigin: () => ORIGIN, register: () => () => undefined })
   ctx.reflect.provide('yootunWorkbench', wb)
   try {
+    await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(NativeToolRegistry)
     // 捕获注册定义，断言 output.schema 与导出常量同一引用（防止未来换回
     // 内联 additionalProperties:true 字面量而测试仍绿）。
     const registeredDefinitions: Array<{ name: string; output: { schema: unknown } }> = []
@@ -1180,9 +1185,10 @@ test('插件 dispose 等待异步清理：真实 apply 路由可用、暂存目�
   ctx.reflect.provide('yootunWorkbench', wb)
   let browser: Awaited<ReturnType<typeof startRouteServer>> | undefined
   try {
+    await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(NativeToolRegistry)
     await ctx.plugin(MediaUpload)
     assert.equal(registeredRoutes.length, 6, '真实 apply 注册六条上传路由（含 pending/cancel）')
     // 路由捕获完成后才起本地 server。
@@ -1277,9 +1283,10 @@ test('dispose 等 staging 在途请求 settle：handler-settled 先于 dispose-d
   let handlerResolve: (value: { statusCode: number | undefined; body: Record<string, unknown> }) => void = () => undefined
   const handlerSettled = new Promise<{ statusCode: number | undefined; body: Record<string, unknown> }>(resolve => { handlerResolve = resolve })
   try {
+    await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(NativeToolRegistry)
     await ctx.plugin(MediaUpload)
     assert.equal(registeredRoutes.length, 6)
 
@@ -1420,9 +1427,10 @@ async function toolHarness(options: { tos?: FakeTos } = {}): Promise<{
   const ctx = new Context()
   ctx.reflect.provide('webServer', { getOrigin: () => ORIGIN, register: () => () => undefined })
   ctx.reflect.provide('yootunWorkbench', wb)
+  await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
   await ctx.plugin({ inject: ['tools'], apply: scope => { MediaUpload.applyUploaderWiring(scope, deps, 30_000) } })
   const browser = await startRouteServer(routes)
   return {
