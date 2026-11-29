@@ -25,9 +25,9 @@ export function YootunHeroFrame({ hero, children }: YootunHeroFrameProps) {
 
 /**
  * 首页 headline 前的品牌头像（替代官方小鱼 fallback）。
- * @param props - Host-supplied mark presentation; className 保留宿主几何类。
+ * @param props - Host-supplied mark presentation (the requested square edge).
  * @returns the yootun hero mark.
  */
-export function YootunHeroMark({ size, className }: HeroBrandMarkOwnerProps) {
-  return <img src={heroMarkUrl} width={size} height={size} className={className} alt="" />
+export function YootunHeroMark({ size }: HeroBrandMarkOwnerProps) {
+  return <img src={heroMarkUrl} width={size} height={size} className={css.mark} alt="" />
 }

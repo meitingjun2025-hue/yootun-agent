@@ -19,3 +19,9 @@
   color: var(--dsw-alias-label-tertiary);
   user-select: none;
 }
+
+/* hero 品牌头像位图：block 消除 inline 基线空隙；宿主不再传几何类
+   （上游 0.2.3 slot-class-name-props 移除 hero.brand.mark 的 className）。 */
+.mark {
+  display: block;
+}
