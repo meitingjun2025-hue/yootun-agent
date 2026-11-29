@@ -834,6 +834,8 @@ describe('发布排期看板（parity 矩阵 §4）', () => {
     render(<WorkbenchPage t={t} locale={locale} />)
     fireEvent.click(screen.getByRole('tab', { name: en['nav.group.create'] }))
     await screen.findByRole('table', { name: en['tab.schedule'] })
+    // React 19 并发调度下 schedule.list 的 settle 在表格挂载之后才提交行，等行渲染再返回查询范围。
+    await waitFor(() => expect(document.querySelector('tr[data-row-id="1"]')).not.toBeNull())
     return within(document.querySelector('tr[data-row-id="1"]') as HTMLElement)
   }
 

@@ -768,9 +768,10 @@ describe('采集状态挂载恢复（页面卸载期间采集照常运行，重�
         lastRun: null,
       }),
     }))
-    // 账号乙卡片显示采集中状态点；账号甲卡片没有。
+    // 账号乙卡片显示采集中状态点；账号甲卡片没有。React 19 下 collect.running 的 settle 晚于账号列表挂载，先等状态点渲染。
     const cardB = screen.getByText('账号乙').closest('article')
     const cardA = screen.getByText('演示账号').closest('article')
+    expect(await screen.findByText(t('account.collecting'))).not.toBeNull()
     expect(within(cardB as HTMLElement).getByText(t('account.collecting'))).not.toBeNull()
     expect(within(cardA as HTMLElement).queryByText(t('account.collecting'))).toBeNull()
     // 选中账号（甲）的面板不显示乙的进度；宿主互斥（任一账号运行中）使采集按钮禁用。

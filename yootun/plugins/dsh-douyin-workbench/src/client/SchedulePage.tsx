@@ -13,7 +13,7 @@
  * @module
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Button, Checkbox, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Checkbox, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { DataState } from '@yootun/dsh-client-ui-kit'
 import { hostAction } from './api.ts'
 import { avatarFallbackChar, domainErrorText, formatCount, safeHttpUrl, type Translate, attemptId } from './format.ts'
@@ -652,7 +652,7 @@ function ScheduleRowView(props: {
   state: RowState | undefined
   deleteInFlight: boolean
   focusRowId: string | null
-  focusRef: React.RefObject<HTMLTextAreaElement>
+  focusRef: React.RefObject<HTMLTextAreaElement | null>
   publishedRow: boolean
   striped: boolean
   t: Translate

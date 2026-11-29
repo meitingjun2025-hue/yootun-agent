@@ -203,8 +203,8 @@ describe('爆款拆解页（parity §1–§3）', () => {
     // 空链接时主按钮禁用（可感知禁用态）。
     expect(start.getAttribute('disabled')).not.toBeNull()
     expect(download.getAttribute('disabled')).toBeNull()
-    // 规则单选卡（radiogroup + aria-checked）。
-    const radio = screen.getByRole('radio', { name: /汽车口播/u })
+    // 规则单选卡（radiogroup + aria-checked）；React 19 下 rewriteRules 的 settle 晚于 tab 挂载，等卡渲染。
+    const radio = await screen.findByRole('radio', { name: /汽车口播/u })
     expect(radio.getAttribute('aria-checked')).toBe('false')
     fireEvent.click(radio)
     expect(radio.getAttribute('aria-checked')).toBe('true')
@@ -1080,9 +1080,12 @@ describe('D6–D8 第一轮验收修复（keep-alive / 轮询 / parity 细节）
     fireEvent.click(screen.getByRole('tab', { name: en['tab.gene'] }))
     fireEvent.click(await screen.findByRole('button', { name: en['gene.card.detail'] }))
     await screen.findByRole('dialog', { name: en['gene.detail.title'] })
-    // geneRecord.adoptionStatus = ai_draft：默认高亮「AI 草稿」。
-    const draft = screen.getByRole('button', { name: en['gene.filter.adoption.ai_draft'] })
-    expect(draft.getAttribute('aria-pressed')).toBe('true')
+    // geneRecord.adoptionStatus = ai_draft：默认高亮「AI 草稿」；React 19 下 gene.get 的 settle 晚于 dialog 挂载，等高亮提交。
+    const draft = await waitFor(() => {
+      const chip = screen.getByRole('button', { name: en['gene.filter.adoption.ai_draft'] })
+      expect(chip.getAttribute('aria-pressed')).toBe('true')
+      return chip
+    })
     expect(draft.className).toMatch(/adoptionChipActive/u)
     // 切到「已采纳」：高亮随之转移，原选中项取消高亮。
     fireEvent.click(screen.getByRole('button', { name: en['gene.filter.adoption.adopted'] }))

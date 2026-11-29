@@ -6,8 +6,8 @@
  * hidden，由 disposer 在门禁层清空后统一复位兜底。运行：
  * `pnpm --filter @yootun/dsh-client-ui-access test`（vitest 段）。
  */
+import { act } from 'react'
 import { describe, expect, it } from 'vitest'
-import { act } from 'react-dom/test-utils'
 import { mountGate, type GateProps } from '../../src/client/gate.tsx'
 import type { AccessSettings } from '../../src/client/logic.ts'
 import type { AccessLocaleKey } from '../../src/client/locales.ts'
