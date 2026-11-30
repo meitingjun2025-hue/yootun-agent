@@ -11,9 +11,11 @@ kind: "package-reference"
 
 `dsh-im-router` 以常规顺序（在 `im-session-commands` 之后）监听 `im/message`，把每条消息路由进其第一条命中规则指定的托管会话：按准入来源、聊天键、发送者与聊天类型做规则匹配（群聊在 `mention` 策略下需 @到机器人），按聊天的 `conversation:` 会话键或每消息的 `oneshot:` 键与配置的投递方式进入会话 agent。被投递的消息带 `<im-chat key="…" source="…" type="…" user="…" />` 头供模型阅读，消息自带的媒体随投递进入会话（下载与准入仍由 im 宿主的 media 配置把关）。未命中消息按 `fallback` 处置：`ignore` 短路为 `ignored`，宿主默认 dispatcher（waterfall 最内层）与后置监听器都看不到它；`default-dispatch` 才 `next()` 委托给它们。宿主无法解析规则的 composition 时，路由器向聊天回复一条可读的失败说明并重新抛出，消息在 intake 保持待处理。产品默认不带规则，未配置前不接纳任何消息。
 
+候选规则每条消息现读：`yootunImRules` 提供者（`{ list(): RouterRule[] }`，由 `@yootun/dsh-im-bots` 按注册表每个启用 bot 派生一条）在服务时排在静态 `rules` 之前，注册表变更下一条消息即生效、无需重载；提供者缺席时只看静态规则。
+
 ## 当前阶段
 
-M1：路由行为已实现，`tests/router.test.ts` 在真实 `@deepseek-ai/dsh-im` 宿主与假平台上覆盖。
+M1（路由）与 M3（`yootunImRules` 提供者接入点）：路由行为由 `tests/router.test.ts` 在真实 `@deepseek-ai/dsh-im` 宿主与假平台上覆盖，含提供者在服、缺席与变更三例。
 
 ## 配置
 

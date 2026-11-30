@@ -13,24 +13,27 @@ kind: "package-reference"
 
 ## IM 行
 
-下表 IM 行由[飞书 + 企业微信接入阶段工单](../../docs/1130/features/im-feishu-wecom-work-orders.md)推进；其余行由后续工单补齐（M3 加 `yootun-im-bots` 与 `yootun-ui-im`）。
+下表 IM 行由[飞书 + 企业微信接入阶段工单](../../docs/1130/features/im-feishu-wecom-work-orders.md)推进（M3 产品化补齐最后两行）。
 
 | 行 | 类别 | 作用 |
 |---|---|---|
-| `im` | 覆盖 | 替换官方 IM 宿主行的 config：`sources` 出厂为空（运维 patch 或设置页绑定来源之前不接纳任何聊天），media 与 tools 按接入设计第 8 节的默认。 |
-| `im-feishu` | 覆盖 | 加 `platform: feishu` 并把凭据钉在 `DSH_FEISHU_APP_ID` / `DSH_FEISHU_APP_SECRET`；未设 `DSH_FEISHU_APP_ID` 时整行停用（`!!js "!process.env.DSH_FEISHU_APP_ID"`）。`inject [im]` 与 `http: im` 隔离沿用官方行。 |
-| `yootun-im-router` | 插入 | `im/message` 路由插件；产品默认不带规则，未配置前不路由任何消息。 |
+| `im` | 覆盖 | 替换官方 IM 宿主行的 config：`sources` 出厂预置一条通配准入 `yootun-all`（`bot: '*'`、`writable: true`、`store: addressed`——只存 @ 消息，不扩大隐私面）。准入判定上移到注册表提供者按启用 bot 派生的路由规则；运维 patch 仍可改写本行或追加静态来源。media 与 tools 按接入设计第 8 节的默认。 |
+| `im-feishu` | 覆盖 | 加 `platform: feishu` 并把凭据钉在 `DSH_FEISHU_APP_ID` / `DSH_FEISHU_APP_SECRET`；未设 `DSH_FEISHU_APP_ID` 时整行停用（`!!js "!process.env.DSH_FEISHU_APP_ID"`）。`inject [im]` 与 `http: im` 隔离沿用官方行。静态适配器行与注册表的动态挂载互斥——产品组合出厂即停用。 |
+| `yootun-im-router` | 插入 | `im/message` 路由插件；出厂不带静态规则——生产路由规则来自下方的 `yootunImRules` 提供者，部署仍可配置静态 `rules`（提供者规则先匹配）。 |
 | `yootun-im-output` | 插入 | `yootun-card` 流式输出渲染器。 |
+| `yootun-im-bots` | 插入 | 机器人注册表（`@yootun/dsh-im-bots`）：从 credentials 解析每个注册表 bot 的 secret，按目录表动态挂载对应适配器，为每个启用 bot 派生一条路由规则（来源 `yootun-all`、composition 来自注册表、`output: yootun-card`），并承载三条同源状态/绑定路由。`inject [im]`、`isolate: { http: im }`。 |
+| `yootun-ui-im` | 插入 | 设置页「消息渠道」分区（`@yootun/dsh-client-ui-im`）；浏览器半轮询状态路由并驱动绑定/解绑路由。 |
 | `im-wecom` | 插入 | 企微智能机器人长连接适配器（`@yootun/cordis-plugin-im-adapter-wecom`）；未设 `DSH_WECOM_BOT_ID` 时整行停用（`!!js "!process.env.DSH_WECOM_BOT_ID"`），`botId` / `secret` 在开发与服务器部署从环境读取（生产由 `yootun-im-bots` 从 credentials 注入）。`inject [im]` 与独立的 `isolate: { http: im }` 隔离，与官方飞书行同口径。 |
 
 ## 配置样例
 
-运维 patch 补齐产品默认留空的部分：
+产品默认已用通配来源接纳全部 bot，绑定在设置页（或 `POST /api/desktop/yootun/im/bots` 路由）完成；运维 patch 收窄准入或追加静态规则：
 
 ```yaml
 - id: im
   config:
     sources:
+      - { id: yootun-all, bot: '*', writable: true, store: addressed }
       - { id: lark-team, bot: lark:cli_example, chats: [oc_example], users: [ou_operator], writable: true }
 - id: yootun-im-router
   config:
@@ -50,7 +53,7 @@ pnpm --filter @yootun/dsh-bundle-yootun build
 pnpm --filter @yootun/dsh-bundle-yootun test
 ```
 
-组合测试（`tests/im-composition.test.ts`）以真实 Loader 启动官方 `@deepseek-ai/dsh-im-bundle` patch 与本 patch，飞书模块替换为假适配器，断言消息 → 每聊天会话 → 流式卡片路径与 `/stop` 处理。
+组合测试（`tests/im-composition.test.ts`）以真实 Loader 启动官方 `@deepseek-ai/dsh-im-bundle` patch 与本 patch，飞书模块替换为假适配器，断言消息 → 每聊天会话 → 流式卡片路径与 `/stop` 处理、假平台上的企微适配器端到端，以及注册表装配：`yootun-im-bots` 行动态挂载种子 bot 并由提供者规则路由其消息。
 
 ## 所属工单
 

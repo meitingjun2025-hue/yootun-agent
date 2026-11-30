@@ -13,24 +13,27 @@ English | [中文](README.zh.md)
 
 ## IM rows
 
-The IM rows below follow the [Feishu + WeCom integration work orders](../../docs/1130/features/im-feishu-wecom-work-orders.md); later work orders add the remaining rows (`yootun-im-bots` and `yootun-ui-im` in M3).
+The IM rows below follow the [Feishu + WeCom integration work orders](../../docs/1130/features/im-feishu-wecom-work-orders.md) (M3 产品化 landed the last two rows).
 
 | Row | Kind | What it does |
 |---|---|---|
-| `im` | override | Replaces the official IM host row's config: `sources` ships empty (nothing is admitted until an operator patch or the settings page binds a source), with the media and tool defaults from the integration design (section 8). |
-| `im-feishu` | override | Adds `platform: feishu` and pins the credentials to `DSH_FEISHU_APP_ID` / `DSH_FEISHU_APP_SECRET`; the row is disabled unless `DSH_FEISHU_APP_ID` is set (`!!js "!process.env.DSH_FEISHU_APP_ID"`). `inject [im]` and the isolated `http: im` realm come from the official row. |
-| `yootun-im-router` | insert | The `im/message` routing plugin; sees no rules in the product default, so nothing is routed until a deployment configures them. |
+| `im` | override | Replaces the official IM host row's config: `sources` ships one wildcard admission `yootun-all` (`bot: '*'`, `writable: true`, `store: addressed` — only @-messages are stored, so the privacy surface does not grow). Admission itself moved to the routing rules the registry provider derives per enabled bot; an operator patch can still replace this row or append static sources. Media and tool defaults come from the integration design (section 8). |
+| `im-feishu` | override | Adds `platform: feishu` and pins the credentials to `DSH_FEISHU_APP_ID` / `DSH_FEISHU_APP_SECRET`; the row is disabled unless `DSH_FEISHU_APP_ID` is set (`!!js "!process.env.DSH_FEISHU_APP_ID"`). `inject [im]` and the isolated `http: im` realm come from the official row. Static adapter rows and the registry's dynamic mounts are mutually exclusive — the product composition ships them disabled. |
+| `yootun-im-router` | insert | The `im/message` routing plugin; ships no static rules — production routing rules arrive from the `yootunImRules` provider below, and a deployment may still configure static `rules` (the provider's rules match first). |
 | `yootun-im-output` | insert | The `yootun-card` streaming output renderer. |
+| `yootun-im-bots` | insert | The bot registry (`@yootun/dsh-im-bots`): resolves each registry bot's secret from credentials, dynamically mounts the matching adapter from its catalog, derives one routing rule per enabled bot (source `yootun-all`, composition from the registry, `output: yootun-card`), and serves the three same-origin status/binding routes. `inject [im]`, `isolate: { http: im }`. |
+| `yootun-ui-im` | insert | The settings-page "Message channels" section (`@yootun/dsh-client-ui-im`); the browser half polls the status route and drives the binding and unbinding routes. |
 | `im-wecom` | insert | The WeCom smart-bot long-connection adapter (`@yootun/cordis-plugin-im-adapter-wecom`); disabled unless `DSH_WECOM_BOT_ID` is set (`!!js "!process.env.DSH_WECOM_BOT_ID"`), with `botId` / `secret` read from the environment for development and server deployments (production injects them from credentials via `yootun-im-bots`). `inject [im]` and its own `isolate: { http: im }` realm, mirroring the official Feishu row. |
 
 ## Configuration example
 
-An operator patch fills in what the product default leaves empty:
+The product default already admits every bot through the wildcard source; binding happens in the settings page (or through the `POST /api/desktop/yootun/im/bots` route). An operator patch narrows admission or adds static rules:
 
 ```yaml
 - id: im
   config:
     sources:
+      - { id: yootun-all, bot: '*', writable: true, store: addressed }
       - { id: lark-team, bot: lark:cli_example, chats: [oc_example], users: [ou_operator], writable: true }
 - id: yootun-im-router
   config:
@@ -50,7 +53,7 @@ pnpm --filter @yootun/dsh-bundle-yootun build
 pnpm --filter @yootun/dsh-bundle-yootun test
 ```
 
-The composition test (`tests/im-composition.test.ts`) boots the official `@deepseek-ai/dsh-im-bundle` patch and this patch on a real Loader with the Feishu module replaced by a fake adapter, and asserts the message → per-chat session → streamed card path plus `/stop` handling.
+The composition test (`tests/im-composition.test.ts`) boots the official `@deepseek-ai/dsh-im-bundle` patch and this patch on a real Loader with the Feishu module replaced by a fake adapter, and asserts the message → per-chat session → streamed card path plus `/stop` handling, the WeCom adapter end-to-end on a fake platform, and the registry boot: the `yootun-im-bots` row dynamically mounts the seeded bot and the provider's rule routes it.
 
 ## Work order
 

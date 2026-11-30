@@ -1,5 +1,5 @@
 ---
-description: "The yootun IM bot registry: credential resolution, dynamic mount of the Feishu and WeCom adapters, and bot status routing, for deployers operating bots and maintainers extending the registry."
+description: "The yootun IM bot registry: the bots.json file, credential-only secrets, dynamic adapter mounts, the rule provider the router consumes, and the three same-origin status and binding routes, for deployers operating bots and maintainers extending the registry."
 kind: "package-reference"
 ---
 
@@ -9,15 +9,76 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-im-bots` owns the bot registry of a deployment: it resolves each configured bot's credential from the credentials service, dynamically mounts the matching adapter plugin (Feishu or WeCom), tears the previous mount down on disable or reload, and routes bot status (including displaced and fatal states) through a status route registered with the web server. The registry file persists atomically under the harness home with write rollback.
+`dsh-im-bots` owns the bot registry of a deployment: it stores each bound bot in `$DSH_HOME/yootun/im/bots.json` (credential references only — a secret never enters the file), resolves secrets through `ctx.credentials`, dynamically mounts the matching adapter from `src/catalog.ts` for every enabled bot (tearing the previous mount down on disable, delete or reload), derives one routing rule per enabled bot for the `yootunImRules` provider that `@yootun/dsh-im-router` consumes per message, and serves three same-origin routes that carry the catalog projection, the per-bot connection state and the binding writes. Displaced and fatal states latch into `$DSH_HOME/yootun/im/state.json`, so an alarm survives a restart until the bot recovers. Status flows through memory and the state file only — never through session logs.
 
 ## Status
 
-Milestone M0: a skeleton with the plugin identity and injection surface (`inject = ['im']`). The registry, credential resolution, dynamic mounting and status routing land in M3 (design spec 7.3).
+Milestone M3: the registry, credential orchestration, dynamic mounts, the rule provider and the status/binding routes are implemented and covered by `tests/registry.test.ts` and `tests/bots.test.ts` (a real agent stack with the WeCom adapter on a fake platform and a fake credential store).
+
+## Registry file
+
+`$DSH_HOME/yootun/im/bots.json`, written atomically under a per-directory write queue (`schemaVersion` mismatch or a corrupt file fails the plugin load):
+
+```json
+{
+  "schemaVersion": 1,
+  "bots": [
+    {
+      "id": "bot-<uuid>",
+      "platform": "wecom",
+      "botId": "aibot_demo",
+      "secretRef": "YOOTUN_IM_SECRET_WECOM_<sha256 of the principal, first 12 hex>",
+      "label": "Demo",
+      "enabled": true,
+      "createdAt": "2026-11-30T00:00:00.000Z",
+      "composition": { "agentPreset": "standard", "provider": "yootun", "model": "deepseek-v4-flash", "cwd": "$DSH_HOME" }
+    }
+  ]
+}
+```
+
+| Field | Notes |
+|---|---|
+| `platform` | A key of the adapter catalog (`src/catalog.ts`), the only file that names adapters and platforms. |
+| `appId` / `botId` | The platform principal — Feishu carries `appId`, WeCom carries `botId` (per the catalog entry's `fields`). |
+| `secretRef` | `credentialRef('YOOTUN_IM_SECRET_' + platform.toUpperCase() + '_' + sha256(principal).hex.slice(0, 12))`. The secret itself lives only in the credential store. |
+| `composition` | Overrides merged over the deployable defaults `{ agentPreset: 'standard', provider: 'yootun', model: 'deepseek-v4-flash', cwd: $DSH_HOME }`; every field may be overridden, absent fields keep the default. |
+
+`$DSH_HOME/yootun/im/state.json` (same directory, same write queue) latches alarms per bot id:
+
+```json
+{ "schemaVersion": 1, "bots": { "<bot id>": { "state": "displaced" | "fatal", "reason": "…", "lastErrorAt": "2026-11-30T00:00:00.000Z" } } }
+```
+
+A latched row is written when a bot enters displaced or fatal, removed when it leaves (recovery, disable, delete) and restored as the boot-time state of an enabled bot that has not mounted yet.
+
+## Status and binding routes
+
+Same-origin routes, registered while `webServer` is available (the same trust decision as every yootun Host route: loopback remote baseline, explicit `sec-fetch-site: cross-site` refused, explicit `Origin` exact-matched, the Desktop forwarded no-marker form allowed). Request bodies are capped at 64 KiB. Error reasons follow the `dsh-managed-mcp` status-route vocabulary; write routes add `500 internal_error` for internal (credential/registry/mount) failures. Responses never carry a secret.
+
+| Route | Method | Request | Response |
+|---|---|---|---|
+| `/api/desktop/yootun/im/status` | GET | Empty body | `{ schemaVersion: 1, platforms: [{ id, fields: [{ key, secret }] }], bots: [{ id, platform, label, enabled, state, reason?, lastErrorAt? }] }` — `platforms` is the catalog's UI projection; `state ∈ online | connecting | offline | displaced | fatal`. |
+| `/api/desktop/yootun/im/bots` | POST | `{ id?, platform, appId \| botId, secret?, label?, enabled?, composition? }` | 200 `{ status: 'ok', bot: { id } }`; 400 `invalid_request`; 500 `internal_error` |
+| `/api/desktop/yootun/im/bots/delete` | POST | `{ id }` | 200 `{ status: 'ok' }` (absent id is a no-op success) |
+
+Upsert semantics: the record is matched by `id` when given, otherwise by platform + principal (re-binding the same application updates in place). Validation requires the platform's principal field as a non-empty string, rejects an unknown platform and rejects a principal already bound to another id. The secret is required on create and optional on update (absent keeps the stored credential). `composition` accepts the four known keys, each a non-empty string; absent on update keeps the stored overrides. `label` defaults to the principal value and `enabled` to `true`. The write order is credentials first, registry commit second (a registry failure rolls the just-written credential back — unset for a new reference, the previous value restored for an update), the mount reload last. A changed principal unsets the previous reference after the commit. Delete unsets the credential first (a failure keeps the record and answers 500), then commits the registry removal, unmounts and clears the latched alarm.
+
+## Rule provider
+
+The plugin provides `yootunImRules` (`{ list(): RouterRule[] }`, with `RouterRule` from `@yootun/dsh-im-router`). Every enabled bot contributes:
+
+```text
+id: 'bot:<principal>', sources: ['yootun-all'], chats: [], users: [], scope: 'both',
+groupPolicy: 'mention', composition: <registry overrides over the deployable defaults>,
+output: 'yootun-card', delivery: 'steer', sessionKey: 'conversation'
+```
+
+Disabled bots contribute nothing; the list is read per message, so a binding change reaches the next message without a reload.
 
 ## Configuration
 
-None. The config schema is empty by design: every deployment value lives in the registry file (`bots.json` under the harness home, introduced in M3), not in cordis.yml.
+None. The config schema is empty by design: every deployment value lives in the registry file, not in cordis.yml.
 
 ## Commands
 

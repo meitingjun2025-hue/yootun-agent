@@ -11,9 +11,11 @@ English | [中文](README.zh.md)
 
 `dsh-im-router` listens on `im/message` in regular order (after `im-session-commands`) and routes each message into the hosted session its first matching rule names: rule matching on admission source, chat key, sender and chat kind (groups under the `mention` policy need the bot addressed), the per-chat `conversation:` session key or a per-message `oneshot:` key, and the configured delivery mode into the session agent. The delivered message carries an `<im-chat key="…" source="…" type="…" user="…" />` header the model reads, with the message's own media attached to the delivery (the im host's `media` configuration still governs download and admission). An unmatched message settles per `fallback`: `ignore` short-circuits as `ignored` so neither the host's default dispatcher (the innermost waterfall outcome) nor later listeners see it, while `default-dispatch` delegates with `next()` to them. When the host cannot resolve a rule's composition, the router answers the chat with one readable failure line and rethrows, which keeps the message pending at the intake. The product default ships no rules, so nothing is admitted until a deployment configures them.
 
+The candidate rules are read per message: a mounted `yootunImRules` provider (`{ list(): RouterRule[] }`, mounted by `@yootun/dsh-im-bots`, which derives one rule per enabled registry bot) contributes its rules ahead of the static `rules`, and a registry change reaches the next message without a reload; with the provider absent only the static rules apply.
+
 ## Status
 
-Milestone M1: the routing behavior is implemented and covered by `tests/router.test.ts` against a real `@deepseek-ai/dsh-im` host with a fake platform.
+Milestone M1 (routing) and M3 (the `yootunImRules` provider hook): the routing behavior is implemented and covered by `tests/router.test.ts` against a real `@deepseek-ai/dsh-im` host with a fake platform, including the provider-present, provider-absent and provider-change cases.
 
 ## Configuration
 

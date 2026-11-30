@@ -3,20 +3,29 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write yootun/plugins/dsh-im-bots/README.md
 /:
-  en: 5083b4c7b3e36b5a
-  zh: 5db4f0fc6bd9351a
+  en: f6d94c9c87074c64
+  zh: d54d129158bdf288
 /yootun-dsh-im-bots:
   en: 3265d09036c956c9
   zh: a53e63ca36261c72
 /yootun-dsh-im-bots/summary:
-  en: 72eda7beee24b57f
-  zh: 7e70b8a315e08a89
+  en: 96f8fa30d9d17419
+  zh: 2bba4cfe2e91f813
 /yootun-dsh-im-bots/status:
-  en: 21bcbd318d5ad994
-  zh: b07ec422ab2c4202
+  en: 3455f7a964cf52f4
+  zh: 1a2f06a3373cb243
+/yootun-dsh-im-bots/registry-file:
+  en: fd6ecd9ff7de4446
+  zh: 9b678f9391361a42
+/yootun-dsh-im-bots/status-and-binding-routes:
+  en: 27b4e801ff92d721
+  zh: bd9a52c1ee3545bf
+/yootun-dsh-im-bots/rule-provider:
+  en: 7d38e6992ce57600
+  zh: 66850c79321b0fe3
 /yootun-dsh-im-bots/configuration:
-  en: 01d6b8dbc98fc4a4
-  zh: 212a6a4729c4cb61
+  en: 3d9e2717d0a45040
+  zh: be9fe76dd7bbfcfa
 /yootun-dsh-im-bots/commands:
   en: 36cd3f2bb454f575
   zh: a7897921911d1d21
