@@ -70,3 +70,44 @@
 - 处置：跑官方 `pnpm run clean`（scripts/clean.ts，专门清理已删包孤儿条目 `node_modules`/`lib`/`.typecheck`），移除 395 个路径后 constraints 转绿，未绕过任何检查。
 
 同步启示：每次同步后重跑 gate 前，若出现「无 package.json 的包目录」类报错，先用 `git ls-tree HEAD -- <路径>` 区分仓库内容与本机残留，残留走 `pnpm run clean`，不当作 gate 波及结论漂移。
+
+## 附录 B：IM 附录
+
+适用范围：`feat/yootun-im-feishu-wecom` 接入的飞书 + 企业微信 IM 面（实施单 [1130/features/im-feishu-wecom.md](1130/features/im-feishu-wecom.md)，设计规格与阶段工单同目录）。官方 `im` 内核（`vendor/im/**`、`packages/experimental/im*`）升级时，同步 SOP 第 5 步在本面的展开是 B.1 的九步；官方企微适配器出现时按 B.2 评估切换；B.3 记录已知加固项与边界。
+
+### B.1 IM 专项升级清单
+
+1. **版本与变更面**：对比升级前后 `vendor/im/{core,adapter-lark}` 与 `packages/experimental/im{,-bundle,-session-commands}` 的版本，读官方 upgrade-guide 中含 `im` 的条目，列出改动的导出面：`ImApi`、`InboundMessage`、`ImOutputRenderer`、`StreamOptions`，以及 `ImSessions` 存储域的 name 与 version。
+2. **能力探测**：`@yootun/dsh-im-kit` 的 `probeIm` 五能力（im / sessions / outputs / stream / buttons）在 bundle 组合测试中全 true 是升级通过的前提。缺 `im` → 业务插件不加载并记 error；缺 `outputs` → `yootun-card` 渲染器禁用并 warn、路由 output 回退 core 默认（设计规格第 11 节降级表）。
+3. **身份约定**：飞书侧沿用官方约定（`lark:<appId>`，`oc_` / `ou_` 聊天 id 直用），无迁移面；官方若新增企微适配器，进入 B.2 评估切换。
+4. **官方测试基线**：跑 `vendor/im/core`、`vendor/im/adapter-lark`、`packages/experimental/im{,-bundle,-session-commands}` 的 vitest，按第 1 步列出的受影响面选文件，不跑全量（与 SOP 第 5 步同口径）。
+5. **yootun 测试**：七个 IM 包（`dsh-im-kit`、`cordis-plugin-im-adapter-wecom`、`dsh-im-router`、`dsh-im-output-card`、`dsh-im-bots`、`dsh-client-ui-im`、`dsh-im-feishu-setup`）各自 `build` / `test`；`pnpm --filter @yootun/dsh-bundle-yootun test`（含切换演练用例）连跑 3 次；`node yootun/scripts/typecheck-tests.mjs` 全量。
+6. **conformance**：企微适配器 `conformance.test.ts` 的 skip 清单与 goldens 数量须与 M2 验收记录一致（decode 15 / markdown 41 / card 41；markdown 仅 skip `native:title`，card skip 20 个截断语料案）；官方 corpus 增删用例导致数量变化时逐案记录到交付说明，不得静默接受。
+7. **持久化域**：kit 镜像声明的 `im_sessions` 域（name / version / 表字段，`dsh-im-kit/src/remap.ts`）对比官方 `packages/experimental/im/src/sessions.ts` 的声明。官方升版（version > 1）时 `remapChatKeys` 以 version-mismatch 失败，属预期的不静默防护；先更新镜像声明并补迁移用例，再放开。
+8. **门面而非直调**：业务插件对 `@deepseek-ai/dsh-im*` 的直接引用只允许出现在 `@yootun/dsh-im-kit` 与 `dsh-im-bots/src/catalog.ts`；用 `platform-neutral.test.ts` 加 grep 对账双确认。
+9. **真机冒烟**：实施单 5.2 的 S1–S3（飞书绑定与对话）、S5–S7（企微绑定与对话）、S12–S13（重启恢复、扫码创建）升级后必跑；其余真机项按改动面选跑。
+
+另记本分支引入的两条行为变化，运维升级须知：
+
+- 产品 patch 的 `im.sources` 由空改为预置通配来源 `yootun-all`（`bot: '*'`、`writable: true`、`store: addressed`）：以「sources 为空即不接纳」为前提的运维 patch，升级后默认开始接纳启用 bot 的 @ 消息；准入判定已上移到 `yootun-im-router` 的路由规则（注册表启用 bot 运行时提供）。
+- 新增持久化面 `$DSH_HOME/yootun/im/{bots,state}.json` 与同源路由 / 服务面（`/api/desktop/yootun/im/*`、`yootunImRules`、`yootunImBots`），契约见实施单第 2 节。
+
+### B.2 官方企微适配器切换手册
+
+前置事实（M5 切换演练 `yootun/packages/dsh-bundle-yootun/tests/switch-drill.test.ts` 验证）：`remapChatKeys` 只改写 `im_sessions` 的 `bindings[].chat` 与 meta 里等于旧完整键的字符串，不改写记录键，不触碰 `im_messages` 与 session 日志；远端平台 id（botId / chatid / userid）在迁移中保持不变，改写的只是方案前缀（`wecom:<botId>` → 官方 bot 前缀、`group:` / `user:` → 官方聊天前缀），`report.manualSources` 即需要人工改写的 `im.sources[].bot` 清单，`report.remapped` 是旧键 → 新键对照。同一 `DomainFacility` 上 `im_sessions` 只能打开一次，迁移必须在 IM 宿主打开该域之前运行（维护模式）。官方 KeyScheme 必须带 `parseBot` / `parseChat`，否则迁移入口以 `RemapError`（`YOOTUN_IM_REMAP_INVALID`）拒绝。
+
+| 场景 | 工作量 | 步骤 |
+|---|---|---|
+| A 官方 ID 约定一致 | 半天 | patch 的 `im-wecom` 行换官方包名；`dsh-im-bots/src/catalog.ts` 企微项换官方导出（配置映射按官方 Config 调整）；跑 B.1 ④–⑥；真机冒烟（5.2 S5–S7） |
+| B 官方 ID 约定不一致 | 1 天 | 场景 A 全部步骤，加维护模式迁移：备份 `$DSH_HOME`；停用 `im` 行与 `yootun-im-bots` 行后启动（`im_sessions` 未被宿主打开）；运行 `remapChatKeys({ from: wecomKeyScheme, to: <官方 KeyScheme> })`，核对 `report.remapped` 计数与 `report.manualSources` 清单；按清单改写运维 patch 的 `im.sources[].bot`；恢复两行。旧键记录原样保留（记录键不迁移），旧消息引用回复退化为普通回复，新键对话以新会话开始 |
+| C 自研适配器被上游合入 | 零 | 删自研包，vendor 同步带入；`catalog.ts` 企微项改官方导出，注册表绑定的平台字段按官方 Config 迁移 |
+
+切换注意事项：
+
+- `yootun-im-bots` 的动态挂载与 `im-wecom` 静态行互斥（同指一个 bot 时加载期告警）：切换后若走静态行（env 注入），禁用并清空注册表对应绑定、启用静态行；若继续走注册表动态挂载，只换 `catalog.ts`。两侧只动一半会出现同一 bot 双挂载或无人挂载。
+- displaced 的结构化标记：自研适配器以 `IM_DISPLACED_ERROR_CODE`（kit 导出）标记被接管，宿主状态投影按标记识别、不依赖消息措辞。官方适配器若以别的方式表达被踢（错误措辞或独立事件），需在 `catalog.ts` 增非分支成员或扩展 kit 的标记判定——列为切换评估项，切换前核实。
+
+### B.3 已知加固项与边界
+
+- `WecomWsClient.drain()` / `stop()` 的生命周期竞态已在 M5 落地：`stop()` 递增队列代数（epoch），drain 循环与 `admit()` 的每次队列变更前校验代数，过期轮次直接退出且不武装重试定时器；`drain()` 经 core `WsClientBase.track()` 登记，`stop()` 等待在途 admission。用例见 `yootun/packages/dsh-im-adapter-wecom/tests/ws-stop-race.test.ts`。
+- 桌面双平台（`windows-latest` / `macos-latest`）构建与测试类型门禁由 `.github/workflows/yootun-desktop-package.yml` 矩阵承担，分支推送后由用户确认执行；本机仅 Linux。
