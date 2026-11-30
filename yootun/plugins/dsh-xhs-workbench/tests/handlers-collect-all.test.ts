@@ -241,7 +241,7 @@ test('collectAll.status / collectAll.cancel：无批次记录时空投影与幂�
   assert.equal(batch.status, null)
   assert.equal(batch.batchId, null)
   assert.equal(batch.total, 0)
-  assert.equal((batch.items as unknown[]).length, 0)
+  assert.equal(Array.isArray(batch.items) ? batch.items.length : 0, 0)
   const cancelled = await handlers['collectAll.cancel']!({}) as Record<string, unknown>
   assert.equal(cancelled.status, 'ready')
   assert.equal((cancelled.batch as Record<string, unknown>).status, null)

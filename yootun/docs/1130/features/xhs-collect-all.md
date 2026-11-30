@@ -105,7 +105,7 @@ BatchItem   = { accountId, status: 'queued' | 'probing' | 'ready' | 'running' | 
 | `collect.start`（任意账号） | `{ status: 'error', reason: 'collect_busy' }` |
 | `collectAll.start` | `{ status: 'error', reason: 'collect_busy' }` |
 | `account.beginLogin` / `account.removeLocal` / `account.probe` | `{ status: 'error', reason: 'collect_busy' }`（登录、删除、探测都要占用浏览器与 Profile，批次期间一律拒绝） |
-| `account.loginStatus` / `collect.status` / `collect.cancel` / `collectAll.status` / `collectAll.cancel` | 不受限 |
+| `account.loginStatus` / `collect.status` / `collect.cancel` / `collectAll.status` / `collectAll.cancel` | 不受限（例外：批次运行中的 running run 属于当前批次，`collect.cancel` 对其返回 `collect_busy`——批量 run 的取消信号由批次级 controller 承载，逐个取消会被编排终态覆盖，整批取消必须走 `collectAll.cancel`） |
 | 其他 action（作品查询、爆款仿写、看板、发布） | 不受限 |
 
 ### 2.6 卸载
@@ -181,7 +181,7 @@ BatchItem   = { accountId, status: 'queued' | 'probing' | 'ready' | 'running' | 
 | 文件 | 规格 |
 |---|---|
 | `src/runner.ts` | `BatchItem` / `BatchStatus`；`createBatchCollectController(options)`（`start` / `run` / `status` / `running`）；`batchCandidates(deps, signal?)`；五个常量；`interruptibleSleep`；风控信号判定复用 `CollectResult` 的 `status` / `reason` |
-| `src/handlers.ts` | `startCollectRun`；`collectAll.start`（候选筛选 → 启动 → 登记 signal 与任务）；`collectAll.status`；`collectAll.cancel`（abort + 清理登记）；`collect.running` 加 `batchRunning`；`collect.start` / `account.beginLogin` / `account.removeLocal` / `account.probe` 加批次运行判断 |
+| `src/handlers.ts` | `startCollectRun`；`collectAll.start`（候选筛选 → 启动 → 登记 signal 与任务；dispose 已置位时 `plugin_disposing` 拒绝）；`collectAll.status`；`collectAll.cancel`（abort + 清理登记）；`collect.running` 加 `batchRunning`；`collect.start` / `account.beginLogin` / `account.removeLocal` / `account.probe` 加批次运行判断；`collect.cancel` 对批次运行中的 running run 拒绝（`collect_busy`，见 2.5 例外） |
 | `src/route.ts` | 2.1 三条；头部 docstring 的 action 计数同步 |
 | `src/errors.ts` | 四码进 `LOCAL_ERROR_CODE_VALUES`（或对应分段），`REASON_KEYS` 穷尽后补文案 |
 | `src/index.ts` | `Config` / `ConfigInput` 加 `batchConcurrency`；`createXhsHostDeps` 创建控制器并挂到 deps；dispose 等待 |

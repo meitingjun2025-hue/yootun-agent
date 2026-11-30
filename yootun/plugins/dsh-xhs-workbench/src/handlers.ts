@@ -313,13 +313,13 @@ async function probeBatchAccount(deps: XhsHostDeps, accountId: string, signal?: 
   if (result.status !== 'ok' && result.status !== 'expired') {
     return { sessionStatus: result.status, reason: result.reason }
   }
-  const report = await reportSessionStatus(runnerDepsOf(deps), accountId, { sessionStatus: result.status }, signal)
+  // ok/expired 确定性结论尽力上报；上报失败不改变探测结论（结果被有意忽略，
+  // 不阻断批量编排——暂存复用只依赖实测状态与资料）。
+  await reportSessionStatus(runnerDepsOf(deps), accountId, { sessionStatus: result.status }, signal)
   return {
     sessionStatus: result.status,
     reason: result.reason,
-    // 上报失败只降级为「复用照常、上报缺失」，不阻断批量编排。
     probe: { status: result.status, profile: result.profile, probedAt: Date.now() },
-    ...(report.ok ? {} : {}),
   }
 }
 
@@ -1238,6 +1238,10 @@ export function buildRouteHandlers(deps: XhsHostDeps): Record<string, ActionHand
     // 返回清理，后台归 dispose 管理；批次取消只经该信号）。
     'collectAll.start': async (_args, requestSignal) => {
       const accounts = await batchCandidates(runnerDepsOf(deps), requestSignal)
+      // dispose 竞态防御：候选筛选的文件 IO 挂起窗口内 dispose 可能已收口（信号
+      // 表已 abort、登记表已等待完毕）——已置位则不再启动批次（否则形成卸载后
+      // 仍会发起 Workbench 写调用的孤儿批次）。
+      if (deps.disposing) return errorPayload('plugin_disposing')
       const controller = new AbortController()
       const started = deps.batch.start(accounts, { signal: controller.signal })
       if (!started.started) {
