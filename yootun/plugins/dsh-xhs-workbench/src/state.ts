@@ -38,6 +38,9 @@ export interface StatePaths {
   storageStatePath(accountId: string): string
   snapshotsDir(accountId: string): string
   snapshotPath(accountId: string, stamp: string): string
+  dataSnapshotPath(accountId: string, stamp: string): string
+  /** 凭证引用（tools 参数 sessionRef 的取值；URI 形态，不含本地路径与 Cookie）。 */
+  vaultRef(accountId: string): string
 }
 
 /**
@@ -56,6 +59,8 @@ export function paths(root: string): StatePaths {
     storageStatePath: accountId => join(root, 'storage-state', `${safeSegment(accountId)}.json`),
     snapshotsDir: accountId => join(root, 'data', safeSegment(accountId)),
     snapshotPath: (accountId, stamp) => join(root, 'data', safeSegment(accountId), `notes-${stamp}.json`),
+    dataSnapshotPath: (accountId, stamp) => join(root, 'data', safeSegment(accountId), `data-${stamp}.json`),
+    vaultRef: accountId => `vault://xhs/${safeSegment(accountId)}`,
   }
 }
 
@@ -85,6 +90,10 @@ export interface AccountRecord {
   lastCollectedAt?: string
   nickname?: string | null
   avatar?: string | null
+  /** 小红书号（user/info.data.redId；1130 采集入库起透传远端 account_save）。 */
+  redId?: string | null
+  /** 粉丝总数（fans/overall_new 汇总；接口未取到为 null）。 */
+  fanCount?: number | null
   [key: string]: unknown
 }
 
@@ -350,13 +359,31 @@ export interface SnapshotNote {
   sticky?: boolean
 }
 
-/** 采集快照文件结构（schemaVersion 1，与旧一致）。 */
+/** 采集快照文件结构（schemaVersion 1，与旧一致；posted 列表，页面基本数据卡消费）。 */
 export interface CollectSnapshot {
   schemaVersion: 1
   accountId: string
   capturedAt: string
   source: 'creator-web'
   notes: SnapshotNote[]
+  truncated?: true
+}
+
+/**
+ * 数据中心采集快照（schemaVersion 2；1130 采集入库起）：works/日度/画像为本次
+ * 数据中心采集的载荷投影（与 parse.ts 形状一致，不入库前落盘留档）；notes 为
+ * posted 列表（本单数据中心入口不采集 posted，恒空数组，形状保留给第 3 单）。
+ */
+export interface CollectSnapshotV2 {
+  schemaVersion: 2
+  accountId: string
+  capturedAt: string
+  source: 'creator-web'
+  notes: SnapshotNote[]
+  works: Array<{ work_id: string } & Record<string, unknown>>
+  accountMetrics: Array<{ day: string } & Record<string, unknown>>
+  fansDaily: Array<{ day: string } & Record<string, unknown>>
+  fansProfile: { gender: unknown; age: unknown; city: unknown; interest: unknown } | null
   truncated?: true
 }
 
@@ -368,18 +395,23 @@ function snapshotStamp(now: Date): string {
 }
 
 /**
- * 采集快照落盘（0600）；不入库、不经 MCP（Q10）。latestSnapshot 按文件名字典序
- * 取最新，时间戳取自真实时钟；同秒多次保存由随机后缀保证不覆盖但顺序不保证。
+ * 采集快照落盘（0600）；不入库、不经 MCP（Q10）。v1 写 `notes-<stamp>.json`、
+ * v2 写 `data-<stamp>.json`（按 schemaVersion 区分文件名族）。latestSnapshot /
+ * readLatestSnapshot 按文件名字典序取最新，时间戳取自真实时钟；同秒多次保存由
+ * 随机后缀保证不覆盖但顺序不保证。
  * @param accountId - the account id.
- * @param snapshot - the snapshot to persist.
+ * @param snapshot - the snapshot to persist（v1 或 v2）.
  * @param root - the state root directory.
  * @param options - now seam（测试注入确定时钟；缺省真实时钟）。
  * @returns the snapshot file path.
  */
-export async function saveSnapshot(accountId: string, snapshot: CollectSnapshot, root: string, options: { now?: () => Date } = {}): Promise<string> {
+export async function saveSnapshot(accountId: string, snapshot: CollectSnapshot | CollectSnapshotV2, root: string, options: { now?: () => Date } = {}): Promise<string> {
   const dir = paths(root).snapshotsDir(accountId)
   await ensureDir(dir)
-  const target = paths(root).snapshotPath(accountId, snapshotStamp(options.now?.() ?? new Date()))
+  const stamp = snapshotStamp(options.now?.() ?? new Date())
+  const target = snapshot.schemaVersion === 2
+    ? paths(root).dataSnapshotPath(accountId, stamp)
+    : paths(root).snapshotPath(accountId, stamp)
   await writeFile(target, `${JSON.stringify(snapshot, null, 2)}\n`, { mode: 0o600 })
   try {
     await chmod(target, 0o600)
@@ -387,6 +419,39 @@ export async function saveSnapshot(accountId: string, snapshot: CollectSnapshot,
     void error // Windows 忽略。
   }
   return target
+}
+
+/**
+ * 读取账号最新一份采集快照（v2 优先；无快照或损坏返回 null）。v2 文件损坏时
+ * 不回退旧份（与 v1 口径一致：不伪造数据）。
+ * @param accountId - the account id.
+ * @param root - the state root directory.
+ * @returns the latest snapshot（按 schemaVersion 区分）, or null.
+ */
+export async function readLatestSnapshot(accountId: string, root: string): Promise<CollectSnapshot | CollectSnapshotV2 | null> {
+  const dir = paths(root).snapshotsDir(accountId)
+  let names: string[] = []
+  try {
+    names = (await readdir(dir)).filter(name => /^(data|notes)-.+\.json$/.test(name)).sort()
+  } catch {
+    return null
+  }
+  // v2 优先：data-* 前缀字典序大于 notes-*（同前缀长度比较按字符 'a' > 'n' 不成立，
+  // 显式按族筛选，data 族有任一文件即取其最新）。
+  const dataNames = names.filter(name => name.startsWith('data-'))
+  const ordered = dataNames.length > 0 ? dataNames : names
+  const latest = ordered.at(-1)
+  if (latest === undefined) return null
+  try {
+    const parsed: unknown = JSON.parse(await readFile(join(dir, latest), 'utf8'))
+    if (parsed !== null && typeof parsed !== 'object') return null
+    const record = parsed as { schemaVersion?: unknown; notes?: unknown; works?: unknown }
+    if (record.schemaVersion === 2 && Array.isArray(record.works)) return parsed as CollectSnapshotV2
+    if (Array.isArray(record.notes)) return parsed as CollectSnapshot
+    return null
+  } catch {
+    return null
+  }
 }
 
 /**

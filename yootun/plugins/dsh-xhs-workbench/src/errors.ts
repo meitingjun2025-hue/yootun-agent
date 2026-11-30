@@ -52,6 +52,30 @@ const SERVER_COMMON_ERROR_CODE_VALUES = [
 
 export const SERVER_COMMON_ERROR_CODES = Object.freeze([...SERVER_COMMON_ERROR_CODE_VALUES])
 
+/**
+ * 服务端采集入库稳定码（workbench_xhs_account_save / session_status_report /
+ * collect_* envelope；1130 实施单 §2.7，与抖音同名码同值）。只并入
+ * SERVER_ERROR_CODES（safeCode 的服务端投影白名单）：编排内消化为 result.reason，
+ * 不进路由顶层 reason 槽，故不进 STABLE_ERROR_CODES、不需要页面文案。
+ */
+const SERVER_COLLECT_ERROR_CODE_VALUES = [
+  'INVALID_IDEMPOTENCY_KEY',
+  'ACCOUNT_NOT_FOUND',
+  'ACCOUNT_DELETED',
+  'SESSION_SEQ_REGRESSED',
+  'RUN_NOT_FOUND',
+  'RUN_NOT_RUNNING',
+  'RUN_ACCOUNT_MISMATCH',
+  'RUN_LIST_META_REQUIRED',
+  'RUN_COUNT_MISMATCH',
+  'RUN_ALREADY_FINISHED',
+  'HEARTBEAT_SEQ_REGRESSED',
+  'PUBLISH_SINCE_MISMATCH',
+  'DAILY_DAY_IN_FUTURE',
+] as const
+
+export const SERVER_COLLECT_ERROR_CODES = Object.freeze([...SERVER_COLLECT_ERROR_CODE_VALUES])
+
 /** 本域（设备端）稳定码（沿用旧插件白名单 + 路由层新增）。 */
 const LOCAL_ERROR_CODE_VALUES = [
   'GOOGLE_CHROME_MISSING',
@@ -97,6 +121,14 @@ const LOCAL_ERROR_CODE_VALUES = [
   'create_failed_no_task',
   'invalid_target',
   'publish_id_required',
+  // 1130 采集入库（实施单 §2.7）：runs.json 语义损坏与采集编排链稳定码。
+  'XHS_SESSION_EXPIRED',
+  'XHS_CAPTCHA_DETECTED',
+  'XHS_COLLECT_FAILED',
+  'XHS_RUN_STATE_CORRUPT',
+  'XHS_TOOL_UNAVAILABLE',
+  'XHS_LIST_META_FAILED',
+  'XHS_INGEST_ABORTED',
 ] as const
 
 export const LOCAL_ERROR_CODES = Object.freeze([...LOCAL_ERROR_CODE_VALUES])
@@ -108,8 +140,8 @@ export const STABLE_ERROR_CODES = Object.freeze([
 
 export type StableErrorCode = typeof STABLE_ERROR_CODES[number]
 
-/** 服务端白名单码合集（X4/X5 envelope 投影用；本地收敛判断不用）。 */
-export const SERVER_ERROR_CODES = Object.freeze([...new Set([...SERVER_TASK_ERROR_CODES, ...SERVER_HOTBOARD_ERROR_CODES, ...SERVER_COMMON_ERROR_CODES])])
+/** 服务端白名单码合集（envelope 投影用；本地收敛判断不用）。 */
+export const SERVER_ERROR_CODES = Object.freeze([...new Set([...SERVER_TASK_ERROR_CODES, ...SERVER_HOTBOARD_ERROR_CODES, ...SERVER_COMMON_ERROR_CODES, ...SERVER_COLLECT_ERROR_CODES])])
 
 /** 带稳定码的错误（内部诊断用；只有 code 对外）。 */
 export class XhsError extends Error {

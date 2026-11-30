@@ -6,11 +6,11 @@
 import assert from 'node:assert/strict'
 import { chmod, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { test } from 'node:test'
 import {
   clearLocalCredentials, ensureProfileDir, getAccount, hasStorageState, latestSnapshot,
-  moveProfile, moveStorageState, nextSessionSeq, paths, readAccounts, safeSegment,
+  moveProfile, moveStorageState, nextSessionSeq, paths, readAccounts, readLatestSnapshot, safeSegment,
   saveSnapshot, stateRoot, updateAccount, writeAccounts, STATE_VERSION, type CollectSnapshot,
 } from '../src/state.ts'
 import { mapNote, parsePostedPage, summarizeSnapshot } from '../src/collector.ts'
@@ -254,4 +254,62 @@ test('chmod 不可用时写入不失败（Windows 语义），此处验证 chmod
   await writeAccounts({ version: 1, accounts: {} }, root)
   assert.equal((await stat(file)).mode & 0o777, 0o600)
   await rm(root, { recursive: true, force: true })
+})
+
+// --- 1130 采集入库：快照 v2 / readLatestSnapshot / 账号字段透传 ---
+
+test('saveSnapshot：v1 写 notes-*.json、v2 写 data-*.json；readLatestSnapshot v2 优先、v1 仍可读', async () => {
+  const root = await tempRoot()
+  try {
+    const v1 = { schemaVersion: 1 as const, accountId: 'acc-v', capturedAt: '2026-11-30T01:00:00.000Z', source: 'creator-web' as const, notes: [{ contentId: 'n1', title: '一' }] }
+    const v1Path = await saveSnapshot('acc-v', v1, root)
+    assert.ok(v1Path.endsWith('.json'))
+    const v2 = {
+      schemaVersion: 2 as const,
+      accountId: 'acc-v',
+      capturedAt: '2026-11-30T02:00:00.000Z',
+      source: 'creator-web' as const,
+      notes: [],
+      works: [{ work_id: 'w1', imp_count: 935 }],
+      accountMetrics: [{ day: '2026-11-28', imp_count: 1 }],
+      fansDaily: [{ day: '2026-11-28', fans_count: 72 }],
+      fansProfile: { gender: [{ title: '男性', value: 18, color: null }], age: null, city: null, interest: null },
+    }
+    const v2Path = await saveSnapshot('acc-v', v2, root)
+    assert.ok(basename(v1Path).startsWith('notes-'), 'v1 文件名族 notes-')
+    assert.ok(basename(v2Path).startsWith('data-'), 'v2 文件名族 data-')
+    // v2 优先。
+    const latest = await readLatestSnapshot('acc-v', root)
+    assert.ok(latest !== null && latest.schemaVersion === 2)
+    assert.equal(latest.schemaVersion === 2 ? latest.works[0]?.work_id : null, 'w1')
+    // 只有 v1 时回退可读。
+    const dir = join(root, 'data', 'acc-v')
+    await rm(join(dir, basename(v2Path)))
+    const fallback = await readLatestSnapshot('acc-v', root)
+    assert.ok(fallback !== null && fallback.schemaVersion === 1)
+    // v2 损坏不回退旧份（不伪造）。
+    const v2Again = await saveSnapshot('acc-v', v2, root)
+    await writeFile(join(dir, basename(v2Again)), 'not json', 'utf8')
+    assert.equal(await readLatestSnapshot('acc-v', root), null)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('AccountRecord：redId / fanCount 透传（updateAccount 合并不丢字段）', async () => {
+  const root = await tempRoot()
+  try {
+    await updateAccount('acc-red', { nickname: '阿睿说', redId: '18476222350', fanCount: 72 }, root)
+    const record = await getAccount('acc-red', root)
+    assert.equal(record?.redId, '18476222350')
+    assert.equal(record?.fanCount, 72)
+    // 后续 patch（sessionSeq 推进）不丢新字段。
+    await nextSessionSeq('acc-red', root)
+    const after = await getAccount('acc-red', root)
+    assert.equal(after?.redId, '18476222350')
+    assert.equal(after?.fanCount, 72)
+    assert.equal(after?.sessionSeq, 1)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

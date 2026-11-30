@@ -14,6 +14,11 @@
  * @module
  */
 import { DEFAULT_BROWSER_CLOSE_TIMEOUT_MS, DEFAULT_LAUNCH_TIMEOUT_MS, browserCloseTimeoutMessage, closeContext, launchChrome, launchWithTimeout, type ChromeFactory } from './chrome.ts'
+import {
+  ANALYZE_PAGE_SIZE, filterInRange, mapAnalyzeWork, parseAccountBase, parseAnalyzeListPage, parseFansOverall,
+  parseFansPortrait, requireBusinessOk, ParseCollectError, WORK_PUBLISH_SINCE_MS,
+  type AccountMetricDailyRow, type FansDailyRow, type FansProfilePayload,
+} from './parse.ts'
 import { detectCaptcha, type XhsBrowserContext, type XhsPage, type BrowserCloseBudget } from './session.ts'
 import { ensureProfileDir, saveSnapshot, stateRoot, updateAccount, type SnapshotNote } from './state.ts'
 
@@ -21,6 +26,15 @@ import { ensureProfileDir, saveSnapshot, stateRoot, updateAccount, type Snapshot
 export const NOTE_MANAGER_URL = 'https://creator.xiaohongshu.com/new/note-manager'
 /** posted 分页接口路径（页面内签名 fetch）。 */
 export const POSTED_PATH = '/api/galaxy/v2/creator/note/user/posted'
+
+/** 内容分析笔记列表（数据中心作品主源；服务端分页）。 */
+export const ANALYZE_LIST_PATH = '/api/galaxy/creator/datacenter/note/analyze/list'
+/** 账号概览核心（7 日 / 30 日汇总 + 按日序列）。 */
+export const ACCOUNT_BASE_PATH = '/api/galaxy/v2/creator/datacenter/account/base'
+/** 粉丝总览（总数 / 新增 / 流失 按日）。 */
+export const FANS_OVERALL_PATH = '/api/galaxy/creator/data/fans/overall_new'
+/** 粉丝画像（性别 / 年龄 / 城市 / 兴趣）。 */
+export const FANS_PORTRAIT_PATH = '/api/galaxy/creator/data/fans_portrait_new'
 
 /** 单次采集页数上限（触达且还有下一页时 truncated 置位，绝不静默截断）。 */
 export const DEFAULT_MAX_PAGES = 30
@@ -305,6 +319,338 @@ export async function collectNotes(options: {
     const snapshotPath = await saveSnapshot(accountId, snapshot, root)
     await updateAccount(accountId, { lastCollectedAt: snapshot.capturedAt }, root)
     return { pagesDone, notesTotal: notes.length, truncated, snapshotPath, summary: summarizeSnapshot(snapshot) }
+  } finally {
+    if (context !== null) await closeTimeout(context)
+  }
+}
+
+// ---- 数据中心采集（1130 采集入库；实施单 A2 collector.ts）----
+
+/** 页面内签名 fetch + JSON 解析 + R11 业务码判定的组合结果。 */
+type SignedJson = unknown
+
+/**
+ * 页面内签名 fetch 单个接口并解析（R11）：签名函数缺失 → COLLECT_FAILED
+ * （fail-loud）；响应非 JSON → SESSION_EXPIRED（creator 对失效会话返回非 JSON
+ * 登录页）；`success === true && code === 0` 为成功、`code === -1` →
+ * SESSION_EXPIRED、其他非零 → COLLECT_FAILED。path 含 query（由调用方拼接）。
+ * @param page - the creator-center page.
+ * @param path - API path with query string.
+ * @returns the parsed business payload.
+ * @throws {CollectError} 稳定码见上。
+ */
+export async function signedFetchJson(page: XhsPage, path: string): Promise<SignedJson> {
+  const text = await page.evaluate(signedFetchInPage, path)
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    throw new CollectError('SESSION_EXPIRED', 'response is not JSON')
+  }
+  if (raw === null || typeof raw !== 'object') throw new CollectError('COLLECT_FAILED', 'response is not an object')
+  if ((raw as Record<string, unknown>)['__no_sign__'] === true) {
+    throw new CollectError('COLLECT_FAILED', 'sign function _webmsxyw unavailable')
+  }
+  // parse 层的 ParseCollectError 归一为 CollectError：同一 SESSION_EXPIRED 语义
+  // （非 JSON 与 code=-1）必须同走 collector 的过期收尾链路（部分成果保留），
+  // 绝不让业务码路径绕过 SessionExpiredError 的挂载。
+  try {
+    requireBusinessOk(raw as Record<string, unknown>)
+  } catch (error) {
+    if (error instanceof ParseCollectError) throw new CollectError(error.code, error.message)
+    throw error
+  }
+  return raw
+}
+
+/** 会话中途失效时挂载的部分成果（过期收尾入库保留；listComplete 强制 false）。 */
+export interface PartialAccountData {
+  works: Array<{ work_id: string } & Record<string, unknown>>
+  total: number | null
+  pagesDone: number
+  outOfRangeCount: number
+  missingPublishTimeCount: number
+}
+
+/** 会话失效（确定性证据；采集立即中止，部分成果挂错误带出）。 */
+export class SessionExpiredError extends CollectError {
+  /** 已采集的部分成果（范围内已过滤）。 */
+  readonly partial: PartialAccountData
+
+  constructor(partial: PartialAccountData, message?: string) {
+    super('SESSION_EXPIRED', message ?? 'session expired')
+    this.name = 'SessionExpiredError'
+    this.partial = partial
+  }
+}
+
+/** 数据中心作品列表采集的翻页选项。 */
+export interface AnalyzeCollectOptions {
+  /** 单页大小（缺省 {@linkcode ANALYZE_PAGE_SIZE}；接口拒绝时经配置退 20）。 */
+  pageSize?: number | undefined
+  /** 页数上限（缺省 {@linkcode DEFAULT_MAX_PAGES}）。 */
+  maxPages?: number | undefined
+  /** 翻页间隔毫秒（缺省 {@linkcode PAGE_INTERVAL_MS}）。 */
+  pageIntervalMs?: number | undefined
+  /** 等待接缝（测试注入零等待）。 */
+  sleepFn?: ((ms: number) => Promise<void>) | undefined
+  onProgress?: ((info: { pagesDone: number; worksTotal: number; total: number | null }) => void) | null
+  signal?: AbortSignal | undefined
+}
+
+/** collectAnalyzeListOn 的结果（works 为范围过滤后的入库载荷）。 */
+export interface AnalyzeListCollection {
+  works: Array<{ work_id: string } & Record<string, unknown>>
+  total: number | null
+  pagesDone: number
+  truncated: boolean
+  outOfRangeCount: number
+  missingPublishTimeCount: number
+}
+
+/**
+ * 内容分析笔记列表采集（R9/R10）：`analyze/list?post_begin_time=<范围起点毫秒>
+ * &type=0&page_size=<N>&page_num=<从 1 起>` 翻页，本地按 `post_time` 范围防御性
+ * 过滤；跨页按 work_id 去重；`page_num × page_size >= total` 或本页为空终止；
+ * 触达页数上限且 total 未覆盖 → truncated=true。翻页间隔 ≥1s，间隔后查验证码。
+ * @param page - the creator-center page（签名函数已就绪）.
+ * @param options - pageSize/maxPages/interval/progress/signal.
+ * @returns the collection（含两个范围计数）.
+ * @throws {CollectError} 采集链路上的稳定失败。
+ * @throws {SessionExpiredError} 会话中途失效（partial 挂已采集成果）。
+ */
+export async function collectAnalyzeListOn(page: XhsPage, options: AnalyzeCollectOptions = {}): Promise<AnalyzeListCollection> {
+  const pageSize = options.pageSize ?? ANALYZE_PAGE_SIZE
+  const maxPages = options.maxPages ?? DEFAULT_MAX_PAGES
+  const pageIntervalMs = options.pageIntervalMs ?? PAGE_INTERVAL_MS
+  const sleepFn = options.sleepFn ?? sleep
+  const signal = options.signal
+  const aborted = (): boolean => signal?.aborted === true
+  const collected: Array<{ work_id: string } & Record<string, unknown>> = []
+  const seen = new Set<string>()
+  let total: number | null = null
+  let pagesDone = 0
+  let truncated = false
+  let outOfRangeCount = 0
+  let missingPublishTimeCount = 0
+  for (let pageNum = 1; ; pageNum += 1) {
+    if (aborted()) throw new CollectError('COLLECT_FAILED', 'collect_aborted')
+    if (pagesDone >= maxPages) {
+      truncated = true
+      break
+    }
+    const path = `${ANALYZE_LIST_PATH}?post_begin_time=${String(WORK_PUBLISH_SINCE_MS)}&type=0&page_size=${String(pageSize)}&page_num=${String(pageNum)}`
+    let raw: SignedJson
+    try {
+      raw = await signedFetchJson(page, path)
+    } catch (error) {
+      if (error instanceof CollectError && error.code === 'SESSION_EXPIRED') {
+        const filtered = filterInRange(collected)
+        throw new SessionExpiredError({
+          works: filtered.kept,
+          total,
+          pagesDone,
+          outOfRangeCount: outOfRangeCount + filtered.outOfRangeCount,
+          missingPublishTimeCount: missingPublishTimeCount + filtered.missingPublishTimeCount,
+        })
+      }
+      throw error
+    }
+    const parsed = parseAnalyzeListPage(raw, { pageNum, pageSize })
+    total = parsed.total
+    pagesDone += 1
+    for (const row of parsed.works) {
+      const payload = mapAnalyzeWork(row)
+      if (payload === null || seen.has(payload.work_id)) continue
+      seen.add(payload.work_id)
+      collected.push(payload)
+    }
+    options.onProgress?.({ pagesDone, worksTotal: collected.length, total })
+    // R10 终止：本页为空，或 total 已覆盖（nextPage null）。
+    if (parsed.works.length === 0 || parsed.nextPage === null) break
+    await sleepFn(pageIntervalMs)
+    if (await detectCaptcha(page)) throw new CollectError('CAPTCHA_DETECTED', 'captcha detected')
+  }
+  if (aborted()) throw new CollectError('COLLECT_FAILED', 'collect_aborted')
+  const filtered = filterInRange(collected)
+  return {
+    works: filtered.kept,
+    total,
+    pagesDone,
+    truncated,
+    outOfRangeCount: outOfRangeCount + filtered.outOfRangeCount,
+    missingPublishTimeCount: missingPublishTimeCount + filtered.missingPublishTimeCount,
+  }
+}
+
+/** 账号概览按日序列采集（R1–R4）。 */
+export async function collectAccountBaseOn(page: XhsPage): Promise<{ metrics: AccountMetricDailyRow[] }> {
+  const raw = await signedFetchJson(page, ACCOUNT_BASE_PATH)
+  return parseAccountBase(raw)
+}
+
+/** 粉丝总览日度采集（daily + summary；summary.fanCount 供 account_save）。 */
+export async function collectFansOverallOn(page: XhsPage): Promise<{ daily: FansDailyRow[]; summary: { fanCount: number | null; rise: number | null; loss: number | null } | null }> {
+  const raw = await signedFetchJson(page, FANS_OVERALL_PATH)
+  return parseFansOverall(raw)
+}
+
+/** 粉丝画像采集（丢 set_*；四类全缺为 null）。 */
+export async function collectFansPortraitOn(page: XhsPage): Promise<FansProfilePayload | null> {
+  const raw = await signedFetchJson(page, FANS_PORTRAIT_PATH)
+  return parseFansPortrait(raw)
+}
+
+/** 数据中心采集的汇总结果（works 已范围过滤；日度与画像为载荷投影）。 */
+export interface CollectedAccountData {
+  works: Array<{ work_id: string } & Record<string, unknown>>
+  total: number | null
+  pagesDone: number
+  truncated: boolean
+  outOfRangeCount: number
+  missingPublishTimeCount: number
+  accountMetrics: AccountMetricDailyRow[]
+  fansDaily: FansDailyRow[]
+  fansSummary: { fanCount: number | null; rise: number | null; loss: number | null } | null
+  fansProfile: FansProfilePayload | null
+}
+
+/**
+ * 已打开页面上的数据中心采集（顺序：作品列表 → 账号日度 → 粉丝日度 → 粉丝
+ * 画像）。作品列表会话失效时抛 {@linkcode SessionExpiredError}（部分成果带出）；
+ * 三个日度/画像接口失败直接抛（无部分成果语义）。
+ * @param page - the creator-center page（签名函数已就绪）.
+ * @param options - 列表翻页选项 + 进度回调.
+ * @returns the collected data.
+ */
+export async function collectAccountDataOn(page: XhsPage, options: Omit<AnalyzeCollectOptions, 'onProgress'> & {
+  onProgress?: ((info: { phase: string; detail?: Record<string, unknown> }) => void) | null
+} = {}): Promise<CollectedAccountData> {
+  const emit = options.onProgress ?? null
+  emit?.({ phase: 'list' })
+  const list = await collectAnalyzeListOn(page, {
+    ...(options.pageSize !== undefined ? { pageSize: options.pageSize } : {}),
+    ...(options.maxPages !== undefined ? { maxPages: options.maxPages } : {}),
+    ...(options.pageIntervalMs !== undefined ? { pageIntervalMs: options.pageIntervalMs } : {}),
+    ...(options.sleepFn !== undefined ? { sleepFn: options.sleepFn } : {}),
+    ...(options.signal !== undefined ? { signal: options.signal } : {}),
+    onProgress: info => { emit?.({ phase: 'list', detail: info }) },
+  })
+  emit?.({ phase: 'list_done', detail: { pagesDone: list.pagesDone, worksTotal: list.works.length, truncated: list.truncated } })
+  emit?.({ phase: 'daily' })
+  const accountBase = await collectAccountBaseOn(page)
+  const fansOverall = await collectFansOverallOn(page)
+  emit?.({ phase: 'daily_done', detail: { accountMetrics: accountBase.metrics.length, fansDaily: fansOverall.daily.length } })
+  let fansProfile: FansProfilePayload | null = null
+  try {
+    fansProfile = await collectFansPortraitOn(page)
+  } catch (error) {
+    // 画像接口本次取不到只记缺口，不阻塞采集（服务端 fansProfile 段省略）。
+    if (!(error instanceof CollectError)) throw error
+    emit?.({ phase: 'fans_profile_failed', detail: { reason: error.code } })
+  }
+  return {
+    works: list.works,
+    total: list.total,
+    pagesDone: list.pagesDone,
+    truncated: list.truncated,
+    outOfRangeCount: list.outOfRangeCount,
+    missingPublishTimeCount: list.missingPublishTimeCount,
+    accountMetrics: accountBase.metrics,
+    fansDaily: fansOverall.daily,
+    fansSummary: fansOverall.summary,
+    fansProfile,
+  }
+}
+
+/** collectAccountData（无头入口）的结果。 */
+export interface CollectAccountDataResult {
+  pagesDone: number
+  worksTotal: number
+  truncated: boolean
+  snapshotPath: string
+}
+
+/**
+ * 数据中心采集无头入口（与 collectNotes 同骨架）：无头复用该账号持久 Profile →
+ * 打开笔记管理页（签名 JS 加载）→ 会话/验证码判定 → 签名等待 → 数据中心四接口
+ * 采集 → 落快照 v2（notes 恒空数组）→ 回写最近采集时间与粉丝总数。Profile 互斥
+ * 由调用方持有；Chrome 启动受 `launchTimeoutMs` 预算。
+ * @param options - accountId/root/chrome factory/翻页选项/进度/signal/预算。
+ * @returns the collection result（含快照路径）。
+ * @throws {CollectError} 采集链路上的稳定失败。
+ */
+export async function collectAccountData(options: {
+  accountId: string
+  root?: string
+  pageSize?: number
+  maxPages?: number
+  pageIntervalMs?: number
+  chromeFactory?: ChromeFactory | undefined
+  sleepFn?: ((ms: number) => Promise<void>) | undefined
+  onProgress?: ((info: { phase: string; detail?: Record<string, unknown> }) => void) | null
+  signal?: AbortSignal | undefined
+  launchTimeoutMs?: number | undefined
+  trackCleanup?: ((promise: Promise<void>) => void) | undefined
+} & BrowserCloseBudget): Promise<CollectAccountDataResult> {
+  const root = options.root ?? stateRoot()
+  const accountId = options.accountId
+  const signal = options.signal
+  if (accountId === '') throw new CollectError('COLLECT_FAILED', 'accountId required')
+  const profileDir = await ensureProfileDir(accountId, root)
+  const chromeFactory = options.chromeFactory ?? launchChrome
+  let context: XhsBrowserContext | null = null
+  const closeTimeoutMs = options.browserCloseTimeoutMs ?? DEFAULT_BROWSER_CLOSE_TIMEOUT_MS
+  const closeTimeout = (target: { close(): Promise<void> }): Promise<void> => closeContext(target, closeTimeoutMs, () => {
+    options.onBrowserCloseTimeout?.(browserCloseTimeoutMessage(accountId))
+  })
+  const aborted = (): boolean => signal?.aborted === true
+  try {
+    if (aborted()) throw new CollectError('COLLECT_FAILED', 'collect_aborted')
+    ;({ context } = await launchWithTimeout(() => chromeFactory({ headless: true, profileDir }), options.launchTimeoutMs ?? DEFAULT_LAUNCH_TIMEOUT_MS, result => {
+      const cleanup = closeTimeout(result.context).catch(() => undefined)
+      options.trackCleanup?.(cleanup)
+      return cleanup
+    }))
+    const page: XhsPage = context.pages()[0] ?? await context.newPage()
+    await page.goto(NOTE_MANAGER_URL, { waitUntil: 'domcontentloaded', timeout: OPEN_TIMEOUT_MS })
+    const loginBoxVisible = await page.isVisible('div[class*="login-box"]').catch(() => false)
+    if (String(page.url()).includes('/login') || loginBoxVisible) {
+      throw new CollectError('SESSION_EXPIRED', 'login page detected')
+    }
+    try {
+      await page.waitForFunction(() => typeof (globalThis as { _webmsxyw?: unknown })['_webmsxyw'] === 'function', { timeout: SIGN_WAIT_TIMEOUT_MS })
+    } catch {
+      if (await detectCaptcha(page)) throw new CollectError('CAPTCHA_DETECTED', 'captcha detected')
+      throw new CollectError('COLLECT_FAILED', 'sign function _webmsxyw unavailable')
+    }
+    const data = await collectAccountDataOn(page, {
+      ...(options.pageSize !== undefined ? { pageSize: options.pageSize } : {}),
+      ...(options.maxPages !== undefined ? { maxPages: options.maxPages } : {}),
+      ...(options.pageIntervalMs !== undefined ? { pageIntervalMs: options.pageIntervalMs } : {}),
+      ...(options.sleepFn !== undefined ? { sleepFn: options.sleepFn } : {}),
+      ...(options.signal !== undefined ? { signal: options.signal } : {}),
+      ...(options.onProgress !== undefined && options.onProgress !== null ? { onProgress: options.onProgress } : {}),
+    })
+    if (aborted()) throw new CollectError('COLLECT_FAILED', 'collect_aborted')
+    const snapshot = {
+      schemaVersion: 2 as const,
+      accountId,
+      capturedAt: new Date().toISOString(),
+      source: 'creator-web' as const,
+      notes: [] as SnapshotNote[],
+      works: data.works,
+      accountMetrics: data.accountMetrics,
+      fansDaily: data.fansDaily,
+      fansProfile: data.fansProfile,
+      ...(data.truncated ? { truncated: true as const } : {}),
+    }
+    const snapshotPath = await saveSnapshot(accountId, snapshot, root)
+    await updateAccount(accountId, {
+      lastCollectedAt: snapshot.capturedAt,
+      ...(data.fansSummary !== null && data.fansSummary.fanCount !== null ? { fanCount: data.fansSummary.fanCount } : {}),
+    }, root)
+    return { pagesDone: data.pagesDone, worksTotal: data.works.length, truncated: data.truncated, snapshotPath }
   } finally {
     if (context !== null) await closeTimeout(context)
   }

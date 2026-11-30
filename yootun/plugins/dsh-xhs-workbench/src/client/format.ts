@@ -79,6 +79,13 @@ const REASON_KEYS: Readonly<Record<StableErrorCode, XhsLocaleKey>> = {
   'create_failed_no_task': 'reason.create_failed_no_task',
   'invalid_target': 'reason.invalid_target',
   'publish_id_required': 'reason.publish_id_required',
+  'XHS_SESSION_EXPIRED': 'reason.XHS_SESSION_EXPIRED',
+  'XHS_CAPTCHA_DETECTED': 'reason.XHS_CAPTCHA_DETECTED',
+  'XHS_COLLECT_FAILED': 'reason.XHS_COLLECT_FAILED',
+  'XHS_RUN_STATE_CORRUPT': 'reason.XHS_RUN_STATE_CORRUPT',
+  'XHS_TOOL_UNAVAILABLE': 'reason.XHS_TOOL_UNAVAILABLE',
+  'XHS_LIST_META_FAILED': 'reason.XHS_LIST_META_FAILED',
+  'XHS_INGEST_ABORTED': 'reason.XHS_INGEST_ABORTED',
 } satisfies Readonly<Record<StableErrorCode, XhsLocaleKey>>
 
 /** 路由层拒绝 reason → 文案键（kit 路由字面量，不进稳定码白名单；对 ROUTE_REFUSAL_REASONS 类型穷尽的显式分支）。 */

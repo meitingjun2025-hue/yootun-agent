@@ -10,11 +10,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { ACTION_SCHEMAS, MAX_BODY_BYTES, createRouteHandler, permitted, validateActionArgs } from '../src/route.ts'
+import { ACTION_SCHEMAS, ACTION_TOOL_MAP, MAX_BODY_BYTES, createRouteHandler, permitted, validateActionArgs } from '../src/route.ts'
 import { LOCAL_ERROR_CODES, STABLE_ERROR_CODES, XhsError, safeCode } from '../src/errors.ts'
 import { disposeHostTasks } from '../src/lifecycle.ts'
 import { buildRouteHandlers, createXhsHostDeps, type XhsHostDeps } from '../src/handlers.ts'
 import { writeAccounts } from '../src/state.ts'
+import { readRuns, updateRun } from '../src/runs.ts'
+import { WORK_PUBLISH_SINCE_ISO } from '../src/parse.ts'
+import { CollectError } from '../src/collector.ts'
 import { Config } from '../src/index.ts'
 import { createFakeChrome, createFakeWorkbench, postedPage, sessionCookie, userInfoPayload } from './fakes.ts'
 
@@ -58,17 +61,74 @@ function fakeReq(body: unknown, headers: Record<string, unknown> = {}, remote = 
 async function testDeps(root: string, options: {
   factory?: (state: import('./fakes.ts').FakeCreatorState) => import('../src/chrome.ts').ChromeFactory
   workbench?: ReturnType<typeof createFakeWorkbench>['face']
+  probeFn?: import('../src/runner.ts').RunnerDeps['probeFn']
+  collectFn?: import('../src/runner.ts').RunnerDeps['collectFn']
 } = {}): Promise<{ deps: XhsHostDeps; state: import('./fakes.ts').FakeCreatorState }> {
   const fake = createFakeChrome()
+  // 默认 Workbench 脚本：采集入库链（run_start 等）应答；未消费的尾部按 {} 应答。
+  const defaultWorkbench = createFakeWorkbench({ outcomes: ingestOutcomes() }).face
   const deps = createXhsHostDeps({
     root,
-    workbench: options.workbench ?? createFakeWorkbench().face,
+    workbench: options.workbench ?? defaultWorkbench,
     browserStatusFn: async () => ({ chromeAvailable: true, driverAvailable: true, platform: 'linux' }),
     logger: { warn: () => undefined },
     chromeFactory: options.factory === undefined ? fake.factory : options.factory(fake.state),
+    ...(options.probeFn !== undefined ? { probeFn: options.probeFn } : {}),
+    ...(options.collectFn !== undefined ? { collectFn: options.collectFn } : {}),
   })
   deps.loginTimeoutMs = 80
   return { deps, state: fake.state }
+}
+
+// --- 采集入库测试夹具（1130 第 2 单）---
+
+/** ok 探测接缝（runner 跳过真实 probeSession）。 */
+function okProbeFn(accountId = 'acc-1'): NonNullable<import('../src/runner.ts').RunnerDeps['probeFn']> {
+  return async () => ({ status: 'ok' as const, reason: null, profile: { accountId, nickname: '昵称甲', avatar: null } })
+}
+
+/** 固定成果（fakeCollectFn 与直接消费方共用）。 */
+const FIXED_COLLECT_DATA: import('../src/collector.ts').CollectedAccountData = {
+  works: [{ work_id: 'w1', title: '一', url: 'https://www.xiaohongshu.com/explore/w1', publish_time: '2026-06-15T00:00:00.000Z', imp_count: 10, view_count: 5 }],
+  total: 1,
+  pagesDone: 1,
+  truncated: false,
+  outOfRangeCount: 0,
+  missingPublishTimeCount: 0,
+  accountMetrics: [],
+  fansDaily: [],
+  fansSummary: null,
+  fansProfile: null,
+}
+
+/** 固定成果的数据中心采集接缝。 */
+function fakeCollectFn(data: Partial<import('../src/collector.ts').CollectedAccountData> = {}): NonNullable<import('../src/runner.ts').RunnerDeps['collectFn']> {
+  return async () => ({
+    works: [{ work_id: 'w1', title: '一', url: 'https://www.xiaohongshu.com/explore/w1', publish_time: '2026-06-15T00:00:00.000Z', imp_count: 10, view_count: 5 }],
+    total: 1,
+    pagesDone: 1,
+    truncated: false,
+    outOfRangeCount: 0,
+    missingPublishTimeCount: 0,
+    accountMetrics: [],
+    fansDaily: [],
+    fansSummary: null,
+    fansProfile: null,
+    ...data,
+  })
+}
+
+/** 采集入库链的假 Workbench 应答脚本（run_start → meta → batch → daily → finish）。 */
+function ingestOutcomes(runId = 'run-x'): Array<{ structuredContent?: unknown }> {
+  return [
+    { structuredContent: {} }, // account_save（探测后自愈）
+    { structuredContent: {} }, // run_start
+    { structuredContent: { run: { run_id: runId, status: 'running' } } },
+    { structuredContent: { run: { run_id: runId } } }, // set_list_meta
+    { structuredContent: { run: { run_id: runId }, batch: { batch_no: 1, status: 'completed', succeeded_work_ids: ['w1'], failed_work_ids: [] }, replayed: false } },
+    { structuredContent: { run: { run_id: runId }, accountMetricsAccepted: 0, fansDailyAccepted: 0, fansProfileWritten: false } },
+    { structuredContent: { run: { run_id: runId, status: 'completed' }, settlement: { not_in_list_marked: 0, fan_count: null } } },
+  ]
 }
 
 // --- 路由 schema 层 ---
@@ -92,10 +152,10 @@ test('稳定码集合无重复元素（本地码表与去重后的全集）', ()
   assert.equal(new Set(STABLE_ERROR_CODES).size, STABLE_ERROR_CODES.length)
 })
 
-test('action allowlist：白名单 30 项且全部有 schema（含 collect.cancel，XH1）', () => {
+test('action allowlist：白名单 31 项且全部有 schema（含 collect.cancel 与 collect.running，XH1/1130）', () => {
   const expected = [
     'browser.status', 'accounts.list', 'account.beginLogin', 'account.loginStatus',
-    'account.probe', 'account.removeLocal', 'collect.start', 'collect.status', 'collect.cancel',
+    'account.probe', 'account.removeLocal', 'collect.start', 'collect.status', 'collect.cancel', 'collect.running',
     'task.create', 'task.status', 'task.result', 'task.cancel',
     'hotboard.overview', 'hotboard.noteDetail', 'hotboard.noteTagUpdate', 'hotboard.noteExclude',
     'hotboard.keywords', 'hotboard.keywordSave', 'hotboard.runStart', 'hotboard.runGet',
@@ -421,7 +481,7 @@ test('account.beginLogin：验证码出现收敛 CAPTCHA_DETECTED，绝不绕过
   await rm(root, { recursive: true, force: true })
 })
 
-test('account.probe：ok 回写账号状态并刷新 storage_state 备份', async () => {
+test('account.probe：ok 回写账号状态并刷新 storage_state 备份（上报 reported）', async () => {
   const root = await tempRoot()
   await writeAccounts({ version: 1, accounts: { 'acc-1': { accountId: 'acc-1', sessionStatus: 'unknown' } } }, root)
   await mkdir(join(root, 'storage-state'), { recursive: true })
@@ -433,11 +493,14 @@ test('account.probe：ok 回写账号状态并刷新 storage_state 备份', asyn
   const payload = await handlers['account.probe']!({ accountId: 'acc-1' }) as Record<string, unknown>
   assert.equal(payload.status, 'ready')
   assert.equal(payload.sessionStatus, 'ok')
+  // 1130 起探测结论上报（session_status_report；seq 单调）。
+  assert.equal(payload.reported, true)
   const record = JSON.parse(await readFile(join(root, 'accounts.json'), 'utf8')) as { accounts: Record<string, { sessionStatus: string; sessionSeq: number }> }
   const savedRow = record.accounts['acc-1']
   assert.ok(savedRow !== undefined, 'acc-1 已落盘')
   assert.equal(savedRow.sessionStatus, 'ok')
-  assert.equal(savedRow.sessionSeq, 1)
+  // 探测写 seq 1，结论上报再递增一次 → 2。
+  assert.equal(savedRow.sessionSeq, 2)
   await rm(root, { recursive: true, force: true })
 })
 
@@ -504,13 +567,14 @@ test('account.removeLocal：锁占用即拒绝（PROFILE_BUSY），不删除任�
   await rm(root, { recursive: true, force: true })
 })
 
-test('collect.start：单页采集完成、快照落盘、摘要聚合', async () => {
+test('collect.start：采集入库完成、快照 v2 落盘、result 投影 runId', async () => {
   const root = await tempRoot()
-  const { deps, state } = await testDeps(root)
+  const fake = createFakeWorkbench({ outcomes: ingestOutcomes('run-collect-1') })
+  // 日度段非空（ingest_daily 真实发生，与应答脚本序列对齐）。
+  const { deps } = await testDeps(root, { workbench: fake.face, probeFn: okProbeFn('acc-1'), collectFn: fakeCollectFn({ accountMetrics: [{ day: '2026-11-28', imp_count: 1 }], fansDaily: [{ day: '2026-11-28', fans_count: 72 }] }) })
+  await mkdir(join(root, 'storage-state'), { recursive: true })
+  await writeFile(join(root, 'storage-state', 'acc-1.json'), '{"cookies":[]}\n', { mode: 0o600 })
   const handlers = buildRouteHandlers(deps)
-  // 驱动假页面：两页响应（第 1 页 1 条 + 下一页；第 2 页空终止），先于 start 注入。
-  state.postedResponses.push(postedPage([{ id: 'n1', display_title: '一', view_count: 5, likes: 1, collected_count: 0, comments_count: 0, shared_count: 0, visible_time: 1700000000, type: 'video', images_list: [{ url: 'https://img.example/1.jpg' }] }], 1))
-  state.postedResponses.push(postedPage([], null))
   const payload = await handlers['collect.start']!({ accountId: 'acc-1', idempotencyKey: 'k-collect-1' }) as Record<string, unknown>
   assert.equal(payload.status, 'started')
   assert.equal((payload.collect as Record<string, unknown>).collectStatus, 'running')
@@ -519,10 +583,31 @@ test('collect.start：单页采集完成、快照落盘、摘要聚合', async (
   const collect = status.collect as Record<string, unknown>
   assert.equal(status.status, 'ready')
   assert.equal(collect.collectStatus, 'completed')
-  assert.equal(collect.pagesDone, 2)
   assert.equal(collect.notesTotal, 1)
-  const summary = collect.summary as Record<string, unknown>
-  assert.deepEqual(summary.totals, { plays: 5, likes: 1, collects: 0, comments: 0, shares: 0 })
+  const result = collect.result as Record<string, unknown>
+  assert.equal(result.runId, 'run-collect-1')
+  assert.equal(result.runStatus, 'completed')
+  assert.equal(result.listComplete, true)
+  assert.equal(result.expectedWorkCount, 1)
+  assert.equal(result.publishSince, WORK_PUBLISH_SINCE_ISO)
+  assert.equal(result.remoteSync, 'ok')
+  // §2.8 ingest 明细：批账本 + 成功/失败作品 id 列表（Q3 验收口径）。
+  const ingest = result.ingest as { batchLog: unknown[]; succeededWorkIds: string[]; failedWorkIds: string[] }
+  assert.deepEqual(ingest.succeededWorkIds, ['w1'])
+  assert.deepEqual(ingest.failedWorkIds, [])
+  assert.equal(ingest.batchLog.length, 1)
+  // 快照 v2 落盘（data-*.json；notes 族不写——数据中心入口不采集 posted）。
+  const dataDir = join(root, 'data', 'acc-1')
+  const entries = await readdir(dataDir)
+  assert.equal(entries.filter(name => name.startsWith('data-')).length, 1)
+  assert.equal(entries.filter(name => name.startsWith('notes-')).length, 0)
+  // 远端调用序列（run_start → set_list_meta → ingest_batch → ingest_daily → run_finish）。
+  const toolNames = fake.calls.map(call => call.name)
+  for (const tool of ['workbench_xhs_account_save', 'workbench_xhs_session_status_report', 'workbench_xhs_collect_run_start', 'workbench_xhs_collect_run_set_list_meta', 'workbench_xhs_collect_ingest_batch', 'workbench_xhs_collect_ingest_daily', 'workbench_xhs_collect_run_finish']) {
+    assert.ok(toolNames.includes(tool), `missing ${tool}`)
+  }
+  const startCall = fake.calls.find(call => call.name === 'workbench_xhs_collect_run_set_list_meta')
+  assert.equal((startCall?.args as Record<string, unknown>).publishSince, WORK_PUBLISH_SINCE_ISO, 'publishSince 字面量随 list_meta 上报')
   // 采集完成回写 lastCollectedAt。
   const accounts = await readFile(join(root, 'accounts.json'), 'utf8')
   assert.ok(accounts.includes('"lastCollectedAt"'))
@@ -533,11 +618,11 @@ test('collect.start：单页采集完成、快照落盘、摘要聚合', async (
 
 test('X1 按账号查询：运行中返回该 run；只有终态且在保留期内返回终态 run；无则 collect null', async () => {
   const root = await tempRoot()
-  const { deps, state } = await testDeps(root)
+  // 先完成一次采集：账号索引指向已完成的终态 run（数据中心采集，假 workbench 应答）。
+  const { deps } = await testDeps(root, { probeFn: okProbeFn('acc-x1'), collectFn: fakeCollectFn({ works: [{ work_id: 'w-x1', publish_time: '2026-06-15T00:00:00.000Z' }] }) })
+  await mkdir(join(root, 'storage-state'), { recursive: true })
+  await writeFile(join(root, 'storage-state', 'acc-x1.json'), '{"cookies":[]}\n', { mode: 0o600 })
   const handlers = buildRouteHandlers(deps) as Record<string, (args: Record<string, string>) => Promise<Record<string, unknown>>>
-  // 先完成一次采集：账号索引指向已完成的终态 run。
-  state.postedResponses.push(postedPage([{ id: 'n-x1', display_title: '一', view_count: 1, likes: 0, collected_count: 0, comments_count: 0, shared_count: 0, visible_time: 1700000000, type: 'video', images_list: [] }], 1))
-  state.postedResponses.push(postedPage([], null))
   const started = await handlers['collect.start']!({ accountId: 'acc-x1', idempotencyKey: 'k-x1' })
   assert.equal(started.status, 'started')
   await deps.taskRegistry.awaitSettled()
@@ -571,9 +656,8 @@ test('X2 两者都缺 → collect_id_required；同时给且不一致 → 以 co
 
 test('X3 终态 run 30 分钟后在下一次 collect.start / collect.status 被清理；运行中的不清理', async () => {
   const root = await tempRoot()
-  const { deps, state } = await testDeps(root)
+  const { deps } = await testDeps(root, { probeFn: okProbeFn('acc-x3'), collectFn: fakeCollectFn() })
   const handlers = buildRouteHandlers(deps) as Record<string, (args: Record<string, string>) => Promise<Record<string, unknown>>>
-  state.postedResponses.push(postedPage([], null))
   const started = await handlers['collect.start']!({ accountId: 'acc-x3', idempotencyKey: 'k-x3' })
   const collectId = String(started.collectId)
   await deps.taskRegistry.awaitSettled()
@@ -588,7 +672,6 @@ test('X3 终态 run 30 分钟后在下一次 collect.start / collect.status 被�
   assert.equal(deps.collectIdempotency.has('k-x3'), false, '幂等映射同步清理')
   assert.equal(deps.collectLatestByAccount.has('acc-x3'), false, '账号索引同步清理')
   // 运行中的不清理：再造一个 run（sweep 后幂等映射已清，用新键）。
-  state.postedResponses.push(postedPage([], null))
   const running = await handlers['collect.start']!({ accountId: 'acc-x3', idempotencyKey: 'k-x3b' })
   const runningId = String(running.collectId)
   assert.equal(deps.collectRuns.get(runningId)?.status, 'running')
@@ -598,12 +681,10 @@ test('X3 终态 run 30 分钟后在下一次 collect.start / collect.status 被�
 
 test('X4 同一账号先后两次采集，按账号查询返回后一次', async () => {
   const root = await tempRoot()
-  const { deps, state } = await testDeps(root)
+  const { deps } = await testDeps(root, { probeFn: okProbeFn('acc-x4'), collectFn: fakeCollectFn() })
   const handlers = buildRouteHandlers(deps) as Record<string, (args: Record<string, string>) => Promise<Record<string, unknown>>>
-  state.postedResponses.push(postedPage([], null))
   const first = await handlers['collect.start']!({ accountId: 'acc-x4', idempotencyKey: 'k-x4a' })
   await deps.taskRegistry.awaitSettled()
-  state.postedResponses.push(postedPage([], null))
   const second = await handlers['collect.start']!({ accountId: 'acc-x4', idempotencyKey: 'k-x4b' })
   await deps.taskRegistry.awaitSettled()
   const byAccount = await handlers['collect.status']!({ accountId: 'acc-x4' })
@@ -616,9 +697,8 @@ test('X4 同一账号先后两次采集，按账号查询返回后一次', async
 
 test('X5 dispose 后 collectRuns / collectIdempotency / 账号索引为空', async () => {
   const root = await tempRoot()
-  const { deps, state } = await testDeps(root)
+  const { deps } = await testDeps(root, { probeFn: okProbeFn('acc-x5'), collectFn: fakeCollectFn() })
   const handlers = buildRouteHandlers(deps) as Record<string, (args: Record<string, string>) => Promise<Record<string, unknown>>>
-  state.postedResponses.push(postedPage([], null))
   await handlers['collect.start']!({ accountId: 'acc-x5', idempotencyKey: 'k-x5' })
   await deps.taskRegistry.awaitSettled()
   assert.ok(deps.collectRuns.size > 0)
@@ -662,10 +742,14 @@ test('collect.start：profile 锁占用时同账号操作即拒绝（即时占�
   await rm(root, { recursive: true, force: true })
 })
 
-test('collect.start：会话失效收敛 SESSION_EXPIRED（登录框可见），run 落 failed（XH4：非取消失败不被误判为取消）', async () => {
+test('collect.start：采集期会话失效收敛 SESSION_EXPIRED，run 落 failed（XH4：非取消失败不被误判为取消）', async () => {
   const root = await tempRoot()
-  const { deps, state } = await testDeps(root)
-  state.loginBoxVisible = true
+  const { deps } = await testDeps(root, {
+    probeFn: okProbeFn('acc-1'),
+    collectFn: async () => { throw new CollectError('SESSION_EXPIRED', 'session expired mid-collect') },
+  })
+  await mkdir(join(root, 'storage-state'), { recursive: true })
+  await writeFile(join(root, 'storage-state', 'acc-1.json'), '{"cookies":[]}\n', { mode: 0o600 })
   const handlers = buildRouteHandlers(deps)
   const payload = await handlers['collect.start']!({ accountId: 'acc-1', idempotencyKey: 'k-1' }) as Record<string, unknown>
   await deps.taskRegistry.awaitSettled()
@@ -679,21 +763,16 @@ test('collect.start：会话失效收敛 SESSION_EXPIRED（登录框可见），
 
 test('collect.cancel：运行中取消落 cancelled/collect_cancelled，锁释放，abort 后迟到失败不改写（XH2）', async () => {
   const root = await tempRoot()
-  const fake = createFakeChrome()
-  // 挂起的 Chrome 启动让采集停在 running，给取消留窗口；释放后按会话失效抛
-  // 带码 CollectError——取消判定只认本 run 的 abort，迟到失败不得改判。
-  fake.state.loginBoxVisible = true
+  // 挂起的数据中心采集让 run 停在 running，给取消留窗口；采集期再抛带码
+  // CollectError——取消判定只认本 run 的 abort，迟到失败不得改判。
   const gate = Promise.withResolvers<void>()
-  const deps = createXhsHostDeps({
-    root,
-    workbench: createFakeWorkbench().face,
-    browserStatusFn: async () => ({ chromeAvailable: true, driverAvailable: true, platform: 'linux' }),
-    logger: { warn: () => undefined },
-    chromeFactory: async () => {
-      await gate.promise
-      return { context: fake.context }
-    },
-  })
+  const collectFn: NonNullable<import('../src/runner.ts').RunnerDeps['collectFn']> = async () => {
+    await gate
+    throw new CollectError('SESSION_EXPIRED', 'late failure after cancel')
+  }
+  const { deps } = await testDeps(root, { probeFn: okProbeFn('acc-x'), collectFn })
+  await mkdir(join(root, 'storage-state'), { recursive: true })
+  await writeFile(join(root, 'storage-state', 'acc-x.json'), '{"cookies":[]}\n', { mode: 0o600 })
   const handlers = buildRouteHandlers(deps)
   const started = await handlers['collect.start']!({ accountId: 'acc-x', idempotencyKey: 'k-x1' }) as Record<string, unknown>
   assert.equal(started.status, 'started')
@@ -702,7 +781,7 @@ test('collect.cancel：运行中取消落 cancelled/collect_cancelled，锁释�
   assert.equal(cancel.status, 'ready')
   assert.equal((cancel.collect as Record<string, unknown>).collectStatus, 'cancelled')
   assert.equal((cancel.collect as Record<string, unknown>).error, 'collect_cancelled')
-  // 释放挂起的启动：collectNotes 抛 SESSION_EXPIRED，catch 保持取消终态。
+  // 释放挂起的采集：抛 SESSION_EXPIRED，catch 保持取消终态。
   gate.resolve()
   await deps.taskRegistry.awaitSettled()
   const status = await handlers['collect.status']!({ collectId: String(started.collectId) }) as Record<string, unknown>
@@ -717,20 +796,15 @@ test('collect.cancel：运行中取消落 cancelled/collect_cancelled，锁释�
 
 test('collect.cancel：取消时不写本次快照、不回写最近采集时间（XH2）', async () => {
   const root = await tempRoot()
-  const fake = createFakeChrome()
-  // 会话一直失效且启动挂起：取消后收敛，全程不应有快照落盘。
-  fake.state.loginBoxVisible = true
+  // 采集挂起：取消后收敛，全程不应有任何快照落盘。
   const gate = Promise.withResolvers<void>()
-  const deps = createXhsHostDeps({
-    root,
-    workbench: createFakeWorkbench().face,
-    browserStatusFn: async () => ({ chromeAvailable: true, driverAvailable: true, platform: 'linux' }),
-    logger: { warn: () => undefined },
-    chromeFactory: async () => {
-      await gate.promise
-      return { context: fake.context }
-    },
-  })
+  const collectFn: NonNullable<import('../src/runner.ts').RunnerDeps['collectFn']> = async () => {
+    await gate
+    throw new CollectError('SESSION_EXPIRED', 'late failure after cancel')
+  }
+  const { deps } = await testDeps(root, { probeFn: okProbeFn('acc-snap'), collectFn })
+  await mkdir(join(root, 'storage-state'), { recursive: true })
+  await writeFile(join(root, 'storage-state', 'acc-snap.json'), '{"cookies":[]}\n', { mode: 0o600 })
   const handlers = buildRouteHandlers(deps)
   const started = await handlers['collect.start']!({ accountId: 'acc-snap', idempotencyKey: 'k-s1' }) as Record<string, unknown>
   const cancel = await handlers['collect.cancel']!({ collectId: String(started.collectId) }) as Record<string, unknown>
@@ -740,6 +814,7 @@ test('collect.cancel：取消时不写本次快照、不回写最近采集时间
   const dataDir = join(root, 'data', 'acc-snap')
   const entries = await readdir(dataDir).catch(() => [] as string[])
   assert.equal(entries.filter(name => name.startsWith('notes-')).length, 0, '取消不得写入快照文件')
+  assert.equal(entries.filter(name => name.startsWith('data-')).length, 0, '取消不得写入快照 v2 文件')
   const accountsRaw = await readFile(join(root, 'accounts.json'), 'utf8').catch(() => '')
   assert.equal(accountsRaw.includes('lastCollectedAt'), false, '取消不得回写最近采集时间')
   await rm(root, { recursive: true, force: true })
@@ -747,10 +822,18 @@ test('collect.cancel：取消时不写本次快照、不回写最近采集时间
 
 test('collect.cancel：终态后取消不改写；未知 id 与 collect.status 同口径（XH3）', async () => {
   const root = await tempRoot()
-  const { deps, state } = await testDeps(root)
+  let failing = false
+  const { deps } = await testDeps(root, {
+    probeFn: okProbeFn('acc-1'),
+    collectFn: async () => {
+      if (failing) throw new CollectError('SESSION_EXPIRED', 'collect failed on demand')
+      return { ...FIXED_COLLECT_DATA }
+    },
+  })
+  await mkdir(join(root, 'storage-state'), { recursive: true })
+  await writeFile(join(root, 'storage-state', 'acc-1.json'), '{"cookies":[]}\n', { mode: 0o600 })
   const handlers = buildRouteHandlers(deps)
   // 自然完成：completed 后取消原样返回既有终态，不改写为 cancelled。
-  state.postedResponses.push(postedPage([{ id: 'n1', display_title: '一' }], null))
   const started = await handlers['collect.start']!({ accountId: 'acc-1', idempotencyKey: 'k-c1' }) as Record<string, unknown>
   await deps.taskRegistry.awaitSettled()
   const cancel = await handlers['collect.cancel']!({ collectId: String(started.collectId) }) as Record<string, unknown>
@@ -759,7 +842,7 @@ test('collect.cancel：终态后取消不改写；未知 id 与 collect.status �
   assert.equal(collect.collectStatus, 'completed')
   assert.notEqual(collect.error, 'collect_cancelled')
   // 自然失败：failed 后取消同样不改写。
-  state.loginBoxVisible = true
+  failing = true
   const failedStart = await handlers['collect.start']!({ accountId: 'acc-1', idempotencyKey: 'k-c2' }) as Record<string, unknown>
   await deps.taskRegistry.awaitSettled()
   const failedCancel = await handlers['collect.cancel']!({ collectId: String(failedStart.collectId) }) as Record<string, unknown>
@@ -1200,5 +1283,139 @@ test('projectHotboardWrite：results 行级披露三键截 50，run 只投影 ru
   assert.equal(run.status, 'queued')
   assert.equal('startedAt' in run, false)
   assert.equal('internalDiag' in payload, false)
+  await rm(root, { recursive: true, force: true })
+})
+
+// --- 1130 采集入库（ACTION_TOOL_MAP 对账 / collect.running / 恢复投影 / 登录远端同步）---
+
+test('ACTION_TOOL_MAP 对账：remote 工具名全部在 2.1 清单内且前缀正确（1130 §2.8）', () => {
+  // 2.1 清单（10 个采集入库工具）。
+  const contractTools = new Set([
+    'workbench_xhs_account_save',
+    'workbench_xhs_session_status_report',
+    'workbench_xhs_account_list',
+    'workbench_xhs_collect_run_start',
+    'workbench_xhs_collect_run_set_list_meta',
+    'workbench_xhs_collect_run_heartbeat',
+    'workbench_xhs_collect_ingest_batch',
+    'workbench_xhs_collect_ingest_daily',
+    'workbench_xhs_collect_run_finish',
+    'workbench_xhs_collect_run_get',
+  ])
+  for (const [action, binding] of Object.entries(ACTION_TOOL_MAP)) {
+    if (binding.kind !== 'remote') continue
+    assert.equal(binding.domain, 'xhs', action)
+    assert.ok(binding.tools.length > 0, action)
+    for (const tool of binding.tools) {
+      assert.ok(tool.startsWith('workbench_xhs_'), `${action}: ${tool}`)
+      assert.ok(contractTools.has(tool), `${action}: ${tool} 不在 2.1 清单内`)
+    }
+  }
+  // collect.start 全链 8 工具；collect.cancel/running/removeLocal 纯本地（无 run_cancel 绑定）。
+  const collectStart = ACTION_TOOL_MAP['collect.start']
+  assert.ok(collectStart?.kind === 'remote')
+  assert.equal(collectStart.tools.length, 8)
+  for (const action of ['collect.cancel', 'collect.running', 'account.removeLocal']) {
+    assert.equal(ACTION_TOOL_MAP[action]?.kind, 'local', action)
+  }
+  assert.ok(!JSON.stringify(ACTION_TOOL_MAP).includes('collect_run_cancel'), 'run_cancel 不得出现在任何绑定')
+})
+
+test('collect.running：返回当前运行中的账号列表；无运行时为空', async () => {
+  const root = await tempRoot()
+  const gate = Promise.withResolvers<void>()
+  const collectFn: NonNullable<import('../src/runner.ts').RunnerDeps['collectFn']> = async () => {
+    await gate
+    return { ...FIXED_COLLECT_DATA }
+  }
+  const { deps } = await testDeps(root, { probeFn: okProbeFn('acc-run'), collectFn })
+  await mkdir(join(root, 'storage-state'), { recursive: true })
+  await writeFile(join(root, 'storage-state', 'acc-run.json'), '{"cookies":[]}\n', { mode: 0o600 })
+  const handlers = buildRouteHandlers(deps)
+  const empty = await handlers['collect.running']!({}) as Record<string, unknown>
+  assert.deepEqual(empty.runningAccountIds, [])
+  await handlers['collect.start']!({ accountId: 'acc-run', idempotencyKey: 'k-run' }) as Record<string, unknown>
+  const running = await handlers['collect.running']!({}) as Record<string, unknown>
+  assert.deepEqual(running.runningAccountIds, ['acc-run'])
+  gate.resolve()
+  await deps.taskRegistry.awaitSettled()
+  const done = await handlers['collect.running']!({}) as Record<string, unknown>
+  assert.deepEqual(done.runningAccountIds, [])
+  await rm(root, { recursive: true, force: true })
+})
+
+test('collect.status：进程内存丢失后读 runs.json；interrupted 无 runId 给 recovery_required', async () => {
+  const root = await tempRoot()
+  const { deps } = await testDeps(root)
+  const handlers = buildRouteHandlers(deps)
+  // 直接写一条 interrupted 记录（宿主重启后的恢复形态）。
+  await updateRun(root, 'acc-g2', 'attempt-g2', { status: 'interrupted', runId: null })
+  const payload = await handlers['collect.status']!({ accountId: 'acc-g2' }) as Record<string, unknown>
+  assert.equal(payload.status, 'ready')
+  assert.equal(payload.collect, null)
+  assert.equal(payload.recovery, 'recovery_required')
+  const lastRun = payload.lastRun as Record<string, unknown>
+  assert.equal(lastRun.status, 'interrupted')
+  await rm(root, { recursive: true, force: true })
+})
+
+test('collect.status：远端 run_get 终态同步本地 runs.json 并给 recovery_required；远端失败同样 recovery_required', async () => {
+  const root = await tempRoot()
+  await updateRun(root, 'acc-g3', 'attempt-g3', { status: 'interrupted', runId: 'run-g3' })
+  // 远端终态 → 本地同步。
+  const fakeOk = createFakeWorkbench({ outcomes: [{ structuredContent: { run: { run_id: 'run-g3', status: 'completed' } } }] })
+  const depsOk = createXhsHostDeps({ root, workbench: fakeOk.face, browserStatusFn: async () => ({ chromeAvailable: true, driverAvailable: true, platform: 'linux' }), logger: { warn: () => undefined } })
+  const handlersOk = buildRouteHandlers(depsOk)
+  const synced = await handlersOk['collect.status']!({ accountId: 'acc-g3' }) as Record<string, unknown>
+  assert.equal(synced.recovery, 'recovery_required')
+  assert.equal(synced.remoteStatus, 'completed')
+  assert.equal((await readRuns(root))['attempt-g3']?.status, 'completed', '本地 runs.json 已同步远端终态')
+  // 远端失败 → recovery_required（不伪造本地 running）。
+  await updateRun(root, 'acc-g4', 'attempt-g4', { status: 'interrupted', runId: 'run-g4' })
+  const fakeFail = createFakeWorkbench({ outcomes: [{ throwCode: 'workbench_network_error' }] })
+  const depsFail = createXhsHostDeps({ root, workbench: fakeFail.face, browserStatusFn: async () => ({ chromeAvailable: true, driverAvailable: true, platform: 'linux' }), logger: { warn: () => undefined } })
+  const handlersFail = buildRouteHandlers(depsFail)
+  const failed = await handlersFail['collect.status']!({ accountId: 'acc-g4' }) as Record<string, unknown>
+  assert.equal(failed.recovery, 'recovery_required')
+  assert.equal(failed.remoteStatus, undefined)
+  await rm(root, { recursive: true, force: true })
+})
+
+test('account.beginLogin：登录成功后远端同步 account_save + ok 上报；失败不阻断登录', async () => {
+  const root = await tempRoot()
+  const fake = createFakeWorkbench({ outcomes: [{ structuredContent: {} }, { structuredContent: { applied: true } }] })
+  const { deps, state } = await testDeps(root, { workbench: fake.face })
+  state.url = 'https://creator.xiaohongshu.com/'
+  state.cookies = sessionCookie()
+  state.profileJson = userInfoPayload('acc-login', '登录名', null)
+  const handlers = buildRouteHandlers(deps)
+  const begin = await handlers['account.beginLogin']!({ accountId: 'acc-login' }) as Record<string, unknown>
+  assert.equal(begin.status, 'ready')
+  await deps.taskRegistry.awaitSettled()
+  const status = await handlers['account.loginStatus']!({ loginId: 'acc-login' }) as Record<string, unknown>
+  const login = status.login as Record<string, unknown>
+  assert.equal(login.status, 'ok')
+  assert.equal(login.remoteSync, 'ok', '登录成功后的远端同步成功')
+  const toolNames = fake.calls.map(call => call.name)
+  assert.ok(toolNames.includes('workbench_xhs_account_save'), 'account_save 已调用')
+  assert.ok(toolNames.includes('workbench_xhs_session_status_report'), 'ok 上报已调用')
+  await rm(root, { recursive: true, force: true })
+})
+
+test('account.beginLogin：远端同步失败只记 remoteSync，登录结果仍 ok', async () => {
+  const root = await tempRoot()
+  const fake = createFakeWorkbench({ outcomes: [{ throwCode: 'workbench_network_error' }] })
+  const { deps, state } = await testDeps(root, { workbench: fake.face })
+  state.url = 'https://creator.xiaohongshu.com/'
+  state.cookies = sessionCookie()
+  state.profileJson = userInfoPayload('acc-sync-fail', '登录名', null)
+  const handlers = buildRouteHandlers(deps)
+  await handlers['account.beginLogin']!({ accountId: 'acc-sync-fail' }) as Record<string, unknown>
+  await deps.taskRegistry.awaitSettled()
+  const status = await handlers['account.loginStatus']!({ loginId: 'acc-sync-fail' }) as Record<string, unknown>
+  const login = status.login as Record<string, unknown>
+  assert.equal(login.status, 'ok', '登录结果不被远端同步失败阻断')
+  assert.notEqual(login.remoteSync, 'ok')
+  assert.notEqual(login.remoteSync, null)
   await rm(root, { recursive: true, force: true })
 })

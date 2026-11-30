@@ -1,5 +1,5 @@
 /**
- * 已实现 30 项 action 的 Host 实现（与 route.ts allowlist 同数；依赖注入面 + 处理器表）。登录/采集均为
+ * 已实现 31 项 action 的 Host 实现（与 route.ts allowlist 同数；依赖注入面 + 处理器表）。登录/采集均为
  * 进程内 AbortController 生命周期（dispose 统一 abort + 等待 settle）；profile
  * 互斥按旧口径即时占（登录/采集全程持锁，probe/删除 try 语义立即拒绝）。响应
  * 形状沿用旧路由契约（status: ready/started/created/error），client 半按同形状
@@ -12,15 +12,20 @@ import { DEFAULT_BROWSER_CLOSE_TIMEOUT_MS, DEFAULT_LAUNCH_TIMEOUT_MS } from './c
 import { safeCode, STABLE_ERROR_CODES, type StableErrorCode } from './errors.ts'
 import { createProfileLocks, type ProfileLockRelease } from '@yootun/dsh-workbench-host-kit'
 import { DEFAULT_DISPOSE_BUDGET_MS, createTaskRegistry, type TaskRegistry } from './lifecycle.ts'
-import { CollectError, collectNotes, summarizeSnapshot, type SnapshotSummary } from './collector.ts'
+import { CollectError, summarizeSnapshot, type SnapshotSummary } from './collector.ts'
 import { PublishError, publishDraft } from './publisher.ts'
+import {
+  ensureRemoteAccount, projectResult, reportSessionOk, reportSessionStatus, runCollect,
+  collectOutcomeStatus, type CollectResult, type RunnerDeps,
+} from './runner.ts'
 import {
   isPendingAccountId, loginWithQrCode, probeSession, removeLocalAccount,
   type AccountProfile, type LoginResult, type RemoveLocalResult,
 } from './session.ts'
 import { LOGIN_TIMEOUT_MS } from './session.ts'
-import { latestSnapshot, readAccounts, type SnapshotNote } from './state.ts'
-import type { XhsWorkbenchFace } from './workbench.ts'
+import { latestSnapshot, readAccounts, updateAccount, type SnapshotNote } from './state.ts'
+import { readRuns, recoverInterruptedRuns, removeAccountRuns, updateRun, type RunRecord } from './runs.ts'
+import { createWorkbenchCaller, type XhsWorkbenchFace } from './workbench.ts'
 import type { ActionArgs, ActionHandler, HandlerPayload } from './route.ts'
 
 /** MCP 错误信封 → 受控 reason 白名单（白名单外一律收敛，不透传原文）。 */
@@ -101,6 +106,8 @@ export interface LoginRun {
   nickname: string | null
   avatar: string | null
   error: string | null
+  /** 登录成功后的远端同步结果（'ok' 或稳定码；null = 未同步/未到终态）。 */
+  remoteSync: string | null
   release: ProfileLockRelease
   /** 进入终态的时刻（Date.now()；终态保留 30 分钟的计龄起点）。 */
   settledAt?: number
@@ -110,12 +117,14 @@ export interface LoginRun {
 export interface CollectRun {
   collectId: string
   accountId: string
-  status: 'running' | 'completed' | 'failed' | 'cancelled'
+  status: 'running' | 'completed' | 'partial' | 'failed' | 'cancelled'
   pagesDone: number
   notesTotal: number
   truncated: boolean
   summary: SnapshotSummary | null
   error: string | null
+  /** 编排终态投影（runner.CollectResult；2.8 result 字段来源）。 */
+  result: CollectResult | null
   release: ProfileLockRelease
   /** 进入终态的时刻（Date.now()；2.2 终态保留 30 分钟的计龄起点）。 */
   settledAt?: number
@@ -135,10 +144,16 @@ export interface PublishRun {
 export interface XhsHostDeps {
   root: string
   workbench: XhsWorkbenchFace
+  /** 三参 Workbench 调用通道（createWorkbenchCaller 绑定；runner/编排消费）。 */
+  callTool: (tool: string, args: Record<string, unknown>, signal?: AbortSignal) => Promise<{ structuredContent: unknown; content: unknown }>
   browserStatusFn: () => Promise<BrowserStatus>
   logger: { warn(message: string): void }
   /** Chrome launcher seam（测试注入；undefined = launchChrome 真实实现）。 */
   chromeFactory: ChromeFactory | undefined
+  /** 会话探测接缝（缺省 probeSession；测试注入受控三态）。 */
+  probeFn: typeof probeSession | undefined
+  /** 数据中心采集接缝（缺省 collectAccountDataOn；测试注入固定成果/抛错）。 */
+  collectFn: RunnerDeps['collectFn'] | undefined
   /** 任务登记表：登录/采集/probe/晚 factory 清理等后台 promise 统一登记，dispose 等待。 */
   taskRegistry: TaskRegistry
   /** dispose 开始后 route handler 稳定拒绝新 action（稳定码 plugin_disposing）。 */
@@ -174,6 +189,8 @@ export interface XhsHostDeps {
  * @param options.disposeBudgetMs - dispose wait budget (Config.disposeBudgetMs; defaults to 20000).
  * @param options.browserCloseTimeoutMs - browser close budget (Config.browserCloseTimeoutMs; defaults to 8000).
  * @param options.launchTimeoutMs - Chrome launch budget (Config.launchTimeoutMs; defaults to 60000).
+ * @param options.probeFn - session probe seam (defaults to probeSession).
+ * @param options.collectFn - data-center collect seam (defaults to collectAccountDataOn).
  * @returns the deps bundle.
  */
 export function createXhsHostDeps(options: {
@@ -182,17 +199,22 @@ export function createXhsHostDeps(options: {
   browserStatusFn: () => Promise<BrowserStatus>
   logger: { warn(message: string): void }
   chromeFactory?: ChromeFactory
+  probeFn?: typeof probeSession
+  collectFn?: RunnerDeps['collectFn']
   taskRegistry?: TaskRegistry
   disposeBudgetMs?: number
   browserCloseTimeoutMs?: number
   launchTimeoutMs?: number
 }): XhsHostDeps {
-  return {
+  const deps: XhsHostDeps = {
     root: options.root,
     workbench: options.workbench,
+    callTool: createWorkbenchCaller(options.workbench),
     browserStatusFn: options.browserStatusFn,
     logger: options.logger,
     chromeFactory: options.chromeFactory,
+    probeFn: options.probeFn,
+    collectFn: options.collectFn,
     taskRegistry: options.taskRegistry ?? createTaskRegistry(),
     locks: createProfileLocks(),
     disposing: false,
@@ -209,6 +231,25 @@ export function createXhsHostDeps(options: {
     collectLatestByAccount: new Map(),
     publishRuns: new Map(),
     publishIdempotency: new Map(),
+  }
+  // 启动恢复（G-2）：running → interrupted 落盘；失败只告警不阻断 deps 构建
+  // （collect.status 的恢复投影随后按 runs.json 现状对账）。
+  recoverInterruptedRuns(options.root).catch((error: unknown) => {
+    options.logger.warn(`yootun xhs startup run recovery failed: ${safeCode(error)}`)
+  })
+  return deps
+}
+
+/** Runner 侧依赖（由 Host deps 派生；probe/collect 接缝原样透传）。 */
+function runnerDepsOf(deps: XhsHostDeps): RunnerDeps {
+  return {
+    callTool: deps.callTool,
+    root: deps.root,
+    locks: deps.locks,
+    chromeFactory: deps.chromeFactory,
+    ...(deps.probeFn !== undefined ? { probeFn: deps.probeFn } : {}),
+    ...(deps.collectFn !== undefined ? { collectFn: deps.collectFn } : {}),
+    logger: { warn: (message: string) => { deps.logger.warn(message) } },
   }
 }
 
@@ -245,6 +286,7 @@ function projectLogin(run: LoginRun): Record<string, unknown> {
     nickname: run.nickname,
     avatar: run.avatar,
     reason: run.error,
+    remoteSync: run.remoteSync,
   }
 }
 
@@ -258,6 +300,7 @@ function projectCollect(run: CollectRun): Record<string, unknown> {
     truncated: run.truncated,
     summary: run.summary,
     error: run.error,
+    result: run.result === null ? null : projectResult(run.result),
   }
 }
 
@@ -529,6 +572,33 @@ function sweepCollectRuns(deps: XhsHostDeps, nowMs: number): void {
 }
 
 /**
+ * 登录成功后的远端同步（account_save + ok 上报；顺序冻结：先账号自愈再会话
+ * 上报）。任一失败返回稳定码，不阻断登录结果（调用方只记 remoteSync）。
+ */
+async function syncAccountAfterLogin(deps: XhsHostDeps, accountId: string, profile: AccountProfile | null): Promise<{ ok: boolean; error: string | null }> {
+  const runnerDeps = runnerDepsOf(deps)
+  const saved = await ensureRemoteAccount(runnerDeps, accountId, {})
+  if (!saved.ok) return { ok: false, error: saved.error }
+  // 资料探明后补写展示字段（登录态本地记录已含 nickname/avatar；redId 待采集期
+  // user/info 补齐后由采集链 account_save 透传）。
+  if (profile !== null && (profile.nickname !== null || profile.avatar !== null)) {
+    await updateAccount(accountId, {
+      ...(profile.nickname !== null ? { nickname: profile.nickname } : {}),
+      ...(profile.avatar !== null ? { avatar: profile.avatar } : {}),
+    }, deps.root).catch(() => undefined)
+  }
+  const report = await reportSessionOk(runnerDeps, accountId, {})
+  if (!report.reported) return { ok: false, error: report.error }
+  return { ok: true, error: null }
+}
+
+/** 探测结果上报（ok/expired 确定性结论；unknown 不上报——不猜测；signal 随探测中止）。 */
+async function reportProbeOutcome(deps: XhsHostDeps, accountId: string, sessionStatus: 'ok' | 'expired', signal?: AbortSignal): Promise<{ reported: boolean; error: string | null }> {
+  const report = await reportSessionStatus(runnerDepsOf(deps), accountId, { sessionStatus }, signal)
+  return { reported: report.ok, error: report.error }
+}
+
+/**
  * Build the action handler table (X1+X2: browser/accounts/login/probe/remove/
  * collect). Each handler is wrapped with the disposing guard and the task
  * registry (dispose waits for in-flight actions to settle).
@@ -554,13 +624,25 @@ export function buildRouteHandlers(deps: XhsHostDeps): Record<string, ActionHand
       // 发布窗口投影：存在 running 发布 run 即该账号浏览器窗口仍打开；run 落终态
       // （context close）后标识自然消失，不另起轮询。
       const openAccounts = new Set([...deps.publishRuns.values()].filter(publishRun => publishRun.status === 'running').map(publishRun => publishRun.accountId))
-      const accounts: Array<Record<string, unknown>> = []
+      // 远端账号列表（1130 采集入库起）：失败降级为纯本地（不报错，remoteError 披露）。
+      let remote: Record<string, unknown>[] = []
+      let remoteError: string | null = null
+      try {
+        const payload = await callWorkbench(deps, 'workbench_xhs_account_list', {})
+        remote = Array.isArray(payload.accounts) ? payload.accounts as Record<string, unknown>[] : []
+      } catch (error) {
+        remoteError = safeCode(error)
+        deps.logger.warn(`yootun xhs account_list failed: ${remoteError}`)
+      }
+      const byId = new Map<string, Record<string, unknown>>()
       for (const record of Object.values(local.accounts)) {
         if (record === null || typeof record !== 'object' || typeof record.accountId !== 'string' || record.accountId === '') continue
         const entry: Record<string, unknown> = {
           accountId: record.accountId.slice(0, 128),
           nickname: typeof record.nickname === 'string' && record.nickname !== '' ? record.nickname.slice(0, 256) : null,
           avatar: projectAvatar(record.avatar),
+          redId: typeof record.redId === 'string' && record.redId !== '' ? record.redId.slice(0, 64) : null,
+          fanCount: typeof record.fanCount === 'number' && Number.isFinite(record.fanCount) ? record.fanCount : null,
           sessionStatus: record.sessionStatus ?? 'unknown',
           sessionCheckedAt: record.sessionCheckedAt ?? null,
           lastCollectedAt: record.lastCollectedAt ?? null,
@@ -568,10 +650,40 @@ export function buildRouteHandlers(deps: XhsHostDeps): Record<string, ActionHand
         }
         const summary = await projectSnapshotSummary(deps, record.accountId)
         if (summary !== null) entry.summary = summary
-        accounts.push(entry)
+        byId.set(record.accountId, entry)
       }
-      accounts.sort((a, b) => String(a.accountId).localeCompare(String(b.accountId)))
-      return { status: 'ready', accounts }
+      for (const row of remote) {
+        const accountId = typeof row.account_id === 'string' ? row.account_id.trim().slice(0, 128) : ''
+        if (accountId === '') continue
+        // 远端墓碑行不进可用列表（远端删除残留）。
+        const deleteState = typeof row.delete_state === 'string' ? row.delete_state : 'none'
+        if (deleteState !== '' && deleteState !== 'none') continue
+        const existing = byId.get(accountId)
+        if (existing === undefined) {
+          byId.set(accountId, {
+            accountId,
+            nickname: typeof row.nickname === 'string' && row.nickname !== '' ? row.nickname.slice(0, 256) : null,
+            avatar: projectAvatar(row.avatar),
+            redId: typeof row.red_id === 'string' && row.red_id !== '' ? row.red_id.slice(0, 64) : null,
+            fanCount: typeof row.fan_count === 'number' && Number.isFinite(row.fan_count) ? row.fan_count : null,
+            sessionStatus: typeof row.session_status === 'string' && row.session_status !== '' ? row.session_status : 'unknown',
+            sessionCheckedAt: typeof row.session_checked_at === 'string' && row.session_checked_at !== '' ? row.session_checked_at : null,
+            lastCollectedAt: typeof row.last_collected_at === 'string' && row.last_collected_at !== '' ? row.last_collected_at : null,
+            publishWindowOpen: openAccounts.has(accountId),
+          })
+          continue
+        }
+        // 本地为主：只补本地缺失的远端字段（展示字段与最近采集时间）。
+        existing.nickname = existing.nickname ?? (typeof row.nickname === 'string' && row.nickname !== '' ? row.nickname.slice(0, 256) : null)
+        existing.avatar = existing.avatar ?? projectAvatar(row.avatar)
+        existing.redId = existing.redId ?? (typeof row.red_id === 'string' && row.red_id !== '' ? row.red_id.slice(0, 64) : null)
+        existing.fanCount = existing.fanCount ?? (typeof row.fan_count === 'number' && Number.isFinite(row.fan_count) ? row.fan_count : null)
+        existing.sessionStatus = existing.sessionStatus !== 'unknown' ? existing.sessionStatus : (typeof row.session_status === 'string' && row.session_status !== '' ? row.session_status : 'unknown')
+        existing.sessionCheckedAt = existing.sessionCheckedAt ?? (typeof row.session_checked_at === 'string' && row.session_checked_at !== '' ? row.session_checked_at : null)
+        existing.lastCollectedAt = existing.lastCollectedAt ?? (typeof row.last_collected_at === 'string' && row.last_collected_at !== '' ? row.last_collected_at : null)
+      }
+      const accounts = [...byId.values()].sort((a, b) => String(a.accountId).localeCompare(String(b.accountId)))
+      return { status: 'ready', accounts, ...(remoteError !== null ? { remoteError } : {}) }
     },
 
     'account.beginLogin': async args => {
@@ -589,7 +701,7 @@ export function buildRouteHandlers(deps: XhsHostDeps): Record<string, ActionHand
       // Profile 互斥：重新登录锁显式账号；新增账号锁 pending 键（即时占语义）。
       const release = deps.locks.acquireProfileLock(runKey)
       if (release === null) return { status: 'error', reason: 'PROFILE_BUSY' }
-      const run: LoginRun = { key: runKey, status: 'waiting', accountId: null, nickname: null, avatar: null, error: null, release }
+      const run: LoginRun = { key: runKey, status: 'waiting', accountId: null, nickname: null, avatar: null, error: null, remoteSync: null, release }
       deps.loginRuns.set(runKey, run)
       const controller = new AbortController()
       deps.loginSignals.set(runKey, controller)
@@ -618,6 +730,10 @@ export function buildRouteHandlers(deps: XhsHostDeps): Record<string, ActionHand
             const existing = deps.loginRuns.get(run.accountId)
             if (existing === undefined || existing.status !== 'waiting') deps.loginRuns.set(run.accountId, run)
           }
+          // 登录成功后的远端同步（account_save + ok 上报；失败只记 remoteSync，
+          // 不阻断登录结果；登录 signal 已随 finally 清理，此处不再携带 signal）。
+          const sync = await syncAccountAfterLogin(deps, result.accountId, result.profile ?? null).catch((error: unknown) => ({ ok: false, error: safeCode(error) }))
+          run.remoteSync = sync.ok ? 'ok' : sync.error
         } else {
           run.status = result.status === 'timeout' ? 'timeout' : 'failed'
           run.settledAt = Date.now()
@@ -671,7 +787,10 @@ export function buildRouteHandlers(deps: XhsHostDeps): Record<string, ActionHand
         if (!attempt.acquired) return { status: 'error', reason: 'PROFILE_BUSY' }
         const result = attempt.result
         if (result.status === 'ok' || result.status === 'expired') {
-          return { status: 'ready', accountId, sessionStatus: result.status }
+          // 探测结论上报（1130 采集入库起；失败只记 reportError，不改变探测结果；
+          // signal 随 probe controller——dispose 中止在途上报）。
+          const report = await reportProbeOutcome(deps, accountId, result.status, controller.signal)
+          return { status: 'ready', accountId, sessionStatus: result.status, reported: report.reported, ...(report.error !== null ? { reportError: report.error } : {}) }
         }
         // unknown（浏览器/驱动异常）→ 受控 PROBE_FAILED / 专码，不透出原始异常名。
         return errorPayload(stableOr(result.reason ?? '', 'PROBE_FAILED'))
@@ -688,6 +807,10 @@ export function buildRouteHandlers(deps: XhsHostDeps): Record<string, ActionHand
       const attempt = await deps.locks.tryWithProfileLock(accountId, () => removeLocalAccount({ accountId, root: deps.root }))
       if (!attempt.acquired) return { status: 'error', reason: 'PROFILE_BUSY' }
       const result: RemoveLocalResult = attempt.result
+      // 清理 runs.json 中该账号全部 run 记录（远端账号数据不级联；失败不阻断删除）。
+      await removeAccountRuns(deps.root, accountId).catch((error: unknown) => {
+        deps.logger.warn(`yootun xhs runs.json cleanup failed (${accountId}): ${safeCode(error)}`)
+      })
       // 幂等删除：源不存在也视为已清除（removed 布尔仅反映删除动作执行成功）。
       return { status: 'ready', accountId, removed: { profile: result.cleared.profile !== false, storageState: result.cleared.storageState !== false } }
     },
@@ -696,7 +819,7 @@ export function buildRouteHandlers(deps: XhsHostDeps): Record<string, ActionHand
       const accountId = stringValue(args, 'accountId')
       if (accountId === '') return { status: 'error', reason: 'account_id_required' }
       const idempotencyKey = stringValue(args, 'idempotencyKey')
-      // 幂等键必填：采集是有副作用操作（写本地快照）。
+      // 幂等键必填：采集是有副作用操作（写本地快照 + 远端入库）。
       if (idempotencyKey === '') return { status: 'error', reason: 'idempotency_key_required' }
       // 2.2 入口清理：终态超保留期的 run 连同幂等映射与账号索引一起清。
       sweepCollectRuns(deps, Date.now())
@@ -709,47 +832,51 @@ export function buildRouteHandlers(deps: XhsHostDeps): Record<string, ActionHand
       const release = deps.locks.acquireProfileLock(accountId)
       if (release === null) return { status: 'error', reason: 'PROFILE_BUSY' }
       const collectId = `col-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-      const run: CollectRun = { collectId, accountId, status: 'running', pagesDone: 0, notesTotal: 0, truncated: false, summary: null, error: null, release }
+      const run: CollectRun = { collectId, accountId, status: 'running', pagesDone: 0, notesTotal: 0, truncated: false, summary: null, error: null, result: null, release }
       deps.collectRuns.set(collectId, run)
       deps.collectIdempotency.set(idempotencyKey, collectId)
       // 2.1 按账号查询的最近 run 索引（同一账号新 run 覆盖旧索引）。
       deps.collectLatestByAccount.set(accountId, collectId)
       const controller = new AbortController()
       deps.collectSignals.set(collectId, controller)
-      // 采集是后台长动作：立即返回 started，结果落设备端快照（不入库，Q10）。
-      deps.taskRegistry.track(collectNotes({
+      // 采集是后台长动作：立即返回 started；探测 → 数据中心采集 → 入库 → 快照
+      // v2 在编排（runCollect）内完成，runs.json 全生命周期落盘。
+      deps.taskRegistry.track(runCollect(runnerDepsOf(deps), {
         accountId,
         root: deps.root,
-        chromeFactory: deps.chromeFactory,
+        chromeFactory: deps.chromeFactory ?? undefined,
         signal: controller.signal,
         launchTimeoutMs: deps.launchTimeoutMs,
         browserCloseTimeoutMs: deps.browserCloseTimeoutMs,
-        onBrowserCloseTimeout: message => { deps.logger.warn(message) },
-        trackCleanup: promise => { deps.taskRegistry.track(promise) },
-        onProgress: progress => {
+        taskRegistry: deps.taskRegistry,
+        onProgress: event => {
           if (deps.collectRuns.get(collectId) !== run) return
-          run.pagesDone = Number.isFinite(progress.pagesDone) ? progress.pagesDone : run.pagesDone
-          run.notesTotal = Number.isFinite(progress.notesTotal) ? progress.notesTotal : run.notesTotal
+          // 进度投影：list_done / collected 事件推进 pagesDone / notesTotal。
+          const pages = Number(event.pagesDone)
+          const works = Number(event.worksTotal ?? event.expectedWorkCount)
+          if (Number.isFinite(pages)) run.pagesDone = pages
+          if (Number.isFinite(works)) run.notesTotal = works
         },
       }).then(result => {
-        // 迟到成功不覆盖取消终态（快照检查点之后的极小窗口内 abort 已受理）：
-        // 投影保持 cancelled，不回写已完成摘要。
+        // 迟到成功不覆盖取消终态（终局检查点之后的极小窗口内 abort 已受理）：
+        // 投影保持 cancelled，不回写结果。
         if (controller.signal.aborted === true) {
           run.status = 'cancelled'
           run.settledAt = Date.now()
           run.error = 'collect_cancelled'
           return
         }
-        run.status = 'completed'
+        run.status = collectOutcomeStatus(result)
+        run.result = result
+        run.error = result.reason ?? null
         run.settledAt = Date.now()
-        run.pagesDone = result.pagesDone
-        run.notesTotal = result.notesTotal
-        run.summary = result.summary
-        run.truncated = result.truncated === true
+        if (result.status === 'ready' || result.status === 'session_expired') {
+          run.truncated = result.truncated === true
+          run.notesTotal = result.expectedWorkCount ?? run.notesTotal
+        }
       }).catch((error: unknown) => {
         // 取消终态只认本 run 的 abort 信号：collect.cancel 已直接置 cancelled /
-        // collect_cancelled；abort 后仍抛出的带码 CollectError（如迟到的
-        // SESSION_EXPIRED）不得改判为普通失败（XH4）。非取消失败维持 failed 原码。
+        // collect_cancelled；abort 后仍抛出的带码错误不得改判为普通失败（XH4）。
         if (controller.signal.aborted === true) {
           run.status = 'cancelled'
           run.settledAt = Date.now()
@@ -782,10 +909,61 @@ export function buildRouteHandlers(deps: XhsHostDeps): Record<string, ActionHand
         if (run === undefined) return { status: 'error', reason: 'collect_id_required' }
         return { status: 'ready', collect: projectCollect(run) }
       }
-      // 2.1 按账号查询：运行中的优先；否则最近结束且仍在保留期内的；都没有 → collect: null。
+      // 2.1 按账号查询：运行中的优先；否则最近结束且仍在保留期内的。
       const latest = deps.collectLatestByAccount.get(accountId)
       const run = latest !== undefined ? deps.collectRuns.get(latest) : undefined
-      return { status: 'ready', collect: run === undefined ? null : projectCollect(run) }
+      if (run !== undefined) return { status: 'ready', collect: projectCollect(run) }
+      // 进程内存丢失（宿主重启）：runs.json 最近一条 + 远端终态投影（G-2 恢复）。
+      // runs.json 语义损坏稳定拒绝（不改写原文件）；中断/running 记录经
+      // workbench_xhs_collect_run_get 对账——查询不了给 recovery_required（不伪造
+      // 本地 running），远端终态同步回本地。
+      let runs: Record<string, RunRecord>
+      try {
+        runs = await readRuns(deps.root)
+      } catch (error) {
+        return { status: 'error', reason: safeCode(error) }
+      }
+      const last = Object.values(runs)
+        .filter(runRecord => runRecord.accountId === accountId)
+        .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0]
+      if (last === undefined) return { status: 'ready', collect: null }
+      if (last.status !== 'interrupted' && last.status !== 'running') {
+        return { status: 'ready', collect: null, lastRun: last }
+      }
+      if (last.runId === null || last.runId === '') {
+        return { status: 'ready', collect: null, recovery: 'recovery_required', lastRun: last }
+      }
+      try {
+        const payload = await callWorkbench(deps, 'workbench_xhs_collect_run_get', { runId: last.runId })
+        const remoteRun = payload.run !== null && typeof payload.run === 'object' ? payload.run as Record<string, unknown> : {}
+        const remoteStatus = typeof remoteRun.status === 'string' ? remoteRun.status : null
+        const terminal = remoteStatus !== null && remoteStatus !== 'running' && remoteStatus !== 'pending'
+        if (!terminal) {
+          return { status: 'ready', collect: null, recovery: 'recovery_required', lastRun: last, ...(remoteStatus !== null ? { remoteStatus } : {}) }
+        }
+        const synced = remoteStatus === 'completed' || remoteStatus === 'partial' || remoteStatus === 'failed' || remoteStatus === 'cancelled' || remoteStatus === 'interrupted'
+          ? remoteStatus
+          : 'failed'
+        let updated: RunRecord = last
+        try {
+          updated = await updateRun(deps.root, last.accountId, last.attemptId, { status: synced, finishedAt: new Date().toISOString() })
+        } catch (error) {
+          deps.logger.warn(`yootun xhs runs.json remote-terminal sync failed (${last.attemptId}): ${safeCode(error)}`)
+        }
+        return { status: 'ready', collect: null, recovery: 'recovery_required', lastRun: updated, remoteStatus }
+      } catch (error) {
+        deps.logger.warn(`yootun xhs collect_run_get during recovery failed: ${safeCode(error)}`)
+        return { status: 'ready', collect: null, recovery: 'recovery_required', lastRun: last }
+      }
+    },
+
+    // 挂载恢复（只读）：当前运行中的采集账号列表（页面刷新后恢复入口；无则空）。
+    'collect.running': async () => {
+      const runningAccountIds: string[] = []
+      for (const run of deps.collectRuns.values()) {
+        if (run.status === 'running') runningAccountIds.push(run.accountId)
+      }
+      return { status: 'ready', runningAccountIds }
     },
 
     // 采集取消（1126 xhs-collect-cancel-and-publish-state §2.1）：abort 该 run 的

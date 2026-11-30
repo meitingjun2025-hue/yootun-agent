@@ -355,3 +355,36 @@ test('isPendingAccountId：pending 前缀识别', () => {
   assert.equal(isPendingAccountId('pending-123'), true)
   assert.equal(isPendingAccountId('acc-1'), false)
 })
+
+// --- 1130 采集入库：业务码会话失效（code=-1）与翻页部分成果 ---
+
+test('collectAnalyzeListOn：翻页中途 code=-1 抛 SessionExpiredError，部分成果挂错误带出', async () => {
+  const { collectAnalyzeListOn, SessionExpiredError } = await import('../src/collector.ts')
+  const workJson = JSON.stringify({ success: true, code: 0, data: { note_infos: [{ id: 'w-ok', title: '一', type: 1, post_time: 1795930132000, imp_count: 1, read_count: 1 }], total: 40 } })
+  const expiredJson = JSON.stringify({ success: true, code: -1, msg: '登录失效' })
+  /** 按 path 分派的假 page：evaluate 返回 text（与真实签名 fetch 同契约）。 */
+  const page: import('../src/session.ts').XhsPage = {
+    async evaluate<T>(pageFunction: (arg: string) => T | Promise<T>, arg: string): Promise<T> {
+      void pageFunction
+      const payload = arg.includes('page_num=1') ? workJson : expiredJson
+      return payload as T
+    },
+    async isVisible() { return false },
+    url() { return 'https://creator.xiaohongshu.com/new/note-manager' },
+    async waitForFunction() { return null },
+    context(): never { throw new Error('not used') },
+    async goto() { return null },
+    async reload() { return null },
+    isClosed() { return false },
+  }
+  try {
+    await collectAnalyzeListOn(page, { pageSize: 10, sleepFn: async () => undefined })
+    assert.fail('应抛 SessionExpiredError')
+  } catch (error) {
+    assert.ok(error instanceof SessionExpiredError, '业务码失效与 CollectError 同链路（F1）')
+    assert.equal(error.code, 'SESSION_EXPIRED')
+    assert.deepEqual(error.partial.works.map(work => work.work_id), ['w-ok'], '第 1 页已采作品不丢')
+    assert.equal(error.partial.pagesDone, 1)
+    assert.equal(error.partial.total, 40)
+  }
+})

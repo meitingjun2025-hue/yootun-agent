@@ -8,9 +8,10 @@
  * 由 [kit](../../../packages/dsh-workbench-host-kit/src/route.ts) 承担，本模块
  * 只保留小红书的 action 契约、校验器与稳定码实例化。
  *
- * action 集合按批次扩充：已实现 30 项（X1+X2 骨架 8 + 采集 1 + X4 任务 4 + X5 看板 15 + X6 发布
- * 2）；hotboard 其余、upload 各 action 随对应批次加入（assistant 已定案不做，D-6），未实现项按
- * unknown_action 拒绝（fail loud，不做静默半实现）。
+ * action 集合按批次扩充：已实现 31 项（X1+X2 骨架 8 + 采集 2（含 1130 collect.running）+ X4 任务 4 +
+ * X5 看板 15 + X6 发布 2）；hotboard 其余、upload 各 action 随对应批次加入（assistant 已定案不做，D-6），
+ * 未实现项按 unknown_action 拒绝（fail loud，不做静默半实现）。action 可触达的远端工具全集由
+ * {@linkcode ACTION_TOOL_MAP} 冻结并在 host 测试对账。
  * @module
  */
 import { createActionRoute, type ActionHandler as KitActionHandler, type HandlerPayload as KitHandlerPayload, type RouteRequest, type RouteResponse } from '@yootun/dsh-workbench-host-kit'
@@ -45,6 +46,8 @@ export const ACTION_SCHEMAS: Readonly<Record<string, ActionSchema>> = Object.fre
   'collect.start': { fields: { accountId: 'string', idempotencyKey: 'string' }, limits: { accountId: 128, idempotencyKey: 128 } },
   'collect.status': { fields: { collectId: 'string', accountId: 'string' }, limits: { collectId: 128, accountId: 128 } },
   'collect.cancel': { fields: { collectId: 'string' }, limits: { collectId: 128 } },
+  // 1130 采集入库（实施单 2.8）：页面刷新后的挂载恢复查询（只读，无字段）。
+  'collect.running': { fields: {} },
   'task.create': {
     fields: {
       mediaType: 'string', theme: 'string', direction: 'string', refNote: 'string', refAccount: 'string',
@@ -227,3 +230,41 @@ export function createRouteHandler(
     maxBodyBytes: MAX_BODY_BYTES,
   })
 }
+
+/**
+ * action → Workbench 工具绑定（实施单 1130 §2.8 冻结）。`kind: 'local'` 为本地
+ * action，不发起任何远端调用；remote 绑定声明该编排触达的全部工具。缺口 G-1
+ * 同抖音：`workbench_xhs_collect_run_cancel` 无 action 绑定（服务层也不暴露），
+ * 采集取消只经 AbortController/dispose，本阶段不得私自加入分发。
+ */
+export type ActionToolBinding =
+  | { kind: 'local' }
+  | { kind: 'remote'; domain: 'xhs'; tools: readonly string[] }
+
+/** 采集入库编排触达的远端工具全集（2.1 清单；collect.start 全链 8 个）。 */
+const COLLECT_INGEST_TOOLS: readonly string[] = Object.freeze([
+  'workbench_xhs_account_save',
+  'workbench_xhs_session_status_report',
+  'workbench_xhs_collect_run_start',
+  'workbench_xhs_collect_run_set_list_meta',
+  'workbench_xhs_collect_run_heartbeat',
+  'workbench_xhs_collect_ingest_batch',
+  'workbench_xhs_collect_ingest_daily',
+  'workbench_xhs_collect_run_finish',
+])
+
+/** Per-action remote/local bindings（host 测试对账：remote 工具必须在 2.1 清单内）。
+ * 覆盖实施单 §2.8 的 10 个 action；task/hotboard/publish 的绑定随对应批次接入。 */
+export const ACTION_TOOL_MAP: Readonly<Record<string, ActionToolBinding>> = Object.freeze({
+  'browser.status': { kind: 'local' },
+  'accounts.list': { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_account_list'] },
+  'account.beginLogin': { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_account_save', 'workbench_xhs_session_status_report'] },
+  'account.loginStatus': { kind: 'local' },
+  'account.probe': { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_session_status_report'] },
+  // 远端账号不删（本单不做 account_remove）；removeLocal 纯本地（runs 清理无远端调用）。
+  'account.removeLocal': { kind: 'local' },
+  'collect.start': { kind: 'remote', domain: 'xhs', tools: COLLECT_INGEST_TOOLS },
+  'collect.status': { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_collect_run_get'] },
+  'collect.cancel': { kind: 'local' },
+  'collect.running': { kind: 'local' },
+})

@@ -71,12 +71,13 @@ test('G1 awaitSettled 预算按注入 now 计算，唤醒用真实计时器', as
 test('G2 dispose 预算耗尽：告警且 signals 已清空；挂起任务随后 settle 时 finally 执行', async () => {
   const registry = createTaskRegistry()
   const deps = {
+    root: 'unused-root',
     disposing: false,
     loginSignals: new Map([['l1', new AbortController()]]),
     probeSignals: new Map<string, AbortController>(),
     collectSignals: new Map([['c1', new AbortController()]]),
     loginRuns: new Map<string, unknown>(),
-    collectRuns: new Map<string, unknown>(),
+    collectRuns: new Map<string, { accountId: string; status: string }>(),
     collectIdempotency: new Map<string, unknown>(),
     collectLatestByAccount: new Map<string, unknown>(),
     taskRegistry: registry,
