@@ -515,7 +515,9 @@ describe('爆款素材看板（parity §4–§7）', () => {
   })
 
   it('看板加载失败：KPI 随看板降级为 —，不沿用旧筛选口径', async () => {
-    mockAll({ 'material.videos.list': Promise.reject(new Error('PROVIDER_ERROR')) })
+    // 函数形态让 reject promise 在 hostAction 调用刻才创建：对象字面量的
+    // `Promise.reject(...)` 会在组件消费前就进入 unhandled rejection 检查窗口。
+    mockAll({ 'material.videos.list': () => Promise.reject(new Error('PROVIDER_ERROR')) })
     render(<WorkbenchPage t={t} locale={locale} />)
     fireEvent.click(screen.getByRole('tab', { name: en['nav.group.material'] }))
     fireEvent.click(screen.getByRole('tab', { name: en['tab.material'] }))

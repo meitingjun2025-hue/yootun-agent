@@ -37,7 +37,7 @@ export {
   type AccountRow, type BatchView, type CollectView, type ScheduleUiRow, type WorkRow,
   type WorksPage, type WorksSummary,
 } from './schema.ts'
-export { accountTrendRows, workTrendRows } from './charts.tsx'
+export { accountTrendRows, workTrendRows } from '@yootun/dsh-client-ui-kit'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {

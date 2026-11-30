@@ -45,6 +45,13 @@ export interface CollectState {
   notesTotal: number
   truncated?: boolean
   error?: string | null
+  /** 编排终态结果投影（Host projectCollect.result 原样透传；仅终态帧携带）。 */
+  result?: {
+    runStatus?: string | null
+    succeededWorkCount?: number | null
+    ingest?: { succeededWorkIds: string[]; failedWorkIds: string[] } | null
+    dailyAccepted?: { accountMetrics: number; fansDaily: number; fansProfile: number } | null
+  } | null
 }
 
 /** 通知条（kind 决定 role 与配色；error 时 reason 走稳定码文案映射）。 */

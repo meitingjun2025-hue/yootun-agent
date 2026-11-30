@@ -11,6 +11,7 @@ export { Modal } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Modal.ts
 export { SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives/src/client/SegmentedControl.tsx'
 export { SegmentedTabs } from '@deepseek-ai/dsh-client-ui-primitives/src/client/SegmentedTabs.tsx'
 export { StateDot } from '@deepseek-ai/dsh-client-ui-primitives/src/client/StateDot.tsx'
+export { Tag } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Tag.tsx'
 export { Switch } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Switch.tsx'
 export { Toast } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Toast.tsx'
 export { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Tooltip.tsx'

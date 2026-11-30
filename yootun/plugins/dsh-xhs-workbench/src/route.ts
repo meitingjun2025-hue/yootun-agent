@@ -8,8 +8,8 @@
  * 由 [kit](../../../packages/dsh-workbench-host-kit/src/route.ts) 承担，本模块
  * 只保留小红书的 action 契约、校验器与稳定码实例化。
  *
- * action 集合按批次扩充：已实现 31 项（X1+X2 骨架 8 + 采集 2（含 1130 collect.running）+ X4 任务 4 +
- * X5 看板 15 + X6 发布 2）；hotboard 其余、upload 各 action 随对应批次加入（assistant 已定案不做，D-6），
+ * action 集合按批次扩充：已实现 34 项（X1+X2 骨架 8 + 采集 2（含 1130 collect.running）+ X4 任务 4 +
+ * X5 看板 15 + X6 发布 2 + 1130 账号作品 3）；hotboard 其余、upload 各 action 随对应批次加入（assistant 已定案不做，D-6），
  * 未实现项按 unknown_action 拒绝（fail loud，不做静默半实现）。action 可触达的远端工具全集由
  * {@linkcode ACTION_TOOL_MAP} 冻结并在 host 测试对账。
  * @module
@@ -48,6 +48,14 @@ export const ACTION_SCHEMAS: Readonly<Record<string, ActionSchema>> = Object.fre
   'collect.cancel': { fields: { collectId: 'string' }, limits: { collectId: 128 } },
   // 1130 采集入库（实施单 2.8）：页面刷新后的挂载恢复查询（只读，无字段）。
   'collect.running': { fields: {} },
+  // 1130 账号作品页（实施单 xhs-work-list §2.5）：三个只读查询。sort/order/
+  // limit/offset 的值域校验在 handler（枚举与边界），此处只管类型与长度。
+  'works.list': {
+    fields: { accountId: 'string', includeNotInList: 'boolean', sort: 'string', order: 'string', limit: 'number', offset: 'number' },
+    limits: { accountId: 128, sort: 32, order: 4 },
+  },
+  'work.get': { fields: { accountId: 'string', workId: 'string' }, limits: { accountId: 128, workId: 128 } },
+  'work.trend': { fields: { accountId: 'string', workId: 'string' }, limits: { accountId: 128, workId: 128 } },
   'task.create': {
     fields: {
       mediaType: 'string', theme: 'string', direction: 'string', refNote: 'string', refAccount: 'string',
@@ -254,7 +262,8 @@ const COLLECT_INGEST_TOOLS: readonly string[] = Object.freeze([
 ])
 
 /** Per-action remote/local bindings（host 测试对账：remote 工具必须在 2.1 清单内）。
- * 覆盖实施单 §2.8 的 10 个 action；task/hotboard/publish 的绑定随对应批次接入。 */
+ * 覆盖实施单 §2.8 的 10 个 action 与 xhs-work-list §2.5 的 3 个读 action；
+ * task/hotboard/publish 的绑定随对应批次接入。 */
 export const ACTION_TOOL_MAP: Readonly<Record<string, ActionToolBinding>> = Object.freeze({
   'browser.status': { kind: 'local' },
   'accounts.list': { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_account_list'] },
@@ -267,4 +276,8 @@ export const ACTION_TOOL_MAP: Readonly<Record<string, ActionToolBinding>> = Obje
   'collect.status': { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_collect_run_get'] },
   'collect.cancel': { kind: 'local' },
   'collect.running': { kind: 'local' },
+  // 账号作品页三个读 action（xhs-work-list §2.1）：一 action 一门面工具。
+  'works.list': { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_work_list'] },
+  'work.get': { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_work_get'] },
+  'work.trend': { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_work_trend'] },
 })

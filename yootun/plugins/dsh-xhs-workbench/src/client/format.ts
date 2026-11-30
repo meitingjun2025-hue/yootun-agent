@@ -86,6 +86,10 @@ const REASON_KEYS: Readonly<Record<StableErrorCode, XhsLocaleKey>> = {
   'XHS_TOOL_UNAVAILABLE': 'reason.XHS_TOOL_UNAVAILABLE',
   'XHS_LIST_META_FAILED': 'reason.XHS_LIST_META_FAILED',
   'XHS_INGEST_ABORTED': 'reason.XHS_INGEST_ABORTED',
+  'WORK_NOT_FOUND': 'reason.WORK_NOT_FOUND',
+  'ACCOUNT_NOT_FOUND': 'reason.ACCOUNT_NOT_FOUND',
+  'ACCOUNT_DELETED': 'reason.ACCOUNT_DELETED',
+  'work_id_required': 'reason.work_id_required',
 } satisfies Readonly<Record<StableErrorCode, XhsLocaleKey>>
 
 /** 路由层拒绝 reason → 文案键（kit 路由字面量，不进稳定码白名单；对 ROUTE_REFUSAL_REASONS 类型穷尽的显式分支）。 */
@@ -240,4 +244,195 @@ export function composeFullText(edited: { title: string; body: string; tags: str
 /** locale 服务的语言 id → 工作台标签（zh 开头归中文，其余归英文）。 */
 export function localeTagOf(activeLocaleId: string): 'zh' | 'en' {
   return activeLocaleId.startsWith('zh') ? 'zh' : 'en'
+}
+
+// ---- 账号作品页展示格式化（xhs-work-list §2.6；与抖音 format.ts 同构）----
+
+/** 展示占位符（缺失不伪装成 0）。 */
+export const EMPTY = '—'
+
+/** locale compact 格式化缓存（zh 万/亿、en K/M）。 */
+const COMPACT_FORMATS = new Map<string, Intl.NumberFormat>()
+
+/**
+ * 计数展示：缺失为「—」；≥1 万用 locale compact 单位（zh 万/亿），以下千分位直排。
+ * @param value - 计数或 null。
+ * @param localeTag - 展示 locale（'zh' | 'en'）。
+ * @returns 展示计数。
+ */
+export function formatCount(value: number | null, localeTag: string = 'zh'): string {
+  if (value === null || !Number.isFinite(value)) return EMPTY
+  if (Math.abs(value) >= 10000) {
+    let formatter = COMPACT_FORMATS.get(localeTag)
+    if (formatter === undefined) {
+      formatter = new Intl.NumberFormat(localeTag, { notation: 'compact', maximumFractionDigits: 1 })
+      COMPACT_FORMATS.set(localeTag, formatter)
+    }
+    return formatter.format(value)
+  }
+  return value.toLocaleString('en-US')
+}
+
+/**
+ * 百分比展示：0..100 clamp 后两位小数；缺失为「—」（不把缺失伪装成 0%）。
+ * @param value - 百分比数值或 null。
+ * @returns 展示百分比。
+ */
+export function formatPercent(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return EMPTY
+  const bounded = Math.max(0, Math.min(100, value))
+  return `${Math.round(bounded * 100) / 100}%`
+}
+
+/**
+ * ISO 时间 → 上海时区 `YYYY-MM-DD HH:mm`（固定 UTC+8，不依赖宿主时区）；
+ * 非法/缺失返回「—」。
+ * @param value - ISO 8601 时间或 null。
+ * @returns 展示时间。
+ */
+export function formatDateTime(value: string | null): string {
+  if (typeof value !== 'string' || value.trim() === '') return EMPTY
+  const ms = Date.parse(value.trim())
+  if (!Number.isFinite(ms)) return EMPTY
+  const shifted = new Date(ms + 8 * 3_600_000)
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${shifted.getUTCFullYear()}-${pad(shifted.getUTCMonth() + 1)}-${pad(shifted.getUTCDate())} ${pad(shifted.getUTCHours())}:${pad(shifted.getUTCMinutes())}`
+}
+
+/**
+ * 秒数值展示：两位小数 + 单位；缺失为「—」。
+ * @param value - 秒数或 null。
+ * @param t - 页面翻译函数（单位文案）。
+ * @returns 展示时长。
+ */
+export function formatSeconds(value: number | null, t: Translate): string {
+  if (value === null || !Number.isFinite(value)) return EMPTY
+  return `${Math.round(value * 100) / 100}${t('unit.seconds')}`
+}
+
+// ---- 作品表排序（三态状态机；排序由服务端执行，默认态即发布时间降序）----
+
+/** 可排序列（与服务端 work_list sort 枚举一致：发布时间 + 9 个数值列）。 */
+export type WorkSortKey =
+  | 'publish_time'
+  | 'imp_count'
+  | 'view_count'
+  | 'like_count'
+  | 'collect_count'
+  | 'comment_count'
+  | 'share_count'
+  | 'fans_gain_count'
+  | 'avg_view_time_s'
+  | 'cover_click_rate_pct'
+
+/** 排序态：default 即服务端默认（发布时间降序，key=null）。 */
+export interface WorkSortState {
+  key: WorkSortKey | null
+  direction: 'default' | 'desc' | 'asc'
+}
+
+/** 默认排序态（发布时间降序）。 */
+export const DEFAULT_WORK_SORT: WorkSortState = { key: null, direction: 'default' }
+
+/**
+ * 表头排序三态状态机：default → desc → asc → default；点击另一列直接 desc。
+ * 排序执行在服务端，调用方以返回态重新查询并回第 1 页。
+ * @param currentState - 当前排序态。
+ * @param columnKey - 被点击的列。
+ * @returns 下一个排序态。
+ */
+export function nextWorkSort(currentState: WorkSortState, columnKey: WorkSortKey): WorkSortState {
+  if (currentState.key !== columnKey || currentState.direction === 'default') {
+    return { key: columnKey, direction: 'desc' }
+  }
+  if (currentState.direction === 'desc') return { key: columnKey, direction: 'asc' }
+  return { ...DEFAULT_WORK_SORT }
+}
+
+// ---- 数据缺口 ----
+
+/**
+ * 缺口 reason → 文案（已知 reason 精确映射；未知 reason 收敛「其他原因」）。
+ * @param reason - data_gap 条目的 reason。
+ * @param t - 页面翻译函数。
+ * @returns 展示文案。
+ */
+export function gapReasonText(reason: string | null, t: Translate): string {
+  if (reason === 'not_exposed') return t('gap.reason.not_exposed')
+  return t('gap.reason.other')
+}
+
+/**
+ * 缺口字段名 → 列文案键（列字段复用表格文案；未知字段「其他指标」）。
+ * @param field - data_gap 字段名。
+ * @param t - 页面翻译函数。
+ * @returns 展示字段名。
+ */
+export function gapFieldLabel(field: string, t: Translate): string {
+  const key = GAP_FIELD_KEYS[field]
+  return key !== undefined ? t(key) : t('gap.field.other')
+}
+
+/** 缺口字段名 → 列文案键（与表格列文案共用；未知字段走 gap.field.other）。 */
+const GAP_FIELD_KEYS: Readonly<Record<string, XhsLocaleKey>> = {
+  note_type: 'col.noteType',
+  imp_count: 'col.imp',
+  view_count: 'col.view',
+  like_count: 'col.like',
+  collect_count: 'col.collect',
+  comment_count: 'col.comment',
+  share_count: 'col.share',
+  fans_gain_count: 'col.fansGain',
+  avg_view_time_s: 'col.avgViewTime',
+  cover_click_rate_pct: 'col.coverClick',
+}
+
+// ---- 安全 URL ----
+
+/**
+ * 作品链接域名白名单：仅 http(s) 且主机名固定 xiaohongshu.com 家族（设备端
+ * 只按 id 构造 explore 域链接）；不满足返回 null（按普通文本展示）。
+ * @param value - 链接字符串。
+ * @returns 安全链接或 null。
+ */
+export function safeWorkUrl(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (trimmed === '') return null
+  try {
+    const url = new URL(trimmed)
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
+    const host = url.hostname.toLowerCase()
+    if (host !== 'www.xiaohongshu.com' && host !== 'xiaohongshu.com' && !host.endsWith('.xiaohongshu.com')) return null
+    return trimmed
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 头像/封面地址白名单：仅 http(s) 绝对地址。
+ * @param value - URL 字符串。
+ * @returns 安全 URL 或 null。
+ */
+export function safeHttpUrl(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (trimmed === '') return null
+  try {
+    const url = new URL(trimmed)
+    return url.protocol === 'http:' || url.protocol === 'https:' ? trimmed : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 头像降级首字符（白名单失败/缺失时取昵称首字符）。
+ * @param name - 昵称或账号 ID。
+ * @returns 首字符（空名回退「·」）。
+ */
+export function avatarFallbackChar(name: string): string {
+  const trimmed = name.trim()
+  return trimmed === '' ? '·' : trimmed.slice(0, 1)
 }

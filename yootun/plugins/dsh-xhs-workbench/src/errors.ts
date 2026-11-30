@@ -54,14 +54,18 @@ export const SERVER_COMMON_ERROR_CODES = Object.freeze([...SERVER_COMMON_ERROR_C
 
 /**
  * 服务端采集入库稳定码（workbench_xhs_account_save / session_status_report /
- * collect_* envelope；1130 实施单 §2.7，与抖音同名码同值）。只并入
+ * collect_* envelope；1130 实施单 §2.7，与抖音同名码同值）。默认只并入
  * SERVER_ERROR_CODES（safeCode 的服务端投影白名单）：编排内消化为 result.reason，
- * 不进路由顶层 reason 槽，故不进 STABLE_ERROR_CODES、不需要页面文案。
+ * 不进路由顶层 reason 槽。例外：ACCOUNT_NOT_FOUND / ACCOUNT_DELETED /
+ * WORK_NOT_FOUND 因账号作品读路径（works.list / work.get / work.trend）直达
+ * 路由 reason 槽，同时进 STABLE_ERROR_CODES（见 LOCAL_ERROR_CODE_VALUES 尾注）
+ * 并配 `reason.*` 页面文案。
  */
 const SERVER_COLLECT_ERROR_CODE_VALUES = [
   'INVALID_IDEMPOTENCY_KEY',
   'ACCOUNT_NOT_FOUND',
   'ACCOUNT_DELETED',
+  'WORK_NOT_FOUND',
   'SESSION_SEQ_REGRESSED',
   'RUN_NOT_FOUND',
   'RUN_NOT_RUNNING',
@@ -112,6 +116,7 @@ const LOCAL_ERROR_CODE_VALUES = [
   // 旧路由的确定性校验小写 reason（handlers 直返，client 半据此映射提示）。
   'account_id_required',
   'collect_id_required',
+  'work_id_required',
   'idempotency_key_required',
   'confirmation_required',
   'invalid_media_type',
@@ -130,6 +135,12 @@ const LOCAL_ERROR_CODE_VALUES = [
   'XHS_TOOL_UNAVAILABLE',
   'XHS_LIST_META_FAILED',
   'XHS_INGEST_ABORTED',
+  // 账号作品读路径（xhs-work-list §2.9）的路由可达服务端码：works.list / work.get
+  // / work.trend 直接面向页面消费，账号与作品缺失必须以稳定码到达路由 reason
+  // 槽（其余 SERVER_COLLECT 码在编排内消化，仍不进本白名单）。
+  'ACCOUNT_NOT_FOUND',
+  'ACCOUNT_DELETED',
+  'WORK_NOT_FOUND',
 ] as const
 
 export const LOCAL_ERROR_CODES = Object.freeze([...LOCAL_ERROR_CODE_VALUES])

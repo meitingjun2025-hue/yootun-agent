@@ -19,7 +19,8 @@ import {
   trafficSourceLabel, type Translate, attemptId } from './format.ts'
 import css from './workbench.module.css'
 import { readAccountTrend, readAiAnalysis, readAnalysis, type AiAnalysisView, type AnalysisData, type HotWorkRow } from './schema.ts'
-import { DistributionBars, LineTrendChart, accountTrendRows } from './charts.tsx'
+import { DistributionBars } from './charts.tsx'
+import { LineTrendChart, accountTrendRows } from '@yootun/dsh-client-ui-kit'
 import { downloadBase64 } from './OverviewPage.tsx'
 
 /** 趋势指标 7 枚举（account.trend metric 白名单）。 */

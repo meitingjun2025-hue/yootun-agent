@@ -387,8 +387,8 @@ function projectVersions(list: unknown): Array<Record<string, unknown>> {
 }
 
 /** Workbench 调用的 structuredContent 投影（非对象信封归一为空对象）。 */
-async function callWorkbench(deps: XhsHostDeps, name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const outcome = await deps.workbench.callTool('xhs-workbench', 'xhs', name, args)
+async function callWorkbench(deps: XhsHostDeps, name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
+  const outcome = await deps.workbench.callTool('xhs-workbench', 'xhs', name, args, signal)
   const payload: unknown = outcome.structuredContent
   return payload !== null && typeof payload === 'object' && !Array.isArray(payload) ? payload as Record<string, unknown> : {}
 }
@@ -420,15 +420,27 @@ export function projectHotboardWrite(payload: Record<string, unknown>): Record<s
   return out
 }
 
-/** MCP 错误信封（payload.error.code）→ 受控 reason；信封存在时白名单外一律收敛
- * INTERNAL（绝不把未知错误信封当数据透传），无信封返回 null。 */
-function hotboardErrorReason(payload: Record<string, unknown> | null): StableErrorCode | null {
+/** MCP 错误信封的 code 提取（payload.error.code；无信封或无码返回 null）。 */
+function envelopeCodeOf(payload: Record<string, unknown> | null): string | null {
   if (payload === null) return null
   const error = payload.error
   if (error === null || typeof error !== 'object') return null
-  const code = typeof (error as Record<string, unknown>).code === 'string' ? (error as Record<string, unknown>).code as string : ''
-  if (code === '') return null
-  return stableOr(code, 'XHS_HOTBOARD_INTERNAL_ERROR')
+  const code = (error as Record<string, unknown>).code
+  return typeof code === 'string' && code !== '' ? code : null
+}
+
+/** MCP 错误信封（payload.error.code）→ 受控 reason；信封存在时白名单外一律收敛
+ * INTERNAL（绝不把未知错误信封当数据透传），无信封返回 null。 */
+function hotboardErrorReason(payload: Record<string, unknown> | null): StableErrorCode | null {
+  const code = envelopeCodeOf(payload)
+  return code === null ? null : stableOr(code, 'XHS_HOTBOARD_INTERNAL_ERROR')
+}
+
+/** 账号作品读路径的错误信封 → 受控 reason：白名单内原样，契约外收敛域兜底码
+ * （不用 hotboard 域 INTERNAL——读路径的未知信封属传输/契约破坏，与抛错路径同口径）。 */
+function worksErrorReason(payload: Record<string, unknown> | null): StableErrorCode | null {
+  const code = envelopeCodeOf(payload)
+  return code === null ? null : stableOr(code, 'xhs_operation_request_failed')
 }
 
 /** 抛错形态的 Workbench 业务失败 → 受控 reason（message 可能为错误信封 JSON）。 */
@@ -519,6 +531,63 @@ async function hotboardWrite(deps: XhsHostDeps, tool: string, args: Record<strin
   const errorReason = hotboardErrorReason(payload)
   if (errorReason !== null) return errorPayload(errorReason)
   return { status: 'ready', ...projectHotboardWrite(payload) }
+}
+
+// ---- 账号作品页读路径（xhs-work-list §2.2–2.5；与抖音 works.list 同构）----
+
+/** works.list 的 sort 枚举（实施单 2.2 的 10 个，与 xhs_operation_work 列一一对应）。 */
+const WORK_SORT_FIELDS = new Set([
+  'publish_time', 'imp_count', 'view_count', 'like_count', 'collect_count', 'comment_count',
+  'share_count', 'fans_gain_count', 'avg_view_time_s', 'cover_click_rate_pct',
+])
+
+/** works.list 的 order 枚举。 */
+const WORK_ORDER_VALUES = new Set(['asc', 'desc'])
+
+/**
+ * 整数边界清洗（works.list 的 limit/offset）：缺省 undefined、越界或非整数
+ * 返回 null（调用方投影 VALIDATION_ERROR）。
+ */
+function worksBound(args: ActionArgs, key: string, min: number, max: number): number | null | undefined {
+  const value = args[key]
+  if (value === undefined) return undefined
+  const num = Number(value)
+  if (!Number.isInteger(num) || num < min || num > max) return null
+  return num
+}
+
+/**
+ * 账号作品读调用的统一投影：工具抛错经 safeCode 受控码收敛（ACCOUNT_NOT_FOUND /
+ * WORK_NOT_FOUND 等在 SERVER_COLLECT_ERROR_CODES 内由白名单投影）；服务端错误
+ * 信封经 worksErrorReason 收敛（契约外码落域兜底码）；两条路径都不透传内部信息。
+ * 成功时把 structuredContent 平铺为数据载荷。
+ */
+async function worksRead(deps: XhsHostDeps, tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<{ data: Record<string, unknown>; error: StableErrorCode | null }> {
+  let payload: Record<string, unknown>
+  try {
+    payload = await callWorkbench(deps, tool, args, signal)
+  } catch (error) {
+    const reason = safeCode(error)
+    deps.logger.warn(`yootun xhs ${tool} failed: ${reason}`)
+    return { data: {}, error: reason }
+  }
+  const envelopeError = worksErrorReason(payload)
+  if (envelopeError !== null) return { data: {}, error: envelopeError }
+  return { data: payload, error: null }
+}
+
+/**
+ * work.get / work.trend 的原样 passthrough（structuredContent 整体入 `data`，
+ * 字段名保持服务端 snake_case；与抖音同名 action 同构）。
+ */
+async function worksPassthrough(deps: XhsHostDeps, tool: string, args: ActionArgs, signal?: AbortSignal): Promise<HandlerPayload> {
+  const accountId = stringValue(args, 'accountId')
+  if (accountId === '') return { status: 'error', reason: 'account_id_required' }
+  const workId = stringValue(args, 'workId')
+  if (workId === '') return { status: 'error', reason: 'work_id_required' }
+  const payload = await worksRead(deps, tool, { accountId, workId }, signal)
+  if (payload.error !== null) return errorPayload(payload.error)
+  return { status: 'ready', data: payload.data }
 }
 
 /** 本地浏览器/采集错误 → 受控错误码（白名单外收敛 LOGIN_FAILED 等）。 */
@@ -963,6 +1032,48 @@ export function buildRouteHandlers(deps: XhsHostDeps): Record<string, ActionHand
       }
       return { status: 'ready', runningAccountIds }
     },
+
+    // ---- 账号作品页三个读 action（xhs-work-list §2.5；与抖音 works.list 同构：
+    // 服务端排序分页，structuredContent 白名单平铺；work.get/trend 原样 passthrough）----
+
+    'works.list': async (args, signal) => {
+      const accountId = stringValue(args, 'accountId')
+      if (accountId === '') return { status: 'error', reason: 'account_id_required' }
+      // sort 枚举（2.2 的 10 个，与 xhs_operation_work 列一一对应）；order 二值；
+      // 缺省走服务端默认（publish_time desc），给了白名单外的值即拒。
+      const sortRaw = hotboardEnum(args, 'sort', WORK_SORT_FIELDS)
+      if (sortRaw === null) return errorPayload('VALIDATION_ERROR')
+      const orderRaw = hotboardEnum(args, 'order', WORK_ORDER_VALUES)
+      if (orderRaw === null) return errorPayload('VALIDATION_ERROR')
+      // limit 1..100 / offset 0..1_000_000；offset>0 且 limit 缺省非法（服务端同规则）。
+      const limit = worksBound(args, 'limit', 1, 100)
+      if (limit === null) return errorPayload('VALIDATION_ERROR')
+      const offset = worksBound(args, 'offset', 0, 1_000_000)
+      if (offset === null) return errorPayload('VALIDATION_ERROR')
+      if ((offset ?? 0) > 0 && limit === undefined) return errorPayload('VALIDATION_ERROR')
+      const toolArgs: Record<string, unknown> = { accountId, sort: sortRaw ?? 'publish_time', order: orderRaw ?? 'desc' }
+      if (args.includeNotInList !== undefined) toolArgs.includeNotInList = args.includeNotInList === true
+      if (limit !== undefined) toolArgs.limit = limit
+      if (offset !== undefined) toolArgs.offset = offset
+      const payload = await worksRead(deps, 'workbench_xhs_work_list', toolArgs, signal)
+      if (payload.error !== null) return errorPayload(payload.error)
+      const data = payload.data
+      const summary = data.summary
+      return {
+        status: 'ready',
+        accountId: typeof data.account_id === 'string' ? data.account_id : accountId,
+        works: Array.isArray(data.works) ? data.works : [],
+        total: typeof data.total === 'number' ? data.total : 0,
+        limit: typeof data.limit === 'number' ? data.limit : null,
+        offset: typeof data.offset === 'number' ? data.offset : 0,
+        summary: summary !== null && typeof summary === 'object' && !Array.isArray(summary) ? summary : null,
+      }
+    },
+
+    'work.get': async (args, signal) => worksPassthrough(deps, 'workbench_xhs_work_get', args, signal),
+
+    'work.trend': async (args, signal) => worksPassthrough(deps, 'workbench_xhs_work_trend', args, signal),
+
 
     // 采集取消（1126 xhs-collect-cancel-and-publish-state §2.1）：abort 该 run 的
     // controller 并同步落取消终态；锁由采集 promise 的既有 finally 释放。

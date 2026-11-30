@@ -1,6 +1,7 @@
 /**
- * client 组件测试（jsdom）：键集、三 tab 布局契约、爆款仿写页区域、上传拦截
- * 与表单保留行为、稳定码覆盖、样式红线。与 wx-page.test.tsx 同款底盘。
+ * client 组件测试（jsdom）：键集、五 tab 布局契约（xhs-work-list §2.7）、爆款
+ * 仿写页区域、上传拦截与表单保留行为、稳定码覆盖、样式红线。与 wx-page.test.tsx
+ * 同款底盘。
  */
 // @vitest-environment jsdom
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
@@ -82,13 +83,15 @@ describe('词典键集', () => {
   })
 })
 
-describe('顶级导航（12 册 §2：只有爆款仿写 / 账号管理 / 车衣爆款看板三个 tab）', () => {
-  it('tab 数量为 3，顺序固定，默认选中爆款仿写', () => {
+describe('顶级导航（xhs-work-list §2.7：账号作品 / 账号总览 / 爆款仿写 / 车衣爆款看板 / 报表五 tab）', () => {
+  it('tab 数量为 5，顺序冻结，默认选中账号作品', () => {
     render(<WorkbenchPage t={t} locale={locale} />)
     // 顶级导航 tablist 以 panel 名标注；素材区子 tab 是另一个 tablist，不混入。
     const navTabs = screen.getAllByRole('tab').filter(tab => tab.closest('[role="tablist"]')?.getAttribute('aria-label') === en.panel)
-    expect(navTabs.length).toBe(3)
-    expect(navTabs.map(tab => tab.textContent)).toEqual([en['tab.rewrite'], en['tab.accounts'], en['tab.hotboard']])
+    expect(navTabs.length).toBe(5)
+    expect(navTabs.map(tab => tab.textContent)).toEqual([
+      en['tab.works'], en['tab.overview'], en['tab.rewrite'], en['tab.hotboard'], en['tab.report'],
+    ])
     expect(navTabs[0]?.getAttribute('aria-selected')).toBe('true')
   })
 
@@ -96,23 +99,30 @@ describe('顶级导航（12 册 §2：只有爆款仿写 / 账号管理 / 车衣
     render(<WorkbenchPage t={t} locale={locale} />)
     expect(screen.queryByRole('tab', { name: zh['material.title'] })).toBeNull()
     for (const banned of ['素材', '发布', '创作', '看板']) {
-      expect(zh['tab.rewrite'] === banned || zh['tab.accounts'] === banned || zh['tab.hotboard'] === banned).toBe(false)
+      for (const key of ['tab.works', 'tab.overview', 'tab.rewrite', 'tab.hotboard', 'tab.report'] as const) {
+        expect(zh[key] === banned).toBe(false)
+      }
     }
-    // 词典不提供泛化 tab 键。
+    // 词典不提供泛化 tab 键（账号管理已并入账号作品页左栏，无独立 tab）。
     expect('tab.material' in zh).toBe(false)
     expect('tab.publish' in zh).toBe(false)
+    expect('tab.accounts' in zh).toBe(false)
   })
 
-  it('切到账号管理显示账号页（添加账号按钮可达，无新增顶级页面）', async () => {
+  it('默认账号作品页：左栏账号管理栏可达（添加账号按钮），账号总览为禁用占位', () => {
     render(<WorkbenchPage t={t} locale={locale} />)
-    fireEvent.click(screen.getByRole('tab', { name: en['tab.accounts'] }))
-    await waitFor(() => expect(screen.getByRole('button', { name: en['accounts.add'] })).not.toBeNull())
+    expect(screen.getByRole('button', { name: en['accounts.add'] })).not.toBeNull()
+    const overviewTab = screen.getByRole('tab', { name: en['tab.overview'] })
+    // SegmentedTabs 无 disabled 项：置灰占位经 label 内 span 的 title 提示。
+    expect(overviewTab.querySelector('span[title]')).not.toBeNull()
   })
 })
 
 describe('爆款仿写页区域（12 册 §3 ↔ 旧 client.js Overlay 仿写区）', () => {
   it('素材区（图片/视频 子 tab、添加、计数上限文案）、对标区、提交行、右栏空态全部可达', () => {
     render(<WorkbenchPage t={t} locale={locale} />)
+    // 五 tab 重组后爆款仿写页随 tab 渲染（默认为账号作品页）。
+    fireEvent.click(screen.getByRole('tab', { name: en['tab.rewrite'] }))
     expect(screen.getByRole('region', { name: en['material.title'] })).not.toBeNull()
     expect(screen.getByRole('region', { name: en['reference.title'] })).not.toBeNull()
     expect(screen.getByRole('button', { name: en['material.addImage'] })).not.toBeNull()
@@ -128,6 +138,7 @@ describe('爆款仿写页区域（12 册 §3 ↔ 旧 client.js Overlay 仿写区
 
   it('视频子 tab 显示理解视频开关（仅视频）', () => {
     render(<WorkbenchPage t={t} locale={locale} />)
+    fireEvent.click(screen.getByRole('tab', { name: en['tab.rewrite'] }))
     expect(screen.queryByRole('switch', { name: en['material.understandVideo'] })).toBeNull()
     fireEvent.click(screen.getByText(en['material.tab.video']))
     expect(screen.getByRole('switch', { name: en['material.understandVideo'] })).not.toBeNull()
@@ -145,6 +156,7 @@ describe('上传拦截与表单保留（铁律 3：上传失败不丢表单；fa
     apiMock.sendUploadBytes.mockResolvedValue(true)
     apiMock.pollUploadStatus.mockResolvedValue({ status: 'uploading', progress: 20, bytesSent: 2, bytesTotal: 5, attempt: 0 })
     render(<WorkbenchPage t={t} locale={locale} />)
+    fireEvent.click(screen.getByRole('tab', { name: en['tab.rewrite'] }))
     await pickFiles('image', [makeFile('a.jpg', 'image/jpeg')])
     // 上传中：素材组内拦截——按钮可点但置灰，点击出提示，不调 task.create。
     await waitFor(() => expect(screen.getByText('20%')).not.toBeNull(), { timeout: 4000 })

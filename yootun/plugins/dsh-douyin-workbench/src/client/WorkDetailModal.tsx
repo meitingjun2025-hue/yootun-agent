@@ -17,7 +17,8 @@ import {
   retentionStatusKey, trafficSourceLabel, type RetentionStatus, type Translate,
 } from './format.ts'
 import css from './workbench.module.css'
-import { DistributionBars, GenderRing, LineTrendChart, useMeasuredWidth, type LineRow } from './charts.tsx'
+import { DistributionBars, GenderRing } from './charts.tsx'
+import { LineTrendChart, useMeasuredWidth, type LineRow } from '@yootun/dsh-client-ui-kit'
 import { arrayOf, type WorkDetailView, type WorkRow } from './schema.ts'
 import type { DouyinLocaleKey } from './locales.ts'
 

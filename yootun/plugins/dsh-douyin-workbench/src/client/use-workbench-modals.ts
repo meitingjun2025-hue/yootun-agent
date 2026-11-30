@@ -7,11 +7,11 @@
  * @module
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { workTrendRows } from '@yootun/dsh-client-ui-kit'
 import { hostAction } from './api.ts'
 import { attemptId, reasonText, type Translate } from './format.ts'
 import { readWorkDetail, readWorkTrend, type AccountRow, type HotWorkRow, type WorkDetailView, type WorkRow } from './schema.ts'
 import { downloadBase64, type OverviewFilters } from './OverviewPage.tsx'
-import { workTrendRows } from './charts.tsx'
 import type { PromotionModalData } from './WorkDetailModal.tsx'
 
 /** 弹层/导出流的页面依赖（文案、反馈、账号目录与筛选写入由页面承担）。 */

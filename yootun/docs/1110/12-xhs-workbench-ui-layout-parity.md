@@ -1,6 +1,6 @@
 # P3 小红书工作台 UI 布局对齐方案
 
-状态：**已实施并通过 2026-11-23 用户真机验收**（X0 复核修订 R1–R6 见 [p3-xhs-workbench-baseline.md](p3-xhs-workbench-baseline.md) §1；验收记录见 [16-three-workbench-real-device-acceptance.md](16-three-workbench-real-device-acceptance.md)）。
+状态：**已实施并通过 2026-11-23 用户真机验收**（X0 复核修订 R1–R6 见 [p3-xhs-workbench-baseline.md](p3-xhs-workbench-baseline.md) §1；验收记录见 [16-three-workbench-real-device-acceptance.md](16-three-workbench-real-device-acceptance.md)）。2026-11-30 调整：随小红书对齐抖音 / 视频号数据通路，顶级导航由三页扩为五页，账号管理栏并入账号作品页左栏（[1130 索引](../1130/00-overview.md) 跨单约束）。
 
 本册是 [09-workbench-migration-plan.md](09-workbench-migration-plan.md) P3 小红书工作台的 UI 布局与交互契约。吸取 P2 视频号教训：只列组件栈会让实现重新发明导航与页面结构，导致布局返工（同类修订见 [11-wx-workbench-ui-layout-parity.md](11-wx-workbench-ui-layout-parity.md)）。本册把布局、信息架构和任务动线锚定到旧插件产品基准；设计规范仍以 [../plugin-ui-ux-standard.md](../plugin-ui-ux-standard.md) 和 [05-ui-ux.md](05-ui-ux.md) 为准。
 
@@ -40,19 +40,21 @@ PluginPageShell
 │  ├─ 小红书平台运营，包括内容创作、运营数据汇总与分析等常用功能
 │  └─ 浏览器状态等全局辅助信息
 ├─ SegmentedTabs
+│  ├─ 账号作品
+│  ├─ 账号总览（接入前禁用占位）
 │  ├─ 爆款仿写
-│  ├─ 账号管理
-│  └─ 车衣爆款看板
+│  ├─ 车衣爆款看板
+│  └─ 报表（接入前禁用占位）
 └─ Body
+   ├─ 账号作品：左栏账号管理栏 + 右栏作品面板（KPI 行 + 12 列作品表格 + 详情弹层）
    ├─ 爆款仿写：两栏（素材 + 对标 | 文案内容）
-   ├─ 账号管理：两栏（账号列表 | 账号主区）
    └─ 车衣爆款看板：子导航 + 四个子区
 ```
 
-顶级导航只能是三个页面：
+顶级导航固定为五个页面（顺序冻结；账号管理不再是独立页面，其账号管理栏并入账号作品页左栏）：
 
 ```text
-爆款仿写 / 账号管理 / 车衣爆款看板
+账号作品 / 账号总览 / 爆款仿写 / 车衣爆款看板 / 报表
 ```
 
 不得新增旧插件不存在的顶级 tab：

@@ -6,7 +6,10 @@
  * 保证，kit 与插件两侧共享同一名字。
  * @module
  */
+import '@yootun/dsh-client-ui-kit/src/chart-tooltip.module.css'
 import '@yootun/dsh-client-ui-kit/src/data-state.module.css'
 import '@yootun/dsh-client-ui-kit/src/kpi-card.module.css'
+import '@yootun/dsh-client-ui-kit/src/line-trend.module.css'
 import '@yootun/dsh-client-ui-kit/src/page-shell.module.css'
+import '@yootun/dsh-client-ui-kit/src/pager.module.css'
 import '@yootun/dsh-client-ui-kit/src/plugin-header.module.css'

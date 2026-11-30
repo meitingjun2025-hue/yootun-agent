@@ -49,7 +49,7 @@ import {
   toScheduleUiRow, type ScheduleUiRow,
 } from '../../src/client/schema.ts'
 import { readReportDetail, readReportList, zh as reportZh } from '@yootun/dsh-client-report'
-import { accountTrendRows, workTrendRows } from '../../src/client/charts.tsx'
+import { accountTrendRows, workTrendRows } from '@yootun/dsh-client-ui-kit'
 import { en, zh, type DouyinLocaleKey } from '../../src/client/locales.ts'
 
 /** zh 词典直取的翻译函数（纯逻辑测试底盘）。 */
@@ -449,9 +449,11 @@ describe('kit 样式表装载清单（源码层，防新增组件漏样式）', 
     'FilterChip', 'DataStateKind', 'DataStateShape', 'DataStateProps', 'ChartFrameProps',
     'FilterBarProps', 'DataCardProps', 'ChartTooltipProps',
     'ReasonButton', 'ReasonButtonProps', 'isOnInteractiveTarget', 'GestureEventLike',
+    // line-trend 上移后的无样式导出（函数与类型）。
+    'LineRow', 'useMeasuredWidth', 'workTrendRows', 'accountTrendRows',
   ])
 
-  const IRREGULAR_FILES: Readonly<Record<string, string>> = { PluginPageShell: 'page-shell.module.css' }
+  const IRREGULAR_FILES: Readonly<Record<string, string>> = { LineTrendChart: 'line-trend.module.css', PluginPageShell: 'page-shell.module.css' }
 
   /** 一份源码里从 kit 桶导入的组件名集合。 */
   function consumedKitComponentsIn(source: string, names: Set<string>): void {
@@ -483,9 +485,9 @@ describe('kit 样式表装载清单（源码层，防新增组件漏样式）', 
   it('清单与本插件消费的 kit 组件一一对应，无缺漏、无冗余', () => {
     const declared = [...readFileSync(join(clientDir, 'kit-styles.ts'), 'utf8').matchAll(/'@yootun\/dsh-client-ui-kit\/src\/([\w-]+\.module\.css)'/gu)]
       .map(match => match[1] as string)
-    const expected = [...consumedKitComponents()]
-      .map(component => IRREGULAR_FILES[component] ?? `${component.replace(/([a-z0-9])([A-Z])/gu, '$1-$2').toLowerCase()}.module.css`)
-      .sort()
+    const expected = [...Array.from(consumedKitComponents(), component =>
+      IRREGULAR_FILES[component] ?? `${component.replace(/([a-z0-9])([A-Z])/gu, '$1-$2').toLowerCase()}.module.css`
+    )].sort()
     expect(expected.length).toBeGreaterThan(0)
     expect([...declared].sort()).toEqual(expected)
     for (const file of declared) {

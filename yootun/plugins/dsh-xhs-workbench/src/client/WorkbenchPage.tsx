@@ -1,22 +1,26 @@
 /**
- * 小红书工作台中央面板：顶级导航固定三 tab（爆款仿写 / 账号管理 / 车衣爆款
- * 看板，12 册 §2；「素材」「发布」等不是页面）。X4 批次交付爆款仿写页；账号
- * 管理与车衣爆款看板面板随 X5/X6 批次接入（面板内占位，不新增顶级导航）。
- * 浏览器状态在页头辅助信息位呈现（阻断文案，无设备路径细节）。
+ * 小红书工作台中央面板：顶级导航五 tab（账号作品（默认）/ 账号总览（禁用
+ * 占位）/ 爆款仿写 / 车衣爆款看板 / 报表（禁用占位），xhs-work-list §2.7；
+ * 12 册 §2 修订版）。账号作品页 = 左栏 AccountSidebar + 右栏 WorksPanel（行
+ * 点击开 WorkDetailModal）；账号总览与报表面板本单不渲染（禁用占位，点击
+ * 拒绝切换）。`scrollAncestorToTop` 与页头浏览器状态保留。
  * @module
  */
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { SegmentedTabs, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { createKitTranslate, DataState, KitLocaleProvider, PluginHeader, PluginPageShell } from '@yootun/dsh-client-ui-kit'
-import { en as kitEn, zh as kitZh } from '@yootun/dsh-client-ui-kit'
-import { hostAction } from './api.ts'
+import { useCallback, useRef, type ReactNode } from 'react'
+import { SegmentedTabs, type SegmentedTab } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { DataState, KitLocaleProvider, PluginHeader, PluginPageShell } from '@yootun/dsh-client-ui-kit'
 import css from './workbench.module.css'
-import { AccountsPage } from './AccountsPage.tsx'
+import { AccountSidebar } from './AccountSidebar.tsx'
 import { HotboardPage } from './HotboardPage.tsx'
-import { localeTagOf, type Translate } from './format.ts'
 import { RewritePage } from './RewritePage.tsx'
+import type { Translate } from './format.ts'
+import { useXhsWorkbenchPage } from './use-workbench-page.tsx'
+import { WorkDetailModal } from './WorkDetailModal.tsx'
+import { WorksPanel } from './WorksPanel.tsx'
+import type { TabItem, TabValue } from './workbench-ui.ts'
 
-export type { Translate } from './format.ts'
+export type { Translate }
+export type { TabItem, TabValue, WorkbenchUiAction, WorkbenchUiState } from './workbench-ui.ts'
 
 /** locale 服务的订阅座位（官方 LocaleFace 的 subscribe/getSnapshot 投影）。 */
 export interface WorkbenchLocale {
@@ -27,11 +31,6 @@ export interface WorkbenchLocale {
 }
 
 export interface WorkbenchPageProps { t: Translate; locale: WorkbenchLocale }
-
-type TabValue = 'rewrite' | 'accounts' | 'hotboard'
-type BrowserState = 'loading' | 'ready' | 'chrome_missing' | 'driver_missing' | 'api_error'
-
-interface TabItem { value: TabValue; label: string; id: string; panelId: string }
 
 /**
  * 把元素最近的可滚动祖先滚回顶部：面板切换 = 新视图起点，避免上一面板
@@ -50,47 +49,37 @@ function scrollAncestorToTop(el: HTMLElement | null): void {
   }
 }
 
-/** 页面组件：三 tab 导航与爆款仿写页接线。 */
+/** 页面组件：五 tab 导航与账号作品页 / 爆款仿写页 / 看板页接线。 */
 export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
-  const t = props.t
-  const locale = props.locale
-  const active = useSyncExternalStore(locale.subscribe, locale.getSnapshot, locale.getSnapshot).active
-  const localeTag = localeTagOf(active)
-  const [tab, setTab] = useState<TabValue>('rewrite')
-  const [browser, setBrowser] = useState<BrowserState>('loading')
+  const {
+    t, localeTag, kitTranslate,
+    ui, worksSnap, selectedId,
+    tabs, disabledTabHints,
+    headerStatus,
+    changeWorksSort, changeWorksPage, loadWorks,
+    detailTarget, detail, detailState, trendSnapshots, openDetail, closeDetail,
+    switchTab,
+  } = useXhsWorkbenchPage(props)
   const tabsRef = useRef<HTMLDivElement | null>(null)
 
-  const switchTab = useCallback((next: TabValue): void => {
-    setTab(next)
+  const handleTabChange = useCallback((next: TabValue): void => {
+    switchTab(next)
     scrollAncestorToTop(tabsRef.current)
-  }, [])
+  }, [switchTab])
 
-  const checkBrowser = useCallback((): void => {
-    setBrowser('loading')
-    hostAction('browser.status').then(res => {
-      const chromeAvailable = res.chromeAvailable === true
-      const driverAvailable = res.driverAvailable === true
-      setBrowser(chromeAvailable && driverAvailable ? 'ready' : chromeAvailable ? 'driver_missing' : 'chrome_missing')
-    }).catch(() => { setBrowser('api_error') })
-  }, [])
+  const activeAccountId = selectedId ?? ''
 
-  useEffect(() => { checkBrowser() }, [checkBrowser])
-
-  const kitTranslate = localeTag === 'zh' ? createKitTranslate(kitZh) : createKitTranslate(kitEn)
-
-  const tabs: readonly [TabItem, ...TabItem[]] = [
-    { value: 'rewrite', label: t('tab.rewrite'), id: 'xhs-tab-rewrite', panelId: 'xhs-panel-rewrite' },
-    { value: 'accounts', label: t('tab.accounts'), id: 'xhs-tab-accounts', panelId: 'xhs-panel-accounts' },
-    { value: 'hotboard', label: t('tab.hotboard'), id: 'xhs-tab-hotboard', panelId: 'xhs-panel-hotboard' },
+  // 禁用占位 tab（overview/report）的置灰呈现：label 包 span 带 title 提示，
+  // 切换请求由 reducer 拒绝（SegmentedTabs 无 disabled 项，见 xhs-work-list 偏差）。
+  const tabLabel = (item: TabItem): ReactNode => {
+    const hint = disabledTabHints[item.value]
+    return hint === '' ? item.label : <span className={css.tabDisabled} title={hint}>{item.label}</span>
+  }
+  const [firstTab, ...restTabs] = tabs
+  const tabNodes: readonly [SegmentedTab<TabValue>, ...SegmentedTab<TabValue>[]] = [
+    { ...firstTab, label: tabLabel(firstTab) },
+    ...restTabs.map(item => ({ ...item, label: tabLabel(item) })),
   ]
-
-  const headerStatus = browser === 'loading'
-    ? <span className={css.headerStatus}><StateDot state='ongoing' />{t('header.status.browserChecking')}</span>
-    : browser === 'chrome_missing' || browser === 'driver_missing'
-      ? <span className={css.headerStatus}><StateDot state='error' />{t('header.status.browserBlocked')}</span>
-      : browser === 'api_error'
-        ? <span className={css.headerStatus}><StateDot state='warning' />{t('header.status.serviceDegraded')}</span>
-        : <span className={css.headerStatus}><StateDot state='done' />{t('header.status.browserReady')}</span>
 
   return (
     <KitLocaleProvider value={kitTranslate}>
@@ -105,16 +94,51 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
         )}
       >
         <div className={css.tabsRow} ref={tabsRef}>
-          <SegmentedTabs items={tabs} value={tab} onChange={switchTab} label={t('panel')} />
+          <SegmentedTabs items={tabNodes} value={ui.tab} onChange={handleTabChange} label={t('panel')} />
         </div>
         <DataState state='ready' shape='rows'>
           <div id='xhs-panel-body' role='tabpanel' aria-label={t('panel')}>
-            {tab === 'rewrite' && <RewritePage t={t} />}
-            {tab === 'accounts' && <AccountsPage t={t} />}
-            {tab === 'hotboard' && <HotboardPage t={t} />}
+            {ui.tab === 'works' && (
+              <div className={css.worksLayout}>
+                <AccountSidebar t={t} />
+                <section className={css.worksPanel} aria-label={t('works.title')}>
+                  <WorksPanel
+                    t={t}
+                    localeTag={localeTag}
+                    accountId={activeAccountId}
+                    works={worksSnap.rows}
+                    worksState={worksSnap.loadState}
+                    worksSort={ui.worksSort}
+                    worksPage={ui.worksPage}
+                    worksTotal={worksSnap.total}
+                    worksSummary={worksSnap.summary}
+                    worksBusy={worksSnap.busy}
+                    onSortChange={changeWorksSort}
+                    onPageChange={changeWorksPage}
+                    onRetryWorks={() => { if (activeAccountId !== '') void loadWorks(activeAccountId) }}
+                    onOpenWork={openDetail}
+                  />
+                </section>
+              </div>
+            )}
+            {ui.tab === 'rewrite' && <RewritePage t={t} />}
+            {ui.tab === 'hotboard' && <HotboardPage t={t} />}
           </div>
         </DataState>
 
+        <WorkDetailModal
+          t={t}
+          localeTag={localeTag}
+          target={detailTarget}
+          detail={detail}
+          detailState={detailState}
+          trendSnapshots={trendSnapshots}
+          onRetry={() => {
+            const row = detailTarget?.row ?? null
+            if (detailTarget !== null && row !== null) openDetail(detailTarget.accountId, row)
+          }}
+          onClose={closeDetail}
+        />
       </PluginPageShell>
     </KitLocaleProvider>
   )

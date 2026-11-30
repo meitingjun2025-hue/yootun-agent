@@ -23175,6 +23175,9 @@ importers:
       '@yootun/dsh-client-ui-kit':
         specifier: workspace:*
         version: link:../../packages/dsh-client-ui-kit
+      '@yootun/dsh-client-workbench-machines':
+        specifier: workspace:*
+        version: link:../../packages/dsh-client-workbench-machines
       '@yootun/dsh-workbench-host-kit':
         specifier: workspace:*
         version: link:../../packages/dsh-workbench-host-kit

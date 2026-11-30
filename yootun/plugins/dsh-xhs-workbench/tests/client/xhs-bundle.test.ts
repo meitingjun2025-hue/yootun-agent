@@ -21,10 +21,13 @@ const NO_STYLESHEET_EXPORTS = new Set([
   'LOCALE_PLACEHOLDERS', 'YtKitLocaleKey', 'YT_CHART_VARS', 'ytChartStyle',
   'YtChartColor', 'YtChartColorExport', 'ChartTooltipRow', 'KpiDeltaDirection',
   'ReasonButton', 'isOnInteractiveTarget', 'GestureEventLike', 'ReasonButtonProps',
+  // line-trend 上移后的无样式导出（类型与函数）。
+  'LineRow', 'workTrendRows', 'accountTrendRows', 'useMeasuredWidth',
 ])
 
 /** 组件名 → 样式表文件的登记例外（其余按 kit 文件命名 kebab-case 推导）。 */
 const IRREGULAR_FILES: Readonly<Record<string, string>> = {
+  LineTrendChart: 'line-trend.module.css',
   PluginPageShell: 'page-shell.module.css',
 }
 
@@ -55,7 +58,9 @@ describe('kit 样式表装载清单（源码层，防新增组件漏样式）', 
     .map(match => match[1] as string)
 
   it('清单与本插件消费的 kit 组件一一对应，无缺漏、无冗余', () => {
-    const expected = [...consumedKitComponents()].map(stylesheetFileOf).sort()
+    // kit LineTrendChart 转消费 ChartTooltip：样式表由本插件安装，但本插件
+    // client 源不直接 import ChartTooltip（推导扫描不到），在此登记。
+    const expected = [...Array.from(consumedKitComponents(), stylesheetFileOf), 'chart-tooltip.module.css'].sort()
     expect(expected.length, '客户端至少消费一个带样式的 kit 组件').toBeGreaterThan(0)
     expect([...declared].sort()).toEqual(expected)
   })

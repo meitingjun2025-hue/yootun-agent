@@ -190,10 +190,11 @@ test('稳定码集合无重复元素（本地码表与去重后的全集）', ()
   assert.equal(new Set(STABLE_ERROR_CODES).size, STABLE_ERROR_CODES.length)
 })
 
-test('action allowlist：白名单 31 项且全部有 schema（含 collect.cancel 与 collect.running，XH1/1130）', () => {
+test('action allowlist：白名单 34 项且全部有 schema（含 collect.cancel/running 与账号作品读路径，XH1/1130）', () => {
   const expected = [
     'browser.status', 'accounts.list', 'account.beginLogin', 'account.loginStatus',
     'account.probe', 'account.removeLocal', 'collect.start', 'collect.status', 'collect.cancel', 'collect.running',
+    'works.list', 'work.get', 'work.trend',
     'task.create', 'task.status', 'task.result', 'task.cancel',
     'hotboard.overview', 'hotboard.noteDetail', 'hotboard.noteTagUpdate', 'hotboard.noteExclude',
     'hotboard.keywords', 'hotboard.keywordSave', 'hotboard.runStart', 'hotboard.runGet',
@@ -1327,7 +1328,7 @@ test('projectHotboardWrite：results 行级披露三键截 50，run 只投影 ru
 // --- 1130 采集入库（ACTION_TOOL_MAP 对账 / collect.running / 恢复投影 / 登录远端同步）---
 
 test('ACTION_TOOL_MAP 对账：remote 工具名全部在 2.1 清单内且前缀正确（1130 §2.8）', () => {
-  // 2.1 清单（10 个采集入库工具）。
+  // 2.1 清单（10 个采集入库工具 + 账号作品读路径 3 工具，1130 §2.8）。
   const contractTools = new Set([
     'workbench_xhs_account_save',
     'workbench_xhs_session_status_report',
@@ -1339,6 +1340,9 @@ test('ACTION_TOOL_MAP 对账：remote 工具名全部在 2.1 清单内且前缀�
     'workbench_xhs_collect_ingest_daily',
     'workbench_xhs_collect_run_finish',
     'workbench_xhs_collect_run_get',
+    'workbench_xhs_work_list',
+    'workbench_xhs_work_get',
+    'workbench_xhs_work_trend',
   ])
   for (const [action, binding] of Object.entries(ACTION_TOOL_MAP)) {
     if (binding.kind !== 'remote') continue
@@ -1460,5 +1464,134 @@ test('account.beginLogin：远端同步失败只记 remoteSync，登录结果仍
   assert.equal(login.status, 'ok', '登录结果不被远端同步失败阻断')
   assert.notEqual(login.remoteSync, 'ok')
   assert.notEqual(login.remoteSync, null)
+  await rm(root, { recursive: true, force: true })
+})
+
+// --- 账号作品页读路径（1130 xhs-work-list §2.2–2.5）---
+
+test('works.list：默认 sort/order 补齐、limit/offset 透传与 structuredContent 白名单平铺', async () => {
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = []
+  const workbench = {
+    async callTool(_caller: unknown, _domain: unknown, name: string, args: unknown) {
+      calls.push({ name, args: args as Record<string, unknown> })
+      return {
+        structuredContent: {
+          account_id: 'acc-1',
+          works: [{ work_id: 'w1', title: '一', imp_count: 10, data_gap: { imp_count: { reason: 'not_exposed' } } }],
+          total: 3,
+          limit: 10,
+          offset: 0,
+          summary: { work_count: 3, imp_count: null, view_count: 12, fans_gain_count: 1, cover_click_rate_pct: 5.5, gap_count: 0 },
+        },
+        content: null,
+      }
+    },
+  }
+  const root = await tempRoot()
+  const { deps } = await testDeps(root, { workbench })
+  const handlers = buildRouteHandlers(deps)
+  const page = await handlers['works.list']!({ accountId: 'acc-1' }) as Record<string, unknown>
+  assert.deepEqual(calls[0], { name: 'workbench_xhs_work_list', args: { accountId: 'acc-1', sort: 'publish_time', order: 'desc' } })
+  assert.equal(page.status, 'ready')
+  assert.equal(page.accountId, 'acc-1')
+  assert.equal(page.total, 3)
+  assert.equal(page.limit, 10)
+  assert.equal(page.offset, 0)
+  assert.ok(Array.isArray(page.works) && page.works.length === 1, 'works 白名单平铺一行')
+  const summary = page.summary as Record<string, unknown>
+  assert.equal(summary.work_count, 3)
+  assert.equal(summary.imp_count, null, '聚合列全 NULL 时 summary 原样带 null')
+  await handlers['works.list']!({ accountId: 'acc-1', sort: 'imp_count', order: 'asc', limit: 20, offset: 20, includeNotInList: true }) as Record<string, unknown>
+  assert.deepEqual(calls[1]?.args, { accountId: 'acc-1', sort: 'imp_count', order: 'asc', limit: 20, offset: 20, includeNotInList: true })
+  await rm(root, { recursive: true, force: true })
+})
+
+test('works.list：sort/order 白名单外与 limit/offset 越界均投影 VALIDATION_ERROR，不发远端调用', async () => {
+  const calls: string[] = []
+  const workbench = {
+    async callTool(_caller: unknown, _domain: unknown, name: string) {
+      calls.push(name)
+      return { structuredContent: {}, content: null }
+    },
+  }
+  const root = await tempRoot()
+  const { deps } = await testDeps(root, { workbench })
+  const handlers = buildRouteHandlers(deps)
+  for (const args of [
+    { accountId: 'a', sort: 'star_count' },
+    { accountId: 'a', order: 'up' },
+    { accountId: 'a', limit: 0 },
+    { accountId: 'a', limit: 101 },
+    { accountId: 'a', limit: 1.5 },
+    { accountId: 'a', offset: -1 },
+    { accountId: 'a', offset: 10 },
+  ]) {
+    const payload = await handlers['works.list']!(args) as Record<string, unknown>
+    assert.equal(payload.status, 'error', JSON.stringify(args))
+    assert.equal(payload.reason, 'VALIDATION_ERROR', JSON.stringify(args))
+  }
+  assert.deepEqual(calls, [], '校验拒绝不发起远端调用')
+  const noAccount = await handlers['works.list']!({ accountId: '' }) as Record<string, unknown>
+  assert.equal(noAccount.reason, 'account_id_required', '空 accountId 走前置校验码')
+  await rm(root, { recursive: true, force: true })
+})
+
+test('works.list / work.trend：工具抛错与服务端错误信封收敛为稳定码 reason', async () => {
+  const root = await tempRoot()
+  const workbench = {
+    async callTool(_caller: unknown, _domain: unknown, name: string) {
+      if (name === 'workbench_xhs_work_list') {
+        throw Object.assign(new Error('x-account-missing'), { name: 'WorkbenchMcpError', payload: { error: { code: 'ACCOUNT_NOT_FOUND' } } })
+      }
+      if (name === 'workbench_xhs_work_get') {
+        // 契约外的信封码收敛域兜底码（不用 hotboard 域 INTERNAL）。
+        return { structuredContent: { error: { code: 'SOMETHING_UNCONTRACTED' } }, content: null }
+      }
+      return { structuredContent: { error: { code: 'WORK_NOT_FOUND' } }, content: null }
+    },
+  }
+  const { deps } = await testDeps(root, { workbench })
+  const handlers = buildRouteHandlers(deps)
+  const listPayload = await handlers['works.list']!({ accountId: 'a' }) as Record<string, unknown>
+  assert.equal(listPayload.status, 'error')
+  assert.equal(listPayload.reason, 'ACCOUNT_NOT_FOUND')
+  const trendPayload = await handlers['work.trend']!({ accountId: 'a', workId: 'w1' }) as Record<string, unknown>
+  assert.equal(trendPayload.status, 'error')
+  assert.equal(trendPayload.reason, 'WORK_NOT_FOUND')
+  const getPayload = await handlers['work.get']!({ accountId: 'a', workId: 'w1' }) as Record<string, unknown>
+  assert.equal(getPayload.reason, 'xhs_operation_request_failed')
+  await rm(root, { recursive: true, force: true })
+})
+
+test('work.get：accountId/workId 前置校验与 structuredContent 原样透传 data', async () => {
+  const calls: Array<Record<string, unknown>> = []
+  const workbench = {
+    async callTool(_caller: unknown, _domain: unknown, _name: string, args: unknown) {
+      calls.push(args as Record<string, unknown>)
+      return {
+        structuredContent: {
+          work: { work_id: 'w9', title: '九', imp_count: 7 },
+          latest_snapshot: { day: '2026-11-29', imp_count: 7 },
+        },
+        content: null,
+      }
+    },
+  }
+  const root = await tempRoot()
+  const { deps } = await testDeps(root, { workbench })
+  const handlers = buildRouteHandlers(deps)
+  const noAccount = await handlers['work.get']!({ workId: 'w9' }) as Record<string, unknown>
+  assert.equal(noAccount.status, 'error')
+  assert.equal(noAccount.reason, 'account_id_required')
+  const noWork = await handlers['work.get']!({ accountId: 'a' }) as Record<string, unknown>
+  assert.equal(noWork.reason, 'work_id_required')
+  const ok = await handlers['work.get']!({ accountId: 'acc-1', workId: 'w9' }) as Record<string, unknown>
+  assert.deepEqual(calls.at(-1), { accountId: 'acc-1', workId: 'w9' })
+  assert.equal(ok.status, 'ready')
+  const data = ok.data as Record<string, unknown>
+  const work = data.work as Record<string, unknown>
+  const snapshot = data.latest_snapshot as Record<string, unknown>
+  assert.equal(work.work_id, 'w9')
+  assert.equal(snapshot.day, '2026-11-29', 'data 信封保持服务端字段原样')
   await rm(root, { recursive: true, force: true })
 })

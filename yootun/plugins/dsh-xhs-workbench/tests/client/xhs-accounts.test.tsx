@@ -1,7 +1,7 @@
 /**
- * 账号管理页 + 发布面板 client 测试（jsdom；12 册 §4/§3.3 行为锁定）：
- * Chrome 阻断、账号列表与禁用规则、基本数据缺口提示、移除确认弹层、发布面板
- * 账号选择与轮询。
+ * 账号作品页左栏账号管理栏 + 发布面板 client 测试（jsdom；12 册 §4/§3.3 行为
+ * 锁定随 xhs-work-list §2.7 并入五 tab 页面）：Chrome 阻断、账号列表与禁用
+ * 规则、移除确认弹层、发布面板账号选择与轮询。
  */
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -35,6 +35,9 @@ beforeEach(() => {
       return { status: 'ready', accounts: [ACCOUNT_A, ACCOUNT_B] }
     }
     if (action === 'account.probe') return { status: 'ready', accountId: args?.accountId, sessionStatus: 'ok' }
+    if (action === 'works.list') {
+      return { status: 'ready', accountId: 'acc-a', works: [], total: 0, limit: 10, offset: 0, summary: null }
+    }
     if (action === 'collect.start') {
       return { status: 'started', collectId: 'col-1', collect: { collectId: 'col-1', accountId: args?.accountId, collectStatus: 'completed', pagesDone: 2, notesTotal: 9, truncated: true, error: null } }
     }
@@ -49,9 +52,9 @@ const t = (key: XhsLocaleKey, values?: Record<string, string | number>): string 
   return text.replace(/\{(\w+)\}/gu, (_match, token: string) => String(values[token] ?? `{${token}}`))
 }
 
+/** 五 tab 重组后账号管理栏并入默认「账号作品」页左栏：直接渲染即可达。 */
 async function renderAccounts(): Promise<void> {
   render(<WorkbenchPage t={t} locale={locale} />)
-  fireEvent.click(screen.getByRole('tab', { name: en['tab.accounts'] }))
   await waitFor(() => expect(screen.getByRole('button', { name: en['accounts.add'] })).not.toBeNull())
 }
 
@@ -74,17 +77,16 @@ describe('账号管理页（12 册 §4）', () => {
     expect(screen.queryByText('acc-a')).toBeNull()
     expect(screen.getAllByText(en['accounts.statusOk']).length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByText(en['accounts.statusUnknown']).length).toBeGreaterThanOrEqual(1)
-    // 右栏工具栏（视频号 WorksPanel 同款）与基本数据卡。
-    expect(screen.getByRole('button', { name: en['accounts.collectData'] })).not.toBeNull()
-    expect(screen.getByRole('button', { name: en['accounts.refreshData'] })).not.toBeNull()
-    expect(screen.getByText(en['accounts.basicData'])).not.toBeNull()
+    // 右栏作品面板（xhs-work-list §2.6）：KPI 行与空列表文案可达。
+    expect(screen.getAllByText(en['works.kpi.worksTotal']).length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText(en['works.empty'])).not.toBeNull()
   })
 
   it('采集数据运行 → truncated 警示通知条 + 列表刷新', async () => {
     await renderAccounts()
-    await waitFor(() => expect(screen.getByRole('button', { name: en['accounts.collectData'] })).not.toBeNull())
+    await waitFor(() => expect(screen.getAllByRole('button', { name: en['sidebar.collect'] }).length).toBe(2))
     const listCallsBefore = apiMock.hostAction.mock.calls.filter(([action]) => action === 'accounts.list').length
-    fireEvent.click(screen.getByRole('button', { name: en['accounts.collectData'] }))
+    fireEvent.click(screen.getAllByRole('button', { name: en['sidebar.collect'] })[0] as HTMLButtonElement)
     await waitFor(() => expect(screen.getByText(en['accounts.truncated'])).not.toBeNull(), { timeout: 4000 })
     // 完成后刷新列表（最近采集时间/基本数据随之更新）。
     await waitFor(() => {
@@ -110,14 +112,14 @@ describe('账号管理页（12 册 §4）', () => {
       throw new Error(`unexpected action ${action}`)
     })
     await renderAccounts()
-    fireEvent.click(screen.getByRole('button', { name: en['accounts.collectData'] }))
+    fireEvent.click(screen.getAllByRole('button', { name: en['sidebar.collect'] })[0] as HTMLButtonElement)
     const cancelBtn = await screen.findByRole('button', { name: en['collect.cancel'] })
-    // 运行中的页数与笔记进度在工具栏内并排显示（按钮改为取消入口后不丢进度）。
+    // 运行中的页数与笔记进度在侧栏内显示（账号卡按钮变取消入口）。
     expect(screen.getByText(/Collecting… \(\d+ pages \/ \d+ notes\)/)).not.toBeNull()
     fireEvent.click(cancelBtn)
-    // 终态提示「已取消，未保存本次采集」，按钮回「采集本账号全部」。
+    // 终态提示「已取消，未保存本次采集」，账号卡按钮回「采集」。
     await waitFor(() => expect(screen.getByText(en['collect.cancelled'])).not.toBeNull())
-    await waitFor(() => expect(screen.getByRole('button', { name: en['accounts.collectData'] })).not.toBeNull())
+    await waitFor(() => expect(screen.getAllByRole('button', { name: en['sidebar.collect'] }).length).toBe(2))
     expect(screen.queryByText(/Collecting… \(\d+ pages \/ \d+ notes\)/)).toBeNull()
     const cancelCalls = apiMock.hostAction.mock.calls.filter(([action]) => action === 'collect.cancel')
     expect(cancelCalls).toHaveLength(1)
@@ -142,12 +144,12 @@ describe('账号管理页（12 册 §4）', () => {
       throw new Error(`unexpected action ${action}`)
     })
     await renderAccounts()
-    fireEvent.click(screen.getByRole('button', { name: en['accounts.collectData'] }))
+    fireEvent.click(screen.getAllByRole('button', { name: en['sidebar.collect'] })[0] as HTMLButtonElement)
     await waitFor(() => expect(screen.getByText(en['accounts.collectDone'])).not.toBeNull(), { timeout: 4000 })
     // 自然结束后没有「取消采集」按钮可点。
     expect(screen.queryByRole('button', { name: en['collect.cancel'] })).toBeNull()
     // 再次点击只发新的 collect.start，绝不发 collect.cancel。
-    fireEvent.click(screen.getByRole('button', { name: en['accounts.collectData'] }))
+    fireEvent.click(screen.getAllByRole('button', { name: en['sidebar.collect'] })[0] as HTMLButtonElement)
     await waitFor(() => expect(started).toBe(2))
     const cancelCalls = apiMock.hostAction.mock.calls.filter(([action]) => action === 'collect.cancel')
     expect(cancelCalls).toHaveLength(0)
@@ -169,7 +171,7 @@ describe('账号管理页（12 册 §4）', () => {
     expect(screen.queryByText(en['account.publishWindowOpen'])).toBeNull()
     // 采集终态刷新列表：新投影的 publishWindowOpen 进入账号卡。
     publishOpen = true
-    fireEvent.click(screen.getByRole('button', { name: en['accounts.collectData'] }))
+    fireEvent.click(screen.getAllByRole('button', { name: en['sidebar.collect'] })[0] as HTMLButtonElement)
     await waitFor(() => expect(screen.getByText(en['account.publishWindowOpen'])).not.toBeNull(), { timeout: 4000 })
     {
       // 阶段 7（ui-accessibility）：title 改 Tooltip 承载——悬停气泡显示完整说明。
