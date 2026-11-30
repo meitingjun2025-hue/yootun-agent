@@ -13,7 +13,21 @@ English | [中文](README.zh.md)
 
 ## IM rows
 
-The IM rows below follow the [Feishu + WeCom integration work orders](../../docs/1130/features/im-feishu-wecom-work-orders.md) (M4 landed the QR setup row).
+The desktop profile composes `@deepseek-ai/dsh-im-bundle` directly before this bundle, so the effective IM surface is the official rows below plus the yootun rows after them. The rows follow the [Feishu + WeCom integration work orders](../../docs/1130/features/im-feishu-wecom-work-orders.md) (M5 closed out the compatibility gates; the QR setup row landed in M4).
+
+Official `@deepseek-ai/dsh-im-bundle` rows (mounted as-is, unless the row is an override target):
+
+| Row | Plugin | What it does |
+|---|---|---|
+| `im-http` | `@deepseek-ai/cordis-plugin-http` | The IM-isolated `http` realm (`isolate: { http: im }`) every IM row shares; `timeout: 120000` bounds platform requests. |
+| `im-core` | `@deepseek-ai/cordis-plugin-im-core` | The Satori core every adapter registers its bot with; also in the `http: im` realm. |
+| `im-markdown` | `@deepseek-ai/cordis-plugin-im-markdown` | Registers the `<markdown>` element and factory each answer is serialized with. |
+| `im-feishu` | `@deepseek-ai/cordis-plugin-im-adapter-lark` | The Feishu/Lark long connection; env-gated credentials, overridden by this bundle (below). |
+| `im-qq` | `@deepseek-ai/cordis-plugin-im-adapter-qq` | The QQ official bot, disabled by default. |
+| `im` | `@deepseek-ai/dsh-im` | Durable intake, the `im/message` waterfall, hosted sessions, outbound publication; overridden by this bundle (below). |
+| `im-session-commands` | `@deepseek-ai/dsh-im-session-commands` | `/stop` `/clear` `/new` `/status` `/help` before the router in the waterfall. |
+
+yootun rows:
 
 | Row | Kind | What it does |
 |---|---|---|
@@ -25,6 +39,8 @@ The IM rows below follow the [Feishu + WeCom integration work orders](../../docs
 | `yootun-im-feishu-setup` | insert | The Feishu QR setup (`@yootun/dsh-im-feishu-setup`): the RFC 8628 registration state machine, the four same-origin setup routes, and credential persistence through the `yootunImBots` service. `isolate: { http: im }` — the row takes the IM-isolated `http` instance like every other IM row (the product profile has no root-level `http` service), so the platform requests ride the same transport hooks as the adapters. |
 | `yootun-ui-im` | insert | The settings-page "Message channels" section (`@yootun/dsh-client-ui-im`); the browser half polls the status route, renders the QR setup block and repair buttons, and drives the binding, unbinding and setup routes. |
 | `im-wecom` | insert | The WeCom smart-bot long-connection adapter (`@yootun/cordis-plugin-im-adapter-wecom`); disabled unless `DSH_WECOM_BOT_ID` is set (`!!js "!process.env.DSH_WECOM_BOT_ID"`), with `botId` / `secret` read from the environment for development and server deployments (production injects them from credentials via `yootun-im-bots`). `inject [im]` and its own `isolate: { http: im }` realm, mirroring the official Feishu row. |
+
+Switching the WeCom adapter to an official one is a patch-row and `catalog.ts` change; the migration manual lives in [upstream-sync.md appendix B.2](../../docs/upstream-sync.md), and `tests/switch-drill.test.ts` drills it: a placeholder adapter with a different chat-key scheme routes through unchanged rules after `remapChatKeys` migrates the stored bindings.
 
 ## Configuration example
 
@@ -54,7 +70,7 @@ pnpm --filter @yootun/dsh-bundle-yootun build
 pnpm --filter @yootun/dsh-bundle-yootun test
 ```
 
-The composition test (`tests/im-composition.test.ts`) boots the official `@deepseek-ai/dsh-im-bundle` patch and this patch on a real Loader with the Feishu module replaced by a fake adapter, and asserts the message → per-chat session → streamed card path plus `/stop` handling, the WeCom adapter end-to-end on a fake platform, the registry boot (the `yootun-im-bots` row dynamically mounts the seeded bot and the provider's rule routes it), and the QR setup scan: a scripted transport drives route → state machine → `yootunImBots.upsert`, and the registry gains the scanned application with its provider rule.
+The composition test (`tests/im-composition.test.ts`) boots the official `@deepseek-ai/dsh-im-bundle` patch and this patch on a real Loader with the Feishu module replaced by a fake adapter, and asserts the message → per-chat session → streamed card path plus `/stop` handling, the WeCom adapter end-to-end on a fake platform, the registry boot (the `yootun-im-bots` row dynamically mounts the seeded bot and the provider's rule routes it), and the QR setup scan: a scripted transport drives route → state machine → `yootunImBots.upsert`, and the registry gains the scanned application with its provider rule. The switch drill (`tests/switch-drill.test.ts`) reuses the same boot helper (shared in `tests/support/boot-composition.ts`) with a placeholder adapter whose chat-key scheme differs from the WeCom one: stored bindings migrate through `remapChatKeys` under a maintenance boot, the second run reports nothing (idempotent), and the placeholder message then routes into the placeholder-scheme session with unchanged provider rules.
 
 ## Work order
 

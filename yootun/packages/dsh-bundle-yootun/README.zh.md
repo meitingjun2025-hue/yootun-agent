@@ -13,7 +13,21 @@ kind: "package-reference"
 
 ## IM 行
 
-下表 IM 行由[飞书 + 企业微信接入阶段工单](../../docs/1130/features/im-feishu-wecom-work-orders.md)推进（M4 落地扫码接入行）。
+桌面 profile 把 `@deepseek-ai/dsh-im-bundle` 排在本 bundle 之前组装，生效的 IM 面是下列官方行加 yootun 行。各行由[飞书 + 企业微信接入阶段工单](../../docs/1130/features/im-feishu-wecom-work-orders.md)推进（M5 收尾兼容门禁；扫码接入行 M4 落地）。
+
+官方 `@deepseek-ai/dsh-im-bundle` 行（原样挂载，除非是被覆盖行）：
+
+| 行 | 插件 | 作用 |
+|---|---|---|
+| `im-http` | `@deepseek-ai/cordis-plugin-http` | 全部 IM 行共享的 im 隔离 `http` 域（`isolate: { http: im }`）；`timeout: 120000` 约束平台请求。 |
+| `im-core` | `@deepseek-ai/cordis-plugin-im-core` | Satori 内核，各适配器在此登记 bot；同在 `http: im` 域。 |
+| `im-markdown` | `@deepseek-ai/cordis-plugin-im-markdown` | 登记每条回答序列化所用的 `<markdown>` 元素与工厂。 |
+| `im-feishu` | `@deepseek-ai/cordis-plugin-im-adapter-lark` | 飞书 / Lark 长连接；凭据走环境变量，由本 bundle 覆盖（下表）。 |
+| `im-qq` | `@deepseek-ai/cordis-plugin-im-adapter-qq` | QQ 官方机器人，默认停用。 |
+| `im` | `@deepseek-ai/dsh-im` | 持久 intake、`im/message` 瀑布流、托管会话与出站发布；由本 bundle 覆盖（下表）。 |
+| `im-session-commands` | `@deepseek-ai/dsh-im-session-commands` | `/stop` `/clear` `/new` `/status` `/help`，在瀑布流中先于路由插件。 |
+
+yootun 行：
 
 | 行 | 类别 | 作用 |
 |---|---|---|
@@ -54,7 +68,7 @@ pnpm --filter @yootun/dsh-bundle-yootun build
 pnpm --filter @yootun/dsh-bundle-yootun test
 ```
 
-组合测试（`tests/im-composition.test.ts`）以真实 Loader 启动官方 `@deepseek-ai/dsh-im-bundle` patch 与本 patch，飞书模块替换为假适配器，断言消息 → 每聊天会话 → 流式卡片路径与 `/stop` 处理、假平台上的企微适配器端到端，以及注册表装配（`yootun-im-bots` 行动态挂载种子 bot 并由提供者规则路由其消息）与扫码接入：脚本化传输驱动 路由 → 状态机 → `yootunImBots.upsert`，注册表出现扫码创建的应用及其提供者规则。
+组合测试（`tests/im-composition.test.ts`）以真实 Loader 启动官方 `@deepseek-ai/dsh-im-bundle` patch 与本 patch，飞书模块替换为假适配器，断言消息 → 每聊天会话 → 流式卡片路径与 `/stop` 处理、假平台上的企微适配器端到端，以及注册表装配（`yootun-im-bots` 行动态挂载种子 bot 并由提供者规则路由其消息）与扫码接入：脚本化传输驱动 路由 → 状态机 → `yootunImBots.upsert`，注册表出现扫码创建的应用及其提供者规则。切换演练（`tests/switch-drill.test.ts`）复用同一装配助手（`tests/support/boot-composition.ts`），以聊天键方案不同于企微的占位适配器演练：存量绑定经维护模式 boot 由 `remapChatKeys` 迁移、第二次运行零改写（幂等），占位消息随后以零改动的提供者规则路由进占位方案的会话。切换官方适配器的手册见 [upstream-sync.md 附录 B.2](../../docs/upstream-sync.md)。
 
 ## 所属工单
 

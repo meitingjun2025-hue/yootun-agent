@@ -1,0 +1,599 @@
+/**
+ * 组合测试共用装配（`bootComposition`）：官方 `@deepseek-ai/dsh-im-bundle` patch
+ * 与 yootun patch 按 `DESKTOP_BUNDLES` 顺序（官方在前、yootun 在后）经 include
+ * 依次加载，飞书适配器模块替换为 `FakeAdapter` fixture（官方 testing 构建产物），
+ * 装配真实 `@deepseek-ai/dsh-im`、`im-session-commands` 与 agent 栈、假模型。
+ * 装配模板：官方 im-bundle 的 loader-composition 用例。
+ *
+ * yootun patch 里面向 web-app 基座的覆盖行（ui-brand-official、llm-pi-ai、
+ * agent-default-model）在本组合没有目标条目，`im` / `im-feishu` 覆盖行携带
+ * `!!js` 表达式（disabled 与 env），本组合直接改写官方行的 config 并把飞书行
+ * 换成 fixture——覆盖行的表达式节点因此整体剔除；其余 insert 行以惰性占位模
+ * 块挂载，占位不 import 任何包。
+ *
+ * 假平台的 open 派发挂在 `http/websocket` 钩子内以宏任务执行：`prepare()` 同步
+ * 取走占位 socket，core 在其后的微任务里注册 open 监听器，宏任务必然晚于监听
+ * 器注册（原先 boot 侧固定 20ms 的 open 与装配速度竞争，高负载下监听器错过
+ * open，连接永久挂起——M4 交付报告记录的一次高负载失败即此根因）。
+ *
+ * 工单 M5 的切换演练经 `BootOptions.storage`（跨 boot 共享存储 facility）与
+ * `BootOptions.drill`（`im-wecom` 行挂占位官方适配器）两个装配选项复用本函数。
+ */
+import { readFileSync } from 'node:fs'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { Context } from '@deepseek-ai/cordis'
+import Http from '@deepseek-ai/cordis-plugin-http'
+import Include, { parseEntryYaml, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
+import Loader from '@deepseek-ai/cordis-plugin-loader'
+import { h, Satori } from '@deepseek-ai/cordis-plugin-im-core'
+import * as Markdown from '@deepseek-ai/cordis-plugin-im-markdown'
+import { FakeAdapter, createTextMode } from '@deepseek-ai/cordis-plugin-im-core/testing'
+import AgentRegistry from '@deepseek-ai/dsh-agent'
+import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import CommandRuntime from '@deepseek-ai/dsh-commands'
+import LlmRuntime, { LlmAdapter } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
+import ImService from '@deepseek-ai/dsh-im'
+import * as SessionCommands from '@deepseek-ai/dsh-im-session-commands'
+import SessionStore from '@deepseek-ai/dsh-session'
+import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import Storage from '@deepseek-ai/dsh-storage'
+import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import ToolRuntime from '@deepseek-ai/dsh-tools'
+import * as Router from '@yootun/dsh-im-router'
+import * as OutputCard from '@yootun/dsh-im-output-card'
+import * as BotsPlugin from '@yootun/dsh-im-bots'
+import * as SetupPlugin from '@yootun/dsh-im-feishu-setup'
+import WecomAdapter, { WecomBot } from '@yootun/cordis-plugin-im-adapter-wecom'
+// 假企微平台是适配器包的测试支撑（未发布面），经仓内相对路径复用一份事实。
+import { FakeWecomPlatform } from '../../../dsh-im-adapter-wecom/tests/support/fake-wecom-platform.ts'
+import { DrillAdapter } from './drill-adapter.ts'
+import { MemoryStorageBackend } from './memory-backend.ts'
+
+/** One row of a bundle patch, with the fields this test rewrites. */
+interface Row {
+  id?: string
+  name?: string
+  disabled?: unknown
+  config?: Record<string, unknown>
+}
+
+/** One patch of a bundle file. */
+interface PatchList {
+  id?: string
+  insert?: Row[]
+}
+
+/**
+ * Install a stand-in for one service the composition only needs to see mounted. The typed `provide`
+ * overload demands the real service class, so this widens the name to `string`, which selects the
+ * Context API's untyped name overload.
+ * @param ctx - context of the plugin that would own the service.
+ * @param name - service name the stand-in registers.
+ * @param value - the stand-in implementation.
+ */
+function installStandIn(ctx: Context, name: string, value: unknown): void {
+  ctx.provide(name, value)
+}
+
+/**
+ * One scripted JSON answer for the setup protocol's fetch hook.
+ * @param status - HTTP status to answer with.
+ * @param body - the JSON body.
+ * @returns the response.
+ */
+function jsonResponse(status: number, body: object): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+}
+
+/**
+ * Poll until `probe` answers a truthy value other than `false`. node:test has no `vi.waitFor`;
+ * this is the local replacement.
+ * @param probe - the condition to poll.
+ * @param timeoutMs - overall deadline in milliseconds.
+ * @returns the first truthy answer of `probe`.
+ */
+export async function waitFor<T>(probe: () => T | undefined | false, timeoutMs = 15000): Promise<T> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const value = probe()
+    if (value !== undefined && value !== false) return value
+    if (Date.now() > deadline) throw new Error('waitFor: condition not met within the deadline')
+    await new Promise(resolve => setTimeout(resolve, 25))
+  }
+}
+
+/** The official bundle patch and the yootun patch, in `DESKTOP_BUNDLES` order (official first). */
+function bundlePatches(): PatchOptions[] {
+  const official = fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-im-bundle/cordis.patch.yml'))
+  const yootun = fileURLToPath(new URL('../../cordis.patch.yml', import.meta.url))
+  return [
+    ...parseEntryYaml(readFileSync(official, 'utf8')) as PatchOptions[],
+    ...parseEntryYaml(readFileSync(yootun, 'utf8')) as PatchOptions[],
+  ]
+}
+
+/**
+ * Model adapter scripting every request with one visible answer, recording the requests. The
+ * scripted latency keeps the turn running past the stream scheduler's first-publication delay, so
+ * the placeholder card, one refresh tick and the terminal close all reach the platform.
+ */
+export class BundleModel extends LlmAdapter {
+  readonly requests: GenerateOptions[] = []
+
+  override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+    this.requests.push(options)
+    // The placeholder opens at the scheduler's first-publication delay (800 ms for `edit`); the
+    // first delta lands well after it and the turn stays open long enough for that delta's tick
+    // to publish before the terminal close coalesces everything.
+    await new Promise(resolve => setTimeout(resolve, 1400))
+    yield { type: 'block-start', index: 0, blockType: 'text' }
+    yield { type: 'text-delta', index: 0, text: 'ack' }
+    yield { type: 'block-end', index: 0, block: { type: 'text', text: 'ack' } }
+    await new Promise(resolve => setTimeout(resolve, 500))
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  }
+
+  /** Text of every request, joined per message block. */
+  promptText(index: number): string {
+    return (this.requests[index]?.messages ?? [])
+      .flatMap(message => message.content)
+      .flatMap(block => (block.type === 'text' ? [block.text] : []))
+      .join('\n')
+  }
+}
+
+/** What one booted composition exposes to the assertions. */
+export interface Composition {
+  ctx: Context
+  model: BundleModel
+  /** The Feishu FakeAdapter (present in every boot). */
+  fake: FakeAdapter
+  /** The WeCom bot and its fake platform, only for a `wecom` boot. */
+  wecom?: { bot: WecomBot; platform: FakeWecomPlatform; savedImages: SavedImage[] }
+  /** The setup boot handles: registered route handlers and the fake credential store. */
+  setup?: SetupHandles
+  /** The placeholder official adapter, only for a `drill` boot. */
+  drill?: { adapter: DrillAdapter }
+  root: string
+  close(): Promise<void>
+}
+
+/** The route handler face the fake webServer registers（结构兼容 IncomingMessage / ServerResponse）。 */
+export type CompositionRouteHandler = (req: {
+  method?: string
+  socket: { remoteAddress?: string }
+  headers: Record<string, unknown>
+  [Symbol.asyncIterator](): AsyncIterator<string | Buffer>
+}, res: { statusCode: number; setHeader(name: string, value: string): void; end(body?: string): void }) => Promise<void>
+
+/** The setup boot handles the assertions drive. */
+export interface SetupHandles {
+  /** Registered same-origin route handlers, keyed by path. */
+  routes: Map<string, CompositionRouteHandler>
+  /** The fake credential store the registry wrote into (resolve misses on purpose). */
+  credentials: Map<string, string>
+  /** The scripted protocol answers still queued, keyed by endpoint role. */
+  script: { begins: { status: number; body: object }[]; polls: { status: number; body: object }[] }
+}
+
+/** One image the `attachments.saveImages` stand-in recorded. */
+export interface SavedImage {
+  data: Uint8Array
+  mediaType: string
+  name?: string
+}
+
+/** The wecom boot options: a fake platform plus the bot identity the row gets. */
+export interface WecomBoot {
+  botId: string
+  platform: FakeWecomPlatform
+  savedImages: SavedImage[]
+}
+
+/** The registry bots boot options: a seeded registry + fake credential store + fake platform. */
+export interface BotsBoot {
+  /** Seed one wecom bot binding and deliver its fake platform; absent, the registry starts empty. */
+  botId?: string
+  platform?: FakeWecomPlatform
+  /** The credential reference the seeded record carries (the stand-in store keys by it). */
+  credential?: string
+  secret?: string
+}
+
+/** The setup boot options: the scripted protocol answers plus the fake webServer. */
+export interface SetupBoot {
+  /** The `begin` answers, consumed in order. */
+  begins: { status: number; body: object }[]
+  /** The `poll` answers, consumed in order. */
+  polls: { status: number; body: object }[]
+}
+
+/** Composition-wide assembly options beyond the three per-row boots. */
+export interface BootOptions {
+  /**
+   * Shared storage facility: when given, every boot mounts it instead of a fresh in-memory one, so
+   * `im_sessions` records persist across boots (the switch drill migrates what a previous boot wrote).
+   * The caller owns the facility's lifetime and disposes it after the last boot closed.
+   */
+  storage?: DomainFacility
+  /** Mount the placeholder official adapter (`DrillAdapter`) on the `im-wecom` row instead of the real one. */
+  drill?: boolean
+}
+
+/** The group chat the switch drill's placeholder message lands in (the logical chat of the source boot). */
+export const DRILL_CHAT_ID = 'wrChat1'
+/** The sender of the switch drill's placeholder message. */
+export const DRILL_USER_ID = 'u1'
+/** The message id of the switch drill's placeholder message. */
+export const DRILL_MSG_ID = 'msg_drill_1'
+
+/**
+ * Boot the two bundle patches on a real Loader, the Feishu module replaced by a `FakeAdapter`.
+ * @param wecom - when given, the `im-wecom` row mounts the real `WecomBot`, wired to the fake
+ *   platform through the `http/websocket` hook of the `im`-isolated HTTP instance.
+ * @param bots - when given, the `yootun-im-bots` row mounts the real registry plugin: a seeded
+ *   registry under a temporary `$DSH_HOME` (when `botId` is given), a fake credential service and
+ *   the fake platform for the dynamic mount. The static `im-wecom` / `im-feishu` rows stay
+ *   disabled (they are mutually exclusive with the dynamic mounts).
+ * @param setup - when given, the `yootun-im-feishu-setup` row runs for real: a fake webServer
+ *   captures its routes and the `im`-isolated HTTP answers the scripted protocol sequence.
+ * @param options - composition-wide assembly options (shared storage facility, drill placeholder).
+ * @returns the live context, the fake platform and the scripted model.
+ */
+export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?: SetupBoot, options?: BootOptions): Promise<Composition> {
+  // 进程全局 `DSH_HOME` 在装配入口捕获原值（可能本就缺失），`close()` 精确还原。
+  const previousHome = process.env.DSH_HOME
+  const root = await mkdtemp(join(tmpdir(), 'yootun-im-composition-'))
+  const configPath = join(root, 'cordis.yml')
+  await writeFile(configPath, '[]\n')
+  if (bots !== undefined) {
+    // bots / setup boot 的注册表都落在本组合的临时 $DSH_HOME，不触碰真实 home。
+    process.env.DSH_HOME = root
+  }
+  if (bots !== undefined && bots.botId !== undefined) {
+    // 注册表种子：启用 bot + 指向 mock 模型的 composition（默认值会指向 yootun
+    // 真实路由，本组合没有该 provider）。
+    await mkdir(join(root, 'yootun', 'im'), { recursive: true })
+    await writeFile(join(root, 'yootun', 'im', 'bots.json'), `${JSON.stringify({
+      schemaVersion: 1,
+      bots: [{
+        id: 'bot-1',
+        platform: 'wecom',
+        botId: bots.botId,
+        secretRef: bots.credential,
+        label: 'Registry Bot',
+        enabled: true,
+        createdAt: '2026-11-30T00:00:00.000Z',
+        composition: { agentPreset: 'im', provider: 'mock', model: 'mock', cwd: root },
+      }],
+    }, null, 2)}\n`)
+  }
+  const ctx = new Context()
+  ctx.baseUrl = `${pathToFileURL(root).href}/`
+  await ctx.plugin(Loader)
+  ctx.loader.builtins.include = Include
+
+  // The agent stack the hosted sessions run on (the second official loader-composition case).
+  const model = new BundleModel()
+  await ctx.plugin(LlmRuntime)
+  await ctx.plugin(SessionStore)
+  await ctx.plugin(SessionProjectionRegistry)
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(ToolRuntime)
+  await ctx.plugin(NativeToolRegistry)
+  await ctx.plugin(AgentRegistry)
+  await ctx.plugin(JsonlSessionPersistence, { root: join(root, 'sessions'), compression: 'none' })
+  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(CommandRuntime)
+  await ctx.plugin(Storage)
+  ctx.storage.backend.register('memory', new MemoryStorageBackend())
+  const facility = options?.storage ?? new DomainFacility(ctx, { backend: 'memory', routes: {} })
+  ctx.storage.mount('domain', facility)
+  ctx.provide('storageDomain', facility)
+  installStandIn(ctx, 'agentPresets', { mount: async () => {} })
+  if (wecom) {
+    // 企微用例把入站图片记录下来：解密后的字节经 `attachments.saveImages` 交付。
+    installStandIn(ctx, 'attachments', {
+      saveImages: async (images: SavedImage[]) => {
+        wecom.savedImages.push(...images)
+        return images.map((_, index) => ({ id: `att-${index}` }))
+      },
+      saveFile: async () => ({ id: 'att-file' }),
+    })
+  } else {
+    installStandIn(ctx, 'attachments', { saveImages: async () => [] })
+  }
+  const setupHandles: SetupHandles | undefined = setup === undefined ? undefined : (() => {
+    const routes = new Map<string, CompositionRouteHandler>()
+    const credentials = new Map<string, string>()
+    // 假 webServer：登记同源路由（status / bots / setup 四条），测试直接调 handler。
+    installStandIn(ctx, 'webServer', {
+      getOrigin: () => 'http://127.0.0.1:3210',
+      register: (route: { path: string; handler: CompositionRouteHandler }) => {
+        routes.set(route.path, route.handler)
+        return () => { routes.delete(route.path) }
+      },
+    })
+    // 假 credentials 服务：set / unset 记入内存；resolve 恒缺——飞书适配器的真实
+    // 挂载不可测（工单 M4：断言到注册表与规则即可），挂载在解析凭据一步记录 fatal。
+    installStandIn(ctx, 'credentials', {
+      resolve: async () => undefined,
+      describe: async (ref: string) => ({ configured: credentials.has(ref), writable: true }),
+      set: async (ref: string, value: string) => { credentials.set(ref, value) },
+      unset: async (ref: string) => { credentials.delete(ref) },
+    })
+    return { routes, credentials, script: { begins: setup.begins, polls: setup.polls } }
+  })()
+  if (bots?.credential !== undefined) {
+    // 假 credentials 服务：引用名 → secret 的内存替身（registry 只存引用）。
+    const credential = bots.credential
+    const secret = bots.secret ?? ''
+    installStandIn(ctx, 'credentials', {
+      resolve: async (ref: string) => ref === credential ? { value: secret, source: 'store' } : undefined,
+      describe: async (ref: string) => ({ configured: ref === credential, writable: true }),
+      set: async () => {},
+      unset: async () => {},
+    })
+  }
+  installStandIn(ctx, 'fs', { resolve: async () => ({}), processPath: () => '', writeBytes: async () => ({}) })
+  installStandIn(ctx, 'workingDirectory', { ensure: async () => root })
+  ctx.llm.registerAdapter(['mock'], model)
+
+  // The Feishu application module replaced by the in-memory fake platform, which delivers one
+  // group @ message and one `/stop` command through the real intake.
+  const fixture = {
+    name: 'im-feishu',
+    inject: ['satori'],
+    apply: async (child: Context): Promise<void> => {
+      await child.plugin(FakeAdapter, { modes: { text: createTextMode() }, stream: { text: 'edit' } })
+      const bot = child.bots.find((candidate): candidate is FakeAdapter => candidate instanceof FakeAdapter)
+      if (bot === undefined) throw new Error('composition fixture: the FakeAdapter bot is not mounted')
+      await bot.receive(bot.session({
+        type: 'message',
+        id: 'evt-1',
+        timestamp: 1000,
+        message: {
+          id: 'm-1',
+          chat: { id: 'chat-1', type: 'group' },
+          sender: { id: 'user-1', name: 'User' },
+          content: h('message', h.text(' 你好')),
+          mentions: { self: true, all: false, users: [] },
+          time: 1000,
+          referrer: undefined,
+          raw: null,
+        },
+      }))
+      await bot.receive(bot.session({
+        type: 'message',
+        id: 'evt-2',
+        timestamp: 1001,
+        message: {
+          id: 'm-stop',
+          // Another chat, so the command never cancels the turn the first message started.
+          chat: { id: 'chat-2', type: 'group' },
+          sender: { id: 'user-1', name: 'User' },
+          content: h('message', h.text(' /stop')),
+          mentions: { self: true, all: false, users: [] },
+          time: 1001,
+          referrer: undefined,
+          raw: null,
+        },
+      }))
+    },
+  }
+
+  // 切换演练（工单 M5）的占位「官方适配器」fixture：挂 `DrillAdapter` 并推一条
+  // 群聊 @（与源 boot 同一逻辑聊天，聊天键为占位方案）。模块映射到 `im-wecom`
+  // 行，路由 / 渲染 / 注册表三包零改动。
+  const drillAdapter: { adapter?: DrillAdapter } = {}
+  const drillFixture = {
+    name: 'im-wecom',
+    inject: ['satori'],
+    apply: async (child: Context): Promise<void> => {
+      await child.plugin(DrillAdapter)
+      const bot = child.bots.find((candidate): candidate is DrillAdapter => candidate instanceof DrillAdapter)
+      if (bot === undefined) throw new Error('composition fixture: the DrillAdapter bot is not mounted')
+      drillAdapter.adapter = bot
+      await bot.receive(bot.session({
+        type: 'message',
+        id: DRILL_MSG_ID,
+        timestamp: 2000,
+        message: {
+          id: DRILL_MSG_ID,
+          chat: { id: `chat:${DRILL_CHAT_ID}`, type: 'group' },
+          sender: { id: DRILL_USER_ID, name: 'User' },
+          content: h('message', h.text(' 你好')),
+          mentions: { self: true, all: false, users: [] },
+          time: 2000,
+          referrer: undefined,
+          raw: null,
+        },
+      }))
+    },
+  }
+
+  const modules = new Map<string, unknown>([
+    ['@deepseek-ai/cordis-plugin-http', Http],
+    ['@deepseek-ai/cordis-plugin-im-core', Satori],
+    ['@deepseek-ai/cordis-plugin-im-markdown', Markdown],
+    ['fixture:fake-adapter', fixture],
+    ['@deepseek-ai/cordis-plugin-im-adapter-qq', { name: 'im-qq', apply: () => {} }],
+    ...(options?.drill
+      ? [['@yootun/cordis-plugin-im-adapter-wecom', drillFixture] as const]
+      : [['@yootun/cordis-plugin-im-adapter-wecom', WecomAdapter] as const]),
+    ['@yootun/dsh-im-feishu-setup', SetupPlugin],
+    ['@deepseek-ai/dsh-im', ImService],
+    ['@deepseek-ai/dsh-im-session-commands', SessionCommands],
+    ['@yootun/dsh-im-router', Router],
+    ['@yootun/dsh-im-output-card', OutputCard],
+    ...(bots ? [['@yootun/dsh-im-bots', BotsPlugin] as const] : []),
+  ])
+
+  const list = bundlePatches()
+    // Rows that override entries of the web-app base cannot apply in this composition, and the
+    // `im` / `im-feishu` overrides carry `!!js` expressions (env-gated disabled and credentials)
+    // that would disable the Feishu row here; the entry configs below replace them directly.
+    .filter(patch => !['ui-brand-official', 'llm-pi-ai', 'agent-default-model', 'im', 'im-feishu'].includes(patch.id ?? ''))
+  for (const patch of list as PatchList[]) {
+    for (const row of patch.insert ?? []) {
+      if (row.id === 'im-feishu') {
+        row.name = 'fixture:fake-adapter'
+        delete row.config
+      }
+      if (row.id === 'im') {
+        if (bots) {
+          // bots boot 走产品语义：通配来源 yootun-all + 空静态规则，准入与
+          // composition 全部来自注册表派生的规则提供者。
+          row.config = {
+            sources: [{ id: 'yootun-all', bot: '*', writable: true, store: 'addressed' }],
+            media: { source: { file: false, internal: false } },
+            tools: { readOnly: false, fileDir: '.dsh/im' },
+          }
+        } else {
+          // 企微 boot 需要接纳 wecom 来源，并放开 `satori:` 内部媒体（解密路由交付图片）。
+          row.config = {
+            sources: [
+              { id: 'team', bot: 'fake:bot', writable: true, store: 'all' },
+              ...(wecom ? [{ id: 'wecom', bot: `wecom:${wecom.botId}`, writable: true, store: 'all' }] : []),
+            ],
+            media: { source: { file: false, internal: wecom !== undefined } },
+            tools: { readOnly: false, fileDir: '.dsh/im' },
+          }
+        }
+      }
+      if (row.id === 'yootun-im-router') {
+        row.config = bots
+          ? { rules: [] }
+          : {
+              rules: [{
+                id: 'default',
+                sources: wecom ? ['team', 'wecom'] : ['team'],
+                scope: 'both',
+                groupPolicy: 'mention',
+                composition: { agentPreset: 'im', provider: 'mock', model: 'mock', cwd: root },
+                output: 'yootun-card',
+                delivery: 'steer',
+                sessionKey: 'conversation',
+              }],
+            }
+      }
+      if (row.id === 'im-http' && (wecom !== undefined || bots !== undefined)) {
+        // 钩子必须挂在 im 隔离 Http 自己的 fiber 上：cordis 瀑布从服务所在的 fiber
+        // 收集监听器，根上下文的钩子收不到隔离实例的事件。官方 im-http 行被替换为
+        // 先注册钩子、再按原配置挂载 Http 的 fixture。
+        const hookPlatform = wecom?.platform ?? bots?.platform
+        const script = setupHandles?.script
+        row.name = 'fixture:wecom-http'
+        const httpConfig = row.config
+        delete row.config
+        modules.set('fixture:wecom-http', {
+          name: 'im-http',
+          apply: async (child: Context): Promise<void> => {
+            if (hookPlatform !== undefined) {
+              // open 用宏任务派发（模块 JSDoc 的时序说明）：监听器注册先于 open。
+              child.on('http/websocket', () => {
+                setTimeout(() => hookPlatform.open(), 0)
+                return hookPlatform
+              })
+            }
+            child.on('http/fetch', (async (url: URL, init: { method?: string; body?: unknown }, _config: unknown, next: () => Promise<Response>) => {
+              // 扫码协议脚本（工单 M4）：begin / poll 按队列应答，手动校验两个公开
+              // API 按固定答复；其余 URL（`satori:` 内部路由）交还给瀑布流。
+              const form = String(init.body ?? '')
+              if (script !== undefined && url.host === 'accounts.feishu.cn' && form.includes('action=begin')) {
+                const answer = script.begins.shift()
+                if (answer !== undefined) return jsonResponse(answer.status, answer.body)
+              }
+              if (script !== undefined && url.host === 'accounts.feishu.cn' && form.includes('action=poll')) {
+                const answer = script.polls.shift()
+                if (answer !== undefined) return jsonResponse(answer.status, answer.body)
+              }
+              if (script !== undefined && url.pathname === '/open-apis/auth/v3/tenant_access_token/internal') {
+                return jsonResponse(200, { code: 0, tenant_access_token: 't-scan', expire: 7200 })
+              }
+              if (script !== undefined && url.pathname === '/open-apis/bot/v3/info/') {
+                return jsonResponse(200, { code: 0, bot: { app_name: 'Scripted App', activate_status: 1 } })
+              }
+              if (hookPlatform !== undefined && hookPlatform.ciphertexts.has(url.href)) return hookPlatform.respondFetch(url.href)
+              return await next()
+            }))
+            await child.plugin(Http, httpConfig)
+          },
+        })
+      }
+      if (row.id === 'im-wecom') {
+        if (wecom) {
+          // 真实适配器按真实配置挂载；长连接由 im 隔离实例的 `http/websocket` 钩子
+          // 交付假平台（见 im-http 行处理）。
+          delete row.disabled
+          row.config = {
+            botId: wecom.botId,
+            secret: 'wecom-secret-1',
+            ws: { heartbeatMs: 10_000, retryTimes: 0, retryInterval: 10, retryLazy: 20, connectTimeoutMs: 1000, displacedBackoffMs: 60_000 },
+            reply: { timeoutMs: 2000 },
+            stream: { intervalMs: 5 },
+          }
+        } else if (options?.drill) {
+          // 切换演练：该行挂占位官方适配器（模块映射见 modules 表），配置由
+          // fixture 自带，行上不留 wecom 字段。
+          delete row.disabled
+          delete row.config
+        } else {
+          // 飞书用例保持该行停用（无 DSH_WECOM_BOT_ID 的产品默认）；bots boot 的
+          // bot 由注册表动态挂载，静态行同样停用（两者互斥）。
+          row.disabled = true
+          delete row.config
+        }
+      }
+      // yootun rows outside this work order mount as inert stubs; they contribute no module import.
+      if (row.name !== undefined && !modules.has(row.name)) {
+        modules.set(row.name, { name: row.id, apply: () => {} })
+      }
+    }
+  }
+
+  // The Loader's module map (`internal`) is Node's own surface; this fixture only needs its `import()`.
+  Object.defineProperty(ctx.loader, 'internal', {
+    configurable: true,
+    value: {
+      version: 'v2',
+      async import(specifier: string) {
+        if (!modules.has(specifier)) throw new Error(`unexpected Loader import: ${specifier}`)
+        return modules.get(specifier)
+      },
+    },
+  })
+
+  await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(configPath).href, patches: list } })
+  await ctx.loader.await()
+  const fake = ctx.bots.find((candidate): candidate is FakeAdapter => candidate instanceof FakeAdapter)
+  if (fake === undefined) throw new Error('composition boot: the FakeAdapter bot is not mounted')
+  const wecomBot = wecom
+    ? ctx.bots.find((candidate): candidate is WecomBot => candidate instanceof WecomBot)
+    : undefined
+  if (wecom && wecomBot === undefined) throw new Error('composition boot: the WecomBot is not mounted')
+  return {
+    ctx,
+    model,
+    fake,
+    ...(wecom && wecomBot ? { wecom: { bot: wecomBot, platform: wecom.platform, savedImages: wecom.savedImages } } : {}),
+    ...(setupHandles !== undefined ? { setup: setupHandles } : {}),
+    ...(options?.drill && drillAdapter.adapter !== undefined ? { drill: { adapter: drillAdapter.adapter } } : {}),
+    root,
+    async close(): Promise<void> {
+      if (bots !== undefined) {
+        if (previousHome === undefined) delete process.env.DSH_HOME
+        else process.env.DSH_HOME = previousHome
+      }
+      await ctx.fiber.dispose()
+      await rm(root, { recursive: true, force: true })
+    },
+  }
+}

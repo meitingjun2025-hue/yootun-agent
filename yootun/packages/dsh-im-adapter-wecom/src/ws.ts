@@ -43,10 +43,21 @@ export class WecomWsClient extends WsClientBase<WecomBot> {
   private warnedBackpressure = false
   /** The intake retry timer; a singleton so a run of failed admissions cannot stack retries. */
   private intakeTimer: ReturnType<typeof setTimeout> | undefined
+  /**
+   * Monotonic generation of the intake queue. Every {@link stop} bumps it; a drain run captures it at entry and
+   * re-checks before every queue mutation and timer arm, so work started before a stop never touches the queue a
+   * later connection fills and never re-arms a retry past the stop.
+   */
+  private epoch = 0
 
   /** Callback frames accepted but not yet admitted (test observability of the intake backlog). */
   get pendingIntake(): number {
     return this.queue.length
+  }
+
+  /** Whether the singleton intake retry timer is armed (test observability of the stop race). */
+  get intakeRetryArmed(): boolean {
+    return this.intakeTimer !== undefined
   }
 
   constructor(ctx: Context, bot: WecomBot) {
@@ -66,6 +77,9 @@ export class WecomWsClient extends WsClientBase<WecomBot> {
   }
 
   override async stop(): Promise<void> {
+    // Generation bump first: an in-flight drain run (tracked below, so `super.stop()` awaits it) observes the new
+    // epoch, leaves the queue to this reset and arms no retry timer past the stop.
+    this.epoch += 1
     clearTimeout(this.displacedTimer)
     this.displacedTimer = undefined
     this.displaced = false
@@ -230,7 +244,7 @@ export class WecomWsClient extends WsClientBase<WecomBot> {
       this.bot.ctx.logger.warn('wecom: %d callbacks pending intake exceed maxPendingEvents %d; pausing decode, connection stays open',
         this.queue.length, limit)
     }
-    void this.drain()
+    this.drain()
   }
 
   /**
@@ -240,32 +254,52 @@ export class WecomWsClient extends WsClientBase<WecomBot> {
    * with an error and the frames behind it continue: a poison frame must not starve the queue, and the connection and
    * bot status stay untouched either way. Retrying a multi-session frame receives its already-succeeded sessions
    * again — that is expected, the host deduplicates admissions by `(bot, event id)`.
+   *
+   * The run registers itself with the core client's {@link WsClientBase.track}, so {@link stop} waits for an
+   * in-flight admission instead of abandoning it mid-receive. A `stop()` that lands while the run waits on an
+   * admission bumps the generation: the run finishes that admission, then exits without touching the queue (a
+   * restarted connection may have filled it) and without arming a retry timer, and hands draining over to a fresh
+   * run under the new generation if frames are waiting.
    */
-  private async drain(): Promise<void> {
+  private drain(): void {
     if (this.draining) return
     this.draining = true
-    try {
-      while (this.queue.length > 0) {
-        const entry = this.queue[0]
-        if (entry === undefined) break
-        if (await this.admit(entry) === 'retry') return
-        this.warnedBackpressure = false
+    const epoch = this.epoch
+    this.track((async () => {
+      let superseded = false
+      try {
+        while (this.queue.length > 0) {
+          if (epoch !== this.epoch) {
+            superseded = true
+            break
+          }
+          const entry = this.queue[0]
+          if (entry === undefined) break
+          if (await this.admit(entry, epoch) === 'retry') return
+          this.warnedBackpressure = false
+        }
+      } finally {
+        this.draining = false
       }
-    } finally {
-      this.draining = false
-    }
+      // Frames enqueued while this superseded run still held the drain were declined by the re-entrancy guard;
+      // relaunch under the current generation so they are not stranded until the next enqueue.
+      if (superseded) this.drain()
+    })())
   }
 
   /**
-   * Decode one head frame and receive every session it decodes to.
+   * Decode one head frame and receive every session it decodes to. Queue mutations and the retry arm validate the
+   * generation first: a run superseded by {@link stop} leaves the queue and the timer to the next connection.
    * @param entry - the current queue head.
-   * @returns `'retry'` when the frame stays at the head for the retry timer; `'done'` when it left the queue (admitted, or dropped past the retry budget).
+   * @param epoch - the queue generation this drain run was started under.
+   * @returns `'retry'` when the frame stays at the head for the retry timer; `'done'` when it left the queue (admitted, dropped past the retry budget, or superseded by a stop).
    */
-  private async admit(entry: IntakeEntry): Promise<'retry' | 'done'> {
+  private async admit(entry: IntakeEntry, epoch: number): Promise<'retry' | 'done'> {
     try {
       const sessions = await this.bot.decodeEvent(entry.frame)
       for (const session of sessions) await this.bot.receive(session)
     } catch (error) {
+      if (epoch !== this.epoch) return 'done'
       entry.attempts += 1
       const max = this.bot.config.ws.maxIntakeRetries
       if (entry.attempts >= max) {
@@ -276,19 +310,21 @@ export class WecomWsClient extends WsClientBase<WecomBot> {
       }
       this.bot.ctx.logger.error('wecom callback intake failed (attempt %d of %d); retrying in %d ms: %s',
         entry.attempts, max, this.bot.config.ws.retryInterval, error)
-      this.scheduleIntakeRetry()
+      this.scheduleIntakeRetry(epoch)
       return 'retry'
     }
+    if (epoch !== this.epoch) return 'done'
     this.queue.shift()
     return 'done'
   }
 
   /** Restart the singleton intake retry timer; a run of failed admissions never stacks retries. */
-  private scheduleIntakeRetry(): void {
+  private scheduleIntakeRetry(epoch: number): void {
+    if (epoch !== this.epoch) return
     clearTimeout(this.intakeTimer)
     this.intakeTimer = setTimeout(() => {
       this.intakeTimer = undefined
-      void this.drain()
+      this.drain()
     }, this.bot.config.ws.retryInterval)
   }
 

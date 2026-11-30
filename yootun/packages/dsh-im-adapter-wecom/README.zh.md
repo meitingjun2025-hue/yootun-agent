@@ -72,6 +72,8 @@ M2：完整适配器——解码、错误分类、发送队列、流式驱动、
 
 回调帧在每连接的 intake 队列等待；帧在其解码出的全部会话接收成功后才出队。解码或接收失败把帧留在队首并计数，按 `ws.retryInterval` 在单例定时器上重试；多会话帧重试会再次接收已成功的会话，由宿主按 `(bot, event id)` 幂等去重。连续失败达 `ws.maxIntakeRetries` 后丢弃该帧并记 error（含 cmd、msgid、次数与最后一次错误），后续帧继续处理——毒帧无法饿死队列，连接与 bot 状态不受影响。平台重投与宿主按 `msgid` 幂等仍是安全网。两个上限的取舍不同：超过 `ws.maxPendingEvents`（条数）暂停解码并告警，连接保持打开；超过 `ws.maxQueueBytes`（字节，默认 8 MiB）以 code 3000 `intake queue overflow` 关闭连接，让平台按自身机制重投。字节上限的存在是为了避免消费停滞时以无界进程内存换取帧安全；8 MiB 足以容纳数万条典型回调，比 `maxPendingEvents` 高出多个数量级。
 
+`stop()` 与 drain 轮次以队列代数（epoch）协同：每次 `stop()` 递增代数，drain 轮次在每次队列变更与重试武装前校验代数——已在途的 admission 恰好完成一次，被取代的轮次把队列让给下一条连接、不在 stop 之后武装重试。drain 轮次经 core `WsClientBase.track()` 登记，`stop()` 等待在途 admission 落定而非中途放弃（`tests/ws-stop-race.test.ts`）；交接期间新连接入队帧的场景也有用例覆盖，此时被取代的轮次把 drain 移交给新一代数的轮次。
+
 ## 模式
 
 - `markdown`——企业微信 markdown 方言（标题、粗斜体、列表、引用、链接、分割线、代码、GFM 表格），用户文本按需转义；`img` 与 `file` 拆分为独立部件。`limit.payload.bytes` 是平台 20480 字节的内容上限。
@@ -84,7 +86,7 @@ pnpm --filter @yootun/cordis-plugin-im-adapter-wecom build
 pnpm --filter @yootun/cordis-plugin-im-adapter-wecom test
 ```
 
-用例覆盖 config 默认值与越界、5.5 表逐行解码（goldens 在 `tests/goldens/decode`，含群聊 `mixed` 剥 @ 与 `[空消息]` 占位）、错误分类表、被动 / 主动 / 限流发送与 gate 空闲回收、流式驱动与 `846608` recall-and-resend 路径、订阅 / 心跳 / displaced / 背压 / 队列硬上限接线与 intake 重试、毒帧达上限丢弃、模式 goldens 与转义和结构、上传与解密，以及离线 conformance（注册元素原生渲染、语料文本守恒、报告完整）并把每条流式脚本驱动到终态。载荷 goldens 用 `IM_GOLDENS=update` 重录。
+用例覆盖 config 默认值与越界、5.5 表逐行解码（goldens 在 `tests/goldens/decode`，含群聊 `mixed` 剥 @ 与 `[空消息]` 占位）、错误分类表、被动 / 主动 / 限流发送与 gate 空闲回收、流式驱动与 `846608` recall-and-resend 路径、订阅 / 心跳 / displaced / 背压 / 队列硬上限接线与 intake 重试、毒帧达上限丢弃、stop / 重启的 intake 竞态（在途 admission、无遗留重试定时器、重启后恰好一次接收）、模式 goldens 与转义和结构、上传与解密，以及离线 conformance（注册元素原生渲染、语料文本守恒、报告完整）并把每条流式脚本驱动到终态。载荷 goldens 用 `IM_GOLDENS=update` 重录。
 
 ## 所属工单
 
