@@ -11,7 +11,7 @@ kind: "package-reference"
 
 每个配置的机器人一个实例，把企业微信智能机器人长连接网关变成一个 Satori bot：bot id 为 `wecom:<botId>`，`selfId` 等于平台 `botId`。客户端每次连接只订阅一次，按定时器心跳，出站命令回执按 `req_id` 关联，被另一部署接管（`disconnected_event`）后按退避重连。平台实际回执非 0 `errcode` 的订阅拒绝是 fatal，停止重连；超时与传输错误是 retryable，按内核重试预算重连。明文 `wsUrl` 在加载期失败，除非 `allowInsecureWs` 显式放开。
 
-出站是完整的适配器面：`sendPayload` 在回复窗内经回调 `req_id` 被动回复，超窗后主动推送；每次发送都经单会话串行队列与每分钟 / 每小时双令牌桶。流式回复刷新同一个平台 `stream.id`，`stream.rotateAfterMs` 之后停止刷新、尊重平台 10 分钟硬关（`846608` 分类 `limit`，由内核以 recall-and-resend 收尾）。入站帧解码为元素词汇：群聊文本剥离前导 `@` 并置 `mentions.self`，媒体引用是 `satori:` 内部 URL，由 AES-256-CBC 解密路由交付；模板卡片点击成为 `interaction/button` 会话，5 秒内可改写卡片。
+出站是完整的适配器面：`sendPayload` 在回复窗内经回调 `req_id` 被动回复，超窗后主动推送；每次发送都经单会话串行队列与每分钟 / 每小时双令牌桶，队列空且两桶回满的 gate 在下一个聊天需要新建 gate 时回收，gate 数不随历史聊天总数增长。流式回复刷新同一个平台 `stream.id`，`stream.rotateAfterMs` 之后停止刷新、尊重平台 10 分钟硬关（`846608` 分类 `limit`，由内核以 recall-and-resend 收尾）。入站帧解码为元素词汇：群聊回调一律视为 addressed（`mentions.self`，平台只在用户 @ 机器人时才推送群回调，不限消息类型），群聊文本与群聊 `mixed` 的首个 text item 剥离前导 `@`——群消息剥后正文空白时占位 `[空消息]`，content 永不为空——媒体引用是 `satori:` 内部 URL，由 AES-256-CBC 解密路由交付；模板卡片点击成为 `interaction/button` 会话，5 秒内可改写卡片。
 
 ## 当前阶段
 
@@ -47,6 +47,7 @@ M2：完整适配器——解码、错误分类、发送队列、流式驱动、
 | `ws.maxFrameBytes` | `1048576` | 单个长连接帧的最大字节数。 |
 | `ws.maxPendingEvents` | `64` | 已接收未完成 intake 的回调上限；达到后暂停解码并告警，连接保持打开。 |
 | `ws.maxQueueBytes` | `8388608`（8 MiB） | intake 队列的字节数硬上限；超过即关闭连接（见下文 intake 队列）。 |
+| `ws.maxIntakeRetries` | `5` | 同一帧解码或接收连续失败多少次后丢弃该帧；连接保持打开。 |
 
 ## 错误分类
 
@@ -69,7 +70,7 @@ M2：完整适配器——解码、错误分类、发送队列、流式驱动、
 
 ## intake 队列
 
-回调帧在每连接的 intake 队列等待；intake 失败保留该帧并在单例定时器上重试，平台重投与宿主按 `msgid` 幂等仍是安全网。两个上限的取舍不同：超过 `ws.maxPendingEvents`（条数）暂停解码并告警，连接保持打开；超过 `ws.maxQueueBytes`（字节，默认 8 MiB）以 code 3000 `intake queue overflow` 关闭连接，让平台按自身机制重投。字节上限的存在是为了避免消费停滞时以无界进程内存换取帧安全；8 MiB 足以容纳数万条典型回调，比 `maxPendingEvents` 高出多个数量级。
+回调帧在每连接的 intake 队列等待；帧在其解码出的全部会话接收成功后才出队。解码或接收失败把帧留在队首并计数，按 `ws.retryInterval` 在单例定时器上重试；多会话帧重试会再次接收已成功的会话，由宿主按 `(bot, event id)` 幂等去重。连续失败达 `ws.maxIntakeRetries` 后丢弃该帧并记 error（含 cmd、msgid、次数与最后一次错误），后续帧继续处理——毒帧无法饿死队列，连接与 bot 状态不受影响。平台重投与宿主按 `msgid` 幂等仍是安全网。两个上限的取舍不同：超过 `ws.maxPendingEvents`（条数）暂停解码并告警，连接保持打开；超过 `ws.maxQueueBytes`（字节，默认 8 MiB）以 code 3000 `intake queue overflow` 关闭连接，让平台按自身机制重投。字节上限的存在是为了避免消费停滞时以无界进程内存换取帧安全；8 MiB 足以容纳数万条典型回调，比 `maxPendingEvents` 高出多个数量级。
 
 ## 模式
 
@@ -83,7 +84,7 @@ pnpm --filter @yootun/cordis-plugin-im-adapter-wecom build
 pnpm --filter @yootun/cordis-plugin-im-adapter-wecom test
 ```
 
-用例覆盖 config 默认值与越界、5.5 表逐行解码（goldens 在 `tests/goldens/decode`）、错误分类表、被动 / 主动 / 限流发送、流式驱动与 `846608` recall-and-resend 路径、订阅 / 心跳 / displaced / 背压 / 队列硬上限接线、模式 goldens 与转义和结构、上传与解密，以及离线 conformance（注册元素原生渲染、语料文本守恒、报告完整）并把每条流式脚本驱动到终态。载荷 goldens 用 `IM_GOLDENS=update` 重录。
+用例覆盖 config 默认值与越界、5.5 表逐行解码（goldens 在 `tests/goldens/decode`，含群聊 `mixed` 剥 @ 与 `[空消息]` 占位）、错误分类表、被动 / 主动 / 限流发送与 gate 空闲回收、流式驱动与 `846608` recall-and-resend 路径、订阅 / 心跳 / displaced / 背压 / 队列硬上限接线与 intake 重试、毒帧达上限丢弃、模式 goldens 与转义和结构、上传与解密，以及离线 conformance（注册元素原生渲染、语料文本守恒、报告完整）并把每条流式脚本驱动到终态。载荷 goldens 用 `IM_GOLDENS=update` 重录。
 
 ## 所属工单
 

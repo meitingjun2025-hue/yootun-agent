@@ -11,7 +11,7 @@ English | [中文](README.zh.md)
 
 One instance per configured bot turns the WeCom smart-bot long-connection gateway into a Satori bot: bot id `wecom:<botId>`, `selfId` equal to the platform `botId`. The client subscribes once per connection, heartbeats on a timer, correlates every outbound command receipt by `req_id`, and backoffs when another deployment takes the connection (`disconnected_event`). A platform-refused subscription (`errcode` non-0) is fatal and stops reconnects; timeouts and transport errors are retryable and reconnect through the core retry budget. A plaintext `wsUrl` fails at load unless `allowInsecureWs` opens it.
 
-Outbound traffic is a full adapter: `sendPayload` replies passively through the callback `req_id` inside the reply window and pushes actively otherwise; every send runs on a per-chat serial queue with per-minute and per-hour token buckets. Streamed replies refresh one platform `stream.id` until `stream.rotateAfterMs`, then the platform's 10-minute hard stop is honored (`846608` classifies `limit`, and the core finishes the turn by recall-and-resend). Inbound frames decode to the element vocabulary: group text strips the leading `@` and marks `mentions.self`, media references become `satori:` internal URLs served by an AES-256-CBC decryption route, and template-card clicks become `interaction/button` sessions that may rewrite the card within 5 seconds.
+Outbound traffic is a full adapter: `sendPayload` replies passively through the callback `req_id` inside the reply window and pushes actively otherwise; every send runs on a per-chat serial queue with per-minute and per-hour token buckets, and a gate with nothing queued and both buckets refilled is reclaimed when the next chat needs a gate, so gates do not accumulate per chat ever seen. Streamed replies refresh one platform `stream.id` until `stream.rotateAfterMs`, then the platform's 10-minute hard stop is honored (`846608` classifies `limit`, and the core finishes the turn by recall-and-resend). Inbound frames decode to the element vocabulary: every group callback is addressed (`mentions.self`, the platform pushes group callbacks only when the user mentions the bot, whatever the message kind), group text and the first text item of a group `mixed` strip the leading `@` — a group message whose body is blank after the strip decodes to the `[空消息]` placeholder, so content is never empty — media references become `satori:` internal URLs served by an AES-256-CBC decryption route, and template-card clicks become `interaction/button` sessions that may rewrite the card within 5 seconds.
 
 ## Status
 
@@ -47,6 +47,7 @@ Milestone M2: the full adapter — decoding, error taxonomy, send queue, stream 
 | `ws.maxFrameBytes` | `1048576` | Maximum byte size of one long-connection frame. |
 | `ws.maxPendingEvents` | `64` | Received-but-not-admitted callback cap; beyond it decode pauses with a warning and the connection stays open. |
 | `ws.maxQueueBytes` | `8388608` (8 MiB) | Hard byte bound of the intake queue; beyond it the connection closes (see Intake queue below). |
+| `ws.maxIntakeRetries` | `5` | Consecutive failed decodes or receives one callback frame tolerates before it is dropped; the connection stays open. |
 
 ## Error classification
 
@@ -69,7 +70,7 @@ A stream opens only in `markdown` mode with `stream.enabled` and a fresh message
 
 ## Intake queue
 
-Callback frames wait in a per-connection intake queue; a failed admission keeps its frame and retries on one tracked timer, so the platform's redelivery and the host's `msgid` dedup stay the safety net. Two bounds trade differently: past `ws.maxPendingEvents` (callbacks) decode pauses with a warning and the connection stays open; past `ws.maxQueueBytes` (bytes, default 8 MiB) the connection closes with code 3000 `intake queue overflow` and the platform redelivers by its own mechanism. The byte bound exists so a stalled consumer can never trade unbounded process memory for frame safety; 8 MiB covers tens of thousands of typical callbacks, orders of magnitude above `maxPendingEvents`.
+Callback frames wait in a per-connection intake queue; a frame leaves it only once every session of its decode was received. A failed decode or receive keeps the frame at the head, counts the attempt, and retries on one tracked timer after `ws.retryInterval`; a multi-session frame that retries receives its already-succeeded sessions again, which the host deduplicates by `(bot, event id)`. After `ws.maxIntakeRetries` consecutive failures the frame is dropped with an error (cmd, msgid, attempt count and last error) and the frames behind it keep flowing — a poison frame cannot starve the queue, and the connection and bot status stay untouched. The platform's redelivery and the host's `msgid` dedup stay the safety net. Two bounds trade differently: past `ws.maxPendingEvents` (callbacks) decode pauses with a warning and the connection stays open; past `ws.maxQueueBytes` (bytes, default 8 MiB) the connection closes with code 3000 `intake queue overflow` and the platform redelivers by its own mechanism. The byte bound exists so a stalled consumer can never trade unbounded process memory for frame safety; 8 MiB covers tens of thousands of typical callbacks, orders of magnitude above `maxPendingEvents`.
 
 ## Modes
 
@@ -83,7 +84,7 @@ pnpm --filter @yootun/cordis-plugin-im-adapter-wecom build
 pnpm --filter @yootun/cordis-plugin-im-adapter-wecom test
 ```
 
-The suite covers config defaults and bounds, one decode case per frame row (goldens under `tests/goldens/decode`), the error table, passive/active/rate-limited sends, the stream driver and the `846608` recall-and-resend path, subscription/heartbeat/displaced/backpressure/queue-overflow wiring, mode goldens plus escaping and structure, upload and decryption, and the offline conformance suite (registered elements render natively, corpus text is conserved, reports are complete) with every streaming script driven to a finished stream. Payload goldens rewrite with `IM_GOLDENS=update`.
+The suite covers config defaults and bounds, one decode case per frame row (goldens under `tests/goldens/decode`) including the group `mixed` mention strip and the `[空消息]` placeholder, the error table, passive/active/rate-limited sends plus idle-gate reclamation, the stream driver and the `846608` recall-and-resend path, subscription/heartbeat/displaced/backpressure/queue-overflow wiring plus intake retry and poison-frame drop, mode goldens plus escaping and structure, upload and decryption, and the offline conformance suite (registered elements render natively, corpus text is conserved, reports are complete) with every streaming script driven to a finished stream. Payload goldens rewrite with `IM_GOLDENS=update`.
 
 ## Work order
 
