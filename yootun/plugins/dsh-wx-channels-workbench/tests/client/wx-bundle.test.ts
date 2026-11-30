@@ -34,6 +34,10 @@ const NO_STYLESHEET_EXPORTS = new Set([
 /** 组件名 → 样式表文件的登记例外（其余按 kit 文件命名 kebab-case 推导）。 */
 const IRREGULAR_FILES: Readonly<Record<string, string>> = {
   PluginPageShell: 'page-shell.module.css',
+  // 画像三图上移后共用 kit 单一样式表（kebab 推导会各自指向不存在的文件）。
+  DonutChart: 'portrait-charts.module.css',
+  ColumnChart: 'portrait-charts.module.css',
+  RankBars: 'portrait-charts.module.css',
 }
 
 /** kebab-case 组件名 → kit 样式表文件名。 */
@@ -74,7 +78,8 @@ describe('kit 样式表装载清单（源码层，防新增组件漏样式）', 
     .map(match => match[1] as string)
 
   it('清单与本插件消费的 kit 组件一一对应，无缺漏、无冗余', () => {
-    const expected = [...consumedKitComponents()].map(stylesheetFileOf).sort()
+    // 多组件可共用一张样式表（画像三图 → portrait-charts）：expected 按文件去重。
+    const expected = [...new Set([...consumedKitComponents()].map(stylesheetFileOf))].sort()
     expect(expected.length, '客户端至少消费一个带样式的 kit 组件').toBeGreaterThan(0)
     expect([...declared].sort()).toEqual(expected)
   })

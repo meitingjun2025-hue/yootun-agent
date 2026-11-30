@@ -279,16 +279,17 @@ describe('WorkbenchPage 五 tab 导航（xhs-work-list §2.7）', () => {
     await waitFor(() => expect(screen.getByText('标题一')).not.toBeNull())
   })
 
-  it('禁用占位 tab：点击不切换、保持置灰 title 提示', () => {
+  it('report 禁用占位：点击不切换、保持置灰 title 提示', () => {
     mockHost()
     render(<WorkbenchPage t={t} locale={locale} />)
-    const overviewTab = screen.getByRole('tab', { name: en['tab.overview'] })
-    expect(overviewTab.getAttribute('aria-selected')).toBe('false')
-    fireEvent.click(overviewTab)
-    expect(overviewTab.getAttribute('aria-selected')).toBe('false')
-    // 面板未切换：账号作品页元素仍在。
+    const reportTab = screen.getByRole('tab', { name: en['tab.report'] })
+    expect(reportTab.getAttribute('aria-selected')).toBe('false')
+    fireEvent.click(reportTab)
+    expect(reportTab.getAttribute('aria-selected')).toBe('false')
+    // 面板未切换：账号作品页元素仍在；置灰提示在 label 内 span 的 title 上。
     expect(screen.getByRole('button', { name: en['accounts.add'] })).not.toBeNull()
-    // 置灰提示在 label 内 span 的 title 上（SegmentedTabs 无 disabled 项的占位方案）。
-    expect(overviewTab.querySelector('span[title]')?.getAttribute('title')).toBe(en['tab.overview.disabledHint'])
+    expect(reportTab.querySelector('span[title]')?.getAttribute('title')).toBe(en['tab.report.disabledHint'])
+    // 账号总览 tab 无置灰提示（本单已启用）。
+    expect(screen.getByRole('tab', { name: en['tab.overview'] }).querySelector('span[title]')).toBeNull()
   })
 })

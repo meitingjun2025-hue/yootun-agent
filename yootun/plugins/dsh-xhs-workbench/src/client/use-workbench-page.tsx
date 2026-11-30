@@ -1,10 +1,10 @@
 /**
  * 小红书工作台页面的组合 hook（xhs-work-list §2.6；对照抖音同名文件裁剪）：
- * UI 态 reducer（[workbench-ui.ts]）、账号 machine（accounts-machine，经
- * AccountSidebar 挂载）与作品查询 machine（[flows.ts]）的创建与订阅、作品
- * 切号 / 排序 / 翻页 / 采集完成失效副作用、详情弹层状态与浏览器状态派生值。
- * WorkbenchPage 只做 JSX 组合；数据流竞态守卫在 machine 里，本 hook 只做
- * 转发与镜像。
+ * UI 态 reducer（[workbench-ui.ts]，含账号总览筛选态）、账号 machine
+ * （accounts-machine，经 AccountSidebar 挂载）与作品查询 machine（[flows.ts]）
+ * 的创建与订阅、作品切号 / 排序 / 翻页 / 采集完成失效副作用、详情弹层状态与
+ * 浏览器状态派生值。WorkbenchPage 只做 JSX 组合；数据流竞态守卫在 machine
+ * 与 OverviewPage 内部，本 hook 只做转发与镜像。
  * @module
  */
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
@@ -14,6 +14,7 @@ import { en as kitEn, zh as kitZh } from '@yootun/dsh-client-ui-kit'
 import { hostAction } from './api.ts'
 import css from './workbench.module.css'
 import { localeTagOf, type WorkSortState } from './format.ts'
+import type { OverviewFilters } from './OverviewPage.tsx'
 import { readWorkDetail, readWorkTrend, type XhsSnapshotRow, type XhsWorkRow } from './schema.ts'
 import { createXhsFlows, type XhsFlows } from './flows.ts'
 import { getAccountsMachine } from './AccountSidebar.tsx'
@@ -141,10 +142,12 @@ export function useXhsWorkbenchPage(props: WorkbenchPageProps) {
   // ---- 导航与页头派生值 ----
 
   const switchTab = (value: TabValue): void => { dispatch({ type: 'selectTab', value }) }
+  /** 账号总览筛选态更新（窗口 / 排序 / 选中账号；状态在 ui reducer，切 tab 保留）。 */
+  const setOverviewFilters = (filters: OverviewFilters): void => { dispatch({ type: 'overviewFilters', filters }) }
   const tabs: readonly [TabItem, ...TabItem[]] = tabItems(tabKey => t(tabKey))
   const disabledTabHints: Readonly<Record<TabValue, string>> = {
     works: '',
-    overview: t('tab.overview.disabledHint'),
+    overview: '',
     rewrite: '',
     hotboard: '',
     report: t('tab.report.disabledHint'),
@@ -165,6 +168,6 @@ export function useXhsWorkbenchPage(props: WorkbenchPageProps) {
     browser, browserBlocking, headerStatus,
     changeWorksSort, changeWorksPage, loadWorks,
     detailTarget, detail, detailState, trendSnapshots, openDetail, closeDetail,
-    switchTab,
+    switchTab, setOverviewFilters,
   }
 }

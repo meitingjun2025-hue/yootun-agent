@@ -1,9 +1,10 @@
 /**
- * 小红书工作台中央面板：顶级导航五 tab（账号作品（默认）/ 账号总览（禁用
- * 占位）/ 爆款仿写 / 车衣爆款看板 / 报表（禁用占位），xhs-work-list §2.7；
- * 12 册 §2 修订版）。账号作品页 = 左栏 AccountSidebar + 右栏 WorksPanel（行
- * 点击开 WorkDetailModal）；账号总览与报表面板本单不渲染（禁用占位，点击
- * 拒绝切换）。`scrollAncestorToTop` 与页头浏览器状态保留。
+ * 小红书工作台中央面板：顶级导航五 tab（账号作品（默认）/ 账号总览 / 爆款
+ * 仿写 / 车衣爆款看板 / 报表（禁用占位），xhs-work-list §2.7 + 账号总览页
+ * 实施单 §2.7）。账号作品页 = 左栏 AccountSidebar + 右栏 WorksPanel（行点击
+ * 开 WorkDetailModal）；账号总览页 = OverviewPage（筛选 / 汇总 KPI / 合计
+ * 趋势 / 账号表 / 单账号下钻）；报表面板后续单接入（禁用占位，点击拒绝
+ * 切换）。`scrollAncestorToTop` 与页头浏览器状态保留。
  * @module
  */
 import { useCallback, useRef, type ReactNode } from 'react'
@@ -12,6 +13,7 @@ import { DataState, KitLocaleProvider, PluginHeader, PluginPageShell } from '@yo
 import css from './workbench.module.css'
 import { AccountSidebar } from './AccountSidebar.tsx'
 import { HotboardPage } from './HotboardPage.tsx'
+import { OverviewPage } from './OverviewPage.tsx'
 import { RewritePage } from './RewritePage.tsx'
 import type { Translate } from './format.ts'
 import { useXhsWorkbenchPage } from './use-workbench-page.tsx'
@@ -53,12 +55,12 @@ function scrollAncestorToTop(el: HTMLElement | null): void {
 export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
   const {
     t, localeTag, kitTranslate,
-    ui, worksSnap, selectedId,
+    ui, accountsSnap, worksSnap, selectedId,
     tabs, disabledTabHints,
     headerStatus,
     changeWorksSort, changeWorksPage, loadWorks,
     detailTarget, detail, detailState, trendSnapshots, openDetail, closeDetail,
-    switchTab,
+    switchTab, setOverviewFilters,
   } = useXhsWorkbenchPage(props)
   const tabsRef = useRef<HTMLDivElement | null>(null)
 
@@ -69,8 +71,8 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
 
   const activeAccountId = selectedId ?? ''
 
-  // 禁用占位 tab（overview/report）的置灰呈现：label 包 span 带 title 提示，
-  // 切换请求由 reducer 拒绝（SegmentedTabs 无 disabled 项，见 xhs-work-list 偏差）。
+  // 禁用占位 tab（report）的置灰呈现：label 包 span 带 title 提示，切换请求
+  // 由 reducer 拒绝（SegmentedTabs 无 disabled 项，见 xhs-work-list 偏差）。
   const tabLabel = (item: TabItem): ReactNode => {
     const hint = disabledTabHints[item.value]
     return hint === '' ? item.label : <span className={css.tabDisabled} title={hint}>{item.label}</span>
@@ -120,6 +122,15 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
                   />
                 </section>
               </div>
+            )}
+            {ui.tab === 'overview' && (
+              <OverviewPage
+                t={t}
+                localeTag={localeTag}
+                filters={ui.overviewFilters}
+                onFiltersChange={setOverviewFilters}
+                accountsKey={accountsSnap.accounts.map(row => row.accountId).join(',')}
+              />
             )}
             {ui.tab === 'rewrite' && <RewritePage t={t} />}
             {ui.tab === 'hotboard' && <HotboardPage t={t} />}

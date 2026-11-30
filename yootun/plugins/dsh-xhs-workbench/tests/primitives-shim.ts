@@ -7,6 +7,7 @@ export { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.
 export { Checkbox } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Checkbox.tsx'
 export { Input } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Input.tsx'
 export { MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives/src/client/markdown/MarkdownText.tsx'
+export { Menu } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Menu.tsx'
 export { Modal } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Modal.tsx'
 export { SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives/src/client/SegmentedControl.tsx'
 export { SegmentedTabs } from '@deepseek-ai/dsh-client-ui-primitives/src/client/SegmentedTabs.tsx'

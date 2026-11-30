@@ -22,6 +22,9 @@ export { ChartFrame, type ChartFrameProps } from './chart-frame.tsx'
 export {
   LineTrendChart, LineRow, useMeasuredWidth, workTrendRows, accountTrendRows,
 } from './line-trend.tsx'
+export {
+  DonutChart, ColumnChart, RankBars, type PortraitSlice,
+} from './portrait-charts.tsx'
 export { ChartLegend, type ChartLegendItem, type ChartLegendProps } from './chart-legend.tsx'
 export { ChartTooltip, type ChartTooltipProps, type ChartTooltipRow } from './chart-tooltip.tsx'
 export { DataState, type DataStateKind, type DataStateProps, type DataStateShape } from './data-state.tsx'

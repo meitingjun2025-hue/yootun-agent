@@ -190,19 +190,21 @@ test('稳定码集合无重复元素（本地码表与去重后的全集）', ()
   assert.equal(new Set(STABLE_ERROR_CODES).size, STABLE_ERROR_CODES.length)
 })
 
-test('采集入库稳定码进路由 reason 槽的显式例外恰为账号作品读路径三码', () => {
+test('采集入库稳定码进路由 reason 槽的显式例外恰为读路径五码（账号作品三码 + 账号总览两码）', () => {
   // SERVER_COLLECT_ERROR_CODES 默认只在编排内消化为 result.reason；进
-  // STABLE_ERROR_CODES（路由顶层 reason 槽）的必须是显式登记的例外，防止
-  // RUN_* 等编排码被误提升到页面可达的白名单。
+  // STABLE_ERROR_CODES（路由顶层 reason 槽）的必须是显式登记的例外（账号作品
+  // 读路径三码 + 账号总览读路径的窗口 / 排序两码），防止 RUN_* 等编排码被误
+  // 提升到页面可达的白名单。
   const intersection = SERVER_COLLECT_ERROR_CODES.filter(code => (STABLE_ERROR_CODES as readonly string[]).includes(code))
-  assert.deepEqual([...intersection].sort(), ['ACCOUNT_DELETED', 'ACCOUNT_NOT_FOUND', 'WORK_NOT_FOUND'])
+  assert.deepEqual([...intersection].sort(), ['ACCOUNT_DELETED', 'ACCOUNT_NOT_FOUND', 'INVALID_SORT', 'INVALID_TIME_WINDOW', 'WORK_NOT_FOUND'])
 })
 
-test('action allowlist：白名单 34 项且全部有 schema（含 collect.cancel/running 与账号作品读路径，XH1/1130）', () => {
+test('action allowlist：白名单 36 项且全部有 schema（含 collect.cancel/running 与账号作品/账号总览读路径，XH1/1130）', () => {
   const expected = [
     'browser.status', 'accounts.list', 'account.beginLogin', 'account.loginStatus',
     'account.probe', 'account.removeLocal', 'collect.start', 'collect.status', 'collect.cancel', 'collect.running',
     'works.list', 'work.get', 'work.trend',
+    'overview.accounts', 'fans.profile.get',
     'task.create', 'task.status', 'task.result', 'task.cancel',
     'hotboard.overview', 'hotboard.noteDetail', 'hotboard.noteTagUpdate', 'hotboard.noteExclude',
     'hotboard.keywords', 'hotboard.keywordSave', 'hotboard.runStart', 'hotboard.runGet',
@@ -1335,8 +1337,8 @@ test('projectHotboardWrite：results 行级披露三键截 50，run 只投影 ru
 
 // --- 1130 采集入库（ACTION_TOOL_MAP 对账 / collect.running / 恢复投影 / 登录远端同步）---
 
-test('ACTION_TOOL_MAP 对账：remote 工具名全部在 2.1 清单内且前缀正确（1130 §2.8）', () => {
-  // 2.1 清单（10 个采集入库工具 + 账号作品读路径 3 工具，1130 §2.8）。
+test('ACTION_TOOL_MAP 对账：remote 工具名全部在 2.1 清单内且前缀正确（1130 §2.8 + 账号总览 §2.1）', () => {
+  // 2.1 清单（10 个采集入库工具 + 账号作品读路径 3 工具 + 账号总览读路径 3 工具）。
   const contractTools = new Set([
     'workbench_xhs_account_save',
     'workbench_xhs_session_status_report',
@@ -1351,6 +1353,9 @@ test('ACTION_TOOL_MAP 对账：remote 工具名全部在 2.1 清单内且前缀�
     'workbench_xhs_work_list',
     'workbench_xhs_work_get',
     'workbench_xhs_work_trend',
+    'workbench_xhs_account_overview',
+    'workbench_xhs_accounts_overview',
+    'workbench_xhs_fans_profile_get',
   ])
   for (const [action, binding] of Object.entries(ACTION_TOOL_MAP)) {
     if (binding.kind !== 'remote') continue
@@ -1369,6 +1374,12 @@ test('ACTION_TOOL_MAP 对账：remote 工具名全部在 2.1 清单内且前缀�
     assert.equal(ACTION_TOOL_MAP[action]?.kind, 'local', action)
   }
   assert.ok(!JSON.stringify(ACTION_TOOL_MAP).includes('collect_run_cancel'), 'run_cancel 不得出现在任何绑定')
+  // 账号总览两个读 action（账号总览 §2.6）：overview.accounts 因单账号下钻合并
+  // 冻结两个工具；fans.profile.get 一 action 一门面工具。
+  const overviewBinding = ACTION_TOOL_MAP['overview.accounts']
+  assert.ok(overviewBinding?.kind === 'remote')
+  assert.deepEqual([...overviewBinding.tools].sort(), ['workbench_xhs_account_overview', 'workbench_xhs_accounts_overview'])
+  assert.deepEqual(ACTION_TOOL_MAP['fans.profile.get'], { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_fans_profile_get'] })
 })
 
 test('collect.running：返回当前运行中的账号列表；无运行时为空', async () => {
@@ -1601,5 +1612,163 @@ test('work.get：accountId/workId 前置校验与 structuredContent 原样透传
   const snapshot = data.latest_snapshot as Record<string, unknown>
   assert.equal(work.work_id, 'w9')
   assert.equal(snapshot.day, '2026-11-29', 'data 信封保持服务端字段原样')
+  await rm(root, { recursive: true, force: true })
+})
+
+// --- 账号总览读路径（1130 xhs-accounts-overview §2.6）---
+
+test('overview.accounts：window/sort 缺省补齐透传；枚举外投影稳定码，不发远端调用', async () => {
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = []
+  const workbench = {
+    async callTool(_caller: unknown, _domain: unknown, name: string, args: unknown) {
+      calls.push({ name, args: args as Record<string, unknown> })
+      return { structuredContent: { window: 'last_7d', summary: { accountCount: 0 }, accounts: [] }, content: null }
+    },
+  }
+  const root = await tempRoot()
+  const { deps } = await testDeps(root, { workbench })
+  const handlers = buildRouteHandlers(deps)
+  const payload = await handlers['overview.accounts']!({}) as Record<string, unknown>
+  assert.equal(payload.status, 'ready')
+  assert.deepEqual(calls, [{ name: 'workbench_xhs_accounts_overview', args: { window: 'last_7d', sort: 'imp' } }])
+  for (const args of [
+    { window: 'this_week' },
+    { sort: 'play' },
+    { sessionStatus: 'banned' },
+  ]) {
+    const rejected = await handlers['overview.accounts']!(args) as Record<string, unknown>
+    assert.equal(rejected.status, 'error', JSON.stringify(args))
+    if (args.window !== undefined) assert.equal(rejected.reason, 'INVALID_TIME_WINDOW', JSON.stringify(args))
+    if (args.sort !== undefined) assert.equal(rejected.reason, 'INVALID_SORT', JSON.stringify(args))
+    if (args.sessionStatus !== undefined) assert.equal(rejected.reason, 'VALIDATION_ERROR', JSON.stringify(args))
+  }
+  assert.equal(calls.length, 1, '枚举拒绝不发起远端调用')
+  await rm(root, { recursive: true, force: true })
+})
+
+test('overview.accounts：accountId 非空并发合并 accountDetail；custom 日期仅 custom 窗口透传', async () => {
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = []
+  // 并发验证：先进入的调用挂起 200ms 等对方进入；两跳都在对方完成前进入即并发
+  // （串行实现下第一跳会等满 200ms 而对方从未进入 → overlapped=false）。
+  const entered = { accounts: false, detail: false }
+  let overlapped = false
+  const bothIn = Promise.withResolvers<void>()
+  async function hold(tag: 'accounts' | 'detail'): Promise<void> {
+    entered[tag] = true
+    if (entered.accounts && entered.detail) {
+      overlapped = true
+      bothIn.resolve()
+      return
+    }
+    await Promise.race([bothIn.promise, new Promise(resolve => setTimeout(resolve, 200))])
+  }
+  const workbench = {
+    async callTool(_caller: unknown, _domain: unknown, name: string, args: unknown) {
+      calls.push({ name, args: args as Record<string, unknown> })
+      if (name === 'workbench_xhs_accounts_overview') {
+        await hold('accounts')
+        return { structuredContent: { window: 'last_7d', summary: { accountCount: 1, accountTotal: 1 }, accounts: [{ account_id: 'acc-1' }] }, content: null }
+      }
+      if (name === 'workbench_xhs_account_overview') {
+        await hold('detail')
+        return {
+          structuredContent: {
+            metrics: { totals: { imp_count: 9 }, daysObserved: 7, daysExpected: 7, rowAvailability: 'ok' },
+            fans_trend: { totals: { rise_fans_count: 2, leave_fans_count: 1, net_rise_fans_count: 1 }, followerTotalCount: 100, daysObserved: 7, daysExpected: 7, rowAvailability: 'ok', daily: [{ day: '2026-11-28', fans_count: 100, net_rise_fans_count: 1 }] },
+          },
+          content: null,
+        }
+      }
+      throw new Error(`unexpected tool ${name}`)
+    },
+  }
+  const root = await tempRoot()
+  const { deps } = await testDeps(root, { workbench })
+  const handlers = buildRouteHandlers(deps)
+  const payload = await handlers['overview.accounts']!({ accountId: 'acc-1' }) as Record<string, unknown>
+  assert.equal(payload.status, 'ready')
+  const toolNames = calls.map(call => call.name)
+  assert.ok(toolNames.includes('workbench_xhs_accounts_overview'), 'accounts_overview 已调用')
+  assert.ok(toolNames.includes('workbench_xhs_account_overview'), 'account_overview 已调用')
+  assert.ok(overlapped, '两跳并发（第一跳完成前第二跳已进入）')
+  const listArgs = calls.find(call => call.name === 'workbench_xhs_accounts_overview')?.args ?? {}
+  assert.deepEqual(listArgs.accountIds, ['acc-1'], '单账号模式 accountIds 单元素')
+  const detail = payload.accountDetail as Record<string, unknown>
+  assert.ok(detail !== null && typeof detail === 'object', '单账号模式合并 accountDetail')
+  const fansTrend = detail.fans_trend as Record<string, unknown>
+  const daily = fansTrend.daily as Array<Record<string, unknown>>
+  assert.equal(daily[0]?.fans_count, 100, '逐日粉丝序列随 accountDetail 透传')
+  // custom 窗口：fromDay/toDay 透传到两跳；非 custom 不携带日期。
+  await handlers['overview.accounts']!({ accountId: 'acc-1', window: 'custom', fromDay: '2026-11-01', toDay: '2026-11-15' }) as Record<string, unknown>
+  for (const call of calls.slice(-2)) {
+    assert.equal(call.args.window, 'custom')
+    assert.equal(call.args.fromDay, '2026-11-01')
+    assert.equal(call.args.toDay, '2026-11-15')
+  }
+  const nonCustom = await handlers['overview.accounts']!({ fromDay: '2026-11-01', toDay: '2026-11-15' }) as Record<string, unknown>
+  const nonCustomArgs = calls.at(-1)?.args ?? {}
+  assert.equal(nonCustom.status, 'ready')
+  assert.equal(nonCustomArgs.fromDay, undefined, '非 custom 窗口不透传日期')
+  await rm(root, { recursive: true, force: true })
+})
+
+test('overview.accounts：custom 窗口缺任一日期投影 INVALID_TIME_WINDOW；两跳任一失败按信封收敛', async () => {
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = []
+  const workbench = {
+    async callTool(_caller: unknown, _domain: unknown, name: string, args: unknown) {
+      calls.push({ name, args: args as Record<string, unknown> })
+      if (name === 'workbench_xhs_account_overview') {
+        // 单账号第二跳抛稳定码：整体收敛该 reason，不返回残缺合并结果。
+        throw Object.assign(new Error('x-account'), { name: 'WorkbenchMcpError', payload: { error: { code: 'ACCOUNT_NOT_FOUND' } } })
+      }
+      if (name === 'workbench_xhs_fans_profile_get') {
+        return { structuredContent: { error: { code: 'INVALID_TIME_WINDOW' } }, content: null }
+      }
+      return { structuredContent: { summary: { accountCount: 1 }, accounts: [] }, content: null }
+    },
+  }
+  const root = await tempRoot()
+  const { deps } = await testDeps(root, { workbench })
+  const handlers = buildRouteHandlers(deps)
+  const missingDay = await handlers['overview.accounts']!({ window: 'custom', fromDay: '2026-11-01' }) as Record<string, unknown>
+  assert.equal(missingDay.status, 'error')
+  assert.equal(missingDay.reason, 'INVALID_TIME_WINDOW')
+  const detailFailed = await handlers['overview.accounts']!({ accountId: 'acc-1' }) as Record<string, unknown>
+  assert.equal(detailFailed.status, 'error')
+  assert.equal(detailFailed.reason, 'ACCOUNT_NOT_FOUND', '下钻第二跳失败整个 action 报错')
+  const envelopeFailed = await handlers['fans.profile.get']!({ accountId: 'acc-1' }) as Record<string, unknown>
+  assert.equal(envelopeFailed.status, 'error')
+  assert.equal(envelopeFailed.reason, 'INVALID_TIME_WINDOW', '服务端错误信封码直达 reason 槽')
+  await rm(root, { recursive: true, force: true })
+})
+
+test('fans.profile.get：accountId 前置校验与 structuredContent 原样透传 data', async () => {
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = []
+  const workbench = {
+    async callTool(_caller: unknown, _domain: unknown, name: string, args: unknown) {
+      calls.push({ name, args: args as Record<string, unknown> })
+      return {
+        structuredContent: {
+          account_id: 'acc-1',
+          fans_profile: { day: '2026-11-29', gender: [{ title: '女', value: 6 }], age: null, city: null, interest: null, captured_at: '2026-11-29T10:00:00.000Z' },
+          availability: 'ok',
+        },
+        content: null,
+      }
+    },
+  }
+  const root = await tempRoot()
+  const { deps } = await testDeps(root, { workbench })
+  const handlers = buildRouteHandlers(deps)
+  const noAccount = await handlers['fans.profile.get']!({}) as Record<string, unknown>
+  assert.equal(noAccount.status, 'error')
+  assert.equal(noAccount.reason, 'account_id_required')
+  const ok = await handlers['fans.profile.get']!({ accountId: 'acc-1' }) as Record<string, unknown>
+  assert.deepEqual(calls.at(-1), { name: 'workbench_xhs_fans_profile_get', args: { accountId: 'acc-1' } })
+  assert.equal(ok.status, 'ready')
+  const data = ok.data as Record<string, unknown>
+  const profile = data.fans_profile as Record<string, unknown>
+  assert.equal(profile.day, '2026-11-29', 'data 信封保持服务端字段原样')
+  assert.equal(data.availability, 'ok')
   await rm(root, { recursive: true, force: true })
 })

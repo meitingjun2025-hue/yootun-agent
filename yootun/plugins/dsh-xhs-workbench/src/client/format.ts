@@ -89,6 +89,8 @@ const REASON_KEYS: Readonly<Record<StableErrorCode, XhsLocaleKey>> = {
   'WORK_NOT_FOUND': 'reason.WORK_NOT_FOUND',
   'ACCOUNT_NOT_FOUND': 'reason.ACCOUNT_NOT_FOUND',
   'ACCOUNT_DELETED': 'reason.ACCOUNT_DELETED',
+  'INVALID_TIME_WINDOW': 'reason.INVALID_TIME_WINDOW',
+  'INVALID_SORT': 'reason.INVALID_SORT',
   'work_id_required': 'reason.work_id_required',
 } satisfies Readonly<Record<StableErrorCode, XhsLocaleKey>>
 
@@ -308,6 +310,23 @@ export function formatDateTime(value: string | null): string {
 export function formatSeconds(value: number | null, t: Translate): string {
   if (value === null || !Number.isFinite(value)) return EMPTY
   return `${Math.round(value * 100) / 100}${t('unit.seconds')}`
+}
+
+/** 增量的方向语义（涨跌色只做辅助，文本符号同时表达方向）。 */
+export type DeltaTone = 'up' | 'down' | 'flat'
+
+/**
+ * 增量展示（净增粉等可负指标）：正数 + 前缀、负数 − 前缀，0 与缺失为「—」；
+ * 文本与方向由调用方按 tone 上色。
+ * @param value - 增量数值或 null。
+ * @param localeTag - 展示 locale。
+ * @returns 文本与方向。
+ */
+export function formatDelta(value: number | null, localeTag: string): { text: string; tone: DeltaTone } {
+  if (value === null || !Number.isFinite(value) || value === 0) return { text: EMPTY, tone: 'flat' }
+  return value > 0
+    ? { text: `+${formatCount(value, localeTag)}`, tone: 'up' }
+    : { text: `-${formatCount(Math.abs(value), localeTag)}`, tone: 'down' }
 }
 
 // ---- 作品表排序（三态状态机；排序由服务端执行，默认态即发布时间降序）----

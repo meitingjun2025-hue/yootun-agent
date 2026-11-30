@@ -109,12 +109,12 @@ describe('顶级导航（xhs-work-list §2.7：账号作品 / 账号总览 / 爆
     expect('tab.accounts' in zh).toBe(false)
   })
 
-  it('默认账号作品页：左栏账号管理栏可达（添加账号按钮），账号总览为禁用占位', () => {
+  it('默认账号作品页：左栏账号管理栏可达（添加账号按钮），report 仍为禁用占位', () => {
     render(<WorkbenchPage t={t} locale={locale} />)
     expect(screen.getByRole('button', { name: en['accounts.add'] })).not.toBeNull()
-    const overviewTab = screen.getByRole('tab', { name: en['tab.overview'] })
-    // SegmentedTabs 无 disabled 项：置灰占位经 label 内 span 的 title 提示。
-    expect(overviewTab.querySelector('span[title]')).not.toBeNull()
+    // 账号总览已启用（无置灰提示）；report 仍禁用（置灰占位经 label 内 span 的 title 提示）。
+    expect(screen.getByRole('tab', { name: en['tab.overview'] }).querySelector('span[title]')).toBeNull()
+    expect(screen.getByRole('tab', { name: en['tab.report'] }).querySelector('span[title]')).not.toBeNull()
   })
 })
 

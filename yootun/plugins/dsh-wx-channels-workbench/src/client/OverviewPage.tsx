@@ -14,7 +14,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
-  ChartFrame, ChartLegend, DataCard, DataState, FilterBar, FilterMenu, KpiCard,
+  ChartFrame, ChartLegend, ColumnChart, DataCard, DataState, DonutChart, FilterBar,
+  FilterMenu, KpiCard, RankBars,
 } from '@yootun/dsh-client-ui-kit'
 import type { FilterChip } from '@yootun/dsh-client-ui-kit'
 import { hostAction } from './api.ts'
@@ -25,7 +26,7 @@ import {
   type AccountsOverviewData, type AccountsOverviewRow, type AccountsOverviewTotals,
   type FansProfileData, type PortraitSlice,
 } from './schema.ts'
-import { ColumnChart, DonutChart, LineTrendChart, RankBars, type TrendRow } from './charts.tsx'
+import { LineTrendChart, type TrendRow } from './charts.tsx'
 import { fansTrendSlots, recentDays } from './works-format.ts'
 import type { AccountRow } from './WorkbenchPage.tsx'
 
@@ -673,17 +674,17 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
             <div className={css.portraitGrid}>
               <PortraitCard title={t('portrait.gender')}>
                 {profile.gender !== null
-                  ? <DonutChart slices={profile.gender} locale={locale} totalLabel={t('portrait.total')} title={t('portrait.gender')} aria={portraitAria} />
+                  ? <DonutChart slices={profile.gender} localeTag={locale} totalLabel={t('portrait.total')} title={t('portrait.gender')} aria={portraitAria} />
                   : <MissingDimension t={t} />}
               </PortraitCard>
               <PortraitCard title={t('portrait.device')}>
                 {profile.device !== null
-                  ? <DonutChart slices={profile.device} locale={locale} totalLabel={t('portrait.total')} title={t('portrait.device')} aria={portraitAria} />
+                  ? <DonutChart slices={profile.device} localeTag={locale} totalLabel={t('portrait.total')} title={t('portrait.device')} aria={portraitAria} />
                   : <MissingDimension t={t} />}
               </PortraitCard>
               <PortraitCard title={t('portrait.age')}>
                 {profile.age !== null
-                  ? <ColumnChart slices={profile.age} locale={locale} aria={columnAria} />
+                  ? <ColumnChart slices={profile.age} localeTag={locale} aria={columnAria} />
                   : <MissingDimension t={t} />}
               </PortraitCard>
             </div>
@@ -693,7 +694,7 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
                 {...(profile.province !== null ? { note: t('portrait.topNote', { top: Math.min(5, profile.province.length), total: profile.province.length }) } : {})}
               >
                 {profile.province !== null
-                  ? <RankBars slices={topSlices(profile.province)} total={dimensionTotal(profile.province)} locale={locale} aria={barAria} />
+                  ? <RankBars slices={topSlices(profile.province)} total={dimensionTotal(profile.province)} localeTag={locale} aria={barAria} />
                   : <MissingDimension t={t} />}
               </PortraitCard>
               <PortraitCard
@@ -701,7 +702,7 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
                 {...(profile.city !== null ? { note: t('portrait.topNote', { top: Math.min(5, profile.city.length), total: profile.city.length }) } : {})}
               >
                 {profile.city !== null
-                  ? <RankBars slices={topSlices(profile.city)} total={dimensionTotal(profile.city)} locale={locale} aria={barAria} />
+                  ? <RankBars slices={topSlices(profile.city)} total={dimensionTotal(profile.city)} localeTag={locale} aria={barAria} />
                   : <MissingDimension t={t} />}
               </PortraitCard>
             </div>

@@ -590,6 +590,70 @@ async function worksPassthrough(deps: XhsHostDeps, tool: string, args: ActionArg
   return { status: 'ready', data: payload.data }
 }
 
+// ---- 账号总览读路径（xhs-accounts-overview §2.6；与视频号 overview.accounts 同构）----
+
+/** overview.accounts 的 window 枚举（§2.2 四档；缺省 last_7d 同服务端 DTO）。 */
+const OVERVIEW_WINDOW_VALUES: ReadonlySet<string> = new Set(['yesterday', 'last_7d', 'last_30d', 'custom'])
+
+/** overview.accounts 的 sort 枚举（§2.4 六键；缺省 imp 同服务端 DTO）。 */
+const OVERVIEW_SORT_VALUES: ReadonlySet<string> = new Set(['imp', 'view', 'like', 'net_fans', 'followers', 'works'])
+
+/** overview.accounts 的 sessionStatus 枚举。 */
+const OVERVIEW_SESSION_STATUS_VALUES: ReadonlySet<string> = new Set(['ok', 'expired', 'unknown'])
+
+/**
+ * overview.accounts：多账号汇总 + 单账号下钻合并（§2.7 数据流）。accountId
+ * 非空时并发第二跳 workbench_xhs_account_overview 取窗口块与 fans_trend.daily
+ * 合并进 accountDetail（避免 client 发两次请求）；两跳任一失败按既有读路径
+ * 口径收敛为稳定码 reason，不返回残缺合并结果。
+ */
+async function overviewAccounts(deps: XhsHostDeps, args: ActionArgs, signal?: AbortSignal): Promise<HandlerPayload> {
+  const windowRaw = hotboardEnum(args, 'window', OVERVIEW_WINDOW_VALUES)
+  if (windowRaw === null) return errorPayload('INVALID_TIME_WINDOW')
+  const sortRaw = hotboardEnum(args, 'sort', OVERVIEW_SORT_VALUES)
+  if (sortRaw === null) return errorPayload('INVALID_SORT')
+  const sessionRaw = hotboardEnum(args, 'sessionStatus', OVERVIEW_SESSION_STATUS_VALUES)
+  if (sessionRaw === null) return errorPayload('VALIDATION_ERROR')
+  const window = windowRaw ?? 'last_7d'
+  const accountId = stringValue(args, 'accountId')
+  const toolArgs: Record<string, unknown> = { window, sort: sortRaw ?? 'imp' }
+  if (accountId !== '') toolArgs.accountIds = [accountId]
+  if (sessionRaw !== undefined) toolArgs.sessionStatus = sessionRaw
+  // fromDay/toDay 仅 custom 窗口配对透传（非 custom 携带日期由服务端 DTO 拒绝，Host 侧先过滤）。
+  const fromDay = stringValue(args, 'fromDay')
+  const toDay = stringValue(args, 'toDay')
+  if (window === 'custom') {
+    if (fromDay === '' || toDay === '') return errorPayload('INVALID_TIME_WINDOW')
+    toolArgs.fromDay = fromDay
+    toolArgs.toDay = toDay
+  }
+  const detailArgs: Record<string, unknown> = { accountId, window }
+  if (window === 'custom') {
+    detailArgs.fromDay = fromDay
+    detailArgs.toDay = toDay
+  }
+  const [overview, detail] = await Promise.all([
+    worksRead(deps, 'workbench_xhs_accounts_overview', toolArgs, signal),
+    accountId === '' ? null : worksRead(deps, 'workbench_xhs_account_overview', detailArgs, signal),
+  ])
+  if (overview.error !== null) return errorPayload(overview.error)
+  if (detail !== null && detail.error !== null) return errorPayload(detail.error)
+  const data = overview.data
+  const summary = data.summary
+  const availability = data.availability
+  return {
+    status: 'ready',
+    window: typeof data.window === 'string' ? data.window : window,
+    summary: summary !== null && typeof summary === 'object' && !Array.isArray(summary) ? summary : null,
+    accounts: Array.isArray(data.accounts) ? data.accounts : [],
+    availability: availability !== null && typeof availability === 'object' && !Array.isArray(availability) ? availability : null,
+    // 单账号模式附加窗口块与逐日粉丝序列（fans_trend.daily 只由 account_overview 提供）。
+    ...(accountId !== '' && detail !== null
+      ? { accountDetail: { metrics: detail.data.metrics ?? null, fans_trend: detail.data.fans_trend ?? null } }
+      : {}),
+  }
+}
+
 /** 本地浏览器/采集错误 → 受控错误码（白名单外收敛 LOGIN_FAILED 等）。 */
 function localErrorCode(error: unknown, fallback: string): string {
   const code = safeCode(error)
@@ -1073,6 +1137,18 @@ export function buildRouteHandlers(deps: XhsHostDeps): Record<string, ActionHand
     'work.get': async (args, signal) => worksPassthrough(deps, 'workbench_xhs_work_get', args, signal),
 
     'work.trend': async (args, signal) => worksPassthrough(deps, 'workbench_xhs_work_trend', args, signal),
+
+    // ---- 账号总览两个读 action（xhs-accounts-overview §2.6）----
+
+    'overview.accounts': async (args, signal) => overviewAccounts(deps, args, signal),
+
+    'fans.profile.get': async (args, signal) => {
+      const accountId = stringValue(args, 'accountId')
+      if (accountId === '') return { status: 'error', reason: 'account_id_required' }
+      const payload = await worksRead(deps, 'workbench_xhs_fans_profile_get', { accountId }, signal)
+      if (payload.error !== null) return errorPayload(payload.error)
+      return { status: 'ready', data: payload.data }
+    },
 
 
     // 采集取消（1126 xhs-collect-cancel-and-publish-state §2.1）：abort 该 run 的

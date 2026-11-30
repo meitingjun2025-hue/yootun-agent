@@ -59,13 +59,17 @@ export const SERVER_COMMON_ERROR_CODES = Object.freeze([...SERVER_COMMON_ERROR_C
  * 不进路由顶层 reason 槽。例外：ACCOUNT_NOT_FOUND / ACCOUNT_DELETED /
  * WORK_NOT_FOUND 因账号作品读路径（works.list / work.get / work.trend）直达
  * 路由 reason 槽，同时进 STABLE_ERROR_CODES（见 LOCAL_ERROR_CODE_VALUES 尾注）
- * 并配 `reason.*` 页面文案。
+ * 并配 `reason.*` 页面文案。账号总览读路径（overview.accounts / fans.profile.get）
+ * 同为直达 reason 槽的读路径：窗口与排序的确定性拒绝码 INVALID_TIME_WINDOW /
+ * INVALID_SORT 同口径收录。
  */
 const SERVER_COLLECT_ERROR_CODE_VALUES = [
   'INVALID_IDEMPOTENCY_KEY',
   'ACCOUNT_NOT_FOUND',
   'ACCOUNT_DELETED',
   'WORK_NOT_FOUND',
+  'INVALID_TIME_WINDOW',
+  'INVALID_SORT',
   'SESSION_SEQ_REGRESSED',
   'RUN_NOT_FOUND',
   'RUN_NOT_RUNNING',
@@ -135,12 +139,16 @@ const LOCAL_ERROR_CODE_VALUES = [
   'XHS_TOOL_UNAVAILABLE',
   'XHS_LIST_META_FAILED',
   'XHS_INGEST_ABORTED',
-  // 账号作品读路径（xhs-work-list §2.9）的路由可达服务端码：works.list / work.get
-  // / work.trend 直接面向页面消费，账号与作品缺失必须以稳定码到达路由 reason
-  // 槽（其余 SERVER_COLLECT 码在编排内消化，仍不进本白名单）。
+  // 账号作品读路径（xhs-work-list §2.9）与账号总览读路径（xhs-accounts-overview
+  // §2.9）的路由可达服务端码：works.list / work.get / work.trend / overview.accounts
+  // / fans.profile.get 直接面向页面消费，账号缺失、作品缺失与窗口/排序的确定性
+  // 拒绝必须以稳定码到达路由 reason 槽（其余 SERVER_COLLECT 码在编排内消化，
+  // 仍不进本白名单）。
   'ACCOUNT_NOT_FOUND',
   'ACCOUNT_DELETED',
   'WORK_NOT_FOUND',
+  'INVALID_TIME_WINDOW',
+  'INVALID_SORT',
 ] as const
 
 export const LOCAL_ERROR_CODES = Object.freeze([...LOCAL_ERROR_CODE_VALUES])

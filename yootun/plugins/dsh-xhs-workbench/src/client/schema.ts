@@ -6,6 +6,7 @@
  * 取日收盘值）。
  * @module
  */
+import type { PortraitSlice } from '@yootun/dsh-client-ui-kit'
 import { safeHttpUrl, safeWorkUrl } from './format.ts'
 
 /** record 读取：对象返回原值，否则 undefined。 */
@@ -263,4 +264,339 @@ export function snapshotTrendPoints(snapshots: readonly XhsSnapshotRow[], field:
   return [...byDay.entries()]
     .map(([day, entry]) => ({ day, value: entry.value }))
     .sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0))
+}
+
+// ---- overview.accounts / fans.profile.get（xhs-accounts-overview §2.4–2.5）----
+//
+// 字段名以 Workbench 服务端真实出参为准（snake_case 直通，含
+// summary.trendDaily 行内 fans_count）。缺失与非数值一律 null 不补 0；画像
+// 条目为服务端 {title, value, color} 投影。
+
+/** 起止日闭区间（YYYY-MM-DD；window / trendWindow 的形状）。 */
+export interface XhsDayRange {
+  startDay: string | null
+  endDay: string | null
+}
+
+/** 窗口指标 totals（15 计数 + 3 比率 + work_count；缺失键投影为 null）。 */
+export interface XhsOverviewTotals {
+  imp_count: number | null
+  view_count: number | null
+  like_count: number | null
+  collect_count: number | null
+  comment_count: number | null
+  share_count: number | null
+  danmaku_count: number | null
+  quote_count: number | null
+  rise_fans_count: number | null
+  loss_fans_count: number | null
+  net_rise_fans_count: number | null
+  publish_note_num: number | null
+  publish_normal_note_num: number | null
+  publish_video_note_num: number | null
+  home_view_count: number | null
+  avg_view_time_s: number | null
+  cover_click_rate_pct: number | null
+  video_full_view_rate_pct: number | null
+  work_count: number | null
+}
+
+/** totals 记录 → 投影（缺失键 null，不补 0）。 */
+function readTotals(record: Record<string, unknown> | undefined): XhsOverviewTotals {
+  const field = (key: keyof XhsOverviewTotals): number | null =>
+    record === undefined ? null : numberOf(record[key])
+  return {
+    imp_count: field('imp_count'),
+    view_count: field('view_count'),
+    like_count: field('like_count'),
+    collect_count: field('collect_count'),
+    comment_count: field('comment_count'),
+    share_count: field('share_count'),
+    danmaku_count: field('danmaku_count'),
+    quote_count: field('quote_count'),
+    rise_fans_count: field('rise_fans_count'),
+    loss_fans_count: field('loss_fans_count'),
+    net_rise_fans_count: field('net_rise_fans_count'),
+    publish_note_num: field('publish_note_num'),
+    publish_normal_note_num: field('publish_normal_note_num'),
+    publish_video_note_num: field('publish_video_note_num'),
+    home_view_count: field('home_view_count'),
+    avg_view_time_s: field('avg_view_time_s'),
+    cover_click_rate_pct: field('cover_click_rate_pct'),
+    video_full_view_rate_pct: field('video_full_view_rate_pct'),
+    work_count: field('work_count'),
+  }
+}
+
+/** 粉丝趋势 totals（rise/leave/net 三键；net 可为负）。 */
+export interface XhsFansTotals {
+  rise_fans_count: number | null
+  leave_fans_count: number | null
+  net_rise_fans_count: number | null
+}
+
+/** fans totals 记录 → 投影。 */
+function readFansTotals(record: Record<string, unknown> | undefined): XhsFansTotals {
+  const field = (key: keyof XhsFansTotals): number | null =>
+    record === undefined ? null : numberOf(record[key])
+  return { rise_fans_count: field('rise_fans_count'), leave_fans_count: field('leave_fans_count'), net_rise_fans_count: field('net_rise_fans_count') }
+}
+
+/** 单日范围记录读取（startDay / endDay 缺失为 null）。 */
+function readDayRange(record: unknown): XhsDayRange {
+  const dayRange = recordOf(record)
+  return {
+    startDay: dayRange === undefined ? null : textOf(dayRange.startDay),
+    endDay: dayRange === undefined ? null : textOf(dayRange.endDay),
+  }
+}
+
+/** 窗口块共同投影（daysObserved / daysExpected / rowAvailability）。 */
+export interface XhsWindowMeta {
+  daysObserved: number | null
+  daysExpected: number | null
+  rowAvailability: string | null
+}
+
+/** overview.accounts 顶层 summary 投影。 */
+export interface XhsAccountsOverviewSummary {
+  /** 过滤后的账号数（= rows.length 的服务端口径）。 */
+  accountCount: number | null
+  /** 过滤前未删除账号总数。 */
+  accountTotal: number | null
+  /** 数据窗口（yesterday 为末日单日）。 */
+  window: XhsDayRange
+  /** 多账号汇总 totals（15 计数求和 + 3 比率跨账号重新加权 + work_count）。 */
+  totals: XhsOverviewTotals
+  /** 粉丝窗口求和（净增可负）。 */
+  fans_totals: XhsFansTotals
+  /** 各账号 followerTotalCount 之和（全部缺失 null）。 */
+  followerTotalCount: number | null
+  /** 合计趋势窗口（max(窗口天数, 7)，以窗口末日为锚）。 */
+  trendWindow: XhsDayRange
+  /** 合计趋势逐日行（缺失日 null，行不省略）。 */
+  trendDaily: Array<{ day: string; fans_count: number | null }>
+  /** 汇总窗口内有日表行的去重日历天数（分源）。 */
+  daysObserved: { account_metrics: number | null; fans_trend: number | null }
+  /** 分源可用性（ok / partial / no_data；缺失 null）。 */
+  availability: { account_metrics: string | null; fans_trend: string | null }
+}
+
+/** overview.accounts 单账号行投影。 */
+export interface XhsAccountsOverviewRow {
+  account_id: string
+  nickname: string | null
+  avatar: string | null
+  red_id: string | null
+  session_status: string | null
+  /** 窗口内最新非空粉丝数（服务端已回退账号记录值；仍可能 null）。 */
+  follower_total_count: number | null
+  /** 窗口指标块（无 window 键，范围由 summary.window 表达）。 */
+  metrics: XhsWindowMeta & { totals: XhsOverviewTotals }
+  /** 粉丝趋势块（无 window 键、无逐日 daily；趋势只由 summary.trendDaily 提供）。 */
+  fans_trend: XhsWindowMeta & { totals: XhsFansTotals; followerTotalCount: number | null }
+}
+
+/** overview.accounts 顶层投影（含单账号模式的下钻合并块）。 */
+export interface XhsAccountsOverviewData {
+  /** 回传的入参窗口枚举（yesterday / last_7d / last_30d / custom）。 */
+  window: string | null
+  summary: XhsAccountsOverviewSummary
+  rows: XhsAccountsOverviewRow[]
+  /** accountId 非空时 Host 并发合并的单账号窗口块；全账号模式 null。 */
+  accountDetail: XhsAccountDetail | null
+}
+
+/** 单账号下钻合并块（Host overview.accounts 的 accountDetail 字段投影）。 */
+export interface XhsAccountDetail {
+  /** 窗口指标块（yesterday 窗口另带 previousTotals 供环比）。 */
+  metrics: (XhsWindowMeta & { totals: XhsOverviewTotals; previousTotals: XhsOverviewTotals | null }) | null
+  /** 粉丝趋势块（含逐日 daily 与 previousTotals）。 */
+  fansTrend: (XhsWindowMeta & {
+    totals: XhsFansTotals
+    previousTotals: XhsFansTotals | null
+    followerTotalCount: number | null
+    daily: Array<{ day: string; fans_count: number | null; net_rise_fans_count: number | null }>
+  }) | null
+}
+
+/** previousTotals 记录读取（缺失键 null）。 */
+function readOptionalTotals(value: unknown): XhsOverviewTotals | null {
+  const record = recordOf(value)
+  return record === undefined ? null : readTotals(record)
+}
+
+/** previousTotals（粉丝三键）读取。 */
+function readOptionalFansTotals(value: unknown): XhsFansTotals | null {
+  const record = recordOf(value)
+  return record === undefined ? null : readFansTotals(record)
+}
+
+/** 单账号 fans_trend 块投影（含逐日 daily；行内 snake_case 直通）。 */
+function readAccountFansTrend(value: unknown): XhsAccountDetail['fansTrend'] {
+  const record = recordOf(value)
+  if (record === undefined) return null
+  const daily = Array.isArray(record.daily) ? record.daily : []
+  const rows: NonNullable<XhsAccountDetail['fansTrend']>['daily'] = []
+  for (const entry of daily) {
+    const dayRecord = recordOf(entry)
+    if (dayRecord === undefined) continue
+    const day = textOf(dayRecord.day)
+    if (day === null) continue
+    rows.push({
+      day,
+      fans_count: numberOf(dayRecord.fans_count),
+      net_rise_fans_count: numberOf(dayRecord.net_rise_fans_count),
+    })
+  }
+  return {
+    totals: readFansTotals(recordOf(record.totals)),
+    previousTotals: readOptionalFansTotals(record.previousTotals),
+    followerTotalCount: numberOf(record.followerTotalCount),
+    daysObserved: numberOf(record.daysObserved),
+    daysExpected: numberOf(record.daysExpected),
+    rowAvailability: textOf(record.rowAvailability),
+    daily: rows,
+  }
+}
+
+/**
+ * overview.accounts → 汇总 + 逐账号行 + 单账号合并块（缺失不补 0；缺
+ * account_id 的行丢弃）。单账号模式 accountDetail 为 null 时不造空块。
+ * @param payload - overview.accounts Host 响应。
+ * @returns 顶层投影。
+ */
+export function readAccountsOverview(payload: Record<string, unknown>): XhsAccountsOverviewData {
+  const summaryRecord = recordOf(payload.summary)
+  // availability 由服务端在响应顶层下发（accounts_overview 返回值顶层键），Host 平铺透传。
+  const availability = recordOf(payload.availability)
+  const daysObserved = recordOf(summaryRecord?.daysObserved)
+  const trendRows = Array.isArray(summaryRecord?.trendDaily) ? summaryRecord.trendDaily : []
+  const trendDaily: XhsAccountsOverviewSummary['trendDaily'] = []
+  for (const entry of trendRows) {
+    const record = recordOf(entry)
+    if (record === undefined) continue
+    const day = textOf(record.day)
+    if (day === null) continue
+    trendDaily.push({ day, fans_count: numberOf(record.fans_count) })
+  }
+  const numberField = (key: string): number | null =>
+    summaryRecord === undefined ? null : numberOf(summaryRecord[key])
+  const accounts = Array.isArray(payload.accounts) ? payload.accounts : []
+  const rows: XhsAccountsOverviewRow[] = []
+  for (const entry of accounts) {
+    const record = recordOf(entry)
+    if (record === undefined) continue
+    const accountId = textOf(record.account_id)
+    if (accountId === null) continue
+    const metrics = recordOf(record.metrics)
+    const fansTrend = recordOf(record.fans_trend)
+    rows.push({
+      account_id: accountId,
+      nickname: textOf(record.nickname),
+      avatar: safeHttpUrl(record.avatar),
+      red_id: textOf(record.red_id),
+      session_status: textOf(record.session_status),
+      follower_total_count: numberOf(record.follower_total_count),
+      metrics: {
+        totals: readTotals(recordOf(metrics?.totals)),
+        daysObserved: metrics === undefined ? null : numberOf(metrics.daysObserved),
+        daysExpected: metrics === undefined ? null : numberOf(metrics.daysExpected),
+        rowAvailability: metrics === undefined ? null : textOf(metrics.rowAvailability),
+      },
+      fans_trend: {
+        totals: readFansTotals(recordOf(fansTrend?.totals)),
+        followerTotalCount: fansTrend === undefined ? null : numberOf(fansTrend.followerTotalCount),
+        daysObserved: fansTrend === undefined ? null : numberOf(fansTrend.daysObserved),
+        daysExpected: fansTrend === undefined ? null : numberOf(fansTrend.daysExpected),
+        rowAvailability: fansTrend === undefined ? null : textOf(fansTrend.rowAvailability),
+      },
+    })
+  }
+  // 单账号下钻块：Host 只在 accountId 非空时合并（缺块即 null，不造空壳）。
+  const detailRecord = recordOf(payload.accountDetail)
+  const accountDetail: XhsAccountDetail | null = detailRecord === undefined ? null : {
+    metrics: detailRecord.metrics === undefined || detailRecord.metrics === null ? null : (() => {
+      const metrics = recordOf(detailRecord.metrics)
+      if (metrics === undefined) return null
+      return {
+        totals: readTotals(recordOf(metrics.totals)),
+        previousTotals: readOptionalTotals(metrics.previousTotals),
+        daysObserved: numberOf(metrics.daysObserved),
+        daysExpected: numberOf(metrics.daysExpected),
+        rowAvailability: textOf(metrics.rowAvailability),
+      }
+    })(),
+    fansTrend: readAccountFansTrend(detailRecord.fans_trend),
+  }
+  return {
+    window: textOf(payload.window),
+    summary: {
+      accountCount: numberField('accountCount'),
+      accountTotal: numberField('accountTotal'),
+      window: readDayRange(summaryRecord?.window),
+      totals: readTotals(recordOf(summaryRecord?.totals)),
+      fans_totals: readFansTotals(recordOf(summaryRecord?.fans_totals)),
+      followerTotalCount: numberField('followerTotalCount'),
+      trendWindow: readDayRange(summaryRecord?.trendWindow),
+      trendDaily,
+      daysObserved: {
+        account_metrics: daysObserved === undefined ? null : numberOf(daysObserved.account_metrics),
+        fans_trend: daysObserved === undefined ? null : numberOf(daysObserved.fans_trend),
+      },
+      availability: {
+        account_metrics: availability === undefined ? null : textOf(availability.account_metrics),
+        fans_trend: availability === undefined ? null : textOf(availability.fans_trend),
+      },
+    },
+    rows,
+    accountDetail,
+  }
+}
+
+/** fans.profile.get 顶层投影（画像 + 快照日；无画像返回 null，不造空分布）。 */
+export interface XhsFansProfile {
+  day: string | null
+  gender: PortraitSlice[] | null
+  age: PortraitSlice[] | null
+  city: PortraitSlice[] | null
+  interest: PortraitSlice[] | null
+}
+
+/** 画像单条目投影：服务端 {title, value, color} → PortraitSlice（title 即展示文本）。 */
+function portraitSlice(entry: unknown): PortraitSlice | null {
+  const record = recordOf(entry)
+  if (record === undefined) return null
+  const title = textOf(record.title)
+  const count = numberOf(record.value)
+  if (title === null || count === null) return null
+  return { key: title, label: title, count }
+}
+
+/** 画像一个维度：空分布保留 null（渲染「该画像维度本次未提供」）。 */
+function portraitDimension(value: unknown): PortraitSlice[] | null {
+  if (!Array.isArray(value)) return null
+  const slices = value.map(portraitSlice).filter((slice): slice is PortraitSlice => slice !== null)
+  return slices.length > 0 ? slices : null
+}
+
+/**
+ * fans.profile.get → 画像四维投影（gender / age / city / interest；小红书条目
+ * title 即展示文本，无编码映射）。无画像（availability=no_data / 缺块）返回 null。
+ * @param payload - fans.profile.get Host 响应（data 信封与 work.get 同构）。
+ * @returns 画像投影或 null。
+ */
+export function readFansProfile(payload: Record<string, unknown>): XhsFansProfile | null {
+  const data = recordOf(payload.data) ?? payload
+  const envelope = recordOf(data.fans_profile)
+  if (envelope === undefined) return null
+  const profile: XhsFansProfile = {
+    day: textOf(envelope.day),
+    gender: portraitDimension(envelope.gender),
+    age: portraitDimension(envelope.age),
+    city: portraitDimension(envelope.city),
+    interest: portraitDimension(envelope.interest),
+  }
+  const hasAny = profile.gender !== null || profile.age !== null || profile.city !== null || profile.interest !== null
+  return hasAny ? profile : null
 }

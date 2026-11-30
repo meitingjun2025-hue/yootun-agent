@@ -8,8 +8,8 @@
  * 由 [kit](../../../packages/dsh-workbench-host-kit/src/route.ts) 承担，本模块
  * 只保留小红书的 action 契约、校验器与稳定码实例化。
  *
- * action 集合按批次扩充：已实现 34 项（X1+X2 骨架 8 + 采集 2（含 1130 collect.running）+ X4 任务 4 +
- * X5 看板 15 + X6 发布 2 + 1130 账号作品 3）；hotboard 其余、upload 各 action 随对应批次加入（assistant 已定案不做，D-6），
+ * action 集合按批次扩充：已实现 36 项（X1+X2 骨架 8 + 采集 2（含 1130 collect.running）+ X4 任务 4 +
+ * X5 看板 15 + X6 发布 2 + 1130 账号作品 3 + 1130 账号总览 2）；hotboard 其余、upload 各 action 随对应批次加入（assistant 已定案不做，D-6），
  * 未实现项按 unknown_action 拒绝（fail loud，不做静默半实现）。action 可触达的远端工具全集由
  * {@linkcode ACTION_TOOL_MAP} 冻结并在 host 测试对账。
  * @module
@@ -56,6 +56,13 @@ export const ACTION_SCHEMAS: Readonly<Record<string, ActionSchema>> = Object.fre
   },
   'work.get': { fields: { accountId: 'string', workId: 'string' }, limits: { accountId: 128, workId: 128 } },
   'work.trend': { fields: { accountId: 'string', workId: 'string' }, limits: { accountId: 128, workId: 128 } },
+  // 1130 账号总览页（实施单 xhs-accounts-overview §2.6）：两个只读查询。window/
+  // sort/sessionStatus 的值域校验在 handler（枚举），此处只管类型与长度。
+  'overview.accounts': {
+    fields: { accountId: 'string', window: 'string', fromDay: 'string', toDay: 'string', sort: 'string', sessionStatus: 'string' },
+    limits: { accountId: 128, window: 16, fromDay: 10, toDay: 10, sort: 16, sessionStatus: 16 },
+  },
+  'fans.profile.get': { fields: { accountId: 'string' }, limits: { accountId: 128 } },
   'task.create': {
     fields: {
       mediaType: 'string', theme: 'string', direction: 'string', refNote: 'string', refAccount: 'string',
@@ -280,4 +287,9 @@ export const ACTION_TOOL_MAP: Readonly<Record<string, ActionToolBinding>> = Obje
   'works.list': { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_work_list'] },
   'work.get': { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_work_get'] },
   'work.trend': { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_work_trend'] },
+  // 账号总览两个读 action（xhs-accounts-overview §2.6）：overview.accounts 在
+  // accountId 非空时并发触达 account_overview（取 fans_trend.daily 合并
+  // accountDetail），工具集冻结两者；fans.profile.get 一 action 一门面工具。
+  'overview.accounts': { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_accounts_overview', 'workbench_xhs_account_overview'] },
+  'fans.profile.get': { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_fans_profile_get'] },
 })

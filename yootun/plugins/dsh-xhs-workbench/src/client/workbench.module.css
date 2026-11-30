@@ -2009,6 +2009,192 @@ button.hbSoftAction {
   flex-wrap: wrap;
 }
 
+/* ---- 账号总览页（xhs-accounts-overview §2.7；视觉全部官方 token 与 kit 组件，
+   布局取值对齐视频号 OverviewPage）---- */
+
+.overviewBody {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.tabBody {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+/* 汇总 KPI 固定 6 卡（窄容器降列，容器断点见文件尾）。 */
+.kpiGrid6 {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+
+/* 提示行与数据区之间留出间距。 */
+.kpiGrid6 + .sidebarHint {
+  margin-top: 12px;
+}
+
+.refreshDim {
+  transition: opacity var(--ds-transition-duration, 160ms) ease;
+  min-width: 0;
+}
+
+.refreshDim[data-refreshing='true'] {
+  opacity: 0.55;
+}
+
+/* 账号表现表：列宽与单元格布局；横向滚动容器另给 .overviewTableWrap。 */
+.accountTable {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 账号表现表：字号与行高同作品表（12px / 18px）。 */
+.accountTable th,
+.accountTable td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.accountTable th {
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+  text-align: left;
+}
+
+.accountTable th.num,
+.accountTable td.num {
+  text-align: right;
+}
+
+/* 行可聚焦：键盘 Enter/Space 选中账号；选中行背景层 2（aria-current 同步）。 */
+.accountTable tbody tr {
+  cursor: pointer;
+}
+
+.accountTable tbody tr:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: -2px;
+}
+
+.rowSelected {
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+/* 账号列：昵称 + 会话状态 Tag。 */
+.accountCell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* 净增涨跌色：红涨 / 绿跌，token 直取；flat 无色由默认文本承担。 */
+.deltaUp {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.deltaDown {
+  color: var(--dsw-alias-state-success-primary);
+}
+
+/* 自定义起止日期。 */
+.customRange {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.customRangeDash {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.dateInput {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+}
+
+.dateInput:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: 1px;
+}
+
+/* 账号表现表横向滚动容器（region 语义在 JSX；不与作品表 .tableWrap 的 flex
+   布局互相牵制）。 */
+.overviewTableWrap {
+  overflow: auto;
+  border-radius: var(--dsw-radius-r8, 8px);
+  min-width: 0;
+}
+
+/* 画像四维两行（性别环 / 年龄柱 一行，城市条 / 兴趣条 一行）。 */
+.portraitGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  min-width: 0;
+}
+
+.portraitGrid + .portraitGrid {
+  margin-top: 16px;
+}
+
+.portraitCard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-bg-layer-1);
+  min-width: 0;
+}
+
+.portraitCardTitleRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.portraitCardTitle {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.portraitCardNote {
+  flex: none;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.chartEmpty {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
 /* 容器断点：880 双栏完整还原 / 879 以下上下结构（表格给定高度） / 639 以下
    KPI 与指标卡降列。 */
 
@@ -2034,6 +2220,12 @@ button.hbSoftAction {
   }
 }
 
+@container yootun-kit-page (max-width: 1119px) {
+  .kpiGrid6 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 @container yootun-kit-page (max-width: 639px) {
   .summaryGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2041,5 +2233,13 @@ button.hbSoftAction {
 
   .metricGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .kpiGrid6 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .portraitGrid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

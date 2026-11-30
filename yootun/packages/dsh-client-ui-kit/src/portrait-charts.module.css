@@ -1,0 +1,205 @@
+/* 画像分布图表样式（原样迁自视频号 workbench.module.css 的画像 marks 段）：
+   颜色、间距、圆角只映射官方 `--dsw-*` token 或集中 `--yt-chart-*` 语义变量。 */
+
+.donutRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.donut {
+  width: 112px;
+  height: 112px;
+  flex: none;
+}
+
+.donutTrack {
+  stroke: var(--yt-chart-grid);
+  stroke-width: 6;
+  fill: none;
+}
+
+.donutSlice {
+  stroke-width: 6;
+  fill: none;
+}
+
+.donutTotal {
+  fill: var(--dsw-alias-label-primary);
+  font-size: 6px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.donutTotalLabel {
+  fill: var(--dsw-alias-label-tertiary);
+  font-size: 3.4px;
+}
+
+.donutLegend {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.donutLegendRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+  min-width: 0;
+}
+
+.donutDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex: none;
+}
+
+.donutLegendText {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.columnChart {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  height: 150px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+.columnItem {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 2px;
+  border-radius: var(--dsw-radius-sm);
+  cursor: default;
+}
+
+.columnItem:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: 1px;
+}
+
+.columnValue {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.columnBarTrack {
+  width: 56%;
+  flex: 1;
+  min-height: 40px;
+  display: flex;
+  align-items: flex-end;
+}
+
+.columnBar {
+  width: 100%;
+  border-radius: 2px 2px 0 0;
+  background: var(--yt-chart-1);
+}
+
+.columnLabel {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary);
+  white-space: nowrap;
+}
+
+.columnCount {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.barList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  /* 分布/条形是图形不是文本域：禁用拖选高亮，避免误选出现选区样式。 */
+  user-select: none;
+}
+
+.barRow {
+  display: grid;
+  /* 对齐旧工作台条形行：短标签列 + 自适应条 + 数值列；标签与卡片标题左对齐。 */
+  grid-template-columns: minmax(84px, 26%) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 2px 8px;
+  border-radius: var(--dsw-radius-md);
+  min-width: 0;
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .barRow:hover {
+    background: var(--dsw-alias-bg-multi-select);
+  }
+}
+
+.barRow:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: 1px;
+  background: var(--dsw-alias-bg-multi-select);
+}
+
+.barLabel {
+  min-width: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: start;
+}
+
+.barTrack {
+  min-width: 0;
+  height: 12px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--yt-chart-grid);
+  overflow: clip;
+}
+
+.barFill {
+  display: block;
+  height: 100%;
+  border-radius: var(--dsw-radius-sm);
+}
+
+.barCount {
+  flex-shrink: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
