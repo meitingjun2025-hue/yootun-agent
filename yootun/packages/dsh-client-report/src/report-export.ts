@@ -6,8 +6,9 @@
  * @module
  */
 import { formatCount, formatDateTime, shiftDay } from './format.ts'
-import { periodTitle } from './report-detail.tsx'
+import { accountColumnsOf, periodTitle } from './report-detail.tsx'
 import type { ReportDetail } from './schema.ts'
+import type { ReportAccountColumn } from './report-page.tsx'
 import type { ReportTranslate } from './locales.ts'
 
 /** token 解析（导出内联；未解析回退 CSS 系统色，不落字面色值）。 */
@@ -22,9 +23,10 @@ function resolveToken(name: string, fallback: string): string {
  * @param detail - 详情投影。
  * @param t - 报表词典翻译函数。
  * @param locale - 当前语言（数值格式化口径）。
+ * @param accountColumns - 账号明细表的指标列（缺省现行六列）。
  * @returns HTML 文本。
  */
-export function serializeReportHtml(detail: ReportDetail, t: ReportTranslate, locale: 'zh' | 'en'): string {
+export function serializeReportHtml(detail: ReportDetail, t: ReportTranslate, locale: 'zh' | 'en', accountColumns?: ReadonlyArray<ReportAccountColumn> | undefined): string {
   const data = detail.data
   const lines: string[] = []
   const esc = (text: string): string => text.replace(/&/gu, '&amp;').replace(/</gu, '&lt;').replace(/>/gu, '&gt;')
@@ -71,8 +73,9 @@ export function serializeReportHtml(detail: ReportDetail, t: ReportTranslate, lo
     })
     lines.push('</tbody></table>')
     lines.push(`<h3>${esc(detail.reportType === 'weekly' ? t('report.accounts.weekly', { from: detail.periodStart ?? '', to: shiftDay(detail.periodEnd ?? '', -1) }) : t('report.accounts.daily', { day: detail.periodStart ?? '' }))}</h3>`)
+    const columns = accountColumnsOf(accountColumns, t)
     lines.push('<table><thead><tr>')
-    for (const label of [t('report.col.account'), t('report.col.owner'), t('report.col.fans'), t('report.col.plays'), t('report.col.netFans'), t('report.col.publishes'), t('report.col.likes'), t('report.col.comments'), t('report.col.shares')]) {
+    for (const label of [t('report.col.account'), t('report.col.owner'), t('report.col.fans'), ...columns.map(column => column.label)]) {
       lines.push(`<th>${esc(label)}</th>`)
     }
     lines.push('</tr></thead><tbody>')
@@ -81,8 +84,8 @@ export function serializeReportHtml(detail: ReportDetail, t: ReportTranslate, lo
         esc(row.nickname ?? row.accountId),
         esc(row.ownerName ?? '—'),
         formatCount(row.fanCount, locale),
-        ...(['plays', 'netFans', 'publishes', 'likes', 'comments', 'shares'] as const).map(key => {
-          const value = row.metrics[key]
+        ...columns.map(column => {
+          const value = row.metrics[column.key] ?? null
           return row.eachAvailable && value !== null ? formatCount(value, locale) : '—*'
         }),
       ]

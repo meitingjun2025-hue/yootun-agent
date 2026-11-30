@@ -7,7 +7,8 @@
  * 离开停（连续 5 次失败停）；「重新生成」确认后以 `{regenerateKeyPrefix}:
  * {reportId}:{32hex}` 幂等键提交，同一次点击的重试复用同键；HTML 导出自包含
  * 单文件（文件名 = filePrefix + 日报或周报 + 周期）。请求函数、错误文案、
- * 文件名前缀、幂等键前缀与作品卡指标布局由插件注入：本包不持有任何插件路径，
+ * 文件名前缀、幂等键前缀、作品卡指标布局、账号明细列与平台口径文案由插件
+ * 注入（后两者缺省为包内现行六列与词典）：本包不持有任何插件路径，
  * 也不解析任何稳定错误码。
  * @module
  */
@@ -31,6 +32,14 @@ export interface ReportWorkLayout {
   progress?: { key: string; kind: 'percent'; label: string }
 }
 
+/** 账号明细表的一个指标列（列序即注入序，跟在账号 / 负责人 / 现有粉丝之后）。 */
+export interface ReportAccountColumn {
+  /** `ReportAccountRow.metrics` 的指标键；键为 `netFans` 的列带符号渲染。 */
+  key: string
+  /** 表头文案。 */
+  label: string
+}
+
 /** 报表页组件的 props（注入面见模块注释）。 */
 export interface ReportPageProps {
   /** 请求函数：各插件用自己的 hostAction 构造。action 名为 report.list、report.get、report.regenerate。 */
@@ -51,11 +60,17 @@ export interface ReportPageProps {
   work: ReportWorkLayout
   /** 作品卡的扩展区；视频号用它渲染流量来源与最大流失点，抖音不传。 */
   renderWorkExtra?: ((work: ReportWork) => ReactNode) | undefined
+  /** 账号明细表的指标列（账号 / 负责人 / 现有粉丝 三列之后）。缺省为现行的
+   *  plays / netFans / publishes / likes / comments / shares 六列与包内文案。 */
+  accountColumns?: ReadonlyArray<ReportAccountColumn> | undefined
+  /** 平台口径文案覆盖：键为包内 ReportLocaleKey，值覆盖该语言的词典项。
+   *  只影响文案，不影响结构。 */
+  copy?: Partial<Record<ReportLocaleKey, string>> | undefined
 }
 
 /** 报表页组件。 */
 export function ReportPage(props: ReportPageProps): ReactNode {
-  const t = createReportTranslate(props.locale)
+  const t = createReportTranslate(props.locale, props.copy)
   const [reportType, setReportType] = useState<'daily' | 'weekly'>('daily')
   const [items, setItems] = useState<ReportListItem[]>([])
   const [listState, setListState] = useState<'loading' | 'ready' | 'error'>('loading')
@@ -227,7 +242,7 @@ export function ReportPage(props: ReportPageProps): ReactNode {
     if (detail === null) return
     setExportingHtml(true)
     try {
-      const html = serializeReportHtml(detail, t, props.locale)
+      const html = serializeReportHtml(detail, t, props.locale, props.accountColumns)
       const blob = new Blob([html], { type: 'text/html;charset=utf-8' })
       const url = URL.createObjectURL(blob)
       const anchor = document.createElement('a')
@@ -289,6 +304,7 @@ export function ReportPage(props: ReportPageProps): ReactNode {
                   errorText={props.errorText}
                   work={props.work}
                   renderWorkExtra={props.renderWorkExtra}
+                  accountColumns={props.accountColumns}
                   onRegenerate={() => { setRegenAck(false); setRegenConfirmOpen(true) }}
                 />
               )}

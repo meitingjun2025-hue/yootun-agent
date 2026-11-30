@@ -2,7 +2,7 @@
  * 报表 Host action 载荷 → 页面视图模型的投影层（上移自抖音工作台
  * `schema.ts` 的 `report.*` 段，投影行为不变）：`report.list` 挂 envelope
  * `data` 键、`report.get` 的正文在 `report.resultJson`。缺失与非数值一律
- * null 不补 0；作品指标按服务端给出的键动态投影，非数值键原样保留给扩展区。
+ * null 不补 0；作品与账号指标按服务端给出的键动态投影，非数值键原样保留给作品扩展区。
  * @module
  */
 
@@ -69,10 +69,14 @@ export interface ReportMetric {
   note: string | null
 }
 
+/** 作品行顶层保留键；其余顶层键原样进 `extra`（读取器用）。 */
+const RESERVED_WORK_KEYS: ReadonlySet<string> = new Set(['workId', 'title', 'nickname', 'accountId', 'isHot', 'metrics'])
+
 /**
  * 报表作品卡：`metrics` 是数值指标（读取器遍历服务端给出的键，值为有限数字
- * 则保留、否则记为 null；不要求两个平台的键一致）；`extra` 是同一对象里非数值
- * 的键，原样保留给扩展区，由注入方自己校验。
+ * 则保留、否则记为 null；不要求两个平台的键一致）；`extra` 是 metrics 内非数值
+ * 的键与作品行顶层的非保留键（保留键：workId / title / nickname / accountId /
+ * isHot / metrics），原样保留给扩展区，由注入方自己校验。
  */
 export interface ReportWork {
   workId: string
@@ -84,7 +88,7 @@ export interface ReportWork {
   extra: Readonly<Record<string, unknown>>
 }
 
-/** 报表账号行（抖音数据 9 列；无 `ownerName` 数据的投影见页面渲染规则）。 */
+/** 报表账号行（指标键由服务端给出，各平台键集不同；无 `ownerName` 数据的投影见页面渲染规则）。 */
 export interface ReportAccountRow {
   accountId: string
   nickname: string | null
@@ -93,7 +97,8 @@ export interface ReportAccountRow {
   fanCount: number | null
   eachAvailable: boolean
   marks: string[]
-  metrics: { plays: number | null; netFans: number | null; publishes: number | null; likes: number | null; comments: number | null; shares: number | null }
+  /** 账号行指标：读取器遍历服务端给出的键，规则同 {@linkcode ReportWork.metrics}（不要求各平台键集一致）。 */
+  metrics: Readonly<Record<string, number | null>>
 }
 
 /** 报表详情投影。 */
@@ -221,7 +226,13 @@ export function readReportDetail(payload: Record<string, unknown>): ReportDetail
       accounts: arrayOf(resultData.accounts).map(entry => {
         const record = recordOf(entry)
         if (record === undefined) return null
-        const metrics = recordOf(record.metrics)
+        const metricsRecord = recordOf(record.metrics)
+        const metrics: Record<string, number | null> = {}
+        if (metricsRecord !== undefined) {
+          for (const [key, value] of Object.entries(metricsRecord)) {
+            if (value === null || typeof value === 'number') metrics[key] = numberOf(value)
+          }
+        }
         return {
           accountId: textOf(record.accountId) ?? '',
           nickname: textOf(record.nickname),
@@ -230,14 +241,7 @@ export function readReportDetail(payload: Record<string, unknown>): ReportDetail
           fanCount: numberOf(record.fanCount),
           eachAvailable: record.eachAvailable !== false,
           marks: arrayOf(record.marks).map(mark => typeof mark === 'string' ? mark : '').filter(mark => mark !== ''),
-          metrics: {
-            plays: numberOf(metrics?.plays),
-            netFans: numberOf(metrics?.netFans),
-            publishes: numberOf(metrics?.publishes),
-            likes: numberOf(metrics?.likes),
-            comments: numberOf(metrics?.comments),
-            shares: numberOf(metrics?.shares),
-          },
+          metrics,
         }
       }).filter((row): row is ReportAccountRow => row !== null),
       works: arrayOf(resultData.works).map(entry => {
@@ -254,6 +258,9 @@ export function readReportDetail(payload: Record<string, unknown>): ReportDetail
               extra[key] = value
             }
           }
+        }
+        for (const [key, value] of Object.entries(record)) {
+          if (!RESERVED_WORK_KEYS.has(key)) extra[key] = value
         }
         return {
           workId: textOf(record.workId) ?? '',

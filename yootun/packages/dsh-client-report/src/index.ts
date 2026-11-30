@@ -8,7 +8,7 @@
  * @module @yootun/dsh-client-report
  */
 
-export { ReportPage, type ReportPageProps, type ReportWorkLayout } from './report-page.tsx'
+export { ReportPage, type ReportPageProps, type ReportWorkLayout, type ReportAccountColumn } from './report-page.tsx'
 export {
   readReportList, readReportDetail,
   type ReportListItem, type ReportMetric, type ReportWork, type ReportAccountRow, type ReportDetail,

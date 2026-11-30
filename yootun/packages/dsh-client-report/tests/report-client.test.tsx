@@ -641,3 +641,130 @@ describe('详情加载态（2.8「详情加载态」）', () => {
     expect(screen.queryByText(t('report.trend.daily'))).toBeNull()
   })
 })
+
+// ---- 账号明细列与平台口径文案注入面（xhs-report-client 附录 B T1–T4）----
+
+/** 账号明细表（详情正文里的第二张 role=table；按「现有粉丝」列文案判别）。 */
+function accountTable(): HTMLElement {
+  const table = screen.getAllByRole('table').find(element => element.textContent.includes(t('report.col.fans')))
+  if (table === undefined) throw new Error('账号明细表未渲染')
+  return table
+}
+
+describe('T1 缺省账号明细六列与表头不变（抖音 / 视频号路径）', () => {
+  it('不传 accountColumns：表头为缺省九列序列，单元格按现行口径渲染', async () => {
+    const request = vi.fn()
+    await openDetail(request, detailPayload())
+    const headers = [...accountTable().querySelectorAll('thead th')].map(th => th.textContent)
+    expect(headers).toEqual([
+      t('report.col.account'), t('report.col.owner'), t('report.col.fans'),
+      t('report.col.plays'), t('report.col.netFans'), t('report.col.publishes'),
+      t('report.col.likes'), t('report.col.comments'), t('report.col.shares'),
+    ])
+    const cells = [...accountTable().querySelectorAll('tbody td')].map(td => td.textContent)
+    // 现行口径：粉丝计数（≥1 万走 compact）、六指标数值、netFans 带符号。
+    expect(cells).toEqual(['账号一会话过期3 天未发布', '张三', '1.2万', '1.2万', '+30', '1', '10', '2', '3'])
+  })
+})
+
+describe('T2 自定义 accountColumns 渲染', () => {
+  /** 小红书注入列（xhs-report-client 实施单 2.4 的 8 列）。 */
+  const xhsColumns = [
+    { key: 'imp', label: '曝光增量' },
+    { key: 'view', label: '观看增量' },
+    { key: 'netFans', label: '净增粉丝' },
+    { key: 'publishes', label: '发布' },
+    { key: 'likes', label: '点赞' },
+    { key: 'collects', label: '收藏' },
+    { key: 'comments', label: '评论' },
+    { key: 'shares', label: '分享' },
+  ]
+
+  it('表头与单元格按注入列渲染；null → 「—*」；netFans 带符号', async () => {
+    const request = vi.fn()
+    const body = {
+      ...detailBody,
+      accounts: [{ accountId: 'acc-1', nickname: '账号一', ownerName: null, sessionStatus: 'ok', fanCount: 12000, eachAvailable: true, marks: [], metrics: { imp: 5000, view: 3000, netFans: -12, publishes: 2, likes: 30, collects: 8, comments: null, shares: 5 } }],
+    }
+    await openDetail(request, detailPayload({}, body), { accountColumns: xhsColumns })
+    const headers = [...accountTable().querySelectorAll('thead th')].map(th => th.textContent)
+    expect(headers).toEqual([t('report.col.account'), t('report.col.fans'), ...xhsColumns.map(column => column.label)])
+    const cells = [...accountTable().querySelectorAll('tbody td')].map(td => td.textContent)
+    // ownerName 全空 → 负责人列不渲染（规则不变）；comments 缺采 → 「—*」；
+    // netFans 负数「−12」、点赞正数照常计数（不带 +）；计数 ≥1 万走 compact。
+    expect(cells).toEqual(['账号一', '1.2万', '5,000', '3,000', '−12', '2', '30', '8', '—*', '5'])
+  })
+
+  it('缺采账号（eachAvailable=false）：注入列全部显示「—*」', async () => {
+    const request = vi.fn()
+    const body = {
+      ...detailBody,
+      accounts: [{ accountId: 'acc-1', nickname: '账号一', ownerName: null, sessionStatus: 'ok', fanCount: 100, eachAvailable: false, marks: [], metrics: { imp: 1, view: 1, netFans: 0, publishes: 0, likes: 0, collects: 0, comments: 0, shares: 0 } }],
+    }
+    await openDetail(request, detailPayload({}, body), { accountColumns: xhsColumns })
+    const cells = [...accountTable().querySelectorAll('tbody td')].map(td => td.textContent)
+    expect(cells.slice(-8)).toEqual(['—*', '—*', '—*', '—*', '—*', '—*', '—*', '—*'])
+  })
+})
+
+describe('T3 copy 覆盖三处文案并贯穿导出 HTML', () => {
+  const copy = {
+    'report.header.interactionText': '互动总量 = 点赞 + 收藏 + 评论 + 分享',
+    'report.trend.daily': '近 7 天曝光与净增粉丝如何变化',
+    'report.works.omitted': '其余 {count} 条作品未展示（按曝光增量取前 {shown} 条，上限为服务端配置）',
+  }
+
+  it('页面头部口径、趋势标题与作品省略说明使用覆盖文案；导出 HTML 同文案', async () => {
+    const createObjectURL = vi.fn((blob: Blob) => `blob:mock-${blob.size}`)
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: createObjectURL })
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const request = vi.fn()
+    const body = { ...detailBody, worksOmittedCount: 6 }
+    await openDetail(request, detailPayload({}, body), { copy })
+    expect(screen.getAllByText('互动总量 = 点赞 + 收藏 + 评论 + 分享').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('近 7 天曝光与净增粉丝如何变化').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText(new RegExp('按曝光增量取前 1 条', 'u'))).not.toBeNull()
+    // 导出 HTML 与页面共用同一个 t：覆盖文案进入自包含文件。
+    fireEvent.click(screen.getByRole('button', { name: t('report.exportHtml') }))
+    const blob = createObjectURL.mock.calls[0]?.[0] as Blob
+    expect(await blob.text()).toContain('互动总量 = 点赞 + 收藏 + 评论 + 分享')
+  })
+
+  it('copy 只覆盖命中的键，其余词条保持包内缺省', async () => {
+    const request = vi.fn()
+    await openDetail(request, detailPayload(), { copy: { 'report.header.interactionText': '自定义互动口径' } })
+    expect(screen.getAllByText('自定义互动口径').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText(t('report.header.worksText')).length).toBeGreaterThanOrEqual(1)
+  })
+})
+
+describe('T4 指标键动态读取与顶层非保留键进 extra', () => {
+  it('账号行任意数值键均被读取（注入列渲染值）；非数值键不进 metrics', async () => {
+    const request = vi.fn()
+    const body = {
+      ...detailBody,
+      accounts: [{ accountId: 'acc-1', nickname: '账号一', ownerName: null, sessionStatus: 'ok', fanCount: 100, eachAvailable: true, marks: [], metrics: { imp: 100, view: 50, junk: 'oops' } }],
+    }
+    await openDetail(request, detailPayload({}, body), {
+      accountColumns: [{ key: 'imp', label: '曝光增量' }, { key: 'view', label: '观看增量' }, { key: 'junk', label: '杂项' }],
+    })
+    const cells = [...accountTable().querySelectorAll('tbody td')].map(td => td.textContent)
+    // 数值键读取渲染；非数值键值为 null → 「—*」（缺采口径，不伪装数值）。
+    expect(cells.slice(-3)).toEqual(['100', '50', '—*'])
+  })
+
+  it('作品行顶层非保留键进入 extra（保留键不混入）', async () => {
+    const request = vi.fn()
+    const body = {
+      ...detailBody,
+      works: [{
+        workId: 'w-3', title: '小红书笔记', nickname: '账号一', accountId: 'acc-1', isHot: false,
+        metrics: { impDelta: 10, viewDelta: 6, likeDelta: 1, collectDelta: 2, commentDelta: 0, shareDelta: 0, fansGainDelta: 0, coverClickRatePct: 5.5, avgViewTimeS: 9 },
+        noteType: 'video', publishTime: '2026-11-20T10:00:00Z', singleSnapshot: true,
+      }],
+    }
+    const renderExtra = vi.fn((work: ReportWork) => <p>extra:{Object.keys(work.extra).sort().join('/')}</p>)
+    await openDetail(request, detailPayload({}, body), { renderWorkExtra: renderExtra })
+    expect(await screen.findByText('extra:noteType/publishTime/singleSnapshot')).not.toBeNull()
+  })
+})

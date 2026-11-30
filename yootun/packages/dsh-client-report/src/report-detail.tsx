@@ -4,7 +4,8 @@
  * 互动口径/作品口径/标注说明 + QualityBar）+ KPI 行（kit KpiCard 六卡，变化
  * 说明经 footnote，涨红跌绿 token 不变）+ 趋势图（kit ChartFrame 业务问题标题
  * + 只读 ChartLegend 双系列 + 柱线 marks，缺采断开不补零，末位深色）+ 账号表
- * （「—*」无快照口径；数据不带负责人时不渲染该列）+ 作品卡（按插件声明的
+ * （「—*」无快照口径；数据不带负责人时不渲染该列；指标列按注入列渲染，缺省
+ * 六列与包内表头文案）+ 作品卡（按插件声明的
  * {@link ReportWorkLayout} 渲染主行/次要行/进度条，平台特有内容经
  * `renderWorkExtra` 注入）+ 异常列表 + AI 洞察三列（事实/推断/建议 + 展开完整
  * 依据 details）+ 数据不足态（信号清单 + 重新生成）+ 加载骨架（KPI 数值骨架 +
@@ -19,7 +20,15 @@ import css from './report.module.css'
 import { ReportComboChart } from './report-chart.tsx'
 import type { ReportTranslate } from './locales.ts'
 import type { ReportDetail, ReportMetric, ReportWork } from './schema.ts'
-import type { ReportWorkLayout } from './report-page.tsx'
+import type { ReportAccountColumn, ReportWorkLayout } from './report-page.tsx'
+
+/** 缺省账号明细指标列键（现行六列；表头文案取包内词典 `report.col.<key>`）。 */
+export const DEFAULT_ACCOUNT_COLUMN_KEYS = ['plays', 'netFans', 'publishes', 'likes', 'comments', 'shares'] as const
+
+/** 账号明细指标列序列（注入列优先；缺省六列的表头文案按语言取包内词典）。 */
+export function accountColumnsOf(accountColumns: ReadonlyArray<ReportAccountColumn> | undefined, t: ReportTranslate): ReadonlyArray<ReportAccountColumn> {
+  return accountColumns ?? DEFAULT_ACCOUNT_COLUMN_KEYS.map(key => ({ key, label: t(`report.col.${key}`) }))
+}
 
 /** 周期标题（周报 end-1 闭区间；列表行、详情标题与导出共用同一口径）。 */
 export function periodTitle(period: { reportType: string; periodStart: string | null; periodEnd: string | null }, t: ReportTranslate): string {
@@ -46,6 +55,7 @@ export function missingReasonText(reason: string | null, t: ReportTranslate): st
  * @param props.errorText - 稳定码到文案（生成失败态的错误段落）。
  * @param props.work - 作品卡的指标布局（插件声明）。
  * @param props.renderWorkExtra - 作品卡扩展区；不传不渲染扩展内容。
+ * @param props.accountColumns - 账号明细表的指标列；缺省现行六列。
  * @param props.onRegenerate - 「重新生成」入口（数据不足态的指引按钮）。
  * @returns 详情正文元素。
  */
@@ -56,6 +66,7 @@ export function ReportDetailBody(props: {
   errorText: (code: string | null) => string
   work: ReportWorkLayout
   renderWorkExtra?: ((work: ReportWork) => ReactNode) | undefined
+  accountColumns?: ReadonlyArray<ReportAccountColumn> | undefined
   onRegenerate: () => void
 }): ReactNode {
   const t = props.t
@@ -111,6 +122,8 @@ export function ReportDetailBody(props: {
   // 负责人列随数据有无渲染：全部账号行都没有 ownerName 时不渲染该列（抖音
   // 数据带该字段，9 列不变；无负责人数据的投影为 8 列）。
   const hasOwnerColumn = data.accounts.some(row => row.ownerName !== null)
+  // 指标列按注入列渲染（缺省六列）；netFans 列带符号。
+  const columns = accountColumnsOf(props.accountColumns, t)
   return (
     <div className={css.reportBody}>
       <DataCard title={periodTitle(detail, t)} state='ready' footnote={t('report.header.generatedAt', { time: formatDateTime(data.generatedAt ?? detail.finishedAt), count: formatCount(coverage?.totalAccounts ?? null, props.locale) })}>
@@ -181,8 +194,7 @@ export function ReportDetailBody(props: {
           <table className={css.dataTable} aria-label={t('report.col.account')}>
             <thead>
               <tr>
-                {[t('report.col.account'), ...(hasOwnerColumn ? [t('report.col.owner')] : []), t('report.col.fans'), t('report.col.plays'),
-                  t('report.col.netFans'), t('report.col.publishes'), t('report.col.likes'), t('report.col.comments'), t('report.col.shares')].map(label => <th key={label} scope='col'>{label}</th>)}
+                {[t('report.col.account'), ...(hasOwnerColumn ? [t('report.col.owner')] : []), t('report.col.fans'), ...columns.map(column => column.label)].map(label => <th key={label} scope='col'>{label}</th>)}
               </tr>
             </thead>
             <tbody>
@@ -195,19 +207,19 @@ export function ReportDetailBody(props: {
                   </td>
                   {hasOwnerColumn && <td>{row.ownerName ?? '—'}</td>}
                   <td className={css.cellNum}>{formatCount(row.fanCount, props.locale)}</td>
-                  {(['plays', 'netFans', 'publishes', 'likes', 'comments', 'shares'] as const).map(key => {
-                    const value = row.metrics[key]
+                  {columns.map(column => {
+                    const value = row.metrics[column.key] ?? null
                     const missing = !row.eachAvailable || value === null
-                    if (key === 'netFans' && !missing && value !== 0) {
+                    if (column.key === 'netFans' && !missing && value !== 0) {
                       return (
-                        <td key={key} className={css.cellNum}>
+                        <td key={column.key} className={css.cellNum}>
                           <span className={value > 0 ? css.deltaUp : css.deltaDown}>
                             {`${value > 0 ? '+' : '−'}${formatCount(Math.abs(value as number), props.locale)}`}
                           </span>
                         </td>
                       )
                     }
-                    return <td key={key} className={css.cellNum}>{missing ? '—*' : formatCount(value, props.locale)}</td>
+                    return <td key={column.key} className={css.cellNum}>{missing ? '—*' : formatCount(value, props.locale)}</td>
                   })}
                 </tr>
               ))}

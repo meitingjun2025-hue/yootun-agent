@@ -352,9 +352,11 @@ function interpolate(text: string, values: Record<string, string | number> | und
 /**
  * 按语言构造报表页翻译函数（组件内部使用；词典不经宿主 locale 服务）。
  * @param locale - 当前语言。
+ * @param copy - 平台口径文案覆盖：键受 {@linkcode ReportLocaleKey} 约束，值覆盖
+ *   该语言的词典项（只影响文案，不影响结构）；不传为包内缺省词典。
  * @returns 词典翻译函数。
  */
-export function createReportTranslate(locale: 'zh' | 'en'): ReportTranslate {
-  const dictionary: Record<ReportLocaleKey, string> = locale === 'zh' ? zh : en
+export function createReportTranslate(locale: 'zh' | 'en', copy?: Partial<Record<ReportLocaleKey, string>> | undefined): ReportTranslate {
+  const dictionary: Record<ReportLocaleKey, string> = { ...(locale === 'zh' ? zh : en), ...(copy ?? {}) }
   return (key, values) => interpolate(dictionary[key], values)
 }
