@@ -175,8 +175,9 @@ const LOCAL_ERROR_CODE_VALUES = [
   // AI 报表三 action（xhs-report-client §2.3）的路由可达服务端码：report.list /
   // get / regenerate 直接面向报表页消费，13 个 REPORT_* 码经信封与抛错两路原样
   // 投影到路由 reason 槽，是 SERVER 分段「不进 STABLE」口径的显式例外（与上面
-  // 五码同款）；INVALID_IDEMPOTENCY_KEY 是 report.regenerate 幂等键模板的路由
-  // 拒绝码（模板不匹配在此层拒绝，与抖音同名 action 同口径）。
+  // 五码同款）；INVALID_IDEMPOTENCY_KEY 基线已在 SERVER_COLLECT 段（safeCode 的
+  // 服务端投影白名单），进本白名单是为 report.regenerate 幂等键模板的路由拒绝
+  // 可达——模板不匹配在此层拒绝，与抖音同名 action 同口径。
   'REPORT_NOT_FOUND',
   'REPORT_DISABLED',
   'REPORT_INSUFFICIENT_DATA',
