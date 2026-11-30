@@ -13,9 +13,10 @@ test('plugin identity: name, inject and the config schema', () => {
   assert.ok(typeof Router.Config === 'function')
 })
 
-test('config renders the product defaults: no rules, unmatched messages ignored', () => {
+test('config renders the product defaults: no rules, unmatched messages ignored, zh failure reply', () => {
   const config = Router.Config({})
   assert.equal(config.fallback, 'ignore')
+  assert.equal(config.locale, 'zh')
   assert.deepEqual(config.rules, [])
 })
 

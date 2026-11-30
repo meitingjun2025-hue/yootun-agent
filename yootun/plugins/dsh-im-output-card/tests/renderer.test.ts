@@ -1,7 +1,7 @@
 /**
  * 渲染器行为测试（node --test，真实 @deepseek-ai/dsh-im 输出注册表 + FakeAdapter
- * 流式驱动）：占位首帧、工具行、文本增量、done / cancelled / error 三种终态、
- * close 失败补发、注册随 effect 释放。
+ * 流式驱动）：占位首帧、工具行、文本增量、按 locale 计数的探测刷新、
+ * done / cancelled / error 三种终态、close 失败补发、注册随 effect 释放。
  * 运行：`pnpm --filter @yootun/dsh-im-output-card test`。
  */
 import assert from 'node:assert/strict'
@@ -99,7 +99,7 @@ test('text deltas replace the placeholder while the turn runs', async () => {
   }
 })
 
-test('a silence longer than probeIntervalMs publishes a probe refresh', async () => {
+test('a silence longer than probeIntervalMs publishes a probe refresh with a full-width zh count', async () => {
   const { harness, sessionId } = await bootCard({ probeIntervalMs: 1000 })
   try {
     const record = harness.ctx.im.sessions.get(sessionId)
@@ -109,7 +109,21 @@ test('a silence longer than probeIntervalMs publishes a probe refresh', async ()
     // No increment arrives: the probe republishes the unchanged body with a liveness line (an
     // identical payload would be skipped as a no-op by the stream scheduler).
     const tick = await waitFor(() => harness.fake.calls('stream.tick').at(-1), 6000)
-    assert.match(harness.fake.payloadText(tick.payload), /仍在处理/u)
+    assert.match(harness.fake.payloadText(tick.payload), /仍在处理…（1）$/u)
+  } finally {
+    await harness.close()
+  }
+})
+
+test('an en-locale probe refresh counts with half-width parens', async () => {
+  const { harness, sessionId } = await bootCard({ locale: 'en', probeIntervalMs: 1000 })
+  try {
+    const record = harness.ctx.im.sessions.get(sessionId)
+    assert.ok(record !== undefined)
+    emitActivity(harness, turnActivity(record, 1, 'running', []), 'start')
+    await waitFor(() => harness.fake.last('stream.open') !== undefined)
+    const tick = await waitFor(() => harness.fake.calls('stream.tick').at(-1), 6000)
+    assert.match(harness.fake.payloadText(tick.payload), /Still working… \(1\)$/u)
   } finally {
     await harness.close()
   }

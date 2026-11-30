@@ -49,8 +49,12 @@ interface CardCopy {
   stopped: string
   /** Prefix of the readable failure line of an errored turn. */
   failed: string
-  /** Probe line appended to an unchanged card, with the probe count. */
+  /** Probe line prefix appended to an unchanged card; the probe count in the locale's parens follows it, separator included. */
   probing: string
+  /** Paren opening the probe count (full-width in zh, half-width in en). */
+  probeOpen: string
+  /** Paren closing the probe count. */
+  probeClose: string
   /** Status word of a tool call still running. */
   toolRunning: string
   /** Status word of a finished tool call. */
@@ -66,7 +70,9 @@ const COPY: Record<Config['locale'], CardCopy> = {
   zh: {
     stopped: '已停止，保留已生成的部分：',
     failed: '出错了',
-    probing: '仍在处理',
+    probing: '仍在处理…',
+    probeOpen: '（',
+    probeClose: '）',
     toolRunning: '运行中',
     toolDone: '完成',
     toolError: '失败',
@@ -75,7 +81,9 @@ const COPY: Record<Config['locale'], CardCopy> = {
   en: {
     stopped: 'Stopped; the output generated so far is kept:',
     failed: 'Something went wrong',
-    probing: 'Still working',
+    probing: 'Still working… ',
+    probeOpen: '(',
+    probeClose: ')',
     toolRunning: 'running',
     toolDone: 'done',
     toolError: 'failed',
@@ -185,7 +193,7 @@ function createRenderer(config: Config): ImOutputRenderer {
           turn.probe = undefined
           if (turn.ended) return
           probeCount += 1
-          publish(`${turn.body}\n${copy.probing}（${String(probeCount)}）`)
+          publish(`${turn.body}\n${copy.probing}${copy.probeOpen}${String(probeCount)}${copy.probeClose}`)
           armProbe()
         }, config.probeIntervalMs)
         turn.probe.unref()

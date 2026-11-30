@@ -1,7 +1,8 @@
 /**
  * 路由行为测试（node --test，真实 @deepseek-ai/dsh-im + FakeAdapter）：规则命中
- * 与未命中 `next()` 透传、每聊天会话键、oneshot、幂等重派不重复投递、
- * composition 失效回复可读错误并抛出、Config 加载期拒绝。
+ * 与未命中按 `fallback` 处置（ignore 短路、default-dispatch 委托后置监听器）、
+ * 每聊天会话键、oneshot、幂等重派不重复投递、composition 失效按 locale 回复
+ * 可读错误并抛出、Config 加载期拒绝。
  * 运行：`pnpm --filter @yootun/dsh-im-router test`。
  */
 import assert from 'node:assert/strict'
@@ -58,15 +59,39 @@ test('a matched message is delivered into a per-chat conversation session', asyn
   }
 })
 
-test('an unmatched message passes through with next() and no session opens', async () => {
+test('with fallback ignore, an unmatched message settles as the router outcome and later listeners see nothing', async () => {
   const harness = await bootRouter()
   try {
+    // A listener behind the router (registered after it, so deeper in the waterfall).
+    let calls = 0
+    harness.ctx.on('im/message', async (_event, next) => {
+      calls += 1
+      return await next()
+    })
     // A group message that does not mention the bot under the default `mention` policy.
     await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: '随便聊聊', self: false })
     const outcome = await waitFor(() => harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))?.outcome)
-    assert.equal(outcome?.kind, 'ignored')
+    assert.deepEqual(outcome, { kind: 'ignored', reason: 'yootun-im-router: no rule matched' })
+    assert.equal(calls, 0)
     assert.deepEqual(harness.ctx.im.sessions.list({ owner: 'yootun-im-router' }), [])
     assert.equal(harness.model.requests.length, 0)
+  } finally {
+    await harness.close()
+  }
+})
+
+test('with fallback default-dispatch, an unmatched message reaches the listeners behind the router', async () => {
+  const harness = await boot({ rules: [rule()], fallback: 'default-dispatch' })
+  try {
+    let calls = 0
+    harness.ctx.on('im/message', async () => {
+      calls += 1
+      return { kind: 'handled', by: 'echo-listener' }
+    })
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: '随便聊聊', self: false })
+    const outcome = await waitFor(() => harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))?.outcome)
+    assert.equal(calls, 1)
+    assert.deepEqual(outcome, { kind: 'handled', by: 'echo-listener' })
   } finally {
     await harness.close()
   }
@@ -149,6 +174,25 @@ test('a composition the host cannot resolve is answered, then rethrown', async (
     assert.equal(harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))?.outcome, undefined)
     // The session record itself exists: `ensure` committed before the delivery failed.
     assert.ok(harness.ctx.im.sessions.get(conversationKey('chat-1')) !== undefined)
+  } finally {
+    await harness.close()
+  }
+})
+
+test('the routing-failure reply follows the configured locale', async () => {
+  const harness = await boot({
+    rules: [rule()],
+    locale: 'en',
+    mount: async (_agentCtx, preset) => {
+      throw new Error(`unknown agent preset ${preset}`)
+    },
+  })
+  try {
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'direct', text: '你好' })
+    const reply = await waitFor(() => harness.fake.calls('send').find(operation => !operation.error
+      && JSON.stringify(operation.payload ?? {}).includes('The message could not enter the session')))
+    assert.ok(reply !== undefined)
+    assert.ok(JSON.stringify(reply.payload).includes('unknown agent preset im'))
   } finally {
     await harness.close()
   }

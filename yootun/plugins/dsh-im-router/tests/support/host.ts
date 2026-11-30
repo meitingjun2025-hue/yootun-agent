@@ -28,7 +28,7 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { MemoryStorageBackend } from './memory-backend.ts'
-import type { RouterRule } from '../../src/index.ts'
+import type { RouterFallback, RouterLocale, RouterRule } from '../../src/index.ts'
 import * as Router from '../../src/index.ts'
 
 /** One booted harness: everything a router or renderer test drives. */
@@ -53,6 +53,10 @@ export interface BootOptions {
   sources?: { id: string; bot: string; writable: boolean }[]
   /** Router rule set; present, the router plugin mounts with it after the IM host. */
   rules?: RouterRule[]
+  /** Router fallback for unmatched messages; absent, the schema default (`ignore`) applies. */
+  fallback?: RouterFallback
+  /** Router locale of the routing-failure reply; absent, the schema default (`zh`) applies. */
+  locale?: RouterLocale
 }
 
 /**
@@ -182,7 +186,13 @@ export async function boot(options: BootOptions = {}): Promise<Harness> {
   await ctx.plugin(FakeAdapter, { modes: { text: createTextMode() }, stream: { text: 'edit' } })
   const fake = ctx.bots.find((candidate): candidate is FakeAdapter => candidate instanceof FakeAdapter)
   if (fake === undefined) throw new Error('harness boot: the FakeAdapter bot is not mounted')
-  if (options.rules !== undefined) await ctx.plugin(Router, { rules: options.rules })
+  if (options.rules !== undefined) {
+    await ctx.plugin(Router, {
+      rules: options.rules,
+      ...options.fallback === undefined ? {} : { fallback: options.fallback },
+      ...options.locale === undefined ? {} : { locale: options.locale },
+    })
+  }
   return {
     ctx,
     model,

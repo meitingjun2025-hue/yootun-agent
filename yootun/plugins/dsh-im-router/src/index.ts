@@ -1,7 +1,9 @@
 /**
  * `@yootun/dsh-im-router` — IM 消息路由插件：以常规顺序（在 `im-session-commands`
- * 之后）监听 `im/message`，把消息投递进第一条命中规则指定的托管会话；未命中一律
- * `next()` 透传。会话键、composition 与投递方式都来自规则配置（设计规格 7.1）。
+ * 之后）监听 `im/message`，把消息投递进第一条命中规则指定的托管会话；未命中按
+ * `fallback` 处置——`ignore` 短路为 `ignored`（宿主默认分派器与后置监听器都看不
+ * 到），`default-dispatch` 才 `next()` 委托。会话键、composition 与投递方式都来
+ * 自规则配置（设计规格 7.1）。
  * @module @yootun/dsh-im-router
  */
 import type { Context } from '@deepseek-ai/cordis'
@@ -17,6 +19,9 @@ export const inject = ['im']
 
 /** How an unmatched message settles (design spec 7.1). */
 export type RouterFallback = 'ignore' | 'default-dispatch'
+
+/** Copy language of the reply a failed routing produces. */
+export type RouterLocale = 'zh' | 'en'
 
 /** Which chats a rule admits. */
 export type RouterScope = 'p2p' | 'group' | 'both'
@@ -68,14 +73,17 @@ export interface RouterRule {
 
 /** Router configuration (design spec 7.1). */
 export interface Config {
-  /** What an unmatched addressed message does: nothing, or the host's default dispatcher. */
+  /** What an unmatched addressed message does: short-circuit as `ignored`, or the host's default dispatcher. */
   fallback: RouterFallback
+  /** Copy language of the reply a failed routing produces. */
+  locale: RouterLocale
   /** Ordered rules; first match routes. Product default ships no rules (nothing is admitted). */
   rules: RouterRule[]
 }
 
 export const Config = z.object({
-  fallback: z.union(['ignore', 'default-dispatch'] as const).default('ignore').description('未命中消息的处置：忽略，或交给宿主默认 dispatcher。'),
+  fallback: z.union(['ignore', 'default-dispatch'] as const).default('ignore').description('未命中消息的处置：忽略（短路为 ignored），或交给宿主默认 dispatcher。'),
+  locale: z.union(['zh', 'en'] as const).default('zh').description('路由失败回复文案的语言。'),
   rules: z.array(z.object({
     id: z.string().required().description('规则 id，加载期查重。'),
     sources: z.array(z.string()).required().description('适用的准入来源 id，加载期拒绝空清单。'),
@@ -134,6 +142,18 @@ function matches(rule: RouterRule, event: ImMessageEvent): boolean {
   return true
 }
 
+/** Outcome reason recorded for an unmatched message under `fallback: 'ignore'` (design spec 7.1). */
+const NO_MATCH_REASON = 'yootun-im-router: no rule matched'
+
+/**
+ * The readable prefix of the reply one failed routing produces, per locale; the failure reason
+ * follows it on the same line.
+ */
+const FAILURE_PREFIX: Record<RouterLocale, string> = {
+  zh: '消息未能进入会话：',
+  en: 'The message could not enter the session: ',
+}
+
 /**
  * The owner key of the session one message is routed into: the chat's conversation session, or a
  * one-shot session keyed by the message.
@@ -152,9 +172,10 @@ function sessionKeyOf(rule: RouterRule, event: ImMessageEvent): string {
  * @param ctx - host plugin context.
  * @param rule - the matched rule.
  * @param event - the admitted message.
+ * @param locale - copy language of the reply a failed routing produces.
  * @returns the handled outcome naming this router and the session.
  */
-async function route(ctx: Context, rule: RouterRule, event: ImMessageEvent): Promise<ImOutcome> {
+async function route(ctx: Context, rule: RouterRule, event: ImMessageEvent, locale: RouterLocale): Promise<ImOutcome> {
   const { message } = event
   const chat = message.chat
   try {
@@ -177,7 +198,7 @@ async function route(ctx: Context, rule: RouterRule, event: ImMessageEvent): Pro
     // provider): answer the chat with one readable line, then rethrow so the intake keeps the record
     // pending instead of settling a message nobody worked on.
     const reason = error instanceof Error ? error.message : String(error)
-    await event.reply(`消息未能进入会话：${reason}`).catch((replyError: unknown) => {
+    await event.reply(`${FAILURE_PREFIX[locale]}${reason}`).catch((replyError: unknown) => {
       // The chat cannot hear the failure (platform refused the reply); the rethrown delivery error
       // below is the durable record of it.
       ctx.logger.warn('yootun-im-router: the routing-failure reply for %s was not delivered: %s',
@@ -188,9 +209,11 @@ async function route(ctx: Context, rule: RouterRule, event: ImMessageEvent): Pro
 }
 
 /**
- * Register the `im/message` routing listener. Unmatched messages pass through with `next()`, so the
- * host's default dispatcher (the innermost waterfall outcome) still sees them; a matched message is
- * delivered into its rule's hosted session.
+ * Register the `im/message` routing listener. A matched message is delivered into its rule's hosted
+ * session. An unmatched message settles per `fallback`: `ignore` short-circuits as
+ * `{ kind: 'ignored', reason: 'yootun-im-router: no rule matched' }` — neither the host's default
+ * dispatcher (the innermost waterfall outcome) nor listeners registered after this router see it —
+ * while `default-dispatch` delegates to them with `next()`.
  * @param ctx - host plugin context.
  * @param config - loader-provided config.
  */
@@ -198,7 +221,10 @@ export function apply(ctx: Context, config: Config): void {
   assertRules(config.rules)
   imKit.onMessage(ctx, async (event, next) => {
     const rule = config.rules.find(candidate => matches(candidate, event))
-    if (rule === undefined) return await next()
-    return await route(ctx, rule, event)
+    if (rule === undefined) {
+      if (config.fallback === 'ignore') return { kind: 'ignored', reason: NO_MATCH_REASON }
+      return await next()
+    }
+    return await route(ctx, rule, event, config.locale)
   })
 }
