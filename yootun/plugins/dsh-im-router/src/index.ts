@@ -1,10 +1,12 @@
 /**
- * `@yootun/dsh-im-router` — IM 消息路由插件。M0 为脚手架：插件身份、注入面与
- * 配置 schema 按 design spec 7.1 定形；路由行为（规则匹配、`next()` 透传、
- * 每聊天会话键、`oneshot`、composition 失效回复、Config 校验拒绝）随 M1 实现。
+ * `@yootun/dsh-im-router` — IM 消息路由插件：以常规顺序（在 `im-session-commands`
+ * 之后）监听 `im/message`，把消息投递进第一条命中规则指定的托管会话；未命中一律
+ * `next()` 透传。会话键、composition 与投递方式都来自规则配置（设计规格 7.1）。
  * @module @yootun/dsh-im-router
  */
 import type { Context } from '@deepseek-ai/cordis'
+import type { ImMessageEvent, ImOutcome, ImSessionRecord } from '@deepseek-ai/dsh-im'
+import { imKit } from '@yootun/dsh-im-kit'
 import z from '@deepseek-ai/schemastery'
 
 /** Cordis function-plugin name. */
@@ -28,13 +30,25 @@ export type RouterDelivery = 'steer' | 'followup' | 'inject'
 /** Whether one chat shares a conversation session or every message opens its own. */
 export type RouterSessionKey = 'conversation' | 'oneshot'
 
+/** Composition of the hosted session a matched message is delivered into. */
+export interface RouterComposition {
+  /** Agent preset of the hosted session. */
+  agentPreset: string
+  /** Model provider route. */
+  provider: string
+  /** Model id on the provider route. */
+  model: string
+  /** Absolute working directory of the hosted session. */
+  cwd: string
+}
+
 /** One ordered routing rule: the first match routes, the rest see nothing. */
 export interface RouterRule {
-  /** Stable rule id; duplicate ids are rejected at config load (M1). */
+  /** Stable rule id; duplicate ids are rejected at load. */
   id: string
-  /** Admission source ids this rule applies to; empty = any source. */
+  /** Admission source ids this rule applies to; required non-empty. */
   sources: string[]
-  /** Chat keys this rule applies to; empty = any chat. */
+  /** Chat keys (`bot|chat.id`) this rule applies to; empty = any chat. */
   chats: string[]
   /** Sender ids this rule applies to; empty = any sender. */
   users: string[]
@@ -43,7 +57,7 @@ export interface RouterRule {
   /** Group admission policy. */
   groupPolicy: RouterGroupPolicy
   /** Composition of the hosted session the message is delivered into. */
-  composition: { agentPreset: string; provider: string; model: string; cwd: string }
+  composition: RouterComposition
   /** Output renderer id of the session. */
   output: string
   /** Delivery mode into the session. */
@@ -64,8 +78,8 @@ export const Config = z.object({
   fallback: z.union(['ignore', 'default-dispatch'] as const).default('ignore').description('未命中消息的处置：忽略，或交给宿主默认 dispatcher。'),
   rules: z.array(z.object({
     id: z.string().required().description('规则 id，加载期查重。'),
-    sources: z.array(z.string()).default([]).description('适用的准入来源 id；空 = 任意来源。'),
-    chats: z.array(z.string()).default([]).description('适用的聊天键；空 = 任意聊天。'),
+    sources: z.array(z.string()).required().description('适用的准入来源 id，加载期拒绝空清单。'),
+    chats: z.array(z.string()).default([]).description('适用的聊天键（bot|chat.id）；空 = 任意聊天。'),
     users: z.array(z.string()).default([]).description('适用的发送者 id；空 = 任意发送者。'),
     scope: z.union(['p2p', 'group', 'both'] as const).default('both').description('接纳的聊天类型。'),
     groupPolicy: z.union(['mention', 'all'] as const).default('mention').description('群聊准入策略：@机器人 才触发，或全部触发。'),
@@ -82,12 +96,109 @@ export const Config = z.object({
 }).description('IM 消息路由设置')
 
 /**
- * Register the `im/message` routing strategy. M0 scaffold: the routing
- * behaviour lands in M1 (design spec 7.1), so the plugin mounts with its
- * configuration and listens to nothing yet.
- * @param _ctx - host plugin context.
- * @param _config - loader-provided config.
+ * Reject rule sets the schema cannot express on its own: duplicate rule ids and rules with an empty
+ * `sources` list. Called at plugin load, so a broken deployment fails loudly instead of silently
+ * admitting nothing.
+ * @param rules - the validated rules to check.
+ * @throws when two rules share an id, or a rule names no admission source.
  */
-export function apply(_ctx: Context, _config: Config): void {
-  // M1 wires the im/message listener here (常规顺序，位于 im-session-commands 之后).
+export function assertRules(rules: readonly RouterRule[]): void {
+  const seen = new Set<string>()
+  for (const rule of rules) {
+    if (rule.sources.length === 0) {
+      throw new Error(`yootun-im-router: rule ${JSON.stringify(rule.id)} lists no admission source; a rule must name at least one source id.`)
+    }
+    if (seen.has(rule.id)) {
+      throw new Error(`yootun-im-router: rule id ${JSON.stringify(rule.id)} is declared more than once; rule ids must be unique.`)
+    }
+    seen.add(rule.id)
+  }
+}
+
+/**
+ * Whether one rule matches an admitted message: source, chat key, sender, chat kind, and (in groups
+ * under the `mention` policy) that the bot was addressed.
+ * @param rule - the candidate rule.
+ * @param event - the admitted message with its chat and admitting source.
+ * @returns true when the rule owns this message.
+ */
+function matches(rule: RouterRule, event: ImMessageEvent): boolean {
+  const { message } = event
+  if (!rule.sources.includes(event.source.id)) return false
+  if (rule.chats.length > 0 && !rule.chats.includes(message.chat.key)) return false
+  if (rule.users.length > 0 && !rule.users.includes(message.sender.id)) return false
+  const group = message.chat.ref.type === 'group'
+  if (rule.scope === 'p2p' && group) return false
+  if (rule.scope === 'group' && !group) return false
+  if (group && rule.groupPolicy === 'mention' && !message.addressed) return false
+  return true
+}
+
+/**
+ * The owner key of the session one message is routed into: the chat's conversation session, or a
+ * one-shot session keyed by the message.
+ * @param rule - the matched rule.
+ * @param event - the admitted message.
+ * @returns the `conversation:` / `oneshot:` session key.
+ */
+function sessionKeyOf(rule: RouterRule, event: ImMessageEvent): string {
+  if (rule.sessionKey === 'oneshot') return `oneshot:${event.message.key}`
+  return `conversation:${event.message.chat.key}`
+}
+
+/**
+ * Route one message through its matched rule: ensure the hosted session, deliver the message with an
+ * `<im-chat>` header, and answer with the handled outcome.
+ * @param ctx - host plugin context.
+ * @param rule - the matched rule.
+ * @param event - the admitted message.
+ * @returns the handled outcome naming this router and the session.
+ */
+async function route(ctx: Context, rule: RouterRule, event: ImMessageEvent): Promise<ImOutcome> {
+  const { message } = event
+  const chat = message.chat
+  try {
+    const record: ImSessionRecord = await imKit.ensureConversation(ctx, {
+      key: sessionKeyOf(rule, event),
+      owner: 'yootun-im-router',
+      composition: rule.composition,
+      bindings: [{ chat: chat.key, writable: event.source.writable, home: true }],
+      output: rule.output,
+      ephemeral: rule.sessionKey === 'oneshot',
+      meta: { ruleId: rule.id },
+    })
+    await event.deliver(record.sessionId, {
+      mode: rule.delivery,
+      header: `<im-chat key="${chat.key}" source="${event.source.id}" type="${chat.ref.type}" user="${message.sender.id}" />`,
+    })
+    return { kind: 'handled', by: 'yootun-im-router', sessions: [record.sessionId] }
+  } catch (error: unknown) {
+    // The composition references something the host cannot resolve (an unknown preset, an offline
+    // provider): answer the chat with one readable line, then rethrow so the intake keeps the record
+    // pending instead of settling a message nobody worked on.
+    const reason = error instanceof Error ? error.message : String(error)
+    await event.reply(`消息未能进入会话：${reason}`).catch((replyError: unknown) => {
+      // The chat cannot hear the failure (platform refused the reply); the rethrown delivery error
+      // below is the durable record of it.
+      ctx.logger.warn('yootun-im-router: the routing-failure reply for %s was not delivered: %s',
+        message.key, String(replyError))
+    })
+    throw error
+  }
+}
+
+/**
+ * Register the `im/message` routing listener. Unmatched messages pass through with `next()`, so the
+ * host's default dispatcher (the innermost waterfall outcome) still sees them; a matched message is
+ * delivered into its rule's hosted session.
+ * @param ctx - host plugin context.
+ * @param config - loader-provided config.
+ */
+export function apply(ctx: Context, config: Config): void {
+  assertRules(config.rules)
+  imKit.onMessage(ctx, async (event, next) => {
+    const rule = config.rules.find(candidate => matches(candidate, event))
+    if (rule === undefined) return await next()
+    return await route(ctx, rule, event)
+  })
 }

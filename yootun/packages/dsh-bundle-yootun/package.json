@@ -21,7 +21,8 @@
     "src"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json && tsdown"
+    "build": "tsc -p tsconfig.json && tsdown",
+    "test": "node --test tests/*.test.ts"
   },
   "dependencies": {
     "@yootun/cordis-plugin-im-adapter-wecom": "workspace:*",
@@ -45,6 +46,27 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/cordis-plugin-http": "workspace:~",
+    "@deepseek-ai/cordis-plugin-im-core": "workspace:~",
+    "@deepseek-ai/cordis-plugin-im-markdown": "workspace:~",
+    "@deepseek-ai/cordis-plugin-include": "workspace:~",
+    "@deepseek-ai/cordis-plugin-loader": "workspace:~",
+    "@deepseek-ai/dsh-agent": "workspace:*",
+    "@deepseek-ai/dsh-agent-loop": "workspace:*",
+    "@deepseek-ai/dsh-brand": "workspace:*",
+    "@deepseek-ai/dsh-commands": "workspace:*",
+    "@deepseek-ai/dsh-im": "workspace:*",
+    "@deepseek-ai/dsh-im-bundle": "workspace:*",
+    "@deepseek-ai/dsh-im-session-commands": "workspace:*",
+    "@deepseek-ai/dsh-llm": "workspace:*",
+    "@deepseek-ai/dsh-session": "workspace:*",
+    "@deepseek-ai/dsh-session-persistence-jsonl": "workspace:*",
+    "@deepseek-ai/dsh-session-projection": "workspace:*",
+    "@deepseek-ai/dsh-storage": "workspace:*",
+    "@deepseek-ai/dsh-storage-domain": "workspace:*",
+    "@deepseek-ai/dsh-system-prompt": "workspace:*",
+    "@deepseek-ai/dsh-tool-registry-native": "workspace:*",
+    "@deepseek-ai/dsh-tools": "workspace:*",
     "tsdown": "^0.22.2",
     "typescript": "^5.9.3"
   },

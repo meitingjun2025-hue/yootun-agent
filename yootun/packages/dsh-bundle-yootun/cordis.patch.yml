@@ -85,6 +85,11 @@
     # Catalog 面仍不挂载（不插入）。
     - id: yootun-douyin-workbench
       name: '@yootun/dsh-douyin-workbench'
+    # IM 接入（工单 M1 飞书最小闭环，2026-11-30）：路由与流式卡片渲染两个业务
+    # 插件随官方 im-bundle 的 im 行生效；M3 再插入监管（yootun-im-bots）与
+    # 设置页（yootun-ui-im），M2 再插入企微适配器（im-wecom）。
+    - { id: yootun-im-router, name: '@yootun/dsh-im-router', inject: [im] }
+    - { id: yootun-im-output, name: '@yootun/dsh-im-output-card', inject: [im] }
 
 # Agent 面 MCP 的挂载自 P1 起由 `@yootun/dsh-managed-mcp` 承载（分册 08 §4）：
 # 插件按激活门禁动态挂载官方 dsh-mcp-client（yootun-agent），未激活零连接；
@@ -94,3 +99,29 @@
 # 插件的 tools/pre-execute guard 约束（读允许、任务写与发布排期写 ask、未分类 ask）。
 # 插件页面全能力通道由各业务插件的 ctx.webServer.register 同源路由承载
 # （随插件批次迁移）。
+
+# IM 接入（工单 M1 飞书最小闭环）：同 id 行覆盖官方 `@deepseek-ai/dsh-im-bundle`
+# 的对应行（后层胜出，name 沿用官方行）。产品默认 `sources` 为空——不接纳任何
+# 聊天，直到运维 patch 或设置页绑定写入来源（设计规格第 8 节示例值由运维覆盖）。
+- id: im
+  config:
+    sources: []
+    media:
+      source:
+        file: false
+        internal: false
+    tools:
+      readOnly: false
+      fileDir: .dsh/im
+
+# 飞书长连接：无 DSH_FEISHU_APP_ID 时整行停用（!!js 仅允许出现在 config 与
+# disabled 上；以 `!` 开头的表达式按仓内惯例加引号）；其余字段沿用官方行
+# （inject [im]、isolate http: im）。
+- id: im-feishu
+  disabled: !!js "!process.env.DSH_FEISHU_APP_ID"
+  config:
+    platform: feishu
+    appId: !!js process.env.DSH_FEISHU_APP_ID
+    appSecret: !!js process.env.DSH_FEISHU_APP_SECRET
+    cardStreaming: true
+    callbacks: true
