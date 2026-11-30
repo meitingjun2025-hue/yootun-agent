@@ -91,7 +91,7 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增的是 yootun 自有
 - [ ] M2：适配器全部用例与 conformance 无跳过；组合测试企微用例；门禁。
 - [ ] M3：bots 与设置页用例；i18n 门禁；门禁。
 - [ ] M4：可行性结论；`dsh-im-feishu-setup` 用例；门禁。
-- [ ] M5：统一测试全部命令；切换演练；本单 5.3 填写。
+- [ ] M5：统一测试全部命令；切换演练；本单 5.3 填写；`yootun-desktop-package.yml` 在 `windows-latest` 与 `macos-latest` 均通过（推送经用户确认）。
 
 ### 5.2 真机验收（用户执行，统一测试通过后）
 

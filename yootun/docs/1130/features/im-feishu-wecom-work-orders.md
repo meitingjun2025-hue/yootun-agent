@@ -88,3 +88,5 @@
 文档：`upstream-sync.md` IM 附录；`@yootun/dsh-bundle-yootun` README 完整行清单与配置样例；全部包 README 复核为当前状态。
 
 完成定义：全部命令通过；实施单 5.1 全部勾选；5.2 真机清单交用户执行；交付报告附统一测试输出摘要。
+
+平台矩阵：运行时代码平台无关（纯 TypeScript，WebSocket 经 `ctx.http.ws`，加解密用 `node:crypto`，状态文件经 `dsh-workbench-host-kit` 原子写），不分 Windows / macOS 两套实现。本机是 Linux，两个桌面平台的验证由 `.github/workflows/yootun-desktop-package.yml` 的 `windows-latest` / `macos-latest` 矩阵承担（构建 `@yootun/*`、自检、测试类型门禁、打包 `--check`）；M5 统一测试把"分支推送后该工作流两个平台均通过"列入 5.1，推送由用户确认后执行。`pnpm run check:windows-wine` 只在排查已知 Windows 失败时使用。
