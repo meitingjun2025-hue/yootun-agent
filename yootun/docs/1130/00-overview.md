@@ -31,7 +31,7 @@ collect.start：
 | 实施单 | 内容 | 状态 |
 |---|---|---|
 | [xhs-creator-api-probe.md](features/xhs-creator-api-probe.md) | 创作者中心接口探测与 fixture：系统 Chrome 有头登录（用户扫码一次，复用登录态），交互探索模式点出数据中心三页面与笔记详情新标签页，收集账号概览 / 内容分析笔记列表 / 笔记详情 / 粉丝 / 笔记管理五组接口样本，脱敏后落到插件 `tests/fixtures/creator-api/`，产出 `manifest.json` 与 `OVERVIEW.md`；作为后续各单契约字段的事实源 | 开发完成，fixture 已落盘（2026-11-30），待合入 `main` |
-| [xhs-collect-ingest.md](features/xhs-collect-ingest.md) | 采集入库：tools 新增 `xhs_operation_` 前缀 8 张表（账号 / 作品当前值 / 作品日度快照 / 账号日度 / 粉丝日度 / 粉丝画像 / 采集 run / 批次账本）与 10 个工具（源 route 与 Workbench 门面双暴露，抖音 run 模型）；本仓 `parse.ts`（fixture 驱动解析）/ `collector.ts` 扩展（数据中心采集）/ 快照 v2 / `runs.ts` / `ingest.ts` / `runner.ts` / `ACTION_TOOL_MAP`，`collect.start` 接入入库链 | 实施单已建（2026-11-30），待开发 |
+| [xhs-collect-ingest.md](features/xhs-collect-ingest.md) | 采集入库：tools 新增 `xhs_operation_` 前缀 8 张表（账号 / 作品当前值 / 作品日度快照 / 账号日度 / 粉丝日度 / 粉丝画像 / 采集 run / 批次账本）与 10 个工具（源 route 与 Workbench 门面双暴露，抖音 run 模型）；本仓 `parse.ts`（fixture 驱动解析）/ `collector.ts` 扩展（数据中心采集）/ 快照 v2 / `runs.ts` / `ingest.ts` / `runner.ts` / `ACTION_TOOL_MAP`，`collect.start` 接入入库链 | 开发完成，两仓 Claude Code 开发 + 独立 review 修复通过（2026-11-30，tools 1032 passed / yootun 191 passed），待用户确认合入 |
 
 ## 后续建单计划（第 2 单已建单；第 3 单起契约字段以 `plugins/dsh-xhs-workbench/tests/fixtures/creator-api/OVERVIEW.md` 为准）
 
