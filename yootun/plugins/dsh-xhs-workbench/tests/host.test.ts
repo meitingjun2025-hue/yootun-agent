@@ -1799,6 +1799,14 @@ test('报表 action schema：未知字段/越界/非法日期/缺必填拒绝，
     error instanceof XhsError && error.code === 'XHS_ROUTE_INVALID_REQUEST')
   assert.throws(() => validateActionArgs('report.list', { periodStart: '2026-02-30' }), (error: unknown) =>
     error instanceof XhsError && error.code === 'XHS_ROUTE_INVALID_REQUEST')
+  // report.list 封闭枚举：枚举外 reportType/status 本地拒绝（XHS_ROUTE_INVALID_REQUEST，
+  // 与抖音同名 action 同款）；trim 归一后命中仍放行；既有 action 无 enums，行为不变。
+  assert.throws(() => validateActionArgs('report.list', { reportType: 'whatever' }), (error: unknown) =>
+    error instanceof XhsError && error.code === 'XHS_ROUTE_INVALID_REQUEST')
+  assert.throws(() => validateActionArgs('report.list', { status: 'archived' }), (error: unknown) =>
+    error instanceof XhsError && error.code === 'XHS_ROUTE_INVALID_REQUEST')
+  const enumTrimmed = validateActionArgs('report.list', { reportType: '  daily  ' })
+  assert.equal(enumTrimmed.reportType, 'daily')
   // 合法形态：integer 接受十进制字符串、date 归一 trim。
   const listArgs = validateActionArgs('report.list', { reportType: 'daily', periodStart: ' 2026-11-24 ', limit: '20', cursor: 'c1', allVersions: true })
   assert.equal(listArgs.limit, 20)
@@ -1820,6 +1828,31 @@ test('报表 action schema：未知字段/越界/非法日期/缺必填拒绝，
   assert.equal(ok.reportId, 'r1')
   const okUuid = validateActionArgs('report.regenerate', { reportId: 'r1', idempotencyKey: 'xhs:report_regenerate:r1:0b9e6c1a-2b3c-4d5e-8f90-1a2b3c4d5e6f' })
   assert.equal(okUuid.idempotencyKey, 'xhs:report_regenerate:r1:0b9e6c1a-2b3c-4d5e-8f90-1a2b3c4d5e6f')
+})
+
+test('report.list 枚举外值本地拒绝且零远端调用，合法值透传（P1-1）', async () => {
+  // 路由分发层：validate 在业务 handler 之前执行，枚举外 reportType/status 400
+  // 且 handler 未执行（report.list 的 handler 是远端调用的唯一入口 → 零远端调用）。
+  const responded: Array<{ status: number; payload: Record<string, unknown> }> = []
+  let handlerCalls = 0
+  const handler = createRouteHandler(() => 'http://127.0.0.1:1', {
+    'report.list': async args => {
+      handlerCalls += 1
+      return { status: 'ready', echoed: args }
+    },
+  })
+  await handler(fakeReq({ action: 'report.list', reportType: 'whatever' }), fakeRes(responded))
+  assert.equal(responded[0]?.status, 400)
+  assert.equal(responded[0]?.payload.reason, 'XHS_ROUTE_INVALID_REQUEST')
+  assert.equal(handlerCalls, 0, '枚举外值在本地校验拒绝，业务 handler（远端入口）未执行')
+  await handler(fakeReq({ action: 'report.list', status: 'archived' }), fakeRes(responded))
+  assert.equal(responded[1]?.status, 400)
+  assert.equal(handlerCalls, 0)
+  // 合法值：handler 正常执行，args 归一后透传。
+  await handler(fakeReq({ action: 'report.list', reportType: 'daily', status: ' succeeded ', limit: 20 }), fakeRes(responded))
+  assert.equal(responded[2]?.status, 200)
+  assert.equal(handlerCalls, 1)
+  assert.deepEqual(responded[2]?.payload.echoed, { reportType: 'daily', status: 'succeeded', limit: 20 })
 })
 
 test('报表三透传：report.list 六字段白名单透传并携带请求级 signal；get/regenerate 透传对应字段（T5/T7）', async () => {

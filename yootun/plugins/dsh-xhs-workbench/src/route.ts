@@ -33,7 +33,9 @@ export interface ActionSchema {
   required?: readonly string[]
   /** Max length for each string field. */
   limits?: Readonly<Record<string, number>>
-  /** number 字段数值边界（缺省只要求有限数值）。 */
+  /** 顶层封闭枚举（string 字段；仅值存在时校验）。 */
+  enums?: Readonly<Record<string, readonly string[]>>
+  /** 数值边界：integer 字段缺省正安全整数 [1, Number.MAX_SAFE_INTEGER]；number 字段不消费本档，只要求有限数值。 */
   ranges?: Readonly<Record<string, { min?: number; max?: number }>>
   /** 幂等键模板（字段 → 段前缀；绑定字段时键内段必须与请求归一值一致）。 */
   idempotency?: Readonly<Record<string, { segment: string; boundField?: string }>>
@@ -146,6 +148,7 @@ export const ACTION_SCHEMAS: Readonly<Record<string, ActionSchema>> = Object.fre
     fields: { reportType: 'string', periodStart: 'date', status: 'string', limit: 'integer', cursor: 'string', allVersions: 'boolean' },
     limits: { status: 16, cursor: 512 },
     ranges: { limit: { min: 1, max: 100 } },
+    enums: { reportType: ['daily', 'weekly'], status: ['pending', 'running', 'succeeded', 'failed', 'insufficient'] },
   },
   'report.get': { required: ['reportId'], fields: { reportId: 'string' }, limits: { reportId: 128 } },
   'report.regenerate': {
@@ -172,8 +175,9 @@ export type ActionArgs = Record<string, string | boolean | number | string[] | R
  * Validate one request body against the action's schema: unknown fields,
  * missing required fields and wrong types are rejected
  * (`XHS_ROUTE_INVALID_REQUEST`); strings are trimmed and length-capped;
- * integer/date fields and idempotency key templates (报表 action 起) follow the
- * douyin route semantics — template mismatches reject with
+ * string 字段的封闭枚举（报表 action 起）同样以 `XHS_ROUTE_INVALID_REQUEST`
+ * 拒绝；integer/date fields and idempotency key templates (报表 action 起)
+ * follow the douyin route semantics — template mismatches reject with
  * `INVALID_IDEMPOTENCY_KEY`.
  * @param action - the whitelisted action name.
  * @param body - the parsed request body.
@@ -260,6 +264,10 @@ export function validateActionArgs(action: string, body: Record<string, unknown>
     const limit = schema.limits?.[key] ?? 128
     const text = value.trim().slice(0, limit)
     if (text === '') continue
+    const allowed = schema.enums?.[key]
+    if (allowed !== undefined && !allowed.includes(text)) {
+      throw new XhsError('XHS_ROUTE_INVALID_REQUEST', `field "${key}" is not an allowed value`)
+    }
     args[key] = text
   }
   // 报表 action（xhs-report-client §2.1）起的幂等键模板：段前缀 +（绑定字段
