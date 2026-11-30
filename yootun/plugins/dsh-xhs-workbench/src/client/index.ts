@@ -25,7 +25,7 @@ export { WorksPanel, WORKS_PAGE_SIZE, type WorksPanelProps } from './WorksPanel.
 export { WorkDetailModal, type WorkDetailModalProps } from './WorkDetailModal.tsx'
 export { WorkCover, type WorkCoverProps } from './WorkCover.tsx'
 export { createXhsFlows, type XhsFlows, type XhsWorksQuery } from './flows.ts'
-export { tabItems, workbenchReducer, initialWorkbenchUi, DISABLED_TABS, disabledHintKeyOf, type TabValue, type TabItem, type WorkbenchUiState, type WorkbenchUiAction } from './workbench-ui.ts'
+export { tabItems, workbenchReducer, initialWorkbenchUi, DISABLED_TABS, type TabValue, type TabItem, type WorkbenchUiState, type WorkbenchUiAction } from './workbench-ui.ts'
 export { readWorkRows, readWorksPage, readWorkDetail, readWorkTrend, snapshotTrendPoints, type XhsWorkRow, type XhsWorksSummary, type XhsWorksPage, type XhsWorkDetail, type XhsWorkTrend, type XhsSnapshotRow, type XhsSnapshotMetricField, type XhsTrendPoint } from './schema.ts'
 export { RewritePage } from './RewritePage.tsx'
 export { HotboardPage } from './HotboardPage.tsx'

@@ -2,8 +2,10 @@
  * 账号管理状态机（迁移旧 client.js createAccountsHub 全行为，纯逻辑无 React
  * 依赖）：登录 waiting 与采集 running 各自 2s 轮询一次 status；登录终态
  * ok/timeout/failed 与采集 completed/failed/cancelled 停止轮询并刷新列表；
- * 宿主侧终态 run 读取一次即清理，轮询返回 idle 视为扫码中断（进程重启/窗口
- * 丢失）。Chrome 缺失时浏览器动作前置阻断（不动浏览器，直接受控提示）。
+ * 采集终态帧写入 lastCollect 快照槽（保留到下次采集开始清空）供页面失效与
+ * 摘要行消费。宿主侧终态 run 读取一次即清理，轮询返回 idle 视为扫码中断
+ * （进程重启/窗口丢失）。Chrome 缺失时浏览器动作前置阻断（不动浏览器，直接
+ * 受控提示）。
  * @module
  */
 import { hostAction } from './api.ts'
@@ -71,6 +73,8 @@ export interface AccountsSnapshot {
   selectedId: string | null
   login: LoginState | null
   collect: CollectState | null
+  /** 最近一次采集终态投影（settleCollectTerminal / 同步终态写入；运行态为 null）。 */
+  lastCollect: CollectState | null
   probing: ReadonlySet<string>
   notice: AccountsNotice | null
   /** null = 未探测；true/false 来自 browser.status（无 Chrome 阻断提示）。 */
@@ -126,6 +130,7 @@ function emptySnapshot(): AccountsSnapshot {
     selectedId: null,
     login: null,
     collect: null,
+    lastCollect: null,
     probing: new Set<string>(),
     notice: null,
     chromeAvailable: null,
@@ -287,9 +292,9 @@ export function createAccountsMachine(ports: AccountsMachinePorts): AccountsMach
     }
   }
 
-  /** 采集终态收敛（轮询与取消共用）：清运行态、按终态分流提示并刷新列表摘要。 */
+  /** 采集终态收敛（轮询与取消共用）：终态投影写入 lastCollect、清运行态、按终态分流提示并刷新列表摘要。 */
   async function settleCollectTerminal(next: CollectState): Promise<void> {
-    setState({ collect: null })
+    setState({ lastCollect: next, collect: null })
     if (next.collectStatus === 'completed') setNotice(next.truncated === true ? 'warn' : 'ok', next.truncated === true ? 'accounts.truncated' : 'accounts.collectDone')
     // 取消是终态而非失败：固定提示「已取消，未保存本次采集」（快照未变）。
     else if (next.collectStatus === 'cancelled') setNotice('warn', 'collect.cancelled')
@@ -445,7 +450,8 @@ export function createAccountsMachine(ports: AccountsMachinePorts): AccountsMach
           noticeForReason('error', undefined, 'accounts.collectFailed')
           return
         }
-        setState({ collect: next })
+        // running 清上一轮终态投影；同步终态直接写入（不产生轮询帧也要可消费）。
+        setState({ collect: next, lastCollect: next.collectStatus === 'running' ? null : next })
         if (next.collectStatus === 'running') ensurePolling()
         else if (next.collectStatus === 'completed') setNotice(next.truncated === true ? 'warn' : 'ok', next.truncated === true ? 'accounts.truncated' : 'accounts.collectDone')
         else noticeForReason('error', typeof next.error === 'string' ? next.error : undefined, 'accounts.collectFailed')

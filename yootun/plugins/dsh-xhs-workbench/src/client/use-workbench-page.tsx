@@ -83,23 +83,20 @@ export function useXhsWorkbenchPage(props: WorkbenchPageProps) {
   }
   const loadWorks = (accountId: string): Promise<boolean> => flows.works.load(accountId)
 
-  // ---- 采集完成 → 作品缓存失效并重载当前账号（对照抖音 flows onSettled）----
+  // ---- 采集完成 → 作品缓存失效并重载当前账号（消费 machine 的 lastCollect 终态投影）----
 
-  const lastCollectRef = useRef<{ collectId: string; status: string } | null>(null)
+  const lastCollectSeenRef = useRef<string | null>(null)
   useEffect(() => {
-    const collect = accountsSnap.collect
-    if (collect === null) {
-      lastCollectRef.current = null
-      return
-    }
-    const previous = lastCollectRef.current
-    lastCollectRef.current = { collectId: collect.collectId, status: collect.collectStatus }
-    // 运行中 → 终态的迁移帧：该账号作品缓存失效；仍是当前选中账号时重拉一页。
-    if (previous !== null && previous.status === 'running' && collect.collectStatus !== 'running') {
-      flows.works.invalidateCache(collect.accountId)
-      if (selectedId !== null && flows.works.get().accountId === collect.accountId) void flows.works.load(selectedId)
-    }
-  }, [accountsSnap.collect, flows, selectedId])
+    const settled = accountsSnap.lastCollect
+    // 仅入库新作品的终态（completed/partial）失效重载；failed/cancelled 未保存
+    // 新作品，失效只会白白丢弃缓存。
+    if (settled === null || (settled.collectStatus !== 'completed' && settled.collectStatus !== 'partial')) return
+    // collectId 未 seen 过才失效：终态投影保留到下次采集开始，切页回来仍重拉一次。
+    if (lastCollectSeenRef.current === settled.collectId) return
+    lastCollectSeenRef.current = settled.collectId
+    flows.works.invalidateCache(settled.accountId)
+    if (selectedId !== null && flows.works.get().accountId === settled.accountId) void flows.works.load(selectedId)
+  }, [accountsSnap.lastCollect, flows, selectedId])
 
   // ---- 详情弹层（行数据乐观展示；work.get / work.trend 并行，序号守卫）----
 

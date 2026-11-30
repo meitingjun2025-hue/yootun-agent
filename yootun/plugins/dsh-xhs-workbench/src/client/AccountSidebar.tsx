@@ -6,7 +6,7 @@
  * 打开中标识）+ 按会话状态分流的 ghost sm 操作：检测或重新登录 + 采集（运行
  * 中变取消）+ 红字移除本地）→ 添加账号宽主按钮 → 登录等待提示 → 采集进度
  * （运行中页数/作品数）与最近一次采集结果摘要行（成功 / 部分成功 / 失败 +
- * 入库作品数，取 collect.start 结果投影）。Chrome 缺失时栏内阻断提示。
+ * 入库作品数，取 machine 的 lastCollect 终态投影）。Chrome 缺失时栏内阻断提示。
  * @module
  */
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
@@ -48,8 +48,9 @@ export interface CollectSummaryView {
   works: number | null
 }
 
-/** 终态 run 投影 → 摘要（取消态不给摘要行：取消未保存，无作品数可报）。 */
-function summaryOf(collect: CollectState): CollectSummaryView | null {
+/** 终态 run 投影 → 摘要（取消态不给摘要行：取消未保存，无作品数可报；无投影返回 null）。 */
+function summaryOf(collect: CollectState | null): CollectSummaryView | null {
+  if (collect === null) return null
   const status = collect.collectStatus
   if (status !== 'completed' && status !== 'partial' && status !== 'failed') return null
   const result = collect.result
@@ -72,27 +73,19 @@ export function AccountSidebar(props: AccountSidebarProps): ReactNode {
   const machine = getAccountsMachine()
   const state = useSyncExternalStore(machine.subscribe, machine.get, machine.get)
   const [removing, setRemoving] = useState<AccountRow | null>(null)
-  // 最近一次采集终态摘要（machine 收敛后清运行态，摘要行由本组件本地保留）。
-  const [lastSummary, setLastSummary] = useState<CollectSummaryView | null>(null)
 
-  // 生命周期：进入时拉列表/恢复轮询，离开时停轮询（单例状态跨切换保留）；
-  // 终态帧捕获摘要（machine 的 settleCollectTerminal 随后清 collect）。
+  // 生命周期：进入时拉列表/恢复轮询，离开时停轮询（单例状态跨切换保留）。
   useEffect(() => {
     machine.init()
     return () => { machine.stop() }
   }, [machine])
 
-  useEffect(() => {
-    const collect = state.collect
-    if (collect !== null) {
-      const summary = summaryOf(collect)
-      if (summary !== null) setLastSummary(summary)
-    }
-  }, [state.collect])
-
   const loginWaiting = state.login !== null && state.login.status === 'waiting'
   const collectRunning = state.collect !== null && state.collect.collectStatus === 'running'
   const anyRunning = loginWaiting || collectRunning || state.probing.size > 0
+  // 最近一次采集结果摘要：直接派生自 machine 的 lastCollect 终态投影（异步终
+  // 态帧同样可见）；运行中不显示，取消态 summaryOf 返回 null 不显示摘要行。
+  const lastSummary = collectRunning ? null : summaryOf(state.lastCollect)
 
   return (
     <aside className={css.sidebar} aria-label={t('accounts.title')}>

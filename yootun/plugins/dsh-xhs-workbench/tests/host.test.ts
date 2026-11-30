@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { ACTION_SCHEMAS, ACTION_TOOL_MAP, MAX_BODY_BYTES, createRouteHandler, permitted, validateActionArgs } from '../src/route.ts'
-import { LOCAL_ERROR_CODES, STABLE_ERROR_CODES, XhsError, safeCode } from '../src/errors.ts'
+import { LOCAL_ERROR_CODES, SERVER_COLLECT_ERROR_CODES, STABLE_ERROR_CODES, XhsError, safeCode } from '../src/errors.ts'
 import { disposeHostTasks } from '../src/lifecycle.ts'
 import { buildRouteHandlers, createXhsHostDeps, type XhsHostDeps } from '../src/handlers.ts'
 import { writeAccounts } from '../src/state.ts'
@@ -188,6 +188,14 @@ test('连接器新码显式投影与本地新码登记（2026-11-26，分册 08 
 test('稳定码集合无重复元素（本地码表与去重后的全集）', () => {
   assert.equal(new Set(LOCAL_ERROR_CODES).size, LOCAL_ERROR_CODES.length)
   assert.equal(new Set(STABLE_ERROR_CODES).size, STABLE_ERROR_CODES.length)
+})
+
+test('采集入库稳定码进路由 reason 槽的显式例外恰为账号作品读路径三码', () => {
+  // SERVER_COLLECT_ERROR_CODES 默认只在编排内消化为 result.reason；进
+  // STABLE_ERROR_CODES（路由顶层 reason 槽）的必须是显式登记的例外，防止
+  // RUN_* 等编排码被误提升到页面可达的白名单。
+  const intersection = SERVER_COLLECT_ERROR_CODES.filter(code => (STABLE_ERROR_CODES as readonly string[]).includes(code))
+  assert.deepEqual([...intersection].sort(), ['ACCOUNT_DELETED', 'ACCOUNT_NOT_FOUND', 'WORK_NOT_FOUND'])
 })
 
 test('action allowlist：白名单 34 项且全部有 schema（含 collect.cancel/running 与账号作品读路径，XH1/1130）', () => {

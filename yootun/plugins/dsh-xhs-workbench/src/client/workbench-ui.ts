@@ -14,23 +14,6 @@ export type TabValue = 'works' | 'overview' | 'rewrite' | 'hotboard' | 'report'
 /** 本单禁用占位的 tab（第 4、6 单接入；点击不切换、title 带提示）。 */
 export const DISABLED_TABS: readonly TabValue[] = ['overview', 'report']
 
-/** 禁用 tab 的提示词典键。 */
-const DISABLED_HINT_KEYS: Readonly<Record<'overview' | 'report', 'tab.overview.disabledHint' | 'tab.report.disabledHint'>> = {
-  overview: 'tab.overview.disabledHint',
-  report: 'tab.report.disabledHint',
-}
-
-/**
- * 禁用占位 tab → title 提示词典键；非禁用值返回 null。
- * @param value - 页面值。
- * @returns 词典键或 null。
- */
-export function disabledHintKeyOf(value: TabValue): 'tab.overview.disabledHint' | 'tab.report.disabledHint' | null {
-  return (DISABLED_TABS as readonly string[]).includes(value)
-    ? DISABLED_HINT_KEYS[value as keyof typeof DISABLED_HINT_KEYS]
-    : null
-}
-
 /** SegmentedTabs 条目（id/panelId 供 aria 关联）。 */
 export interface TabItem { value: TabValue; label: string; id: string; panelId: string }
 

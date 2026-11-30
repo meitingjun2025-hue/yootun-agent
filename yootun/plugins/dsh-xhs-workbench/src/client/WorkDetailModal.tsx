@@ -90,7 +90,7 @@ export function WorkDetailModal(props: WorkDetailModalProps): ReactNode {
             <p className={css.detailMetaLine}>{t('detail.latestCollected', { time: formatDateTime(work.latest_collected_at) })}</p>
             {work.url !== null && (
               <p className={css.detailMetaLine}>
-                <a className={css.workLink} href={work.url} target='_blank' rel='noreferrer'>{t('detail.link')}</a>
+                <a className={css.workLink} href={work.url} target='_blank' rel='noreferrer noopener'>{t('detail.link')}</a>
               </p>
             )}
           </div>
