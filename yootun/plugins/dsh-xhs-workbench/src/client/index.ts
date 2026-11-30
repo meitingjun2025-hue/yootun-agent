@@ -20,21 +20,22 @@ export { HOST_PATH, UPLOAD_PICK_PATH, UPLOAD_START_PATH, UPLOAD_STATUS_PATH, hos
 export { NS, zh, en, type XhsLocaleKey } from './locales.ts'
 export { WorkbenchPage, type WorkbenchLocale, type WorkbenchPageProps, type Translate } from './WorkbenchPage.tsx'
 export { OverviewPage, DEFAULT_OVERVIEW_FILTERS, type OverviewFilters, type OverviewPageProps, type OverviewSort, type TimeWindow } from './OverviewPage.tsx'
-export { localeTagOf, formatCount, formatPercent, formatSeconds, formatDelta } from './format.ts'
+export { localeTagOf, batchReasonKey, formatCount, formatPercent, formatSeconds, formatDelta } from './format.ts'
 export { AccountSidebar, type CollectSummaryView } from './AccountSidebar.tsx'
 export { WorksPanel, WORKS_PAGE_SIZE, type WorksPanelProps } from './WorksPanel.tsx'
 export { WorkDetailModal, type WorkDetailModalProps } from './WorkDetailModal.tsx'
 export { WorkCover, type WorkCoverProps } from './WorkCover.tsx'
-export { createXhsFlows, type XhsFlows, type XhsWorksQuery } from './flows.ts'
+export { createXhsFlows, type XhsFlows, type XhsWorksQuery, type XhsBatchQuery, type XhsFlowDeps } from './flows.ts'
 export { tabItems, workbenchReducer, initialWorkbenchUi, DISABLED_TABS, type TabValue, type TabItem, type WorkbenchUiState, type WorkbenchUiAction } from './workbench-ui.ts'
 export {
   readWorkRows, readWorksPage, readWorkDetail, readWorkTrend, snapshotTrendPoints,
-  readAccountsOverview, readFansProfile,
+  readAccountsOverview, readFansProfile, readBatchStatus,
   type XhsWorkRow, type XhsWorksSummary, type XhsWorksPage, type XhsWorkDetail, type XhsWorkTrend,
   type XhsSnapshotRow, type XhsSnapshotMetricField, type XhsTrendPoint,
   type XhsAccountsOverviewData, type XhsAccountsOverviewRow, type XhsAccountsOverviewSummary,
   type XhsAccountDetail, type XhsFansProfile, type XhsOverviewTotals, type XhsFansTotals,
   type XhsDayRange, type XhsWindowMeta,
+  type XhsBatchView, type XhsBatchItemView,
 } from './schema.ts'
 export { RewritePage } from './RewritePage.tsx'
 export { HotboardPage } from './HotboardPage.tsx'

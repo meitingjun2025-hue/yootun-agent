@@ -600,3 +600,65 @@ export function readFansProfile(payload: Record<string, unknown>): XhsFansProfil
   const hasAny = profile.gender !== null || profile.age !== null || profile.city !== null || profile.interest !== null
   return hasAny ? profile : null
 }
+// ---- collectAll（xhs-collect-all §2.7；批量面板数据源）----
+
+/** collectAll.status 投影的单条目（批量面板未完成明细行）。 */
+export interface XhsBatchItemView {
+  accountId: string
+  status: string
+  reason: string | null
+}
+
+/** collectAll.status 投影（批量面板数据源）。 */
+export interface XhsBatchView {
+  status: string | null
+  phase: string | null
+  total: number
+  runnableTotal: number
+  runnableDone: number
+  completedCount: number
+  partialCount: number
+  failedCount: number
+  skippedCount: number
+  probedCount: number
+  currentAccountId: string | null
+  /** 运行中的账号（按启动顺序；缺失为 []）。 */
+  runningAccountIds: string[]
+  /** 生效并发度（未启动过的空状态为 0）。 */
+  concurrency: number
+  /** 批次级原因（熔断暂停为 risk_paused；缺失为 null）。 */
+  error: string | null
+  items: XhsBatchItemView[]
+}
+
+/** collectAll.start / collectAll.status / collectAll.cancel → XhsBatchView（缺字段按 0/null/[] 兜底，不抛错）。 */
+export function readBatchStatus(payload: Record<string, unknown>): XhsBatchView {
+  const record = recordOf(payload.batch) ?? payload
+  const items: XhsBatchItemView[] = []
+  for (const entry of arrayOf(record.items)) {
+    const item = recordOf(entry)
+    if (item === undefined) continue
+    const accountId = textOf(item.accountId)
+    if (accountId === null) continue
+    items.push({ accountId, status: textOf(item.status) ?? 'unknown', reason: textOf(item.reason) })
+  }
+  return {
+    status: textOf(record.status),
+    phase: textOf(record.phase),
+    total: numberOf(record.total) ?? 0,
+    runnableTotal: numberOf(record.runnableTotal) ?? 0,
+    runnableDone: numberOf(record.runnableDone) ?? 0,
+    completedCount: numberOf(record.completedCount) ?? 0,
+    partialCount: numberOf(record.partialCount) ?? 0,
+    failedCount: numberOf(record.failedCount) ?? 0,
+    skippedCount: numberOf(record.skippedCount) ?? 0,
+    probedCount: numberOf(record.probedCount) ?? 0,
+    currentAccountId: textOf(record.currentAccountId),
+    runningAccountIds: arrayOf(record.runningAccountIds)
+      .map(id => typeof id === 'string' ? id : '')
+      .filter(id => id !== ''),
+    concurrency: numberOf(record.concurrency) ?? 0,
+    error: textOf(record.error),
+    items,
+  }
+}

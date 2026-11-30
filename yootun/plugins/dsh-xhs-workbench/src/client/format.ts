@@ -109,6 +109,10 @@ const REASON_KEYS: Readonly<Record<StableErrorCode, XhsLocaleKey>> = {
   'REPORT_LEASE_EXPIRED': 'report.error.REPORT_LEASE_EXPIRED',
   'REPORT_PROMPT_INVALID': 'report.error.REPORT_PROMPT_INVALID',
   'INVALID_IDEMPOTENCY_KEY': 'reason.INVALID_IDEMPOTENCY_KEY',
+  'collect_busy': 'reason.collect_busy',
+  'no_eligible_account': 'reason.no_eligible_account',
+  'session_required': 'reason.session_required',
+  'risk_paused': 'reason.risk_paused',
 } satisfies Readonly<Record<StableErrorCode, XhsLocaleKey>>
 
 /** 路由层拒绝 reason → 文案键（kit 路由字面量，不进稳定码白名单；对 ROUTE_REFUSAL_REASONS 类型穷尽的显式分支）。 */
@@ -487,4 +491,23 @@ export function safeHttpUrl(value: unknown): string | null {
 export function avatarFallbackChar(name: string): string {
   const trimmed = name.trim()
   return trimmed === '' ? '·' : trimmed.slice(0, 1)
+}
+
+// ---- 批量采集未完成原因（xhs-collect-all §2.7）----
+
+/**
+ * 批量 skipped/failed 稳定原因 → 文案键；未知码收敛通用失败文案。
+ * @param reason - 批量条目稳定原因。
+ * @returns 词典键。
+ */
+export function batchReasonKey(reason: string | null): XhsLocaleKey {
+  if (reason === null || reason === '') return 'batch.reason.failed'
+  if (reason === 'session_required' || reason === 'session_invalid' || reason === 'session_expired') return 'batch.reason.sessionExpired'
+  if (reason === 'storage_state_missing') return 'batch.reason.storageMissing'
+  if (reason === 'probe_failed') return 'batch.reason.probeFailed'
+  if (reason === 'ingest_failed') return 'batch.reason.ingestFailed'
+  if (reason === 'risk_paused') return 'batch.reason.riskPaused'
+  if (reason === 'collect_cancelled') return 'batch.reason.cancelled'
+  if (reason === 'PROFILE_BUSY') return 'reason.PROFILE_BUSY'
+  return 'batch.reason.failed'
 }

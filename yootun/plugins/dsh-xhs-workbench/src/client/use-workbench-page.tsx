@@ -1,11 +1,12 @@
 /**
- * 小红书工作台页面的组合 hook（xhs-work-list §2.6；对照抖音同名文件裁剪）：
- * UI 态 reducer（[workbench-ui.ts]，含账号总览筛选态）、账号 machine
- * （accounts-machine，经 AccountSidebar 挂载）与作品查询 machine（[flows.ts]）
- * 的创建与订阅、作品切号 / 排序 / 翻页 / 采集完成失效副作用、详情弹层状态与
- * 浏览器状态派生值、页面级轻通知（notify / dismissNotice，xhs-report-client
- * §2.5）。WorkbenchPage 只做 JSX 组合；数据流竞态守卫在 machine 与
- * OverviewPage 内部，本 hook 只做转发与镜像。
+ * 小红书工作台页面的组合 hook（xhs-work-list §2.6；xhs-collect-all §2.7 追加
+ * 批量轮询与恢复；对照抖音同名文件裁剪）：UI 态 reducer（[workbench-ui.ts]，
+ * 含账号总览筛选态）、账号 machine（accounts-machine，经 AccountSidebar 挂载）
+ * 与作品查询 / 批量 machine（[flows.ts]）的创建与订阅、作品切号 / 排序 / 翻页 /
+ * 采集完成失效副作用、批量启动 / 取消 / 恢复 / 轮询、详情弹层状态与浏览器状态
+ * 派生值、页面级轻通知（notify / dismissNotice，xhs-report-client §2.5）。
+ * WorkbenchPage 只做 JSX 组合；数据流竞态守卫在 machine 与 OverviewPage 内部，
+ * 本 hook 只做转发与镜像。
  * @module
  */
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
@@ -16,7 +17,7 @@ import { hostAction } from './api.ts'
 import css from './workbench.module.css'
 import { localeTagOf, type WorkSortState } from './format.ts'
 import type { OverviewFilters } from './OverviewPage.tsx'
-import { readWorkDetail, readWorkTrend, type XhsSnapshotRow, type XhsWorkRow } from './schema.ts'
+import { readWorkDetail, readWorkTrend, type XhsBatchView, type XhsSnapshotRow, type XhsWorkRow } from './schema.ts'
 import { createXhsFlows, type XhsFlows } from './flows.ts'
 import { getAccountsMachine } from './AccountSidebar.tsx'
 import { initialWorkbenchUi, tabItems, workbenchReducer, type TabItem, type TabValue } from './workbench-ui.ts'
@@ -24,6 +25,9 @@ import type { WorkbenchPageProps } from './WorkbenchPage.tsx'
 
 type BrowserState = 'loading' | 'ready' | 'chrome_missing' | 'driver_missing' | 'api_error'
 type DetailState = 'loading' | 'ready' | 'error'
+
+/** 批量采集轮询间隔（实施单 xhs-collect-all §2.7：运行中每 2 秒一次）。 */
+const BATCH_POLL_MS = 2000
 
 /**
  * 页面组合 hook：返回 JSX 组合层所需的全部状态与处理器（字段名与页面 JSX
@@ -38,11 +42,14 @@ export function useXhsWorkbenchPage(props: WorkbenchPageProps) {
   const localeTag = localeTagOf(active)
   const kitTranslate = localeTag === 'zh' ? createKitTranslate(kitZh) : createKitTranslate(kitEn)
   const [ui, dispatch] = useReducer(workbenchReducer, undefined, initialWorkbenchUi)
-  const flows: XhsFlows = useMemo(() => createXhsFlows(), [])
-  const worksSnap = useSyncExternalStore(flows.works.subscribe, flows.works.get, flows.works.get)
   // 账号 machine 是单例（AccountSidebar 挂载/卸载驱动轮询）；页面只读投影。
   const accountsMachine = getAccountsMachine()
   const accountsSnap = useSyncExternalStore(accountsMachine.subscribe, accountsMachine.get, accountsMachine.get)
+  /** 账号列表刷新（批量终态后经 machine 与轮询终态刷新同一路径）。 */
+  const refreshAccounts = useCallback((): Promise<void> => accountsMachine.refreshList(), [accountsMachine])
+  const flows: XhsFlows = useMemo(() => createXhsFlows({ refreshAccounts }), [refreshAccounts])
+  const worksSnap = useSyncExternalStore(flows.works.subscribe, flows.works.get, flows.works.get)
+  const batchSnap = useSyncExternalStore(flows.batch.subscribe, flows.batch.get, flows.batch.get)
 
   // ---- 浏览器状态（页头辅助信息位；登录/采集的可用性呈现）----
 
@@ -99,6 +106,88 @@ export function useXhsWorkbenchPage(props: WorkbenchPageProps) {
     flows.works.invalidateCache(settled.accountId)
     if (selectedId !== null && flows.works.get().accountId === settled.accountId) void flows.works.load(selectedId)
   }, [accountsSnap.lastCollect, flows, selectedId])
+
+  // ---- 批量采集（xhs-collect-all §2.7）：启动 / 取消 / 挂载恢复 / 轮询 ----
+  // machine 无内置定时器，页面持 setInterval 表；每拍经 flows.pollBatch 读取
+  // 一次并喂回 batch machine，终态由 tick 收敛停表；非单飞。
+
+  // tick 收敛用的实时选中账号（flows 单例不重建，选中经引用读取）。
+  const latestSelectedRef = useRef<string | null>(null)
+  latestSelectedRef.current = selectedId
+
+  const batchPollRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const stopBatchPolling = (): void => {
+    if (batchPollRef.current !== null) { clearInterval(batchPollRef.current); batchPollRef.current = null }
+  }
+  /** 批量终态收敛（页面发起与挂载恢复共用）：completed/partial 条目的作品缓存
+   * 各失效一次，当前选中账号在条目中则重拉；账号列表刷新；批量运行标记复位。 */
+  const settleBatchFinished = useCallback((view: XhsBatchView): void => {
+    for (const item of view.items) {
+      if (item.status === 'completed' || item.status === 'partial') flows.works.invalidateCache(item.accountId)
+    }
+    const current = latestSelectedRef.current
+    if (current !== null && view.items.some(item => (item.status === 'completed' || item.status === 'partial') && item.accountId === current)) {
+      void flows.works.load(current)
+    }
+    accountsMachine.setBatchRunningHint(false)
+    void refreshAccounts()
+  }, [accountsMachine, flows, refreshAccounts])
+  const beginBatchPolling = useCallback((): void => {
+    stopBatchPolling()
+    const tick = (): void => {
+      void flows.pollBatch().then(view => {
+        if (view === null) return
+        flows.batch.beginPolling(view)
+        if (view.status !== null && view.status !== 'running') {
+          stopBatchPolling()
+          settleBatchFinished(view)
+        }
+      }).catch(() => undefined)
+    }
+    void tick()
+    batchPollRef.current = setInterval(tick, BATCH_POLL_MS)
+  }, [flows, settleBatchFinished])
+  /** 点「采集全部」：machine 单飞 + 乐观运行态；启动失败（collect_busy /
+   * no_eligible_account）走左栏通知条（与单账号采集启动失败同位）。 */
+  const startBatch = (): void => {
+    void flows.batch.start().then(() => { beginBatchPolling() }).catch((error: unknown) => {
+      stopBatchPolling()
+      accountsMachine.notifyFailure(error instanceof Error ? error.message : undefined, 'batch.startFailed')
+    })
+  }
+  /** 批次取消：请求失败不打断运行中的批次，下一轮 collectAll.status 继续观察终态。 */
+  const cancelBatch = (): void => {
+    void flows.batch.cancel().catch((error: unknown) => {
+      void error // 取消请求失败不打断：轮询继续观察终态。
+    })
+  }
+
+  // 批量挂载恢复：accounts-machine 的 collect.running 恢复查询报 batchRunning=true
+  // → markRecoveryPending + collectAll.status → running 视图则恢复投影并轮询；
+  // 恢复确认非 running 或查询失败时解除入口锁定（面板维持空投影）。
+  const batchRestoreAttemptedRef = useRef(false)
+  useEffect(() => {
+    if (accountsSnap.batchRunning !== true) {
+      batchRestoreAttemptedRef.current = false
+      return
+    }
+    if (batchRestoreAttemptedRef.current) return
+    batchRestoreAttemptedRef.current = true
+    flows.batch.markRecoveryPending()
+    void flows.restoreBatch().then(view => {
+      if (view !== null && view.status === 'running') {
+        beginBatchPolling()
+        return
+      }
+      accountsMachine.setBatchRunningHint(false)
+    })
+  }, [accountsMachine, accountsSnap.batchRunning, beginBatchPolling, flows])
+
+  // 页面卸载：停批量轮询与批量 machine（批次后台继续，回到本页由挂载恢复接回）。
+  useEffect(() => () => {
+    stopBatchPolling()
+    flows.batch.stop()
+  }, [flows])
 
   // ---- 详情弹层（行数据乐观展示；work.get / work.trend 并行，序号守卫）----
 
@@ -163,6 +252,11 @@ export function useXhsWorkbenchPage(props: WorkbenchPageProps) {
     report: '',
   }
   const browserBlocking = browser === 'chrome_missing' || browser === 'driver_missing'
+  // 批量对采集入口的占用 = 运行中，或挂载恢复确认在途（batch machine 的
+  // recoveryPending + accounts-machine 透出的 collect.running 恢复窗口标记）。
+  const batch = batchSnap.batch
+  const batchRunning = batch !== null && batch.status === 'running'
+  const batchBusy = batchRunning || batchSnap.recoveryPending || accountsSnap.batchRunning
   const headerStatus: ReactNode = browser === 'loading'
     ? <span className={css.headerStatus}><StateDot state='ongoing' />{t('header.status.browserChecking')}</span>
     : browserBlocking
@@ -176,8 +270,10 @@ export function useXhsWorkbenchPage(props: WorkbenchPageProps) {
     ui, accountsSnap, worksSnap, selectedId,
     tabs, disabledTabHints,
     browser, browserBlocking, headerStatus,
+    batch, batchBusy,
     changeWorksSort, changeWorksPage, loadWorks,
     detailTarget, detail, detailState, trendSnapshots, openDetail, closeDetail,
     switchTab, setOverviewFilters, notify, dismissNotice, notice: ui.notice,
+    startBatch, cancelBatch,
   }
 }

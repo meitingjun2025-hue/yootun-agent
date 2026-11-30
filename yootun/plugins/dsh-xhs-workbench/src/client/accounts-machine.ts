@@ -79,6 +79,11 @@ export interface AccountsSnapshot {
   notice: AccountsNotice | null
   /** null = 未探测；true/false 来自 browser.status（无 Chrome 阻断提示）。 */
   chromeAvailable: boolean | null
+  /**
+   * 批量采集运行中标记（xhs-collect-all §2.7；init 挂载恢复经 collect.running
+   * 的 batchRunning 透出，页面据此触发批量恢复与轮询；恢复确认/终态后复位）。
+   */
+  batchRunning: boolean
 }
 
 /** Host 调用注入面（页面以 hostAction 接线；测试注入假 post）。 */
@@ -92,6 +97,8 @@ export interface AccountsMachinePorts {
   collectStatus(args: { collectId: string } | { accountId: string }): Promise<{ status?: string; collect?: CollectState | null }>
   cancelCollect(args: { collectId: string }): Promise<{ status?: string; collect?: CollectState | null }>
   browserStatus(): Promise<{ chromeAvailable?: boolean }>
+  /** 批量挂载恢复查询（collect.running；batchRunning 透出给页面）。 */
+  collectRunning?(): Promise<{ runningAccountIds?: string[]; batchRunning?: boolean }>
   intervalMs?: number
   schedule?: ((fn: () => void) => unknown) | undefined
   clearSchedule?: ((id: unknown) => void) | undefined
@@ -115,6 +122,12 @@ export interface AccountsMachine {
   startCollectFlow(accountId: string): Promise<void>
   /** 取消运行中的采集（collect.cancel）；终态收敛与轮询路径同口径。 */
   cancelCollectFlow(): Promise<void>
+  /** 外部流程（批量采集）终态后的账号列表刷新（与轮询终态刷新同一路径）。 */
+  refreshList(): Promise<void>
+  /** 外部流程（批量采集）启动失败时投递通知条（与单账号采集失败同位）。 */
+  notifyFailure(reason: string | undefined, fallbackKey: string): void
+  /** 批量运行中标记（挂载恢复透出与页面恢复确认/终态后的复位）。 */
+  setBatchRunningHint(running: boolean): void
   /** 测试辅助：注入假时钟推进轮询。 */
   tick(): Promise<void>
 }
@@ -134,6 +147,7 @@ function emptySnapshot(): AccountsSnapshot {
     probing: new Set<string>(),
     notice: null,
     chromeAvailable: null,
+    batchRunning: false,
   }
 }
 
@@ -342,6 +356,22 @@ export function createAccountsMachine(ports: AccountsMachinePorts): AccountsMach
       const loginWaiting = snapshot.login !== null && snapshot.login.status === 'waiting'
       const collectRunning = snapshot.collect !== null && snapshot.collect.collectStatus === 'running'
       if (loginWaiting || collectRunning) ensurePolling()
+      // 批量挂载恢复（xhs-collect-all §2.7）：collect.running 的 batchRunning 标记
+      // 透出给页面；页面据此触发批量状态恢复与轮询。恢复查询失败按未运行处理
+      // （入口保持解锁）。
+      if (ports.collectRunning !== undefined) {
+        const collectRunning = ports.collectRunning
+        void (async () => {
+          try {
+            const result = await collectRunning()
+            if (!active) return
+            setState({ batchRunning: result?.batchRunning === true })
+          } catch (error: unknown) {
+            void error // 恢复查询失败不打断挂载。
+            if (active) setState({ batchRunning: false })
+          }
+        })()
+      }
       // 挂载恢复（2.1）：账号列表就绪且选中账号确定后，按账号查询一次采集状态；
       // 运行中 → 写入 collect 并启动轮询；用户已点「采集」则丢弃该响应。
       const generationAtRestore = restoreGeneration
@@ -477,6 +507,15 @@ export function createAccountsMachine(ports: AccountsMachinePorts): AccountsMach
         void error // 取消请求失败不打断运行中的采集：下一轮 collect.status 继续观察终态。
       }
     },
+    async refreshList() {
+      await refresh()
+    },
+    notifyFailure(reason, fallbackKey) {
+      noticeForReason('error', reason, fallbackKey)
+    },
+    setBatchRunningHint(running) {
+      if (snapshot.batchRunning !== running) setState({ batchRunning: running })
+    },
     async tick() {
       if (timer !== null) {
         clearSchedule(timer)
@@ -500,5 +539,6 @@ export function createAccountsMachineWithHost(): AccountsMachine {
     collectStatus: async args => await hostAction('collect.status', args) as { status?: string; collect?: CollectState | null },
     cancelCollect: async args => await hostAction('collect.cancel', args) as { status?: string; collect?: CollectState | null },
     browserStatus: async () => await hostAction('browser.status') as { chromeAvailable?: boolean },
+    collectRunning: async () => await hostAction('collect.running') as { runningAccountIds?: string[]; batchRunning?: boolean },
   })
 }

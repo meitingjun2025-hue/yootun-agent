@@ -175,9 +175,10 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
     ui, accountsSnap, worksSnap, selectedId,
     tabs, disabledTabHints,
     headerStatus,
+    batch, batchBusy,
     changeWorksSort, changeWorksPage, loadWorks,
     detailTarget, detail, detailState, trendSnapshots, openDetail, closeDetail,
-    switchTab, setOverviewFilters, notify, dismissNotice, notice,
+    switchTab, setOverviewFilters, notify, dismissNotice, notice, startBatch, cancelBatch,
   } = useXhsWorkbenchPage(props)
   const tabsRef = useRef<HTMLDivElement | null>(null)
 
@@ -220,7 +221,7 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
           <div id='xhs-panel-body' role='tabpanel' aria-label={t('panel')}>
             {ui.tab === 'works' && (
               <div className={css.worksLayout}>
-                <AccountSidebar t={t} />
+                <AccountSidebar t={t} batch={batch} batchBusy={batchBusy} onCollectAll={startBatch} onCancelBatch={cancelBatch} />
                 <section className={css.worksPanel} aria-label={t('works.title')}>
                   <WorksPanel
                     t={t}

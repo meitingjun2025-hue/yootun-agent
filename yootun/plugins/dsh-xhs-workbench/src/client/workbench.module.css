@@ -1477,6 +1477,94 @@ button.hbSoftAction {
   min-width: 0;
 }
 
+/* 批量采集面板（xhs-collect-all §2.7；标题行下方、账号列表上方；与抖音同名
+   类的取值一致，终态色走 kit 语义 token） */
+
+.batchPanel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 12px;
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.batchProgress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.batchLine {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+}
+
+.batchSummary {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.batchSummary[data-tone='ok'] {
+  color: var(--dsw-alias-state-success-primary);
+}
+
+.batchSummary[data-tone='error'] {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+/* 熔断暂停提示行（终态汇总行上方；警示语义 token，长文案允许换行） */
+
+.batchPaused {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-state-warn-primary);
+  overflow-wrap: anywhere;
+}
+
+.batchDetail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding-top: 6px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+
+.batchItem {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.batchItemName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-primary);
+}
+
+.batchItemReason {
+  flex: none;
+  color: var(--dsw-alias-label-secondary);
+  text-align: end;
+}
+
 .accountCard {
   position: relative;
   border-radius: var(--dsw-radius-xl);
