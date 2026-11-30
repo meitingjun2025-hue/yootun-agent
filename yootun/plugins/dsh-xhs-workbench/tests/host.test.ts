@@ -209,10 +209,11 @@ test('服务端码进路由 reason 槽的显式例外恰为 19 码（采集编�
   ])
 })
 
-test('action allowlist：白名单 39 项且全部有 schema（含 collect.cancel/running、账号作品/账号总览读路径与 AI 报表三 action，XH1/1130/xhs-report-client）', () => {
+test('action allowlist：白名单 42 项且全部有 schema（含 collect.cancel/running、账号作品/账号总览读路径、AI 报表三 action 与批量采集三 action，XH1/1130/xhs-report-client/xhs-collect-all）', () => {
   const expected = [
     'browser.status', 'accounts.list', 'account.beginLogin', 'account.loginStatus',
     'account.probe', 'account.removeLocal', 'collect.start', 'collect.status', 'collect.cancel', 'collect.running',
+    'collectAll.start', 'collectAll.status', 'collectAll.cancel',
     'works.list', 'work.get', 'work.trend',
     'overview.accounts', 'fans.profile.get',
     'task.create', 'task.status', 'task.result', 'task.cancel',
@@ -227,8 +228,38 @@ test('action allowlist：白名单 39 项且全部有 schema（含 collect.cance
   assert.deepEqual(Object.keys(ACTION_SCHEMAS).sort(), expected.sort())
 })
 
-test('插件 Config 可解析（stateDir 缺省空串）', () => {
-  assert.deepEqual(Config({}), { stateDir: '', disposeBudgetMs: 20000, browserCloseTimeoutMs: 8000, launchTimeoutMs: 60000 })
+test('插件 Config 可解析（stateDir 缺省空串、批量并发度缺省 3）', () => {
+  assert.deepEqual(Config({}), { stateDir: '', batchConcurrency: 3, disposeBudgetMs: 20000, browserCloseTimeoutMs: 8000, launchTimeoutMs: 60000 })
+})
+
+// --- 批量采集契约（xhs-collect-all 实施单 2.1；T13）---
+
+test('collectAll 三 action：schema 无字段；start 工具集 = 入库八工具 + account_list，status/cancel 本地', () => {
+  // 入参校验：三 action 均无字段（未知字段照常拒绝）。
+  for (const action of ['collectAll.start', 'collectAll.status', 'collectAll.cancel']) {
+    assert.deepEqual(ACTION_SCHEMAS[action]?.fields, {})
+    assert.throws(() => validateActionArgs(action, { accountId: 'a' }), (error: unknown) =>
+      error instanceof XhsError && error.code === 'XHS_ROUTE_INVALID_REQUEST')
+  }
+  // 工具映射：2.1 清单（COLLECT_INGEST_TOOLS 八工具 + 账号列表；探测上报已在
+  // 入库工具集内，不重复列入）。
+  const collectAllStart = ACTION_TOOL_MAP['collectAll.start']
+  assert.ok(collectAllStart !== undefined && collectAllStart.kind === 'remote' && collectAllStart.domain === 'xhs')
+  if (collectAllStart.kind === 'remote') {
+    assert.deepEqual([...collectAllStart.tools], [
+      'workbench_xhs_account_save',
+      'workbench_xhs_session_status_report',
+      'workbench_xhs_collect_run_start',
+      'workbench_xhs_collect_run_set_list_meta',
+      'workbench_xhs_collect_run_heartbeat',
+      'workbench_xhs_collect_ingest_batch',
+      'workbench_xhs_collect_ingest_daily',
+      'workbench_xhs_collect_run_finish',
+      'workbench_xhs_account_list',
+    ])
+  }
+  assert.deepEqual(ACTION_TOOL_MAP['collectAll.status'], { kind: 'local' })
+  assert.deepEqual(ACTION_TOOL_MAP['collectAll.cancel'], { kind: 'local' })
 })
 
 test('schema：未知字段拒绝、未知 action 拒绝、类型拒绝、字符串截断', () => {

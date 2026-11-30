@@ -7,6 +7,7 @@
  * （本地 run 标 cancelled；远端 run 交由服务端租约回收，编排内不调 run_cancel）。
  * @module
  */
+import { createHash } from 'node:crypto'
 import { safeCode, XhsError } from './errors.ts'
 import { accountSaveIdempotencyKey, sessionIdempotencyKey } from './idempotency.ts'
 import { createIngestClient, ingestCollectedWorks, type IngestEvent } from './ingest.ts'
@@ -15,7 +16,7 @@ import {
   SIGN_WAIT_TIMEOUT_MS, type CollectedAccountData, type PartialAccountData,
 } from './collector.ts'
 import { WORK_PUBLISH_SINCE_ISO } from './parse.ts'
-import { getAccount, hasStorageState, nextSessionSeqWithFloor, paths, saveSnapshot, stateRoot, updateAccount } from './state.ts'
+import { getAccount, hasStorageState, nextSessionSeqWithFloor, paths, readAccounts, saveSnapshot, stateRoot, updateAccount } from './state.ts'
 import type { ProfileLocks } from '@yootun/dsh-workbench-host-kit'
 import { createAttemptId, updateRun, type RunRecord } from './runs.ts'
 import type { TaskRegistry } from './lifecycle.ts'
@@ -646,3 +647,420 @@ export function projectResult(result: CollectResult): Record<string, unknown> {
 
 /** ingest 进度事件类型的再导出（handlers 投影用）。 */
 export type { IngestEvent }
+
+// ---- 批量采集控制器（xhs-collect-all 实施单；与抖音 runner 批量部分逐函数同构）----
+
+/** 批量采集并发缺省值（Config.batchConcurrency 未传时的运行时兜底）。 */
+export const DEFAULT_BATCH_CONCURRENCY = 3
+/** worker 启动错峰：第 k 个 worker 首取前等待 k ×（基数 + rand×跨度）毫秒。 */
+export const BATCH_STAGGER_BASE_MS = 3_000
+export const BATCH_STAGGER_SPREAD_MS = 5_000
+/** 相邻取号间隔上限（rand×跨度毫秒）。 */
+export const BATCH_TAKE_GAP_MS = 3_000
+/** 批内熔断阈值：同批风控信号达到该数量即暂停剩余账号。 */
+export const BATCH_RISK_PAUSE_THRESHOLD = 2
+
+/** 可被 signal 立即打断的等待（阶段 2 缺省等待接缝）：批次取消时提前返回。 */
+export const interruptibleSleep = (ms: number, signal?: AbortSignal): Promise<void> => new Promise(resolve => {
+  if (signal?.aborted === true) { resolve(); return }
+  const wake = (): void => {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', wake)
+    resolve()
+  }
+  const timer = setTimeout(wake, ms)
+  signal?.addEventListener('abort', wake, { once: true })
+})
+
+/** 批量条目投影。 */
+export interface BatchItem {
+  accountId: string
+  status: 'queued' | 'probing' | 'ready' | 'running' | 'completed' | 'partial' | 'failed' | 'skipped'
+  reason: string | null
+  /** 条目终态时刻（熔断暂停的条目写暂停时刻；其余条目 null）。 */
+  finishedAt: string | null
+  collect?: { status: string; error: string | null; result: Record<string, unknown> | null } | undefined
+}
+
+/** 批量状态投影（collectAll.status）。 */
+export interface BatchStatus {
+  batchId: string | null
+  status: 'running' | 'completed' | 'partial' | 'failed' | null
+  phase: 'probing' | 'collecting' | null
+  startedAt: string | null
+  finishedAt: string | null
+  error: string | null
+  currentAccountId: string | null
+  /** 运行中的账号（按启动顺序；终态后为空数组）。 */
+  runningAccountIds: string[]
+  /** 生效并发度（未启动过的空状态为 0）。 */
+  concurrency: number
+  total: number
+  runnableTotal: number
+  runnableDone: number
+  completedCount: number
+  partialCount: number
+  failedCount: number
+  skippedCount: number
+  probedCount: number
+  items: BatchItem[]
+}
+
+interface BatchState {
+  batchId: string
+  status: 'running' | 'completed' | 'partial' | 'failed'
+  phase: 'probing' | 'collecting'
+  startedAt: string
+  finishedAt: string | null
+  error: string | null
+  currentAccountId: string | null
+  /** 运行中的账号（按启动顺序；worker 取号/结算时维护，与 currentAccountId 同步）。 */
+  runningAccountIds: string[]
+  /** 生效并发度（阶段 2 启动时按 min(配置并发度, ready 账号数) 落定）。 */
+  concurrency: number
+  items: BatchItem[]
+  /** batch 级取消信号（dispose/采集取消贯穿 probe 与逐账号采集）。 */
+  signal: AbortSignal | undefined
+}
+
+/**
+ * 批量采集控制器：全局单飞幂等、与单账号互斥、稳定排序、no_eligible_account、
+ * 串行 probing → 受控并发 collecting（worker 队列 + 启动错峰 + 批内熔断）、
+ * 全拦截 batch failed、复用单账号启动函数、结算三态。
+ */
+export function createBatchCollectController(options: {
+  collect: {
+    start(input: {
+      accountId: string
+      /** 幂等键（控制器按 batchId + accountId 生成，batchCollectIdempotencyKey）。 */
+      idempotencyKey: string
+      /** 批次级信号（贯穿单账号编排；dispose/批次取消共用）。 */
+      signal?: AbortSignal | undefined
+      /** 阶段 1 的探测结果（TTL 内复用；缺省由编排自行探测）。 */
+      probed?: ProbedSession | undefined
+    }): { started: boolean; run: unknown | null; reason?: string }
+    /** 等待该账号当前采集的终态结果（被取消时 resolve null）。 */
+    wait(accountId: string): Promise<CollectResult | null>
+    hasRunning(): boolean
+  }
+  probe: (accountId: string, signal?: AbortSignal) => Promise<{ sessionStatus: string; reason: string | null; probe?: ProbedSession }>
+  logger?: { warn(message: string): void } | undefined
+  /** 整次 batch run promise 交给调用方任务登记；dispose 等待它。 */
+  trackRun?: ((promise: Promise<void>) => void) | undefined
+  /** 阶段 2 并发 worker 数（Config.batchConcurrency；缺省 3；生效值 = min(并发度, ready 账号数)）。 */
+  concurrency?: number | undefined
+  /** 随机数接缝（返回 [0,1)；错峰与取号间隔抖动；测试注入定值）。 */
+  rand?: (() => number) | undefined
+  /** 等待接缝（毫秒；可被批次 signal 打断；测试注入零等待）。 */
+  sleep?: ((ms: number, signal?: AbortSignal) => Promise<void>) | undefined
+}) {
+  let state: BatchState | null = null
+  // 批次序号随控制器实例创建（模块级可变状态归位；序号只在 batchId 里出现）。
+  let batchOrdinal = 0
+  const projectItems = (items: BatchItem[]): Record<string, unknown>[] => items.map(item => ({
+    accountId: item.accountId,
+    status: item.status,
+    reason: item.reason,
+    ...(item.collect !== undefined ? { collect: item.collect } : {}),
+  }))
+  const project = (): BatchStatus => {
+    // 闭包内不保留 let 收窄：进入即快照。
+    const snapshot = state
+    if (snapshot === null) {
+      return { batchId: null, status: null, phase: null, startedAt: null, finishedAt: null, error: null, currentAccountId: null, runningAccountIds: [], concurrency: 0, total: 0, runnableTotal: 0, runnableDone: 0, completedCount: 0, partialCount: 0, failedCount: 0, skippedCount: 0, probedCount: 0, items: [] }
+    }
+    const count = (status: BatchItem['status']): number => snapshot.items.filter(item => item.status === status).length
+    const skipped = count('skipped')
+    const completed = count('completed')
+    const partial = count('partial')
+    const failed = count('failed')
+    const probed = snapshot.items.filter(item => ['ready', 'running', 'completed', 'partial', 'failed'].includes(item.status)).length
+    return {
+      batchId: snapshot.batchId,
+      status: snapshot.status,
+      phase: snapshot.status === 'running' ? snapshot.phase : null,
+      startedAt: snapshot.startedAt,
+      finishedAt: snapshot.finishedAt,
+      error: snapshot.error,
+      currentAccountId: snapshot.currentAccountId,
+      runningAccountIds: snapshot.runningAccountIds,
+      concurrency: snapshot.concurrency,
+      total: snapshot.items.length,
+      runnableTotal: snapshot.items.length - skipped,
+      runnableDone: completed + partial + failed,
+      completedCount: completed,
+      partialCount: partial,
+      failedCount: failed,
+      skippedCount: skipped,
+      probedCount: probed,
+      items: snapshot.items,
+    }
+  }
+  return {
+    get status(): BatchStatus { return project() },
+    get running(): boolean { return state !== null && state.status === 'running' },
+    hasRunning(): boolean { return this.running },
+
+    /** Start one batch (single-flight; serial probes, then concurrent collects). */
+    start(accounts: Array<{ accountId: string; skipped: boolean; reason: string | null }>, startOptions?: { signal?: AbortSignal }): { started: boolean; batch?: BatchStatus; reason?: string; skipped?: Record<string, unknown>[]; runPromise?: Promise<void> } {
+      if (state !== null && state.status === 'running') {
+        return { started: false, reason: 'collect_busy', batch: project() }
+      }
+      if (options.collect.hasRunning()) return { started: false, reason: 'collect_busy' }
+      const items: BatchItem[] = [...accounts]
+        .sort((a, b) => a.accountId.localeCompare(b.accountId))
+        .map(account => account.skipped
+          ? { accountId: account.accountId, status: 'skipped', reason: account.reason ?? 'not_eligible', finishedAt: null }
+          : { accountId: account.accountId, status: 'queued', reason: null, finishedAt: null })
+      const runnable = items.filter(item => item.status === 'queued')
+      if (runnable.length === 0) {
+        return { started: false, reason: 'no_eligible_account', skipped: projectItems(items) }
+      }
+      batchOrdinal += 1
+      state = {
+        batchId: `batch-${Date.now().toString(36)}-${String(batchOrdinal)}`,
+        status: 'running',
+        phase: 'probing',
+        startedAt: new Date().toISOString(),
+        finishedAt: null,
+        error: null,
+        currentAccountId: null,
+        runningAccountIds: [],
+        concurrency: Math.min(
+          Math.max(1, options.concurrency ?? DEFAULT_BATCH_CONCURRENCY),
+          Math.max(1, items.filter(item => item.status === 'queued').length),
+        ),
+        items,
+        signal: startOptions?.signal,
+      }
+      const run = this.run().catch((error: unknown) => {
+        const reason = safeCode(error)
+        options.logger?.warn(`xhs batch ${state?.batchId}: ${reason}`)
+        if (state !== null) {
+          state.error = reason
+          for (const item of state.items) {
+            if (item.status === 'queued' || item.status === 'probing' || item.status === 'running') {
+              item.status = 'failed'
+              item.reason = reason
+            }
+          }
+          // 崩溃即无运行中账号：投影必须回到空集合（currentAccountId 派生口径）。
+          state.runningAccountIds = []
+          state.currentAccountId = null
+          state.status = 'failed'
+          state.finishedAt = new Date().toISOString()
+        }
+      })
+      options.trackRun?.(run)
+      return { started: true, batch: project(), runPromise: run }
+    },
+
+    async run(): Promise<void> {
+      // let 捕获变量的收窄不跨 await：进入即快照到 const。
+      const current = state
+      if (current === null) return
+      // batch 级取消检查（函数边界；abort 后剩余项稳定落失败、不再启动下一账号、
+      // 不再发起任何 Workbench 写调用）。
+      const cancelled = (): boolean => current.signal?.aborted === true
+      const failRest = (reason: string): void => {
+        for (const item of current.items) {
+          if (item.status === 'queued' || item.status === 'probing' || item.status === 'running' || item.status === 'ready') {
+            item.status = 'failed'
+            item.reason = reason
+          }
+        }
+      }
+      try {
+        // 阶段 1：串行 probing（缓存口径的 ok 只是上次探测结果，实测才诚实）。
+        current.phase = 'probing'
+        // 阶段 1 探测结果按账号暂存（批次级：run 结束随闭包回收，即「批次结束清空」）。
+        const probedByAccount = new Map<string, ProbedSession>()
+        for (const item of current.items) {
+          if (item.status !== 'queued') continue
+          if (cancelled()) {
+            item.status = 'failed'
+            item.reason = 'collect_cancelled'
+            continue
+          }
+          item.status = 'probing'
+          let probeResult: { sessionStatus: string; reason: string | null; probe?: ProbedSession | undefined }
+          try {
+            probeResult = await options.probe(item.accountId, current.signal)
+          } catch (error) {
+            probeResult = { sessionStatus: 'unknown', reason: safeCode(error), probe: undefined }
+          }
+          if (cancelled()) {
+            item.status = 'failed'
+            item.reason = 'collect_cancelled'
+            continue
+          }
+          if (probeResult.sessionStatus === 'ok') {
+            item.status = 'ready'
+            item.reason = null
+            // 阶段 1 的探测结果交给阶段 2 复用（probe 缺席时该账号回落重新探测）。
+            if (probeResult.probe !== undefined) probedByAccount.set(item.accountId, probeResult.probe)
+          } else {
+            item.status = 'skipped'
+            item.reason = probeResult.sessionStatus === 'expired' ? 'session_required' : 'probe_failed'
+          }
+        }
+        if (cancelled()) {
+          failRest('collect_cancelled')
+          current.status = 'failed'
+          current.error = 'collect_cancelled'
+          return
+        }
+        const runnable = current.items.filter(item => item.status === 'ready')
+        if (runnable.length === 0) {
+          // 全部被探测拦截：绝不伪装完成。
+          current.status = 'failed'
+          current.error = 'no_eligible_account'
+          return
+        }
+        // 阶段 2：受控并发 collecting（worker 队列共享取数游标；同账号仍单飞）。
+        current.phase = 'collecting'
+        const concurrency = Math.max(1, options.concurrency ?? DEFAULT_BATCH_CONCURRENCY)
+        const workerCount = Math.min(concurrency, runnable.length)
+        current.concurrency = workerCount
+        const rand = options.rand ?? Math.random
+        const sleepFor = options.sleep ?? interruptibleSleep
+        let nextIndex = 0
+        let riskSignals = 0
+        let paused = false
+        const updateCurrentAccount = (): void => {
+          current.currentAccountId = current.runningAccountIds[0] ?? null
+        }
+        const releaseRunning = (accountId: string): void => {
+          const at = current.runningAccountIds.indexOf(accountId)
+          if (at >= 0) current.runningAccountIds.splice(at, 1)
+          updateCurrentAccount()
+        }
+        // 风控信号：探测通过后采集途中会话失效（status 或失败原因承载）。
+        const isRiskSignal = (result: CollectResult | null): boolean => {
+          if (result === null) return false
+          if (result.status === 'session_expired') return true
+          return result.status === 'collect_failed' && (result.reason === 'session_expired' || result.reason === 'probe_failed')
+        }
+        const pauseRest = (): void => {
+          current.error = 'risk_paused'
+          const pausedAt = new Date().toISOString()
+          for (const item of runnable) {
+            if (item.status === 'queued' || item.status === 'ready') {
+              item.status = 'skipped'
+              item.reason = 'risk_paused'
+              item.finishedAt = pausedAt
+            }
+          }
+        }
+        const runWorker = async (workerIndex: number): Promise<void> => {
+          let firstTake = true
+          for (;;) {
+            if (paused || cancelled() || nextIndex >= runnable.length) return
+            // 启动错峰：首取 workerIndex × 随机 3–8 秒，其后取号间隔随机 0–3 秒。
+            const delay = firstTake
+              ? workerIndex * (BATCH_STAGGER_BASE_MS + rand() * BATCH_STAGGER_SPREAD_MS)
+              : rand() * BATCH_TAKE_GAP_MS
+            firstTake = false
+            await sleepFor(delay, current.signal)
+            if (paused || cancelled() || nextIndex >= runnable.length) return
+            const item = runnable[nextIndex]
+            if (item === undefined) return
+            nextIndex += 1
+            item.status = 'running'
+            current.runningAccountIds.push(item.accountId)
+            updateCurrentAccount()
+            const probed = probedByAccount.get(item.accountId)
+            const started = options.collect.start({
+              accountId: item.accountId,
+              // 幂等键由控制器生成（batchId + accountId；与单账号路径同一登记表）。
+              idempotencyKey: batchCollectIdempotencyKey(current.batchId, item.accountId),
+              ...(current.signal !== undefined ? { signal: current.signal } : {}),
+              ...(probed !== undefined ? { probed } : {}),
+            })
+            if (!started.started) {
+              item.status = 'failed'
+              item.reason = started.reason ?? 'collect_failed'
+              releaseRunning(item.accountId)
+              continue
+            }
+            const result = await options.collect.wait(item.accountId)
+            // 与单账号同口径（collectOutcomeStatus）：部分失败绝不伪装成整体成功。
+            const outcome = result !== null ? collectOutcomeStatus(result) : 'failed'
+            item.collect = {
+              status: outcome,
+              error: result?.reason ?? null,
+              result: result === null ? null : projectResult(result),
+            }
+            if (cancelled()) {
+              item.status = 'failed'
+              item.reason = 'collect_cancelled'
+            } else {
+              item.status = outcome
+              item.reason = item.status === 'failed' ? result?.reason ?? 'collect_failed' : null
+            }
+            releaseRunning(item.accountId)
+            if (!cancelled() && isRiskSignal(result)) {
+              riskSignals += 1
+              if (riskSignals >= BATCH_RISK_PAUSE_THRESHOLD && !paused) {
+                paused = true
+                pauseRest()
+              }
+            }
+          }
+        }
+        const workers: Promise<void>[] = []
+        for (let workerIndex = 0; workerIndex < workerCount; workerIndex += 1) workers.push(runWorker(workerIndex))
+        await Promise.all(workers)
+        if (cancelled()) {
+          failRest('collect_cancelled')
+          current.status = 'failed'
+          current.error = 'collect_cancelled'
+          return
+        }
+      } finally {
+        if (current.status === 'running') {
+          const completed = current.items.filter(item => item.status === 'completed').length
+          const partial = current.items.filter(item => item.status === 'partial').length
+          const failed = current.items.filter(item => item.status === 'failed').length
+          current.status = completed === 0 && partial === 0 ? 'failed' : failed > 0 || partial > 0 ? 'partial' : 'completed'
+          current.finishedAt = new Date().toISOString()
+        }
+      }
+    },
+  }
+}
+
+/**
+ * 批量条目的幂等键（与单账号路径同一登记表）：`xhs:collect:batch-{batchId}-{accountId}`。
+ * batchId 由控制器生成（base36 时间戳 + 序号，短格式）；accountId 超长时尾部以
+ * sha256 短 hash 收敛，保证键长不超过路由 idempotencyKey 的 128 上限且同批不同
+ * 账号的键不碰撞。
+ */
+export function batchCollectIdempotencyKey(batchId: string, accountId: string): string {
+  const prefix = `xhs:collect:${batchId}-`
+  const space = 128 - prefix.length
+  if (accountId.length <= space) return `${prefix}${accountId}`
+  const digest = createHash('sha256').update(accountId).digest('hex').slice(0, 8)
+  return `${prefix}${accountId.slice(0, Math.max(8, space - 9))}-${digest}`.slice(0, 128)
+}
+
+/** 批量入口的候选筛选：缓存口径只排除确定不可采的账号；会话有效性一律由阶段 1 实测决定。 */
+export async function batchCandidates(deps: RunnerDeps, signal?: AbortSignal): Promise<Array<{ accountId: string; skipped: boolean; reason: string | null }>> {
+  const local = await readAccounts(deps.root)
+  const result: Array<{ accountId: string; skipped: boolean; reason: string | null }> = []
+  // abort 检查走函数边界（const 收窄不跨 await）。
+  const aborted = (): boolean => signal?.aborted === true
+  for (const record of Object.values(local.accounts)) {
+    const accountId = record?.accountId
+    if (typeof accountId !== 'string' || accountId === '') continue
+    if (aborted()) throw new XhsError('collect_cancelled', 'batch candidates aborted')
+    if (!(await hasStorageState(accountId, deps.root))) {
+      if (aborted()) throw new XhsError('collect_cancelled', 'batch candidates aborted')
+      result.push({ accountId, skipped: true, reason: 'storage_state_missing' })
+      continue
+    }
+    if (aborted()) throw new XhsError('collect_cancelled', 'batch candidates aborted')
+    result.push({ accountId, skipped: false, reason: null })
+  }
+  return result
+}

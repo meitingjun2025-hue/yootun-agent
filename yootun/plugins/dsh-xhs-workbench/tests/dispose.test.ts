@@ -185,3 +185,90 @@ test('dispose：扫描码成功与 abort 竞态——清理不误删正式账号
   }
   await rm(root, { recursive: true, force: true })
 })
+
+// --- 批次 run 的卸载等待（xhs-collect-all §2.6）---
+
+/** 固定成果的数据中心采集接缝（批次编排直达入库链）。 */
+const batchCollectFn: NonNullable<import('../src/runner.ts').RunnerDeps['collectFn']> = async () => ({
+  works: [{ work_id: 'w1', title: '一', url: 'https://www.xiaohongshu.com/explore/w1', publish_time: '2026-06-15T00:00:00.000Z', imp_count: 10, view_count: 5 }],
+  total: 1, pagesDone: 1, truncated: false, outOfRangeCount: 0, missingPublishTimeCount: 0,
+  accountMetrics: [], fansDaily: [], fansSummary: null, fansProfile: null,
+})
+
+/** 批量测试 deps（零等待错峰；探测 / 采集接缝 / Workbench face 可注入）。 */
+async function batchDeps(root: string, options: {
+  probeFn?: import('../src/runner.ts').RunnerDeps['probeFn']
+  collectFn?: import('../src/runner.ts').RunnerDeps['collectFn']
+  workbench?: import('../src/workbench.ts').XhsWorkbenchFace
+  disposeBudgetMs?: number
+}): Promise<ReturnType<typeof createXhsHostDeps>> {
+  return createXhsHostDeps({
+    root,
+    workbench: options.workbench ?? createFakeWorkbench().face,
+    browserStatusFn: async () => ({ chromeAvailable: true, driverAvailable: true, platform: 'linux' }),
+    logger: { warn: () => undefined },
+    chromeFactory: createFakeChrome().factory,
+    probeFn: options.probeFn ?? (async options => ({ status: 'ok' as const, reason: null, profile: { accountId: options.accountId, nickname: null, avatar: null } })),
+    collectFn: options.collectFn ?? batchCollectFn,
+    batchSleep: async () => undefined,
+    batchRand: () => 0,
+    ...(options.disposeBudgetMs !== undefined ? { disposeBudgetMs: options.disposeBudgetMs } : {}),
+  })
+}
+
+const tick = (): Promise<void> => new Promise<void>(resolve => { setTimeout(resolve, 0) })
+
+test('dispose：批次探测在途 → abort 批次信号贯穿，预算内收敛后照常收口', async () => {
+  const root = await tempRoot()
+  await mkdir(join(root, 'storage-state'), { recursive: true })
+  await writeFile(join(root, 'storage-state', 'acc-a.json'), '{"cookies":[]}\n', { mode: 0o600 })
+  await writeFile(join(root, 'accounts.json'), `${JSON.stringify({ version: 1, accounts: { 'acc-a': { accountId: 'acc-a' } } })}\n`)
+  // 探测挂起至 abort（批次 signal 被 dispose abort 后返回 expired）。
+  const probeFn: NonNullable<import('../src/runner.ts').RunnerDeps['probeFn']> = async options => await new Promise<import('../src/session.ts').ProbeResult>(resolve => {
+    options.signal?.addEventListener('abort', () => resolve({ status: 'expired' as const, reason: null, profile: null }), { once: true })
+  })
+  const deps = await batchDeps(root, { probeFn })
+  const handlers = buildRouteHandlers(deps)
+  const started = await handlers['collectAll.start']!({}) as Record<string, unknown>
+  assert.equal(started.status, 'ready')
+  assert.equal([...deps.collectSignals.keys()].some(key => key.startsWith('batch:')), true, '批次级 controller 已登记')
+  await disposeHostTasks({ deps }, { disposeBudgetMs: 5000 })
+  assert.equal(deps.disposing, true)
+  assert.equal(deps.taskRegistry.activeCount, 0, '批次 run 在预算内 settle')
+  assert.equal(deps.collectSignals.size, 0, '批次信号随收口清理')
+  await rm(root, { recursive: true, force: true })
+})
+
+test('dispose：批次编排永不收敛 → 预算耗尽告警后照常卸载', async () => {
+  const root = await tempRoot()
+  await mkdir(join(root, 'storage-state'), { recursive: true })
+  await writeFile(join(root, 'storage-state', 'acc-a.json'), '{"cookies":[]}\n', { mode: 0o600 })
+  await writeFile(join(root, 'accounts.json'), `${JSON.stringify({ version: 1, accounts: { 'acc-a': { accountId: 'acc-a' } } })}\n`)
+  // ingest_batch 永挂起（模拟 Chrome close 挂起）：批次 run 无法在预算内 settle。
+  const hangGate = new Promise<void>(() => undefined)
+  const calls: string[] = []
+  const face: import('../src/workbench.ts').XhsWorkbenchFace = {
+    async callTool(_caller, _domain, name, _args) {
+      calls.push(name)
+      if (name === 'workbench_xhs_collect_ingest_batch') await hangGate
+      if (name === 'workbench_xhs_collect_run_start') return { structuredContent: { run: { run_id: 'run-hang', status: 'running' } }, content: null }
+      return { structuredContent: {}, content: null }
+    },
+  }
+  const deps = await batchDeps(root, { workbench: face, disposeBudgetMs: 50 })
+  const warnings: string[] = []
+  const handlers = buildRouteHandlers(deps)
+  const started = await handlers['collectAll.start']!({}) as Record<string, unknown>
+  assert.equal(started.status, 'ready')
+  // 确定性等待批次编挂在 ingest_batch（不可中断的 callTool 在途；此前的 await
+  // 点会响应 dispose abort 提前退出，预算不会耗尽）。deadline 仅兜底。
+  const deadline = Date.now() + 2000
+  while (!calls.includes('workbench_xhs_collect_ingest_batch') && Date.now() < deadline) {
+    await tick()
+  }
+  assert.ok(calls.includes('workbench_xhs_collect_ingest_batch'), '批次编排已挂进 ingest_batch')
+  await disposeHostTasks({ deps }, { disposeBudgetMs: 50, warn: message => { warnings.push(message) } })
+  assert.ok(warnings.some(message => message.includes('dispose budget exhausted')), `预算耗尽告警：${warnings.join(' | ')}`)
+  assert.equal(deps.disposing, true)
+  await rm(root, { recursive: true, force: true })
+})

@@ -23,10 +23,12 @@ export const name = 'yootun-xhs-workbench'
 /** Host services required before the route registers. */
 export const inject = ['webServer', 'yootunWorkbench']
 
-/** 插件配置：状态目录（缺省旧目录，env 已在 state.ts 处理）与生命周期时间预算。 */
+/** 插件配置：状态目录（缺省旧目录，env 已在 state.ts 处理）、批量采集并发度与生命周期时间预算。 */
 export interface Config {
   /** 状态根目录覆盖；空串走 `~/.dofe/...` 与 `XHS_OPERATION_STATE_DIR`。 */
   stateDir: string
+  /** 批量采集并发度（1..5；批量阶段 2 同时采集的账号数上限）。 */
+  batchConcurrency: number
   /** 卸载时间预算毫秒（1000..120000；dispose 等登记任务 settle 的上限）。 */
   disposeBudgetMs: number
   /** 浏览器关闭超时毫秒（1000..60000；context.close 挂起时的放弃点）。 */
@@ -35,11 +37,13 @@ export interface Config {
   launchTimeoutMs: number
 }
 
-type ConfigInput = Partial<{ stateDir: unknown; disposeBudgetMs: unknown; browserCloseTimeoutMs: unknown; launchTimeoutMs: unknown }>
+type ConfigInput = Partial<{ stateDir: unknown; batchConcurrency: unknown; disposeBudgetMs: unknown; browserCloseTimeoutMs: unknown; launchTimeoutMs: unknown }>
 
 export const Config = z.object({
   /** 默认空串：沿用旧目录与 env 覆盖链。 */
   stateDir: z.string().default(''),
+  /** 批量采集并发度：整数 1..5，缺省 3；非整数/越界/非数字由 schema 拒绝（加载失败）。 */
+  batchConcurrency: z.number().min(1).max(5).step(1).default(3),
   /** 卸载预算：整数 1000..120000，缺省 20000；越界即加载失败。 */
   disposeBudgetMs: z.number().min(1000).max(120000).step(1).default(20000),
   /** 关闭预算：整数 1000..60000，缺省 8000；越界即加载失败。 */
@@ -61,13 +65,15 @@ export function apply(ctx: Context, config: Config): void {
     workbench,
     browserStatusFn: () => browserStatus(),
     logger: { warn: (message: string) => { ctx.logger.warn(message) } },
+    batchConcurrency: config.batchConcurrency,
     disposeBudgetMs: config.disposeBudgetMs,
     browserCloseTimeoutMs: config.browserCloseTimeoutMs,
     launchTimeoutMs: config.launchTimeoutMs,
   })
 
-  // 卸载：route 拒绝新请求 → abort 全部登录/探测/采集信号 → 等所有登记任务
-  // settle 至多 disposeBudgetMs（含晚 factory 清理与发布打开；耗尽告警后照常
+  // 卸载：route 拒绝新请求 → abort 全部登录/探测/采集信号（含批次级 controller，
+  // 卸载信号贯穿批次 run 与运行中的账号采集）→ 等所有登记任务 settle 至多
+  // disposeBudgetMs（含晚 factory 清理、发布打开与批次 run；耗尽告警后照常
   // 收口，挂起任务的 finally 随其 settle 照常执行）→ 清理 controllers。
   ctx.effect(() => async () => {
     await disposeHostTasks({ deps }, { disposeBudgetMs: deps.disposeBudgetMs, warn: message => { ctx.logger.warn(message) } })
@@ -97,6 +103,6 @@ export { WORK_PUBLISH_SINCE_ISO, WORK_PUBLISH_SINCE_MS, ANALYZE_PAGE_SIZE, NOTE_
 export { attemptUuid, sessionIdempotencyKey, accountSaveIdempotencyKey, runStartIdempotencyKey, listMetaIdempotencyKey, heartbeatIdempotencyKey, ingestBatchIdempotencyKey, ingestDailyIdempotencyKey, runFinishIdempotencyKey } from './idempotency.ts'
 export { RUNS_VERSION, runsFilePath, createAttemptId, readRuns, updateRun, recoverInterruptedRuns, removeAccountRuns, runInRootQueue, type RunRecord, type InterruptedRunsSummary } from './runs.ts'
 export { BATCH_SIZE, MAX_BATCH_NO, DEFAULT_RETRIES, DETERMINISTIC_ERRORS, RECOVERABLE_ERRORS, createIngestClient, ingestCollectedWorks, type IngestClient, type IngestWorkbench, type IngestEvent, type IngestBatchResult, type IngestOutcome, type IngestDeps, type AttemptPersistence, type DailyPayload, type DailyAccepted, type WorkPayloadLike } from './ingest.ts'
-export { checkCollectionReadiness, ensureRemoteAccount, reportSessionOk, reportSessionStatus, collectOutcomeStatus, projectResult, runCollect, finishExpiredSession, progressFromEvent, PROBE_REUSE_TTL_MS, DEFAULT_MAX_PAGES as RUNNER_DEFAULT_MAX_PAGES, WORK_PUBLISH_SINCE_REPORT, type RunnerDeps, type RunOptions, type CollectResult as RunnerCollectResult, type ProbedSession, type SessionOkReport } from './runner.ts'
+export { checkCollectionReadiness, ensureRemoteAccount, reportSessionOk, reportSessionStatus, collectOutcomeStatus, projectResult, runCollect, finishExpiredSession, progressFromEvent, PROBE_REUSE_TTL_MS, DEFAULT_MAX_PAGES as RUNNER_DEFAULT_MAX_PAGES, WORK_PUBLISH_SINCE_REPORT, createBatchCollectController, batchCandidates, batchCollectIdempotencyKey, interruptibleSleep, DEFAULT_BATCH_CONCURRENCY, BATCH_STAGGER_BASE_MS, BATCH_STAGGER_SPREAD_MS, BATCH_TAKE_GAP_MS, BATCH_RISK_PAUSE_THRESHOLD, type RunnerDeps, type RunOptions, type CollectResult as RunnerCollectResult, type ProbedSession, type SessionOkReport, type BatchItem, type BatchStatus } from './runner.ts'
 export { createAccountsMachine, createAccountsMachineWithHost, type AccountsMachine, type AccountsSnapshot, type AccountRow, type LoginState, type CollectState, type AccountsNotice } from './client/accounts-machine.ts'
 export { createUploadManager, type UploadMachine, type UploadAsset, type UploadAssetInput, type UploadMachinePorts, type UploadSessionInfo, type UploadStatusSnapshot } from './upload-machine.ts'

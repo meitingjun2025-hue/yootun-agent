@@ -1,9 +1,10 @@
 /**
- * 已实现 39 项 action 的 Host 实现（与 route.ts allowlist 同数；依赖注入面 + 处理器表）。登录/采集均为
+ * 已实现 42 项 action 的 Host 实现（与 route.ts allowlist 同数；依赖注入面 + 处理器表）。登录/采集均为
  * 进程内 AbortController 生命周期（dispose 统一 abort + 等待 settle）；profile
  * 互斥按旧口径即时占（登录/采集全程持锁，probe/删除 try 语义立即拒绝）。响应
  * 形状沿用旧路由契约（status: ready/started/created/error），client 半按同形状
- * 重译。Workbench 调用经 `ctx.yootunWorkbench`（settings 对 + 任务四项已接入；
+ * 重译。批量采集（xhs-collect-all）的批次运行中互斥在 Host 层拒绝（collect_busy）。
+ * Workbench 调用经 `ctx.yootunWorkbench`（settings 对 + 任务四项已接入；
  * hotboard 其余随 X5、publish 随 X6 批次接入（assistant 已定案不做，D-6））。
  * @module
  */
@@ -15,8 +16,9 @@ import { DEFAULT_DISPOSE_BUDGET_MS, createTaskRegistry, type TaskRegistry } from
 import { CollectError, summarizeSnapshot, type SnapshotSummary } from './collector.ts'
 import { PublishError, publishDraft } from './publisher.ts'
 import {
+  batchCandidates, createBatchCollectController, DEFAULT_BATCH_CONCURRENCY,
   ensureRemoteAccount, projectResult, reportSessionOk, reportSessionStatus, runCollect,
-  collectOutcomeStatus, type CollectResult, type RunnerDeps,
+  collectOutcomeStatus, type CollectResult, type ProbedSession, type RunnerDeps,
 } from './runner.ts'
 import {
   isPendingAccountId, loginWithQrCode, probeSession, removeLocalAccount,
@@ -127,6 +129,11 @@ export interface CollectRun {
   release: ProfileLockRelease
   /** 进入终态的时刻（Date.now()；2.2 终态保留 30 分钟的计龄起点）。 */
   settledAt?: number
+  /**
+   * 采集结束 settle 的结果（被取消时 resolve null；意外 crash 也 resolve null）。
+   * 批量控制器据此 wait；不进任何响应投影。
+   */
+  done: Promise<CollectResult | null>
 }
 
 /** 发布 run（进程内；浏览器保持打开，锁随 context close 释放）。 */
@@ -165,6 +172,8 @@ export interface XhsHostDeps {
   launchTimeoutMs: number
   /** 扫码登录等待上限（测试注入短值；生产为 10 分钟旧口径）。 */
   loginTimeoutMs: number
+  /** 批量采集并发度（Config.batchConcurrency 透传；batch 控制器已按它构造）。 */
+  batchConcurrency: number
   /** 账号 profile 锁实例（登录/probe/采集/发布互斥；即时占语义入口在此暴露）。 */
   locks: ReturnType<typeof createProfileLocks>
   loginRuns: Map<string, LoginRun>
@@ -180,6 +189,138 @@ export interface XhsHostDeps {
   publishRuns: Map<string, PublishRun>
   /** 创建型幂等：idempotencyKey → publishId（旧 index.js 口径）。 */
   publishIdempotency: Map<string, string>
+  /** 批量采集控制器（xhs-collect-all；collect.hasRunning 端口即单账号采集运行判定）。 */
+  batch: ReturnType<typeof createBatchCollectController>
+}
+
+/** 单账号启动结果：started = true 携带 run；false 携带稳定拒绝 reason。 */
+type StartCollectRunOutcome =
+  | { started: true; run: CollectRun }
+  | { started: false; run: null; reason: 'PROFILE_BUSY' }
+
+/**
+ * 单账号启动函数（collect.start handler 与批量控制器共用；实施单 xhs-collect-all
+ * §2.4）：从「幂等重放判断之后、返回 started 之前」抽出——锁获取、run 登记、
+ * 编排启动与终态收敛。`collect.start` handler 的可观察行为不变；批量路径传入
+ * 批次级 signal（贯穿编排，不另建 controller、不登记信号表）与阶段 1 的探测
+ * 结果（TTL 内复用）。
+ */
+function startCollectRun(deps: XhsHostDeps, input: {
+  accountId: string
+  idempotencyKey: string
+  /** 批次级信号（缺省新建 controller 并登记 collectSignals，供 collect.cancel / dispose）。 */
+  signal?: AbortSignal | undefined
+  /** 前置探测结果（缺省由编排自行探测）。 */
+  probed?: ProbedSession | undefined
+}): StartCollectRunOutcome {
+  const { accountId } = input
+  // Profile 互斥：采集（无头复用 Profile）与其他浏览器操作互斥；占用即拒绝。
+  const release = deps.locks.acquireProfileLock(accountId)
+  if (release === null) return { started: false, run: null, reason: 'PROFILE_BUSY' }
+  const collectId = `col-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  let settleDone!: (result: CollectResult | null) => void
+  const done = new Promise<CollectResult | null>(resolve => { settleDone = resolve })
+  const run: CollectRun = { collectId, accountId, status: 'running', pagesDone: 0, notesTotal: 0, truncated: false, error: null, result: null, release, done }
+  deps.collectRuns.set(collectId, run)
+  deps.collectIdempotency.set(input.idempotencyKey, collectId)
+  // 2.1 按账号查询的最近 run 索引（同一账号新 run 覆盖旧索引）。
+  deps.collectLatestByAccount.set(accountId, collectId)
+  const callerSignal = input.signal
+  const controller = new AbortController()
+  const signal = callerSignal ?? controller.signal
+  if (callerSignal === undefined) deps.collectSignals.set(collectId, controller)
+  // 采集是后台长动作：立即返回 started；探测 → 数据中心采集 → 入库 → 快照
+  // v2 在编排（runCollect）内完成，runs.json 全生命周期落盘。
+  deps.taskRegistry.track(runCollect(runnerDepsOf(deps), {
+    accountId,
+    root: deps.root,
+    chromeFactory: deps.chromeFactory ?? undefined,
+    signal,
+    ...(input.probed !== undefined ? { probed: input.probed } : {}),
+    launchTimeoutMs: deps.launchTimeoutMs,
+    browserCloseTimeoutMs: deps.browserCloseTimeoutMs,
+    taskRegistry: deps.taskRegistry,
+    onProgress: event => {
+      if (deps.collectRuns.get(collectId) !== run) return
+      // 进度投影：list_done / collected 事件推进 pagesDone / notesTotal。
+      const pages = Number(event.pagesDone)
+      const works = Number(event.worksTotal ?? event.expectedWorkCount)
+      if (Number.isFinite(pages)) run.pagesDone = pages
+      if (Number.isFinite(works)) run.notesTotal = works
+    },
+  }).then(result => {
+    // 迟到成功不覆盖取消终态（终局检查点之后的极小窗口内 abort 已受理）：
+    // 投影保持 cancelled，不回写结果。
+    if (signal.aborted === true) {
+      run.status = 'cancelled'
+      run.settledAt = Date.now()
+      run.error = 'collect_cancelled'
+      settleDone(null)
+      return
+    }
+    run.status = collectOutcomeStatus(result)
+    run.result = result
+    run.error = result.reason ?? null
+    run.settledAt = Date.now()
+    if (result.status === 'ready' || result.status === 'session_expired') {
+      run.truncated = result.truncated === true
+      run.notesTotal = result.expectedWorkCount ?? run.notesTotal
+    }
+    settleDone(result)
+  }).catch((error: unknown) => {
+    // 取消终态只认本 run 的 abort 信号：collect.cancel 已直接置 cancelled /
+    // collect_cancelled；abort 后仍抛出的带码错误不得改判为普通失败（XH4）。
+    if (signal.aborted === true) {
+      run.status = 'cancelled'
+      run.settledAt = Date.now()
+      run.error = 'collect_cancelled'
+      settleDone(null)
+      return
+    }
+    if (run.status === 'cancelled') {
+      settleDone(null)
+      return
+    }
+    run.status = 'failed'
+    run.settledAt = Date.now()
+    run.error = error instanceof CollectError && (STABLE_ERROR_CODES as readonly string[]).includes(error.code)
+      ? error.code
+      : localErrorCode(error, 'COLLECT_FAILED')
+    settleDone(null)
+  }).finally(() => {
+    release()
+    if (callerSignal === undefined && deps.collectSignals.get(collectId) === controller) deps.collectSignals.delete(collectId)
+  }))
+  return { started: true, run }
+}
+
+/**
+ * 批量前置探测（account.probe handler 同口径）：本地实测 + ok/expired 确定性
+ * 结论尽力上报，ok 结果暂存为 ProbedSession 供阶段 2 复用（批次 signal 贯穿
+ * 探测与上报，dispose 可取消）。上报失败不改变探测结论。
+ */
+async function probeBatchAccount(deps: XhsHostDeps, accountId: string, signal?: AbortSignal): Promise<{ sessionStatus: string; reason: string | null; probe?: ProbedSession }> {
+  const result = await (deps.probeFn ?? probeSession)({
+    accountId,
+    root: deps.root,
+    chromeFactory: deps.chromeFactory,
+    signal,
+    launchTimeoutMs: deps.launchTimeoutMs,
+    browserCloseTimeoutMs: deps.browserCloseTimeoutMs,
+    onBrowserCloseTimeout: message => { deps.logger.warn(message) },
+    trackCleanup: promise => { deps.taskRegistry.track(promise) },
+  })
+  if (result.status !== 'ok' && result.status !== 'expired') {
+    return { sessionStatus: result.status, reason: result.reason }
+  }
+  const report = await reportSessionStatus(runnerDepsOf(deps), accountId, { sessionStatus: result.status }, signal)
+  return {
+    sessionStatus: result.status,
+    reason: result.reason,
+    // 上报失败只降级为「复用照常、上报缺失」，不阻断批量编排。
+    probe: { status: result.status, profile: result.profile, probedAt: Date.now() },
+    ...(report.ok ? {} : {}),
+  }
 }
 
 /**
@@ -188,6 +329,7 @@ export interface XhsHostDeps {
  * @param options.disposeBudgetMs - dispose wait budget (Config.disposeBudgetMs; defaults to 20000).
  * @param options.browserCloseTimeoutMs - browser close budget (Config.browserCloseTimeoutMs; defaults to 8000).
  * @param options.launchTimeoutMs - Chrome launch budget (Config.launchTimeoutMs; defaults to 60000).
+ * @param options.batchConcurrency - batch collect concurrency (Config.batchConcurrency; defaults to 3).
  * @param options.probeFn - session probe seam (defaults to probeSession).
  * @param options.collectFn - data-center collect seam (defaults to collectAccountDataOn).
  * @returns the deps bundle.
@@ -204,7 +346,47 @@ export function createXhsHostDeps(options: {
   disposeBudgetMs?: number
   browserCloseTimeoutMs?: number
   launchTimeoutMs?: number
+  /** 批量采集并发度（缺省 3；Config.batchConcurrency 透传）。 */
+  batchConcurrency?: number
+  /** 批量错峰/取号间隔的随机数接缝（缺省 Math.random；测试注入定值）。 */
+  batchRand?: (() => number) | undefined
+  /** 批量错峰/取号间隔的等待接缝（缺省 interruptibleSleep；测试注入零等待）。 */
+  batchSleep?: ((ms: number, signal?: AbortSignal) => Promise<void>) | undefined
 }): XhsHostDeps {
+  // 批量控制器先于 deps 构造：端口闭包晚于 deps 赋值求值（只在批次运行时调用）。
+  const batch = createBatchCollectController({
+    collect: {
+      start: input => {
+        const outcome = startCollectRun(deps, {
+          accountId: input.accountId,
+          idempotencyKey: input.idempotencyKey,
+          ...(input.signal !== undefined ? { signal: input.signal } : {}),
+          ...(input.probed !== undefined ? { probed: input.probed } : {}),
+        })
+        return outcome.started
+          ? { started: true, run: outcome.run }
+          : { started: false, run: null, reason: outcome.reason }
+      },
+      // wait 消费 CollectRun.done（取消时 resolve null；意外 crash 同为 null）。
+      wait: async accountId => {
+        const collectId = deps.collectLatestByAccount.get(accountId)
+        const run = collectId !== undefined ? deps.collectRuns.get(collectId) : undefined
+        return run === undefined ? null : await run.done
+      },
+      hasRunning: () => {
+        for (const run of deps.collectRuns.values()) {
+          if (run.status === 'running') return true
+        }
+        return false
+      },
+    },
+    probe: (accountId, signal) => probeBatchAccount(deps, accountId, signal),
+    concurrency: options.batchConcurrency,
+    ...(options.batchRand !== undefined ? { rand: options.batchRand } : {}),
+    ...(options.batchSleep !== undefined ? { sleep: options.batchSleep } : {}),
+    logger: { warn: (message: string) => { options.logger.warn(message) } },
+    trackRun: promise => { deps.taskRegistry.track(promise) },
+  })
   const deps: XhsHostDeps = {
     root: options.root,
     workbench: options.workbench,
@@ -221,6 +403,7 @@ export function createXhsHostDeps(options: {
     browserCloseTimeoutMs: options.browserCloseTimeoutMs ?? DEFAULT_BROWSER_CLOSE_TIMEOUT_MS,
     launchTimeoutMs: options.launchTimeoutMs ?? DEFAULT_LAUNCH_TIMEOUT_MS,
     loginTimeoutMs: LOGIN_TIMEOUT_MS,
+    batchConcurrency: options.batchConcurrency ?? DEFAULT_BATCH_CONCURRENCY,
     loginRuns: new Map(),
     loginSignals: new Map(),
     probeSignals: new Map(),
@@ -230,6 +413,7 @@ export function createXhsHostDeps(options: {
     collectLatestByAccount: new Map(),
     publishRuns: new Map(),
     publishIdempotency: new Map(),
+    batch,
   }
   // 启动恢复（G-2）：running → interrupted 落盘；失败只告警不阻断 deps 构建
   // （collect.status 的恢复投影随后按 runs.json 现状对账）。
@@ -819,6 +1003,9 @@ export function buildRouteHandlers(deps: XhsHostDeps): Record<string, ActionHand
 
     'account.beginLogin': async args => {
       const requested = stringValue(args, 'accountId')
+      // 批次运行中拒绝新登录（xhs-collect-all 互斥矩阵 2.5：登录要占用浏览器
+      // 与 Profile）。
+      if (deps.batch.hasRunning()) return errorPayload('collect_busy')
       // 重复调用返回既有 waiting run（幂等；页面刷新重试不重复弹窗）：
       // 显式账号按 accountId 匹配；新增账号（无 accountId）全进程同时只开一个扫码 run。
       sweepLoginRuns(deps, Date.now())
@@ -899,6 +1086,9 @@ export function buildRouteHandlers(deps: XhsHostDeps): Record<string, ActionHand
     'account.probe': async args => {
       const accountId = stringValue(args, 'accountId')
       if (accountId === '') return { status: 'error', reason: 'account_id_required' }
+      // 批次运行中拒绝手动探测（xhs-collect-all 互斥矩阵 2.5：探测要占用浏览器
+      // 与 Profile；批次内探测由批次编排自行执行，不走本入口）。
+      if (deps.batch.hasRunning()) return errorPayload('collect_busy')
       // Profile 互斥：probe（有头复用 Profile）与其他浏览器操作互斥；占用即拒绝。
       // probe 信号随 dispose abort（在途探测被等待收敛）。
       const controller = new AbortController()
@@ -933,6 +1123,9 @@ export function buildRouteHandlers(deps: XhsHostDeps): Record<string, ActionHand
     'account.removeLocal': async args => {
       const accountId = stringValue(args, 'accountId')
       if (accountId === '') return { status: 'error', reason: 'account_id_required' }
+      // 批次运行中拒绝移除（xhs-collect-all 互斥矩阵 2.5：移除递归删除 Profile，
+      // 与批次内的采集/探测互斥）。
+      if (deps.batch.hasRunning()) return errorPayload('collect_busy')
       // 移除会递归删除该账号的 Profile/storage_state/快照：与登录/probe/采集互斥，
       // 否则运行中的浏览器操作会在被删目录上继续写（僵尸账号）。占用即拒绝。
       const attempt = await deps.locks.tryWithProfileLock(accountId, () => removeLocalAccount({ accountId, root: deps.root }))
@@ -949,6 +1142,9 @@ export function buildRouteHandlers(deps: XhsHostDeps): Record<string, ActionHand
     'collect.start': async args => {
       const accountId = stringValue(args, 'accountId')
       if (accountId === '') return { status: 'error', reason: 'account_id_required' }
+      // 批次运行中拒绝一切单账号采集（xhs-collect-all 互斥矩阵 2.5；Host 层拒绝，
+      // 不依赖页面置灰）。
+      if (deps.batch.hasRunning()) return errorPayload('collect_busy')
       const idempotencyKey = stringValue(args, 'idempotencyKey')
       // 幂等键必填：采集是有副作用操作（写本地快照 + 远端入库）。
       if (idempotencyKey === '') return { status: 'error', reason: 'idempotency_key_required' }
@@ -959,72 +1155,9 @@ export function buildRouteHandlers(deps: XhsHostDeps): Record<string, ActionHand
         const run = deps.collectRuns.get(deps.collectIdempotency.get(idempotencyKey) ?? '')
         if (run !== undefined) return { status: 'started', collectId: run.collectId, collect: projectCollect(run) }
       }
-      // Profile 互斥：采集（无头复用 Profile）与其他浏览器操作互斥；占用即拒绝。
-      const release = deps.locks.acquireProfileLock(accountId)
-      if (release === null) return { status: 'error', reason: 'PROFILE_BUSY' }
-      const collectId = `col-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-      const run: CollectRun = { collectId, accountId, status: 'running', pagesDone: 0, notesTotal: 0, truncated: false, error: null, result: null, release }
-      deps.collectRuns.set(collectId, run)
-      deps.collectIdempotency.set(idempotencyKey, collectId)
-      // 2.1 按账号查询的最近 run 索引（同一账号新 run 覆盖旧索引）。
-      deps.collectLatestByAccount.set(accountId, collectId)
-      const controller = new AbortController()
-      deps.collectSignals.set(collectId, controller)
-      // 采集是后台长动作：立即返回 started；探测 → 数据中心采集 → 入库 → 快照
-      // v2 在编排（runCollect）内完成，runs.json 全生命周期落盘。
-      deps.taskRegistry.track(runCollect(runnerDepsOf(deps), {
-        accountId,
-        root: deps.root,
-        chromeFactory: deps.chromeFactory ?? undefined,
-        signal: controller.signal,
-        launchTimeoutMs: deps.launchTimeoutMs,
-        browserCloseTimeoutMs: deps.browserCloseTimeoutMs,
-        taskRegistry: deps.taskRegistry,
-        onProgress: event => {
-          if (deps.collectRuns.get(collectId) !== run) return
-          // 进度投影：list_done / collected 事件推进 pagesDone / notesTotal。
-          const pages = Number(event.pagesDone)
-          const works = Number(event.worksTotal ?? event.expectedWorkCount)
-          if (Number.isFinite(pages)) run.pagesDone = pages
-          if (Number.isFinite(works)) run.notesTotal = works
-        },
-      }).then(result => {
-        // 迟到成功不覆盖取消终态（终局检查点之后的极小窗口内 abort 已受理）：
-        // 投影保持 cancelled，不回写结果。
-        if (controller.signal.aborted === true) {
-          run.status = 'cancelled'
-          run.settledAt = Date.now()
-          run.error = 'collect_cancelled'
-          return
-        }
-        run.status = collectOutcomeStatus(result)
-        run.result = result
-        run.error = result.reason ?? null
-        run.settledAt = Date.now()
-        if (result.status === 'ready' || result.status === 'session_expired') {
-          run.truncated = result.truncated === true
-          run.notesTotal = result.expectedWorkCount ?? run.notesTotal
-        }
-      }).catch((error: unknown) => {
-        // 取消终态只认本 run 的 abort 信号：collect.cancel 已直接置 cancelled /
-        // collect_cancelled；abort 后仍抛出的带码错误不得改判为普通失败（XH4）。
-        if (controller.signal.aborted === true) {
-          run.status = 'cancelled'
-          run.settledAt = Date.now()
-          run.error = 'collect_cancelled'
-          return
-        }
-        if (run.status === 'cancelled') return
-        run.status = 'failed'
-        run.settledAt = Date.now()
-        run.error = error instanceof CollectError && (STABLE_ERROR_CODES as readonly string[]).includes(error.code)
-          ? error.code
-          : localErrorCode(error, 'COLLECT_FAILED')
-      }).finally(() => {
-        release()
-        if (deps.collectSignals.get(collectId) === controller) deps.collectSignals.delete(collectId)
-      }))
-      return { status: 'started', collectId, collect: projectCollect(run) }
+      const outcome = startCollectRun(deps, { accountId, idempotencyKey })
+      if (!outcome.started) return { status: 'error', reason: outcome.reason }
+      return { status: 'started', collectId: outcome.run.collectId, collect: projectCollect(outcome.run) }
     },
 
     'collect.status': async args => {
@@ -1088,13 +1221,52 @@ export function buildRouteHandlers(deps: XhsHostDeps): Record<string, ActionHand
       }
     },
 
-    // 挂载恢复（只读）：当前运行中的采集账号列表（页面刷新后恢复入口；无则空）。
+    // 挂载恢复（只读）：当前运行中的采集账号列表（页面刷新后恢复入口；无则空）
+    // + 批量运行标记（xhs-collect-all 2.1；页面据此恢复批量面板轮询）。
     'collect.running': async () => {
       const runningAccountIds: string[] = []
       for (const run of deps.collectRuns.values()) {
         if (run.status === 'running') runningAccountIds.push(run.accountId)
       }
-      return { status: 'ready', runningAccountIds }
+      return { status: 'ready', runningAccountIds, batchRunning: deps.batch.hasRunning() }
+    },
+
+    // ---- 批量采集三 action（xhs-collect-all §2.1；与抖音 collectAll 同构，多一个 cancel）----
+
+    // 批量启动（全部可采账号）：候选筛选携带请求级 signal（abort → collect_cancelled，
+    // 不启动 batch）；批次正式启动前创建后台 controller（请求级 signal 随 handler
+    // 返回清理，后台归 dispose 管理；批次取消只经该信号）。
+    'collectAll.start': async (_args, requestSignal) => {
+      const accounts = await batchCandidates(runnerDepsOf(deps), requestSignal)
+      const controller = new AbortController()
+      const started = deps.batch.start(accounts, { signal: controller.signal })
+      if (!started.started) {
+        // started.reason 是控制器层的宽字符串；路由 reason 槽只收稳定码，未登记
+        // 值按 collect_busy 投影（no_eligible_account 已进白名单，直通）。
+        const payload: HandlerPayload = errorPayload(stableOr(started.reason ?? 'collect_busy', 'collect_busy'))
+        if (started.skipped !== undefined) return { ...payload, skipped: started.skipped }
+        return payload
+      }
+      const batchKey = `batch:${started.batch?.batchId ?? 'unknown'}`
+      deps.collectSignals.set(batchKey, controller)
+      const runPromise = started.runPromise ?? Promise.resolve()
+      deps.taskRegistry.track(runPromise.then(() => undefined).then(() => {
+        if (deps.collectSignals.get(batchKey) === controller) deps.collectSignals.delete(batchKey)
+      }))
+      return { status: 'ready', batch: deps.batch.status }
+    },
+
+    // 批量状态（只读）：进程内没有批次记录时返回空投影（各计数 0、status/batchId null）。
+    'collectAll.status': async () => ({ status: 'ready', batch: deps.batch.status }),
+
+    // 批量取消：abort 批次级 controller（运行中条目走既有取消终态；未开始条目由
+    // 批次 run 收敛为 failed: collect_cancelled）；没有运行中的批次时为幂等空操作。
+    'collectAll.cancel': async () => {
+      const status = deps.batch.status
+      if (status.status === 'running' && status.batchId !== null) {
+        deps.collectSignals.get(`batch:${status.batchId}`)?.abort()
+      }
+      return { status: 'ready', batch: deps.batch.status }
     },
 
     // ---- 账号作品页三个读 action（xhs-work-list §2.5；与抖音 works.list 同构：
@@ -1193,6 +1365,10 @@ export function buildRouteHandlers(deps: XhsHostDeps): Record<string, ActionHand
         // 已是终态：原样返回既有投影，不改写（取消与自然结束竞争时幂等）。
         return { status: 'ready', collect: projectCollect(run) }
       }
+      // 批次运行中的 running run 属于当前批次（批次互斥保证无并行单账号 run）：
+      // 逐个取消被拒绝（整批取消走 collectAll.cancel；否则批次 signal 未 abort，
+      // 编排完成后会把这里的 cancelled 终态改写回真实结果）。
+      if (deps.batch.hasRunning()) return errorPayload('collect_busy')
       deps.collectSignals.get(collectId)?.abort()
       run.status = 'cancelled'
       run.settledAt = Date.now()

@@ -192,6 +192,12 @@ const LOCAL_ERROR_CODE_VALUES = [
   'REPORT_LEASE_EXPIRED',
   'REPORT_PROMPT_INVALID',
   'INVALID_IDEMPOTENCY_KEY',
+  // 1130 批量采集（xhs-collect-all 实施单 §2.3）：入口互斥、候选空批、采集
+  // 前置（collectAll 条目 reason）与批内熔断（collectAll 条目 reason）。
+  'collect_busy',
+  'no_eligible_account',
+  'session_required',
+  'risk_paused',
 ] as const
 
 export const LOCAL_ERROR_CODES = Object.freeze([...LOCAL_ERROR_CODE_VALUES])
