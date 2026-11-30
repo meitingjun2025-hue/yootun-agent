@@ -1,11 +1,13 @@
 /**
  * 出站命令通道：帧写出、`req_id` 关联回执、超时分类（设计规格 5.4/5.6）。所有
  * 出站命令（订阅、心跳、回复、推送、上传三步）都经 {@link WecomApi.request} /
- * {@link WecomApi.send}，回执由长连接层转交 {@link WecomApi.resolve}。
- * M0 只装关联与超时核心；命令封装随 M2 补齐。
+ * {@link WecomApi.send}，回执由长连接层转交 {@link WecomApi.resolve}；非 0 回执
+ * 经 errors.ts 按 errcode / errmsg 分类（订阅回执的 fatal 判定仍由 ws.ts 按
+ * `code` 作出）。
  * @module @yootun/cordis-plugin-im-adapter-wecom/api
  */
 import { PlatformError, type WebSocket } from '@deepseek-ai/cordis-plugin-im-core'
+import { classifyReceipt } from './errors.ts'
 import { reqid } from './reqid.ts'
 
 /** One client request frame (JSON text on the wire). */
@@ -102,7 +104,10 @@ export class WecomApi {
 
   /**
    * Hand one received frame here: a receipt for an awaited command settles it,
-   * anything else is ignored (late receipts after a timeout have no waiter).
+   * anything else is ignored (late receipts after a timeout have no waiter). A
+   * non-0 receipt rejects with the errors.ts classification (its `code` carries
+   * the errcode, which is how the WebSocket layer tells the fatal subscription
+   * refusal from a retryable one).
    * @param frame - the received receipt.
    * @returns whether the frame settled an awaited command.
    */
@@ -112,13 +117,7 @@ export class WecomApi {
     clearTimeout(pending.timer)
     this.pending.delete(frame.headers.req_id)
     if (frame.errcode === 0) pending.resolve(frame)
-    else {
-      pending.reject(new PlatformError(
-        'invalid',
-        `wecom ${pending.cmd} answered ${frame.errcode}: ${frame.errmsg ?? ''}`,
-        { code: frame.errcode, published: 'no' },
-      ))
-    }
+    else pending.reject(classifyReceipt(pending.cmd, frame.errcode, frame.errmsg ?? ''))
     return true
   }
 

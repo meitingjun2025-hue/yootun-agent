@@ -1,45 +1,46 @@
 /**
- * 模式表（设计规格 5.8）：`markdown` 与 `card` 两个模式。M0 只提供占位模式——
- * 元素注册表、方言序列化、字节数校验随 M2 实现；占位模式在任何渲染路径上
- * 显式失败（`invalid`），不留静默空输出。
+ * 模式表（设计规格 5.8）：`markdown`（企业微信 markdown 方言 + 20480 字节校验
+ * + 流式刷新间隔声明）与 `card`（`button_interaction` 模板卡）。`card` 懒构建
+ * ——从不渲染卡片的机器人不建它的元素表。`modeOrder` 在 `bot.ts` 声明为
+ * `['markdown', 'card']`：卡片只在内容带按钮（markdown 会降级按钮）时由 core
+ * 的降级计分选中。
  * @module @yootun/cordis-plugin-im-adapter-wecom/modes
  */
-import { ElementRegistry, PlatformError, type Mode, type ModeTypes } from '@deepseek-ai/cordis-plugin-im-core'
+import type { Mode } from '@deepseek-ai/cordis-plugin-im-core'
+import type { WecomConfig } from '../config.ts'
+import { createWecomCardMode } from './card.ts'
+import { createWecomMarkdownMode } from './markdown.ts'
 
 /** Mode ids of the wecom adapter. */
 export type WecomModeId = 'markdown' | 'card'
 
-/** Node / draft / payload vocabulary of the two wecom modes (filled in by M2). */
-export interface WecomModeTypes extends ModeTypes {
-  node: string
-  draft: string
-  payload: unknown
-}
-
 /** The adapter's modes keyed by mode id. */
-export type WecomModes = Record<WecomModeId, Mode<WecomModeTypes>>
+export type WecomModes = Record<WecomModeId, Mode<any>>
+
+/** The parts of {@link WecomConfig} the modes read. */
+export type WecomModesConfig = Pick<WecomConfig, 'stream' | 'cards'>
 
 /**
- * One placeholder mode: no elements, no limits, and explicit `invalid` failures on every render path.
- * @param id - mode id.
- * @returns the mode.
- */
-function stubMode(id: WecomModeId): Mode<WecomModeTypes> {
-  const elements = new ElementRegistry<WecomModeTypes>() as ElementRegistry<WecomModeTypes, never>
-  return {
-    id,
-    elements,
-    limits: {},
-    assemble: () => { throw new PlatformError('invalid', `wecom: mode "${id}" is not implemented until M2`) },
-    serialize: () => { throw new PlatformError('invalid', `wecom: mode "${id}" is not implemented until M2`) },
-  }
-}
-
-/**
- * Build the two placeholder modes; M2 replaces the bodies per design spec §5.8
- * (markdown dialect + 20480-byte check, template card with `button[type=action]`).
+ * Build the two modes from the adapter configuration: markdown eagerly, card lazily.
+ * @param config - the adapter configuration (`stream.intervalMs` declares the stream floor, `cards.buttons`
+ *   declares the action button variant).
  * @returns the mode table.
  */
-export function createWecomModes(): WecomModes {
-  return { markdown: stubMode('markdown'), card: stubMode('card') }
+export function createWecomModes(config: WecomModesConfig): WecomModes {
+  const modes: Partial<WecomModes> = {
+    markdown: createWecomMarkdownMode({ streamIntervalMs: config.stream.intervalMs }),
+  }
+  Object.defineProperty(modes, 'card', {
+    enumerable: true,
+    configurable: true,
+    get: () => createWecomCardMode({ buttons: config.cards.buttons }),
+  })
+  return modes as WecomModes
 }
+
+export { createWecomMarkdownMode, escapeWecomMd, escapeBlockStart, WECOM_MARKDOWN_BYTES } from './markdown.ts'
+export { createWecomCardMode, cardButtonStyle, serializeCard, WECOM_CARD_TITLE_CHARS, WECOM_CARD_DESC_CHARS, WECOM_CARD_BUTTONS_ROW, WECOM_CARD_TASK_ID_PATTERN } from './card.ts'
+export type {
+  WecomMdModeConfig, WecomMdTypes, WecomMdNode, WecomMdDraft, WecomMdInline, WecomMdLine,
+} from './markdown.ts'
+export type { WecomCardModeConfig, WecomCardTypes, WecomCardNode, WecomCardDraft } from './card.ts'

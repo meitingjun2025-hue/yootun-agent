@@ -191,6 +191,9 @@ async function route(ctx: Context, rule: RouterRule, event: ImMessageEvent, loca
     await event.deliver(record.sessionId, {
       mode: rule.delivery,
       header: `<im-chat key="${chat.key}" source="${event.source.id}" type="${chat.ref.type}" user="${message.sender.id}" />`,
+      // 消息自带的媒体随投递进入会话（下载与准入仍由 im 的 media 配置把关，
+      // `satori:` 内部资源按接收 bot 的路由放行）。
+      media: true,
     })
     return { kind: 'handled', by: 'yootun-im-router', sessions: [record.sessionId] }
   } catch (error: unknown) {

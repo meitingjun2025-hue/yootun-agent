@@ -86,10 +86,22 @@
     - id: yootun-douyin-workbench
       name: '@yootun/dsh-douyin-workbench'
     # IM 接入（工单 M1 飞书最小闭环，2026-11-30）：路由与流式卡片渲染两个业务
-    # 插件随官方 im-bundle 的 im 行生效；M3 再插入监管（yootun-im-bots）与
-    # 设置页（yootun-ui-im），M2 再插入企微适配器（im-wecom）。
+    # 插件随官方 im-bundle 的 im 行生效；M2 插入企微适配器（im-wecom）；M3 再
+    # 插入监管（yootun-im-bots）与设置页（yootun-ui-im）。
     - { id: yootun-im-router, name: '@yootun/dsh-im-router', inject: [im] }
     - { id: yootun-im-output, name: '@yootun/dsh-im-output-card', inject: [im] }
+    # 企微长连接适配器（工单 M2，设计规格第 8 节）：无 DSH_WECOM_BOT_ID 时整行
+    # 停用；botId / secret 由环境注入（生产由 yootun-im-bots 从 credentials 注
+    # 入，!!js 仅用于开发与服务器部署）；http 取 im 的隔离实例（与官方飞书行同
+    # 口径），媒体下载与 `satori:` 内部路由都走该实例。
+    - id: im-wecom
+      name: '@yootun/cordis-plugin-im-adapter-wecom'
+      disabled: !!js "!process.env.DSH_WECOM_BOT_ID"
+      inject: [im]
+      isolate: { http: im }
+      config:
+        botId: !!js process.env.DSH_WECOM_BOT_ID
+        secret: !!js process.env.DSH_WECOM_BOT_SECRET
 
 # Agent 面 MCP 的挂载自 P1 起由 `@yootun/dsh-managed-mcp` 承载（分册 08 §4）：
 # 插件按激活门禁动态挂载官方 dsh-mcp-client（yootun-agent），未激活零连接；

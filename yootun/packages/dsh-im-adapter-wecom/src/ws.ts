@@ -27,10 +27,12 @@ export class WecomWsClient extends WsClientBase<WecomBot> {
   /** Set while the displaced backoff runs; blocks core reconnects until the timer clears it. */
   private displaced = false
   private displacedTimer: ReturnType<typeof setTimeout> | undefined
-  /** Callback frames accepted but not yet admitted. */
-  private readonly queue: WecomCallbackFrame[] = []
+  /** Callback frames accepted but not yet admitted, with their wire size for the queue byte bound. */
+  private readonly queue: { frame: WecomCallbackFrame; bytes: number }[] = []
   private draining = false
   private warnedBackpressure = false
+  /** The intake retry timer; a singleton so a run of failed admissions cannot stack retries. */
+  private intakeTimer: ReturnType<typeof setTimeout> | undefined
 
   constructor(ctx: Context, bot: WecomBot) {
     super(ctx, bot, bot.config.ws)
@@ -52,6 +54,8 @@ export class WecomWsClient extends WsClientBase<WecomBot> {
     clearTimeout(this.displacedTimer)
     this.displacedTimer = undefined
     this.displaced = false
+    clearTimeout(this.intakeTimer)
+    this.intakeTimer = undefined
     this.queue.length = 0
     this.draining = false
     this.bot.api.detach()
@@ -122,7 +126,8 @@ export class WecomWsClient extends WsClientBase<WecomBot> {
         bot.ctx.logger.warn('wecom dropped a non-text frame (%s)', typeof data)
         return
       }
-      if (Buffer.byteLength(data) > config.ws.maxFrameBytes) {
+      const bytes = Buffer.byteLength(data)
+      if (bytes > config.ws.maxFrameBytes) {
         bot.ctx.logger.error('wecom dropped a frame beyond maxFrameBytes (%d)', config.ws.maxFrameBytes)
         return
       }
@@ -140,7 +145,7 @@ export class WecomWsClient extends WsClientBase<WecomBot> {
         this.markDisplaced()
         return
       }
-      this.enqueue(frame)
+      this.enqueue(frame, bytes, socket)
     }
 
     const cleanup = (): void => {
@@ -185,12 +190,25 @@ export class WecomWsClient extends WsClientBase<WecomBot> {
   /**
    * Accept one callback frame into the intake queue and keep the queue drained. Frames the platform never redelivers
    * wait in the queue, so a failed intake keeps its frame at the head and retries instead of dropping it (design
-   * §4.2/§10); beyond `ws.maxPendingEvents` the decode pauses with a warning and the connection stays open.
+   * §4.2/§10); beyond `ws.maxPendingEvents` the decode pauses with a warning and the connection stays open. When the
+   * queued bytes pass `ws.maxQueueBytes` the connection closes instead: the platform redelivers a dropped connection's
+   * callbacks by its own mechanism and the host deduplicates by `msgid`, so an unbounded queue must never trade
+   * process memory for frame safety.
    *
    * @param frame - one parsed callback frame.
+   * @param bytes - the wire size of the frame.
+   * @param socket - the connection the frame arrived on (closed on the queue-byte overflow).
    */
-  private enqueue(frame: WecomCallbackFrame): void {
-    this.queue.push(frame)
+  private enqueue(frame: WecomCallbackFrame, bytes: number, socket: WebSocket): void {
+    let queuedBytes = 0
+    for (const entry of this.queue) queuedBytes += entry.bytes
+    if (queuedBytes + bytes > this.bot.config.ws.maxQueueBytes) {
+      this.bot.ctx.logger.error('wecom intake queue holds %d bytes and the next frame of %d passes maxQueueBytes %d;'
+        + ' closing the connection so the platform redelivers', queuedBytes, bytes, this.bot.config.ws.maxQueueBytes)
+      socket.close(3000, 'intake queue overflow')
+      return
+    }
+    this.queue.push({ frame, bytes })
     const limit = this.bot.config.ws.maxPendingEvents
     if (this.queue.length > limit && !this.warnedBackpressure) {
       this.warnedBackpressure = true
@@ -200,22 +218,26 @@ export class WecomWsClient extends WsClientBase<WecomBot> {
     void this.drain()
   }
 
-  /** Admit queued callback frames one at a time; a failed intake keeps its frame and retries. */
+  /** Admit queued callback frames one at a time; a failed intake keeps its frame and retries on one tracked timer. */
   private async drain(): Promise<void> {
     if (this.draining) return
     this.draining = true
     try {
       while (this.queue.length > 0) {
-        const frame = this.queue[0]
-        if (frame === undefined) break
-        const sessions = await this.bot.decodeEvent(frame)
+        const entry = this.queue[0]
+        if (entry === undefined) break
+        const sessions = await this.bot.decodeEvent(entry.frame)
         this.queue.shift()
         this.warnedBackpressure = false
         for (const session of sessions) await this.bot.receive(session)
       }
     } catch (error) {
       this.bot.ctx.logger.error('wecom callback was not admitted; keeping it for retry: %s', error)
-      setTimeout(() => void this.drain(), this.bot.config.ws.retryInterval)
+      clearTimeout(this.intakeTimer)
+      this.intakeTimer = setTimeout(() => {
+        this.intakeTimer = undefined
+        void this.drain()
+      }, this.bot.config.ws.retryInterval)
     } finally {
       this.draining = false
     }

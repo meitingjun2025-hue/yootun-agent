@@ -1,7 +1,7 @@
 /**
  * `@yootun/cordis-plugin-im-adapter-wecom` — 企业微信智能机器人 Satori 适配器。
- * 默认导出 {@link WecomBot}；M0 另导出 config / api / reqid / ws / modes。
- * decode / errors / send / stream / prepare 五个模块随 M2 落地后并入再导出。
+ * 默认导出 {@link WecomBot}；另导出 config / api / reqid / ws / decode /
+ * errors / send / stream / prepare / modes 十个模块。
  * @module @yootun/cordis-plugin-im-adapter-wecom
  */
 import { WecomBot } from './bot.ts'
@@ -19,7 +19,26 @@ export {
 } from './api.ts'
 export { reqid } from './reqid.ts'
 export { WecomWsClient } from './ws.ts'
+export { decodeEvent } from './decode.ts'
 export {
-  createWecomModes,
-  type WecomModeId, type WecomModeTypes, type WecomModes,
+  classify, classifyReceipt, kindOfReceipt, WECOM_RATE_LIMIT, WECOM_STREAM_EXPIRED,
+} from './errors.ts'
+export {
+  SendGate, asPayload, deletePart, editPayload, passiveReferrer, readWecomReferrer, sendPayload, streamStateOf,
+  CARD_UPDATE_WINDOW_MS, CONTINUATION_HINT,
+  type WecomPayload, type WecomReferrer, type WecomStreamState,
+} from './send.ts'
+export { createWecomStreamDriver, markdownContentOf } from './stream.ts'
+export {
+  decryptWecomMedia, registerMedia, serveMediaResource, mediaUrlOf, sizeLimitOf, uploadResource, uploadTypeOf,
+  WECOM_CHUNK_BYTES, WECOM_FILE_LIMIT, WECOM_FILE_MIN, WECOM_IMAGE_LIMIT, WECOM_MEDIA_LIFETIME_MS,
+  WECOM_MEDIA_TTL_MS, WECOM_VIDEO_LIMIT, WECOM_VOICE_LIMIT,
+  type WecomMediaAsset, type WecomUploadType,
+} from './prepare.ts'
+export {
+  createWecomModes, createWecomMarkdownMode, createWecomCardMode, cardButtonStyle, serializeCard,
+  escapeWecomMd, escapeBlockStart,
+  WECOM_MARKDOWN_BYTES, WECOM_CARD_TITLE_CHARS, WECOM_CARD_DESC_CHARS, WECOM_CARD_BUTTONS_ROW,
+  WECOM_CARD_TASK_ID_PATTERN,
+  type WecomModeId, type WecomModes,
 } from './modes/index.ts'
