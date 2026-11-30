@@ -13,7 +13,7 @@
  */
 import { useCallback, useRef, type ReactNode } from 'react'
 import { SegmentedTabs, Toast, type SegmentedTab } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { ReportPage, en as reportEn, zh as reportZh, type ReportAccountColumn, type ReportLocaleKey, type ReportWork, type ReportWorkLayout } from '@yootun/dsh-client-report'
+import { ReportPage, en as reportEn, zh as reportZh, formatDate, type ReportAccountColumn, type ReportLocaleKey, type ReportWork, type ReportWorkLayout } from '@yootun/dsh-client-report'
 import { DataState, KitLocaleProvider, PluginHeader, PluginPageShell } from '@yootun/dsh-client-ui-kit'
 import css from './workbench.module.css'
 import { hostAction } from './api.ts'
@@ -140,8 +140,10 @@ function noteTypeLabel(noteType: unknown, t: Translate): string | null {
  */
 function renderWorkExtra(work: ReportWork, t: Translate): ReactNode {
   const badge = noteTypeLabel(work.extra.noteType, t)
+  // 发布日期按包口径格式化（UTC+8 YYYY-MM-DD，同 generatedAt 展示）再插值，
+  // 不把 UTC ISO 原串直出到页面。
   const publishTime = typeof work.extra.publishTime === 'string' && work.extra.publishTime.trim() !== ''
-    ? t('report.extra.publishTime', { time: work.extra.publishTime })
+    ? t('report.extra.publishTime', { date: formatDate(work.extra.publishTime) })
     : null
   const singleSnapshot = work.extra.singleSnapshot === true ? t('report.extra.singleSnapshot') : null
   const rows = [badge, publishTime, singleSnapshot].filter((text): text is string => text !== null)

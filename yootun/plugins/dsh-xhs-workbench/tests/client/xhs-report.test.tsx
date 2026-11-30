@@ -147,9 +147,11 @@ describe('T9 报表 tab 与注入值', () => {
     expect(card.querySelectorAll('dl dt')).toHaveLength(4)
     expect(card.textContent).toContain(t('col.impDelta'))
     expect(card.textContent).toContain('7.5s')
-    // 扩展区：徽标 + 发布日期 + 单快照标注（en 口径）。
+    // 扩展区：徽标 + 发布日期 + 单快照标注（en 口径）。发布日期按 UTC+8
+    // 格式化为 YYYY-MM-DD（2026-11-24T10:00:00Z → 11-24），ISO 原串不直出。
     expect(card.textContent).toContain(t('col.type.video'))
-    expect(card.textContent).toContain(t('report.extra.publishTime', { time: '2026-11-24T10:00:00Z' }))
+    expect(card.textContent).toContain('Published 2026-11-24')
+    expect(card.textContent).not.toContain('T10:00:00Z')
     expect(card.textContent).toContain(en['report.extra.singleSnapshot'])
   })
 

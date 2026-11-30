@@ -636,7 +636,7 @@ export const zh = {
   'col.impDelta': '曝光增量',
   'col.viewDelta': '观看增量',
   'col.avgViewDuration': '平均观看时长',
-  'report.extra.publishTime': '发布 {time}',
+  'report.extra.publishTime': '发布 {date}',
   'report.extra.singleSnapshot': '增量 = 单快照累计值',
   ...REPORT_REASONS_ZH,
 } as const
@@ -1259,7 +1259,7 @@ export const en: Record<keyof typeof zh, string> = {
   'col.impDelta': 'Impression growth',
   'col.viewDelta': 'View growth',
   'col.avgViewDuration': 'Avg. view duration',
-  'report.extra.publishTime': 'Published {time}',
+  'report.extra.publishTime': 'Published {date}',
   'report.extra.singleSnapshot': 'Increment = single-snapshot cumulative value',
   ...REPORT_REASONS_EN,
 }
