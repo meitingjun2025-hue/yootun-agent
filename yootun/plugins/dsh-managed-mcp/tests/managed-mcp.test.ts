@@ -295,6 +295,10 @@ test('已分类 Agent 工具无重复、全有归类，Catalog 与 Workbench 名
   assert.equal(classifyAgentTool('yootun_business_tools_search'), 'unknown')
   assert.equal(classifyAgentTool('yootun_xhs_creative_task_start'), 'task-write')
   assert.equal(classifyAgentTool('yootun_wx_accounts_list'), 'read')
+  // 小红书 AI 报表两个只读工具（xhs-report-client §2.6）免审批直达。
+  assert.equal(classifyAgentTool('yootun_xhs_reports_list'), 'read')
+  assert.equal(classifyAgentTool('yootun_xhs_report_get'), 'read')
+  assert.equal(classifyAgentTool('yootun_xhs_report_regenerate'), 'unknown')
   // 抖音发布排期（分册 08 §4.3）：list 只读，row 写是同步幂等写，单列一类、同样按 ask。
   assert.equal(classifyAgentTool('yootun_douyin_publish_schedule_list'), 'read')
   assert.equal(classifyAgentTool('yootun_douyin_publish_schedule_row_create'), 'schedule-write')

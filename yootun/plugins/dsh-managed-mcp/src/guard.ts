@@ -37,6 +37,8 @@ const READ_TOOLS: ReadonlySet<string> = new Set([
   'yootun_xhs_hotboard_note_detail_get',
   'yootun_xhs_hotboard_keywords_list',
   'yootun_xhs_hotboard_run_get',
+  'yootun_xhs_reports_list',
+  'yootun_xhs_report_get',
   // 抖音（含发布排期 list）
   'yootun_douyin_accounts_list',
   'yootun_douyin_works_list',
