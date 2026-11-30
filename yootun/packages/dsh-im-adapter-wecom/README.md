@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-One instance per configured bot turns the WeCom smart-bot long-connection gateway into a Satori bot: bot id `wecom:<botId>`, `selfId` equal to the platform `botId`. The client subscribes once per connection, heartbeats on a timer, correlates every outbound command receipt by `req_id`, backoffs when another deployment takes the connection (`disconnected_event`), and hands callback frames to the decoder under a bounded intake queue. A platform-refused subscription (`errcode` non-0) is fatal and stops reconnects; timeouts and transport errors are retryable and reconnect through the core retry budget. A plaintext `wsUrl` fails at load unless `allowInsecureWs` opens it.
+One instance per configured bot turns the WeCom smart-bot long-connection gateway into a Satori bot: bot id `wecom:<botId>`, `selfId` equal to the platform `botId`. The client subscribes once per connection, heartbeats on a timer, correlates every outbound command receipt by `req_id`, backoffs when another deployment takes the connection (`disconnected_event`), and hands callback frames to the decoder through an intake queue that warns past `ws.maxPendingEvents` and keeps the connection open (a hard queue bound lands in M2). A platform-refused subscription (`errcode` non-0) is fatal and stops reconnects; timeouts and transport errors are retryable and reconnect through the core retry budget. A plaintext `wsUrl` fails at load unless `allowInsecureWs` opens it.
 
 ## Status
 

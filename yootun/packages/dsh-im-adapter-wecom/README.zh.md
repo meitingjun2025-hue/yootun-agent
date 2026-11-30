@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-每个配置的机器人一个实例，把企业微信智能机器人长连接网关变成一个 Satori bot：bot id 为 `wecom:<botId>`，`selfId` 等于平台 `botId`。客户端每次连接只订阅一次，按定时器心跳，出站命令回执按 `req_id` 关联，被另一部署接管（`disconnected_event`）后按退避重连，回调帧在有界 intake 队列下交给解码器。平台实际回执非 0 `errcode` 的订阅拒绝是 fatal，停止重连；超时与传输错误是 retryable，按内核重试预算重连。明文 `wsUrl` 在加载期失败，除非 `allowInsecureWs` 显式放开。
+每个配置的机器人一个实例，把企业微信智能机器人长连接网关变成一个 Satori bot：bot id 为 `wecom:<botId>`，`selfId` 等于平台 `botId`。客户端每次连接只订阅一次，按定时器心跳，出站命令回执按 `req_id` 关联，被另一部署接管（`disconnected_event`）后按退避重连，回调帧经 intake 队列交给解码器，队列超过 `ws.maxPendingEvents` 时告警并保持连接（硬上限随 M2 落地）。平台实际回执非 0 `errcode` 的订阅拒绝是 fatal，停止重连；超时与传输错误是 retryable，按内核重试预算重连。明文 `wsUrl` 在加载期失败，除非 `allowInsecureWs` 显式放开。
 
 ## 当前阶段
 
