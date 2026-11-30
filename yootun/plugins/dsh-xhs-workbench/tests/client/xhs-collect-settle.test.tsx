@@ -144,6 +144,35 @@ describe('采集终态收敛（lastCollect 投影 → 摘要行与右栏失效�
     expect(screen.queryByRole('button', { name: en['collect.cancel'] })).toBeNull()
   })
 
+  it('collect.start 同步直返 cancelled：通知条为取消文案而非失败文案，摘要行不出现', async () => {
+    // 同步终态分支在真实 Host 不可达（恒先回 running）；本用例锁该分支与轮询
+    // 收敛（settleCollectTerminal）的 cancelled 同口径：取消是终态而非失败。
+    apiMock.hostAction.mockImplementation(async (action: string, args?: Record<string, unknown>) => {
+      if (action === 'browser.status') return { status: 'ready', chromeAvailable: true, driverAvailable: true, platform: 'linux' }
+      if (action === 'accounts.list') return { status: 'ready', accounts: [ACCOUNT_A] }
+      if (action === 'works.list') return { status: 'ready', accountId: 'acc-a', works: [], total: 0, limit: 10, offset: 0, summary: null }
+      if (action === 'collect.start') {
+        return { status: 'started', collectId: 'col-sync-cancelled', collect: { collectId: 'col-sync-cancelled', accountId: args?.accountId, collectStatus: 'cancelled', pagesDone: 1, notesTotal: 2, truncated: false, error: null } }
+      }
+      // 挂载恢复查询（只有 accountId）：不恢复运行中的 run。
+      if (action === 'collect.status') return { status: 'ready', collect: null }
+      throw new Error(`unexpected action ${action}`)
+    })
+    render(<WorkbenchPage t={t} locale={locale} />)
+    await flush()
+    await flush()
+    fireEvent.click(screen.getAllByRole('button', { name: en['sidebar.collect'] })[0] as HTMLButtonElement)
+    await flush()
+    await flush()
+    // 同步 cancelled：warning 取消文案（非失败文案）；summaryOf 不认 cancelled，摘要行不渲染。
+    expect(screen.getByText(en['collect.cancelled'])).not.toBeNull()
+    expect(screen.queryByText(en['accounts.collectFailed'])).toBeNull()
+    expect(screen.queryByText(en['sidebar.collectSummary.failed'])).toBeNull()
+    expect(screen.queryByText(t('sidebar.collectSummary.partial', { works: 7 }))).toBeNull()
+    expect(screen.queryByText(t('sidebar.collectSummary.completed', { works: 7 }))).toBeNull()
+    expect(screen.queryByRole('button', { name: en['collect.cancel'] })).toBeNull()
+  })
+
   it('running → 轮询收敛 failed：失败摘要行显示，works.list 不失效重载', async () => {
     mockCollectFlow('col-fail', { collectStatus: 'failed', error: 'COLLECT_FAILED', result: null })
     render(<WorkbenchPage t={t} locale={locale} />)
