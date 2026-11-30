@@ -414,18 +414,17 @@ describe('OverviewPage（渲染与筛选）', () => {
   })
 })
 
-describe('WorkbenchPage 五 tab（账号总览接入后只剩 report 禁用）', () => {
-  it('账号总览 tab 可切换：点击渲染 OverviewPage；report 点击不切换且置灰', async () => {
+describe('WorkbenchPage 五 tab（总览与报表均已接入，全部可用）', () => {
+  it('账号总览 tab 可切换：点击渲染 OverviewPage；报表 tab 同样已启用（无置灰提示）', async () => {
     mockOverview(OVERVIEW_RESPONSE)
     render(<WorkbenchPage t={t} locale={locale} />)
     const navTabs = screen.getAllByRole('tab').filter(tab => tab.closest('[role="tablist"]')?.getAttribute('aria-label') === en.panel)
     expect(navTabs.map(tab => tab.textContent)).toEqual([
       en['tab.works'], en['tab.overview'], en['tab.rewrite'], en['tab.hotboard'], en['tab.report'],
     ])
+    // 五 tab 全部可用：任何 tab 的 label 内都没有置灰提示（span[title]）。
     const reportTab = screen.getByRole('tab', { name: en['tab.report'] })
-    expect(reportTab.querySelector('span[title]')?.getAttribute('title')).toBe(en['tab.report.disabledHint'])
-    fireEvent.click(reportTab)
-    expect(reportTab.getAttribute('aria-selected')).toBe('false')
+    expect(reportTab.querySelector('span[title]')).toBeNull()
     fireEvent.click(screen.getByRole('tab', { name: en['tab.overview'] }))
     await waitFor(() => expect(screen.getByRole('tab', { name: en['tab.overview'] }).getAttribute('aria-selected')).toBe('true'))
     await waitFor(() => expect(screen.getByText(en['overview.section.accounts'])).not.toBeNull())

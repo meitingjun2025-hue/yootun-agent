@@ -279,17 +279,15 @@ describe('WorkbenchPage 五 tab 导航（xhs-work-list §2.7）', () => {
     await waitFor(() => expect(screen.getByText('标题一')).not.toBeNull())
   })
 
-  it('report 禁用占位：点击不切换、保持置灰 title 提示', () => {
+  it('报表 tab 已启用：点击切换选中，五 tab 均无置灰提示（总览/报表两占位已接入解禁）', () => {
     mockHost()
     render(<WorkbenchPage t={t} locale={locale} />)
     const reportTab = screen.getByRole('tab', { name: en['tab.report'] })
     expect(reportTab.getAttribute('aria-selected')).toBe('false')
     fireEvent.click(reportTab)
-    expect(reportTab.getAttribute('aria-selected')).toBe('false')
-    // 面板未切换：账号作品页元素仍在；置灰提示在 label 内 span 的 title 上。
-    expect(screen.getByRole('button', { name: en['accounts.add'] })).not.toBeNull()
-    expect(reportTab.querySelector('span[title]')?.getAttribute('title')).toBe(en['tab.report.disabledHint'])
-    // 账号总览 tab 无置灰提示（本单已启用）。
+    expect(reportTab.getAttribute('aria-selected')).toBe('true')
+    // 五 tab 全部可用：任何 tab 的 label 内都没有置灰提示（span[title]）。
+    expect(reportTab.querySelector('span[title]')).toBeNull()
     expect(screen.getByRole('tab', { name: en['tab.overview'] }).querySelector('span[title]')).toBeNull()
   })
 })
