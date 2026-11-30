@@ -12,7 +12,7 @@
 - 仓库已执行 `pnpm run build:artifacts`；若新增或修改了被其他包引用的源码，用 `pnpm run build:artifacts` 增量重建后再跑测试。
 - 每个新包：`package.json` 遵照 `yootun/plugins/dsh-managed-mcp/package.json` 的字段与脚本（`build` = `tsc -p tsconfig.json && tsdown`，`test` = `node --test tests/*.test.ts`），`tsconfig.json` 继承 `../../../tsconfig.base.json` 并列出 `references`，`tsdown.config.ts` 参照同包；`@yootun` 包版本 `0.2.2-rc.5`。
 - 完成定义里的命令必须真实运行并通过；无法通过的项在交付报告里写明原因与已尝试的办法，不得改测试、放宽断言或跳过用例来凑绿。
-- 提交信息前缀 `feat(yootun): IM M<n> <摘要>` 或 `test(yootun): IM M<n> …` / `docs(yootun): IM M<n> …`；一个工单一到三个提交。
+- 提交节奏：每个工单结束都必须有对应提交。实施智能体完成实现后提交一到三个，前缀 `feat(yootun): IM M<n> <摘要>`（测试与文档可用 `test(yootun): IM M<n> …` / `docs(yootun): IM M<n> …`）；验收不通过时，修复轮次的提交前缀 `fix(yootun): IM M<n> <摘要>`；验收通过后由验收人提交验收记录，前缀 `docs(yootun): IM M<n> 验收记录`，内容为实施单第 4 节该阶段的状态与 5.3 该阶段的一行。分支历史上每个阶段对应一组可识别的提交，阶段以验收记录提交为完成标志，之后才派发下一工单。
 - 交付报告固定四段：改动清单（文件路径）、已运行命令与结果、与设计规格的偏差及原因、遗留问题。
 
 ## M0 脚手架与门禁基线
