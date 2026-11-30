@@ -138,7 +138,15 @@ export function useXhsWorkbenchPage(props: WorkbenchPageProps) {
       void flows.pollBatch().then(view => {
         if (view === null) return
         flows.batch.beginPolling(view)
-        if (view.status !== null && view.status !== 'running') {
+        if (view.status === null) {
+          // Host 进程重启后 collectAll.status 返回空投影（status null）：批次已
+          // 无从观察，停表并解除入口锁定；面板随空投影清空（与挂载恢复对非
+          // running 批次的丢弃口径一致）。
+          stopBatchPolling()
+          accountsMachine.setBatchRunningHint(false)
+          return
+        }
+        if (view.status !== 'running') {
           stopBatchPolling()
           settleBatchFinished(view)
         }
@@ -146,7 +154,7 @@ export function useXhsWorkbenchPage(props: WorkbenchPageProps) {
     }
     void tick()
     batchPollRef.current = setInterval(tick, BATCH_POLL_MS)
-  }, [flows, settleBatchFinished])
+  }, [accountsMachine, flows, settleBatchFinished])
   /** 点「采集全部」：machine 单飞 + 乐观运行态；启动失败（collect_busy /
    * no_eligible_account）走左栏通知条（与单账号采集启动失败同位）。 */
   const startBatch = (): void => {

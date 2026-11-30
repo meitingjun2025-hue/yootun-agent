@@ -3,8 +3,8 @@
  * 全字段 / 缺字段兜底、batchReasonKey 全原因、批量面板（运行中进度 / 终态汇总
  * / 未完成清单 / 熔断提示 / 取消按钮）、挂载恢复（batchRunning →
  * collectAll.status → 轮询；恢复失败解除入口锁定）、批次运行中账号卡入口禁用
- * 与终态收敛（账号列表刷新 + 作品缓存失效重载）。fake timers 手动推进轮询，
- * 不依赖真实时钟与执行顺序。
+ * 与终态收敛（账号列表刷新 + 作品缓存失效重载）、Host 重启后的空投影停表与
+ * 入口解锁。fake timers 手动推进轮询，不依赖真实时钟与执行顺序。
  */
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -208,6 +208,39 @@ describe('批量采集面板与挂载恢复', () => {
     expect(collectAll.disabled).toBe(false)
     const cardCollect = screen.getAllByRole('button', { name: t('sidebar.collect') })[0] as HTMLButtonElement
     expect(cardCollect.disabled).toBe(false)
+  })
+
+  it('批次运行中 Host 重启：collectAll.status 返回空投影 → 停表不再轮询并解除入口锁定', async () => {
+    // 恢复查询与恢复后的立即 tick 都给运行中投影，setInterval 下一拍返回空投影
+    // （status null，缺字段兜底）。
+    const batchStatuses: Array<Record<string, unknown>> = [RUNNING_BATCH, RUNNING_BATCH, {}]
+    apiMock.hostAction.mockImplementation(async (action: string) => {
+      if (action === 'browser.status') return { status: 'ready', chromeAvailable: true, driverAvailable: true, platform: 'linux' }
+      if (action === 'accounts.list') return { status: 'ready', accounts: [ACCOUNT_A, ACCOUNT_B] }
+      if (action === 'works.list') return { status: 'ready', accountId: 'acc-a', works: [], total: 0, limit: 10, offset: 0, summary: null }
+      if (action === 'collect.running') return { status: 'ready', runningAccountIds: [], batchRunning: true }
+      if (action === 'collect.status') return { status: 'ready', collect: null }
+      if (action === 'collectAll.status') return { status: 'ready', batch: batchStatuses.shift() ?? {} }
+      throw new Error(`unexpected action ${action}`)
+    })
+    render(<WorkbenchPage t={t} locale={locale} />)
+    await flush()
+    await flush()
+    // 运行中面板出现，入口禁用。
+    expect(screen.getByText(t('batch.progress.checking', { index: 0, total: 2 }))).not.toBeNull()
+    expect((screen.getByRole('button', { name: t('accounts.collectAllRunning') }) as HTMLButtonElement).disabled).toBe(true)
+    // 下一拍返回空投影：面板清空（运行中进度行消失），停表（此后不再轮询），
+    // 入口解锁（采集全部恢复可点）。
+    const statusCallsAtEmpty = callsOf('collectAll.status')
+    await advancePollCycle()
+    await flush()
+    expect(callsOf('collectAll.status')).toBe(statusCallsAtEmpty + 1)
+    expect(screen.queryByText(t('batch.progress.checking', { index: 0, total: 2 }))).toBeNull()
+    const collectAll = screen.getByRole('button', { name: t('accounts.collectAll') }) as HTMLButtonElement
+    expect(collectAll.disabled).toBe(false)
+    await advancePollCycle()
+    await flush()
+    expect(callsOf('collectAll.status')).toBe(statusCallsAtEmpty + 1)
   })
 
   it('点击取消：运行中面板的取消按钮调 collectAll.cancel', async () => {
