@@ -14,6 +14,8 @@ export interface ImSectionProps {
   platformName(id: string): string
   /** 平台绑定指引（`platform.<id>.hint` 词条；目录外平台为空串）。 */
   platformHint(id: string): string
+  /** 绑定表单主键字段标签（`field.<key>` 词条；目录外键回落原始键）。 */
+  fieldLabel(key: string): string
   /** 状态轮询器（组件卸载时释放）。 */
   status: ImStatusPoller
   /** 提交绑定（写路由）；false 表示失败。 */
@@ -137,7 +139,7 @@ export function ImSection(props: ImSectionProps): ReactNode {
       </div>
       {selected?.fields.map(field => (
         <div key={field.key} className={css.field}>
-          <label htmlFor={`${formId}-${field.key}`}>{field.secret ? t('secret') : field.key}</label>
+          <label htmlFor={`${formId}-${field.key}`}>{field.secret ? t('secret') : props.fieldLabel(field.key)}</label>
           <Input
             id={`${formId}-${field.key}`}
             type={field.secret ? 'password' : 'text'}

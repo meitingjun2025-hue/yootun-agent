@@ -33,7 +33,8 @@
   },
   "dependencies": {
     "@deepseek-ai/cordis-plugin-im-markdown": "workspace:~",
-    "@deepseek-ai/schemastery": "workspace:~"
+    "@deepseek-ai/schemastery": "workspace:~",
+    "@yootun/dsh-im-kit": "workspace:*"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",

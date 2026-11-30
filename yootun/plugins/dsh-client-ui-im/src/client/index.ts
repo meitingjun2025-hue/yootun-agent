@@ -30,6 +30,8 @@ export function apply(ctx: ClientContext): void {
   const raw: Translate = ctx.locale.bind(NS as string)
   const platformName = (id: string): string => raw(`platform.${id}`)
   const platformHint = (id: string): string => raw(`platform.${id}.hint`)
+  // 绑定表单的主键字段标签按 `field.<key>` 词条取词；目录外键回落原始键。
+  const fieldLabel = (key: string): string => raw(`field.${key}`)
   ctx.effect(
     () => ctx.slots.inject('settings.section', () => ctx.slots.register({
       name: 'settings.section',
@@ -41,6 +43,7 @@ export function apply(ctx: ClientContext): void {
         t,
         platformName,
         platformHint,
+        fieldLabel,
         status: createImStatusPoller({ visibility: documentVisibility() }),
         bind: async (input: BindingInput): Promise<boolean> => await bindBot(input).catch(() => false),
         unbind: async (id: string): Promise<boolean> => await unbindBot(id).catch(() => false),

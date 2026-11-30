@@ -143,26 +143,57 @@ function pickComposition(value: Partial<BotComposition>): Partial<BotComposition
 }
 
 /**
- * The deployable defaults of a record's hosted-session composition (README 记载）。
- * Resolved per call so a `$DSH_HOME` override set after module load still applies.
- * @returns the default composition.
+ * The deployable composition defaults a record's absent fields fill from
+ * (deployment-varying values, carried by the plugin `Config`). `cwd` stays
+ * optional: absent it resolves to the IM workspace directory per call.
  */
-export function defaultComposition(): BotComposition {
+export interface CompositionDefaults {
+  /** Default agent preset of the hosted session. */
+  agentPreset: string
+  /** Default model provider route. */
+  provider: string
+  /** Default model id. */
+  model: string
+  /** Default working directory of hosted sessions; absent resolves per call to {@link defaultWorkspaceDir}. */
+  cwd?: string | undefined
+}
+
+/**
+ * The default hosted-session working directory: the IM state directory's
+ * `workspace` subdirectory (`$DSH_HOME/yootun/im/workspace`) — hosted sessions
+ * never default to the DSH home root, where tool calls would reach the host's
+ * own state. Resolved per call so a `$DSH_HOME` override set after module load
+ * still applies.
+ * @param env - environment mapping (test injection); defaults to `process.env`.
+ * @returns the absolute directory.
+ */
+export function defaultWorkspaceDir(env: NodeJS.ProcessEnv = process.env): string {
+  return join(imHomeDir(env), 'workspace')
+}
+
+/**
+ * The deployable defaults of a hosted-session composition, filled from the
+ * deployment's defaults (README 记载）。
+ * @param defaults - the composition defaults the deployment configured.
+ * @returns the full default composition.
+ */
+export function defaultComposition(defaults: CompositionDefaults): BotComposition {
   return {
-    agentPreset: 'standard',
-    provider: 'yootun',
-    model: 'deepseek-v4-flash',
-    cwd: resolveDshHome(),
+    agentPreset: defaults.agentPreset,
+    provider: defaults.provider,
+    model: defaults.model,
+    cwd: defaults.cwd ?? defaultWorkspaceDir(),
   }
 }
 
 /**
- * One record's composition with deployable defaults filled for absent fields.
+ * One record's composition with the deployment defaults filled for absent fields.
  * @param record - the registry record.
+ * @param defaults - the composition defaults the deployment configured.
  * @returns the full composition.
  */
-export function compositionOf(record: BotRecord): BotComposition {
-  return { ...defaultComposition(), ...record.composition }
+export function compositionOf(record: BotRecord, defaults: CompositionDefaults): BotComposition {
+  return { ...defaultComposition(defaults), ...record.composition }
 }
 
 /**

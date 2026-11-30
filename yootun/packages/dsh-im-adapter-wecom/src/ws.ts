@@ -8,6 +8,7 @@
  */
 import { type Context, PlatformError, Status, type WebSocket, WsClientBase } from '@deepseek-ai/cordis-plugin-im-core'
 import {} from '@deepseek-ai/cordis-plugin-http'
+import { IM_DISPLACED_ERROR_CODE } from '@yootun/dsh-im-kit'
 import type { WecomCallbackFrame, WecomReceipt } from './api.ts'
 import { parseFrame } from './api.ts'
 import type { WecomBot } from './bot.ts'
@@ -298,7 +299,11 @@ export class WecomWsClient extends WsClientBase<WecomBot> {
   private markDisplaced(): void {
     if (this.displaced) return
     this.displaced = true
-    const error = new PlatformError('fatal', 'wecom: the long connection was taken over by another deployment (disconnected_event)')
+    // 结构化标记：宿主的状态投影按 IM_DISPLACED_ERROR_CODE 识别被接管（kit 的私有
+    // 约定），消息文本只进日志与状态展示，不参与识别。
+    const error = new PlatformError('fatal', 'wecom: the long connection was taken over by another deployment (disconnected_event)', {
+      code: IM_DISPLACED_ERROR_CODE,
+    })
     this.bot.offline(error)
     this.bot.ctx.logger.error('wecom long connection displaced; reconnecting in %d ms', this.bot.config.ws.displacedBackoffMs)
     this.displacedTimer = setTimeout(() => {

@@ -25,6 +25,9 @@
     },
     {
       "path": "../../../vendor/im/element"
+    },
+    {
+      "path": "../../packages/dsh-im-kit"
     }
   ]
 }

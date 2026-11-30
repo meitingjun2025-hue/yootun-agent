@@ -23,6 +23,13 @@ export interface CatalogEntry {
   config(bot: BotRecord, secret: string): Record<string, unknown>
   /** Binding-form fields of the upsert body, principal first, secret last. */
   fields: ImPlatformCatalogEntry['fields']
+  /**
+   * The env name the patch's static adapter row takes its principal from; load
+   * time warns when a static row and a registry binding address the same bot
+   * (the two connections kick each other offline). Absent where no static row
+   * reads an env value.
+   */
+  envKey?: string
 }
 
 /** 平台 id → 目录条目；表键即状态路由 `platforms[].id` 的取值域。 */
@@ -40,6 +47,7 @@ export const catalog: Record<string, CatalogEntry> = {
       { key: 'appId', secret: false },
       { key: 'secret', secret: true },
     ],
+    envKey: 'DSH_FEISHU_APP_ID',
   },
   wecom: {
     impl: WecomBot,
@@ -48,6 +56,7 @@ export const catalog: Record<string, CatalogEntry> = {
       { key: 'botId', secret: false },
       { key: 'secret', secret: true },
     ],
+    envKey: 'DSH_WECOM_BOT_ID',
   },
 }
 

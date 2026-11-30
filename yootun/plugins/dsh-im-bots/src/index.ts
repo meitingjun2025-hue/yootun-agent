@@ -11,6 +11,7 @@
  * @module @yootun/dsh-im-bots
  */
 import type { Context } from '@deepseek-ai/cordis'
+import { mkdirSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { Session } from '@deepseek-ai/cordis-plugin-im-core'
@@ -20,9 +21,9 @@ import type { ImBotState, ImStatusResponse } from '@yootun/dsh-im-kit'
 import type { ImRuleProvider, RouterRule } from '@yootun/dsh-im-router'
 import { catalog, catalogPlatforms } from './catalog.ts'
 import {
-  clearLatchedState, compositionOf, imHomeDir, latchState, mutateRegistry, newBotId, principalOf,
-  readRegistry, readRegistrySync, readState, secretRefOf, statePath,
-  type BotRecord, type LatchedState, type RegistryFile, type StateFile,
+  clearLatchedState, compositionOf, defaultWorkspaceDir, imHomeDir, latchState, mutateRegistry, newBotId,
+  principalOf, readRegistry, readRegistrySync, readState, secretRefOf, statePath,
+  type BotRecord, type CompositionDefaults, type LatchedState, type RegistryFile, type StateFile,
 } from './registry.ts'
 import {
   IM_BOTS_DELETE_PATH, IM_BOTS_PATH, IM_STATUS_PATH,
@@ -38,12 +39,28 @@ export const name = 'yootun-im-bots'
 /** Host services required before the registry mounts (the credential seam included). */
 export const inject = ['im', 'credentials']
 
-/** Registry plugin configuration; every deployment-varying value lives in the registry file. */
+/**
+ * Registry plugin configuration. Binding values live in the registry file; the
+ * config carries only the deployment-varying composition defaults the rules
+ * fill for records without their own overrides.
+ */
 export interface Config {
-
+  /** Default agent preset of a hosted session composition. */
+  defaultAgentPreset: string
+  /** Default model provider route of a hosted session composition. */
+  defaultProvider: string
+  /** Default model id of a hosted session composition. */
+  defaultModel: string
+  /** Default working directory of hosted sessions; absent resolves per call to the IM workspace directory (created at load). */
+  defaultCwd?: string
 }
 
-export const Config = z.object({}).description('IM 机器人注册表设置；部署值一律在注册表文件里。')
+export const Config = z.object({
+  defaultAgentPreset: z.string().default('standard').description('托管会话组合的默认 agent preset（注册表覆写优先）。'),
+  defaultProvider: z.string().default('yootun').description('托管会话组合的默认模型提供方（注册表覆写优先）。'),
+  defaultModel: z.string().default('deepseek-v4-flash').description('托管会话组合的默认模型 id（注册表覆写优先）。'),
+  defaultCwd: z.string().description('托管会话的默认工作目录；缺省按调用解析为 $DSH_HOME/yootun/im/workspace（加载期自动创建）。配置了本字段的部署自负目录创建。'),
+}).description('IM 机器人注册表设置；绑定值在注册表文件里，这里只承载组合默认值。')
 
 /** One live runtime entry: the registry record plus its mount and connection state. */
 interface BotRuntime {
@@ -68,16 +85,29 @@ function isLatched(state: ImBotState): state is 'displaced' | 'fatal' {
 
 /**
  * Mount the bot registry: load the registry file (a corrupt file fails the
- * plugin load), dynamically mount every enabled bot, publish the rule provider
- * and register the three same-origin routes on the webServer whenever it is
- * available.
+ * plugin load), create the default hosted-session workspace (an explicit
+ * `defaultCwd` is the deployment's own responsibility), dynamically mount
+ * every enabled bot, publish the rule provider and register the three
+ * same-origin routes on the webServer whenever it is available.
  * @param ctx - host plugin context.
- * @param _config - loader-provided config (intentionally empty).
+ * @param config - loader-validated config (the composition defaults).
  */
-export function apply(ctx: Context, _config: Config): void {
+export function apply(ctx: Context, config: Config): void {
   const dir = imHomeDir()
   // 加载期同步读：注册表损坏或版本不符直接让插件加载失败（misconfiguration fails loud）。
   const registry = readRegistrySync(dir)
+  // 组合默认值（部署参数）：cwd 缺省按调用解析为 IM 工作区目录，不在模块加载期读 env。
+  const defaults: CompositionDefaults = {
+    agentPreset: config.defaultAgentPreset,
+    provider: config.defaultProvider,
+    model: config.defaultModel,
+    ...(config.defaultCwd !== undefined ? { cwd: config.defaultCwd } : {}),
+  }
+  // 默认工作目录属宿主托管状态：加载期创建（0700）。配置了 defaultCwd 的部署自负
+  // 其责——目录缺失时宿主会话创建失败 → 路由失败回复带原因（既有行为）。
+  if (config.defaultCwd === undefined) {
+    mkdirSync(defaultWorkspaceDir(), { recursive: true, mode: 0o700 })
+  }
   const runtimes = new Map<string, BotRuntime>()
   let latch: StateFile = { schemaVersion: 1, bots: {} }
   let disposing = false
@@ -88,13 +118,75 @@ export function apply(ctx: Context, _config: Config): void {
     runtimes.set(record.id, { record, state: record.enabled ? 'connecting' : 'offline' })
   }
 
+  // 静态 env 行与动态挂载互斥的误配提示：patch 的静态适配器行与注册表绑定同指
+  // 一个 bot 时，两条平台连接会互相踢线（displaced 往复）。只提示，不阻止——
+  // 静态行归属运维 patch，注册表归属设置页。
+  for (const record of registry.bots) {
+    if (!record.enabled) continue
+    const envKey = catalog[record.platform]?.envKey
+    if (envKey !== undefined && process.env[envKey] === principalOf(record)) {
+      ctx.logger.warn('yootun-im-bots: the static %s row of the patch and the registry binding of bot %s both address principal %s; the two connections will kick each other offline', envKey, record.id, principalOf(record))
+    }
+  }
+
   const enqueue = <T>(task: () => Promise<T>): Promise<T> => {
     const next = chain.then(task, task)
     chain = next.then(() => undefined, () => undefined)
     return next
   }
 
+  // 写串行链：upsert / remove 的「预检 → 凭据 → 注册表提交 → 换引用解绑」整段
+  // 独占执行，堵住并发同主键 upsert 互相覆盖凭据的竞态。与挂载链分开——
+  // reloadRuntime 自身会入挂载链，本链若持有挂载链再等它会死锁（index.ts 已有
+  // 同类注释）；挂载重载在出链之后调用。
+  let writeChain: Promise<unknown> = Promise.resolve()
+  const enqueueWrite = <T>(task: () => Promise<T>): Promise<T> => {
+    const next = writeChain.then(task, task)
+    writeChain = next.then(() => undefined, () => undefined)
+    return next
+  }
+
   const messageOf = (error: unknown): string => error instanceof Error ? error.message : String(error)
+
+  /** The name of one unknown error value; credential-service error text may quote stored values, so only the name enters the log. */
+  const errorNameOf = (error: unknown): string => error instanceof Error ? error.name : typeof error
+
+  /**
+   * Run one credential-service step for one bot. Its failure is logged with the
+   * error name only and rethrown for the route's `internal_error` convergence.
+   * @param what - the operation phrase of the log line.
+   * @param id - the bot id (or `(new)` before a record exists).
+   * @param run - the credential call.
+   * @returns the call's result.
+   */
+  const credentialStep = async <T>(what: string, id: string, run: () => Promise<T>): Promise<T> => {
+    try {
+      return await run()
+    } catch (error: unknown) {
+      ctx.logger.error('yootun-im-bots: %s for bot %s failed: %s', what, id, errorNameOf(error))
+      throw error
+    }
+  }
+
+  /**
+   * Run one registry/state phase for one bot and log its failure with the
+   * readable message (file-layer errors carry paths and codes, never stored
+   * values); a request rejection rethrows unlogged (the route answers 400).
+   * @param what - the operation phrase of the log line.
+   * @param id - the bot id (or `(new)` before a record exists).
+   * @param run - the phase call.
+   * @returns the call's result.
+   */
+  const loggedStep = async <T>(what: string, id: string, run: () => Promise<T>): Promise<T> => {
+    try {
+      return await run()
+    } catch (error: unknown) {
+      if (!(error instanceof InvalidRequestError)) {
+        ctx.logger.error('yootun-im-bots: %s for bot %s failed: %s', what, id, messageOf(error))
+      }
+      throw error
+    }
+  }
 
   /** Publish one projection into the runtime memory and mirror displaced/fatal into the state file. */
   const applyProjection = (runtime: BotRuntime, projection: { state: ImBotState; reason?: string }): void => {
@@ -212,7 +304,7 @@ export function apply(ctx: Context, _config: Config): void {
     users: [],
     scope: 'both',
     groupPolicy: 'mention',
-    composition: compositionOf(record),
+    composition: compositionOf(record, defaults),
     output: 'yootun-card',
     delivery: 'steer',
     sessionKey: 'conversation',
@@ -267,101 +359,138 @@ export function apply(ctx: Context, _config: Config): void {
       ? file.bots.find(record => record.id === request.id)
       : file.bots.find(record => record.platform === request.platform && principalOf(record) === request.principal.value)
 
-  /** Apply one upsert: credentials first, registry commit second, mount reload last. */
+  /**
+   * Apply one upsert. The precheck, the credential writes, the registry commit
+   * and the replaced-reference unset hold the write serial chain, so concurrent
+   * upserts of one principal cannot both pass the precheck or overwrite each
+   * other's credential; the mount reload runs after the chain is released.
+   */
   const upsert = async (request: UpsertRequest): Promise<{ id: string }> => {
-    // 身份预检（读）：id 必须存在；平台 + 主键不得命中其他 id 的记录（重绑同主键就地更新）。
-    const file = await readRegistry(dir)
-    const matched = matchRecord(file, request)
-    if (request.id !== undefined && matched === undefined) {
-      throw new InvalidRequestError(`no bot record carries id ${JSON.stringify(request.id)}`)
-    }
-    if (file.bots.some(record => record.platform === request.platform
-      && principalOf(record) === request.principal.value
-      && record.id !== matched?.id)) {
-      throw new InvalidRequestError(`platform ${request.platform} already binds principal ${JSON.stringify(request.principal.value)}`)
-    }
-    const ref = secretRefOf(request.platform, request.principal.value)
-    // 凭据先写（契约）：更新同引用并换 secret 时读出旧值备用，注册表写失败写回。
-    let previous: string | undefined
-    if (matched !== undefined && matched.secretRef === ref && request.secret !== undefined) {
-      previous = (await ctx.credentials.resolve(ref))?.value
-    }
-    if (request.secret !== undefined) await ctx.credentials.set(ref, request.secret)
-    let committedId = ''
-    try {
-      await mutateRegistry(dir, (draft) => {
-        const target = matchRecord(draft, request)
-        if (target === undefined) {
-          const record: BotRecord = {
-            id: newBotId(),
-            platform: request.platform,
-            appId: request.principal.key === 'appId' ? request.principal.value : undefined,
-            botId: request.principal.key === 'botId' ? request.principal.value : undefined,
-            secretRef: ref,
-            label: request.label,
-            enabled: request.enabled,
-            createdAt: new Date().toISOString(),
-            composition: request.composition,
-          }
-          draft.bots.push(record)
-          committedId = record.id
-          return
-        }
-        if (request.id !== undefined && target.id !== request.id) {
-          throw new InvalidRequestError(`id ${JSON.stringify(request.id)} no longer addresses its record`)
-        }
-        target.platform = request.platform
-        target.appId = request.principal.key === 'appId' ? request.principal.value : undefined
-        target.botId = request.principal.key === 'botId' ? request.principal.value : undefined
-        target.secretRef = ref
-        target.label = request.label
-        target.enabled = request.enabled
-        // 体缺省 composition 时保留既有覆写（设置页的启用开关不擦绑定配置）。
-        target.composition = request.composition ?? target.composition
-        committedId = target.id
-      })
-    } catch (error: unknown) {
-      // 注册表写失败回滚凭据：新增（或换引用）的 unset，更新的写回旧值。
-      if (request.secret !== undefined) {
-        await (previous !== undefined ? ctx.credentials.set(ref, previous) : ctx.credentials.unset(ref))
-          .catch((rollbackError: unknown) => {
-            ctx.logger.error('yootun-im-bots: rolling the credential %s back after a failed registry write failed: %s',
-              ref, messageOf(rollbackError))
-          })
+    const runtime = await enqueueWrite(async (): Promise<BotRuntime> => {
+      // 日志主体：id 优先；创建（尚无 id）以主键值标识。
+      const subject = request.id ?? `(new, principal ${request.principal.value})`
+      // 身份预检（读）：id 必须存在；换主键的更新必须携带新 secret（否则提交会落
+      // 一个解析不到的 secretRef）；平台 + 主键不得命中其他 id 的记录（重绑同主键就地更新）。
+      const file = await loggedStep('the upsert precheck read', subject, () => readRegistry(dir))
+      const matched = matchRecord(file, request)
+      if (request.id !== undefined && matched === undefined) {
+        throw new InvalidRequestError(`no bot record carries id ${JSON.stringify(request.id)}`)
       }
-      throw error
-    }
-    // 换引用的成功提交：旧引用的凭据随之解绑，不留孤儿 secret。
-    if (matched !== undefined && matched.secretRef !== ref) {
-      await ctx.credentials.unset(matched.secretRef)
-    }
-    // 内存与挂载同步：记录换新，重载挂载（禁用 = 仅销毁）。
-    const record = await readRegistry(dir).then(latest => latest.bots.find(entry => entry.id === committedId))
-    if (record === undefined) throw new Error(`yootun-im-bots: the committed record ${committedId} is not readable back`)
-    let runtime = runtimes.get(record.id)
-    if (runtime === undefined) {
-      runtime = { record, state: record.enabled ? 'connecting' : 'offline' }
-      runtimes.set(record.id, runtime)
-    } else {
-      runtime.record = record
-    }
-    await reloadRuntime(runtime)
-    return { id: record.id }
+      const ref = secretRefOf(request.platform, request.principal.value)
+      if (matched !== undefined && matched.secretRef !== ref && request.secret === undefined) {
+        throw new InvalidRequestError(`changing the principal of bot ${matched.id} requires the secret`)
+      }
+      if (file.bots.some(record => record.platform === request.platform
+        && principalOf(record) === request.principal.value
+        && record.id !== matched?.id)) {
+        throw new InvalidRequestError(`platform ${request.platform} already binds principal ${JSON.stringify(request.principal.value)}`)
+      }
+      // 凭据先写（契约）：更新同引用并换 secret 时读出旧值备用，注册表写失败写回。
+      let previous: string | undefined
+      if (matched !== undefined && matched.secretRef === ref && request.secret !== undefined) {
+        previous = (await credentialStep('reading the previous credential', subject, () => ctx.credentials.resolve(ref)))?.value
+      }
+      if (request.secret !== undefined) {
+        const secret = request.secret
+        await credentialStep('storing the credential', subject, () => ctx.credentials.set(ref, secret))
+      }
+      let committedId = ''
+      try {
+        await loggedStep('the registry commit', subject, () => mutateRegistry(dir, (draft) => {
+          // 不变量兜底：平台 + 主键唯一。预检与提交同持写串行链，正常路径到不了这里；
+          // 未来的链外写路径到此收敛为显式拒绝并走既有凭据回滚。
+          if (draft.bots.some(record => record.platform === request.platform
+            && principalOf(record) === request.principal.value
+            && record.id !== matchRecord(draft, request)?.id)) {
+            throw new InvalidRequestError(`platform ${request.platform} already binds principal ${JSON.stringify(request.principal.value)}`)
+          }
+          const target = matchRecord(draft, request)
+          if (target === undefined) {
+            const record: BotRecord = {
+              id: newBotId(),
+              platform: request.platform,
+              appId: request.principal.key === 'appId' ? request.principal.value : undefined,
+              botId: request.principal.key === 'botId' ? request.principal.value : undefined,
+              secretRef: ref,
+              label: request.label,
+              enabled: request.enabled,
+              createdAt: new Date().toISOString(),
+              composition: request.composition,
+            }
+            draft.bots.push(record)
+            committedId = record.id
+            return
+          }
+          if (request.id !== undefined && target.id !== request.id) {
+            throw new InvalidRequestError(`id ${JSON.stringify(request.id)} no longer addresses its record`)
+          }
+          target.platform = request.platform
+          target.appId = request.principal.key === 'appId' ? request.principal.value : undefined
+          target.botId = request.principal.key === 'botId' ? request.principal.value : undefined
+          target.secretRef = ref
+          target.label = request.label
+          target.enabled = request.enabled
+          // 体缺省 composition 时保留既有覆写（设置页的启用开关不擦绑定配置）。
+          target.composition = request.composition ?? target.composition
+          committedId = target.id
+        }))
+      } catch (error: unknown) {
+        // 注册表写失败回滚凭据：新增（或换引用）的 unset，更新的写回旧值。
+        if (request.secret !== undefined) {
+          await (previous !== undefined ? ctx.credentials.set(ref, previous) : ctx.credentials.unset(ref))
+            .catch((rollbackError: unknown) => {
+              ctx.logger.error('yootun-im-bots: rolling the credential %s back after a failed registry write failed: %s',
+                ref, errorNameOf(rollbackError))
+            })
+        }
+        throw error
+      }
+      // 换引用的成功提交：旧引用的凭据随之解绑，不留孤儿 secret。
+      if (matched !== undefined && matched.secretRef !== ref) {
+        await credentialStep('unbinding the replaced credential reference', subject,
+          () => ctx.credentials.unset(matched.secretRef))
+      }
+      // 内存与挂载同步：记录换新（挂载重载在出链之后，禁用 = 仅销毁）。
+      const record = await loggedStep('reading the committed record back', subject,
+        () => readRegistry(dir).then(latest => latest.bots.find(entry => entry.id === committedId)))
+      if (record === undefined) throw new Error(`yootun-im-bots: the committed record ${committedId} is not readable back`)
+      let runtime = runtimes.get(record.id)
+      if (runtime === undefined) {
+        runtime = { record, state: record.enabled ? 'connecting' : 'offline' }
+        runtimes.set(record.id, runtime)
+      } else {
+        runtime.record = record
+      }
+      return runtime
+    })
+    await loggedStep('the mount reload', runtime.record.id, () => reloadRuntime(runtime))
+    return { id: runtime.record.id }
   }
 
-  /** Apply one delete: credential unset first (failure keeps the record), registry commit, then unmount. */
+  /**
+   * Apply one delete. The credential unset, the registry commit and the latched
+   * state clear hold the write serial chain; the unmount runs after the chain
+   * is released. A credential-unset failure keeps the record (the route
+   * converges to 500) — deletion resumes with a retry.
+   */
   const remove = async (id: string): Promise<void> => {
-    const runtime = runtimes.get(id)
-    if (runtime === undefined) return
-    await ctx.credentials.unset(runtime.record.secretRef)
-    await mutateRegistry(dir, (draft) => {
-      const index = draft.bots.findIndex(record => record.id === id)
-      if (index >= 0) draft.bots.splice(index, 1)
+    const unmounted = await enqueueWrite(async (): Promise<BotRuntime | undefined> => {
+      const runtime = runtimes.get(id)
+      if (runtime === undefined) return undefined
+      // 凭据先解绑（契约）：失败保留记录并上抛。
+      await credentialStep('unbinding the credential', id, () => ctx.credentials.unset(runtime.record.secretRef))
+      await loggedStep('the registry removal', id, () => mutateRegistry(dir, (draft) => {
+        const index = draft.bots.findIndex(record => record.id === id)
+        if (index >= 0) draft.bots.splice(index, 1)
+      }))
+      runtimes.delete(id)
+      delete latch.bots[id]
+      await loggedStep('clearing the latched state', id, () => clearLatchedState(dir, id))
+      return runtime
     })
-    runtimes.delete(id)
-    delete latch.bots[id]
-    await clearLatchedState(dir, id)
-    await enqueue(async () => { await unmountRuntime(runtime) })
+    if (unmounted === undefined) return
+    // 卸载在写链之外（挂载链），与 reloadRuntime 同口径。
+    await loggedStep('the mount teardown', id, () => enqueue(async () => { await unmountRuntime(unmounted) }))
   }
 
   // 卸载旗标最后注册 → 最先执行：dispose 期间到达的路由请求得到 503，挂载不再启动。

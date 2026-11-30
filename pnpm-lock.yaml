@@ -22902,6 +22902,9 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
+      '@yootun/dsh-im-kit':
+        specifier: workspace:*
+        version: link:../dsh-im-kit
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
