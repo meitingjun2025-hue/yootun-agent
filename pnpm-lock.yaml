@@ -22648,6 +22648,9 @@ importers:
       '@yootun/dsh-im-bots':
         specifier: workspace:*
         version: link:../../plugins/dsh-im-bots
+      '@yootun/dsh-im-feishu-setup':
+        specifier: workspace:*
+        version: link:../../plugins/dsh-im-feishu-setup
       '@yootun/dsh-im-kit':
         specifier: workspace:*
         version: link:../dsh-im-kit
@@ -22998,6 +23001,9 @@ importers:
       jsdom:
         specifier: 29.1.1
         version: 29.1.1(@noble/hashes@2.4.0)
+      qrcode.react:
+        specifier: ^4.2.0
+        version: 4.2.0(react@19.3.1)
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -23165,6 +23171,34 @@ importers:
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../../packages/core/tools
+      tsdown:
+        specifier: ^0.22.2
+        version: 0.22.2(oxc-resolver@11.20.0)(publint@0.3.24)(tsx@4.23.13)(typescript@5.9.3)
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
+  yootun/plugins/dsh-im-feishu-setup:
+    dependencies:
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+      '@yootun/dsh-workbench-host-kit':
+        specifier: workspace:*
+        version: link:../../packages/dsh-workbench-host-kit
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/cordis-plugin-http':
+        specifier: workspace:~
+        version: link:../../../vendor/http
+      '@deepseek-ai/dsh-host-webserver':
+        specifier: workspace:*
+        version: link:../../../packages/host/webserver
+      '@yootun/dsh-im-bots':
+        specifier: workspace:*
+        version: link:../dsh-im-bots
       tsdown:
         specifier: ^0.22.2
         version: 0.22.2(oxc-resolver@11.20.0)(publint@0.3.24)(tsx@4.23.13)(typescript@5.9.3)

@@ -92,6 +92,10 @@
     - { id: yootun-im-router, name: '@yootun/dsh-im-router', inject: [im] }
     - { id: yootun-im-output, name: '@yootun/dsh-im-output-card', inject: [im] }
     - { id: yootun-im-bots, name: '@yootun/dsh-im-bots', inject: [im], isolate: { http: im } }
+    # 飞书扫码建应用 / 补权限（工单 M4）：状态机 + 四条同源 setup 路由。http 与
+    # 其它 IM 行同口径取 im 隔离实例（产品 profile 的根上没有 http 服务；平台
+    # 请求经 ctx.http 可测的口径不变）；落盘经 yootunImBots 服务复用注册表写序。
+    - { id: yootun-im-feishu-setup, name: '@yootun/dsh-im-feishu-setup', isolate: { http: im } }
     - { id: yootun-ui-im, name: '@yootun/dsh-client-ui-im' }
     # 企微长连接适配器（工单 M2，设计规格第 8 节）：无 DSH_WECOM_BOT_ID 时整行
     # 停用；botId / secret 由环境注入（生产由 yootun-im-bots 从 credentials 注

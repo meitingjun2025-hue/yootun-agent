@@ -1,8 +1,9 @@
 /**
  * `@yootun/dsh-client-ui-im` 浏览器半：设置页「消息渠道」分区。机器人列表与
- * 状态灯（5 秒可见性驱动轮询同源状态路由）、数据驱动的绑定表单（平台下拉与
- * 字段来自 `platforms` 投影，secret 字段密码框）、解绑；固定文案走类型化词典
- * 与 `t`，平台名与指引按平台 id 从词典推导（design spec 7.4）。
+ * 状态灯（5 秒可见性驱动轮询同源状态路由）、扫码接入区块（1 秒轮询同源 setup
+ * 路由，attempt 终态即停）、数据驱动的绑定表单（平台下拉与字段来自
+ * `platforms` 投影，secret 字段密码框，提交前经 verify 校验）、解绑；固定文案
+ * 走类型化词典与 `t`，平台名与指引按平台 id 从词典推导（design spec 7.4）。
  * @module @yootun/dsh-client-ui-im/client
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
@@ -11,8 +12,11 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { ImSection } from './section.tsx'
-import { bindBot, unbindBot, type BindingInput } from './routes.ts'
-import { createImStatusPoller, documentVisibility } from './status.ts'
+import {
+  bindBot, cancelImSetup, startImSetup, unbindBot, verifyBinding,
+  type BindingInput, type SetupStartInput, type VerifyAnswerView,
+} from './routes.ts'
+import { createImSetupPoller, createImStatusPoller, documentVisibility } from './status.ts'
 import { NS, en, zh } from './locales.ts'
 
 /** Required services (cordis fiber inject). */
@@ -45,8 +49,12 @@ export function apply(ctx: ClientContext): void {
         platformHint,
         fieldLabel,
         status: createImStatusPoller({ visibility: documentVisibility() }),
+        setup: createImSetupPoller({ visibility: documentVisibility() }),
         bind: async (input: BindingInput): Promise<boolean> => await bindBot(input).catch(() => false),
         unbind: async (id: string): Promise<boolean> => await unbindBot(id).catch(() => false),
+        startSetup: async (input: SetupStartInput): Promise<boolean> => await startImSetup(input).catch(() => false),
+        cancelSetup: async (): Promise<boolean> => await cancelImSetup().catch(() => false),
+        verify: async (input): Promise<VerifyAnswerView> => await verifyBinding(input),
       }),
     }, ImSection)),
     'yootun-ui-im: settings section',

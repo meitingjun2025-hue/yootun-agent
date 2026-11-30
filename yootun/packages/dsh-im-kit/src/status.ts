@@ -36,6 +36,8 @@ export interface ImBotStatus {
   platform: ImPlatform
   /** User-facing display label. */
   label: string
+  /** The platform principal of the binding (`appId` / `botId`；缺主键的记录回落记录 id)。 */
+  principal: string
   /** Whether the bot is enabled; a disabled bot never mounts. */
   enabled: boolean
   /** Connection state. */

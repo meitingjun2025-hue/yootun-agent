@@ -33,11 +33,33 @@ import {
 } from './routes.ts'
 import { projectBotState } from './status.ts'
 
+/** The validated upsert request type, re-exported for the service's consumers. */
+export type { UpsertRequest } from './routes.ts'
+
 /** Cordis function-plugin name. */
 export const name = 'yootun-im-bots'
 
 /** Host services required before the registry mounts (the credential seam included). */
 export const inject = ['im', 'credentials']
+
+/**
+ * The registry's in-process write face (`yootunImBots` 服务，工单 M4)：与
+ * upsert / delete 路由 action 同一实现（写序、凭据回滚与挂载重载不复制），
+ * 供进程内消费方（扫码建应用的落盘回调）使用；HTTP 设置页仍走路由。
+ */
+export interface ImBotsRegistry {
+  /** Apply one validated upsert: credentials first, registry commit, then the mount reload. */
+  upsert(request: UpsertRequest): Promise<{ id: string }>
+  /** Remove one record: credential unset, registry commit, unmount. */
+  remove(id: string): Promise<void>
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Optional in-process registry write face mounted by `@yootun/dsh-im-bots`. */
+    yootunImBots?: ImBotsRegistry
+  }
+}
 
 /**
  * Registry plugin configuration. Binding values live in the registry file; the
@@ -333,6 +355,8 @@ export function apply(ctx: Context, config: Config): void {
   ctx.on('login-removed', refreshByLogin)
 
   // 状态路由只读快照：目录投影 + 注册表全部 bot 的当前状态，永不携带 secret。
+  // principal（工单 M4）：主键值随行下发，设置页据此构造 repair 扫码链接的
+  // 目标应用；记录缺主键时按 principalOf 以记录 id 兜底。
   const snapshot = (): ImStatusResponse => ({
     schemaVersion: 1,
     platforms: catalogPlatforms(),
@@ -340,6 +364,7 @@ export function apply(ctx: Context, config: Config): void {
       id: runtime.record.id,
       platform: runtime.record.platform,
       label: runtime.record.label,
+      principal: principalOf(runtime.record),
       enabled: runtime.record.enabled,
       state: runtime.state,
       ...(runtime.reason !== undefined ? { reason: runtime.reason } : {}),
@@ -492,6 +517,10 @@ export function apply(ctx: Context, config: Config): void {
     // 卸载在写链之外（挂载链），与 reloadRuntime 同口径。
     await loggedStep('the mount teardown', id, () => enqueue(async () => { await unmountRuntime(unmounted) }))
   }
+
+  // 进程内写面（工单 M4）：upsert / remove 与路由 action 是同一函数（不复制
+  // 写序），路由按 HTTP 收敛错误码，服务方直接拿到抛出的原始错误。
+  ctx.provide('yootunImBots', { upsert, remove } satisfies ImBotsRegistry)
 
   // 卸载旗标最后注册 → 最先执行：dispose 期间到达的路由请求得到 503，挂载不再启动。
   ctx.effect(() => async () => {

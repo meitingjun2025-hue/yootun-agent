@@ -31,6 +31,7 @@
     "@yootun/dsh-client-ui-im": "workspace:*",
     "@yootun/dsh-douyin-workbench": "workspace:*",
     "@yootun/dsh-im-bots": "workspace:*",
+    "@yootun/dsh-im-feishu-setup": "workspace:*",
     "@yootun/dsh-im-kit": "workspace:*",
     "@yootun/dsh-im-output-card": "workspace:*",
     "@yootun/dsh-im-router": "workspace:*",
