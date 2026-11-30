@@ -29,9 +29,12 @@ import { desktopTargetPlatform, resolveDesktopBuildTarget, resolveDesktopTargetB
 
 const DSH_PACKAGE = '@deepseek-ai/dsh'
 // yootun enterprise tier (registered inline change): its bundle package joins the packing
-// closure so the desktop installer ships the tier's plugins.
+// closure so the desktop installer ships the tier's plugins, together with the official IM
+// bundle the desktop profile mounts (its vendor dependencies come from the packed vendor
+// family inputs).
 const YOOTUN_BUNDLE_PACKAGE = '@yootun/dsh-bundle-yootun'
-const ROOT_PACKAGES = [DSH_PACKAGE, DESKTOP_HOST_PACKAGE, YOOTUN_BUNDLE_PACKAGE] as const
+const IM_BUNDLE_PACKAGE = '@deepseek-ai/dsh-im-bundle'
+const ROOT_PACKAGES = [DSH_PACKAGE, DESKTOP_HOST_PACKAGE, YOOTUN_BUNDLE_PACKAGE, IM_BUNDLE_PACKAGE] as const
 const APP_ROOT = resolve(import.meta.dirname, '..')
 const REPOSITORY_ROOT = resolve(APP_ROOT, '..', '..')
 

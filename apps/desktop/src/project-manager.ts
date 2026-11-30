@@ -29,9 +29,10 @@ const PROJECT_NAME = '@deepseek-ai/dsh-desktop-runtime'
 const DSH_PACKAGE = '@deepseek-ai/dsh'
 const CORE_BUILD_PACKAGE = '@deepseek-ai/dsh-subprocess-local'
 const WEB_PROFILE = PROFILE_TEMPLATES.web as ProfileTemplate
-// yootun enterprise tier (registered inline change): its own bundle rides after the web
-// template so same-id patch rows from the tier win over the official layer.
-const DESKTOP_BUNDLES = [...WEB_PROFILE.bundles, '@yootun/dsh-bundle-yootun']
+// yootun enterprise tier (registered inline change): the official IM bundle rides after the
+// web template, and the tier's own bundle after it so same-id patch rows from the tier win
+// over the official layer.
+const DESKTOP_BUNDLES = [...WEB_PROFILE.bundles, '@deepseek-ai/dsh-im-bundle', '@yootun/dsh-bundle-yootun']
 const WORKSPACE_SETTINGS = 'nodeLinker: hoisted\nautoInstallPeers: false\n'
 function writeJson(path: string, value: unknown): void {
   writeFileSync(path, `${JSON.stringify(value, undefined, 2)}\n`, { mode: 0o600 })

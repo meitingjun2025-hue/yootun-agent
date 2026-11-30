@@ -24,9 +24,15 @@
     "build": "tsc -p tsconfig.json && tsdown"
   },
   "dependencies": {
+    "@yootun/cordis-plugin-im-adapter-wecom": "workspace:*",
     "@yootun/dsh-client-ui-access": "workspace:*",
     "@yootun/dsh-client-ui-brand": "workspace:*",
+    "@yootun/dsh-client-ui-im": "workspace:*",
     "@yootun/dsh-douyin-workbench": "workspace:*",
+    "@yootun/dsh-im-bots": "workspace:*",
+    "@yootun/dsh-im-kit": "workspace:*",
+    "@yootun/dsh-im-output-card": "workspace:*",
+    "@yootun/dsh-im-router": "workspace:*",
     "@yootun/dsh-managed-mcp": "workspace:*",
     "@yootun/dsh-media-upload": "workspace:*",
     "@yootun/dsh-workbench-mcp": "workspace:*",
