@@ -13,7 +13,7 @@ English | [中文](README.zh.md)
 
 ## IM rows
 
-The IM rows below follow the [Feishu + WeCom integration work orders](../../docs/1130/features/im-feishu-wecom-work-orders.md) (M3 产品化 landed the last two rows).
+The IM rows below follow the [Feishu + WeCom integration work orders](../../docs/1130/features/im-feishu-wecom-work-orders.md) (M4 landed the QR setup row).
 
 | Row | Kind | What it does |
 |---|---|---|
@@ -22,7 +22,8 @@ The IM rows below follow the [Feishu + WeCom integration work orders](../../docs
 | `yootun-im-router` | insert | The `im/message` routing plugin; ships no static rules — production routing rules arrive from the `yootunImRules` provider below, and a deployment may still configure static `rules` (the provider's rules match first). |
 | `yootun-im-output` | insert | The `yootun-card` streaming output renderer. |
 | `yootun-im-bots` | insert | The bot registry (`@yootun/dsh-im-bots`): resolves each registry bot's secret from credentials, dynamically mounts the matching adapter from its catalog, derives one routing rule per enabled bot (source `yootun-all`, composition from the registry, `output: yootun-card`), and serves the three same-origin status/binding routes. `inject [im]`, `isolate: { http: im }`. |
-| `yootun-ui-im` | insert | The settings-page "Message channels" section (`@yootun/dsh-client-ui-im`); the browser half polls the status route and drives the binding and unbinding routes. |
+| `yootun-im-feishu-setup` | insert | The Feishu QR setup (`@yootun/dsh-im-feishu-setup`): the RFC 8628 registration state machine, the four same-origin setup routes, and credential persistence through the `yootunImBots` service. `isolate: { http: im }` — the row takes the IM-isolated `http` instance like every other IM row (the product profile has no root-level `http` service), so the platform requests ride the same transport hooks as the adapters. |
+| `yootun-ui-im` | insert | The settings-page "Message channels" section (`@yootun/dsh-client-ui-im`); the browser half polls the status route, renders the QR setup block and repair buttons, and drives the binding, unbinding and setup routes. |
 | `im-wecom` | insert | The WeCom smart-bot long-connection adapter (`@yootun/cordis-plugin-im-adapter-wecom`); disabled unless `DSH_WECOM_BOT_ID` is set (`!!js "!process.env.DSH_WECOM_BOT_ID"`), with `botId` / `secret` read from the environment for development and server deployments (production injects them from credentials via `yootun-im-bots`). `inject [im]` and its own `isolate: { http: im }` realm, mirroring the official Feishu row. |
 
 ## Configuration example
@@ -53,7 +54,7 @@ pnpm --filter @yootun/dsh-bundle-yootun build
 pnpm --filter @yootun/dsh-bundle-yootun test
 ```
 
-The composition test (`tests/im-composition.test.ts`) boots the official `@deepseek-ai/dsh-im-bundle` patch and this patch on a real Loader with the Feishu module replaced by a fake adapter, and asserts the message → per-chat session → streamed card path plus `/stop` handling, the WeCom adapter end-to-end on a fake platform, and the registry boot: the `yootun-im-bots` row dynamically mounts the seeded bot and the provider's rule routes it.
+The composition test (`tests/im-composition.test.ts`) boots the official `@deepseek-ai/dsh-im-bundle` patch and this patch on a real Loader with the Feishu module replaced by a fake adapter, and asserts the message → per-chat session → streamed card path plus `/stop` handling, the WeCom adapter end-to-end on a fake platform, the registry boot (the `yootun-im-bots` row dynamically mounts the seeded bot and the provider's rule routes it), and the QR setup scan: a scripted transport drives route → state machine → `yootunImBots.upsert`, and the registry gains the scanned application with its provider rule.
 
 ## Work order
 

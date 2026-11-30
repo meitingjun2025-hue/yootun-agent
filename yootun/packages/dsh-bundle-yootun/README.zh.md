@@ -13,7 +13,7 @@ kind: "package-reference"
 
 ## IM 行
 
-下表 IM 行由[飞书 + 企业微信接入阶段工单](../../docs/1130/features/im-feishu-wecom-work-orders.md)推进（M3 产品化补齐最后两行）。
+下表 IM 行由[飞书 + 企业微信接入阶段工单](../../docs/1130/features/im-feishu-wecom-work-orders.md)推进（M4 落地扫码接入行）。
 
 | 行 | 类别 | 作用 |
 |---|---|---|
@@ -22,7 +22,8 @@ kind: "package-reference"
 | `yootun-im-router` | 插入 | `im/message` 路由插件；出厂不带静态规则——生产路由规则来自下方的 `yootunImRules` 提供者，部署仍可配置静态 `rules`（提供者规则先匹配）。 |
 | `yootun-im-output` | 插入 | `yootun-card` 流式输出渲染器。 |
 | `yootun-im-bots` | 插入 | 机器人注册表（`@yootun/dsh-im-bots`）：从 credentials 解析每个注册表 bot 的 secret，按目录表动态挂载对应适配器，为每个启用 bot 派生一条路由规则（来源 `yootun-all`、composition 来自注册表、`output: yootun-card`），并承载三条同源状态/绑定路由。`inject [im]`、`isolate: { http: im }`。 |
-| `yootun-ui-im` | 插入 | 设置页「消息渠道」分区（`@yootun/dsh-client-ui-im`）；浏览器半轮询状态路由并驱动绑定/解绑路由。 |
+| `yootun-im-feishu-setup` | 插入 | 飞书扫码接入（`@yootun/dsh-im-feishu-setup`）：RFC 8628 注册状态机、四条同源 setup 路由，凭据落盘经 `yootunImBots` 服务复用注册表写序。`isolate: { http: im }`——与其余 IM 行同口径取 im 隔离 `http` 实例（产品 profile 的根上没有 `http` 服务），平台请求与适配器走同一传输钩子。 |
+| `yootun-ui-im` | 插入 | 设置页「消息渠道」分区（`@yootun/dsh-client-ui-im`）；浏览器半轮询状态路由，渲染扫码区块与补权限按钮，驱动绑定、解绑与 setup 路由。 |
 | `im-wecom` | 插入 | 企微智能机器人长连接适配器（`@yootun/cordis-plugin-im-adapter-wecom`）；未设 `DSH_WECOM_BOT_ID` 时整行停用（`!!js "!process.env.DSH_WECOM_BOT_ID"`），`botId` / `secret` 在开发与服务器部署从环境读取（生产由 `yootun-im-bots` 从 credentials 注入）。`inject [im]` 与独立的 `isolate: { http: im }` 隔离，与官方飞书行同口径。 |
 
 ## 配置样例
@@ -53,7 +54,7 @@ pnpm --filter @yootun/dsh-bundle-yootun build
 pnpm --filter @yootun/dsh-bundle-yootun test
 ```
 
-组合测试（`tests/im-composition.test.ts`）以真实 Loader 启动官方 `@deepseek-ai/dsh-im-bundle` patch 与本 patch，飞书模块替换为假适配器，断言消息 → 每聊天会话 → 流式卡片路径与 `/stop` 处理、假平台上的企微适配器端到端，以及注册表装配：`yootun-im-bots` 行动态挂载种子 bot 并由提供者规则路由其消息。
+组合测试（`tests/im-composition.test.ts`）以真实 Loader 启动官方 `@deepseek-ai/dsh-im-bundle` patch 与本 patch，飞书模块替换为假适配器，断言消息 → 每聊天会话 → 流式卡片路径与 `/stop` 处理、假平台上的企微适配器端到端，以及注册表装配（`yootun-im-bots` 行动态挂载种子 bot 并由提供者规则路由其消息）与扫码接入：脚本化传输驱动 路由 → 状态机 → `yootunImBots.upsert`，注册表出现扫码创建的应用及其提供者规则。
 
 ## 所属工单
 

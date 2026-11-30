@@ -1,0 +1,37 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write yootun/plugins/dsh-im-feishu-setup/README.md
+/:
+  en: cb835df99264782a
+  zh: d27f217e919b93ff
+/yootun-dsh-im-feishu-setup:
+  en: 5b7904c51518719b
+  zh: 4a1b953dcb27ec52
+/yootun-dsh-im-feishu-setup/summary:
+  en: 5d5731df3015ab27
+  zh: 704399e379cef3e4
+/yootun-dsh-im-feishu-setup/status:
+  en: c2168e3e914b5062
+  zh: 6d767cedecddd1b6
+/yootun-dsh-im-feishu-setup/configuration:
+  en: 41c28c59a21de074
+  zh: 331f5583abb2fae7
+/yootun-dsh-im-feishu-setup/routes:
+  en: 3def3296b303ee86
+  zh: d674dab8dd5aad02
+/yootun-dsh-im-feishu-setup/state-machine:
+  en: 2d0c6d6ade523bea
+  zh: 8baad98f0aef7750
+/yootun-dsh-im-feishu-setup/scopes:
+  en: d6547f9206fb0a36
+  zh: 4e16333ee68a6c80
+/yootun-dsh-im-feishu-setup/upgrading:
+  en: fe53ec65ecf2a5cd
+  zh: f6c0458f641714b1
+/yootun-dsh-im-feishu-setup/commands:
+  en: 36cd3f2bb454f575
+  zh: a7897921911d1d21
+/yootun-dsh-im-feishu-setup/work-order:
+  en: f4d66a442aa2901d
+  zh: 761cb37140518f85

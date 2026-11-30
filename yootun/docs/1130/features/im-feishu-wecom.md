@@ -28,7 +28,7 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增的是 yootun 自有
 
 | 面 | 名称 | 内容 |
 |---|---|---|
-| Host 路由 | `GET /api/desktop/yootun/im/status`、`POST /api/desktop/yootun/im/bots`、`POST /api/desktop/yootun/im/bots/delete` | 同源：GET 返回平台目录投影 `platforms` 与机器人列表状态（id、platform、label、enabled、state、reason）；POST upsert / 删除绑定，先写凭据再写注册表，响应永不回传 secret。字段以 `@yootun/dsh-im-bots` README 为准 |
+| Host 路由 | `GET /api/desktop/yootun/im/status`、`POST /api/desktop/yootun/im/bots`、`POST /api/desktop/yootun/im/bots/delete` | 同源：GET 返回平台目录投影 `platforms` 与机器人列表状态（id、platform、label、principal、enabled、state、reason；principal 为 M4 增补的主键投影，设置页据此构造补权限扫码目标）；POST upsert / 删除绑定，先写凭据再写注册表，响应永不回传 secret。字段以 `@yootun/dsh-im-bots` README 为准 |
 | 配置 | `@yootun/dsh-im-router` Config | 设计规格 7.1 |
 | 配置 | `@yootun/dsh-im-output-card` Config | 设计规格 7.2 |
 | 配置 | `@yootun/cordis-plugin-im-adapter-wecom` Config | 设计规格 5.2 |
@@ -68,7 +68,7 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增的是 yootun 自有
 | docker-helm.dofe.ai | — | 无 | 否 | 无新路由 / 队列 / env / URL |
 | yootun-agent | `yootun/packages/dsh-im-kit` | 门面库 | 是 | 设计规格第 6 节 |
 | yootun-agent | `yootun/packages/dsh-im-adapter-wecom` | 企微适配器 | 是 | 设计规格第 5 节 |
-| yootun-agent | `yootun/plugins/dsh-im-router`、`dsh-im-output-card`、`dsh-im-bots`、`dsh-client-ui-im`、（M4）`dsh-im-feishu-setup` | 业务插件 | 是 | 设计规格第 7 节 |
+| yootun-agent | `yootun/plugins/dsh-im-router`、`yootun/plugins/dsh-im-output-card`、`yootun/plugins/dsh-im-bots`、`yootun/plugins/dsh-client-ui-im`、`yootun/plugins/dsh-im-feishu-setup`（M4 新建：`src/{index,protocol,scopes,state-machine,verify,routes,errors}.ts` + `tests/*.test.ts` + README 双语） | 业务插件 | 是 | 设计规格第 7 节、工单 M4 节 |
 | yootun-agent | `yootun/packages/dsh-bundle-yootun/{cordis.patch.yml,package.json,tests/im-composition.test.ts}` | 组合接线与组合测试 | 是 | 设计规格第 8 节 |
 | yootun-agent | `apps/desktop/src/project-manager.ts`（及打包闭包核对所需文件） | 内联改动 #12 | 是 | 设计规格第 8 节 |
 | yootun-agent | `yootun/docs/inline-changes.md`、`yootun/docs/upstream-sync.md` | 登记 #12；IM 附录 | 是 | 仓规 |
@@ -84,7 +84,7 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增的是 yootun 自有
 | M1 飞书最小闭环 | 2026-11-30 | `feat/yootun-im-feishu-wecom` | 开发完成，验收通过（修复轮后），见 5.3 |
 | M2 企业微信适配器 | 2026-11-30 | `feat/yootun-im-feishu-wecom` | 开发完成，验收通过（修复轮后），见 5.3 |
 | M3 产品化 | 2026-11-30 | `feat/yootun-im-feishu-wecom` | 开发完成，验收通过（修复轮后），见 5.3 |
-| M4 飞书接入体验 | | | 待验收 |
+| M4 飞书接入体验 | 2026-11-30 | `feat/yootun-im-feishu-wecom` | 开发完成，待验收 |
 | M5 兼容门禁与统一测试 | | | 待验收 |
 | 合入 `main` | | | 统一测试通过且真机验收后，推送经用户确认 |
 | 发版 | | | 待填 |
@@ -116,6 +116,10 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增的是 yootun 自有
 | S10 | 断网 30 秒再恢复 | 自动重连，期间发送的消息在恢复后被处理且不重复 |
 | S11 | 同一会话 1 分钟内触发超过 30 条回复 | 多余回复排队而非报错丢失 |
 | S12 | 关闭桌面应用再打开 | 会话与历史恢复；未完成的流式卡由平台自动结束 |
+| S13 | 设置 → 消息渠道：扫码创建并绑定，用飞书完成授权后与机器人对话 | 扫码后应用已发布版本且长连接订阅开启；二维码区块显示成功文案、机器人列表出现新绑定且状态灯变绿；单聊 @ 可对话 |
+| S14 | 设置 → 消息渠道：手动输入 App ID / Secret 绑定 | 提交前先校验：凭据错误就地显示原因且不保存；正确凭据绑定成功 |
+| S15 | 对已绑定的飞书应用点击「补权限」并扫码 | 落地页只显示增量权限确认；扫描其它应用提示不一致且不落盘；完成后绑定就地更新 |
+| S16 | 让二维码过期（不扫码约 10 分钟）与扫码时点拒绝授权 | 过期显示过期文案且可重新开始；拒绝显示拒绝文案且不落盘 |
 
 ### 5.3 阶段验收记录
 
