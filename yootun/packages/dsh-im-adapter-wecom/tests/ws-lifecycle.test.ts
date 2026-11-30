@@ -35,7 +35,7 @@ function testConfig(): WecomConfig {
     ws: {
       retryTimes: 1, retryInterval: 10, retryLazy: 20, connectTimeoutMs: 1000, heartbeatMs: 50,
       displacedBackoffMs: 60_000, maxFrameBytes: 1024 * 1024, maxPendingEvents: 64,
-      maxQueueBytes: 8 * 1024 * 1024,
+      maxQueueBytes: 8 * 1024 * 1024, maxIntakeRetries: 5,
     },
   }
 }

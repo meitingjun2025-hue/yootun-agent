@@ -1,10 +1,12 @@
 /**
- * decode 用例（设计规格 5.5/5.11）：5.5 表逐行——text（群聊剥 @ 置 self）、
- * voice、mixed、image / file / video（占位 + 媒体登记）、quote、compat_info
- * 两态、template_card_event → interaction/button、feedback_event 两态、
- * enter_chat 欢迎语直接回复、未知 msgtype 占位、msgid / userid 缺失丢弃；
- * `create_time` 秒 → 毫秒。goldens 在 `tests/goldens/decode/*.json`（
- * `IM_GOLDENS=update` 重录）。帧夹具在 `tests/fixtures/frames/*.json`。
+ * decode 用例（设计规格 5.5/5.11）：5.5 表逐行——text（群聊剥 @；群聊所有
+ * msgtype 置 self，剥后空白占位 `[空消息]`）、voice、mixed（群聊首个 text item
+ * 剥 @，剥后空白按其余 item 丢弃或整条占位）、image / file / video（占位 +
+ * 媒体登记）、quote、compat_info 两态、template_card_event →
+ * interaction/button、feedback_event 两态、enter_chat 欢迎语直接回复、未知
+ * msgtype 占位、msgid / userid 缺失丢弃；`create_time` 秒 → 毫秒。goldens 在
+ * `tests/goldens/decode/*.json`（`IM_GOLDENS=update` 重录）。帧夹具在
+ * `tests/fixtures/frames/*.json`。
  * 运行：`pnpm --filter @yootun/cordis-plugin-im-adapter-wecom test`。
  */
 import assert from 'node:assert/strict'
@@ -36,6 +38,7 @@ async function mount(overrides: Partial<WecomConfig> = {}): Promise<{ ctx: Conte
     ws: {
       retryTimes: 0, retryInterval: 10, retryLazy: 20, connectTimeoutMs: 1000, heartbeatMs: 50,
       displacedBackoffMs: 60_000, maxFrameBytes: 1024 * 1024, maxPendingEvents: 64, maxQueueBytes: 8 * 1024 * 1024,
+      maxIntakeRetries: 5,
     },
   } as WecomConfig)
   const bot = new WecomBot(ctx, { ...base, ...overrides } as WecomConfig)
@@ -126,13 +129,63 @@ test('text in a group strips the leading mention and marks mentions.self', async
   assert.equal(readWecomReferrer(message.referrer)?.chatId, 'wrZZZZ1234')
 })
 
-test('a group text without a leading mention keeps its text and stays unaddressed', async () => {
+test('a group text without a leading mention keeps its text and is still addressed', async () => {
   const { ctx, bot } = await mount()
   try {
     const sessions = await bot.decodeEvent(callbackFrame({ msgid: 'g2', aibotid: 'aibot_demo', chattype: 'group', chatid: 'wrG2', from: { userid: 'u1' }, msgtype: 'text', text: { content: '普通发言' } }, 'req-g2'), NOW)
     const message = sessions[0]!.event.message!
-    assert.equal(message.mentions.self, false)
+    // mentions.self 由 chattype 决定：平台只在群内 @ 机器人时推送群回调。
+    assert.equal(message.mentions.self, true)
     assert.equal((message.content.children[0] as { attrs: { content: string } }).attrs.content, '普通发言')
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})
+
+test('a group mixed marks mentions.self and strips the mention of its first text item', async () => {
+  const { ctx, bot } = await mount()
+  try {
+    const sessions = await bot.decodeEvent(frame('mixed-group'), NOW)
+    expectGolden('mixed-group', sessions.map(view), { dir: 'tests/goldens/decode' })
+    const message = sessions[0]!.event.message!
+    assert.equal(message.mentions.self, true)
+    assert.equal(message.content.children.length, 2)
+    assert.equal((message.content.children[0] as { attrs: { content: string } }).attrs.content, '看这张图：')
+    assert.equal((message.content.children[1] as { type: string; attrs: { src: string } }).type, 'img')
+    // 群聊图片媒体照常登记，占位 URL 指向内部路由。
+    assert.equal(bot.media.assetsOf('msg_mixed_group').length, 1)
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})
+
+test('a group text that only mentions the bot decodes to the empty placeholder', async () => {
+  const sessions = await expectDecodeGolden('text-group-empty')
+  const message = sessions[0]!.event.message!
+  assert.equal(message.mentions.self, true)
+  assert.equal((message.content.children[0] as { attrs: { content: string } }).attrs.content, '[空消息]')
+})
+
+test('a group mixed whose mention-slot text strips to blank drops it or falls back to the placeholder', async () => {
+  const { ctx, bot } = await mount()
+  try {
+    // 其余 item 还有内容：丢弃空白的首 text item，图片保留。
+    const withImage = await bot.decodeEvent(callbackFrame({
+      msgid: 'g3', aibotid: 'aibot_demo', chattype: 'group', chatid: 'wrG3', from: { userid: 'u1' }, msgtype: 'mixed',
+      mixed: { msg_item: [
+        { msgtype: 'text', text: { content: '@Demo助手 ' } },
+        { msgtype: 'image', image: { url: 'https://openws.work.weixin.qq.com/wwmedia/g3', aeskey: 'QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbg==' } },
+      ] },
+    }, 'req-g3'), NOW)
+    assert.equal(withImage[0]!.event.message!.mentions.self, true)
+    assert.deepEqual(withImage[0]!.event.message!.content.children.map(child => child.type), ['img'])
+    // 再无其他 item：整条占位 [空消息]。
+    const onlyMention = await bot.decodeEvent(callbackFrame({
+      msgid: 'g4', aibotid: 'aibot_demo', chattype: 'group', chatid: 'wrG3', from: { userid: 'u1' }, msgtype: 'mixed',
+      mixed: { msg_item: [{ msgtype: 'text', text: { content: '@Demo助手' } }] },
+    }, 'req-g4'), NOW)
+    const text = onlyMention[0]!.event.message!.content.children[0] as { attrs: { content: string } }
+    assert.equal(text.attrs.content, '[空消息]')
   } finally {
     await ctx.fiber.dispose()
   }

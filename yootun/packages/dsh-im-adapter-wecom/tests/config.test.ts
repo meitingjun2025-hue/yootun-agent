@@ -46,6 +46,7 @@ test('every field has the documented default', () => {
   assert.equal(config.ws.maxFrameBytes, 1024 * 1024)
   assert.equal(config.ws.maxPendingEvents, 64)
   assert.equal(config.ws.maxQueueBytes, 8 * 1024 * 1024)
+  assert.equal(config.ws.maxIntakeRetries, 5)
 })
 
 test('a required field is rejected when missing', () => {
@@ -61,10 +62,12 @@ test('out-of-range natural fields are rejected', () => {
     ['stream.intervalMs', () => withSection('stream', { intervalMs: 0 })],
     ['ws.maxQueueBytes', () => withSection('ws', { maxQueueBytes: 0 })],
     ['ws.maxPendingEvents', () => withSection('ws', { maxPendingEvents: 0 })],
+    ['ws.maxIntakeRetries', () => withSection('ws', { maxIntakeRetries: 0 })],
     ['ws.heartbeatMs', () => withSection('ws', { heartbeatMs: 0 })],
   ] as const) {
     assert.throws(() => build(), `${path} below its minimum must be refused (${path})`)
   }
+  assert.throws(() => withSection('ws', { maxIntakeRetries: 101 }), 'ws.maxIntakeRetries above its maximum must be refused')
 })
 
 test('a plaintext wsUrl fails at load unless allowInsecureWs is set', () => {

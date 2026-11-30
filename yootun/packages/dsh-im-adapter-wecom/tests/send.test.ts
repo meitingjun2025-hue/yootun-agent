@@ -29,6 +29,7 @@ function testConfig(overrides: Partial<WecomConfig> = {}): WecomConfig {
     ws: {
       retryTimes: 0, retryInterval: 10, retryLazy: 20, connectTimeoutMs: 1000, heartbeatMs: 50,
       displacedBackoffMs: 60_000, maxFrameBytes: 1024 * 1024, maxPendingEvents: 64, maxQueueBytes: 8 * 1024 * 1024,
+      maxIntakeRetries: 5,
     },
     ...overrides,
   } as WecomConfig
@@ -365,4 +366,28 @@ test('SendGate predicts the wait from the minute bucket and fails past the queue
   )
   now += 2000
   assert.equal(gate.updatesLeft('chat'), 1, 'two seconds of refill restore one token')
+})
+
+test('an idle refilled gate is reclaimed when a later chat creates a gate', async () => {
+  let now = 1_000_000
+  const gate = new SendGate({ perMinute: 30, perHour: 1000, maxQueued: 64, queueTimeoutMs: 60_000 }, () => now)
+  // A 耗尽两桶；B 首次 run 触发清扫，但 A 未回满 → 保留。
+  for (let index = 0; index < 30; index++) await gate.run('chatA', async () => {})
+  await gate.run('chatB', async () => {})
+  assert.equal(gate.gateCount, 2, 'an idle gate whose buckets are not refilled stays')
+  // 时钟推进到两桶回满：C 首次 run 的清扫回收 A 与 B。
+  now += 3_600_000
+  await gate.run('chatC', async () => {})
+  assert.equal(gate.gateCount, 1, 'only C remains')
+  // 回收语义等价于新建：A 再发送按全新 gate 立即执行、两桶即满。
+  await gate.run('chatA', async () => {})
+  assert.equal(gate.updatesLeft('chatA'), 29, 'a reclaimed gate sends like a fresh one')
+  // 在途（排队非空）的 gate 不回收：C 挂起后推进时钟，D 的清扫保留 C、只回收已回满的 A。
+  let release!: () => void
+  const held = gate.run('chatC', () => new Promise<void>(resolve => { release = resolve }))
+  now += 3_600_000
+  await gate.run('chatD', async () => {})
+  assert.equal(gate.gateCount, 2, 'the in-flight chat keeps its gate')
+  release()
+  await held
 })

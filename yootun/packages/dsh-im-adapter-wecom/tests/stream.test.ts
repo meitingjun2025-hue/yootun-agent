@@ -29,6 +29,7 @@ function testConfig(overrides: Partial<WecomConfig> = {}): WecomConfig {
     ws: {
       retryTimes: 0, retryInterval: 10, retryLazy: 20, connectTimeoutMs: 1000, heartbeatMs: 10_000,
       displacedBackoffMs: 60_000, maxFrameBytes: 1024 * 1024, maxPendingEvents: 64, maxQueueBytes: 8 * 1024 * 1024,
+      maxIntakeRetries: 5,
     },
     ...overrides,
   } as WecomConfig

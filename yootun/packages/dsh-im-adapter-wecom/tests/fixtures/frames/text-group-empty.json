@@ -1,0 +1,14 @@
+{
+  "cmd": "aibot_msg_callback",
+  "headers": { "req_id": "req-text-group-empty" },
+  "body": {
+    "msgid": "msg_text_group_empty",
+    "aibotid": "aibot_demo",
+    "chattype": "group",
+    "chatid": "wrZZZZ1234",
+    "from": { "userid": "zhang_san" },
+    "msgtype": "text",
+    "text": { "content": "@Demo助手" },
+    "create_time": 1764400002
+  }
+}

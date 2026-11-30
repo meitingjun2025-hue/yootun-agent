@@ -29,6 +29,13 @@ test('45009 and frequency wording are rate-limit', () => {
   assert.equal(kindOfReceipt(1, 'too many requests for this chat'), 'rate-limit')
 })
 
+test('the bare word rate names a rate limit, rate inside a word does not', () => {
+  assert.equal(kindOfReceipt(0, 'rate limit exceeded'), 'rate-limit')
+  assert.equal(kindOfReceipt(123, 'generate failed'), 'invalid')
+  assert.equal(kindOfReceipt(123, 'moderate the content first'), 'invalid')
+  assert.equal(kindOfReceipt(123, 'separate the audiences'), 'invalid')
+})
+
 test('permission wording is permission', () => {
   assert.equal(kindOfReceipt(0, '没有权限发送消息'), 'permission')
   assert.equal(kindOfReceipt(90500, 'need interactive first: the user has not messaged the bot'), 'permission')
