@@ -1,0 +1,61 @@
+# 2026-11-30 实施单索引
+
+建单日期：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../cross-repo-sync.md) 第四节
+
+本目录收纳 2026-11-30 建单的业务特性实施单（目录规则见 [cross-repo-sync.md 第四节](../cross-repo-sync.md#四实施单)）。实施单是三仓共享的唯一协调文件，固定五章（范围 / 契约增量 / 影响面 / 状态回填 / 验收），先建单再动代码；模板见 [feature-template.md](../feature-template.md)。
+
+## 背景：小红书工作台对齐抖音与视频号
+
+抖音与视频号工作台的数据通路是「客户端采集 → 入库 tools 服务端 → 页面经 Workbench MCP 查询」，并在此之上有账号作品、账号总览与 AI 报表三个页面。小红书工作台（[p3 基线](../1110/p3-xhs-workbench-baseline.md)）目前只有本地快照（笔记列表，不入库）、账号管理、爆款仿写与车衣爆款看板，没有上述三个页面。
+
+目标：小红书按同一数据通路接入——采集扩展到创作者中心的笔记数据详情与数据中心（账号概览、粉丝），入库后在服务端提供作品、总览与报表工具，桌面端新增三个页面，导航与账号管理栏形态对齐抖音与视频号。
+
+```text
+设备端（xhs Host）                               tools 服务端                       页面（xhs client）
+──────────────────────────                      ─────────────────                  ─────────────────
+扫码登录 → account_save / session_status_report → 账号表、会话状态
+collect.start：
+  ├ 笔记管理页 posted 列表（已有）               ─┐
+  ├ 笔记数据详情（新）                            ├ ingest_batch → 笔记表、笔记日度表
+  ├ 数据中心·账号概览按日（新）                    ├ ingest_daily → 账号日度表
+  ├ 数据中心·粉丝按日 + 画像（新）                 ├ ingest_daily → 粉丝日度表
+  └ 落本地快照 v2（缓存）                         └ run_finish
+                                                  ↓
+                                                  work_list / work_get / work_trend     ← works.list / work.get / work.trend
+                                                  account_overview / accounts_overview  ← overview.get / overview.account
+                                                  report_list / get / regenerate        ← report.list / report.get / report.regenerate
+```
+
+## 实施单索引
+
+| 实施单 | 内容 | 状态 |
+|---|---|---|
+| [xhs-creator-api-probe.md](features/xhs-creator-api-probe.md) | 创作者中心接口探测与 fixture：系统 Chrome 有头登录（用户扫码），自动发现页面，收集笔记列表 / 笔记数据详情 / 数据中心账号概览 / 粉丝四类接口的请求与响应样本，脱敏后落到插件 `tests/fixtures/creator-api/`，产出 `manifest.json`；作为后续各单契约字段的事实源 | 草案 |
+
+## 后续建单计划（待探测 fixture 落盘后建单，契约字段以 fixture 为准）
+
+| 序 | 实施单 | 范围 | 仓库 | 前置 |
+|---|---|---|---|---|
+| 2 | `xhs-collect-ingest` | 服务端新表（笔记、笔记日度、账号日度、粉丝日度、画像）与 9 个 Workbench 面写工具；本仓 `parse.ts` / `collector.ts` 扩展 / 快照 v2 / `runs.ts` / `ingest.ts` / runner 编排 / `ACTION_TOOL_MAP` | tools → docker-helm → 本仓 | 1 |
+| 3 | `xhs-work-list` | 服务端 `work_list` / `work_get` / `work_trend`；本仓三 action、账号作品页（左栏账号管理栏 + 右栏 KPI 行与表格）、导航重组为「账号作品 / 账号总览 / 爆款仿写 / 车衣爆款看板 / 报表」 | tools → 本仓 | 2 |
+| 4 | `xhs-accounts-overview` | 服务端 `account_overview` / `accounts_overview` / `account_trend`；本仓三 action、总览页（多账号汇总 + 单账号下钻） | tools → 本仓 | 2（与 3 并行） |
+| 5 | `xhs-report-server` | 报表内核接入小红书平台适配、新表 `xhs_report`、提示词、Celery 三任务与专属队列、8 个工具、部署 | tools + docker-helm | 2 |
+| 6 | `xhs-report-client` | 本仓三 action、路由校验、稳定码与词典、报表页消费 `@yootun/dsh-client-report`、Agent 面只读工具 | 本仓 | 5 |
+| 7 | `xhs-collect-all` | 「采集全部」受控并发（worker 队列、`batchConcurrency`、错峰、批内熔断、`collectAll.status` / `cancel`），替换现有置灰占位 | 本仓 | 3 |
+
+建单顺序的理由：第 2 单起的入参出参字段必须来自真实接口样本（分区规则：契约增量先于代码，不凭假设补全）；探测完成前建单只能填占位符，不符合实施单「可据此开发」的要求。
+
+## 推进顺序
+
+1 → 2 →（3 ∥ 4 ∥ 5）→ 6 → 7。第 3、4、5 单在 2 合入后并行；第 6 单等服务端报表有数据后接入；第 7 单最后做。跨仓各单按 [cross-repo-sync.md 第五节](../cross-repo-sync.md#五顺序与门禁) 的推荐序：tools 合入 `dev` → docker-helm 部署测试环境 → 本仓实现 → 三仓联调 → 真机 → 分别合入。
+
+## 对现有功能的影响
+
+| 单 | 变化 | 谁会感受到 | 回退方式 |
+|---|---|---|---|
+| 接口探测与 fixture | 无用户可见变化（一次性工具脚本与测试资产） | 无 | 按单回退 |
+| 后续各单 | 随各单第 0 节回填 | — | — |
+
+## 验收分工
+
+各单第 5 节分两张清单：5.1 开发侧自动验收（测试、构建、静态核对），5.2 真机验收由用户执行。本机联调与真机验收的数据库以 `tools.dofe.ai` 的 `.env` 指向的数据库为准（[cross-repo-sync.md 第五节](../cross-repo-sync.md#五顺序与门禁)）。各单 5.3 预留本地联调记录，合入前回填。
