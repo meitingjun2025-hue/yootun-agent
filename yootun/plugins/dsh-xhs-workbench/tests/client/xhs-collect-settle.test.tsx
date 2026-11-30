@@ -137,4 +137,28 @@ describe('采集终态收敛（lastCollect 投影 → 摘要行与右栏失效�
     // 无新作品入库：右栏不失效，不发新的 works.list。
     expect(worksListCalls()).toBe(baseline)
   })
+
+  it('running → 轮询收敛 partial（带 result）：通知条为部分完成而非失败文案，摘要行同口径，works.list 失效重载', async () => {
+    mockCollectFlow('col-partial', { collectStatus: 'partial', error: null, result: COMPLETED_RESULT })
+    render(<WorkbenchPage t={t} locale={locale} />)
+    await flush()
+    await flush()
+    // 前一用例遗留的 failed lastCollect 在本用例挂载时不触发失效；挂载稳定后取基线。
+    const baseline = worksListCalls()
+    fireEvent.click(screen.getAllByRole('button', { name: en['sidebar.collect'] })[0] as HTMLButtonElement)
+    await flush()
+    expect(screen.getByRole('button', { name: en['collect.cancel'] })).not.toBeNull()
+    await advancePollCycle()
+    // 第二次轮询：partial 终态（Host listComplete !== true 的成功）→ warning 通知条。
+    await advancePollCycle()
+    // 通知条不再是「采集失败」，而是部分完成文案（与摘要行口径一致）。
+    expect(screen.queryByText(en['accounts.collectFailed'])).toBeNull()
+    expect(screen.getByText(en['accounts.collectPartial'])).not.toBeNull()
+    // 左栏摘要行：部分完成 + 入库数（result.succeededWorkCount 7）。
+    expect(screen.getByText(t('sidebar.collectSummary.partial', { works: 7 }))).not.toBeNull()
+    expect(screen.queryByText(/Collecting… \(\d+ pages \/ \d+ notes\)/)).toBeNull()
+    await flush()
+    // 有新作品入库（use-workbench-page 失效白名单含 partial）：works.list 重发。
+    expect(worksListCalls()).toBeGreaterThan(baseline)
+  })
 })

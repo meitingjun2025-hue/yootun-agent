@@ -1,7 +1,7 @@
 /**
  * 账号管理状态机（迁移旧 client.js createAccountsHub 全行为，纯逻辑无 React
  * 依赖）：登录 waiting 与采集 running 各自 2s 轮询一次 status；登录终态
- * ok/timeout/failed 与采集 completed/failed/cancelled 停止轮询并刷新列表；
+ * ok/timeout/failed 与采集 completed/partial/failed/cancelled 停止轮询并刷新列表；
  * 采集终态帧写入 lastCollect 快照槽（保留到下次采集开始清空）供页面失效与
  * 摘要行消费。宿主侧终态 run 读取一次即清理，轮询返回 idle 视为扫码中断
  * （进程重启/窗口丢失）。Chrome 缺失时浏览器动作前置阻断（不动浏览器，直接
@@ -298,6 +298,8 @@ export function createAccountsMachine(ports: AccountsMachinePorts): AccountsMach
     if (next.collectStatus === 'completed') setNotice(next.truncated === true ? 'warn' : 'ok', next.truncated === true ? 'accounts.truncated' : 'accounts.collectDone')
     // 取消是终态而非失败：固定提示「已取消，未保存本次采集」（快照未变）。
     else if (next.collectStatus === 'cancelled') setNotice('warn', 'collect.cancelled')
+    // partial 是部分成功而非失败：warning 口径与左栏摘要行一致（部分完成，入库数看摘要行）。
+    else if (next.collectStatus === 'partial') setNotice('warn', 'accounts.collectPartial')
     else noticeForReason('error', typeof next.error === 'string' ? next.error : undefined, 'accounts.collectFailed')
     await refresh()
   }
