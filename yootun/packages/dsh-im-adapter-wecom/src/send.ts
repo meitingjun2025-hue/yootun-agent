@@ -5,7 +5,8 @@
  * `finish=true` 收尾流式部件、其余报 `not-found`（平台无撤回命令）。每个会话
  * 一把串行队列 + 一个双桶令牌桶（每分钟 / 每小时），预计等待超过
  * `rate.queueTimeoutMs` 或排队超过 `rate.maxQueued` 时按 `rate-limit` 拒绝，
- * 交由 core 降级。被动回复被平台按 `req_id` 过期拒收时重试一次主动推送。
+ * 交由 core 降级；队列空且两桶回满的 gate 在下一次新建 gate 时回收，gate 数
+ * 不随聊天总数增长。被动回复被平台按 `req_id` 过期拒收时重试一次主动推送。
  * @module @yootun/cordis-plugin-im-adapter-wecom/send
  */
 import {
@@ -329,7 +330,11 @@ interface ChatGate {
  * messages share one queue, the buckets refill at the configured per-minute
  * and per-hour rates, and an enqueue whose predicted wait exceeds
  * `queueTimeoutMs` — or whose queue is already at `maxQueued` — fails
- * `rate-limit` before any frame is written.
+ * `rate-limit` before any frame is written. An idle gate — nothing queued,
+ * both buckets refilled to their caps — is reclaimed when the next chat needs
+ * a new gate, so the gate count does not grow with the number of chats ever
+ * seen; a reclaimed gate equals a fresh one (both buckets full), so
+ * reclamation changes no observable send behavior.
  */
 export class SendGate {
   private readonly gates = new Map<string, ChatGate>()
@@ -342,6 +347,11 @@ export class SendGate {
   ) {
     this.rate = rate
     this.clock = clock
+  }
+
+  /** The number of live per-chat gates (observability for tests and monitoring; the map itself stays private). */
+  get gateCount(): number {
+    return this.gates.size
   }
 
   /** Tokens available right now in each bucket (the stream budget reads both). */
@@ -430,10 +440,27 @@ export class SendGate {
   private gate(chatId: string): ChatGate {
     let gate = this.gates.get(chatId)
     if (!gate) {
+      this.sweepIdleGates()
       gate = { chain: Promise.resolve(), queued: 0, minuteTokens: this.rate.perMinute, hourTokens: this.rate.perHour, refilledAt: this.clock() }
       this.gates.set(chatId, gate)
     }
     return gate
+  }
+
+  /**
+   * Reclaim the idle gates: nothing queued and both buckets back at their caps
+   * (after a refill). Runs on the caller's clock at every new-gate creation —
+   * no timer; the walk costs O(live gates) per creation and amortizes to O(1)
+   * per send. Reclamation equals a fresh gate (both buckets full), so dropping
+   * one is unobservable to a later send of its chat.
+   */
+  private sweepIdleGates(): void {
+    for (const [chatId, gate] of this.gates) {
+      this.refill(gate)
+      if (gate.queued === 0 && gate.minuteTokens >= this.rate.perMinute && gate.hourTokens >= this.rate.perHour) {
+        this.gates.delete(chatId)
+      }
+    }
   }
 
   private rateLimit(message: string): PlatformError {

@@ -1,7 +1,10 @@
 /**
  * 入站解码（设计规格 5.5）：回调帧 → `Session[]`。消息回调按 `msgtype` 产出
- * 元素词汇（text / voice / mixed / image / file / video，未知类型占位文本），
- * 群聊文本剥离前导 `@` 并置 `mentions.self`；`quote` 成为 `message.quote`；
+ * 元素词汇（text / voice / mixed / image / file / video，未知类型占位文本）；
+ * 平台只在用户于群聊 @ 机器人时才推送群回调，群聊所有消息类型置
+ * `mentions.self`（core 以 `chat.type === 'direct' || mentions.self` 得出
+ * addressed），群聊 text 与 mixed 首个 text item 剥离前导 `@`，剥后正文空白
+ * 占位 `[空消息]`，content 永不为空；`quote` 成为 `message.quote`；
  * `compat_info` 来源默认拒绝并告警。事件回调中 `template_card_event` 产出
  * `interaction/button` 会话（`button.id` = `event_key`，`referrer.kind` 为
  * `card`，5 秒内可 `editPayload` 更新卡片）、`feedback_event` 在开启时产出
@@ -21,6 +24,9 @@ import { mediaUrlOf, type WecomMediaAsset } from './prepare.ts'
 
 /** A decoded JSON object of a wire body. */
 type Dict = Record<string, unknown>
+
+/** 群聊只 @ 了机器人（剥 @ 后正文空白）时的正文占位。 */
+const EMPTY_MESSAGE_TEXT = '[空消息]'
 
 /** The identity fields a callback frame carries (`chatid` only on a group chat). */
 interface FrameIdentity {
@@ -77,14 +83,16 @@ function decodeMessage(bot: WecomBot, frame: WecomCallbackFrame, body: Dict, now
   }
   const time = epochTime(body.create_time, now)
   const media: WecomMediaAsset[] = []
-  const content = contentOf(bot, body, msgid, media, now)
+  const content = contentOf(bot, body, msgid, media, identity.chatType === 'group', now)
   if (!media.length) {
     // 媒体按 msgid 登记；纯文本消息清掉可能残留的旧登记。
     bot.media.forget(msgid)
   } else {
     bot.media.register(msgid, media)
   }
-  const mentions = { self: body.msgtype === 'text' && identity.chatType === 'group' && stripAt(stringOf(dictOf(body.text).content)) !== undefined, all: false, users: [] as UserRef[] }
+  // 平台只在用户于群聊 @ 机器人时才推送群回调（不限 msgtype），群聊一律视为
+  // addressed；单聊消息不需要 @，恒为 false。
+  const mentions = { self: identity.chatType === 'group', all: false, users: [] as UserRef[] }
   const quote = readQuote(body.quote)
   const message: InboundMessage = {
     id: msgid,
@@ -101,11 +109,12 @@ function decodeMessage(bot: WecomBot, frame: WecomCallbackFrame, body: Dict, now
 }
 
 /**
- * The element content of one message body: `text` (群聊剥离前导 @)、`voice`
- * （转写加 `[语音]` 前缀）、`mixed`（顺序拼接文本与图片）、`image` / `file` /
- * `video`（占位元素 + 媒体登记）；未知类型或缺内容字段时给占位文本。
+ * The element content of one message body: `text`（群聊剥离前导 @，剥后空白占位
+ * `[空消息]`）、`voice`（转写加 `[语音]` 前缀）、`mixed`（顺序拼接文本与图片，
+ * 群聊首个 text item 同样剥 @，剥后空白且无其余内容时整条占位）、`image` /
+ * `file` / `video`（占位元素 + 媒体登记）；未知类型或缺内容字段时给占位文本。
  */
-function contentOf(bot: WecomBot, body: Dict, msgid: string, media: WecomMediaAsset[], now: number): Element<'message'> {
+function contentOf(bot: WecomBot, body: Dict, msgid: string, media: WecomMediaAsset[], group: boolean, now: number): Element<'message'> {
   const register = (item: Dict, name?: string): string | undefined => {
     const url = nonEmpty(item.url)
     const aeskey = nonEmpty(item.aeskey)
@@ -117,7 +126,11 @@ function contentOf(bot: WecomBot, body: Dict, msgid: string, media: WecomMediaAs
   switch (body.msgtype) {
     case 'text': {
       const raw = stringOf(dictOf(body.text).content)
-      if (raw !== undefined) elements = [h.text(stripGroupAt(raw, body.chattype === 'group') ?? raw)]
+      if (raw !== undefined) {
+        const text = stripGroupAt(raw, group) ?? raw
+        // 群聊只 @ 了机器人：剥 @ 后正文空白，占位保证 content 永不为空。
+        elements = [h.text(group && text.trim() === '' ? EMPTY_MESSAGE_TEXT : text)]
+      }
       break
     }
     case 'voice': {
@@ -128,11 +141,25 @@ function contentOf(bot: WecomBot, body: Dict, msgid: string, media: WecomMediaAs
     case 'mixed': {
       const items = arrayOf(dictOf(body.mixed).msg_item)
       const parts: Element[] = []
+      // 群聊首个 text item 承载 @ 机器人；剥后空白则丢弃该 item，其余 item 继续拼接。
+      let mentionSlot = group
+      let droppedBlank = false
       for (const item of items) {
         const dict = dictOf(item)
         if (dict.msgtype === 'text') {
-          const text = stringOf(dictOf(dict.text).content)
-          if (text !== undefined) parts.push(h.text(text))
+          const raw = stringOf(dictOf(dict.text).content)
+          if (raw !== undefined) {
+            let text = raw
+            if (mentionSlot) {
+              mentionSlot = false
+              text = stripGroupAt(raw, true) ?? raw
+              if (text.trim() === '') {
+                droppedBlank = true
+                continue
+              }
+            }
+            parts.push(h.text(text))
+          }
           continue
         }
         if (dict.msgtype === 'image') {
@@ -140,7 +167,8 @@ function contentOf(bot: WecomBot, body: Dict, msgid: string, media: WecomMediaAs
           if (url) parts.push(h('img', { src: mediaUrlOf(bot, msgid, media.length - 1) }))
         }
       }
-      elements = parts
+      // 剥 @ 后无任何剩余内容：整条占位，保证 content 永不为空。
+      elements = droppedBlank && !parts.length ? [h.text(EMPTY_MESSAGE_TEXT)] : parts
       break
     }
     case 'image': {
@@ -169,19 +197,14 @@ function contentOf(bot: WecomBot, body: Dict, msgid: string, media: WecomMediaAs
 }
 
 /**
- * Strip a leading `@<名>` of a group text and answer the mention label it carried.
+ * Strip a leading `@<名>` of a group text（用户 @ 机器人时平台附带的名牌）。
  * @param text - the raw text.
- * @returns the mention label (`@…`) when a leading one was present, else `undefined`.
+ * @param group - whether the message rides a group chat; a single chat keeps its text verbatim.
+ * @returns the text without its leading mention, or `undefined` when there is none to strip.
  */
-function stripAt(text: string | undefined): string | undefined {
-  if (text === undefined) return undefined
-  return /^\s*(@\S+)(?:\s+|$)/u.exec(text)?.[1]
-}
-
-/** The stripped text of a group text body; a single chat keeps its text verbatim. */
 function stripGroupAt(text: string, group: boolean): string | undefined {
   if (!group) return undefined
-  return stripAt(text) === undefined ? undefined : text.replace(/^\s*@\S+(?:\s+|$)/u, '')
+  return /^\s*@\S+(?:\s+|$)/u.test(text) ? text.replace(/^\s*@\S+(?:\s+|$)/u, '') : undefined
 }
 
 /**

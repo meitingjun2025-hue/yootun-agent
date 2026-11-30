@@ -28,6 +28,8 @@ export interface WecomWsConfig extends WsClientConfig {
   maxPendingEvents: number
   /** 等待 intake 的回调帧累计字节数硬上限；超过即关闭连接让平台重投。 */
   maxQueueBytes: number
+  /** 同一帧解码或接收连续失败多少次后丢弃；连接保持。默认 5。 */
+  maxIntakeRetries: number
 }
 
 export const WsConfig: z<WecomWsConfig> = z.object({
@@ -40,6 +42,7 @@ export const WsConfig: z<WecomWsConfig> = z.object({
   maxFrameBytes: z.natural().min(1).default(1024 * 1024).description('单个长连接帧的最大字节数。'),
   maxPendingEvents: z.natural().min(1).default(64).description('已接收未完成 intake 的回调上限；达到后暂停解码并告警。'),
   maxQueueBytes: z.natural().min(1).default(8 * 1024 * 1024).description('等待 intake 的回调帧累计字节数硬上限；超过即关闭连接让平台按其机制重投（宿主按 msgid 幂等去重）。'),
+  maxIntakeRetries: z.natural().min(1).max(100).default(5).description('同一帧解码或接收连续失败多少次后丢弃；连接保持。'),
 }).description('长连接设置')
 
 /** 被动回复设置（`reply`）。 */

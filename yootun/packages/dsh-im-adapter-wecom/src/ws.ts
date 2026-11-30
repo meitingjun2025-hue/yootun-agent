@@ -1,8 +1,9 @@
 /**
  * 企业微信智能机器人长连接（设计规格 5.4）：订阅握手、心跳与 pong 丢失判定、
- * 帧分发（命令回执进 pending 表；回调帧背压入队后交给 `bot.decodeEvent`）、
- * `disconnected_event` 被踢退避。退避、状态与释放由 core 的 `WsClientBase`
- * 承担，本类只实现协议。
+ * 帧分发（命令回执进 pending 表；回调帧背压入队，全部会话接收成功后才出队，
+ * 解码或接收失败保留帧首按 `ws.retryInterval` 重试，连续失败达
+ * `ws.maxIntakeRetries` 丢弃并继续处理后续帧）、`disconnected_event` 被踢退避。
+ * 退避、状态与释放由 core 的 `WsClientBase` 承担，本类只实现协议。
  * @module @yootun/cordis-plugin-im-adapter-wecom/ws
  */
 import { type Context, PlatformError, Status, type WebSocket, WsClientBase } from '@deepseek-ai/cordis-plugin-im-core'
@@ -10,6 +11,14 @@ import {} from '@deepseek-ai/cordis-plugin-http'
 import type { WecomCallbackFrame, WecomReceipt } from './api.ts'
 import { parseFrame } from './api.ts'
 import type { WecomBot } from './bot.ts'
+
+/** One queued callback frame: the wire size feeds the queue byte bound, the attempts feed the poison-frame budget. */
+interface IntakeEntry {
+  frame: WecomCallbackFrame
+  bytes: number
+  /** Consecutive failed decodes or receives of this frame; `ws.maxIntakeRetries` drops it. */
+  attempts: number
+}
 
 /**
  * The long connection of one wecom bot (`bot.adapter`).
@@ -28,11 +37,16 @@ export class WecomWsClient extends WsClientBase<WecomBot> {
   private displaced = false
   private displacedTimer: ReturnType<typeof setTimeout> | undefined
   /** Callback frames accepted but not yet admitted, with their wire size for the queue byte bound. */
-  private readonly queue: { frame: WecomCallbackFrame; bytes: number }[] = []
+  private readonly queue: IntakeEntry[] = []
   private draining = false
   private warnedBackpressure = false
   /** The intake retry timer; a singleton so a run of failed admissions cannot stack retries. */
   private intakeTimer: ReturnType<typeof setTimeout> | undefined
+
+  /** Callback frames accepted but not yet admitted (test observability of the intake backlog). */
+  get pendingIntake(): number {
+    return this.queue.length
+  }
 
   constructor(ctx: Context, bot: WecomBot) {
     super(ctx, bot, bot.config.ws)
@@ -188,12 +202,12 @@ export class WecomWsClient extends WsClientBase<WecomBot> {
   // Frames
 
   /**
-   * Accept one callback frame into the intake queue and keep the queue drained. Frames the platform never redelivers
-   * wait in the queue, so a failed intake keeps its frame at the head and retries instead of dropping it (design
-   * §4.2/§10); beyond `ws.maxPendingEvents` the decode pauses with a warning and the connection stays open. When the
-   * queued bytes pass `ws.maxQueueBytes` the connection closes instead: the platform redelivers a dropped connection's
-   * callbacks by its own mechanism and the host deduplicates by `msgid`, so an unbounded queue must never trade
-   * process memory for frame safety.
+   * Accept one callback frame into the intake queue and keep the queue drained. A frame leaves the queue only once
+   * every session of its decode was received, or once it exhausted `ws.maxIntakeRetries`; in between a failed intake
+   * keeps its frame at the head and retries instead of dropping it (design §4.2/§10). Beyond `ws.maxPendingEvents`
+   * the decode pauses with a warning and the connection stays open. When the queued bytes pass `ws.maxQueueBytes` the
+   * connection closes instead: the platform redelivers a dropped connection's callbacks by its own mechanism and the
+   * host deduplicates by `msgid`, so an unbounded queue must never trade process memory for frame safety.
    *
    * @param frame - one parsed callback frame.
    * @param bytes - the wire size of the frame.
@@ -208,7 +222,7 @@ export class WecomWsClient extends WsClientBase<WecomBot> {
       socket.close(3000, 'intake queue overflow')
       return
     }
-    this.queue.push({ frame, bytes })
+    this.queue.push({ frame, bytes, attempts: 0 })
     const limit = this.bot.config.ws.maxPendingEvents
     if (this.queue.length > limit && !this.warnedBackpressure) {
       this.warnedBackpressure = true
@@ -218,7 +232,14 @@ export class WecomWsClient extends WsClientBase<WecomBot> {
     void this.drain()
   }
 
-  /** Admit queued callback frames one at a time; a failed intake keeps its frame and retries on one tracked timer. */
+  /**
+   * Admit queued callback frames one at a time. A frame is dequeued (its bytes released) only after every session of
+   * its decode was received; a decode or receive failure keeps it at the head, counts the attempt and retries on the
+   * singleton timer after `ws.retryInterval`. After `ws.maxIntakeRetries` consecutive failures the frame is dropped
+   * with an error and the frames behind it continue: a poison frame must not starve the queue, and the connection and
+   * bot status stay untouched either way. Retrying a multi-session frame receives its already-succeeded sessions
+   * again — that is expected, the host deduplicates admissions by `(bot, event id)`.
+   */
   private async drain(): Promise<void> {
     if (this.draining) return
     this.draining = true
@@ -226,21 +247,48 @@ export class WecomWsClient extends WsClientBase<WecomBot> {
       while (this.queue.length > 0) {
         const entry = this.queue[0]
         if (entry === undefined) break
-        const sessions = await this.bot.decodeEvent(entry.frame)
-        this.queue.shift()
+        if (await this.admit(entry) === 'retry') return
         this.warnedBackpressure = false
-        for (const session of sessions) await this.bot.receive(session)
       }
-    } catch (error) {
-      this.bot.ctx.logger.error('wecom callback was not admitted; keeping it for retry: %s', error)
-      clearTimeout(this.intakeTimer)
-      this.intakeTimer = setTimeout(() => {
-        this.intakeTimer = undefined
-        void this.drain()
-      }, this.bot.config.ws.retryInterval)
     } finally {
       this.draining = false
     }
+  }
+
+  /**
+   * Decode one head frame and receive every session it decodes to.
+   * @param entry - the current queue head.
+   * @returns `'retry'` when the frame stays at the head for the retry timer; `'done'` when it left the queue (admitted, or dropped past the retry budget).
+   */
+  private async admit(entry: IntakeEntry): Promise<'retry' | 'done'> {
+    try {
+      const sessions = await this.bot.decodeEvent(entry.frame)
+      for (const session of sessions) await this.bot.receive(session)
+    } catch (error) {
+      entry.attempts += 1
+      const max = this.bot.config.ws.maxIntakeRetries
+      if (entry.attempts >= max) {
+        this.queue.shift()
+        this.bot.ctx.logger.error('wecom dropped a callback frame after %d failed intakes (cmd %s, msgid %s): %s',
+          entry.attempts, entry.frame.cmd, msgidOf(entry.frame), error)
+        return 'done'
+      }
+      this.bot.ctx.logger.error('wecom callback intake failed (attempt %d of %d); retrying in %d ms: %s',
+        entry.attempts, max, this.bot.config.ws.retryInterval, error)
+      this.scheduleIntakeRetry()
+      return 'retry'
+    }
+    this.queue.shift()
+    return 'done'
+  }
+
+  /** Restart the singleton intake retry timer; a run of failed admissions never stacks retries. */
+  private scheduleIntakeRetry(): void {
+    clearTimeout(this.intakeTimer)
+    this.intakeTimer = setTimeout(() => {
+      this.intakeTimer = undefined
+      void this.drain()
+    }, this.bot.config.ws.retryInterval)
   }
 
   /**
@@ -260,6 +308,16 @@ export class WecomWsClient extends WsClientBase<WecomBot> {
       void this.start()
     }, this.bot.config.ws.displacedBackoffMs)
   }
+}
+
+/**
+ * The `msgid` of a callback frame body, for the intake drop log.
+ * @param frame - the queued callback frame.
+ * @returns the `msgid`, or `(none)` when the frame carries no string one.
+ */
+function msgidOf(frame: WecomCallbackFrame): string {
+  const msgid = (frame.body as { msgid?: unknown } | undefined)?.msgid
+  return typeof msgid === 'string' && msgid ? msgid : '(none)'
 }
 
 /**

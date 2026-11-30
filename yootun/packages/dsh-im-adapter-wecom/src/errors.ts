@@ -39,7 +39,7 @@ export function classifyReceipt(cmd: string, errcode: number, errmsg: string): P
 export function kindOfReceipt(errcode: number, errmsg: string): PlatformErrorKind {
   if (errcode === WECOM_STREAM_EXPIRED) return 'limit'
   if (errcode === WECOM_RATE_LIMIT) return 'rate-limit'
-  if (/频率|频繁|rate|frequency|too many|限流/iu.test(errmsg)) return 'rate-limit'
+  if (/频率|频繁|\brate\b|frequency|too many|限流/iu.test(errmsg)) return 'rate-limit'
   if (/权限|许可|permission|forbid|denied|not allowed|未互动|先发消息|互动|interactive/iu.test(errmsg)) return 'permission'
   if (/req_id|过期|失效|expired|不存在|not exist|unknown req/iu.test(errmsg)) return 'not-found'
   if (/超[出过限]|exceed|too large|too long|超出限制|内容过长/iu.test(errmsg)) return 'limit'
