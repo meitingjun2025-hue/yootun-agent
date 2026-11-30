@@ -1,7 +1,7 @@
 
 # 飞书 + 企业微信接入 实施单
 
-状态：执行中（M0–M2 已验收，M3 进行中）｜ 创建：2026-11-30 ｜ 分支：`feat/yootun-im-feishu-wecom`（基于 `main`）｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+状态：执行中（M0–M3 已验收，M4 进行中）｜ 创建：2026-11-30 ｜ 分支：`feat/yootun-im-feishu-wecom`（基于 `main`）｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
 
 来源：2026-11-30 用户决定把飞书与企业微信（智能机器人）接入 yootun-agent。调研结论、路线决策与完整方案经用户确认（路线 A，M0–M5 全部接入后统一测试，不分阶段上线）；设计规格见 [im-feishu-wecom-design.md](im-feishu-wecom-design.md)，阶段工单见 [im-feishu-wecom-work-orders.md](im-feishu-wecom-work-orders.md)。实施由 Claude Code 智能体按工单执行，每阶段由验收人核对完成定义后进入下一阶段。
 
@@ -32,7 +32,11 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增的是 yootun 自有
 | 配置 | `@yootun/dsh-im-router` Config | 设计规格 7.1 |
 | 配置 | `@yootun/dsh-im-output-card` Config | 设计规格 7.2 |
 | 配置 | `@yootun/cordis-plugin-im-adapter-wecom` Config | 设计规格 5.2 |
+| 配置 | `@yootun/dsh-im-bots` Config | 组合默认值四字段 `defaultAgentPreset` / `defaultProvider` / `defaultModel` / `defaultCwd`（默认 `standard` / `yootun` / `deepseek-v4-flash` / `$DSH_HOME/yootun/im/workspace`）；字段以 `@yootun/dsh-im-bots` README 为准 |
+| 服务 | `yootunImRules` | cordis 服务名：`{ list(): RouterRule[] }`，`dsh-im-bots` 按注册表启用 bot 产出，`dsh-im-router` 每条消息消费 |
 | 持久化 | `$DSH_HOME/yootun/im/bots.json` | `schemaVersion: 1`，只存 `secretRef`；含每个 bot 的 composition。结构以 `@yootun/dsh-im-bots` README 为准 |
+| 持久化 | `$DSH_HOME/yootun/im/state.json` | `schemaVersion: 1`，按 bot id 落盘 `displaced` / `fatal` 告警（跨重启保留到恢复）。结构以 `@yootun/dsh-im-bots` README 为准 |
+| 行为 | 产品 patch 的 `im.sources` | 由空改为预置通配来源 `yootun-all`（`bot: '*'`、`writable: true`、`store: addressed`），准入判定上移到路由规则；以「sources 为空即不接纳」为前提的运维 patch 升级后默认开始接纳启用 bot 的 @ 消息，记入 M5 升级清单 |
 | 身份约定 | bot id / chat id | 设计规格第 3 节；切换手册见 2.3 |
 
 ### 2.1 平台约束（企业微信长连接，官方 2026-10-10 版）
@@ -76,7 +80,7 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增的是 yootun 自有
 | M0 脚手架与门禁基线 | 2026-11-30 | `feat/yootun-im-feishu-wecom` | 开发完成，验收通过（修复轮后），见 5.3 |
 | M1 飞书最小闭环 | 2026-11-30 | `feat/yootun-im-feishu-wecom` | 开发完成，验收通过（修复轮后），见 5.3 |
 | M2 企业微信适配器 | 2026-11-30 | `feat/yootun-im-feishu-wecom` | 开发完成，验收通过（修复轮后），见 5.3 |
-| M3 产品化 | 2026-11-30 | `feat/yootun-im-feishu-wecom` | 开发完成，待验收；验收修复轮：组合默认值进 Config、displaced 结构化标记、写路由内部错误日志、upsert 竞态与换主键校验、表单标签字典化 |
+| M3 产品化 | 2026-11-30 | `feat/yootun-im-feishu-wecom` | 开发完成，验收通过（修复轮后），见 5.3 |
 | M4 飞书接入体验 | | | 待验收 |
 | M5 兼容门禁与统一测试 | | | 待验收 |
 | 合入 `main` | | | 统一测试通过且真机验收后，推送经用户确认 |
@@ -89,7 +93,7 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增的是 yootun 自有
 - [x] M0：六个包 `build` / `test`；仓库级门禁；#12 对账；Agent Note 存在。
 - [x] M1：路由与渲染器用例；`im-composition.test.ts` 飞书用例；门禁。
 - [x] M2：适配器全部用例与 conformance 无跳过；组合测试企微用例；门禁。
-- [ ] M3：bots 与设置页用例；i18n 门禁；门禁。
+- [x] M3：bots 与设置页用例；i18n 门禁；门禁。
 - [ ] M4：可行性结论；`dsh-im-feishu-setup` 用例；门禁。
 - [ ] M5：统一测试全部命令；切换演练；本单 5.3 填写；`yootun-desktop-package.yml` 在 `windows-latest` 与 `macos-latest` 均通过（推送经用户确认）。
 
@@ -119,6 +123,6 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增的是 yootun 自有
 | M0 | 2026-11-30 | 六包 `build` / `test`（kit 15、wecom 6 过 + 10 个 M2/M1 占位 skip、四包 smoke）；`verify-no-unknown-casts` / `verify-cordis-root` / `verify-client-packages` / `verify-translation-pairing` / `verify-repository-references` / `verify-cordis-config` / `verify-export-jsdoc`；`constraints` / `lint` / `typecheck`；桌面 `prepare-package-set.spec` + `project-manager.spec` 55 过；`typecheck-tests` 0 错；#12 对账恰为 3 个登记文件；Agent Note 三件套 | 通过。首轮审读发现订阅超时被误判 fatal、非 wss 地址在连接期才报错、六包缺 README、迁移误用错误未编码，经修复轮（分支上 `fix(yootun): IM M0` 与 `docs(yootun): IM M0 六包 README 双语` 两笔提交）与 README 队列描述修正后复跑通过 | M2 两项：intake 重试定时器单例并在 `stop()` 清除；`ws.maxQueueBytes` 硬上限与超限策略 |
 | M1 | 2026-11-30 | `dsh-im-router` 13 用例、`dsh-im-output-card` 13 用例（真实 `@deepseek-ai/dsh-im` + `FakeAdapter`）；`dsh-bundle-yootun` 真实 Loader 组合测试 2 用例连跑 3 次稳定（官方 im-bundle + yootun patch，飞书模块替换为 `FakeAdapter`：群 @ → `conversation:` 会话 → 假模型收到 `<im-chat>` 头 → 流式 open/tick/close；`/stop` 由 session-commands 处理）；`platform-neutral` 红线生效；`constraints` / `lint` / `typecheck` / 7 道 verify / `typecheck-tests`；#12 对账仍为 3 个登记文件 | 通过。首轮审读发现路由 `fallback` 声明未实现（`ignore` 仍透传到默认分派器）、探测行括号未本地化，经修复轮（`ignore` 短路 / `default-dispatch` 透传 + 两条瀑布流用例；括号入字典；路由新增 `locale`）后复跑通过 | 可接受偏差已回写设计规格：`!!js` 负向表达式加引号、渲染器 `io.stream()` 无参、探测刷新带计数行 |
 | M2 | 2026-11-30 | 适配器 `build` + `test` 94 用例 0 skip（goldens：decode 15、markdown 41、card 41；conformance markdown 仅 skip `native:title`、card 按记录清单 skip 20 个截断语料案）；`dsh-bundle-yootun` 组合测试 4 用例（飞书 2 + 企微 2：群文本流式端到端、图片解密进附件）连跑 3 次稳定；router 13 / output-card 13 / kit 15；`constraints` / `lint` / `typecheck` / `verify-cordis-config` / `verify-translation-pairing` / `verify-export-jsdoc` / `verify-no-unknown-casts`（基线 1207 不变）/ `verify-cordis-root`（基线 40 不变）/ `verify-client-packages` / `verify-repository-references`；`typecheck-tests` 全量 0 错；`git diff --check`；#12 对账恰为 3 个登记文件 | 通过。首轮审读发现群聊 `mixed` 消息永不 addressed（core 以 `mentions.self` 判 addressed，而平台只在群聊 @ 机器人时推送）、intake 帧在 receive 失败前已出队且毒帧无上限、`rate` 正则误中 `generate`、`SendGate` 的 gate 无回收；经修复轮（`mentions.self` 由 `chattype` 决定 + `mixed` 剥 @ + `[空消息]` 占位；帧在全部会话接收成功后出队 + `ws.maxIntakeRetries` 毒帧上限；`\brate\b`；gate 空闲回收）后复跑通过 | 加固项归 M5：`drain()` 与 `stop()` 的生命周期竞态（`stop()` 不等待在途 admission、按位置 `shift()`、失败分支在 `stop()` 后重新武装定时器）；真机项 S6–S12 与 `45009` / `846608` 真实行为、被踢退避待统一测试后执行；群聊 @ 后无分隔符时整句被剥（平台 @ 选择器总插入分隔符，列为真机核对） |
-| M3 | | | | |
+| M3 | 2026-11-30 | `dsh-im-bots` 29 用例（注册表原子写与回滚、凭据先写与回滚、动态挂载 / 禁用 / 重载、displaced / fatal 落盘与清除、三条路由 405 / 403 / 400 / 500 矩阵与响应不含 secret、写串行链下并发同主键 upsert 恰一条记录、换主键不带 secret 拒绝、Config 组合默认值覆盖与默认工作区创建、静态行同指告警）；`dsh-client-ui-im` 组件 9 用例（vitest）+ `verify-client-ui-i18n`；`dsh-im-router` 16（含提供者存在 / 缺席 / 变更即生效三例）；`dsh-bundle-yootun` 组合测试 5 用例连跑 3 次稳定（第 5 条：注册表 bot 动态挂载 → 假平台群 @ → 提供者规则路由 → `<im-chat>` 头 → 流式终态）；kit 17、wecom 95（0 skip）；`constraints` / `lint` / `typecheck` / 7 道 verify / `typecheck-tests` 全量；`git diff --check`；#12 对账恰为 3 个登记文件 | 通过。首轮审读发现组合默认值写死且默认 cwd 指向 `$DSH_HOME` 根目录（AGENTS.md 禁止硬编码部署参数，且 IM 会话可读写宿主状态）、displaced 靠错误消息子串识别且注释失实、写路由 500 无日志、换主键不带 secret 落空引用、upsert 唯一性预检在串行链外（并发同主键会互删凭据）、表单主键标签未字典化；经修复轮（Config 四字段 + 默认工作区 `$DSH_HOME/yootun/im/workspace`、kit `IM_DISPLACED_ERROR_CODE` / `isDisplacedError` 结构化标记、写串行链 + 草稿不变量兜底、换主键校验、分级日志、`field.<key>` 词条、可选 `envKey` 同指告警）后复跑通过 | 设计 7.4 的「测试连接」与「准入来源只读列表」未做（随 M4 设置页指引评估）；`im.sources` 默认由空改 `yootun-all` 属行为变化，M5 升级清单记载；真机项 S5、S9、S12 待统一测试后执行 |
 | M4 | | | | |
 | M5 | | | | |

@@ -9,7 +9,7 @@
 
 | 实施单 | 内容 | 状态 |
 |---|---|---|
-| [im-feishu-wecom.md](features/im-feishu-wecom.md) | 飞书 + 企业微信（智能机器人）接入：路线 A（原生 `ctx.im` 之上接入）；飞书复用官方 `im-bundle`，企微新写 Satori 适配器；yootun 自有路由 / 渲染 / 监管 / 设置页；内核升级兼容与官方适配器切换手册。配套：[设计规格](features/im-feishu-wecom-design.md)、[阶段工单](features/im-feishu-wecom-work-orders.md) | 执行中（M0–M2 已验收，M3 进行中） |
+| [im-feishu-wecom.md](features/im-feishu-wecom.md) | 飞书 + 企业微信（智能机器人）接入：路线 A（原生 `ctx.im` 之上接入）；飞书复用官方 `im-bundle`，企微新写 Satori 适配器；yootun 自有路由 / 渲染 / 监管 / 设置页；内核升级兼容与官方适配器切换手册。配套：[设计规格](features/im-feishu-wecom-design.md)、[阶段工单](features/im-feishu-wecom-work-orders.md) | 执行中（M0–M3 已验收，M4 进行中） |
 
 ## 对现有功能的影响
 
@@ -17,7 +17,7 @@
 
 | 单 | 变化 | 谁会感受到 | 回退方式 |
 |---|---|---|---|
-| [飞书 + 企业微信接入](features/im-feishu-wecom.md) | 设置页新增「消息渠道」分区；绑定后飞书 / 企微聊天可驱动 yootun 会话并收到流式回答；`sources` 为空时不接纳任何聊天 | 绑定了机器人的用户 | 从 `@yootun/dsh-bundle-yootun` patch 移除 IM 行并回退 #12 |
+| [飞书 + 企业微信接入](features/im-feishu-wecom.md) | 设置页新增「消息渠道」分区（绑定 / 解绑 / 状态灯）；绑定后飞书 / 企微聊天可驱动 yootun 会话并收到流式回答；产品 patch 预置通配来源 `yootun-all`，准入由路由规则按注册表启用 bot 判定，未绑定机器人时不接纳任何消息 | 绑定了机器人的用户 | 从 `@yootun/dsh-bundle-yootun` patch 移除 IM 行并回退 #12 |
 
 ## 验收分工
 

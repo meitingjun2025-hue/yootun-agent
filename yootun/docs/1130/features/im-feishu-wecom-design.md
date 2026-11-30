@@ -21,13 +21,13 @@
 | 包 | 目录 | 职责 | 依赖 |
 |---|---|---|---|
 | `@yootun/dsh-im-kit` | `yootun/packages/dsh-im-kit` | `ctx.im` 薄门面、能力探测、键别名迁移、共享错误码 | peer `@deepseek-ai/dsh-im`、`@deepseek-ai/cordis`；dev `@deepseek-ai/dsh-storage-domain` |
-| `@yootun/cordis-plugin-im-adapter-wecom` | `yootun/packages/dsh-im-adapter-wecom` | 企业微信智能机器人 Satori 适配器 | peer `@deepseek-ai/cordis`、`@deepseek-ai/cordis-plugin-im-core`、`@deepseek-ai/cordis-plugin-http`、`@deepseek-ai/satori-element`；dep `@deepseek-ai/schemastery`、`@deepseek-ai/cordis-plugin-im-markdown` |
+| `@yootun/cordis-plugin-im-adapter-wecom` | `yootun/packages/dsh-im-adapter-wecom` | 企业微信智能机器人 Satori 适配器 | peer `@deepseek-ai/cordis`、`@deepseek-ai/cordis-plugin-im-core`、`@deepseek-ai/cordis-plugin-http`、`@deepseek-ai/satori-element`；dep `@deepseek-ai/schemastery`、`@deepseek-ai/cordis-plugin-im-markdown`、`dsh-im-kit`（仅 displaced 结构化标记常量） |
 | `@yootun/dsh-im-router` | `yootun/plugins/dsh-im-router` | `im/message` 路由：按规则投递到托管会话 | `dsh-im-kit` |
 | `@yootun/dsh-im-output-card` | `yootun/plugins/dsh-im-output-card` | `ImOutputRenderer`（id `yootun-card`） | `dsh-im-kit` |
-| `@yootun/dsh-im-bots` | `yootun/plugins/dsh-im-bots` | 机器人注册表、凭据解析、动态挂载适配器、状态路由 | `dsh-im-kit`、`dsh-workbench-host-kit`、官方两个适配器 |
+| `@yootun/dsh-im-bots` | `yootun/plugins/dsh-im-bots` | 机器人注册表、凭据解析、动态挂载适配器、规则提供者、状态路由 | `dsh-im-kit`、`dsh-im-router`（`RouterRule` 类型）、`dsh-workbench-host-kit`、`@deepseek-ai/dsh-credentials`、`@deepseek-ai/dsh-home-paths`、`@deepseek-ai/cordis-plugin-im-core`、官方两个适配器（只经 `catalog.ts`） |
 | `@yootun/dsh-client-ui-im` | `yootun/plugins/dsh-client-ui-im` | 设置页「消息渠道」 | client 入口、`dsh-im-kit` 类型 |
 
-依赖方向只能自上而下：业务插件 → `dsh-im-kit` → `@deepseek-ai/dsh-im`；业务插件不得 import 任何适配器包——唯一例外是 `dsh-im-bots/src/catalog.ts`，一张「平台 id → 适配器类 + 配置映射」的目录表（纯表，不含分支），动态挂载只经它取适配器；适配器不得 import 任何 yootun 业务插件。状态路由的响应类型（`ImPlatform`、`ImPlatformCatalogEntry`、`ImBotStatus`、`ImStatusResponse`）由 `dsh-im-kit` 导出：`dsh-im-bots` 产出，`dsh-client-ui-im` 只作类型消费。workspace 依赖写法遵循仓规：yootun 包依赖官方包用 `workspace:*`，vendor 包用 `workspace:~`，`@deepseek-ai/cordis` 写在 `peerDependencies` 与 `devDependencies`。
+依赖方向只能自上而下：业务插件 → `dsh-im-kit` → `@deepseek-ai/dsh-im`；业务插件不得 import 任何适配器包——唯一例外是 `dsh-im-bots/src/catalog.ts`，一张「平台 id → 适配器类 + 配置映射 + 表单字段投影 + 静态行环境名」的目录表（纯表，不含分支），动态挂载只经它取适配器；适配器不得 import 任何 yootun 业务插件。状态路由的响应类型（`ImPlatform`、`ImPlatformCatalogEntry`、`ImBotStatus`、`ImStatusResponse`）由 `dsh-im-kit` 导出：`dsh-im-bots` 产出，`dsh-client-ui-im` 只作类型消费。workspace 依赖写法遵循仓规：yootun 包依赖官方包用 `workspace:*`，vendor 包用 `workspace:~`，`@deepseek-ai/cordis` 写在 `peerDependencies` 与 `devDependencies`。
 
 ## 3. 身份、聊天键与 referrer 约定
 
@@ -289,6 +289,8 @@ export interface WecomConfig {
 export interface ImCaps { im: boolean; sessions: boolean; outputs: boolean; stream: boolean; buttons: boolean }
 export function probeIm(ctx: Context): ImCaps
 export class ImCompatError extends HarnessError { code = 'YOOTUN_IM_CAP_MISSING' }
+export const IM_DISPLACED_ERROR_CODE = 'displaced'
+export function isDisplacedError(error: unknown): boolean
 export const imKit: {
   ensureConversation(ctx: Context, spec: ImSessionSpec): Promise<ImSessionRecord>
   deliver(ctx: Context, target: SessionId | string, delivery: ImDelivery): Promise<void>
@@ -308,6 +310,7 @@ export async function remapChatKeys(ctx: Context, options: { from: KeyScheme; to
 - `@deepseek-ai/dsh-im` 主入口不导出 `imSessionsDomain`，其 `src/sessions.ts` 带参数属性、运行时类型擦除无法加载，因此 `dsh-im-kit` 镜像一份 `im_sessions` 域声明（name / version / 表名 / 字段同官方 0.2.3-alpha.3，只声明 `sessions` 表，`looseObject` 保留其余字段）。存储域按记录写入，未声明的 `deliveries` / `resets` 表不受触碰；上游升版时 open 以 version-mismatch 失败，不静默。
 - 同一 `DomainFacility` 上 `im_sessions` 只能打开一次：`remapChatKeys` 必须在 IM 宿主打开该域之前运行，即维护模式（先停用 IM 行再迁移）。
 - `WecomBot` 声明 `inject = ['satori', 'http']`，与官方 `LarkBot` 的 `@Inject('http')` 同义：无声明时 cordis 属性代理读 `ctx.http` 直接抛错。
+- displaced 的结构化标记：适配器以 `new PlatformError('fatal', message, { code: IM_DISPLACED_ERROR_CODE })` 把接管失败留在 `bot.error`，宿主状态投影用 `isDisplacedError` 识别，不依赖消息措辞（当前只有企微适配器产生该标记；飞书多客户端分流事件，没有被踢下线的概念）。
 
 ## 7. 业务插件契约
 
@@ -339,7 +342,9 @@ rules:
 
 ### 7.3 `@yootun/dsh-im-bots`
 
-`inject = ['im']`，`isolate: { http: im }`。注册表 `$DSH_HOME/yootun/im/bots.json`（经 `dsh-workbench-host-kit` 原子写）：`{ schemaVersion: 1, bots: [{ id, platform: 'lark' | 'wecom', appId | botId, secretRef, label, enabled, createdAt, composition? }] }`，只存 `secretRef`。凭据经 `ctx.credentials.resolve(secretRef)`，写失败回滚注册表。对每个 `enabled` bot 用 `ctx.effect(() => ctx.plugin(AdapterImpl, config))` 动态挂载，重载即销毁旧 effect 再挂新；与 patch 中 env 驱动的静态行互斥（静态行 `disabled: !!js !process.env.…`）。适配器类只来自 `src/catalog.ts`：`platform` → `{ impl, config(bot, secret) }`，飞书映射为 `LarkBot` 的 `{ platform: 'feishu', appId, appSecret, cardStreaming: true, callbacks: true }`，企微映射为 `WecomBot` 的 `{ botId, secret }`；切换官方企微适配器时只改这一条目录项。状态：订阅适配器 `status`，`displaced` 与 `fatal` 写入状态文件并经同源路由 `GET /api/desktop/yootun/im/status` 暴露（注册方式参照 `yootun/plugins/dsh-managed-mcp/src/status-route.ts` 随 `webServer` 可用性注册），响应里的 `platforms: [{ id, fields: [{ key, secret }] }]` 是目录的 UI 投影（飞书 `appId` / `secret`，企微 `botId` / `secret`）。状态只经内存与状态文件流转，不写 session。
+`inject = ['im', 'credentials']`，`isolate: { http: im }`。注册表 `$DSH_HOME/yootun/im/bots.json`（经 `dsh-workbench-host-kit` 原子写，加载期同步读，损坏或版本不符即加载失败）：`{ schemaVersion: 1, bots: [{ id, platform: 'lark' | 'wecom', appId | botId, secretRef, label, enabled, createdAt, composition? }] }`，只存 `secretRef`；`composition` 存覆写，缺省字段由 Config 的组合默认值补齐（`defaultAgentPreset` / `defaultProvider` / `defaultModel` / `defaultCwd`，默认 `standard` / `yootun` / `deepseek-v4-flash` / `$DSH_HOME/yootun/im/workspace`；默认工作区在加载期以 0700 创建，配置了 `defaultCwd` 的部署自负目录）。凭据经 `ctx.credentials.resolve(secretRef)`，写序「凭据 → 注册表提交（失败回滚凭据）→ 挂载重载」，预检到提交整段持有写串行链（与挂载链分开，并发同主键 upsert 不会互删凭据，草稿内重复主键唯一不变量），换主键的更新必须带 secret。对每个 `enabled` bot 用 effect 动态挂载目录表里的适配器：`ctx.effect(async () => { const fiber = await ctx.plugin(impl, config); …; return async () => fiber.dispose() })`（`ctx.plugin()` 返回 Fiber 而非 disposer，字面 `ctx.effect(() => ctx.plugin(…))` 不可用），重载即销毁旧 effect 再挂新，单 bot 挂载失败记入自身 fatal 不拖垮其他 bot；与 patch 中 env 驱动的静态行互斥，加载期对同指一个 bot 的静态行与注册表绑定告警（目录项 `envKey`）。适配器类只来自 `src/catalog.ts`：`platform → { impl, config(bot, secret), fields, envKey? }`——`fields` 是绑定表单与 upsert 校验的字段投影（主键在前、secret 在后），`envKey` 是静态行读取的环境名，纯表成员不含分支；飞书映射为 `LarkBot` 的 `{ platform: 'feishu', appId, appSecret, cardStreaming: true, callbacks: true }`，企微映射为 `WecomBot` 的 `{ botId, secret }`；切换官方企微适配器时只改这一条目录项。状态：订阅适配器 `login-*` 事件投影 `status` / `error`，displaced 按 `@yootun/dsh-im-kit` 的 `IM_DISPLACED_ERROR_CODE` 结构化识别，displaced 与 fatal 写入 `$DSH_HOME/yootun/im/state.json` 并经同源路由 `GET /api/desktop/yootun/im/status` 暴露（注册方式参照 `yootun/plugins/dsh-managed-mcp/src/status-route.ts` 随 `webServer` 可用性注册），响应里的 `platforms: [{ id, fields: [{ key, secret }] }]` 是目录的 UI 投影（飞书 `appId` / `secret`，企微 `botId` / `secret`），永不携带 secret。路由语义：POST upsert 的 `secret` 创建必填、更新可选（缺省保留已存凭据），`composition` 可选且只收四个已知键（更新缺省保留既有覆写），`label` 缺省取主键值、`enabled` 缺省 `true`；POST delete 幂等，先 unset 凭据再提交注册表；写路由内部故障以 500 `internal_error` 收敛并在调用点记日志（凭据服务错误只记错误名）。状态只经内存与状态文件流转，不写 session。
+
+规则提供者 `yootunImRules`（`ctx.provide`，接口 `{ list(): RouterRule[] }`，`RouterRule` 来自 `@yootun/dsh-im-router`）：每个启用 bot 一条 `sources: ['yootun-all']`、`scope: 'both'`、`groupPolicy: 'mention'`、`composition` 为注册表覆写合并 Config 默认值、`output: 'yootun-card'`、`delivery: 'steer'`、`sessionKey: 'conversation'` 的规则；`dsh-im-router` 每条消息先读提供者再回退静态 `rules`（提供者在前），禁用的 bot 不出规则，注册表变更下一条消息即生效。
 
 ### 7.4 `@yootun/dsh-client-ui-im`
 
@@ -399,7 +404,7 @@ yootun bundle patch 增量（`@yootun/dsh-bundle-yootun` 的 `dependencies` 必�
 
 | 故障 | 要求 |
 |---|---|
-| 被另一部署踢下线 | `displaced` 状态，`displacedBackoffMs` 退避，`error` 日志，状态路由红灯；5 分钟内不重连 |
+| 被另一部署踢下线 | `displaced` 状态（适配器以 `IM_DISPLACED_ERROR_CODE` 结构化标记，宿主不按消息措辞识别），`displacedBackoffMs` 退避，`error` 日志，状态路由红灯；5 分钟内不重连 |
 | 鉴权失败 | `fatal`，停止重连，设置页指引重新生成 Secret |
 | intake 失败 | 不丢帧：保留待处理帧按宿主 `retryIntervalMs` 重试；`msgid` 幂等 |
 | 媒体 URL 过期 | intake 期同步下载解密；失败标注 `[资源已过期]` 不中断消息 |
