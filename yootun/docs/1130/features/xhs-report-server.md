@@ -113,17 +113,32 @@ max_catchup_periods = 4
 
 ### 2.6 数据组装与提示词
 
-`build_data(db, *, account_ids, period_start, period_end) → {period, accounts[], works[], metrics, fans, profiles}`：
-- `accounts`：`account_payload` 子集（`account_id` / `nickname` / `red_id` / `fan_count`）；
-- `metrics`：复用第 4 单 `account_metric_rows` 窗口求和 + 3 比率加权（与 `accounts_overview.summary.totals` 同口径）；`trendDaily` 粉丝总数逐日；
-- `works`：窗口内发布 (`publish_time` 在周期内) 的作品 + 周期内 `work_snapshot` 首末日差分得曝光 / 观看 / 点赞 / 收藏 / 分享增量（**增量 = 末日快照 − 首日快照；只有一个快照时增量 = 该快照值 − 0 并标注 `singleSnapshot=true`**）；按曝光增量降序取 `max_top_works`；
-- `profiles`：周期内最新画像四维（性别 / 年龄 / 城市 / 兴趣）各账号聚合（按粉丝数加权占比）。
+`result_json.data` 是客户端渲染的唯一数据源：页面经共享报表包 `@yootun/dsh-client-report` 读取，键集与抖音 / 视频号同形，数值口径按小红书。`build_data(db, *, account_ids, period_start, period_end)` 返回：
 
-`build_ai_input`：`build_data` 结果裁剪为提示词输入（去 `account_id` 以外的内部字段；大小 ≤ `max_input_bytes`，超限 → `REPORT_ERROR_INPUT_TOO_LARGE`）。
+| 键 | 内容 |
+|---|---|
+| `period` | `{ type, start, end }` |
+| `generatedAt` | 生成时刻 |
+| `coverage` | 账号覆盖：总数 / 已覆盖 / 核心可用 / 上次采集时刻 / 缺采账号清单（原因 `session_expired` / `not_collected` / `no_data`）/ 四信号计数 |
+| `coreMetrics` | 矩阵核心指标（第 4 单 `account_metric_rows` 窗口求和 + 3 比率加权，与 `accounts_overview.summary.totals` 同口径）；每项 `{ key, label, value, prevValue, changePct, available, goodDirection }` |
+| `accounts` | 账号行：`accountId` / `nickname` / `redId` / `fanCount` / `eachAvailable` / `sessionStatus` / `ownerName`（恒 null）/ `marks`（空数组）/ `metrics { imp, view, netFans, publishes, likes, collects, comments, shares }`（按账号窗口求和；无行 → null 不补 0；`publishes`：窗口内有发布记录 → 条数，无记录但有日度行 → 0，缺采 → null） |
+| `works` | 窗口内发布（`publish_time` 在周期内）的作品，按曝光增量降序取 `max_top_works`。作品行 `metrics`：`impDelta` / `viewDelta` / `likeDelta` / `collectDelta` / `commentDelta` / `shareDelta` / `fansGainDelta`（周期内快照首末日差分：末日快照 − 首日快照；只有一个快照时增量 = 该快照值 − 0 并标注 `singleSnapshot = true`；任一端 NULL → 增量 null）+ `impTotal`（当前累计曝光）+ `avgViewTimeS` / `coverClickRatePct`（窗口内最后一个快照的值，比率不做差分）；另有 `noteType`（`normal` 图文 / `video` 视频）、`publishTime`、`isHot` |
+| `worksOmittedCount` | 超出 Top N 的作品数 |
+| `anomalies` | 空数组（本期不做异常检测规则） |
+| `trendSeries` | 日报近 7 天、周报近 4 周（含本期）的 `{ days, bars, line }`：`bars` = 窗口内矩阵曝光增量合计，`line` = 窗口内矩阵净增粉丝合计；整窗口无行 → null |
+| `fans` | `netRiseFans` / `totalFans` / `trendDaily[]`（`{ day, fans_count }`，矩阵粉丝总数存量） |
+| `profiles` | 周期内最新画像四维（性别 / 年龄 / 城市 / 兴趣）按粉丝数加权聚合 |
+
+`build_ai_input`：`build_data` 结果裁剪为模型输入 `{ period, metrics, accounts, works, worksOmittedCount, fans, profiles, coverage, hotImpThreshold, lowBaseImps }`（`metrics` 来自 `coreMetrics`；大小 ≤ `max_input_bytes`，超限 → `REPORT_ERROR_INPUT_TOO_LARGE`）。
 
 `signals(db, ...)`：`insufficient` 判定同视频号（无账号 / 周期内无任何日度行 → `REPORT_STATUS_INSUFFICIENT`，不调模型）。
 
-提示词 `xhs_operation_report_prompt.md`：对照视频号报表提示词的章节骨架（周期概览 / 核心指标环比 / 爆款作品 / 粉丝与画像 / 问题诊断 / 下周期建议），指标改为小红书口径；输出 JSON schema 复用内核 `schema.py`（`REPORT_OUTPUT_SCHEMA_VERSION` 不变）。
+提示词 `xhs_operation_report_prompt.md`（`promptVersion: xhs-report-v1`）的依据：
+
+- **小红书官方没有公开的笔记评判标准、推荐权重或及格阈值。** 可依据的官方口径只有数据中心指标定义（即入库字段）与蒲公英的复盘框架（流量 / 内容 / 种草，面向商业投放）。行业流传的互动加权模型（收藏 / 评论 / 分享权重高于点赞）与绝对阈值（完播 ≥ 40%、点击率 ≥ 11% 等）均为推测、来源不一。
+- 库里没有视频 2 秒跳出率 / 5 秒完播率，也没有同类创作者对比数据（`analyse_infos`），提示词不得引用。
+- 提示词结构：事实边界（只做输入内对比：本期对上期、本期作品对同账号其他作品、单账号对矩阵；缺失不当 0；低曝光基数不强解读）→ 指标口径表（官方字段）→ 评判框架（流量漏斗「曝光 → 封面点击 → 观看 → 互动 → 涨粉」定位瓶颈；图文与视频分判据；互动权重只作解读方向且标注非官方、不打分；日报与周报的差异）→ 六步分析（周期概览 / 漏斗诊断 / 爆款拆解 / 粉丝与画像 / 问题诊断 / 下周期建议）→ 输出 JSON（复用内核 `schema.py`：`summary` / `facts` / `inferences` / `recommendations` / `limitations`，`REPORT_OUTPUT_SCHEMA_VERSION` 不变）→ 输出要求（中文、无内部键名、每条 60 字以内、每类至多 5 条、不用感叹号）。
+- **行业绝对阈值不写入生产提示词**（避免类目差异导致系统性误导）；是否以「行业参考、非官方」形式加入，待用户决定。
 
 ### 2.7 docker-helm 部署
 
@@ -233,9 +248,9 @@ report 投影字段 = 视频号 `report_payload`（`report_id` / `report_type` /
 | `models/entities.py` | `XhsOperationReportRecord(ReportRecordMixin, Base)`，`__tablename__ = "xhs_operation_report"`，两个索引与视频号同名改前缀 |
 | `alembic/versions/20261130_0094_xhs_operation_report.py` | 逐列对照 `20261126_0092_wx_channels_report.py`；downgrade 删表 |
 | `core/config/xhs_operation.py` | `XhsReportConfig` / `XhsReportAlertsConfig` / `xhs_report_config()`；若文件已有仿写配置则追加 `[report]` 解析 |
-| `services/xhs_operation/reports.py` | `_REPORT_PROMPT_REL_PATH` / `_PROMPT_ERROR_SUBJECT` / `_PLACEHOLDER_HASH`；`ReportParams`；`_schedule_entries`；`_enqueue_report`；`_models_client` / `_api_key_available`；`effective_accounts`；`_platform_signals` / `_platform_coverage` / `_platform_build_data` / `_platform_build_ai_input`；`_platform()`；十个公开入口薄转调 |
+| `services/xhs_operation/reports.py` | `_REPORT_PROMPT_REL_PATH` / `_PROMPT_ERROR_SUBJECT` / `_PLACEHOLDER_HASH`；`ReportParams`；`_schedule_entries`；`_enqueue_report`；`_models_client` / `_api_key_available`；`effective_accounts`；`build_report_data`（2.6 全部键，含 `build_trend_series`、账号行 `metrics`、作品行差分与最近快照比率）；`build_ai_input`；`_platform_signals` / `_platform_coverage` / `_platform_build_data` / `_platform_build_ai_input`；`_platform()`；十个公开入口薄转调 |
 | `config/modules/xhs_operation.toml` | `[report]` + `[report.alerts]` |
-| `config/modules/xhs_operation_report_prompt.md` | 六章节骨架；指标口径段；输出格式段（JSON schema 引用） |
+| `config/modules/xhs_operation_report_prompt.md` | 2.6 的提示词结构；指标口径表逐键对照 `build_ai_input` 输出；输出 JSON 与内核 `schema.py` 一致 |
 | `tasks/xhs_operation.py` | 三任务（`StandardTask`） |
 | `tasks/celery_app.py` | import + beat 三条目 |
 | `mcp/domains/xhs_operation/{schemas,server}.py` | `XhsReportListInput` / `XhsReportGetInput` / `XhsReportRegenerateInput`；3 函数 + `add_tool` |
@@ -259,7 +274,7 @@ report 投影字段 = 视频号 `report_payload`（`report_id` / `report_type` /
 | T1 | 服务层 | `list_reports` 默认最新 / `allVersions` / 游标 / `INVALID_CURSOR` | `tests/xhs_operation/test_reports.py` |
 | T2 | 服务层 | `get_report` 存在 / `REPORT_NOT_FOUND` | 同上 |
 | T3 | 服务层 | `regenerate_report`：追加 version / 同周期 pending 复用 / 幂等键重放 / 非 current 解析 | 同上 |
-| T4 | 服务层 | `_platform_build_data`：窗口求和与比率加权 / 作品快照差分（两快照 / 单快照标注）/ Top-N / 画像聚合 | 同上 |
+| T4 | 服务层 | `build_report_data`：窗口求和与比率加权 / 账号行 `metrics` 求和与 null、`publishes` 三分支 / 作品快照差分（两快照 / 单快照 / 首日 NULL / 无快照）与最近快照比率 / Top-N / `trendSeries` 7 与 4 窗口、缺窗口 null / `anomalies` 为空 / 画像聚合；`build_ai_input` 的 `metrics` 来自 `coreMetrics` | 同上 |
 | T5 | 服务层 | `signals`：无账号 / 无日度 → insufficient 不调模型 | 同上 |
 | T6 | 服务层 | `build_ai_input` 超 `max_input_bytes` → `REPORT_ERROR_INPUT_TOO_LARGE` | 同上 |
 | T7 | Celery | 三任务注册与队列名；`run` 任务 claim → run → 异常 mark_failed（mock 内核） | `tests/xhs_operation/test_report_tasks.py` |
