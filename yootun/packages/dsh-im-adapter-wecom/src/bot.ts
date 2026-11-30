@@ -12,7 +12,7 @@ import {
   type Session, type StreamDriver, type Target,
 } from '@deepseek-ai/cordis-plugin-im-core'
 import { WecomApi, type WecomCallbackFrame } from './api.ts'
-import { Config, type WecomConfig } from './config.ts'
+import { assertSecureWs, Config, type WecomConfig } from './config.ts'
 import { createWecomModes, type WecomModes } from './modes/index.ts'
 import { WecomWsClient } from './ws.ts'
 
@@ -41,6 +41,8 @@ export class WecomBot extends Adapter<WecomConfig, WecomModes> {
   private readonly modesTable: WecomModes = createWecomModes()
 
   constructor(ctx: Context, config: WecomConfig) {
+    // 传输安全在加载期判定：明文 wsUrl 未显式放开时构造即失败，不进入连接重试循环（设计 10）。
+    assertSecureWs(config)
     super(ctx, config, { id: `wecom:${config.botId}`, platform: 'wecom', adapter: 'wecom' })
     ctx.plugin(WecomWsClient, this)
   }

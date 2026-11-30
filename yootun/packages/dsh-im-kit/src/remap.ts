@@ -20,6 +20,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import type { ImChatKey, ImSessionRecord } from '@deepseek-ai/dsh-im'
 import z from 'zod'
+import { RemapError } from './error.ts'
 import type { KeyScheme } from './keys.ts'
 
 /** Chat keys are stored as plain strings; the brand rides on the accessor type. */
@@ -60,14 +61,25 @@ export const imSessionsDomain = defineDomain({
   tables: { sessions: domainTable<string, ImSessionRecord>(sessionSchema) },
 })
 
+/**
+ * One `im` config `sources[].bot` entry an operator must rewrite by hand: the `from`-scheme bot id seen on a
+ * rewritten binding, and its `to`-scheme replacement.
+ */
+export interface RemapManualSource {
+  /** Bot id under the `from` scheme, as the stored keys and the `im` config carry it today. */
+  readonly from: string
+  /** Bot id under the `to` scheme that replaces it. */
+  readonly to: string
+}
+
 /** What one {@link remapChatKeys} run reports. */
 export interface RemapReport {
   /** Full chat keys (`bot|chat`) that were rewritten, old key → new key. */
   readonly remapped: ReadonlyMap<string, string>
   /** Session record keys whose bindings (or meta) changed. */
   readonly sessions: readonly string[]
-  /** Bot ids of the `from` scheme seen on rewritten bindings; the matching `im` config `sources[].bot` entries need a manual edit. */
-  readonly manualSources: readonly string[]
+  /** `from` → `to` bot id pairs seen on rewritten bindings; the matching `im` config `sources[].bot` entries need a manual edit. */
+  readonly manualSources: readonly RemapManualSource[]
   /** Whether records were written (`false` for a dryRun). */
   readonly dryRun: boolean
 }
@@ -90,24 +102,27 @@ export interface RemapOptions {
  * @param ctx - context whose `storageDomain` service opens the `im_sessions` domain.
  * @param options - the two key schemes; `from` needs its parsers, `dryRun` reports without writing.
  * @returns what the run changed (or would change).
+ * @throws {@link RemapError} (code `YOOTUN_IM_REMAP_INVALID`) when the `from` scheme carries no parsers or no
+ *   `storageDomain` service is mounted.
  */
 export async function remapChatKeys(ctx: Context, options: RemapOptions): Promise<RemapReport> {
   const { from, to, dryRun = false } = options
   const parseBot = from.parseBot
   const parseChat = from.parseChat
   if (parseBot === undefined || parseChat === undefined) {
-    throw new Error('remapChatKeys: the from key scheme must carry parseBot/parseChat to claim stored keys')
+    throw new RemapError('remapChatKeys: the from key scheme must carry parseBot/parseChat to claim stored keys')
   }
   const facility = ctx.get('storageDomain')
   if (facility === undefined) {
-    throw new Error('remapChatKeys: the storageDomain service is not mounted; mount the storage domain facility first')
+    throw new RemapError('remapChatKeys: the storageDomain service is not mounted; mount the storage domain facility first')
   }
   const domain = await facility.open(imSessionsDomain)
   try {
     const table = domain.table('sessions')
     const remapped = new Map<string, string>()
     const sessions: string[] = []
-    const manualSources = new Set<string>()
+    // 键用旧 bot id：同一旧段在新方案下的改写是纯函数，键去重即值去重。
+    const manualSources = new Map<string, string>()
     for (const [key, record] of table.entries()) {
       let changed = false
       const bindings = record.bindings.map((binding) => {
@@ -115,7 +130,7 @@ export async function remapChatKeys(ctx: Context, options: RemapOptions): Promis
         if (next === undefined) return binding
         changed = true
         remapped.set(binding.chat, next)
-        manualSources.add(botSegmentOf(binding.chat))
+        manualSources.set(botSegmentOf(binding.chat), botSegmentOf(next))
         return { ...binding, chat: brandString<ImChatKey>(next) }
       })
       if (!changed) continue
@@ -124,7 +139,12 @@ export async function remapChatKeys(ctx: Context, options: RemapOptions): Promis
       const meta = remapMeta(record.meta, remapped)
       await table.put(key, { ...record, bindings, ...meta === undefined ? {} : { meta } })
     }
-    return { remapped, sessions, manualSources: [...manualSources], dryRun }
+    return {
+      remapped,
+      sessions,
+      manualSources: [...manualSources].map(([oldBot, newBot]) => ({ from: oldBot, to: newBot })),
+      dryRun,
+    }
   } finally {
     await domain.close()
   }

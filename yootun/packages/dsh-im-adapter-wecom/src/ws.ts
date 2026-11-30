@@ -9,7 +9,6 @@ import { type Context, PlatformError, Status, type WebSocket, WsClientBase } fro
 import {} from '@deepseek-ai/cordis-plugin-http'
 import type { WecomCallbackFrame, WecomReceipt } from './api.ts'
 import { parseFrame } from './api.ts'
-import { assertSecureWs } from './config.ts'
 import type { WecomBot } from './bot.ts'
 
 /**
@@ -19,7 +18,11 @@ import type { WecomBot } from './bot.ts'
  * `bot.config.ws` on every connection attempt, so a reloaded configuration applies on the next reconnect.
  */
 export class WecomWsClient extends WsClientBase<WecomBot> {
-  /** Set when the platform refused the subscription (bad credentials): no reconnect until a reload. */
+  /**
+   * Set when the platform answered the subscription with a non-0 `errcode` (e.g. bad credentials): no reconnect until
+   * the bot is remounted. Sticky within this instance on purpose — a refused credential does not heal by retrying; a
+   * reload builds a new client with the fresh configuration.
+   */
   private fatal = false
   /** Set while the displaced backoff runs; blocks core reconnects until the timer clears it. */
   private displaced = false
@@ -68,13 +71,13 @@ export class WecomWsClient extends WsClientBase<WecomBot> {
   }
 
   /**
-   * Open the socket through the HTTP plugin, so proxy configuration and the `http/websocket` hook apply. A plaintext
-   * URL fails here unless `allowInsecureWs` opened it explicitly (design spec §10).
+   * Open the socket through the HTTP plugin, so proxy configuration and the `http/websocket` hook apply. Transport
+   * security (`wss://` unless `allowInsecureWs`) is validated once in the `WecomBot` constructor, so a misconfigured
+   * URL fails at load instead of per connection attempt (design spec §10).
    * @param signal - cancellation of the whole connection attempt.
    * @returns the socket, before it is open.
    */
   protected async prepare(signal: AbortSignal): Promise<WebSocket> {
-    assertSecureWs(this.bot.config)
     signal.throwIfAborted()
     return this.bot.ctx.http.ws(this.bot.config.wsUrl)
   }
@@ -150,16 +153,18 @@ export class WecomWsClient extends WsClientBase<WecomBot> {
     socket.addEventListener('message', receive)
 
     try {
-      // 订阅有频率保护：每次连接只订阅一次；非 0 回执按 fatal 语义重抛，core 置 OFFLINE 且不再重试。
+      // 订阅有频率保护：每次连接只订阅一次。平台实际回执非 0 errcode（错误带 code）才是
+      // 鉴权失败，按 fatal 语义置 OFFLINE 且不再重试（设计 5.10）；超时与传输错误不带
+      // code，原样上抛交 core 按 retryTimes / retryInterval 重连。
       await bot.api.request(
         'aibot_subscribe',
         { bot_id: config.botId, secret: config.secret },
         Math.min(config.reply.timeoutMs, config.ws.connectTimeoutMs),
       )
     } catch (error) {
-      if (error instanceof PlatformError && error.kind !== 'fatal') {
+      if (error instanceof PlatformError && error.code !== undefined) {
         const fatal = new PlatformError('fatal', error.message, {
-          ...(error.code === undefined ? {} : { code: error.code }),
+          code: error.code,
           cause: error,
           published: 'no',
         })

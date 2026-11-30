@@ -47,6 +47,8 @@ export class FakeWecomPlatform extends EventTarget {
   readonly commands: RecordedCommand[] = []
   readonly ciphertexts = new Map<string, Buffer>()
   subscribeError: { errcode: number; errmsg: string } | undefined
+  /** Set by {@link withholdSubscribe}: `aibot_subscribe` frames get no receipt at all. */
+  holdSubscribe = false
   mediaCount = 0
   closed = false
 
@@ -73,12 +75,17 @@ export class FakeWecomPlatform extends EventTarget {
     const reqId = typeof frame.headers?.req_id === 'string' ? frame.headers.req_id : ''
     this.commands.push({ cmd, reqId, body: frame.body })
     if (cmd.startsWith('aibot_')) {
-      const error = cmd === 'aibot_subscribe' ? this.subscribeError : undefined
-      this.push({
-        headers: { req_id: reqId },
-        errcode: error?.errcode ?? 0,
-        errmsg: error?.errmsg ?? 'ok',
-      })
+      if (cmd === 'aibot_subscribe') {
+        if (this.holdSubscribe) return
+        const error = this.subscribeError
+        this.push({
+          headers: { req_id: reqId },
+          errcode: error?.errcode ?? 0,
+          errmsg: error?.errmsg ?? 'ok',
+        })
+        return
+      }
+      this.push({ headers: { req_id: reqId }, errcode: 0, errmsg: 'ok' })
     }
   }
 
@@ -117,6 +124,20 @@ export class FakeWecomPlatform extends EventTarget {
    */
   setSubscribeError(errcode: number, errmsg: string): void {
     this.subscribeError = { errcode, errmsg }
+  }
+
+  /**
+   * Withhold the subscription receipt: the platform never answers `aibot_subscribe`, so the adapter's request runs
+   * into its deadline (transient-loss semantics, no platform errcode).
+   */
+  withholdSubscribe(): void {
+    this.holdSubscribe = true
+  }
+
+  /** Clear both subscription faults, restoring the always-`ok` receipt. */
+  resetSubscribeFaults(): void {
+    this.holdSubscribe = false
+    this.subscribeError = undefined
   }
 
   /**

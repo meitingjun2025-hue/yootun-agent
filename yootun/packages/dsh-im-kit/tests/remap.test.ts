@@ -1,7 +1,7 @@
 /**
  * remapChatKeys 测试（node --test，内存存储域 + DomainFacility 真实打开路径）：
  * 重写 bindings[].chat 与 meta 里的旧完整键、dryRun 不写、重复运行幂等、
- * 缺 storageDomain / from 方案缺解析器时拒绝。
+ * 缺 storageDomain / from 方案缺解析器时以 RemapError（YOOTUN_IM_REMAP_INVALID）拒绝。
  * 运行：`pnpm --filter @yootun/dsh-im-kit test`。
  */
 import assert from 'node:assert/strict'
@@ -13,6 +13,7 @@ import Storage from '@deepseek-ai/dsh-storage'
 import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import type { ImChatKey, ImSessionRecord } from '@deepseek-ai/dsh-im'
 import { wecomKeyScheme, type KeyScheme } from '../src/keys.ts'
+import { RemapError } from '../src/error.ts'
 import { imSessionsDomain, remapChatKeys } from '../src/remap.ts'
 import { MemoryStorageBackend } from './support/memory-backend.ts'
 
@@ -82,7 +83,10 @@ test('rewrites bindings of the from scheme and leaves foreign bots untouched', a
       ['wecom:botA|group:c1', 'wecom:botA|c1'],
       ['wecom:botB|user:u1', 'wecom:botB|u1'],
     ])
-    assert.deepEqual([...report.manualSources].sort(), ['wecom:botA', 'wecom:botB'])
+    assert.deepEqual([...report.manualSources].sort((a, b) => a.from.localeCompare(b.from)), [
+      { from: 'wecom:botA', to: 'wecom:botA' },
+      { from: 'wecom:botB', to: 'wecom:botB' },
+    ])
     assert.equal(report.dryRun, false)
   })
   const a = stored.get('conversation:a')
@@ -128,11 +132,21 @@ test('refuses a from scheme without parsers and a missing storageDomain', async 
   const ctx = await boot()
   try {
     const noParsers: KeyScheme = { bot: (id) => `wecom:${id}`, chat: { group: (id) => `group:${id}`, direct: (id) => `user:${id}` } }
-    await assert.rejects(remapChatKeys(ctx, { from: noParsers, to: officialStyleScheme }), /parseBot\/parseChat/u)
+    await assert.rejects(remapChatKeys(ctx, { from: noParsers, to: officialStyleScheme }), (error: unknown) => {
+      assert.ok(error instanceof RemapError)
+      assert.equal(error.code, 'YOOTUN_IM_REMAP_INVALID')
+      assert.match(error.message, /parseBot\/parseChat/u)
+      return true
+    })
   } finally {
     await ctx.fiber.dispose()
   }
   const bare = new Context()
-  await assert.rejects(remapChatKeys(bare, { from: wecomKeyScheme, to: officialStyleScheme }), /storageDomain/u)
+  await assert.rejects(remapChatKeys(bare, { from: wecomKeyScheme, to: officialStyleScheme }), (error: unknown) => {
+    assert.ok(error instanceof RemapError)
+    assert.equal(error.code, 'YOOTUN_IM_REMAP_INVALID')
+    assert.match(error.message, /storageDomain/u)
+    return true
+  })
   await bare.fiber.dispose()
 })
