@@ -27,7 +27,7 @@
 | `@yootun/dsh-im-bots` | `yootun/plugins/dsh-im-bots` | 机器人注册表、凭据解析、动态挂载适配器、状态路由 | `dsh-im-kit`、`dsh-workbench-host-kit`、官方两个适配器 |
 | `@yootun/dsh-client-ui-im` | `yootun/plugins/dsh-client-ui-im` | 设置页「消息渠道」 | client 入口、`dsh-im-kit` 类型 |
 
-依赖方向只能自上而下：业务插件 → `dsh-im-kit` → `@deepseek-ai/dsh-im`；业务插件不得 import 任何适配器包；适配器不得 import 任何 yootun 业务插件。workspace 依赖写法遵循仓规：yootun 包依赖官方包用 `workspace:*`，vendor 包用 `workspace:~`，`@deepseek-ai/cordis` 写在 `peerDependencies` 与 `devDependencies`。
+依赖方向只能自上而下：业务插件 → `dsh-im-kit` → `@deepseek-ai/dsh-im`；业务插件不得 import 任何适配器包——唯一例外是 `dsh-im-bots/src/catalog.ts`，一张「平台 id → 适配器类 + 配置映射」的目录表（纯表，不含分支），动态挂载只经它取适配器；适配器不得 import 任何 yootun 业务插件。状态路由的响应类型（`ImPlatform`、`ImPlatformCatalogEntry`、`ImBotStatus`、`ImStatusResponse`）由 `dsh-im-kit` 导出：`dsh-im-bots` 产出，`dsh-client-ui-im` 只作类型消费。workspace 依赖写法遵循仓规：yootun 包依赖官方包用 `workspace:*`，vendor 包用 `workspace:~`，`@deepseek-ai/cordis` 写在 `peerDependencies` 与 `devDependencies`。
 
 ## 3. 身份、聊天键与 referrer 约定
 
@@ -339,11 +339,11 @@ rules:
 
 ### 7.3 `@yootun/dsh-im-bots`
 
-`inject = ['im']`，`isolate: { http: im }`。注册表 `$DSH_HOME/yootun/im/bots.json`（经 `dsh-workbench-host-kit` 原子写）：`{ schemaVersion: 1, bots: [{ id, platform: 'lark' | 'wecom', appId | botId, secretRef, label, enabled, createdAt }] }`，只存 `secretRef`。凭据经 `ctx.credentials.resolve(secretRef)`，写失败回滚注册表。对每个 `enabled` bot 用 `ctx.effect(() => ctx.plugin(AdapterImpl, config))` 动态挂载（飞书 `LarkBot`、企微 `WecomBot`），重载即销毁旧 effect 再挂新；与 patch 中 env 驱动的静态行互斥（静态行 `disabled: !!js !process.env.…`）。状态：订阅适配器 `status`，`displaced` 与 `fatal` 写入状态文件并经同源路由 `GET /api/desktop/yootun/im/status` 暴露（注册方式参照 `yootun/plugins/dsh-managed-mcp/src/status-route.ts` 随 `webServer` 可用性注册）。
+`inject = ['im']`，`isolate: { http: im }`。注册表 `$DSH_HOME/yootun/im/bots.json`（经 `dsh-workbench-host-kit` 原子写）：`{ schemaVersion: 1, bots: [{ id, platform: 'lark' | 'wecom', appId | botId, secretRef, label, enabled, createdAt, composition? }] }`，只存 `secretRef`。凭据经 `ctx.credentials.resolve(secretRef)`，写失败回滚注册表。对每个 `enabled` bot 用 `ctx.effect(() => ctx.plugin(AdapterImpl, config))` 动态挂载，重载即销毁旧 effect 再挂新；与 patch 中 env 驱动的静态行互斥（静态行 `disabled: !!js !process.env.…`）。适配器类只来自 `src/catalog.ts`：`platform` → `{ impl, config(bot, secret) }`，飞书映射为 `LarkBot` 的 `{ platform: 'feishu', appId, appSecret, cardStreaming: true, callbacks: true }`，企微映射为 `WecomBot` 的 `{ botId, secret }`；切换官方企微适配器时只改这一条目录项。状态：订阅适配器 `status`，`displaced` 与 `fatal` 写入状态文件并经同源路由 `GET /api/desktop/yootun/im/status` 暴露（注册方式参照 `yootun/plugins/dsh-managed-mcp/src/status-route.ts` 随 `webServer` 可用性注册），响应里的 `platforms: [{ id, fields: [{ key, secret }] }]` 是目录的 UI 投影（飞书 `appId` / `secret`，企微 `botId` / `secret`）。状态只经内存与状态文件流转，不写 session。
 
 ### 7.4 `@yootun/dsh-client-ui-im`
 
-client 插件，注册设置页分区「消息渠道」：机器人列表与状态灯（绿 在线 / 黄 连接中 / 红 离线 + 原因文案）、绑定表单（飞书 App ID / Secret；企微 Bot ID / Secret，企微另附扫码授权链接说明）、解绑、「测试连接」、准入来源只读列表。所有文案走类型化字典与 `t`，英文 sentence case；仓内 client 包引用带 `/client` 子路径。实现参照 `yootun/packages/dsh-client-ui-access/src` 与 `packages/client/ui-settings-*`。
+client 插件，注册设置页分区「消息渠道」：机器人列表与状态灯（绿 在线 / 黄 连接中 / 红 离线 + 原因文案）、绑定表单（平台下拉与字段来自 `GET …/im/status` 的 `platforms`，按所选平台的 `fields` 渲染，标签走字典；企微另附扫码授权链接说明）、解绑、「测试连接」、准入来源只读列表。所有文案走类型化字典与 `t`，英文 sentence case；平台名只出现在 `locales.ts` 字典，组件代码不含平台字面量。仓内 client 包引用带 `/client` 子路径。实现参照 `yootun/packages/dsh-client-ui-access/src` 与 `packages/client/ui-settings-*`。
 
 ## 8. 组合接线
 
@@ -391,7 +391,7 @@ yootun bundle patch 增量（`@yootun/dsh-bundle-yootun` 的 `dependencies` 必�
 - 不改 `vendor/**`；官方目录只允许 `inline-changes.md` 登记过的改动；每阶段结束用 `git diff main --stat -- packages vendor apps docs scripts .github native benchmarks website python ':(exclude).github/workflows/yootun-*.yml'` 对账。
 - yootun 包测试用 `node --test tests/*.test.ts`，源码与测试只用可擦除语法（不用 `enum`、参数属性、命名空间）；跨包引用官方包走包名（解析到已构建的 `lib/`），本包内引用用相对 `.ts` 路径。
 - 不新增 `as unknown` 断言（`verify-no-unknown-casts` 基线只减不增）；不读 `ctx.root`（`verify-cordis-root`）；每个导出有 JSDoc（`verify-export-jsdoc`）；空 `catch` 必须命名错误原因；文件以单个换行结尾；无 `TODO` 残留。
-- 平台细节不上浮：`dsh-im-router`、`dsh-im-output-card`、`dsh-im-bots`、`dsh-client-ui-im` 的 `src/` 不出现 `wecom` / `lark` / `feishu` 字面量与平台分支（配置默认值除外），由 `platform-neutral.test.ts` 断言。
+- 平台细节不上浮：`dsh-im-router`、`dsh-im-output-card`、`dsh-im-bots`、`dsh-client-ui-im` 的 `src/` 不出现 `wecom` / `lark` / `feishu` 字面量与平台分支，由 `platform-neutral.test.ts` 断言；两处精确豁免——`dsh-im-bots/src/catalog.ts`（目录表，用例另行断言其不含 `if (` 与 `switch (`）与 `dsh-client-ui-im/src/client/locales.ts`（用户可见文案字典）；其余文件零容忍。
 - 注册即 effect：事件监听、输出渲染器、动态挂载的插件都经 `ctx.effect` / `ctx.on` 返回释放函数。
 - README 命名 `README.md` 必须配对 `README.zh.md`（`verify-translation-pairing`）；yootun 文档用 `OVERVIEW.md` 命名索引。
 
