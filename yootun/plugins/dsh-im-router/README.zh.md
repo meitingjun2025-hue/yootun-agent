@@ -9,31 +9,40 @@ kind: "package-reference"
 
 ## 概述
 
-`dsh-im-router` 以常规顺序（在 `im-session-commands` 之后）监听 `im/message`，把每条被寻址的消息路由进其第一条命中规则指定的托管会话：按来源、聊天、发送者与聊天类型做规则匹配，按聊天的 conversation 会话键（或每消息一次性会话）与配置的投递方式进入会话 agent。未命中消息按 `fallback` 处置（不处理，或交给宿主默认 dispatcher）。产品默认不带规则，未配置前不接纳任何消息。
+`dsh-im-router` 以常规顺序（在 `im-session-commands` 之后）监听 `im/message`，把每条消息路由进其第一条命中规则指定的托管会话：按准入来源、聊天键、发送者与聊天类型做规则匹配（群聊在 `mention` 策略下需 @到机器人），按聊天的 `conversation:` 会话键或每消息的 `oneshot:` 键与配置的投递方式进入会话 agent。被投递的消息带 `<im-chat key="…" source="…" type="…" user="…" />` 头供模型阅读。未命中消息一律 `next()` 透传，宿主默认 dispatcher（waterfall 最内层）仍能看到它。宿主无法解析规则的 composition 时，路由器向聊天回复一条可读的失败说明并重新抛出，消息在 intake 保持待处理。产品默认不带规则，未配置前不接纳任何消息。
 
 ## 当前阶段
 
-M0：骨架已定形——插件身份、注入面（`inject = ['im']`）与下方配置 schema。路由行为随 M1 落地（设计规格 7.1）。
+M1：路由行为已实现，`tests/router.test.ts` 在真实 `@deepseek-ai/dsh-im` 宿主与假平台上覆盖。
 
 ## 配置
 
 | 字段 | 默认值 | 说明 |
 |---|---|---|
-| `fallback` | `ignore` | 未命中被寻址消息的处置：不处理，或交给宿主默认 dispatcher。 |
+| `fallback` | `ignore` | 未命中消息的处置。两个取值都以 `next()` 委托：宿主默认 dispatcher 位于 `im/message` 最内层，委托即可到达。 |
 | `rules` | `[]` | 有序路由规则；第一条命中即路由。 |
-| `rules[].id` | 必填 | 规则 id；重复 id 在配置加载期拒绝（自 M1 起）。 |
-| `rules[].sources` | `[]` | 规则适用的准入来源 id；空表示任意来源。 |
-| `rules[].chats` | `[]` | 规则适用的聊天键；空表示任意聊天。 |
+| `rules[].id` | 必填 | 规则 id；重复 id 在加载期拒绝。 |
+| `rules[].sources` | 必填 | 规则适用的准入来源 id；空清单在加载期拒绝。 |
+| `rules[].chats` | `[]` | 规则适用的聊天键（`bot\|chat.id`）；空表示任意聊天。 |
 | `rules[].users` | `[]` | 规则适用的发送者 id；空表示任意发送者。 |
 | `rules[].scope` | `both` | 规则接纳的聊天类型（`p2p`、`group`、`both`）。 |
-| `rules[].groupPolicy` | `mention` | 群聊准入：@机器人 才触发，或每条消息都触发。 |
+| `rules[].groupPolicy` | `mention` | 群聊准入：@机器人才触发，或每条消息都触发。 |
 | `rules[].composition.agentPreset` | 必填 | 托管会话的 agent preset。 |
 | `rules[].composition.provider` | 必填 | 模型提供方。 |
 | `rules[].composition.model` | 必填 | 模型 id。 |
 | `rules[].composition.cwd` | 必填 | 托管会话的绝对工作目录。 |
 | `rules[].output` | `yootun-card` | 会话的输出渲染器 id。 |
 | `rules[].delivery` | `steer` | 被路由消息进入会话 agent 的方式（`steer`、`followup`、`inject`）。 |
-| `rules[].sessionKey` | `conversation` | 每聊天一个 conversation 会话，或每消息一次性会话。 |
+| `rules[].sessionKey` | `conversation` | 每聊天一个会话（`conversation:<chatKey>`），或每消息一次性会话（`oneshot:<messageKey>`，首次空闲后销毁）。 |
+
+## 行为
+
+| 输入 | 路由器的动作 |
+|---|---|
+| 无规则命中（来源、聊天、发送者、聊天类型或群聊 @） | `next()`——由余下监听者与宿主默认结果决定。 |
+| 规则命中 | 以规则的 composition、携带来源 `writable` 的 home 绑定、`output`、按 `sessionKey` 的 `ephemeral` 与 `meta.ruleId` 执行 `ensureConversation`；再以配置方式与 `<im-chat>` 头执行 `deliver`；结果为 `{ kind: 'handled', by: 'yootun-im-router', sessions: [sessionId] }`。 |
+| composition 无法解析（未知 preset、提供方不可用） | 经 `event.reply` 回一条可读失败说明，随后重新抛出——intake 保持消息待处理。 |
+| 配置加载 | 拒绝重复规则 id 与 `sources` 为空的规则；schema 拒绝枚举外取值与缺失的 composition 字段。 |
 
 ## 命令
 

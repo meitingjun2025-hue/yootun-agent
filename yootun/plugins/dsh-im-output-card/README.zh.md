@@ -1,5 +1,5 @@
 ---
-description: "yootun IM 输出渲染器（id yootun-card）：托管会话每轮次一张流式卡片，含工具行、终态与失败补发，供调整卡片的部署者与扩展渲染的维护者阅读。"
+description: "yootun IM 输出渲染器（id yootun-card）：托管会话每个轮次一张流式卡片，带工具行、终态与失败补发，供调优卡片的部署者与扩展它的维护者阅读。"
 kind: "package-reference"
 ---
 
@@ -9,21 +9,34 @@ kind: "package-reference"
 
 ## 概述
 
-`dsh-im-output-card` 经 `imKit.registerOutput` 注册 `yootun-card` 输出渲染器，让每个托管会话轮次以一张流式卡片渲染进 IM 聊天：占位首帧、轮次运行中逐行工具调用（可选）、文本增量，以及 `done` / `cancelled` / `error` 终态，终态卡片更新失败时补发。注册随插件 effect 释放。
+`dsh-im-output-card` 经 `imKit.registerOutput` 注册 `yootun-card` 输出渲染器，托管会话的每个轮次在 IM 聊天里渲染为一张流式卡片。卡片以配置的占位文本开场，跟随轮次的文本与工具分段，`probeIntervalMs` 内无变化时补一行活性提示，并按轮次终态收尾；终态刷新被拒绝时，以普通消息补发终态卡片。注册挂在插件 effect 上，随插件释放。
 
 ## 当前阶段
 
-M0：骨架已定形——插件身份、注入面（`inject = ['im']`）与下方配置 schema。渲染行为随 M1 落地（设计规格 7.2）。
+M1：渲染行为已实现，`tests/renderer.test.ts` 在真实 `@deepseek-ai/dsh-im` 输出注册表与假平台上覆盖。
 
 ## 配置
 
 | 字段 | 默认值 | 说明 |
 |---|---|---|
 | `showTools` | `false` | 轮次运行中逐行追加工具调用。 |
-| `showReasoning` | `false` | 卡片中包含推理片段。 |
-| `probeIntervalMs` | `120000` | 无增量超过该时长后刷新卡片，让观察者看到进展。 |
+| `showReasoning` | `false` | 卡片中包含推理分段。 |
+| `probeIntervalMs` | `120000` | 沉默超过该时长后，把未变化的内容带一行活性提示重发（流式调度器会跳过完全相同的负载）。 |
 | `placeholder` | `正在处理…` | 流式首帧占位文本。 |
-| `locale` | `zh` | 卡片文案语言（`zh`、`en`）。 |
+| `locale` | `zh` | 卡片文案语言（`zh`、`en`）；每句可见文案都在对应语言的字典里。 |
+
+## 行为
+
+| 轮次事件 | 卡片内容 |
+|---|---|
+| 轮次开始 | 流式打开，首帧为配置的占位文本。 |
+| 工具分段（开启 `showTools`） | 每次调用一行，带运行中 / 完成 / 失败状态词。 |
+| 文本或推理增量 | 累积的助手文本替换占位；开启 `showReasoning` 时推理行带语言标签。 |
+| 沉默超过 `probeIntervalMs` | 未变化的内容带 `仍在处理…（n）` / `Still working… (n)` 行重发。 |
+| `done` | 只保留最终助手文本（轮次没有产出文本时回到占位）。 |
+| `cancelled` | 在已生成内容之上加一行"已停止"。 |
+| `error` | 在已生成内容之上给出带轮次错误文本的可读失败行。 |
+| 终态刷新被拒绝 | 终态卡片以普通消息补发。 |
 
 ## 命令
 

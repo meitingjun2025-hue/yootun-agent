@@ -4,19 +4,22 @@
 #   pnpm run verify-translation-pairing --write yootun/plugins/dsh-im-output-card/README.md
 /:
   en: 420f346993ea9488
-  zh: 87c5e283d2284c3c
+  zh: 868b746155b7a9c2
 /yootun-dsh-im-output-card:
   en: 02368d8d44c5d009
   zh: eb554ba5dea1e0c4
 /yootun-dsh-im-output-card/summary:
-  en: 1f6285163ef259f4
-  zh: 076e9a5d65af4d68
+  en: 96dc0906b9be4e2b
+  zh: 45e48faa091fa9cc
 /yootun-dsh-im-output-card/status:
-  en: 4e9f3eb0082c0a01
-  zh: 6446f220f663cfc6
+  en: dd712aa1a59b3a69
+  zh: 0534850d453c106b
 /yootun-dsh-im-output-card/configuration:
-  en: 1e4d8a730555972e
-  zh: 8828763fbafb82ae
+  en: 7f7d1dae4ff0f014
+  zh: 8444f30e9a7199c5
+/yootun-dsh-im-output-card/behavior:
+  en: 1ed9254311d68a1b
+  zh: 182b0068058edf5d
 /yootun-dsh-im-output-card/commands:
   en: 36cd3f2bb454f575
   zh: a7897921911d1d21

@@ -9,31 +9,40 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-im-router` listens on `im/message` in regular order (after `im-session-commands`) and routes each addressed message into the hosted session its first matching rule names: rule matching on source, chat, sender and chat kind, the per-chat conversation session key (or a one-shot session per message), and the configured delivery mode into the session agent. An unmatched message falls back per `fallback` (do nothing, or the host's default dispatcher). The product default ships no rules, so nothing is admitted until a deployment configures them.
+`dsh-im-router` listens on `im/message` in regular order (after `im-session-commands`) and routes each message into the hosted session its first matching rule names: rule matching on admission source, chat key, sender and chat kind (groups under the `mention` policy need the bot addressed), the per-chat `conversation:` session key or a per-message `oneshot:` key, and the configured delivery mode into the session agent. The delivered message carries an `<im-chat key="…" source="…" type="…" user="…" />` header the model reads. An unmatched message passes through with `next()`, so the host's default dispatcher (the innermost waterfall outcome) still sees it. When the host cannot resolve a rule's composition, the router answers the chat with one readable failure line and rethrows, which keeps the message pending at the intake. The product default ships no rules, so nothing is admitted until a deployment configures them.
 
 ## Status
 
-Milestone M0: a skeleton with the plugin identity, injection surface (`inject = ['im']`) and the configuration schema below. The routing behavior lands in M1 (design spec 7.1).
+Milestone M1: the routing behavior is implemented and covered by `tests/router.test.ts` against a real `@deepseek-ai/dsh-im` host with a fake platform.
 
 ## Configuration
 
 | Field | Default | Description |
 |---|---|---|
-| `fallback` | `ignore` | What an unmatched addressed message does: nothing, or the host's default dispatcher. |
+| `fallback` | `ignore` | What an unmatched message does. Both values delegate with `next()`: the host's default dispatcher sits at the innermost `im/message` position, so delegation reaches it either way. |
 | `rules` | `[]` | Ordered routing rules; the first match routes. |
-| `rules[].id` | required | Stable rule id; duplicate ids are rejected at config load (from M1). |
-| `rules[].sources` | `[]` | Admission source ids the rule applies to; empty means any source. |
-| `rules[].chats` | `[]` | Chat keys the rule applies to; empty means any chat. |
+| `rules[].id` | required | Stable rule id; duplicate ids are rejected at load. |
+| `rules[].sources` | required | Admission source ids the rule applies to; an empty list is rejected at load. |
+| `rules[].chats` | `[]` | Chat keys (`bot\|chat.id`) the rule applies to; empty means any chat. |
 | `rules[].users` | `[]` | Sender ids the rule applies to; empty means any sender. |
 | `rules[].scope` | `both` | Chat kinds the rule admits (`p2p`, `group`, `both`). |
-| `rules[].groupPolicy` | `mention` | Group admission: only when the bot is mentioned, or every message. |
+| `rules[].groupPolicy` | `mention` | Group admission: only when the bot is addressed, or every message. |
 | `rules[].composition.agentPreset` | required | Agent preset of the hosted session. |
 | `rules[].composition.provider` | required | Model provider. |
 | `rules[].composition.model` | required | Model id. |
 | `rules[].composition.cwd` | required | Absolute working directory of the hosted session. |
 | `rules[].output` | `yootun-card` | Output renderer id of the session. |
 | `rules[].delivery` | `steer` | How a routed message reaches the session agent (`steer`, `followup`, `inject`). |
-| `rules[].sessionKey` | `conversation` | One conversation session per chat, or a one-shot session per message. |
+| `rules[].sessionKey` | `conversation` | One conversation session per chat (`conversation:<chatKey>`), or a one-shot session per message (`oneshot:<messageKey>`, disposed after its first idle). |
+
+## Behavior
+
+| Input | What the router does |
+|---|---|
+| No rule matches (source, chat, sender, chat kind, or group mention) | `next()` — the remaining listeners and the host's default outcome decide. |
+| A rule matches | `ensureConversation` with the rule's composition, one home binding carrying the source's `writable`, `output`, `ephemeral` per `sessionKey` and `meta.ruleId`; then `deliver` with the configured mode and the `<im-chat>` header; the outcome is `{ kind: 'handled', by: 'yootun-im-router', sessions: [sessionId] }`. |
+| The composition cannot resolve (unknown preset, offline provider) | One readable failure line via `event.reply`, then rethrow — the intake keeps the message pending. |
+| Config load | Rejects duplicate rule ids and rules with an empty `sources` list; the schema rejects out-of-enum values and missing composition fields. |
 
 ## Commands
 
