@@ -12,6 +12,7 @@
 - 仓库已执行 `pnpm run build:artifacts`；若新增或修改了被其他包引用的源码，用 `pnpm run build:artifacts` 增量重建后再跑测试。
 - 每个新包：`package.json` 遵照 `yootun/plugins/dsh-managed-mcp/package.json` 的字段与脚本（`build` = `tsc -p tsconfig.json && tsdown`，`test` = `node --test tests/*.test.ts`），`tsconfig.json` 继承 `../../../tsconfig.base.json` 并列出 `references`，`tsdown.config.ts` 参照同包；`@yootun` 包版本 `0.2.2-rc.5`。
 - 完成定义里的命令必须真实运行并通过；无法通过的项在交付报告里写明原因与已尝试的办法，不得改测试、放宽断言或跳过用例来凑绿。
+- 调试脚本不进入仓库：排障期间的临时脚本（`dbg-*`、`scratch-*`、`tmp-*` 等一次性复现文件）只在本地使用，提交前删除；有复现价值的场景必须落成正式用例（`tests/*.test.ts`）而不是保留脚本。「提交后 `git status` 干净」是每个工单完成定义的一部分，验收时发现残留调试脚本按不通过处理。
 - 提交节奏：每个工单结束都必须有对应提交。实施智能体完成实现后提交一到三个，前缀 `feat(yootun): IM M<n> <摘要>`（测试与文档可用 `test(yootun): IM M<n> …` / `docs(yootun): IM M<n> …`）；验收不通过时，修复轮次的提交前缀 `fix(yootun): IM M<n> <摘要>`；验收通过后由验收人提交验收记录，前缀 `docs(yootun): IM M<n> 验收记录`，内容为实施单第 4 节该阶段的状态与 5.3 该阶段的一行。分支历史上每个阶段对应一组可识别的提交，阶段以验收记录提交为完成标志，之后才派发下一工单。
 - 文档随阶段提交：每个工单的提交必须同时包含与本次改动相关的文档更新，缺文档的阶段不算完成。范围固定为：本阶段新增或改动包的 `README.md` 与配对的 `README.zh.md`（职责、配置、运行与测试命令，`verify-translation-pairing` 校验配对）；改动导出的 JSDoc；实施单第 3 节影响面与第 4 节该阶段状态、当日索引状态行；涉及内联改动时更新 `yootun/docs/inline-changes.md`，涉及 gate 波及结论或升级清单时更新 `yootun/docs/upstream-sync.md`；本次改动使其过时的其他文档一并修正（一处事实一个家）。若某阶段破坏了既有的外部可感知面（profile 配置键、持久化数据、SDK 或 wire API），按 `dsh-create-upgrade-guide` 的要求在交付报告里单列，由验收人与维护者决定升级指南落点（yootun 不直接改官方 `docs/`）。
 - 交付报告固定四段：改动清单（文件路径）、已运行命令与结果、与设计规格的偏差及原因、遗留问题。
