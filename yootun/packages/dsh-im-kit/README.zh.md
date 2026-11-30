@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`dsh-im-kit` 是 yootun IM 业务插件消费已挂载 `@deepseek-ai/dsh-im` 宿主的唯一入口。`probeIm` 不抛错地回答宿主具备哪些能力；`ImCompatError` 与 `RemapError` 携带稳定错误码供调用方分流；`imKit` 把六个操作（建会话、投递、发送、流式、消息监听、输出渲染器）薄转发进宿主，不加工参数、不吞错；`wecomKeyScheme` 构造与解析 `wecom:<botId>|group:<chatid>` / `user:<userid>` 聊天键；`remapChatKeys` 在部署切换聊天键方案时重写存储的 `bindings[].chat` 与相等的 meta 字符串。适配器与平台细节不入本库。
+`dsh-im-kit` 是 yootun IM 业务插件消费已挂载 `@deepseek-ai/dsh-im` 宿主的唯一入口。`probeIm` 不抛错地回答宿主具备哪些能力；`ImCompatError` 与 `RemapError` 携带稳定错误码供调用方分流；`imKit` 把六个操作（建会话、投递、发送、流式、消息监听、输出渲染器）薄转发进宿主，不加工参数、不吞错；`wecomKeyScheme` 构造与解析 `wecom:<botId>|group:<chatid>` / `user:<userid>` 聊天键；`remapChatKeys` 在部署切换聊天键方案时重写存储的 `bindings[].chat` 与相等的 meta 字符串；`IM_DISPLACED_ERROR_CODE` 与 `isDisplacedError` 是适配器留在 `bot.error`、宿主投影为 displaced 态的被接管结构化标记（宿主与适配器之间的私有约定，不是平台错误码）。适配器与平台细节不入本库。
 
 ## 当前阶段
 

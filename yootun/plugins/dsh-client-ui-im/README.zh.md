@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`dsh-client-ui-im` 为设置页提供消息渠道分区。node 半为 Loader 提供浏览器半席位（`exports["./client"]`）；浏览器半注册 `settings.section` 槽位并渲染：带状态灯的机器人列表（绿在线 / 黄连接中 / 红离线，displaced 与 fatal 有专属文案并附服务端原因，停用为灰）；绑定表单——平台下拉与字段按状态路由的 `platforms` 投影数据驱动（secret 字段渲染密码框，各平台指引文案按平台 id 从词典取词）；每行一个解绑按钮。页面可见时每 5 秒轮询状态路由，隐藏即停。全部产品文案走类型化 locale 字典；平台名与各平台指引只存在于 `src/client/locales.ts`。
+`dsh-client-ui-im` 为设置页提供消息渠道分区。node 半为 Loader 提供浏览器半席位（`exports["./client"]`）；浏览器半注册 `settings.section` 槽位并渲染：带状态灯的机器人列表（绿在线 / 黄连接中 / 红离线，displaced 与 fatal 有专属文案并附服务端原因，停用为灰）；绑定表单——平台下拉与字段按状态路由的 `platforms` 投影数据驱动（secret 字段渲染密码框，主键字段标签走 `field.<key>` 词典词条、目录外键回落原始键，各平台指引文案按平台 id 从词典取词）；每行一个解绑按钮。页面可见时每 5 秒轮询状态路由，隐藏即停。全部产品文案走类型化 locale 字典；平台名、各平台指引与字段标签只存在于 `src/client/locales.ts`。
 
 ## 当前阶段
 

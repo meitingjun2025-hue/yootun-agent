@@ -31,7 +31,7 @@ M3：注册表、凭据编排、动态挂载、规则提供者与状态/绑定�
       "label": "Demo",
       "enabled": true,
       "createdAt": "2026-11-30T00:00:00.000Z",
-      "composition": { "agentPreset": "standard", "provider": "yootun", "model": "deepseek-v4-flash", "cwd": "$DSH_HOME" }
+      "composition": { "agentPreset": "standard", "provider": "yootun", "model": "deepseek-v4-flash", "cwd": "$DSH_HOME/yootun/im/workspace" }
     }
   ]
 }
@@ -42,7 +42,7 @@ M3：注册表、凭据编排、动态挂载、规则提供者与状态/绑定�
 | `platform` | 适配器目录表（`src/catalog.ts`）的键——该文件是业务插件里唯一出现适配器与平台名的地方。 |
 | `appId` / `botId` | 平台主键——飞书带 `appId`，企微带 `botId`（按目录条目的 `fields`）。 |
 | `secretRef` | `credentialRef('YOOTUN_IM_SECRET_' + platform.toUpperCase() + '_' + sha256(主键).hex 前 12 位)`。secret 本体只存凭据库。 |
-| `composition` | 覆盖可部署默认值 `{ agentPreset: 'standard', provider: 'yootun', model: 'deepseek-v4-flash', cwd: $DSH_HOME }`；每个字段都可覆盖，缺省字段保持默认。 |
+| `composition` | 覆盖插件配置（见「配置」节）给出的可部署默认值；每个字段都可覆盖，缺省字段保持配置的默认值。 |
 
 `$DSH_HOME/yootun/im/state.json`（同目录、同写队列）按 bot id 落盘告警：
 
@@ -50,7 +50,7 @@ M3：注册表、凭据编排、动态挂载、规则提供者与状态/绑定�
 { "schemaVersion": 1, "bots": { "<bot id>": { "state": "displaced" | "fatal", "reason": "…", "lastErrorAt": "2026-11-30T00:00:00.000Z" } } }
 ```
 
-bot 进入 displaced / fatal 时写入，离开时移除（恢复、禁用、删除），启动时装载为尚未挂载的启用 bot 的初态。
+bot 进入 displaced / fatal 时写入，离开时移除（恢复、禁用、删除），启动时装载为尚未挂载的启用 bot 的初态。displaced 按结构化标记识别：适配器在 `bot.error` 留下携带 `IM_DISPLACED_ERROR_CODE`（`@yootun/dsh-im-kit`）的 `PlatformError`——当前只有企微适配器会产生，飞书没有被接管概念；不带该标记的 fatal `PlatformError` 读作 fatal。
 
 ## 状态与绑定路由
 
@@ -62,7 +62,7 @@ bot 进入 displaced / fatal 时写入，离开时移除（恢复、禁用、删
 | `/api/desktop/yootun/im/bots` | POST | `{ id?, platform, appId \| botId, secret?, label?, enabled?, composition? }` | 200 `{ status: 'ok', bot: { id } }`；400 `invalid_request`；500 `internal_error` |
 | `/api/desktop/yootun/im/bots/delete` | POST | `{ id }` | 200 `{ status: 'ok' }`（id 不存在按幂等成功） |
 
-upsert 语义：带 `id` 按 id 匹配，否则按平台 + 主键（重绑同一应用就地更新）。校验要求平台主键字段为非空字符串，拒绝未知平台，拒绝主键已绑定到其他 id 的请求。secret 创建必填、更新可选（缺省保留已存凭据）。`composition` 只收四个已知键、每键非空字符串；更新缺省保留已存覆写。`label` 缺省取主键值，`enabled` 缺省 `true`。写序：先凭据、注册表提交其次（注册表写失败回滚刚写的凭据——新引用 unset、更新写回旧值），挂载重载最后。主键变更在提交成功后解绑旧引用。删除先解绑凭据（失败保留记录并回 500），再提交注册表移除、卸载并清除告警落盘。
+upsert 语义：带 `id` 按 id 匹配，否则按平台 + 主键（重绑同一应用就地更新）。校验要求平台主键字段为非空字符串，拒绝未知平台，拒绝主键已绑定到其他 id 的请求，拒绝不带新 secret 的换主键更新（提交会落一个永不解析的 `secretRef`）。secret 创建必填、更新可选（缺省保留已存凭据）。`composition` 只收四个已知键、每键非空字符串；更新缺省保留已存覆写。`label` 缺省取主键值，`enabled` 缺省 `true`。「预检 → 凭据 → 注册表提交 → 换引用解绑」整段持一条写串行链——同一主键的并发 upsert 不可能都过预检或互相覆盖凭据——注册表草稿内的主键唯一不变量把绕过预检到达提交的写入收敛为显式拒绝。写序：先凭据、注册表提交其次（注册表写失败回滚刚写的凭据——新引用 unset、更新写回旧值），挂载重载最后、在出链之后。主键变更在提交成功后解绑旧引用。upsert / delete 的内部故障记日志（bot id、平台、主键）；凭据服务的错误只记错误名，错误原文不入日志。删除先解绑凭据（失败保留记录并回 500），再提交注册表移除、卸载并清除告警落盘。
 
 ## 规则提供者
 
@@ -78,7 +78,16 @@ output: 'yootun-card', delivery: 'steer', sessionKey: 'conversation'
 
 ## 配置
 
-无。配置 schema 有意留空：部署值一律在注册表文件里，不进 cordis.yml。
+配置承载记录覆写所合并的可部署组合默认值：
+
+| 字段 | 默认值 | 说明 |
+|---|---|---|
+| `defaultAgentPreset` | `standard` | 托管会话组合的默认 agent preset。 |
+| `defaultProvider` | `yootun` | 默认模型提供方。 |
+| `defaultModel` | `deepseek-v4-flash` | 默认模型 id。 |
+| `defaultCwd` | 未设置 | 托管会话的默认工作目录。未设置时按调用解析为 `$DSH_HOME/yootun/im/workspace`（插件加载期创建，mode 0700）；设置后目录由部署自负——缺失时托管会话创建失败，路由失败回复带原因。 |
+
+注册表覆写优先于所有默认值。目录条目还带有各 patch 静态适配器行读取主键的 env 名（`DSH_FEISHU_APP_ID`、`DSH_WECOM_BOT_ID`）；加载时静态行与注册表绑定同指一个主键会产生告警——两条连接会互相踢下线。
 
 ## 命令
 

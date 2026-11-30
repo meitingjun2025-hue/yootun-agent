@@ -66,7 +66,7 @@ M2：完整适配器——解码、错误分类、发送队列、流式驱动、
 
 ## 流式与被踢行为
 
-流式只在 `markdown` 模式、`stream.enabled` 且有新鲜消息 referrer 时开启，其余情况由内核按 `final` 策略缓冲终态。流式帧带 `finish: false` 与稳定的 `stream.id`；`stream.rotateAfterMs` 之后 tick 不再刷新，终态帧带 `finish: true`，终态不可变。终态被平台按 `846608` 拒收时分类 `limit`：内核调度器回收流式消息——`deletePart` 以续接提示收尾——终态作为新的被动消息送达。被另一部署接管时 bot 以 displaced 错误离线，`ws.displacedBackoffMs`（默认 5 分钟）后才重连；订阅被拒是 fatal，重新挂载前不再重试。
+流式只在 `markdown` 模式、`stream.enabled` 且有新鲜消息 referrer 时开启，其余情况由内核按 `final` 策略缓冲终态。流式帧带 `finish: false` 与稳定的 `stream.id`；`stream.rotateAfterMs` 之后 tick 不再刷新，终态帧带 `finish: true`，终态不可变。终态被平台按 `846608` 拒收时分类 `limit`：内核调度器回收流式消息——`deletePart` 以续接提示收尾——终态作为新的被动消息送达。被另一部署接管时 bot 以携带结构化 `IM_DISPLACED_ERROR_CODE` 标记（`@yootun/dsh-im-kit`，注册表插件据此投影 displaced 态）的 `PlatformError` 离线，`ws.displacedBackoffMs`（默认 5 分钟）后才重连；订阅被拒是 fatal，重新挂载前不再重试。
 
 ## intake 队列
 

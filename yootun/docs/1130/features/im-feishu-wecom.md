@@ -76,7 +76,7 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增的是 yootun 自有
 | M0 脚手架与门禁基线 | 2026-11-30 | `feat/yootun-im-feishu-wecom` | 开发完成，验收通过（修复轮后），见 5.3 |
 | M1 飞书最小闭环 | 2026-11-30 | `feat/yootun-im-feishu-wecom` | 开发完成，验收通过（修复轮后），见 5.3 |
 | M2 企业微信适配器 | 2026-11-30 | `feat/yootun-im-feishu-wecom` | 开发完成，验收通过（修复轮后），见 5.3 |
-| M3 产品化 | 2026-11-30 | `feat/yootun-im-feishu-wecom` | 开发完成，待验收 |
+| M3 产品化 | 2026-11-30 | `feat/yootun-im-feishu-wecom` | 开发完成，待验收；验收修复轮：组合默认值进 Config、displaced 结构化标记、写路由内部错误日志、upsert 竞态与换主键校验、表单标签字典化 |
 | M4 飞书接入体验 | | | 待验收 |
 | M5 兼容门禁与统一测试 | | | 待验收 |
 | 合入 `main` | | | 统一测试通过且真机验收后，推送经用户确认 |

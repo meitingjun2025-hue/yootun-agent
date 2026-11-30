@@ -31,7 +31,7 @@ Milestone M3: the registry, credential orchestration, dynamic mounts, the rule p
       "label": "Demo",
       "enabled": true,
       "createdAt": "2026-11-30T00:00:00.000Z",
-      "composition": { "agentPreset": "standard", "provider": "yootun", "model": "deepseek-v4-flash", "cwd": "$DSH_HOME" }
+      "composition": { "agentPreset": "standard", "provider": "yootun", "model": "deepseek-v4-flash", "cwd": "$DSH_HOME/yootun/im/workspace" }
     }
   ]
 }
@@ -42,7 +42,7 @@ Milestone M3: the registry, credential orchestration, dynamic mounts, the rule p
 | `platform` | A key of the adapter catalog (`src/catalog.ts`), the only file that names adapters and platforms. |
 | `appId` / `botId` | The platform principal — Feishu carries `appId`, WeCom carries `botId` (per the catalog entry's `fields`). |
 | `secretRef` | `credentialRef('YOOTUN_IM_SECRET_' + platform.toUpperCase() + '_' + sha256(principal).hex.slice(0, 12))`. The secret itself lives only in the credential store. |
-| `composition` | Overrides merged over the deployable defaults `{ agentPreset: 'standard', provider: 'yootun', model: 'deepseek-v4-flash', cwd: $DSH_HOME }`; every field may be overridden, absent fields keep the default. |
+| `composition` | Overrides merged over the deployable defaults from the plugin config (see Configuration); every field may be overridden, absent fields keep the configured default. |
 
 `$DSH_HOME/yootun/im/state.json` (same directory, same write queue) latches alarms per bot id:
 
@@ -50,7 +50,7 @@ Milestone M3: the registry, credential orchestration, dynamic mounts, the rule p
 { "schemaVersion": 1, "bots": { "<bot id>": { "state": "displaced" | "fatal", "reason": "…", "lastErrorAt": "2026-11-30T00:00:00.000Z" } } }
 ```
 
-A latched row is written when a bot enters displaced or fatal, removed when it leaves (recovery, disable, delete) and restored as the boot-time state of an enabled bot that has not mounted yet.
+A latched row is written when a bot enters displaced or fatal, removed when it leaves (recovery, disable, delete) and restored as the boot-time state of an enabled bot that has not mounted yet. Displaced is recognized structurally: the adapter leaves a `PlatformError` carrying the `IM_DISPLACED_ERROR_CODE` marker (`@yootun/dsh-im-kit`) on `bot.error` — today only the WeCom adapter produces it, Feishu has no take-over concept; a fatal `PlatformError` without the marker reads fatal.
 
 ## Status and binding routes
 
@@ -62,7 +62,7 @@ Same-origin routes, registered while `webServer` is available (the same trust de
 | `/api/desktop/yootun/im/bots` | POST | `{ id?, platform, appId \| botId, secret?, label?, enabled?, composition? }` | 200 `{ status: 'ok', bot: { id } }`; 400 `invalid_request`; 500 `internal_error` |
 | `/api/desktop/yootun/im/bots/delete` | POST | `{ id }` | 200 `{ status: 'ok' }` (absent id is a no-op success) |
 
-Upsert semantics: the record is matched by `id` when given, otherwise by platform + principal (re-binding the same application updates in place). Validation requires the platform's principal field as a non-empty string, rejects an unknown platform and rejects a principal already bound to another id. The secret is required on create and optional on update (absent keeps the stored credential). `composition` accepts the four known keys, each a non-empty string; absent on update keeps the stored overrides. `label` defaults to the principal value and `enabled` to `true`. The write order is credentials first, registry commit second (a registry failure rolls the just-written credential back — unset for a new reference, the previous value restored for an update), the mount reload last. A changed principal unsets the previous reference after the commit. Delete unsets the credential first (a failure keeps the record and answers 500), then commits the registry removal, unmounts and clears the latched alarm.
+Upsert semantics: the record is matched by `id` when given, otherwise by platform + principal (re-binding the same application updates in place). Validation requires the platform's principal field as a non-empty string, rejects an unknown platform, rejects a principal already bound to another id, and rejects changing a record's principal without a new secret (the commit would leave a `secretRef` that never resolves). The secret is required on create and optional on update (absent keeps the stored credential). `composition` accepts the four known keys, each a non-empty string; absent on update keeps the stored overrides. `label` defaults to the principal value and `enabled` to `true`. The precheck, the credential writes, the registry commit and the replaced-reference unset hold one write serial chain — concurrent upserts of one principal cannot both pass the precheck or overwrite each other's credential — and a duplicate-principal invariant inside the registry draft rejects anything that reaches the commit past the precheck. The write order is credentials first, registry commit second (a registry failure rolls the just-written credential back — unset for a new reference, the previous value restored for an update), the mount reload last, after the chain is released. A changed principal unsets the previous reference after the commit. Internal failures of an upsert or delete are logged with the bot id, platform and principal; credential-service errors are logged by error name only, never with the error text. Delete unsets the credential first (a failure keeps the record and answers 500), then commits the registry removal, unmounts and clears the latched alarm.
 
 ## Rule provider
 
@@ -78,7 +78,16 @@ Disabled bots contribute nothing; the list is read per message, so a binding cha
 
 ## Configuration
 
-None. The config schema is empty by design: every deployment value lives in the registry file, not in cordis.yml.
+The config carries the deployable composition defaults a record's overrides merge over:
+
+| Field | Default | Description |
+|---|---|---|
+| `defaultAgentPreset` | `standard` | Default agent preset of a hosted session composition. |
+| `defaultProvider` | `yootun` | Default model provider route. |
+| `defaultModel` | `deepseek-v4-flash` | Default model id. |
+| `defaultCwd` | unset | Default working directory of hosted sessions. Unset, it resolves per call to `$DSH_HOME/yootun/im/workspace`, which the plugin creates at load (mode 0700); set, the deployment owns the directory — a missing one fails the hosted session's creation and the routing failure reply carries the reason. |
+
+Registry overrides win over every default. The catalog entries also carry the env name each patch's static adapter row reads its principal from (`DSH_FEISHU_APP_ID`, `DSH_WECOM_BOT_ID`); at load, a static row and a registry binding addressing the same principal produce a warning — the two connections would kick each other offline.
 
 ## Commands
 
