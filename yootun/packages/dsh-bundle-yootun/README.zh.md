@@ -13,7 +13,7 @@ kind: "package-reference"
 
 ## IM 行
 
-下表 IM 行由[飞书 + 企业微信接入阶段工单](../../docs/1130/features/im-feishu-wecom-work-orders.md)推进；其余行由后续工单补齐（M2 加 `im-wecom`，M3 加 `yootun-im-bots` 与 `yootun-ui-im`）。
+下表 IM 行由[飞书 + 企业微信接入阶段工单](../../docs/1130/features/im-feishu-wecom-work-orders.md)推进；其余行由后续工单补齐（M3 加 `yootun-im-bots` 与 `yootun-ui-im`）。
 
 | 行 | 类别 | 作用 |
 |---|---|---|
@@ -21,6 +21,7 @@ kind: "package-reference"
 | `im-feishu` | 覆盖 | 加 `platform: feishu` 并把凭据钉在 `DSH_FEISHU_APP_ID` / `DSH_FEISHU_APP_SECRET`；未设 `DSH_FEISHU_APP_ID` 时整行停用（`!!js "!process.env.DSH_FEISHU_APP_ID"`）。`inject [im]` 与 `http: im` 隔离沿用官方行。 |
 | `yootun-im-router` | 插入 | `im/message` 路由插件；产品默认不带规则，未配置前不路由任何消息。 |
 | `yootun-im-output` | 插入 | `yootun-card` 流式输出渲染器。 |
+| `im-wecom` | 插入 | 企微智能机器人长连接适配器（`@yootun/cordis-plugin-im-adapter-wecom`）；未设 `DSH_WECOM_BOT_ID` 时整行停用（`!!js "!process.env.DSH_WECOM_BOT_ID"`），`botId` / `secret` 在开发与服务器部署从环境读取（生产由 `yootun-im-bots` 从 credentials 注入）。`inject [im]` 与独立的 `isolate: { http: im }` 隔离，与官方飞书行同口径。 |
 
 ## 配置样例
 

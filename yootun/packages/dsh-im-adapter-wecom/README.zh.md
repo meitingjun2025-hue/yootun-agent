@@ -1,5 +1,5 @@
 ---
-description: "企业微信智能机器人长连接 Satori 适配器：基于内核 WsClientBase 的订阅握手、心跳、帧分发与被踢退避，供配置机器人的部署者与维护扩展的维护者阅读。"
+description: "企业微信智能机器人长连接 Satori 适配器：基于内核 WsClientBase 的订阅握手、心跳与帧分发，解码、markdown/card 两模式、流式回复、媒体上传与 AES 解密下载，供配置机器人的部署者与维护扩展的维护者阅读。"
 kind: "package-reference"
 ---
 
@@ -9,11 +9,13 @@ kind: "package-reference"
 
 ## 概述
 
-每个配置的机器人一个实例，把企业微信智能机器人长连接网关变成一个 Satori bot：bot id 为 `wecom:<botId>`，`selfId` 等于平台 `botId`。客户端每次连接只订阅一次，按定时器心跳，出站命令回执按 `req_id` 关联，被另一部署接管（`disconnected_event`）后按退避重连，回调帧经 intake 队列交给解码器，队列超过 `ws.maxPendingEvents` 时告警并保持连接（硬上限随 M2 落地）。平台实际回执非 0 `errcode` 的订阅拒绝是 fatal，停止重连；超时与传输错误是 retryable，按内核重试预算重连。明文 `wsUrl` 在加载期失败，除非 `allowInsecureWs` 显式放开。
+每个配置的机器人一个实例，把企业微信智能机器人长连接网关变成一个 Satori bot：bot id 为 `wecom:<botId>`，`selfId` 等于平台 `botId`。客户端每次连接只订阅一次，按定时器心跳，出站命令回执按 `req_id` 关联，被另一部署接管（`disconnected_event`）后按退避重连。平台实际回执非 0 `errcode` 的订阅拒绝是 fatal，停止重连；超时与传输错误是 retryable，按内核重试预算重连。明文 `wsUrl` 在加载期失败，除非 `allowInsecureWs` 显式放开。
+
+出站是完整的适配器面：`sendPayload` 在回复窗内经回调 `req_id` 被动回复，超窗后主动推送；每次发送都经单会话串行队列与每分钟 / 每小时双令牌桶。流式回复刷新同一个平台 `stream.id`，`stream.rotateAfterMs` 之后停止刷新、尊重平台 10 分钟硬关（`846608` 分类 `limit`，由内核以 recall-and-resend 收尾）。入站帧解码为元素词汇：群聊文本剥离前导 `@` 并置 `mentions.self`，媒体引用是 `satori:` 内部 URL，由 AES-256-CBC 解密路由交付；模板卡片点击成为 `interaction/button` 会话，5 秒内可改写卡片。
 
 ## 当前阶段
 
-M0：长连接骨架、协议核心（订阅、心跳、帧分发、回执关联、超时、被踢退避）与供测试用的进程内假平台已就位。`upload`、`sendPayload`、`editPayload`、`deletePart` 与帧到会话的解码器在 M2 前显式失败。
+M2：完整适配器——解码、错误分类、发送队列、流式驱动、markdown 与 card 两模式、媒体准备，以及两条组合用例——已落地，conformance 全绿（除已记录的 card 截断清单外无跳过）。
 
 ## 配置
 
@@ -44,13 +46,44 @@ M0：长连接骨架、协议核心（订阅、心跳、帧分发、回执关联
 | `ws.displacedBackoffMs` | `300000` | 被另一部署接管后的重连退避。 |
 | `ws.maxFrameBytes` | `1048576` | 单个长连接帧的最大字节数。 |
 | `ws.maxPendingEvents` | `64` | 已接收未完成 intake 的回调上限；达到后暂停解码并告警，连接保持打开。 |
+| `ws.maxQueueBytes` | `8388608`（8 MiB） | intake 队列的字节数硬上限；超过即关闭连接（见下文 intake 队列）。 |
 
-## 命令
+## 错误分类
+
+| 条件 | `PlatformErrorKind` |
+|---|---|
+| errcode `846608`（流式超 10 分钟窗被拒） | `limit` |
+| errcode `45009`，或消息表述频率限制 | `rate-limit` |
+| 消息表述权限拒绝（无权限、未互动） | `permission` |
+| 消息表述 `req_id` 过期或不存在 | `not-found` |
+| 消息表述负载超限 | `limit` |
+| 网络错误、回执超时、心跳丢失 | `retryable` |
+| 其余平台回执 | `invalid` |
+| 取消（`AbortError`） | `fatal`，发布状态未知 |
+
+回执错误一律保留平台原句 `wecom <cmd> answered <errcode>: <errmsg>`。被动回复被平台按过期拒收（`not-found`）时，重试一次主动推送。
+
+## 流式与被踢行为
+
+流式只在 `markdown` 模式、`stream.enabled` 且有新鲜消息 referrer 时开启，其余情况由内核按 `final` 策略缓冲终态。流式帧带 `finish: false` 与稳定的 `stream.id`；`stream.rotateAfterMs` 之后 tick 不再刷新，终态帧带 `finish: true`，终态不可变。终态被平台按 `846608` 拒收时分类 `limit`：内核调度器回收流式消息——`deletePart` 以续接提示收尾——终态作为新的被动消息送达。被另一部署接管时 bot 以 displaced 错误离线，`ws.displacedBackoffMs`（默认 5 分钟）后才重连；订阅被拒是 fatal，重新挂载前不再重试。
+
+## intake 队列
+
+回调帧在每连接的 intake 队列等待；intake 失败保留该帧并在单例定时器上重试，平台重投与宿主按 `msgid` 幂等仍是安全网。两个上限的取舍不同：超过 `ws.maxPendingEvents`（条数）暂停解码并告警，连接保持打开；超过 `ws.maxQueueBytes`（字节，默认 8 MiB）以 code 3000 `intake queue overflow` 关闭连接，让平台按自身机制重投。字节上限的存在是为了避免消费停滞时以无界进程内存换取帧安全；8 MiB 足以容纳数万条典型回调，比 `maxPendingEvents` 高出多个数量级。
+
+## 模式
+
+- `markdown`——企业微信 markdown 方言（标题、粗斜体、列表、引用、链接、分割线、代码、GFM 表格），用户文本按需转义；`img` 与 `file` 拆分为独立部件。`limit.payload.bytes` 是平台 20480 字节的内容上限。
+- `card`——`template_card` 的 `button_interaction`：正文截断进 `main_title.title`（建议 26 字）与 `main_title.desc`（建议 30 字），超出部分按 dropped 体现；`button[type=action]` 渲染为 `button_list` 项（`key` = 按钮 id，样式 1–4 按主题映射）。`limit.buttons.row` 是平台 6 的上限。
+
+## 测试
 
 ```
 pnpm --filter @yootun/cordis-plugin-im-adapter-wecom build
 pnpm --filter @yootun/cordis-plugin-im-adapter-wecom test
 ```
+
+用例覆盖 config 默认值与越界、5.5 表逐行解码（goldens 在 `tests/goldens/decode`）、错误分类表、被动 / 主动 / 限流发送、流式驱动与 `846608` recall-and-resend 路径、订阅 / 心跳 / displaced / 背压 / 队列硬上限接线、模式 goldens 与转义和结构、上传与解密，以及离线 conformance（注册元素原生渲染、语料文本守恒、报告完整）并把每条流式脚本驱动到终态。载荷 goldens 用 `IM_GOLDENS=update` 重录。
 
 ## 所属工单
 

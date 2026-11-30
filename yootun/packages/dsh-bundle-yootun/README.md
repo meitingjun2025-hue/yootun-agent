@@ -13,7 +13,7 @@ English | [中文](README.zh.md)
 
 ## IM rows
 
-The IM rows below follow the [Feishu + WeCom integration work orders](../../docs/1130/features/im-feishu-wecom-work-orders.md); later work orders add the remaining rows (`im-wecom` in M2, `yootun-im-bots` and `yootun-ui-im` in M3).
+The IM rows below follow the [Feishu + WeCom integration work orders](../../docs/1130/features/im-feishu-wecom-work-orders.md); later work orders add the remaining rows (`yootun-im-bots` and `yootun-ui-im` in M3).
 
 | Row | Kind | What it does |
 |---|---|---|
@@ -21,6 +21,7 @@ The IM rows below follow the [Feishu + WeCom integration work orders](../../docs
 | `im-feishu` | override | Adds `platform: feishu` and pins the credentials to `DSH_FEISHU_APP_ID` / `DSH_FEISHU_APP_SECRET`; the row is disabled unless `DSH_FEISHU_APP_ID` is set (`!!js "!process.env.DSH_FEISHU_APP_ID"`). `inject [im]` and the isolated `http: im` realm come from the official row. |
 | `yootun-im-router` | insert | The `im/message` routing plugin; sees no rules in the product default, so nothing is routed until a deployment configures them. |
 | `yootun-im-output` | insert | The `yootun-card` streaming output renderer. |
+| `im-wecom` | insert | The WeCom smart-bot long-connection adapter (`@yootun/cordis-plugin-im-adapter-wecom`); disabled unless `DSH_WECOM_BOT_ID` is set (`!!js "!process.env.DSH_WECOM_BOT_ID"`), with `botId` / `secret` read from the environment for development and server deployments (production injects them from credentials via `yootun-im-bots`). `inject [im]` and its own `isolate: { http: im }` realm, mirroring the official Feishu row. |
 
 ## Configuration example
 

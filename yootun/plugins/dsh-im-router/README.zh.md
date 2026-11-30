@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`dsh-im-router` 以常规顺序（在 `im-session-commands` 之后）监听 `im/message`，把每条消息路由进其第一条命中规则指定的托管会话：按准入来源、聊天键、发送者与聊天类型做规则匹配（群聊在 `mention` 策略下需 @到机器人），按聊天的 `conversation:` 会话键或每消息的 `oneshot:` 键与配置的投递方式进入会话 agent。被投递的消息带 `<im-chat key="…" source="…" type="…" user="…" />` 头供模型阅读。未命中消息按 `fallback` 处置：`ignore` 短路为 `ignored`，宿主默认 dispatcher（waterfall 最内层）与后置监听器都看不到它；`default-dispatch` 才 `next()` 委托给它们。宿主无法解析规则的 composition 时，路由器向聊天回复一条可读的失败说明并重新抛出，消息在 intake 保持待处理。产品默认不带规则，未配置前不接纳任何消息。
+`dsh-im-router` 以常规顺序（在 `im-session-commands` 之后）监听 `im/message`，把每条消息路由进其第一条命中规则指定的托管会话：按准入来源、聊天键、发送者与聊天类型做规则匹配（群聊在 `mention` 策略下需 @到机器人），按聊天的 `conversation:` 会话键或每消息的 `oneshot:` 键与配置的投递方式进入会话 agent。被投递的消息带 `<im-chat key="…" source="…" type="…" user="…" />` 头供模型阅读，消息自带的媒体随投递进入会话（下载与准入仍由 im 宿主的 media 配置把关）。未命中消息按 `fallback` 处置：`ignore` 短路为 `ignored`，宿主默认 dispatcher（waterfall 最内层）与后置监听器都看不到它；`default-dispatch` 才 `next()` 委托给它们。宿主无法解析规则的 composition 时，路由器向聊天回复一条可读的失败说明并重新抛出，消息在 intake 保持待处理。产品默认不带规则，未配置前不接纳任何消息。
 
 ## 当前阶段
 
@@ -41,7 +41,7 @@ M1：路由行为已实现，`tests/router.test.ts` 在真实 `@deepseek-ai/dsh-
 | 输入 | 路由器的动作 |
 |---|---|
 | 无规则命中（来源、聊天、发送者、聊天类型或群聊 @） | `fallback: ignore`（默认）时结算为 `{ kind: 'ignored', reason: 'yootun-im-router: no rule matched' }`——宿主默认 dispatcher 与路由之后的监听器都看不到；`default-dispatch` 时以 `next()` 把决定权委托给它们。 |
-| 规则命中 | 以规则的 composition、携带来源 `writable` 的 home 绑定、`output`、按 `sessionKey` 的 `ephemeral` 与 `meta.ruleId` 执行 `ensureConversation`；再以配置方式与 `<im-chat>` 头执行 `deliver`；结果为 `{ kind: 'handled', by: 'yootun-im-router', sessions: [sessionId] }`。 |
+| 规则命中 | 以规则的 composition、携带来源 `writable` 的 home 绑定、`output`、按 `sessionKey` 的 `ephemeral` 与 `meta.ruleId` 执行 `ensureConversation`；再以配置方式、`<im-chat>` 头与 `media: true` 执行 `deliver`；结果为 `{ kind: 'handled', by: 'yootun-im-router', sessions: [sessionId] }`。 |
 | composition 无法解析（未知 preset、提供方不可用） | 经 `event.reply` 回一条可读失败说明，随后重新抛出——intake 保持消息待处理。 |
 | 配置加载 | 拒绝重复规则 id 与 `sources` 为空的规则；schema 拒绝枚举外取值与缺失的 composition 字段。 |
 

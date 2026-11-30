@@ -3,23 +3,35 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write yootun/packages/dsh-im-adapter-wecom/README.md
 /:
-  en: 88ab927562de5a1e
-  zh: bb79b052e517186a
+  en: 0fab95f1c999f3a8
+  zh: 02d20259a933e2a2
 /yootun-cordis-plugin-im-adapter-wecom:
   en: 8d0934ae5419fc0b
   zh: ae659e4d885068d0
 /yootun-cordis-plugin-im-adapter-wecom/summary:
-  en: 94a52c701df440d2
-  zh: 4c0a82e3d2d5bd2d
+  en: 24a0487f7886cabc
+  zh: f2ad37021ce162ab
 /yootun-cordis-plugin-im-adapter-wecom/status:
-  en: ea7f2c7cfc8cfe96
-  zh: 16658255b2a8e6a3
+  en: 95ae22601969667e
+  zh: 71613f70a55d914e
 /yootun-cordis-plugin-im-adapter-wecom/configuration:
-  en: 3b26ded0890e8b25
-  zh: 09fbbd620e37aeff
-/yootun-cordis-plugin-im-adapter-wecom/commands:
-  en: 36cd3f2bb454f575
-  zh: a7897921911d1d21
+  en: 2a0fe81d9b9f9ba8
+  zh: 39a3aeb257130f48
+/yootun-cordis-plugin-im-adapter-wecom/error-classification:
+  en: bc439245076ef5b0
+  zh: 7f9f66dade5116be
+/yootun-cordis-plugin-im-adapter-wecom/streaming-and-displaced-behavior:
+  en: 8eb40f58adba80bd
+  zh: 08783700e868f41d
+/yootun-cordis-plugin-im-adapter-wecom/intake-queue:
+  en: 5f0769cea6d377a3
+  zh: 3dc52c0512fa74bd
+/yootun-cordis-plugin-im-adapter-wecom/modes:
+  en: 8615106459d01f69
+  zh: 41be70224333b717
+/yootun-cordis-plugin-im-adapter-wecom/tests:
+  en: 2432c82f26c78cdf
+  zh: 9f197542e320887f
 /yootun-cordis-plugin-im-adapter-wecom/work-order:
   en: 868252a1dd1c8739
   zh: a68557a8f71ee427
