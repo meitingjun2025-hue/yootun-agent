@@ -31,8 +31,10 @@ collect.start：
 | 实施单 | 内容 | 状态 |
 |---|---|---|
 | [xhs-creator-api-probe.md](features/xhs-creator-api-probe.md) | 创作者中心接口探测与 fixture：系统 Chrome 有头登录（用户扫码一次，复用登录态），交互探索模式点出数据中心三页面与笔记详情新标签页，收集账号概览 / 内容分析笔记列表 / 笔记详情 / 粉丝 / 笔记管理五组接口样本，脱敏后落到插件 `tests/fixtures/creator-api/`，产出 `manifest.json` 与 `OVERVIEW.md`；作为后续各单契约字段的事实源 | 开发完成，fixture 已落盘（2026-11-30），待合入 `main` |
-| [xhs-collect-ingest.md](features/xhs-collect-ingest.md) | 采集入库：tools 新增 `xhs_operation_` 前缀 8 张表（账号 / 作品当前值 / 作品日度快照 / 账号日度 / 粉丝日度 / 粉丝画像 / 采集 run / 批次账本）与 10 个工具（源 route 与 Workbench 门面双暴露，抖音 run 模型）；本仓 `parse.ts`（fixture 驱动解析）/ `collector.ts` 扩展（数据中心采集）/ 快照 v2 / `runs.ts` / `ingest.ts` / `runner.ts` / `ACTION_TOOL_MAP`，`collect.start` 接入入库链 | 开发完成，两仓 Claude Code 开发 + 独立 review 修复通过（2026-11-30，tools 1032 passed / yootun 191 passed），待用户确认合入 |
-| [xhs-work-list.md](features/xhs-work-list.md) | 账号作品页：tools `work_list` / `work_get` / `work_trend` 三个读工具（服务端排序分页 + 整账号聚合）；本仓三 action、`AccountSidebar`（账号管理栏改造为左栏）/ `WorksPanel`（KPI 行 + 表头排序 + 表格 + Pager）/ `WorkDetailModal`（核心数据 + 趋势折线）、`createWorksQuery` 数据流、导航重组为「账号作品（默认）/ 账号总览 / 爆款仿写 / 车衣爆款看板 / 报表」；抖音单系列折线上移 kit；12 册 §2 修订 | 实施单已建（2026-11-30），待开发 |
+| [xhs-collect-ingest.md](features/xhs-collect-ingest.md) | 采集入库：tools 新增 `xhs_operation_` 前缀 8 张表（账号 / 作品当前值 / 作品日度快照 / 账号日度 / 粉丝日度 / 粉丝画像 / 采集 run / 批次账本）与 10 个工具（源 route 与 Workbench 门面双暴露，抖音 run 模型）；本仓 `parse.ts`（fixture 驱动解析）/ `collector.ts` 扩展（数据中心采集）/ 快照 v2 / `runs.ts` / `ingest.ts` / `runner.ts` / `ACTION_TOOL_MAP`，`collect.start` 接入入库链 | 开发完成，两仓 Claude Code 开发 + 独立 review 修复通过（2026-11-30，tools 1032 passed / yootun 191 passed）；用户决定全部开发完成后统一真实数据 e2e，暂不合入 |
+| [xhs-work-list.md](features/xhs-work-list.md) | 账号作品页：tools `work_list` / `work_get` / `work_trend` 三个读工具（服务端排序分页 + 整账号聚合）；本仓三 action、`AccountSidebar`（账号管理栏改造为左栏）/ `WorksPanel`（KPI 行 + 表头排序 + 表格 + Pager）/ `WorkDetailModal`（核心数据 + 趋势折线）、`createWorksQuery` 数据流、导航重组为「账号作品（默认）/ 账号总览 / 爆款仿写 / 车衣爆款看板 / 报表」；抖音单系列折线上移 kit；12 册 §2 修订 | 开发完成（tools review 通过；yootun review 抓出 2 P1 阻塞已修复验中）；暂不合入，同上 |
+| [xhs-accounts-overview.md](features/xhs-accounts-overview.md) | 账号总览页：tools `account_overview` / `accounts_overview` / `fans_profile_get` 三读工具（窗口块 + 比率加权 + 合计趋势）；本仓两 action、`OverviewPage`（汇总 KPI / 粉丝趋势折线 / 账号表格 / 单账号下钻画像）、画像三图上移 kit、五 tab 中「账号总览」接入 | tools 完成（review 通过）；yootun 开发中；暂不合入 |
+| [xhs-report-server.md](features/xhs-report-server.md) | AI 报表服务端：报表内核接入、`xhs_operation_report` 表、提示词与配置、Celery 三任务、专属队列 `tools.xhs_operation_report`、8 个工具（源 3 + Workbench 3 + Agent 2）、docker-helm worker | 开发中；暂不合入 |
 
 ## 后续建单计划（第 2 单已建单；第 3 单起契约字段以 `plugins/dsh-xhs-workbench/tests/fixtures/creator-api/OVERVIEW.md` 为准）
 
@@ -40,8 +42,8 @@ collect.start：
 |---|---|---|---|---|
 | 2 | [`xhs-collect-ingest`](features/xhs-collect-ingest.md) | 已建单，见上表 | tools → 本仓（docker-helm 不动） | 1 |
 | 3 | [`xhs-work-list`](features/xhs-work-list.md) | 已建单，见上表 | tools → 本仓 | 2 |
-| 4 | `xhs-accounts-overview` | 服务端 `account_overview` / `accounts_overview` / `account_trend`；本仓三 action、总览页（多账号汇总 + 单账号下钻） | tools → 本仓 | 2（与 3 并行） |
-| 5 | `xhs-report-server` | 报表内核接入小红书平台适配、新表 `xhs_report`、提示词、Celery 三任务与专属队列、8 个工具、部署 | tools + docker-helm | 2 |
+| 4 | [`xhs-accounts-overview`](features/xhs-accounts-overview.md) | 已建单，见上表（`account_trend` 改为对齐视频号的 `fans_profile_get`） | tools → 本仓 | 2（与 3 并行） |
+| 5 | [`xhs-report-server`](features/xhs-report-server.md) | 已建单，见上表（表名 `xhs_operation_report`） | tools + docker-helm | 2 |
 | 6 | `xhs-report-client` | 本仓三 action、路由校验、稳定码与词典、报表页消费 `@yootun/dsh-client-report`、Agent 面只读工具 | 本仓 | 5 |
 | 7 | `xhs-collect-all` | 「采集全部」受控并发（worker 队列、`batchConcurrency`、错峰、批内熔断、`collectAll.status` / `cancel`），替换现有置灰占位 | 本仓 | 3 |
 
