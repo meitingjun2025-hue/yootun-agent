@@ -1,6 +1,6 @@
 # xhs-AI 报表客户端实施单（三 action、报表页消费共享报表包、Agent 面只读登记）
 
-状态：草案 ｜ 创建：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 前置：[xhs-report-server.md](xhs-report-server.md)（tools 契约与 `result_json.data` 键）、[xhs-accounts-overview.md](xhs-accounts-overview.md)（五 tab 接入模式）
+状态：开发完成，独立 review 通过，待合入（2026-12-01） ｜ 创建：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 前置：[xhs-report-server.md](xhs-report-server.md)（tools 契约与 `result_json.data` 键）、[xhs-accounts-overview.md](xhs-accounts-overview.md)（五 tab 接入模式）
 
 ## 0. 背景与目标
 
@@ -26,7 +26,7 @@
 | 账号明细表 | 包内固定六列 | 经 `accountColumns` 注入：曝光增量 / 观看增量 / 净增粉丝 / 发布 / 点赞 / 收藏 / 评论 / 分享 | 口径差异 |
 | 趋势图 | 柱 = 播放增量、线 = 净增粉丝 | 柱 = 曝光增量、线 = 净增粉丝（数据同形，只有文案不同） | 口径差异 |
 | 幂等键前缀 | `douyin:report_regenerate` / `wx:report_regenerate` | `xhs:report_regenerate`（tools 侧模板 `xhs:report_regenerate:{reportId}:{attemptUuid}`） | 第 5 单 2.1 |
-| 稳定码 | 13 个 `REPORT_*` 码进 STABLE | 同 13 码 | 内核同源 |
+| 稳定码 | 13 个 `REPORT_*` 码进 STABLE | 同 13 码，另加 `INVALID_IDEMPOTENCY_KEY`（`report.regenerate` 幂等键模板的路由拒绝需直达 reason 槽，与抖音同名 action 同口径） | 内核同源 |
 | 轻通知 | 页面 reducer 的 `notify` 动作 | 照抖音实现 | 同构 |
 
 ## 1. 范围
@@ -53,7 +53,7 @@
 
 | action | 入参校验（`ACTION_SCHEMAS`） | `ACTION_TOOL_MAP` | handler |
 |---|---|---|---|
-| `report.list` | `fields: { reportType: 'string', periodStart: 'date', status: 'string', limit: 'integer', cursor: 'string', allVersions: 'boolean' }`；`limits: { status: 16, cursor: 512 }`；`ranges: { limit: { min: 1, max: 100 } }` | `kind: 'remote'`、`domain: 'xhs'`、`tools: ['workbench_xhs_report_list']` | 白名单透传六个字段（未列出的字段丢弃），携带请求级 signal |
+| `report.list` | `fields: { reportType: 'string', periodStart: 'date', status: 'string', limit: 'integer', cursor: 'string', allVersions: 'boolean' }`；`limits: { status: 16, cursor: 512 }`；`ranges: { limit: { min: 1, max: 100 } }`；`enums: { reportType: ['daily', 'weekly'], status: ['pending', 'running', 'succeeded', 'failed', 'insufficient'] }`（与抖音 / 视频号同构；`ActionSchema` 为此追加可选 `enums`，校验器 string 档在非空检查后校验命中，拒绝形态与抖音逐字一致） | `kind: 'remote'`、`domain: 'xhs'`、`tools: ['workbench_xhs_report_list']` | 白名单透传六个字段（未列出的字段丢弃），携带请求级 signal |
 | `report.get` | `required: ['reportId']`；`fields: { reportId: 'string' }`；`limits: { reportId: 128 }` | `tools: ['workbench_xhs_report_get']` | 透传 `reportId` |
 | `report.regenerate` | `required: ['reportId', 'idempotencyKey']`；`idempotency: { idempotencyKey: { segment: 'xhs:report_regenerate', boundField: 'reportId' } }`；`fields: { reportId: 'string', idempotencyKey: 'string' }`；`limits: { reportId: 128, idempotencyKey: 128 }` | `tools: ['workbench_xhs_report_regenerate']` | 透传两字段 |
 
@@ -93,6 +93,7 @@ export interface ReportWork {
 
 - 账号明细表：表头与单元格按 `accountColumns`（或缺省六列）渲染；单元格取 `row.metrics[key]`，缺采账号或值为 null 显示「—*」；键为 `netFans` 的列保持带符号渲染（正数加「+」，负数用「−」）。负责人列的显隐规则不变。
 - `copy` 经 `createReportTranslate(locale, copy)` 生效，覆盖页面内全部包内词条（列表、详情、导出 HTML 共用同一个 `t`）；键不在 `ReportLocaleKey` 内是类型错误。
+- 包 `index.ts` 另导出 `formatDate`（UTC+8、只到日；非法或缺失显示「—」），供作品卡发布日期使用。
 - 抖音与视频号不传 `accountColumns` / `copy`，渲染结果与现状逐项一致。
 
 ### 2.3 小红书稳定码与词典
@@ -157,7 +158,7 @@ work = {
 
 `report.empty`（调度时刻说明）不覆盖：小红书的日报 11:00、周报周一 12:00 与文案一致。
 
-`renderWorkExtra`：笔记类型徽标（`noteType` 为 `normal` → 「图文」、`video` → 「视频」，其余不渲染）+ 发布日期（`publishTime`）+ `singleSnapshot === true` 时的「增量 = 单快照累计值」标注。
+`renderWorkExtra`：笔记类型徽标（`noteType` 为 `normal` → 「图文」、`video` → 「视频」，其余不渲染）+ 发布日期（`publishTime`，经共享包导出的 `formatDate` 按 UTC+8 格式化为 `YYYY-MM-DD`，不直出 ISO 原串）+ `singleSnapshot === true` 时的「增量 = 单快照累计值」标注。
 
 `requestFailedCode = 'xhs_operation_request_failed'`；`errorText(code)`：码为空 → `report.error.default`；`report.error.<code>` 在词典内 → 该文案；其余落既有 `reason.*` 映射，再无 → `error.unknownWithCode`（照抖音 `domainErrorText` 的解析顺序，在 `format.ts` 内实现 `reportErrorText`）。
 
@@ -193,8 +194,8 @@ work = {
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文） | 2026-11-30 | `main` | 建单 |
-| yootun-agent 开发 | | `feat/xhs-report-client`（基于 `feat/xhs-work-list`，rebase 到第 4 单之后） | |
-| yootun-agent review 通过 | | | |
+| yootun-agent 开发 | 2026-11-30 至 12-01 | `feat/xhs-report-client`（基于 `feat/xhs-accounts-overview`） | worktree 并行开发；共享包两个注入面 + 小红书三 action / 报表 tab / 轻通知 + Agent 面只读登记 |
+| yootun-agent review 通过 | 2026-12-01 | | 独立 review 0 P0 / 2 P1 / 6 P2：P1（`report.list` 缺枚举校验、发布日期直出 ISO 原串）已修，P2 四条小项已修、一条文案引号差异不改；rebase 到第 4 单分支头的整合经独立复核 |
 | yootun-agent 合入 `main` | | | 用户决定全部开发完成后统一真实数据 e2e，暂不合入 |
 
 ## 5. 验收
@@ -221,7 +222,9 @@ work = {
 
 ### 5.3 本地联调记录
 
-- 待回填。
+- 开发侧自动验收（2026-12-01）：共享包、抖音、视频号、小红书、managed-mcp 测试与构建全绿（抖音 / 视频号不传新 props，作为渲染不变的证据）；`typecheck-tests` 三包 0 错误；lint、duplication（0 clones）、`git diff --check` 通过。
+- 与实施单的偏差：账号明细列与作品卡的 label 经词典构造（2.4 给的是 zh 字面值；zh 逐字一致，en 同步给出）；导出 HTML 的账号表与详情页同表按注入列渲染。
+- 本地没有真实报表数据，页面载荷按第 5 单 §2.6 的键构造；真实数据 e2e 待用户安排。
 
 ## 附录 A：逐文件规格
 

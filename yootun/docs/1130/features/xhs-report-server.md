@@ -1,6 +1,6 @@
 # xhs-AI 报表服务端实施单（报表内核接入、xhs_operation_report 表、Celery 三任务、8 个工具、部署）
 
-状态：草案 ｜ 创建：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 前置：[xhs-collect-ingest.md](xhs-collect-ingest.md)（日度表与作品表）、[xhs-accounts-overview.md](xhs-accounts-overview.md)（`account_metric_rows` / `account_fans_rows` / `count_works_in_window` 公开别名）
+状态：开发完成，独立 review 通过，待合入（2026-12-01） ｜ 创建：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 前置：[xhs-collect-ingest.md](xhs-collect-ingest.md)（日度表与作品表）、[xhs-accounts-overview.md](xhs-accounts-overview.md)（`account_metric_rows` / `account_fans_rows` / `count_works_in_window` 公开别名）
 
 ## 0. 背景与目标
 
@@ -61,7 +61,7 @@ tools 新增 `xhs_operation_report` 表、`services/xhs_operation/reports.py`（
 
 ### 2.2 表 `xhs_operation_report`
 
-`ReportRecordMixin` 全部列（`report_id` PK / `report_type` / `period_start` / `period_end` / `version` / `status` / `input_snapshot_hash` / `coverage_summary` / `result_json` / `summary` / `prompt_version` / `model` / `output_schema_version` / `attempt_count` / `error_code` / `error_message` / `is_current` / `lease_expires_at` / `dispatch_status` / `celery_task_id` / `dispatch_attempt_count` / `dispatch_error` / `enqueued_at` / `started_at` / `finished_at` / `created_at` / `updated_at`）+ 唯一索引 `(report_type, period_start, period_end, version)` + 部分唯一索引 `(report_type, period_start, period_end) WHERE is_current`（与视频号迁移 `20261126_0092` 逐列同构）。
+`ReportRecordMixin` 全部列（`report_id` PK / `report_type` / `period_start` / `period_end` / `version` / `status` / `input_snapshot_hash` / `coverage_summary` / `result_json` / `summary` / `prompt_version` / `model` / `output_schema_version` / `attempt_count` / `error_code` / `error_message` / `is_current` / `lease_expires_at` / `dispatch_status` / `celery_task_id` / `dispatch_attempt_count` / `dispatch_error` / `enqueued_at` / `started_at` / `finished_at` / `created_at` / `updated_at`）+ 唯一索引 `(report_type, period_start, version)`（`period_end` 由报表类型与起始日决定，与视频号迁移及内核 `ReportRecordMixin` 一致） + 部分唯一索引 `(report_type, period_start, period_end) WHERE is_current`（与视频号迁移 `20261126_0092` 逐列同构）。
 
 ### 2.3 `ReportPlatform` 适配（`services/xhs_operation/reports.py`）
 
@@ -175,7 +175,7 @@ nginx / route-registry 不改（工具经既有 `/mcp/yootun-workbench` 与 `/mc
 
 ### 2.8 工具入参 / 出参（与视频号逐字段同构）
 
-- `report_list`：`reportType: "daily"|"weekly"|None`、`periodStart: YYYY-MM-DD|None`、`status: "pending"|"running"|"succeeded"|"failed"|"insufficient"|None`、`limit: 1..100 = 20`、`cursor: str|None`、`allVersions: bool = False` → `{reports: [report 投影], nextCursor: str|null}`；游标非法 → `INVALID_CURSOR`。
+- `report_list`：`reportType: "daily"|"weekly"|None`、`periodStart: YYYY-MM-DD|None`、`status: "pending"|"running"|"succeeded"|"failed"|"insufficient"|None`、`limit: 1..100 = 20`、`cursor: str|None`、`allVersions: bool = False` → `{items: [report 投影], nextCursor: str|null}`；游标非法 → `INVALID_CURSOR`。
 - `report_get`：`reportId` → `{report: report 投影（含 result_json / summary / coverage_summary / error_code / error_message / version / is_current / poll_interval_seconds）}`；不存在 → `REPORT_NOT_FOUND`。
 - `report_regenerate`：`reportId`、`idempotencyKey`（模板 `xhs:report_regenerate:{reportId}:{attemptUuid}`）→ `{report, reused: bool}`；同周期已有 pending / running → `reused=true` 不重复派发；非 current 入口自动解析到 current 行；中风险无需确认。
 
@@ -210,8 +210,8 @@ report 投影字段 = 视频号 `report_payload`（`report_id` / `report_type` /
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文 + 1130 索引） | 2026-11-30 | `main` | 首版建单 |
-| tools 合入 `dev` | | `feat/xhs-report-server` → `dev`（基于第 4 单分支） | 待开发与 review |
-| docker-helm 部署测试环境 | | `master` | 新增 worker；部署后 `docker ps` 核对 + `curl tools/list` 核对 8 个工具 |
+| tools 合入 `dev` | | `feat/xhs-report-server` → `dev`（基于第 4 单分支） | 开发完成（2026-11-30 主体；2026-12-01 提示词按调研定稿重写、作品行补评论 / 涨粉增量与最近快照比率、`result_json.data` 对齐共享报表包读取契约）；独立 review 0 P0 / 0 P1 / 3 P2（`build_profiles` 逐账号查询可延后；`publishes` 双口径为设计如此；索引描述笔误已回填本文）；**用户决定全部开发完成后统一真实数据 e2e，暂不合入** |
+| docker-helm 部署测试环境 | | `master` | worker 块已本地提交（2026-11-30），静态解析通过；`docker compose config -q`、`docker ps` 核对 worker、worker 日志确认消费 `tools.xhs_operation_report` 队列、`curl tools/list` 核对 8 个工具，均待部署测试环境后复验 |
 | yootun-agent 合入 `main` | | — | 不涉及（第 6 单） |
 | 发版 | | | 与第 2–4 单一起 |
 
@@ -219,10 +219,10 @@ report 投影字段 = 视频号 `report_payload`（`report_id` / `report_type` /
 
 ### 5.1 自动验收（开发侧执行）
 
-- [ ] tools：`uv run pytest tests/xhs_operation/ tests/yootun/ tests/mcp/ -q` 全绿（117 / 160 / 44 / Agent 43）；`ruff src tests` 与基线一致；真实 FastMCP `tools/list` 核对 8 个新工具 `inputSchema`。
-- [ ] 迁移：`alembic upgrade head` 建表 + 两个索引；`downgrade -1` 删表（临时库或开发库往返后回到 0093）。
-- [ ] Celery：`celery -A tools_dofe.tasks.celery_app.celery_app inspect registered` 含三任务；beat 配置加载无错（`enabled=false` 时 schedule no-op 有用例）。
-- [ ] 内核零改动：`git diff` 不触碰 `services/reporting/`。
+- [x] tools：`uv run pytest tests/xhs_operation/ tests/yootun/ tests/mcp/ -q` 全绿（117 / 160 / 44 / Agent 43）；`ruff src tests` 与基线一致；真实 FastMCP `tools/list` 核对 8 个新工具 `inputSchema`。
+- [x] 迁移：`alembic upgrade head` 建表 + 两个索引；`downgrade -1` 删表（临时库或开发库往返后回到 0093）。
+- [x] Celery（任务注册、队列、软硬时限、beat 三条目经 `celery_app.tasks` 注册表离线核对；`inspect registered` 需运行中的 broker，待部署环境）：`celery -A tools_dofe.tasks.celery_app.celery_app inspect registered` 含三任务；beat 配置加载无错（`enabled=false` 时 schedule no-op 有用例）。
+- [x] 内核零改动：`git diff` 不触碰 `services/reporting/`。
 - [ ] docker-helm：`docker compose config` 语法通过；测试环境部署后 `docker ps | grep xhs-operation-report` 存在；worker 日志显示消费 `tools.xhs_operation_report` 队列。
 - [ ] 端到端（测试环境，需 Models 网关）：手动 `regenerate` 一个日报 → 轮询到 `succeeded`，`result_json` 通过内核 schema 校验；`enabled=false` 时 beat tick 不建行。
 
@@ -237,7 +237,8 @@ report 投影字段 = 视频号 `report_payload`（`report_id` / `report_type` /
 
 ### 5.3 本地联调记录
 
-- 待回填。
+- 开发侧自动验收（2026-12-01）：`pytest tests/xhs_operation/ tests/yootun/ tests/mcp/` 全绿；`ruff check src tests` 与分支基线一致（受审文件 0 错误）；临时库迁移往返两次通过（`0093` → `0094` → 删表 → 再升，索引、CHECK、部分唯一索引逐项核对），`.env` 指向的开发库未做迁移；真实 FastMCP `tools/list` 为 `xhs_operation` 44、Workbench 117、Agent 43，8 个新工具 inputSchema 逐字段核对；Celery 三任务与 beat 三条目核对；两份 service catalog snapshot 锁定校验通过；`services/reporting/` 零改动；提示词 `xhs-report-v1` 加载通过，引用的输入键与 `build_ai_input` 输出逐键一致。
+- 端到端（测试环境，需 Models 网关）与部署核对：待用户安排真实数据 e2e 时回填。
 
 ## 附录 A：逐文件规格
 
