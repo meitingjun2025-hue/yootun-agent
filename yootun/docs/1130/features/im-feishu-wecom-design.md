@@ -159,6 +159,10 @@ export interface WecomConfig {
     maxFrameBytes: number        // 默认 1 MiB
     /** 已接收未完成 intake 的回调上限。默认 64。 */
     maxPendingEvents: number
+    /** 等待 intake 的回调帧累计字节数硬上限。默认 8 MiB；超过即关闭连接让平台重投（宿主按 msgid 幂等）。 */
+    maxQueueBytes: number
+    /** 同一帧 decode / receive 连续失败多少次后丢弃。默认 5。 */
+    maxIntakeRetries: number
   }
 }
 ```
@@ -193,15 +197,16 @@ export interface WecomConfig {
 - `prepare(signal)`：`ctx.http.ws(wsUrl)` 取 socket；`wsUrl` 非 `wss:` 且未 `allowInsecureWs` 时抛错。
 - `accept(socket, signal)`：发送订阅帧并等待 `errcode === 0`；启动心跳定时器；把每条入站文本帧交给 `receiveFrame`；`signal` 中止时清理。订阅回执非 0 → 抛 `PlatformError('fatal', …)`（core 置 OFFLINE 且不再重试）。
 - 入站帧处理顺序：命令回执交给 `api.ts` 的 pending 表；`disconnected_event` → `displaced`（置 `getActive()` 为 false 阻止 core 重连、`bot.offline(Status.OFFLINE, displacedError)`、`logger.error`、启动 `displacedBackoffMs` 定时器后清标志并 `start()`；dispose 时清定时器）；`aibot_msg_callback` / 其他 `aibot_event_callback` → 限幅入队（`pendingEvents >= maxPendingEvents` 时暂停解码并打 `warn`，不关连接）→ `decodeEvent` → 逐个 `await bot.receive(session)`；`enter_chat` 配置了 `welcome` 时在解码阶段直接发欢迎语不入 intake。
+- 入队帧的出队时机：全部会话接收成功后才出队。decode 或 receive 抛错时帧留在队首，由单一定时器按 `ws.retryInterval` 重试；同一帧连续失败达 `ws.maxIntakeRetries` 次后丢弃并记 `error`，连接保持、后续帧继续处理。多会话帧重试时已接收的会话由宿主按 `<bot>|<msgid>` 幂等去重。累计字节超过 `maxQueueBytes` 时关闭连接让平台重投。
 - 出站命令统一经 `api.ts`：`request(cmd, body, reqId?)` 写入 socket、按 `req_id` 关联回执、`reply.timeoutMs` 超时抛 `retryable`。
 
 ### 5.5 `decode.ts`
 
 | 帧 / 字段 | 处理 |
 |---|---|
-| `text` | `content = text.content`；群聊剥离前导 `@<名>`（正则 `^\s*@\S+(?:\s+|$)`）并置 `mentions.self = true` |
+| `text` | `content = text.content`；群聊剥离前导 `@<名>`（正则 `^\s*@\S+(?:\s+|$)`） |
 | `voice` | `content = voice.content`，前缀 `[语音] ` |
-| `mixed` | `msg_item[]` 顺序拼接：`text` → 文本，`image` → `<img src="<内部 URL>">` |
+| `mixed` | `msg_item[]` 顺序拼接：`text` → 文本（群聊首个 `text` item 同样剥离前导 `@<名>`），`image` → `<img src="<内部 URL>">` |
 | `image` / `file` / `video` | `<img>` / `<file src name=filename>` / `<video>` 占位；`src` 为 `getInternalUrl('/messages/<msgid>/resources/<idx>')` |
 | `quote` | `message.quote = { id: quote.msgid ?? '', content: 文本预览 }` |
 | `compat_info` | `admit.compatSources` 为 false：记 `warn`、返回空数组；为 true：`session.event.raw` 保留来源，宿主按普通消息处理 |
@@ -211,11 +216,15 @@ export interface WecomConfig {
 
 每条消息会话：`{ type: 'message', id: msgid, timestamp: create_time ?? now, message: { id, chat: { id, type }, sender: { id: userid }, content, mentions: { self, all: false, users: [] }, time, quote?, referrer, raw: body } }`。
 
+`mentions.self` 只由 `chattype` 决定：平台只在用户于群聊中 @ 机器人时才推送群消息回调（不限 `msgtype`），因此群聊所有消息类型 `mentions.self = true`，单聊恒为 `false`；core 以 `chat.type === 'direct' || mentions.self` 得出 `addressed`，路由默认的 `groupPolicy: 'mention'` 据此放行。剥离后正文为空白的群消息给占位 `[空消息]`，content 永不为空。
+
 ### 5.6 `api.ts` 与 `send.ts`
 
 命令选择：`sendPayload` 读 `target.referrer`；`v === 1 && kind === 'message' && now - at < reply.windowMs` → `aibot_respond_msg`（透传 `reqId`），否则 `aibot_send_msg`（`chatid` 去 channel 前缀，`chat_type` 按前缀 1/2）。流式部件的 `open` 必须有 referrer，否则 `streamDriver` 已返回 `undefined`。
 
 每会话一把串行队列 + 一个令牌桶（`perMinute`、`perHour`），流式刷新与普通消息共用；预计等待超过 `queueTimeoutMs` 或队列长度超过 `maxQueued` 抛 `PlatformError('rate-limit', …)`。
+
+队列空且两桶已回满的 gate 会被回收，gate 数不随聊天总数增长。
 
 `sendPayload` 的 payload 由模式产出：`{ msgtype: 'markdown', markdown: { content } }`、`{ msgtype: 'image', image: { media_id } }`、`{ msgtype: 'file', file: { media_id } }`、`{ msgtype: 'template_card', template_card }`、`{ msgtype: 'stream', stream: { id, finish, content } }`。
 
@@ -228,19 +237,19 @@ export interface WecomConfig {
 | `strategy` | `'edit'`（全量替换） |
 | `open(first, payload, ctx)` | `streamId = reqid('stream')`；`sendPayload({ msgtype: 'stream', stream: { id, finish: false, content } }, target, …)`；返回 `MessageHandle{ parts: [part], createdAt, edits: 0, state: { openedAt, streamId, frame: referrer } }` |
 | `tick` | `now >= openedAt + rotateAfterMs` 时直接返回（不再刷新）；否则 `editPayload`（`finish=false`） |
-| `close` | `editPayload` 终态（`finish=true`）；平台拒绝（`limit`）时向上抛，由 core 走 recall-and-resend：`deletePart`（续接提示）→ 新消息 |
-| `budget(handle)` | `{ updatesLeft: 由令牌桶余量推算, until: openedAt + rotateAfterMs }` |
+| `close` | `editPayload` 终态（`finish=true`）；平台拒绝（`limit`）时向上抛，由 core 走 recall-and-resend：`deletePart`（续接提示 `[回答继续，见下一条消息]`）→ 新消息 |
+| `budget(handle)` | `{ updatesLeft: 由令牌桶推算——按到 until 为止的回填容量（当前令牌 + 剩余时间 × 回填速率，两桶取小后取整），使刷新节奏落在 stream.intervalMs 附近, until: openedAt + rotateAfterMs }` |
 
 终态不可变：`close` 成功后任何 `tick`/`editPayload` 直接返回。
 
 ### 5.8 模式
 
-- `markdown`：元素注册表对照 `vendor/im/adapter-lark/src/modes/post.ts`（`text`、`br`、`p`、`b`、`i`、`s`、`code`、`a`、`at`、`h1`–`h6`、`ul`、`ol`、`li`、`blockquote`、`pre`、`hr`、`table`、`tr`、`th`、`td`、`img`、`file`、`audio`、`video`），方言按企业微信 markdown：标题、粗斜体、列表、引用、链接、分割线、代码、表格；行首元字符按需转义。`img` → 独立 `image` 部件（上传后 `media_id`），`file` → 独立 `file` 部件；`limits: { 'limit.payload.bytes': 20480, 'limit.stream.interval': stream.intervalMs }`；`check` 对 markdown 部件按字节校验。
-- `card`：`template_card`，`card_type` 为 `button_interaction`；声明 `button[type=action]`（`key` = 按钮 id、`text`、`style`）；正文进 `main_title.title`（≤ 36 字）与 `main_title.desc`（≤ 80 字，超出截断并在降级报告中体现）；`task_id` = 部件 id；`limits: { 'limit.buttons.row': 6 }`。实施时抓取官方《模板卡片》文档核对字段上限，无法核对则采用上述保守值并在交付报告注明。
+- `markdown`：元素注册表对照 `vendor/im/adapter-lark/src/modes/post.ts`（`text`、`br`、`p`、`b`、`i`、`s`、`code`、`a`、`at`、`h1`–`h6`、`ul`、`ol`、`li`、`blockquote`、`pre`、`hr`、`table`、`tr`、`th`、`td`、`img`、`file`），方言按企业微信 markdown：标题、粗斜体、列表、引用、链接、分割线、代码、表格；行首元字符按需转义。`img` → 独立 `image` 部件（上传后 `media_id`），`file` → 独立 `file` 部件；`audio` / `video` 不注册——出站 payload 没有语音 / 视频形态，core 回退为 `<file>` 部件并在降级报告中体现；`limits: { 'limit.payload.bytes': 20480, 'limit.stream.interval': stream.intervalMs }`；`check` 对 markdown 部件按字节校验。
+- `card`：`template_card`，`card_type` 为 `button_interaction`；声明 `button[type=action]`（`key` = 按钮 id、`text`、`style`）；正文进 `main_title.title`（≤ 26 字）与 `main_title.desc`（≤ 30 字，超出截断并在降级报告中体现）；按钮文案 ≤ 10 字、`button_list` ≤ 6、`style` 映射 info / success → 1、default → 2、warning / danger → 3；`task_id` = 部件 id，≤ 128 字节且字符集 `[0-9A-Za-z_-@]`；`limits: { 'limit.buttons.row': 6 }`。字段上限已按官方《模板卡片类型》文档核对。
 
 ### 5.9 `prepare.ts`
 
-- `upload`：类型映射 `image` / `file` / `audio`→`voice` / `video`；大小校验为平台常量；`md5` 可选；分片 512KB；返回 `ResolvedResource`。
+- `upload`：类型映射 `image` / `file` / `audio`→`voice` / `video`；大小校验为平台常量；`md5` 必带（官方建议提供）；分片 512KB；返回 `ResolvedResource`。
 - 内部路由 `/messages/:msgid/resources/:idx`：解码时在 bot 内存登记 `msgid → [{ url, aeskey, name }]`（TTL 5 分钟，与 URL 有效期一致）；路由处理时 `ctx.http.get(url, { responseType: 'arraybuffer', signal })` → AES-256-CBC 解密（手动去填充）→ 以 `Response` 返回字节与 `Content-Type`；超 TTL 或登记缺失返回 404。
 
 ### 5.10 `errors.ts`
@@ -262,14 +271,14 @@ export interface WecomConfig {
 | 文件 | 覆盖 |
 |---|---|
 | `config.test.ts` | 默认值、越界拒绝、`wsUrl` 非 wss 且未放开时拒绝 |
-| `decode.test.ts` | 上表每行一例，goldens 放 `tests/goldens/decode/*.json`，帧放 `tests/fixtures/frames/*.json` |
+| `decode.test.ts` | 上表每行一例（含群 `mixed` 的 `mentions.self` 与剥 @、剥后空白的占位），goldens 放 `tests/goldens/decode/*.json`，帧放 `tests/fixtures/frames/*.json` |
 | `errors.test.ts` | 错误表每行 + 原句保留 |
-| `send.test.ts` | 被动/主动选择、24 小时降级、按会话串行、令牌桶（第 31 次排队、超时 rate-limit）、`not-found` 后主动重试一次 |
+| `send.test.ts` | 被动/主动选择、24 小时降级、按会话串行、令牌桶（第 31 次排队、超时 rate-limit）、gate 空闲回收、`not-found` 后主动重试一次 |
 | `stream.test.ts` | 假时钟：`until` 后不再刷新；终态后不可变；`846608` → `limit` → core resend 路径（`deletePart` 续接提示 + 新消息）；无 referrer 时 `streamDriver` 为 `undefined` |
-| `ws.test.ts` | 订阅成功/失败（`fatal` 不重连）、心跳与 pong 丢失、`disconnected_event` → 5 分钟内无重连且状态 OFFLINE、背压不关连接、命令回执关联与超时 |
+| `ws.test.ts` | 订阅成功/失败（`fatal` 不重连）、心跳与 pong 丢失、`disconnected_event` → 5 分钟内无重连且状态 OFFLINE、背压不关连接、命令回执关联与超时、receive 失败保留帧重试成功、毒帧达 `maxIntakeRetries` 后丢弃且连接保持 |
 | `markdown.test.ts` / `card.test.ts` | goldens：每类元素、转义、表格、代码块、图片部件、按钮卡片 |
 | `prepare.test.ts` | 大小校验、三步上传帧序列、解密（含 32 字节填充）、TTL 过期 404 |
-| `conformance.test.ts` | `runConformance` + `renderCorpus` + `streamingScripts()` 全绿 |
+| `conformance.test.ts` | `runConformance` + `renderCorpus` + `streamingScripts()` 全绿；`card` 模式下正文按截断进入 title / desc 的 20 个语料案不做文本守恒检查（结构性不适用），skip 清单写死在测试文件 |
 | `platform-neutral.test.ts` | 红线：`dsh-im-router`、`dsh-im-output-card`、`dsh-im-bots`、`dsh-client-ui-im` 的 `src/**` 不含 `wecom` / `lark` / `feishu` 字面量（配置与测试夹具除外） |
 
 假平台 `tests/support/fake-wecom-platform.ts` 是进程内对象：通过 `http/websocket` 瀑布流钩子向适配器交付一个 `EventTarget` 占位 socket；解析适配器发出的 JSON 帧，处理订阅、ping、回复、推送、上传三步，记录每条命令；`push(frame)` 注入回调，`close()` 模拟断线，`kick()` 推送 `disconnected_event` 后关闭；`media(buffer)` 产出 `{ url, aeskey }` 并登记密文，配合 `http/fetch` 钩子返回密文。`tests/support/wecom-crypto.ts` 提供测试用加密。
