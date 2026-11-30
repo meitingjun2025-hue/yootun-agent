@@ -168,10 +168,10 @@ tools 新增 `work_list` / `work_get` / `work_trend` 三个读工具（源 route
 
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
-| 文档（本文 + 1130 索引 + 12 册） | 2026-11-30 | `main` | 首版建单 |
-| tools 合入 `dev` | | `feat/xhs-work-list` → `dev`（基于第 2 单分支） | 待开发与 review；依赖第 2 单先合入 |
+| 文档（本文 + 1130 索引） | 2026-11-30 | `main` | 首版建单；同日按开发与 review 结果回填（12 册修订随 yootun feat 分支） |
+| tools 合入 `dev` | | `feat/xhs-work-list` → `dev`（基于第 2 单分支） | 开发 + review 修复完成（2026-11-30，两次本地提交；review 0 P0 / 0 P1 / 2 P2 已补）；**用户决定全部开发完成后统一真实数据 e2e，暂不合入** |
 | docker-helm 部署测试环境 | | — | 不涉及 |
-| yootun-agent 合入 `main` | | `feat/xhs-work-list` → `main`（基于第 2 单分支） | 待开发与 review |
+| yootun-agent 合入 `main` | | `feat/xhs-work-list` → `main`（基于第 2 单分支） | 开发 + review 修复完成（2026-11-30，两次本地提交；review 2 P1 阻塞 + 8 P2，P1 已修复验中）；**暂不合入**，同上 |
 | 发版 | | | 与第 2 单一起 |
 
 ## 5. 验收
@@ -201,7 +201,13 @@ tools 新增 `work_list` / `work_get` / `work_trend` 三个读工具（源 route
 
 ### 5.3 本地联调记录
 
-- 待回填。
+- 开发（2026-11-30）：两仓由 Claude Code（claude-opus-5-5，effort high）并行开发。tools 26 文件 +1136/−87（`collect_queries.py`、源 route 3、Workbench 门面 3、注册与两份 snapshot 同步、服务层 11 用例 + 门面 3 用例）；yootun 41 文件 +3105/−758（kit `line-trend.tsx` 上移 + 5 用例、抖音 9 文件改 import 与清理零引用 CSS、Host 3 action + `ACTION_TOOL_MAP`、client `AccountSidebar` / `WorksPanel` / `WorkDetailModal` / `WorkCover` / `flows` / `schema` / `use-workbench-page` / `workbench-ui`、五 tab 导航、12 册 §2 修订）。
+- review（2026-11-30，两仓各一轮，独立 Claude Code 只读审查）：
+  - tools：0 P0 / 0 P1 / 2 P2，3 条自报偏差全部成立（`work_trend` 加作品存在性校验按本文 §2.4、summary 聚合 6 列多一个 `view_count`、文档陈旧计数 139→152 收敛）。P2-1 主排序键为 NULL 的用例、P2-2 并列 `work_id` 兜底用例已补。修复后 13 passed。
+  - yootun：**2 P1 阻塞 + 8 P2**，9 条自报偏差核实（偏差 1「抖音 OverviewPage 未改」与偏差 3「表格 12 列」暴露本文两处笔误：§2.8 误列 OverviewPage、§2.6 布局图「8 列」应为 9 数值列）。P1-1 / P1-2 同一根因：`accounts-machine.ts` 的 `settleCollectTerminal` 直接 `setState({ collect: null })`，终态帧（含 Host 返回的 `result`）从不进入投影 → 「采集完成后右栏自动刷新」与「左栏采集摘要行」两个真实功能失效；旧测试因 mock 让 `collect.start` 直接返回 completed 而假绿。修法：`AccountsSnapshot` 新增 `lastCollect` 持久槽（终态投影保留到下次采集开始），`use-workbench-page` 失效判定改为消费 `lastCollect`（仅 completed / partial 触发），`AccountSidebar` 摘要改为纯派生；新增 `xhs-collect-settle.test.tsx` 走真实 `collect.status` 轮询链路（fake timers）。P2 必修（`handlers.ts` 头注释 31→34、`locales.ts` 删三死键）与顺手三条（`rel` 加 `noopener`、删 `disabledHintKeyOf` 死导出、`SERVER_COLLECT ∩ STABLE` 三码对账用例）已修；可延后四条（禁用 tab `aria-disabled`、排序端到端参数断言、趋势失败态、官方件 disabled 支持）记录于此。修复后 node --test 14 文件全过 + vitest 56 passed；独立复验进行中。
+- 开发侧验证（2026-11-30）：tools `pytest tests/xhs_operation/ tests/yootun/ tests/mcp/` 1611 passed；`WORKBENCH_TOOLS` 111；真实 FastMCP `tools/list` 核对 3 个新工具 `inputSchema`。yootun kit 94 passed / 抖音 178 passed / 小红书 56 passed；typecheck 0 错误；三包 build 过；lint 过。
+- 待真机确认（e2e 时核对）：W1–W9；`type=2` 是否为视频（R5）；`page_size=50` 是否被接口接受（R9）。
+- 未做：本地三仓联调与真机验收——用户决定全部开发完成后统一真实数据 e2e。
 
 ## 附录 A：逐文件规格
 
