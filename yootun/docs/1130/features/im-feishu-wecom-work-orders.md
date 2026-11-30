@@ -67,6 +67,8 @@ M0 验收留给 M2 的两项：① `ws.ts` 的 intake 重试定时器要单例�
 
 范围：`@yootun/dsh-im-bots`（设计规格 7.3：注册表、凭据、动态挂载两种适配器、重载、状态路由随 `webServer` 可用性注册、`displaced` / `fatal` 状态）+ 测试（假 credentials 服务、假 webServer、动态挂载后 `ctx.satori.bots` 出现对应 bot、禁用与重载销毁旧 bot、注册表原子写与回滚）；`@yootun/dsh-client-ui-im`（设计规格 7.4）+ 组件测试 + i18n 字典；`cordis.patch.yml` 加入两行；`im-composition.test.ts` 覆盖 bots 行启动。
 
+sources 动态化（设计规格第 8 节）：产品 patch 的 `im.sources` 改为通配来源 `yootun-all`（`bot: '*'`、`writable: true`、`store: 'addressed'`）；`dsh-im-bots` 注册规则提供者服务（每个启用的 bot 一条规则：`sources: ['yootun-all']`、composition 来自注册表/设置、`output: 'yootun-card'`），`dsh-im-router` 先问提供者再回退静态 `rules`，并补"提供者存在 / 缺席 / 变更后下一条消息即生效"三例。
+
 文档：更新两个包的 README、实施单第 2 节状态路由响应字段与 `bots.json` 结构（以最终实现为准）、设置页文案清单。
 
 完成定义：两个包 `build` / `test` 通过；`pnpm --filter @yootun/dsh-client-ui-im test` 通过；`pnpm run verify-client-ui-i18n`（命令名以根 `package.json` 为准）通过；仓库级门禁通过。

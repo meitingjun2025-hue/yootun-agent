@@ -321,11 +321,11 @@ rules:
     sessionKey: conversation # conversation | oneshot
 ```
 
-流程：未命中（`!message.addressed` 且 `groupPolicy: mention`、来源/聊天/用户/范围不匹配）→ `next()`；命中 → `imKit.ensureConversation({ key: 'conversation:' + chat.key 或 'oneshot:' + message.key, owner: 'yootun-im-router', composition, bindings: [{ chat: chat.key, writable: source.writable, home: true }], output, ephemeral: sessionKey === 'oneshot', meta: { ruleId } })` → `event.deliver(sessionId, { mode: delivery, header: '<im-chat key="<chat.key>" source="<source.id>" type="<chat.type>" user="<sender.id>" />' })` → 返回 `{ kind: 'handled', by: 'yootun-im-router', sessions: [sessionId] }`。`composition` 引用失效由宿主 `ensure()` 抛错；路由捕获后用 `event.reply()` 回一条可读错误再重新抛出（fails loud）。规则 `id` 重复、`sources` 为空、`composition` 缺字段在 Config 加载期拒绝。
+流程：未命中（`!message.addressed` 且 `groupPolicy: mention`、来源/聊天/用户/范围不匹配）按 `fallback` 处置：`ignore` 直接返回 `{ kind: 'ignored', reason }` 短路，宿主默认分派器看不到该消息；`default-dispatch` 调用 `next()` 交给瀑布流后面的监听器。命中 → `imKit.ensureConversation({ key: 'conversation:' + chat.key 或 'oneshot:' + message.key, owner: 'yootun-im-router', composition, bindings: [{ chat: chat.key, writable: source.writable, home: true }], output, ephemeral: sessionKey === 'oneshot', meta: { ruleId } })` → `event.deliver(sessionId, { mode: delivery, header: '<im-chat key="<chat.key>" source="<source.id>" type="<chat.ref.type>" user="<sender.id>" />' })` → 返回 `{ kind: 'handled', by: 'yootun-im-router', sessions: [sessionId] }`。`composition` 引用失效由宿主 `ensure()` 或投递 admit 期抛错；路由捕获后用 `event.reply()` 回一条可读错误再重新抛出（fails loud），消息记录保持待处理。规则 `id` 重复、`sources` 为空、`composition` 缺字段在 Config 加载期拒绝。
 
 ### 7.2 `@yootun/dsh-im-output-card`
 
-`inject = ['im']`；`imKit.registerOutput(ctx, { id: 'yootun-card', begin })`。`begin(activity, io)`：`io.stream({ quote: activity.trigger })` 打开流，首帧 `placeholder`（默认「正在处理…」）；`update(activity, change)`：`'tool'` 追加一行工具调用（`showTools` 为 true 时），`'delta'` 追加助手文本；无增量超过 `probeIntervalMs`（默认 2 分钟）发一次探测刷新；`end(activity)`：`done` 只保留最终文本，`cancelled` 标注已停止并保留已生成部分，`error` 给出可读错误；`close()` 失败时 `io.send()` 补发终态。配置：`showTools`、`showReasoning`（默认 false）、`probeIntervalMs`、`placeholder`、`locale`（zh | en）。
+`inject = ['im']`；`imKit.registerOutput(ctx, { id: 'yootun-card', begin })`。`begin(activity, io)`：`io.stream()` 无参打开流（官方 per-turn IO 已自动以 `activity.trigger` 作 quote/thread，`StreamOptions` 没有 `quote` 字段），首帧 `placeholder`（默认「正在处理…」）；`update(activity, change)`：按活动快照重绘整张卡——`'tool'` 的工具行（`showTools` 为 true 时）、`'delta'` 的助手文本、`showReasoning` 时的推理行；无增量超过 `probeIntervalMs`（默认 2 分钟，最小 1000）发一次探测刷新——因流式调度器对与已发布负载相同的内容按 noop 跳过，探测刷新在正文下追加一行「仍在处理…（n）」/「Still working… (n)」，真实增量到达即复位计数；`end(activity)`：`done` 只保留最终文本，`cancelled` 标注已停止并保留已生成部分，`error` 给出可读错误；流从未打开或 `close()` 失败时 `io.send()` 补发终态。配置：`showTools`（默认 false）、`showReasoning`（默认 false）、`probeIntervalMs`、`placeholder`、`locale`（zh | en）。
 
 ### 7.3 `@yootun/dsh-im-bots`
 
@@ -350,7 +350,7 @@ yootun bundle patch 增量（`@yootun/dsh-bundle-yootun` 的 `dependencies` 必�
     media: { source: { file: false, internal: false } }
     tools: { readOnly: false, fileDir: .dsh/im }
 - id: im-feishu
-  disabled: !!js !process.env.DSH_FEISHU_APP_ID
+  disabled: !!js "!process.env.DSH_FEISHU_APP_ID"
   config:
     platform: feishu
     appId: !!js process.env.DSH_FEISHU_APP_ID
@@ -372,7 +372,9 @@ yootun bundle patch 增量（`@yootun/dsh-bundle-yootun` 的 `dependencies` 必�
     - { id: yootun-ui-im, name: '@yootun/dsh-client-ui-im' }
 ```
 
-`sources` 里的 `lark:cli_example` / `wecom:aibVGv7Iexample` 是示例值，由运维 patch 覆盖；产品默认 `sources` 为空（不接纳任何聊天），直到用户在设置页绑定。
+`sources` 里的 `lark:cli_example` / `wecom:aibVGv7Iexample` 是示例值，由运维 patch 覆盖；产品默认 `sources` 为空（不接纳任何聊天），直到运维 patch 写入来源。以 `!` 开头的 `!!js` 表达式必须加引号（YAML 会把第二个 `!` 当作 tag），与 `packages/bundle/sdk-app/cordis.patch.yml` 的既有写法一致。
+
+`sources` 动态化（M3）：`im.sources` 是静态配置，设置页绑定机器人后无法改写。M3 采用"通配来源 + 路由规则运行时提供者"：产品 patch 预置一条 `sources: [{ id: 'yootun-all', bot: '*', writable: true, store: 'addressed' }]`（只存 @ 消息，不扩大隐私面），准入判定上移到路由规则；`@yootun/dsh-im-bots` 注册一个规则提供者服务，`@yootun/dsh-im-router` 先问提供者、再回退静态 `rules`。不走 Loader 重载 `im` 行（插件层拿不到可靠的行级重载面）。
 
 ## 9. 编码红线与工程约束
 
