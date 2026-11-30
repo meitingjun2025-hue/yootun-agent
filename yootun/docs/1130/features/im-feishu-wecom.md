@@ -1,7 +1,7 @@
 
 # 飞书 + 企业微信接入 实施单
 
-状态：执行中（M0 待验收）｜ 创建：2026-11-30 ｜ 分支：`feat/yootun-im-feishu-wecom`（基于 `main`）｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+状态：执行中（M0 已验收，M1 进行中）｜ 创建：2026-11-30 ｜ 分支：`feat/yootun-im-feishu-wecom`（基于 `main`）｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
 
 来源：2026-11-30 用户决定把飞书与企业微信（智能机器人）接入 yootun-agent。调研结论、路线决策与完整方案经用户确认（路线 A，M0–M5 全部接入后统一测试，不分阶段上线）；设计规格见 [im-feishu-wecom-design.md](im-feishu-wecom-design.md)，阶段工单见 [im-feishu-wecom-work-orders.md](im-feishu-wecom-work-orders.md)。实施由 Claude Code 智能体按工单执行，每阶段由验收人核对完成定义后进入下一阶段。
 
@@ -73,7 +73,7 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增的是 yootun 自有
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 方案与工单 | 2026-11-30 | `feat/yootun-im-feishu-wecom` | 本单、设计规格、阶段工单 |
-| M0 脚手架与门禁基线 | 2026-11-30 | `feat/yootun-im-feishu-wecom` | 开发完成，待验收 |
+| M0 脚手架与门禁基线 | 2026-11-30 | `feat/yootun-im-feishu-wecom` | 开发完成，验收通过（修复轮后），见 5.3 |
 | M1 飞书最小闭环 | | | 待验收 |
 | M2 企业微信适配器 | | | 待验收 |
 | M3 产品化 | | | 待验收 |
@@ -86,7 +86,7 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增的是 yootun 自有
 
 ### 5.1 自动验收（验收人执行，每阶段按工单「完成定义」核对）
 
-- [ ] M0：六个包 `build` / `test`；仓库级门禁；#12 对账；Agent Note 存在。
+- [x] M0：六个包 `build` / `test`；仓库级门禁；#12 对账；Agent Note 存在。
 - [ ] M1：路由与渲染器用例；`im-composition.test.ts` 飞书用例；门禁。
 - [ ] M2：适配器全部用例与 conformance 无跳过；组合测试企微用例；门禁。
 - [ ] M3：bots 与设置页用例；i18n 门禁；门禁。
@@ -116,7 +116,7 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增的是 yootun 自有
 
 | 阶段 | 验收日期 | 核对项与命令 | 结果 | 遗留 |
 |---|---|---|---|---|
-| M0 | | | | |
+| M0 | 2026-11-30 | 六包 `build` / `test`（kit 15、wecom 6 过 + 10 个 M2/M1 占位 skip、四包 smoke）；`verify-no-unknown-casts` / `verify-cordis-root` / `verify-client-packages` / `verify-translation-pairing` / `verify-repository-references` / `verify-cordis-config` / `verify-export-jsdoc`；`constraints` / `lint` / `typecheck`；桌面 `prepare-package-set.spec` + `project-manager.spec` 55 过；`typecheck-tests` 0 错；#12 对账恰为 3 个登记文件；Agent Note 三件套 | 通过。首轮审读发现订阅超时被误判 fatal、非 wss 地址在连接期才报错、六包缺 README、迁移误用错误未编码，经修复轮（分支上 `fix(yootun): IM M0` 与 `docs(yootun): IM M0 六包 README 双语` 两笔提交）与 README 队列描述修正后复跑通过 | M2 两项：intake 重试定时器单例并在 `stop()` 清除；`ws.maxQueueBytes` 硬上限与超限策略 |
 | M1 | | | | |
 | M2 | | | | |
 | M3 | | | | |
