@@ -1,7 +1,7 @@
 
 # 飞书 + 企业微信接入 实施单
 
-状态：执行中（M0–M3 已验收，M4 进行中）｜ 创建：2026-11-30 ｜ 分支：`feat/yootun-im-feishu-wecom`（基于 `main`）｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+状态：执行中（M0–M4 已验收，M5 进行中）｜ 创建：2026-11-30 ｜ 分支：`feat/yootun-im-feishu-wecom`（基于 `main`）｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
 
 来源：2026-11-30 用户决定把飞书与企业微信（智能机器人）接入 yootun-agent。调研结论、路线决策与完整方案经用户确认（路线 A，M0–M5 全部接入后统一测试，不分阶段上线）；设计规格见 [im-feishu-wecom-design.md](im-feishu-wecom-design.md)，阶段工单见 [im-feishu-wecom-work-orders.md](im-feishu-wecom-work-orders.md)。实施由 Claude Code 智能体按工单执行，每阶段由验收人核对完成定义后进入下一阶段。
 
@@ -84,7 +84,7 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增的是 yootun 自有
 | M1 飞书最小闭环 | 2026-11-30 | `feat/yootun-im-feishu-wecom` | 开发完成，验收通过（修复轮后），见 5.3 |
 | M2 企业微信适配器 | 2026-11-30 | `feat/yootun-im-feishu-wecom` | 开发完成，验收通过（修复轮后），见 5.3 |
 | M3 产品化 | 2026-11-30 | `feat/yootun-im-feishu-wecom` | 开发完成，验收通过（修复轮后），见 5.3 |
-| M4 飞书接入体验 | 2026-11-30 | `feat/yootun-im-feishu-wecom` | 开发完成，待验收 |
+| M4 飞书接入体验 | 2026-11-30 | `feat/yootun-im-feishu-wecom` | 开发完成，验收通过（修复轮后），见 5.3 |
 | M5 兼容门禁与统一测试 | | | 待验收 |
 | 合入 `main` | | | 统一测试通过且真机验收后，推送经用户确认 |
 | 发版 | | | 待填 |
@@ -97,7 +97,7 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增的是 yootun 自有
 - [x] M1：路由与渲染器用例；`im-composition.test.ts` 飞书用例；门禁。
 - [x] M2：适配器全部用例与 conformance 无跳过；组合测试企微用例；门禁。
 - [x] M3：bots 与设置页用例；i18n 门禁；门禁。
-- [ ] M4：可行性结论；`dsh-im-feishu-setup` 用例；门禁。
+- [x] M4：可行性结论；`dsh-im-feishu-setup` 用例；门禁。
 - [ ] M5：统一测试全部命令；切换演练；本单 5.3 填写；`yootun-desktop-package.yml` 在 `windows-latest` 与 `macos-latest` 均通过（推送经用户确认）。
 
 ### 5.2 真机验收（用户执行，统一测试通过后）
@@ -131,5 +131,5 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增的是 yootun 自有
 | M1 | 2026-11-30 | `dsh-im-router` 13 用例、`dsh-im-output-card` 13 用例（真实 `@deepseek-ai/dsh-im` + `FakeAdapter`）；`dsh-bundle-yootun` 真实 Loader 组合测试 2 用例连跑 3 次稳定（官方 im-bundle + yootun patch，飞书模块替换为 `FakeAdapter`：群 @ → `conversation:` 会话 → 假模型收到 `<im-chat>` 头 → 流式 open/tick/close；`/stop` 由 session-commands 处理）；`platform-neutral` 红线生效；`constraints` / `lint` / `typecheck` / 7 道 verify / `typecheck-tests`；#12 对账仍为 3 个登记文件 | 通过。首轮审读发现路由 `fallback` 声明未实现（`ignore` 仍透传到默认分派器）、探测行括号未本地化，经修复轮（`ignore` 短路 / `default-dispatch` 透传 + 两条瀑布流用例；括号入字典；路由新增 `locale`）后复跑通过 | 可接受偏差已回写设计规格：`!!js` 负向表达式加引号、渲染器 `io.stream()` 无参、探测刷新带计数行 |
 | M2 | 2026-11-30 | 适配器 `build` + `test` 94 用例 0 skip（goldens：decode 15、markdown 41、card 41；conformance markdown 仅 skip `native:title`、card 按记录清单 skip 20 个截断语料案）；`dsh-bundle-yootun` 组合测试 4 用例（飞书 2 + 企微 2：群文本流式端到端、图片解密进附件）连跑 3 次稳定；router 13 / output-card 13 / kit 15；`constraints` / `lint` / `typecheck` / `verify-cordis-config` / `verify-translation-pairing` / `verify-export-jsdoc` / `verify-no-unknown-casts`（基线 1207 不变）/ `verify-cordis-root`（基线 40 不变）/ `verify-client-packages` / `verify-repository-references`；`typecheck-tests` 全量 0 错；`git diff --check`；#12 对账恰为 3 个登记文件 | 通过。首轮审读发现群聊 `mixed` 消息永不 addressed（core 以 `mentions.self` 判 addressed，而平台只在群聊 @ 机器人时推送）、intake 帧在 receive 失败前已出队且毒帧无上限、`rate` 正则误中 `generate`、`SendGate` 的 gate 无回收；经修复轮（`mentions.self` 由 `chattype` 决定 + `mixed` 剥 @ + `[空消息]` 占位；帧在全部会话接收成功后出队 + `ws.maxIntakeRetries` 毒帧上限；`\brate\b`；gate 空闲回收）后复跑通过 | 加固项归 M5：`drain()` 与 `stop()` 的生命周期竞态（`stop()` 不等待在途 admission、按位置 `shift()`、失败分支在 `stop()` 后重新武装定时器）；真机项 S6–S12 与 `45009` / `846608` 真实行为、被踢退避待统一测试后执行；群聊 @ 后无分隔符时整句被剥（平台 @ 选择器总插入分隔符，列为真机核对） |
 | M3 | 2026-11-30 | `dsh-im-bots` 29 用例（注册表原子写与回滚、凭据先写与回滚、动态挂载 / 禁用 / 重载、displaced / fatal 落盘与清除、三条路由 405 / 403 / 400 / 500 矩阵与响应不含 secret、写串行链下并发同主键 upsert 恰一条记录、换主键不带 secret 拒绝、Config 组合默认值覆盖与默认工作区创建、静态行同指告警）；`dsh-client-ui-im` 组件 9 用例（vitest）+ `verify-client-ui-i18n`；`dsh-im-router` 16（含提供者存在 / 缺席 / 变更即生效三例）；`dsh-bundle-yootun` 组合测试 5 用例连跑 3 次稳定（第 5 条：注册表 bot 动态挂载 → 假平台群 @ → 提供者规则路由 → `<im-chat>` 头 → 流式终态）；kit 17、wecom 95（0 skip）；`constraints` / `lint` / `typecheck` / 7 道 verify / `typecheck-tests` 全量；`git diff --check`；#12 对账恰为 3 个登记文件 | 通过。首轮审读发现组合默认值写死且默认 cwd 指向 `$DSH_HOME` 根目录（AGENTS.md 禁止硬编码部署参数，且 IM 会话可读写宿主状态）、displaced 靠错误消息子串识别且注释失实、写路由 500 无日志、换主键不带 secret 落空引用、upsert 唯一性预检在串行链外（并发同主键会互删凭据）、表单主键标签未字典化；经修复轮（Config 四字段 + 默认工作区 `$DSH_HOME/yootun/im/workspace`、kit `IM_DISPLACED_ERROR_CODE` / `isDisplacedError` 结构化标记、写串行链 + 草稿不变量兜底、换主键校验、分级日志、`field.<key>` 词条、可选 `envKey` 同指告警）后复跑通过 | 设计 7.4 的「测试连接」与「准入来源只读列表」未做（随 M4 设置页指引评估）；`im.sources` 默认由空改 `yootun-all` 属行为变化，M5 升级清单记载；真机项 S5、S9、S12 待统一测试后执行 |
-| M4 | | | 验收修复轮：`requestTimeoutMs` 经 `ctx.http` 的 `timeout` 配置在 begin / poll / token / bot 四类请求真实下发；协议与校验失败经机器 `onError` 与路由 `onInternalError` 记服务端日志（`denied` / `expired` 等预期终态不记）；删除恒返回 `undefined` 的死代码 `tenantBrandOf` | |
+| M4 | 2026-11-30 | 可行性：官方 SDK 1.64 / 1.73 / 1.77 源码核对线协议一致（RFC 8628 设备授权端点、`addons` 编码、`clientID` 补权限），7 个 tenant scope 逐项对照开放平台文档核实；`dsh-im-feishu-setup` 39 用例 0 skip（协议表单 golden、`addons` 回解、HTTP 400 体解析、`assertLauncherUrl` 正反例、假时钟状态机全流程含 slow_down / 域切换 / 到期 / 取消 / 在途响应迟到不推进 / 落盘回调失败、verify 三类失败、四条路由矩阵与 GET 不含 secret、超时下发与故障收敛、失败上报）；`dsh-im-bots` 30（`yootunImBots` 服务与路由同实现、`principal` 投影）；`dsh-client-ui-im` 15（扫码区块 5 例）+ `verify-client-ui-i18n`；`dsh-bundle-yootun` 组合测试 6 用例连跑 3 次稳定（扫码：start → begin → 400 pending → success → verify 取名 → 落盘 → 规则出现 → 终态无二维码）；wecom 95（`platform-neutral` 仍过）；`constraints` / `lint` / `typecheck` / 7 道 verify / `typecheck-tests` 全量；`git diff --check`；#12 对账恰为 3 个登记文件 | 通过。首轮审读发现 `requestTimeoutMs` 从未下发给 `ctx.http`（协议请求最多挂到二维码到期、verify 路由无任何超时）、协议 / 校验失败零服务端日志、死代码 `tenantBrandOf` 逻辑错误；修复轮：`timeout` 经 `ctx.http` 配置在 begin / poll / token / bot 四类请求真实下发，机器 `onError` 与路由 `onInternalError` 记服务端日志（`denied` / `expired` 预期终态不记，被取代 attempt 的迟到故障不记），删除死代码；复跑通过。接受的偏差：patch 行带 `isolate: { http: im }`（产品 profile 根上无 `http` 服务，只有官方 `im-http` 的隔离实例）、状态路由 bot 行新增 `principal`（非 secret，设置页构造补权限链接所需）、scope 增 `im:message.reactions:write_only` | 真机项 S13–S16 待统一测试后执行（扫码创建后版本已发布且长连接开启、手动绑定校验、补权限、二维码过期 / 拒绝）；M3 遗留的「测试连接」按钮与「准入来源只读列表」仍未做（随 M5 评估或列入后续）；实施者报告 bundle 组合测试高负载下一次未复现 flake，列入 M5 测试加固；不申请 `im:message.group_msg` 的代价（群聊历史工具不可用）已记入 README |
 | M5 | | | | |
