@@ -15,6 +15,7 @@
  * 运行：`pnpm --filter @yootun/dsh-bundle-yootun test`。
  */
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -48,6 +49,7 @@ import ToolRuntime from '@deepseek-ai/dsh-tools'
 import * as Router from '@yootun/dsh-im-router'
 import * as OutputCard from '@yootun/dsh-im-output-card'
 import * as BotsPlugin from '@yootun/dsh-im-bots'
+import * as SetupPlugin from '@yootun/dsh-im-feishu-setup'
 import WecomAdapter, { WecomBot } from '@yootun/cordis-plugin-im-adapter-wecom'
 // 假企微平台是适配器包的测试支撑（未发布面），经仓内相对路径复用一份事实。
 import { FakeWecomPlatform } from '../../dsh-im-adapter-wecom/tests/support/fake-wecom-platform.ts'
@@ -77,6 +79,16 @@ interface PatchList {
  */
 function installStandIn(ctx: Context, name: string, value: unknown): void {
   ctx.provide(name, value)
+}
+
+/**
+ * One scripted JSON answer for the setup protocol's fetch hook.
+ * @param status - HTTP status to answer with.
+ * @param body - the JSON body.
+ * @returns the response.
+ */
+function jsonResponse(status: number, body: object): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 }
 
 /**
@@ -144,8 +156,28 @@ interface Composition {
   fake: FakeAdapter
   /** The WeCom bot and its fake platform, only for a `wecom` boot. */
   wecom?: { bot: WecomBot; platform: FakeWecomPlatform; savedImages: SavedImage[] }
+  /** The setup boot handles: registered route handlers and the fake credential store. */
+  setup?: SetupHandles
   root: string
   close(): Promise<void>
+}
+
+/** The route handler face the fake webServer registers（结构兼容 IncomingMessage / ServerResponse）。 */
+type CompositionRouteHandler = (req: {
+  method?: string
+  socket: { remoteAddress?: string }
+  headers: Record<string, unknown>
+  [Symbol.asyncIterator](): AsyncIterator<string | Buffer>
+}, res: { statusCode: number; setHeader(name: string, value: string): void; end(body?: string): void }) => Promise<void>
+
+/** The setup boot handles the assertions drive. */
+interface SetupHandles {
+  /** Registered same-origin route handlers, keyed by path. */
+  routes: Map<string, CompositionRouteHandler>
+  /** The fake credential store the registry wrote into (resolve misses on purpose). */
+  credentials: Map<string, string>
+  /** The scripted protocol answers still queued, keyed by endpoint role. */
+  script: { begins: { status: number; body: object }[]; polls: { status: number; body: object }[] }
 }
 
 /** One image the `attachments.saveImages` stand-in recorded. */
@@ -164,11 +196,20 @@ interface WecomBoot {
 
 /** The registry bots boot options: a seeded registry + fake credential store + fake platform. */
 interface BotsBoot {
-  botId: string
-  platform: FakeWecomPlatform
+  /** Seed one wecom bot binding and deliver its fake platform; absent, the registry starts empty. */
+  botId?: string
+  platform?: FakeWecomPlatform
   /** The credential reference the seeded record carries (the stand-in store keys by it). */
-  credential: string
-  secret: string
+  credential?: string
+  secret?: string
+}
+
+/** The setup boot options: the scripted protocol answers plus the fake webServer. */
+interface SetupBoot {
+  /** The `begin` answers, consumed in order. */
+  begins: { status: number; body: object }[]
+  /** The `poll` answers, consumed in order. */
+  polls: { status: number; body: object }[]
 }
 
 /**
@@ -176,17 +217,22 @@ interface BotsBoot {
  * @param wecom - when given, the `im-wecom` row mounts the real `WecomBot`, wired to the fake
  *   platform through the `http/websocket` hook of the `im`-isolated HTTP instance.
  * @param bots - when given, the `yootun-im-bots` row mounts the real registry plugin: a seeded
- *   registry under a temporary `$DSH_HOME`, a fake credential service and the fake platform for
- *   the dynamic mount. The static `im-wecom` / `im-feishu` rows stay disabled (they are mutually
- *   exclusive with the dynamic mounts).
+ *   registry under a temporary `$DSH_HOME` (when `botId` is given), a fake credential service and
+ *   the fake platform for the dynamic mount. The static `im-wecom` / `im-feishu` rows stay
+ *   disabled (they are mutually exclusive with the dynamic mounts).
+ * @param setup - when given, the `yootun-im-feishu-setup` row runs for real: a fake webServer
+ *   captures its routes and the `im`-isolated HTTP answers the scripted protocol sequence.
  * @returns the live context, the fake platform and the scripted model.
  */
-async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot): Promise<Composition> {
+async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?: SetupBoot): Promise<Composition> {
   const root = await mkdtemp(join(tmpdir(), 'yootun-im-composition-'))
   const configPath = join(root, 'cordis.yml')
   await writeFile(configPath, '[]\n')
   if (bots !== undefined) {
+    // bots / setup boot 的注册表都落在本组合的临时 $DSH_HOME，不触碰真实 home。
     process.env.DSH_HOME = root
+  }
+  if (bots !== undefined && bots.botId !== undefined) {
     // 注册表种子：启用 bot + 指向 mock 模型的 composition（默认值会指向 yootun
     // 真实路由，本组合没有该 provider）。
     await mkdir(join(root, 'yootun', 'im'), { recursive: true })
@@ -239,11 +285,34 @@ async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot): Promise<Comp
   } else {
     installStandIn(ctx, 'attachments', { saveImages: async () => [] })
   }
-  if (bots) {
-    // 假 credentials 服务：引用名 → secret 的内存替身（registry 只存引用）。
+  const setupHandles: SetupHandles | undefined = setup === undefined ? undefined : (() => {
+    const routes = new Map<string, CompositionRouteHandler>()
+    const credentials = new Map<string, string>()
+    // 假 webServer：登记同源路由（status / bots / setup 四条），测试直接调 handler。
+    installStandIn(ctx, 'webServer', {
+      getOrigin: () => 'http://127.0.0.1:3210',
+      register: (route: { path: string; handler: CompositionRouteHandler }) => {
+        routes.set(route.path, route.handler)
+        return () => { routes.delete(route.path) }
+      },
+    })
+    // 假 credentials 服务：set / unset 记入内存；resolve 恒缺——飞书适配器的真实
+    // 挂载不可测（工单 M4：断言到注册表与规则即可），挂载在解析凭据一步记录 fatal。
     installStandIn(ctx, 'credentials', {
-      resolve: async (ref: string) => ref === bots.credential ? { value: bots.secret, source: 'store' } : undefined,
-      describe: async (ref: string) => ({ configured: ref === bots.credential, writable: true }),
+      resolve: async () => undefined,
+      describe: async (ref: string) => ({ configured: credentials.has(ref), writable: true }),
+      set: async (ref: string, value: string) => { credentials.set(ref, value) },
+      unset: async (ref: string) => { credentials.delete(ref) },
+    })
+    return { routes, credentials, script: { begins: setup.begins, polls: setup.polls } }
+  })()
+  if (bots?.credential !== undefined) {
+    // 假 credentials 服务：引用名 → secret 的内存替身（registry 只存引用）。
+    const credential = bots.credential
+    const secret = bots.secret ?? ''
+    installStandIn(ctx, 'credentials', {
+      resolve: async (ref: string) => ref === credential ? { value: secret, source: 'store' } : undefined,
+      describe: async (ref: string) => ({ configured: ref === credential, writable: true }),
       set: async () => {},
       unset: async () => {},
     })
@@ -302,6 +371,7 @@ async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot): Promise<Comp
     ['fixture:fake-adapter', fixture],
     ['@deepseek-ai/cordis-plugin-im-adapter-qq', { name: 'im-qq', apply: () => {} }],
     ['@yootun/cordis-plugin-im-adapter-wecom', WecomAdapter],
+    ['@yootun/dsh-im-feishu-setup', SetupPlugin],
     ['@deepseek-ai/dsh-im', ImService],
     ['@deepseek-ai/dsh-im-session-commands', SessionCommands],
     ['@yootun/dsh-im-router', Router],
@@ -361,17 +431,34 @@ async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot): Promise<Comp
         // 钩子必须挂在 im 隔离 Http 自己的 fiber 上：cordis 瀑布从服务所在的 fiber
         // 收集监听器，根上下文的钩子收不到隔离实例的事件。官方 im-http 行被替换为
         // 先注册钩子、再按原配置挂载 Http 的 fixture。
-        const hookPlatform = wecom?.platform ?? bots!.platform
+        const hookPlatform = wecom?.platform ?? bots?.platform
+        const script = setupHandles?.script
         row.name = 'fixture:wecom-http'
         const httpConfig = row.config
         delete row.config
         modules.set('fixture:wecom-http', {
           name: 'im-http',
           apply: async (child: Context): Promise<void> => {
-            child.on('http/websocket', () => hookPlatform)
-            child.on('http/fetch', (async (url: URL, _init: unknown, _config: unknown, next: () => Promise<Response>) => {
-              // 平台媒体的密文由假平台应答；其余 URL（`satori:` 内部路由）交还给瀑布流。
-              if (hookPlatform.ciphertexts.has(url.href)) return hookPlatform.respondFetch(url.href)
+            if (hookPlatform !== undefined) child.on('http/websocket', () => hookPlatform)
+            child.on('http/fetch', (async (url: URL, init: { method?: string; body?: unknown }, _config: unknown, next: () => Promise<Response>) => {
+              // 扫码协议脚本（工单 M4）：begin / poll 按队列应答，手动校验两个公开
+              // API 按固定答复；其余 URL（`satori:` 内部路由）交还给瀑布流。
+              const form = String(init.body ?? '')
+              if (script !== undefined && url.host === 'accounts.feishu.cn' && form.includes('action=begin')) {
+                const answer = script.begins.shift()
+                if (answer !== undefined) return jsonResponse(answer.status, answer.body)
+              }
+              if (script !== undefined && url.host === 'accounts.feishu.cn' && form.includes('action=poll')) {
+                const answer = script.polls.shift()
+                if (answer !== undefined) return jsonResponse(answer.status, answer.body)
+              }
+              if (script !== undefined && url.pathname === '/open-apis/auth/v3/tenant_access_token/internal') {
+                return jsonResponse(200, { code: 0, tenant_access_token: 't-scan', expire: 7200 })
+              }
+              if (script !== undefined && url.pathname === '/open-apis/bot/v3/info/') {
+                return jsonResponse(200, { code: 0, bot: { app_name: 'Scripted App', activate_status: 1 } })
+              }
+              if (hookPlatform !== undefined && hookPlatform.ciphertexts.has(url.href)) return hookPlatform.respondFetch(url.href)
               return await next()
             }))
             await child.plugin(Http, httpConfig)
@@ -437,6 +524,7 @@ async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot): Promise<Comp
     model,
     fake,
     ...(wecom && wecomBot ? { wecom: { bot: wecomBot, platform: wecom.platform, savedImages: wecom.savedImages } } : {}),
+    ...(setupHandles !== undefined ? { setup: setupHandles } : {}),
     root,
     async close(): Promise<void> {
       if (bots !== undefined) process.env.DSH_HOME = previousHome
@@ -636,6 +724,147 @@ test('the registry bots row mounts its bot dynamically and the provider rules ro
     // 渲染器经被动流式回复到假平台（finish=true 终态），等它落定再收尾。
     await waitFor(() => wecomStreamFrames(platform).some(frame => frame.stream.finish === true), 15_000)
     assert.ok(wecomStreamFrames(platform).every(frame => frame.reqId === 'evt-bots-1'))
+  } finally {
+    await composition.close()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// 扫码接入组合（工单 M4）：setup 路由 → 状态机 → 假 http 脚本 → yootunImBots 落盘。
+
+/** The appId the scripted scan creates; the registry record and the provider rule carry it. */
+const SCAN_APP_ID = 'cli_scan_demo'
+
+/** The registry credential reference the scripted scan lands under. */
+const SCAN_REF = `YOOTUN_IM_SECRET_LARK_${createHash('sha256').update(SCAN_APP_ID).digest('hex').slice(0, 12)}`
+
+/** The structured response the route handlers write into. */
+interface CompositionResponse {
+  statusCode: number
+  body: string
+}
+
+/**
+ * One fake response collecting the JSON body the handler writes.
+ * @returns the response face.
+ */
+function compositionResponse(): CompositionResponse & { setHeader(name: string, value: string): void; end(body?: string): void } {
+  const chunks: string[] = []
+  return {
+    statusCode: 0,
+    setHeader: () => {},
+    end: (body?: string) => { if (body !== undefined) chunks.push(body) },
+    get body() { return chunks.join('') },
+  }
+}
+
+/**
+ * Call one registered route with a JSON body (or none for GET).
+ * @param handles - the setup boot handles.
+ * @param path - the registered route path.
+ * @param method - the HTTP method.
+ * @param body - the JSON body; omitted for GET.
+ * @returns the status code and body.
+ */
+async function callRoute(handles: SetupHandles, path: string, method: 'GET' | 'POST', body?: unknown): Promise<{ code: number; body: string }> {
+  const handler = handles.routes.get(path)
+  if (handler === undefined) throw new Error(`composition test: the route ${path} is not registered`)
+  const request = {
+    method,
+    socket: { remoteAddress: '127.0.0.1' },
+    headers: {} as Record<string, unknown>,
+    ...(method === 'POST'
+      ? { [Symbol.asyncIterator]: async function* () { yield JSON.stringify(body ?? {}) } }
+      : { [Symbol.asyncIterator]: async function* () {} }),
+  }
+  const res = compositionResponse()
+  await handler(request, res)
+  return { code: res.statusCode, body: res.body }
+}
+
+test('the feishu setup scan persists the binding through yootunImBots and the provider emits its rule', { timeout: 30_000 }, async () => {
+  const composition = await bootComposition(undefined, {}, {
+    begins: [{
+      status: 200,
+      body: {
+        verification_uri_complete: 'https://open.feishu.cn/page/launcher?device_code_hint=scan-demo',
+        device_code: 'dev-scan-1',
+        expires_in: 600,
+        interval: 1,
+      },
+    }],
+    polls: [
+      { status: 400, body: { error: 'authorization_pending' } },
+      { status: 200, body: { client_id: SCAN_APP_ID, client_secret: 'scan-secret-1', user_info: { open_id: 'ou_scan', tenant_brand: 'feishu' } } },
+    ],
+  })
+  const { ctx, setup, root } = composition
+  assert.ok(setup)
+  try {
+    // start 路由接受请求（快照从 starting 起步）；begin 完成后进入 qr_ready。
+    const started = await callRoute(setup, '/api/desktop/yootun/im/setup/start', 'POST', { platform: 'lark', mode: 'create' })
+    assert.equal(started.code, 200)
+    const startView = JSON.parse(started.body) as { schemaVersion: number; platforms: { id: string; modes: string[] }[]; attempt: { state: string } }
+    assert.equal(startView.schemaVersion, 1)
+    assert.deepEqual(startView.platforms, [{ id: 'lark', modes: ['create', 'repair'] }])
+    assert.ok(['starting', 'qr_ready'].includes(startView.attempt.state))
+    let readyView: { state: string; qrUrl: string } | undefined
+    const deadline = Date.now() + 10_000
+    while (readyView === undefined && Date.now() < deadline) {
+      const snapshot = await callRoute(setup, '/api/desktop/yootun/im/setup', 'GET')
+      const parsed = JSON.parse(snapshot.body) as { attempt: { state: string; qrUrl: string } | null }
+      if (parsed.attempt?.state === 'qr_ready') readyView = parsed.attempt
+      else await new Promise(resolve => setTimeout(resolve, 25))
+    }
+    assert.ok(readyView !== undefined, 'the attempt never reached qr_ready')
+    const qr = new URL(readyView.qrUrl)
+    assert.equal(qr.host, 'open.feishu.cn')
+    assert.equal(qr.searchParams.get('createOnly'), 'true')
+    assert.equal(qr.searchParams.get('tp'), 'sdk')
+    assert.ok((qr.searchParams.get('addons') ?? '').length > 0)
+    assert.equal(qr.searchParams.has('clientID'), false, 'the create attempt carries no clientID')
+
+    // 轮询脚本：400 authorization_pending 后成功；成功路径经 verify（假 http 应答）
+    // 取应用名作 label，再经 yootunImBots.upsert 落盘（注册表出现 lark 记录）。
+    const registryPath = join(root, 'yootun', 'im', 'bots.json')
+    await waitFor(() => {
+      try {
+        const registry = JSON.parse(readFileSync(registryPath, 'utf8')) as { bots: { platform: string; appId?: string }[] }
+        return registry.bots.some(bot => bot.platform === 'lark' && bot.appId === SCAN_APP_ID) ? true : undefined
+      } catch {
+        // 注册表尚未落盘（扫码流程进行中）：继续等。
+        return undefined
+      }
+    }, 20_000)
+
+    // 状态机终态：succeeded，快照不再携带二维码。
+    const snapshot = await callRoute(setup, '/api/desktop/yootun/im/setup', 'GET')
+    assert.equal(snapshot.code, 200)
+    const view = JSON.parse(snapshot.body) as { attempt: { state: string; qrUrl?: string } | null }
+    assert.equal(view.attempt?.state, 'succeeded')
+    assert.equal(view.attempt?.qrUrl, undefined)
+
+    // 凭据按引用名落在假 store；secret 不出现在注册表文件。
+    assert.equal(setup.credentials.get(SCAN_REF), 'scan-secret-1')
+    const registryRaw = readFileSync(registryPath, 'utf8')
+    assert.ok(!registryRaw.includes('scan-secret-1'), 'the registry file never carries the secret')
+
+    // 规则提供者多出该 bot 的规则（飞书适配器真实挂载不可测，断言到注册表与规则）。
+    const provider = ctx.get('yootunImRules')
+    assert.ok(provider !== undefined)
+    const rule = provider.list().find(candidate => candidate.id === `bot:${SCAN_APP_ID}`)
+    assert.ok(rule !== undefined)
+    assert.deepEqual(rule.sources, ['yootun-all'])
+    assert.equal(rule.output, 'yootun-card')
+
+    // 状态路由出现 lark 行（真实挂载因凭据不可解析记 fatal，不影响注册表面）。
+    const status = await callRoute(setup, '/api/desktop/yootun/im/status', 'GET')
+    assert.equal(status.code, 200)
+    const statusView = JSON.parse(status.body) as { bots: { platform: string; principal: string; label: string }[] }
+    const larkRow = statusView.bots.find(bot => bot.platform === 'lark')
+    assert.ok(larkRow !== undefined)
+    assert.equal(larkRow.principal, SCAN_APP_ID)
+    assert.equal(larkRow.label, 'Scripted App')
   } finally {
     await composition.close()
   }

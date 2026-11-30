@@ -59,9 +59,10 @@ test('an enabled wecom bot mounts on boot, reports online and the provider emits
     // 订阅帧携带 credentials 解析出的 secret。
     assert.deepEqual(latestPlatform(harness).sent('aibot_subscribe').at(-1)?.body, { bot_id: 'aibot_demo', secret: 'wecom-secret-1' })
 
-    // 状态路由：响应恰为契约字段集合，online，不含 secret。
+    // 状态路由：响应恰为契约字段集合（principal 为 M4 增补的主键投影），online，不含 secret。
     const row = await statusRow(harness, 'bot-w1')
-    assert.deepEqual(Object.keys(row).sort(), ['enabled', 'id', 'label', 'platform', 'state'])
+    assert.deepEqual(Object.keys(row).sort(), ['enabled', 'id', 'label', 'platform', 'principal', 'state'])
+    assert.equal(row.principal, 'aibot_demo')
     assert.equal(row.state, 'online')
     assert.equal(row.enabled, true)
     const body = await statusBody(harness)
@@ -509,6 +510,44 @@ test('the seeded registry file keeps its schema after a route-driven upsert', as
     const registry = JSON.parse(await readFile(registryPath(harness.home), 'utf8')) as { schemaVersion: number; bots: { id: string }[] }
     assert.equal(registry.schemaVersion, 1)
     assert.deepEqual(registry.bots.map(record => record.id).sort(), ['bot-w1', created.bot.id].sort())
+  } finally {
+    await harness.close()
+  }
+})
+
+test('the yootunImBots service shares the route implementation: a service upsert lands in the registry and the route sees it', async () => {
+  const harness = await boot({})
+  try {
+    // 服务面（工单 M4）：与 upsert / delete 路由 action 同一实现。
+    const registry = harness.ctx.get('yootunImBots')
+    assert.ok(registry !== undefined)
+    const answer = await registry.upsert({
+      platform: 'wecom', principal: { key: 'botId', value: 'aibot_svc' }, secret: 'svc-secret-1', label: 'Svc Bot', enabled: true,
+    })
+    assert.match(answer.id, /^bot-/u)
+
+    // 服务 upsert 落盘：注册表文件、凭据、状态路由与规则提供者同时可见。
+    const row = await statusRow(harness, answer.id)
+    assert.equal(row.platform, 'wecom')
+    assert.equal(row.principal, 'aibot_svc')
+    assert.equal(row.label, 'Svc Bot')
+    const svcRef = String(secretRefOf('wecom', 'aibot_svc'))
+    assert.equal(harness.credentials.values.get(svcRef), 'svc-secret-1')
+    const provider = harness.ctx.get('yootunImRules')
+    assert.ok(provider?.list().some(rule => rule.id === 'bot:aibot_svc'))
+
+    // 路由复用同一写序：按服务返回的 id 更新（更新缺省保留已存凭据）。
+    const verdict = await callRoute(harness, IM_BOTS_PATH, { id: answer.id, platform: 'wecom', botId: 'aibot_svc', enabled: false })
+    assert.equal(verdict.code, 200)
+    const updated = await statusRow(harness, answer.id)
+    assert.equal(updated.enabled, false)
+    assert.equal(harness.credentials.values.get(svcRef), 'svc-secret-1', 'updating without a secret keeps the stored credential')
+
+    // 服务 remove 与 delete 路由同实现：凭据解绑、注册表移除、路由不再可见。
+    await registry.remove(answer.id)
+    assert.deepEqual(await statusRow(harness, answer.id), {})
+    assert.equal(harness.credentials.values.has(svcRef), false)
+    assert.ok(provider?.list().every(rule => rule.id !== 'bot:aibot_svc'))
   } finally {
     await harness.close()
   }
