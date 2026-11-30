@@ -93,7 +93,7 @@
 
 入参（`XhsAccountSaveInput`，CamelModel）：`accountId: XhsAccountId`、`idempotencyKey`、`nickname: str|null(1..256)`、`avatar: str|null(1..2048)`、`redId: str|null(1..64)`、`fanCount: int|null(ge=0)`、`sessionRef: str|null(1..256)`。
 
-出参：`{"account": {account_id, nickname, avatar, red_id, fan_count, session_status, session_seq, session_checked_at, last_collected_at, delete_state, created_at, updated_at}}`。
+出参：`{"account": {account_id, nickname, avatar, red_id, fan_count, session_status, session_seq, session_checked_at, last_collected_at, delete_state, created_at, updated_at}, "created": bool}`（`created` 与抖音同构）。
 
 幂等：`execute_idempotent_mutation`，`request=model_dump(by_alias=True)`。账号不存在则插入（`session_status='unknown'`、`delete_state='none'`）；存在则只更新非 NULL 的 `nickname` / `avatar` / `red_id` / `fan_count` / `session_ref`。`delete_state != 'none'` 的账号拒绝（`ACCOUNT_DELETED`）。
 
@@ -101,7 +101,7 @@
 
 入参（`XhsSessionStatusReportInput`）：`accountId`、`sessionStatus: Literal["ok","expired","unknown"]`、`sessionSeq: Count64`、`checkedAt: str`（ISO 8601，解析为 aware datetime；无时区按 UTC）、`idempotencyKey`、`sessionRef: str|null`。
 
-出参：`{"account": {…同 2.3.1…}}`。规则：`sessionSeq` 小于行内 `session_seq` → `SESSION_SEQ_REGRESSED`（零副作用）；等于 → 幂等返回（不更新）；大于 → 更新状态 / seq / checked_at / session_ref。
+出参：`{"account": {…同 2.3.1…}, "applied": bool, "reason": str|null}`。规则（与抖音同构）：`sessionSeq` 不大于行内 `session_seq` → 幂等返回 `applied=false, reason=stale_report`（不抛码、不更新、零副作用）；大于 → 更新状态 / seq / checked_at / session_ref，返回 `applied=true`。
 
 #### 2.3.3 `account_list`
 
@@ -123,7 +123,7 @@
 
 #### 2.3.6 `collect_run_heartbeat`
 
-入参（`XhsCollectRunHeartbeatInput`）：`runId`、`heartbeatSeq: Count64`、`idempotencyKey`。出参：`{"run": {run 投影}}`。规则：seq 更大 → 续租（`lease_expires_at = now + LEASE_SECONDS`、`heartbeat_at = now`、`last_heartbeat_seq = seq`）；相同 → 幂等返回；回退 → `HEARTBEAT_SEQ_REGRESSED`。run 不存在 → `RUN_NOT_FOUND`；非 running → `RUN_NOT_RUNNING`。
+入参（`XhsCollectRunHeartbeatInput`）：`runId`、`heartbeatSeq: Count64`、`idempotencyKey`。出参：`{"run": {run 投影}, "applied": bool, "reason": str|null}`（`applied` / `reason` 与抖音同构）。规则：seq 更大 → 续租（`lease_expires_at = now + LEASE_SECONDS`、`heartbeat_at = now`、`last_heartbeat_seq = seq`），`applied=true`；相同 → 幂等返回 `applied=false`；回退 → `HEARTBEAT_SEQ_REGRESSED`。run 不存在 → `RUN_NOT_FOUND`；非 running → `RUN_NOT_RUNNING`。
 
 #### 2.3.7 `collect_ingest_batch`
 
@@ -260,7 +260,7 @@ R7 **缺失不补 0**：任一指标字段缺失 / 非有限数 → 载荷中省
 
 R8 **发布时间缺失**：`post_time` 缺失 / 非法的行计入 `missingPublishTimeCount`，**不入库**（无法判定是否在采集范围内），进度事件带出。
 
-R9 **采集范围**：请求 `note/analyze/list?post_begin_time=<2026-05-31T16:00:00Z 的毫秒>&type=0&page_size=<N>&page_num=<从 1 起>`；本地再按 `post_time >= 2026-05-31T16:00:00Z` 防御性过滤，过滤掉的行计入 `outOfRangeCount`。`page_size` 首次联调试 50，接口拒绝或截断则退 20（常量 `ANALYZE_PAGE_SIZE`，可配）。
+R9 **采集范围**：请求 `note/analyze/list?post_begin_time=<2026-05-31T16:00:00Z 的毫秒>&type=0&page_size=<N>&page_num=<从 1 起>`；本地再按 `post_time >= 2026-05-31T16:00:00Z` 防御性过滤，过滤掉的行计入 `outOfRangeCount`。`page_size` 常量 `ANALYZE_PAGE_SIZE` 默认 50，经 `pageSize` 注入口可配；接口拒绝或截断时的退档是联调校准动作（5.3 回填），不做自动降档。
 
 R10 **终止条件**：`page_num × page_size >= total` 或本页 `note_infos` 为空；触达 `DEFAULT_MAX_PAGES`（30）且 `total` 未覆盖 → `truncated=true`、`listComplete=false`。
 
@@ -274,7 +274,7 @@ R14 **账号日度「今天」**：`day == 今天(Asia/Shanghai)` 的行设备�
 
 ### 2.7 稳定错误码
 
-服务端（`BusinessError.error_code`，全部为抖音同名码，新增码无）：`VALIDATION_ERROR`、`INVALID_IDEMPOTENCY_KEY`、`IDEMPOTENCY_CONFLICT`、`ACCOUNT_NOT_FOUND`、`ACCOUNT_DELETED`、`SESSION_SEQ_REGRESSED`、`RUN_NOT_FOUND`、`RUN_NOT_RUNNING`、`RUN_ACCOUNT_MISMATCH`、`RUN_LIST_META_REQUIRED`、`RUN_COUNT_MISMATCH`、`RUN_ALREADY_FINISHED`、`HEARTBEAT_SEQ_REGRESSED`、`PUBLISH_SINCE_MISMATCH`、`DAILY_DAY_IN_FUTURE`、`PAYLOAD_TOO_LARGE`、`XHS_TOOL_UNAVAILABLE`（域门 / 未广播）。
+服务端（`BusinessError.error_code`，全部为抖音同名码，新增码无）：`VALIDATION_ERROR`、`INVALID_IDEMPOTENCY_KEY`、`IDEMPOTENCY_CONFLICT`、`ACCOUNT_NOT_FOUND`、`ACCOUNT_DELETED`、`RUN_NOT_FOUND`、`RUN_NOT_RUNNING`、`RUN_ACCOUNT_MISMATCH`、`RUN_LIST_META_REQUIRED`、`RUN_COUNT_MISMATCH`、`RUN_ALREADY_FINISHED`、`HEARTBEAT_SEQ_REGRESSED`、`PUBLISH_SINCE_MISMATCH`、`DAILY_DAY_IN_FUTURE`、`PAYLOAD_TOO_LARGE`、`XHS_TOOL_UNAVAILABLE`（域门 / 未广播）。会话上报 seq 回退不抛码，走 2.3.2 的 `stale_report` 幂等返回。
 
 设备端（`errors.ts` `STABLE_ERROR_CODES` 新增）：`XHS_SESSION_EXPIRED`、`XHS_CAPTCHA_DETECTED`、`XHS_COLLECT_FAILED`、`XHS_RUN_STATE_CORRUPT`、`XHS_TOOL_UNAVAILABLE`、`XHS_LIST_META_FAILED`、`XHS_INGEST_ABORTED`；现有 `CollectError.code`（`COLLECT_FAILED` / `SESSION_EXPIRED` / `CAPTCHA_DETECTED`）保持不变由 `safeCode` 投影。
 
@@ -289,10 +289,10 @@ R14 **账号日度「今天」**：`day == 今天(Asia/Shanghai)` 的行设备�
 | `collect.start` | `remote: [account_save, session_status_report, collect_run_start, collect_run_set_list_meta, collect_run_heartbeat, collect_ingest_batch, collect_ingest_daily, collect_run_finish]` | 第 2 单主体：探测 → 采集 → 入库编排 |
 | `collect.status` | local + `remote: [workbench_xhs_collect_run_get]` | 本地 `runs.json` 记录 + 远端终态投影；远端不可达给 `recovery_required` |
 | `collect.cancel` | local | AbortController，不调远端 |
-| `collect.running` | local | 新增：当前 running run 的 accountId 列表（供页面刷新后恢复） |
+| `collect.running` | local | 新增：当前 running run 的 accountId 列表（供页面刷新后恢复）；本单只做 host action，client 侧接线随第 3 单 |
 | `browser.status` | local | 不变 |
 
-`collect.start` 响应 `result` 投影新增字段：`runId`、`runStatus`（远端终态）、`ingest: {batchLog, succeededWorkIds, failedWorkIds}`、`dailyAccepted: {accountMetrics, fansDaily, fansProfile}`、`publishSince`、`listComplete`、`expectedWorkCount`、`truncated`、`outOfRangeCount`、`missingPublishTimeCount`、`remoteSync`（`'ok' | 'failed' | 'skipped'`）。现有 `pagesDone` / `notesTotal` / `summary` / `snapshotPath` 保留（快照 v2，见 A2 `state.ts`）。
+`collect.start` 响应 `result` 投影新增字段：`runId`、`runStatus`（远端终态）、`ingest: {batchLog, succeededWorkIds, failedWorkIds}`、`dailyAccepted: {accountMetrics, fansDaily, fansProfile}`、`publishSince`、`listComplete`、`expectedWorkCount`、`truncated`、`outOfRangeCount`、`missingPublishTimeCount`、`remoteSync`（`'ok' | 'failed' | 'skipped'`）。现有 `pagesDone` / `notesTotal` 保留；`summary` 不再投影（`runCollect` 不调 `collectNotes`，无来源；client `CollectState` 不消费）；`snapshotPath` 只留在 `CollectResult` 内部，不进响应（本地路径不进响应是全仓红线）。
 
 ## 3. 影响面
 
@@ -319,10 +319,10 @@ R14 **账号日度「今天」**：`day == 今天(Asia/Shanghai)` 的行设备�
 
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
-| 文档（本文 + 1130 索引） | 2026-11-30 | `main` | 首版建单 |
-| tools 合入 `dev` | | `feat/xhs-collect-ingest` → `dev` | 待开发与 review |
+| 文档（本文 + 1130 索引） | 2026-11-30 | `main` | 首版建单；同日按开发与 review 结果修订口径（2.3.1 / 2.3.2 / 2.3.6 出参、2.7 去 `SESSION_SEQ_REGRESSED`、2.8 投影、R9 退档、A1 实体位置 / `_jsonable` / `service_policies` +9 与契约强制同步项、A2 `parseAccountBase` / `runs` / 会话上报三重防御） |
+| tools 合入 `dev` | | `feat/xhs-collect-ingest` → `dev` | 开发 + review 修复完成（2026-11-30，两次本地提交），待用户确认合入 |
 | docker-helm 部署测试环境 | | — | 不涉及 |
-| yootun-agent 合入 `main` | | `feat/xhs-collect-ingest` → `main` | 待开发与 review；依赖 tools 先合入 |
+| yootun-agent 合入 `main` | | `feat/xhs-collect-ingest` → `main` | 开发 + review 修复完成（2026-11-30，两次本地提交），待用户确认合入；分支基于第 1 单 `feat/xhs-creator-api-probe` 并已合入 `main`，依赖第 1 单与 tools 先合入 |
 | 发版 | | | 随第 3 单页面一起发版 |
 
 ## 5. 验收
@@ -361,7 +361,13 @@ yootun-agent：
 
 ### 5.3 本地联调记录
 
-- 待回填。
+- 开发（2026-11-30）：两仓由 Claude Code（claude-opus-5-5，effort high）并行开发。tools 39 文件（8 表 + 迁移、服务层 7 文件、源 route 10 工具、Workbench 门面 10 工具、registry / policies / taxonomy / capabilities / 两份 snapshot / golden 同步、契约文档、服务层 50 用例 + 门面 10 用例）；yootun 26 文件（`parse` / `idempotency` / `runs` / `ingest` / `runner` 新增，`collector` / `state` / `errors` / `handlers` / `route` / `workbench` / `lifecycle` / `index` 扩展，`client/format.ts` 与 `locales.ts` 补 7 个稳定码中英文文案，5 个新测试文件 + 5 个扩展）。
+- review（2026-11-30，两仓各一轮，独立 Claude Code 只读审查，对照实施单与抖音模板逐项核实）：
+- tools：0 P0 / 3 P1 / 4 P2，8 条自报偏差全部成立（迁移往返、既有表完好、`future annotations` 移除零影响均独立复验）。P1-1 门面 `ingest_daily` 直传 `None` 拒绝合法单段投递 → `or []` 与源 route 一致；P1-2 空三段校验在 `with_db` 外返回裸文本 → 移入 `_op`，测试改为显式空数组断言信封并新增只传 `fansDaily` 的成功用例；P1-3 本文 `SESSION_SEQ_REGRESSED` 为幽灵码（抖音域同样不存在，实现忠实 `stale_report`）→ 本文修订。P2-1 `_WORK_VALUE_FIELDS` 注释对齐已修；P2-2 PG 数据路径测试（`on_conflict_do_update` 迟到防护）待补；P2-3 `clientCounts` 签名统一、P2-4 `heartbeat` / `account_save` 出参如实随本文回填。修复后 1032 passed。
+- yootun：0 P0 / 2 P1 / 6 P2，8 条自报偏差：7 条成立（其中偏差 7「ingest 恢复路径重发 listMeta」是对抖音次序缺陷的修正），1 条（recover 与 collect.start 竞态）不成立——全部 `runs.json` 读写走同一 per-root FIFO 队列，recover 在 `createXhsHostDeps` 时入队先于任何写入。P1-1 `reportSessionOk` 缺抖音三重防御（身份门槛 / 远端对账 / seq floor；profile 被重扫为另一账号时会把 ok 上报到旧账号远端行，多设备远端 seq 推高后本地永远追不上）→ 逐条移植，`nextSessionSeqWithFloor`，探测后 / 采集后 / 登录链三调用点接入，3 条用例；P1-2 `ingest.test.ts` 缺 list_meta 失败用例 → 补。P2-3 `collect.summary` 恒 null（无来源、client 不消费）→ 移除；P2-4 `PAYLOAD_TOO_LARGE` 不在 `safeCode` 服务端白名单（会无谓退避 3 次）→ 补；P2-6 `OPEN_TIMEOUT_MS` / `SIGN_WAIT_TIMEOUT_MS` 两处重复 → collector 导出复用；P2-5 `ANALYZE_PAGE_SIZE` 配置化、P2-7 `getRun`、P2-8 签名级偏差随本文回填。修复后 191 passed。
+- 开发侧验证（2026-11-30）：tools `pytest tests/xhs_operation/ tests/yootun/` 1032 passed；`ruff src tests` 与 `dev` 基线一致（迁移目录在 ruff 排除范围，与模板 0088 同口径）；`alembic heads` 单 head 0093；真实 PG 迁移往返（临时库）通过，开发库 `alembic current` 回到 0092 且既有 19 张 `xhs_operation_*` 表完好；真实 FastMCP `tools/list`：`xhs_operation` 35、`yootun-workbench` 108。yootun 191 passed；typecheck 0 错误；build 过；lint 过；`test:docs` 21 passed。
+- 待真机确认：`type=2` 是否为视频（R5，集中在 `NOTE_TYPE_MAP` 一处）；`page_size=50` 是否被接口接受（R9）；多账号 `userId` 是否按登录账号返回。
+- 未做：本地三仓联调（需启动 docker-helm 的 PG / Redis / RabbitMQ + tools 服务 + 桌面端）与真机验收 5.2 Q1–Q8——待用户确认合入后执行。
 
 ## 附录 A：逐文件规格
 
@@ -374,14 +380,16 @@ yootun-agent：
 | `services/xhs_operation/collect_schemas.py` | `XhsAccountId` / `XhsRunId` / `XhsWorkId` / `XhsIdempotencyKey` 类型别名（2.2，文件头注释最坏长度推导同抖音）；`XhsStrictModel`（extra=forbid）；`XhsWorkIngestItem` / `XhsAccountMetricDailyItem` / `XhsFansDailyItem` / `XhsPortraitItem` / `XhsFansProfilePayload`（CamelModel，字段与 2.3.7 / 2.3.8 一致；`net_rise_fans_count` 用 `int \| None = Field(default=None, le=2**63-1)` 不加 `ge`） |
 | `services/xhs_operation/collect_accounts.py` | `save_account` / `report_session_status` / `list_accounts` / `require_account` / `require_active_account`，逐条对应抖音 `accounts.py`（去掉 `owner_*` 与 `remove_account`）；`save_account` 多 `red_id`；`ACCOUNT_DELETED` 在 `delete_state != 'none'` 时抛 |
 | `services/xhs_operation/collect_runs.py` | `account_lock_statement` / `start_run` / `set_list_meta` / `_resolve_publish_since` / `heartbeat` / `finish_run` / `cancel_run` / `get_run`，逐条对应抖音 `runs.py`；`finish_run` 的 `not_in_list` 标记与 `fan_count` 投影逻辑照搬，类型换 `Xhs*Record` |
-| `services/xhs_operation/collect_ingest.py` | `ingest_batch` / `_refresh_run_counters` / `_ingest_work` / `_append_snapshot` / `_hold_false_zero` / `_not_exposed_gaps` / `_jsonable` / `ingest_daily` / `_upsert_account_metric_daily` / `_upsert_fans_daily` / `_upsert_fans_profile`；移植抖音 `ingest.py` 对应函数，去掉 audience / hotword / play_trend_backfill；`_WORK_VALUE_FIELDS` = 2.3.7 的非计数字段；`_WORK_METRICS` 八个计数列；`_COUNTER_METRICS` 六列（R12）；`ingest_daily` 三段各自 SAVEPOINT，`_DAILY_*_FIELDS` 三组 upsert 只更新非 NULL 列；PG 走 `on_conflict_do_update`、sqlite 走 get+update（同抖音） |
+| `services/xhs_operation/collect_ingest.py` | `ingest_batch` / `_refresh_run_counters` / `_ingest_work` / `_append_snapshot` / `_hold_false_zero` / `_not_exposed_gaps` / `ingest_daily` / `_upsert_account_metric_daily` / `_upsert_fans_daily` / `_upsert_fans_profile`；移植抖音 `ingest.py` 对应函数，去掉 audience / hotword / play_trend_backfill / `_jsonable`（xhs 无 Pydantic JSON 子块消费者）；`_WORK_VALUE_FIELDS` = 2.3.7 的非数值字段；`_WORK_METRICS` 八个计数列；`_RATIO_FIELDS` 两个比率列；`_COUNTER_METRICS` 六列（R12）；`ingest_daily` 三段各自 SAVEPOINT，`_DAILY_*_FIELDS` 三组 upsert 只更新非 NULL 列；PG 走 `on_conflict_do_update`、sqlite 走 get+update（同抖音） |
 | `services/xhs_operation/collect_serializers.py` | `account_payload` / `run_payload` / `batch_payload`（字段与 2.3 投影一致；datetime → isoformat；`publish_since` → ISO 字符串；`seen_work_ids` 不投影） |
-| `models/entities.py` | 2.4 的 8 个 Record，类名 `XhsOperationAccountRecord` / `XhsOperationWorkRecord` / `XhsOperationWorkSnapshotRecord` / `XhsOperationAccountMetricDailyRecord` / `XhsOperationFansDailyRecord` / `XhsOperationFansProfileRecord` / `XhsOperationCollectRunRecord` / `XhsOperationCollectRunBatchRecord`；放在 `XhsOperationHotboard*` 之后、`Douyin*` 之前 |
+| `models/entities.py` | 2.4 的 8 个 Record，类名 `XhsOperationAccountRecord` / `XhsOperationWorkRecord` / `XhsOperationWorkSnapshotRecord` / `XhsOperationAccountMetricDailyRecord` / `XhsOperationFansDailyRecord` / `XhsOperationFansProfileRecord` / `XhsOperationCollectRunRecord` / `XhsOperationCollectRunBatchRecord`；放在 `XhsOperationHotboard*` 块之后、`SupplyChain*` 之前（仓库现状：`Douyin*` 块在 Hotboard 之前） |
 | `alembic/versions/20261130_0093_xhs_operation_collect.py` | 2.4 全部列与 CHECK / 索引；FK `account_id → xhs_operation_account.account_id`、`run_id → xhs_operation_collect_run.run_id ON DELETE CASCADE`；文件头 docstring 列 8 张表用途 |
 | `mcp/domains/xhs_operation/schemas.py` | 新增 10 个 Input 类：`XhsAccountSaveInput` / `XhsSessionStatusReportInput` / `XhsAccountListInput` / `XhsCollectRunStartInput` / `XhsCollectRunSetListMetaInput` / `XhsCollectRunHeartbeatInput` / `XhsCollectIngestBatchInput` / `XhsCollectIngestDailyInput` / `XhsCollectRunFinishInput` / `XhsCollectRunGetInput`（字段与门面函数签名一致，供 Workbench 门面复用） |
 | `mcp/domains/xhs_operation/server.py` | 新增 10 个 `xhs_operation_*` 函数，签名与 2.3 一致，body 调服务层；`mcp.add_tool` 10 行；模块 docstring 补「数据采集面（1130 第 2 单）」一段 |
 | `mcp/capabilities.py` | `MCP_TOOL_CATALOG["xhs_operation"]` 追加 10 个源能力名；`TOOL_MANIFEST` 追加：8 写 `_write(name, risk=low, confirm=False)`、2 读 `_read(name)` |
-| `mcp/service_policies.py` | 10 个源能力的 policy 条目（与抖音同名能力同值） |
+| `mcp/service_policies.py` | 9 个源能力的 policy 条目（与抖音同名能力同值）；`xhs_operation_account_save` 与抖音 `douyin_account_save` 同口径不加条目（fail-closed 保留 unknown） |
+| `mcp/service_taxonomy.json`（legacy） | 新增 service `content.xhs-ingestion`（10 工具，归 `content-operations` category）；snapshot 生成在 service 未分配时直接 `RuntimeError`，属契约强制 |
+| `scripts/export_service_catalog_snapshot.py`、`docs/superpowers/catalogs/{service-catalog-snapshot,yootun-service-catalog-snapshot}.json`、`tests/mcp/data/legacy_policy_snapshot.json` | 基线哈希与两份 snapshot 重生成（既有条目零变化）；legacy policy golden +9；均为契约不变式同步的强制项 |
 | `mcp/domains/yootun/registry.py` | `YOOTUN_MCP_TOOL_CATALOG["yootun-workbench"]` 在 xhs 19 个之后追加 10 个；`YOOTUN_TOOL_MANIFEST` 追加 10 条（8 `_write(..., risk=low, confirm=False)`、2 `_read`）；`WORKBENCH_TOOLS` 追加 10 条映射；`assert len(WORKBENCH_TOOLS) == 108`；模块 docstring 「98→108、139→149」 |
 | `mcp/domains/yootun/policies.py` | `_YOOTUN_INGEST` 组追加 8 个写工具；`_YOOTUN_QUERY` 组追加 2 个读工具；docstring 计数同步 |
 | `mcp/domains/yootun/service_taxonomy.json` | `yootun.workbench-face.tools` 追加 10 个；`description` 计数 139→149 |
@@ -402,10 +410,12 @@ yootun-agent：
 | 文件 | 规格 |
 |---|---|
 | `src/idempotency.ts`（新） | 移植抖音 `idempotency.ts`，前缀 `xhs:`：`attemptUuid()`（32 位 hex）、`accountSaveIdempotencyKey` / `sessionIdempotencyKey` / `runStartIdempotencyKey` / `listMetaIdempotencyKey` / `heartbeatIdempotencyKey` / `ingestBatchIdempotencyKey` / `ingestDailyIdempotencyKey` / `runFinishIdempotencyKey` |
-| `src/parse.ts`（新） | 纯函数，输入 fixture 结构：`parseAnalyzeListPage(raw) → {works: AnalyzeWorkRow[], total: number|null, nextPage: number|null}`（R5–R11）；`mapAnalyzeWork(row) → XhsWorkIngestPayload`（2.5 映射，缺失省略键）；`parseAccountBase(raw) → {metrics: AccountMetricDailyRow[], fansSummary: {fanCount, rise, loss} \| null}`（R1–R4，计数 vs 比率列表名常量分组）；`parseFansOverall(raw) → {daily: FansDailyRow[], summary}`；`parseFansPortrait(raw) → FansProfilePayload \| null`（丢 `set_*`）；`parseUserInfo(raw) → {accountId, nickname, avatar, redId} \| null`；`WORK_PUBLISH_SINCE_ISO`、`WORK_PUBLISH_SINCE_MS`、`ANALYZE_PAGE_SIZE`、`NOTE_TYPE_MAP`、`COVER_URL_BASE` 常量；`filterInRange(works, sinceIso) → {kept, outOfRangeCount, missingPublishTimeCount}`（R8 / R9） |
-| `src/collector.ts`（扩展） | 保留 `collectNotes` / `mapNote` / `parsePostedPage` / `summarizeSnapshot` 不动；新增：`signedFetchJson(page, path)`（抽出 `signedFetchInPage` + JSON 解析 + 业务码判定，返回 `unknown` 或抛 `CollectError`）；`collectAnalyzeListOn(page, options) → {works, total, pagesDone, truncated, outOfRangeCount, missingPublishTimeCount}`（R9 / R10，翻页间隔 `PAGE_INTERVAL_MS`）；`collectAccountBaseOn(page) → {metrics, fansSummary}`；`collectFansOverallOn(page)`；`collectFansPortraitOn(page)`；`collectAccountDataOn(page, options)`（顺序调上面四个，返回 `CollectedAccountData`）；`ACCOUNT_BASE_PATH` / `FANS_OVERALL_PATH` / `FANS_PORTRAIT_PATH` / `ANALYZE_LIST_PATH` 常量；导出 `collectAccountData`（无头入口，与 `collectNotes` 同骨架：profile 锁外置、launchWithTimeout、`NOTE_MANAGER_URL` 打开、签名等待、会话 / 验证码判定、落快照 v2、返回） |
+| `src/parse.ts`（新） | 纯函数，输入 fixture 结构：`parseAnalyzeListPage(raw) → {works: AnalyzeWorkRow[], total: number|null, nextPage: number|null}`（R5–R11）；`mapAnalyzeWork(row) → XhsWorkIngestPayload`（2.5 映射，缺失省略键）；`parseAccountBase(raw) → AccountMetricDailyRow[]`（R1–R4，计数 vs 比率列表名常量分组；`account/base` 无 `fans_count`，不返回粉丝汇总）；`parseFansOverall(raw) → {daily: FansDailyRow[], summary: {fanCount, rise, loss}}`（`fanCount` 唯一来源，§2.5）；`parseFansPortrait(raw) → FansProfilePayload \| null`（丢 `set_*`）；`parseUserInfo(raw) → {accountId, nickname, avatar, redId} \| null`；`WORK_PUBLISH_SINCE_ISO`、`WORK_PUBLISH_SINCE_MS`、`ANALYZE_PAGE_SIZE`、`NOTE_TYPE_MAP`、`COVER_URL_BASE` 常量；`filterInRange(works, sinceIso) → {kept, outOfRangeCount, missingPublishTimeCount}`（R8 / R9） |
+| `src/collector.ts`（扩展） | 保留 `collectNotes` / `mapNote` / `parsePostedPage` / `summarizeSnapshot` 不动；新增：`signedFetchJson(page, path)`（抽出 `signedFetchInPage` + JSON 解析 + 业务码判定，返回 `unknown` 或抛 `CollectError`）；`collectAnalyzeListOn(page, options) → {works, total, pagesDone, truncated, outOfRangeCount, missingPublishTimeCount}`（R9 / R10，翻页间隔 `PAGE_INTERVAL_MS`）；`collectAccountBaseOn(page) → AccountMetricDailyRow[]`；`collectFansOverallOn(page)`；`collectFansPortraitOn(page)`；`collectAccountDataOn(page, options)`（顺序调上面四个，返回 `CollectedAccountData`）；`ACCOUNT_BASE_PATH` / `FANS_OVERALL_PATH` / `FANS_PORTRAIT_PATH` / `ANALYZE_LIST_PATH` 常量；导出 `OPEN_TIMEOUT_MS` / `SIGN_WAIT_TIMEOUT_MS`（runner 复用）；导出 `collectAccountData`（无头入口，与 `collectNotes` 同骨架：profile 锁外置、launchWithTimeout、`NOTE_MANAGER_URL` 打开、签名等待、会话 / 验证码判定、落快照 v2、返回） |
 | `src/state.ts`（扩展） | `SnapshotNote` 不变；新增 `SnapshotV2 = {schemaVersion: 2, accountId, capturedAt, source, notes: SnapshotNote[], works: XhsWorkIngestPayload[], accountMetrics: AccountMetricDailyRow[], fansDaily: FansDailyRow[], fansProfile: FansProfilePayload \| null, truncated?}`；`saveSnapshot` 接受 v1 / v2（按 `schemaVersion` 写不同文件名 `notes-<stamp>.json` / `data-<stamp>.json`）；`readLatestSnapshot(accountId)` 新增（v2 优先）；`SnapshotNote` 的 `metrics` 字段保留（页面「基本数据卡」继续消费）；`AccountRecord` 新增 `redId?: string \| null`、`fanCount?: number \| null`；`updateAccount` 透传 |
-| `src/runs.ts`（新） | 移植抖音 `runs.ts`：`RunRecord`（字段同抖音，`publishSince` 固定字面量）、`runsFilePath`、`createAttemptId`、`readRuns` / `writeRuns` / `updateRun` / `getRun` / `recoverInterruptedRuns` / `removeAccountRuns`；错误类 `XhsError('XHS_RUN_STATE_CORRUPT', …)`；`RUNS_VERSION = 1` |
+| `src/runs.ts`（新） | 移植抖音 `runs.ts`：`RunRecord`（字段同抖音，`publishSince` 固定字面量）、`runsFilePath`、`createAttemptId`、`readRuns` / `writeRuns` / `updateRun` / `recoverInterruptedRuns` / `removeAccountRuns` / `markRunInterruptedIfRunning`（dispose 收口用，per-root 队列内原子；调用方需要单条时 `readRuns` 后按 key 取）；错误类 `XhsError('XHS_RUN_STATE_CORRUPT', …)`；`RUNS_VERSION = 1` |
+| `src/state.ts`（扩展，会话序号） | `nextSessionSeqWithFloor(root, accountId, floor)`（队列内单次 RMW，返回 `max(本地, floor) + 1`）；`nextSessionSeq` 委托它；`reportSessionStatus` 增加可选 `floorSessionSeq` |
+| `src/runner.ts`（新，会话上报三重防御） | `reportSessionOk` 对照抖音 `reportSessionOkAfterCollect`：①`profile.accountId !== accountId` → skip `profile_unverified`；②`workbench_xhs_account_list` 远端账号缺失 → skip `remote_account_unavailable`；③远端已 `ok` → 本地 seq 对齐 `max(本地, 远端)` 后 skip `already_ok`（写失败只 emit `session_ok_report_align_failed`，不改变采集结果）；④否则以 `max(本地, 远端)` 为 floor 取新序号上报。任何 skip / 失败不阻断 run，`remoteSync` 投影 reported→`ok` / skipped→`skipped` / 失败→`failed` |
 | `src/ingest.ts`（新） | 移植抖音 `ingest.ts`：`BATCH_SIZE = 50`、`MAX_BATCH_NO`、`DEFAULT_RETRIES`、`DETERMINISTIC_ERRORS`（抖音集合去掉 `DOUYIN_TOOL_UNAVAILABLE` 加 `XHS_TOOL_UNAVAILABLE`）、`RECOVERABLE_ERRORS`；`createIngestClient({workbench, accountId, attemptId?, persistence?, batchSize?, retries?, signal?})`（工具名全部 `workbench_xhs_collect_*`；`startRun` 读 `payload.run.run_id`）；`ingestCollectedWorks(deps)`：`startRun → publishListMeta → ingestAll(works) → ingestDaily({accountMetrics, fansDaily, fansProfile}) → finish`；`dailyAccepted` 投影三段 |
 | `src/runner.ts`（新） | 移植抖音 `runner.ts` 的单账号部分（去掉 `collectAll` / `batchCandidates` / `isRiskSignal`，第 7 单再加）：`RunnerDeps`、`checkCollectionReadiness`、`ensureRemoteAccount`（`account_save` 带 `redId` / `fanCount`）、`reportSessionOk`、`collectOutcomeStatus`、`projectResult`、`runCollect(deps, {accountId, attemptId, onProgress, signal, probed?})`：探测（`probeSession`）→ `expired` 则不启动 run → `ensureRemoteAccount` → `launchChrome` + `collectAccountDataOn` → `ingestCollectedWorks` → ok 上报 → 落快照 v2 → `updateRun` 终态；`SessionExpired` 走过期收尾（部分成果保留、`listComplete=false`、无作品不建 run） |
 | `src/errors.ts`（扩展） | `STABLE_ERROR_CODES` 追加 2.7 设备端 7 个码；`safeCode` 把 `CollectError.code` 三值投影到既有码（不改）；新增 `XhsError` 构造便利（若无） |
