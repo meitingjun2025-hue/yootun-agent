@@ -11,7 +11,7 @@
 
 - 飞书：复用官方 `@deepseek-ai/dsh-im-bundle`（`adapter-lark`），yootun 只写路由、渲染、监管、设置页。
 - 企业微信智能机器人：新写 Satori 适配器 `@yootun/cordis-plugin-im-adapter-wecom`，实现方式对照官方 `adapter-lark`；直接实现长连接协议，不引入 `@wecom/aibot-node-sdk`（core `WsClientBase` 已承担连接、重连与状态，SDK 的连接管理与之冲突；协议为 JSON 帧，加解密与分片上传由 `node:crypto` 与适配器自有模块实现）。
-- 门面库 `@yootun/dsh-im-kit`（能力探测、门面、键别名迁移）；业务插件 `@yootun/dsh-im-router`、`@yootun/dsh-im-output-card`、`@yootun/dsh-im-bots`、`@yootun/dsh-client-ui-im`；M4 的 `@yootun/dsh-im-feishu-setup`（可行性核对通过时）。
+- 门面库 `@yootun/dsh-im-kit`（能力探测、门面、键别名迁移）；业务插件 `@yootun/dsh-im-router`、`@yootun/dsh-im-output-card`、`@yootun/dsh-im-bots`、`@yootun/dsh-client-ui-im`；`@yootun/dsh-im-feishu-setup`（M4，可行性已核实：飞书扫码建应用走官方 SDK 公开的 RFC 8628 设备授权协议，直连实现不引入 SDK；增量补权限同一协议带 `clientID`；手动绑定校验走公开 API）。
 - 组合接线：`@yootun/dsh-bundle-yootun` patch 增量；官方目录唯一内联改动 #12（`DESKTOP_BUNDLES` 追加官方 `im-bundle`，含打包闭包核对）。
 - 内核升级兼容：升级清单写入 `upstream-sync.md` IM 附录；官方企微适配器出现时的切换手册与 `remapChatKeys` 演练。
 
@@ -34,6 +34,9 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增的是 yootun 自有
 | 配置 | `@yootun/cordis-plugin-im-adapter-wecom` Config | 设计规格 5.2 |
 | 配置 | `@yootun/dsh-im-bots` Config | 组合默认值四字段 `defaultAgentPreset` / `defaultProvider` / `defaultModel` / `defaultCwd`（默认 `standard` / `yootun` / `deepseek-v4-flash` / `$DSH_HOME/yootun/im/workspace`）；字段以 `@yootun/dsh-im-bots` README 为准 |
 | 服务 | `yootunImRules` | cordis 服务名：`{ list(): RouterRule[] }`，`dsh-im-bots` 按注册表启用 bot 产出，`dsh-im-router` 每条消息消费 |
+| 服务 | `yootunImBots` | cordis 服务名：`{ upsert(request), remove(id) }`，`dsh-im-bots` 的 upsert / delete 路由 action 的进程内面，`dsh-im-feishu-setup` 扫码成功后落盘用（M4） |
+| Host 路由 | `GET /api/desktop/yootun/im/setup`、`POST …/im/setup/start`、`POST …/im/setup/cancel`、`POST …/im/setup/verify` | 同源：扫码建应用 / 补权限的状态机快照与控制，手动绑定校验（不落盘）；响应永不携带 secret。字段以 `@yootun/dsh-im-feishu-setup` README 为准（M4） |
+| 配置 | `@yootun/dsh-im-feishu-setup` Config | `accountsDomain` / `larkAccountsDomain` / `requestTimeoutMs` / `source` / `appName` / `appDesc` / `extraTenantScopes`；以 README 为准（M4） |
 | 持久化 | `$DSH_HOME/yootun/im/bots.json` | `schemaVersion: 1`，只存 `secretRef`；含每个 bot 的 composition。结构以 `@yootun/dsh-im-bots` README 为准 |
 | 持久化 | `$DSH_HOME/yootun/im/state.json` | `schemaVersion: 1`，按 bot id 落盘 `displaced` / `fatal` 告警（跨重启保留到恢复）。结构以 `@yootun/dsh-im-bots` README 为准 |
 | 行为 | 产品 patch 的 `im.sources` | 由空改为预置通配来源 `yootun-all`（`bot: '*'`、`writable: true`、`store: addressed`），准入判定上移到路由规则；以「sources 为空即不接纳」为前提的运维 patch 升级后默认开始接纳启用 bot 的 @ 消息，记入 M5 升级清单 |
