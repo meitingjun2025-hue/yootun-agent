@@ -140,7 +140,7 @@ export function LineTrendChart(props: {
   }]
 
   return (
-    <div ref={setContainer} className={css.plotLayer}>
+    <div ref={setContainer} className={css.ltPlotLayer}>
       {single && <p className={css.chartInlineHint} role='status'>{props.singleHint}</p>}
       <svg className={css.axisSvg} viewBox={`0 0 ${width} ${height}`} aria-hidden='true'>
         {ticks.map((tick, index) => (
@@ -148,9 +148,9 @@ export function LineTrendChart(props: {
             <line
               x1={padLeft} x2={width - padRight}
               y1={yAt(tick).toFixed(1)} y2={yAt(tick).toFixed(1)}
-              className={css.plotGrid}
+              className={css.ltPlotGrid}
             />
-            <text x={padLeft - 8} y={(yAt(tick) + 3).toFixed(1)} textAnchor='end' className={css.axisText}>
+            <text x={padLeft - 8} y={(yAt(tick) + 3).toFixed(1)} textAnchor='end' className={css.ltAxisText}>
               {axisLabel(tick, span, props.localeTag)}
             </text>
           </g>
@@ -166,7 +166,7 @@ export function LineTrendChart(props: {
         ))}
         <line
           x1={padLeft} y1={padTop + plotHeight} x2={width - padRight} y2={padTop + plotHeight}
-          className={css.plotGrid}
+          className={css.ltPlotGrid}
         />
         {rows.map((row, index) => row.value === null ? null : (
           <circle key={row.day} cx={xAt(index).toFixed(1)} cy={yAt(row.value as number).toFixed(1)} r={3} className={css.plotDot} style={{ fill: 'var(--yt-chart-1)' }} />
@@ -176,7 +176,7 @@ export function LineTrendChart(props: {
             key={rows[index]?.day ?? tickIndex}
             x={xAt(index).toFixed(1)} y={height - 8}
             textAnchor={tickIndex === 0 ? 'start' : tickIndex === axisTickIndexes.length - 1 ? 'end' : 'middle'}
-            className={css.axisText}
+            className={css.ltAxisText}
           >
             {rows[index]?.day.slice(5) ?? ''}
           </text>
@@ -184,7 +184,7 @@ export function LineTrendChart(props: {
       </svg>
       {activeRow !== undefined && (
         <span
-          className={css.plotCrosshair}
+          className={css.ltPlotCrosshair}
           aria-hidden='true'
           style={{ left: `${(xAt(activeIndex as number) / width) * 100}%`, height: `${((height - padBottom) / height) * 100}%` }}
         />

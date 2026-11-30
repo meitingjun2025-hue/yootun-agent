@@ -2,7 +2,7 @@
    focusable per-day hover columns. Marks consume the centralized --yt-chart-*
    vars distributed on the page root. */
 
-.plotLayer {
+.ltPlotLayer {
   position: relative;
   width: 100%;
   height: 100%;
@@ -15,13 +15,13 @@
   height: auto;
 }
 
-.axisText {
+.ltAxisText {
   fill: var(--dsw-alias-label-tertiary);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
-.plotGrid {
+.ltPlotGrid {
   /* 网格线再淡一档（真机反馈：横向网格线过重抢戏）；仍走 token 混合，浅深主题自适应。 */
   stroke: color-mix(in srgb, var(--yt-chart-grid) 45%, transparent);
   stroke-width: 1;
@@ -65,7 +65,7 @@
   outline: none;
 }
 
-.plotCrosshair {
+.ltPlotCrosshair {
   position: absolute;
   top: 0;
   width: 0;
