@@ -1,0 +1,342 @@
+/**
+ * 真实 Loader 组合测试（工单 M1）：官方 `@deepseek-ai/dsh-im-bundle` patch 与
+ * yootun patch 按 `DESKTOP_BUNDLES` 顺序（官方在前、yootun 在后）经 include 依
+ * 次加载，飞书适配器模块替换为 `FakeAdapter` fixture（官方 testing 构建产物），
+ * 装配真实 `@deepseek-ai/dsh-im`、`im-session-commands` 与 agent 栈、假模型。
+ * 断言：一条群聊 @ 消息经 `yootun-im-router` 进入每聊天会话、模型收到带
+ * `<im-chat>` 头的用户消息、渲染器经 `FakeAdapter` 发出流式部件、`/stop` 由
+ * `session-commands` 处理。装配模板：官方 im-bundle 的 loader-composition 用例。
+ *
+ * yootun patch 里面向 web-app 基座的覆盖行（ui-brand-official、llm-pi-ai、
+ * agent-default-model）在本组合没有目标条目，`im` / `im-feishu` 覆盖行携带
+ * `!!js` 表达式（disabled 与 env），本组合直接改写官方行的 config 并把飞书行
+ * 换成 fixture——覆盖行的表达式节点因此整体剔除；其余 insert 行（后续工单的
+ * yootun 行）以惰性占位模块挂载，占位不 import 任何包。
+ * 运行：`pnpm --filter @yootun/dsh-bundle-yootun test`。
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { test } from 'node:test'
+import { Context } from '@deepseek-ai/cordis'
+import Http from '@deepseek-ai/cordis-plugin-http'
+import Include, { parseEntryYaml, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
+import Loader from '@deepseek-ai/cordis-plugin-loader'
+import { Satori, h } from '@deepseek-ai/cordis-plugin-im-core'
+import * as Markdown from '@deepseek-ai/cordis-plugin-im-markdown'
+import { FakeAdapter, createTextMode } from '@deepseek-ai/cordis-plugin-im-core/testing'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import AgentRegistry from '@deepseek-ai/dsh-agent'
+import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import CommandRuntime from '@deepseek-ai/dsh-commands'
+import LlmRuntime, { LlmAdapter } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
+import ImService from '@deepseek-ai/dsh-im'
+import type { ImMessageKey } from '@deepseek-ai/dsh-im'
+import * as SessionCommands from '@deepseek-ai/dsh-im-session-commands'
+import SessionStore from '@deepseek-ai/dsh-session'
+import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import Storage from '@deepseek-ai/dsh-storage'
+import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import ToolRuntime from '@deepseek-ai/dsh-tools'
+import * as Router from '@yootun/dsh-im-router'
+import * as OutputCard from '@yootun/dsh-im-output-card'
+import { MemoryStorageBackend } from './support/memory-backend.ts'
+
+/** One row of a bundle patch, with the fields this test rewrites. */
+interface Row {
+  id?: string
+  name?: string
+  disabled?: unknown
+  config?: Record<string, unknown>
+}
+
+/** One patch of a bundle file. */
+interface PatchList {
+  id?: string
+  insert?: Row[]
+}
+
+/**
+ * Install a stand-in for one service the composition only needs to see mounted. The typed `provide`
+ * overload demands the real service class, so this widens the name to `string`, which selects the
+ * Context API's untyped name overload.
+ * @param ctx - context of the plugin that would own the service.
+ * @param name - service name the stand-in registers.
+ * @param value - the stand-in implementation.
+ */
+function installStandIn(ctx: Context, name: string, value: unknown): void {
+  ctx.provide(name, value)
+}
+
+/**
+ * Poll until `probe` answers a truthy value other than `false`. node:test has no `vi.waitFor`;
+ * this is the local replacement.
+ * @param probe - the condition to poll.
+ * @param timeoutMs - overall deadline in milliseconds.
+ * @returns the first truthy answer of `probe`.
+ */
+async function waitFor<T>(probe: () => T | undefined | false, timeoutMs = 15000): Promise<T> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const value = probe()
+    if (value !== undefined && value !== false) return value
+    if (Date.now() > deadline) throw new Error('waitFor: condition not met within the deadline')
+    await new Promise(resolve => setTimeout(resolve, 25))
+  }
+}
+
+/** The official bundle patch and the yootun patch, in `DESKTOP_BUNDLES` order (official first). */
+function bundlePatches(): PatchOptions[] {
+  const official = fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-im-bundle/cordis.patch.yml'))
+  const yootun = fileURLToPath(new URL('../cordis.patch.yml', import.meta.url))
+  return [
+    ...parseEntryYaml(readFileSync(official, 'utf8')) as PatchOptions[],
+    ...parseEntryYaml(readFileSync(yootun, 'utf8')) as PatchOptions[],
+  ]
+}
+
+/**
+ * Model adapter scripting every request with one visible answer, recording the requests. The
+ * scripted latency keeps the turn running past the stream scheduler's first-publication delay, so
+ * the placeholder card, one refresh tick and the terminal close all reach the platform.
+ */
+class BundleModel extends LlmAdapter {
+  readonly requests: GenerateOptions[] = []
+
+  override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+    this.requests.push(options)
+    // The placeholder opens at the scheduler's first-publication delay (800 ms for `edit`); the
+    // first delta lands well after it and the turn stays open long enough for that delta's tick
+    // to publish before the terminal close coalesces everything.
+    await new Promise(resolve => setTimeout(resolve, 1400))
+    yield { type: 'block-start', index: 0, blockType: 'text' }
+    yield { type: 'text-delta', index: 0, text: 'ack' }
+    yield { type: 'block-end', index: 0, block: { type: 'text', text: 'ack' } }
+    await new Promise(resolve => setTimeout(resolve, 500))
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  }
+
+  /** Text of every request, joined per message block. */
+  promptText(index: number): string {
+    return (this.requests[index]?.messages ?? [])
+      .flatMap(message => message.content)
+      .flatMap(block => (block.type === 'text' ? [block.text] : []))
+      .join('\n')
+  }
+}
+
+/** What one booted composition exposes to the assertions. */
+interface Composition {
+  ctx: Context
+  model: BundleModel
+  fake: FakeAdapter
+  root: string
+  close(): Promise<void>
+}
+
+/**
+ * Boot the two bundle patches on a real Loader, the Feishu module replaced by a `FakeAdapter`.
+ * @returns the live context, the fake platform and the scripted model.
+ */
+async function bootComposition(): Promise<Composition> {
+  const root = await mkdtemp(join(tmpdir(), 'yootun-im-composition-'))
+  const configPath = join(root, 'cordis.yml')
+  await writeFile(configPath, '[]\n')
+  const ctx = new Context()
+  ctx.baseUrl = `${pathToFileURL(root).href}/`
+  await ctx.plugin(Loader)
+  ctx.loader.builtins.include = Include
+
+  // The agent stack the hosted sessions run on (the second official loader-composition case).
+  const model = new BundleModel()
+  await ctx.plugin(LlmRuntime)
+  await ctx.plugin(SessionStore)
+  await ctx.plugin(SessionProjectionRegistry)
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(ToolRuntime)
+  await ctx.plugin(NativeToolRegistry)
+  await ctx.plugin(AgentRegistry)
+  await ctx.plugin(JsonlSessionPersistence, { root: join(root, 'sessions'), compression: 'none' })
+  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(CommandRuntime)
+  await ctx.plugin(Storage)
+  ctx.storage.backend.register('memory', new MemoryStorageBackend())
+  const facility = new DomainFacility(ctx, { backend: 'memory', routes: {} })
+  ctx.storage.mount('domain', facility)
+  ctx.provide('storageDomain', facility)
+  installStandIn(ctx, 'agentPresets', { mount: async () => {} })
+  installStandIn(ctx, 'attachments', { saveImages: async () => [] })
+  installStandIn(ctx, 'fs', { resolve: async () => ({}), processPath: () => '', writeBytes: async () => ({}) })
+  installStandIn(ctx, 'workingDirectory', { ensure: async () => root })
+  ctx.llm.registerAdapter(['mock'], model)
+
+  // The Feishu application module replaced by the in-memory fake platform, which delivers one
+  // group @ message and one `/stop` command through the real intake.
+  const fixture = {
+    name: 'im-feishu',
+    inject: ['satori'],
+    apply: async (child: Context): Promise<void> => {
+      await child.plugin(FakeAdapter, { modes: { text: createTextMode() }, stream: { text: 'edit' } })
+      const bot = child.bots.find((candidate): candidate is FakeAdapter => candidate instanceof FakeAdapter)
+      if (bot === undefined) throw new Error('composition fixture: the FakeAdapter bot is not mounted')
+      await bot.receive(bot.session({
+        type: 'message',
+        id: 'evt-1',
+        timestamp: 1000,
+        message: {
+          id: 'm-1',
+          chat: { id: 'chat-1', type: 'group' },
+          sender: { id: 'user-1', name: 'User' },
+          content: h('message', h.text(' 你好')),
+          mentions: { self: true, all: false, users: [] },
+          time: 1000,
+          referrer: undefined,
+          raw: null,
+        },
+      }))
+      await bot.receive(bot.session({
+        type: 'message',
+        id: 'evt-2',
+        timestamp: 1001,
+        message: {
+          id: 'm-stop',
+          // Another chat, so the command never cancels the turn the first message started.
+          chat: { id: 'chat-2', type: 'group' },
+          sender: { id: 'user-1', name: 'User' },
+          content: h('message', h.text(' /stop')),
+          mentions: { self: true, all: false, users: [] },
+          time: 1001,
+          referrer: undefined,
+          raw: null,
+        },
+      }))
+    },
+  }
+
+  const modules = new Map<string, unknown>([
+    ['@deepseek-ai/cordis-plugin-http', Http],
+    ['@deepseek-ai/cordis-plugin-im-core', Satori],
+    ['@deepseek-ai/cordis-plugin-im-markdown', Markdown],
+    ['fixture:fake-adapter', fixture],
+    ['@deepseek-ai/cordis-plugin-im-adapter-qq', { name: 'im-qq', apply: () => {} }],
+    ['@deepseek-ai/dsh-im', ImService],
+    ['@deepseek-ai/dsh-im-session-commands', SessionCommands],
+    ['@yootun/dsh-im-router', Router],
+    ['@yootun/dsh-im-output-card', OutputCard],
+  ])
+
+  const list = bundlePatches()
+    // Rows that override entries of the web-app base cannot apply in this composition, and the
+    // `im` / `im-feishu` overrides carry `!!js` expressions (env-gated disabled and credentials)
+    // that would disable the Feishu row here; the entry configs below replace them directly.
+    .filter(patch => !['ui-brand-official', 'llm-pi-ai', 'agent-default-model', 'im', 'im-feishu'].includes(patch.id ?? ''))
+  for (const patch of list as PatchList[]) {
+    for (const row of patch.insert ?? []) {
+      if (row.id === 'im-feishu') {
+        row.name = 'fixture:fake-adapter'
+        delete row.config
+      }
+      if (row.id === 'im') {
+        row.config = { sources: [{ id: 'team', bot: 'fake:bot', writable: true, store: 'all' }] }
+      }
+      if (row.id === 'yootun-im-router') {
+        row.config = {
+          rules: [{
+            id: 'default',
+            sources: ['team'],
+            scope: 'both',
+            groupPolicy: 'mention',
+            composition: { agentPreset: 'im', provider: 'mock', model: 'mock', cwd: root },
+            output: 'yootun-card',
+            delivery: 'steer',
+            sessionKey: 'conversation',
+          }],
+        }
+      }
+      // yootun rows outside this work order mount as inert stubs; they contribute no module import.
+      if (row.name !== undefined && !modules.has(row.name)) {
+        modules.set(row.name, { name: row.id, apply: () => {} })
+      }
+    }
+  }
+
+  // The Loader's module map (`internal`) is Node's own surface; this fixture only needs its `import()`.
+  Object.defineProperty(ctx.loader, 'internal', {
+    configurable: true,
+    value: {
+      version: 'v2',
+      async import(specifier: string) {
+        if (!modules.has(specifier)) throw new Error(`unexpected Loader import: ${specifier}`)
+        return modules.get(specifier)
+      },
+    },
+  })
+
+  await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(configPath).href, patches: list } })
+  await ctx.loader.await()
+  const fake = ctx.bots.find((candidate): candidate is FakeAdapter => candidate instanceof FakeAdapter)
+  if (fake === undefined) throw new Error('composition boot: the FakeAdapter bot is not mounted')
+  return {
+    ctx,
+    model,
+    fake,
+    root,
+    async close(): Promise<void> {
+      await ctx.fiber.dispose()
+      await rm(root, { recursive: true, force: true })
+    },
+  }
+}
+
+test('a group mention routes into a per-chat conversation session with a streamed card', async () => {
+  const composition = await bootComposition()
+  const { ctx, model, fake } = composition
+  try {
+    // The router created the chat's conversation session with the chat binding.
+    const record = await waitFor(() => ctx.im.sessions.get('conversation:fake:bot|chat-1'))
+    assert.equal(record.owner, 'yootun-im-router')
+    assert.deepEqual(record.meta, { ruleId: 'default' })
+    assert.equal(record.bindings[0]?.chat, 'fake:bot|chat-1')
+    assert.equal(record.bindings[0]?.writable, true)
+    assert.equal(record.bindings[0]?.home, true)
+    assert.equal(record.output, 'yootun-card')
+
+    // The message settled as handled by the router.
+    const outcome = await waitFor(() => ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))?.outcome)
+    assert.deepEqual(outcome, { kind: 'handled', by: 'yootun-im-router', sessions: [record.sessionId] })
+
+    // The model read the message under its `<im-chat>` header.
+    await waitFor(() => model.requests.length > 0)
+    assert.match(model.promptText(0), /<im-chat key="fake:bot\|chat-1" source="team" type="group" user="user-1" \/>/u)
+
+    // The renderer published through the per-turn stream: open, at least one refresh, terminal close.
+    await waitFor(() => fake.last('stream.close') !== undefined)
+    assert.ok(fake.last('stream.open') !== undefined)
+    assert.ok(fake.calls('stream.tick').length > 0)
+  } finally {
+    await composition.close()
+  }
+})
+
+test('a /stop command is handled by session-commands before the router sees it', async () => {
+  const composition = await bootComposition()
+  const { ctx, model } = composition
+  try {
+    const outcome = await waitFor(() => ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-stop'))?.outcome)
+    assert.equal(outcome?.kind, 'handled')
+    assert.equal(outcome?.by, 'session-commands')
+    // Only the routed conversation turn reached the model; the command never became model input.
+    await waitFor(() => model.requests.length > 0)
+    assert.equal(model.requests.length, 1)
+    assert.doesNotMatch(model.promptText(0), /\/stop/u)
+  } finally {
+    await composition.close()
+  }
+})

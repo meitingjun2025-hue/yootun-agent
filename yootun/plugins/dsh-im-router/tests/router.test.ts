@@ -1,0 +1,166 @@
+/**
+ * 路由行为测试（node --test，真实 @deepseek-ai/dsh-im + FakeAdapter）：规则命中
+ * 与未命中 `next()` 透传、每聊天会话键、oneshot、幂等重派不重复投递、
+ * composition 失效回复可读错误并抛出、Config 加载期拒绝。
+ * 运行：`pnpm --filter @yootun/dsh-im-router test`。
+ */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { ImChatKey, ImMessageKey } from '@deepseek-ai/dsh-im'
+import type { RouterComposition, RouterRule, RouterScope } from '../src/index.ts'
+import { Config, assertRules } from '../src/index.ts'
+import { boot, chatKey, conversationKey, deliver, waitFor, type Harness } from './support/host.ts'
+
+/**
+ * The one rule the default boot routes with: source `team`, every chat kind, groups on mention,
+ * per-chat conversations, delivered as `steer`.
+ * @param overrides - fields to replace on the base rule.
+ * @returns the rule.
+ */
+function rule(overrides: Partial<RouterRule> = {}): RouterRule {
+  return {
+    id: 'default',
+    sources: ['team'],
+    chats: [],
+    users: [],
+    scope: 'both',
+    groupPolicy: 'mention',
+    composition: { agentPreset: 'im', provider: 'mock', model: 'mock', cwd: '/tmp/yootun-im-router' },
+    output: 'none',
+    delivery: 'steer',
+    sessionKey: 'conversation',
+    ...overrides,
+  }
+}
+
+/** Boot the harness with the default rule set, or with one rule whose fields are overridden. */
+async function bootRouter(overrides: Partial<RouterRule> = {}): Promise<Harness> {
+  return await boot({ rules: [rule(overrides)] })
+}
+
+test('a matched message is delivered into a per-chat conversation session', async () => {
+  const harness = await bootRouter()
+  try {
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: ' 你好', self: true })
+    const outcome = await waitFor(() => harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))?.outcome)
+    const record = harness.ctx.im.sessions.get(conversationKey('chat-1'))
+    assert.ok(record !== undefined)
+    assert.deepEqual(outcome, { kind: 'handled', by: 'yootun-im-router', sessions: [record.sessionId] })
+    assert.equal(record.owner, 'yootun-im-router')
+    assert.deepEqual(record.meta, { ruleId: 'default' })
+    assert.deepEqual(record.bindings, [{ chat: brandString<ImChatKey>(chatKey('chat-1')), writable: true, home: true }])
+    // The model saw the message under its `<im-chat>` header.
+    await waitFor(() => harness.model.requests.length > 0)
+    assert.match(harness.model.promptText(0), /<im-chat key="fake:bot\|chat-1" source="team" type="group" user="user-1" \/>/u)
+  } finally {
+    await harness.close()
+  }
+})
+
+test('an unmatched message passes through with next() and no session opens', async () => {
+  const harness = await bootRouter()
+  try {
+    // A group message that does not mention the bot under the default `mention` policy.
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: '随便聊聊', self: false })
+    const outcome = await waitFor(() => harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))?.outcome)
+    assert.equal(outcome?.kind, 'ignored')
+    assert.deepEqual(harness.ctx.im.sessions.list({ owner: 'yootun-im-router' }), [])
+    assert.equal(harness.model.requests.length, 0)
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a rule narrowed to one sender leaves other senders unmatched', async () => {
+  const harness = await boot({ rules: [rule({ users: ['user-1'] })] })
+  try {
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'direct', text: '你好', senderId: 'user-2' })
+    const outcome = await waitFor(() => harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))?.outcome)
+    assert.equal(outcome?.kind, 'ignored')
+    assert.deepEqual(harness.ctx.im.sessions.list({ owner: 'yootun-im-router' }), [])
+  } finally {
+    await harness.close()
+  }
+})
+
+test('each chat gets its own conversation session', async () => {
+  const harness = await bootRouter()
+  try {
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: ' 你好', self: true })
+    await deliver(harness, { eventId: 'evt-2', messageId: 'm-2', chatId: 'chat-2', chatType: 'group', text: ' 在吗', self: true })
+    await waitFor(() => harness.ctx.im.sessions.get(conversationKey('chat-2')) !== undefined)
+    const owned = harness.ctx.im.sessions.list({ owner: 'yootun-im-router' })
+    assert.deepEqual(owned.map(record => record.key).sort(), [conversationKey('chat-1'), conversationKey('chat-2')])
+    // The two sessions are distinct hosted records.
+    assert.notEqual(harness.ctx.im.sessions.get(conversationKey('chat-1'))?.sessionId,
+      harness.ctx.im.sessions.get(conversationKey('chat-2'))?.sessionId)
+  } finally {
+    await harness.close()
+  }
+})
+
+test('oneshot opens an ephemeral session keyed by the message', async () => {
+  const harness = await bootRouter({ sessionKey: 'oneshot' })
+  try {
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'direct', text: '一句话' })
+    const first = await waitFor(() => harness.ctx.im.sessions.get('oneshot:fake:bot|m-1'))
+    assert.equal(first.ephemeral, true)
+    await deliver(harness, { eventId: 'evt-2', messageId: 'm-2', chatId: 'chat-1', chatType: 'direct', text: '再来一句' })
+    await waitFor(() => harness.ctx.im.sessions.get('oneshot:fake:bot|m-2') !== undefined)
+    const owned = harness.ctx.im.sessions.list({ owner: 'yootun-im-router' })
+    assert.deepEqual(owned.map(record => record.key).sort(), ['oneshot:fake:bot|m-1', 'oneshot:fake:bot|m-2'])
+  } finally {
+    await harness.close()
+  }
+})
+
+test('redelivering the same platform frame does not duplicate the delivery', async () => {
+  const harness = await bootRouter()
+  try {
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: ' 你好', self: true })
+    await waitFor(() => harness.model.requests.length > 0)
+    // The platform redelivers the same event: the intake remembers the frame and the router sees nothing new.
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: ' 你好', self: true })
+    await new Promise(resolve => setTimeout(resolve, 100))
+    assert.equal(harness.model.requests.length, 1)
+    assert.equal(harness.ctx.im.sessions.get(conversationKey('chat-1'))?.generation, 0)
+    assert.equal(harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))?.outcome?.kind, 'handled')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a composition the host cannot resolve is answered, then rethrown', async () => {
+  const harness = await boot({
+    rules: [rule()],
+    mount: async (_agentCtx, preset) => {
+      throw new Error(`unknown agent preset ${preset}`)
+    },
+  })
+  try {
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'direct', text: '你好' })
+    // The chat hears one readable failure line (a plain platform send, not a renderer stream).
+    const reply = await waitFor(() => harness.fake.calls('send').find(operation => !operation.error
+      && JSON.stringify(operation.payload ?? {}).includes('消息未能进入会话')))
+    assert.ok(reply !== undefined)
+    // The message was NOT settled: the intake keeps it pending for a later, healthier pass.
+    await new Promise(resolve => setTimeout(resolve, 100))
+    assert.equal(harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))?.outcome, undefined)
+    // The session record itself exists: `ensure` committed before the delivery failed.
+    assert.ok(harness.ctx.im.sessions.get(conversationKey('chat-1')) !== undefined)
+  } finally {
+    await harness.close()
+  }
+})
+
+test('config load rejects an out-of-enum scope, a missing composition field, empty sources and duplicate ids', () => {
+  const base = rule()
+  const bogusScope: string = 'bogus'
+  assert.throws(() => Config({ rules: [{ ...base, scope: bogusScope as RouterScope }] }), /scope/u)
+  const incomplete = { agentPreset: 'im', provider: 'mock', cwd: '/w' } as RouterComposition
+  assert.throws(() => Config({ rules: [{ ...base, composition: incomplete }] }), /model/u)
+  assert.throws(() => assertRules([{ ...base, sources: [] }]), /no admission source/u)
+  assert.throws(() => assertRules([base, { ...base, id: 'default' }]), /more than once/u)
+  assert.doesNotThrow(() => assertRules([base]))
+})
