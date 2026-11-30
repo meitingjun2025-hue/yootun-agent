@@ -121,7 +121,6 @@ export interface CollectRun {
   pagesDone: number
   notesTotal: number
   truncated: boolean
-  summary: SnapshotSummary | null
   error: string | null
   /** 编排终态投影（runner.CollectResult；2.8 result 字段来源）。 */
   result: CollectResult | null
@@ -298,7 +297,6 @@ function projectCollect(run: CollectRun): Record<string, unknown> {
     pagesDone: run.pagesDone,
     notesTotal: run.notesTotal,
     truncated: run.truncated,
-    summary: run.summary,
     error: run.error,
     result: run.result === null ? null : projectResult(run.result),
   }
@@ -587,8 +585,8 @@ async function syncAccountAfterLogin(deps: XhsHostDeps, accountId: string, profi
       ...(profile.avatar !== null ? { avatar: profile.avatar } : {}),
     }, deps.root).catch(() => undefined)
   }
-  const report = await reportSessionOk(runnerDeps, accountId, {})
-  if (!report.reported) return { ok: false, error: report.error }
+  const report = await reportSessionOk(runnerDeps, accountId, { profile })
+  if (!report.reported) return { ok: false, error: report.reason }
   return { ok: true, error: null }
 }
 
@@ -832,7 +830,7 @@ export function buildRouteHandlers(deps: XhsHostDeps): Record<string, ActionHand
       const release = deps.locks.acquireProfileLock(accountId)
       if (release === null) return { status: 'error', reason: 'PROFILE_BUSY' }
       const collectId = `col-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-      const run: CollectRun = { collectId, accountId, status: 'running', pagesDone: 0, notesTotal: 0, truncated: false, summary: null, error: null, result: null, release }
+      const run: CollectRun = { collectId, accountId, status: 'running', pagesDone: 0, notesTotal: 0, truncated: false, error: null, result: null, release }
       deps.collectRuns.set(collectId, run)
       deps.collectIdempotency.set(idempotencyKey, collectId)
       // 2.1 按账号查询的最近 run 索引（同一账号新 run 覆盖旧索引）。

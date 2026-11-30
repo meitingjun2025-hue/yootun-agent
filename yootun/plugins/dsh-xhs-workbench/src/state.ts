@@ -184,12 +184,24 @@ export async function updateAccount(accountId: string, patch: Partial<AccountRec
  * @returns the new seq.
  */
 export async function nextSessionSeq(accountId: string, root: string): Promise<number> {
+  return nextSessionSeqWithFloor(accountId, root, 0)
+}
+
+/**
+ * Allocate the next session seq with a remote floor（floor 对齐后再 +1）：
+ * 多设备场景远端 seq 高于本机时以远端为下限取号，避免 stale 上报被拒。
+ * @param accountId - the account id.
+ * @param root - the state root directory.
+ * @param floor - 下限（通常取远端 session_seq；0 等价 nextSessionSeq）。
+ * @returns the new seq.
+ */
+export async function nextSessionSeqWithFloor(accountId: string, root: string, floor: number): Promise<number> {
   // 同一账号的并发取号在 root 队列内串行，得到两个不同的连续序号（不串行时
   // 两次读同一 seq 会发出重号）。
   return runInRootQueue(root, async () => {
     const state = await readAccounts(root)
     const current = state.accounts[accountId] ?? { accountId, sessionSeq: 0 }
-    const seq = Number(current.sessionSeq ?? 0) + 1
+    const seq = Math.max(Number(current.sessionSeq ?? 0), Number.isFinite(floor) ? floor : 0) + 1
     state.accounts[accountId] = { ...current, accountId, sessionSeq: seq }
     await writeAccounts(state, root)
     return seq

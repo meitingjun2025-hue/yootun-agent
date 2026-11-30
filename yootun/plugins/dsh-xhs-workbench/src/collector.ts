@@ -40,8 +40,10 @@ export const FANS_PORTRAIT_PATH = '/api/galaxy/creator/data/fans_portrait_new'
 export const DEFAULT_MAX_PAGES = 30
 /** 翻页间隔（≥1s，旧口径）。 */
 export const PAGE_INTERVAL_MS = 1000
-const SIGN_WAIT_TIMEOUT_MS = 20_000
-const OPEN_TIMEOUT_MS = 60_000
+/** 页面签名函数暴露等待预算（_webmsxyw；runner 会话打开段复用同值）。 */
+export const SIGN_WAIT_TIMEOUT_MS = 20_000
+/** 笔记管理页打开预算（goto；runner 会话打开段复用同值）。 */
+export const OPEN_TIMEOUT_MS = 60_000
 
 /** 带 code 的采集失败（CollectError.code ∈ 稳定本地码）。 */
 export class CollectError extends Error {

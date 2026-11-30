@@ -10,9 +10,12 @@
 import { safeCode, XhsError } from './errors.ts'
 import { accountSaveIdempotencyKey, sessionIdempotencyKey } from './idempotency.ts'
 import { createIngestClient, ingestCollectedWorks, type IngestEvent } from './ingest.ts'
-import { CollectError, collectAccountDataOn, NOTE_MANAGER_URL, SessionExpiredError, type CollectedAccountData, type PartialAccountData } from './collector.ts'
+import {
+  CollectError, collectAccountDataOn, NOTE_MANAGER_URL, OPEN_TIMEOUT_MS, SessionExpiredError,
+  SIGN_WAIT_TIMEOUT_MS, type CollectedAccountData, type PartialAccountData,
+} from './collector.ts'
 import { WORK_PUBLISH_SINCE_ISO } from './parse.ts'
-import { getAccount, hasStorageState, nextSessionSeq, paths, saveSnapshot, stateRoot, updateAccount } from './state.ts'
+import { getAccount, hasStorageState, nextSessionSeqWithFloor, paths, saveSnapshot, stateRoot, updateAccount } from './state.ts'
 import type { ProfileLocks } from '@yootun/dsh-workbench-host-kit'
 import { createAttemptId, updateRun, type RunRecord } from './runs.ts'
 import type { TaskRegistry } from './lifecycle.ts'
@@ -24,8 +27,6 @@ import { detectCaptcha, probeSession, type XhsBrowserContext, type XhsPage } fro
 import type { ChromeFactory } from './chrome.ts'
 
 export const DEFAULT_MAX_PAGES = 30
-const OPEN_TIMEOUT_MS = 60_000
-const SIGN_WAIT_TIMEOUT_MS = 20_000
 
 /** 探测结果有效期（一次采集内部的新鲜度窗口，不随部署环境变化）。 */
 export const PROBE_REUSE_TTL_MS = 5 * 60 * 1000
@@ -101,9 +102,11 @@ export async function ensureRemoteAccount(deps: RunnerDeps, accountId: string, o
 /** 会话状态上报（幂等键 = accountId+seq；新 seq 单调递增，失败返回不抛错）。 */
 export async function reportSessionStatus(deps: RunnerDeps, accountId: string, state: {
   sessionStatus: 'ok' | 'expired' | 'unknown'
+  /** 远端 seq 下限（ok 恢复上报的对账结果；缺省 0 = 纯本地递增）。 */
+  floorSessionSeq?: number | undefined
 }, signal?: AbortSignal): Promise<{ ok: boolean; error: string | null }> {
   try {
-    const seq = await nextSessionSeq(accountId, deps.root)
+    const seq = await nextSessionSeqWithFloor(accountId, deps.root, state.floorSessionSeq ?? 0)
     const checkedAt = new Date().toISOString()
     await updateAccount(accountId, { sessionStatus: state.sessionStatus, sessionCheckedAt: checkedAt, sessionSeq: seq }, deps.root)
     await deps.callTool('workbench_xhs_session_status_report', {
@@ -120,15 +123,70 @@ export async function reportSessionStatus(deps: RunnerDeps, accountId: string, s
   }
 }
 
-/** 采集成功后的 ok 恢复上报（会话仍有效；失败不改变采集结果）。 */
+/** reportSessionOk 的结果（skipped 带稳定原因，不改变采集结果；与抖音同构）。 */
+export interface SessionOkReport {
+  reported: boolean
+  skipped: string | null
+  reason: string | null
+}
+
+/**
+ * ok 恢复上报（三重防御，与抖音 reportSessionOkAfterCollect 同构）：身份门槛
+ * （探测 profile.accountId 必须一致，绝不放行串号）；远端账号缺失跳过；远端
+ * 已 ok 不消耗新序号、仅本机对齐远端下限；否则以 max(本地, 远端) 为 floor 取
+ * 新序号上报。任何 skip / 失败不抛错、不改变采集结果。
+ */
 export async function reportSessionOk(deps: RunnerDeps, accountId: string, options: {
+  /** 探测（或登录）读到的页面资料；null 或账号不一致一律跳过。 */
+  profile: { accountId: string } | null
   onProgress?: ((event: Record<string, unknown>) => void) | undefined
   signal?: AbortSignal | undefined
-} = {}): Promise<{ reported: boolean; error: string | null }> {
-  const report = await reportSessionStatus(deps, accountId, { sessionStatus: 'ok' }, options.signal)
-  if (!report.ok) options.onProgress?.({ phase: 'session_ok_report_failed', error: report.error })
-  else options.onProgress?.({ phase: 'session_ok_reported' })
-  return { reported: report.ok, error: report.error }
+}): Promise<SessionOkReport> {
+  const emit = options.onProgress
+  // 身份门槛：只有会话页身份验证一致才允许 ok 上报（绝不放行串号）。
+  if (options.profile === null || options.profile.accountId !== accountId) {
+    emit?.({ phase: 'session_ok_report_skipped', reason: 'profile_unverified' })
+    return { reported: false, skipped: 'profile_unverified', reason: null }
+  }
+  // 远端账号对账：登录期 account_save 可能未落库，缺失即跳过。
+  let remoteAccount: Record<string, unknown> | null = null
+  let remoteSeq = 0
+  try {
+    const outcome = await deps.callTool('workbench_xhs_account_list', { accountId }, options.signal)
+    const payload = outcome.structuredContent && typeof outcome.structuredContent === 'object' && !Array.isArray(outcome.structuredContent)
+      ? outcome.structuredContent as Record<string, unknown>
+      : {}
+    const rows = Array.isArray(payload.accounts) ? payload.accounts as Record<string, unknown>[] : []
+    remoteAccount = rows.find(row => row.account_id === accountId) ?? null
+    remoteSeq = Number(remoteAccount?.session_seq ?? 0)
+  } catch {
+    // account_list 不可达按远端缺失处理：对账失败不阻断 ok 上报链路。
+    remoteAccount = null
+  }
+  if (remoteAccount === null) {
+    emit?.({ phase: 'session_ok_report_skipped', reason: 'remote_account_unavailable' })
+    return { reported: false, skipped: 'remote_account_unavailable', reason: null }
+  }
+  const localRecord = await getAccount(accountId, deps.root).catch(() => undefined)
+  const localSeq = Number(localRecord?.sessionSeq ?? 0)
+  if (remoteAccount.session_status === 'ok') {
+    // 远端已 ok：不消耗新 seq，仅本机对齐远端下限（already_ok）；对齐写失败
+    // 只跳过对齐（尽力而为），不改变采集结果。
+    if (remoteSeq > localSeq) {
+      await updateAccount(accountId, { sessionSeq: remoteSeq, sessionCheckedAt: new Date().toISOString() }, deps.root).catch((error: unknown) => {
+        emit?.({ phase: 'session_ok_report_align_failed', error: safeCode(error) })
+      })
+    }
+    emit?.({ phase: 'session_ok_report_skipped', reason: 'already_ok' })
+    return { reported: false, skipped: 'already_ok', reason: null }
+  }
+  const report = await reportSessionStatus(deps, accountId, { sessionStatus: 'ok', floorSessionSeq: remoteSeq }, options.signal)
+  if (!report.ok) {
+    emit?.({ phase: 'session_ok_report_failed', error: report.error })
+    return { reported: false, skipped: null, reason: report.error }
+  }
+  emit?.({ phase: 'session_ok_reported' })
+  return { reported: true, skipped: null, reason: null }
 }
 
 /** 单账号采集 run 的终态投影（collect.start 响应 result 的来源）。 */
@@ -271,8 +329,9 @@ export async function runCollect(deps: RunnerDeps, options: RunOptions): Promise
       await persistFinalRun({ status: 'failed', error: reason })
       return { status: 'collect_failed', reason, remoteSync: reported.ok ? 'ok' : 'failed' }
     }
-    const report = await reportSessionOk(deps, accountId, { onProgress: emit, signal })
-    if (!report.reported) emit({ phase: 'session_report_failed', error: report.error })
+    const report = await reportSessionOk(deps, accountId, { profile: probe.profile, onProgress: emit, signal })
+    // skip（身份不一致 / 远端缺失 / 远端已 ok）是稳定投影不是失败，不发失败事件。
+    if (!report.reported && report.skipped === null) emit({ phase: 'session_report_failed', error: report.reason })
 
     // 2) 远端账号自愈（失败不阻断）。
     await ensureRemoteAccount(deps, accountId, { onProgress: emit, signal })
@@ -373,8 +432,8 @@ export async function runCollect(deps: RunnerDeps, options: RunOptions): Promise
       return { status: 'ingest_failed', reason: ingestOutcome.error, runId: ingestOutcome.runId, remoteSync: 'failed' }
     }
 
-    // 6) ok 恢复上报（任何失败不改变采集/入库结果）。
-    const okReport = await reportSessionOk(deps, accountId, { onProgress: emit, signal })
+    // 6) ok 恢复上报（任何 skip / 失败不改变采集/入库结果）。
+    const okReport = await reportSessionOk(deps, accountId, { profile: probe.profile, onProgress: emit, signal })
 
     // 7) 落快照 v2（works/日度/画像留档；回写最近采集时间与粉丝总数）。
     const capturedAt = new Date().toISOString()
@@ -417,7 +476,7 @@ export async function runCollect(deps: RunnerDeps, options: RunOptions): Promise
         failedWorkIds: ingestOutcome.ingest?.failedWorkIds ?? [],
       },
       dailyAccepted: ingestOutcome.dailyAccepted,
-      remoteSync: okReport.reported ? 'ok' : 'failed',
+      remoteSync: okReport.reported ? 'ok' : okReport.skipped !== null ? 'skipped' : 'failed',
       snapshotPath,
     }
     await persistFinalRun({ runId: ingestOutcome.runId, status: runStatus ?? 'completed', error: null, publishSince: WORK_PUBLISH_SINCE_REPORT })

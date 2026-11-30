@@ -57,6 +57,42 @@ function fakeReq(body: unknown, headers: Record<string, unknown> = {}, remote = 
   } as unknown as IncomingMessage
 }
 
+/** 按名应答的默认 Workbench fake：采集入库链全链可应答，其余工具按 {} 应答（不依赖调用顺序）。 */
+function defaultIngestWorkbench(runId = 'run-x'): ReturnType<typeof createFakeWorkbench>['face'] {
+  return {
+    async callTool(_caller, _domain, name, args) {
+      const record = args as Record<string, unknown>
+      const runIdArg = typeof record.runId === 'string' ? record.runId : runId
+      switch (name) {
+        case 'workbench_xhs_collect_run_start':
+          return { structuredContent: { run: { run_id: runId, status: 'running' } }, content: null }
+        case 'workbench_xhs_collect_run_set_list_meta':
+          return { structuredContent: { run: { run_id: runIdArg } }, content: null }
+        case 'workbench_xhs_collect_ingest_batch':
+          return {
+            structuredContent: {
+              run: { run_id: runIdArg },
+              batch: {
+                batch_no: record.batchNo,
+                status: 'completed',
+                succeeded_work_ids: (Array.isArray(record.works) ? record.works as Array<{ work_id: string }> : []).map(work => work.work_id),
+                failed_work_ids: [],
+              },
+              replayed: false,
+            },
+            content: null,
+          }
+        case 'workbench_xhs_collect_ingest_daily':
+          return { structuredContent: { run: { run_id: runIdArg }, accountMetricsAccepted: 0, fansDailyAccepted: 0, fansProfileWritten: false }, content: null }
+        case 'workbench_xhs_collect_run_finish':
+          return { structuredContent: { run: { run_id: runIdArg, status: 'completed' }, settlement: { not_in_list_marked: 0, fan_count: null } }, content: null }
+        default:
+          return { structuredContent: {}, content: null }
+      }
+    },
+  }
+}
+
 /** 组装带假 Chrome 与假 Workbench 的 deps（登录等待压缩为毫秒级）。 */
 async function testDeps(root: string, options: {
   factory?: (state: import('./fakes.ts').FakeCreatorState) => import('../src/chrome.ts').ChromeFactory
@@ -65,11 +101,9 @@ async function testDeps(root: string, options: {
   collectFn?: import('../src/runner.ts').RunnerDeps['collectFn']
 } = {}): Promise<{ deps: XhsHostDeps; state: import('./fakes.ts').FakeCreatorState }> {
   const fake = createFakeChrome()
-  // 默认 Workbench 脚本：采集入库链（run_start 等）应答；未消费的尾部按 {} 应答。
-  const defaultWorkbench = createFakeWorkbench({ outcomes: ingestOutcomes() }).face
   const deps = createXhsHostDeps({
     root,
-    workbench: options.workbench ?? defaultWorkbench,
+    workbench: options.workbench ?? defaultIngestWorkbench(),
     browserStatusFn: async () => ({ chromeAvailable: true, driverAvailable: true, platform: 'linux' }),
     logger: { warn: () => undefined },
     chromeFactory: options.factory === undefined ? fake.factory : options.factory(fake.state),
@@ -118,16 +152,20 @@ function fakeCollectFn(data: Partial<import('../src/collector.ts').CollectedAcco
   })
 }
 
-/** 采集入库链的假 Workbench 应答脚本（run_start → meta → batch → daily → finish）。 */
+/** 采集入库链的假 Workbench 应答脚本（account_list 对账 → ok 上报 → account_save → run_start → meta → batch → daily → finish → account_list 对账 → ok 上报）。 */
 function ingestOutcomes(runId = 'run-x'): Array<{ structuredContent?: unknown }> {
   return [
+    // 探测后 ok 上报的远端账号对账（状态非 ok → 走 floor 上报路径）。
+    { structuredContent: { accounts: [{ account_id: 'acc-1', session_seq: 0, session_status: 'unknown' }] } },
+    { structuredContent: {} }, // session_status_report（探测后 ok 上报）
     { structuredContent: {} }, // account_save（探测后自愈）
-    { structuredContent: {} }, // run_start
-    { structuredContent: { run: { run_id: runId, status: 'running' } } },
+    { structuredContent: { run: { run_id: runId, status: 'running' } } }, // run_start
     { structuredContent: { run: { run_id: runId } } }, // set_list_meta
     { structuredContent: { run: { run_id: runId }, batch: { batch_no: 1, status: 'completed', succeeded_work_ids: ['w1'], failed_work_ids: [] }, replayed: false } },
     { structuredContent: { run: { run_id: runId }, accountMetricsAccepted: 0, fansDailyAccepted: 0, fansProfileWritten: false } },
     { structuredContent: { run: { run_id: runId, status: 'completed' }, settlement: { not_in_list_marked: 0, fan_count: null } } },
+    // 采集后 ok 恢复上报的远端账号对账（同上，非 ok → 上报，remoteSync 'ok'）。
+    { structuredContent: { accounts: [{ account_id: 'acc-1', session_seq: 1, session_status: 'unknown' }] } },
   ]
 }
 
@@ -1383,7 +1421,12 @@ test('collect.status：远端 run_get 终态同步本地 runs.json 并给 recove
 
 test('account.beginLogin：登录成功后远端同步 account_save + ok 上报；失败不阻断登录', async () => {
   const root = await tempRoot()
-  const fake = createFakeWorkbench({ outcomes: [{ structuredContent: {} }, { structuredContent: { applied: true } }] })
+  const fake = createFakeWorkbench({ outcomes: [
+    { structuredContent: {} }, // account_save（登录后自愈）
+    // ok 上报前的远端账号对账（状态非 ok → 走 floor 上报路径）。
+    { structuredContent: { accounts: [{ account_id: 'acc-login', session_seq: 0, session_status: 'unknown' }] } },
+    { structuredContent: { applied: true } }, // session_status_report
+  ] })
   const { deps, state } = await testDeps(root, { workbench: fake.face })
   state.url = 'https://creator.xiaohongshu.com/'
   state.cookies = sessionCookie()

@@ -2,11 +2,13 @@
  * 入库客户端测试（node --test；假 workbench，实施单附录 B T14）：调用序列
  * run_start → set_list_meta → ingest_batch×N → ingest_daily → run_finish、
  * RUN_NOT_RUNNING 重建重发 listMeta（≤3）、确定性错误不重试、退避可被 abort
- * 中断、list_meta 失败不进结算、daily 三段计数、batchSize 越界抛。
+ * 中断、list_meta 失败不进结算（RUN_LIST_META_REQUIRED）、PAYLOAD_TOO_LARGE
+ * 原样投影且不重试、daily 三段计数、batchSize 越界抛。
  * 运行：`node --test tests/ingest.test.ts`。
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { safeCode } from '../src/errors.ts'
 import { createIngestClient, ingestCollectedWorks, type IngestWorkbench, type WorkPayloadLike } from '../src/ingest.ts'
 import { FakeWorkbenchError } from './fakes.ts'
 
@@ -155,6 +157,53 @@ test('确定性错误（PUBLISH_SINCE_MISMATCH）不重试：单次失败即记�
   assert.equal(outcome.finish, null)
   assert.equal(outcome.runId, 'run-x')
   assert.ok(!calls.some(call => call.name === 'workbench_xhs_collect_run_finish'), '不结算')
+})
+
+test('list_meta 失败不进结算：RUN_LIST_META_REQUIRED 即返回，无分批无 finish', async () => {
+  const { workbench, calls } = scriptWorkbench((name) => {
+    if (name === 'workbench_xhs_collect_run_start') return { run: { run_id: 'run-x', status: 'running' } }
+    if (name === 'workbench_xhs_collect_run_set_list_meta') throw new FakeWorkbenchError('RUN_LIST_META_REQUIRED')
+    return {}
+  })
+  const client = createIngestClient({ workbench, accountId: 'acc-1', retries: 3 })
+  const outcome = await ingestCollectedWorks({
+    client,
+    works: works(1),
+    listComplete: true,
+    expectedWorkCount: 1,
+    publishSince: null,
+    daily: { accountMetrics: [], fansDaily: [] },
+  })
+  assert.equal(outcome.error, 'list_meta_failed')
+  assert.equal(outcome.ingest, null)
+  assert.equal(outcome.finish, null)
+  assert.equal(outcome.runId, 'run-x')
+  assert.ok(!calls.some(call => call.name === 'workbench_xhs_collect_ingest_batch'), 'list_meta 失败不进分批')
+  assert.ok(!calls.some(call => call.name === 'workbench_xhs_collect_run_finish'), 'list_meta 失败不结算')
+})
+
+test('PAYLOAD_TOO_LARGE 原样投影且不重试（safeCode 服务端白名单）', async () => {
+  assert.equal(safeCode(new FakeWorkbenchError('PAYLOAD_TOO_LARGE')), 'PAYLOAD_TOO_LARGE', '信封码进 safeCode 服务端白名单后原样投影')
+  let setListMetaCalls = 0
+  const { workbench } = scriptWorkbench((name) => {
+    if (name === 'workbench_xhs_collect_run_set_list_meta') {
+      setListMetaCalls += 1
+      throw new FakeWorkbenchError('PAYLOAD_TOO_LARGE')
+    }
+    if (name === 'workbench_xhs_collect_run_start') return { run: { run_id: 'run-x', status: 'running' } }
+    return {}
+  })
+  const client = createIngestClient({ workbench, accountId: 'acc-1', retries: 3 })
+  const outcome = await ingestCollectedWorks({
+    client,
+    works: works(1),
+    listComplete: true,
+    expectedWorkCount: 1,
+    publishSince: null,
+    daily: { accountMetrics: [], fansDaily: [] },
+  })
+  assert.equal(setListMetaCalls, 1, '确定性错误不退避重试')
+  assert.equal(outcome.error, 'list_meta_failed')
 })
 
 test('daily 失败只记事件：不改变 clientStatus 与 run 终态', async () => {
