@@ -148,7 +148,7 @@ BatchItem   = { accountId, status: 'queued' | 'probing' | 'ready' | 'running' | 
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文） | 2026-11-30 | `main` | 建单 |
-| yootun-agent 开发 | | `feat/xhs-collect-all`（基于 `feat/xhs-work-list`） | |
+| yootun-agent 开发 | 2026-12-01 | `feat/xhs-collect-all`（基于 `feat/xhs-work-list`） | 本地 worktree 分支（T3 `t3/e3fcbb4d`）实现完成，本地提交未推送 |
 | yootun-agent review 通过 | | | |
 | yootun-agent 合入 `main` | | | 用户决定全部开发完成后统一真实数据 e2e，暂不合入 |
 

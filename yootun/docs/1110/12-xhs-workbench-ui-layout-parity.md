@@ -1,6 +1,6 @@
 # P3 小红书工作台 UI 布局对齐方案
 
-状态：**已实施并通过 2026-11-23 用户真机验收**（X0 复核修订 R1–R6 见 [p3-xhs-workbench-baseline.md](p3-xhs-workbench-baseline.md) §1；验收记录见 [16-three-workbench-real-device-acceptance.md](16-three-workbench-real-device-acceptance.md)）。2026-11-30 调整：随小红书对齐抖音 / 视频号数据通路，顶级导航由三页扩为五页，账号管理栏并入账号作品页左栏（[1130 索引](../1130/00-overview.md) 跨单约束）。2026-11-30 报表 tab 接入（[xhs-report-client 实施单](../1130/features/xhs-report-client.md)）：报表面板消费共享报表包 ReportPage，禁用占位解除（账号总览仍为禁用占位，随第 4 单接入）。
+状态：**已实施并通过 2026-11-23 用户真机验收**（X0 复核修订 R1–R6 见 [p3-xhs-workbench-baseline.md](p3-xhs-workbench-baseline.md) §1；验收记录见 [16-three-workbench-real-device-acceptance.md](16-three-workbench-real-device-acceptance.md)）。2026-11-30 调整：随小红书对齐抖音 / 视频号数据通路，顶级导航由三页扩为五页，账号管理栏并入账号作品页左栏（[1130 索引](../1130/00-overview.md) 跨单约束）。2026-11-30 报表 tab 接入（[xhs-report-client 实施单](../1130/features/xhs-report-client.md)）：报表面板消费共享报表包 ReportPage，禁用占位解除（账号总览已随第 4 单接入，两个占位 tab 均解禁）。2026-12-01 调整：账号作品页左栏「采集全部」占位接入受控并发批量采集（批次进度面板 / 熔断提示 / 批量取消，[xhs-collect-all 实施单](../1130/features/xhs-collect-all.md) §2.7）。
 
 本册是 [09-workbench-migration-plan.md](09-workbench-migration-plan.md) P3 小红书工作台的 UI 布局与交互契约。吸取 P2 视频号教训：只列组件栈会让实现重新发明导航与页面结构，导致布局返工（同类修订见 [11-wx-workbench-ui-layout-parity.md](11-wx-workbench-ui-layout-parity.md)）。本册把布局、信息架构和任务动线锚定到旧插件产品基准；设计规范仍以 [../plugin-ui-ux-standard.md](../plugin-ui-ux-standard.md) 和 [05-ui-ux.md](05-ui-ux.md) 为准。
 
