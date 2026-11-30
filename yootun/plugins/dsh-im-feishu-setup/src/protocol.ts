@@ -73,8 +73,12 @@ export function pollForm(deviceCode: string): URLSearchParams {
 
 /** The transport the protocol talks through: `ctx.http`'s callable form returning the raw `Response`. */
 export interface SetupHttp {
-  /** One request; the caller reads `status` and decodes the body itself. */
-  (url: string, config: { method: string; data: URLSearchParams; signal?: AbortSignal }): Promise<Response>
+  /**
+   * One request; the caller reads `status` and decodes the body itself. The
+   * `timeout` config rides `ctx.http` (milliseconds; the host aborts with
+   * `Http.Error('request timeout', 'TIMEOUT')`).
+   */
+  (url: string, config: { method: string; data: URLSearchParams; timeout?: number; signal?: AbortSignal }): Promise<Response>
 }
 
 /** Validated `begin` answer: the verification link plus the device-code bookkeeping. */
@@ -183,6 +187,7 @@ export async function beginRegistration(
     response = await http(`https://${options.accountsDomain}${REGISTRATION_PATH}`, {
       method: 'POST',
       data: beginForm(),
+      timeout: options.timeoutMs,
       ...(options.signal !== undefined ? { signal: options.signal } : {}),
     })
   } catch (error: unknown) {
@@ -223,6 +228,7 @@ export async function pollRegistration(
     response = await http(`https://${options.accountsDomain}${REGISTRATION_PATH}`, {
       method: 'POST',
       data: pollForm(options.deviceCode),
+      timeout: options.timeoutMs,
       ...(options.signal !== undefined ? { signal: options.signal } : {}),
     })
   } catch (error: unknown) {
@@ -257,16 +263,6 @@ export async function pollRegistration(
 
 /** The tenant brand one successful poll may carry (`user_info.tenant_brand`); it must precede its readers. */
 export type TenantBrand = 'feishu' | 'lark'
-
-/**
- * The tenant brand of one successful poll, when the platform reported it.
- * @param answer - the successful poll answer.
- * @returns the brand, or `undefined` when the platform did not report one.
- */
-export function tenantBrandOf(answer: PollSuccess): TenantBrand | undefined {
-  const raw = (answer as { userInfo?: { tenantBrand?: unknown } }).userInfo
-  return raw?.tenantBrand === 'lark' ? 'lark' : raw?.tenantBrand === 'feishu' ? 'feishu' : undefined
-}
 
 /** Addons pre-filled into the confirm page: incremental scopes, events and callbacks. */
 export interface RegistrationAddons {

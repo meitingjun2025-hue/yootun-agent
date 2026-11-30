@@ -2,13 +2,15 @@
  * 状态机用例（node --test，假时钟）：全流程、pending 保持轮询、slow_down 间隔
  * 增量、品牌切换改打 Lark 域、access_denied / expired_token、本地到期 + abort、
  * 取消、在途响应到达于终态之后不推进状态、onCredentials 失败、start 取代前一
- * 次、repair 的 app_mismatch、begin 失败与链接违约、dispose 清定时器、快照不
- * 含 secret、定时器 unref。
+ * 次、repair 的 app_mismatch、begin 失败与链接违约、begin / poll 传输故障经
+ * onError 上报（被取代不上报、正常与预期终态不调用）、dispose 清定时器、快照
+ * 不含 secret、定时器 unref。
  * 运行：`pnpm --filter @yootun/dsh-im-feishu-setup test`。
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { RegistrationMachine, type RegistrationCredentials } from '../src/state-machine.ts'
+import { SetupError } from '../src/errors.ts'
 import type { SetupHttp } from '../src/protocol.ts'
 
 /** One scripted protocol answer. */
@@ -26,8 +28,11 @@ class ProtocolScript {
   pollGate: Promise<void> | undefined
   /** When set, begin rounds await it before answering. */
   beginGate: Promise<void> | undefined
+  /** When set, the transport rejects with it instead of answering (a transport failure). */
+  throwOnCall: unknown | undefined
 
   readonly transport: SetupHttp = (async (url, config) => {
+    if (this.throwOnCall !== undefined) throw this.throwOnCall
     const form = config.data.toString()
     this.calls.push({ url, form })
     // 门只拦一轮（消耗即清）：后续同名请求直接放行。
@@ -115,6 +120,8 @@ interface MachineHarness {
   credentials: RegistrationCredentials[]
   /** The machine state observed at each `onCredentials` entry ('saving' expected). */
   statesAtPersist: string[]
+  /** Every `onError` observation, in order. */
+  errors: { phase: 'begin' | 'poll'; error: unknown }[]
   setFailCredentials(fail: boolean): void
 }
 
@@ -124,6 +131,7 @@ function harness(): MachineHarness {
   const clock = new FakeClock()
   const credentials: RegistrationCredentials[] = []
   const statesAtPersist: string[] = []
+  const errors: { phase: 'begin' | 'poll'; error: unknown }[] = []
   let failCredentials = false
   let machineRef: RegistrationMachine | undefined
   const machine = new RegistrationMachine({
@@ -140,6 +148,7 @@ function harness(): MachineHarness {
       if (failCredentials) throw new Error('store exploded')
       credentials.push(received)
     },
+    onError: (error, phase) => { errors.push({ phase, error }) },
     clock: clock.clock,
   })
   machineRef = machine
@@ -149,6 +158,7 @@ function harness(): MachineHarness {
     clock,
     credentials,
     statesAtPersist,
+    errors,
     setFailCredentials(fail: boolean) { failCredentials = fail },
   }
 }
@@ -191,6 +201,7 @@ test('全流程：starting → qr_ready → polling → saving → succeeded，�
   assert.deepEqual(state.credentials, [{ clientId: 'cli_ok', clientSecret: 'sec-ok', openId: 'ou_1' }])
   assert.equal(state.clock.timers.size, 0, 'terminal states clear every timer')
   assert.ok(!JSON.stringify(done).includes('sec-ok'), 'the snapshot never carries a secret')
+  assert.deepEqual(state.errors, [], 'the normal pending → success path never reports onError')
 })
 
 test('slow_down 间隔 +5 秒并反映在快照', async () => {
@@ -242,6 +253,7 @@ test('access_denied 进入 error；轮询 expired_token 进入 expired', async (
   assert.equal(denied.machine.status()?.state, 'error')
   assert.equal(denied.machine.status()?.error?.code, 'access_denied')
   assert.equal(denied.clock.timers.size, 0)
+  assert.deepEqual(denied.errors, [], 'denied is an expected terminal state and never reports onError')
 
   const expired = harness()
   expired.script.begin = beginOk(5)
@@ -253,6 +265,7 @@ test('access_denied 进入 error；轮询 expired_token 进入 expired', async (
   assert.equal(expired.machine.status()?.state, 'expired')
   assert.equal(expired.machine.status()?.error?.code, 'expired_token')
   assert.equal(expired.clock.timers.size, 0)
+  assert.deepEqual(expired.errors, [], 'expired is an expected terminal state and never reports onError')
 })
 
 test('本地到期进入 expired 并 abort 在途轮询；迟到的答复不推进状态、不武装新定时器', async () => {
@@ -378,6 +391,53 @@ test('begin 失败与链接违约收敛为 registration_failed，原文不进快
   await flushMicrotasks()
   assert.equal(badLink.machine.status()?.state, 'error')
   assert.equal(badLink.machine.status()?.error?.code, 'registration_failed')
+})
+
+test('begin 传输故障：error{registration_failed}，onError 收到 phase begin 与底层 SetupError', async () => {
+  const state = harness()
+  // Http.Error 同形的超时拒绝（ctx.http 以 TIMEOUT 中止超时请求）。
+  state.script.throwOnCall = Object.assign(new Error('request timeout'), { name: 'HttpError', code: 'TIMEOUT' })
+  state.machine.start({ platform: 'lark', mode: 'create' })
+  await flushMicrotasks()
+  assert.equal(state.machine.status()?.state, 'error')
+  assert.equal(state.machine.status()?.error?.code, 'registration_failed')
+  assert.ok(!JSON.stringify(state.machine.status()).includes('request timeout'), 'the timeout text never enters the snapshot')
+  assert.equal(state.errors.length, 1)
+  assert.equal(state.errors[0]?.phase, 'begin')
+  assert.ok(state.errors[0]?.error instanceof SetupError, 'onError observes the protocol-layer SetupError')
+  assert.equal((state.errors[0]?.error as SetupError).kind, 'protocol')
+  assert.equal(state.clock.timers.size, 0)
+})
+
+test('poll 传输故障：onError 收到 phase poll；迟到的故障不上报', async () => {
+  const state = harness()
+  state.script.begin = beginOk(5)
+  state.machine.start({ platform: 'lark', mode: 'create' })
+  await flushMicrotasks()
+  state.script.throwOnCall = Object.assign(new Error('request timeout'), { name: 'HttpError', code: 'TIMEOUT' })
+  state.clock.advance(5_000)
+  await flushMicrotasks()
+  assert.equal(state.machine.status()?.state, 'error')
+  assert.equal(state.machine.status()?.error?.code, 'registration_failed')
+  assert.equal(state.errors.length, 1)
+  assert.equal(state.errors[0]?.phase, 'poll')
+  assert.ok(state.errors[0]?.error instanceof SetupError)
+  assert.equal(state.clock.timers.size, 0)
+
+  // 被取代 attempt 的迟到故障不收场、不上报（gate 拒绝 → 传输抛错）。
+  const superseded = harness()
+  superseded.script.begin = beginOk(5)
+  let breakFirstBegin: (() => void) | undefined
+  const heldBegin = new Promise<void>((_resolve, reject) => { breakFirstBegin = reject })
+  superseded.script.beginGate = heldBegin
+  superseded.machine.start({ platform: 'lark', mode: 'create' })
+  superseded.machine.start({ platform: 'lark', mode: 'create' })
+  await flushMicrotasks()
+  assert.equal(superseded.machine.status()?.state, 'qr_ready')
+  breakFirstBegin?.()
+  await flushMicrotasks()
+  assert.equal(superseded.machine.status()?.state, 'qr_ready', 'a superseded attempt never surfaces')
+  assert.deepEqual(superseded.errors, [], 'a superseded attempt never reports onError')
 })
 
 test('dispose 清定时器并拒绝后续 start；定时器都 unref', async () => {

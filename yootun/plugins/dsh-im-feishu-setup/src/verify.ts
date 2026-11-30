@@ -70,7 +70,7 @@ function verifyFailed(step: 'token' | 'bot', platformCode?: number): never {
  * @throws {SetupError} kind `'verify'` with the fixed public reason.
  */
 export async function verifyFeishuApp(
-  http: (url: string, config: { method: string; data?: unknown; headers?: Record<string, string>; signal?: AbortSignal }) => Promise<Response>,
+  http: (url: string, config: { method: string; data?: unknown; headers?: Record<string, string>; timeout?: number; signal?: AbortSignal }) => Promise<Response>,
   options: { appId: string; secret: string; domain: SetupDomain; timeoutMs: number; signal?: AbortSignal },
 ): Promise<FeishuVerifyAnswer> {
   const host = openHostOf(options.domain)
@@ -79,6 +79,7 @@ export async function verifyFeishuApp(
     tokenResponse = await http(`https://${host}${TENANT_TOKEN_PATH}`, {
       method: 'POST',
       data: { app_id: options.appId, app_secret: options.secret },
+      timeout: options.timeoutMs,
       ...(options.signal !== undefined ? { signal: options.signal } : {}),
     })
   } catch (error: unknown) {
@@ -97,6 +98,7 @@ export async function verifyFeishuApp(
     botResponse = await http(`https://${host}${BOT_INFO_PATH}`, {
       method: 'GET',
       headers: { Authorization: `Bearer ${token}` },
+      timeout: options.timeoutMs,
       ...(options.signal !== undefined ? { signal: options.signal } : {}),
     })
   } catch (error: unknown) {

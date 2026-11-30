@@ -21,7 +21,7 @@ kind: "package-reference"
 |---|---|---|
 | `accountsDomain` | `accounts.feishu.cn` | 飞书品牌的 accounts 域，协议 begin / poll 主机。 |
 | `larkAccountsDomain` | `accounts.larksuite.com` | Lark 品牌的 accounts 域，`user_info.tenant_brand: 'lark'` 时切换（只切一次）。配置的这对域同时决定启动页主机校验与开放平台 API 主机的品牌（两域相等按 Lark 处理）。 |
-| `requestTimeoutMs` | 15000 | 每次协议 / 校验请求的超时。 |
+| `requestTimeoutMs` | 15000 | 每次协议 / 校验请求的超时，经 `ctx.http` 的 `timeout` 配置下发。 |
 | `source` | `yootun-agent` | 验证链接的 `source` 后缀（`node-sdk/<source>`）。 |
 | `appName` | `{user} 的 yootun 助手` | 创建链接的应用名预设；落地页把 `{user}` 替换为扫码人姓名。仅 create 链接携带——repair 链接不改既有应用名。 |
 | `appDesc` | 在飞书聊天中直接对话的企业智能体。 | 创建链接的应用描述预设。 |

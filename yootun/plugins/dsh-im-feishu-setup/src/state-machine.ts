@@ -146,6 +146,14 @@ export interface RegistrationMachineDeps {
   domain: SetupDomain
   /** Persist one successful attempt's credentials; throwing settles `credentials_callback_failed`. */
   onCredentials(credentials: RegistrationCredentials): Promise<void>
+  /**
+   * Observe one failure the machine converges to the fixed `registration_failed`
+   * code (begin transport or protocol violation, link violation, poll transport
+   * or protocol violation). Expected terminal states (`denied` / `expired`)
+   * never reach it. The error carries the underlying `SetupError` — its message
+   * names the violation without response bodies or credentials.
+   */
+  onError?(error: unknown, phase: 'begin' | 'poll'): void
   /** Clock injection (tests); defaults to the real clock. */
   clock?: MachineClock
 }
@@ -351,7 +359,11 @@ export class RegistrationMachine {
         timeoutMs: this.#deps.requestTimeoutMs,
         signal: attempt.controller.signal,
       })
-    } catch {
+    } catch (error: unknown) {
+      // 运维日志（onError）与公共收敛分离：原文只进日志，快照仍只带固定文案；
+      // 被取代 attempt 的迟到故障不收场、不上报。
+      if (!this.#isCurrent(attempt)) return
+      this.#deps.onError?.(error, 'begin')
       this.#settle(attempt, 'error', { code: 'registration_failed', message: ERROR_MESSAGES.registration_failed })
       return
     }
@@ -373,7 +385,8 @@ export class RegistrationMachine {
         domain: attempt.domain,
         ...(attempt.request.mode === 'repair' && attempt.request.appId !== undefined ? { appId: attempt.request.appId } : {}),
       })
-    } catch {
+    } catch (error: unknown) {
+      this.#deps.onError?.(error, 'begin')
       this.#settle(attempt, 'error', { code: 'registration_failed', message: ERROR_MESSAGES.registration_failed })
       return
     }
@@ -397,8 +410,9 @@ export class RegistrationMachine {
         timeoutMs: this.#deps.requestTimeoutMs,
         signal: attempt.controller.signal,
       })
-    } catch {
+    } catch (error: unknown) {
       if (!this.#isCurrent(attempt)) return
+      this.#deps.onError?.(error, 'poll')
       this.#settle(attempt, 'error', { code: 'registration_failed', message: ERROR_MESSAGES.registration_failed })
       return
     }

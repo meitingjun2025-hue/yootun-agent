@@ -17,21 +17,21 @@ interface ScriptedAnswer {
 
 /** A transport recording calls and answering per URL path. */
 class VerifyScript {
-  readonly calls: { url: string; authorization?: string | undefined }[] = []
+  readonly calls: { url: string; authorization?: string | undefined; timeout?: number | undefined }[] = []
   token: ScriptedAnswer = { status: 200, body: '{"code":0,"tenant_access_token":"t-secret","expire":7200}' }
   bot: ScriptedAnswer = { status: 200, body: '{"code":0,"bot":{"app_name":"Demo App","open_id":"ou_1","activate_status":1}}' }
   throwOnToken = false
   throwOnBot = false
 
-  readonly transport = (async (url: string, config: { method: string; headers?: Record<string, string> }): Promise<Response> => {
-    this.calls.push({ url, authorization: config.headers?.Authorization })
+  readonly transport = (async (url: string, config: { method: string; headers?: Record<string, string>; timeout?: number }): Promise<Response> => {
+    this.calls.push({ url, authorization: config.headers?.Authorization, timeout: config.timeout })
     if (url.includes('tenant_access_token')) {
       if (this.throwOnToken) throw new Error('dns exploded')
       return new Response(this.token.body, { status: this.token.status })
     }
     if (this.throwOnBot) throw new Error('tls exploded')
     return new Response(this.bot.body, { status: this.bot.status })
-  }) as (url: string, config: { method: string; data?: unknown; headers?: Record<string, string>; signal?: AbortSignal }) => Promise<Response>
+  }) as (url: string, config: { method: string; data?: unknown; headers?: Record<string, string>; timeout?: number; signal?: AbortSignal }) => Promise<Response>
 }
 
 const OPTIONS = { appId: 'cli_manual', secret: 'sec-manual', domain: 'feishu' as const, timeoutMs: 15_000 }
@@ -44,6 +44,8 @@ test('成功形态：应用名、open_id 与 activate_status 投影，token 只�
   assert.equal(script.calls[0]?.url, 'https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal')
   assert.equal(script.calls[1]?.url, 'https://open.feishu.cn/open-apis/bot/v3/info/')
   assert.equal(script.calls[1]?.authorization, 'Bearer t-secret')
+  assert.equal(script.calls[0]?.timeout, 15_000, 'the token request carries the timeout as the ctx.http config')
+  assert.equal(script.calls[1]?.timeout, 15_000, 'the bot request carries the timeout as the ctx.http config')
 })
 
 test('activate_status 2 投影为未启用；bot_name 兜底应用名', async () => {
@@ -92,5 +94,15 @@ test('传输故障与非 JSON 体收敛为 verify_failed，原文不进错误消
   await assert.rejects(
     verifyFeishuApp(missing.transport, OPTIONS),
     (error: unknown) => error instanceof SetupError && error.reason === 'verify_failed',
+  )
+})
+
+test('超时故障（Http.Error 同形拒绝）收敛为 verify_failed，超时原文不进错误消息', async () => {
+  const timingOut = (async () => {
+    throw Object.assign(new Error('request timeout'), { name: 'HttpError', code: 'TIMEOUT' })
+  }) as Parameters<typeof verifyFeishuApp>[0]
+  await assert.rejects(
+    verifyFeishuApp(timingOut, OPTIONS),
+    (error: unknown) => error instanceof SetupError && error.reason === 'verify_failed' && !error.message.includes('request timeout'),
   )
 })

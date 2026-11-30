@@ -76,6 +76,17 @@ function domainOf(config: Config): SetupDomain {
 }
 
 /**
+ * Render one internal failure for the ops log: the error's name and message
+ * (`SetupError` messages are fixed copy; transport errors never carry a
+ * response body or a credential), or the value's type for non-errors.
+ * @param error - the observed failure.
+ * @returns the loggable summary.
+ */
+function loggable(error: unknown): string {
+  return error instanceof Error ? `${error.name}: ${error.message}` : typeof error
+}
+
+/**
  * Mount the setup plugin: build the registration machine over the injected
  * transport, wire the credential callback through the registry service, and
  * register the four same-origin routes whenever the webServer is available.
@@ -124,6 +135,9 @@ export function apply(ctx: Context, config: Config): void {
     addons: buildAddons(config.extraTenantScopes),
     domain,
     onCredentials,
+    onError: (error, phase) => {
+      ctx.logger.error('yootun-im-feishu-setup: the %s step failed: %s', phase, loggable(error))
+    },
   })
 
   // 卸载旗标最后注册 → 最先执行：dispose 期间到达的路由请求得到 503，
@@ -141,11 +155,14 @@ export function apply(ctx: Context, config: Config): void {
       platforms: () => SETUP_PLATFORMS,
       attempt: () => machine.status(),
     }
+    const internalFailure = (action: string): ((error: unknown) => void) => (error) => {
+      ctx.logger.error('yootun-im-feishu-setup: the %s action failed internally: %s', action, loggable(error))
+    }
     const handlers: [string, (req: IncomingMessage, res: ServerResponse) => Promise<void>][] = [
       [IM_SETUP_PATH, createImSetupRouteHandler(() => scope.webServer.getOrigin(), source, () => disposing)],
-      [IM_SETUP_START_PATH, createImSetupStartRouteHandler(() => scope.webServer.getOrigin(), machine, source, () => disposing)],
+      [IM_SETUP_START_PATH, createImSetupStartRouteHandler(() => scope.webServer.getOrigin(), machine, source, () => disposing, internalFailure('start'))],
       [IM_SETUP_CANCEL_PATH, createImSetupCancelRouteHandler(() => scope.webServer.getOrigin(), machine, source, () => disposing)],
-      [IM_SETUP_VERIFY_PATH, createImSetupVerifyRouteHandler(() => scope.webServer.getOrigin(), wireVerifyAction(ctx.http, { domain, timeoutMs: config.requestTimeoutMs }), () => disposing)],
+      [IM_SETUP_VERIFY_PATH, createImSetupVerifyRouteHandler(() => scope.webServer.getOrigin(), wireVerifyAction(ctx.http, { domain, timeoutMs: config.requestTimeoutMs }), () => disposing, internalFailure('verify'))],
     ]
     for (const [path, handler] of handlers) {
       scope.effect(

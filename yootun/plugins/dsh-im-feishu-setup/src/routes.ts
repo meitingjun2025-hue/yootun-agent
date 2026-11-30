@@ -198,6 +198,7 @@ export function validateStart(body: Record<string, unknown>): { platform: string
  * @param machine - the registration machine the route drives.
  * @param source - the snapshot source the answer projects.
  * @param isDisposing - whether the plugin is currently unloading.
+ * @param onInternalError - observer for the 500 path; the handler still answers `internal_error`.
  * @returns the webServer route handler.
  */
 export function createImSetupStartRouteHandler(
@@ -205,6 +206,7 @@ export function createImSetupStartRouteHandler(
   machine: RegistrationMachine,
   source: SetupSnapshotSource,
   isDisposing: () => boolean,
+  onInternalError?: (error: unknown) => void,
 ): (req: SetupRouteRequest, res: SetupRouteResponse) => Promise<void> {
   return async (req, res) => {
     if (req.method !== 'POST') return send(res, 405, { status: 'error', reason: 'invalid_request' })
@@ -221,7 +223,7 @@ export function createImSetupStartRouteHandler(
       machine.start(request)
     } catch (error: unknown) {
       // start 只在校验与 disposed 语义上失败；到这一步的失败按内部故障收敛。
-      void error
+      onInternalError?.(error)
       return send(res, 500, { status: 'error', reason: 'internal_error' })
     }
     send(res, 200, setupBody(source))
@@ -282,12 +284,14 @@ export interface SetupVerifyAction {
  * @param expectedOrigin - origin provider.
  * @param action - the verify action.
  * @param isDisposing - whether the plugin is currently unloading.
+ * @param onInternalError - observer for the 500 path; the handler still answers `internal_error`.
  * @returns the webServer route handler.
  */
 export function createImSetupVerifyRouteHandler(
   expectedOrigin: () => string,
   action: SetupVerifyAction,
   isDisposing: () => boolean,
+  onInternalError?: (error: unknown) => void,
 ): (req: SetupRouteRequest, res: SetupRouteResponse) => Promise<void> {
   return async (req, res) => {
     if (req.method !== 'POST') return send(res, 405, { status: 'error', reason: 'invalid_request' })
@@ -303,7 +307,7 @@ export function createImSetupVerifyRouteHandler(
       const answer = await action.verify({ platform: entry.id, appId: body.appId, secret: body.secret })
       send(res, 200, answer)
     } catch (error: unknown) {
-      void error
+      onInternalError?.(error)
       send(res, 500, { status: 'error', reason: 'internal_error' })
     }
   }

@@ -21,7 +21,7 @@ Milestone M4: the protocol layer, the registration state machine, the shared sco
 |---|---|---|
 | `accountsDomain` | `accounts.feishu.cn` | The Feishu-brand accounts host the protocol begins and polls on. |
 | `larkAccountsDomain` | `accounts.larksuite.com` | The Lark-brand accounts host a brand switch (`user_info.tenant_brand: 'lark'`) moves to, once. The configured pair also picks the brand for the launcher-host check and the open-platform API host (equal hosts read as Lark). |
-| `requestTimeoutMs` | 15000 | Timeout of every protocol / verify request. |
+| `requestTimeoutMs` | 15000 | Timeout of every protocol / verify request, delivered as the `timeout` config of `ctx.http`. |
 | `source` | `yootun-agent` | The `source` suffix of the verification link (`node-sdk/<source>`). |
 | `appName` | `{user} 的 yootun 助手` | Application-name preset of a create link; the landing page fills `{user}` with the scanning user's name. Carried on create links only — a repair link never renames the existing application. |
 | `appDesc` | 在飞书聊天中直接对话的企业智能体。 | Application-description preset of a create link. |

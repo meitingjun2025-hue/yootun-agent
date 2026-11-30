@@ -28,13 +28,13 @@ interface ScriptedAnswer {
 
 /** A transport recording calls and answering from a per-action script. */
 class ScriptedHttp {
-  readonly calls: { url: string; form: string }[] = []
+  readonly calls: { url: string; form: string; timeout?: number | undefined }[] = []
   begin: ScriptedAnswer = { status: 200, body: '{}' }
   polls: ScriptedAnswer[] = []
 
   readonly transport: SetupHttp = (async (url, config) => {
     const form = config.data.toString()
-    this.calls.push({ url, form })
+    this.calls.push({ url, form, timeout: config.timeout })
     const answer = form.includes('action=begin')
       ? this.begin
       : (this.polls.shift() ?? { status: 500, body: '{}' })
@@ -66,6 +66,7 @@ test('begin 请求表单字段与缺省值 golden', async () => {
   assert.equal(answer.expiresInSeconds, 600, 'expires_in falls back to the protocol default')
   assert.equal(answer.intervalSeconds, 5, 'interval falls back to the protocol default')
   assert.equal(http.calls[0]?.url, 'https://accounts.feishu.cn/oauth/v1/app/registration')
+  assert.equal(http.calls[0]?.timeout, 15_000, 'begin carries the timeout as the ctx.http config')
 })
 
 test('poll 请求按 device_code 组表单；HTTP 400 的响应体按动作解析', async () => {
@@ -83,6 +84,7 @@ test('poll 请求按 device_code 组表单；HTTP 400 的响应体按动作解�
   assert.deepEqual(await pollRegistration(http.transport, options), { kind: 'denied', code: 'access_denied' })
   assert.deepEqual(await pollRegistration(http.transport, options), { kind: 'denied', code: 'expired_token' })
   assert.equal(http.calls[0]?.form, 'action=poll&device_code=dev-9')
+  assert.equal(http.calls[0]?.timeout, 15_000, 'poll carries the timeout as the ctx.http config')
 })
 
 test('poll 成功答复携带凭据与可选 user_info；未知字段忽略', async () => {
@@ -129,6 +131,20 @@ test('非 JSON 体、缺字段与未知 error 都收敛为 protocol 违约，响
   await assert.rejects(
     beginRegistration(failing, { accountsDomain: 'accounts.feishu.cn', timeoutMs: 1_000 }),
     (error: unknown) => error instanceof SetupError && !error.message.includes('boom'),
+  )
+})
+
+test('超时故障（Http.Error 同形拒绝）收敛为 protocol 违约，超时原文不进错误消息', async () => {
+  const timingOut: SetupHttp = (async () => {
+    throw Object.assign(new Error('request timeout'), { name: 'HttpError', code: 'TIMEOUT' })
+  }) as SetupHttp
+  await assert.rejects(
+    beginRegistration(timingOut, { accountsDomain: 'accounts.feishu.cn', timeoutMs: 15_000 }),
+    (error: unknown) => error instanceof SetupError && error.kind === 'protocol' && !error.message.includes('request timeout'),
+  )
+  await assert.rejects(
+    pollRegistration(timingOut, { accountsDomain: 'accounts.feishu.cn', deviceCode: 'd', timeoutMs: 15_000 }),
+    (error: unknown) => error instanceof SetupError && error.kind === 'protocol' && !error.message.includes('request timeout'),
   )
 })
 

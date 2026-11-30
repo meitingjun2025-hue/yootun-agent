@@ -1,7 +1,8 @@
 /**
  * setup 路由用例（node --test，假 webServer 面 + 真实状态机）：GET 的能力表与
  * 快照（不含 secret）、未知平台 400、repair 的 appId 校验、体上限、同源信任
- * 判定与方法矩阵、verify 的成功 / 失败收敛、503。
+ * 判定与方法矩阵、verify 的成功 / 失败收敛、503、start / verify 内部故障 500
+ * 且 onInternalError 上报。
  * 运行：`pnpm --filter @yootun/dsh-im-feishu-setup test`。
  */
 import assert from 'node:assert/strict'
@@ -11,6 +12,7 @@ import {
   createImSetupCancelRouteHandler, createImSetupRouteHandler, createImSetupStartRouteHandler,
   createImSetupVerifyRouteHandler, wireVerifyAction,
   type SetupPlatformEntry,
+  type SetupVerifyAction,
 } from '../src/routes.ts'
 import type { SetupRouteRequest, SetupRouteResponse } from '../src/routes.ts'
 import type { SetupHttp } from '../src/protocol.ts'
@@ -205,4 +207,46 @@ test('卸载中 503', async () => {
   const source = { platforms: () => ROUTE_PLATFORMS, attempt: () => machine.status() }
   const get = createImSetupRouteHandler(() => 'http://127.0.0.1:3210', source, () => true)
   assert.equal((await call(get, request({ method: 'GET' }))).code, 503)
+})
+
+test('verify action 抛非 SetupError：500 internal_error 且 onInternalError 恰一次', async () => {
+  const internal: unknown[] = []
+  const exploding: SetupVerifyAction = {
+    verify: async () => { throw new Error('registry exploded') },
+  }
+  const handler = createImSetupVerifyRouteHandler(
+    () => 'http://127.0.0.1:3210', exploding, () => false,
+    (error) => { internal.push(error) },
+  )
+  const answer = await call(handler, request({ method: 'POST', body: { platform: 'lark', appId: 'cli_manual1', secret: 'sec-1' } }))
+  assert.equal(answer.code, 500)
+  assert.deepEqual(JSON.parse(answer.body), { status: 'error', reason: 'internal_error' })
+  assert.ok(!answer.body.includes('registry exploded'), 'the error text never enters the response')
+  assert.equal(internal.length, 1)
+  assert.ok(internal[0] instanceof Error)
+})
+
+test('start 路由内部故障（disposed 机器）：500 internal_error 且 onInternalError 恰一次', async () => {
+  const machine = new RegistrationMachine({
+    http: idleTransport(BEGIN_OK),
+    accountsDomain: 'accounts.feishu.cn',
+    larkAccountsDomain: 'accounts.larksuite.com',
+    requestTimeoutMs: 15_000,
+    source: 'yootun-agent',
+    addons: { preset: false, scopes: { tenant: ['im:resource'] } },
+    domain: 'feishu',
+    onCredentials: async () => {},
+  })
+  machine.dispose()
+  const source = { platforms: () => ROUTE_PLATFORMS, attempt: () => machine.status() }
+  const internal: unknown[] = []
+  const start = createImSetupStartRouteHandler(
+    () => 'http://127.0.0.1:3210', machine, source, () => false,
+    (error) => { internal.push(error) },
+  )
+  const answer = await call(start, request({ method: 'POST', body: { platform: 'lark', mode: 'create' } }))
+  assert.equal(answer.code, 500)
+  assert.deepEqual(JSON.parse(answer.body), { status: 'error', reason: 'internal_error' })
+  assert.equal(internal.length, 1)
+  assert.ok(internal[0] instanceof Error)
 })
