@@ -1,0 +1,14 @@
+[
+  {
+    "msgtype": "template_card",
+    "template_card": {
+      "card_type": "button_interaction",
+      "main_title": {
+        "title": "Name: apple Qty: 3 Name: b",
+        "desc": "anana Qty: 7 second paragraph"
+      },
+      "button_list": [],
+      "task_id": "<task_id>"
+    }
+  }
+]

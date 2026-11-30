@@ -1,0 +1,55 @@
+[
+  {
+    "type": "message",
+    "id": "msg_unknown",
+    "timestamp": 1764400000000,
+    "message": {
+      "id": "msg_unknown",
+      "chat": {
+        "id": "user:zhang_san",
+        "type": "direct"
+      },
+      "sender": {
+        "id": "zhang_san"
+      },
+      "content": {
+        "type": "message",
+        "attrs": {},
+        "children": [
+          {
+            "type": "text",
+            "attrs": {
+              "content": "[不支持的消息类型 link]"
+            },
+            "children": []
+          }
+        ]
+      },
+      "mentions": {
+        "self": false,
+        "all": false,
+        "users": []
+      },
+      "time": 1764400000000,
+      "referrer": {
+        "v": 1,
+        "kind": "message",
+        "reqId": "req-unknown",
+        "chatType": "single",
+        "chatId": "zhang_san",
+        "userid": "zhang_san",
+        "msgid": "msg_unknown",
+        "at": 1764400000000
+      },
+      "raw": {
+        "msgid": "msg_unknown",
+        "aibotid": "aibot_demo",
+        "chattype": "single",
+        "from": {
+          "userid": "zhang_san"
+        },
+        "msgtype": "link"
+      }
+    }
+  }
+]

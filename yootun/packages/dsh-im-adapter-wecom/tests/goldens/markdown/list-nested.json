@@ -1,0 +1,8 @@
+[
+  {
+    "msgtype": "markdown",
+    "markdown": {
+      "content": "- parent item\n  - child item\n  - second child"
+    }
+  }
+]

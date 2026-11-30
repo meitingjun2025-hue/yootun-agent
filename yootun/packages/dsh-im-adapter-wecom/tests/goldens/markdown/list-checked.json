@@ -1,0 +1,8 @@
+[
+  {
+    "msgtype": "markdown",
+    "markdown": {
+      "content": "- [x] done task\n- [ ] open task"
+    }
+  }
+]

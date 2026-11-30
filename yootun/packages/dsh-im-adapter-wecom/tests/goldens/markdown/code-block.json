@@ -1,0 +1,8 @@
+[
+  {
+    "msgtype": "markdown",
+    "markdown": {
+      "content": "```ts\nconst answer = 42\nconsole.log(answer)\n```"
+    }
+  }
+]

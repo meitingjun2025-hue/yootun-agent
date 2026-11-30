@@ -1,0 +1,59 @@
+[
+  {
+    "type": "message",
+    "id": "msg_text_single",
+    "timestamp": 1764400000000,
+    "message": {
+      "id": "msg_text_single",
+      "chat": {
+        "id": "user:zhang_san",
+        "type": "direct"
+      },
+      "sender": {
+        "id": "zhang_san"
+      },
+      "content": {
+        "type": "message",
+        "attrs": {},
+        "children": [
+          {
+            "type": "text",
+            "attrs": {
+              "content": "你好，机器人"
+            },
+            "children": []
+          }
+        ]
+      },
+      "mentions": {
+        "self": false,
+        "all": false,
+        "users": []
+      },
+      "time": 1764400000000,
+      "referrer": {
+        "v": 1,
+        "kind": "message",
+        "reqId": "req-text-single",
+        "chatType": "single",
+        "chatId": "zhang_san",
+        "userid": "zhang_san",
+        "msgid": "msg_text_single",
+        "at": 1764400000000
+      },
+      "raw": {
+        "msgid": "msg_text_single",
+        "aibotid": "aibot_demo",
+        "chattype": "single",
+        "from": {
+          "userid": "zhang_san"
+        },
+        "msgtype": "text",
+        "text": {
+          "content": "你好，机器人"
+        },
+        "create_time": 1764400000
+      }
+    }
+  }
+]

@@ -49,6 +49,10 @@ export class FakeWecomPlatform extends EventTarget {
   subscribeError: { errcode: number; errmsg: string } | undefined
   /** Set by {@link withholdSubscribe}: `aibot_subscribe` frames get no receipt at all. */
   holdSubscribe = false
+  /** Set by {@link setRespondError}: the next receipt of one command fails with this errcode / errmsg. */
+  respondError: { cmd: string; errcode: number; errmsg: string } | undefined
+  /** Open upload sessions (`upload_id → 分片数`), so chunk steps can be validated against init. */
+  readonly uploads = new Map<string, { chunks: number }>()
   mediaCount = 0
   closed = false
 
@@ -74,7 +78,9 @@ export class FakeWecomPlatform extends EventTarget {
     const cmd = typeof frame.cmd === 'string' ? frame.cmd : ''
     const reqId = typeof frame.headers?.req_id === 'string' ? frame.headers.req_id : ''
     this.commands.push({ cmd, reqId, body: frame.body })
-    if (cmd.startsWith('aibot_')) {
+    // 订阅、心跳与所有 aibot_* 命令都有回执；心跳回执是 pong 丢失判定的输入，
+    // 上传三步的回执带协议应答体（upload_id / media_id）。
+    if (cmd === 'ping' || cmd.startsWith('aibot_')) {
       if (cmd === 'aibot_subscribe') {
         if (this.holdSubscribe) return
         const error = this.subscribeError
@@ -85,8 +91,41 @@ export class FakeWecomPlatform extends EventTarget {
         })
         return
       }
-      this.push({ headers: { req_id: reqId }, errcode: 0, errmsg: 'ok' })
+      const error = this.respondError?.cmd === cmd ? this.respondError : undefined
+      if (error) this.respondError = undefined
+      const body = this.uploadAnswerOf(cmd, frame.body)
+      this.push({
+        headers: { req_id: reqId },
+        ...body !== undefined ? { body } : {},
+        errcode: error?.errcode ?? 0,
+        errmsg: error?.errmsg ?? 'ok',
+      })
     }
+  }
+
+  /**
+   * The protocol answer body of one upload command: `init` opens a session and
+   * answers `upload_id`, `finish` merges it and answers `media_id`; the chunk
+   * step and every non-upload command answer without a body.
+   * @param cmd - the command of the frame.
+   * @param body - the frame body.
+   * @returns the answer body, or `undefined` for none.
+   */
+  private uploadAnswerOf(cmd: string, body: unknown): Record<string, unknown> | undefined {
+    if (cmd === 'aibot_upload_media_init') {
+      const uploadId = `upload-${this.mediaCount + 1}-${this.commands.length}`
+      this.uploads.set(uploadId, { chunks: (body as { total_chunks?: number }).total_chunks ?? 0 })
+      return { upload_id: uploadId }
+    }
+    if (cmd === 'aibot_upload_media_finish') {
+      const uploadId = (body as { upload_id?: string }).upload_id ?? ''
+      const session = this.uploads.get(uploadId)
+      this.uploads.delete(uploadId)
+      this.mediaCount += 1
+      void session
+      return { type: 'file', media_id: `MEDIA_${this.mediaCount}`, created_at: Math.floor(Date.now() / 1000) }
+    }
+    return undefined
   }
 
   /**
@@ -124,6 +163,17 @@ export class FakeWecomPlatform extends EventTarget {
    */
   setSubscribeError(errcode: number, errmsg: string): void {
     this.subscribeError = { errcode, errmsg }
+  }
+
+  /**
+   * Fail the next receipt of one command with an arbitrary platform fault
+   * (`846608` stream expiry, `45009` rate limit, an expired `req_id`, …).
+   * @param cmd - the command whose next receipt fails.
+   * @param errcode - the platform errcode to answer with.
+   * @param errmsg - the platform message to answer with.
+   */
+  setRespondError(cmd: string, errcode: number, errmsg: string): void {
+    this.respondError = { cmd, errcode, errmsg }
   }
 
   /**

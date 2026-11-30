@@ -1,0 +1,8 @@
+[
+  {
+    "msgtype": "markdown",
+    "markdown": {
+      "content": "see [the documentation](https://example.com/docs) for details"
+    }
+  }
+]

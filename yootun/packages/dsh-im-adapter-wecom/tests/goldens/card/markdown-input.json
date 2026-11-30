@@ -1,0 +1,14 @@
+[
+  {
+    "msgtype": "template_card",
+    "template_card": {
+      "card_type": "button_interaction",
+      "main_title": {
+        "title": "bold text • item one • ite",
+        "desc": "m two const x = 1"
+      },
+      "button_list": [],
+      "task_id": "<task_id>"
+    }
+  }
+]

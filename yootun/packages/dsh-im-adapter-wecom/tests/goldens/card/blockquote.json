@@ -1,0 +1,14 @@
+[
+  {
+    "msgtype": "template_card",
+    "template_card": {
+      "card_type": "button_interaction",
+      "main_title": {
+        "title": "> quoted line > second quo",
+        "desc": "ted line > > deeper quote"
+      },
+      "button_list": [],
+      "task_id": "<task_id>"
+    }
+  }
+]

@@ -1,0 +1,17 @@
+{
+  "cmd": "aibot_msg_callback",
+  "headers": { "req_id": "req-mixed" },
+  "body": {
+    "msgid": "msg_mixed",
+    "aibotid": "aibot_demo",
+    "chattype": "single",
+    "from": { "userid": "zhang_san" },
+    "msgtype": "mixed",
+    "mixed": {
+      "msg_item": [
+        { "msgtype": "text", "text": { "content": "看这张图：" } },
+        { "msgtype": "image", "image": { "url": "https://openws.work.weixin.qq.com/wwmedia/mixed-1", "aeskey": "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbg==" } }
+      ]
+    }
+  }
+}

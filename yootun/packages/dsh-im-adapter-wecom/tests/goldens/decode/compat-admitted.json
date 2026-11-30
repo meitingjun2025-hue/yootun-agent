@@ -1,0 +1,61 @@
+[
+  {
+    "type": "message",
+    "id": "msg_compat",
+    "timestamp": 1764400000000,
+    "message": {
+      "id": "msg_compat",
+      "chat": {
+        "id": "user:ai_bridge",
+        "type": "direct"
+      },
+      "sender": {
+        "id": "ai_bridge"
+      },
+      "content": {
+        "type": "message",
+        "attrs": {},
+        "children": [
+          {
+            "type": "text",
+            "attrs": {
+              "content": "来自智能助理的转述"
+            },
+            "children": []
+          }
+        ]
+      },
+      "mentions": {
+        "self": false,
+        "all": false,
+        "users": []
+      },
+      "time": 1764400000000,
+      "referrer": {
+        "v": 1,
+        "kind": "message",
+        "reqId": "req-compat",
+        "chatType": "single",
+        "chatId": "ai_bridge",
+        "userid": "ai_bridge",
+        "msgid": "msg_compat",
+        "at": 1764400000000
+      },
+      "raw": {
+        "msgid": "msg_compat",
+        "aibotid": "aibot_demo",
+        "chattype": "single",
+        "from": {
+          "userid": "ai_bridge"
+        },
+        "msgtype": "text",
+        "text": {
+          "content": "来自智能助理的转述"
+        },
+        "compat_info": {
+          "source": "ai_assistant"
+        }
+      }
+    }
+  }
+]

@@ -1,0 +1,8 @@
+[
+  {
+    "msgtype": "markdown",
+    "markdown": {
+      "content": "above the line\n\n---\n\nbelow the line"
+    }
+  }
+]

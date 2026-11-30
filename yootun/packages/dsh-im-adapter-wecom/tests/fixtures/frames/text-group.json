@@ -1,0 +1,14 @@
+{
+  "cmd": "aibot_msg_callback",
+  "headers": { "req_id": "req-text-group" },
+  "body": {
+    "msgid": "msg_text_group",
+    "aibotid": "aibot_demo",
+    "chattype": "group",
+    "chatid": "wrZZZZ1234",
+    "from": { "userid": "zhang_san" },
+    "msgtype": "text",
+    "text": { "content": "@Demo助手 今天的天气怎么样" },
+    "create_time": 1764400001
+  }
+}

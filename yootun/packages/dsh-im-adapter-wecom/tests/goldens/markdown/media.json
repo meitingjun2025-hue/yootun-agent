@@ -1,0 +1,20 @@
+[
+  {
+    "msgtype": "file",
+    "file": {
+      "media_id": "fake:fake:test:file:679dc6bc0bc9"
+    }
+  },
+  {
+    "msgtype": "file",
+    "file": {
+      "media_id": "fake:fake:test:file:336d52e2eddb"
+    }
+  },
+  {
+    "msgtype": "file",
+    "file": {
+      "media_id": "fake:fake:test:file:e4de5288fb5a"
+    }
+  }
+]

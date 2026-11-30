@@ -1,0 +1,13 @@
+{
+  "cmd": "aibot_msg_callback",
+  "headers": { "req_id": "req-compat" },
+  "body": {
+    "msgid": "msg_compat",
+    "aibotid": "aibot_demo",
+    "chattype": "single",
+    "from": { "userid": "ai_bridge" },
+    "msgtype": "text",
+    "text": { "content": "来自智能助理的转述" },
+    "compat_info": { "source": "ai_assistant" }
+  }
+}

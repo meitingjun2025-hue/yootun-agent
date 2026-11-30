@@ -1,0 +1,13 @@
+{
+  "cmd": "aibot_msg_callback",
+  "headers": { "req_id": "req-text-single" },
+  "body": {
+    "msgid": "msg_text_single",
+    "aibotid": "aibot_demo",
+    "chattype": "single",
+    "from": { "userid": "zhang_san" },
+    "msgtype": "text",
+    "text": { "content": "你好，机器人" },
+    "create_time": 1764400000
+  }
+}

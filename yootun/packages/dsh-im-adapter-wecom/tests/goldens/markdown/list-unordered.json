@@ -1,0 +1,8 @@
+[
+  {
+    "msgtype": "markdown",
+    "markdown": {
+      "content": "- first item\n- second item\n- third item"
+    }
+  }
+]

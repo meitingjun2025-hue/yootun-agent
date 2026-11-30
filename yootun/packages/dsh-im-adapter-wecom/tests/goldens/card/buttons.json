@@ -1,0 +1,20 @@
+[
+  {
+    "msgtype": "template_card",
+    "template_card": {
+      "card_type": "button_interaction",
+      "main_title": {
+        "title": "Open (https://example.com/",
+        "desc": "open) Compact /compact"
+      },
+      "button_list": [
+        {
+          "key": "btn-stop",
+          "text": "Stop",
+          "style": 2
+        }
+      ],
+      "task_id": "<task_id>"
+    }
+  }
+]
