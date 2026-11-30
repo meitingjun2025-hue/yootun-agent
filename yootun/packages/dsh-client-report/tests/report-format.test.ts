@@ -5,7 +5,7 @@
  * @module
  */
 import { describe, expect, it } from 'vitest'
-import { attemptId, formatCount, formatDateTime, formatPercent, shiftDay } from '../src/format.ts'
+import { attemptId, formatCount, formatDate, formatDateTime, formatPercent, shiftDay } from '../src/format.ts'
 import { REPORT_ERROR_CODES, REPORT_REASONS_EN, REPORT_REASONS_ZH, createReportTranslate, en, zh } from '../src/locales.ts'
 
 describe('P15 报表页格式化（抖音口径）', () => {
@@ -29,6 +29,15 @@ describe('P15 报表页格式化（抖音口径）', () => {
     expect(formatDateTime('')).toBe('—')
     expect(formatDateTime('2026-11-20T16:00:00Z')).toBe('2026-11-21 00:00')
     expect(formatDateTime('2026-11-20T15:59:00Z')).toBe('2026-11-20 23:59')
+  })
+
+  it('formatDate 固定上海时区只到日（UTC+8，不随宿主时区）；非法/缺失 —', () => {
+    expect(formatDate(null)).toBe('—')
+    expect(formatDate('')).toBe('—')
+    expect(formatDate('not-a-date')).toBe('—')
+    expect(formatDate('2026-11-20T15:59:59Z')).toBe('2026-11-20')
+    expect(formatDate('2026-11-20T16:00:00Z')).toBe('2026-11-21')
+    expect(formatDate('2026-11-24T10:00:00Z')).toBe('2026-11-24')
   })
 
   it('shiftDay：UTC 语义位移（月末/年末/闰年边界）', () => {

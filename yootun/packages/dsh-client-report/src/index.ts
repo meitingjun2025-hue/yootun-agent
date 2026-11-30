@@ -17,3 +17,4 @@ export {
   NS, zh, en, REPORT_REASONS_ZH, REPORT_REASONS_EN, REPORT_ERROR_CODES,
   type ReportLocaleKey, type ReportTranslate, type ReportErrorCode, type ReportReasonKey,
 } from './locales.ts'
+export { formatDate } from './format.ts'

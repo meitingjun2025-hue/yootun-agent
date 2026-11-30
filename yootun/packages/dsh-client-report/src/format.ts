@@ -58,6 +58,22 @@ export function formatDateTime(value: string | null): string {
 }
 
 /**
+ * ISO 时间 → 上海时区 `YYYY-MM-DD`（固定 UTC+8，不依赖宿主时区）；非法/缺失
+ * 返回「—」。只到日的展示（如「发布日期」）用本函数；精确到分钟的展示用
+ * {@linkcode formatDateTime}。
+ * @param value - ISO 8601 时间或 null。
+ * @returns 展示日期。
+ */
+export function formatDate(value: string | null): string {
+  if (typeof value !== 'string' || value.trim() === '') return EMPTY
+  const ms = Date.parse(value.trim())
+  if (!Number.isFinite(ms)) return EMPTY
+  const shifted = new Date(ms + 8 * 3_600_000)
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${shifted.getUTCFullYear()}-${pad(shifted.getUTCMonth() + 1)}-${pad(shifted.getUTCDate())}`
+}
+
+/**
  * 日期文本位移（UTC 语义解析，规避本地时区偏移）。
  * @param dayText - YYYY-MM-DD。
  * @param deltaDays - 位移天数。
