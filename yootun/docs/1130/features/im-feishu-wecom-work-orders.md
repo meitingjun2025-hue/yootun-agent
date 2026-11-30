@@ -101,6 +101,8 @@ M3 契约细则（实施以此为准，偏离写进交付报告）：
 
 范围：`yootun/docs/upstream-sync.md` 新增「IM 附录」（升级清单九步 + 官方企微适配器切换手册）；切换演练测试：用 chat id 方案不同的占位「官方适配器」替换 `im-wecom` 模块跑同一套组合测试，`remapChatKeys` 迁移 bindings 后业务插件零改动通过；实施单第 4 节状态回填、第 5 节验收清单（5.1 自动验收、5.2 真机验收步骤与预期、5.3 本地联调记录）全部填写；最终统一测试：六个包 `build` / `test`、`pnpm --filter @yootun/dsh-bundle-yootun test`、`pnpm run build:check`、M0 列出的仓库级门禁、对账命令。
 
+M2 遗留加固（随 M5 落地并配用例）：`WecomWsClient.drain()` 与 `stop()` 的生命周期竞态。`stop()` 清空队列并复位 `draining` 时不等待在途 `admit()`；恢复后按位置 `shift()` 可能挤掉同一实例新连接推入的帧，失败分支还会在 `stop()` 之后重新武装重试定时器。当前生命周期里该路径几乎不可达（`bot.start()` 有 `isActive` 守卫、普通重连不经 `stop()`），但 M3 设置页引入显式重连后窗口变宽。修法：`stop()` 递增 epoch，drain 循环与 `admit()` 的每次队列变更前校验 epoch，过期循环直接退出且不武装定时器；`drain()` 交 `track()`，让 core 的 `stop()` 等待在途 admission（对照官方 `adapter-lark` 对 `receiveFrame` 的 `track()`）。用例：在途 admission 期间 `stop()` 后再 `start()` 推入新帧，断言新帧恰好被处理一次、无重复、`stop()` 后无遗留定时器。
+
 文档：`upstream-sync.md` IM 附录；`@yootun/dsh-bundle-yootun` README 完整行清单与配置样例；全部包 README 复核为当前状态。
 
 完成定义：全部命令通过；实施单 5.1 全部勾选；5.2 真机清单交用户执行；交付报告附统一测试输出摘要。

@@ -275,7 +275,7 @@ export interface WecomConfig {
 | `errors.test.ts` | 错误表每行 + 原句保留 |
 | `send.test.ts` | 被动/主动选择、24 小时降级、按会话串行、令牌桶（第 31 次排队、超时 rate-limit）、gate 空闲回收、`not-found` 后主动重试一次 |
 | `stream.test.ts` | 假时钟：`until` 后不再刷新；终态后不可变；`846608` → `limit` → core resend 路径（`deletePart` 续接提示 + 新消息）；无 referrer 时 `streamDriver` 为 `undefined` |
-| `ws.test.ts` | 订阅成功/失败（`fatal` 不重连）、心跳与 pong 丢失、`disconnected_event` → 5 分钟内无重连且状态 OFFLINE、背压不关连接、命令回执关联与超时、receive 失败保留帧重试成功、毒帧达 `maxIntakeRetries` 后丢弃且连接保持 |
+| `ws-lifecycle.test.ts` / `ws-intake.test.ts` | 订阅成功/失败（`fatal` 不重连）、心跳与 pong 丢失、`disconnected_event` → 5 分钟内无重连且状态 OFFLINE、背压不关连接、命令回执关联与超时；receive 失败保留帧重试成功、毒帧达 `maxIntakeRetries` 后丢弃且连接保持 |
 | `markdown.test.ts` / `card.test.ts` | goldens：每类元素、转义、表格、代码块、图片部件、按钮卡片 |
 | `prepare.test.ts` | 大小校验、三步上传帧序列、解密（含 32 字节填充）、TTL 过期 404 |
 | `conformance.test.ts` | `runConformance` + `renderCorpus` + `streamingScripts()` 全绿；`card` 模式下正文按截断进入 title / desc 的 20 个语料案不做文本守恒检查（结构性不适用），skip 清单写死在测试文件 |
