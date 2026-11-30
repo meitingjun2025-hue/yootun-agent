@@ -69,6 +69,15 @@ M0 验收留给 M2 的两项：① `ws.ts` 的 intake 重试定时器要单例�
 
 sources 动态化（设计规格第 8 节）：产品 patch 的 `im.sources` 改为通配来源 `yootun-all`（`bot: '*'`、`writable: true`、`store: 'addressed'`）；`dsh-im-bots` 注册规则提供者服务（每个启用的 bot 一条规则：`sources: ['yootun-all']`、composition 来自注册表/设置、`output: 'yootun-card'`），`dsh-im-router` 先问提供者再回退静态 `rules`，并补"提供者存在 / 缺席 / 变更后下一条消息即生效"三例。
 
+M3 契约细则（实施以此为准，偏离写进交付报告）：
+
+- 凭据：`secretRef = credentialRef('YOOTUN_IM_SECRET_' + platform.toUpperCase() + '_' + sha256(appId 或 botId).hex.slice(0, 12))`，经 `@deepseek-ai/dsh-credentials` 的 `set / resolve / unset / describe`；注册表只存 `secretRef`，GET 路由永不回传 secret。
+- 规则提供者：服务名 `yootunImRules`（`ctx.provide`），接口 `{ list(): RouterRule[] }`；`dsh-im-router` 每条消息先 `ctx.get('yootunImRules')`，存在则与其静态 `rules` 合并（提供者在前）后匹配，缺席时只看静态规则。`RouterRule` 类型从 `@yootun/dsh-im-router` 导出，提供者按该类型构造规则。
+- 每个启用 bot 一条规则：`{ id: 'bot:<botId 或 appId>', sources: ['yootun-all'], chats: [], users: [], scope: 'both', groupPolicy: 'mention', composition: 注册表的 composition（agentPreset / provider / model / cwd，可经写路由修改）， output: 'yootun-card', delivery: 'steer', sessionKey: 'conversation' }`；禁用的 bot 不出规则。
+- 路由（同源，经 `dsh-workbench-host-kit` 信任判定，随 `webServer` 可用性注册）：`GET /api/desktop/yootun/im/status` → `{ schemaVersion: 1, bots: [{ id, platform, label, enabled, state, reason?, lastErrorAt? }] }`，`state ∈ online | connecting | offline | displaced | fatal`；`POST /api/desktop/yootun/im/bots`（upsert，body `{ id?, platform, appId | botId, secret, label, enabled, composition }`，先写凭据再写注册表，注册表写失败回滚凭据）；`POST /api/desktop/yootun/im/bots/delete`（body `{ id }`，unset 凭据并移除记录）。请求体上限与错误码沿用 `dsh-managed-mcp` 状态路由的做法。
+- 设置页（`@yootun/dsh-client-ui-im`）：`settings.section` 挂载方式照 `yootun/packages/dsh-client-ui-access/src/client/index.ts`；绑定表单提交到上述写路由；状态轮询 5 秒；文案全部走 `locales.ts` 字典（zh / en），`pnpm run verify-client-ui-i18n` 通过。
+- 组合测试：`im-composition.test.ts` 增加"bots 行启动后注册表里的 bot 被动态挂载、规则提供者被路由消费"一例（用假 credentials 服务与假 webServer）。
+
 文档：更新两个包的 README、实施单第 2 节状态路由响应字段与 `bots.json` 结构（以最终实现为准）、设置页文案清单。
 
 完成定义：两个包 `build` / `test` 通过；`pnpm --filter @yootun/dsh-client-ui-im test` 通过；`pnpm run verify-client-ui-i18n`（命令名以根 `package.json` 为准）通过；仓库级门禁通过。
