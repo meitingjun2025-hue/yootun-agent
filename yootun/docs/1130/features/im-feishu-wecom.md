@@ -1,0 +1,115 @@
+
+# 飞书 + 企业微信接入 实施单
+
+状态：执行中（M0 待验收）｜ 创建：2026-11-30 ｜ 分支：`feat/yootun-im-feishu-wecom`（基于 `main`）｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+
+来源：2026-11-30 用户决定把飞书与企业微信（智能机器人）接入 yootun-agent。调研结论、路线决策与完整方案经用户确认（路线 A，M0–M5 全部接入后统一测试，不分阶段上线）；设计规格见 [im-feishu-wecom-design.md](im-feishu-wecom-design.md)，阶段工单见 [im-feishu-wecom-work-orders.md](im-feishu-wecom-work-orders.md)。实施由 Claude Code 智能体按工单执行，每阶段由验收人核对完成定义后进入下一阶段。
+
+## 1. 范围
+
+做：
+
+- 飞书：复用官方 `@deepseek-ai/dsh-im-bundle`（`adapter-lark`），yootun 只写路由、渲染、监管、设置页。
+- 企业微信智能机器人：新写 Satori 适配器 `@yootun/cordis-plugin-im-adapter-wecom`，实现方式对照官方 `adapter-lark`；直接实现长连接协议，不引入 `@wecom/aibot-node-sdk`（core `WsClientBase` 已承担连接、重连与状态，SDK 的连接管理与之冲突；协议为 JSON 帧，加解密与分片上传由 `node:crypto` 与适配器自有模块实现）。
+- 门面库 `@yootun/dsh-im-kit`（能力探测、门面、键别名迁移）；业务插件 `@yootun/dsh-im-router`、`@yootun/dsh-im-output-card`、`@yootun/dsh-im-bots`、`@yootun/dsh-client-ui-im`；M4 的 `@yootun/dsh-im-feishu-setup`（可行性核对通过时）。
+- 组合接线：`@yootun/dsh-bundle-yootun` patch 增量；官方目录唯一内联改动 #12（`DESKTOP_BUNDLES` 追加官方 `im-bundle`，含打包闭包核对）。
+- 内核升级兼容：升级清单写入 `upstream-sync.md` IM 附录；官方企微适配器出现时的切换手册与 `remapChatKeys` 演练。
+
+不做：
+
+- 不采用 `@xmanrui/dsh-im` 作运行时依赖；不复制其 bridge。
+- 不改 `vendor/**`；不在 `packages/**` 新增或修改文件（#12 登记的 `apps/desktop` 文件除外）。
+- 不做 live CoT、飞书原生 Slash 面板、语音 ASR/TTS、IM 内审批按钮、聊天内切换模型/工作区菜单。
+- 不做服务端 headless 常驻部署（桌面关闭即 IM 停止，另立工作项）。
+
+## 2. 契约增量
+
+MCP 工具、tools.dofe.ai 契约：无变化。本单新增的是 yootun 自有面：
+
+| 面 | 名称 | 内容 |
+|---|---|---|
+| Host 路由 | `GET /api/desktop/yootun/im/status` | 机器人列表与状态（id、platform、label、state、reason），同源只读 |
+| 配置 | `@yootun/dsh-im-router` Config | 设计规格 7.1 |
+| 配置 | `@yootun/dsh-im-output-card` Config | 设计规格 7.2 |
+| 配置 | `@yootun/cordis-plugin-im-adapter-wecom` Config | 设计规格 5.2 |
+| 持久化 | `$DSH_HOME/yootun/im/bots.json` | `schemaVersion: 1`，只存 `secretRef` |
+| 身份约定 | bot id / chat id | 设计规格第 3 节；切换手册见 2.3 |
+
+### 2.1 平台约束（企业微信长连接，官方 2026-10-10 版）
+
+单连接（新踢旧）、订阅频控、30 秒心跳、回复窗 24 小时、每会话 30 条/分钟 1000 条/小时、流式窗 10 分钟、markdown ≤ 20480 字节、媒体 URL 5 分钟、欢迎语与卡片更新 5 秒、上传分片 ≤ 512KB 共 ≤ 100 片。详见设计规格 4.4。
+
+### 2.2 官方飞书适配器能力边界
+
+官方 `adapter-lark` 覆盖长连接、入站全部消息类型、`card` / `post` 两模式、卡片 `PATCH` 原地流式、按钮与表单回调、提及、线程、媒体、成员、reactions、错误分类与 conformance；不含扫码建应用、live CoT、过程呈现模式切换、原生 Slash 面板、语音、聊天内切换模型、多机器人管理 UI。前者由 M4 补齐接入体验，其余列为不做。
+
+### 2.3 官方企微适配器出现时的切换手册
+
+| 场景 | 工作量 | 步骤 |
+|---|---|---|
+| 官方 ID 约定一致 | 半天 | patch 换行；`im.sources[].bot` 与路由规则改官方 bot id；跑 `vendor/im/*/tests`、`packages/experimental/im*` 测试、yootun 组合测试；真机冒烟 |
+| 官方 ID 约定不一致 | 1 天 | 上面 + `remapChatKeys({ from: wecomKeyScheme, to: <官方方案> })`；旧消息引用回复退化为普通回复，历史不丢 |
+| 本适配器被上游合入 | 零 | 删自研包，vendor 同步带入 |
+
+切换时只替换适配器层；业务插件只依赖 `dsh-im-kit`，由 `platform-neutral.test.ts` 保证。
+
+## 3. 影响面
+
+| 仓 | 位置 | 改动 | 必改 | 依据 |
+|---|---|---|---|---|
+| tools.dofe.ai | — | 无 | 否 | 契约不变 |
+| docker-helm.dofe.ai | — | 无 | 否 | 无新路由 / 队列 / env / URL |
+| yootun-agent | `yootun/packages/dsh-im-kit` | 门面库 | 是 | 设计规格第 6 节 |
+| yootun-agent | `yootun/packages/dsh-im-adapter-wecom` | 企微适配器 | 是 | 设计规格第 5 节 |
+| yootun-agent | `yootun/plugins/dsh-im-router`、`dsh-im-output-card`、`dsh-im-bots`、`dsh-client-ui-im`、（M4）`dsh-im-feishu-setup` | 业务插件 | 是 | 设计规格第 7 节 |
+| yootun-agent | `yootun/packages/dsh-bundle-yootun/{cordis.patch.yml,package.json,tests/im-composition.test.ts}` | 组合接线与组合测试 | 是 | 设计规格第 8 节 |
+| yootun-agent | `apps/desktop/src/project-manager.ts`（及打包闭包核对所需文件） | 内联改动 #12 | 是 | 设计规格第 8 节 |
+| yootun-agent | `yootun/docs/inline-changes.md`、`yootun/docs/upstream-sync.md` | 登记 #12；IM 附录 | 是 | 仓规 |
+| yootun-agent | `.agents/notes/proposed/architecture/` | 路线决策 Agent Note | 是 | M0 |
+| yootun-agent | [1130 索引](../00-overview.md) | 登记本单 | 是 | 当天建单 |
+
+## 4. 状态回填
+
+| 节点 | 日期 | 分支 | 备注 |
+|---|---|---|---|
+| 方案与工单 | 2026-11-30 | `feat/yootun-im-feishu-wecom` | 本单、设计规格、阶段工单 |
+| M0 脚手架与门禁基线 | | | 待验收 |
+| M1 飞书最小闭环 | | | 待验收 |
+| M2 企业微信适配器 | | | 待验收 |
+| M3 产品化 | | | 待验收 |
+| M4 飞书接入体验 | | | 待验收 |
+| M5 兼容门禁与统一测试 | | | 待验收 |
+| 合入 `main` | | | 统一测试通过且真机验收后，推送经用户确认 |
+| 发版 | | | 待填 |
+
+## 5. 验收
+
+### 5.1 自动验收（验收人执行，每阶段按工单「完成定义」核对）
+
+- [ ] M0：六个包 `build` / `test`；仓库级门禁；#12 对账；Agent Note 存在。
+- [ ] M1：路由与渲染器用例；`im-composition.test.ts` 飞书用例；门禁。
+- [ ] M2：适配器全部用例与 conformance 无跳过；组合测试企微用例；门禁。
+- [ ] M3：bots 与设置页用例；i18n 门禁；门禁。
+- [ ] M4：可行性结论；`dsh-im-feishu-setup` 用例；门禁。
+- [ ] M5：统一测试全部命令；切换演练；本单 5.3 填写。
+
+### 5.2 真机验收（用户执行，统一测试通过后）
+
+| # | 步骤 | 预期 |
+|---|---|---|
+| S1 | 设置 → 消息渠道：绑定飞书 App ID / Secret | 状态灯由灰变绿；开放平台应用需已开长连接、订阅 `im.message.receive_v1`、开通权限并发布 |
+| S2 | 飞书单聊发「你好」 | 先出现「正在处理…」卡片，随后原地更新为回答 |
+| S3 | 飞书群 @机器人 提问 | 同上；未 @ 的群消息不触发 |
+| S4 | 飞书发 `/stop`、`/new`、`/status`、`/help` | 分别停止当前轮次、重置会话、显示状态、列出命令 |
+| S5 | 设置 → 消息渠道：绑定企微 Bot ID / Secret | 状态灯变绿；企微管理后台需开启 API 模式并选择长连接 |
+| S6 | 企微单聊发文本、语音、图片、文件 | 文本与语音转写进入会话；图片与文件作为附件可被模型读取 |
+| S7 | 企微群 @机器人 提问 | 流式卡先占位后更新为回答 |
+| S8 | 让一轮回答持续超过 9 分钟 | 旧卡定格，终态以新消息送达，无 `846608` 丢失 |
+| S9 | 第二台设备用同一 Bot Secret 启动 | 第一台收到 displaced 告警并在 5 分钟后才重连；设置页红灯 |
+| S10 | 断网 30 秒再恢复 | 自动重连，期间发送的消息在恢复后被处理且不重复 |
+| S11 | 同一会话 1 分钟内触发超过 30 条回复 | 多余回复排队而非报错丢失 |
+| S12 | 关闭桌面应用再打开 | 会话与历史恢复；未完成的流式卡由平台自动结束 |
+
+### 5.3 本地联调记录
+
+待 M5 填写。

@@ -1,0 +1,416 @@
+
+# 飞书 + 企业微信接入 设计规格
+
+状态：定稿（2026-11-30）｜ 适用分支：`feat/yootun-im-feishu-wecom`（基于 `main`）｜ 上游实施单：[im-feishu-wecom.md](im-feishu-wecom.md) ｜ 阶段工单：[im-feishu-wecom-work-orders.md](im-feishu-wecom-work-orders.md)
+
+本文是实施智能体的唯一技术依据：路线、分层、包契约、企业微信长连接协议、适配器模块契约、业务插件契约、组合接线、编码红线、健壮性与安全要求、内核升级兼容与官方适配器切换手册。实施中遇到本文未覆盖的事实，以官方源码为准并在交付报告里列出偏差，不自行发明约定。
+
+## 1. 路线与分层
+
+路线 A：站在 DSH 0.2.3-alpha.3 原生 IM 框架之上接入。飞书零适配器代码复用官方 `@deepseek-ai/cordis-plugin-im-adapter-lark`；企业微信智能机器人新写 Satori 适配器，实现方式对照官方飞书适配器（`vendor/im/adapter-lark`）的内核结构；yootun 自有代码只写路由、渲染、监管、设置页四个业务插件与一个门面库。`@xmanrui/dsh-im` 不进入运行时依赖，只作协议参考（本地只读路径 `/home/ubuntu/repo/dsh-im`）。
+
+| 层 | 内容 | 变更频率 | 隔离手段 |
+|---|---|---|---|
+| L1 平台协议 | `@deepseek-ai/cordis-plugin-im-core` 的 `Adapter` / `Mode` / `Bot` / `Session` / `StreamDriver` / `PlatformError`，`@deepseek-ai/satori-element` | 低 | 只依赖 vendored 类型；conformance 与 goldens 锁行为 |
+| L2 IM 宿主 | `@deepseek-ai/dsh-im`：`ctx.im.*`、`im/message`、`im/activity`、`im/button`、`ImSessions`、`ImOutputRenderer` | 高（experimental） | `@yootun/dsh-im-kit` 门面 + 能力探测 + 真实组合契约测试 |
+| L3 DSH 核心 | `ctx.credentials`、`ctx.connection` / `ctx.webServer`、settings | 中 | 门面只暴露用到的少数方法 |
+| L4 profile 组合 | 官方 `im-bundle` 行、yootun bundle patch、`DESKTOP_BUNDLES` | 中 | 引用官方 bundle 不复制行；Loader 组合测试 |
+
+## 2. 包清单与依赖方向
+
+| 包 | 目录 | 职责 | 依赖 |
+|---|---|---|---|
+| `@yootun/dsh-im-kit` | `yootun/packages/dsh-im-kit` | `ctx.im` 薄门面、能力探测、键别名迁移、共享错误码 | peer `@deepseek-ai/dsh-im`、`@deepseek-ai/cordis`；dev `@deepseek-ai/dsh-storage-domain` |
+| `@yootun/cordis-plugin-im-adapter-wecom` | `yootun/packages/dsh-im-adapter-wecom` | 企业微信智能机器人 Satori 适配器 | peer `@deepseek-ai/cordis`、`@deepseek-ai/cordis-plugin-im-core`、`@deepseek-ai/cordis-plugin-http`、`@deepseek-ai/satori-element`；dep `@deepseek-ai/schemastery`、`@deepseek-ai/cordis-plugin-im-markdown` |
+| `@yootun/dsh-im-router` | `yootun/plugins/dsh-im-router` | `im/message` 路由：按规则投递到托管会话 | `dsh-im-kit` |
+| `@yootun/dsh-im-output-card` | `yootun/plugins/dsh-im-output-card` | `ImOutputRenderer`（id `yootun-card`） | `dsh-im-kit` |
+| `@yootun/dsh-im-bots` | `yootun/plugins/dsh-im-bots` | 机器人注册表、凭据解析、动态挂载适配器、状态路由 | `dsh-im-kit`、`dsh-workbench-host-kit`、官方两个适配器 |
+| `@yootun/dsh-client-ui-im` | `yootun/plugins/dsh-client-ui-im` | 设置页「消息渠道」 | client 入口、`dsh-im-kit` 类型 |
+
+依赖方向只能自上而下：业务插件 → `dsh-im-kit` → `@deepseek-ai/dsh-im`；业务插件不得 import 任何适配器包；适配器不得 import 任何 yootun 业务插件。workspace 依赖写法遵循仓规：yootun 包依赖官方包用 `workspace:*`，vendor 包用 `workspace:~`，`@deepseek-ai/cordis` 写在 `peerDependencies` 与 `devDependencies`。
+
+## 3. 身份、聊天键与 referrer 约定
+
+- 企业微信 bot id 固定 `wecom:<botId>`，`platform` 为 `wecom`，`adapter` 名为 `wecom`，`selfId` 为平台 `botId`（帧内 `aibotid`）。
+- 聊天 id：群聊 `group:<chatid>`，单聊 `user:<userid>`；`ChatRef.type` 分别为 `group` 与 `direct`。前缀保证 `sendPayload` 能无歧义决定主动推送的 `chat_type`（1 单聊 / 2 群聊）。该约定与官方 `adapter-qq` 的 `group:<openid>` / `user:<openid>` 同构，目的是未来官方企微适配器出现时零迁移或一键迁移。
+- `ImChatKey` 因此形如 `wecom:<botId>|group:<chatid>` 与 `wecom:<botId>|user:<userid>`。
+- 入站 `referrer` 是适配器私有 JSON，带版本号：`{ v: 1, kind: 'message' | 'card', reqId, chatType: 'single' | 'group', chatId, userid, msgid, at }`。出站只信任 `v === 1` 的 referrer；其他值视作无 referrer。
+- 出站被动回复（`aibot_respond_msg` / `aibot_respond_update_msg`）必须透传 referrer 里的 `reqId`；没有 referrer 或超过回复窗时走主动推送 `aibot_send_msg`。
+- 流式回复只能被动（需要回调 `req_id`）：`streamDriver` 在 `target.referrer` 缺失时返回 `undefined`，由 core 走缓冲终态策略。
+
+## 4. 企业微信长连接协议（适配器实现依据）
+
+来源：企业微信开放文档《智能机器人长连接》（2026-10-10 版，https://developer.work.weixin.qq.com/document/path/101463 ）与 dsh-im 参考实现。所有帧都是 JSON 文本，经同一条 WebSocket 双向传输；每个客户端请求带 `headers.req_id`，服务端响应用同一 `req_id` 回传并带 `errcode` / `errmsg`。
+
+### 4.1 连接
+
+- 地址 `wss://openws.work.weixin.qq.com`（私有化部署可配 `wsUrl`）。每个机器人同一时间只能保持一个有效长连接，新连接订阅成功后旧连接收到 `disconnected_event` 并被服务端断开。
+- 连接建立后发送订阅帧 `{"cmd":"aibot_subscribe","headers":{"req_id":"…"},"body":{"bot_id":"…","secret":"…"}}`，响应 `{"headers":{"req_id":"…"},"errcode":0,"errmsg":"ok"}`。订阅有频率保护：每次连接只订阅一次，鉴权失败不自动循环重连。
+- 心跳：每 30 秒发送 `{"cmd":"ping","headers":{"req_id":"…"}}`，响应同形。连续两个周期未收到 pong 视为连接失效，关闭 socket 让 core 重连。
+
+### 4.2 入站回调
+
+- 消息回调 `{"cmd":"aibot_msg_callback","headers":{"req_id":"…"},"body":{…}}`，`body` 字段：`msgid`（排重键）、`aibotid`、`chatid`（仅群聊）、`chattype`（`single` | `group`）、`from.userid`（可能为加密 id）、`msgtype`（`text` | `voice` | `mixed` | `image` | `file` | `video`）、按类型一组内容字段、可选 `quote`、可选 `compat_info.source`（`ai_assistant` | `channel`，表示非普通用户消息）、可选 `create_time`。
+- 事件回调 `{"cmd":"aibot_event_callback","headers":{"req_id":"…"},"body":{…}}`，`body.event.eventtype` ∈ `enter_chat` | `template_card_event` | `feedback_event` | `disconnected_event`。`template_card_event` 的字段在 `body.event.template_card_event`（旧示例为平铺在 `body.event`）：`task_id`、`event_key`、可选 `selected_items.selected_item[].{question_key, option_ids.option_id | option_ids[]}`。
+- 平台没有为回调定义应用层 ACK；`msgid` 是排重键。适配器按"平台可能重投"做幂等（宿主以 `<bot>|<msgid>` 为消息键），按"平台不重投"做不丢帧（intake 失败保留待处理帧重试，不关连接）。
+
+### 4.3 出站命令
+
+| 命令 | `headers.req_id` | `body` | 用途 |
+|---|---|---|---|
+| `aibot_respond_msg` | 回调的 `req_id` | `{"msgtype":"stream","stream":{"id","finish","content"}}` / `{"msgtype":"markdown","markdown":{"content"}}` / `{"msgtype":"template_card","template_card":{…}}` / `{"msgtype":"image","image":{"media_id"}}` / `{"msgtype":"file","file":{"media_id"}}` | 被动回复，回调后 24 小时内有效 |
+| `aibot_respond_welcome_msg` | `enter_chat` 事件的 `req_id` | `{"msgtype":"text","text":{"content"}}` 或 `template_card` | 欢迎语，事件后 5 秒内 |
+| `aibot_respond_update_msg` | `template_card_event` 的 `req_id` | `{"response_type":"update_template_card","template_card":{…}}` | 更新被点击的卡片，事件后 5 秒内 |
+| `aibot_send_msg` | 自生成 | `{"chatid","chat_type":1|2,"msgtype":"markdown"|"template_card", …}` | 主动推送，需用户先在会话中发过消息 |
+| `aibot_upload_media_init` | 自生成 | `{"type":"file"|"image"|"voice"|"video","filename","total_size","total_chunks","md5"?}` | 响应 `body.upload_id` |
+| `aibot_upload_media_chunk` | 自生成 | `{"upload_id","chunk_index","base64_data"}` | 分片 ≤ 512KB（Base64 前），索引从 0 起 |
+| `aibot_upload_media_finish` | 自生成 | `{"upload_id"}` | 响应 `body.{type, media_id, created_at}` |
+
+流式回复规则：同一回调的所有流式帧透传同一 `req_id`，`stream.id` 标识一条流式消息，`stream.content` 为全量替换；首帧起 10 分钟内必须 `finish=true`，超时后 errcode `846608`，之后的刷新与终态都被拒绝。
+
+### 4.4 平台限制常量
+
+| 限制 | 值 |
+|---|---|
+| 每会话频率（回复 + 主动推送） | 30 条/分钟，1000 条/小时 |
+| 回复窗 | 回调后 24 小时 |
+| 流式窗 | 首帧起 10 分钟 |
+| markdown 内容 | ≤ 20480 字节（UTF-8） |
+| 媒体下载 URL | 5 分钟有效；`aeskey` 每 URL 唯一 |
+| 媒体解密 | AES-256-CBC，key = aeskey 前 32 字节，IV = aeskey 前 16 字节，明文按 PKCS#7 填充至 32 字节的倍数（解密后手动去填充，Node 自动去填充只接受 16 字节块） |
+| 上传 | 分片 ≤ 512KB（Base64 前）、≤ 100 片、会话 30 分钟、素材 3 天有效、30 次/分钟 1000 次/小时；图片 ≤ 10MB（png/jpg/gif）、语音 ≤ 2MB（amr）、视频 ≤ 10MB（mp4）、文件 ≥ 5 字节 ≤ 20MB |
+| 欢迎语 / 卡片更新 | 事件后 5 秒内 |
+
+## 5. 适配器 `@yootun/cordis-plugin-im-adapter-wecom`
+
+### 5.1 目录
+
+```
+yootun/packages/dsh-im-adapter-wecom/
+├── package.json  tsconfig.json  tsdown.config.ts
+├── src/
+│   ├── index.ts        # 默认导出 WecomBot；再导出 config/errors/ws/decode/send/stream/prepare/modes
+│   ├── config.ts       # schemastery Config（5.2）
+│   ├── bot.ts          # WecomBot extends Adapter（5.3）
+│   ├── ws.ts           # WecomWsClient extends WsClientBase（5.4）
+│   ├── decode.ts       # 帧 → Session[]（5.5）
+│   ├── api.ts          # 出站命令封装与请求/响应关联、超时（5.6）
+│   ├── send.ts         # sendPayload / editPayload / deletePart、按会话串行队列与令牌桶（5.6）
+│   ├── stream.ts       # 流式驱动（5.7）
+│   ├── prepare.ts      # 上传、`satori:` 媒体路由与解密（5.9）
+│   ├── errors.ts       # 错误分类（5.10）
+│   ├── reqid.ts        # req_id / stream_id 生成
+│   └── modes/{index,markdown,card}.ts   # 两个模式（5.8）
+└── tests/
+    ├── support/fake-wecom-platform.ts   # 进程内假平台（5.11）
+    ├── support/wecom-crypto.ts          # 测试用 AES 加密
+    ├── *.test.ts                        # 5.11 清单
+    └── fixtures/frames/*.json  goldens/*.json
+```
+
+### 5.2 Config
+
+```ts
+export interface WecomConfig {
+  /** 平台 BotID；Satori bot id 'wecom:<botId>'，selfId 同值。 */
+  botId: string
+  /** 长连接专用 Secret，仅用于订阅；role('secret')。生产由 yootun-im-bots 从 credentials 注入。 */
+  secret: string
+  /** 长连接地址；默认 wss://openws.work.weixin.qq.com。 */
+  wsUrl: string
+  /** 允许非 wss:// 地址（私有化部署显式放开）。 */
+  allowInsecureWs: boolean
+  reply: {
+    /** 被动回复窗口（官方 24 小时），提前量吸收时钟与网络误差。默认 23 小时。 */
+    windowMs: number
+    /** 单条出站命令等待回执的超时。默认 30 秒。 */
+    timeoutMs: number
+  }
+  stream: {
+    enabled: boolean        // 默认 true
+    /** 距首帧多久后 core 停止中间刷新；官方 10 分钟硬关。默认 8.5 分钟。 */
+    rotateAfterMs: number
+    /** 声明给 core 的最小刷新间隔。默认 1500。 */
+    intervalMs: number
+  }
+  rate: {
+    perMinute: number       // 默认 30
+    perHour: number         // 默认 1000
+    /** 单会话排队上限，超出按 rate-limit 失败让 core 降级。默认 64。 */
+    maxQueued: number
+    /** 排队等待上限。默认 60 秒。 */
+    queueTimeoutMs: number
+  }
+  admit: {
+    /** 是否接纳 compat_info 来源（ai_assistant / channel）。默认 false。 */
+    compatSources: boolean
+    /** 进入会话欢迎语；省略不回复。 */
+    welcome?: string
+    /** 是否把 feedback_event 解码为 reaction 会话。默认 false。 */
+    feedback: boolean
+  }
+  cards: { buttons: boolean }   // 默认 true；false 时卡片按钮降级为文本
+  ws: {
+    retryTimes: number; retryInterval: number; retryLazy: number   // 同 core WsClientConfig
+    connectTimeoutMs: number     // 默认 20000
+    heartbeatMs: number          // 默认 30000
+    /** 收到 disconnected_event 后的重连退避。默认 5 分钟。 */
+    displacedBackoffMs: number
+    maxFrameBytes: number        // 默认 1 MiB
+    /** 已接收未完成 intake 的回调上限。默认 64。 */
+    maxPendingEvents: number
+  }
+}
+```
+
+所有可部署变化的量都是 Config 字段；平台常量（20480 字节、分片上限等）是源码常量。
+
+### 5.3 `bot.ts`：`WecomBot extends Adapter<WecomConfig, WecomModes>`
+
+构造：`super(ctx, config, { id: 'wecom:' + botId, platform: 'wecom', adapter: 'wecom' })`；`ctx.plugin(WsClient, this)` 安装长连接；定义内部媒体路由 `/messages/:msgid/resources/:index`（`prepare.ts`）。`static readonly Config = Config`。
+
+| Adapter 成员 | 实现 |
+|---|---|
+| `modes` | `{ markdown, card }`，`card` 懒构建 |
+| `modeOrder` | `['markdown', 'card']`：卡片只在内容带按钮时由降级计分选中 |
+| `upload(ref, scope, ctx)` | `prepare.ts`：校验大小与类型 → 三步上传 → `{ key: media_id, expiresAt: now + 3 天 }` |
+| `resourceScope()` | `botId`（素材按机器人隔离） |
+| `idempotentSend()` | `false`（平台去重未证实） |
+| `sendPayload(payload, target, ctx)` | `send.ts`：选被动/主动命令 → 会话串行队列 + 令牌桶 → 等回执 → `SentPart{ id, kind, time, referrer, raw }` |
+| `editPayload(part, payload, handle, signal)` | 流式卡部件：`aibot_respond_msg` 流式帧 `finish=false`；普通 markdown：`invalid`（平台不支持编辑）；模板卡片且 referrer 来自点击事件且未超 5 秒：`aibot_respond_update_msg` |
+| `deletePart(part, handle)` | 流式卡部件：`finish=true` 追加续接提示；其余：`not-found`（无撤回命令） |
+| `streamDriver(mode)` | `markdown` 且 `stream.enabled` 且 `target.referrer?.reqId` 存在：`stream.ts` 驱动；否则 `undefined` |
+| `classify(error)` | `errors.ts` |
+| `connect()` / `disconnect()` | 委托 `WsClient.start()` / `stop()` |
+| `decodeEvent(frame)` | `decode.ts` |
+| `getMessage` | 抛 `PlatformError('not-found')`（平台无读取命令） |
+| `members` | 返回 `{ data: [] }`（平台无成员命令） |
+
+### 5.4 `ws.ts`：`WecomWsClient extends WsClientBase<WecomBot>`
+
+对照 `vendor/im/adapter-lark/src/ws.ts`：core 的 `WsClientBase` 负责重连退避、状态与释放，本类只实现协议。
+
+- `prepare(signal)`：`ctx.http.ws(wsUrl)` 取 socket；`wsUrl` 非 `wss:` 且未 `allowInsecureWs` 时抛错。
+- `accept(socket, signal)`：发送订阅帧并等待 `errcode === 0`；启动心跳定时器；把每条入站文本帧交给 `receiveFrame`；`signal` 中止时清理。订阅回执非 0 → 抛 `PlatformError('fatal', …)`（core 置 OFFLINE 且不再重试）。
+- 入站帧处理顺序：命令回执交给 `api.ts` 的 pending 表；`disconnected_event` → `displaced`（置 `getActive()` 为 false 阻止 core 重连、`bot.offline(Status.OFFLINE, displacedError)`、`logger.error`、启动 `displacedBackoffMs` 定时器后清标志并 `start()`；dispose 时清定时器）；`aibot_msg_callback` / 其他 `aibot_event_callback` → 限幅入队（`pendingEvents >= maxPendingEvents` 时暂停解码并打 `warn`，不关连接）→ `decodeEvent` → 逐个 `await bot.receive(session)`；`enter_chat` 配置了 `welcome` 时在解码阶段直接发欢迎语不入 intake。
+- 出站命令统一经 `api.ts`：`request(cmd, body, reqId?)` 写入 socket、按 `req_id` 关联回执、`reply.timeoutMs` 超时抛 `retryable`。
+
+### 5.5 `decode.ts`
+
+| 帧 / 字段 | 处理 |
+|---|---|
+| `text` | `content = text.content`；群聊剥离前导 `@<名>`（正则 `^\s*@\S+(?:\s+|$)`）并置 `mentions.self = true` |
+| `voice` | `content = voice.content`，前缀 `[语音] ` |
+| `mixed` | `msg_item[]` 顺序拼接：`text` → 文本，`image` → `<img src="<内部 URL>">` |
+| `image` / `file` / `video` | `<img>` / `<file src name=filename>` / `<video>` 占位；`src` 为 `getInternalUrl('/messages/<msgid>/resources/<idx>')` |
+| `quote` | `message.quote = { id: quote.msgid ?? '', content: 文本预览 }` |
+| `compat_info` | `admit.compatSources` 为 false：记 `warn`、返回空数组；为 true：`session.event.raw` 保留来源，宿主按普通消息处理 |
+| `template_card_event` | `interaction/button` 会话：`button = { id: event_key, data: { taskId, selectedItems }, message: { id: task_id, chat }, user, chat, bot }`；`referrer = { v: 1, kind: 'card', reqId, … }`；不自动应答，由监听方在 5 秒内 `editPayload` |
+| `feedback_event` | `admit.feedback` 为 true → `reaction` 会话，否则忽略 |
+| 未知 `msgtype` / 缺必填字段 | `<text>[不支持的消息类型 <msgtype>]</text>`；`msgid` / `from.userid` 缺失时丢弃并 `warn` |
+
+每条消息会话：`{ type: 'message', id: msgid, timestamp: create_time ?? now, message: { id, chat: { id, type }, sender: { id: userid }, content, mentions: { self, all: false, users: [] }, time, quote?, referrer, raw: body } }`。
+
+### 5.6 `api.ts` 与 `send.ts`
+
+命令选择：`sendPayload` 读 `target.referrer`；`v === 1 && kind === 'message' && now - at < reply.windowMs` → `aibot_respond_msg`（透传 `reqId`），否则 `aibot_send_msg`（`chatid` 去 channel 前缀，`chat_type` 按前缀 1/2）。流式部件的 `open` 必须有 referrer，否则 `streamDriver` 已返回 `undefined`。
+
+每会话一把串行队列 + 一个令牌桶（`perMinute`、`perHour`），流式刷新与普通消息共用；预计等待超过 `queueTimeoutMs` 或队列长度超过 `maxQueued` 抛 `PlatformError('rate-limit', …)`。
+
+`sendPayload` 的 payload 由模式产出：`{ msgtype: 'markdown', markdown: { content } }`、`{ msgtype: 'image', image: { media_id } }`、`{ msgtype: 'file', file: { media_id } }`、`{ msgtype: 'template_card', template_card }`、`{ msgtype: 'stream', stream: { id, finish, content } }`。
+
+### 5.7 `stream.ts`
+
+自写驱动（core 的 `createEditDriver` 不带时间窗），结构对照 `createEditDriver`：
+
+| 成员 | 行为 |
+|---|---|
+| `strategy` | `'edit'`（全量替换） |
+| `open(first, payload, ctx)` | `streamId = reqid('stream')`；`sendPayload({ msgtype: 'stream', stream: { id, finish: false, content } }, target, …)`；返回 `MessageHandle{ parts: [part], createdAt, edits: 0, state: { openedAt, streamId, frame: referrer } }` |
+| `tick` | `now >= openedAt + rotateAfterMs` 时直接返回（不再刷新）；否则 `editPayload`（`finish=false`） |
+| `close` | `editPayload` 终态（`finish=true`）；平台拒绝（`limit`）时向上抛，由 core 走 recall-and-resend：`deletePart`（续接提示）→ 新消息 |
+| `budget(handle)` | `{ updatesLeft: 由令牌桶余量推算, until: openedAt + rotateAfterMs }` |
+
+终态不可变：`close` 成功后任何 `tick`/`editPayload` 直接返回。
+
+### 5.8 模式
+
+- `markdown`：元素注册表对照 `vendor/im/adapter-lark/src/modes/post.ts`（`text`、`br`、`p`、`b`、`i`、`s`、`code`、`a`、`at`、`h1`–`h6`、`ul`、`ol`、`li`、`blockquote`、`pre`、`hr`、`table`、`tr`、`th`、`td`、`img`、`file`、`audio`、`video`），方言按企业微信 markdown：标题、粗斜体、列表、引用、链接、分割线、代码、表格；行首元字符按需转义。`img` → 独立 `image` 部件（上传后 `media_id`），`file` → 独立 `file` 部件；`limits: { 'limit.payload.bytes': 20480, 'limit.stream.interval': stream.intervalMs }`；`check` 对 markdown 部件按字节校验。
+- `card`：`template_card`，`card_type` 为 `button_interaction`；声明 `button[type=action]`（`key` = 按钮 id、`text`、`style`）；正文进 `main_title.title`（≤ 36 字）与 `main_title.desc`（≤ 80 字，超出截断并在降级报告中体现）；`task_id` = 部件 id；`limits: { 'limit.buttons.row': 6 }`。实施时抓取官方《模板卡片》文档核对字段上限，无法核对则采用上述保守值并在交付报告注明。
+
+### 5.9 `prepare.ts`
+
+- `upload`：类型映射 `image` / `file` / `audio`→`voice` / `video`；大小校验为平台常量；`md5` 可选；分片 512KB；返回 `ResolvedResource`。
+- 内部路由 `/messages/:msgid/resources/:idx`：解码时在 bot 内存登记 `msgid → [{ url, aeskey, name }]`（TTL 5 分钟，与 URL 有效期一致）；路由处理时 `ctx.http.get(url, { responseType: 'arraybuffer', signal })` → AES-256-CBC 解密（手动去填充）→ 以 `Response` 返回字节与 `Content-Type`；超 TTL 或登记缺失返回 404。
+
+### 5.10 `errors.ts`
+
+| 条件 | `PlatformErrorKind` |
+|---|---|
+| errcode `846608` | `limit` |
+| errcode `45009` 或 errmsg 含频率限制语义 | `rate-limit` |
+| 主动推送到未互动会话、无权限 | `permission` |
+| 订阅鉴权失败 | `fatal` |
+| `req_id` 过期 / 不存在 | `not-found` |
+| 网络错误、超时、心跳丢失 | `retryable` |
+| 负载超限（20480 字节等） | `limit` |
+| 其余平台错误 | `invalid`，消息保留平台原句：`wecom <cmd> answered <errcode>: <errmsg>` |
+| 畸形帧 | `invalid` |
+
+### 5.11 测试清单（`node --test`，文件名 `tests/*.test.ts`）
+
+| 文件 | 覆盖 |
+|---|---|
+| `config.test.ts` | 默认值、越界拒绝、`wsUrl` 非 wss 且未放开时拒绝 |
+| `decode.test.ts` | 上表每行一例，goldens 放 `tests/goldens/decode/*.json`，帧放 `tests/fixtures/frames/*.json` |
+| `errors.test.ts` | 错误表每行 + 原句保留 |
+| `send.test.ts` | 被动/主动选择、24 小时降级、按会话串行、令牌桶（第 31 次排队、超时 rate-limit）、`not-found` 后主动重试一次 |
+| `stream.test.ts` | 假时钟：`until` 后不再刷新；终态后不可变；`846608` → `limit` → core resend 路径（`deletePart` 续接提示 + 新消息）；无 referrer 时 `streamDriver` 为 `undefined` |
+| `ws.test.ts` | 订阅成功/失败（`fatal` 不重连）、心跳与 pong 丢失、`disconnected_event` → 5 分钟内无重连且状态 OFFLINE、背压不关连接、命令回执关联与超时 |
+| `markdown.test.ts` / `card.test.ts` | goldens：每类元素、转义、表格、代码块、图片部件、按钮卡片 |
+| `prepare.test.ts` | 大小校验、三步上传帧序列、解密（含 32 字节填充）、TTL 过期 404 |
+| `conformance.test.ts` | `runConformance` + `renderCorpus` + `streamingScripts()` 全绿 |
+| `platform-neutral.test.ts` | 红线：`dsh-im-router`、`dsh-im-output-card`、`dsh-im-bots`、`dsh-client-ui-im` 的 `src/**` 不含 `wecom` / `lark` / `feishu` 字面量（配置与测试夹具除外） |
+
+假平台 `tests/support/fake-wecom-platform.ts` 是进程内对象：通过 `http/websocket` 瀑布流钩子向适配器交付一个 `EventTarget` 占位 socket；解析适配器发出的 JSON 帧，处理订阅、ping、回复、推送、上传三步，记录每条命令；`push(frame)` 注入回调，`close()` 模拟断线，`kick()` 推送 `disconnected_event` 后关闭；`media(buffer)` 产出 `{ url, aeskey }` 并登记密文，配合 `http/fetch` 钩子返回密文。`tests/support/wecom-crypto.ts` 提供测试用加密。
+
+## 6. 门面 `@yootun/dsh-im-kit`
+
+```ts
+export interface ImCaps { im: boolean; sessions: boolean; outputs: boolean; stream: boolean; buttons: boolean }
+export function probeIm(ctx: Context): ImCaps
+export class ImCompatError extends HarnessError { code = 'YOOTUN_IM_CAP_MISSING' }
+export const imKit: {
+  ensureConversation(ctx: Context, spec: ImSessionSpec): Promise<ImSessionRecord>
+  deliver(ctx: Context, target: SessionId | string, delivery: ImDelivery): Promise<void>
+  send(ctx: Context, chat: ImChatKey, content: Fragment, options?: ImSendOptions): Promise<ImSendResult>
+  stream(ctx: Context, chat: ImChatKey, options?: ImSendOptions & StreamOptions): Promise<MessageStream>
+  onMessage(ctx: Context, handler: (event: ImMessageEvent, next: () => Promise<ImOutcome>) => Promise<ImOutcome>): () => void
+  registerOutput(ctx: Context, renderer: ImOutputRenderer): () => void
+}
+export interface KeyScheme { bot: (remoteId: string) => string; chat: { group: (id: string) => string; direct: (id: string) => string } }
+export const wecomKeyScheme: KeyScheme   // bot: wecom:<id>, chat: group:<id> / user:<id>
+export async function remapChatKeys(ctx: Context, options: { from: KeyScheme; to: KeyScheme; dryRun?: boolean }): Promise<RemapReport>
+```
+
+`remapChatKeys` 只重写 `im_sessions` 表的 `bindings[].chat` 与 `meta`，并返回需要人工改写的 `im.sources` 清单；不改 `im_messages` 原文，不触碰 session 日志。`HarnessError` 来自 `@deepseek-ai/dsh-error`（实施时核对实际包名与导入路径）。
+
+## 7. 业务插件契约
+
+### 7.1 `@yootun/dsh-im-router`
+
+`inject = ['im']`；`ctx.on('im/message', …)` 常规顺序（在 `im-session-commands` 之后）。配置：
+
+```yaml
+fallback: ignore            # ignore | default-dispatch
+rules:
+  - id: default
+    sources: [lark-team, wecom-main]
+    chats: []
+    users: []
+    scope: both             # p2p | group | both
+    groupPolicy: mention    # mention | all
+    composition: { agentPreset: standard, provider: yootun, model: deepseek-v4-flash, cwd: /absolute/workspace }
+    output: yootun-card
+    delivery: steer         # steer | followup | inject
+    sessionKey: conversation # conversation | oneshot
+```
+
+流程：未命中（`!message.addressed` 且 `groupPolicy: mention`、来源/聊天/用户/范围不匹配）→ `next()`；命中 → `imKit.ensureConversation({ key: 'conversation:' + chat.key 或 'oneshot:' + message.key, owner: 'yootun-im-router', composition, bindings: [{ chat: chat.key, writable: source.writable, home: true }], output, ephemeral: sessionKey === 'oneshot', meta: { ruleId } })` → `event.deliver(sessionId, { mode: delivery, header: '<im-chat key="<chat.key>" source="<source.id>" type="<chat.type>" user="<sender.id>" />' })` → 返回 `{ kind: 'handled', by: 'yootun-im-router', sessions: [sessionId] }`。`composition` 引用失效由宿主 `ensure()` 抛错；路由捕获后用 `event.reply()` 回一条可读错误再重新抛出（fails loud）。规则 `id` 重复、`sources` 为空、`composition` 缺字段在 Config 加载期拒绝。
+
+### 7.2 `@yootun/dsh-im-output-card`
+
+`inject = ['im']`；`imKit.registerOutput(ctx, { id: 'yootun-card', begin })`。`begin(activity, io)`：`io.stream({ quote: activity.trigger })` 打开流，首帧 `placeholder`（默认「正在处理…」）；`update(activity, change)`：`'tool'` 追加一行工具调用（`showTools` 为 true 时），`'delta'` 追加助手文本；无增量超过 `probeIntervalMs`（默认 2 分钟）发一次探测刷新；`end(activity)`：`done` 只保留最终文本，`cancelled` 标注已停止并保留已生成部分，`error` 给出可读错误；`close()` 失败时 `io.send()` 补发终态。配置：`showTools`、`showReasoning`（默认 false）、`probeIntervalMs`、`placeholder`、`locale`（zh | en）。
+
+### 7.3 `@yootun/dsh-im-bots`
+
+`inject = ['im']`，`isolate: { http: im }`。注册表 `$DSH_HOME/yootun/im/bots.json`（经 `dsh-workbench-host-kit` 原子写）：`{ schemaVersion: 1, bots: [{ id, platform: 'lark' | 'wecom', appId | botId, secretRef, label, enabled, createdAt }] }`，只存 `secretRef`。凭据经 `ctx.credentials.resolve(secretRef)`，写失败回滚注册表。对每个 `enabled` bot 用 `ctx.effect(() => ctx.plugin(AdapterImpl, config))` 动态挂载（飞书 `LarkBot`、企微 `WecomBot`），重载即销毁旧 effect 再挂新；与 patch 中 env 驱动的静态行互斥（静态行 `disabled: !!js !process.env.…`）。状态：订阅适配器 `status`，`displaced` 与 `fatal` 写入状态文件并经同源路由 `GET /api/desktop/yootun/im/status` 暴露（注册方式参照 `yootun/plugins/dsh-managed-mcp/src/status-route.ts` 随 `webServer` 可用性注册）。
+
+### 7.4 `@yootun/dsh-client-ui-im`
+
+client 插件，注册设置页分区「消息渠道」：机器人列表与状态灯（绿 在线 / 黄 连接中 / 红 离线 + 原因文案）、绑定表单（飞书 App ID / Secret；企微 Bot ID / Secret，企微另附扫码授权链接说明）、解绑、「测试连接」、准入来源只读列表。所有文案走类型化字典与 `t`，英文 sentence case；仓内 client 包引用带 `/client` 子路径。实现参照 `yootun/packages/dsh-client-ui-access/src` 与 `packages/client/ui-settings-*`。
+
+## 8. 组合接线
+
+唯一官方目录内联改动（登记 `inline-changes.md` #12）：`apps/desktop/src/project-manager.ts` 的 `DESKTOP_BUNDLES` 改为 `[...WEB_PROFILE.bundles, '@deepseek-ai/dsh-im-bundle', '@yootun/dsh-bundle-yootun']`；若 `apps/desktop/scripts/prepare-package-set.ts` / `pack-local-packages.ts` 的打包闭包不会带入官方 `@deepseek-ai/dsh-im-bundle`，把必要改动一并纳入 #12 并更新其测试夹具。
+
+yootun bundle patch 增量（`@yootun/dsh-bundle-yootun` 的 `dependencies` 必须列出每个裸插件名）：
+
+```yaml
+- id: im
+  config:
+    sources:
+      - { id: lark-team, bot: lark:cli_example, chats: [oc_example], users: [ou_operator], writable: true }
+      - { id: wecom-main, bot: wecom:aibVGv7Iexample, writable: true }
+    media: { source: { file: false, internal: false } }
+    tools: { readOnly: false, fileDir: .dsh/im }
+- id: im-feishu
+  disabled: !!js !process.env.DSH_FEISHU_APP_ID
+  config:
+    platform: feishu
+    appId: !!js process.env.DSH_FEISHU_APP_ID
+    appSecret: !!js process.env.DSH_FEISHU_APP_SECRET
+    cardStreaming: true
+    callbacks: true
+- insert:
+    - id: im-wecom
+      name: '@yootun/cordis-plugin-im-adapter-wecom'
+      disabled: !!js !process.env.DSH_WECOM_BOT_ID
+      inject: [im]
+      isolate: { http: im }
+      config:
+        botId: !!js process.env.DSH_WECOM_BOT_ID
+        secret: !!js process.env.DSH_WECOM_BOT_SECRET
+    - { id: yootun-im-bots, name: '@yootun/dsh-im-bots', inject: [im], isolate: { http: im } }
+    - { id: yootun-im-router, name: '@yootun/dsh-im-router', inject: [im] }
+    - { id: yootun-im-output, name: '@yootun/dsh-im-output-card', inject: [im] }
+    - { id: yootun-ui-im, name: '@yootun/dsh-client-ui-im' }
+```
+
+`sources` 里的 `lark:cli_example` / `wecom:aibVGv7Iexample` 是示例值，由运维 patch 覆盖；产品默认 `sources` 为空（不接纳任何聊天），直到用户在设置页绑定。
+
+## 9. 编码红线与工程约束
+
+- 不改 `vendor/**`；官方目录只允许 `inline-changes.md` 登记过的改动；每阶段结束用 `git diff main --stat -- packages vendor apps docs scripts .github native benchmarks website python ':(exclude).github/workflows/yootun-*.yml'` 对账。
+- yootun 包测试用 `node --test tests/*.test.ts`，源码与测试只用可擦除语法（不用 `enum`、参数属性、命名空间）；跨包引用官方包走包名（解析到已构建的 `lib/`），本包内引用用相对 `.ts` 路径。
+- 不新增 `as unknown` 断言（`verify-no-unknown-casts` 基线只减不增）；不读 `ctx.root`（`verify-cordis-root`）；每个导出有 JSDoc（`verify-export-jsdoc`）；空 `catch` 必须命名错误原因；文件以单个换行结尾；无 `TODO` 残留。
+- 平台细节不上浮：`dsh-im-router`、`dsh-im-output-card`、`dsh-im-bots`、`dsh-client-ui-im` 的 `src/` 不出现 `wecom` / `lark` / `feishu` 字面量与平台分支（配置默认值除外），由 `platform-neutral.test.ts` 断言。
+- 注册即 effect：事件监听、输出渲染器、动态挂载的插件都经 `ctx.effect` / `ctx.on` 返回释放函数。
+- README 命名 `README.md` 必须配对 `README.zh.md`（`verify-translation-pairing`）；yootun 文档用 `OVERVIEW.md` 命名索引。
+
+## 10. 健壮性与安全要求
+
+| 故障 | 要求 |
+|---|---|
+| 被另一部署踢下线 | `displaced` 状态，`displacedBackoffMs` 退避，`error` 日志，状态路由红灯；5 分钟内不重连 |
+| 鉴权失败 | `fatal`，停止重连，设置页指引重新生成 Secret |
+| intake 失败 | 不丢帧：保留待处理帧按宿主 `retryIntervalMs` 重试；`msgid` 幂等 |
+| 媒体 URL 过期 | intake 期同步下载解密；失败标注 `[资源已过期]` 不中断消息 |
+| 流式卡 10 分钟硬关 | `rotateAfterMs` 停刷新；`846608` → `limit` → core resend；终态不可变 |
+| 频控 | 按会话令牌桶 + 串行队列；超限 `rate-limit` 让 core 降级 |
+| 回复窗过期 | 先被动后主动；`not-found` 重试一次主动推送 |
+| 进程重启 | 宿主持久化投递与回执幂等；未完成流式卡由平台 10 分钟自动结束 |
+| 未知帧 / 字段缺失 | 占位文本或丢弃并 `warn`，不抛出到事件循环 |
+| 凭据 | 只存 `ctx.credentials`；日志脱敏；`cordis.yml` 的 `!!js process.env` 仅开发与服务器部署 |
+| 准入 | `sources` 白名单；大群 `writable: false` + `store: 'addressed'`；`compat_info` 来源默认拒绝 |
+| 传输 | 仅 `wss://`；`allowInsecureWs` 显式放开 |
+| 审批 | 托管会话沿用 profile 审批策略；IM 内审批按钮不在本期范围 |
+
+## 11. 内核升级兼容与官方适配器切换
+
+升级清单与切换手册见 [im-feishu-wecom.md](im-feishu-wecom.md) 第 2.3 节与 [upstream-sync.md](../../upstream-sync.md) IM 附录。原则：门面而非直接调用；能力探测缺失时明确降级（缺 `outputs` → 渲染器禁用并 `warn`；缺 `im` → 插件不加载并 `error`）；不新增持久化格式；实验性退出预案为复制 `im` + `im-session-commands` 为 `@yootun/dsh-im-host`。
+
+## 12. 参考实现索引
+
+| 用途 | 路径 |
+|---|---|
+| 适配器结构与流式驱动 | `vendor/im/adapter-lark/src/{bot,ws,send,prepare,errors,decode}.ts`，`vendor/im/core/src/stream.ts`（`createEditDriver`） |
+| markdown 模式模板 | `vendor/im/adapter-lark/src/modes/{post,shared}.ts` |
+| 卡片按钮与回调 | `vendor/im/adapter-lark/src/modes/card.ts`，`src/ws.ts`（`answerCardAction`） |
+| conformance 与假适配器 | `vendor/im/core/src/testing/{conformance,corpus,fake}.ts` |
+| 长连接测试的占位 socket | `vendor/im/adapter-lark/tests/ws.spec.ts` |
+| Loader 组合测试模板 | `packages/experimental/im-bundle/tests/loader-composition.spec.ts` |
+| 宿主 API 与 intake | `packages/experimental/im/src/{api,intake,sessions,outputs}.ts` |
+| yootun 插件范式 | `yootun/plugins/dsh-managed-mcp/src/{index,status-route,supervisor}.ts`，`yootun/packages/dsh-workbench-host-kit/src` |
+| 企微协议参考 | `/home/ubuntu/repo/dsh-im/src/channels/wecom/{wecom-bridge,stream-supervisor,wecom-controller,wecom-cards}.mjs` |
+| 飞书扫码建应用参考 | `/home/ubuntu/repo/dsh-im/src/channels/feishu/{registration-manager,repair-manager,plugin-controller}.mjs` |

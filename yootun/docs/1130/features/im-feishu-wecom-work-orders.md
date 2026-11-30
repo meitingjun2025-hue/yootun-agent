@@ -1,0 +1,79 @@
+
+# 飞书 + 企业微信接入 阶段工单
+
+状态：执行中（2026-11-30）｜ 设计依据：[im-feishu-wecom-design.md](im-feishu-wecom-design.md) ｜ 实施单：[im-feishu-wecom.md](im-feishu-wecom.md)
+
+每个工单交给一个实施智能体在 `feat/yootun-im-feishu-wecom` 分支上执行；工单结束由验收人按「完成定义」逐条核对，通过后才派发下一工单。所有工单共同遵守第 0 节。
+
+## 0. 共同约束
+
+- 工作目录 `/home/ubuntu/projects/yootun-agent`，分支 `feat/yootun-im-feishu-wecom`，起点为 `main` 最新提交；只在该分支提交，不推送，不改 `vendor/**`，不启动子智能体。
+- 开工前通读设计规格全文与根目录 `AGENTS.md`、`packages/AGENTS.md`、`yootun/docs/upstream-sync.md`、`yootun/docs/inline-changes.md`；需要核对宿主行为时读 `packages/experimental/im/src/*.ts`，需要核对适配器范式时读 `vendor/im/adapter-lark/src/*.ts`。
+- 仓库已执行 `pnpm run build:artifacts`；若新增或修改了被其他包引用的源码，用 `pnpm run build:artifacts` 增量重建后再跑测试。
+- 每个新包：`package.json` 遵照 `yootun/plugins/dsh-managed-mcp/package.json` 的字段与脚本（`build` = `tsc -p tsconfig.json && tsdown`，`test` = `node --test tests/*.test.ts`），`tsconfig.json` 继承 `../../../tsconfig.base.json` 并列出 `references`，`tsdown.config.ts` 参照同包；`@yootun` 包版本 `0.2.2-rc.5`。
+- 完成定义里的命令必须真实运行并通过；无法通过的项在交付报告里写明原因与已尝试的办法，不得改测试、放宽断言或跳过用例来凑绿。
+- 提交信息前缀 `feat(yootun): IM M<n> <摘要>` 或 `test(yootun): IM M<n> …` / `docs(yootun): IM M<n> …`；一个工单一到三个提交。
+- 交付报告固定四段：改动清单（文件路径）、已运行命令与结果、与设计规格的偏差及原因、遗留问题。
+
+## M0 脚手架与门禁基线
+
+目标：六个包骨架可构建、可测试、可被 Loader 组合；门面库完整；假企微平台可用；内联改动 #12 登记完成；路线决策写入 Agent Note。
+
+范围：
+
+- 创建设计规格第 2 节六个包的 `package.json`、`tsconfig.json`、`tsdown.config.ts`、`src/index.ts`（含 `name`、`inject`、`Config` schema 与最小 `apply`）、`tests/smoke.test.ts`；`@yootun/dsh-bundle-yootun/package.json` 的 `dependencies` 加入六个包。
+- `@yootun/dsh-im-kit`：第 6 节全部导出 + 测试（`probeIm` 五种能力有无、`ImCompatError` 错误码、门面每个方法转发、`remapChatKeys` 用内存存储域重写 bindings 并产出 sources 清单、幂等）。
+- `@yootun/cordis-plugin-im-adapter-wecom`：`tests/support/fake-wecom-platform.ts`、`tests/support/wecom-crypto.ts` 与一条冒烟用例（占位 socket 完成订阅、收到 ping 回执、`push` 一条文本回调被记录、`kick` 后 socket 关闭）；`tests/conformance.test.ts` 与其余用例文件先建骨架并 `{ skip: 'M2' }`。
+- 内联改动 #12：`apps/desktop/src/project-manager.ts` 的 `DESKTOP_BUNDLES` 插入 `@deepseek-ai/dsh-im-bundle`；核对 `apps/desktop/scripts/prepare-package-set.ts`、`pack-local-packages.ts` 的打包闭包，必要时一并改动并更新其测试夹具；`yootun/docs/inline-changes.md` 新增 #12 行（文件、改动、状态、落实、同步策略）。
+- Agent Note：按 `.agents/notes/README.md` 的格式在 `.agents/notes/proposed/architecture/` 新建「yootun IM 接入路线决策：原生 ctx.im 之上接入，不采用 dsh-im 作运行时基座」，内容为决策与理由、备选路线、退出预案。
+
+完成定义：
+
+- `pnpm install` 成功且 `pnpm-lock.yaml` 变更仅限新增 workspace 链接；六个包各自 `pnpm --filter <pkg> build` 与 `test` 通过。
+- `pnpm run lint`、`pnpm run constraints`、`pnpm run typecheck`、`pnpm run verify-no-unknown-casts`、`pnpm run verify-cordis-root`、`pnpm run verify-client-packages`、`pnpm run verify-translation-pairing`、`pnpm run verify-repository-references`、`pnpm run verify-cordis-config`、`git diff --check` 通过（命令名以根 `package.json` 为准，不存在的按 `scripts/` 目录找对应脚本并以 `tsx scripts/<name>.ts` 运行）。
+- 对账命令 `git diff main --stat -- packages vendor apps docs scripts .github native benchmarks website python ':(exclude).github/workflows/yootun-*.yml'` 的输出只含 `inline-changes.md` #12 登记的文件。
+
+## M1 飞书最小闭环
+
+目标：飞书经官方 `im-bundle` + `adapter-lark` 接入桌面 profile；路由与渲染插件在真实 `@deepseek-ai/dsh-im` 上跑通「消息 → 每聊天会话 → 流式回复」。
+
+范围：
+
+- `@yootun/dsh-im-router` 与 `@yootun/dsh-im-output-card` 按设计规格 7.1 / 7.2 完整实现 + 测试：路由（规则匹配、`next()` 透传、每聊天会话键、`oneshot`、幂等重派、`composition` 失效时回复错误并抛出、Config 校验拒绝）、渲染器（占位、工具行、文本增量、`done` / `cancelled` / `error` 终态、`close` 失败补发、注册随 effect 释放）。测试用 `@deepseek-ai/cordis-plugin-im-core/src/testing.ts` 的 `FakeAdapter` + 真实 `@deepseek-ai/dsh-im`（装配参照 `packages/experimental/im/tests/support/`）。
+- `yootun/packages/dsh-bundle-yootun/cordis.patch.yml` 加入设计规格第 8 节的 `im`、`im-feishu`、`yootun-im-router`、`yootun-im-output` 行（其余行留到后续工单）。
+- `yootun/packages/dsh-bundle-yootun/tests/im-composition.test.ts`：真实 Loader 启动官方 `im-bundle` patch + yootun patch，飞书模块替换为 `FakeAdapter`，装配参照 `packages/experimental/im-bundle/tests/loader-composition.spec.ts` 第二个用例（真实 `dsh-im`、`session-commands`、agent 栈、假模型），断言：一条群消息经路由进入 `conversation:` 会话、模型收到带 `<im-chat>` 头的用户消息、渲染器通过 `FakeAdapter` 发出流式部件、`/stop` 由 `session-commands` 处理。
+- `platform-neutral.test.ts` 开始生效（路由与渲染器源码无平台字面量）。
+
+完成定义：两个包 `build` / `test` 通过；`pnpm --filter @yootun/dsh-bundle-yootun test` 通过；M0 列出的仓库级门禁全部通过；对账命令输出仍只含 #12 登记文件。
+
+## M2 企业微信适配器
+
+目标：`@yootun/cordis-plugin-im-adapter-wecom` 按设计规格第 5 节完整实现，conformance 全绿，并在真实 Loader 组合里用假平台跑通端到端。
+
+范围：设计规格 5.3–5.11 全部模块与用例；去掉 M0 骨架里的 `{ skip: 'M2' }`；`cordis.patch.yml` 加入 `im-wecom` 行；`im-composition.test.ts` 新增企微用例：真实 `WecomBot` 经 `http/websocket` 钩子接到假平台，假平台推送一条群聊文本 → 路由建会话 → 渲染器流式 → 假平台记录到 `aibot_respond_msg` 流式帧且 `finish=true` 终态；再覆盖图片消息（解密进附件）与 24 小时后主动推送路径。
+
+完成定义：适配器包 `build` / `test` 通过且 `conformance.test.ts` 无跳过；`pnpm --filter @yootun/dsh-bundle-yootun test` 通过；仓库级门禁通过；交付报告附 goldens 文件清单与 conformance 输出摘要。
+
+## M3 产品化
+
+目标：桌面内完成「绑定凭据 → 对话 → 异常告警」全流程，凭据只存 credentials。
+
+范围：`@yootun/dsh-im-bots`（设计规格 7.3：注册表、凭据、动态挂载两种适配器、重载、状态路由随 `webServer` 可用性注册、`displaced` / `fatal` 状态）+ 测试（假 credentials 服务、假 webServer、动态挂载后 `ctx.satori.bots` 出现对应 bot、禁用与重载销毁旧 bot、注册表原子写与回滚）；`@yootun/dsh-client-ui-im`（设计规格 7.4）+ 组件测试 + i18n 字典；`cordis.patch.yml` 加入两行；`im-composition.test.ts` 覆盖 bots 行启动。
+
+完成定义：两个包 `build` / `test` 通过；`pnpm --filter @yootun/dsh-client-ui-im test` 通过；`pnpm run verify-client-ui-i18n`（命令名以根 `package.json` 为准）通过；仓库级门禁通过。
+
+## M4 飞书接入体验（扫码建应用与权限修复）
+
+目标：降低企业客户接入飞书的手工步骤。
+
+范围：先做可行性核对——阅读 `/home/ubuntu/repo/dsh-im/src/channels/feishu/{registration-manager,repair-manager,plugin-controller}.mjs`，列出扫码建应用与增量补权限实际调用的开放平台端点、所需资质与返回结构，写入交付报告第一节。可行则新建 `@yootun/dsh-im-feishu-setup`（`yootun/plugins/`）：扫码建应用状态机（idle → starting → qr_ready → polling → saving → succeeded | expired | cancelled | error）、手动绑定校验（`tenant_access_token/internal` + `bot/v3/info`）、权限清单核对与 `/repair` 增量补权限；所有平台请求经 `http/fetch` 钩子可测；凭据写 credentials。不可行（端点需 ISV 资质或非公开）则只实现手动绑定校验 + 权限清单核对 + 设置页指引文案，并在实施单记录结论。
+
+完成定义：新包 `build` / `test` 通过；设置页接入绑定表单；仓库级门禁通过；交付报告写明可行性结论与依据。
+
+## M5 兼容门禁与统一测试
+
+目标：M0–M4 全部集成后统一测试；升级清单与切换手册落地。
+
+范围：`yootun/docs/upstream-sync.md` 新增「IM 附录」（升级清单九步 + 官方企微适配器切换手册）；切换演练测试：用 chat id 方案不同的占位「官方适配器」替换 `im-wecom` 模块跑同一套组合测试，`remapChatKeys` 迁移 bindings 后业务插件零改动通过；实施单第 4 节状态回填、第 5 节验收清单（5.1 自动验收、5.2 真机验收步骤与预期、5.3 本地联调记录）全部填写；最终统一测试：六个包 `build` / `test`、`pnpm --filter @yootun/dsh-bundle-yootun test`、`pnpm run build:check`、M0 列出的仓库级门禁、对账命令。
+
+完成定义：全部命令通过；实施单 5.1 全部勾选；5.2 真机清单交用户执行；交付报告附统一测试输出摘要。
