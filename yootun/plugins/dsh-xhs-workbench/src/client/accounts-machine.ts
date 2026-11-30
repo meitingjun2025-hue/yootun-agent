@@ -486,6 +486,8 @@ export function createAccountsMachine(ports: AccountsMachinePorts): AccountsMach
         setState({ collect: next, lastCollect: next.collectStatus === 'running' ? null : next })
         if (next.collectStatus === 'running') ensurePolling()
         else if (next.collectStatus === 'completed') setNotice(next.truncated === true ? 'warn' : 'ok', next.truncated === true ? 'accounts.truncated' : 'accounts.collectDone')
+        // partial 与轮询收敛（settleCollectTerminal）同口径：部分成功而非失败。
+        else if (next.collectStatus === 'partial') setNotice('warn', 'accounts.collectPartial')
         else noticeForReason('error', typeof next.error === 'string' ? next.error : undefined, 'accounts.collectFailed')
         // 终态（含同步 completed）也要刷新列表（最近采集时间/基本数据随之更新）。
         if (next.collectStatus !== 'running') await refresh()

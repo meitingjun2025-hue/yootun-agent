@@ -118,6 +118,32 @@ describe('采集终态收敛（lastCollect 投影 → 摘要行与右栏失效�
     expect(worksListCalls()).toBeGreaterThan(afterStart)
   })
 
+  it('collect.start 同步直返 partial：通知条与摘要行同为部分完成口径（与轮询收敛一致），无运行中进度', async () => {
+    // Host 真实实现恒先回 running（同步终态分支不可达）；本用例锁该分支的
+    // 口径：partial 是部分成功，warning + 与轮询收敛同一词典键。
+    apiMock.hostAction.mockImplementation(async (action: string, args?: Record<string, unknown>) => {
+      if (action === 'browser.status') return { status: 'ready', chromeAvailable: true, driverAvailable: true, platform: 'linux' }
+      if (action === 'accounts.list') return { status: 'ready', accounts: [ACCOUNT_A] }
+      if (action === 'works.list') return { status: 'ready', accountId: 'acc-a', works: [], total: 0, limit: 10, offset: 0, summary: null }
+      if (action === 'collect.start') {
+        return { status: 'started', collectId: 'col-sync-partial', collect: { collectId: 'col-sync-partial', accountId: args?.accountId, collectStatus: 'partial', pagesDone: 2, notesTotal: 2, truncated: false, error: null, result: COMPLETED_RESULT } }
+      }
+      // 挂载恢复查询（只有 accountId）：不恢复运行中的 run。
+      if (action === 'collect.status') return { status: 'ready', collect: null }
+      throw new Error(`unexpected action ${action}`)
+    })
+    render(<WorkbenchPage t={t} locale={locale} />)
+    await flush()
+    await flush()
+    fireEvent.click(screen.getAllByRole('button', { name: en['sidebar.collect'] })[0] as HTMLButtonElement)
+    await flush()
+    await flush()
+    // 同步 partial：warning 通知条（非失败文案）+ 摘要行同口径 + 无取消按钮/进度行。
+    expect(screen.getByText(en['accounts.collectPartial'])).not.toBeNull()
+    expect(screen.getByText(t('sidebar.collectSummary.partial', { works: 7 }))).not.toBeNull()
+    expect(screen.queryByRole('button', { name: en['collect.cancel'] })).toBeNull()
+  })
+
   it('running → 轮询收敛 failed：失败摘要行显示，works.list 不失效重载', async () => {
     mockCollectFlow('col-fail', { collectStatus: 'failed', error: 'COLLECT_FAILED', result: null })
     render(<WorkbenchPage t={t} locale={locale} />)
