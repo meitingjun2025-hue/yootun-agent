@@ -1,6 +1,6 @@
 # xhs-账号总览页实施单（account_overview / accounts_overview / fans_profile_get）
 
-状态：草案 ｜ 创建：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 前置：[xhs-collect-ingest.md](xhs-collect-ingest.md)（日度表）、[xhs-work-list.md](xhs-work-list.md)（kit 折线上移、五 tab 导航）
+状态：开发完成，独立 review 通过，待合入（2026-12-01） ｜ 创建：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 前置：[xhs-collect-ingest.md](xhs-collect-ingest.md)（日度表）、[xhs-work-list.md](xhs-work-list.md)（kit 折线上移、五 tab 导航）
 
 ## 0. 背景与目标
 
@@ -75,7 +75,7 @@ tools 新增 `account_overview` / `accounts_overview` / `fans_profile_get` 三�
                publish_note_num, publish_normal_note_num, publish_video_note_num, home_view_count,
                avg_view_time_s, cover_click_rate_pct, video_full_view_rate_pct},   # 15 计数累加 + 3 比率加权；全缺键不出现
     "daysObserved": int, "daysExpected": int,
-    "rowAvailability": "full" | "partial" | "none"
+    "rowAvailability": "ok" | "partial" | "no_data"
   },
   "fans_trend": {
     "window": {...}, "totals": {rise_fans_count, leave_fans_count, net_rise_fans_count},
@@ -156,7 +156,7 @@ tools 新增 `account_overview` / `accounts_overview` / `fans_profile_get` 三�
 ```
 
 - **数据流**：`overview.accounts` 一次取多账号 + 合计趋势；选中账号后 `fans.profile.get` 取画像（单账号的 `fans_trend.daily` 由 `account_overview` 提供——**Host 层 `overview.accounts` 在 `accountId` 非空时额外并发调 `workbench_xhs_account_overview` 取 `fans_trend.daily`**，合并进响应的 `accountDetail` 字段；避免 client 发两次请求）。
-- **可用度**：`rowAvailability` 为 `none` 时该块显示「未采集」空态（kit `DataState`），`partial` 时 footnote 显示 `daysObserved / daysExpected`。
+- **可用度**：`rowAvailability` 为 `no_data` 时该块显示「未采集」空态（kit `DataState`），`partial` 时 footnote 显示 `daysObserved / daysExpected`。
 - **NULL**：KPI 卡对缺失键显示「—」（`formatCount(null)`），不显示 0。
 - **视觉**：kit `FilterBar` / `KpiCard` / `ChartFrame` / `ChartLegend` / `ChartTooltip` / `DataCard` / `DataState` + 上移后的 `LineTrendChart` / `DonutChart` / `ColumnChart` / `RankBars`；CSS Modules + `--yt-*` token。
 - **无障碍**：表格 `aria-label`、行点击 `aria-label`（含昵称）、图表 focus 与 hover 等价、筛选控件 `aria-label`。
@@ -193,7 +193,7 @@ tools 新增 `account_overview` / `accounts_overview` / `fans_profile_get` 三�
 | 文档（本文 + 1130 索引） | 2026-11-30 | `main` | 首版建单 |
 | tools 合入 `dev` | | `feat/xhs-accounts-overview` → `dev`（基于第 3 单分支） | 开发 + review 修复完成（2026-11-30，两次本地提交；review 0 P0 / 0 P1 / 9 P2，必修 3 + 顺手 3 已修、文档 2 已回填、延后 1）；**用户决定全部开发完成后统一真实数据 e2e，暂不合入** |
 | docker-helm 部署测试环境 | | — | 不涉及 |
-| yootun-agent 合入 `main` | | `feat/xhs-accounts-overview` → `main`（基于第 3 单分支，worktree 开发中） | 开发中；完成后 rebase 到第 3 单修复后分支再 review；**暂不合入** |
+| yootun-agent 合入 `main` | | `feat/xhs-accounts-overview` → `main`（基于第 3 单分支） | 开发完成（worktree 并行开发，2026-11-30 至 12-01）；rebase 到第 3 单分支头后独立 review 0 P0 / 0 P1 / 2 P2：头注释计数已修，竞态守卫 / 缓存命中 / yesterday 环比三个行为用例已补；rebase 整合（禁用 tab、稳定码例外对账五码）经独立复核正当；**用户决定全部开发完成后统一真实数据 e2e，暂不合入** |
 | 发版 | | | 与第 2、3 单一起 |
 
 ## 5. 验收
@@ -223,6 +223,7 @@ tools 新增 `account_overview` / `accounts_overview` / `fans_profile_get` 三�
 - 开发（2026-11-30）：tools 由 Claude Code（claude-opus-5-5，effort high）实现，28 文件 +1895/−92；`pytest tests/xhs_operation/ tests/yootun/` 1071 passed；真实 FastMCP `tools/list`：`xhs_operation` 41、Workbench 114；无新迁移（alembic 仍 0092）。
 - review（2026-11-30，tools 侧一轮，独立 Claude Code 只读审查，在隔离 worktree 执行）：0 P0 / 0 P1 / 9 P2。比率加权三列分子分母各用对应权重列无串用、窗口边界（92 / 93 天、yesterday 单日 + previousTotals）、账号集合两档码整体拒绝零副作用、一次 IN 查询无循环、`trendDaily` 缺失日 null、排序六键兜底、契约 41 / 114 / 155 全部核实通过。
 - P2 处置：必修三条已修——P2-1 补 `cover_click_rate_pct` 的 imp / view 加权可区分数据与 `video_full_view_rate_pct` 正向断言；P2-2 `trendDaily` 行内键 `fansCount` → `fans_count`（本文 §2.4 同步修订；yootun 第 4 单与 tools 第 5 单已同步该变更）；P2-3 测试注释数值 6.2 → 5.8。顺手修三条——P2-4 补「无作品记录账号 `work_count` 不出现键」断言、P2-5 补 `account_overview` 全缺数据三块独立 `no_data` 用例、P2-9 补 `net_fans` / `followers` 真降序断言。文档两条已回填本文——P2-6 §2.9 补 `TOO_MANY_ACCOUNTS` 两道拦截、P2-7 §2.4 补 `followerTotalCount` 回退规则。可延后一条——P2-8 「一次 IN 查询」无 SQL 计数断言（视频号模板同款无此断言，结构审查已证实正确），随后续补。
+- 既有问题（视频号，不属本单）：视频号 `schema.ts` 的 `readAccountsOverview` 从 `summary.availability` 读取，而其服务端把 `availability` 放在响应顶层；页面靠降级路径正常，建议另行建单修复。
 - 待确认（真机）：`type=2` 是否为视频；`page_size=50` 是否被接口接受。
 - 未做：yootun 侧 OverviewPage（同单并行开发中）、本地三仓联调、真机验收 5.2 O1–O7。
 

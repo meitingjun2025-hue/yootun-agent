@@ -1,6 +1,6 @@
 # xhs-账号作品页实施单（work_list / work_get / work_trend 与导航重组）
 
-状态：草案 ｜ 创建：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 前置：[xhs-collect-ingest.md](xhs-collect-ingest.md)（第 2 单）
+状态：开发完成，独立 review 通过，待合入（2026-12-01） ｜ 创建：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 前置：[xhs-collect-ingest.md](xhs-collect-ingest.md)（第 2 单）
 
 ## 0. 背景与目标
 
@@ -171,7 +171,7 @@ tools 新增 `work_list` / `work_get` / `work_trend` 三个读工具（源 route
 | 文档（本文 + 1130 索引） | 2026-11-30 | `main` | 首版建单；同日按开发与 review 结果回填（12 册修订随 yootun feat 分支） |
 | tools 合入 `dev` | | `feat/xhs-work-list` → `dev`（基于第 2 单分支） | 开发 + review 修复完成（2026-11-30，两次本地提交；review 0 P0 / 0 P1 / 2 P2 已补）；**用户决定全部开发完成后统一真实数据 e2e，暂不合入** |
 | docker-helm 部署测试环境 | | — | 不涉及 |
-| yootun-agent 合入 `main` | | `feat/xhs-work-list` → `main`（基于第 2 单分支） | 开发 + review 修复完成（2026-11-30，两次本地提交；review 2 P1 阻塞 + 8 P2，P1 已修复验中）；**暂不合入**，同上 |
+| yootun-agent 合入 `main` | | `feat/xhs-work-list` → `main`（基于第 2 单分支） | 开发 + review 修复完成（2026-11-30，两次本地提交；review 2 P1 阻塞 + 8 P2，P1 已修复并复验通过，2026-11-30）；2026-12-01 修复本单引入的一处回归：折线图上移 kit 时四个样式类名与共享报表包撞名、触发报表包样式隔离守卫（kit 类名加 `lt` 前缀）；本单既有的 `partial` 终态通知条与摘要行口径不一致已随第 4 单修复轮对齐；**暂不合入**，同上 |
 | 发版 | | | 与第 2 单一起 |
 
 ## 5. 验收

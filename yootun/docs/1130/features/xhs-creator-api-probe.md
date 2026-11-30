@@ -1,6 +1,6 @@
 # xhs-小红书创作者中心接口探测与 fixture 实施单
 
-状态：草案 ｜ 创建：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+状态：开发完成，fixture 已落盘（2026-11-30），待合入 ｜ 创建：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
 
 ## 0. 背景与目标
 

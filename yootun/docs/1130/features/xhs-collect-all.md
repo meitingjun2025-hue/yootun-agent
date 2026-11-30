@@ -1,6 +1,6 @@
 # xhs-采集全部实施单（受控并发批量采集：worker 队列、错峰、批内熔断、collectAll 三 action）
 
-状态：草案 ｜ 创建：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 前置：[xhs-collect-ingest.md](xhs-collect-ingest.md)（单账号采集编排）、[xhs-work-list.md](xhs-work-list.md)（左栏「采集全部」占位按钮、`lastCollect` 终态投影）
+状态：开发完成，独立 review 通过，待合入（2026-12-01） ｜ 创建：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 前置：[xhs-collect-ingest.md](xhs-collect-ingest.md)（单账号采集编排）、[xhs-work-list.md](xhs-work-list.md)（左栏「采集全部」占位按钮、`lastCollect` 终态投影）
 
 ## 0. 背景与目标
 
@@ -148,8 +148,8 @@ BatchItem   = { accountId, status: 'queued' | 'probing' | 'ready' | 'running' | 
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文） | 2026-11-30 | `main` | 建单 |
-| yootun-agent 开发 | 2026-12-01 | `feat/xhs-collect-all`（基于 `feat/xhs-work-list`） | 本地 worktree 分支（T3 `t3/e3fcbb4d`）实现完成，本地提交未推送 |
-| yootun-agent review 通过 | | | |
+| yootun-agent 开发 | 2026-12-01 | `feat/xhs-collect-all`（基于 `feat/xhs-report-client`） | worktree 并行开发；Host 层批量控制器与三 action、client 层左栏接入 / 批量面板 / 挂载恢复轮询 |
+| yootun-agent review 通过 | 2026-12-01 | | 独立 review 0 P0 / 0 P1 / 2 P2：空投影轮询停表已修，kit `restoreInitiated` 守卫缺 kit 级用例延后（kit 既有）；整合复核 0 P0 / 0 P1 / 3 P2，`startCollectFlow` 同步分支的 `cancelled` 分流与 12 册导航图已对齐；偏差（批量 run 上 `collect.cancel` 返回 `collect_busy`）经独立判定采纳；rebase 到第 6 单分支头的整合经独立复核 |
 | yootun-agent 合入 `main` | | | 用户决定全部开发完成后统一真实数据 e2e，暂不合入 |
 
 ## 5. 验收
@@ -174,7 +174,9 @@ BatchItem   = { accountId, status: 'queued' | 'probing' | 'ready' | 'running' | 
 
 ### 5.3 本地联调记录
 
-- 待回填。
+- 开发侧自动验收（2026-12-01）：小红书测试与构建全绿（node:test 与 vitest，fake timers）；`typecheck-tests` 0 错误；lint、duplication（0 clones）、`git diff --check` 通过；第 2、3 单关于单账号行为的测试断言零改动。
+- 待用户确认的产品选择：批量「取消」按钮目前直接取消（与单账号采集取消同口径）；整批取消影响面更大，若需要确认弹窗请在真机验收 R4 前提出。
+- 真实数据 e2e 待用户安排。
 
 ## 附录 A：逐文件规格
 

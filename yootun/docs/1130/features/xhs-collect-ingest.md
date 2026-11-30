@@ -1,6 +1,6 @@
 # xhs-小红书采集入库实施单（账号表、采集 run、作品与日度入库）
 
-状态：草案 ｜ 创建：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 契约字段事实源：[fixture OVERVIEW.md](../../../plugins/dsh-xhs-workbench/tests/fixtures/creator-api/OVERVIEW.md)
+状态：开发完成，独立 review 通过，待合入（2026-12-01） ｜ 创建：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 契约字段事实源：[fixture OVERVIEW.md](../../../plugins/dsh-xhs-workbench/tests/fixtures/creator-api/OVERVIEW.md)
 
 ## 0. 背景与目标
 
@@ -320,7 +320,7 @@ R14 **账号日度「今天」**：`day == 今天(Asia/Shanghai)` 的行设备�
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文 + 1130 索引） | 2026-11-30 | `main` | 首版建单；同日按开发与 review 结果修订口径（2.3.1 / 2.3.2 / 2.3.6 出参、2.7 去 `SESSION_SEQ_REGRESSED`、2.8 投影、R9 退档、A1 实体位置 / `_jsonable` / `service_policies` +9 与契约强制同步项、A2 `parseAccountBase` / `runs` / 会话上报三重防御） |
-| tools 合入 `dev` | | `feat/xhs-collect-ingest` → `dev` | 开发 + review 修复完成（2026-11-30，两次本地提交），待用户确认合入 |
+| tools 合入 `dev` | | `feat/xhs-collect-ingest` → `dev` | 开发 + review 修复完成（2026-11-30，两次本地提交）；2026-12-01 补修批次入库测试对系统本地时区的隐性依赖（原在上海时间 00:00–08:00 必败，仅测试侧，产品侧日期推导无误，另补跨日界回归用例）；**用户决定全部开发完成后统一真实数据 e2e，暂不合入** |
 | docker-helm 部署测试环境 | | — | 不涉及 |
 | yootun-agent 合入 `main` | | `feat/xhs-collect-ingest` → `main` | 开发 + review 修复完成（2026-11-30，两次本地提交），待用户确认合入；分支基于第 1 单 `feat/xhs-creator-api-probe` 并已合入 `main`，依赖第 1 单与 tools 先合入 |
 | 发版 | | | 随第 3 单页面一起发版 |
