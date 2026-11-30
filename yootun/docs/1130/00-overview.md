@@ -9,7 +9,7 @@
 
 | 实施单 | 内容 | 状态 |
 |---|---|---|
-| [im-feishu-wecom.md](features/im-feishu-wecom.md) | 飞书 + 企业微信（智能机器人）接入：路线 A（原生 `ctx.im` 之上接入）；飞书复用官方 `im-bundle`，企微新写 Satori 适配器；yootun 自有路由 / 渲染 / 监管 / 设置页；内核升级兼容与官方适配器切换手册。配套：[设计规格](features/im-feishu-wecom-design.md)、[阶段工单](features/im-feishu-wecom-work-orders.md) | 执行中（M0–M5 开发与自动验收完成，待真机验收） |
+| [im-feishu-wecom.md](features/im-feishu-wecom.md) | 飞书 + 企业微信（智能机器人）接入：路线 A（原生 `ctx.im` 之上接入）；飞书复用官方 `im-bundle`，企微新写 Satori 适配器；yootun 自有路由 / 渲染 / 监管 / 设置页；内核升级兼容与官方适配器切换手册。配套：[设计规格](features/im-feishu-wecom-design.md)、[阶段工单](features/im-feishu-wecom-work-orders.md) | M0–M5 已验收（自动），待真机验收（推送经用户确认） |
 
 ## 对现有功能的影响
 
