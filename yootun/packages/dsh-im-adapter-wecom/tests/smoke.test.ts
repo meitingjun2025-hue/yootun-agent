@@ -1,7 +1,8 @@
 /**
  * 企微适配器冒烟测试（node --test，真实 Context + cordis-plugin-http + 假平台）：
  * 订阅回执后 bot ONLINE、心跳周期内收到回执、push 一条文本回调被适配器记录、
- * kick 后 OFFLINE 且 displacedBackoffMs 内没有新的订阅帧。
+ * kick 后 OFFLINE 且 bot.error 带结构化 displaced 标记，displacedBackoffMs 内
+ * 没有新的订阅帧。
  * 运行：`pnpm --filter @yootun/cordis-plugin-im-adapter-wecom test`。
  */
 import assert from 'node:assert/strict'
@@ -9,6 +10,7 @@ import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import Http from '@deepseek-ai/cordis-plugin-http'
 import { Satori, Status } from '@deepseek-ai/cordis-plugin-im-core'
+import { isDisplacedError } from '@yootun/dsh-im-kit'
 import WecomBot from '../src/index.ts'
 import { Config, type WecomConfig } from '../src/config.ts'
 import { FakeWecomPlatform } from './support/fake-wecom-platform.ts'
@@ -113,6 +115,8 @@ test('kick takes the bot offline and holds reconnects through the displaced back
     await waitFor(() => booted.bot.status === Status.OFFLINE, 'bot offline after kick')
     assert.equal(booted.platform.closed, true)
     assert.ok(booted.bot.error instanceof Error)
+    // 被接管走结构化标记：宿主投影按 code 识别 displaced，不依赖消息措辞。
+    assert.ok(isDisplacedError(booted.bot.error), 'the kick leaves the structured displaced marker on bot.error')
     // displacedBackoffMs（60 s）窗口内不重连：无新连接、无新订阅帧。
     await new Promise(resolve => setTimeout(resolve, 300))
     assert.equal(booted.platform.sent('aibot_subscribe').length, 1, 'no re-subscription inside the displaced backoff')

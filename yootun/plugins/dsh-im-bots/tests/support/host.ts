@@ -50,11 +50,30 @@ export interface Harness {
   home: string
   /** The temporary harness root this boot used as `$DSH_HOME`. */
   root: string
+  /** `args` of every error-level log record the boot produced, in order. */
+  errors: unknown[][]
+  /** `args` of every warn-level log record the boot produced, in order. */
+  warns: unknown[][]
   close(): Promise<void>
 }
 
 /** The registered route handler face. */
 export type RouteHandler = (req: ImRouteRequest, res: ImRouteResponse) => Promise<void>
+
+/**
+ * The registry plugin config a boot may override, in the `Bots.Config` schema's
+ * input shape (each field optional, schema defaults fill the rest).
+ */
+interface ConfigInput {
+  /** Overrides the `defaultAgentPreset` default. */
+  defaultAgentPreset?: string
+  /** Overrides the `defaultProvider` default. */
+  defaultProvider?: string
+  /** Overrides the `defaultModel` default. */
+  defaultModel?: string
+  /** Overrides the `defaultCwd` default. */
+  defaultCwd?: string
+}
 
 /** Harness options. */
 export interface BootOptions {
@@ -62,6 +81,15 @@ export interface BootOptions {
   records?: Partial<BotRecord>[]
   /** Credential values behind the stand-in service (secretRef → secret). */
   secrets?: Record<string, string>
+  /**
+   * Plugin config for the registry plugin, in the schema's input shape
+   * (`Bots.Config` validates it, so the schema defaults fill absent fields).
+   */
+  config?: ConfigInput
+  /** Extra env values set for the boot and restored on close (fault and misconfiguration injection). */
+  env?: Record<string, string>
+  /** Artificial delay inside the credential store's `set` (concurrency interleaving). */
+  slowSetMs?: number
 }
 
 /**
@@ -91,6 +119,10 @@ export class ScriptedModel extends LlmAdapter {
 /** In-memory credential store implementing the four reference methods the plugin consumes. */
 export class FakeCredentialStore {
   readonly values = new Map<string, string>()
+  /** When set, the next `unset` rejects with this error (fault injection for the delete path). */
+  failUnset?: Error | undefined
+  /** Artificial delay inside `set`, to force interleavings in concurrency cases. */
+  setDelayMs = 0
 
   /** Whether the store ever saw a `set` for one reference. */
   async resolve(ref: CredentialRef): Promise<ResolvedCredential | undefined> {
@@ -105,11 +137,13 @@ export class FakeCredentialStore {
 
   /** Store one value. */
   async set(ref: CredentialRef, value: string): Promise<void> {
+    if (this.setDelayMs > 0) await new Promise(resolve => setTimeout(resolve, this.setDelayMs))
     this.values.set(String(ref), value)
   }
 
   /** Remove one value (absent is a no-op). */
   async unset(ref: CredentialRef): Promise<void> {
+    if (this.failUnset !== undefined) throw this.failUnset
     this.values.delete(String(ref))
   }
 
@@ -191,9 +225,23 @@ export async function boot(options: BootOptions = {}): Promise<Harness> {
   const root = await mkdtemp(join(tmpdir(), 'yootun-im-bots-'))
   const home = imHomeDir({ DSH_HOME: root })
   const previousHome = process.env.DSH_HOME
+  const previousEnv = new Map<string, string | undefined>()
   process.env.DSH_HOME = root
+  for (const [key, value] of Object.entries(options.env ?? {})) {
+    previousEnv.set(key, process.env[key])
+    process.env[key] = value
+  }
+  const errors: unknown[][] = []
+  const warns: unknown[][] = []
   const ctx = new Context()
   ctx.baseUrl = `${pathToFileURL(root).href}/`
+  // 日志捕获：error / warn 记录的 args 原样留存，供故障日志断言（脱敏契约在内）。
+  ctx.logger.exporter({
+    export: (message) => {
+      if (message.type === 'error') errors.push(message.args)
+      if (message.type === 'warn') warns.push(message.args)
+    },
+  })
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(SessionStore)
   await ctx.plugin(SessionProjectionRegistry)
@@ -230,6 +278,7 @@ export async function boot(options: BootOptions = {}): Promise<Harness> {
   await ctx.plugin(ImService, { sources: [], retryIntervalMs: 60_000 })
 
   const credentials = new FakeCredentialStore()
+  credentials.setDelayMs = options.slowSetMs ?? 0
   for (const [ref, value] of Object.entries(options.secrets ?? {})) credentials.values.set(ref, value)
   installStandIn(ctx, 'credentials', credentials)
 
@@ -243,7 +292,7 @@ export async function boot(options: BootOptions = {}): Promise<Harness> {
   })
 
   if (options.records !== undefined && options.records.length > 0) await seedRecord(home, options.records)
-  await ctx.plugin(Bots, {})
+  await ctx.plugin(Bots, Bots.Config(options.config ?? {}))
   return {
     ctx,
     model,
@@ -252,8 +301,14 @@ export async function boot(options: BootOptions = {}): Promise<Harness> {
     platforms,
     home,
     root,
+    errors,
+    warns,
     async close(): Promise<void> {
       process.env.DSH_HOME = previousHome
+      for (const [key, value] of previousEnv) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
       await ctx.fiber.dispose()
       await rm(root, { recursive: true, force: true })
     },

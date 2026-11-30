@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { PlatformError, Status } from '@deepseek-ai/cordis-plugin-im-core'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
+import { IM_DISPLACED_ERROR_CODE } from '@yootun/dsh-im-kit'
 import { secretRefOf } from '../src/registry.ts'
 import {
   clearLatchedState, imHomeDir, latchState, mutateRegistry, parseRegistry, parseState, principalOf,
@@ -109,13 +110,20 @@ test('the status projection maps the core bot status and error onto the five sta
   assert.equal(projectBotState({ status: Status.OFFLINE, error: undefined }).state, 'offline')
   const offline = projectBotState({ status: Status.OFFLINE, error: undefined })
   assert.equal(offline.reason, undefined)
-  // displaced：适配器留在 bot.error 的接管措辞优先于 fatal 分类。
+  // displaced：适配器以 IM_DISPLACED_ERROR_CODE 标记的接管错误（结构化契约）。
   const displaced = projectBotState({
     status: Status.OFFLINE,
-    error: new PlatformError('fatal', 'wecom: the long connection was taken over by another deployment (disconnected_event)'),
+    error: new PlatformError('fatal', 'wecom: the long connection was taken over by another deployment (disconnected_event)', { code: IM_DISPLACED_ERROR_CODE }),
   })
   assert.equal(displaced.state, 'displaced')
   assert.match(displaced.reason ?? '', /taken over by another deployment/u)
+  // 钉死结构化契约：同一条消息但没有 code 的 fatal PlatformError 读作 fatal，
+  // 防止识别退回消息子串匹配。
+  const unmarked = projectBotState({
+    status: Status.OFFLINE,
+    error: new PlatformError('fatal', 'wecom: the long connection was taken over by another deployment (disconnected_event)'),
+  })
+  assert.equal(unmarked.state, 'fatal')
   const fatal = projectBotState({
     status: Status.OFFLINE,
     error: new PlatformError('fatal', 'wecom aibot_subscribe answered 40014: invalid secret', { code: 40014 }),

@@ -6,7 +6,8 @@
  * 运行：`pnpm --filter @yootun/dsh-im-bots test`。
  */
 import assert from 'node:assert/strict'
-import { mkdir, readFile, rm } from 'node:fs/promises'
+import { chmod, mkdir, readFile, rm, stat } from 'node:fs/promises'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { Status } from '@deepseek-ai/cordis-plugin-im-core'
 import { FakeAdapter, createTextMode } from '@deepseek-ai/cordis-plugin-im-core/testing'
@@ -69,7 +70,8 @@ test('an enabled wecom bot mounts on boot, reports online and the provider emits
     const wecom = platforms.find(entry => entry.id === 'wecom')
     assert.deepEqual(wecom?.fields, [{ key: 'botId', secret: false }, { key: 'secret', secret: true }])
 
-    // 规则提供者：启用 bot 一条规则，字段恰为契约集合，composition 是可部署默认值。
+    // 规则提供者：启用 bot 一条规则，字段恰为契约集合，composition 是可部署默认值
+    // （cwd 缺省解析为 IM 工作区目录，不是 $DSH_HOME 根）。
     const provider = harness.ctx.get('yootunImRules')
     assert.ok(provider !== undefined)
     assert.deepEqual(provider.list(), [{
@@ -79,7 +81,7 @@ test('an enabled wecom bot mounts on boot, reports online and the provider emits
       users: [],
       scope: 'both',
       groupPolicy: 'mention',
-      composition: { agentPreset: 'standard', provider: 'yootun', model: 'deepseek-v4-flash', cwd: harness.root },
+      composition: { agentPreset: 'standard', provider: 'yootun', model: 'deepseek-v4-flash', cwd: join(harness.root, 'yootun', 'im', 'workspace') },
       output: 'yootun-card',
       delivery: 'steer',
       sessionKey: 'conversation',
@@ -180,17 +182,182 @@ test('an invalid upsert body is rejected with 400 and writes nothing', async () 
   }
 })
 
-test('a failed registry write rolls the just-stored credential back', async () => {
+test('a failed registry write rolls the just-stored credential back and logs the internal failure', async () => {
   const harness = await boot({ records: [{ botId: 'aibot_demo' }], secrets: { [REF]: 'wecom-secret-1' } })
   try {
-    // 让注册表文件不可写（路径变成目录）：凭据已写、注册表提交失败 → 回滚 unset。
-    await rm(registryPath(harness.home))
-    await mkdir(registryPath(harness.home))
+    // 让注册表目录只读（读仍可）：凭据已写、注册表提交失败 → 回滚 unset。
+    await chmod(harness.home, 0o500)
     const verdict = await callRoute(harness, IM_BOTS_PATH, { platform: 'wecom', botId: 'aibot_new', secret: 'wecom-secret-9', label: 'New' })
     assert.equal(verdict.code, 500)
     assert.deepEqual(JSON.parse(verdict.body), { status: 'error', reason: 'internal_error' })
     assert.equal(harness.credentials.values.has(String(secretRefOf('wecom', 'aibot_new'))), false, 'the rolled-back credential is unset')
     assert.equal(harness.credentials.values.get(REF), 'wecom-secret-1', 'the untouched binding keeps its credential')
+    // 内部故障有日志可排障（bot 身份入日志；凭据回滚失败只记错误名）。
+    const logged = harness.errors.map(args => args.map(String).join(' '))
+    assert.ok(logged.some(line => line.includes('the registry commit') && line.includes('aibot_new')), 'the commit failure is logged')
+  } finally {
+    await chmod(harness.home, 0o700)
+    await harness.close()
+  }
+})
+
+test('a failing precheck read answers 500 and logs the read failure', async () => {
+  const harness = await boot({ records: [{ botId: 'aibot_demo' }], secrets: { [REF]: 'wecom-secret-1' } })
+  try {
+    // bots.json 变成目录：预检 readRegistry 读失败 → 500，凭据侧零写入，日志可排障。
+    await rm(registryPath(harness.home))
+    await mkdir(registryPath(harness.home))
+    const verdict = await callRoute(harness, IM_BOTS_PATH, { platform: 'wecom', botId: 'aibot_new', secret: 'wecom-secret-9', label: 'New' })
+    assert.equal(verdict.code, 500)
+    assert.deepEqual(JSON.parse(verdict.body), { status: 'error', reason: 'internal_error' })
+    assert.equal(harness.credentials.values.size, 1, 'no credential was written')
+    const logged = harness.errors.map(args => args.map(String).join(' '))
+    assert.ok(logged.some(line => line.includes('the upsert precheck read') && line.includes('aibot_new')), 'the read failure is logged')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a delete whose credential unset fails answers 500, keeps the record and logs without the error text', async () => {
+  const harness = await boot({ records: [{ botId: 'aibot_demo' }], secrets: { [REF]: 'wecom-secret-1' } })
+  try {
+    const bot = await waitFor(() => harness.ctx.bots.find(candidate => candidate.id === 'wecom:aibot_demo'))
+    openLatest(harness)
+    await waitFor(() => bot.status === Status.ONLINE)
+    // 凭据 unset 故障：删除以 500 收敛，记录与挂载保留（可重试），日志只记错误名。
+    harness.credentials.failUnset = new TypeError('credential store read-only')
+    const verdict = await callRoute(harness, IM_BOTS_DELETE_PATH, { id: 'bot-w1' })
+    assert.equal(verdict.code, 500)
+    assert.deepEqual(JSON.parse(verdict.body), { status: 'error', reason: 'internal_error' })
+    assert.equal((await statusRow(harness, 'bot-w1')).state, 'online', 'the bot stays mounted')
+    assert.equal(harness.credentials.values.get(REF), 'wecom-secret-1', 'the credential stays stored')
+    const logged = harness.errors.map(args => args.map(String).join(' '))
+    assert.ok(logged.some(line => line.includes('unbinding the credential') && line.includes('TypeError')), 'the unset failure is logged by name')
+    assert.ok(!logged.some(line => line.includes('credential store read-only')), 'the credential-service error text never enters the log')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('changing the principal of a record without a secret is rejected and changes nothing', async () => {
+  const secondRef = String(secretRefOf('wecom', 'aibot_second'))
+  const harness = await boot({
+    records: [
+      { botId: 'aibot_demo' },
+      { id: 'bot-w2', platform: 'wecom', botId: 'aibot_second', secretRef: secretRefOf('wecom', 'aibot_second'), label: 'Second', enabled: false, composition: undefined },
+    ],
+    secrets: { [REF]: 'wecom-secret-1', [secondRef]: 'wecom-secret-2' },
+  })
+  try {
+    // 换主键且不带 secret：提交会落一个解析不到的 secretRef，预检拒绝（400）。
+    const verdict = await callRoute(harness, IM_BOTS_PATH, { id: 'bot-w2', platform: 'wecom', botId: 'aibot_demo' })
+    assert.equal(verdict.code, 400)
+    assert.deepEqual(JSON.parse(verdict.body), { status: 'error', reason: 'invalid_request' })
+    const registry = JSON.parse(await readFile(registryPath(harness.home), 'utf8')) as { bots: { id: string; botId?: string }[] }
+    assert.equal(registry.bots.find(record => record.id === 'bot-w2')?.botId, 'aibot_second', 'the record keeps its principal')
+    assert.equal(harness.credentials.values.get(secondRef), 'wecom-secret-2', 'the credential stays in place')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('concurrent binds of one principal serialize into a single record with a paired credential', async () => {
+  const harness = await boot({ slowSetMs: 25 })
+  try {
+    // 无种子记录：创建（set 延迟 25ms 强制交错）与重绑并发发出。预检在写串行链内，
+    // 重绑读到创建已提交的记录并就地更新；链外预检会各自创建，落两条同主键记录。
+    const create = callRoute(harness, IM_BOTS_PATH, { platform: 'wecom', botId: 'aibot_race', secret: 'wecom-secret-1', label: 'from-create' })
+    const rebind = callRoute(harness, IM_BOTS_PATH, { platform: 'wecom', botId: 'aibot_race', secret: 'wecom-secret-2', label: 'from-rebind' })
+    const [created, rebound] = await Promise.all([create, rebind])
+    assert.equal(created.code, 200)
+    assert.equal(rebound.code, 200)
+    assert.equal(
+      (JSON.parse(rebound.body) as { bot: { id: string } }).bot.id,
+      (JSON.parse(created.body) as { bot: { id: string } }).bot.id,
+      'the rebind updates the created record in place',
+    )
+    const registry = JSON.parse(await readFile(registryPath(harness.home), 'utf8')) as { bots: { botId?: string; label: string }[] }
+    const bindings = registry.bots.filter(record => record.botId === 'aibot_race')
+    assert.equal(bindings.length, 1, 'the principal carries exactly one record')
+    // label 与凭据成对落盘（串行提交，不存在一半来自先到、一半来自后到）。
+    const label = bindings[0]?.label
+    const credential = harness.credentials.values.get(String(secretRefOf('wecom', 'aibot_race')))
+    const paired = (label === 'from-create' && credential === 'wecom-secret-1')
+      || (label === 'from-rebind' && credential === 'wecom-secret-2')
+    assert.ok(paired, `the committed label ${JSON.stringify(label)} and credential pair together`)
+  } finally {
+    await harness.close()
+  }
+})
+
+test('config defaults fill rule compositions and registry overrides still win', async () => {
+  const overRef = String(secretRefOf('wecom', 'aibot_over'))
+  const harness = await boot({
+    records: [
+      { botId: 'aibot_demo' },
+      { id: 'bot-w3', platform: 'wecom', botId: 'aibot_over', secretRef: secretRefOf('wecom', 'aibot_over'), label: 'Over', enabled: true, composition: { model: 'registry-model', cwd: '/opt/over' } },
+    ],
+    secrets: { [REF]: 'wecom-secret-1', [overRef]: 'wecom-secret-over' },
+    config: { defaultModel: 'mock-large', defaultAgentPreset: 'im' },
+  })
+  try {
+    const provider = harness.ctx.get('yootunImRules')
+    assert.ok(provider !== undefined)
+    const rules = provider.list()
+    assert.deepEqual(rules.map(rule => rule.id).sort(), ['bot:aibot_demo', 'bot:aibot_over'])
+    // 无覆写的记录取 Config 默认值；有覆写的字段以注册表为准，其余取 Config 默认值。
+    const demo = rules.find(rule => rule.id === 'bot:aibot_demo')
+    assert.deepEqual(demo?.composition, {
+      agentPreset: 'im', provider: 'yootun', model: 'mock-large',
+      cwd: join(harness.root, 'yootun', 'im', 'workspace'),
+    })
+    const over = rules.find(rule => rule.id === 'bot:aibot_over')
+    assert.deepEqual(over?.composition, { agentPreset: 'im', provider: 'yootun', model: 'registry-model', cwd: '/opt/over' })
+  } finally {
+    await harness.close()
+  }
+})
+
+test('the default workspace directory is created at load under the IM home with private mode', async () => {
+  const harness = await boot({ records: [{ botId: 'aibot_demo' }], secrets: { [REF]: 'wecom-secret-1' } })
+  try {
+    const workspace = join(harness.root, 'yootun', 'im', 'workspace')
+    const stats = await stat(workspace)
+    assert.ok(stats.isDirectory())
+    assert.equal(stats.mode & 0o777, 0o700)
+  } finally {
+    await harness.close()
+  }
+})
+
+test('an explicit defaultCwd disables the workspace creation', async () => {
+  const harness = await boot({
+    records: [{ botId: 'aibot_demo' }],
+    secrets: { [REF]: 'wecom-secret-1' },
+    config: { defaultCwd: '/opt/im-workspace' },
+  })
+  try {
+    await assert.rejects(() => stat(join(harness.root, 'yootun', 'im', 'workspace')), /ENOENT/u)
+    const provider = harness.ctx.get('yootunImRules')
+    assert.ok(provider !== undefined)
+    assert.equal(provider.list().at(0)?.composition.cwd, '/opt/im-workspace')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a static env row addressing a bound principal warns about mutual displacement', async () => {
+  const harness = await boot({
+    records: [{ botId: 'aibot_demo' }],
+    secrets: { [REF]: 'wecom-secret-1' },
+    env: { DSH_WECOM_BOT_ID: 'aibot_demo' },
+  })
+  try {
+    const logged = harness.warns.map(args => args.map(String).join(' '))
+    assert.ok(
+      logged.some(line => line.includes('DSH_WECOM_BOT_ID') && line.includes('bot-w1') && line.includes('aibot_demo')),
+      'the load-time warning names the env row, the bot and the principal',
+    )
   } finally {
     await harness.close()
   }

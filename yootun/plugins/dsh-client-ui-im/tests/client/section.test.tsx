@@ -54,6 +54,7 @@ function sectionProps(overrides: Partial<ImSectionProps> = {}): ImSectionProps {
     t: translate,
     platformName: id => `name:${id}`,
     platformHint: id => `hint:${id}`,
+    fieldLabel: key => `label:${key}`,
     status: pollerOf(STATUS_VIEW),
     bind: vi.fn(async () => true),
     unbind: vi.fn(async () => true),
@@ -102,18 +103,21 @@ describe('ImSection 渲染', () => {
   it('绑定表单按所选平台的 fields 渲染：非 secret 字段文本框、secret 字段密码框', () => {
     act(() => { root.render(<ImSection {...sectionProps()} />) })
     const select = container.querySelector('select')!
-    // 默认选第一个平台（lark）：appId 文本框 + secret 密码框。
+    // 默认选第一个平台（lark）：appId 文本框 + secret 密码框，主键标签走 field.<key> 词条。
     const inputs = [...container.querySelectorAll('input')]
     expect(inputs.map(input => input.id.split('-').at(-1))).toEqual(['appId', 'secret'])
     expect(inputs.find(input => input.id.endsWith('-secret'))!.getAttribute('type')).toBe('password')
     expect(inputs.find(input => input.id.endsWith('-appId'))!.getAttribute('type')).toBe('text')
-    // 切换平台后字段键随投影变化。
+    expect(container.textContent).toContain('label:appId')
+    // 切换平台后字段键随投影变化，标签同为词条（企微 → Bot ID）。
     act(() => {
       select.value = 'wecom'
       select.dispatchEvent(new Event('change', { bubbles: true }))
     })
     const switched = [...container.querySelectorAll('input')]
     expect(switched.map(input => input.id.split('-').at(-1))).toEqual(['botId', 'secret'])
+    expect(container.textContent).toContain('label:botId')
+    expect(container.textContent).not.toContain('label:appId')
   })
 
   it('提交体形态：平台、主键、secret 与 enabled 组成 upsert 请求体', async () => {
@@ -162,6 +166,16 @@ describe('botStatusPresentation 状态灯映射', () => {
     expect(botStatusPresentation({ enabled: true, state: 'displaced' })).toEqual({ dot: 'error', key: 'stateDisplaced' })
     expect(botStatusPresentation({ enabled: true, state: 'fatal' })).toEqual({ dot: 'error', key: 'stateFatal' })
     expect(botStatusPresentation({ enabled: false, state: 'online' })).toEqual({ dot: 'idle', key: 'botDisabled' })
+  })
+})
+
+describe('字段标签词典', () => {
+  it('zh 与 en 同形：主键字段词条为 App ID / Bot ID，键集对齐', async () => {
+    const { zh, en } = await import('../../src/client/locales.ts')
+    expect(zh['field.appId']).toBe('App ID')
+    expect(zh['field.botId']).toBe('Bot ID')
+    expect(en['field.appId']).toBe(zh['field.appId'])
+    expect(en['field.botId']).toBe(zh['field.botId'])
   })
 })
 
