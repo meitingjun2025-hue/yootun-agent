@@ -5,7 +5,7 @@
  * 展开（18 项指标 + 逐日趋势 + 画像）、WorkbenchPage 五 tab 只剩 report 禁用。
  */
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useState, type ReactNode } from 'react'
 import { OverviewPage, DEFAULT_OVERVIEW_FILTERS, type OverviewFilters } from '../../src/client/OverviewPage.tsx'
@@ -209,6 +209,40 @@ function mockOverview(response: Record<string, unknown>, profile: Record<string,
   })
 }
 
+/** 换曝光数的总览响应（竞态 / 缓存用例区分前后两次数据；summary 与行内同改）。 */
+function withImp(imp: number): Record<string, unknown> {
+  const next = structuredClone(OVERVIEW_RESPONSE)
+  const summary = next.summary as Record<string, unknown>
+  const totals = summary.totals as Record<string, unknown>
+  totals.imp_count = imp
+  const row = (next.accounts as Record<string, unknown>[])[0] as Record<string, unknown>
+  const rowMetrics = row.metrics as Record<string, unknown>
+  const rowTotals = rowMetrics.totals as Record<string, unknown>
+  rowTotals.imp_count = imp
+  return next
+}
+
+/** 受控延迟 mock：每次 overview.accounts 登记一个手动 resolve 的挂起响应。 */
+function mockOverviewDeferred(): { calls: { resolve: (value: Record<string, unknown>) => void }[] } {
+  const calls: { resolve: (value: Record<string, unknown>) => void }[] = []
+  apiMock.hostAction.mockImplementation(async (action: string) => {
+    if (action === 'browser.status') return { status: 'ready', chromeAvailable: true, driverAvailable: true, platform: 'linux' }
+    if (action === 'overview.accounts') {
+      let resolve!: (value: Record<string, unknown>) => void
+      const promise = new Promise<Record<string, unknown>>(res => { resolve = res })
+      calls.push({ resolve })
+      return promise
+    }
+    throw new Error(`unexpected action ${action}`)
+  })
+  return { calls }
+}
+
+/** 排空挂起响应的微任务链（resolve → load 续体 → setState → 重渲染）。 */
+async function settleResponse(): Promise<void> {
+  await act(async () => { await Promise.resolve() })
+}
+
 describe('OverviewPage（渲染与筛选）', () => {
   it('汇总 KPI 六卡渲染：曝光 / 观看 / 点赞 / 收藏 / 净增粉 / 粉丝总数；缺失键显示 —', async () => {
     mockOverview(OVERVIEW_RESPONSE)
@@ -305,6 +339,78 @@ describe('OverviewPage（渲染与筛选）', () => {
     render(<OverviewHarness />)
     // kit DataState 无 Provider 时的 zh 默认重试文案。
     await waitFor(() => expect(screen.getAllByRole('button', { name: '重试' }).length).toBeGreaterThan(0))
+  })
+
+  it('竞态守卫：last_7d→last_30d→last_7d 快速切窗，先前 last_7d 的迟到响应被丢弃', async () => {
+    const { calls } = mockOverviewDeferred()
+    render(<OverviewHarness />)
+    // 首次 last_7d 请求挂起（imp 1111 暂不返回）。
+    expect(calls.length).toBe(1)
+    // 切 last_30d：第二次请求发出，返回 imp 2222。
+    fireEvent.click(screen.getByRole('button', { name: en['overview.filter.window'] }))
+    fireEvent.click(screen.getByRole('menuitem', { name: en['overview.window.last_30d'] }))
+    await settleResponse()
+    expect(calls.length).toBe(2)
+    calls[1]?.resolve(withImp(2222))
+    await settleResponse()
+    expect(screen.getAllByText('2,222').length).toBe(2)
+    // 切回 last_7d：首次从未返回、缓存无条目 → 第三次真实请求（新代次）。
+    fireEvent.click(screen.getByRole('button', { name: en['overview.filter.window'] }))
+    fireEvent.click(screen.getByRole('menuitem', { name: en['overview.window.last_7d'] }))
+    await settleResponse()
+    expect(calls.length).toBe(3)
+    // 旧筛选数值不得在新筛选名下展示（无缓存路径先进 loading）。
+    expect(screen.queryByText('2,222')).toBeNull()
+    calls[2]?.resolve(withImp(3333))
+    await settleResponse()
+    expect(screen.getAllByText('3,333').length).toBe(2)
+    // 迟到的首次 last_7d 响应（imp 1111）此刻才返回：代次不匹配被丢弃，页面仍是后一次数据。
+    calls[0]?.resolve(withImp(1111))
+    await settleResponse()
+    expect(screen.getAllByText('3,333').length).toBe(2)
+    expect(screen.queryByText('1,111')).toBeNull()
+    expect(apiMock.hostAction.mock.calls.filter(([action]) => action === 'overview.accounts').length).toBe(3)
+  })
+
+  it('缓存命中：同筛选键切回即时渲染缓存值，后台刷新仍发一次请求并落地新数据', async () => {
+    const { calls } = mockOverviewDeferred()
+    render(<OverviewHarness />)
+    expect(calls.length).toBe(1)
+    calls[0]?.resolve(withImp(1234))
+    await settleResponse()
+    expect(screen.getAllByText('1,234').length).toBe(2)
+    // 切 last_30d 并挂起（不返回），再切回 last_7d：缓存命中仍发起后台刷新。
+    fireEvent.click(screen.getByRole('button', { name: en['overview.filter.window'] }))
+    fireEvent.click(screen.getByRole('menuitem', { name: en['overview.window.last_30d'] }))
+    await settleResponse()
+    expect(calls.length).toBe(2)
+    fireEvent.click(screen.getByRole('button', { name: en['overview.filter.window'] }))
+    fireEvent.click(screen.getByRole('menuitem', { name: en['overview.window.last_7d'] }))
+    await settleResponse()
+    expect(calls.length).toBe(3)
+    // 后台刷新响应未到时页面已即时渲染缓存值（而非 loading 空屏）。
+    expect(screen.getAllByText('1,234').length).toBe(2)
+    calls[2]?.resolve(withImp(4321))
+    await settleResponse()
+    // 后台刷新落地：缓存值被新响应替换。
+    expect(screen.getAllByText('4,321').length).toBe(2)
+    expect(screen.queryByText('1,234')).toBeNull()
+  })
+
+  it('yesterday 下钻环比正向出现：accountDetail 带 previousTotals 时曝光卡显示较前日 delta', async () => {
+    mockOverview(withDetail(OVERVIEW_RESPONSE), FANS_PROFILE_OK)
+    render(<OverviewHarness />)
+    await waitFor(() => expect(screen.getByText('甲')).not.toBeNull())
+    // 切 yesterday 窗口（真实 Host 仅该窗口返回 previousTotals），等数据回来再展开下钻。
+    fireEvent.click(screen.getByRole('button', { name: en['overview.filter.window'] }))
+    fireEvent.click(screen.getByRole('menuitem', { name: en['overview.window.yesterday'] }))
+    await waitFor(() => expect(apiMock.hostAction).toHaveBeenCalledWith('overview.accounts', { window: 'yesterday', sort: 'imp' }))
+    await waitFor(() => expect(screen.getByText('甲')).not.toBeNull())
+    fireEvent.click(screen.getByRole('row', { name: t('overview.row.selectAria', { name: '甲' }) }))
+    await waitFor(() => expect(screen.getByRole('group', { name: en['overview.detail.metrics'] })).not.toBeNull())
+    expect(apiMock.hostAction).toHaveBeenCalledWith('overview.accounts', { window: 'yesterday', sort: 'imp', accountId: 'acc-1' })
+    // 正向：窗口指标 1234 − previousTotals 1000 → 曝光卡带「vs previous day +234」。
+    expect(screen.getByText('vs previous day +234')).not.toBeNull()
   })
 })
 
