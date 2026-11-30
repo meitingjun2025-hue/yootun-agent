@@ -1,5 +1,5 @@
 /**
- * 已实现 36 项 action 的 Host 实现（与 route.ts allowlist 同数；依赖注入面 + 处理器表）。登录/采集均为
+ * 已实现 39 项 action 的 Host 实现（与 route.ts allowlist 同数；依赖注入面 + 处理器表）。登录/采集均为
  * 进程内 AbortController 生命周期（dispose 统一 abort + 等待 settle）；profile
  * 互斥按旧口径即时占（登录/采集全程持锁，probe/删除 try 语义立即拒绝）。响应
  * 形状沿用旧路由契约（status: ready/started/created/error），client 半按同形状
@@ -1150,6 +1150,37 @@ export function buildRouteHandlers(deps: XhsHostDeps): Record<string, ActionHand
       return { status: 'ready', data: payload.data }
     },
 
+    // ---- AI 报表三 action（xhs-report-client §2.1；schema 层已做必填与幂等键
+    // 模板校验，此处白名单透传：未列出的字段丢弃，structuredContent 整体入
+    // `data`；错误经 worksRead 同一投影——信封契约外码收敛域兜底码，抛错经
+    // safeCode）----
+
+    'report.list': async (args, signal) => {
+      const toolArgs: Record<string, unknown> = {}
+      for (const key of ['reportType', 'periodStart', 'status', 'limit', 'cursor', 'allVersions'] as const) {
+        if (args[key] !== undefined) toolArgs[key] = args[key]
+      }
+      const payload = await worksRead(deps, 'workbench_xhs_report_list', toolArgs, signal)
+      if (payload.error !== null) return errorPayload(payload.error)
+      return { status: 'ready', data: payload.data }
+    },
+
+    'report.get': async (args, signal) => {
+      const reportId = stringValue(args, 'reportId')
+      const payload = await worksRead(deps, 'workbench_xhs_report_get', { reportId }, signal)
+      if (payload.error !== null) return errorPayload(payload.error)
+      return { status: 'ready', data: payload.data }
+    },
+
+    'report.regenerate': async (args, signal) => {
+      const payload = await worksRead(deps, 'workbench_xhs_report_regenerate', {
+        reportId: stringValue(args, 'reportId'),
+        idempotencyKey: stringValue(args, 'idempotencyKey'),
+      }, signal)
+      if (payload.error !== null) return errorPayload(payload.error)
+      return { status: 'ready', data: payload.data }
+    },
+
 
     // 采集取消（1126 xhs-collect-cancel-and-publish-state §2.1）：abort 该 run 的
     // controller 并同步落取消终态；锁由采集 promise 的既有 finally 释放。
@@ -1584,12 +1615,14 @@ export function buildRouteHandlers(deps: XhsHostDeps): Record<string, ActionHand
   }
   // dispose 开始后统一稳定拒绝新 action（不登记）；已通过 guard 的在途 action
   // 一律经 runTracked 登记——dispose 等待其 settle（登录/采集另有 abort 链路，
-  // probe/读路径被等待收敛）。
+  // probe/读路径被等待收敛）。请求级 signal 形参原样转发（kit 分发当前不产
+  // signal、形参预留，xhs-report-client 报表读路径起消费；与抖音 handler 收
+  // controller.signal 的形参面同构）。
   const guarded: Record<string, ActionHandler> = {}
   for (const [action, handler] of Object.entries(handlers)) {
-    guarded[action] = async (args: ActionArgs) => {
+    guarded[action] = async (args: ActionArgs, requestSignal?: AbortSignal) => {
       if (deps.disposing) return { status: 'error', reason: 'plugin_disposing' }
-      return deps.taskRegistry.runTracked(() => handler(args))
+      return deps.taskRegistry.runTracked(() => handler(args, requestSignal))
     }
   }
   return guarded

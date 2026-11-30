@@ -8,7 +8,7 @@
  */
 import type { StableErrorCode } from '../errors.ts'
 import type { RouteRefusalReason } from '@yootun/dsh-workbench-host-kit'
-import type { XhsLocaleKey } from './locales.ts'
+import { zh, type XhsLocaleKey } from './locales.ts'
 
 /** 页面翻译函数（词典键集见 locales.ts）。 */
 export type Translate = (key: XhsLocaleKey, values?: Record<string, string | number>) => string
@@ -92,6 +92,23 @@ const REASON_KEYS: Readonly<Record<StableErrorCode, XhsLocaleKey>> = {
   'INVALID_TIME_WINDOW': 'reason.INVALID_TIME_WINDOW',
   'INVALID_SORT': 'reason.INVALID_SORT',
   'work_id_required': 'reason.work_id_required',
+  // AI 报表 13 码（xhs-report-client §2.3）：文案经 report.error.* 词典（展开自
+  // 共享包，reportErrorText 优先解析），REASON_KEYS 只做全集穷尽约束；INVALID_
+  // IDEMPOTENCY_KEY 是 report.regenerate 幂等键的路由拒绝码。
+  'REPORT_NOT_FOUND': 'report.error.REPORT_NOT_FOUND',
+  'REPORT_DISABLED': 'report.error.REPORT_DISABLED',
+  'REPORT_INSUFFICIENT_DATA': 'report.error.REPORT_INSUFFICIENT_DATA',
+  'REPORT_MODEL_FAILED': 'report.error.REPORT_MODEL_FAILED',
+  'REPORT_SCHEMA_INVALID': 'report.error.REPORT_SCHEMA_INVALID',
+  'REPORT_TIMEOUT': 'report.error.REPORT_TIMEOUT',
+  'REPORT_TRUNCATED': 'report.error.REPORT_TRUNCATED',
+  'REPORT_INPUT_TOO_LARGE': 'report.error.REPORT_INPUT_TOO_LARGE',
+  'REPORT_PAYLOAD_TOO_LARGE': 'report.error.REPORT_PAYLOAD_TOO_LARGE',
+  'REPORT_ENQUEUE_FAILED': 'report.error.REPORT_ENQUEUE_FAILED',
+  'REPORT_MODEL_CONFIG_MISSING': 'report.error.REPORT_MODEL_CONFIG_MISSING',
+  'REPORT_LEASE_EXPIRED': 'report.error.REPORT_LEASE_EXPIRED',
+  'REPORT_PROMPT_INVALID': 'report.error.REPORT_PROMPT_INVALID',
+  'INVALID_IDEMPOTENCY_KEY': 'reason.INVALID_IDEMPOTENCY_KEY',
 } satisfies Readonly<Record<StableErrorCode, XhsLocaleKey>>
 
 /** 路由层拒绝 reason → 文案键（kit 路由字面量，不进稳定码白名单；对 ROUTE_REFUSAL_REASONS 类型穷尽的显式分支）。 */
@@ -114,6 +131,22 @@ export function reasonText(reason: string, t: Translate): string {
     ?? (Object.hasOwn(ROUTE_REASON_KEYS, reason) ? ROUTE_REASON_KEYS[reason as RouteRefusalReason] : undefined)
   if (key !== undefined) return `${t(key)}（${reason}）`
   return t('error.unknownWithCode', { code: reason })
+}
+
+/**
+ * 报表域错误码 → 文案（xhs-report-client §2.4；照抖音 domainErrorText 的解析
+ * 顺序）：缺码回退 `report.error.default`；词典已有 `report.error.<code>`（展开
+ * 自共享包，13 个报表码与 4 个通用码）优先；其余走统一映射 {@linkcode REASON_KEYS}
+ * / 路由拒绝表；未登记码回退通用文案并附原码。
+ * @param code - 稳定错误码。
+ * @param t - 页面翻译函数。
+ * @returns 展示文案。
+ */
+export function reportErrorText(code: string | null, t: Translate): string {
+  if (code === null || code === '') return t('report.error.default')
+  const domainKey = `report.error.${code}`
+  if (Object.hasOwn(zh, domainKey)) return t(domainKey as XhsLocaleKey)
+  return reasonText(code, t)
 }
 
 /** 工作流步骤标识 → 文案键（未登记步骤回退服务端原文；旧 STEP_LABEL_KEYS 同表）。 */

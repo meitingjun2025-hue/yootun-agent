@@ -13,8 +13,8 @@ import { DEFAULT_OVERVIEW_FILTERS, type OverviewFilters } from './OverviewPage.t
 /** 页面值固定 5 个（账号作品/账号总览/爆款仿写/车衣爆款看板/报表）。 */
 export type TabValue = 'works' | 'overview' | 'rewrite' | 'hotboard' | 'report'
 
-/** 本单仍禁用占位的 tab（报表页后续单接入；点击不切换、title 带提示）。 */
-export const DISABLED_TABS: readonly TabValue[] = ['report']
+/** 占位禁用 tab 清单（点击不切换、title 带提示）。总览（第 4 单）与报表（xhs-report-client）均已接入解禁，现为空；后续占位 tab 再启用时填入。 */
+export const DISABLED_TABS: readonly TabValue[] = []
 
 /** SegmentedTabs 条目（id/panelId 供 aria 关联）。 */
 export interface TabItem { value: TabValue; label: string; id: string; panelId: string }
@@ -34,6 +34,9 @@ export function tabItems(t: (key: 'tab.works' | 'tab.overview' | 'tab.rewrite' |
   ]
 }
 
+/** 页面级轻通知（一次性通知条；第 6 单起只被报表页调用，xhs-report-client §2.5）。 */
+export interface NoticeState { text: string; tone: 'success' | undefined; seq: number }
+
 /** 页面 UI 态（数据流 machine 之外的布局与提示态）。 */
 export interface WorkbenchUiState {
   tab: TabValue
@@ -42,6 +45,9 @@ export interface WorkbenchUiState {
   worksPage: number
   /** 账号总览筛选态（窗口 / 排序 / 选中账号；切 tab 保留）。 */
   overviewFilters: OverviewFilters
+  /** 一次性通知条（null = 无在途通知）。 */
+  notice: NoticeState | null
+  noticeSeq: number
 }
 
 /** 页面 UI 态动作。 */
@@ -50,6 +56,8 @@ export type WorkbenchUiAction =
   | { type: 'worksSort'; sort: WorkSortState }
   | { type: 'worksPage'; page: number }
   | { type: 'overviewFilters'; filters: OverviewFilters }
+  | { type: 'notify'; text: string; tone: 'success' | undefined }
+  | { type: 'dismissNotice' }
 
 /** 页面 UI 态初值。应用启动默认落在「账号作品」（左栏账号管理栏与所选账号的
  * 作品列表是日常最常用的一屏）。 */
@@ -59,11 +67,13 @@ export function initialWorkbenchUi(): WorkbenchUiState {
     worksSort: DEFAULT_WORK_SORT,
     worksPage: 1,
     overviewFilters: DEFAULT_OVERVIEW_FILTERS,
+    notice: null,
+    noticeSeq: 0,
   }
 }
 
 /**
- * 页面 UI 态归约。禁用占位 tab（report）的选择在入口已拒绝，此处对
+ * 页面 UI 态归约。禁用占位 tab（现清单为空）的选择在入口已拒绝，此处对
  * 越界值保持原状态（不做静默切换）。
  * @param state - 前一次状态。
  * @param action - 动作。
@@ -80,6 +90,12 @@ export function workbenchReducer(state: WorkbenchUiState, action: WorkbenchUiAct
       return { ...state, worksPage: action.page }
     case 'overviewFilters':
       return { ...state, overviewFilters: action.filters }
+    case 'notify': {
+      const seq = state.noticeSeq + 1
+      return { ...state, noticeSeq: seq, notice: { text: action.text, tone: action.tone, seq } }
+    }
+    case 'dismissNotice':
+      return { ...state, notice: null }
     default: {
       const exhaustive: never = action
       void exhaustive

@@ -85,6 +85,29 @@ const SERVER_COLLECT_ERROR_CODE_VALUES = [
 
 export const SERVER_COLLECT_ERROR_CODES = Object.freeze([...SERVER_COLLECT_ERROR_CODE_VALUES])
 
+/**
+ * 服务端 AI 报表稳定码（workbench_xhs_report_* envelope；xhs-report-client
+ * 实施单 §2.3，与抖音 13 码同集）。默认只并入 SERVER_ERROR_CODES（safeCode
+ * 的服务端投影白名单），例外见 LOCAL_ERROR_CODE_VALUES 尾注。
+ */
+const SERVER_REPORT_ERROR_CODE_VALUES = [
+  'REPORT_NOT_FOUND',
+  'REPORT_DISABLED',
+  'REPORT_INSUFFICIENT_DATA',
+  'REPORT_MODEL_FAILED',
+  'REPORT_SCHEMA_INVALID',
+  'REPORT_TIMEOUT',
+  'REPORT_TRUNCATED',
+  'REPORT_INPUT_TOO_LARGE',
+  'REPORT_PAYLOAD_TOO_LARGE',
+  'REPORT_ENQUEUE_FAILED',
+  'REPORT_MODEL_CONFIG_MISSING',
+  'REPORT_LEASE_EXPIRED',
+  'REPORT_PROMPT_INVALID',
+] as const
+
+export const SERVER_REPORT_ERROR_CODES = Object.freeze([...SERVER_REPORT_ERROR_CODE_VALUES])
+
 /** 本域（设备端）稳定码（沿用旧插件白名单 + 路由层新增）。 */
 const LOCAL_ERROR_CODE_VALUES = [
   'GOOGLE_CHROME_MISSING',
@@ -149,6 +172,25 @@ const LOCAL_ERROR_CODE_VALUES = [
   'WORK_NOT_FOUND',
   'INVALID_TIME_WINDOW',
   'INVALID_SORT',
+  // AI 报表三 action（xhs-report-client §2.3）的路由可达服务端码：report.list /
+  // get / regenerate 直接面向报表页消费，13 个 REPORT_* 码经信封与抛错两路原样
+  // 投影到路由 reason 槽，是 SERVER 分段「不进 STABLE」口径的显式例外（与上面
+  // 五码同款）；INVALID_IDEMPOTENCY_KEY 是 report.regenerate 幂等键模板的路由
+  // 拒绝码（模板不匹配在此层拒绝，与抖音同名 action 同口径）。
+  'REPORT_NOT_FOUND',
+  'REPORT_DISABLED',
+  'REPORT_INSUFFICIENT_DATA',
+  'REPORT_MODEL_FAILED',
+  'REPORT_SCHEMA_INVALID',
+  'REPORT_TIMEOUT',
+  'REPORT_TRUNCATED',
+  'REPORT_INPUT_TOO_LARGE',
+  'REPORT_PAYLOAD_TOO_LARGE',
+  'REPORT_ENQUEUE_FAILED',
+  'REPORT_MODEL_CONFIG_MISSING',
+  'REPORT_LEASE_EXPIRED',
+  'REPORT_PROMPT_INVALID',
+  'INVALID_IDEMPOTENCY_KEY',
 ] as const
 
 export const LOCAL_ERROR_CODES = Object.freeze([...LOCAL_ERROR_CODE_VALUES])
@@ -161,7 +203,7 @@ export const STABLE_ERROR_CODES = Object.freeze([
 export type StableErrorCode = typeof STABLE_ERROR_CODES[number]
 
 /** 服务端白名单码合集（envelope 投影用；本地收敛判断不用）。 */
-export const SERVER_ERROR_CODES = Object.freeze([...new Set([...SERVER_TASK_ERROR_CODES, ...SERVER_HOTBOARD_ERROR_CODES, ...SERVER_COMMON_ERROR_CODES, ...SERVER_COLLECT_ERROR_CODES])])
+export const SERVER_ERROR_CODES = Object.freeze([...new Set([...SERVER_TASK_ERROR_CODES, ...SERVER_HOTBOARD_ERROR_CODES, ...SERVER_COMMON_ERROR_CODES, ...SERVER_COLLECT_ERROR_CODES, ...SERVER_REPORT_ERROR_CODES])])
 
 /** 带稳定码的错误（内部诊断用；只有 code 对外）。 */
 export class XhsError extends Error {

@@ -8,8 +8,8 @@
  * 由 [kit](../../../packages/dsh-workbench-host-kit/src/route.ts) 承担，本模块
  * 只保留小红书的 action 契约、校验器与稳定码实例化。
  *
- * action 集合按批次扩充：已实现 36 项（X1+X2 骨架 8 + 采集 2（含 1130 collect.running）+ X4 任务 4 +
- * X5 看板 15 + X6 发布 2 + 1130 账号作品 3 + 1130 账号总览 2）；hotboard 其余、upload 各 action 随对应批次加入（assistant 已定案不做，D-6），
+ * action 集合按批次扩充：已实现 39 项（X1+X2 骨架 8 + 采集 2（含 1130 collect.running）+ X4 任务 4 +
+ * X5 看板 15 + X6 发布 2 + 1130 账号作品 3 + 1130 账号总览 2 + AI 报表 3（xhs-report-client））；hotboard 其余、upload 各 action 随对应批次加入（assistant 已定案不做，D-6），
  * 未实现项按 unknown_action 拒绝（fail loud，不做静默半实现）。action 可触达的远端工具全集由
  * {@linkcode ACTION_TOOL_MAP} 冻结并在 host 测试对账。
  * @module
@@ -28,9 +28,15 @@ export { permitted, sendJson, readJsonBody, ROUTE_REFUSAL_REASONS, type RouteReq
 /** One whitelisted action's input contract. */
 export interface ActionSchema {
   /** Allowed fields; anything else is rejected. */
-  fields: Readonly<Record<string, 'string' | 'boolean' | 'object' | 'stringArray' | 'number'>>
+  fields: Readonly<Record<string, 'string' | 'boolean' | 'object' | 'stringArray' | 'number' | 'integer' | 'date'>>
+  /** Required fields（缺失/null 拒绝；string 类型 trim 后空串同样按缺失拒绝）。 */
+  required?: readonly string[]
   /** Max length for each string field. */
   limits?: Readonly<Record<string, number>>
+  /** number 字段数值边界（缺省只要求有限数值）。 */
+  ranges?: Readonly<Record<string, { min?: number; max?: number }>>
+  /** 幂等键模板（字段 → 段前缀；绑定字段时键内段必须与请求归一值一致）。 */
+  idempotency?: Readonly<Record<string, { segment: string; boundField?: string }>>
   /** stringArray 字段档位覆盖（缺省 ≤9 项 × 2048 字符）。 */
   arrays?: Readonly<Record<string, { maxItems: number; itemMax: number }>>
 }
@@ -134,6 +140,20 @@ export const ACTION_SCHEMAS: Readonly<Record<string, ActionSchema>> = Object.fre
     limits: { accountId: 128, target: 16, idempotencyKey: 128 },
   },
   'publish.status': { fields: { publishId: 'string' }, limits: { publishId: 128 } },
+
+  // ---- AI 报表三 action（xhs-report-client 实施单 §2.1；与抖音同名 action 同构）----
+  'report.list': {
+    fields: { reportType: 'string', periodStart: 'date', status: 'string', limit: 'integer', cursor: 'string', allVersions: 'boolean' },
+    limits: { status: 16, cursor: 512 },
+    ranges: { limit: { min: 1, max: 100 } },
+  },
+  'report.get': { required: ['reportId'], fields: { reportId: 'string' }, limits: { reportId: 128 } },
+  'report.regenerate': {
+    required: ['reportId', 'idempotencyKey'],
+    idempotency: { idempotencyKey: { segment: 'xhs:report_regenerate', boundField: 'reportId' } },
+    fields: { reportId: 'string', idempotencyKey: 'string' },
+    limits: { reportId: 128, idempotencyKey: 128 },
+  },
 })
 
 /** stringArray 字段约束缺省：最多 9 项（旧 UI 上限，D-4）、单项 ≤2048；档位覆盖见 schema.arrays。 */
@@ -149,13 +169,16 @@ export function isStableCode(value: string): value is StableErrorCode {
 export type ActionArgs = Record<string, string | boolean | number | string[] | Record<string, unknown> | undefined>
 
 /**
- * Validate one request body against the action's schema: unknown fields and
- * wrong types are rejected (`XHS_ROUTE_INVALID_REQUEST`); strings are trimmed
- * and length-capped.
+ * Validate one request body against the action's schema: unknown fields,
+ * missing required fields and wrong types are rejected
+ * (`XHS_ROUTE_INVALID_REQUEST`); strings are trimmed and length-capped;
+ * integer/date fields and idempotency key templates (报表 action 起) follow the
+ * douyin route semantics — template mismatches reject with
+ * `INVALID_IDEMPOTENCY_KEY`.
  * @param action - the whitelisted action name.
  * @param body - the parsed request body.
  * @returns the validated arguments.
- * @throws {XhsError} `XHS_ROUTE_INVALID_REQUEST`.
+ * @throws {XhsError} `XHS_ROUTE_INVALID_REQUEST` / `INVALID_IDEMPOTENCY_KEY`.
  */
 export function validateActionArgs(action: string, body: Record<string, unknown>): ActionArgs {
   const schema = ACTION_SCHEMAS[action]
@@ -164,6 +187,16 @@ export function validateActionArgs(action: string, body: Record<string, unknown>
     // `action` 是分发键本身，不属于各 action 的参数 schema。
     if (key === 'action') continue
     if (!(key in schema.fields)) throw new XhsError('XHS_ROUTE_INVALID_REQUEST', `unknown field "${key}" for ${action}`)
+  }
+  // 1130 报表 action（xhs-report-client §2.1）起的必填段：缺失/null 拒绝；
+  // string 类型 trim 后空串同样按缺失拒绝（与抖音同口径）。
+  for (const key of schema.required ?? []) {
+    const value = body[key]
+    const isStringField = schema.fields[key] === 'string'
+    if (value === undefined || value === null
+      || (isStringField && (typeof value !== 'string' || value.trim() === ''))) {
+      throw new XhsError('XHS_ROUTE_INVALID_REQUEST', `missing required field "${key}" for ${action}`)
+    }
   }
   const args: ActionArgs = {}
   for (const [key, kind] of Object.entries(schema.fields)) {
@@ -177,6 +210,29 @@ export function validateActionArgs(action: string, body: Record<string, unknown>
     if (kind === 'number') {
       if (typeof value !== 'number' || !Number.isFinite(value)) throw new XhsError('XHS_ROUTE_INVALID_REQUEST', `field "${key}" must be a finite number`)
       args[key] = value
+      continue
+    }
+    // 报表 action（xhs-report-client §2.1）起的 integer 档：十进制数值或纯
+    // 十进制字符串（前导零归一），十六进制、指数、小数一律拒绝；范围由 ranges
+    // 覆盖（缺省正安全整数）。
+    if (kind === 'integer') {
+      const num = typeof value === 'number' ? value : typeof value === 'string' && /^[0-9]+$/.test(value.trim()) ? Number(value.trim()) : Number.NaN
+      if (!Number.isInteger(num) || !Number.isFinite(num)) {
+        throw new XhsError('XHS_ROUTE_INVALID_REQUEST', `field "${key}" must be an integer`)
+      }
+      const range = schema.ranges?.[key]
+      const min = range?.min ?? 1
+      const max = range?.max ?? Number.MAX_SAFE_INTEGER
+      if (num < min || num > max) throw new XhsError('XHS_ROUTE_INVALID_REQUEST', `field "${key}" out of range`)
+      args[key] = num
+      continue
+    }
+    // 报表 action 起的 date 档：真实日历日期（YYYY-MM-DD，含闰年与按月天数）。
+    if (kind === 'date') {
+      if (typeof value !== 'string') throw new XhsError('XHS_ROUTE_INVALID_REQUEST', `field "${key}" must be a date string`)
+      const text = value.trim()
+      if (!isCalendarDate(text)) throw new XhsError('XHS_ROUTE_INVALID_REQUEST', `field "${key}" must be a real calendar date (YYYY-MM-DD)`)
+      args[key] = text
       continue
     }
     if (kind === 'object') {
@@ -206,7 +262,41 @@ export function validateActionArgs(action: string, body: Record<string, unknown>
     if (text === '') continue
     args[key] = text
   }
+  // 报表 action（xhs-report-client §2.1）起的幂等键模板：段前缀 +（绑定字段
+  // 归一值 +）UUID（32 位小写 hex 或 8-4-4-4-12 小写 UUID）；键内绑定段与请求
+  // 字段不一致 = 跨记录重放，一律拒绝。绑定值做结构性前缀精确比较（startsWith
+  // + 后缀白名单），绝不拼进动态 RegExp——外部输入含正则元字符时动态拼接会
+  // 扩大匹配（regex 注入）。
+  for (const [field, contract] of Object.entries(schema.idempotency ?? {})) {
+    const keyText = args[field]
+    if (typeof keyText !== 'string' || keyText === '') continue
+    const bound = contract.boundField === undefined ? undefined : args[contract.boundField]
+    if (contract.boundField !== undefined && (bound === undefined || bound === null)) {
+      throw new XhsError('XHS_ROUTE_INVALID_REQUEST', `field "${contract.boundField}" is required for the idempotency key`)
+    }
+    const expectedPrefix = contract.boundField === undefined
+      ? `${contract.segment}:`
+      : `${contract.segment}:${String(bound)}:`
+    if (!keyText.startsWith(expectedPrefix)) {
+      throw new XhsError('INVALID_IDEMPOTENCY_KEY', `field "${field}" does not match the required idempotency key template`)
+    }
+    const suffix = keyText.slice(expectedPrefix.length)
+    if (!/^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.test(suffix)) {
+      throw new XhsError('INVALID_IDEMPOTENCY_KEY', `field "${field}" does not match the required idempotency key template`)
+    }
+  }
   return args
+}
+
+/** 按月天数（含闰年）校验 YYYY-MM-DD 真实日历日期。 */
+function isCalendarDate(text: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text)
+  if (match === null) return false
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  if (month < 1 || month > 12 || day < 1) return false
+  return day <= new Date(Date.UTC(year, month, 0)).getUTCDate()
 }
 
 /**
@@ -269,8 +359,8 @@ const COLLECT_INGEST_TOOLS: readonly string[] = Object.freeze([
 ])
 
 /** Per-action remote/local bindings（host 测试对账：remote 工具必须在 2.1 清单内）。
- * 覆盖实施单 §2.8 的 10 个 action 与 xhs-work-list §2.5 的 3 个读 action；
- * task/hotboard/publish 的绑定随对应批次接入。 */
+ * 覆盖实施单 §2.8 的 10 个 action、xhs-work-list §2.5 的 3 个读 action 与
+ * xhs-report-client §2.1 的 3 个报表 action；task/hotboard/publish 的绑定随对应批次接入。 */
 export const ACTION_TOOL_MAP: Readonly<Record<string, ActionToolBinding>> = Object.freeze({
   'browser.status': { kind: 'local' },
   'accounts.list': { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_account_list'] },
@@ -292,4 +382,8 @@ export const ACTION_TOOL_MAP: Readonly<Record<string, ActionToolBinding>> = Obje
   // accountDetail），工具集冻结两者；fans.profile.get 一 action 一门面工具。
   'overview.accounts': { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_accounts_overview', 'workbench_xhs_account_overview'] },
   'fans.profile.get': { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_fans_profile_get'] },
+  // AI 报表三 action（xhs-report-client §2.1）：一 action 一门面工具。
+  'report.list': { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_report_list'] },
+  'report.get': { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_report_get'] },
+  'report.regenerate': { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_report_regenerate'] },
 })

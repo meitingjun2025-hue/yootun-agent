@@ -3,8 +3,9 @@
  * UI 态 reducer（[workbench-ui.ts]，含账号总览筛选态）、账号 machine
  * （accounts-machine，经 AccountSidebar 挂载）与作品查询 machine（[flows.ts]）
  * 的创建与订阅、作品切号 / 排序 / 翻页 / 采集完成失效副作用、详情弹层状态与
- * 浏览器状态派生值。WorkbenchPage 只做 JSX 组合；数据流竞态守卫在 machine
- * 与 OverviewPage 内部，本 hook 只做转发与镜像。
+ * 浏览器状态派生值、页面级轻通知（notify / dismissNotice，xhs-report-client
+ * §2.5）。WorkbenchPage 只做 JSX 组合；数据流竞态守卫在 machine 与
+ * OverviewPage 内部，本 hook 只做转发与镜像。
  * @module
  */
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
@@ -139,6 +140,15 @@ export function useXhsWorkbenchPage(props: WorkbenchPageProps) {
     setDetailState('loading')
   }, [])
 
+  // ---- 页面级轻通知（一次性通知条；第 6 单起只被报表页调用）----
+
+  const notify = useCallback((text: string, tone: 'success' | undefined = undefined): void => {
+    dispatch({ type: 'notify', text, tone })
+  }, [])
+  const dismissNotice = useCallback((): void => {
+    dispatch({ type: 'dismissNotice' })
+  }, [])
+
   // ---- 导航与页头派生值 ----
 
   const switchTab = (value: TabValue): void => { dispatch({ type: 'selectTab', value }) }
@@ -150,7 +160,7 @@ export function useXhsWorkbenchPage(props: WorkbenchPageProps) {
     overview: '',
     rewrite: '',
     hotboard: '',
-    report: t('tab.report.disabledHint'),
+    report: '',
   }
   const browserBlocking = browser === 'chrome_missing' || browser === 'driver_missing'
   const headerStatus: ReactNode = browser === 'loading'
@@ -168,6 +178,6 @@ export function useXhsWorkbenchPage(props: WorkbenchPageProps) {
     browser, browserBlocking, headerStatus,
     changeWorksSort, changeWorksPage, loadWorks,
     detailTarget, detail, detailState, trendSnapshots, openDetail, closeDetail,
-    switchTab, setOverviewFilters,
+    switchTab, setOverviewFilters, notify, dismissNotice, notice: ui.notice,
   }
 }

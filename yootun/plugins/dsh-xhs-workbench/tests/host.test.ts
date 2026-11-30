@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { ACTION_SCHEMAS, ACTION_TOOL_MAP, MAX_BODY_BYTES, createRouteHandler, permitted, validateActionArgs } from '../src/route.ts'
-import { LOCAL_ERROR_CODES, SERVER_COLLECT_ERROR_CODES, STABLE_ERROR_CODES, XhsError, safeCode } from '../src/errors.ts'
+import { LOCAL_ERROR_CODES, SERVER_COLLECT_ERROR_CODES, SERVER_REPORT_ERROR_CODES, STABLE_ERROR_CODES, XhsError, safeCode } from '../src/errors.ts'
 import { disposeHostTasks } from '../src/lifecycle.ts'
 import { buildRouteHandlers, createXhsHostDeps, type XhsHostDeps } from '../src/handlers.ts'
 import { writeAccounts } from '../src/state.ts'
@@ -190,16 +190,26 @@ test('稳定码集合无重复元素（本地码表与去重后的全集）', ()
   assert.equal(new Set(STABLE_ERROR_CODES).size, STABLE_ERROR_CODES.length)
 })
 
-test('采集入库稳定码进路由 reason 槽的显式例外恰为读路径五码（账号作品三码 + 账号总览两码）', () => {
-  // SERVER_COLLECT_ERROR_CODES 默认只在编排内消化为 result.reason；进
-  // STABLE_ERROR_CODES（路由顶层 reason 槽）的必须是显式登记的例外（账号作品
-  // 读路径三码 + 账号总览读路径的窗口 / 排序两码），防止 RUN_* 等编排码被误
-  // 提升到页面可达的白名单。
-  const intersection = SERVER_COLLECT_ERROR_CODES.filter(code => (STABLE_ERROR_CODES as readonly string[]).includes(code))
-  assert.deepEqual([...intersection].sort(), ['ACCOUNT_DELETED', 'ACCOUNT_NOT_FOUND', 'INVALID_SORT', 'INVALID_TIME_WINDOW', 'WORK_NOT_FOUND'])
+test('服务端码进路由 reason 槽的显式例外恰为 19 码（采集编排六码 + AI 报表十三码）', () => {
+  // SERVER_COLLECT_ERROR_CODES / SERVER_REPORT_ERROR_CODES 默认只在编排内消化
+  // 为 result.reason；进 STABLE_ERROR_CODES（路由顶层 reason 槽）的必须是显式
+  // 登记的例外，防止 RUN_* 等编排码被误提升到页面可达的白名单。例外全集：
+  // 账号作品读路径三码（WORK_NOT_FOUND / ACCOUNT_NOT_FOUND / ACCOUNT_DELETED）
+  // + 账号总览读路径的窗口 / 排序两码（INVALID_TIME_WINDOW / INVALID_SORT）+
+  // report.regenerate 幂等键模板的路由拒绝码 INVALID_IDEMPOTENCY_KEY（采集段）
+  // = 六码；AI 报表十三码（xhs-report-client 报表页直达 reason 槽）。
+  const serverCodes = [...SERVER_COLLECT_ERROR_CODES, ...SERVER_REPORT_ERROR_CODES]
+  const intersection = serverCodes.filter(code => (STABLE_ERROR_CODES as readonly string[]).includes(code))
+  assert.deepEqual([...new Set(intersection)].sort(), [
+    'ACCOUNT_DELETED', 'ACCOUNT_NOT_FOUND', 'INVALID_IDEMPOTENCY_KEY', 'INVALID_SORT', 'INVALID_TIME_WINDOW',
+    'REPORT_DISABLED', 'REPORT_ENQUEUE_FAILED', 'REPORT_INPUT_TOO_LARGE', 'REPORT_INSUFFICIENT_DATA',
+    'REPORT_LEASE_EXPIRED', 'REPORT_MODEL_CONFIG_MISSING', 'REPORT_MODEL_FAILED', 'REPORT_NOT_FOUND',
+    'REPORT_PAYLOAD_TOO_LARGE', 'REPORT_PROMPT_INVALID', 'REPORT_SCHEMA_INVALID', 'REPORT_TIMEOUT',
+    'REPORT_TRUNCATED', 'WORK_NOT_FOUND',
+  ])
 })
 
-test('action allowlist：白名单 36 项且全部有 schema（含 collect.cancel/running 与账号作品/账号总览读路径，XH1/1130）', () => {
+test('action allowlist：白名单 39 项且全部有 schema（含 collect.cancel/running、账号作品/账号总览读路径与 AI 报表三 action，XH1/1130/xhs-report-client）', () => {
   const expected = [
     'browser.status', 'accounts.list', 'account.beginLogin', 'account.loginStatus',
     'account.probe', 'account.removeLocal', 'collect.start', 'collect.status', 'collect.cancel', 'collect.running',
@@ -212,6 +222,7 @@ test('action allowlist：白名单 36 项且全部有 schema（含 collect.cance
     'hotboard.labelSave', 'hotboard.settings',
     'hotboard.settingsUpdate',
     'publish.start', 'publish.status',
+    'report.list', 'report.get', 'report.regenerate',
   ]
   assert.deepEqual(Object.keys(ACTION_SCHEMAS).sort(), expected.sort())
 })
@@ -1337,8 +1348,8 @@ test('projectHotboardWrite：results 行级披露三键截 50，run 只投影 ru
 
 // --- 1130 采集入库（ACTION_TOOL_MAP 对账 / collect.running / 恢复投影 / 登录远端同步）---
 
-test('ACTION_TOOL_MAP 对账：remote 工具名全部在 2.1 清单内且前缀正确（1130 §2.8 + 账号总览 §2.1）', () => {
-  // 2.1 清单（10 个采集入库工具 + 账号作品读路径 3 工具 + 账号总览读路径 3 工具）。
+test('ACTION_TOOL_MAP 对账：remote 工具名全部在 2.1 清单内且前缀正确（1130 §2.8 + 账号总览 §2.1 + xhs-report-client §2.1）', () => {
+  // 2.1 清单（10 个采集入库工具 + 账号作品读路径 3 工具 + 账号总览读路径 3 工具 + AI 报表 3 工具）。
   const contractTools = new Set([
     'workbench_xhs_account_save',
     'workbench_xhs_session_status_report',
@@ -1356,6 +1367,9 @@ test('ACTION_TOOL_MAP 对账：remote 工具名全部在 2.1 清单内且前缀�
     'workbench_xhs_account_overview',
     'workbench_xhs_accounts_overview',
     'workbench_xhs_fans_profile_get',
+    'workbench_xhs_report_list',
+    'workbench_xhs_report_get',
+    'workbench_xhs_report_regenerate',
   ])
   for (const [action, binding] of Object.entries(ACTION_TOOL_MAP)) {
     if (binding.kind !== 'remote') continue
@@ -1771,4 +1785,106 @@ test('fans.profile.get：accountId 前置校验与 structuredContent 原样透�
   assert.equal(profile.day, '2026-11-29', 'data 信封保持服务端字段原样')
   assert.equal(data.availability, 'ok')
   await rm(root, { recursive: true, force: true })
+})
+
+// --- AI 报表三 action（xhs-report-client 附录 B T5–T8）---
+
+test('报表 action schema：未知字段/越界/非法日期/缺必填拒绝，幂等键模板不匹配拒绝（T5–T7）', () => {
+  // report.list：未知字段拒绝；limit 越界拒绝；periodStart 非真实日历日期拒绝。
+  assert.throws(() => validateActionArgs('report.list', { reportType: 'daily', hijacked: 'x' }), (error: unknown) =>
+    error instanceof XhsError && error.code === 'XHS_ROUTE_INVALID_REQUEST')
+  assert.throws(() => validateActionArgs('report.list', { limit: 0 }), (error: unknown) =>
+    error instanceof XhsError && error.code === 'XHS_ROUTE_INVALID_REQUEST')
+  assert.throws(() => validateActionArgs('report.list', { limit: 101 }), (error: unknown) =>
+    error instanceof XhsError && error.code === 'XHS_ROUTE_INVALID_REQUEST')
+  assert.throws(() => validateActionArgs('report.list', { periodStart: '2026-02-30' }), (error: unknown) =>
+    error instanceof XhsError && error.code === 'XHS_ROUTE_INVALID_REQUEST')
+  // 合法形态：integer 接受十进制字符串、date 归一 trim。
+  const listArgs = validateActionArgs('report.list', { reportType: 'daily', periodStart: ' 2026-11-24 ', limit: '20', cursor: 'c1', allVersions: true })
+  assert.equal(listArgs.limit, 20)
+  assert.equal(listArgs.periodStart, '2026-11-24')
+  // report.get：缺 reportId 拒绝（required；空串同样按缺失）。
+  assert.throws(() => validateActionArgs('report.get', {}), (error: unknown) =>
+    error instanceof XhsError && error.code === 'XHS_ROUTE_INVALID_REQUEST')
+  assert.throws(() => validateActionArgs('report.get', { reportId: '   ' }), (error: unknown) =>
+    error instanceof XhsError && error.code === 'XHS_ROUTE_INVALID_REQUEST')
+  // report.regenerate：幂等键模板——段前缀或绑定 reportId 不匹配 → INVALID_IDEMPOTENCY_KEY。
+  assert.throws(() => validateActionArgs('report.regenerate', { reportId: 'r1', idempotencyKey: `wx:report_regenerate:r1:${'a'.repeat(32)}` }), (error: unknown) =>
+    error instanceof XhsError && error.code === 'INVALID_IDEMPOTENCY_KEY')
+  assert.throws(() => validateActionArgs('report.regenerate', { reportId: 'r1', idempotencyKey: `xhs:report_regenerate:r2:${'a'.repeat(32)}` }), (error: unknown) =>
+    error instanceof XhsError && error.code === 'INVALID_IDEMPOTENCY_KEY')
+  assert.throws(() => validateActionArgs('report.regenerate', { reportId: 'r1', idempotencyKey: `xhs:report_regenerate:r1:not-hex` }), (error: unknown) =>
+    error instanceof XhsError && error.code === 'INVALID_IDEMPOTENCY_KEY')
+  // 匹配则放行（32 hex 与 UUID 两种后缀都合法）。
+  const ok = validateActionArgs('report.regenerate', { reportId: 'r1', idempotencyKey: `xhs:report_regenerate:r1:${'a'.repeat(32)}` })
+  assert.equal(ok.reportId, 'r1')
+  const okUuid = validateActionArgs('report.regenerate', { reportId: 'r1', idempotencyKey: 'xhs:report_regenerate:r1:0b9e6c1a-2b3c-4d5e-8f90-1a2b3c4d5e6f' })
+  assert.equal(okUuid.idempotencyKey, 'xhs:report_regenerate:r1:0b9e6c1a-2b3c-4d5e-8f90-1a2b3c4d5e6f')
+})
+
+test('报表三透传：report.list 六字段白名单透传并携带请求级 signal；get/regenerate 透传对应字段（T5/T7）', async () => {
+  const calls: Array<{ name: string; args: Record<string, unknown>; signal: AbortSignal | null }> = []
+  const workbench = {
+    async callTool(_caller: unknown, _domain: unknown, name: string, args: unknown, signal?: AbortSignal) {
+      calls.push({ name, args: args as Record<string, unknown>, signal: signal ?? null })
+      return { structuredContent: { items: [], nextCursor: null }, content: null }
+    },
+  }
+  const root = await tempRoot()
+  const { deps } = await testDeps(root, { workbench })
+  const handlers = buildRouteHandlers(deps)
+  const controller = new AbortController()
+  const list = await handlers['report.list']!({ reportType: 'daily', periodStart: '2026-11-24', status: 'succeeded', limit: 20, cursor: 'c1', allVersions: true, hijacked: 'drop-me' }, controller.signal) as Record<string, unknown>
+  assert.equal(list.status, 'ready')
+  const listCall = calls[0]
+  assert.equal(listCall?.name, 'workbench_xhs_report_list')
+  // 六字段白名单透传；handler 未列出的字段丢弃（与 schema 白名单双保险）。
+  assert.deepEqual(listCall?.args, { reportType: 'daily', periodStart: '2026-11-24', status: 'succeeded', limit: 20, cursor: 'c1', allVersions: true })
+  // 请求级 signal 形参经 handler 原样透传到 Workbench 调用（kit 分发当前不产
+  // signal，形参预留与 works.* 同款；直调以锁定 handler 层的透传面）。
+  assert.equal(listCall?.signal, controller.signal, 'report.list 的 signal 形参透传到 Workbench 调用')
+  await handlers['report.get']!({ reportId: 'r9' }) as Record<string, unknown>
+  assert.deepEqual(calls[1]?.args, { reportId: 'r9' })
+  assert.equal(calls[1]?.name, 'workbench_xhs_report_get')
+  await handlers['report.regenerate']!({ reportId: 'r9', idempotencyKey: 'xhs:report_regenerate:r9:abc' }) as Record<string, unknown>
+  assert.deepEqual(calls[2]?.args, { reportId: 'r9', idempotencyKey: 'xhs:report_regenerate:r9:abc' })
+  assert.equal(calls[2]?.name, 'workbench_xhs_report_regenerate')
+  await rm(root, { recursive: true, force: true })
+})
+
+test('报表 13 码经信封与抛错两路原样投影；契约外码兜底域码；STABLE 与报表码分段交集恰为 13 码（T8）', async () => {
+  // STABLE 与 SERVER_REPORT 分段的交集断言（照第 3 单三码交集用例写法）：
+  // 13 码显式进 STABLE，且不缺不多。
+  const intersection = SERVER_REPORT_ERROR_CODES.filter(code => (STABLE_ERROR_CODES as readonly string[]).includes(code))
+  assert.deepEqual([...intersection].sort(), [...SERVER_REPORT_ERROR_CODES].sort())
+  for (const code of SERVER_REPORT_ERROR_CODES) {
+    // 信封路：structuredContent.error.code 原样投影。
+    const envelopeRoot = await tempRoot()
+    const envelope = { async callTool() { return { structuredContent: { error: { code } }, content: null } } }
+    const envelopeDeps = await testDeps(envelopeRoot, { workbench: envelope })
+    const envelopeHandlers = buildRouteHandlers(envelopeDeps.deps)
+    const envelopePayload = await envelopeHandlers['report.get']!({ reportId: 'r1' }) as Record<string, unknown>
+    assert.equal(envelopePayload.status, 'error')
+    assert.equal(envelopePayload.reason, code, `信封路 ${code}`)
+    await rm(envelopeRoot, { recursive: true, force: true })
+    // 抛错路：Workbench 业务失败携带 payload.error.code，safeCode 原样投影。
+    const thrownRoot = await tempRoot()
+    const failure = Object.assign(new Error(`x-${code}`), { payload: { error: { code } } })
+    const thrown = { async callTool() { throw failure } }
+    const thrownDeps = await testDeps(thrownRoot, { workbench: thrown })
+    const thrownHandlers = buildRouteHandlers(thrownDeps.deps)
+    const thrownPayload = await thrownHandlers['report.regenerate']!({ reportId: 'r1', idempotencyKey: 'k' }) as Record<string, unknown>
+    assert.equal(thrownPayload.status, 'error')
+    assert.equal(thrownPayload.reason, code, `抛错路 ${code}`)
+    await rm(thrownRoot, { recursive: true, force: true })
+  }
+  // 契约外码：信封与抛错两路都收敛域兜底码，不透传未知码。
+  const fallbackRoot = await tempRoot()
+  const fallbackEnvelope = { async callTool() { return { structuredContent: { error: { code: 'XHS_REPORT_MYSTERY' } }, content: null } } }
+  const fallbackDeps = await testDeps(fallbackRoot, { workbench: fallbackEnvelope })
+  const fallbackHandlers = buildRouteHandlers(fallbackDeps.deps)
+  const fallbackPayload = await fallbackHandlers['report.list']!({}) as Record<string, unknown>
+  assert.equal(fallbackPayload.reason, 'xhs_operation_request_failed')
+  assert.equal(safeCode(Object.assign(new Error('x'), { payload: { error: { code: 'XHS_REPORT_MYSTERY' } } })), 'xhs_operation_request_failed')
+  await rm(fallbackRoot, { recursive: true, force: true })
 })

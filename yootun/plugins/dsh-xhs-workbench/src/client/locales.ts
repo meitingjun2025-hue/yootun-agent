@@ -1,9 +1,13 @@
 /**
  * 小红书工作台 locale 词典：zh 为键集事实源，en 全量同步（plugin-ui-ux §七）。
  * 文案基线为旧插件产品文案（功能完全参考旧插件）；`reason.*` 键与 Host
- * STABLE_ERROR_CODES 一一对应（format.ts REASON_KEYS 覆盖由测试锁定）。
+ * STABLE_ERROR_CODES 一一对应（format.ts REASON_KEYS 覆盖由测试锁定）；
+ * `report.error.*` 17 码展开自共享包 `@yootun/dsh-client-report` 的
+ * REPORT_REASONS_ZH/EN，键集单一事实源在共享包（`report.filePrefix` 属平台，
+ * 词条留在本词典，xhs-report-client §2.3）。
  * @module
  */
+import { REPORT_REASONS_EN, REPORT_REASONS_ZH } from '@yootun/dsh-client-report'
 
 export const NS = 'yootun.xhsWorkbench'
 
@@ -15,7 +19,6 @@ export const zh = {
   'tab.rewrite': '爆款仿写',
   'tab.hotboard': '车衣爆款看板',
   'tab.report': '报表',
-  'tab.report.disabledHint': '随报表页接入后开放',
   'header.status.browserChecking': '正在检查浏览器…',
   'header.status.browserReady': '浏览器就绪',
   'header.status.browserBlocked': '浏览器不可用',
@@ -622,6 +625,20 @@ export const zh = {
   'portrait.barAria': '{name}：{count} 人，占比 {share}%',
   'portrait.columnAria': '{name}：{count} 人，占比 {share}%',
   'portrait.topNote': '前 {top} / 共 {total} 项',
+
+  // AI 报表页（xhs-report-client §2.3；导出文件名前缀属平台；报表错误码 17 码
+  // + default 展开自共享包 REPORT_REASONS_ZH，单一事实源在 @yootun/dsh-client-report；
+  // INVALID_IDEMPOTENCY_KEY 是 report.regenerate 幂等键路由拒绝码）。
+  'report.filePrefix': '小红书运营',
+  'reason.INVALID_IDEMPOTENCY_KEY': '幂等键格式不正确，请重新发起',
+  // 报表注入面的展示词（账号明细列与作品卡 label 经词典构造；净增粉丝/发布等
+  // 与共享包报表词典同词的取自共享包，小红书口径的曝光 / 观看在本词典补齐）。
+  'col.impDelta': '曝光增量',
+  'col.viewDelta': '观看增量',
+  'col.avgViewDuration': '平均观看时长',
+  'report.extra.publishTime': '发布 {time}',
+  'report.extra.singleSnapshot': '增量 = 单快照累计值',
+  ...REPORT_REASONS_ZH,
 } as const
 
 export const en: Record<keyof typeof zh, string> = {
@@ -632,7 +649,6 @@ export const en: Record<keyof typeof zh, string> = {
   'tab.rewrite': 'Viral rewrite',
   'tab.hotboard': 'Hotboard',
   'tab.report': 'Report',
-  'tab.report.disabledHint': 'Opens with the report page',
   'header.status.browserChecking': 'Checking browser…',
   'header.status.browserReady': 'Browser ready',
   'header.status.browserBlocked': 'Browser unavailable',
@@ -1230,6 +1246,22 @@ export const en: Record<keyof typeof zh, string> = {
   'portrait.barAria': '{name}: {count} people, {share}%',
   'portrait.columnAria': '{name}: {count} people, {share}%',
   'portrait.topNote': 'Top {top} of {total}',
+
+  // AI report page (xhs-report-client §2.3; export filename prefix is
+  // platform-owned; the 17 report error codes + default expand from the shared
+  // package's REPORT_REASONS_EN, single source in @yootun/dsh-client-report;
+  // INVALID_IDEMPOTENCY_KEY is the report.regenerate idempotency-key refusal).
+  'report.filePrefix': 'Xiaohongshu operations',
+  'reason.INVALID_IDEMPOTENCY_KEY': 'Idempotency key format invalid; submit again',
+  // Injection-face labels (account columns and work-card labels resolve through
+  // the dictionary; net fans / publishes etc. come from the shared report
+  // dictionary, impression / view are XHS-specific and live here).
+  'col.impDelta': 'Impression growth',
+  'col.viewDelta': 'View growth',
+  'col.avgViewDuration': 'Avg. view duration',
+  'report.extra.publishTime': 'Published {time}',
+  'report.extra.singleSnapshot': 'Increment = single-snapshot cumulative value',
+  ...REPORT_REASONS_EN,
 }
 
 export type XhsLocaleKey = keyof typeof zh
