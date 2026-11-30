@@ -30,9 +30,9 @@ collect.start：
 
 | 实施单 | 内容 | 状态 |
 |---|---|---|
-| [xhs-creator-api-probe.md](features/xhs-creator-api-probe.md) | 创作者中心接口探测与 fixture：系统 Chrome 有头登录（用户扫码），自动发现页面，收集笔记列表 / 笔记数据详情 / 数据中心账号概览 / 粉丝四类接口的请求与响应样本，脱敏后落到插件 `tests/fixtures/creator-api/`，产出 `manifest.json`；作为后续各单契约字段的事实源 | 草案 |
+| [xhs-creator-api-probe.md](features/xhs-creator-api-probe.md) | 创作者中心接口探测与 fixture：系统 Chrome 有头登录（用户扫码一次，复用登录态），交互探索模式点出数据中心三页面与笔记详情新标签页，收集账号概览 / 内容分析笔记列表 / 笔记详情 / 粉丝 / 笔记管理五组接口样本，脱敏后落到插件 `tests/fixtures/creator-api/`，产出 `manifest.json` 与 `OVERVIEW.md`；作为后续各单契约字段的事实源 | 开发完成，fixture 已落盘（2026-11-30），待合入 `main` |
 
-## 后续建单计划（待探测 fixture 落盘后建单，契约字段以 fixture 为准）
+## 后续建单计划（fixture 已落盘，第 2 单起可建单；契约字段以 `plugins/dsh-xhs-workbench/tests/fixtures/creator-api/OVERVIEW.md` 为准）
 
 | 序 | 实施单 | 范围 | 仓库 | 前置 |
 |---|---|---|---|---|
@@ -53,7 +53,7 @@ collect.start：
 
 | 单 | 变化 | 谁会感受到 | 回退方式 |
 |---|---|---|---|
-| 接口探测与 fixture | 无用户可见变化（一次性工具脚本与测试资产） | 无 | 按单回退 |
+| 接口探测与 fixture | 无用户可见变化（工具脚本与测试资产） | 无 | 按单回退 |
 | 后续各单 | 随各单第 0 节回填 | — | — |
 
 ## 验收分工
