@@ -28,11 +28,11 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增的是 yootun 自有
 
 | 面 | 名称 | 内容 |
 |---|---|---|
-| Host 路由 | `GET /api/desktop/yootun/im/status` | 机器人列表与状态（id、platform、label、state、reason），同源只读 |
+| Host 路由 | `GET /api/desktop/yootun/im/status`、`POST /api/desktop/yootun/im/bots`、`POST /api/desktop/yootun/im/bots/delete` | 同源：GET 返回平台目录投影 `platforms` 与机器人列表状态（id、platform、label、enabled、state、reason）；POST upsert / 删除绑定，先写凭据再写注册表，响应永不回传 secret。字段以 `@yootun/dsh-im-bots` README 为准 |
 | 配置 | `@yootun/dsh-im-router` Config | 设计规格 7.1 |
 | 配置 | `@yootun/dsh-im-output-card` Config | 设计规格 7.2 |
 | 配置 | `@yootun/cordis-plugin-im-adapter-wecom` Config | 设计规格 5.2 |
-| 持久化 | `$DSH_HOME/yootun/im/bots.json` | `schemaVersion: 1`，只存 `secretRef` |
+| 持久化 | `$DSH_HOME/yootun/im/bots.json` | `schemaVersion: 1`，只存 `secretRef`；含每个 bot 的 composition。结构以 `@yootun/dsh-im-bots` README 为准 |
 | 身份约定 | bot id / chat id | 设计规格第 3 节；切换手册见 2.3 |
 
 ### 2.1 平台约束（企业微信长连接，官方 2026-10-10 版）
