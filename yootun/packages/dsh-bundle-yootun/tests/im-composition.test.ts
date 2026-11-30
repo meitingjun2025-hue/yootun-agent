@@ -16,7 +16,7 @@
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -25,7 +25,7 @@ import { Context } from '@deepseek-ai/cordis'
 import Http from '@deepseek-ai/cordis-plugin-http'
 import Include, { parseEntryYaml, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
-import { Satori, h } from '@deepseek-ai/cordis-plugin-im-core'
+import { Satori, Status, h } from '@deepseek-ai/cordis-plugin-im-core'
 import * as Markdown from '@deepseek-ai/cordis-plugin-im-markdown'
 import { FakeAdapter, createTextMode } from '@deepseek-ai/cordis-plugin-im-core/testing'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -47,6 +47,7 @@ import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import * as Router from '@yootun/dsh-im-router'
 import * as OutputCard from '@yootun/dsh-im-output-card'
+import * as BotsPlugin from '@yootun/dsh-im-bots'
 import WecomAdapter, { WecomBot } from '@yootun/cordis-plugin-im-adapter-wecom'
 // 假企微平台是适配器包的测试支撑（未发布面），经仓内相对路径复用一份事实。
 import { FakeWecomPlatform } from '../../dsh-im-adapter-wecom/tests/support/fake-wecom-platform.ts'
@@ -161,16 +162,48 @@ interface WecomBoot {
   savedImages: SavedImage[]
 }
 
+/** The registry bots boot options: a seeded registry + fake credential store + fake platform. */
+interface BotsBoot {
+  botId: string
+  platform: FakeWecomPlatform
+  /** The credential reference the seeded record carries (the stand-in store keys by it). */
+  credential: string
+  secret: string
+}
+
 /**
  * Boot the two bundle patches on a real Loader, the Feishu module replaced by a `FakeAdapter`.
  * @param wecom - when given, the `im-wecom` row mounts the real `WecomBot`, wired to the fake
  *   platform through the `http/websocket` hook of the `im`-isolated HTTP instance.
+ * @param bots - when given, the `yootun-im-bots` row mounts the real registry plugin: a seeded
+ *   registry under a temporary `$DSH_HOME`, a fake credential service and the fake platform for
+ *   the dynamic mount. The static `im-wecom` / `im-feishu` rows stay disabled (they are mutually
+ *   exclusive with the dynamic mounts).
  * @returns the live context, the fake platform and the scripted model.
  */
-async function bootComposition(wecom?: WecomBoot): Promise<Composition> {
+async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot): Promise<Composition> {
   const root = await mkdtemp(join(tmpdir(), 'yootun-im-composition-'))
   const configPath = join(root, 'cordis.yml')
   await writeFile(configPath, '[]\n')
+  if (bots !== undefined) {
+    process.env.DSH_HOME = root
+    // 注册表种子：启用 bot + 指向 mock 模型的 composition（默认值会指向 yootun
+    // 真实路由，本组合没有该 provider）。
+    await mkdir(join(root, 'yootun', 'im'), { recursive: true })
+    await writeFile(join(root, 'yootun', 'im', 'bots.json'), `${JSON.stringify({
+      schemaVersion: 1,
+      bots: [{
+        id: 'bot-1',
+        platform: 'wecom',
+        botId: bots.botId,
+        secretRef: bots.credential,
+        label: 'Registry Bot',
+        enabled: true,
+        createdAt: '2026-11-30T00:00:00.000Z',
+        composition: { agentPreset: 'im', provider: 'mock', model: 'mock', cwd: root },
+      }],
+    }, null, 2)}\n`)
+  }
   const ctx = new Context()
   ctx.baseUrl = `${pathToFileURL(root).href}/`
   await ctx.plugin(Loader)
@@ -205,6 +238,15 @@ async function bootComposition(wecom?: WecomBoot): Promise<Composition> {
     })
   } else {
     installStandIn(ctx, 'attachments', { saveImages: async () => [] })
+  }
+  if (bots) {
+    // 假 credentials 服务：引用名 → secret 的内存替身（registry 只存引用）。
+    installStandIn(ctx, 'credentials', {
+      resolve: async (ref: string) => ref === bots.credential ? { value: bots.secret, source: 'store' } : undefined,
+      describe: async (ref: string) => ({ configured: ref === bots.credential, writable: true }),
+      set: async () => {},
+      unset: async () => {},
+    })
   }
   installStandIn(ctx, 'fs', { resolve: async () => ({}), processPath: () => '', writeBytes: async () => ({}) })
   installStandIn(ctx, 'workingDirectory', { ensure: async () => root })
@@ -264,6 +306,7 @@ async function bootComposition(wecom?: WecomBoot): Promise<Composition> {
     ['@deepseek-ai/dsh-im-session-commands', SessionCommands],
     ['@yootun/dsh-im-router', Router],
     ['@yootun/dsh-im-output-card', OutputCard],
+    ...(bots ? [['@yootun/dsh-im-bots', BotsPlugin] as const] : []),
   ])
 
   const list = bundlePatches()
@@ -278,44 +321,57 @@ async function bootComposition(wecom?: WecomBoot): Promise<Composition> {
         delete row.config
       }
       if (row.id === 'im') {
-        // 企微 boot 需要接纳 wecom 来源，并放开 `satori:` 内部媒体（解密路由交付图片）。
-        row.config = {
-          sources: [
-            { id: 'team', bot: 'fake:bot', writable: true, store: 'all' },
-            ...(wecom ? [{ id: 'wecom', bot: `wecom:${wecom.botId}`, writable: true, store: 'all' }] : []),
-          ],
-          media: { source: { file: false, internal: wecom !== undefined } },
-          tools: { readOnly: false, fileDir: '.dsh/im' },
+        if (bots) {
+          // bots boot 走产品语义：通配来源 yootun-all + 空静态规则，准入与
+          // composition 全部来自注册表派生的规则提供者。
+          row.config = {
+            sources: [{ id: 'yootun-all', bot: '*', writable: true, store: 'addressed' }],
+            media: { source: { file: false, internal: false } },
+            tools: { readOnly: false, fileDir: '.dsh/im' },
+          }
+        } else {
+          // 企微 boot 需要接纳 wecom 来源，并放开 `satori:` 内部媒体（解密路由交付图片）。
+          row.config = {
+            sources: [
+              { id: 'team', bot: 'fake:bot', writable: true, store: 'all' },
+              ...(wecom ? [{ id: 'wecom', bot: `wecom:${wecom.botId}`, writable: true, store: 'all' }] : []),
+            ],
+            media: { source: { file: false, internal: wecom !== undefined } },
+            tools: { readOnly: false, fileDir: '.dsh/im' },
+          }
         }
       }
       if (row.id === 'yootun-im-router') {
-        row.config = {
-          rules: [{
-            id: 'default',
-            sources: wecom ? ['team', 'wecom'] : ['team'],
-            scope: 'both',
-            groupPolicy: 'mention',
-            composition: { agentPreset: 'im', provider: 'mock', model: 'mock', cwd: root },
-            output: 'yootun-card',
-            delivery: 'steer',
-            sessionKey: 'conversation',
-          }],
-        }
+        row.config = bots
+          ? { rules: [] }
+          : {
+              rules: [{
+                id: 'default',
+                sources: wecom ? ['team', 'wecom'] : ['team'],
+                scope: 'both',
+                groupPolicy: 'mention',
+                composition: { agentPreset: 'im', provider: 'mock', model: 'mock', cwd: root },
+                output: 'yootun-card',
+                delivery: 'steer',
+                sessionKey: 'conversation',
+              }],
+            }
       }
-      if (row.id === 'im-http' && wecom) {
+      if (row.id === 'im-http' && (wecom !== undefined || bots !== undefined)) {
         // 钩子必须挂在 im 隔离 Http 自己的 fiber 上：cordis 瀑布从服务所在的 fiber
         // 收集监听器，根上下文的钩子收不到隔离实例的事件。官方 im-http 行被替换为
         // 先注册钩子、再按原配置挂载 Http 的 fixture。
+        const hookPlatform = wecom?.platform ?? bots!.platform
         row.name = 'fixture:wecom-http'
         const httpConfig = row.config
         delete row.config
         modules.set('fixture:wecom-http', {
           name: 'im-http',
           apply: async (child: Context): Promise<void> => {
-            child.on('http/websocket', () => wecom.platform)
+            child.on('http/websocket', () => hookPlatform)
             child.on('http/fetch', (async (url: URL, _init: unknown, _config: unknown, next: () => Promise<Response>) => {
               // 平台媒体的密文由假平台应答；其余 URL（`satori:` 内部路由）交还给瀑布流。
-              if (wecom.platform.ciphertexts.has(url.href)) return wecom.platform.respondFetch(url.href)
+              if (hookPlatform.ciphertexts.has(url.href)) return hookPlatform.respondFetch(url.href)
               return await next()
             }))
             await child.plugin(Http, httpConfig)
@@ -335,7 +391,8 @@ async function bootComposition(wecom?: WecomBoot): Promise<Composition> {
             stream: { intervalMs: 5 },
           }
         } else {
-          // 飞书用例保持该行停用（无 DSH_WECOM_BOT_ID 的产品默认）。
+          // 飞书用例保持该行停用（无 DSH_WECOM_BOT_ID 的产品默认）；bots boot 的
+          // bot 由注册表动态挂载，静态行同样停用（两者互斥）。
           row.disabled = true
           delete row.config
         }
@@ -359,10 +416,11 @@ async function bootComposition(wecom?: WecomBoot): Promise<Composition> {
     },
   })
 
-  // 企微 boot：假平台在 fixture 行的钩子交付（见上方 im-wecom 行处理），这里
-  // 只负责在适配器拿到 socket 后打开传输。
-  if (wecom) {
-    setTimeout(() => wecom.platform.open(), 20)
+  // 企微 / bots boot：假平台在 fixture 行的钩子交付（见上方 im-http 行处理），
+  // 这里只负责在适配器拿到 socket 后打开传输。
+  const hookPlatform = wecom?.platform ?? bots?.platform
+  if (hookPlatform !== undefined) {
+    setTimeout(() => hookPlatform.open(), 20)
   }
 
   await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(configPath).href, patches: list } })
@@ -373,6 +431,7 @@ async function bootComposition(wecom?: WecomBoot): Promise<Composition> {
     ? ctx.bots.find((candidate): candidate is WecomBot => candidate instanceof WecomBot)
     : undefined
   if (wecom && wecomBot === undefined) throw new Error('composition boot: the WecomBot is not mounted')
+  const previousHome = process.env.DSH_HOME
   return {
     ctx,
     model,
@@ -380,6 +439,7 @@ async function bootComposition(wecom?: WecomBoot): Promise<Composition> {
     ...(wecom && wecomBot ? { wecom: { bot: wecomBot, platform: wecom.platform, savedImages: wecom.savedImages } } : {}),
     root,
     async close(): Promise<void> {
+      if (bots !== undefined) process.env.DSH_HOME = previousHome
       await ctx.fiber.dispose()
       await rm(root, { recursive: true, force: true })
     },
@@ -529,6 +589,53 @@ test('a wecom single-chat image decrypts into the delivery pipeline', { timeout:
     // dispose 才不会把在途帧变成未处理的回执超时。
     await waitFor(() => wecomStreamFrames(wecom.platform).some(frame => frame.reqId === 'evt-wecom-img' && frame.stream.finish === true), 15_000)
     assert.ok(wecomStreamFrames(wecom.platform).every(frame => frame.reqId === 'evt-wecom-img'))
+  } finally {
+    await composition.close()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// bots 组合（工单 M3）：注册表行的动态挂载与规则提供者被路由消费。
+
+test('the registry bots row mounts its bot dynamically and the provider rules route it', { timeout: 30_000 }, async () => {
+  const platform = new FakeWecomPlatform()
+  const composition = await bootComposition(undefined, {
+    botId: 'aibot_demo',
+    platform,
+    credential: 'YOOTUN_IM_SECRET_WECOM_000000000000',
+    secret: 'wecom-secret-1',
+  })
+  const { ctx, model } = composition
+  try {
+    // 注册表里的 bot 被动态挂载（静态 im-wecom 行已停用：wecom bot 只有一个）。
+    const bot = await waitFor(() => ctx.bots.find(candidate => candidate.id === 'wecom:aibot_demo'), 15_000)
+    assert.ok(bot instanceof WecomBot)
+    assert.equal(ctx.bots.filter(candidate => candidate.id.startsWith('wecom:')).length, 1)
+    await waitFor(() => bot.status === Status.ONLINE ? true : undefined)
+    assert.equal(bot.selfId, 'aibot_demo')
+
+    // 推送一条群聊 @ 回调：规则提供者的规则（sources yootun-all）接纳它。
+    platform.push({
+      cmd: 'aibot_msg_callback',
+      headers: { req_id: 'evt-bots-1' },
+      body: {
+        msgid: 'msg_bots_1', aibotid: 'aibot_demo', chattype: 'group', chatid: 'wrChat1',
+        from: { userid: 'u1' }, msgtype: 'text', text: { content: '@RegistryBot 你好' },
+      },
+    })
+
+    // 路由建立每聊天会话：meta.ruleId 是提供者规则 id（bot:<botId>），
+    // composition 来自注册表（mock 模型可解析，轮次能跑完）。
+    const record = await waitFor(() => ctx.im.sessions.get('conversation:wecom:aibot_demo|group:wrChat1'), 15_000)
+    assert.equal(record.owner, 'yootun-im-router')
+    assert.equal(record.meta?.ruleId, 'bot:aibot_demo')
+    assert.equal(record.bindings[0]?.writable, true, 'the yootun-all source is writable')
+    const wecomHeader = /<im-chat key="wecom:aibot_demo\|group:wrChat1" source="yootun-all" type="group" user="u1" \/>/u
+    await waitFor(() => model.requests.some((_, index) => wecomHeader.test(model.promptText(index))), 15_000)
+
+    // 渲染器经被动流式回复到假平台（finish=true 终态），等它落定再收尾。
+    await waitFor(() => wecomStreamFrames(platform).some(frame => frame.stream.finish === true), 15_000)
+    assert.ok(wecomStreamFrames(platform).every(frame => frame.reqId === 'evt-bots-1'))
   } finally {
     await composition.close()
   }

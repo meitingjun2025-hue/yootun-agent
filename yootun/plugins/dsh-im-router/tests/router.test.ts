@@ -208,3 +208,60 @@ test('config load rejects an out-of-enum scope, a missing composition field, emp
   assert.throws(() => assertRules([base, { ...base, id: 'default' }]), /more than once/u)
   assert.doesNotThrow(() => assertRules([base]))
 })
+
+// ---------------------------------------------------------------------------------------------------------------
+// 规则提供者（M3）：yootunImRules 在服务时的动态规则合并。
+
+test('a mounted rule provider contributes rules ahead of the static set', async () => {
+  const harness = await boot({ rules: [] })
+  try {
+    const provided: RouterRule = rule({ id: 'bot:principal', sources: ['team'], output: 'none' })
+    harness.ctx.provide('yootunImRules', { list: () => [provided] })
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: ' 你好', self: true })
+    const outcome = await waitFor(() => harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))?.outcome)
+    const record = harness.ctx.im.sessions.get(conversationKey('chat-1'))
+    assert.ok(record !== undefined, 'the provider rule routed the message')
+    assert.deepEqual(outcome, { kind: 'handled', by: 'yootun-im-router', sessions: [record.sessionId] })
+    assert.equal(record.meta?.ruleId, 'bot:principal')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('without the provider, the static rules route as before', async () => {
+  // The harness mounts no yootunImRules service: the router falls back to its static set alone.
+  const harness = await bootRouter()
+  try {
+    assert.equal(harness.ctx.get('yootunImRules'), undefined)
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: ' 你好', self: true })
+    const outcome = await waitFor(() => harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))?.outcome)
+    const record = harness.ctx.im.sessions.get(conversationKey('chat-1'))
+    assert.ok(record !== undefined)
+    assert.equal(record.meta?.ruleId, 'default')
+    assert.equal(outcome?.kind, 'handled')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a provider rule change takes effect on the next message without a reload', async () => {
+  const harness = await boot({ rules: [] })
+  try {
+    let provided: RouterRule[] = []
+    harness.ctx.provide('yootunImRules', { list: () => provided })
+    // Empty provider set: the message matches nothing and settles ignored.
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: ' 你好', self: true })
+    const ignored = await waitFor(() => harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))?.outcome)
+    assert.equal(ignored?.kind, 'ignored')
+    // The provider now returns a rule admitting the chat: the next message routes.
+    provided = [rule({ id: 'bot:principal', sources: ['team'] })]
+    await deliver(harness, { eventId: 'evt-2', messageId: 'm-2', chatId: 'chat-2', chatType: 'group', text: ' 你好', self: true })
+    const record = await waitFor(() => harness.ctx.im.sessions.get(conversationKey('chat-2')))
+    assert.equal(record.owner, 'yootun-im-router')
+    assert.equal(record.meta?.ruleId, 'bot:principal')
+    await waitFor(() => harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-2'))?.outcome !== undefined)
+    assert.equal(harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-2'))?.outcome?.kind, 'handled')
+  } finally {
+    await harness.close()
+  }
+})

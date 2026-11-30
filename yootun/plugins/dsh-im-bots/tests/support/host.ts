@@ -1,0 +1,302 @@
+/**
+ * 注册表插件测试装配：真实 agent 栈 + 真实 `@deepseek-ai/dsh-im` + Satori +
+ * Http + 假企微平台（`http/websocket` 钩子每次连接交付新实例）+ 假 credentials
+ * 服务（内存 secretRef → secret）+ 假 webServer（登记注册的路由）+ 临时
+ * `DSH_HOME`。装配面与 `dsh-im-router` 的 support/host.ts 同源；内存存储后端
+ * 复用其测试支撑（仓内相对路径，未发布面）。
+ * @module
+ */
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { Context } from '@deepseek-ai/cordis'
+import Http from '@deepseek-ai/cordis-plugin-http'
+import { Satori } from '@deepseek-ai/cordis-plugin-im-core'
+import AgentRegistry from '@deepseek-ai/dsh-agent'
+import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import CommandRuntime from '@deepseek-ai/dsh-commands'
+import type { CredentialInfo, CredentialKey, CredentialRecord, CredentialRecordEntry, CredentialRecordInfo, CredentialRef, ResolvedCredential } from '@deepseek-ai/dsh-credentials'
+import LlmRuntime, { LlmAdapter } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
+import ImService from '@deepseek-ai/dsh-im'
+import SessionStore from '@deepseek-ai/dsh-session'
+import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import Storage from '@deepseek-ai/dsh-storage'
+import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import ToolRuntime from '@deepseek-ai/dsh-tools'
+import { FakeWecomPlatform } from '../../../../packages/dsh-im-adapter-wecom/tests/support/fake-wecom-platform.ts'
+import { MemoryStorageBackend } from '../../../dsh-im-router/tests/support/memory-backend.ts'
+import type { ImRouteRequest, ImRouteResponse } from '../../src/routes.ts'
+import { imHomeDir, registryPath, secretRefOf } from '../../src/registry.ts'
+import type { BotRecord } from '../../src/registry.ts'
+import * as Bots from '../../src/index.ts'
+
+/** One booted harness: everything a registry test drives. */
+export interface Harness {
+  ctx: Context
+  /** The scripted model every hosted turn answers with. */
+  model: ScriptedModel
+  /** In-memory credential store behind the stand-in `credentials` service. */
+  credentials: FakeCredentialStore
+  /** The fake webServer's registered routes, keyed by path. */
+  routes: Map<string, RouteHandler>
+  /** Every fake platform the adapter opened, in connection order. */
+  platforms: FakeWecomPlatform[]
+  /** The IM state directory the plugin resolved for this boot. */
+  home: string
+  /** The temporary harness root this boot used as `$DSH_HOME`. */
+  root: string
+  close(): Promise<void>
+}
+
+/** The registered route handler face. */
+export type RouteHandler = (req: ImRouteRequest, res: ImRouteResponse) => Promise<void>
+
+/** Harness options. */
+export interface BootOptions {
+  /** Registry records to seed before the plugin loads (missing fields default to one wecom binding). */
+  records?: Partial<BotRecord>[]
+  /** Credential values behind the stand-in service (secretRef → secret). */
+  secrets?: Record<string, string>
+}
+
+/**
+ * Model adapter scripting every request with one visible answer, recording the requests.
+ */
+export class ScriptedModel extends LlmAdapter {
+  readonly requests: GenerateOptions[] = []
+  readonly reply: string = 'ack'
+
+  override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+    this.requests.push(options)
+    yield { type: 'block-start', index: 0, blockType: 'text' }
+    yield { type: 'text-delta', index: 0, text: this.reply }
+    yield { type: 'block-end', index: 0, block: { type: 'text', text: this.reply } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  }
+
+  /** Text of every request, joined per message block. */
+  promptText(index: number): string {
+    return (this.requests[index]?.messages ?? [])
+      .flatMap(message => message.content)
+      .flatMap(block => (block.type === 'text' ? [block.text] : []))
+      .join('\n')
+  }
+}
+
+/** In-memory credential store implementing the four reference methods the plugin consumes. */
+export class FakeCredentialStore {
+  readonly values = new Map<string, string>()
+
+  /** Whether the store ever saw a `set` for one reference. */
+  async resolve(ref: CredentialRef): Promise<ResolvedCredential | undefined> {
+    const value = this.values.get(String(ref))
+    return value === undefined ? undefined : { value, source: 'store' }
+  }
+
+  /** Configured flag without the value. */
+  async describe(ref: CredentialRef): Promise<CredentialInfo> {
+    return { configured: this.values.has(String(ref)), writable: true, ...(this.values.has(String(ref)) ? { source: 'store' } : {}) }
+  }
+
+  /** Store one value. */
+  async set(ref: CredentialRef, value: string): Promise<void> {
+    this.values.set(String(ref), value)
+  }
+
+  /** Remove one value (absent is a no-op). */
+  async unset(ref: CredentialRef): Promise<void> {
+    this.values.delete(String(ref))
+  }
+
+  /** Record surface the plugin never touches; the abstract class demands the members. */
+  async readRecord(_key: CredentialKey): Promise<CredentialRecord | undefined> {
+    return undefined
+  }
+
+  /** Record surface the plugin never touches. */
+  async describeRecord(_key: CredentialKey): Promise<CredentialRecordInfo> {
+    return { configured: false, writable: true }
+  }
+
+  /** Record surface the plugin never touches. */
+  async listRecords(): Promise<readonly CredentialRecordEntry[]> {
+    return []
+  }
+}
+
+/**
+ * Install a stand-in for one service the harness only needs to see mounted. The typed `provide`
+ * overload demands the real service class, so this widens the name to `string`, which selects the
+ * Context API's untyped name overload.
+ * @param ctx - context of the plugin that would own the service.
+ * @param name - service name the stand-in registers.
+ * @param value - the stand-in implementation.
+ */
+function installStandIn(ctx: Context, name: string, value: unknown): void {
+  ctx.provide(name, value)
+}
+
+/**
+ * Poll until `probe` answers something other than `undefined`/`false`. The probe may be async
+ * (a fresh route read per poll); node:test has no `vi.waitFor`, this is the local replacement.
+ * @param probe - the condition to poll.
+ * @param timeoutMs - overall deadline in milliseconds.
+ * @returns the first truthy answer of `probe`.
+ */
+export async function waitFor<T>(probe: () => T | Promise<T> | undefined | false, timeoutMs = 8000): Promise<T> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const value = await probe()
+    if (value !== undefined && value !== false) return value
+    if (Date.now() > deadline) throw new Error('waitFor: condition not met within the deadline')
+    await new Promise(resolve => setTimeout(resolve, 25))
+  }
+}
+
+/**
+ * Seed registry records into the registry file of a home directory.
+ * @param home - the IM state directory.
+ * @param records - the records to write; missing fields default to one enabled wecom binding.
+ * @returns the records written.
+ */
+export async function seedRecord(home: string, records: Partial<BotRecord>[]): Promise<BotRecord[]> {
+  const full = records.map(record => ({
+    id: 'bot-w1',
+    platform: 'wecom',
+    botId: 'aibot_demo',
+    secretRef: secretRefOf('wecom', 'aibot_demo'),
+    label: 'Demo',
+    enabled: true,
+    createdAt: '2026-11-30T00:00:00.000Z',
+    composition: undefined,
+    ...record,
+  }))
+  await mkdir(home, { recursive: true })
+  await writeFile(registryPath(home), `${JSON.stringify({ schemaVersion: 1, bots: full }, null, 2)}\n`)
+  return full
+}
+
+/**
+ * Boot one harness: agent stack, storage domain, HTTP with the fake-platform hook, the real IM
+ * host, the fake credential store and webServer, and the registry plugin.
+ * @param options - seeded records and credential values.
+ * @returns the harness, whose `close` disposes the whole context and removes the temp root.
+ */
+export async function boot(options: BootOptions = {}): Promise<Harness> {
+  const root = await mkdtemp(join(tmpdir(), 'yootun-im-bots-'))
+  const home = imHomeDir({ DSH_HOME: root })
+  const previousHome = process.env.DSH_HOME
+  process.env.DSH_HOME = root
+  const ctx = new Context()
+  ctx.baseUrl = `${pathToFileURL(root).href}/`
+  await ctx.plugin(LlmRuntime)
+  await ctx.plugin(SessionStore)
+  await ctx.plugin(SessionProjectionRegistry)
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(ToolRuntime)
+  await ctx.plugin(NativeToolRegistry)
+  await ctx.plugin(AgentRegistry)
+  await ctx.plugin(JsonlSessionPersistence, { root: join(root, 'sessions'), compression: 'none' })
+  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(CommandRuntime)
+  await ctx.plugin(Storage)
+  ctx.storage.backend.register('memory', new MemoryStorageBackend())
+  const facility = new DomainFacility(ctx, { backend: 'memory', routes: {} })
+  ctx.storage.mount('domain', facility)
+  ctx.provide('storageDomain', facility)
+  installStandIn(ctx, 'agentPresets', { mount: async () => {} })
+  installStandIn(ctx, 'attachments', { saveImages: async () => [] })
+  installStandIn(ctx, 'fs', { resolve: async () => ({}), processPath: () => '', writeBytes: async () => ({}) })
+  installStandIn(ctx, 'workingDirectory', { ensure: async () => root })
+  const model = new ScriptedModel()
+  ctx.llm.registerAdapter(['mock'], model)
+
+  // The fake platform is delivered per connection attempt through the websocket hook, so a
+  // reload's fresh connect never talks to a closed EventTarget of a previous attempt.
+  const platforms: FakeWecomPlatform[] = []
+  ctx.on('http/websocket', () => {
+    const platform = new FakeWecomPlatform()
+    platforms.push(platform)
+    return platform
+  })
+  await ctx.plugin(Http)
+
+  await ctx.plugin(Satori)
+  await ctx.plugin(ImService, { sources: [], retryIntervalMs: 60_000 })
+
+  const credentials = new FakeCredentialStore()
+  for (const [ref, value] of Object.entries(options.secrets ?? {})) credentials.values.set(ref, value)
+  installStandIn(ctx, 'credentials', credentials)
+
+  const routes = new Map<string, RouteHandler>()
+  installStandIn(ctx, 'webServer', {
+    getOrigin: () => 'http://127.0.0.1:3210',
+    register: (route: { path: string; handler: RouteHandler }) => {
+      routes.set(route.path, route.handler)
+      return () => { routes.delete(route.path) }
+    },
+  })
+
+  if (options.records !== undefined && options.records.length > 0) await seedRecord(home, options.records)
+  await ctx.plugin(Bots, {})
+  return {
+    ctx,
+    model,
+    credentials,
+    routes,
+    platforms,
+    home,
+    root,
+    async close(): Promise<void> {
+      process.env.DSH_HOME = previousHome
+      await ctx.fiber.dispose()
+      await rm(root, { recursive: true, force: true })
+    },
+  }
+}
+
+/** The platform of the latest connection attempt (the one the mounted bot is using). */
+export function latestPlatform(harness: Harness): FakeWecomPlatform {
+  const platform = harness.platforms.at(-1)
+  if (platform === undefined) throw new Error('harness: no fake platform was opened yet')
+  return platform
+}
+
+/** Open the latest platform once, after the adapter attached its listeners (adapter-test 口径). */
+export function openLatest(harness: Harness): void {
+  setTimeout(() => latestPlatform(harness).open(), 5)
+}
+
+/** A route request stub: loopback remote, no trust markers, optional JSON body (POST by default). */
+export function routeRequest(overrides: { method?: string | undefined; body?: unknown } = {}): ImRouteRequest {
+  const method = overrides.method ?? 'POST'
+  const body = overrides.body
+  const text = body === undefined ? '' : JSON.stringify(body)
+  async function* iterate(): AsyncGenerator<Buffer> {
+    if (text.length > 0) yield Buffer.from(text)
+  }
+  return {
+    method,
+    socket: { remoteAddress: '127.0.0.1' },
+    headers: {},
+    [Symbol.asyncIterator]: iterate,
+  }
+}
+
+/** A route response stub recording the status code and body. */
+export class RouteResponse implements ImRouteResponse {
+  code = 0
+  body = ''
+
+  get statusCode(): number { return this.code }
+  set statusCode(value: number) { this.code = value }
+
+  setHeader(): void {}
+
+  end(payload?: string | undefined): void { this.body = payload ?? '' }
+}

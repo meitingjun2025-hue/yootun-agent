@@ -1,6 +1,6 @@
 /**
- * 消息渠道设置分区冒烟测试（node --test）：node 半插件身份与浏览器半入口可加载。
- * 分区实现用例随 M3 落地。
+ * 消息渠道设置分区冒烟测试（node --test）：node 半插件身份。浏览器半含 JSX
+ * 源文件，其入口与分区组件由 vitest 段覆盖（tests/client/）。
  * 运行：`pnpm --filter @yootun/dsh-client-ui-im test`。
  */
 import assert from 'node:assert/strict'
@@ -12,10 +12,4 @@ test('node half: plugin identity and the config schema', () => {
   assert.deepEqual(ClientUiIm.inject, [])
   assert.ok(typeof ClientUiIm.Config === 'function')
   assert.deepEqual(ClientUiIm.Config({}), {})
-})
-
-test('client half: entry loads and exports the plugin surface', async () => {
-  const client = await import('../src/client/index.ts')
-  assert.deepEqual(client.inject, [])
-  assert.equal(typeof client.apply, 'function')
 })
