@@ -15,3 +15,6 @@ export type { KeyScheme } from './keys.ts'
 export { wecomKeyScheme } from './keys.ts'
 export type { RemapManualSource, RemapOptions, RemapReport } from './remap.ts'
 export { remapChatKeys } from './remap.ts'
+export type {
+  ImBotState, ImBotStatus, ImPlatform, ImPlatformCatalogEntry, ImPlatformField, ImStatusResponse,
+} from './status.ts'

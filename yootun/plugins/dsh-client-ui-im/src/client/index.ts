@@ -1,18 +1,51 @@
 /**
- * `@yootun/dsh-client-ui-im` 浏览器半：设置页「消息渠道」分区（机器人列表与
- * 状态灯、绑定表单、测试连接、准入来源只读列表）。M0 为席位占位；分区实现
- * 随 M3 落地，文案走类型化词典与 `t`，英文 sentence case（design spec 7.4）。
+ * `@yootun/dsh-client-ui-im` 浏览器半：设置页「消息渠道」分区。机器人列表与
+ * 状态灯（5 秒可见性驱动轮询同源状态路由）、数据驱动的绑定表单（平台下拉与
+ * 字段来自 `platforms` 投影，secret 字段密码框）、解绑；固定文案走类型化词典
+ * 与 `t`，平台名与指引按平台 id 从词典推导（design spec 7.4）。
  * @module @yootun/dsh-client-ui-im/client
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-client-locale/client'
+import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { ImSection } from './section.tsx'
+import { bindBot, unbindBot, type BindingInput } from './routes.ts'
+import { createImStatusPoller, documentVisibility } from './status.ts'
+import { NS, en, zh } from './locales.ts'
 
-/** Required services: added with the settings-section registration in M3. */
-export const inject = []
+/** Required services (cordis fiber inject). */
+export const inject = ['slots', 'locale']
 
 /**
- * Mount the message-channels settings section. M0 scaffold: registers nothing yet.
- * @param _ctx - the browser plugin context.
+ * Mount the message-channels settings section.
+ * @param ctx - the browser plugin context.
  */
-export function apply(_ctx: ClientContext): void {
-  // M3 在这里随 configForms 的 whileServed 注册「消息渠道」分区。
+export function apply(ctx: ClientContext): void {
+  const t = ctx.locale.bind(NS)
+  ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'yootun-ui-im: dictionaries')
+  // 平台名与指引按平台 id 推导词条（动态键，取未定域的 bind 形态）；目录外
+  // 平台回落原始 id / 空指引。
+  const raw: Translate = ctx.locale.bind(NS as string)
+  const platformName = (id: string): string => raw(`platform.${id}`)
+  const platformHint = (id: string): string => raw(`platform.${id}.hint`)
+  ctx.effect(
+    () => ctx.slots.inject('settings.section', () => ctx.slots.register({
+      name: 'settings.section',
+      id: NS,
+      order: 21,
+      label: () => t('nav'),
+      locale: NS,
+      inject: () => ({
+        t,
+        platformName,
+        platformHint,
+        status: createImStatusPoller({ visibility: documentVisibility() }),
+        bind: async (input: BindingInput): Promise<boolean> => await bindBot(input).catch(() => false),
+        unbind: async (id: string): Promise<boolean> => await unbindBot(id).catch(() => false),
+      }),
+    }, ImSection)),
+    'yootun-ui-im: settings section',
+  )
 }

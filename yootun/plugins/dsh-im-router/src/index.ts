@@ -81,6 +81,23 @@ export interface Config {
   rules: RouterRule[]
 }
 
+/**
+ * The rule provider service (`yootunImRules`, M3)：`@yootun/dsh-im-bots` 以
+ * 注册表当前状态构造动态规则，路由在每条消息上先读它——提供者的规则排在
+ * 静态 `rules` 之前，缺席（服务未挂载）时只看静态规则。
+ */
+export interface ImRuleProvider {
+  /** The rules derived from the provider's current state, in provider order. */
+  list(): RouterRule[]
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Optional dynamic rule provider mounted by `@yootun/dsh-im-bots`. */
+    yootunImRules?: ImRuleProvider
+  }
+}
+
 export const Config = z.object({
   fallback: z.union(['ignore', 'default-dispatch'] as const).default('ignore').description('未命中消息的处置：忽略（短路为 ignored），或交给宿主默认 dispatcher。'),
   locale: z.union(['zh', 'en'] as const).default('zh').description('路由失败回复文案的语言。'),
@@ -217,13 +234,19 @@ async function route(ctx: Context, rule: RouterRule, event: ImMessageEvent, loca
  * `{ kind: 'ignored', reason: 'yootun-im-router: no rule matched' }` — neither the host's default
  * dispatcher (the innermost waterfall outcome) nor listeners registered after this router see it —
  * while `default-dispatch` delegates to them with `next()`.
+ *
+ * The candidate rules of one message are read per message: a mounted `yootunImRules` provider's
+ * rules come first, the static `rules` follow, so a registry change reaches the next message
+ * without a reload; with the provider absent only the static rules apply.
  * @param ctx - host plugin context.
  * @param config - loader-provided config.
  */
 export function apply(ctx: Context, config: Config): void {
   assertRules(config.rules)
   imKit.onMessage(ctx, async (event, next) => {
-    const rule = config.rules.find(candidate => matches(candidate, event))
+    const provider = ctx.get('yootunImRules')
+    const rules = provider === undefined ? config.rules : [...provider.list(), ...config.rules]
+    const rule = rules.find(candidate => matches(candidate, event))
     if (rule === undefined) {
       if (config.fallback === 'ignore') return { kind: 'ignored', reason: NO_MATCH_REASON }
       return await next()

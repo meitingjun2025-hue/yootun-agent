@@ -85,11 +85,14 @@
     # Catalog 面仍不挂载（不插入）。
     - id: yootun-douyin-workbench
       name: '@yootun/dsh-douyin-workbench'
-    # IM 接入（工单 M1 飞书最小闭环，2026-11-30）：路由与流式卡片渲染两个业务
-    # 插件随官方 im-bundle 的 im 行生效；M2 插入企微适配器（im-wecom）；M3 再
-    # 插入监管（yootun-im-bots）与设置页（yootun-ui-im）。
+    # IM 接入（工单 M1 飞书最小闭环，2026-11-30；M3 产品化补齐监管与设置页）：
+    # 路由与流式卡片渲染两个业务插件随官方 im-bundle 的 im 行生效；机器人注册
+    # 表（yootun-im-bots）按注册表与 credentials 动态挂载适配器并提供规则提供
+    # 者；设置页分区（yootun-ui-im）由浏览器半承载。
     - { id: yootun-im-router, name: '@yootun/dsh-im-router', inject: [im] }
     - { id: yootun-im-output, name: '@yootun/dsh-im-output-card', inject: [im] }
+    - { id: yootun-im-bots, name: '@yootun/dsh-im-bots', inject: [im], isolate: { http: im } }
+    - { id: yootun-ui-im, name: '@yootun/dsh-client-ui-im' }
     # 企微长连接适配器（工单 M2，设计规格第 8 节）：无 DSH_WECOM_BOT_ID 时整行
     # 停用；botId / secret 由环境注入（生产由 yootun-im-bots 从 credentials 注
     # 入，!!js 仅用于开发与服务器部署）；http 取 im 的隔离实例（与官方飞书行同
@@ -112,12 +115,16 @@
 # 插件页面全能力通道由各业务插件的 ctx.webServer.register 同源路由承载
 # （随插件批次迁移）。
 
-# IM 接入（工单 M1 飞书最小闭环）：同 id 行覆盖官方 `@deepseek-ai/dsh-im-bundle`
-# 的对应行（后层胜出，name 沿用官方行）。产品默认 `sources` 为空——不接纳任何
-# 聊天，直到运维 patch 或设置页绑定写入来源（设计规格第 8 节示例值由运维覆盖）。
+# IM 接入（工单 M1 起接入，M3 sources 动态化）：同 id 行覆盖官方
+# `@deepseek-ai/dsh-im-bundle` 的对应行（后层胜出，name 沿用官方行）。产品
+# `sources` 预置一条通配来源 `yootun-all`（bot: '*'，只存 @ 消息——store:
+# addressed 不扩大隐私面）：准入判定上移到 yootun-im-router 的路由规则，规则
+# 由 yootun-im-bots 的规则提供者按注册表的启用 bot 运行时提供（设置页绑定后
+# 下一条消息即生效），不重载 im 行；运维 patch 可继续追加静态行或改写本行。
 - id: im
   config:
-    sources: []
+    sources:
+      - { id: yootun-all, bot: '*', writable: true, store: addressed }
     media:
       source:
         file: false

@@ -18,6 +18,18 @@
       "path": "../../../vendor/im/adapter-lark"
     },
     {
+      "path": "../../../vendor/im/core"
+    },
+    {
+      "path": "../../../packages/credentials/credentials"
+    },
+    {
+      "path": "../../../packages/host/webserver"
+    },
+    {
+      "path": "../../../packages/util/home-paths"
+    },
+    {
       "path": "../../packages/dsh-im-kit"
     },
     {
@@ -25,6 +37,9 @@
     },
     {
       "path": "../../packages/dsh-im-adapter-wecom"
+    },
+    {
+      "path": "../dsh-im-router"
     }
   ]
 }

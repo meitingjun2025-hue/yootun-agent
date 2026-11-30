@@ -1,0 +1,377 @@
+/**
+ * 机器人注册表与状态文件的持久层（设计规格 7.3）：`$DSH_HOME/yootun/im/` 下的
+ * `bots.json`（只存 `secretRef`，永不存 secret）与 `state.json`（displaced /
+ * fatal 告警的落盘），原子写与读改写串行都经 `dsh-workbench-host-kit`。目录解析
+ * 走 `@deepseek-ai/dsh-home-paths`（`DSH_HOME` 优先），测试可注入 env。
+ * @module
+ */
+import { createHash, randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { mkdir, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { credentialRef, isCredentialRefName, type CredentialRef } from '@deepseek-ai/dsh-credentials'
+import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import { atomicWriteJson, runInRootQueue } from '@yootun/dsh-workbench-host-kit'
+import type { ImBotState } from '@yootun/dsh-im-kit'
+import type { RouterComposition } from '@yootun/dsh-im-router'
+
+/** 注册表文件结构版本。 */
+export const REGISTRY_VERSION = 1
+
+/** 状态文件结构版本。 */
+export const STATE_VERSION = 1
+
+/** Composition of the hosted session one bot's messages are routed into. */
+export type BotComposition = RouterComposition
+
+/** One registered bot. The secret never appears here — only its credential reference. */
+export interface BotRecord {
+  /** Stable registry id. */
+  id: string
+  /** Platform id of the adapter catalog. */
+  platform: string
+  /** Platform principal of the binding, keyed per the catalog entry's `fields` (the non-secret one). */
+  appId?: string | undefined
+  botId?: string | undefined
+  /** Credential reference the secret is stored under. */
+  secretRef: CredentialRef
+  /** User-facing display label. */
+  label: string
+  /** Disabled bots unmount and contribute no routing rule. */
+  enabled: boolean
+  /** ISO 8601 creation time. */
+  createdAt: string
+  /** Hosted-session composition overrides; the reader fills deployable defaults for absent fields. */
+  composition?: Partial<BotComposition> | undefined
+}
+
+/** The `bots.json` document. */
+export interface RegistryFile {
+  schemaVersion: typeof REGISTRY_VERSION
+  bots: BotRecord[]
+}
+
+/** Latched alarm state of one bot (`state.json` 只落 displaced 与 fatal）。 */
+export interface LatchedState {
+  state: Extract<ImBotState, 'displaced' | 'fatal'>
+  reason?: string | undefined
+  lastErrorAt?: string | undefined
+}
+
+/** The `state.json` document. */
+export interface StateFile {
+  schemaVersion: typeof STATE_VERSION
+  bots: Record<string, LatchedState>
+}
+
+/** Empty registry (the file has not been written yet). */
+export function emptyRegistry(): RegistryFile {
+  return { schemaVersion: REGISTRY_VERSION, bots: [] }
+}
+
+/** Empty state document. */
+export function emptyState(): StateFile {
+  return { schemaVersion: STATE_VERSION, bots: {} }
+}
+
+/**
+ * Resolve the IM state directory: `$DSH_HOME` (or its env override) + `yootun/im`.
+ * @param env - environment mapping (test injection); defaults to `process.env`.
+ * @returns the absolute directory.
+ */
+export function imHomeDir(env: NodeJS.ProcessEnv = process.env): string {
+  return join(resolveDshHome(undefined, env), 'yootun', 'im')
+}
+
+/**
+ * The registry file path under one IM state directory.
+ * @param dir - the directory {@link imHomeDir} resolved.
+ * @returns the absolute `bots.json` path.
+ */
+export function registryPath(dir: string): string {
+  return join(dir, 'bots.json')
+}
+
+/**
+ * The state file path under one IM state directory.
+ * @param dir - the directory {@link imHomeDir} resolved.
+ * @returns the absolute `state.json` path.
+ */
+export function statePath(dir: string): string {
+  return join(dir, 'state.json')
+}
+
+/**
+ * The credential reference one bot's secret is stored under: the platform and a
+ * short digest of the platform principal name the reference (never the secret
+ * itself, and the digest is stable across reloads).
+ * @param platform - platform id of the adapter catalog.
+ * @param principal - the platform principal (`appId` / `botId`).
+ * @returns the credential reference.
+ */
+export function secretRefOf(platform: string, principal: string): CredentialRef {
+  const digest = createHash('sha256').update(principal).digest('hex').slice(0, 12)
+  return credentialRef(`YOOTUN_IM_SECRET_${platform.toUpperCase()}_${digest}`)
+}
+
+/**
+ * The platform principal of one record, preference order matching the catalog
+ * fields (`appId` before `botId`); the record id stands in for a record whose
+ * principal is absent so rule ids stay non-empty.
+ * @param record - the registry record.
+ * @returns the principal value.
+ */
+export function principalOf(record: BotRecord): string {
+  return record.appId ?? record.botId ?? record.id
+}
+
+/** The composition keys a record may carry (unknown keys are dropped at the wire boundary). */
+const COMPOSITION_KEYS = ['agentPreset', 'provider', 'model', 'cwd'] as const
+
+/**
+ * Narrow one parsed composition override to the known keys.
+ * @param value - the parsed override object.
+ * @returns the override restricted to the known keys.
+ */
+function pickComposition(value: Partial<BotComposition>): Partial<BotComposition> {
+  const picked: Partial<BotComposition> = {}
+  for (const key of COMPOSITION_KEYS) {
+    const entry = value[key]
+    if (entry !== undefined) picked[key] = entry
+  }
+  return picked
+}
+
+/**
+ * The deployable defaults of a record's hosted-session composition (README 记载）。
+ * Resolved per call so a `$DSH_HOME` override set after module load still applies.
+ * @returns the default composition.
+ */
+export function defaultComposition(): BotComposition {
+  return {
+    agentPreset: 'standard',
+    provider: 'yootun',
+    model: 'deepseek-v4-flash',
+    cwd: resolveDshHome(),
+  }
+}
+
+/**
+ * One record's composition with deployable defaults filled for absent fields.
+ * @param record - the registry record.
+ * @returns the full composition.
+ */
+export function compositionOf(record: BotRecord): BotComposition {
+  return { ...defaultComposition(), ...record.composition }
+}
+
+/**
+ * Validate the shape of one parsed registry/state document (wire boundary: the
+ * file may have been edited by hand or written by another version).
+ * @param value - the parsed JSON value.
+ * @param label - the file name for error messages.
+ * @param version - the expected `schemaVersion`.
+ * @returns the value narrowed to a plain record.
+ * @throws when the document is not an object of the expected version.
+ */
+function assertDocument(value: unknown, label: string, version: number): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error(`yootun-im-bots: ${label} is not a JSON object`)
+  }
+  const record = value as Record<string, unknown>
+  if (record.schemaVersion !== version) {
+    throw new Error(`yootun-im-bots: ${label} carries schemaVersion ${String(record.schemaVersion)}, expected ${String(version)}`)
+  }
+  return record
+}
+
+/**
+ * Parse one registry document (wire boundary). Unknown platforms and records
+ * with no principal are kept — the route projects them and the mount skips
+ * them, so a hand-edited file never fails the whole plugin.
+ * @param raw - the file content.
+ * @returns the parsed registry.
+ * @throws when the document structure or a record shape is invalid.
+ */
+export function parseRegistry(raw: string): RegistryFile {
+  const document = assertDocument(JSON.parse(raw), 'bots.json', REGISTRY_VERSION)
+  if (!Array.isArray(document.bots)) {
+    throw new Error('yootun-im-bots: bots.json carries no bots array')
+  }
+  const bots: BotRecord[] = []
+  for (const entry of document.bots) {
+    if (typeof entry !== 'object' || entry === null) {
+      throw new Error('yootun-im-bots: bots.json carries a non-object bot record')
+    }
+    const value = entry as Record<string, unknown>
+    if (typeof value.id !== 'string' || value.id.length === 0) {
+      throw new Error('yootun-im-bots: a bots.json record carries no id')
+    }
+    if (typeof value.platform !== 'string' || typeof value.secretRef !== 'string'
+      || typeof value.label !== 'string' || typeof value.enabled !== 'boolean') {
+      throw new Error(`yootun-im-bots: the bots.json record ${value.id} misses a required field`)
+    }
+    if (!isCredentialRefName(value.secretRef)) {
+      throw new Error(`yootun-im-bots: the bots.json record ${value.id} carries a malformed secretRef`)
+    }
+    bots.push({
+      id: value.id,
+      platform: value.platform,
+      appId: typeof value.appId === 'string' ? value.appId : undefined,
+      botId: typeof value.botId === 'string' ? value.botId : undefined,
+      secretRef: credentialRef(value.secretRef),
+      label: value.label,
+      enabled: value.enabled,
+      createdAt: typeof value.createdAt === 'string' ? value.createdAt : '',
+      composition: isComposition(value.composition) ? pickComposition(value.composition) : undefined,
+    })
+  }
+  return { schemaVersion: REGISTRY_VERSION, bots }
+}
+
+/**
+ * Whether one unknown value is a composition override (a plain object whose
+ * every value is a non-empty string; unknown keys are dropped by the caller).
+ * @param value - the unknown value.
+ * @returns whether it can be stored as the record's composition.
+ */
+function isComposition(value: unknown): value is Partial<BotComposition> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  return Object.values(value).every(entry => typeof entry === 'string' && entry.length > 0)
+}
+
+/**
+ * Parse one state document (wire boundary); unknown states are dropped so a
+ * hand-edited file cannot inject a state the vocabulary does not carry.
+ * @param raw - the file content.
+ * @returns the parsed state document.
+ * @throws when the document structure is invalid.
+ */
+export function parseState(raw: string): StateFile {
+  const document = assertDocument(JSON.parse(raw), 'state.json', STATE_VERSION)
+  const source = document.bots
+  if (typeof source !== 'object' || source === null || Array.isArray(source)) {
+    throw new Error('yootun-im-bots: state.json carries no bots object')
+  }
+  const bots: Record<string, LatchedState> = {}
+  for (const [id, entry] of Object.entries(source)) {
+    if (typeof entry !== 'object' || entry === null) continue
+    const value = entry as Record<string, unknown>
+    if (value.state !== 'displaced' && value.state !== 'fatal') continue
+    bots[id] = {
+      state: value.state,
+      reason: typeof value.reason === 'string' ? value.reason : undefined,
+      lastErrorAt: typeof value.lastErrorAt === 'string' ? value.lastErrorAt : undefined,
+    }
+  }
+  return { schemaVersion: STATE_VERSION, bots }
+}
+
+/**
+ * Read the registry file; a missing file is an empty registry, a corrupt or
+ * foreign-version file throws (misconfiguration fails loud at load).
+ * @param dir - the IM state directory.
+ * @returns the parsed registry.
+ */
+export async function readRegistry(dir: string): Promise<RegistryFile> {
+  let raw: string
+  try {
+    raw = await readFile(registryPath(dir), 'utf8')
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return emptyRegistry()
+    throw error
+  }
+  return parseRegistry(raw)
+}
+
+/**
+ * Read the registry file synchronously for the load-time read (a corrupt file
+ * fails the plugin load, per the loud-misconfiguration rule).
+ * @param dir - the IM state directory.
+ * @returns the parsed registry.
+ */
+export function readRegistrySync(dir: string): RegistryFile {
+  let raw: string
+  try {
+    raw = readFileSync(registryPath(dir), 'utf8')
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return emptyRegistry()
+    throw error
+  }
+  return parseRegistry(raw)
+}
+
+/**
+ * Read-modify-write the registry under the root write queue (atomic replace).
+ * The mutate step throws before anything is written, so a rejected upsert
+ * leaves the file untouched.
+ * @param dir - the IM state directory.
+ * @param mutate - the in-place mutation; throwing aborts the write.
+ */
+export async function mutateRegistry(dir: string, mutate: (file: RegistryFile) => void): Promise<void> {
+  await runInRootQueue(dir, async () => {
+    const file = await readRegistry(dir)
+    mutate(file)
+    await ensureDir(dir)
+    await atomicWriteJson(registryPath(dir), file)
+  })
+}
+
+/**
+ * Read the state file; a missing file is an empty document, a corrupt file
+ * throws (the caller decides whether the alarm surface degrades).
+ * @param dir - the IM state directory.
+ * @returns the parsed state document.
+ */
+export async function readState(dir: string): Promise<StateFile> {
+  let raw: string
+  try {
+    raw = await readFile(statePath(dir), 'utf8')
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return emptyState()
+    throw error
+  }
+  return parseState(raw)
+}
+
+/**
+ * Upsert one bot's latched alarm state under the root write queue.
+ * @param dir - the IM state directory.
+ * @param id - the registry id of the bot.
+ * @param entry - the latched state to store.
+ */
+export async function latchState(dir: string, id: string, entry: LatchedState): Promise<void> {
+  await runInRootQueue(dir, async () => {
+    const file = await readState(dir)
+    file.bots[id] = entry
+    await ensureDir(dir)
+    await atomicWriteJson(statePath(dir), file)
+  })
+}
+
+/**
+ * Remove one bot's latched alarm state under the root write queue (absent id is a no-op).
+ * @param dir - the IM state directory.
+ * @param id - the registry id of the bot.
+ */
+export async function clearLatchedState(dir: string, id: string): Promise<void> {
+  await runInRootQueue(dir, async () => {
+    const file = await readState(dir)
+    if (file.bots[id] === undefined) return
+    delete file.bots[id]
+    await ensureDir(dir)
+    await atomicWriteJson(statePath(dir), file)
+  })
+}
+
+/**
+ * A fresh registry id for one new record.
+ * @returns the id.
+ */
+export function newBotId(): string {
+  return `bot-${randomUUID()}`
+}
+
+async function ensureDir(dir: string): Promise<void> {
+  await mkdir(dir, { recursive: true, mode: 0o700 })
+}
