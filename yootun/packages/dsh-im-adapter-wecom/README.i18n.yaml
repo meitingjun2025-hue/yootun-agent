@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write yootun/packages/dsh-im-adapter-wecom/README.md
+/:
+  en: 88ab927562de5a1e
+  zh: bb79b052e517186a
+/yootun-cordis-plugin-im-adapter-wecom:
+  en: 8d0934ae5419fc0b
+  zh: ae659e4d885068d0
+/yootun-cordis-plugin-im-adapter-wecom/summary:
+  en: b99f337377edce21
+  zh: bf10ba29df4f5770
+/yootun-cordis-plugin-im-adapter-wecom/status:
+  en: ea7f2c7cfc8cfe96
+  zh: 16658255b2a8e6a3
+/yootun-cordis-plugin-im-adapter-wecom/configuration:
+  en: 3b26ded0890e8b25
+  zh: 09fbbd620e37aeff
+/yootun-cordis-plugin-im-adapter-wecom/commands:
+  en: 36cd3f2bb454f575
+  zh: a7897921911d1d21
+/yootun-cordis-plugin-im-adapter-wecom/work-order:
+  en: 868252a1dd1c8739
+  zh: a68557a8f71ee427

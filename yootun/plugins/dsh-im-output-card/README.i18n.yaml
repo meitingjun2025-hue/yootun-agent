@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write yootun/plugins/dsh-im-output-card/README.md
+/:
+  en: 420f346993ea9488
+  zh: 87c5e283d2284c3c
+/yootun-dsh-im-output-card:
+  en: 02368d8d44c5d009
+  zh: eb554ba5dea1e0c4
+/yootun-dsh-im-output-card/summary:
+  en: 1f6285163ef259f4
+  zh: 076e9a5d65af4d68
+/yootun-dsh-im-output-card/status:
+  en: 4e9f3eb0082c0a01
+  zh: 6446f220f663cfc6
+/yootun-dsh-im-output-card/configuration:
+  en: 1e4d8a730555972e
+  zh: 8828763fbafb82ae
+/yootun-dsh-im-output-card/commands:
+  en: 36cd3f2bb454f575
+  zh: a7897921911d1d21
+/yootun-dsh-im-output-card/work-order:
+  en: 868252a1dd1c8739
+  zh: a68557a8f71ee427
