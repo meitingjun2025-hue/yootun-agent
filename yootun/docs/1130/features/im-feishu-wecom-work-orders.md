@@ -59,6 +59,8 @@
 
 完成定义：适配器包 `build` / `test` 通过且 `conformance.test.ts` 无跳过；`pnpm --filter @yootun/dsh-bundle-yootun test` 通过；仓库级门禁通过；交付报告附 goldens 文件清单与 conformance 输出摘要。
 
+M0 验收留给 M2 的两项：① `ws.ts` 的 intake 重试定时器要单例跟踪并在 `stop()` 清除（M0 允许叠加）；② 回调队列在"不丢帧"策略下只告警不设上限，M2 增加 `ws.maxQueueBytes` 硬上限并写明超限策略（关闭连接让平台重投，或拒绝入队并记错误），默认值与理由写进 README。
+
 ## M3 产品化
 
 目标：桌面内完成「绑定凭据 → 对话 → 异常告警」全流程，凭据只存 credentials。

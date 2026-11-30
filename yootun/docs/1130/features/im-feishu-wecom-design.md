@@ -293,7 +293,12 @@ export const wecomKeyScheme: KeyScheme   // bot: wecom:<id>, chat: group:<id> / 
 export async function remapChatKeys(ctx: Context, options: { from: KeyScheme; to: KeyScheme; dryRun?: boolean }): Promise<RemapReport>
 ```
 
-`remapChatKeys` 只重写 `im_sessions` 表的 `bindings[].chat` 与 `meta`，并返回需要人工改写的 `im.sources` 清单；不改 `im_messages` 原文，不触碰 session 日志。`HarnessError` 来自 `@deepseek-ai/dsh-error`（实施时核对实际包名与导入路径）。
+`remapChatKeys` 只重写 `im_sessions` 表的 `bindings[].chat` 与 `meta`，并返回需要人工改写的 `im.sources` 清单；不改 `im_messages` 原文，不触碰 session 日志。`HarnessError` 来自 `@deepseek-ai/dsh-error`。实施期确立的四项事实：
+
+- `KeyScheme` 带可选解析器 `parseBot(bot): string | undefined` 与 `parseChat(chat): { kind: 'group' | 'direct'; id } | undefined`；迁移用它们判定既有键是否属于 `from` 方案，缺解析器的方案在入口拒绝。
+- `@deepseek-ai/dsh-im` 主入口不导出 `imSessionsDomain`，其 `src/sessions.ts` 带参数属性、运行时类型擦除无法加载，因此 `dsh-im-kit` 镜像一份 `im_sessions` 域声明（name / version / 表名 / 字段同官方 0.2.3-alpha.3，只声明 `sessions` 表，`looseObject` 保留其余字段）。存储域按记录写入，未声明的 `deliveries` / `resets` 表不受触碰；上游升版时 open 以 version-mismatch 失败，不静默。
+- 同一 `DomainFacility` 上 `im_sessions` 只能打开一次：`remapChatKeys` 必须在 IM 宿主打开该域之前运行，即维护模式（先停用 IM 行再迁移）。
+- `WecomBot` 声明 `inject = ['satori', 'http']`，与官方 `LarkBot` 的 `@Inject('http')` 同义：无声明时 cordis 属性代理读 `ctx.http` 直接抛错。
 
 ## 7. 业务插件契约
 

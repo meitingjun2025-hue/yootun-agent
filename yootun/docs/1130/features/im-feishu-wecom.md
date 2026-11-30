@@ -48,7 +48,7 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增的是 yootun 自有
 | 场景 | 工作量 | 步骤 |
 |---|---|---|
 | 官方 ID 约定一致 | 半天 | patch 换行；`im.sources[].bot` 与路由规则改官方 bot id；跑 `vendor/im/*/tests`、`packages/experimental/im*` 测试、yootun 组合测试；真机冒烟 |
-| 官方 ID 约定不一致 | 1 天 | 上面 + `remapChatKeys({ from: wecomKeyScheme, to: <官方方案> })`；旧消息引用回复退化为普通回复，历史不丢 |
+| 官方 ID 约定不一致 | 1 天 | 上面 + 维护模式下运行 `remapChatKeys({ from: wecomKeyScheme, to: <官方方案> })`：先停用 IM 行（同一 `DomainFacility` 上 `im_sessions` 只能打开一次，迁移须先于宿主打开该域），迁移后恢复 IM 行；旧消息引用回复退化为普通回复，历史不丢 |
 | 本适配器被上游合入 | 零 | 删自研包，vendor 同步带入 |
 
 切换时只替换适配器层；业务插件只依赖 `dsh-im-kit`，由 `platform-neutral.test.ts` 保证。
