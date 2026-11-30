@@ -41,18 +41,31 @@ function stylesheetFileOf(component: string): string {
   return IRREGULAR_FILES[component] ?? `${component.replace(/([a-z0-9])([A-Z])/gu, '$1-$2').toLowerCase()}.module.css`
 }
 
-/** client 源码里从 kit 桶导入的组件名集合（扫描全部 client 源文件，防新文件漏扫）。 */
+/** 报表共享包源（本插件经共享包转消费 kit 组件；共享包自身样式表另有专条守护）。 */
+const reportSrcDir = join(packageDir, 'node_modules', '@yootun', 'dsh-client-report', 'src')
+
+/** 一份源码里从 kit 桶导入的组件名集合。 */
+function consumedKitComponentsIn(source: string, names: Set<string>): void {
+  for (const match of source.matchAll(/import \{([^}]+)\} from '@yootun\/dsh-client-ui-kit'/gu)) {
+    for (const raw of (match[1] ?? '').split(',')) {
+      const name = raw.trim().split(/\s+as\s+/u)[0]?.trim().replace(/^type /u, '') ?? ''
+      if (name !== '' && !NO_STYLESHEET_EXPORTS.has(name)) names.add(name)
+    }
+  }
+}
+
+/** client 源码与报表共享包源里从 kit 桶导入的组件名集合（共享包消费的 kit 组件由本插件声明安装）。 */
 function consumedKitComponents(): Set<string> {
   const names = new Set<string>()
   for (const file of readdirSync(clientDir).sort()) {
     if (!file.endsWith('.ts') && !file.endsWith('.tsx')) continue
     if (file === 'kit-styles.ts') continue
-    const source = readFileSync(join(clientDir, file), 'utf8')
-    for (const match of source.matchAll(/import \{([^}]+)\} from '@yootun\/dsh-client-ui-kit'/gu)) {
-      for (const raw of (match[1] ?? '').split(',')) {
-        const name = raw.trim().split(/\s+as\s+/u)[0]?.trim().replace(/^type /u, '') ?? ''
-        if (name !== '' && !NO_STYLESHEET_EXPORTS.has(name)) names.add(name)
-      }
+    consumedKitComponentsIn(readFileSync(join(clientDir, file), 'utf8'), names)
+  }
+  if (existsSync(reportSrcDir)) {
+    for (const file of readdirSync(reportSrcDir).sort()) {
+      if (!file.endsWith('.ts') && !file.endsWith('.tsx')) continue
+      consumedKitComponentsIn(readFileSync(join(reportSrcDir, file), 'utf8'), names)
     }
   }
   return names
@@ -63,10 +76,9 @@ describe('kit 样式表装载清单（源码层，防新增组件漏样式）', 
     .map(match => match[1] as string)
 
   it('清单与本插件消费的 kit 组件一一对应，无缺漏、无冗余', () => {
-    // kit LineTrendChart 转消费 ChartTooltip：样式表由本插件安装，但本插件
-    // client 源不直接 import ChartTooltip（推导扫描不到），在此登记。
-    // 多组件可共用一张样式表（画像三图 → portrait-charts）：expected 按文件去重。
-    const expected = [...new Set([...Array.from(consumedKitComponents(), stylesheetFileOf), 'chart-tooltip.module.css'])].sort()
+    // 多组件可共用一张样式表（画像三图 → portrait-charts；client 源与报表
+    // 共享包两侧都消费 DataState → data-state）：expected 按文件去重。
+    const expected = [...new Set([...Array.from(consumedKitComponents(), stylesheetFileOf)])].sort()
     expect(expected.length, '客户端至少消费一个带样式的 kit 组件').toBeGreaterThan(0)
     expect([...declared].sort()).toEqual(expected)
   })
@@ -90,14 +102,17 @@ describe('构建脚本容器名配置（源码层，防哈希化回退）', () =
 
 describe('稳定码 → 词典键覆盖（源码层，防新增稳定码漏文案）', () => {
   it('REASON_KEYS 覆盖 Host STABLE_ERROR_CODES 全集', async () => {
-    const { STABLE_ERROR_CODES } = await import('../../src/errors.ts')
+    const { STABLE_ERROR_CODES, SERVER_REPORT_ERROR_CODES } = await import('../../src/errors.ts')
     const { COVERED_REASON_KEYS, reasonText } = await import('../../src/client/format.ts')
     const zh = (await import('../../src/client/locales.ts')).zh
     for (const code of STABLE_ERROR_CODES) {
       // REASON_KEYS 已类型穷尽（缺键 build 失败）；这里锁定值指向的词典键确有文案。
       const key = (COVERED_REASON_KEYS as Record<string, string>)[code]
       if (key === undefined) throw new Error(`missing reason key for ${code}`)
-      expect(key, `missing reason key for ${code}`).toBe(`reason.${code}`)
+      // 报表 13 码（xhs-report-client §2.3）的文案在 report.error.* 词典（展开自
+      // 共享包，reportErrorText 优先解析）；其余码映射 reason.<CODE>。
+      const expectedKey = (SERVER_REPORT_ERROR_CODES as readonly string[]).includes(code) ? `report.error.${code}` : `reason.${code}`
+      expect(key, `missing reason key for ${code}`).toBe(expectedKey)
       expect(key in zh, `missing zh copy for ${code}`).toBe(true)
     }
     // 未知码走通用文案并保留原码（含上传 machine 归一形态）。
