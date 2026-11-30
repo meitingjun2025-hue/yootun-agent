@@ -1,0 +1,1427 @@
+{
+  "capturedAt": "2026-11-30T05:57:55.023Z",
+  "kind": "note-detail",
+  "page": {
+    "name": "07-click-分析详情-popup",
+    "url": "https://creator.xiaohongshu.com/statistics/note-detail?noteId=6b0bb814000000002303c06d",
+    "title": "小红书创作服务平台",
+    "screenshot": "07-click-分析详情-popup.png",
+    "html": "07-click-分析详情-popup.html"
+  },
+  "request": {
+    "url": "https://creator.xiaohongshu.com/api/galaxy/creator/datacenter/note/base?note_id=6b0bb814000000002303c06d",
+    "method": "GET",
+    "searchParams": {
+      "note_id": "6b0bb814000000002303c06d"
+    },
+    "postData": null,
+    "headerNames": [
+      "accept",
+      "accept-language",
+      "authorization",
+      "referer",
+      "sec-ch-ua",
+      "sec-ch-ua-mobile",
+      "sec-ch-ua-platform",
+      "user-agent",
+      "x-b3-traceid",
+      "x-s",
+      "x-s-common",
+      "x-t",
+      "x-xray-traceid"
+    ]
+  },
+  "response": {
+    "status": 200,
+    "contentType": "application/json; charset=utf-8",
+    "json": {
+      "code": 0,
+      "success": true,
+      "msg": "成功",
+      "data": {
+        "like_rate_with_fans": 0,
+        "share_count": 1,
+        "data_last_update_time": 1795968000000,
+        "play60s_count": 0,
+        "quote_count": 0,
+        "rise_fans_count": 0,
+        "exit_view2s_rate": 0,
+        "impl_count_rate_with_fans": 0.3,
+        "interaction_rate_with_fans": 100,
+        "note_info": {
+          "id": "6b0bb814000000002303c06d",
+          "type": "NORMAL",
+          "cover_url": "http://sns-na-i1.xhscdn.com/notes_pre_post/1040g3k832854dtkhngdg5qj9nr14oe00quc7pf0?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3MwQ7CIBAE0H_ZsylQlgK9evIztrCpJNo2SLSm6b-7B-cyh3mZA8pzvrYdxgPKBiOYYLveuA6l0MIF3oU_XG9ZtoGGOHHq9T_Gam2D1qJapcRCsjEuoNaTdTGHGNB7zM4wBz9Ejyh0o3YXqWgraqYH7V-VKlNbq8rU5GZpXNWyNlYTvRjO8wcVIt6_pQAAAA",
+          "desc": "世界不缺化妆品，缺真实使命",
+          "view_count": 176,
+          "labels": [],
+          "update_time": 1795930202000,
+          "user_update_time": 1795930158000,
+          "post_time": 1795930132000,
+          "like_count": 14,
+          "comment_count": 0,
+          "good_names": [],
+          "tags": [
+            {
+              "type": "topic",
+              "name": "赛琳娜戈麦斯",
+              "id": "5c6781e3000000000f02c80d",
+              "biz_id": ""
+            },
+            {
+              "name": "RareBeauty",
+              "id": "5f60c9ae0000000001001345",
+              "biz_id": "",
+              "type": "topic"
+            },
+            {
+              "biz_id": "",
+              "type": "topic",
+              "name": "女性创业",
+              "id": "5bf25734cd097b00015b2ec9"
+            },
+            {
+              "id": "5dc9494c0000000001005987",
+              "biz_id": "",
+              "type": "topic",
+              "name": "品牌思维"
+            },
+            {
+              "type": "topic",
+              "name": "心理健康",
+              "id": "5c024544e86d9c0001401dc5",
+              "biz_id": ""
+            }
+          ],
+          "audit_status": 1
+        },
+        "analyse_infos": [
+          {
+            "count": 8,
+            "scale": 0.9990000000000001,
+            "summary": "超过99%同类",
+            "priority": 6,
+            "special_display": "较好",
+            "special_display_v2": "较好",
+            "median": 1,
+            "quota": "contentRich"
+          },
+          {
+            "summary": "超过6%同类",
+            "priority": 7,
+            "special_display": "有待提升",
+            "special_display_v2": "有待提升",
+            "median": 0.205,
+            "quota": "clickRate",
+            "count": 0.11765,
+            "scale": 0.06511363636363637
+          },
+          {
+            "summary": "超过0%同类",
+            "priority": 9,
+            "special_display": "有待提升",
+            "special_display_v2": "有待提升",
+            "median": 0,
+            "quota": "followFromDiscovery",
+            "count": 0,
+            "scale": 0.05
+          },
+          {
+            "quota": "noteEngage",
+            "count": 14,
+            "scale": 0.75,
+            "summary": "超过75%同类",
+            "priority": 10,
+            "special_display": "很好",
+            "special_display_v2": "较好",
+            "median": 6
+          },
+          {
+            "special_display": "很好",
+            "special_display_v2": "较好",
+            "median": 8.328,
+            "quota": "viewTimeAvg",
+            "count": 17.7,
+            "scale": 0.879691977077364,
+            "summary": "超过87%同类",
+            "priority": 11
+          },
+          {
+            "quota": "interactRate",
+            "count": 0.13761,
+            "scale": 0.8009838709677419,
+            "summary": "超过80%同类",
+            "priority": 12,
+            "special_display": "很好",
+            "special_display_v2": "较好",
+            "median": 0.059
+          }
+        ],
+        "view_time_avg_with_fans": 2.2,
+        "cover_click_rate_with_fans": 33.3,
+        "share_rate_with_fans": 0,
+        "result": {
+          "success": true,
+          "code": 0,
+          "message": "success"
+        },
+        "like_count": 14,
+        "danmaku_count": 0,
+        "note_post_days": 0,
+        "hour": {
+          "imp_list": [],
+          "view_time_list": [
+            {
+              "date": 1795932000000,
+              "count": 16,
+              "count_with_double": 16
+            },
+            {
+              "count": 16,
+              "count_with_double": 16,
+              "date": 1795935600000
+            },
+            {
+              "date": 1795939200000,
+              "count": 24,
+              "count_with_double": 24
+            },
+            {
+              "date": 1795942800000,
+              "count": 13,
+              "count_with_double": 13
+            },
+            {
+              "count_with_double": 14,
+              "date": 1795946400000,
+              "count": 14
+            },
+            {
+              "count_with_double": 16,
+              "date": 1795950000000,
+              "count": 16
+            },
+            {
+              "date": 1795953600000,
+              "count": 21,
+              "count_with_double": 21
+            },
+            {
+              "date": 1795957200000,
+              "count": 23,
+              "count_with_double": 23
+            },
+            {
+              "date": 1795960800000,
+              "count": 11,
+              "count_with_double": 11
+            },
+            {
+              "date": 1795964400000,
+              "count": 18,
+              "count_with_double": 18
+            },
+            {
+              "date": 1795968000000,
+              "count": 26,
+              "count_with_double": 26
+            },
+            {
+              "count_with_double": 15,
+              "date": 1795971600000,
+              "count": 15
+            },
+            {
+              "count": 0,
+              "count_with_double": 0,
+              "date": 1795975200000
+            },
+            {
+              "date": 1795978800000,
+              "count": 16,
+              "count_with_double": 16
+            },
+            {
+              "date": 1795982400000,
+              "count": 20,
+              "count_with_double": 20
+            },
+            {
+              "count_with_double": 23,
+              "date": 1795986000000,
+              "count": 23
+            },
+            {
+              "date": 1795989600000,
+              "count": 5,
+              "count_with_double": 5
+            },
+            {
+              "count": 29,
+              "count_with_double": 29,
+              "date": 1795993200000
+            },
+            {
+              "count_with_double": 7,
+              "date": 1795996800000,
+              "count": 7
+            },
+            {
+              "date": 1796000400000,
+              "count": 36,
+              "count_with_double": 36
+            },
+            {
+              "date": 1796004000000,
+              "count": 14,
+              "count_with_double": 14
+            },
+            {
+              "date": 1796007600000,
+              "count": 9,
+              "count_with_double": 9
+            }
+          ],
+          "collect_list": [
+            {
+              "date": 1795932000000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795935600000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count_with_double": 0,
+              "date": 1795939200000,
+              "count": 0
+            },
+            {
+              "count": 0,
+              "count_with_double": 0,
+              "date": 1795942800000
+            },
+            {
+              "date": 1795946400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795950000000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count": 0,
+              "count_with_double": 0,
+              "date": 1795953600000
+            },
+            {
+              "date": 1795957200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795960800000,
+              "count": 1,
+              "count_with_double": 1
+            },
+            {
+              "count_with_double": 1,
+              "date": 1795964400000,
+              "count": 1
+            },
+            {
+              "count": 1,
+              "count_with_double": 1,
+              "date": 1795968000000
+            },
+            {
+              "date": 1795971600000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795975200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795978800000,
+              "count": 1,
+              "count_with_double": 1
+            },
+            {
+              "count": 0,
+              "count_with_double": 0,
+              "date": 1795982400000
+            },
+            {
+              "date": 1795986000000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795989600000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795993200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795996800000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1796000400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1796004000000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count_with_double": 0,
+              "date": 1796007600000,
+              "count": 0
+            }
+          ],
+          "comment_list": [
+            {
+              "date": 1795932000000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795935600000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795939200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795942800000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795946400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795950000000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795953600000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795957200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795960800000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795964400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count": 0,
+              "count_with_double": 0,
+              "date": 1795968000000
+            },
+            {
+              "count_with_double": 0,
+              "date": 1795971600000,
+              "count": 0
+            },
+            {
+              "count_with_double": 0,
+              "date": 1795975200000,
+              "count": 0
+            },
+            {
+              "count": 0,
+              "count_with_double": 0,
+              "date": 1795978800000
+            },
+            {
+              "count": 0,
+              "count_with_double": 0,
+              "date": 1795982400000
+            },
+            {
+              "date": 1795986000000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795989600000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count": 0,
+              "count_with_double": 0,
+              "date": 1795993200000
+            },
+            {
+              "count": 0,
+              "count_with_double": 0,
+              "date": 1795996800000
+            },
+            {
+              "date": 1796000400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1796004000000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count_with_double": 0,
+              "date": 1796007600000,
+              "count": 0
+            }
+          ],
+          "share_list": [
+            {
+              "count_with_double": 0,
+              "date": 1795932000000,
+              "count": 0
+            },
+            {
+              "date": 1795935600000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count": 0,
+              "count_with_double": 0,
+              "date": 1795939200000
+            },
+            {
+              "date": 1795942800000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795946400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795950000000,
+              "count": 1,
+              "count_with_double": 1
+            },
+            {
+              "date": 1795953600000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795957200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795960800000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795964400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795968000000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count_with_double": 0,
+              "date": 1795971600000,
+              "count": 0
+            },
+            {
+              "date": 1795975200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795978800000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795982400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count": 0,
+              "count_with_double": 0,
+              "date": 1795986000000
+            },
+            {
+              "count_with_double": 0,
+              "date": 1795989600000,
+              "count": 0
+            },
+            {
+              "date": 1795993200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795996800000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1796000400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1796004000000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count": 0,
+              "count_with_double": 0,
+              "date": 1796007600000
+            }
+          ],
+          "finish_list": [],
+          "avg_view_image_list": [
+            {
+              "date": 1795932000000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795935600000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795939200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795942800000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count": 0,
+              "count_with_double": 0,
+              "date": 1795946400000
+            },
+            {
+              "date": 1795950000000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795953600000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count": 0,
+              "count_with_double": 0,
+              "date": 1795957200000
+            },
+            {
+              "date": 1795960800000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795964400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count": 0,
+              "count_with_double": 0,
+              "date": 1795968000000
+            },
+            {
+              "date": 1795971600000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795975200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count_with_double": 0,
+              "date": 1795978800000,
+              "count": 0
+            },
+            {
+              "date": 1795982400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795986000000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795989600000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795993200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795996800000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1796000400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1796004000000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1796007600000,
+              "count": 0,
+              "count_with_double": 0
+            }
+          ],
+          "view_list": [
+            {
+              "count_with_double": 16,
+              "date": 1795932000000,
+              "count": 16
+            },
+            {
+              "count": 5,
+              "count_with_double": 5,
+              "date": 1795935600000
+            },
+            {
+              "count_with_double": 4,
+              "date": 1795939200000,
+              "count": 4
+            },
+            {
+              "date": 1795942800000,
+              "count": 5,
+              "count_with_double": 5
+            },
+            {
+              "date": 1795946400000,
+              "count": 9,
+              "count_with_double": 9
+            },
+            {
+              "date": 1795950000000,
+              "count": 5,
+              "count_with_double": 5
+            },
+            {
+              "date": 1795953600000,
+              "count": 4,
+              "count_with_double": 4
+            },
+            {
+              "date": 1795957200000,
+              "count": 2,
+              "count_with_double": 2
+            },
+            {
+              "date": 1795960800000,
+              "count": 6,
+              "count_with_double": 6
+            },
+            {
+              "date": 1795964400000,
+              "count": 3,
+              "count_with_double": 3
+            },
+            {
+              "count": 12,
+              "count_with_double": 12,
+              "date": 1795968000000
+            },
+            {
+              "count": 8,
+              "count_with_double": 8,
+              "date": 1795971600000
+            },
+            {
+              "date": 1795975200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795978800000,
+              "count": 4,
+              "count_with_double": 4
+            },
+            {
+              "date": 1795982400000,
+              "count": 5,
+              "count_with_double": 5
+            },
+            {
+              "date": 1795986000000,
+              "count": 2,
+              "count_with_double": 2
+            },
+            {
+              "date": 1795989600000,
+              "count": 3,
+              "count_with_double": 3
+            },
+            {
+              "date": 1795993200000,
+              "count": 6,
+              "count_with_double": 6
+            },
+            {
+              "date": 1795996800000,
+              "count": 5,
+              "count_with_double": 5
+            },
+            {
+              "date": 1796000400000,
+              "count": 7,
+              "count_with_double": 7
+            },
+            {
+              "date": 1796004000000,
+              "count": 5,
+              "count_with_double": 5
+            },
+            {
+              "date": 1796007600000,
+              "count": 4,
+              "count_with_double": 4
+            }
+          ],
+          "rise_fans_list": [
+            {
+              "date": 1795932000000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795935600000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795939200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795942800000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count_with_double": 0,
+              "date": 1795946400000,
+              "count": 0
+            },
+            {
+              "date": 1795950000000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795953600000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795957200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count_with_double": 0,
+              "date": 1795960800000,
+              "count": 0
+            },
+            {
+              "date": 1795964400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795968000000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795971600000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795975200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795978800000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795982400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count": 0,
+              "count_with_double": 0,
+              "date": 1795986000000
+            },
+            {
+              "date": 1795989600000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count_with_double": 0,
+              "date": 1795993200000,
+              "count": 0
+            },
+            {
+              "date": 1795996800000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1796000400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1796004000000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1796007600000,
+              "count": 0,
+              "count_with_double": 0
+            }
+          ],
+          "finish5s_list": [],
+          "cover_click_rate_list": [],
+          "data_last_update_time": 1796007600000,
+          "play60s_list": [],
+          "quote_list": [],
+          "danmaku_list": [
+            {
+              "date": 1795932000000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795935600000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795939200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795942800000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795946400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795950000000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795953600000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795957200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795960800000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795964400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795968000000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count": 0,
+              "count_with_double": 0,
+              "date": 1795971600000
+            },
+            {
+              "date": 1795975200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795978800000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795982400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795986000000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count": 0,
+              "count_with_double": 0,
+              "date": 1795989600000
+            },
+            {
+              "date": 1795993200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795996800000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1796000400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1796004000000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1796007600000,
+              "count": 0,
+              "count_with_double": 0
+            }
+          ],
+          "exit_view2s_list": [],
+          "like_list": [
+            {
+              "count": 4,
+              "count_with_double": 4,
+              "date": 1795932000000
+            },
+            {
+              "date": 1795935600000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795939200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795942800000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795946400000,
+              "count": 1,
+              "count_with_double": 1
+            },
+            {
+              "count_with_double": 0,
+              "date": 1795950000000,
+              "count": 0
+            },
+            {
+              "date": 1795953600000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795957200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count_with_double": 1,
+              "date": 1795960800000,
+              "count": 1
+            },
+            {
+              "date": 1795964400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795968000000,
+              "count": 2,
+              "count_with_double": 2
+            },
+            {
+              "date": 1795971600000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795975200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count_with_double": 0,
+              "date": 1795978800000,
+              "count": 0
+            },
+            {
+              "date": 1795982400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795986000000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count": 0,
+              "count_with_double": 0,
+              "date": 1795989600000
+            },
+            {
+              "date": 1795993200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795996800000,
+              "count": 1,
+              "count_with_double": 1
+            },
+            {
+              "date": 1796000400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count_with_double": 0,
+              "date": 1796004000000,
+              "count": 0
+            },
+            {
+              "date": 1796007600000,
+              "count": 0,
+              "count_with_double": 0
+            }
+          ],
+          "interact_list": [
+            {
+              "date": 1795932000000,
+              "count": 25,
+              "count_with_double": 25
+            },
+            {
+              "date": 1795935600000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795939200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795942800000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795946400000,
+              "count": 11,
+              "count_with_double": 11.1
+            },
+            {
+              "date": 1795950000000,
+              "count": 20,
+              "count_with_double": 20
+            },
+            {
+              "date": 1795953600000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795957200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795960800000,
+              "count": 33,
+              "count_with_double": 33.3
+            },
+            {
+              "count_with_double": 33.3,
+              "date": 1795964400000,
+              "count": 33
+            },
+            {
+              "date": 1795968000000,
+              "count": 25,
+              "count_with_double": 25
+            },
+            {
+              "date": 1795971600000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795975200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795978800000,
+              "count": 25,
+              "count_with_double": 25
+            },
+            {
+              "date": 1795982400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count_with_double": 0,
+              "date": 1795986000000,
+              "count": 0
+            },
+            {
+              "date": 1795989600000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795993200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1795996800000,
+              "count": 20,
+              "count_with_double": 20
+            },
+            {
+              "date": 1796000400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1796004000000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1796007600000,
+              "count": 0,
+              "count_with_double": 0
+            }
+          ]
+        },
+        "analyse_infos_last_update_time": 1795968000000,
+        "finish5s_rate": 0,
+        "cover_click_rate": 11.8,
+        "avg_view_image": 0,
+        "finish5s_rate_with_fans": 0,
+        "danmaku_rate_with_fans": 0,
+        "quote_rate_with_fans": 0,
+        "view_time_avg_with_double": 17.7,
+        "full_view_rate": 0,
+        "view_rate_with_fans": 0.9,
+        "avg_view_image_with_fans": 0,
+        "collect_rate_with_fans": 33.3,
+        "interaction_rate": 13.8,
+        "view_time_avg": 17,
+        "day": {
+          "view_list": [
+            {
+              "date": 1795881600000,
+              "count": 109,
+              "count_with_double": 109
+            }
+          ],
+          "danmaku_list": [
+            {
+              "date": 1795881600000,
+              "count": 0,
+              "count_with_double": 0
+            }
+          ],
+          "share_list": [
+            {
+              "count_with_double": 1,
+              "date": 1795881600000,
+              "count": 1
+            }
+          ],
+          "imp_list": [
+            {
+              "date": 1795881600000,
+              "count": 935,
+              "count_with_double": 935
+            }
+          ],
+          "quote_list": [
+            {
+              "date": 1795881600000,
+              "count": 0,
+              "count_with_double": 0
+            }
+          ],
+          "finish5s_list": [],
+          "data_last_update_time": 1795968000000,
+          "interact_list": [
+            {
+              "date": 1795881600000,
+              "count": 13,
+              "count_with_double": 13.8
+            }
+          ],
+          "comment_list": [
+            {
+              "date": 1795881600000,
+              "count": 0,
+              "count_with_double": 0
+            }
+          ],
+          "rise_fans_list": [
+            {
+              "date": 1795881600000,
+              "count": 0,
+              "count_with_double": 0
+            }
+          ],
+          "finish_list": [],
+          "avg_view_image_list": [
+            {
+              "date": 1795881600000,
+              "count": 0,
+              "count_with_double": 0
+            }
+          ],
+          "exit_view2s_list": [],
+          "play60s_list": [],
+          "view_time_list": [
+            {
+              "count": 17,
+              "count_with_double": 17.7,
+              "date": 1795881600000
+            }
+          ],
+          "like_list": [
+            {
+              "date": 1795881600000,
+              "count": 11,
+              "count_with_double": 11
+            }
+          ],
+          "collect_list": [
+            {
+              "date": 1795881600000,
+              "count": 3,
+              "count_with_double": 3
+            }
+          ],
+          "cover_click_rate_list": [
+            {
+              "count": 11,
+              "count_with_double": 11.8,
+              "date": 1795881600000
+            }
+          ]
+        },
+        "view_count": 176,
+        "full_view_rate_with_fans": 0,
+        "comment_rate_with_fans": 0,
+        "exit_view2s_rate_with_fans": 0,
+        "impl_count": 935,
+        "collect_count": 5,
+        "comment_count": 0,
+        "basic_data_last_update_time": 1795968000000,
+        "play60s_count_rate_with_fans": 0
+      }
+    }
+  },
+  "sampleFile": "07-click-分析详情-popup/GET-api-galaxy-creator-datacenter-note-base-0.sample.json",
+  "_note": "07-click-分析详情-popup 页面收集的接口样本；2026-11-30 探测；分类 note-detail；请求头值与敏感字段已脱敏"
+}

@@ -1,0 +1,54 @@
+{
+  "capturedAt": "2026-11-30T05:47:14.641Z",
+  "kind": "account-dashboard",
+  "page": {
+    "name": "01-click-账号概览",
+    "url": "https://creator.xiaohongshu.com/statistics/account/v2",
+    "title": "小红书创作服务平台",
+    "screenshot": "01-click-账号概览.png",
+    "html": "01-click-账号概览.html"
+  },
+  "request": {
+    "url": "https://creator.xiaohongshu.com/api/galaxy/creator/datacenter/permission/query",
+    "method": "GET",
+    "searchParams": {},
+    "postData": null,
+    "headerNames": [
+      "accept",
+      "accept-language",
+      "authorization",
+      "referer",
+      "sec-ch-ua",
+      "sec-ch-ua-mobile",
+      "sec-ch-ua-platform",
+      "user-agent",
+      "x-b3-traceid",
+      "x-s",
+      "x-s-common",
+      "x-t",
+      "x-xray-traceid"
+    ]
+  },
+  "response": {
+    "status": 200,
+    "contentType": "application/json; charset=utf-8",
+    "json": {
+      "data": {
+        "result": {
+          "message": "success",
+          "success": true,
+          "code": 0
+        },
+        "display": 1,
+        "display_more_data": 1,
+        "status": 2,
+        "tip_msg": "数据中心"
+      },
+      "code": 0,
+      "success": true,
+      "msg": "成功"
+    }
+  },
+  "sampleFile": "01-click-账号概览/GET-api-galaxy-creator-datacenter-permission-query-0.sample.json",
+  "_note": "01-click-账号概览 页面收集的接口样本；2026-11-30 探测；分类 account-dashboard；请求头值与敏感字段已脱敏"
+}

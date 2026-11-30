@@ -1,0 +1,293 @@
+{
+  "capturedAt": "2026-11-30T05:47:14.706Z",
+  "kind": "account-dashboard",
+  "page": {
+    "name": "01-click-账号概览",
+    "url": "https://creator.xiaohongshu.com/statistics/account/v2",
+    "title": "小红书创作服务平台",
+    "screenshot": "01-click-账号概览.png",
+    "html": "01-click-账号概览.html"
+  },
+  "request": {
+    "url": "https://creator.xiaohongshu.com/api/galaxy/v2/creator/datacenter/audience/view/periods",
+    "method": "GET",
+    "searchParams": {},
+    "postData": null,
+    "headerNames": [
+      "accept",
+      "accept-language",
+      "authorization",
+      "referer",
+      "sec-ch-ua",
+      "sec-ch-ua-mobile",
+      "sec-ch-ua-platform",
+      "user-agent",
+      "x-b3-traceid",
+      "x-s",
+      "x-s-common",
+      "x-t",
+      "x-xray-traceid"
+    ]
+  },
+  "response": {
+    "status": 200,
+    "contentType": "application/json; charset=utf-8",
+    "json": {
+      "success": true,
+      "msg": "成功",
+      "data": {
+        "thirty": [
+          {
+            "start_point": 0,
+            "end_point": 1,
+            "count": 982
+          },
+          {
+            "start_point": 1,
+            "end_point": 2,
+            "count": 685
+          },
+          {
+            "count": 469,
+            "start_point": 2,
+            "end_point": 3
+          },
+          {
+            "start_point": 3,
+            "end_point": 4,
+            "count": 402
+          },
+          {
+            "start_point": 4,
+            "end_point": 5,
+            "count": 353
+          },
+          {
+            "count": 320,
+            "start_point": 5,
+            "end_point": 6
+          },
+          {
+            "end_point": 7,
+            "count": 411,
+            "start_point": 6
+          },
+          {
+            "start_point": 7,
+            "end_point": 8,
+            "count": 708
+          },
+          {
+            "start_point": 8,
+            "end_point": 9,
+            "count": 1194
+          },
+          {
+            "start_point": 9,
+            "end_point": 10,
+            "count": 1300
+          },
+          {
+            "start_point": 10,
+            "end_point": 11,
+            "count": 1464
+          },
+          {
+            "start_point": 11,
+            "end_point": 12,
+            "count": 1882
+          },
+          {
+            "count": 2201,
+            "start_point": 12,
+            "end_point": 13
+          },
+          {
+            "start_point": 13,
+            "end_point": 14,
+            "count": 2465
+          },
+          {
+            "start_point": 14,
+            "end_point": 15,
+            "count": 2555
+          },
+          {
+            "start_point": 15,
+            "end_point": 16,
+            "count": 2552
+          },
+          {
+            "start_point": 16,
+            "end_point": 17,
+            "count": 2593
+          },
+          {
+            "start_point": 17,
+            "end_point": 18,
+            "count": 2231
+          },
+          {
+            "start_point": 18,
+            "end_point": 19,
+            "count": 2096
+          },
+          {
+            "count": 1917,
+            "start_point": 19,
+            "end_point": 20
+          },
+          {
+            "start_point": 20,
+            "end_point": 21,
+            "count": 2587
+          },
+          {
+            "count": 1920,
+            "start_point": 21,
+            "end_point": 22
+          },
+          {
+            "start_point": 22,
+            "end_point": 23,
+            "count": 1939
+          },
+          {
+            "end_point": 24,
+            "count": 1768,
+            "start_point": 23
+          }
+        ],
+        "seven_begin_time": 1795363200000,
+        "seven_end_time": 1795881600000,
+        "thirty_begin_time": 1793376000000,
+        "thirty_end_time": 1795881600000,
+        "seven": [
+          {
+            "start_point": 0,
+            "end_point": 1,
+            "count": 338
+          },
+          {
+            "start_point": 1,
+            "end_point": 2,
+            "count": 191
+          },
+          {
+            "end_point": 3,
+            "count": 142,
+            "start_point": 2
+          },
+          {
+            "start_point": 3,
+            "end_point": 4,
+            "count": 95
+          },
+          {
+            "start_point": 4,
+            "end_point": 5,
+            "count": 94
+          },
+          {
+            "start_point": 5,
+            "end_point": 6,
+            "count": 91
+          },
+          {
+            "start_point": 6,
+            "end_point": 7,
+            "count": 127
+          },
+          {
+            "start_point": 7,
+            "end_point": 8,
+            "count": 189
+          },
+          {
+            "start_point": 8,
+            "end_point": 9,
+            "count": 327
+          },
+          {
+            "start_point": 9,
+            "end_point": 10,
+            "count": 412
+          },
+          {
+            "start_point": 10,
+            "end_point": 11,
+            "count": 371
+          },
+          {
+            "start_point": 11,
+            "end_point": 12,
+            "count": 369
+          },
+          {
+            "end_point": 13,
+            "count": 461,
+            "start_point": 12
+          },
+          {
+            "start_point": 13,
+            "end_point": 14,
+            "count": 817
+          },
+          {
+            "end_point": 15,
+            "count": 727,
+            "start_point": 14
+          },
+          {
+            "start_point": 15,
+            "end_point": 16,
+            "count": 741
+          },
+          {
+            "end_point": 17,
+            "count": 700,
+            "start_point": 16
+          },
+          {
+            "start_point": 17,
+            "end_point": 18,
+            "count": 639
+          },
+          {
+            "start_point": 18,
+            "end_point": 19,
+            "count": 671
+          },
+          {
+            "start_point": 19,
+            "end_point": 20,
+            "count": 739
+          },
+          {
+            "start_point": 20,
+            "end_point": 21,
+            "count": 936
+          },
+          {
+            "end_point": 22,
+            "count": 769,
+            "start_point": 21
+          },
+          {
+            "start_point": 22,
+            "end_point": 23,
+            "count": 863
+          },
+          {
+            "start_point": 23,
+            "end_point": 24,
+            "count": 728
+          }
+        ]
+      },
+      "code": 0
+    }
+  },
+  "sampleFile": "01-click-账号概览/GET-api-galaxy-v2-creator-datacenter-audience-view-periods-0.sample.json",
+  "_note": "01-click-账号概览 页面收集的接口样本；2026-11-30 探测；分类 account-dashboard；请求头值与敏感字段已脱敏"
+}

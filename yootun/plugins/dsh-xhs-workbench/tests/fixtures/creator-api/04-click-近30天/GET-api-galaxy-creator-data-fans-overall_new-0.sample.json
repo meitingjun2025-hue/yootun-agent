@@ -1,0 +1,1439 @@
+{
+  "capturedAt": "2026-11-30T05:52:19.662Z",
+  "kind": "fans",
+  "page": {
+    "name": "04-click-近30天",
+    "url": "https://creator.xiaohongshu.com/statistics/fans-data",
+    "title": "小红书创作服务平台",
+    "screenshot": "04-click-近30天.png",
+    "html": "04-click-近30天.html"
+  },
+  "request": {
+    "url": "https://creator.xiaohongshu.com/api/galaxy/creator/data/fans/overall_new",
+    "method": "GET",
+    "searchParams": {},
+    "postData": null,
+    "headerNames": [
+      "accept",
+      "accept-language",
+      "authorization",
+      "referer",
+      "sec-ch-ua",
+      "sec-ch-ua-mobile",
+      "sec-ch-ua-platform",
+      "user-agent",
+      "x-b3-traceid",
+      "x-s",
+      "x-s-common",
+      "x-t",
+      "x-xray-traceid"
+    ]
+  },
+  "response": {
+    "status": 200,
+    "contentType": "application/json;charset=UTF-8",
+    "json": {
+      "result": 0,
+      "success": true,
+      "code": 0,
+      "data": {
+        "seven": {
+          "rise_fans_count": 7,
+          "leave_fans_count": 1,
+          "fans_count": 72,
+          "rise_fans_list": [
+            {
+              "date": 1795276800000,
+              "count": 2,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795363200000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795449600000,
+              "count": 1,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795536000000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795622400000,
+              "count": 1,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795708800000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795795200000,
+              "count": 3,
+              "set_date": true,
+              "set_count": true
+            }
+          ],
+          "leave_fans_list": [
+            {
+              "date": 1795276800000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795363200000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795449600000,
+              "count": 1,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795536000000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795622400000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795708800000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795795200000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            }
+          ],
+          "fans_list": [
+            {
+              "date": 1795276800000,
+              "count": 68,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795363200000,
+              "count": 68,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795449600000,
+              "count": 68,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795536000000,
+              "count": 68,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795622400000,
+              "count": 69,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795708800000,
+              "count": 69,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795795200000,
+              "count": 72,
+              "set_date": true,
+              "set_count": true
+            }
+          ],
+          "fans_list_size": 7,
+          "fans_list_iterator": [
+            {
+              "date": 1795276800000,
+              "count": 68,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795363200000,
+              "count": 68,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795449600000,
+              "count": 68,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795536000000,
+              "count": 68,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795622400000,
+              "count": 69,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795708800000,
+              "count": 69,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795795200000,
+              "count": 72,
+              "set_date": true,
+              "set_count": true
+            }
+          ],
+          "set_fans_list": true,
+          "set_rise_fans_count": true,
+          "set_leave_fans_count": true,
+          "rise_fans_list_size": 7,
+          "rise_fans_list_iterator": [
+            {
+              "date": 1795276800000,
+              "count": 2,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795363200000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795449600000,
+              "count": 1,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795536000000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795622400000,
+              "count": 1,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795708800000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795795200000,
+              "count": 3,
+              "set_date": true,
+              "set_count": true
+            }
+          ],
+          "set_rise_fans_list": true,
+          "leave_fans_list_size": 7,
+          "leave_fans_list_iterator": [
+            {
+              "date": 1795276800000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795363200000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795449600000,
+              "count": 1,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795536000000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795622400000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795708800000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795795200000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            }
+          ],
+          "set_leave_fans_list": true,
+          "set_fans_count": true
+        },
+        "thirty": {
+          "rise_fans_count": 17,
+          "leave_fans_count": 2,
+          "fans_count": 72,
+          "rise_fans_list": [
+            {
+              "date": 1793289600000,
+              "count": 2,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793376000000,
+              "count": 1,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793462400000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793548800000,
+              "count": 1,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793635200000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793721600000,
+              "count": 1,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793808000000,
+              "count": 1,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793894400000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793980800000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794067200000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794153600000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794240000000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794326400000,
+              "count": 1,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794412800000,
+              "count": 1,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794499200000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794585600000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794672000000,
+              "count": 2,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794758400000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794844800000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794931200000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795017600000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795104000000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795190400000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795276800000,
+              "count": 2,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795363200000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795449600000,
+              "count": 1,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795536000000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795622400000,
+              "count": 1,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795708800000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795795200000,
+              "count": 3,
+              "set_date": true,
+              "set_count": true
+            }
+          ],
+          "leave_fans_list": [
+            {
+              "date": 1793289600000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793376000000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793462400000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793548800000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793635200000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793721600000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793808000000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793894400000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793980800000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794067200000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794153600000,
+              "count": 1,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794240000000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794326400000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794412800000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794499200000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794585600000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794672000000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794758400000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794844800000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794931200000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795017600000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795104000000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795190400000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795276800000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795363200000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795449600000,
+              "count": 1,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795536000000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795622400000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795708800000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795795200000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            }
+          ],
+          "fans_list": [
+            {
+              "date": 1793289600000,
+              "count": 58,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793376000000,
+              "count": 59,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793462400000,
+              "count": 59,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793548800000,
+              "count": 60,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793635200000,
+              "count": 60,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793721600000,
+              "count": 61,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793808000000,
+              "count": 62,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793894400000,
+              "count": 62,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793980800000,
+              "count": 62,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794067200000,
+              "count": 62,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794153600000,
+              "count": 62,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794240000000,
+              "count": 62,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794326400000,
+              "count": 63,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794412800000,
+              "count": 64,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794499200000,
+              "count": 64,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794585600000,
+              "count": 64,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794672000000,
+              "count": 66,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794758400000,
+              "count": 66,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794844800000,
+              "count": 66,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794931200000,
+              "count": 66,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795017600000,
+              "count": 66,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795104000000,
+              "count": 66,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795190400000,
+              "count": 66,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795276800000,
+              "count": 68,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795363200000,
+              "count": 68,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795449600000,
+              "count": 68,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795536000000,
+              "count": 68,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795622400000,
+              "count": 69,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795708800000,
+              "count": 69,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795795200000,
+              "count": 72,
+              "set_date": true,
+              "set_count": true
+            }
+          ],
+          "fans_list_size": 30,
+          "fans_list_iterator": [
+            {
+              "date": 1793289600000,
+              "count": 58,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793376000000,
+              "count": 59,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793462400000,
+              "count": 59,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793548800000,
+              "count": 60,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793635200000,
+              "count": 60,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793721600000,
+              "count": 61,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793808000000,
+              "count": 62,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793894400000,
+              "count": 62,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793980800000,
+              "count": 62,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794067200000,
+              "count": 62,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794153600000,
+              "count": 62,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794240000000,
+              "count": 62,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794326400000,
+              "count": 63,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794412800000,
+              "count": 64,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794499200000,
+              "count": 64,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794585600000,
+              "count": 64,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794672000000,
+              "count": 66,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794758400000,
+              "count": 66,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794844800000,
+              "count": 66,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794931200000,
+              "count": 66,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795017600000,
+              "count": 66,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795104000000,
+              "count": 66,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795190400000,
+              "count": 66,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795276800000,
+              "count": 68,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795363200000,
+              "count": 68,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795449600000,
+              "count": 68,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795536000000,
+              "count": 68,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795622400000,
+              "count": 69,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795708800000,
+              "count": 69,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795795200000,
+              "count": 72,
+              "set_date": true,
+              "set_count": true
+            }
+          ],
+          "set_fans_list": true,
+          "set_rise_fans_count": true,
+          "set_leave_fans_count": true,
+          "rise_fans_list_size": 30,
+          "rise_fans_list_iterator": [
+            {
+              "date": 1793289600000,
+              "count": 2,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793376000000,
+              "count": 1,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793462400000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793548800000,
+              "count": 1,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793635200000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793721600000,
+              "count": 1,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793808000000,
+              "count": 1,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793894400000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793980800000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794067200000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794153600000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794240000000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794326400000,
+              "count": 1,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794412800000,
+              "count": 1,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794499200000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794585600000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794672000000,
+              "count": 2,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794758400000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794844800000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794931200000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795017600000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795104000000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795190400000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795276800000,
+              "count": 2,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795363200000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795449600000,
+              "count": 1,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795536000000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795622400000,
+              "count": 1,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795708800000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795795200000,
+              "count": 3,
+              "set_date": true,
+              "set_count": true
+            }
+          ],
+          "set_rise_fans_list": true,
+          "leave_fans_list_size": 30,
+          "leave_fans_list_iterator": [
+            {
+              "date": 1793289600000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793376000000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793462400000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793548800000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793635200000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793721600000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793808000000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793894400000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1793980800000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794067200000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794153600000,
+              "count": 1,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794240000000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794326400000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794412800000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794499200000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794585600000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794672000000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794758400000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794844800000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1794931200000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795017600000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795104000000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795190400000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795276800000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795363200000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795449600000,
+              "count": 1,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795536000000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795622400000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795708800000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            },
+            {
+              "date": 1795795200000,
+              "count": 0,
+              "set_date": true,
+              "set_count": true
+            }
+          ],
+          "set_leave_fans_list": true,
+          "set_fans_count": true
+        },
+        "result": {
+          "success": true,
+          "code": 0,
+          "set_code": false,
+          "set_message": false,
+          "set_success": true
+        },
+        "set_seven": true,
+        "set_thirty": true,
+        "set_result": true
+      }
+    }
+  },
+  "sampleFile": "04-click-近30天/GET-api-galaxy-creator-data-fans-overall_new-0.sample.json",
+  "_note": "04-click-近30天 页面收集的接口样本；2026-11-30 探测；分类 fans；请求头值与敏感字段已脱敏"
+}

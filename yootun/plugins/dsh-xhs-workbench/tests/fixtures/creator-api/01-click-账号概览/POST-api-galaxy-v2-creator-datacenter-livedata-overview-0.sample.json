@@ -1,0 +1,60 @@
+{
+  "capturedAt": "2026-11-30T05:47:14.652Z",
+  "kind": "account-dashboard",
+  "page": {
+    "name": "01-click-账号概览",
+    "url": "https://creator.xiaohongshu.com/statistics/account/v2",
+    "title": "小红书创作服务平台",
+    "screenshot": "01-click-账号概览.png",
+    "html": "01-click-账号概览.html"
+  },
+  "request": {
+    "url": "https://creator.xiaohongshu.com/api/galaxy/v2/creator/datacenter/livedata/overview",
+    "method": "POST",
+    "searchParams": {},
+    "postData": {
+      "start_time": "2026-11-30",
+      "end_time": "2026-11-30"
+    },
+    "headerNames": [
+      "accept",
+      "accept-language",
+      "authorization",
+      "content-type",
+      "referer",
+      "sec-ch-ua",
+      "sec-ch-ua-mobile",
+      "sec-ch-ua-platform",
+      "user-agent",
+      "x-b3-traceid",
+      "x-s",
+      "x-s-common",
+      "x-t",
+      "x-xray-traceid"
+    ]
+  },
+  "response": {
+    "status": 200,
+    "contentType": "application/json; charset=utf-8",
+    "json": {
+      "msg": "成功",
+      "data": {
+        "live_overview_data": {
+          "duration_of_live": 0,
+          "average_num_of_viewers": 0,
+          "num_of_new_fans": 0,
+          "num_of_potato_diamonds": 0,
+          "dtm": "2026-11-30",
+          "valid_live_num": 0,
+          "average_num_of_interactive": 0,
+          "seller_real_income_amount": 0,
+          "deal_pkg_cnt": 0
+        }
+      },
+      "code": 0,
+      "success": true
+    }
+  },
+  "sampleFile": "01-click-账号概览/POST-api-galaxy-v2-creator-datacenter-livedata-overview-0.sample.json",
+  "_note": "01-click-账号概览 页面收集的接口样本；2026-11-30 探测；分类 account-dashboard；请求头值与敏感字段已脱敏"
+}

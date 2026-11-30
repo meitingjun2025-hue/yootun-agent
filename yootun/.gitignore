@@ -1,0 +1,3 @@
+# 1130 接口探测产出的页面 innerHTML 只作本地写解析器时的 DOM 对照，不入库
+# （docs/1130/features/xhs-creator-api-probe.md §2.8）。
+/plugins/dsh-xhs-workbench/tests/fixtures/creator-api/**/*.html

@@ -1,0 +1,305 @@
+{
+  "capturedAt": "2026-11-30T05:50:21.699Z",
+  "kind": "fans",
+  "page": {
+    "name": "03-click-粉丝数据",
+    "url": "https://creator.xiaohongshu.com/statistics/fans-data",
+    "title": "小红书创作服务平台",
+    "screenshot": "03-click-粉丝数据.png",
+    "html": "03-click-粉丝数据.html"
+  },
+  "request": {
+    "url": "https://creator.xiaohongshu.com/api/galaxy/creator/data/active_fans_new",
+    "method": "GET",
+    "searchParams": {},
+    "postData": null,
+    "headerNames": [
+      "accept",
+      "accept-language",
+      "authorization",
+      "referer",
+      "sec-ch-ua",
+      "sec-ch-ua-mobile",
+      "sec-ch-ua-platform",
+      "user-agent",
+      "x-b3-traceid",
+      "x-s",
+      "x-s-common",
+      "x-t",
+      "x-xray-traceid"
+    ]
+  },
+  "response": {
+    "status": 200,
+    "contentType": "application/json;charset=UTF-8",
+    "json": {
+      "result": 0,
+      "success": true,
+      "code": 0,
+      "data": {
+        "seven": [
+          {
+            "user_id": "6477fa210000000025034bd4",
+            "url": "https://sns-avatar-qc.xhscdn.com/avatar/be4e54a984a21be925a215a08fb36c8b.jpg?imageView2/2/w/80/format/jpg",
+            "name": "小红薯6479569E",
+            "count": 6,
+            "set_count": true,
+            "set_name": true,
+            "set_url": true,
+            "set_user_id": true
+          },
+          {
+            "user_id": "5f6847a4000000000101f596",
+            "url": "https://sns-avatar-qc.xhscdn.com/avatar/1040g2jo31slmep58m8605nr88ui0btcmsk1pacg?imageView2/2/w/80/format/jpg",
+            "name": "🦌克拉克",
+            "count": 3,
+            "set_count": true,
+            "set_name": true,
+            "set_url": true,
+            "set_user_id": true
+          }
+        ],
+        "thirty": [
+          {
+            "user_id": "6477fa210000000025034bd4",
+            "url": "https://sns-avatar-qc.xhscdn.com/avatar/be4e54a984a21be925a215a08fb36c8b.jpg?imageView2/2/w/80/format/jpg",
+            "name": "小红薯6479569E",
+            "count": 6,
+            "set_count": true,
+            "set_name": true,
+            "set_url": true,
+            "set_user_id": true
+          },
+          {
+            "user_id": "5f6847a4000000000101f596",
+            "url": "https://sns-avatar-qc.xhscdn.com/avatar/1040g2jo31slmep58m8605nr88ui0btcmsk1pacg?imageView2/2/w/80/format/jpg",
+            "name": "🦌克拉克",
+            "count": 4,
+            "set_count": true,
+            "set_name": true,
+            "set_url": true,
+            "set_user_id": true
+          },
+          {
+            "user_id": "5f2620f1000000000100bec7",
+            "url": "https://sns-avatar-qc.xhscdn.com/avatar/1040g2jo321squvq97u005np643og9fm787u9520?imageView2/2/w/80/format/jpg",
+            "name": "momo",
+            "count": 4,
+            "set_count": true,
+            "set_name": true,
+            "set_url": true,
+            "set_user_id": true
+          },
+          {
+            "user_id": "645744b80000000029013ef8",
+            "url": "https://sns-avatar-qc.xhscdn.com/avatar/1040g2jo31gkqoebaj45g5p2n8isaafnok4i49k8?imageView2/2/w/80/format/jpg",
+            "name": "Qiqq1010919",
+            "count": 3,
+            "set_count": true,
+            "set_name": true,
+            "set_url": true,
+            "set_user_id": true
+          },
+          {
+            "user_id": "6931c7a2000000003202bd46",
+            "url": "https://sns-avatar-qc.xhscdn.com/avatar/1040g2jo325kj7k34k4605q9houhclfa6iisa0m0?imageView2/2/w/80/format/jpg",
+            "name": "小红薯69498C5C",
+            "count": 3,
+            "set_count": true,
+            "set_name": true,
+            "set_url": true,
+            "set_user_id": true
+          },
+          {
+            "user_id": "5c73860e0000000012000a36",
+            "url": "https://sns-avatar-qc.xhscdn.com/avatar/1000g2jo2qi0u64qji0605n3jgo74g2hmmr6uak0?imageView2/2/w/80/format/jpg",
+            "name": "DROGEM",
+            "count": 3,
+            "set_count": true,
+            "set_name": true,
+            "set_url": true,
+            "set_user_id": true
+          },
+          {
+            "user_id": "5e3e266c0000000001007574",
+            "url": "https://sns-avatar-qc.xhscdn.com/avatar/1040g2jo321847vg9n2605nhu4pm08tbkao0cdo8?imageView2/2/w/80/format/jpg",
+            "name": "可乐是狸花猫",
+            "count": 2,
+            "set_count": true,
+            "set_name": true,
+            "set_url": true,
+            "set_user_id": true
+          },
+          {
+            "user_id": "5e0730d30000000001009860",
+            "url": "https://sns-avatar-qc.xhscdn.com/avatar/1040g2jo31qboesho7g605ng7639g9630g3fn0i8?imageView2/2/w/80/format/jpg",
+            "name": "momo",
+            "count": 2,
+            "set_count": true,
+            "set_name": true,
+            "set_url": true,
+            "set_user_id": true
+          },
+          {
+            "user_id": "652e7862000000002b000e4b",
+            "url": "https://sns-avatar-qc.xhscdn.com/avatar/645b7c0d1d74d41345e61461.jpg?imageView2/2/w/80/format/jpg",
+            "name": "小红薯652FE0AF",
+            "count": 2,
+            "set_count": true,
+            "set_name": true,
+            "set_url": true,
+            "set_user_id": true
+          },
+          {
+            "user_id": "5a9d548b4eacab45358e0998",
+            "url": "https://sns-avatar-qc.xhscdn.com/avatar/1040g2jo31k91u4em34604a34dfa8m2cok7mqdqg?imageView2/2/w/80/format/jpg",
+            "name": "可竹（内醒版）",
+            "count": 2,
+            "set_count": true,
+            "set_name": true,
+            "set_url": true,
+            "set_user_id": true
+          }
+        ],
+        "result": {
+          "success": true,
+          "code": 0,
+          "set_message": false,
+          "set_success": true,
+          "set_code": false
+        },
+        "set_result": true,
+        "seven_size": 2,
+        "seven_iterator": [
+          {
+            "user_id": "6477fa210000000025034bd4",
+            "url": "https://sns-avatar-qc.xhscdn.com/avatar/be4e54a984a21be925a215a08fb36c8b.jpg?imageView2/2/w/80/format/jpg",
+            "name": "小红薯6479569E",
+            "count": 6,
+            "set_count": true,
+            "set_name": true,
+            "set_url": true,
+            "set_user_id": true
+          },
+          {
+            "user_id": "5f6847a4000000000101f596",
+            "url": "https://sns-avatar-qc.xhscdn.com/avatar/1040g2jo31slmep58m8605nr88ui0btcmsk1pacg?imageView2/2/w/80/format/jpg",
+            "name": "🦌克拉克",
+            "count": 3,
+            "set_count": true,
+            "set_name": true,
+            "set_url": true,
+            "set_user_id": true
+          }
+        ],
+        "set_seven": true,
+        "thirty_size": 10,
+        "thirty_iterator": [
+          {
+            "user_id": "6477fa210000000025034bd4",
+            "url": "https://sns-avatar-qc.xhscdn.com/avatar/be4e54a984a21be925a215a08fb36c8b.jpg?imageView2/2/w/80/format/jpg",
+            "name": "小红薯6479569E",
+            "count": 6,
+            "set_count": true,
+            "set_name": true,
+            "set_url": true,
+            "set_user_id": true
+          },
+          {
+            "user_id": "5f6847a4000000000101f596",
+            "url": "https://sns-avatar-qc.xhscdn.com/avatar/1040g2jo31slmep58m8605nr88ui0btcmsk1pacg?imageView2/2/w/80/format/jpg",
+            "name": "🦌克拉克",
+            "count": 4,
+            "set_count": true,
+            "set_name": true,
+            "set_url": true,
+            "set_user_id": true
+          },
+          {
+            "user_id": "5f2620f1000000000100bec7",
+            "url": "https://sns-avatar-qc.xhscdn.com/avatar/1040g2jo321squvq97u005np643og9fm787u9520?imageView2/2/w/80/format/jpg",
+            "name": "momo",
+            "count": 4,
+            "set_count": true,
+            "set_name": true,
+            "set_url": true,
+            "set_user_id": true
+          },
+          {
+            "user_id": "645744b80000000029013ef8",
+            "url": "https://sns-avatar-qc.xhscdn.com/avatar/1040g2jo31gkqoebaj45g5p2n8isaafnok4i49k8?imageView2/2/w/80/format/jpg",
+            "name": "Qiqq1010919",
+            "count": 3,
+            "set_count": true,
+            "set_name": true,
+            "set_url": true,
+            "set_user_id": true
+          },
+          {
+            "user_id": "6931c7a2000000003202bd46",
+            "url": "https://sns-avatar-qc.xhscdn.com/avatar/1040g2jo325kj7k34k4605q9houhclfa6iisa0m0?imageView2/2/w/80/format/jpg",
+            "name": "小红薯69498C5C",
+            "count": 3,
+            "set_count": true,
+            "set_name": true,
+            "set_url": true,
+            "set_user_id": true
+          },
+          {
+            "user_id": "5c73860e0000000012000a36",
+            "url": "https://sns-avatar-qc.xhscdn.com/avatar/1000g2jo2qi0u64qji0605n3jgo74g2hmmr6uak0?imageView2/2/w/80/format/jpg",
+            "name": "DROGEM",
+            "count": 3,
+            "set_count": true,
+            "set_name": true,
+            "set_url": true,
+            "set_user_id": true
+          },
+          {
+            "user_id": "5e3e266c0000000001007574",
+            "url": "https://sns-avatar-qc.xhscdn.com/avatar/1040g2jo321847vg9n2605nhu4pm08tbkao0cdo8?imageView2/2/w/80/format/jpg",
+            "name": "可乐是狸花猫",
+            "count": 2,
+            "set_count": true,
+            "set_name": true,
+            "set_url": true,
+            "set_user_id": true
+          },
+          {
+            "user_id": "5e0730d30000000001009860",
+            "url": "https://sns-avatar-qc.xhscdn.com/avatar/1040g2jo31qboesho7g605ng7639g9630g3fn0i8?imageView2/2/w/80/format/jpg",
+            "name": "momo",
+            "count": 2,
+            "set_count": true,
+            "set_name": true,
+            "set_url": true,
+            "set_user_id": true
+          },
+          {
+            "user_id": "652e7862000000002b000e4b",
+            "url": "https://sns-avatar-qc.xhscdn.com/avatar/645b7c0d1d74d41345e61461.jpg?imageView2/2/w/80/format/jpg",
+            "name": "小红薯652FE0AF",
+            "count": 2,
+            "set_count": true,
+            "set_name": true,
+            "set_url": true,
+            "set_user_id": true
+          },
+          {
+            "user_id": "5a9d548b4eacab45358e0998",
+            "url": "https://sns-avatar-qc.xhscdn.com/avatar/1040g2jo31k91u4em34604a34dfa8m2cok7mqdqg?imageView2/2/w/80/format/jpg",
+            "name": "可竹（内醒版）",
+            "count": 2,
+            "set_count": true,
+            "set_name": true,
+            "set_url": true,
+            "set_user_id": true
+          }
+        ],
+        "set_thirty": true
+      }
+    }
+  },
+  "sampleFile": "03-click-粉丝数据/GET-api-galaxy-creator-data-active_fans_new-0.sample.json",
+  "_note": "03-click-粉丝数据 页面收集的接口样本；2026-11-30 探测；分类 fans；请求头值与敏感字段已脱敏"
+}

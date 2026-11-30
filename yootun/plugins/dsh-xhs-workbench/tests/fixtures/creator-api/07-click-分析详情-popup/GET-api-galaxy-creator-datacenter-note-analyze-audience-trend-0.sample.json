@@ -1,0 +1,68 @@
+{
+  "capturedAt": "2026-11-30T05:57:54.787Z",
+  "kind": "note-detail",
+  "page": {
+    "name": "07-click-分析详情-popup",
+    "url": "https://creator.xiaohongshu.com/statistics/note-detail?noteId=6b0bb814000000002303c06d",
+    "title": "小红书创作服务平台",
+    "screenshot": "07-click-分析详情-popup.png",
+    "html": "07-click-分析详情-popup.html"
+  },
+  "request": {
+    "url": "https://creator.xiaohongshu.com/api/galaxy/creator/datacenter/note/analyze/audience/trend?note_id=6b0bb814000000002303c06d",
+    "method": "GET",
+    "searchParams": {
+      "note_id": "6b0bb814000000002303c06d"
+    },
+    "postData": null,
+    "headerNames": [
+      "accept",
+      "accept-language",
+      "authorization",
+      "referer",
+      "sec-ch-ua",
+      "sec-ch-ua-mobile",
+      "sec-ch-ua-platform",
+      "user-agent",
+      "x-b3-traceid",
+      "x-s",
+      "x-s-common",
+      "x-t",
+      "x-xray-traceid"
+    ]
+  },
+  "response": {
+    "status": 200,
+    "contentType": "application/json; charset=utf-8",
+    "json": {
+      "code": 0,
+      "success": true,
+      "msg": "成功",
+      "data": {
+        "trend_list": [],
+        "danmaku_list": [],
+        "images_list": [
+          {
+            "url": "http://ci.xiaohongshu.com/notes_pre_post/1040g3k832854dtkhngdg5qj9nr14oe00quc7pf0?imageView2/2/w/1080/format/jpg"
+          },
+          {
+            "url": "http://ci.xiaohongshu.com/notes_pre_post/1040g3k032854dttgn04g5qj9nr14oe00f3biisg?imageView2/2/w/1080/format/jpg"
+          },
+          {
+            "url": "http://ci.xiaohongshu.com/notes_pre_post/1040g3k032854dttgn0605qj9nr14oe0067kqp2o?imageView2/2/w/1080/format/jpg"
+          },
+          {
+            "url": "http://ci.xiaohongshu.com/notes_pre_post/1040g3k032854dttgn0405qj9nr14oe00flv4hlo?imageView2/2/w/1080/format/jpg"
+          },
+          {
+            "url": "http://ci.xiaohongshu.com/notes_pre_post/1040g3k832854dtkhngbg5qj9nr14oe002igvddo?imageView2/2/w/1080/format/jpg"
+          }
+        ],
+        "no_data": true,
+        "no_data_tip_msg": "数据统计中，请稍后查看"
+      }
+    }
+  },
+  "sampleFile": "07-click-分析详情-popup/GET-api-galaxy-creator-datacenter-note-analyze-audience-trend-0.sample.json",
+  "_note": "07-click-分析详情-popup 页面收集的接口样本；2026-11-30 探测；分类 note-detail；请求头值与敏感字段已脱敏"
+}

@@ -1,0 +1,172 @@
+{
+  "capturedAt": "2026-11-30T05:57:54.997Z",
+  "kind": "note-detail",
+  "page": {
+    "name": "07-click-分析详情-popup",
+    "url": "https://creator.xiaohongshu.com/statistics/note-detail?noteId=6b0bb814000000002303c06d",
+    "title": "小红书创作服务平台",
+    "screenshot": "07-click-分析详情-popup.png",
+    "html": "07-click-分析详情-popup.html"
+  },
+  "request": {
+    "url": "https://creator.xiaohongshu.com/api/galaxy/creator/datacenter/note/audience/source/detail?note_id=6b0bb814000000002303c06d",
+    "method": "GET",
+    "searchParams": {
+      "note_id": "6b0bb814000000002303c06d"
+    },
+    "postData": null,
+    "headerNames": [
+      "accept",
+      "accept-language",
+      "authorization",
+      "referer",
+      "sec-ch-ua",
+      "sec-ch-ua-mobile",
+      "sec-ch-ua-platform",
+      "user-agent",
+      "x-b3-traceid",
+      "x-s",
+      "x-s-common",
+      "x-t",
+      "x-xray-traceid"
+    ]
+  },
+  "response": {
+    "status": 200,
+    "contentType": "application/json; charset=utf-8",
+    "json": {
+      "code": 0,
+      "success": true,
+      "msg": "成功",
+      "data": {
+        "city": [
+          {
+            "title": "海外",
+            "color": "#FF2442",
+            "value": 15
+          },
+          {
+            "value": 12,
+            "title": "上海",
+            "color": "#FF2442"
+          },
+          {
+            "title": "北京",
+            "color": "#FF2442",
+            "value": 5
+          },
+          {
+            "title": "深圳",
+            "color": "#FF2442",
+            "value": 4
+          },
+          {
+            "color": "#FF2442",
+            "value": 3,
+            "title": "广州"
+          },
+          {
+            "title": "杭州",
+            "color": "#FF2442",
+            "value": 3
+          },
+          {
+            "title": "武汉",
+            "color": "#FF2442",
+            "value": 3
+          },
+          {
+            "title": "东莞",
+            "color": "#FF2442",
+            "value": 2
+          }
+        ],
+        "interest": [
+          {
+            "title": "娱乐",
+            "color": "#FF2442",
+            "value": 16
+          },
+          {
+            "value": 15,
+            "title": "生活记录",
+            "color": "#FF2442"
+          },
+          {
+            "title": "影视",
+            "color": "#FF2442",
+            "value": 7
+          },
+          {
+            "title": "时尚",
+            "color": "#FF2442",
+            "value": 7
+          },
+          {
+            "title": "美食",
+            "color": "#FF2442",
+            "value": 6
+          },
+          {
+            "title": "职场",
+            "color": "#FF2442",
+            "value": 6
+          },
+          {
+            "title": "美妆",
+            "color": "#FF2442",
+            "value": 5
+          },
+          {
+            "title": "情感",
+            "color": "#FF2442",
+            "value": 4
+          }
+        ],
+        "last_update_time": 1796007600000,
+        "note_post_days": 0,
+        "gender": [
+          {
+            "title": "男性",
+            "color": "#3D8AF5",
+            "value": 6
+          },
+          {
+            "title": "女性",
+            "color": "#FF2442",
+            "value": 94
+          }
+        ],
+        "age": [
+          {
+            "title": "<18",
+            "color": "#FF2442",
+            "value": 0
+          },
+          {
+            "title": "18-24",
+            "color": "#FF2442",
+            "value": 24
+          },
+          {
+            "title": "25-34",
+            "color": "#FF2442",
+            "value": 52
+          },
+          {
+            "title": "35-44",
+            "color": "#FF2442",
+            "value": 17
+          },
+          {
+            "value": 7,
+            "title": ">44",
+            "color": "#FF2442"
+          }
+        ]
+      }
+    }
+  },
+  "sampleFile": "07-click-分析详情-popup/GET-api-galaxy-creator-datacenter-note-audience-source-detail-0.sample.json",
+  "_note": "07-click-分析详情-popup 页面收集的接口样本；2026-11-30 探测；分类 note-detail；请求头值与敏感字段已脱敏"
+}

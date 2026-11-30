@@ -1,0 +1,44 @@
+{
+  "capturedAt": "2026-11-30T06:00:09.593Z",
+  "kind": "other",
+  "page": {
+    "name": "08-goto-new-note-manager",
+    "url": "https://creator.xiaohongshu.com/new/note-manager",
+    "title": "小红书创作服务平台",
+    "screenshot": "08-goto-new-note-manager.png",
+    "html": "08-goto-new-note-manager.html"
+  },
+  "request": {
+    "url": "https://creator.xiaohongshu.com/api/galaxy/creator/user/video",
+    "method": "GET",
+    "searchParams": {},
+    "postData": null,
+    "headerNames": [
+      "accept",
+      "accept-language",
+      "authorization",
+      "referer",
+      "sec-ch-ua",
+      "sec-ch-ua-mobile",
+      "sec-ch-ua-platform",
+      "user-agent",
+      "x-b3-traceid",
+      "x-s",
+      "x-s-common",
+      "x-t",
+      "x-xray-traceid"
+    ]
+  },
+  "response": {
+    "status": 200,
+    "contentType": "application/json;charset=UTF-8",
+    "json": {
+      "result": 0,
+      "success": true,
+      "code": 0,
+      "data": 0
+    }
+  },
+  "sampleFile": "08-goto-new-note-manager/GET-api-galaxy-creator-user-video-0.sample.json",
+  "_note": "08-goto-new-note-manager 页面收集的接口样本；2026-11-30 探测；分类 other；请求头值与敏感字段已脱敏"
+}

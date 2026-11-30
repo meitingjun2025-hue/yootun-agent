@@ -1,0 +1,581 @@
+{
+  "capturedAt": "2026-11-30T06:00:09.620Z",
+  "kind": "note-list",
+  "page": {
+    "name": "08-goto-new-note-manager",
+    "url": "https://creator.xiaohongshu.com/new/note-manager",
+    "title": "小红书创作服务平台",
+    "screenshot": "08-goto-new-note-manager.png",
+    "html": "08-goto-new-note-manager.html"
+  },
+  "request": {
+    "url": "https://creator.xiaohongshu.com/api/galaxy/v2/creator/note/user/posted?tab=0&page=0",
+    "method": "GET",
+    "searchParams": {
+      "tab": "0",
+      "page": "0"
+    },
+    "postData": null,
+    "headerNames": [
+      "accept",
+      "accept-language",
+      "authorization",
+      "referer",
+      "sec-ch-ua",
+      "sec-ch-ua-mobile",
+      "sec-ch-ua-platform",
+      "user-agent",
+      "x-b3-traceid",
+      "x-s",
+      "x-s-common",
+      "x-t",
+      "x-xray-traceid"
+    ]
+  },
+  "response": {
+    "status": 200,
+    "contentType": "application/json; charset=utf-8",
+    "json": {
+      "msg": "成功",
+      "data": {
+        "page": 1,
+        "notes": [
+          {
+            "pk_cover_status": 0,
+            "permission_msg": "",
+            "shared_count": 24,
+            "collected_count": 56,
+            "permission_code": 0,
+            "xsec_source": "pc_creatormng",
+            "visible_time": 1793534788,
+            "display_title": "米莉·波比·布朗：从小没钱，成名不乱花",
+            "sticky": true,
+            "featured_comment": false,
+            "id": "6ae72b13000000000602fcd3",
+            "time": "2026-11-01 20:05",
+            "likes": 586,
+            "comments_count": 28,
+            "images_list": [
+              {
+                "url": "http://sns-na-i1.xhscdn.com/notes_pre_post/1040g3k83271e601378dg5qj9nr14oe003d95vao?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/notes_pre_post/1040g3k83271e601378c05qj9nr14oe00e12du70?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/notes_pre_post/1040g3k83271e601378d05qj9nr14oe00f5mi1q0?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/notes_pre_post/1040g3k83271e6013788g5qj9nr14oe00m1dharg?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/notes_pre_post/1040g3k83271e601378cg5qj9nr14oe00nvqia8g?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              }
+            ],
+            "tab_status": 1,
+            "xsec_token": "<redacted>",
+            "ref_tip": 0,
+            "type": "normal",
+            "view_count": 19350,
+            "schedule_post_time": 0,
+            "goods_info": {
+              "goods_name": []
+            },
+            "cocreate": false
+          },
+          {
+            "display_title": "伊娜雅：把自己洗脑成 20 岁百万富翁",
+            "time": "2026-10-16 20:43",
+            "images_list": [
+              {
+                "url": "http://sns-na-i1.xhscdn.com/notes_pre_post/1040g3k8326cs4a2h5gdg5qj9nr14oe00vg5nq8g?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/notes_pre_post/1040g3k8326cs4a3pkedg5qj9nr14oe00nqqnic8?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/notes_pre_post/1040g3k0326cs4a6tlg505qj9nr14oe00th1duj8?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/notes_pre_post/1040g3k8326cs4a3pked05qj9nr14oe00c55s7o8?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/notes_pre_post/1040g3k0326cs4a6tlg605qj9nr14oe003ui0jq8?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              }
+            ],
+            "permission_code": 0,
+            "shared_count": 48,
+            "permission_msg": "",
+            "schedule_post_time": 0,
+            "tab_status": 1,
+            "pk_cover_status": 0,
+            "visible_time": 1792154703,
+            "likes": 624,
+            "comments_count": 6,
+            "collected_count": 414,
+            "xsec_token": "<redacted>",
+            "ref_tip": 0,
+            "id": "6ad21c01000000001402daa3",
+            "type": "normal",
+            "view_count": 5543,
+            "sticky": true,
+            "xsec_source": "pc_creatormng",
+            "goods_info": {
+              "goods_name": []
+            },
+            "cocreate": false,
+            "featured_comment": false
+          },
+          {
+            "schedule_post_time": 0,
+            "pk_cover_status": 0,
+            "visible_time": 1795930207,
+            "time": "2026-11-29 13:28",
+            "view_count": 177,
+            "comments_count": 0,
+            "xsec_token": "<redacted>",
+            "xsec_source": "pc_creatormng",
+            "id": "6b0bb814000000002303c06d",
+            "type": "normal",
+            "collected_count": 5,
+            "permission_code": 0,
+            "permission_msg": "",
+            "goods_info": {
+              "goods_name": []
+            },
+            "cocreate": false,
+            "featured_comment": false,
+            "likes": 14,
+            "tab_status": 1,
+            "ref_tip": 0,
+            "display_title": "世界不缺化妆品，缺真实使命",
+            "shared_count": 1,
+            "images_list": [
+              {
+                "url": "http://sns-na-i1.xhscdn.com/notes_pre_post/1040g3k832854dtkhngdg5qj9nr14oe00quc7pf0?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/notes_pre_post/1040g3k032854dttgn04g5qj9nr14oe00f3biisg?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/notes_pre_post/1040g3k032854dttgn0605qj9nr14oe0067kqp2o?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/notes_pre_post/1040g3k032854dttgn0405qj9nr14oe00flv4hlo?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/notes_pre_post/1040g3k832854dtkhngbg5qj9nr14oe002igvddo?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              }
+            ],
+            "sticky": false
+          },
+          {
+            "permission_code": 0,
+            "tab_status": 1,
+            "xsec_token": "<redacted>",
+            "xsec_source": "pc_creatormng",
+            "time": "2026-11-28 20:00",
+            "type": "normal",
+            "permission_msg": "",
+            "goods_info": {
+              "goods_name": []
+            },
+            "pk_cover_status": 0,
+            "likes": 25,
+            "visible_time": 1795867307,
+            "id": "6b0ac272000000002b02472a",
+            "shared_count": 2,
+            "collected_count": 23,
+            "sticky": false,
+            "schedule_post_time": 0,
+            "cocreate": false,
+            "ref_tip": 0,
+            "featured_comment": false,
+            "display_title": "头两年一直亏，后来6个月做了700万美元",
+            "view_count": 319,
+            "comments_count": 1,
+            "images_list": [
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g2sg3284652oc70jg5qj9nr14oe00cdd6ek8?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g2sg3284652oc70gg5qj9nr14oe00dckaj4o?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g2sg3284652oc70hg5qj9nr14oe000krt0ho?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g2sg3284652oc70j05qj9nr14oe00rqvlsg0?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g2sg3284652oc70ig5qj9nr14oe00lm2qopo?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              }
+            ]
+          },
+          {
+            "id": "6b0ac03d0000000018026152",
+            "time": "2026-11-28 19:51",
+            "type": "normal",
+            "view_count": 244,
+            "shared_count": 1,
+            "comments_count": 0,
+            "goods_info": {
+              "goods_name": []
+            },
+            "sticky": false,
+            "xsec_token": "<redacted>",
+            "pk_cover_status": 0,
+            "visible_time": 1795866739,
+            "ref_tip": 0,
+            "images_list": [
+              {
+                "url": "http://sns-na-i1.xhscdn.com/notes_pre_post/1040g3k83284652svn86g5qj9nr14oe00aj6ntr0?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/notes_pre_post/1040g3k83284652upn8205qj9nr14oe00t3mbio0?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/notes_pre_post/1040g3k83284652upn83g5qj9nr14oe00psnvslo?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/notes_pre_post/1040g3k83284652upn85g5qj9nr14oe00n5jf2r8?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/notes_pre_post/1040g3k83284652upn86g5qj9nr14oe00c1sbv58?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              }
+            ],
+            "permission_code": 0,
+            "display_title": "签完大合约，我连一个包都觉得不重要",
+            "collected_count": 13,
+            "cocreate": false,
+            "featured_comment": false,
+            "likes": 18,
+            "permission_msg": "",
+            "tab_status": 1,
+            "xsec_source": "pc_creatormng",
+            "schedule_post_time": 0
+          },
+          {
+            "display_title": "100万代言费，奥尼尔一天花完",
+            "likes": 98,
+            "shared_count": 3,
+            "comments_count": 14,
+            "xsec_source": "pc_creatormng",
+            "cocreate": false,
+            "featured_comment": false,
+            "id": "6b090d17000000002b02b11f",
+            "type": "normal",
+            "images_list": [
+              {
+                "url": "http://sns-na-i1.xhscdn.com/notes_pre_post/1040g3k03282h27ppn66g5qj9nr14oe00ft40tag?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/notes_pre_post/1040g3k03282h28806q505qj9nr14oe00ib59g6g?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/notes_pre_post/1040g3k03282h28806q605qj9nr14oe00rqjla78?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/notes_pre_post/1040g3k83282h282lngd05qj9nr14oe00u68rst0?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/notes_pre_post/1040g3k03282h28806q6g5qj9nr14oe008ttkeo8?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              }
+            ],
+            "tab_status": 1,
+            "xsec_token": "<redacted>",
+            "pk_cover_status": 0,
+            "visible_time": 1795755339,
+            "ref_tip": 0,
+            "time": "2026-11-27 12:54",
+            "collected_count": 18,
+            "permission_code": 0,
+            "permission_msg": "",
+            "view_count": 11071,
+            "sticky": false,
+            "schedule_post_time": 0,
+            "goods_info": {
+              "goods_name": []
+            }
+          },
+          {
+            "visible_time": 1795613288,
+            "type": "normal",
+            "view_count": 450,
+            "collected_count": 4,
+            "sticky": false,
+            "pk_cover_status": 0,
+            "featured_comment": false,
+            "id": "6b06e236000000001603f054",
+            "time": "2026-11-25 21:27",
+            "likes": 18,
+            "permission_code": 0,
+            "schedule_post_time": 0,
+            "tab_status": 1,
+            "shared_count": 0,
+            "comments_count": 0,
+            "goods_info": {
+              "goods_name": []
+            },
+            "cocreate": false,
+            "ref_tip": 0,
+            "display_title": "胡达把 Huda Beauty 股权买回来了",
+            "images_list": [
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g0083280d9nog766g5qj9nr14oe00pr0aq9g?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g0083280d9nog76305qj9nr14oe00773srlo?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g0083280d9nog76505qj9nr14oe002mot7b8?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g0083280d9nog76605qj9nr14oe005ne69to?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g0083280d9nog765g5qj9nr14oe002nhn9c0?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              }
+            ],
+            "permission_msg": "",
+            "xsec_token": "<redacted>",
+            "xsec_source": "pc_creatormng"
+          },
+          {
+            "permission_msg": "",
+            "id": "6b059f83000000002903c94a",
+            "type": "normal",
+            "view_count": 184,
+            "collected_count": 10,
+            "visible_time": 1795530675,
+            "ref_tip": 0,
+            "shared_count": 1,
+            "permission_code": 0,
+            "schedule_post_time": 0,
+            "tab_status": 1,
+            "goods_info": {
+              "goods_name": []
+            },
+            "images_list": [
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g2sg327v5utt870005qj9nr14oe00ehuvsk8?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g2sg327v5utvk76005qj9nr14oe00nqa7tq0?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g2sg327v5uu5an6005qj9nr14oe0033dlfko?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g2sg327v5uu36n8005qj9nr14oe00dg286rg?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g2sg327v5uu1d7g005qj9nr14oe00ooslvr8?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              }
+            ],
+            "sticky": false,
+            "display_title": "25岁存下10万美元的第一步",
+            "time": "2026-11-24 22:30",
+            "likes": 17,
+            "comments_count": 0,
+            "xsec_source": "pc_creatormng",
+            "pk_cover_status": 0,
+            "xsec_token": "<redacted>",
+            "cocreate": false,
+            "featured_comment": false
+          },
+          {
+            "comments_count": 0,
+            "images_list": [
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g2sg327rud79578dg5qj9nr14oe00nljfh60?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g2sg327rud795789g5qj9nr14oe00h19uqgg?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g2sg327rud79578bg5qj9nr14oe005r2vhlg?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g2sg327rud79578cg5qj9nr14oe00gpe81m8?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g2sg327rud79578d05qj9nr14oe0082abdt0?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              }
+            ],
+            "xsec_source": "pc_creatormng",
+            "featured_comment": false,
+            "display_title": "从1000美元到1600万，他先卖贵",
+            "type": "normal",
+            "shared_count": 1,
+            "sticky": false,
+            "permission_code": 0,
+            "cocreate": false,
+            "visible_time": 1795313566,
+            "view_count": 306,
+            "permission_msg": "",
+            "schedule_post_time": 0,
+            "xsec_token": "<redacted>",
+            "goods_info": {
+              "goods_name": []
+            },
+            "pk_cover_status": 0,
+            "ref_tip": 0,
+            "time": "2026-11-22 10:11",
+            "likes": 35,
+            "collected_count": 27,
+            "tab_status": 1,
+            "id": "6b024f6e000000002b029579"
+          },
+          {
+            "type": "normal",
+            "shared_count": 0,
+            "permission_code": 0,
+            "id": "6afbc8e3000000002a010ed4",
+            "view_count": 342,
+            "collected_count": 12,
+            "sticky": false,
+            "xsec_token": "<redacted>",
+            "xsec_source": "pc_creatormng",
+            "pk_cover_status": 0,
+            "visible_time": 1794885906,
+            "display_title": "刚生完孩子，我自掏腰包创业",
+            "comments_count": 2,
+            "images_list": [
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g2sg327lifhi6ngkg5qj9nr14oe00fbkadeg?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g2sg327lifhi6nggg5qj9nr14oe00oj92vn0?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g2sg327lifhi6nge05qj9nr14oe00nlqid3o?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g2sg327lifhi6ngjg5qj9nr14oe00iq5k8g0?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g2sg327lifhi6ngk05qj9nr14oe00fai5cuo?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              }
+            ],
+            "schedule_post_time": 0,
+            "cocreate": false,
+            "ref_tip": 0,
+            "featured_comment": false,
+            "time": "2026-11-17 11:24",
+            "likes": 33,
+            "permission_msg": "",
+            "tab_status": 1,
+            "goods_info": {
+              "goods_name": []
+            }
+          },
+          {
+            "display_title": "你追的是钱，还是时间财富",
+            "likes": 23,
+            "collected_count": 13,
+            "sticky": false,
+            "xsec_token": "<redacted>",
+            "visible_time": 1794725698,
+            "featured_comment": false,
+            "time": "2026-11-15 14:54",
+            "schedule_post_time": 0,
+            "cocreate": false,
+            "type": "normal",
+            "view_count": 273,
+            "comments_count": 0,
+            "images_list": [
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g008327j62q11n06g5qj9nr14oe00gt4lre0?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g008327j62q11n02g5qj9nr14oe00ttlv9a8?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g008327j62q11n0505qj9nr14oe00gv9b64g?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g008327j62q11n04g5qj9nr14oe00hua2c38?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g008327j62q11n0605qj9nr14oe00ethttv0?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              }
+            ],
+            "permission_code": 0,
+            "xsec_source": "pc_creatormng",
+            "goods_info": {
+              "goods_name": []
+            },
+            "shared_count": 1,
+            "permission_msg": "",
+            "tab_status": 1,
+            "pk_cover_status": 0,
+            "ref_tip": 0,
+            "id": "6af95711000000002403044e"
+          },
+          {
+            "time": "2026-11-13 13:23",
+            "collected_count": 54,
+            "permission_code": 0,
+            "permission_msg": "",
+            "xsec_token": "<redacted>",
+            "xsec_source": "pc_creatormng",
+            "goods_info": {
+              "goods_name": []
+            },
+            "cocreate": false,
+            "likes": 53,
+            "view_count": 263,
+            "images_list": [
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g008327gh30iv78605qj9nr14oe008igt8i0?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g008327gh30iv785g5qj9nr14oe00icd7208?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g008327gh30iv78105qj9nr14oe00li03pk8?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g008327gh30iv78305qj9nr14oe00j9o7koo?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              },
+              {
+                "url": "http://sns-na-i1.xhscdn.com/1040g008327gh30iv78405qj9nr14oe00ajst47g?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3KuxKCMBCF4XfZ2mGz5EKgtfIx1rBiZlQyISIOw7ubwtP8xfl2iM_pXDYYdogJBiCvm5ZsY2qMhhOsUT6SL2P9HLv-KqFV_5FWSnulqiqZg1QyEllvVXcLxjqvu6ANeenFkQ2WhCpNXO5VIqeIEz94--LaYsjCZc74movge5GMaV6KjHAcPxnbYW2kAAAA"
+              }
+            ],
+            "sticky": false,
+            "schedule_post_time": 0,
+            "tab_status": 1,
+            "pk_cover_status": 0,
+            "ref_tip": 0,
+            "id": "6af69ece000000002a011ae0",
+            "display_title": "年薪6万时，别研究8%复利",
+            "type": "normal",
+            "shared_count": 1,
+            "comments_count": 0,
+            "visible_time": 1794547458,
+            "featured_comment": false
+          }
+        ],
+        "tags": [
+          {
+            "id": "special.note_time_desc",
+            "name": "所有笔记",
+            "notes_count": 67,
+            "checked": true
+          },
+          {
+            "id": "special.video",
+            "name": "视频",
+            "notes_count": 14,
+            "checked": false
+          }
+        ]
+      },
+      "code": 0,
+      "success": true
+    }
+  },
+  "sampleFile": "08-goto-new-note-manager/GET-api-galaxy-v2-creator-note-user-posted-0.sample.json",
+  "_note": "08-goto-new-note-manager 页面收集的接口样本；2026-11-30 探测；分类 note-list；请求头值与敏感字段已脱敏"
+}

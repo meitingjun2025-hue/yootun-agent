@@ -1,0 +1,54 @@
+{
+  "capturedAt": "2026-11-30T05:48:36.257Z",
+  "kind": "account-dashboard",
+  "page": {
+    "name": "02-click-内容分析",
+    "url": "https://creator.xiaohongshu.com/statistics/data-analysis",
+    "title": "小红书创作服务平台",
+    "screenshot": "02-click-内容分析.png",
+    "html": "02-click-内容分析.html"
+  },
+  "request": {
+    "url": "https://creator.xiaohongshu.com/api/galaxy/creator/datacenter/permission/query",
+    "method": "GET",
+    "searchParams": {},
+    "postData": null,
+    "headerNames": [
+      "accept",
+      "accept-language",
+      "authorization",
+      "referer",
+      "sec-ch-ua",
+      "sec-ch-ua-mobile",
+      "sec-ch-ua-platform",
+      "user-agent",
+      "x-b3-traceid",
+      "x-s",
+      "x-s-common",
+      "x-t",
+      "x-xray-traceid"
+    ]
+  },
+  "response": {
+    "status": 200,
+    "contentType": "application/json; charset=utf-8",
+    "json": {
+      "code": 0,
+      "success": true,
+      "msg": "成功",
+      "data": {
+        "tip_msg": "数据中心",
+        "result": {
+          "success": true,
+          "code": 0,
+          "message": "success"
+        },
+        "display": 1,
+        "display_more_data": 1,
+        "status": 2
+      }
+    }
+  },
+  "sampleFile": "02-click-内容分析/GET-api-galaxy-creator-datacenter-permission-query-0.sample.json",
+  "_note": "02-click-内容分析 页面收集的接口样本；2026-11-30 探测；分类 account-dashboard；请求头值与敏感字段已脱敏"
+}

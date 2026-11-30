@@ -1,0 +1,92 @@
+{
+  "capturedAt": "2026-11-30T06:00:09.310Z",
+  "kind": "other",
+  "page": {
+    "name": "08-goto-new-note-manager",
+    "url": "https://creator.xiaohongshu.com/new/note-manager",
+    "title": "小红书创作服务平台",
+    "screenshot": "08-goto-new-note-manager.png",
+    "html": "08-goto-new-note-manager.html"
+  },
+  "request": {
+    "url": "https://creator.xiaohongshu.com/api/galaxy/user/info",
+    "method": "GET",
+    "searchParams": {},
+    "postData": null,
+    "headerNames": [
+      "accept",
+      "accept-language",
+      "authorization",
+      "referer",
+      "sec-ch-ua",
+      "sec-ch-ua-mobile",
+      "sec-ch-ua-platform",
+      "user-agent",
+      "x-b3-traceid",
+      "x-s",
+      "x-s-common",
+      "x-t",
+      "x-xray-traceid"
+    ]
+  },
+  "response": {
+    "status": 200,
+    "contentType": "application/json;charset=UTF-8",
+    "json": {
+      "result": 0,
+      "success": true,
+      "code": 0,
+      "data": {
+        "userId": "6a69bec20000000013003800",
+        "userName": "阿睿说",
+        "userAvatar": "https://sns-avatar-qc.xhscdn.com/avatar/1040g2jo3262l2a0ukq5g5qj9nr14oe00tosl7p0?imageView2/2/w/80/format/jpg",
+        "userDesc": "每天分享有价值的访谈，播客和书\nAI·读书·学习·搞钱",
+        "redId": "18476222350",
+        "role": "creator",
+        "permissions": [
+          "creatorCollege",
+          "creatorWiki",
+          "noteInspiration",
+          "skillHub",
+          "redApp",
+          "creatorHome",
+          "creatorData",
+          "BUYABLE_CONTRACT_NOTE",
+          "USER_GROUP",
+          "creatorActivityCenter",
+          "LIVE_PREVIEW",
+          "LIVE_RESERVATION",
+          "ORIGINAL_STATEMENT",
+          "AI_CHAPTER"
+        ],
+        "zone": "86",
+        "phone": "<redacted>",
+        "relatedUserId": null,
+        "relatedUserName": null,
+        "realNameVerified": true,
+        "realNameVerifyLink": "<redacted>",
+        "skillhubInfo": {
+          "realNameVerified": true,
+          "realNameVerifyUrl": "<redacted>"
+        },
+        "redAppInfo": {
+          "realNameVerified": true,
+          "realNameVerifyUrl": "<redacted>"
+        },
+        "longAudioConfig": {
+          "audioMinSeconds": 600,
+          "audioFileMaxSize": 1024,
+          "audioMaxSeconds": 7200,
+          "hasAudio": true,
+          "summaryMaxDurationSeconds": 10800,
+          "needRealName": false
+        },
+        "cocreate": null,
+        "advertiseBlockConfig": null,
+        "kolCoOrder": false
+      }
+    }
+  },
+  "sampleFile": "08-goto-new-note-manager/GET-api-galaxy-user-info-0.sample.json",
+  "_note": "08-goto-new-note-manager 页面收集的接口样本；2026-11-30 探测；分类 other；请求头值与敏感字段已脱敏"
+}

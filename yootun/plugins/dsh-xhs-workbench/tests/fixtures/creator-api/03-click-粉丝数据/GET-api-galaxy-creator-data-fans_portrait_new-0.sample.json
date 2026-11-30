@@ -1,0 +1,381 @@
+{
+  "capturedAt": "2026-11-30T05:50:21.808Z",
+  "kind": "fans",
+  "page": {
+    "name": "03-click-粉丝数据",
+    "url": "https://creator.xiaohongshu.com/statistics/fans-data",
+    "title": "小红书创作服务平台",
+    "screenshot": "03-click-粉丝数据.png",
+    "html": "03-click-粉丝数据.html"
+  },
+  "request": {
+    "url": "https://creator.xiaohongshu.com/api/galaxy/creator/data/fans_portrait_new",
+    "method": "GET",
+    "searchParams": {},
+    "postData": null,
+    "headerNames": [
+      "accept",
+      "accept-language",
+      "authorization",
+      "referer",
+      "sec-ch-ua",
+      "sec-ch-ua-mobile",
+      "sec-ch-ua-platform",
+      "user-agent",
+      "x-b3-traceid",
+      "x-s",
+      "x-s-common",
+      "x-t",
+      "x-xray-traceid"
+    ]
+  },
+  "response": {
+    "status": 200,
+    "contentType": "application/json;charset=UTF-8",
+    "json": {
+      "result": 0,
+      "success": true,
+      "code": 0,
+      "data": {
+        "gender": [
+          {
+            "title": "男性",
+            "color": "#3D8AF5",
+            "value": 18,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          },
+          {
+            "title": "女性",
+            "color": "#FF7C8E",
+            "value": 82,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          }
+        ],
+        "age": [
+          {
+            "title": "<18",
+            "color": "#FF2442",
+            "value": 0,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          },
+          {
+            "title": "18-24",
+            "color": "#FF2442",
+            "value": 15,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          },
+          {
+            "title": "25-34",
+            "color": "#FF2442",
+            "value": 41,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          },
+          {
+            "title": "35-44",
+            "color": "#FF2442",
+            "value": 27,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          },
+          {
+            "title": ">44",
+            "color": "#FF2442",
+            "value": 15,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          }
+        ],
+        "city": [
+          {
+            "title": "广州",
+            "color": "#FF2442",
+            "value": 11,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          },
+          {
+            "title": "上海",
+            "color": "#FF2442",
+            "value": 8,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          },
+          {
+            "title": "深圳",
+            "color": "#FF2442",
+            "value": 6,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          },
+          {
+            "title": "佛山",
+            "color": "#FF2442",
+            "value": 4,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          },
+          {
+            "title": "哈尔滨",
+            "color": "#FF2442",
+            "value": 4,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          },
+          {
+            "title": "海口",
+            "color": "#FF2442",
+            "value": 2,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          }
+        ],
+        "interest": [
+          {
+            "title": "娱乐",
+            "color": "#FF2442",
+            "value": 13,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          },
+          {
+            "title": "生活记录",
+            "color": "#FF2442",
+            "value": 12,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          },
+          {
+            "title": "情感",
+            "color": "#FF2442",
+            "value": 11,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          },
+          {
+            "title": "星座命理",
+            "color": "#FF2442",
+            "value": 6,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          },
+          {
+            "title": "影视",
+            "color": "#FF2442",
+            "value": 5,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          },
+          {
+            "title": "时尚",
+            "color": "#FF2442",
+            "value": 5,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          }
+        ],
+        "result": {
+          "success": true,
+          "code": 0,
+          "set_code": false,
+          "set_message": false,
+          "set_success": true
+        },
+        "age_size": 5,
+        "age_iterator": [
+          {
+            "title": "<18",
+            "color": "#FF2442",
+            "value": 0,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          },
+          {
+            "title": "18-24",
+            "color": "#FF2442",
+            "value": 15,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          },
+          {
+            "title": "25-34",
+            "color": "#FF2442",
+            "value": 41,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          },
+          {
+            "title": "35-44",
+            "color": "#FF2442",
+            "value": 27,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          },
+          {
+            "title": ">44",
+            "color": "#FF2442",
+            "value": 15,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          }
+        ],
+        "city_size": 6,
+        "city_iterator": [
+          {
+            "title": "广州",
+            "color": "#FF2442",
+            "value": 11,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          },
+          {
+            "title": "上海",
+            "color": "#FF2442",
+            "value": 8,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          },
+          {
+            "title": "深圳",
+            "color": "#FF2442",
+            "value": 6,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          },
+          {
+            "title": "佛山",
+            "color": "#FF2442",
+            "value": 4,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          },
+          {
+            "title": "哈尔滨",
+            "color": "#FF2442",
+            "value": 4,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          },
+          {
+            "title": "海口",
+            "color": "#FF2442",
+            "value": 2,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          }
+        ],
+        "interest_size": 6,
+        "interest_iterator": [
+          {
+            "title": "娱乐",
+            "color": "#FF2442",
+            "value": 13,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          },
+          {
+            "title": "生活记录",
+            "color": "#FF2442",
+            "value": 12,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          },
+          {
+            "title": "情感",
+            "color": "#FF2442",
+            "value": 11,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          },
+          {
+            "title": "星座命理",
+            "color": "#FF2442",
+            "value": 6,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          },
+          {
+            "title": "影视",
+            "color": "#FF2442",
+            "value": 5,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          },
+          {
+            "title": "时尚",
+            "color": "#FF2442",
+            "value": 5,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          }
+        ],
+        "set_interest": true,
+        "set_city": true,
+        "set_age": true,
+        "gender_size": 2,
+        "gender_iterator": [
+          {
+            "title": "男性",
+            "color": "#3D8AF5",
+            "value": 18,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          },
+          {
+            "title": "女性",
+            "color": "#FF7C8E",
+            "value": 82,
+            "set_title": true,
+            "set_value": true,
+            "set_color": true
+          }
+        ],
+        "set_gender": true,
+        "set_result": true
+      }
+    }
+  },
+  "sampleFile": "03-click-粉丝数据/GET-api-galaxy-creator-data-fans_portrait_new-0.sample.json",
+  "_note": "03-click-粉丝数据 页面收集的接口样本；2026-11-30 探测；分类 fans；请求头值与敏感字段已脱敏"
+}
