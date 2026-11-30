@@ -229,6 +229,7 @@ export function readReportDetail(payload: Record<string, unknown>): ReportDetail
         const metricsRecord = recordOf(record.metrics)
         const metrics: Record<string, number | null> = {}
         if (metricsRecord !== undefined) {
+          // 指标键只认 null/数值：字符串数字不解析，按缺失处理（与 works 侧指标口径对称）。
           for (const [key, value] of Object.entries(metricsRecord)) {
             if (value === null || typeof value === 'number') metrics[key] = numberOf(value)
           }

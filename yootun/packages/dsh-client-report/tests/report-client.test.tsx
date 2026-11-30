@@ -705,6 +705,18 @@ describe('T2 自定义 accountColumns 渲染', () => {
     const cells = [...accountTable().querySelectorAll('tbody td')].map(td => td.textContent)
     expect(cells.slice(-8)).toEqual(['—*', '—*', '—*', '—*', '—*', '—*', '—*', '—*'])
   })
+
+  it('netFans 正数渲染带「+」（注入列与缺省列同符号口径）', async () => {
+    const request = vi.fn()
+    const body = {
+      ...detailBody,
+      accounts: [{ accountId: 'acc-1', nickname: '账号一', ownerName: null, sessionStatus: 'ok', fanCount: 100, eachAvailable: true, marks: [], metrics: { imp: 1, view: 1, netFans: 12, publishes: 1, likes: 1, collects: 1, comments: 1, shares: 1 } }],
+    }
+    await openDetail(request, detailPayload({}, body), { accountColumns: xhsColumns })
+    const cells = [...accountTable().querySelectorAll('tbody td')].map(td => td.textContent)
+    // 列序 = 账号 + 现有粉丝 + 注入 8 列；netFans 是第 3 个注入列（cells[4]）。
+    expect(cells[4]).toBe('+12')
+  })
 })
 
 describe('T3 copy 覆盖三处文案并贯穿导出 HTML', () => {
