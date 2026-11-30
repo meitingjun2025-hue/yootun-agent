@@ -319,6 +319,7 @@ rules:
     output: yootun-card
     delivery: steer         # steer | followup | inject
     sessionKey: conversation # conversation | oneshot
+    locale: zh                # zh | en，路由失败回复文案的语言
 ```
 
 流程：未命中（`!message.addressed` 且 `groupPolicy: mention`、来源/聊天/用户/范围不匹配）按 `fallback` 处置：`ignore` 直接返回 `{ kind: 'ignored', reason }` 短路，宿主默认分派器看不到该消息；`default-dispatch` 调用 `next()` 交给瀑布流后面的监听器。命中 → `imKit.ensureConversation({ key: 'conversation:' + chat.key 或 'oneshot:' + message.key, owner: 'yootun-im-router', composition, bindings: [{ chat: chat.key, writable: source.writable, home: true }], output, ephemeral: sessionKey === 'oneshot', meta: { ruleId } })` → `event.deliver(sessionId, { mode: delivery, header: '<im-chat key="<chat.key>" source="<source.id>" type="<chat.ref.type>" user="<sender.id>" />' })` → 返回 `{ kind: 'handled', by: 'yootun-im-router', sessions: [sessionId] }`。`composition` 引用失效由宿主 `ensure()` 或投递 admit 期抛错；路由捕获后用 `event.reply()` 回一条可读错误再重新抛出（fails loud），消息记录保持待处理。规则 `id` 重复、`sources` 为空、`composition` 缺字段在 Config 加载期拒绝。
