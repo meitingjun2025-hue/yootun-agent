@@ -33,7 +33,7 @@ yootun 行：
 |---|---|---|
 | `im` | 覆盖 | 替换官方 IM 宿主行的 config：`sources` 出厂预置一条通配准入 `yootun-all`（`bot: '*'`、`writable: true`、`store: addressed`——只存 @ 消息，不扩大隐私面）。准入判定上移到注册表提供者按启用 bot 派生的路由规则；运维 patch 仍可改写本行或追加静态来源。media 与 tools 按接入设计第 8 节的默认。 |
 | `im-feishu` | 覆盖 | 加 `platform: feishu` 并把凭据钉在 `DSH_FEISHU_APP_ID` / `DSH_FEISHU_APP_SECRET`；未设 `DSH_FEISHU_APP_ID` 时整行停用（`!!js "!process.env.DSH_FEISHU_APP_ID"`）。`inject [im]` 与 `http: im` 隔离沿用官方行。静态适配器行与注册表的动态挂载互斥——产品组合出厂即停用。 |
-| `yootun-im-router` | 插入 | `im/message` 路由插件；出厂不带静态规则——生产路由规则来自下方的 `yootunImRules` 提供者，部署仍可配置静态 `rules`（提供者规则先匹配）。 |
+| `im-session-commands` | 覆盖 | 把 `resettable` 钉在 `[dispatcher, yootun-im-router]`：官方默认只重置 dispatcher 名下的会话，路由插件名下的会话对话 `/clear` 与 `/new` 只会回复「没有可重置的会话」。其余字段沿用插件 schema 缺省。 |
 | `yootun-im-output` | 插入 | `yootun-card` 流式输出渲染器。 |
 | `yootun-im-bots` | 插入 | 机器人注册表（`@yootun/dsh-im-bots`）：从 credentials 解析每个注册表 bot 的 secret，按目录表动态挂载对应适配器，为每个启用 bot 派生一条路由规则（来源 `yootun-all`、composition 来自注册表、`output: yootun-card`），并承载三条同源状态/绑定路由。`inject [im]`、`isolate: { http: im }`。 |
 | `yootun-im-feishu-setup` | 插入 | 飞书扫码接入（`@yootun/dsh-im-feishu-setup`）：RFC 8628 注册状态机、四条同源 setup 路由，凭据落盘经 `yootunImBots` 服务复用注册表写序。`isolate: { http: im }`——与其余 IM 行同口径取 im 隔离 `http` 实例（产品 profile 的根上没有 `http` 服务），平台请求与适配器走同一传输钩子。 |
