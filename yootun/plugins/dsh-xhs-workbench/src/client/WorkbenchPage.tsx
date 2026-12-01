@@ -234,6 +234,7 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
                     worksTotal={worksSnap.total}
                     worksSummary={worksSnap.summary}
                     worksBusy={worksSnap.busy}
+                    batchBusy={batchBusy}
                     onSortChange={changeWorksSort}
                     onPageChange={changeWorksPage}
                     onRetryWorks={() => { if (activeAccountId !== '') void loadWorks(activeAccountId) }}

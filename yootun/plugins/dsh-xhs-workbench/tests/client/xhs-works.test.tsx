@@ -122,6 +122,7 @@ describe('WorksPanel（作品面板）', () => {
         worksTotal={overrides.worksTotal ?? 11}
         worksSummary={overrides.worksSummary !== undefined ? overrides.worksSummary : SUMMARY}
         worksBusy={false}
+        batchBusy={false}
         onSortChange={onSortChange}
         onPageChange={onPageChange}
         onRetryWorks={vi.fn()}

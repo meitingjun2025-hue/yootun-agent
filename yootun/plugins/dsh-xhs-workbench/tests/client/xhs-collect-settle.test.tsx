@@ -102,13 +102,13 @@ describe('采集终态收敛（lastCollect 投影 → 摘要行与右栏失效�
     fireEvent.click(screen.getAllByRole('button', { name: en['sidebar.collect'] })[0] as HTMLButtonElement)
     await flush()
     // running：取消按钮与进度行出现，摘要行不显示。
-    expect(screen.getByRole('button', { name: en['collect.cancel'] })).not.toBeNull()
-    expect(screen.getByText(/Collecting… \(\d+ pages \/ \d+ notes\)/)).not.toBeNull()
+    expect(screen.getAllByRole('button', { name: en['collect.cancel'] }).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/Collecting… \(\d+ pages \/ \d+ notes\)/).length).toBeGreaterThan(0)
     expect(screen.queryByText(en['sidebar.collectSummary.failed'])).toBeNull()
     const afterStart = worksListCalls()
     // 第一次轮询：running 帧更新进度。
     await advancePollCycle()
-    expect(screen.getByText(/Collecting… \(1 pages \/ 2 notes\)/)).not.toBeNull()
+    expect(screen.getAllByText(/Collecting… \(1 pages \/ 2 notes\)/).length).toBeGreaterThan(0)
     expect(worksListCalls()).toBe(afterStart)
     // 第二次轮询：completed 终态（带 result）→ 摘要行 + 右栏失效重载。
     await advancePollCycle()
@@ -182,7 +182,7 @@ describe('采集终态收敛（lastCollect 投影 → 摘要行与右栏失效�
     const baseline = worksListCalls()
     fireEvent.click(screen.getAllByRole('button', { name: en['sidebar.collect'] })[0] as HTMLButtonElement)
     await flush()
-    expect(screen.getByRole('button', { name: en['collect.cancel'] })).not.toBeNull()
+    expect(screen.getAllByRole('button', { name: en['collect.cancel'] }).length).toBeGreaterThan(0)
     await advancePollCycle()
     await advancePollCycle()
     // failed 终态：失败摘要行（无入库作品数），进度行消失。
@@ -202,7 +202,7 @@ describe('采集终态收敛（lastCollect 投影 → 摘要行与右栏失效�
     const baseline = worksListCalls()
     fireEvent.click(screen.getAllByRole('button', { name: en['sidebar.collect'] })[0] as HTMLButtonElement)
     await flush()
-    expect(screen.getByRole('button', { name: en['collect.cancel'] })).not.toBeNull()
+    expect(screen.getAllByRole('button', { name: en['collect.cancel'] }).length).toBeGreaterThan(0)
     await advancePollCycle()
     // 第二次轮询：partial 终态（Host listComplete !== true 的成功）→ warning 通知条。
     await advancePollCycle()

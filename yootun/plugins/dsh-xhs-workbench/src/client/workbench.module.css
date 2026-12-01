@@ -10,6 +10,10 @@
   width: fit-content;
   max-width: 100%;
   overflow-x: auto;
+  /* shell content 是高度受限的 flex column，本行 overflow-x:auto 使
+     overflow-y 同为 auto，automatic minimum size 失效；不钉 flex-shrink
+     时内容超长的页面（车衣爆款看板各子页）会把本行压到 0 高、tab 被裁剪。 */
+  flex-shrink: 0;
 }
 
 /* 列模板是官方组件的内联 repeat(n, minmax(0, 1fr))，track 下限为 0，仅
@@ -1862,6 +1866,40 @@ button.hbSoftAction {
   flex: 1 1 0;
 }
 
+/* 作品表工具行（对齐视频号作品表 toolbar 口径）：采集本账号 / 刷新按钮 +
+   最近同步时间文本，采集运行中追加进度状态行。 */
+.workToolbar {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.workToolbarRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.toolbarNote {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.toolbarStatus {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+
 .summaryGrid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1957,6 +1995,20 @@ button.hbSoftAction {
 .sortButton:focus-visible {
   outline: 2px solid var(--dsw-alias-border-strong);
   outline-offset: 2px;
+}
+
+/* 封面列：84px 最小内容宽（64px 缩略图 + 左右 10px padding）。auto 表格布局
+   会把 width:100% 的多余宽度分摊给所有列，列宽可能大于 84px——封面缩略图
+   随单元格填满剩余宽度（aspect-ratio 保持 1:1），不留缩略图旁的空白。 */
+.colCover {
+  width: 84px;
+  min-width: 84px;
+}
+
+.colCover .cover {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1 / 1;
 }
 
 .sortText {

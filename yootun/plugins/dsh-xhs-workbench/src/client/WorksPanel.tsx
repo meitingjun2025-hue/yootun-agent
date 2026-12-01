@@ -1,17 +1,18 @@
 /**
- * 作品面板（账号作品页右侧，xhs-work-list §2.6）：KPI 行四卡（作品数 / 曝光
- * 合计 / 涨粉合计 / 封面点击率，值与状态全部来自 works.list 的 summary，卡片
- * 不重复列表的失败提示）→ 固定高度的列表区域（无账号引导 / 加载骨架 / 失败
- * 提示 + 重试 / 空列表 / 高密度 12 列作品表格）。表格列序冻结：封面 + 标题 +
- * 类型徽标；排序由服务端执行：表头三态循环发起重查并回第 1 页（可排序 10 列 =
- * 发布时间 + 9 数值列）；缺失恒显示「—」并带缺口 tooltip（data_gap reason），
- * 不造 0；封面点击率百分比 clamp。行单击 / Enter 打开详情；请求在途
- * aria-busy；表头 aria-sort。区域下方是 kit Pager（固定 10 条/页，total 来自
- * 服务端）。
+ * 作品面板（账号作品页右侧，xhs-work-list §2.6）：工具行（采集本账号——运行中
+ * 变取消，与左栏账号卡同款交互——+ 刷新 + 最近同步时间文本，采集状态取账号
+ * machine 单例）→ KPI 行四卡（作品数 / 曝光合计 / 涨粉合计 / 封面点击率，值与
+ * 状态全部来自 works.list 的 summary，卡片不重复列表的失败提示）→ 固定高度的
+ * 列表区域（无账号引导 / 加载骨架 / 失败提示 + 重试 / 空列表 / 高密度 12 列
+ * 作品表格）。表格列序冻结：封面 + 标题 + 类型徽标；排序由服务端执行：表头
+ * 三态循环发起重查并回第 1 页（可排序 10 列 = 发布时间 + 9 数值列）；缺失恒
+ * 显示「—」并带缺口 tooltip（data_gap reason），不造 0；封面点击率百分比
+ * clamp。行单击 / Enter 打开详情；请求在途 aria-busy；表头 aria-sort。区域
+ * 下方是 kit Pager（固定 10 条/页，total 来自服务端）。
  * @module
  */
-import { type ReactNode } from 'react'
-import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { useSyncExternalStore, type ReactNode } from 'react'
+import { Button, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { DataState, isOnInteractiveTarget, KpiCard, Pager } from '@yootun/dsh-client-ui-kit'
 import {
   EMPTY, formatCount, formatDateTime, formatPercent, formatSeconds, gapFieldLabel,
@@ -20,6 +21,7 @@ import {
 import css from './workbench.module.css'
 import type { XhsWorkRow, XhsWorksSummary } from './schema.ts'
 import { NoteTypeBadge, WorkCover } from './WorkCover.tsx'
+import { getAccountsMachine } from './AccountSidebar.tsx'
 
 type WorksLoadState = 'loading' | 'ready' | 'error' | 'partial'
 
@@ -30,6 +32,8 @@ export const WORKS_PAGE_SIZE = 10
 interface WorkColumn {
   labelKey: Parameters<Translate>[0]
   key: WorkSortKey | null
+  /** 固定宽列的表头/单元格类（如封面列钉最小内容宽，剩余空间让给标题列）。 */
+  className?: string | undefined
   cell: (row: XhsWorkRow, t: Translate, localeTag: string) => ReactNode
 }
 
@@ -46,8 +50,10 @@ export interface WorksPanelProps {
   worksTotal: number
   /** works.list summary 整账号聚合值。 */
   worksSummary: XhsWorksSummary | null
-  /** 页/排序请求在途：表格 aria-busy、Pager 按钮禁用。 */
+  /** 页/排序请求在途：表格 aria-busy、Pager 按钮禁用、刷新按钮禁用。 */
   worksBusy: boolean
+  /** 批量采集运行中：工具行的采集按钮一并禁用（与左栏 batchBusy 同源）。 */
+  batchBusy: boolean
   onSortChange: (next: WorkSortState) => void
   onPageChange: (page: number) => void
   onRetryWorks: () => void
@@ -81,6 +87,18 @@ export function WorksPanel(props: WorksPanelProps): ReactNode {
   const sort = props.worksSort
   const visibleWorks = props.works
   const summary = props.worksSummary
+  // 顶部工具行（对齐视频号作品表 toolbar 口径）：采集本账号（运行中变取消，与
+  // 左栏账号卡同款交互）+ 刷新（重拉当前账号作品列表）+ 最近同步时间文本。
+  // 采集状态取账号 machine 单例（与 AccountSidebar 同一实例，无需页面转传）。
+  const machine = getAccountsMachine()
+  const accountsState = useSyncExternalStore(machine.subscribe, machine.get, machine.get)
+  const collectRunning = accountsState.collect !== null && accountsState.collect.collectStatus === 'running'
+  const collectHere = collectRunning
+    && (accountsState.collect?.accountId === props.accountId || accountsState.collect?.accountId === '')
+  const loginWaiting = accountsState.login !== null && accountsState.login.status === 'waiting'
+  const collectLocked = props.accountId === '' || loginWaiting || accountsState.probing.size > 0
+    || props.batchBusy || (collectRunning && !collectHere) || accountsState.chromeAvailable === false
+  const accountRow = accountsState.accounts.find(row => row.accountId === props.accountId) ?? null
   // 列表区域四态：无账号引导 / 加载骨架 / 失败（提示 + 重试）/ 空列表 / 表格。
   // 部分失败（worksState = partial）保留已展示的行。
   const listLoading = props.worksState === 'loading' && props.accountId !== ''
@@ -93,6 +111,43 @@ export function WorksPanel(props: WorksPanelProps): ReactNode {
 
   return (
     <div className={css.worksPanelBody}>
+      <div className={css.workToolbar}>
+        <div className={css.workToolbarRow}>
+          {collectHere
+            ? (
+              <Button variant='primary' size='sm' onClick={() => { void machine.cancelCollectFlow() }}>
+                {t('collect.cancel')}
+              </Button>
+            )
+            : (
+              <Button
+                variant='primary'
+                size='sm'
+                disabled={collectLocked}
+                onClick={() => { void machine.startCollectFlow(props.accountId) }}
+              >
+                {t('sidebar.collect')}
+              </Button>
+            )}
+          <Button
+            variant='outline'
+            size='sm'
+            disabled={props.accountId === '' || props.worksBusy || collectRunning}
+            aria-busy={props.worksBusy || undefined}
+            onClick={props.onRetryWorks}
+          >
+            {props.worksBusy ? t('works.refreshing') : t('works.refresh')}
+          </Button>
+          <span className={css.toolbarNote}>
+            {t('accounts.syncLabel', { time: accountRow?.lastCollectedAt != null ? formatDateTime(accountRow.lastCollectedAt) : '—' })}
+          </span>
+        </div>
+        {collectHere && accountsState.collect !== null && (
+          <div className={css.toolbarStatus} role='status' aria-live='polite' aria-busy='true'>
+            <span>{t('accounts.collecting', { pages: accountsState.collect.pagesDone, notes: accountsState.collect.notesTotal })}</span>
+          </div>
+        )}
+      </div>
       <div className={css.summaryGrid}>
         <KpiCard label={t('works.kpi.worksTotal')} value={formatCount(summary?.work_count ?? null, props.localeTag)} state={kpiState} />
         <KpiCard label={t('works.kpi.impTotal')} value={formatCount(summary?.imp_count ?? null, props.localeTag)} state={kpiState} />
@@ -110,7 +165,7 @@ export function WorksPanel(props: WorksPanelProps): ReactNode {
               <tr>
                 {columns.map(column => {
                   if (column.key === null) {
-                    return <th key={column.labelKey} scope='col'>{t(column.labelKey)}</th>
+                    return <th key={column.labelKey} scope='col' className={column.className}>{t(column.labelKey)}</th>
                   }
                   const active = sort.key === column.key
                   const direction = active ? sort.direction : 'default'
@@ -156,7 +211,7 @@ export function WorksPanel(props: WorksPanelProps): ReactNode {
                       }
                     }}
                   >
-                    {columns.map(column => <td key={column.labelKey}>{column.cell(row, t, props.localeTag)}</td>)}
+                    {columns.map(column => <td key={column.labelKey} className={column.className}>{column.cell(row, t, props.localeTag)}</td>)}
                   </tr>
                 )
               })}
@@ -186,6 +241,7 @@ function buildColumns(): WorkColumn[] {
     {
       labelKey: 'col.cover',
       key: null,
+      className: css.colCover,
       cell: (row, t) => <WorkCover t={t} coverUrl={row.cover_url} />,
     },
     {

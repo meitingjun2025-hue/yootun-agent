@@ -84,7 +84,7 @@ describe('账号管理页（12 册 §4）', () => {
 
   it('采集数据运行 → truncated 警示通知条 + 列表刷新', async () => {
     await renderAccounts()
-    await waitFor(() => expect(screen.getAllByRole('button', { name: en['sidebar.collect'] }).length).toBe(2))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: en['sidebar.collect'] }).length).toBe(3))
     const listCallsBefore = apiMock.hostAction.mock.calls.filter(([action]) => action === 'accounts.list').length
     fireEvent.click(screen.getAllByRole('button', { name: en['sidebar.collect'] })[0] as HTMLButtonElement)
     await waitFor(() => expect(screen.getByText(en['accounts.truncated'])).not.toBeNull(), { timeout: 4000 })
@@ -113,13 +113,14 @@ describe('账号管理页（12 册 §4）', () => {
     })
     await renderAccounts()
     fireEvent.click(screen.getAllByRole('button', { name: en['sidebar.collect'] })[0] as HTMLButtonElement)
-    const cancelBtn = await screen.findByRole('button', { name: en['collect.cancel'] })
-    // 运行中的页数与笔记进度在侧栏内显示（账号卡按钮变取消入口）。
-    expect(screen.getByText(/Collecting… \(\d+ pages \/ \d+ notes\)/)).not.toBeNull()
+    const cancelBtns = await screen.findAllByRole('button', { name: en['collect.cancel'] })
+    const cancelBtn = cancelBtns[0] as HTMLButtonElement
+    // 运行中的页数与笔记进度在侧栏与作品面板工具行都显示（采集入口与进度双位）。
+    expect(screen.getAllByText(/Collecting… \(\d+ pages \/ \d+ notes\)/).length).toBeGreaterThan(0)
     fireEvent.click(cancelBtn)
     // 终态提示「已取消，未保存本次采集」，账号卡按钮回「采集」。
     await waitFor(() => expect(screen.getByText(en['collect.cancelled'])).not.toBeNull())
-    await waitFor(() => expect(screen.getAllByRole('button', { name: en['sidebar.collect'] }).length).toBe(2))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: en['sidebar.collect'] }).length).toBe(3))
     expect(screen.queryByText(/Collecting… \(\d+ pages \/ \d+ notes\)/)).toBeNull()
     const cancelCalls = apiMock.hostAction.mock.calls.filter(([action]) => action === 'collect.cancel')
     expect(cancelCalls).toHaveLength(1)
@@ -224,9 +225,9 @@ describe('账号管理页（12 册 §4）', () => {
     })
     await renderAccounts()
     // 恢复进入运行态：取消按钮出现（进度条随之显示）。
-    const cancelBtn = await screen.findByRole('button', { name: en['collect.cancel'] }, { timeout: 4000 })
-    expect(cancelBtn).not.toBeNull()
-    expect(screen.getByText(/Collecting… \(\d+ pages \/ \d+ notes\)/)).not.toBeNull()
+    const cancelBtns = await screen.findAllByRole('button', { name: en['collect.cancel'] }, { timeout: 4000 })
+    expect(cancelBtns.length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/Collecting… \(\d+ pages \/ \d+ notes\)/).length).toBeGreaterThan(0)
     // 轮询按恢复到的 collectId 继续（后续 collect.status 带 collectId）。
     await waitFor(() => {
       const polls = apiMock.hostAction.mock.calls.filter(([action, args]) => action === 'collect.status' && (args as Record<string, unknown>).collectId === 'col-restore')
