@@ -120,6 +120,29 @@ test('checkCollectionReadiness：storage_state 缺失 → session_required（不
   }
 })
 
+test('列表阶段未分类错误：collect_failed 投影兜底码，Host 日志带底层错误信息', async () => {
+  const root = await readyRoot()
+  const { workbench, calls } = scriptWorkbench(successIngest)
+  const warns: string[] = []
+  try {
+    const result = await runCollect(runnerDeps(root, workbench, {
+      warns,
+      collectFn: async () => { throw new Error('Navigation timeout of 30000ms exceeded') },
+    }), { accountId: 'acc-1', root })
+    assert.equal(result.status, 'collect_failed')
+    // 未分类错误（浏览器层超时）收敛为域兜底码；runs.json 与页面只有稳定码。
+    assert.equal(result.reason, 'xhs_operation_request_failed')
+    const runs = await readRuns(root)
+    assert.equal(Object.values(runs)[0]?.error, 'xhs_operation_request_failed')
+    assert.ok(!calls.some(call => call.name.startsWith('workbench_xhs_collect_run_start')), '不建远端 run')
+    // 底层错误信息只进 Host 日志。
+    const warn = warns.find(message => message.startsWith('xhs collect acc-1: '))
+    assert.equal(warn, 'xhs collect acc-1: xhs_operation_request_failed (Navigation timeout of 30000ms exceeded)')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('探测 expired：上报 expired、runs.json 落 failed、不建远端 run', async () => {
   const root = await readyRoot()
   const { workbench, calls } = scriptWorkbench(successIngest)

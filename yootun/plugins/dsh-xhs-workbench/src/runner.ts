@@ -270,6 +270,18 @@ export interface RunOptions {
  * runs.json 记录 running→终态全生命周期；abort 在每个 await 点检查提前退出，
  * 终态 cancelled。
  */
+/**
+ * Host 日志用的失败描述：稳定码 + 底层错误信息（截 200 字符）。页面与 runs.json
+ * 只带稳定码；底层信息只为定位未分类失败（如浏览器层超时），不含 cookie / token。
+ * @param error - the thrown cause.
+ * @param reason - the stable code projected by `safeCode`.
+ * @returns `<reason> (<message>)`；无可用信息时只返回 `<reason>`。
+ */
+function describeFailure(error: unknown, reason: string): string {
+  const message = error instanceof Error ? error.message.trim().slice(0, 200) : ''
+  return message === '' || message === reason ? reason : `${reason} (${message})`
+}
+
 export async function runCollect(deps: RunnerDeps, options: RunOptions): Promise<CollectResult> {
   const root = options.root ?? stateRoot()
   const accountId = options.accountId
@@ -470,6 +482,7 @@ export async function runCollect(deps: RunnerDeps, options: RunOptions): Promise
     } catch (error) {
       if (aborted()) throw new XhsError('collect_cancelled', 'collect_cancelled')
       const reason = safeCode(error)
+      deps.logger?.warn(`xhs ingest ${accountId}: ${describeFailure(error, reason)}`)
       await persistFinalRun({ runId: client.runId, status: 'failed', error: reason })
       return { status: 'ingest_failed', reason, runId: client.runId, remoteSync: 'failed' }
     }
@@ -563,7 +576,7 @@ export async function runCollect(deps: RunnerDeps, options: RunOptions): Promise
       return outcome
     }
     const reason = safeCode(error)
-    deps.logger?.warn(`xhs collect ${accountId}: ${reason}`)
+    deps.logger?.warn(`xhs collect ${accountId}: ${describeFailure(error, reason)}`)
     await persistFinalRun({ status: 'failed', error: reason })
     return { status: 'collect_failed', reason, remoteSync: 'skipped' }
   } finally {
