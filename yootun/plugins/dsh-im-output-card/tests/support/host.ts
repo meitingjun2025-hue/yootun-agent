@@ -3,6 +3,8 @@
  * `FakeAdapter`（官方 testing 构建产物，经包子路径导入）。官方 outputs-harness
  * 是 vitest 装配、官方 memory-backend 带参数属性，node --test 都加载不了，这里
  * 按其最小装配镜像；渲染轮次经真实输出注册表驱动（合成 `im/activity` 快照）。
+ * 发布观测走本文件的观测模式（逐元素记录渲染器发的是 `markdown` 还是 `text`），
+ * 真实平台管线的 markdown 渲染断言在 renderer.test.ts 的 Lark card 用例里。
  * @module
  */
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -11,7 +13,9 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import { Satori, h } from '@deepseek-ai/cordis-plugin-im-core'
-import { FakeAdapter, createTextMode } from '@deepseek-ai/cordis-plugin-im-core/testing'
+import type { Mode, ModeTypes } from '@deepseek-ai/cordis-plugin-im-core'
+import { defineMode, ElementRegistry } from '@deepseek-ai/cordis-plugin-im-core'
+import { FakeAdapter, type TextModeOptions } from '@deepseek-ai/cordis-plugin-im-core/testing'
 import type { ChatRef } from '@deepseek-ai/cordis-plugin-im-core'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
@@ -75,6 +79,51 @@ export class ScriptedModel extends LlmAdapter {
       .flatMap(block => (block.type === 'text' ? [block.text] : []))
       .join('\n')
   }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// 观测模式
+
+/** The payload's record of one rendered element: its kind and its text (`markdown` keeps the GFM source). */
+export interface ObservedNode {
+  type: 'text' | 'markdown'
+  content: string
+}
+
+interface ObservedTypes extends ModeTypes {
+  node: ObservedNode
+  draft: ObservedNode[]
+  payload: { mode: string; text: string; nodes: ObservedNode[] }
+}
+
+/**
+ * The mode the renderer tests publish through: one payload node per rendered element instead of one
+ * concatenated text, so assertions tell a `markdown` element (unexpanded GFM source) from a `text`
+ * element (status copy). It registers `markdown` itself — a mode registration precedes plugin
+ * contributions — which is exactly the observation these tests need; production modes receive the
+ * contribution's expansion instead (covered against the real Lark card mode in renderer.test.ts).
+ * @param options - mode id and limits overrides; the id stays `text` so the stream driver maps.
+ * @returns the mode.
+ */
+export function createObservationMode(options: TextModeOptions = {}): Mode<ObservedTypes> {
+  const id = options.id ?? 'text'
+  const elements = new ElementRegistry<ObservedTypes>()
+    .register('text', (el): ObservedNode => ({ type: 'text', content: el.attrs.content }))
+    .register('markdown', (el): ObservedNode => ({ type: 'markdown', content: el.attrs.content }))
+    .register('p', (el, ctx) => ctx.render(el.children))
+    .register('br', (): ObservedNode => ({ type: 'text', content: '\n' }))
+  return defineMode<ObservedTypes>()({
+    id,
+    elements,
+    limits: options.limits ?? {},
+    assemble: (nodes: ObservedNode[]) => [nodes],
+    serialize: (msg, ctx) => ({
+      mode: id,
+      text: msg.draft.map(node => node.content).join(''),
+      nodes: msg.draft,
+      ...ctx.quote === undefined ? {} : { quote: ctx.quote },
+    }),
+  })
 }
 
 /**
@@ -169,7 +218,7 @@ export async function boot(options: BootOptions = {}): Promise<Harness> {
     sources: [{ id: 'team', bot: 'fake:bot', writable: true, store: 'all' as const }, ...(options.sources ?? [])],
     retryIntervalMs: 60_000,
   })
-  await ctx.plugin(FakeAdapter, { modes: { text: createTextMode() }, stream: { text: 'edit' } })
+  await ctx.plugin(FakeAdapter, { modes: { text: createObservationMode() }, stream: { text: 'edit' } })
   const fake = ctx.bots.find((candidate): candidate is FakeAdapter => candidate instanceof FakeAdapter)
   if (fake === undefined) throw new Error('harness boot: the FakeAdapter bot is not mounted')
   return {

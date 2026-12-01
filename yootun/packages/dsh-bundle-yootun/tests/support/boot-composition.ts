@@ -131,11 +131,14 @@ export class BundleModel extends LlmAdapter {
     this.requests.push(options)
     // The placeholder opens at the scheduler's first-publication delay (800 ms for `edit`); the
     // first delta lands well after it and the turn stays open long enough for that delta's tick
-    // to publish before the terminal close coalesces everything.
+    // to publish before the terminal close coalesces everything. 正文带一个 GFM 标题行：
+    // 组合测试据此断言渲染器发的 `<markdown>` 经真实 im-markdown 展开（`##` 记号被
+    // 解析掉）而不是按字面送达。
+    const reply = 'ack\n\n## 小标题'
     await new Promise(resolve => setTimeout(resolve, 1400))
     yield { type: 'block-start', index: 0, blockType: 'text' }
-    yield { type: 'text-delta', index: 0, text: 'ack' }
-    yield { type: 'block-end', index: 0, block: { type: 'text', text: 'ack' } }
+    yield { type: 'text-delta', index: 0, text: reply }
+    yield { type: 'block-end', index: 0, block: { type: 'text', text: reply } }
     await new Promise(resolve => setTimeout(resolve, 500))
     yield { type: 'finish', reason: { kind: 'stop' } }
   }

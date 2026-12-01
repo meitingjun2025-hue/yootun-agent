@@ -5,7 +5,9 @@
  * `WecomBot` + 假平台跑流式端到端与图片解密（M2）；注册表 bot 动态挂载与提
  * 供者规则路由（M3）；扫码 setup 落盘与规则出现（M4）；`<p>` 包裹与裸 text 形
  * 态的 `/new` 重置路由会话（真机联调修复轮 2026-12-01，兼作内联改动 #13 的等效
- * 性守卫）。装配（官方 im-bundle
+ * 性守卫）；渲染器正文按 GFM 经 `<markdown>` 元素发布，并在组合路径上被真实
+ * im-markdown 展开——终态负载含标题文本而 `##` 记号消失（真机联调修复轮 2）。
+ * 装配（官方 im-bundle
  * patch + yootun patch、agent 栈、假模型、模块映射）在
  * `tests/support/boot-composition.ts`，与工单 M5 的切换演练共用；假平台 open
  * 的派发时机（监听器注册先于 open）也在该支撑模块统一收敛。
@@ -48,6 +50,15 @@ test('a group mention routes into a per-chat conversation session with a streame
     await waitFor(() => fake.last('stream.close') !== undefined)
     assert.ok(fake.last('stream.open') !== undefined)
     assert.ok(fake.calls('stream.tick').length > 0)
+
+    // 正文按 GFM 经 `<markdown>` 元素发布，装配里 im-markdown 是真实模块：终态负载
+    // 含标题文本而 `##` 记号已被解析掉（修复前单一 text 元素会让源码按字面露出）。
+    const closed = fake.last('stream.close')
+    assert.ok(closed !== undefined)
+    const finalBody = fake.payloadText(closed.payload)
+    assert.match(finalBody, /ack/u)
+    assert.match(finalBody, /小标题/u)
+    assert.doesNotMatch(finalBody, /##/u)
   } finally {
     await composition.close()
   }
