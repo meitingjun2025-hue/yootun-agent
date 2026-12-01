@@ -37,7 +37,7 @@
 
 | 面 | 工具名 | 入参 | 出参 | 错误码 | 读/写 | 进普通会话 |
 |---|---|---|---|---|---|---|
-| Workbench | `workbench_xhs_collect_ingest_detail_batch`（源 `xhs_operation_collect_ingest_detail_batch`） | `accountId`、`runId`、`batchNo`、`idempotencyKey`、`details`（≤50）：每项仅 `workId`、`kpi`、`fans`、`viewDaily[]`、`audience` 五键（不含 `capturedAt`——`captured_at` 由服务端自己写） | `{ ingestedWorkCount, failedWorkIds, replayed }` | `VALIDATION_ERROR`、`ACCOUNT_NOT_FOUND`、`RUN_NOT_FOUND`；单篇作品不存在记入 `failedWorkIds`，不整批失败 | 写 | 否 |
+| Workbench | `workbench_xhs_collect_ingest_detail_batch`（源 `xhs_operation_collect_ingest_detail_batch`） | `accountId`、`runId`、`batchNo`、`idempotencyKey`（模板 `xhs:detail_ingest:{runId}:{batchNo}`，与服务端常量及 tools 契约文档同模板；与作品批次 `xhs:ingest:` 前缀隔离，同一 run 两种批次各自从 `batchNo=1` 编号）、`details`（≤50）：每项仅 `workId`、`kpi`、`fans`、`viewDaily[]`、`audience` 五键（不含 `capturedAt`——`captured_at` 由服务端自己写） | `{ ingestedWorkCount, failedWorkIds, replayed }` | `VALIDATION_ERROR`、`ACCOUNT_NOT_FOUND`、`RUN_NOT_FOUND`；单篇作品不存在记入 `failedWorkIds`，不整批失败 | 写 | 否 |
 | Workbench | `workbench_xhs_work_detail_get`（源 `xhs_operation_work_detail_get`） | `accountId`、`workId` | 最新一份 `day` 的详情：`kpi`、`fans`、`audience`、`capturedAt`；尚未采到时 `kpi` 与 `audience` 为 null | `WORK_NOT_FOUND` | 读 | 是 |
 | Workbench | `workbench_xhs_work_view_trend`（源 `xhs_operation_work_view_trend`） | `accountId`、`workId`、`days`（缺省 7，上限 14） | `points[]`：`{ day, viewCount }`，按 `day` 升序，取最新 `days` 天 | `WORK_NOT_FOUND` | 读 | 是 |
 

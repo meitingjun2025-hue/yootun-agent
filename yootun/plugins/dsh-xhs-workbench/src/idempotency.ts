@@ -31,8 +31,12 @@ export const heartbeatIdempotencyKey = (runId: string, seq: number): string => `
 /** works 批次键：(runId, batchNo) 服务端账本去重，同键重投安全。 */
 export const ingestBatchIdempotencyKey = (runId: string, batchNo: number): string => `xhs:ingest:${runId}:${String(batchNo)}`
 
-/** 详情批次键：与作品批次同构，detail 段区分键空间（1201 详情采集单）。 */
-export const ingestDetailBatchIdempotencyKey = (runId: string, batchNo: number): string => `xhs:ingest_detail:${runId}:${String(batchNo)}`
+/**
+ * 详情批次键：`xhs:detail_ingest:{runId}:{batchNo}`，与服务端
+ * `DETAIL_INGEST_KEY_PREFIX` 及契约文档（tools `docs/1116/yootun-mcp.md`）同模板；
+ * 前缀与作品批次 `xhs:ingest:` 隔离，同一 run 两种批次各自从 batchNo=1 编号。
+ */
+export const ingestDetailBatchIdempotencyKey = (runId: string, batchNo: number): string => `xhs:detail_ingest:${runId}:${String(batchNo)}`
 
 /** 日度入库键：固定为 runId。 */
 export const ingestDailyIdempotencyKey = (runId: string): string => `xhs:daily:${runId}`

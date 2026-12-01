@@ -295,7 +295,7 @@ function detailItem(workId: string): { workId: string } & Record<string, unknown
   return { workId, kpi: { impCount: 1, viewCount: 2 } }
 }
 
-test('详情批次：时序 batch×N → detail_batch×M → daily → finish；幂等键 xhs:ingest_detail:{runId}:{n}', async () => {
+test('详情批次：时序 batch×N → detail_batch×M → daily → finish；幂等键 xhs:detail_ingest:{runId}:{n}', async () => {
   const { workbench, calls } = scriptWorkbench(detailHandler())
   const client = createIngestClient({ workbench, accountId: 'acc-1', batchSize: 2, retries: 0 })
   const outcome = await ingestCollectedWorks({
@@ -320,10 +320,10 @@ test('详情批次：时序 batch×N → detail_batch×M → daily → finish；
     'workbench_xhs_collect_run_finish',
   ])
   const detail1 = calls[3]?.args
-  assert.equal(detail1?.idempotencyKey, 'xhs:ingest_detail:run-x:1')
+  assert.equal(detail1?.idempotencyKey, 'xhs:detail_ingest:run-x:1')
   assert.equal(detail1?.accountId, 'acc-1')
   const detail2 = calls[4]?.args
-  assert.equal(detail2?.idempotencyKey, 'xhs:ingest_detail:run-x:2')
+  assert.equal(detail2?.idempotencyKey, 'xhs:detail_ingest:run-x:2')
   assert.deepEqual(detail2?.details, [detailItem('w3')], '第三篇落第 2 批')
   assert.deepEqual(outcome.detailIngest?.succeededWorkIds, ['w1', 'w2', 'w3'])
   assert.deepEqual(outcome.detailIngest?.failedWorkIds, [])

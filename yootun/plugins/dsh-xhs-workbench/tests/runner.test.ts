@@ -377,7 +377,7 @@ test('详情阶段在 run 之前：run_start → meta → ingest_batch → inges
     const detailCall = calls.find(call => call.name === 'workbench_xhs_collect_ingest_detail_batch')
     assert.equal(detailCall?.args.runId, 'run-x')
     assert.deepEqual((detailCall?.args.details as Array<{ workId: string }>)[0]?.workId, 'w1')
-    assert.deepEqual(detailCall?.args.idempotencyKey, 'xhs:ingest_detail:run-x:1')
+    assert.deepEqual(detailCall?.args.idempotencyKey, 'xhs:detail_ingest:run-x:1')
     // 进度事件：detail 总量与逐篇推进（runs.json 的 progress 投影同形状）。
     assert.deepEqual(progressFromEvent({ phase: 'detail_done', detailDone: 1, detailTotal: 1 }), { phase: 'detail_done', detailDone: 1, detailTotal: 1 })
     assert.ok(events.some(event => event.phase === 'detail'), '详情阶段起始事件带 detailTotal')
