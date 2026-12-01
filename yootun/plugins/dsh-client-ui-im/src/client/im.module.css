@@ -331,6 +331,7 @@
   background: var(--dsw-alias-settings-card-fill);
   padding: 16px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   min-width: 0;
 }
@@ -373,7 +374,7 @@
   display: grid;
   justify-items: end;
   gap: 2px;
-  flex: none;
+  min-width: 0;
 }
 
 .cardState {
@@ -383,7 +384,7 @@
   font-size: 13px;
   line-height: 20px;
   color: var(--dsw-alias-label-secondary);
-  white-space: nowrap;
+  text-align: right;
 }
 
 .cardBody {
@@ -417,6 +418,7 @@
 /* 常用配置：行列表 + 行内嵌套组编辑器（原型 ③④）。 */
 .config {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   min-width: 0;
 }
@@ -472,19 +474,21 @@
   align-items: center;
   gap: 4px;
   min-width: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .configValueMuted {
   font-style: normal;
   color: var(--dsw-alias-label-tertiary);
   white-space: nowrap;
-  flex: none;
 }
 
 .configValuePath {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
 }
 
 .configChevron {
@@ -496,6 +500,7 @@
 
 .configEditor {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding: 12px;
   border-radius: var(--dsw-radius-lg);
@@ -605,7 +610,7 @@
   margin: 0 0 4px;
 }
 
-@media (max-width: 480px) {
+@media (max-width: 520px) {
   .qr {
     grid-template-columns: 1fr;
   }
@@ -619,6 +624,16 @@
   .field {
     grid-template-columns: 1fr;
     gap: 6px;
+  }
+
+  /* 窄内容宽：配置行的值换到键下一行（键在上、值占满整行收缩）。 */
+  .configRow {
+    flex-wrap: wrap;
+  }
+
+  .configValue {
+    margin-left: 0;
+    flex: 1 1 auto;
   }
 }
 
