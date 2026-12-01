@@ -1,0 +1,91 @@
+# xhs-作品详情采集 实施单
+
+状态：草案 ｜ 创建：2026-12-01 ｜ 流程依据：[cross-repo-sync.md](../cross-repo-sync.md)
+
+## 1. 范围
+
+背景：真机验证反馈「单作品趋势只有 1 个点、详情弹层只有趋势图」。根因是逐篇详情接口从未接入——[1130 采集单](../../1130/features/xhs-collect-ingest.md) 把逐篇 `note/base` 推给第 3 单，[1130 作品页单](../../1130/features/xhs-work-list.md) 又推给「详情采集单」，该单一直未建。2026-12-01 用真实账号实测了创作者中心页面各区块对应的接口，结论作为本单的契约依据（见本节末「实测事实」）。本单只做采集、入库与读接口；弹层重做（单 B）与账号总览补齐（单 C）另立单。
+
+做：
+
+- 设备端列表：`analyze/list` 补 `post_end_time`（采集日 23:59:59.999，Asia/Shanghai），起点保持 2026-06-01 不变。
+- 设备端逐篇详情：列表入库完成后新增「详情」阶段，对本次列表中的每篇笔记依次请求 `note/base`、`note/audience/source`、`note/audience/source/detail`（每篇 3 次），请求间隔缺省 1000ms（与分页间隔同口径，测试可注入）；阶段进度、取消在篇间生效、单篇失败记入失败清单不阻塞整轮。
+- 采什么：`note/base` 顶层的 KPI 累计值（曝光 / 观看 / 点赞 / 评论 / 收藏 / 分享 / 涨粉 / 互动数 / 观看时长 / 封面点击率 / 完播率）与粉丝占比（`*_with_fans`）；`day.view_list` 观看按天数据（仅观看）；`audience/source` 观看来源；`audience/source/detail` 性别 / 年龄 / 城市 / 兴趣。
+- 服务端：三张新表与迁移、一个写工具、两个读工具（源 route 与 Workbench 门面），注册表 / 策略 / 分类 / 目录快照同步。
+- Host：`collect.start` 接入「详情」阶段；新增 `work.detail` 与 `work.viewTrend` 两个 action。UI 消费随单 B。
+- 契约样本：把 2026-12-01 的实测响应补进 `tests/fixtures/creator-api/`，作为解析器与单测的依据。
+
+不做：
+
+- 笔记诊断（`analyse_infos`）、按小时序列（`hour.*_list`）、观看以外指标的按天数据。
+- 既有 `work_trend`（按采集日累计快照）不改；新读工具并行提供，弹层在单 B 切换。
+- 详情弹层重做（单 B）、账号总览补齐（单 C）。
+- 列表采集起点变更（已是 2026-06-01）。
+
+实测事实（2026-12-01，真实账号，响应样本见 `tests/fixtures/creator-api/`）：
+
+- `note/base` 顶层累计值不受 14 天限制：11-01 发布的笔记在 29 天后与内容分析列表逐项一致；`basic_data_last_update_time` 每日 00:00 刷新，观看与互动为实时值，粉丝占比次日更新。
+- `day.view_list` 是日增量：元素 `{date: "MM-DD HH:mm", count, count_with_double}`，只更新到发布后第 14 天（11-01 发布 → 11-01 至 11-15 共 15 条）；`date` 不带年份，需按 `note_info.post_time` 推年，跨年时取发布日期之后的年份。
+- 刚发布的笔记短期内没有数据：列表行缺 `imp_count` 等键，`day` / `hour` 各列表为空；解析与页面都要有空态。
+- `analyze/audience/trend` 是受众趋势，与按天数据无关，不采。
+- 成本：68 篇 → 204 次请求，间隔 1 秒约 3.5 分钟，每次采集都会发生。
+
+## 2. 契约增量
+
+按 tools.dofe.ai `docs/1116/yootun-mcp.md` 的命名规范：Workbench 面 `workbench_xhs_<capability>`，源 route `xhs_operation_<capability>`。
+
+| 面 | 工具名 | 入参 | 出参 | 错误码 | 读/写 | 进普通会话 |
+|---|---|---|---|---|---|---|
+| Workbench | `workbench_xhs_collect_ingest_detail_batch`（源 `xhs_operation_collect_ingest_detail_batch`） | `accountId`、`runId`、`batchNo`、`idempotencyKey`、`details`（≤50）：每项 `workId`、`kpi`、`fans`、`viewDaily[]`、`audience` | `{ ingestedWorkCount, failedWorkIds, replayed }` | `VALIDATION_ERROR`、`ACCOUNT_NOT_FOUND`、`RUN_NOT_FOUND`；单篇作品不存在记入 `failedWorkIds`，不整批失败 | 写 | 否 |
+| Workbench | `workbench_xhs_work_detail_get`（源 `xhs_operation_work_detail_get`） | `accountId`、`workId` | 最新一份 `day` 的详情：`kpi`、`fans`、`audience`、`capturedAt`；尚未采到时 `kpi` 与 `audience` 为 null | `WORK_NOT_FOUND` | 读 | 是 |
+| Workbench | `workbench_xhs_work_view_trend`（源 `xhs_operation_work_view_trend`） | `accountId`、`workId`、`days`（缺省 7，上限 14） | `points[]`：`{ day, viewCount }`，按 `day` 升序，取最新 `days` 天 | `WORK_NOT_FOUND` | 读 | 是 |
+
+字段口径：
+
+- `kpi`：`impCount` ← `impl_count`、`viewCount` ← `view_count`、`likeCount`、`commentCount`、`collectCount`、`shareCount`、`riseFansCount` ← `rise_fans_count`、`interactionCount`（响应有则取，无则取赞 / 评 / 藏 / 享之和，以样本为准）、`viewTimeAvgS` ← `view_time_avg`、`coverClickRatePct` ← `cover_click_rate`、`fullViewRatePct` ← `full_view_rate`。
+- `fans`：`impRateWithFans`、`viewRateWithFans`、`likeRateWithFans`、`commentRateWithFans`、`collectRateWithFans`、`shareRateWithFans`、`interactionRateWithFans`、`coverClickRateWithFans`、`viewTimeAvgWithFans`，均取自 `note/base` 的 `*_with_fans`，缺失为 null。
+- `viewDaily[]`：`day`（YYYY-MM-DD，按实测事实推年）、`viewCount`（当日增量）。
+- `audience`：`viewSource[]`（`sourceType`、`title`、`valuePct`、`info`：该来源的曝光 / 观看 / 点赞 / 收藏 / 评论 / 互动数与各项比率）、`gender[]` / `age[]` / `city[]` / `interest[]`（`title`、`valuePct`）、`sourceUpdatedAt` ← `last_update_time`。
+
+数据表（迁移 0095，均以 `(account_id, work_id, day)` 唯一，同日重复投递覆盖为最新）：
+
+- `xhs_operation_work_detail`：`run_id`、`captured_at` 与 `kpi` / `fans` 的各列（计数 BIGINT、比率与秒数 NUMERIC，缺失 NULL）。
+- `xhs_operation_work_view_daily`：`view_count BIGINT`、`captured_at`。
+- `xhs_operation_work_audience`：`view_source JSONB`、`gender JSONB`、`age JSONB`、`city JSONB`、`interest JSONB`（与 `xhs_operation_fans_profile` 的分布存法同构）、`source_updated_at timestamptz NULL`。
+
+tools 契约文档对齐：`docs/1116/yootun-mcp.md` §Workbench 工具清单（待同步，随本单实现，2026-12-01）。
+
+## 3. 影响面
+
+| 仓 | 位置 | 改动 | 必改 | 依据 |
+|---|---|---|---|---|
+| tools.dofe.ai | `alembic/versions/<日期>_0095_xhs_operation_work_detail.py` | 三张新表 | 是 | §2 数据表 |
+| tools.dofe.ai | `src/tools_dofe/services/xhs_operation/collect_detail.py`（新）、`collect_queries.py`（扩展） | 批次入库（账本 / 幂等 / 单篇 SAVEPOINT）与两个读查询 | 是 | 与 `collect_ingest.py` 的批次语义同构 |
+| tools.dofe.ai | `src/tools_dofe/mcp/domains/xhs_operation/schemas.py`、`server.py` | 源 route 三工具 | 是 | §2 |
+| tools.dofe.ai | `src/tools_dofe/mcp/domains/yootun/registry.py`、`policies.py`、`service_taxonomy.json`、`domains/yootun/workbench/server.py`、`mcp/capabilities.py`、`mcp/service_policies.py`、`mcp/service_taxonomy.json` | Workbench 门面三工具与登记 | 是 | 既有 `workbench_xhs_*` 的登记路径 |
+| tools.dofe.ai | `docs/1116/yootun-mcp.md`、`docs/superpowers/catalogs/*-snapshot.json` | 契约文档与目录快照 | 是 | 目录快照随登记生成 |
+| tools.dofe.ai | `tests/xhs_operation/test_collect_detail_batch.py`、`test_work_detail_queries.py` | 批次 / 幂等 / 单篇失败 / 空列表 / 推年 / 读查询用例 | 是 | 命名按被测功能 |
+| docker-helm.dofe.ai | — | 不改 | — | 无新路由 / 队列 / env；Workbench 工具经既有 yootun-workbench 路由暴露（1130 批次同面 38 个工具未改路由即可达） |
+| yootun-agent | `yootun/plugins/dsh-xhs-workbench/src/collector.ts`、`parse.ts`、`ingest.ts`、`runner.ts`、`handlers.ts`、`route.ts`、`schema.ts`、`locales.ts` | 列表补截止时间；逐篇三接口采集与解析；详情批次入库；流程新阶段；两个新 action 与路由登记 | 是 | §1、§2 |
+| yootun-agent | `yootun/plugins/dsh-xhs-workbench/tests/fixtures/creator-api/*`、`tests/*.test.ts` | 实测样本入库；解析 / 入库 / 流程 / action 对账用例 | 是 | OVERVIEW.md 的样本约定 |
+| yootun-agent | `yootun/docs/1130/features/xhs-collect-ingest.md`、`xhs-work-list.md` | 「随详情采集单」两处指向本文 | 是 | 防止两单口径悬空 |
+| yootun-agent | `yootun/docs/1110/<分册>.md` | 采集流程图若含阶段清单需补「详情」阶段 | 待核 | 实现时核对分册是否画了阶段 |
+
+## 4. 状态回填
+
+| 节点 | 日期 | 分支 | 备注 |
+|---|---|---|---|
+| 文档（本文） | 2026-12-01 | `main` | 建单 |
+| tools 合入 `dev` | | `feat/xhs-work-detail-ingest` | |
+| docker-helm 部署测试环境 | | — | 随下次 tools 部署 |
+| yootun-agent 合入 `main` | | `feat/xhs-work-detail-ingest` | |
+| 发版 | | — | 随单 B 一并真机验证 |
+
+## 5. 验收
+
+- [ ] tools：`pytest tests/xhs_operation` 全过；ruff 对新增文件零问题；迁移往返 0094 → 0095 → 0094 表集合一致；本地 `tools/list` 含三个新工具。
+- [ ] docker-helm：不改；随下次 tools 部署后 `curl tools/list` 核对三个新工具可达。
+- [ ] yootun-agent：`pnpm --filter @yootun/dsh-xhs-workbench test`、`node yootun/scripts/typecheck-tests.mjs --package dsh-xhs-workbench`、`pnpm --filter @yootun/dsh-xhs-workbench build`、`pnpm run lint`；host 测试 action 对账含新 action。
+- [ ] e2e（本地，脚本与结果不入库）：真实档案全量采集 68 篇，`work_detail` 与 `work_audience` 当日各 68 行，`work_view_daily` 行数等于各篇 `day.view_list` 长度之和；11-01 发布的笔记 `work_detail_get` 曝光与点赞同实测样本一致，`work_view_trend` 返回 7 点且末日为发布后第 14 天；新发布笔记详情为空态；取消在详情阶段生效；重复采集幂等。
+- [ ] 真机：随单 B 一并。
+- [ ] 实施单第 4 节回填完整。
