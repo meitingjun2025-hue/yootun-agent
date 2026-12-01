@@ -211,9 +211,9 @@ function shortToolName(name: string): string {
  * @param rosters - the per-chat roster cache.
  * @param chat - the chat whose roster names the operator.
  * @param user - the clicking user as the platform reported it.
- * @returns the display name for the settled card's operator suffix.
+ * @returns the display name for the settled card's operator suffix, or `undefined` when no name is resolvable (the card then names no operator instead of a platform id).
  */
-export async function operatorNameOf(ctx: Context, rosters: Map<ImChatKey, Roster>, chat: ImChatKey, user: UserRef): Promise<string> {
+export async function operatorNameOf(ctx: Context, rosters: Map<ImChatKey, Roster>, chat: ImChatKey, user: UserRef): Promise<string | undefined> {
   const direct = usableName(user.name)
   if (direct !== undefined) return direct
   const cached = rosters.get(chat)
@@ -224,16 +224,16 @@ export async function operatorNameOf(ctx: Context, rosters: Map<ImChatKey, Roste
     try {
       roster = await readRoster(ctx, chat, rosters)
     } catch (error) {
-      ctx.logger.info('yootun-im-approval: the member list of chat %s is unavailable (%s); the operator shows as the platform id.',
+      ctx.logger.info('yootun-im-approval: the member list of chat %s is unavailable (%s); the settled card names no operator.',
         chat, error instanceof Error ? error.message : String(error))
-      return user.id
+      return undefined
     }
   }
   const name = usableName(roster.names.get(user.id))
   if (name === undefined) {
-    ctx.logger.info('yootun-im-approval: the roster of chat %s names no member %s; the operator shows as the platform id.',
+    ctx.logger.info('yootun-im-approval: the roster of chat %s names no member %s; the settled card names no operator.',
       chat, user.id)
-    return user.id
+    return undefined
   }
   return name
 }

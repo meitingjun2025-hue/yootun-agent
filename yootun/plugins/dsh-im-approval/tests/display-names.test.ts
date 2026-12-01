@@ -3,7 +3,7 @@
  * （`operatorNameOf`）的取法与回退——描述首句按全角 / 半角括号、冒号、句号与
  * 换行截取；无描述或首句超长回退去服务器前缀的短名；注册表缺席或抛错同样回
  * 退。操作人优先用点击事件自带的姓名，否则按聊天读名册（分页、按聊天缓存），
- * 名册不可用或查无此人回退平台 id。两个缓存各命中一次即不再查。
+ * 名册不可用或查无此人返回 undefined（收场卡不显示操作人，而非平台 id）。两个缓存各命中一次即不再查。
  * 运行：`pnpm --filter @yootun/dsh-im-approval test`。
  */
 import assert from 'node:assert/strict'
@@ -120,15 +120,15 @@ test('operatorNameOf pages the chat roster until it names the operator', async (
   assert.equal(calls[1]?.cursor, '1')
 })
 
-test('operatorNameOf falls back to the platform id when the roster names nobody', async () => {
+test('operatorNameOf names no operator when the roster names nobody', async () => {
   const { ctx } = rosterCtx([[{ id: 'ou_a', name: '别人' }]])
-  assert.equal(await operatorNameOf(ctx, new Map(), CHAT, { id: 'ou_9' }), 'ou_9')
+  assert.equal(await operatorNameOf(ctx, new Map(), CHAT, { id: 'ou_9' }), undefined)
 })
 
-test('operatorNameOf falls back to the platform id when the roster cannot be read', async () => {
+test('operatorNameOf names no operator when the roster cannot be read', async () => {
   const ctx = new Context()
   ctx.provide('im', { members: async () => { throw new Error('the bot cannot list members') } })
-  assert.equal(await operatorNameOf(ctx, new Map(), CHAT, { id: 'ou_9' }), 'ou_9')
+  assert.equal(await operatorNameOf(ctx, new Map(), CHAT, { id: 'ou_9' }), undefined)
 })
 
 test('operatorNameOf caches the roster per chat across settles', async () => {

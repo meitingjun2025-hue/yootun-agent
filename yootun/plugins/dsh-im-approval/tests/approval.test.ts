@@ -181,7 +181,7 @@ test('a nameless click resolves the operator from the chat roster after the outc
   }
 })
 
-test('a nameless click of an unknown member falls back to the platform id', async () => {
+test('a nameless click of an unknown member settles without an operator', async () => {
   const harness = await boot({ members: { roster: [{ id: 'ou_other', name: '别人' }] } })
   try {
     await admit(harness, { messageId: 'm-1', senderId: 'ou_op' })
@@ -191,15 +191,16 @@ test('a nameless click of an unknown member falls back to the platform id', asyn
     click(harness.fake, { id, data: 'allow', user: 'ou_op', userName: null })
     assert.equal(await pending, 'allowed-once')
     const settled = await waitFor(() => settledText(harness.fake))
-    assert.match(settled ?? '', /✅ 已批准 · ou_op/u)
-    assert.ok(harness.infos.some(info => info.includes('names no member')),
+    assert.match(settled ?? '', /✅ 已批准/u)
+    assert.doesNotMatch(settled ?? '', /ou_op|操作人/u)
+    assert.ok(harness.infos.some(info => info.includes('names no operator')),
       `the fallback logs one info: ${JSON.stringify(harness.infos)}`)
   } finally {
     await harness.close()
   }
 })
 
-test('a nameless click without roster support falls back to the platform id', async () => {
+test('a nameless click without roster support settles without an operator', async () => {
   const harness = await boot()
   try {
     await admit(harness, { messageId: 'm-1', senderId: 'ou_op' })
@@ -209,8 +210,9 @@ test('a nameless click without roster support falls back to the platform id', as
     click(harness.fake, { id, data: 'allow', user: 'ou_op', userName: null })
     assert.equal(await pending, 'allowed-once')
     const settled = await waitFor(() => settledText(harness.fake))
-    assert.match(settled ?? '', /✅ 已批准 · ou_op/u)
-    assert.ok(harness.infos.some(info => info.includes('the member list of chat')),
+    assert.match(settled ?? '', /✅ 已批准/u)
+    assert.doesNotMatch(settled ?? '', /ou_op|操作人/u)
+    assert.ok(harness.infos.some(info => info.includes('names no operator')),
       `the unavailable roster logs one info: ${JSON.stringify(harness.infos)}`)
   } finally {
     await harness.close()
