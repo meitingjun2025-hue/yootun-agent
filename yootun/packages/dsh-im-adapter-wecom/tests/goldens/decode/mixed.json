@@ -1,0 +1,79 @@
+[
+  {
+    "type": "message",
+    "id": "msg_mixed",
+    "timestamp": 1764400000000,
+    "message": {
+      "id": "msg_mixed",
+      "chat": {
+        "id": "user:zhang_san",
+        "type": "direct"
+      },
+      "sender": {
+        "id": "zhang_san"
+      },
+      "content": {
+        "type": "message",
+        "attrs": {},
+        "children": [
+          {
+            "type": "text",
+            "attrs": {
+              "content": "看这张图："
+            },
+            "children": []
+          },
+          {
+            "type": "img",
+            "attrs": {
+              "src": "satori:wecom/aibot_demo/messages/msg_mixed/resources/0"
+            },
+            "children": []
+          }
+        ]
+      },
+      "mentions": {
+        "self": false,
+        "all": false,
+        "users": []
+      },
+      "time": 1764400000000,
+      "referrer": {
+        "v": 1,
+        "kind": "message",
+        "reqId": "req-mixed",
+        "chatType": "single",
+        "chatId": "zhang_san",
+        "userid": "zhang_san",
+        "msgid": "msg_mixed",
+        "at": 1764400000000
+      },
+      "raw": {
+        "msgid": "msg_mixed",
+        "aibotid": "aibot_demo",
+        "chattype": "single",
+        "from": {
+          "userid": "zhang_san"
+        },
+        "msgtype": "mixed",
+        "mixed": {
+          "msg_item": [
+            {
+              "msgtype": "text",
+              "text": {
+                "content": "看这张图："
+              }
+            },
+            {
+              "msgtype": "image",
+              "image": {
+                "url": "https://openws.work.weixin.qq.com/wwmedia/mixed-1",
+                "aeskey": "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbg=="
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+]

@@ -1,0 +1,8 @@
+[
+  {
+    "msgtype": "markdown",
+    "markdown": {
+      "content": "plain **bold** *italic* underline strike `const x = 1`"
+    }
+  }
+]

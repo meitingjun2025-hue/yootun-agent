@@ -1,0 +1,12 @@
+{
+  "cmd": "aibot_msg_callback",
+  "headers": { "req_id": "req-file" },
+  "body": {
+    "msgid": "msg_file",
+    "aibotid": "aibot_demo",
+    "chattype": "single",
+    "from": { "userid": "zhang_san" },
+    "msgtype": "file",
+    "file": { "url": "https://openws.work.weixin.qq.com/wwmedia/file-1", "aeskey": "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbg==", "filename": "季度报表.pdf" }
+  }
+}

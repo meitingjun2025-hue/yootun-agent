@@ -1,0 +1,45 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../../../vendor/im/adapter-lark"
+    },
+    {
+      "path": "../../../vendor/im/core"
+    },
+    {
+      "path": "../../../packages/credentials/credentials"
+    },
+    {
+      "path": "../../../packages/host/webserver"
+    },
+    {
+      "path": "../../../packages/util/home-paths"
+    },
+    {
+      "path": "../../packages/dsh-im-kit"
+    },
+    {
+      "path": "../../packages/dsh-workbench-host-kit"
+    },
+    {
+      "path": "../../packages/dsh-im-adapter-wecom"
+    },
+    {
+      "path": "../dsh-im-router"
+    }
+  ]
+}

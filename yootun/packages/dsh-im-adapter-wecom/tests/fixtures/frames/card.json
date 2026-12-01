@@ -1,0 +1,23 @@
+{
+  "cmd": "aibot_event_callback",
+  "headers": { "req_id": "req-card" },
+  "body": {
+    "msgid": "evt_card",
+    "aibotid": "aibot_demo",
+    "chattype": "group",
+    "chatid": "wrZZZZ1234",
+    "from": { "userid": "li_si" },
+    "event": {
+      "eventtype": "template_card_event",
+      "template_card_event": {
+        "task_id": "task_alert_1",
+        "event_key": "btn_confirm",
+        "selected_items": {
+          "selected_item": [
+            { "question_key": "choice", "option_ids": { "option_id": ["opt_a", "opt_b"] } }
+          ]
+        }
+      }
+    }
+  }
+}

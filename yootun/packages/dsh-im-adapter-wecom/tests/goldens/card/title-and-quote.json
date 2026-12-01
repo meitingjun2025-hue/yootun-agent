@@ -1,0 +1,14 @@
+[
+  {
+    "msgtype": "template_card",
+    "template_card": {
+      "card_type": "button_interaction",
+      "main_title": {
+        "title": "Weekly digest — subtitle t",
+        "desc": "ext both envelope elements at "
+      },
+      "button_list": [],
+      "task_id": "<task_id>"
+    }
+  }
+]

@@ -1,0 +1,18 @@
+{
+  "cmd": "aibot_msg_callback",
+  "headers": { "req_id": "req-mixed-group" },
+  "body": {
+    "msgid": "msg_mixed_group",
+    "aibotid": "aibot_demo",
+    "chattype": "group",
+    "chatid": "wrZZZZ1234",
+    "from": { "userid": "zhang_san" },
+    "msgtype": "mixed",
+    "mixed": {
+      "msg_item": [
+        { "msgtype": "text", "text": { "content": "@Demo助手 看这张图：" } },
+        { "msgtype": "image", "image": { "url": "https://openws.work.weixin.qq.com/wwmedia/mixed-group-1", "aeskey": "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbg==" } }
+      ]
+    }
+  }
+}

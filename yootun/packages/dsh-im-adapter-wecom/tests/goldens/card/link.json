@@ -1,0 +1,14 @@
+[
+  {
+    "msgtype": "template_card",
+    "template_card": {
+      "card_type": "button_interaction",
+      "main_title": {
+        "title": "see the documentation (htt",
+        "desc": "ps://example.com/docs) for det"
+      },
+      "button_list": [],
+      "task_id": "<task_id>"
+    }
+  }
+]

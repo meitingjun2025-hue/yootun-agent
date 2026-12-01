@@ -1,0 +1,81 @@
+[
+  {
+    "type": "message",
+    "id": "msg_quote",
+    "timestamp": 1764400000000,
+    "message": {
+      "id": "msg_quote",
+      "chat": {
+        "id": "user:zhang_san",
+        "type": "direct"
+      },
+      "sender": {
+        "id": "zhang_san"
+      },
+      "content": {
+        "type": "message",
+        "attrs": {},
+        "children": [
+          {
+            "type": "text",
+            "attrs": {
+              "content": "这条里说的对"
+            },
+            "children": []
+          }
+        ]
+      },
+      "mentions": {
+        "self": false,
+        "all": false,
+        "users": []
+      },
+      "time": 1764400000000,
+      "referrer": {
+        "v": 1,
+        "kind": "message",
+        "reqId": "req-quote",
+        "chatType": "single",
+        "chatId": "zhang_san",
+        "userid": "zhang_san",
+        "msgid": "msg_quote",
+        "at": 1764400000000
+      },
+      "raw": {
+        "msgid": "msg_quote",
+        "aibotid": "aibot_demo",
+        "chattype": "single",
+        "from": {
+          "userid": "zhang_san"
+        },
+        "msgtype": "text",
+        "text": {
+          "content": "这条里说的对"
+        },
+        "quote": {
+          "msgid": "msg_quoted",
+          "msgtype": "text",
+          "text": {
+            "content": "上线时间定在周五"
+          }
+        }
+      },
+      "quote": {
+        "id": "msg_quoted",
+        "content": {
+          "type": "message",
+          "attrs": {},
+          "children": [
+            {
+              "type": "text",
+              "attrs": {
+                "content": "上线时间定在周五"
+              },
+              "children": []
+            }
+          ]
+        }
+      }
+    }
+  }
+]

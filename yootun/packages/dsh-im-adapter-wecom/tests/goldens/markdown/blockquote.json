@@ -1,0 +1,8 @@
+[
+  {
+    "msgtype": "markdown",
+    "markdown": {
+      "content": "> quoted line\n> second quoted line\n>\n> > deeper quote"
+    }
+  }
+]

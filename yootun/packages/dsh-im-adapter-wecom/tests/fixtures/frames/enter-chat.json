@@ -1,0 +1,11 @@
+{
+  "cmd": "aibot_event_callback",
+  "headers": { "req_id": "req-enter-chat" },
+  "body": {
+    "msgid": "evt_enter",
+    "aibotid": "aibot_demo",
+    "chattype": "single",
+    "from": { "userid": "wang_wu" },
+    "event": { "eventtype": "enter_chat" }
+  }
+}

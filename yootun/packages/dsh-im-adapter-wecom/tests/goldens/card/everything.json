@@ -1,0 +1,30 @@
+[
+  {
+    "msgtype": "template_card",
+    "template_card": {
+      "card_type": "button_interaction",
+      "main_title": {
+        "title": "Everything at once — subti",
+        "desc": "tle text plain bolditalicunder"
+      },
+      "button_list": [
+        {
+          "key": "btn-stop",
+          "text": "Stop",
+          "style": 2
+        },
+        {
+          "key": "btn-danger",
+          "text": "Delete everything",
+          "style": 3
+        },
+        {
+          "key": "btn-submit",
+          "text": "Send",
+          "style": 2
+        }
+      ],
+      "task_id": "<task_id>"
+    }
+  }
+]

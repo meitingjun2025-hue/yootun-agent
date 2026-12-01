@@ -1,0 +1,13 @@
+{
+  "cmd": "aibot_msg_callback",
+  "headers": { "req_id": "req-voice" },
+  "body": {
+    "msgid": "msg_voice",
+    "aibotid": "aibot_demo",
+    "chattype": "single",
+    "from": { "userid": "zhang_san" },
+    "msgtype": "voice",
+    "voice": { "content": "帮我看看这个报表" },
+    "create_time": 1764400002
+  }
+}

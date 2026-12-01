@@ -1,0 +1,61 @@
+[
+  {
+    "type": "message",
+    "id": "msg_file",
+    "timestamp": 1764400000000,
+    "message": {
+      "id": "msg_file",
+      "chat": {
+        "id": "user:zhang_san",
+        "type": "direct"
+      },
+      "sender": {
+        "id": "zhang_san"
+      },
+      "content": {
+        "type": "message",
+        "attrs": {},
+        "children": [
+          {
+            "type": "file",
+            "attrs": {
+              "src": "satori:wecom/aibot_demo/messages/msg_file/resources/0",
+              "name": "季度报表.pdf"
+            },
+            "children": []
+          }
+        ]
+      },
+      "mentions": {
+        "self": false,
+        "all": false,
+        "users": []
+      },
+      "time": 1764400000000,
+      "referrer": {
+        "v": 1,
+        "kind": "message",
+        "reqId": "req-file",
+        "chatType": "single",
+        "chatId": "zhang_san",
+        "userid": "zhang_san",
+        "msgid": "msg_file",
+        "at": 1764400000000
+      },
+      "raw": {
+        "msgid": "msg_file",
+        "aibotid": "aibot_demo",
+        "chattype": "single",
+        "from": {
+          "userid": "zhang_san"
+        },
+        "msgtype": "file",
+        "file": {
+          "url": "https://openws.work.weixin.qq.com/wwmedia/file-1",
+          "aeskey": "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbg==",
+          "filename": "季度报表.pdf"
+        }
+      }
+    }
+  }
+]

@@ -1,0 +1,60 @@
+[
+  {
+    "type": "message",
+    "id": "msg_text_group_empty",
+    "timestamp": 1764400002000,
+    "message": {
+      "id": "msg_text_group_empty",
+      "chat": {
+        "id": "group:wrZZZZ1234",
+        "type": "group"
+      },
+      "sender": {
+        "id": "zhang_san"
+      },
+      "content": {
+        "type": "message",
+        "attrs": {},
+        "children": [
+          {
+            "type": "text",
+            "attrs": {
+              "content": "[空消息]"
+            },
+            "children": []
+          }
+        ]
+      },
+      "mentions": {
+        "self": true,
+        "all": false,
+        "users": []
+      },
+      "time": 1764400002000,
+      "referrer": {
+        "v": 1,
+        "kind": "message",
+        "reqId": "req-text-group-empty",
+        "chatType": "group",
+        "chatId": "wrZZZZ1234",
+        "userid": "zhang_san",
+        "msgid": "msg_text_group_empty",
+        "at": 1764400000000
+      },
+      "raw": {
+        "msgid": "msg_text_group_empty",
+        "aibotid": "aibot_demo",
+        "chattype": "group",
+        "chatid": "wrZZZZ1234",
+        "from": {
+          "userid": "zhang_san"
+        },
+        "msgtype": "text",
+        "text": {
+          "content": "@Demo助手"
+        },
+        "create_time": 1764400002
+      }
+    }
+  }
+]

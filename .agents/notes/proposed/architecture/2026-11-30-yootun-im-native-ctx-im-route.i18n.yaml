@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-11-30-yootun-im-native-ctx-im-route.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/proposed/architecture/2026-11-30-yootun-im-native-ctx-im-route.md
+/agent-note-yootun-im-integration-rides-the-native-ctx-im-host-not-the-dsh-im-runtime-as-a-base:
+  en: 36bf74733b6728a2
+  zh: a965650b6e4c38b1
+/agent-note-yootun-im-integration-rides-the-native-ctx-im-host-not-the-dsh-im-runtime-as-a-base/problem:
+  en: 6b3287e4cb7b3989
+  zh: f518a164077dd5e2
+/agent-note-yootun-im-integration-rides-the-native-ctx-im-host-not-the-dsh-im-runtime-as-a-base/proposal:
+  en: 097e5f8ffb219b45
+  zh: 0a8b9df230726f89
+/agent-note-yootun-im-integration-rides-the-native-ctx-im-host-not-the-dsh-im-runtime-as-a-base/alternatives-considered:
+  en: 716d790b69d7477d
+  zh: 7494c5867fe76a1d
+/agent-note-yootun-im-integration-rides-the-native-ctx-im-host-not-the-dsh-im-runtime-as-a-base/acceptance-criteria:
+  en: 44f0bcba91f716a5
+  zh: 83c69e7c42ff323c
+/agent-note-yootun-im-integration-rides-the-native-ctx-im-host-not-the-dsh-im-runtime-as-a-base/risks:
+  en: 4e74850c1ab9c517
+  zh: f7f076dfeaaf0fdd

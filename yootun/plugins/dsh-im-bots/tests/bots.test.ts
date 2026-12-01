@@ -1,0 +1,556 @@
+/**
+ * 注册表插件行为测试（node --test，真实 agent 栈 + 假企微平台 + 假 credentials
+ * 服务 + 假 webServer）：动态挂载与卸载、重载换实例、注册表原子写失败的凭据
+ * 回滚、状态路由的响应矩阵（405/403/400/500）与响应不含 secret、displaced /
+ * fatal 的落盘与恢复、规则提供者只出启用 bot、飞书目录条目经 FakeAdapter 挂载。
+ * 运行：`pnpm --filter @yootun/dsh-im-bots test`。
+ */
+import assert from 'node:assert/strict'
+import { chmod, mkdir, readFile, rm, stat } from 'node:fs/promises'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { Status } from '@deepseek-ai/cordis-plugin-im-core'
+import { FakeAdapter, createTextMode } from '@deepseek-ai/cordis-plugin-im-core/testing'
+import { catalog } from '../src/catalog.ts'
+import { registryPath, readState, secretRefOf } from '../src/registry.ts'
+import { IM_BOTS_DELETE_PATH, IM_BOTS_PATH, IM_STATUS_PATH } from '../src/routes.ts'
+import {
+  RouteResponse, boot, latestPlatform, openLatest, routeRequest, waitFor,
+} from './support/host.ts'
+
+/** The principal → secret credential reference of the default test binding. */
+const REF = String(secretRefOf('wecom', 'aibot_demo'))
+
+/** Read the status route body (fresh GET each call). */
+async function statusBody(harness: Awaited<ReturnType<typeof boot>>): Promise<string> {
+  const handler = harness.routes.get(IM_STATUS_PATH)
+  assert.ok(handler !== undefined, 'the status route is not registered')
+  const res = new RouteResponse()
+  await handler(routeRequest({ method: 'GET' }), res)
+  assert.equal(res.code, 200)
+  return res.body
+}
+
+/** Read one bot row out of the status route (fresh GET each call). */
+async function statusRow(harness: Awaited<ReturnType<typeof boot>>, id: string): Promise<Record<string, unknown>> {
+  const payload = JSON.parse(await statusBody(harness)) as { bots: Record<string, unknown>[] }
+  return payload.bots.find(row => row.id === id) ?? {}
+}
+
+/** Call one POST route with a JSON body and answer its status code. */
+async function callRoute(harness: Awaited<ReturnType<typeof boot>>, path: string, body: unknown): Promise<{ code: number; body: string }> {
+  const handler = harness.routes.get(path)
+  assert.ok(handler !== undefined, `the route ${path} is not registered`)
+  const res = new RouteResponse()
+  await handler(routeRequest({ body }), res)
+  return { code: res.code, body: res.body }
+}
+
+test('an enabled wecom bot mounts on boot, reports online and the provider emits its rule', async () => {
+  const harness = await boot({
+    records: [{ botId: 'aibot_demo' }],
+    secrets: { [REF]: 'wecom-secret-1' },
+  })
+  try {
+    const bot = await waitFor(() => harness.ctx.bots.find(candidate => candidate.id === 'wecom:aibot_demo'))
+    openLatest(harness)
+    await waitFor(() => bot.status === Status.ONLINE)
+    assert.equal(bot.selfId, 'aibot_demo')
+    // 订阅帧携带 credentials 解析出的 secret。
+    assert.deepEqual(latestPlatform(harness).sent('aibot_subscribe').at(-1)?.body, { bot_id: 'aibot_demo', secret: 'wecom-secret-1' })
+
+    // 状态路由：响应恰为契约字段集合（principal 为 M4 增补的主键投影），online，不含 secret。
+    const row = await statusRow(harness, 'bot-w1')
+    assert.deepEqual(Object.keys(row).sort(), ['enabled', 'id', 'label', 'platform', 'principal', 'state'])
+    assert.equal(row.principal, 'aibot_demo')
+    assert.equal(row.state, 'online')
+    assert.equal(row.enabled, true)
+    const body = await statusBody(harness)
+    assert.ok(!body.includes('wecom-secret-1'), 'the status route never echoes the secret')
+    const platforms = (JSON.parse(body) as { platforms: { id: string; fields: { key: string; secret: boolean }[] }[] }).platforms
+    const wecom = platforms.find(entry => entry.id === 'wecom')
+    assert.deepEqual(wecom?.fields, [{ key: 'botId', secret: false }, { key: 'secret', secret: true }])
+
+    // 规则提供者：启用 bot 一条规则，字段恰为契约集合，composition 是可部署默认值
+    // （cwd 缺省解析为 IM 工作区目录，不是 $DSH_HOME 根）。
+    const provider = harness.ctx.get('yootunImRules')
+    assert.ok(provider !== undefined)
+    assert.deepEqual(provider.list(), [{
+      id: 'bot:aibot_demo',
+      sources: ['yootun-all'],
+      chats: [],
+      users: [],
+      scope: 'both',
+      groupPolicy: 'mention',
+      composition: { agentPreset: 'standard', provider: 'yootun', model: 'deepseek-v4-flash', cwd: join(harness.root, 'yootun', 'im', 'workspace'), restrict: { deny: ['ask_user_question'] } },
+      output: 'yootun-card',
+      delivery: 'steer',
+      sessionKey: 'conversation',
+    }])
+  } finally {
+    await harness.close()
+  }
+})
+
+test('the status route refuses wrong methods, untrusted remotes and non-empty bodies', async () => {
+  const harness = await boot({ records: [{ botId: 'aibot_demo' }], secrets: { [REF]: 'wecom-secret-1' } })
+  try {
+    const handler = harness.routes.get(IM_STATUS_PATH)
+    assert.ok(handler !== undefined)
+    const notGet = new RouteResponse()
+    await handler(routeRequest({ method: 'POST' }), notGet)
+    assert.equal(notGet.code, 405)
+    const remote = new RouteResponse()
+    await handler({ method: 'GET', socket: { remoteAddress: '10.0.0.8' }, headers: {}, [Symbol.asyncIterator]: async function* () {} }, remote)
+    assert.equal(remote.code, 403)
+    const withBody = new RouteResponse()
+    await handler({
+      method: 'GET',
+      socket: { remoteAddress: '127.0.0.1' },
+      headers: {},
+      [Symbol.asyncIterator]: async function* () { yield Buffer.from('{"x":1}') },
+    }, withBody)
+    assert.equal(withBody.code, 400)
+    // 写路由同样拒绝非 POST。
+    const upsert = harness.routes.get(IM_BOTS_PATH)
+    assert.ok(upsert !== undefined)
+    const notPost = new RouteResponse()
+    await upsert(routeRequest({ method: 'GET' }), notPost)
+    assert.equal(notPost.code, 405)
+  } finally {
+    await harness.close()
+  }
+})
+
+test('disabling a bot unmounts it and re-enabling mounts a fresh instance with the new secret', async () => {
+  const harness = await boot({ records: [{ botId: 'aibot_demo' }], secrets: { [REF]: 'wecom-secret-1' } })
+  try {
+    const first = await waitFor(() => harness.ctx.bots.find(candidate => candidate.id === 'wecom:aibot_demo'))
+    openLatest(harness)
+    await waitFor(() => first.status === Status.ONLINE)
+
+    // 禁用（体不带 secret）：旧挂载销毁，规则提供者不再出规则。
+    const disabled = await callRoute(harness, IM_BOTS_PATH, { id: 'bot-w1', platform: 'wecom', botId: 'aibot_demo', enabled: false })
+    assert.equal(disabled.code, 200)
+    await waitFor(() => !harness.ctx.bots.some(candidate => candidate.id === 'wecom:aibot_demo'))
+    const row = await statusRow(harness, 'bot-w1')
+    assert.equal(row.enabled, false)
+    assert.equal(row.state, 'offline')
+    const provider = harness.ctx.get('yootunImRules')
+    assert.ok(provider !== undefined)
+    assert.deepEqual(provider.list(), [])
+    assert.equal(harness.credentials.values.get(REF), 'wecom-secret-1', 'disabling keeps the stored credential')
+
+    // 重新启用并换 secret：旧实例销毁，新实例以新 secret 订阅。
+    const enabled = await callRoute(harness, IM_BOTS_PATH, { id: 'bot-w1', platform: 'wecom', botId: 'aibot_demo', secret: 'wecom-secret-2', enabled: true })
+    assert.equal(enabled.code, 200)
+    await waitFor(() => {
+      const current = harness.ctx.bots.find(candidate => candidate.id === 'wecom:aibot_demo')
+      return current !== undefined && current !== first
+    })
+    openLatest(harness)
+    await waitFor(() => harness.ctx.bots.find(candidate => candidate.id === 'wecom:aibot_demo')?.status === Status.ONLINE)
+    assert.deepEqual(latestPlatform(harness).sent('aibot_subscribe').at(-1)?.body, { bot_id: 'aibot_demo', secret: 'wecom-secret-2' })
+    assert.equal(harness.credentials.values.get(REF), 'wecom-secret-2')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('an invalid upsert body is rejected with 400 and writes nothing', async () => {
+  const harness = await boot({ records: [{ botId: 'aibot_demo' }], secrets: { [REF]: 'wecom-secret-1' } })
+  try {
+    for (const body of [
+      { platform: 'unknown', botId: 'p', secret: 's' },
+      { platform: 'wecom', secret: 's' },
+      { platform: 'wecom', botId: '', secret: 's' },
+      { platform: 'wecom', botId: 'p' },
+      { id: 'missing-id', platform: 'wecom', botId: 'p', secret: 's' },
+    ]) {
+      const verdict = await callRoute(harness, IM_BOTS_PATH, body)
+      assert.equal(verdict.code, 400, `body ${JSON.stringify(body)} should be rejected`)
+      assert.deepEqual(JSON.parse(verdict.body), { status: 'error', reason: 'invalid_request' })
+    }
+    // 重绑同一主键（体不带 id）就地更新既有记录，不产生第二条绑定。
+    const rebind = await callRoute(harness, IM_BOTS_PATH, { platform: 'wecom', botId: 'aibot_demo', secret: 'wecom-secret-1', label: 'Demo' })
+    assert.equal(rebind.code, 200)
+    assert.equal((JSON.parse(rebind.body) as { bot: { id: string } }).bot.id, 'bot-w1')
+    const provider = harness.ctx.get('yootunImRules')
+    assert.ok(provider !== undefined)
+    assert.deepEqual(provider.list().map(rule => rule.id), ['bot:aibot_demo'])
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a failed registry write rolls the just-stored credential back and logs the internal failure', async () => {
+  const harness = await boot({ records: [{ botId: 'aibot_demo' }], secrets: { [REF]: 'wecom-secret-1' } })
+  try {
+    // 让注册表目录只读（读仍可）：凭据已写、注册表提交失败 → 回滚 unset。
+    await chmod(harness.home, 0o500)
+    const verdict = await callRoute(harness, IM_BOTS_PATH, { platform: 'wecom', botId: 'aibot_new', secret: 'wecom-secret-9', label: 'New' })
+    assert.equal(verdict.code, 500)
+    assert.deepEqual(JSON.parse(verdict.body), { status: 'error', reason: 'internal_error' })
+    assert.equal(harness.credentials.values.has(String(secretRefOf('wecom', 'aibot_new'))), false, 'the rolled-back credential is unset')
+    assert.equal(harness.credentials.values.get(REF), 'wecom-secret-1', 'the untouched binding keeps its credential')
+    // 内部故障有日志可排障（bot 身份入日志；凭据回滚失败只记错误名）。
+    const logged = harness.errors.map(args => args.map(String).join(' '))
+    assert.ok(logged.some(line => line.includes('the registry commit') && line.includes('aibot_new')), 'the commit failure is logged')
+  } finally {
+    await chmod(harness.home, 0o700)
+    await harness.close()
+  }
+})
+
+test('a failing precheck read answers 500 and logs the read failure', async () => {
+  const harness = await boot({ records: [{ botId: 'aibot_demo' }], secrets: { [REF]: 'wecom-secret-1' } })
+  try {
+    // bots.json 变成目录：预检 readRegistry 读失败 → 500，凭据侧零写入，日志可排障。
+    await rm(registryPath(harness.home))
+    await mkdir(registryPath(harness.home))
+    const verdict = await callRoute(harness, IM_BOTS_PATH, { platform: 'wecom', botId: 'aibot_new', secret: 'wecom-secret-9', label: 'New' })
+    assert.equal(verdict.code, 500)
+    assert.deepEqual(JSON.parse(verdict.body), { status: 'error', reason: 'internal_error' })
+    assert.equal(harness.credentials.values.size, 1, 'no credential was written')
+    const logged = harness.errors.map(args => args.map(String).join(' '))
+    assert.ok(logged.some(line => line.includes('the upsert precheck read') && line.includes('aibot_new')), 'the read failure is logged')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a delete whose credential unset fails answers 500, keeps the record and logs without the error text', async () => {
+  const harness = await boot({ records: [{ botId: 'aibot_demo' }], secrets: { [REF]: 'wecom-secret-1' } })
+  try {
+    const bot = await waitFor(() => harness.ctx.bots.find(candidate => candidate.id === 'wecom:aibot_demo'))
+    openLatest(harness)
+    await waitFor(() => bot.status === Status.ONLINE)
+    // 凭据 unset 故障：删除以 500 收敛，记录与挂载保留（可重试），日志只记错误名。
+    harness.credentials.failUnset = new TypeError('credential store read-only')
+    const verdict = await callRoute(harness, IM_BOTS_DELETE_PATH, { id: 'bot-w1' })
+    assert.equal(verdict.code, 500)
+    assert.deepEqual(JSON.parse(verdict.body), { status: 'error', reason: 'internal_error' })
+    assert.equal((await statusRow(harness, 'bot-w1')).state, 'online', 'the bot stays mounted')
+    assert.equal(harness.credentials.values.get(REF), 'wecom-secret-1', 'the credential stays stored')
+    const logged = harness.errors.map(args => args.map(String).join(' '))
+    assert.ok(logged.some(line => line.includes('unbinding the credential') && line.includes('TypeError')), 'the unset failure is logged by name')
+    assert.ok(!logged.some(line => line.includes('credential store read-only')), 'the credential-service error text never enters the log')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('changing the principal of a record without a secret is rejected and changes nothing', async () => {
+  const secondRef = String(secretRefOf('wecom', 'aibot_second'))
+  const harness = await boot({
+    records: [
+      { botId: 'aibot_demo' },
+      { id: 'bot-w2', platform: 'wecom', botId: 'aibot_second', secretRef: secretRefOf('wecom', 'aibot_second'), label: 'Second', enabled: false, composition: undefined },
+    ],
+    secrets: { [REF]: 'wecom-secret-1', [secondRef]: 'wecom-secret-2' },
+  })
+  try {
+    // 换主键且不带 secret：提交会落一个解析不到的 secretRef，预检拒绝（400）。
+    const verdict = await callRoute(harness, IM_BOTS_PATH, { id: 'bot-w2', platform: 'wecom', botId: 'aibot_demo' })
+    assert.equal(verdict.code, 400)
+    assert.deepEqual(JSON.parse(verdict.body), { status: 'error', reason: 'invalid_request' })
+    const registry = JSON.parse(await readFile(registryPath(harness.home), 'utf8')) as { bots: { id: string; botId?: string }[] }
+    assert.equal(registry.bots.find(record => record.id === 'bot-w2')?.botId, 'aibot_second', 'the record keeps its principal')
+    assert.equal(harness.credentials.values.get(secondRef), 'wecom-secret-2', 'the credential stays in place')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('concurrent binds of one principal serialize into a single record with a paired credential', async () => {
+  const harness = await boot({ slowSetMs: 25 })
+  try {
+    // 无种子记录：创建（set 延迟 25ms 强制交错）与重绑并发发出。预检在写串行链内，
+    // 重绑读到创建已提交的记录并就地更新；链外预检会各自创建，落两条同主键记录。
+    const create = callRoute(harness, IM_BOTS_PATH, { platform: 'wecom', botId: 'aibot_race', secret: 'wecom-secret-1', label: 'from-create' })
+    const rebind = callRoute(harness, IM_BOTS_PATH, { platform: 'wecom', botId: 'aibot_race', secret: 'wecom-secret-2', label: 'from-rebind' })
+    const [created, rebound] = await Promise.all([create, rebind])
+    assert.equal(created.code, 200)
+    assert.equal(rebound.code, 200)
+    assert.equal(
+      (JSON.parse(rebound.body) as { bot: { id: string } }).bot.id,
+      (JSON.parse(created.body) as { bot: { id: string } }).bot.id,
+      'the rebind updates the created record in place',
+    )
+    const registry = JSON.parse(await readFile(registryPath(harness.home), 'utf8')) as { bots: { botId?: string; label: string }[] }
+    const bindings = registry.bots.filter(record => record.botId === 'aibot_race')
+    assert.equal(bindings.length, 1, 'the principal carries exactly one record')
+    // label 与凭据成对落盘（串行提交，不存在一半来自先到、一半来自后到）。
+    const label = bindings[0]?.label
+    const credential = harness.credentials.values.get(String(secretRefOf('wecom', 'aibot_race')))
+    const paired = (label === 'from-create' && credential === 'wecom-secret-1')
+      || (label === 'from-rebind' && credential === 'wecom-secret-2')
+    assert.ok(paired, `the committed label ${JSON.stringify(label)} and credential pair together`)
+  } finally {
+    await harness.close()
+  }
+})
+
+test('config defaults fill rule compositions and registry overrides still win', async () => {
+  const overRef = String(secretRefOf('wecom', 'aibot_over'))
+  const harness = await boot({
+    records: [
+      { botId: 'aibot_demo' },
+      { id: 'bot-w3', platform: 'wecom', botId: 'aibot_over', secretRef: secretRefOf('wecom', 'aibot_over'), label: 'Over', enabled: true, composition: { model: 'registry-model', cwd: '/opt/over' } },
+    ],
+    secrets: { [REF]: 'wecom-secret-1', [overRef]: 'wecom-secret-over' },
+    config: { defaultModel: 'mock-large', defaultAgentPreset: 'im' },
+  })
+  try {
+    const provider = harness.ctx.get('yootunImRules')
+    assert.ok(provider !== undefined)
+    const rules = provider.list()
+    assert.deepEqual(rules.map(rule => rule.id).sort(), ['bot:aibot_demo', 'bot:aibot_over'])
+    // 无覆写的记录取 Config 默认值；有覆写的字段以注册表为准，其余取 Config 默认值。
+    const demo = rules.find(rule => rule.id === 'bot:aibot_demo')
+    assert.deepEqual(demo?.composition, {
+      agentPreset: 'im', provider: 'yootun', model: 'mock-large',
+      cwd: join(harness.root, 'yootun', 'im', 'workspace'),
+      // 默认撤走 ask_user_question：聊天里没有用户问答的应答者，轮次会卡在占位卡。
+      restrict: { deny: ['ask_user_question'] },
+    })
+    const over = rules.find(rule => rule.id === 'bot:aibot_over')
+    assert.deepEqual(over?.composition, { agentPreset: 'im', provider: 'yootun', model: 'registry-model', cwd: '/opt/over', restrict: { deny: ['ask_user_question'] } })
+  } finally {
+    await harness.close()
+  }
+})
+
+test('the default workspace directory is created at load under the IM home with private mode', async () => {
+  const harness = await boot({ records: [{ botId: 'aibot_demo' }], secrets: { [REF]: 'wecom-secret-1' } })
+  try {
+    const workspace = join(harness.root, 'yootun', 'im', 'workspace')
+    const stats = await stat(workspace)
+    assert.ok(stats.isDirectory())
+    assert.equal(stats.mode & 0o777, 0o700)
+  } finally {
+    await harness.close()
+  }
+})
+
+test('an explicit defaultCwd disables the workspace creation', async () => {
+  const harness = await boot({
+    records: [{ botId: 'aibot_demo' }],
+    secrets: { [REF]: 'wecom-secret-1' },
+    config: { defaultCwd: '/opt/im-workspace' },
+  })
+  try {
+    await assert.rejects(() => stat(join(harness.root, 'yootun', 'im', 'workspace')), /ENOENT/u)
+    const provider = harness.ctx.get('yootunImRules')
+    assert.ok(provider !== undefined)
+    assert.equal(provider.list().at(0)?.composition.cwd, '/opt/im-workspace')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a static env row addressing a bound principal warns about mutual displacement', async () => {
+  const harness = await boot({
+    records: [{ botId: 'aibot_demo' }],
+    secrets: { [REF]: 'wecom-secret-1' },
+    env: { DSH_WECOM_BOT_ID: 'aibot_demo' },
+  })
+  try {
+    const logged = harness.warns.map(args => args.map(String).join(' '))
+    assert.ok(
+      logged.some(line => line.includes('DSH_WECOM_BOT_ID') && line.includes('bot-w1') && line.includes('aibot_demo')),
+      'the load-time warning names the env row, the bot and the principal',
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a displaced kick latches into the state file and a reload clears it', async () => {
+  const harness = await boot({ records: [{ botId: 'aibot_demo' }], secrets: { [REF]: 'wecom-secret-1' } })
+  try {
+    const bot = await waitFor(() => harness.ctx.bots.find(candidate => candidate.id === 'wecom:aibot_demo'))
+    openLatest(harness)
+    await waitFor(() => bot.status === Status.ONLINE)
+
+    // 被另一部署踢下线：路由五态 displaced，state.json 落盘。
+    latestPlatform(harness).kick()
+    await waitFor(async () => (await statusRow(harness, 'bot-w1')).state === 'displaced')
+    const row = await statusRow(harness, 'bot-w1')
+    assert.match(String(row.reason), /taken over by another deployment/u)
+    assert.ok(typeof row.lastErrorAt === 'string')
+    await waitFor(async () => (await readState(harness.home)).bots['bot-w1']?.state)
+    const latched = await readState(harness.home)
+    assert.equal(latched.bots['bot-w1']?.state, 'displaced')
+
+    // 重载（重新启用）：新挂载上线即清除告警落盘。
+    const verdict = await callRoute(harness, IM_BOTS_PATH, { id: 'bot-w1', platform: 'wecom', botId: 'aibot_demo', secret: 'wecom-secret-1', enabled: true })
+    assert.equal(verdict.code, 200)
+    openLatest(harness)
+    await waitFor(() => harness.ctx.bots.find(candidate => candidate.id === 'wecom:aibot_demo')?.status === Status.ONLINE)
+    await waitFor(async () => (await statusRow(harness, 'bot-w1')).state === 'online')
+    await waitFor(async () => (await readState(harness.home)).bots['bot-w1'] === undefined)
+    const cleared = await readState(harness.home)
+    assert.equal(cleared.bots['bot-w1'], undefined)
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a refused credential latches fatal into the state file', async () => {
+  const harness = await boot({ records: [{ botId: 'aibot_demo' }], secrets: { [REF]: 'bad-secret' } })
+  try {
+    // 平台实例随适配器连接创建；先等它出现，再挂订阅回执故障，然后才放行 open。
+    await waitFor(() => harness.platforms.length > 0)
+    const platform = harness.platforms.at(-1)
+    assert.ok(platform !== undefined)
+    platform.setSubscribeError(40014, 'invalid secret')
+    openLatest(harness)
+    await waitFor(async () => (await statusRow(harness, 'bot-w1')).state === 'fatal')
+    const row = await statusRow(harness, 'bot-w1')
+    assert.ok(!String(row.reason).includes('bad-secret'), 'the reason never carries the secret')
+    const latched = await readState(harness.home)
+    assert.equal(latched.bots['bot-w1']?.state, 'fatal')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('an enabled bot whose credential does not resolve mounts fatal', async () => {
+  const harness = await boot({ records: [{ botId: 'aibot_demo' }] })
+  try {
+    await waitFor(async () => (await statusRow(harness, 'bot-w1')).state === 'fatal')
+    assert.ok(harness.ctx.bots.every(candidate => candidate.id !== 'wecom:aibot_demo'))
+    const latched = await readState(harness.home)
+    assert.equal(latched.bots['bot-w1']?.state, 'fatal')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('delete removes the record, unsets the credential and unmounts the bot', async () => {
+  const harness = await boot({ records: [{ botId: 'aibot_demo' }], secrets: { [REF]: 'wecom-secret-1' } })
+  try {
+    const bot = await waitFor(() => harness.ctx.bots.find(candidate => candidate.id === 'wecom:aibot_demo'))
+    openLatest(harness)
+    await waitFor(() => bot.status === Status.ONLINE)
+    const verdict = await callRoute(harness, IM_BOTS_DELETE_PATH, { id: 'bot-w1' })
+    assert.equal(verdict.code, 200)
+    await waitFor(() => !harness.ctx.bots.some(candidate => candidate.id === 'wecom:aibot_demo'))
+    assert.equal(harness.credentials.values.size, 0)
+    const payload = JSON.parse(await statusBody(harness)) as { bots: unknown[] }
+    assert.deepEqual(payload.bots, [])
+    const registry = JSON.parse(await readFile(registryPath(harness.home), 'utf8')) as { bots: unknown[] }
+    assert.deepEqual(registry.bots, [])
+    // 幂等：再删一次同 id 仍然 200。
+    const again = await callRoute(harness, IM_BOTS_DELETE_PATH, { id: 'bot-w1' })
+    assert.equal(again.code, 200)
+  } finally {
+    await harness.close()
+  }
+})
+
+test('the lark catalog entry mounts the adapter for feishu bindings', async () => {
+  const larkRef = secretRefOf('lark', 'cli_demo')
+  const original = catalog.lark
+  if (original === undefined) throw new Error('the lark catalog entry is missing')
+  catalog.lark = { impl: FakeAdapter, config: () => ({ modes: { text: createTextMode() } }), fields: original.fields }
+  try {
+    const harness = await boot({
+      records: [{ id: 'bot-f1', platform: 'lark', appId: 'cli_demo', secretRef: secretRefOf('lark', 'cli_demo'), label: 'Feishu', composition: undefined }],
+      secrets: { [String(larkRef)]: 'lark-secret-1' },
+    })
+    try {
+      const fake = await waitFor(() => harness.ctx.bots.find(candidate => candidate instanceof FakeAdapter))
+      assert.equal(fake.id, 'fake:bot')
+      await waitFor(() => fake.status === Status.ONLINE)
+      const row = await statusRow(harness, 'bot-f1')
+      assert.equal(row.platform, 'lark')
+      assert.equal(row.state, 'online')
+      const provider = harness.ctx.get('yootunImRules')
+      assert.ok(provider !== undefined)
+      assert.deepEqual(provider.list().map(rule => rule.id), ['bot:cli_demo'])
+    } finally {
+      await harness.close()
+    }
+  } finally {
+    catalog.lark = original
+  }
+})
+
+test('a registry seeded with enabled and disabled bots boots only the enabled one', async () => {
+  const harness = await boot({
+    records: [
+      { botId: 'aibot_demo' },
+      { id: 'bot-w2', platform: 'wecom', botId: 'aibot_off', secretRef: secretRefOf('wecom', 'aibot_off'), label: 'Off', enabled: false, composition: undefined },
+    ],
+    secrets: { [REF]: 'wecom-secret-1' },
+  })
+  try {
+    const bot = await waitFor(() => harness.ctx.bots.find(candidate => candidate.id === 'wecom:aibot_demo'))
+    openLatest(harness)
+    await waitFor(() => bot.status === Status.ONLINE)
+    assert.ok(harness.ctx.bots.every(candidate => candidate.id !== 'wecom:aibot_off'))
+    const provider = harness.ctx.get('yootunImRules')
+    assert.ok(provider !== undefined)
+    assert.deepEqual(provider.list().map(rule => rule.id), ['bot:aibot_demo'])
+    const off = await statusRow(harness, 'bot-w2')
+    assert.equal(off.enabled, false)
+    assert.equal(off.state, 'offline')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('the seeded registry file keeps its schema after a route-driven upsert', async () => {
+  const harness = await boot({ records: [{ botId: 'aibot_demo' }], secrets: { [REF]: 'wecom-secret-1' } })
+  try {
+    const verdict = await callRoute(harness, IM_BOTS_PATH, { platform: 'wecom', botId: 'aibot_second', secret: 's2', label: 'Second', enabled: false })
+    assert.equal(verdict.code, 200)
+    const created = JSON.parse(verdict.body) as { bot: { id: string } }
+    assert.match(created.bot.id, /^bot-/u)
+    const registry = JSON.parse(await readFile(registryPath(harness.home), 'utf8')) as { schemaVersion: number; bots: { id: string }[] }
+    assert.equal(registry.schemaVersion, 1)
+    assert.deepEqual(registry.bots.map(record => record.id).sort(), ['bot-w1', created.bot.id].sort())
+  } finally {
+    await harness.close()
+  }
+})
+
+test('the yootunImBots service shares the route implementation: a service upsert lands in the registry and the route sees it', async () => {
+  const harness = await boot({})
+  try {
+    // 服务面（工单 M4）：与 upsert / delete 路由 action 同一实现。
+    const registry = harness.ctx.get('yootunImBots')
+    assert.ok(registry !== undefined)
+    const answer = await registry.upsert({
+      platform: 'wecom', principal: { key: 'botId', value: 'aibot_svc' }, secret: 'svc-secret-1', label: 'Svc Bot', enabled: true,
+    })
+    assert.match(answer.id, /^bot-/u)
+
+    // 服务 upsert 落盘：注册表文件、凭据、状态路由与规则提供者同时可见。
+    const row = await statusRow(harness, answer.id)
+    assert.equal(row.platform, 'wecom')
+    assert.equal(row.principal, 'aibot_svc')
+    assert.equal(row.label, 'Svc Bot')
+    const svcRef = String(secretRefOf('wecom', 'aibot_svc'))
+    assert.equal(harness.credentials.values.get(svcRef), 'svc-secret-1')
+    const provider = harness.ctx.get('yootunImRules')
+    assert.ok(provider?.list().some(rule => rule.id === 'bot:aibot_svc'))
+
+    // 路由复用同一写序：按服务返回的 id 更新（更新缺省保留已存凭据）。
+    const verdict = await callRoute(harness, IM_BOTS_PATH, { id: answer.id, platform: 'wecom', botId: 'aibot_svc', enabled: false })
+    assert.equal(verdict.code, 200)
+    const updated = await statusRow(harness, answer.id)
+    assert.equal(updated.enabled, false)
+    assert.equal(harness.credentials.values.get(svcRef), 'svc-secret-1', 'updating without a secret keeps the stored credential')
+
+    // 服务 remove 与 delete 路由同实现：凭据解绑、注册表移除、路由不再可见。
+    await registry.remove(answer.id)
+    assert.deepEqual(await statusRow(harness, answer.id), {})
+    assert.equal(harness.credentials.values.has(svcRef), false)
+    assert.ok(provider?.list().every(rule => rule.id !== 'bot:aibot_svc'))
+  } finally {
+    await harness.close()
+  }
+})

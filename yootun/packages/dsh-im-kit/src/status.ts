@@ -1,0 +1,59 @@
+/**
+ * 状态路由的 wire 类型（设计规格 7.3 / M3 契约）：`@yootun/dsh-im-bots` 产出
+ * `GET /api/desktop/yootun/im/status` 的响应体，`@yootun/dsh-client-ui-im` 的
+ * client 半只作类型消费。平台名与字段键都是运行时值——本模块只定形，不含
+ * 任何平台字面量。
+ * @module @yootun/dsh-im-kit/src/status
+ */
+
+/** One platform identity of the adapter catalog. */
+export type ImPlatform = string
+
+/** One form field of a platform's binding form. */
+export interface ImPlatformField {
+  /** Field key of the upsert request body (`appId`, `botId`, `secret`). */
+  key: string
+  /** Whether the field carries a secret (password input; never echoed by any route). */
+  secret: boolean
+}
+
+/** One platform's UI projection in the status response. */
+export interface ImPlatformCatalogEntry {
+  /** Platform id (`catalog.ts` 的表键). */
+  id: ImPlatform
+  /** Form fields the binding form renders, in order. */
+  fields: ImPlatformField[]
+}
+
+/** Connection state of one registered bot. */
+export type ImBotState = 'online' | 'connecting' | 'offline' | 'displaced' | 'fatal'
+
+/** One registered bot's row in the status response. */
+export interface ImBotStatus {
+  /** Stable registry id. */
+  id: string
+  /** Platform id of the adapter catalog. */
+  platform: ImPlatform
+  /** User-facing display label. */
+  label: string
+  /** The platform principal of the binding (`appId` / `botId`；缺主键的记录回落记录 id)。 */
+  principal: string
+  /** Whether the bot is enabled; a disabled bot never mounts. */
+  enabled: boolean
+  /** Connection state. */
+  state: ImBotState
+  /** Readable failure reason; present when the state carries one (mount failure, displaced, fatal). */
+  reason?: string
+  /** ISO 8601 time of the last failure the reason describes. */
+  lastErrorAt?: string
+}
+
+/** The status route's response body. */
+export interface ImStatusResponse {
+  /** Wire format version; readers reject other values instead of guessing. */
+  schemaVersion: 1
+  /** The adapter catalog's UI projection. */
+  platforms: ImPlatformCatalogEntry[]
+  /** Every registered bot with its current state. */
+  bots: ImBotStatus[]
+}

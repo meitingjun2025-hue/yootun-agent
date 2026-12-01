@@ -1,0 +1,37 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write yootun/plugins/dsh-im-bots/README.md
+/:
+  en: f6d94c9c87074c64
+  zh: d54d129158bdf288
+/yootun-dsh-im-bots:
+  en: 3265d09036c956c9
+  zh: a53e63ca36261c72
+/yootun-dsh-im-bots/summary:
+  en: 69c979228c37a924
+  zh: 5777636b7e65b2c3
+/yootun-dsh-im-bots/status:
+  en: 3455f7a964cf52f4
+  zh: 4e8b4b212990a1ff
+/yootun-dsh-im-bots/registry-file:
+  en: c67ef7e4f2364b8e
+  zh: 7aec475293b8a05c
+/yootun-dsh-im-bots/status-and-binding-routes:
+  en: d0e3f982a1079a17
+  zh: 1df36bc39a685ec6
+/yootun-dsh-im-bots/in-process-service:
+  en: 4022356917c303d2
+  zh: dfad6f5c7b920309
+/yootun-dsh-im-bots/rule-provider:
+  en: 7d38e6992ce57600
+  zh: 66850c79321b0fe3
+/yootun-dsh-im-bots/configuration:
+  en: 1f9614ad164a9c8f
+  zh: e980b61846afe2e8
+/yootun-dsh-im-bots/commands:
+  en: 36cd3f2bb454f575
+  zh: a7897921911d1d21
+/yootun-dsh-im-bots/work-order:
+  en: 868252a1dd1c8739
+  zh: a68557a8f71ee427

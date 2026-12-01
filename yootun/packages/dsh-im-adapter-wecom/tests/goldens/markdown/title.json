@@ -1,0 +1,8 @@
+[
+  {
+    "msgtype": "markdown",
+    "markdown": {
+      "content": "# Release notes\n\n*subtitle text*\n\nbody of the titled message"
+    }
+  }
+]

@@ -39,6 +39,9 @@ describe('desktop package-set selection', () => {
       ['@deepseek-ai/dsh-base', packed('@deepseek-ai/dsh-base', {
         peerDependencies: { '@deepseek-ai/cordis': '^1.0.0' },
       })],
+      ['@deepseek-ai/dsh-im-bundle', packed('@deepseek-ai/dsh-im-bundle', {
+        peerDependencies: { '@deepseek-ai/cordis': '^1.0.0' },
+      })],
       ['@deepseek-ai/cordis', packed('@deepseek-ai/cordis')],
       ['@deepseek-ai/platform-package', packed('@deepseek-ai/platform-package')],
       ['@deepseek-ai/unused', packed('@deepseek-ai/unused')],
@@ -49,6 +52,7 @@ describe('desktop package-set selection', () => {
       '@deepseek-ai/dsh',
       '@deepseek-ai/dsh-base',
       '@deepseek-ai/dsh-desktop-host',
+      '@deepseek-ai/dsh-im-bundle',
       '@deepseek-ai/platform-package',
       '@yootun/dsh-bundle-yootun',
     ])
@@ -81,10 +85,11 @@ describe('desktop package-set selection', () => {
         },
       })],
       ['@deepseek-ai/dsh-desktop-host', packed('@deepseek-ai/dsh-desktop-host')],
+      ['@deepseek-ai/dsh-im-bundle', packed('@deepseek-ai/dsh-im-bundle')],
       ['@yootun/dsh-bundle-yootun', packed('@yootun/dsh-bundle-yootun')],
     ])
     expect(selectDesktopPackageClosure(available, { platform: 'win32', arch: 'x64' }).map(entry => entry.manifest.name)).toEqual([
-      '@deepseek-ai/dsh', '@deepseek-ai/dsh-desktop-host', '@yootun/dsh-bundle-yootun',
+      '@deepseek-ai/dsh', '@deepseek-ai/dsh-desktop-host', '@deepseek-ai/dsh-im-bundle', '@yootun/dsh-bundle-yootun',
     ])
   })
 
@@ -108,6 +113,7 @@ const cuaBundle = '@deepseek-ai/dsh-cua-bundle'
 const targetManifests = () => new Map<string, PackedDesktopPackage>([
   ['@deepseek-ai/dsh', packed('@deepseek-ai/dsh', { dependencies: { [cuaBundle]: '1.0.0' } })],
   ['@deepseek-ai/dsh-desktop-host', packed('@deepseek-ai/dsh-desktop-host')],
+  ['@deepseek-ai/dsh-im-bundle', packed('@deepseek-ai/dsh-im-bundle')],
   ['@yootun/dsh-bundle-yootun', packed('@yootun/dsh-bundle-yootun')],
   [cuaBundle, packed(cuaBundle, {
     optionalDependencies: { [macProvider]: '1.0.0' }, dependencies: { '@deepseek-ai/dsh-cua': '1.0.0' },

@@ -1,0 +1,48 @@
+[
+  {
+    "type": "interaction/button",
+    "id": "task_alert_1",
+    "timestamp": 1764400000000,
+    "button": {
+      "id": "btn_confirm",
+      "data": "{\"taskId\":\"task_alert_1\",\"selectedItems\":[{\"questionKey\":\"choice\",\"optionIds\":[\"opt_a\",\"opt_b\"]}]}",
+      "referrer": {
+        "v": 1,
+        "kind": "card",
+        "reqId": "req-card",
+        "chatType": "group",
+        "chatId": "wrZZZZ1234",
+        "userid": "li_si",
+        "msgid": "task_alert_1",
+        "at": 1764400000000,
+        "taskId": "task_alert_1"
+      },
+      "time": 1764400000000,
+      "user": {
+        "id": "li_si"
+      },
+      "chat": {
+        "id": "group:wrZZZZ1234",
+        "type": "group"
+      },
+      "message": {
+        "id": "task_alert_1",
+        "chat": {
+          "id": "group:wrZZZZ1234",
+          "type": "group"
+        }
+      }
+    },
+    "referrer": {
+      "v": 1,
+      "kind": "card",
+      "reqId": "req-card",
+      "chatType": "group",
+      "chatId": "wrZZZZ1234",
+      "userid": "li_si",
+      "msgid": "task_alert_1",
+      "at": 1764400000000,
+      "taskId": "task_alert_1"
+    }
+  }
+]

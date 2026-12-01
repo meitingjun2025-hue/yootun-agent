@@ -1,0 +1,139 @@
+/* 「消息渠道」设置区块（设计规格 7.4）。视觉走官方 token：区块行结构与
+   dsh-client-ui-access 的设置区块同构（label 左列 + 值右列），无新增视觉档。 */
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.sectionTitle {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.intro {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.blockLabel {
+  margin-top: 8px;
+  font-weight: 600;
+}
+
+.bots {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.botState {
+  display: inline-flex;
+  align-items: center;
+}
+
+.botName {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.botStatus {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.selector {
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--dsw-radius-control, 8px);
+  background: var(--dsw-alias-bg-layer-2);
+  color: inherit;
+  outline: none;
+}
+
+.hint {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+
+.notice {
+  margin: 0;
+  color: var(--dsw-alias-label-error, var(--dsw-alias-label-primary));
+}
+
+.empty {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.block {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.attempt {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.qr {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+}
+
+.qrHint {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+
+.qrLink {
+  font-size: 12px;
+}
+
+.qrRemaining {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+
+.attemptState {
+  margin: 0;
+  font-size: 13px;
+}

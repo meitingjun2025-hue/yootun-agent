@@ -1,0 +1,14 @@
+[
+  {
+    "msgtype": "template_card",
+    "template_card": {
+      "card_type": "button_interaction",
+      "main_title": {
+        "title": "[语音: voice.opus] (https://",
+        "desc": "example.com/media/voice.opus) "
+      },
+      "button_list": [],
+      "task_id": "<task_id>"
+    }
+  }
+]

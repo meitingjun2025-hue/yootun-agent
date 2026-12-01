@@ -1,0 +1,50 @@
+[
+  {
+    "msgtype": "markdown",
+    "markdown": {
+      "content": "# Everything at once\n\n*subtitle text*\n\nplain **bold***italic*understrikesecret`inline-code`[link-text](https://example.com/everything)@Alice@所有人@在线成员@Admins\\#general:party:green-text\nafter the break"
+    }
+  },
+  {
+    "msgtype": "image",
+    "image": {
+      "media_id": "fake:fake:test:image:a68ab9e2b4d4"
+    }
+  },
+  {
+    "msgtype": "markdown",
+    "markdown": {
+      "content": "# Heading one\n\n## Heading two\n\n### Heading three\n\n#### Heading four\n\n##### Heading five\n\n###### Heading six\n\n- first item\n- [x] done task\n- parent item\n  - child item\n\n3. third item\n4. fourth item\n\n> quoted line\n>\n> > deeper quote\n\n```ts\nconst answer = 42\n```\n\n---\n\n| Name | Qty |\n| --- | ---: |\n| apple | 3second paragraph |\n\n**▸ More information**\n\nhidden body text\n\n— fine print note"
+    }
+  },
+  {
+    "msgtype": "image",
+    "image": {
+      "media_id": "fake:fake:test:image:d9d33215365f"
+    }
+  },
+  {
+    "msgtype": "file",
+    "file": {
+      "media_id": "fake:fake:test:file:679dc6bc0bc9"
+    }
+  },
+  {
+    "msgtype": "file",
+    "file": {
+      "media_id": "fake:fake:test:file:336d52e2eddb"
+    }
+  },
+  {
+    "msgtype": "file",
+    "file": {
+      "media_id": "fake:fake:test:file:e4de5288fb5a"
+    }
+  },
+  {
+    "msgtype": "markdown",
+    "markdown": {
+      "content": "\\[Stop\\] [Open](https://example.com/open) Compact `/compact`\n\nrun Status `/status` to check\n\n\\[Delete everything\\]\n\n\\[Title\\]\n\n☑ I agree\n\n\\[Size: Small / Large\\]\n\n\\[选择: Alpha / Beta\\]\n\n\\[Send\\]\n\n\\[合并转发\\]\n\nraw fallback text"
+    }
+  }
+]

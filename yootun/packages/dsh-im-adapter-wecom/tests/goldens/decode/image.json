@@ -1,0 +1,59 @@
+[
+  {
+    "type": "message",
+    "id": "msg_image",
+    "timestamp": 1764400000000,
+    "message": {
+      "id": "msg_image",
+      "chat": {
+        "id": "user:zhang_san",
+        "type": "direct"
+      },
+      "sender": {
+        "id": "zhang_san"
+      },
+      "content": {
+        "type": "message",
+        "attrs": {},
+        "children": [
+          {
+            "type": "img",
+            "attrs": {
+              "src": "satori:wecom/aibot_demo/messages/msg_image/resources/0"
+            },
+            "children": []
+          }
+        ]
+      },
+      "mentions": {
+        "self": false,
+        "all": false,
+        "users": []
+      },
+      "time": 1764400000000,
+      "referrer": {
+        "v": 1,
+        "kind": "message",
+        "reqId": "req-image",
+        "chatType": "single",
+        "chatId": "zhang_san",
+        "userid": "zhang_san",
+        "msgid": "msg_image",
+        "at": 1764400000000
+      },
+      "raw": {
+        "msgid": "msg_image",
+        "aibotid": "aibot_demo",
+        "chattype": "single",
+        "from": {
+          "userid": "zhang_san"
+        },
+        "msgtype": "image",
+        "image": {
+          "url": "https://openws.work.weixin.qq.com/wwmedia/img-1",
+          "aeskey": "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbg=="
+        }
+      }
+    }
+  }
+]

@@ -997,4 +997,19 @@ describe('admission and drafts', () => {
     expect(command(h('message', h.text('/ai'), at('user-9'), h.text('rest'))))
       .toEqual({ name: 'ai', rawInput: '@user-9rest' })
   })
+
+  it('parses a slash command inside a leading paragraph', () => {
+    const at = (id: string) => h('at', { type: 'user', id, name: id })
+    const command = (content: InboundMessage['content'], selfId = 'bot-user') => parseCommand(content, selfId)
+    // adapter-lark decodes through the Satori normalize, which wraps the visible run in a leading `<p>`.
+    expect(command(h('message', h('p', h.text('/new'))))).toEqual({ name: 'new', rawInput: '' })
+    expect(command(h('message', h('p', h.text('/new 保留这段'))))).toEqual({ name: 'new', rawInput: ' 保留这段' })
+    // Decorations are skipped inside the paragraph too; siblings after it stay in rawInput.
+    expect(command(h('message', h('p', at('bot-user'), h.text(' /stop'))))).toEqual({ name: 'stop', rawInput: '' })
+    expect(command(h('message', h('p', h.text('/say')), h('p', h.text('tail'))))).toEqual({ name: 'say', rawInput: 'tail' })
+    // Not a command inside a paragraph either.
+    expect(command(h('message', h('p', h.text('你好'))))).toBeUndefined()
+    expect(command(h('message', h('p', at('someone-else'), h.text('/new'))))).toBeUndefined()
+    expect(command(h('message', h('p', h.text('/new/project'))))).toBeUndefined()
+  })
 })

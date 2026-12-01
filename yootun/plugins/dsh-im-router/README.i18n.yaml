@@ -1,0 +1,31 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write yootun/plugins/dsh-im-router/README.md
+/:
+  en: f2e5c0791ee754aa
+  zh: ad7237a94cb01d10
+/yootun-dsh-im-router:
+  en: af7a11f7a542c644
+  zh: f5b8635e89983fad
+/yootun-dsh-im-router/summary:
+  en: 1b3cc9133fddd898
+  zh: a902e877eceedac6
+/yootun-dsh-im-router/status:
+  en: 869fbe8177f09d00
+  zh: 7f0fd0ff83f8d318
+/yootun-dsh-im-router/configuration:
+  en: a7264a11aad8d440
+  zh: d504a67a28fc8433
+/yootun-dsh-im-router/behavior:
+  en: 96ed4cce1be22916
+  zh: 402425360a235c46
+/yootun-dsh-im-router/behavior/hosted-session-approval-policy:
+  en: 3a53f85c7ec3a6e1
+  zh: 5a35ed6605668045
+/yootun-dsh-im-router/commands:
+  en: 36cd3f2bb454f575
+  zh: a7897921911d1d21
+/yootun-dsh-im-router/work-order:
+  en: 868252a1dd1c8739
+  zh: a68557a8f71ee427

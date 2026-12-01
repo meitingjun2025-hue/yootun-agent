@@ -1,0 +1,14 @@
+[
+  {
+    "msgtype": "template_card",
+    "template_card": {
+      "card_type": "button_interaction",
+      "main_title": {
+        "title": "headline in bold body belo",
+        "desc": "w the alternative"
+      },
+      "button_list": [],
+      "task_id": "<task_id>"
+    }
+  }
+]

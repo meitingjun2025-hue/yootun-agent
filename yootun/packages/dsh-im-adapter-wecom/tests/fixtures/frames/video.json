@@ -1,0 +1,12 @@
+{
+  "cmd": "aibot_msg_callback",
+  "headers": { "req_id": "req-video" },
+  "body": {
+    "msgid": "msg_video",
+    "aibotid": "aibot_demo",
+    "chattype": "single",
+    "from": { "userid": "zhang_san" },
+    "msgtype": "video",
+    "video": { "url": "https://openws.work.weixin.qq.com/wwmedia/video-1", "aeskey": "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbg==" }
+  }
+}

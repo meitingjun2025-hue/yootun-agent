@@ -1,0 +1,14 @@
+[
+  {
+    "msgtype": "template_card",
+    "template_card": {
+      "card_type": "button_interaction",
+      "main_title": {
+        "title": "text before [图片: inline im",
+        "desc": "age] (https://example.com/medi"
+      },
+      "button_list": [],
+      "task_id": "<task_id>"
+    }
+  }
+]

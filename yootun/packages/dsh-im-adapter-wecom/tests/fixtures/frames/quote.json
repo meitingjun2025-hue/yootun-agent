@@ -1,0 +1,13 @@
+{
+  "cmd": "aibot_msg_callback",
+  "headers": { "req_id": "req-quote" },
+  "body": {
+    "msgid": "msg_quote",
+    "aibotid": "aibot_demo",
+    "chattype": "single",
+    "from": { "userid": "zhang_san" },
+    "msgtype": "text",
+    "text": { "content": "这条里说的对" },
+    "quote": { "msgid": "msg_quoted", "msgtype": "text", "text": { "content": "上线时间定在周五" } }
+  }
+}

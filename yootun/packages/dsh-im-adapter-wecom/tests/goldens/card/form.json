@@ -1,0 +1,20 @@
+[
+  {
+    "msgtype": "template_card",
+    "template_card": {
+      "card_type": "button_interaction",
+      "main_title": {
+        "title": "[Title] ☑ I agree [Size: S",
+        "desc": "mall / Large] [选择: Alpha / Bet"
+      },
+      "button_list": [
+        {
+          "key": "btn-submit",
+          "text": "Send",
+          "style": 2
+        }
+      ],
+      "task_id": "<task_id>"
+    }
+  }
+]

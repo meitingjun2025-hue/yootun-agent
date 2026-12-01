@@ -37,6 +37,7 @@ collect.start：
 | [xhs-report-server.md](features/xhs-report-server.md) | AI 报表服务端：报表内核接入、`xhs_operation_report` 表、提示词与配置、Celery 三任务、专属队列 `tools.xhs_operation_report`、8 个工具（源 3 + Workbench 3 + Agent 2）、docker-helm worker | 开发完成，独立 review 通过（0 P0 / 0 P1；tools 与 docker-helm 均本地提交未 push；部署与端到端验收待测试环境）；2026-12-01 已快进合入（本地提交，未 push），本地联调通过，见 [验收记录](01-local-acceptance-20261201.md) |
 | [xhs-report-client.md](features/xhs-report-client.md) | AI 报表客户端：共享报表包 `@yootun/dsh-client-report` 追加账号明细列与平台口径文案两个注入面（缺省值等于现状）；本仓三 action（`report.list` / `get` / `regenerate`）、稳定码与词典、「报表」tab 消费 `ReportPage`、页面级轻通知；`dsh-managed-mcp` 的 `READ_TOOLS` 登记两个报表读工具 | 开发完成，独立 review 2 P1 已修复；2026-12-01 已快进合入（本地提交，未 push），本地联调通过，见 [验收记录](01-local-acceptance-20261201.md) |
 | [xhs-collect-all.md](features/xhs-collect-all.md) | 采集全部：移植抖音批量控制器（串行探测 → 受控并发 worker 队列 + 启动错峰 + 批内熔断），`collectAll.start` / `status` / `cancel` 三 action，`Config.batchConcurrency`；左栏占位按钮接入与 `BatchPanel` | 开发完成，独立 review 通过；2026-12-01 已快进合入（本地提交，未 push），本地联调通过，见 [验收记录](01-local-acceptance-20261201.md) |
+| [im-feishu-wecom.md](features/im-feishu-wecom.md) | 飞书 + 企业微信（智能机器人）接入：路线 A（原生 `ctx.im` 之上接入）；飞书复用官方 `im-bundle`，企微新写 Satori 适配器；yootun 自有路由 / 渲染 / 监管 / 设置页；内核升级兼容与官方适配器切换手册。配套：[设计规格](features/im-feishu-wecom-design.md)、[阶段工单](features/im-feishu-wecom-work-orders.md) | M0–M5 已验收（自动），待真机验收（推送经用户确认） |
 
 本地联调与验收结论（迁移、真实数据链路 e2e、Playwright 截图矩阵、修复清单、遗留）见 [01-local-acceptance-20261201.md](01-local-acceptance-20261201.md)。
 
@@ -74,7 +75,10 @@ collect.start：
 |---|---|---|---|
 | 接口探测与 fixture | 无用户可见变化（工具脚本与测试资产） | 无 | 按单回退 |
 | 后续各单 | 随各单第 0 节回填 | — | — |
+| [飞书 + 企业微信接入](features/im-feishu-wecom.md) | 设置页新增「消息渠道」分区（绑定 / 解绑 / 状态灯）；绑定后飞书 / 企微聊天可驱动 yootun 会话并收到流式回答；产品 patch 预置通配来源 `yootun-all`，准入由路由规则按注册表启用 bot 判定，未绑定机器人时不接纳任何消息 | 绑定了机器人的用户 | 从 `@yootun/dsh-bundle-yootun` patch 移除 IM 行并回退 #12 |
 
 ## 验收分工
 
 各单第 5 节分两张清单：5.1 开发侧自动验收（测试、构建、静态核对），5.2 真机验收由用户执行。本机联调与真机验收的数据库以 `tools.dofe.ai` 的 `.env` 指向的数据库为准（[cross-repo-sync.md 第五节](../cross-repo-sync.md#五顺序与门禁)）。各单 5.3 预留本地联调记录，合入前回填。
+
+本单按阶段工单 M0–M5 推进，每阶段由验收人核对工单「完成定义」通过后进入下一阶段；M0–M4 全部集成后在 M5 统一测试，不分阶段上线。各单第 5 节分两张清单：5.1 开发侧自动验收，5.2 真机验收由用户执行。

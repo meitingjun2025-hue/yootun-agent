@@ -1,0 +1,624 @@
+/**
+ * 真实 Loader 组合测试（工单 M1–M4）：断言一条群聊 @ 消息经 `yootun-im-router`
+ * 进入每聊天会话、模型收到带 `<im-chat>` 头的用户消息、渲染器经假适配器发出
+ * 流式部件、`/stop` 由 `session-commands` 处理（M1）；企微组合经真实
+ * `WecomBot` + 假平台跑流式端到端与图片解密（M2）；注册表 bot 动态挂载与提
+ * 供者规则路由（M3）；扫码 setup 落盘与规则出现（M4）；`<p>` 包裹与裸 text 形
+ * 态的 `/new` 重置路由会话（真机联调修复轮 2026-12-01，兼作内联改动 #13 的等效
+ * 性守卫）；渲染器正文按 GFM 经 `<markdown>` 元素发布，并在组合路径上被真实
+ * im-markdown 展开——终态负载含标题文本而 `##` 记号消失（真机联调修复轮 2）；
+ * 工作表情回应插件随组合挂载：轮次在触发消息上的 THINKING / DONE / ERROR 序
+ * 列与无能力 bot 的零动作（真机联调修复轮 3）；`tools.readOnly` 下模型工具面
+ * 只含只读 IM 工具、发布类不注册（真机联调修复轮 4）；审批卡桥接随组合挂载，
+ * 探针工具的审批请求在聊天里出「批准 / 拒绝」卡片（警示橙标题条、工具显示描
+ * 述首句的展示名），经假平台派发的点击放行 / 拒绝工具、轮次继续、审批卡就地
+ * 落终态（绿 / 红标题条、操作人姓名、操作行带展示名）（真机联调修复轮 5，
+ * 打磨见修复轮 6）。
+ * 装配（官方 im-bundle
+ * patch + yootun patch、agent 栈、假模型、模块映射）在
+ * `tests/support/boot-composition.ts`，与工单 M5 的切换演练共用；假平台 open
+ * 的派发时机（监听器注册先于 open）也在该支撑模块统一收敛。
+ * 运行：`pnpm --filter @yootun/dsh-bundle-yootun test`。
+ */
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { h, Status, type Element } from '@deepseek-ai/cordis-plugin-im-core'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { ImMessageKey } from '@deepseek-ai/dsh-im'
+import { WecomBot } from '@yootun/cordis-plugin-im-adapter-wecom'
+import { FakeWecomPlatform } from '../../dsh-im-adapter-wecom/tests/support/fake-wecom-platform.ts'
+import { bootComposition, waitFor, ReactingFakeAdapter, type Composition, type SetupHandles } from './support/boot-composition.ts'
+
+test('a group mention routes into a per-chat conversation session with a streamed card', async () => {
+  const composition = await bootComposition()
+  const { ctx, model, fake } = composition
+  try {
+    // The router created the chat's conversation session with the chat binding.
+    const record = await waitFor(() => ctx.im.sessions.get('conversation:fake:bot|chat-1'))
+    assert.equal(record.owner, 'yootun-im-router')
+    assert.deepEqual(record.meta, { ruleId: 'default' })
+    assert.equal(record.bindings[0]?.chat, 'fake:bot|chat-1')
+    assert.equal(record.bindings[0]?.writable, true)
+    assert.equal(record.bindings[0]?.home, true)
+    assert.equal(record.output, 'yootun-card')
+
+    // The message settled as handled by the router.
+    const outcome = await waitFor(() => ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))?.outcome)
+    assert.deepEqual(outcome, { kind: 'handled', by: 'yootun-im-router', sessions: [record.sessionId] })
+
+    // The model read the message under its `<im-chat>` header.
+    await waitFor(() => model.requests.length > 0)
+    assert.match(model.promptText(0), /<im-chat key="fake:bot\|chat-1" source="team" type="group" user="user-1" \/>/u)
+
+    // `tools.readOnly`（真机联调修复轮 4）：模型工具面只含只读 IM 工具，发布类
+    // （im_send / im_reply / im_send_file）不注册——模型经 im_reply 自发答案会与
+    // 渲染器的正文卡重复，答案统一写正文由 yootun-card 发布。
+    const toolNames = (model.requests[0]?.tools ?? []).map(tool => tool.name)
+    for (const readonly of ['im_read', 'im_history']) assert.ok(toolNames.includes(readonly), `the read tools stay registered: ${JSON.stringify(toolNames)}`)
+    for (const publishing of ['im_send', 'im_reply', 'im_send_file']) {
+      assert.equal(toolNames.includes(publishing), false, `${publishing} must not be registered under tools.readOnly`)
+    }
+
+    // The renderer published through the per-turn stream: open, at least one refresh, terminal close.
+    await waitFor(() => fake.last('stream.close') !== undefined)
+    assert.ok(fake.last('stream.open') !== undefined)
+    assert.ok(fake.calls('stream.tick').length > 0)
+
+    // 正文按 GFM 经 `<markdown>` 元素发布，装配里 im-markdown 是真实模块：终态负载
+    // 含标题文本而 `##` 记号已被解析掉（修复前单一 text 元素会让源码按字面露出）。
+    const closed = fake.last('stream.close')
+    assert.ok(closed !== undefined)
+    const finalBody = fake.payloadText(closed.payload)
+    assert.match(finalBody, /ack/u)
+    assert.match(finalBody, /小标题/u)
+    assert.doesNotMatch(finalBody, /##/u)
+  } finally {
+    await composition.close()
+  }
+})
+
+test('a /stop command is handled by session-commands before the router sees it', async () => {
+  const composition = await bootComposition()
+  const { ctx, model } = composition
+  try {
+    const outcome = await waitFor(() => ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-stop'))?.outcome)
+    assert.equal(outcome?.kind, 'handled')
+    assert.equal(outcome?.by, 'session-commands')
+    // Only the routed conversation turn reached the model; the command never became model input.
+    await waitFor(() => model.requests.length > 0)
+    assert.equal(model.requests.length, 1)
+    assert.doesNotMatch(model.promptText(0), /\/stop/u)
+  } finally {
+    await composition.close()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// 会话重置（真机联调修复轮 2026-12-01）：飞书侧命令文本被 Satori normalize 包进
+// 前导 `<p>`（入站命令判定因此失灵），官方 `resettable` 默认又不含本产品的会话
+// owner——两条用例分别以 `<p>` 形态与裸 text 形态发 `/new`，断言同一聊天记录代
+// 际前进（session-commands 重置了 `yootun-im-router` 的会话）且命令不进模型。
+
+/** One group @ message injected through the real intake; `mentions.self` keeps it addressed in a group. */
+async function inject(composition: Composition, id: string, chat: string, time: number, content: Element<'message'>): Promise<void> {
+  await composition.fake.receive(composition.fake.session({
+    type: 'message',
+    id,
+    timestamp: time,
+    message: {
+      id,
+      chat: { id: chat, type: 'group' },
+      sender: { id: 'user-1', name: 'User' },
+      content,
+      mentions: { self: true, all: false, users: [] },
+      time,
+      referrer: undefined,
+      raw: null,
+    },
+  }))
+}
+
+/** Texts of the `send` publications the fake adapter delivered into one chat. */
+function sentTexts(composition: Composition, chat: string): string[] {
+  return composition.fake.calls('send')
+    .filter(operation => operation.target?.chat?.id === chat && operation.error === undefined)
+    .map(operation => composition.fake.payloadText(operation.payload))
+}
+
+/** Wait until the streamed turn of one chat has closed, so a later model-request count is stable. */
+async function awaitTurnClosed(composition: Composition, chat: string): Promise<void> {
+  await waitFor(() => composition.fake.calls('stream.close').some(operation => operation.target?.chat?.id === chat))
+}
+
+/** The `/new` flow of one chat: an ordinary message builds the router session, the command resets it. */
+async function runNewResetCase(name: string, content: Element<'message'>): Promise<void> {
+  const composition = await bootComposition()
+  const { ctx, model } = composition
+  try {
+    const chat = `chat-reset-${name}`
+    await inject(composition, `evt-${name}-1`, chat, 3000, h('message', h.text(' 你好')))
+    const key = `conversation:fake:bot|${chat}`
+    const before = await waitFor(() => ctx.im.sessions.get(key))
+    assert.equal(before.owner, 'yootun-im-router')
+    await awaitTurnClosed(composition, chat)
+    const requestsBefore = model.requests.length
+    await inject(composition, `evt-${name}-new`, chat, 3001, content)
+    const keyOf = brandString<ImMessageKey>(`fake:bot|evt-${name}-new`)
+    const outcome = await waitFor(() => ctx.im.store.state(keyOf)?.outcome)
+    assert.deepEqual(outcome, { kind: 'handled', by: 'session-commands', sessions: [before.sessionId] })
+    assert.equal(ctx.im.store.state(keyOf)?.message.command?.name, 'new')
+    // The same chat record advanced to a fresh generation; the command never became model input.
+    const after = ctx.im.sessions.get(key)
+    assert.ok(after !== undefined, 'the chat record survives the reset')
+    assert.notEqual(after.sessionId, before.sessionId)
+    assert.equal(model.requests.length, requestsBefore)
+    const texts = sentTexts(composition, chat)
+    assert.ok(texts.some(text => text.includes('已重置')), `the reply names the reset: ${JSON.stringify(texts)}`)
+    assert.ok(texts.every(text => !text.includes('没有可重置')), `no nothingToReset reply: ${JSON.stringify(texts)}`)
+  } finally {
+    await composition.close()
+  }
+}
+
+test('a /new wrapped in a leading <p> (the adapter-lark normalize shape) resets the router-owned session', async () => {
+  await runNewResetCase('p', h('message', h('p', h.text('/new'))))
+})
+
+test('a bare-text /new (the wecom shape) resets the router-owned session too', async () => {
+  await runNewResetCase('bare', h('message', h.text('/new')))
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// 工作表情回应（真机联调修复轮 3）：轮次开始触发消息加 THINKING，结束撤掉并按终局
+// 加 DONE / ERROR（cancelled 只撤不加）；无表情能力的 bot（普通 FakeAdapter，同平台
+// 无方法）零表情调用。表情调用记在 `ReactingFakeAdapter` 子类自有的序列里（不混入
+// `operations`），既有用例不受影响。
+
+/** The reaction records of one composition, in platform order (empty for a plain adapter). */
+function reactionOps(composition: Composition): { op: 'react' | 'unreact'; message: string; emoji: string }[] {
+  const { fake } = composition
+  return fake instanceof ReactingFakeAdapter ? fake.reactions : []
+}
+
+/** The `op emoji` sequence of one composition's reactions, the assertion projection. */
+function reactionSequence(composition: Composition): string[] {
+  return reactionOps(composition).map(op => `${op.op} ${op.emoji}`)
+}
+
+test('a turn reacts THINKING on start, then unreacts it and reacts DONE on the trigger message', async () => {
+  const composition = await bootComposition()
+  try {
+    // boot fixture 的 m-1 轮次：等三条表情调用都落定（end 的撤加串在 start 的链后）。
+    const reactions = await waitFor(() => reactionOps(composition).length >= 3 ? reactionSequence(composition) : undefined)
+    assert.deepEqual(reactions, ['react THINKING', 'unreact THINKING', 'react DONE'])
+    assert.ok(reactionOps(composition).every(op => op.message === 'm-1'), `every call targets the trigger message: ${JSON.stringify(reactionOps(composition))}`)
+  } finally {
+    await composition.close()
+  }
+})
+
+test('an errored turn reacts ERROR after removing the running emoji', { timeout: 30_000 }, async () => {
+  const composition = await bootComposition()
+  const { model } = composition
+  try {
+    // 脚本化模型失败：新聊天里注入一条消息，其轮次以 error 收场。
+    await awaitTurnClosed(composition, 'chat-1')
+    model.failNext = true
+    await inject(composition, 'evt-err-1', 'chat-err', 4000, h('message', h.text(' 你好')))
+    const reactions = await waitFor(() => {
+      const ops = reactionOps(composition).filter(op => op.message === 'evt-err-1')
+      return ops.length >= 3 ? ops.map(op => `${op.op} ${op.emoji}`) : undefined
+    }, 15_000)
+    assert.deepEqual(reactions, ['react THINKING', 'unreact THINKING', 'react ERROR'])
+  } finally {
+    await composition.close()
+  }
+})
+
+test('a bot without reaction methods produces no reaction calls and the turn still completes', async () => {
+  const composition = await bootComposition(undefined, undefined, undefined, { plainAdapter: true })
+  const { fake } = composition
+  assert.equal('createReaction' in fake, false, 'the plain adapter carries no reaction methods')
+  try {
+    await awaitTurnClosed(composition, 'chat-1')
+    // 轮次已收尾；再等一拍确认 end 的表情链也没有产出（能力缺席 → 插件零动作）。
+    await new Promise(resolve => setTimeout(resolve, 200))
+    assert.deepEqual(reactionOps(composition), [])
+    // 轮次照常流式发布：终态负载含模型回答（能力缺席不阻塞轮次本身）。
+    const closed = fake.last('stream.close')
+    assert.ok(closed !== undefined && closed.target?.chat?.id === 'chat-1')
+    assert.match(fake.payloadText(closed.payload), /ack/u)
+  } finally {
+    await composition.close()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// 企微组合（工单 M2）：真实 WecomBot 经 http/websocket 钩子接到假平台。
+
+/** The req_id of the pushed callback, so the passive replies must echo it. */
+const WECOM_REQ_ID = 'evt-wecom-1'
+/** A 1×1 PNG the fake platform serves encrypted; the intake saves it via `attachments.saveImages`. */
+const PNG_1X1 = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+  'base64',
+)
+
+/** Boot the composition with the wecom row enabled on the fake platform. */
+async function bootWecom(): Promise<Composition> {
+  const platform = new FakeWecomPlatform()
+  return await bootComposition({ botId: 'aibot_demo', platform, savedImages: [] })
+}
+
+/** The `stream` bodies of every passive reply the fake platform recorded. */
+function wecomStreamFrames(platform: FakeWecomPlatform): { reqId: string; stream: { id: string; finish: boolean; content: string } }[] {
+  return platform.sent('aibot_respond_msg')
+    .filter(entry => (entry.body as { msgtype?: string }).msgtype === 'stream')
+    .map(entry => ({
+      reqId: entry.reqId,
+      stream: (entry.body as { stream: { id: string; finish: boolean; content: string } }).stream,
+    }))
+}
+
+test('a wecom group mention streams a card through the real adapter onto the fake platform', { timeout: 30_000 }, async () => {
+  const composition = await bootWecom()
+  const { ctx, model, wecom } = composition
+  assert.ok(wecom)
+  try {
+    // 订阅回执后 bot 在线；推送一条群聊 @ 文本回调。
+    await waitFor(() => wecom.bot.selfId === 'aibot_demo', 15_000)
+    assert.equal(wecom.bot.selfId, 'aibot_demo')
+    wecom.platform.push({
+      cmd: 'aibot_msg_callback',
+      headers: { req_id: WECOM_REQ_ID },
+      body: {
+        msgid: 'msg_wecom_1', aibotid: 'aibot_demo', chattype: 'group', chatid: 'wrChat1',
+        from: { userid: 'u1' }, msgtype: 'text', text: { content: '@Demo助手 你好' },
+      },
+    })
+
+    // 路由建立每聊天会话（剥掉前导 @，mentions.self 置位）。
+    const record = await waitFor(() => ctx.im.sessions.get('conversation:wecom:aibot_demo|group:wrChat1'))
+    assert.equal(record.owner, 'yootun-im-router')
+    assert.equal(record.bindings[0]?.chat, 'wecom:aibot_demo|group:wrChat1')
+    // 飞书 fixture 的假消息也在同一 boot 里跑轮次；等包含企微聊天头的那个请求。
+    const wecomHeader = /<im-chat key="wecom:aibot_demo\|group:wrChat1" source="wecom" type="group" user="u1" \/>/u
+    await waitFor(() => model.requests.some((_, index) => wecomHeader.test(model.promptText(index))), 15_000)
+
+    // 渲染器经被动命令流式回复：同一 req_id、msgtype stream、最后一帧 finish=true。
+    await waitFor(() => wecomStreamFrames(wecom.platform).some(frame => frame.stream.finish === true), 15_000)
+    const frames = wecomStreamFrames(wecom.platform)
+    assert.ok(frames.length >= 2, `the stream published ${frames.length} frames`)
+    assert.ok(frames.every(frame => frame.reqId === WECOM_REQ_ID), 'every stream frame echoes the callback req_id')
+    assert.equal(frames[0]?.stream.finish, false)
+    assert.equal(frames.at(-1)?.stream.finish, true)
+    assert.equal(wecom.platform.sent('aibot_send_msg').length, 0, 'the reply stayed passive')
+  } finally {
+    await composition.close()
+  }
+})
+
+test('a wecom single-chat image decrypts into the delivery pipeline', { timeout: 30_000 }, async () => {
+  const composition = await bootWecom()
+  const { ctx, wecom } = composition
+  assert.ok(wecom)
+  try {
+    await waitFor(() => wecom.bot.selfId === 'aibot_demo', 15_000)
+    // 平台产密文 + per-URL aeskey；回调携带它们，解码登记，intake 经内部路由解密。
+    const media = wecom.platform.media(PNG_1X1)
+    wecom.platform.push({
+      cmd: 'aibot_msg_callback',
+      headers: { req_id: 'evt-wecom-img' },
+      body: {
+        msgid: 'msg_wecom_img', aibotid: 'aibot_demo', chattype: 'single',
+        from: { userid: 'u1' }, msgtype: 'image',
+        image: { url: media.url, aeskey: media.aeskey },
+      },
+    })
+
+    // 消息进入每聊天会话并被路由。
+    const record = await waitFor(() => ctx.im.sessions.get('conversation:wecom:aibot_demo|user:u1'))
+    assert.equal(record.owner, 'yootun-im-router')
+
+    // intake 下载密文、解密、嗅探 PNG 并经 attachments.saveImages 交付。
+    await waitFor(() => wecom.savedImages.length > 0, 15_000)
+    const saved = wecom.savedImages[0]!
+    assert.equal(saved.mediaType, 'image/png')
+    assert.deepEqual(Buffer.from(saved.data), PNG_1X1)
+
+    // 渲染器的被动流式回复同样走回调 req_id 并以 finish=true 收尾；等它落定，
+    // dispose 才不会把在途帧变成未处理的回执超时。
+    await waitFor(() => wecomStreamFrames(wecom.platform).some(frame => frame.reqId === 'evt-wecom-img' && frame.stream.finish === true), 15_000)
+    assert.ok(wecomStreamFrames(wecom.platform).every(frame => frame.reqId === 'evt-wecom-img'))
+  } finally {
+    await composition.close()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// bots 组合（工单 M3）：注册表行的动态挂载与规则提供者被路由消费。
+
+test('the registry bots row mounts its bot dynamically and the provider rules route it', { timeout: 30_000 }, async () => {
+  const platform = new FakeWecomPlatform()
+  const composition = await bootComposition(undefined, {
+    botId: 'aibot_demo',
+    platform,
+    credential: 'YOOTUN_IM_SECRET_WECOM_000000000000',
+    secret: 'wecom-secret-1',
+  })
+  const { ctx, model } = composition
+  try {
+    // 注册表里的 bot 被动态挂载（静态 im-wecom 行已停用：wecom bot 只有一个）。
+    const bot = await waitFor(() => ctx.bots.find(candidate => candidate.id === 'wecom:aibot_demo'), 15_000)
+    assert.ok(bot instanceof WecomBot)
+    assert.equal(ctx.bots.filter(candidate => candidate.id.startsWith('wecom:')).length, 1)
+    await waitFor(() => bot.status === Status.ONLINE ? true : undefined)
+    assert.equal(bot.selfId, 'aibot_demo')
+
+    // 推送一条群聊 @ 回调：规则提供者的规则（sources yootun-all）接纳它。
+    platform.push({
+      cmd: 'aibot_msg_callback',
+      headers: { req_id: 'evt-bots-1' },
+      body: {
+        msgid: 'msg_bots_1', aibotid: 'aibot_demo', chattype: 'group', chatid: 'wrChat1',
+        from: { userid: 'u1' }, msgtype: 'text', text: { content: '@RegistryBot 你好' },
+      },
+    })
+
+    // 路由建立每聊天会话：meta.ruleId 是提供者规则 id（bot:<botId>），
+    // composition 来自注册表（mock 模型可解析，轮次能跑完）。
+    const record = await waitFor(() => ctx.im.sessions.get('conversation:wecom:aibot_demo|group:wrChat1'), 15_000)
+    assert.equal(record.owner, 'yootun-im-router')
+    assert.equal(record.meta?.ruleId, 'bot:aibot_demo')
+    assert.equal(record.bindings[0]?.writable, true, 'the yootun-all source is writable')
+    const wecomHeader = /<im-chat key="wecom:aibot_demo\|group:wrChat1" source="yootun-all" type="group" user="u1" \/>/u
+    await waitFor(() => model.requests.some((_, index) => wecomHeader.test(model.promptText(index))), 15_000)
+
+    // 渲染器经被动流式回复到假平台（finish=true 终态），等它落定再收尾。
+    await waitFor(() => wecomStreamFrames(platform).some(frame => frame.stream.finish === true), 15_000)
+    assert.ok(wecomStreamFrames(platform).every(frame => frame.reqId === 'evt-bots-1'))
+  } finally {
+    await composition.close()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// 扫码接入组合（工单 M4）：setup 路由 → 状态机 → 假 http 脚本 → yootunImBots 落盘。
+
+/** The appId the scripted scan creates; the registry record and the provider rule carry it. */
+const SCAN_APP_ID = 'cli_scan_demo'
+
+/** The registry credential reference the scripted scan lands under. */
+const SCAN_REF = `YOOTUN_IM_SECRET_LARK_${createHash('sha256').update(SCAN_APP_ID).digest('hex').slice(0, 12)}`
+
+/** The structured response the route handlers write into. */
+interface CompositionResponse {
+  statusCode: number
+  body: string
+}
+
+/**
+ * One fake response collecting the JSON body the handler writes.
+ * @returns the response face.
+ */
+function compositionResponse(): CompositionResponse & { setHeader(name: string, value: string): void; end(body?: string): void } {
+  const chunks: string[] = []
+  return {
+    statusCode: 0,
+    setHeader: () => {},
+    end: (body?: string) => { if (body !== undefined) chunks.push(body) },
+    get body() { return chunks.join('') },
+  }
+}
+
+/**
+ * Call one registered route with a JSON body (or none for GET).
+ * @param handles - the setup boot handles.
+ * @param path - the registered route path.
+ * @param method - the HTTP method.
+ * @param body - the JSON body; omitted for GET.
+ * @returns the status code and body.
+ */
+async function callRoute(handles: SetupHandles, path: string, method: 'GET' | 'POST', body?: unknown): Promise<{ code: number; body: string }> {
+  const handler = handles.routes.get(path)
+  if (handler === undefined) throw new Error(`composition test: the route ${path} is not registered`)
+  const request = {
+    method,
+    socket: { remoteAddress: '127.0.0.1' },
+    headers: {} as Record<string, unknown>,
+    ...(method === 'POST'
+      ? { [Symbol.asyncIterator]: async function* () { yield JSON.stringify(body ?? {}) } }
+      : { [Symbol.asyncIterator]: async function* () {} }),
+  }
+  const res = compositionResponse()
+  await handler(request, res)
+  return { code: res.statusCode, body: res.body }
+}
+
+test('the feishu setup scan persists the binding through yootunImBots and the provider emits its rule', { timeout: 30_000 }, async () => {
+  const composition = await bootComposition(undefined, {}, {
+    begins: [{
+      status: 200,
+      body: {
+        verification_uri_complete: 'https://open.feishu.cn/page/launcher?device_code_hint=scan-demo',
+        device_code: 'dev-scan-1',
+        expires_in: 600,
+        interval: 1,
+      },
+    }],
+    polls: [
+      { status: 400, body: { error: 'authorization_pending' } },
+      { status: 200, body: { client_id: SCAN_APP_ID, client_secret: 'scan-secret-1', user_info: { open_id: 'ou_scan', tenant_brand: 'feishu' } } },
+    ],
+  })
+  const { ctx, setup, root } = composition
+  assert.ok(setup)
+  try {
+    // start 路由接受请求（快照从 starting 起步）；begin 完成后进入 qr_ready。
+    const started = await callRoute(setup, '/api/desktop/yootun/im/setup/start', 'POST', { platform: 'lark', mode: 'create' })
+    assert.equal(started.code, 200)
+    const startView = JSON.parse(started.body) as { schemaVersion: number; platforms: { id: string; modes: string[] }[]; attempt: { state: string } }
+    assert.equal(startView.schemaVersion, 1)
+    assert.deepEqual(startView.platforms, [{ id: 'lark', modes: ['create', 'repair'] }])
+    assert.ok(['starting', 'qr_ready'].includes(startView.attempt.state))
+    let readyView: { state: string; qrUrl: string } | undefined
+    const deadline = Date.now() + 10_000
+    while (readyView === undefined && Date.now() < deadline) {
+      const snapshot = await callRoute(setup, '/api/desktop/yootun/im/setup', 'GET')
+      const parsed = JSON.parse(snapshot.body) as { attempt: { state: string; qrUrl: string } | null }
+      if (parsed.attempt?.state === 'qr_ready') readyView = parsed.attempt
+      else await new Promise(resolve => setTimeout(resolve, 25))
+    }
+    assert.ok(readyView !== undefined, 'the attempt never reached qr_ready')
+    const qr = new URL(readyView.qrUrl)
+    assert.equal(qr.host, 'open.feishu.cn')
+    assert.equal(qr.searchParams.get('createOnly'), 'true')
+    assert.equal(qr.searchParams.get('tp'), 'sdk')
+    assert.ok((qr.searchParams.get('addons') ?? '').length > 0)
+    assert.equal(qr.searchParams.has('clientID'), false, 'the create attempt carries no clientID')
+
+    // 轮询脚本：400 authorization_pending 后成功；成功路径经 verify（假 http 应答）
+    // 取应用名作 label，再经 yootunImBots.upsert 落盘（注册表出现 lark 记录）。
+    const registryPath = join(root, 'yootun', 'im', 'bots.json')
+    await waitFor(() => {
+      try {
+        const registry = JSON.parse(readFileSync(registryPath, 'utf8')) as { bots: { platform: string; appId?: string }[] }
+        return registry.bots.some(bot => bot.platform === 'lark' && bot.appId === SCAN_APP_ID) ? true : undefined
+      } catch {
+        // 注册表尚未落盘（扫码流程进行中）：继续等。
+        return undefined
+      }
+    }, 20_000)
+
+    // 状态机终态：succeeded，快照不再携带二维码。
+    const snapshot = await callRoute(setup, '/api/desktop/yootun/im/setup', 'GET')
+    assert.equal(snapshot.code, 200)
+    const view = JSON.parse(snapshot.body) as { attempt: { state: string; qrUrl?: string } | null }
+    assert.equal(view.attempt?.state, 'succeeded')
+    assert.equal(view.attempt?.qrUrl, undefined)
+
+    // 凭据按引用名落在假 store；secret 不出现在注册表文件。
+    assert.equal(setup.credentials.get(SCAN_REF), 'scan-secret-1')
+    const registryRaw = readFileSync(registryPath, 'utf8')
+    assert.ok(!registryRaw.includes('scan-secret-1'), 'the registry file never carries the secret')
+
+    // 规则提供者多出该 bot 的规则（飞书适配器真实挂载不可测，断言到注册表与规则）。
+    const provider = ctx.get('yootunImRules')
+    assert.ok(provider !== undefined)
+    const rule = provider.list().find(candidate => candidate.id === `bot:${SCAN_APP_ID}`)
+    assert.ok(rule !== undefined)
+    assert.deepEqual(rule.sources, ['yootun-all'])
+    assert.equal(rule.output, 'yootun-card')
+
+    // 状态路由出现 lark 行（真实挂载因凭据不可解析记 fatal，不影响注册表面）。
+    const status = await callRoute(setup, '/api/desktop/yootun/im/status', 'GET')
+    assert.equal(status.code, 200)
+    const statusView = JSON.parse(status.body) as { bots: { platform: string; principal: string; label: string }[] }
+    const larkRow = statusView.bots.find(bot => bot.platform === 'lark')
+    assert.ok(larkRow !== undefined)
+    assert.equal(larkRow.principal, SCAN_APP_ID)
+    assert.equal(larkRow.label, 'Scripted App')
+  } finally {
+    await composition.close()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// 审批卡桥接（真机联调修复轮 5）：探针工具的审批请求经桥接在会话的可写主绑定
+// 聊天里出卡（两个按钮带同一 id 与 data），点击经假平台真实 core 派发
+// （interaction/button → im 宿主重发 im/button → 桥接收场）：放行则探针工具
+// 返回、轮次继续到回答卡终态；拒绝则探针工具按失败收场、轮次同样继续。两种
+// 收场都把审批卡就地改为不带按钮的终态文本。
+
+/** The `[button id=…]`-marked stream.open of the approval card, once published. */
+function approvalOpen(composition: Composition): { text: string; id: string } | undefined {
+  for (const operation of composition.fake.calls('stream.open')) {
+    const text = composition.fake.payloadText(operation.payload)
+    const id = /\[button id=([0-9a-f-]{36}) data=allow theme=success\]/u.exec(text)?.[1]
+    if (id !== undefined) return { text, id }
+  }
+  return undefined
+}
+
+/** Dispatch one approval-card click through the real core path of the fake platform. */
+function clickApproval(composition: Composition, id: string, data: 'allow' | 'reject'): void {
+  composition.fake.dispatch(composition.fake.session({
+    type: 'interaction/button',
+    id: `evt-approval-${data}`,
+    timestamp: 3000,
+    button: {
+      bot: composition.fake,
+      id,
+      data,
+      referrer: {},
+      time: 3000,
+      user: { id: 'user-1', name: 'User' },
+      chat: { id: 'chat-1', type: 'group' },
+    },
+  }))
+}
+
+/** The settled approval card (`stream.close` carrying the verdict line), once published. */
+function approvalSettled(composition: Composition, verdict: RegExp): string | undefined {
+  for (const operation of composition.fake.calls('stream.close')) {
+    const text = composition.fake.payloadText(operation.payload)
+    if (verdict.test(text)) return text
+  }
+  return undefined
+}
+
+test('a probe tool ask publishes an approval card and an approving click continues the turn', { timeout: 30_000 }, async () => {
+  const composition = await bootComposition(undefined, undefined, undefined, { probeTool: true })
+  const { model, fake } = composition
+  try {
+    // 轮次起跑：模型第一个请求调用探针工具，工具在审批缝上挂起；桥接发卡。
+    // 工具行显示描述首句的展示名，标题条为警示橙，拒绝按钮是灰色次要操作。
+    await waitFor(() => model.requests.length > 0)
+    const open = await waitFor(() => approvalOpen(composition))
+    assert.match(open.text, /工具：Composition-test probe/u)
+    assert.match(open.text, /\[title theme=warning\]⚠️ 操作需要批准/u)
+    assert.match(open.text, /组合测试探针：需要批准才能继续/u)
+    assert.equal((open.text.match(/\[button id=/gu) ?? []).length, 2)
+    assert.match(open.text, /\[button id=[0-9a-f-]{36} data=reject theme=default\]拒绝/u)
+
+    clickApproval(composition, open.id, 'allow')
+
+    // 工具放行、轮次继续：第二个模型请求带探针结果，回答卡照常闭合。
+    await waitFor(() => model.requests.length >= 2)
+    assert.match(model.promptText(1), /probe approved/u)
+    await waitFor(() => fake.calls('stream.close').some(operation => /ack/u.test(fake.payloadText(operation.payload))))
+    // 审批卡就地落终态：绿色标题条、操作人姓名、操作行带工具展示名，不再含按钮。
+    const settled = await waitFor(() => approvalSettled(composition, /已批准/u))
+    assert.match(settled ?? '', /\[title theme=success\]✅ 已批准 · User/u)
+    assert.match(settled ?? '', /操作：Composition-test probe/u)
+    assert.doesNotMatch(settled ?? '', /yootun_probe_needs_approval/u)
+    assert.doesNotMatch(settled ?? '', /\[button/u)
+  } finally {
+    await composition.close()
+  }
+})
+
+test('a rejecting click fails the probe tool and the turn still completes', { timeout: 30_000 }, async () => {
+  const composition = await bootComposition(undefined, undefined, undefined, { probeTool: true })
+  const { model, fake } = composition
+  try {
+    await waitFor(() => model.requests.length > 0)
+    const open = await waitFor(() => approvalOpen(composition))
+
+    clickApproval(composition, open.id, 'reject')
+
+    // 工具按拒绝收场（失败结果回灌模型），轮次继续到回答卡终态。
+    await waitFor(() => model.requests.length >= 2)
+    assert.match(model.promptText(1), /probe rejected/u)
+    await waitFor(() => fake.calls('stream.close').some(operation => /ack/u.test(fake.payloadText(operation.payload))))
+    const settled = await waitFor(() => approvalSettled(composition, /已拒绝/u))
+    assert.match(settled ?? '', /\[title theme=danger\]❌ 已拒绝 · User/u)
+    assert.match(settled ?? '', /操作：Composition-test probe/u)
+    assert.doesNotMatch(settled ?? '', /\[button/u)
+  } finally {
+    await composition.close()
+  }
+})

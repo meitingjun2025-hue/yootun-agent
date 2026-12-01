@@ -1,0 +1,14 @@
+{
+  "cmd": "aibot_event_callback",
+  "headers": { "req_id": "req-feedback" },
+  "body": {
+    "msgid": "evt_feedback",
+    "aibotid": "aibot_demo",
+    "chattype": "single",
+    "from": { "userid": "zhang_san" },
+    "event": {
+      "eventtype": "feedback_event",
+      "feedback_event": { "msgid": "msg_text_single", "type": "like" }
+    }
+  }
+}

@@ -1,0 +1,19 @@
+[
+  {
+    "msgtype": "template_card",
+    "template_card": {
+      "card_type": "button_interaction",
+      "main_title": {
+        "title": ""
+      },
+      "button_list": [
+        {
+          "key": "btn-danger",
+          "text": "Delete everything",
+          "style": 3
+        }
+      ],
+      "task_id": "<task_id>"
+    }
+  }
+]

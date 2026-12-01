@@ -1,0 +1,59 @@
+[
+  {
+    "type": "message",
+    "id": "msg_voice",
+    "timestamp": 1764400002000,
+    "message": {
+      "id": "msg_voice",
+      "chat": {
+        "id": "user:zhang_san",
+        "type": "direct"
+      },
+      "sender": {
+        "id": "zhang_san"
+      },
+      "content": {
+        "type": "message",
+        "attrs": {},
+        "children": [
+          {
+            "type": "text",
+            "attrs": {
+              "content": "[语音] 帮我看看这个报表"
+            },
+            "children": []
+          }
+        ]
+      },
+      "mentions": {
+        "self": false,
+        "all": false,
+        "users": []
+      },
+      "time": 1764400002000,
+      "referrer": {
+        "v": 1,
+        "kind": "message",
+        "reqId": "req-voice",
+        "chatType": "single",
+        "chatId": "zhang_san",
+        "userid": "zhang_san",
+        "msgid": "msg_voice",
+        "at": 1764400000000
+      },
+      "raw": {
+        "msgid": "msg_voice",
+        "aibotid": "aibot_demo",
+        "chattype": "single",
+        "from": {
+          "userid": "zhang_san"
+        },
+        "msgtype": "voice",
+        "voice": {
+          "content": "帮我看看这个报表"
+        },
+        "create_time": 1764400002
+      }
+    }
+  }
+]

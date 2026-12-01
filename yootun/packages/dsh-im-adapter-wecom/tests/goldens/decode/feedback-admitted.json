@@ -1,0 +1,16 @@
+[
+  {
+    "type": "reaction-added",
+    "id": "msg_text_single",
+    "timestamp": 1764400000000,
+    "reaction": {
+      "message": {
+        "id": "msg_text_single"
+      },
+      "emoji": "like",
+      "user": {
+        "id": "zhang_san"
+      }
+    }
+  }
+]
