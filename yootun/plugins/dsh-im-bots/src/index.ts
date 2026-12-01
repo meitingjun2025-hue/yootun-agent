@@ -478,7 +478,7 @@ export function apply(ctx: Context, config: Config): void {
           target.composition = request.composition ?? target.composition
           committedId = target.id
         }))
-      revision += 1
+        revision += 1
       } catch (error: unknown) {
         // 注册表写失败回滚凭据：新增（或换引用）的 unset，更新的写回旧值。
         if (request.secret !== undefined) {

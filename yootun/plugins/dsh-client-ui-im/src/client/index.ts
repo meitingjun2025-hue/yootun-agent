@@ -37,10 +37,16 @@ export function apply(ctx: ClientContext): void {
   const t = ctx.locale.bind(NS)
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'yootun-ui-im: dictionaries')
   // 平台名与指引按平台 id 推导词条（动态键，取未定域的 bind 形态）；目录外
-  // 平台回落原始 id / 空指引。
+  // 平台回落原始 id / 空指引（缺失键返回键本身，即以此判别）。
   const raw: Translate = ctx.locale.bind(NS as string)
-  const platformName = (id: string): string => raw(`platform.${id}`)
-  const platformHint = (id: string): string => raw(`platform.${id}.hint`)
+  const platformName = (id: string): string => {
+    const specific = raw(`platform.${id}`)
+    return specific === `platform.${id}` ? id : specific
+  }
+  const platformHint = (id: string): string => {
+    const specific = raw(`platform.${id}.hint`)
+    return specific === `platform.${id}.hint` ? '' : specific
+  }
   // 手动接入标题与按钮文案按 `manualTitle.<id>` / `manualButton.<id>` 推导；
   // 词典未收录该平台时回落 `prefix` 通用词条（缺失键返回键本身，即以此判别）。
   const platformWord = (id: string, prefix: 'manualTitle' | 'manualButton'): string => {

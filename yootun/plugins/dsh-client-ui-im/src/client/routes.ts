@@ -129,9 +129,10 @@ export function parseImStatus(value: unknown): ImStatusView | undefined {
 const COMPOSITION_OVERRIDE_KEYS = ['agentPreset', 'provider', 'model', 'cwd'] as const
 
 /**
- * Whether one unknown value is a usable composition-override row (a plain
- * object whose known keys carry non-empty strings; unknown keys drop the row
- * as unusable — the server never sends them).
+ * Whether one unknown value is a usable composition-override row: a plain
+ * object whose known keys carry non-empty strings. Unknown keys are ignored
+ * (forward compatibility); a known key with a non-string or empty value
+ * rejects the row.
  * @param value - the unknown value.
  * @returns the narrowed row, or `undefined` when unusable.
  */
