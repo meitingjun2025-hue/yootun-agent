@@ -48,8 +48,10 @@ const CATALOG = {
   ],
 }
 
-/** 受控状态轮询器替身。 */
-function pollerOf(view: ImStatusView | undefined): ImStatusPoller {
+/** 受控状态轮询器替身（带用例内推送扩展面）。 */
+type TestPoller = ImStatusPoller & { publish(next: { ready: boolean; view: ImStatusView | undefined }): void }
+
+function pollerOf(view: ImStatusView | undefined): TestPoller {
   let snapshot = { ready: true, view }
   const observers = new Set<() => void>()
   return {
@@ -64,7 +66,9 @@ function pollerOf(view: ImStatusView | undefined): ImStatusPoller {
   }
 }
 
-function setupPollerOf(view: ImSetupView | undefined): ImSetupPoller {
+type TestSetupPoller = ImSetupPoller & { publish(next: { ready: boolean; view: ImSetupView | undefined }): void }
+
+function setupPollerOf(view: ImSetupView | undefined): TestSetupPoller {
   let snapshot = { ready: true, view }
   const observers = new Set<() => void>()
   return {
@@ -75,8 +79,14 @@ function setupPollerOf(view: ImSetupView | undefined): ImSetupPoller {
     getSnapshot: () => snapshot,
     refresh: () => {},
     dispose: () => { observers.clear() },
-    publish(next) { snapshot = { ready: true, view: next }; for (const observer of [...observers]) observer() },
+    publish(next: { ready: boolean; view: ImSetupView | undefined }) { snapshot = next; for (const observer of [...observers]) observer() },
   }
+}
+
+/** 一行去掉 composition 覆写的机器人行（exactOptionalPropertyTypes 下不能用显式 undefined）。 */
+function withoutComposition(bot: ImStatusView['bots'][number]): ImStatusView['bots'][number] {
+  const { composition: _composition, ...rest } = bot
+  return rest
 }
 
 function sectionProps(overrides: Partial<ImSectionProps> = {}): ImSectionProps {
@@ -158,7 +168,7 @@ describe('常用配置显示', () => {
   })
 
   it('服务端无 workspaceDir 且无覆写时不渲染工作区行；模型行只显示「跟随 DSH 默认」', async () => {
-    const view: ImStatusView = { ...STATUS_VIEW, workspaceDir: undefined, bots: [{ ...STATUS_VIEW.bots[0]!, composition: undefined }] }
+    const view: ImStatusView = { ...STATUS_VIEW, bots: [withoutComposition(STATUS_VIEW.bots[0]!)] }
     act(() => { root.render(<ImSection {...sectionProps({ createStatus: () => pollerOf(view) })} />) })
     await act(async () => {})
     const rows = [...container.querySelectorAll('button')].filter(node => node.className.includes('configRow') || node.textContent === 'configWorkspace')
@@ -167,7 +177,7 @@ describe('常用配置显示', () => {
   })
 
   it('模型目录读不到：跟随行只显示「跟随 DSH 默认」；展开显示不可用提示', async () => {
-    const view: ImStatusView = { ...STATUS_VIEW, bots: [{ ...STATUS_VIEW.bots[0]!, composition: undefined }] }
+    const view: ImStatusView = { ...STATUS_VIEW, bots: [withoutComposition(STATUS_VIEW.bots[0]!)] }
     act(() => { root.render(<ImSection {...sectionProps({ createStatus: () => pollerOf(view), modelCatalog: vi.fn(async () => undefined) })} />) })
     await act(async () => {})
     expect(container.textContent).toContain('configFollowDefault')

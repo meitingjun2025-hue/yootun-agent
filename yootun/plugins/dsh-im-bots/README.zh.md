@@ -13,7 +13,7 @@ kind: "package-reference"
 
 ## 当前阶段
 
-M3（M4 增补进程内服务与 `principal` 投影）：注册表、凭据编排、动态挂载、规则提供者、进程内写面 `yootunImBots` 与状态/绑定路由全部实现，由 `tests/registry.test.ts` 与 `tests/bots.test.ts` 覆盖（真实 agent 栈 + 假平台上的企微适配器 + 假 credentials 服务）。
+M3（M4 增补进程内服务与 `principal` 投影；2026-12-01 增补跟随 DSH 默认模型与状态路由增量）：注册表、凭据编排、动态挂载、规则提供者（无 `model` 覆写的记录跟随 `agentDefaultModel` 服务的当前选择）、进程内写面 `yootunImBots` 与状态/绑定路由（现携带 `revision`、`workspaceDir` 与逐 bot `composition` 覆写）全部实现，由 `tests/registry.test.ts` 与 `tests/bots.test.ts` 覆盖（真实 agent 栈 + 假平台上的企微适配器 + 假 credentials 服务）。
 
 ## 注册表文件
 
@@ -42,7 +42,7 @@ M3（M4 增补进程内服务与 `principal` 投影）：注册表、凭据编�
 | `platform` | 适配器目录表（`src/catalog.ts`）的键——该文件是业务插件里唯一出现适配器与平台名的地方。 |
 | `appId` / `botId` | 平台主键——飞书带 `appId`，企微带 `botId`（按目录条目的 `fields`）。 |
 | `secretRef` | `credentialRef('YOOTUN_IM_SECRET_' + platform.toUpperCase() + '_' + sha256(主键).hex 前 12 位)`。secret 本体只存凭据库。 |
-| `composition` | 覆盖插件配置（见「配置」节）给出的可部署默认值；每个字段都可覆盖，缺省字段保持配置的默认值。 |
+| `composition` | 覆盖插件配置（见「配置」节）给出的可部署默认值；每个字段都可覆盖，缺省字段保持配置的默认值——无 `model` 覆写的记录其模型读 DSH 默认模型选择（见「规则提供者」节）。 |
 
 `$DSH_HOME/yootun/im/state.json`（同目录、同写队列）按 bot id 落盘告警：
 
@@ -58,11 +58,11 @@ bot 进入 displaced / fatal 时写入，离开时移除（恢复、禁用、删
 
 | 路由 | 方法 | 请求 | 响应 |
 |---|---|---|---|
-| `/api/desktop/yootun/im/status` | GET | 空体 | `{ schemaVersion: 1, platforms: [{ id, fields: [{ key, secret }] }], bots: [{ id, platform, label, principal, enabled, state, reason?, lastErrorAt? }] }`——`platforms` 是目录的 UI 投影；`principal` 是绑定的平台主键（`appId` / `botId`，缺主键的记录回落记录 id），设置页据此构造补权限扫码目标；`state ∈ online | connecting | offline | displaced | fatal`。 |
+| `/api/desktop/yootun/im/status` | GET | 空体 | `{ schemaVersion: 1, revision?, workspaceDir?, platforms: [{ id, fields: [{ key, secret }] }], bots: [{ id, platform, label, principal, enabled, state, reason?, lastErrorAt?, composition? }] }`——`platforms` 是目录的 UI 投影；`principal` 是绑定的平台主键（`appId` / `botId`，缺主键的记录回落记录 id），设置页据此构造补权限扫码目标；`state ∈ online | connecting | offline | displaced | fatal`；`revision` 是注册表提交的进程内单调计数（只用于断言新鲜度，不落盘）；`workspaceDir` 是部署生效的默认工作目录（客户端无从得知 `$DSH_HOME`）；`composition` 是记录覆写的原样回传，无覆写省略。 |
 | `/api/desktop/yootun/im/bots` | POST | `{ id?, platform, appId \| botId, secret?, label?, enabled?, composition? }` | 200 `{ status: 'ok', bot: { id } }`；400 `invalid_request`；500 `internal_error` |
 | `/api/desktop/yootun/im/bots/delete` | POST | `{ id }` | 200 `{ status: 'ok' }`（id 不存在按幂等成功） |
 
-upsert 语义：带 `id` 按 id 匹配，否则按平台 + 主键（重绑同一应用就地更新）。校验要求平台主键字段为非空字符串，拒绝未知平台，拒绝主键已绑定到其他 id 的请求，拒绝不带新 secret 的换主键更新（提交会落一个永不解析的 `secretRef`）。secret 创建必填、更新可选（缺省保留已存凭据）。`composition` 只收四个已知键、每键非空字符串；更新缺省保留已存覆写。`label` 缺省取主键值，`enabled` 缺省 `true`。「预检 → 凭据 → 注册表提交 → 换引用解绑」整段持一条写串行链——同一主键的并发 upsert 不可能都过预检或互相覆盖凭据——注册表草稿内的主键唯一不变量把绕过预检到达提交的写入收敛为显式拒绝。写序：先凭据、注册表提交其次（注册表写失败回滚刚写的凭据——新引用 unset、更新写回旧值），挂载重载最后、在出链之后。主键变更在提交成功后解绑旧引用。upsert / delete 的内部故障记日志（bot id、平台、主键）；凭据服务的错误只记错误名，错误原文不入日志。删除先解绑凭据（失败保留记录并回 500），再提交注册表移除、卸载并清除告警落盘。
+upsert 语义：带 `id` 按 id 匹配，否则按平台 + 主键（重绑同一应用就地更新）。校验要求平台主键字段为非空字符串，拒绝未知平台，拒绝主键已绑定到其他 id 的请求，拒绝不带新 secret 的换主键更新（提交会落一个永不解析的 `secretRef`）。secret 创建必填、更新可选（缺省保留已存凭据）。`composition` 只收四个已知键、每键非空字符串，且更新不需要 secret：只改组合的更新（常用配置保存）省略 `secret`、保留已存凭据；携带的 `composition` 整体替换已存覆写集——`{}` 清空全部覆写，常用配置保存必须回传该行当前 `label` 与 `enabled`（缺省分别落主键值与 `true`）。`label` 缺省取主键值，`enabled` 缺省 `true`。「预检 → 凭据 → 注册表提交 → 换引用解绑」整段持一条写串行链——同一主键的并发 upsert 不可能都过预检或互相覆盖凭据——注册表草稿内的主键唯一不变量把绕过预检到达提交的写入收敛为显式拒绝。写序：先凭据、注册表提交其次（注册表写失败回滚刚写的凭据——新引用 unset、更新写回旧值），挂载重载最后、在出链之后。主键变更在提交成功后解绑旧引用。upsert / delete 的内部故障记日志（bot id、平台、主键）；凭据服务的错误只记错误名，错误原文不入日志。删除先解绑凭据（失败保留记录并回 500），再提交注册表移除、卸载并清除告警落盘。
 
 ## 进程内服务
 
@@ -78,7 +78,9 @@ groupPolicy: 'mention', composition: <registry overrides over the deployable def
 output: 'yootun-card', delivery: 'steer', sessionKey: 'conversation'
 ```
 
-禁用的 bot 不出规则；清单每条消息现读，绑定变更下一条消息即生效，无需重载。
+组合按消息现读解析：记录覆写合并部署默认值，记录无 `model` 覆写时 `provider` / `model` 缺省来自 `agentDefaultModel` 服务（`ctx.get('agentDefaultModel')?.currentSelection()`）而非配置——有 `model` 覆写的记录对其缺失的 `provider` 保留配置缺省，服务缺席的部署回落配置值。清单每条消息现读，绑定变更下一条消息即生效，无需重载。
+
+托管会话的组合在会话创建时固定：路由每条消息现读规则，但 `sessions.ensure` 幂等——组合或常用配置的变更对之后创建的会话生效，既有会话保持创建时的组合（其聊天保持该会话，直到 `/new` 重置）。
 
 ## 配置
 
@@ -87,8 +89,8 @@ output: 'yootun-card', delivery: 'steer', sessionKey: 'conversation'
 | 字段 | 默认值 | 说明 |
 |---|---|---|
 | `defaultAgentPreset` | `standard` | 托管会话组合的默认 agent preset。 |
-| `defaultProvider` | `yootun` | 默认模型提供方。 |
-| `defaultModel` | `deepseek-v4-flash` | 默认模型 id。 |
+| `defaultProvider` | `yootun` | 默认模型提供方；自跟随 DSH 默认模型起，它是 `agentDefaultModel` 服务缺席时无 `model` 覆写记录的回落值，也是有 `model` 覆写而无 `provider` 覆写记录的 provider 缺省。 |
+| `defaultModel` | `deepseek-v4-flash` | 默认模型 id；与 `defaultProvider` 同为回落值——`agentDefaultModel` 服务在场时，无 `model` 覆写的记录从该服务读模型。 |
 | `defaultCwd` | 未设置 | 托管会话的默认工作目录。未设置时按调用解析为 `$DSH_HOME/yootun/im/workspace`（插件加载期创建，mode 0700）；设置后目录由部署自负——缺失时托管会话创建失败，路由失败回复带原因。 |
 | `denyTools` | `[ask_user_question]` | 托管会话不可见的全局工具（组合的 `restrict.deny`）：聊天里没有用户问答的应答者，`ask_user_question` 会让轮次卡在占位卡直到 `/stop`；空 = 保留 preset 的全部工具。注册表覆写不能改写本项。 |
 
@@ -103,4 +105,4 @@ pnpm --filter @yootun/dsh-im-bots test
 
 ## 所属工单
 
-由[飞书 + 企业微信接入阶段工单](../../docs/1130/features/im-feishu-wecom-work-orders.md)跟踪。
+由[飞书 + 企业微信接入阶段工单](../../docs/1130/features/im-feishu-wecom-work-orders.md)与 [2026-12-01 设置页实施单](../../docs/1201/features/im-settings-ui.md)跟踪。

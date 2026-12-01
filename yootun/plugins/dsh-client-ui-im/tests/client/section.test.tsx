@@ -15,6 +15,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { ImSection, type ImSectionProps } from '../../src/client/section.tsx'
 import { botStatusPresentation, maskPrincipal, remainingCopy } from '../../src/client/status.ts'
+import type { ImSetupPoller, ImStatusPoller } from '../../src/client/status.ts'
 import type { BindingInput, ImSetupView, ImStatusView, VerifyAnswerView } from '../../src/client/routes.ts'
 import type { ImLocaleKey } from '../../src/client/locales.ts'
 

@@ -13,7 +13,7 @@ English | [中文](README.zh.md)
 
 ## Status
 
-Milestone M3: the registry, credential orchestration, dynamic mounts, the rule provider and the status/binding routes are implemented and covered by `tests/registry.test.ts` and `tests/bots.test.ts` (a real agent stack with the WeCom adapter on a fake platform and a fake credential store).
+Milestone M3, extended by the DSH default-model follow-up and the 2026-12-01 settings-page work: the registry, credential orchestration, dynamic mounts, the rule provider (now following the `agentDefaultModel` selection for records without a `model` override), the status/binding routes (now carrying `revision`, `workspaceDir` and the per-bot `composition` overrides) are implemented and covered by `tests/registry.test.ts` and `tests/bots.test.ts` (a real agent stack with the WeCom adapter on a fake platform and a fake credential store).
 
 ## Registry file
 
@@ -42,7 +42,7 @@ Milestone M3: the registry, credential orchestration, dynamic mounts, the rule p
 | `platform` | A key of the adapter catalog (`src/catalog.ts`), the only file that names adapters and platforms. |
 | `appId` / `botId` | The platform principal — Feishu carries `appId`, WeCom carries `botId` (per the catalog entry's `fields`). |
 | `secretRef` | `credentialRef('YOOTUN_IM_SECRET_' + platform.toUpperCase() + '_' + sha256(principal).hex.slice(0, 12))`. The secret itself lives only in the credential store. |
-| `composition` | Overrides merged over the deployable defaults from the plugin config (see Configuration); every field may be overridden, absent fields keep the configured default. |
+| `composition` | Overrides merged over the deployable defaults from the plugin config (see Configuration); every field may be overridden, absent fields keep the configured default — and a record without a `model` override reads its model from the DSH default-model selection (see Rule provider). |
 
 `$DSH_HOME/yootun/im/state.json` (same directory, same write queue) latches alarms per bot id:
 
@@ -58,11 +58,11 @@ Same-origin routes, registered while `webServer` is available (the same trust de
 
 | Route | Method | Request | Response |
 |---|---|---|---|
-| `/api/desktop/yootun/im/status` | GET | Empty body | `{ schemaVersion: 1, platforms: [{ id, fields: [{ key, secret }] }], bots: [{ id, platform, label, principal, enabled, state, reason?, lastErrorAt? }] }` — `platforms` is the catalog's UI projection; `principal` is the binding's platform principal (`appId` / `botId`, falling back to the record id), the settings page builds a repair scan target from it; `state ∈ online | connecting | offline | displaced | fatal`. |
+| `/api/desktop/yootun/im/status` | GET | Empty body | `{ schemaVersion: 1, revision?, workspaceDir?, platforms: [{ id, fields: [{ key, secret }] }], bots: [{ id, platform, label, principal, enabled, state, reason?, lastErrorAt?, composition? }] }` — `platforms` is the catalog's UI projection; `principal` is the binding's platform principal (`appId` / `botId`, falling back to the record id), the settings page builds a repair scan target from it; `state ∈ online | connecting | offline | displaced | fatal`; `revision` is the in-process monotonic count of registry commits (freshness assertions only, never persisted); `workspaceDir` is the deployment's effective default working directory (the client cannot see `$DSH_HOME`); `composition` is the record's override set verbatim, omitted when the record carries none. |
 | `/api/desktop/yootun/im/bots` | POST | `{ id?, platform, appId \| botId, secret?, label?, enabled?, composition? }` | 200 `{ status: 'ok', bot: { id } }`; 400 `invalid_request`; 500 `internal_error` |
 | `/api/desktop/yootun/im/bots/delete` | POST | `{ id }` | 200 `{ status: 'ok' }` (absent id is a no-op success) |
 
-Upsert semantics: the record is matched by `id` when given, otherwise by platform + principal (re-binding the same application updates in place). Validation requires the platform's principal field as a non-empty string, rejects an unknown platform, rejects a principal already bound to another id, and rejects changing a record's principal without a new secret (the commit would leave a `secretRef` that never resolves). The secret is required on create and optional on update (absent keeps the stored credential). `composition` accepts the four known keys, each a non-empty string; absent on update keeps the stored overrides. `label` defaults to the principal value and `enabled` to `true`. The precheck, the credential writes, the registry commit and the replaced-reference unset hold one write serial chain — concurrent upserts of one principal cannot both pass the precheck or overwrite each other's credential — and a duplicate-principal invariant inside the registry draft rejects anything that reaches the commit past the precheck. The write order is credentials first, registry commit second (a registry failure rolls the just-written credential back — unset for a new reference, the previous value restored for an update), the mount reload last, after the chain is released. A changed principal unsets the previous reference after the commit. Internal failures of an upsert or delete are logged with the bot id, platform and principal; credential-service errors are logged by error name only, never with the error text. Delete unsets the credential first (a failure keeps the record and answers 500), then commits the registry removal, unmounts and clears the latched alarm.
+Upsert semantics: the record is matched by `id` when given, otherwise by platform + principal (re-binding the same application updates in place). Validation requires the platform's principal field as a non-empty string, rejects an unknown platform, rejects a principal already bound to another id, and rejects changing a record's principal without a new secret (the commit would leave a `secretRef` that never resolves). The secret is required on create and optional on update (absent keeps the stored credential). `composition` accepts the four known keys, each a non-empty string, and never needs a secret: an update that changes only the composition (a preference save) omits `secret` and keeps the stored credential; the body replaces the stored set wholesale, so `{}` clears every override, and a preference save must ride the row's current `label` and `enabled` (their absences default to the principal value and `true`). `label` defaults to the principal value and `enabled` to `true`. The precheck, the credential writes, the registry commit and the replaced-reference unset hold one write serial chain — concurrent upserts of one principal cannot both pass the precheck or overwrite each other's credential — and a duplicate-principal invariant inside the registry draft rejects anything that reaches the commit past the precheck. The write order is credentials first, registry commit second (a registry failure rolls the just-written credential back — unset for a new reference, the previous value restored for an update), the mount reload last, after the chain is released. A changed principal unsets the previous reference after the commit. Internal failures of an upsert or delete are logged with the bot id, platform and principal; credential-service errors are logged by error name only, never with the error text. Delete unsets the credential first (a failure keeps the record and answers 500), then commits the registry removal, unmounts and clears the latched alarm.
 
 ## In-process service
 
@@ -78,7 +78,9 @@ groupPolicy: 'mention', composition: <registry overrides over the deployable def
 output: 'yootun-card', delivery: 'steer', sessionKey: 'conversation'
 ```
 
-Disabled bots contribute nothing; the list is read per message, so a binding change reaches the next message without a reload.
+The composition is resolved per message: the record's overrides merge over the deployable defaults, and when the record carries no `model` override the `provider` / `model` defaults come from the `agentDefaultModel` service (`ctx.get('agentDefaultModel')?.currentSelection()`) instead of the config — a record that overrides `model` keeps the config provider default for its absent `provider`, and a deployment without the service falls back to the config values. The list is read per message, so a binding change reaches the next message without a reload.
+
+A hosted session's composition is fixed at its creation: the router resolves the rule per message but `sessions.ensure` is idempotent, so a composition or preference change takes effect for sessions created afterwards — an existing conversation keeps the composition it was created with (its chat keeps the session until `/new` resets it).
 
 ## Configuration
 
@@ -87,8 +89,8 @@ The config carries the deployable composition defaults a record's overrides merg
 | Field | Default | Description |
 |---|---|---|
 | `defaultAgentPreset` | `standard` | Default agent preset of a hosted session composition. |
-| `defaultProvider` | `yootun` | Default model provider route. |
-| `defaultModel` | `deepseek-v4-flash` | Default model id. |
+| `defaultProvider` | `yootun` | Default model provider route; since the DSH default-model follow-up this is the fallback for records without a `model` override when the `agentDefaultModel` service is absent, and for records that override `model` without `provider`. |
+| `defaultModel` | `deepseek-v4-flash` | Default model id; same fallback role as `defaultProvider` — a record without a `model` override reads the model from the `agentDefaultModel` service when it is mounted. |
 | `defaultCwd` | unset | Default working directory of hosted sessions. Unset, it resolves per call to `$DSH_HOME/yootun/im/workspace`, which the plugin creates at load (mode 0700); set, the deployment owns the directory — a missing one fails the hosted session's creation and the routing failure reply carries the reason. |
 | `denyTools` | `[ask_user_question]` | Global tools withdrawn from every hosted session (the composition's `restrict.deny`): a chat has no answerer for user questions, so `ask_user_question` parks the turn on the placeholder card until `/stop`; empty keeps every tool of the preset. Registry overrides cannot change this field. |
 
@@ -103,4 +105,4 @@ pnpm --filter @yootun/dsh-im-bots test
 
 ## Work order
 
-Tracked by the [Feishu + WeCom integration work orders](../../docs/1130/features/im-feishu-wecom-work-orders.md).
+Tracked by the [Feishu + WeCom integration work orders](../../docs/1130/features/im-feishu-wecom-work-orders.md) and the [2026-12-01 settings-page implementation note](../../docs/1201/features/im-settings-ui.md).

@@ -322,15 +322,15 @@ test('config defaults fill rule compositions and registry overrides still win', 
 })
 
 test('rule compositions follow the agentDefaultModel selection when the record has no model override', async () => {
-  const overRef = String(secretRefOf('wecom', 'aibot_over'))
-  const providerOnlyRef = String(secretRefOf('wecom', 'aibot_prov'))
+  const overRef = secretRefOf('wecom', 'aibot_over')
+  const providerOnlyRef = secretRefOf('wecom', 'aibot_prov')
   const harness = await boot({
     records: [
       { botId: 'aibot_demo' },
       { id: 'bot-w3', platform: 'wecom', botId: 'aibot_over', secretRef: overRef, label: 'Over', enabled: true, composition: { model: 'registry-model' } },
       { id: 'bot-w4', platform: 'wecom', botId: 'aibot_prov', secretRef: providerOnlyRef, label: 'Prov', enabled: true, composition: { provider: 'only-provider' } },
     ],
-    secrets: { [REF]: 'wecom-secret-1', [overRef]: 'wecom-secret-over', [providerOnlyRef]: 'wecom-secret-prov' },
+    secrets: { [REF]: 'wecom-secret-1', [String(overRef)]: 'wecom-secret-over', [String(providerOnlyRef)]: 'wecom-secret-prov' },
     config: { defaultModel: 'mock-large', defaultProvider: 'config-provider' },
     defaultModelSelection: { provider: 'dsh-default', model: 'dsh-model' },
   })
@@ -356,13 +356,13 @@ test('rule compositions follow the agentDefaultModel selection when the record h
 })
 
 test('the status route carries the overrides verbatim, the workspaceDir and omits empty overrides', async () => {
-  const overRef = String(secretRefOf('wecom', 'aibot_over'))
+  const overRef = secretRefOf('wecom', 'aibot_over')
   const harness = await boot({
     records: [
       { botId: 'aibot_demo' },
       { id: 'bot-w3', platform: 'wecom', botId: 'aibot_over', secretRef: overRef, label: 'Over', enabled: true, composition: { provider: 'openai', model: 'gpt-x', cwd: '/opt/over' } },
     ],
-    secrets: { [REF]: 'wecom-secret-1', [overRef]: 'wecom-secret-over' },
+    secrets: { [REF]: 'wecom-secret-1', [String(overRef)]: 'wecom-secret-over' },
     config: { defaultCwd: '/opt/deploy-cwd' },
   })
   try {
@@ -413,7 +413,7 @@ test('updating the composition needs no secret and {} clears every override', as
 test('a schemaVersion-1 registry record without composition loads, mounts and keeps the fallback defaults', async () => {
   // 旧注册表（飞书扫码绑定记录，无 composition）：加载、挂载、规则缺省回落、
   // 状态行不带 composition 键——新版本下旧行为全部保留。
-  const larkRef = String(secretRefOf('lark', 'cli_legacy'))
+  const larkRef = secretRefOf('lark', 'cli_legacy')
   const harness = await boot({
     records: [{
       id: 'bot-legacy',
@@ -424,7 +424,7 @@ test('a schemaVersion-1 registry record without composition loads, mounts and ke
       enabled: false,
       createdAt: '2026-11-30T00:00:00.000Z',
     }],
-    secrets: { [larkRef]: 'legacy-secret' },
+    secrets: { [String(larkRef)]: 'legacy-secret' },
   })
   try {
     const registry = JSON.parse(await readFile(registryPath(harness.home), 'utf8')) as { schemaVersion: number; bots: { id: string; composition?: unknown }[] }

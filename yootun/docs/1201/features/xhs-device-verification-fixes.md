@@ -30,7 +30,7 @@ P3 小红书工作台与 IM 接入合入 main 后的首轮真机验证反馈（W
 |---|---|---|---|---|
 | tools.dofe.ai | — | 不改 | — | 三项 UI 修复纯客户端；作品趋势数据在服务端但本轮不改服务端行为 |
 | docker-helm.dofe.ai | — | 不改 | — | 无新路由 / 队列 / env |
-| yootun-agent | `yootun/plugins/dsh-xhs-workbench/src/client/*`（4 文件）+ `tests/client/*`（3 文件） | 三项 UI 修复与测试更新 | 是 | fd3fb08e77（2026-12-01 本地提交） |
+| yootun-agent | `yootun/plugins/dsh-xhs-workbench/src/client/*`（4 文件）+ `tests/client/*`（3 文件） | 三项 UI 修复与测试更新 | 是 | 2026-12-01 本地提交（见该单状态回填） |
 | yootun-agent | `apps/desktop/src/project-manager.ts` + `tests/project-manager.spec.ts` + `docs/inline-changes.md`（#15） | profile bundles 升级传导 | 是 | 官方目录改动，先登记后动工；review 通过后本地提交 |
 
 ## 4. 状态回填
@@ -38,7 +38,7 @@ P3 小红书工作台与 IM 接入合入 main 后的首轮真机验证反馈（W
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文） | 2026-12-01 | `main` | |
-| yootun-agent 合入 `main` | 2026-12-01 | `main` | xhs 三项修复 fd3fb08e77 已提交；桌面传导待 review 通过后提交 |
+| yootun-agent 合入 `main` | 2026-12-01 | `main` | xhs 三项修复已提交；桌面传导待 review 通过后提交 |
 | 发版 | 待定 | — | 桌面包重装后真机复测 IM 消息渠道与三项 UI 修复 |
 
 ## 5. 验收

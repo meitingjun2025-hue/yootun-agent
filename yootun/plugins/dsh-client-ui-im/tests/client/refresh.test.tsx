@@ -7,11 +7,11 @@
  * abort 永不收敛）。轮询依赖全部受控替身，不触网。
  * 运行：`pnpm --filter @yootun/dsh-client-ui-im test`（vitest 段）。
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { ImSection, type ImSectionProps } from '../../src/client/section.tsx'
-import { createImStatusPoller, createImSetupPoller } from '../../src/client/status.ts'
+import { createImStatusPoller } from '../../src/client/status.ts'
 import { fetchImSetup, fetchImStatus } from '../../src/client/routes.ts'
 import type { ImSetupView, ImStatusView } from '../../src/client/routes.ts'
 import type { ImLocaleKey } from '../../src/client/locales.ts'
