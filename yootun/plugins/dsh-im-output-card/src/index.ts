@@ -2,12 +2,14 @@
  * `@yootun/dsh-im-output-card` — IM 输出渲染器（id `yootun-card`）：托管会话的每个
  * 轮次在聊天里渲染为一张流式卡片——占位首帧、工具行（可选）、文本增量、
  * `done` / `cancelled` / `error` 三种终态；终态刷新失败时补发一条普通消息，
- * 长时间无增量时发一次探测刷新。注册经 `imKit.registerOutput` 挂在 effect 上，
- * 随插件释放（设计规格 7.2）。
+ * 长时间无增量时发一次探测刷新。模型正文按 GFM 源码经 `<markdown>` 元素发出，
+ * 由 im-markdown 展开后交各平台模式原生渲染；状态性质的内容（占位、探测、思考、
+ * 已停止、出错）一律是纯 `text` 元素，网关文案里的 markdown 记号不会被平台解析。
+ * 注册经 `imKit.registerOutput` 挂在 effect 上，随插件释放（设计规格 7.2）。
  * @module @yootun/dsh-im-output-card
  */
 import type { Context } from '@deepseek-ai/cordis'
-import type { MessageStream } from '@deepseek-ai/cordis-plugin-im-core'
+import type { Element, MessageStream } from '@deepseek-ai/cordis-plugin-im-core'
 import { h } from '@deepseek-ai/cordis-plugin-im-core'
 import type {
   ImActivity, ImOutputRenderer, ImSegment, ImTurnOutput,
@@ -91,64 +93,100 @@ const COPY: Record<Config['locale'], CardCopy> = {
   },
 }
 
-/** The text of every `text` segment of one turn, in order. */
-function textOf(segments: readonly ImSegment[]): string {
-  return segments.filter(segment => segment.kind === 'text').map(segment => segment.text).join('\n')
+/**
+ * The GFM source of the final body: every non-blank `text` segment, blank-line joined. A single
+ * newline would only be a soft break, so a heading line that follows body text would not parse.
+ * @param segments - the segments of one turn.
+ * @returns the joined source; empty when the turn produced no visible text.
+ */
+function sourceOf(segments: readonly ImSegment[]): string {
+  return segments
+    .filter((segment): segment is Extract<ImSegment, { kind: 'text' }> => segment.kind === 'text' && segment.text.trim().length > 0)
+    .map(segment => segment.text)
+    .join('\n\n')
 }
 
 /**
- * The body lines of a running turn: reasoning (opt-in), tool lines (opt-in) and assistant text, in
- * segment order.
+ * The body elements of a running turn, in segment order: each text segment as one `markdown`
+ * element, consecutive tool segments (opt-in) as one list `markdown`, reasoning segments (opt-in)
+ * as plain `text` lines.
  * @param segments - the segments recorded so far.
  * @param config - the renderer configuration.
  * @param copy - the locale's card copy.
- * @returns one string per card line; empty when no segment has content yet.
+ * @returns the body elements; empty when no segment has visible content yet.
  */
-function runningLines(segments: readonly ImSegment[], config: Config, copy: CardCopy): string[] {
-  const lines: string[] = []
+function runningElements(segments: readonly ImSegment[], config: Config, copy: CardCopy): Element[] {
+  const elements: Element[] = []
+  const pushSource = (source: string): void => {
+    if (source.trim().length > 0) elements.push(h.markdown(source))
+  }
+  let tools: string[] = []
+  const flushTools = (): void => {
+    if (tools.length === 0) return
+    pushSource(tools.join('\n'))
+    tools = []
+  }
   for (const segment of segments) {
     if (segment.kind === 'text') {
-      lines.push(segment.text)
+      flushTools()
+      pushSource(segment.text)
     } else if (segment.kind === 'reasoning' && config.showReasoning) {
-      lines.push(`${copy.reasoning}: ${segment.text}`)
+      flushTools()
+      elements.push(h.text(`${copy.reasoning}: ${segment.text}`))
     } else if (segment.kind === 'tool' && config.showTools) {
       const status = segment.status === 'running' ? copy.toolRunning : segment.status === 'done' ? copy.toolDone : copy.toolError
-      lines.push(`- ${segment.name} (${status})`)
+      tools.push(`- ${segment.name} (${status})`)
     }
   }
-  return lines.filter(line => line.trim().length > 0)
+  flushTools()
+  return elements
 }
 
 /**
- * The whole card body of one activity snapshot: the running rendering, or the terminal state's
- * content (`done` keeps only the final text; `cancelled` and `error` annotate what was generated).
- * @param activity - the turn snapshot to render.
+ * The body elements of a settled turn: `done` keeps only the final text; `cancelled` and `error`
+ * lead with a plain `text` status line (gateway failure texts carry markdown lookalikes) above the
+ * generated text as one `markdown` element.
+ * @param activity - the settled turn snapshot.
  * @param config - the renderer configuration.
- * @returns the card body text.
+ * @returns the body elements.
  */
-function bodyOf(activity: ImActivity, config: Config): string {
+function settledElements(activity: ImActivity, config: Config): Element[] {
   const copy = COPY[config.locale]
-  if (activity.status === 'running') {
-    const lines = runningLines(activity.segments, config, copy)
-    return lines.length === 0 ? config.placeholder : lines.join('\n')
+  const source = sourceOf(activity.segments)
+  if (activity.status === 'done') {
+    return source.length > 0 ? [h.markdown(source)] : [h.text(config.placeholder)]
   }
-  const text = textOf(activity.segments)
-  if (activity.status === 'done') return text.trim().length > 0 ? text : config.placeholder
   if (activity.status === 'cancelled') {
-    return text.trim().length > 0 ? `${copy.stopped}\n${text}` : copy.stopped
+    return source.length > 0 ? [h.text(copy.stopped), h.markdown(source)] : [h.text(copy.stopped)]
   }
-  const reason = activity.error ?? copy.failed
-  return text.trim().length > 0 ? `${copy.failed}: ${reason}\n${text}` : `${copy.failed}: ${reason}`
+  const line = `${copy.failed}: ${activity.error ?? copy.failed}`
+  return source.length > 0 ? [h.text(line), h.markdown(source)] : [h.text(line)]
 }
 
-/** One open turn's rendering state: the stream, the latest body and the probe timer. */
+/**
+ * The whole card body of one activity snapshot: the running elements, or the terminal state's
+ * content (`done` keeps only the final text; `cancelled` and `error` annotate what was generated).
+ * A body without any visible content falls back to the placeholder as a `text` element.
+ * @param activity - the turn snapshot to render.
+ * @param config - the renderer configuration.
+ * @returns the card body elements.
+ */
+function elementsOf(activity: ImActivity, config: Config): Element[] {
+  if (activity.status === 'running') {
+    const elements = runningElements(activity.segments, config, COPY[config.locale])
+    return elements.length === 0 ? [h.text(config.placeholder)] : elements
+  }
+  return settledElements(activity, config)
+}
+
+/** One open turn's rendering state: the stream, the latest body elements and the probe timer. */
 interface Turn {
   /** Resolves with the stream once `io.stream()` settles (open failure included). */
   opening: Promise<MessageStream | undefined>
   /** The stream once opened; `undefined` when the open failed. */
   stream: MessageStream | undefined
-  /** The body text the stream currently shows (or should show once opened). */
-  body: string
+  /** The body elements the stream currently shows (or should show once opened). */
+  body: Element[]
   /** Scheduled probe refresh; cleared at `end`. */
   probe: ReturnType<typeof setTimeout> | undefined
   /** Set once the terminal state was published, so late probes do nothing. */
@@ -169,16 +207,17 @@ function createRenderer(config: Config): ImOutputRenderer {
       const turn: Turn = {
         opening: Promise.resolve(undefined),
         stream: undefined,
-        body: bodyOf(activity, config),
+        body: elementsOf(activity, config),
         probe: undefined,
         ended: false,
       }
       // Consecutive probes of an unchanged body must stay visible on the platform: the stream
-      // scheduler skips publications whose payload equals what is already shown, so each probe
-      // refresh carries the running count since the last real increment.
+      // scheduler skips publications whose serialized payload equals what is already shown, so each
+      // probe refresh carries the running count since the last real increment, as a trailing text
+      // line that changes the payload.
       let probeCount = 0
-      const publish = (body: string): void => {
-        turn.stream?.update(h('message', h.text(body)))
+      const publish = (body: readonly Element[]): void => {
+        turn.stream?.update(h('message', ...body))
       }
       turn.opening = io.stream().then((stream) => {
         turn.stream = stream
@@ -193,7 +232,7 @@ function createRenderer(config: Config): ImOutputRenderer {
           turn.probe = undefined
           if (turn.ended) return
           probeCount += 1
-          publish(`${turn.body}\n${copy.probing}${copy.probeOpen}${String(probeCount)}${copy.probeClose}`)
+          publish([...turn.body, h.text(`${copy.probing}${copy.probeOpen}${String(probeCount)}${copy.probeClose}`)])
           armProbe()
         }, config.probeIntervalMs)
         turn.probe.unref()
@@ -201,7 +240,7 @@ function createRenderer(config: Config): ImOutputRenderer {
       armProbe()
       return {
         update(next, _change): void {
-          turn.body = bodyOf(next, config)
+          turn.body = elementsOf(next, config)
           probeCount = 0
           publish(turn.body)
           armProbe()
@@ -209,9 +248,9 @@ function createRenderer(config: Config): ImOutputRenderer {
         async end(next): Promise<void> {
           turn.ended = true
           if (turn.probe !== undefined) clearTimeout(turn.probe)
-          turn.body = bodyOf(next, config)
+          turn.body = elementsOf(next, config)
           const stream = await turn.opening
-          const final = h('message', h.text(turn.body))
+          const final = h('message', ...turn.body)
           if (stream === undefined) {
             // The stream never opened (grants refused it): publish the terminal state as one message.
             await io.send(final)
