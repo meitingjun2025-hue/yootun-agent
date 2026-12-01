@@ -10,8 +10,10 @@
  * 工作表情回应插件随组合挂载：轮次在触发消息上的 THINKING / DONE / ERROR 序
  * 列与无能力 bot 的零动作（真机联调修复轮 3）；`tools.readOnly` 下模型工具面
  * 只含只读 IM 工具、发布类不注册（真机联调修复轮 4）；审批卡桥接随组合挂载，
- * 探针工具的审批请求在聊天里出「批准 / 拒绝」卡片，经假平台派发的点击放行
- * / 拒绝工具、轮次继续、审批卡就地落终态（真机联调修复轮 5）。
+ * 探针工具的审批请求在聊天里出「批准 / 拒绝」卡片（警示橙标题条、工具显示描
+ * 述首句的展示名），经假平台派发的点击放行 / 拒绝工具、轮次继续、审批卡就地
+ * 落终态（绿 / 红标题条、操作人姓名、操作行带展示名）（真机联调修复轮 5，
+ * 打磨见修复轮 6）。
  * 装配（官方 im-bundle
  * patch + yootun patch、agent 栈、假模型、模块映射）在
  * `tests/support/boot-composition.ts`，与工单 M5 的切换演练共用；假平台 open
@@ -535,7 +537,7 @@ test('the feishu setup scan persists the binding through yootunImBots and the pr
 function approvalOpen(composition: Composition): { text: string; id: string } | undefined {
   for (const operation of composition.fake.calls('stream.open')) {
     const text = composition.fake.payloadText(operation.payload)
-    const id = /\[button id=([0-9a-f-]{36}) data=allow\]/u.exec(text)?.[1]
+    const id = /\[button id=([0-9a-f-]{36}) data=allow theme=success\]/u.exec(text)?.[1]
     if (id !== undefined) return { text, id }
   }
   return undefined
@@ -573,11 +575,14 @@ test('a probe tool ask publishes an approval card and an approving click continu
   const { model, fake } = composition
   try {
     // 轮次起跑：模型第一个请求调用探针工具，工具在审批缝上挂起；桥接发卡。
+    // 工具行显示描述首句的展示名，标题条为警示橙，拒绝按钮是灰色次要操作。
     await waitFor(() => model.requests.length > 0)
     const open = await waitFor(() => approvalOpen(composition))
-    assert.match(open.text, /yootun_probe_needs_approval/u)
+    assert.match(open.text, /工具：Composition-test probe/u)
+    assert.match(open.text, /\[title theme=warning\]⚠️ 操作需要批准/u)
     assert.match(open.text, /组合测试探针：需要批准才能继续/u)
     assert.equal((open.text.match(/\[button id=/gu) ?? []).length, 2)
+    assert.match(open.text, /\[button id=[0-9a-f-]{36} data=reject theme=default\]拒绝/u)
 
     clickApproval(composition, open.id, 'allow')
 
@@ -585,9 +590,11 @@ test('a probe tool ask publishes an approval card and an approving click continu
     await waitFor(() => model.requests.length >= 2)
     assert.match(model.promptText(1), /probe approved/u)
     await waitFor(() => fake.calls('stream.close').some(operation => /ack/u.test(fake.payloadText(operation.payload))))
-    // 审批卡就地落终态：已批准、带操作人、不再含按钮。
+    // 审批卡就地落终态：绿色标题条、操作人姓名、操作行带工具展示名，不再含按钮。
     const settled = await waitFor(() => approvalSettled(composition, /已批准/u))
-    assert.match(settled ?? '', /操作人 user-1/u)
+    assert.match(settled ?? '', /\[title theme=success\]✅ 已批准 · User/u)
+    assert.match(settled ?? '', /操作：Composition-test probe/u)
+    assert.doesNotMatch(settled ?? '', /yootun_probe_needs_approval/u)
     assert.doesNotMatch(settled ?? '', /\[button/u)
   } finally {
     await composition.close()
@@ -608,7 +615,8 @@ test('a rejecting click fails the probe tool and the turn still completes', { ti
     assert.match(model.promptText(1), /probe rejected/u)
     await waitFor(() => fake.calls('stream.close').some(operation => /ack/u.test(fake.payloadText(operation.payload))))
     const settled = await waitFor(() => approvalSettled(composition, /已拒绝/u))
-    assert.match(settled ?? '', /操作人 user-1/u)
+    assert.match(settled ?? '', /\[title theme=danger\]❌ 已拒绝 · User/u)
+    assert.match(settled ?? '', /操作：Composition-test probe/u)
     assert.doesNotMatch(settled ?? '', /\[button/u)
   } finally {
     await composition.close()

@@ -2,11 +2,12 @@
  * 审批桥接用例装配：真实 `@deepseek-ai/dsh-im` 宿主 + Satori + 假适配器（官方
  * testing 构建产物）+ 真实 `ApprovalService`（session store + projections +
  * systemPrompt），插件按真实 cordis 装配挂载。假平台用带按钮渲染的文本模式
- * （按钮渲染为 `[button id=… data=…]标签` 标记，负载文本可断言按钮数量与
- * id/data）；点击经 `bot.dispatch(interaction/button)` 走真实 core 派发，由 im
- * 宿主的 output 注册表重发为 `im/button`。托管会话记录经真实
- * `ctx.im.sessions.ensure` 建立，agent 按官方 user-approval 用例的方式结构化
- * 构造（公开 Agent 面只有 `id`，运行时面补 `session`）。
+ * （按钮渲染为 `[button id=… data=… theme=…]标签` 标记，标题条渲染为
+ * `[title theme=…]文案`，负载文本可断言按钮数量与 id/data/theme）；点击经
+ * `bot.dispatch(interaction/button)` 走真实 core 派发，由 im 宿主的 output 注
+ * 册表重发为 `im/button`。托管会话记录经真实 `ctx.im.sessions.ensure` 建立，
+ * agent 按官方 user-approval 用例的方式结构化构造（公开 Agent 面只有 `id`，
+ * 运行时面补 `session`）。
  * @module
  */
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -14,7 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
-import { ElementRegistry, Satori, defineMode, h, variantTable, type Element, type Mode, type RenderContext } from '@deepseek-ai/cordis-plugin-im-core'
+import { ElementRegistry, Satori, defineMode, h, variantTable, type ChatRef, type Element, type MembersPage, type Mode, type RenderContext, type UserRef } from '@deepseek-ai/cordis-plugin-im-core'
 import { FakeAdapter, type TextModeOptions, type TextTypes } from '@deepseek-ai/cordis-plugin-im-core/testing'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -34,17 +35,19 @@ import { MemoryStorageBackend } from '../../../dsh-im-router/tests/support/memor
 import type { Approvers, Config, Locale } from '../../src/index.ts'
 import * as Approval from '../../src/index.ts'
 
-/** One button rendered as an assertion marker: `[button id=<id> data=<data>]标签`. */
+/** One button rendered as an assertion marker: `[button id=<id> data=<data> theme=<theme>]标签`. */
 function buttonMarker(el: Element<'button'>, ctx: RenderContext<TextTypes>): string {
   // 联合属性按判别收窄：断言卡只发 action 变体；其它变体在这里只落标签文本。
   const attrs = el.attrs.type === 'action' || el.attrs.type === 'submit' ? el.attrs : undefined
   const data = attrs?.data === undefined ? '' : ` data=${attrs.data}`
-  return `[button id=${attrs?.id ?? 'unknown'}${data}]${ctx.render(el.children).join('')}`
+  const theme = attrs?.theme === undefined ? '' : ` theme=${attrs.theme}`
+  return `[button id=${attrs?.id ?? 'unknown'}${data}${theme}]${ctx.render(el.children).join('')}`
 }
 
 /**
- * 文本模式 + 按钮/按钮组渲染标记：按钮不再是黑盒，负载文本直接携带 id 与
- * data，流式 `edit` 策略的 diff 与 createTextMode 相同。
+ * 文本模式 + 按钮/按钮组渲染标记：按钮不再是黑盒，负载文本直接携带 id、data
+ * 与 theme，标题条渲染为 `[title theme=…]文案`；流式 `edit` 策略的 diff 与
+ * createTextMode 相同。
  * @param options - 模式 id 与 limits。
  * @returns the mode.
  */
@@ -54,6 +57,8 @@ export function createButtonMode(options: TextModeOptions = {}): Mode<TextTypes>
     .register('text', el => el.attrs.content)
     .register('p', (el, ctx) => ctx.render(el.children).join(''))
     .register('br', () => '\n')
+    // 标题条不声明为 envelope（假模式不渲染信封），注册成普通标记：`[title theme=…]文案`。
+    .register('title', (el, ctx) => `[title theme=${el.attrs.theme ?? 'default'}]${ctx.render(el.children).join('')}`)
     // button 的变体表（action/link/…/theme/inline）必须整表声明，否则元素不
     // 是 native，button-group 作为结构容器整体回退，标记断言就看不见 id/data。
     .register('button', buttonMarker, { variants: variantTable.button })
@@ -77,6 +82,16 @@ export function createButtonMode(options: TextModeOptions = {}): Mode<TextTypes>
   return mode
 }
 
+/**
+ * 带成员名册的假平台扩展：`members` 按 50 人一页切片返回 `roster`，每次调用先
+ * 累计 `count` 再触发 `onMember`（缓存与「先放行后查名」的断言钩子）。适配器
+ * 类不收额外构造参数，名册由 boot 装在 bot 实例上。
+ */
+export interface MemberRoster {
+  /** `members` 调用次数。 */
+  count: number
+}
+
 /** One booted harness. */
 export interface Harness {
   ctx: Context
@@ -84,6 +99,12 @@ export interface Harness {
   fake: FakeAdapter
   /** Captured warn log lines (printf args joined). */
   warns: string[]
+  /** Captured info log lines (printf args joined). */
+  infos: string[]
+  /** 每次工具注册表查询（展示名读取）记录的工具名，供缓存断言。 */
+  toolLookups: string[]
+  /** 假平台 `members` 调用计数；未装名册的 boot 恒为 0。 */
+  memberCalls: MemberRoster
   close(): Promise<void>
 }
 
@@ -93,6 +114,15 @@ export interface BootOptions {
   approvers?: Approvers
   locale?: Locale
   timeoutMs?: number
+  /** 工具注册表替身：工具名 → 描述（缺席的名字返回 `undefined`）；缺席本选项时不挂 `tools` 服务。 */
+  tools?: Record<string, string | undefined>
+  /** 假平台的成员名册支持；缺席时适配器没有 `members` 方法（读名册按不可用回退）。 */
+  members?: {
+    /** 按页切片返回的名册。 */
+    roster?: readonly UserRef[]
+    /** 每次 `members` 调用开始时的钩子（先于页切片）。 */
+    onMember?: () => void
+  }
   /**
    * Register a trailing `approval/request` answerer granting `'allowed-once'` before the plugin
    * loads: the bridge's prepended listener must run ahead of it for hosted agents and delegate
@@ -126,11 +156,24 @@ export async function boot(options: BootOptions = {}): Promise<Harness> {
   const ctx = new Context()
   ctx.baseUrl = `${pathToFileURL(root).href}/`
   const warns: string[] = []
+  const infos: string[] = []
   ctx.logger.exporter({
     export: message => {
-      if (message.type === 'warn') warns.push(message.args.map(String).join(' '))
+      const line = message.args.map(String).join(' ')
+      if (message.type === 'warn') warns.push(line)
+      if (message.type === 'info') infos.push(line)
     },
   })
+  const toolLookups: string[] = []
+  if (options.tools !== undefined) {
+    installStandIn(ctx, 'tools', {
+      get: (name: string) => {
+        toolLookups.push(name)
+        const description = options.tools?.[name]
+        return description === undefined ? undefined : { description }
+      },
+    })
+  }
   installStandIn(ctx, 'attachments', { saveImages: async () => [] })
   installStandIn(ctx, 'fs', { resolve: async () => ({}), processPath: () => '', writeBytes: async () => ({}) })
   installStandIn(ctx, 'workingDirectory', { ensure: async () => root })
@@ -154,6 +197,23 @@ export async function boot(options: BootOptions = {}): Promise<Harness> {
   await ctx.plugin(FakeAdapter, { modes: { text: createButtonMode() }, stream: { text: 'edit' } })
   const fake = ctx.bots.find((candidate): candidate is FakeAdapter => candidate instanceof FakeAdapter)
   if (fake === undefined) throw new Error('approval harness: the FakeAdapter bot is not mounted')
+  const memberCalls: MemberRoster = { count: 0 }
+  if (options.members !== undefined) {
+    const roster = options.members.roster ?? []
+    const onMember = options.members.onMember ?? (() => {})
+    fake.members = async (_chat: ChatRef, cursor?: string, limit?: number): Promise<MembersPage> => {
+      // 真实名册调用有平台 I/O：挂起到下一个宏任务，调用方收场续行与待决
+      // promise 的整条回调链（审批服务隔着一层 promise 适配）先行，钩子的
+      // 先后次序因此可观测。
+      await new Promise(resolve => setTimeout(resolve, 0))
+      memberCalls.count += 1
+      onMember()
+      const start = cursor === undefined ? 0 : Number(cursor)
+      const page = roster.slice(start, start + (limit ?? 50))
+      const next = start + page.length < roster.length ? String(start + page.length) : undefined
+      return { data: page, ...(next === undefined ? {} : { next }) }
+    }
+  }
   if (options.trailingAnswerer === true) {
     ctx.on('approval/request', async (): Promise<ApprovalOutcome> => 'allowed-once')
   }
@@ -168,6 +228,9 @@ export async function boot(options: BootOptions = {}): Promise<Harness> {
     ctx,
     fake,
     warns,
+    infos,
+    toolLookups,
+    memberCalls,
     async close(): Promise<void> {
       await ctx.fiber.dispose()
       await rm(root, { recursive: true, force: true })
@@ -270,9 +333,11 @@ export function ask(ctx: Context, agent: Agent, overrides: Partial<ApprovalReque
  * Dispatch one button click through the real core path (`interaction/button`, re-emitted as
  * `im/button` by the im host's output registry).
  * @param fake - the fake platform.
- * @param spec - button id, data value, clicking user and chat.
+ * @param spec - button id, data value, clicking user and chat; `userName: null` sends a
+ * nameless user (the platform shape the roster lookup exists for), otherwise the name
+ * defaults to `User`.
  */
-export function click(fake: FakeAdapter, spec: { id: string; data: string; user: string; chatId?: string }): void {
+export function click(fake: FakeAdapter, spec: { id: string; data: string; user: string; userName?: string | null; chatId?: string }): void {
   fake.dispatch(fake.session({
     type: 'interaction/button',
     id: `evt-click-${spec.id}`,
@@ -283,7 +348,7 @@ export function click(fake: FakeAdapter, spec: { id: string; data: string; user:
       data: spec.data,
       referrer: {},
       time: 2000,
-      user: { id: spec.user, name: 'User' },
+      user: spec.userName === null ? { id: spec.user } : { id: spec.user, name: spec.userName ?? 'User' },
       chat: { id: spec.chatId ?? 'chat-1', type: 'group' },
     },
   }))
@@ -292,7 +357,7 @@ export function click(fake: FakeAdapter, spec: { id: string; data: string; user:
 /** The id stamped on the approving button of the first published card (`undefined` until then). */
 export function approvalIdOf(fake: FakeAdapter): string | undefined {
   for (const operation of fake.calls('stream.open')) {
-    const match = /\[button id=([0-9a-f-]{36}) data=allow\]/u.exec(fake.payloadText(operation.payload))
+    const match = /\[button id=([0-9a-f-]{36}) data=allow theme=success\]/u.exec(fake.payloadText(operation.payload))
     if (match !== null) return match[1]
   }
   return undefined
