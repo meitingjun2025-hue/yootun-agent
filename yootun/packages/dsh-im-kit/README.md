@@ -13,7 +13,7 @@ English | [中文](README.zh.md)
 
 ## Working reactions
 
-`WORKING_REACTIONS` maps each platform id to the three working-reaction emoji keys its adapter uses (`reactionsOf(platform)` answers the entry or `undefined`), and `messageIdOf(key)` recovers the platform message id inside a message key — the inverse of the host's key constructor. Consumers probe the adapter's `createReaction` / `deleteReaction` methods themselves; this module only answers which emoji a platform uses, so the table is the one place platform emoji identity is written down.
+`WORKING_REACTIONS` maps the `platform` each adapter reports to its three working-reaction emoji keys (`reactionsOf(platform)` answers the entry or `undefined`; the Lark adapter reports its configured API host, `feishu` by default or `lark`, and both keys carry the same set), and `messageIdOf(key)` recovers the platform message id inside a message key — the inverse of the host's key constructor. Consumers probe the adapter's `createReaction` / `deleteReaction` methods themselves; this module only answers which emoji a platform uses, so the table is the one place platform emoji identity is written down.
 
 ## Status
 

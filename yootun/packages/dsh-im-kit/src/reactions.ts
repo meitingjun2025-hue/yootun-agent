@@ -25,6 +25,9 @@ export interface WorkingReactionSet {
  * emoji identity (lark: the Feishu emoji directory keys).
  */
 export const WORKING_REACTIONS: Readonly<Record<string, WorkingReactionSet>> = {
+  // The Lark adapter reports `platform` as its configured API host (`feishu` by default, `lark` for the
+  // international host) while its bot id stays `lark:<appId>`: one product behind two hosts, one emoji catalogue.
+  feishu: { running: 'THINKING', done: 'DONE', error: 'ERROR' },
   lark: { running: 'THINKING', done: 'DONE', error: 'ERROR' },
 }
 

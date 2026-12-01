@@ -13,7 +13,7 @@ kind: "package-reference"
 
 ## 工作表情回应
 
-`WORKING_REACTIONS` 把每个平台 id 映射到其适配器使用的三个工作表情 key（`reactionsOf(platform)` 返回条目或 `undefined`），`messageIdOf(key)` 从消息键里逆出平台消息 id——宿主键构造器的逆。适配器的 `createReaction` / `deleteReaction` 能力探测由消费方自己做；本模块只回答「该平台用哪些表情」，表情身份的对应关系只写在这一处。
+`WORKING_REACTIONS` 把每个适配器上报的 `platform` 映射到它的三个工作表情 key（`reactionsOf(platform)` 返回条目或 `undefined`；飞书适配器按配置的 API 主机上报 `feishu`（默认）或 `lark`，两键同一套），`messageIdOf(key)` 从消息键里逆出平台消息 id——宿主键构造器的逆。适配器的 `createReaction` / `deleteReaction` 能力探测由消费方自己做；本模块只回答「该平台用哪些表情」，表情身份的对应关系只写在这一处。
 
 ## 当前阶段
 

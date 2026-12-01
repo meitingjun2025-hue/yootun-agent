@@ -1,5 +1,5 @@
 /**
- * 工作表情回应目录用例（node --test）：lark 条目的三个表情 key、未知平台
+ * 工作表情回应目录用例（node --test）：feishu / lark 两个主机的三个表情 key、未知平台
  * `undefined`、`messageIdOf` 与 `ImMessageKey` 的往返。
  * 运行：`pnpm --filter @yootun/dsh-im-kit test`。
  */
@@ -12,9 +12,13 @@ import { WORKING_REACTIONS, messageIdOf, reactionsOf } from '../src/index.ts'
 /** The host builds keys with `ImMessageKey(bot, message)`; tests brand the same text directly. */
 const keyOf = (bot: string, message: string): ImMessageKey => brandString<ImMessageKey>(`${bot}|${message}`)
 
-test('the lark entry names the three working emoji keys', () => {
-  assert.deepEqual(reactionsOf('lark'), { running: 'THINKING', done: 'DONE', error: 'ERROR' })
-  assert.deepEqual(WORKING_REACTIONS.lark, { running: 'THINKING', done: 'DONE', error: 'ERROR' })
+test('the feishu and lark hosts share the three working emoji keys', () => {
+  const set = { running: 'THINKING', done: 'DONE', error: 'ERROR' }
+  // The real adapter reports its configured API host (`feishu` by default), not the `lark` of its bot id.
+  assert.deepEqual(reactionsOf('feishu'), set)
+  assert.deepEqual(reactionsOf('lark'), set)
+  assert.deepEqual(WORKING_REACTIONS.feishu, set)
+  assert.deepEqual(WORKING_REACTIONS.lark, set)
 })
 
 test('platforms without a working-reaction vocabulary answer undefined', () => {

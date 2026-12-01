@@ -75,7 +75,7 @@ export async function boot(options: { platform?: string; reacting?: boolean } = 
   await ctx.plugin(Satori)
   const reacting = options.reacting ?? true
   await ctx.plugin(reacting ? ReactingFakeAdapter : FakeAdapter, {
-    platform: options.platform ?? 'lark',
+    platform: options.platform ?? 'feishu',
     modes: { text: createTextMode() },
   })
   await ctx.plugin(Reactions, { enabled: true } satisfies Config)
