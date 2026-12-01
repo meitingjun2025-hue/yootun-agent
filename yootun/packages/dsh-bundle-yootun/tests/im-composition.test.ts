@@ -6,7 +6,9 @@
  * 供者规则路由（M3）；扫码 setup 落盘与规则出现（M4）；`<p>` 包裹与裸 text 形
  * 态的 `/new` 重置路由会话（真机联调修复轮 2026-12-01，兼作内联改动 #13 的等效
  * 性守卫）；渲染器正文按 GFM 经 `<markdown>` 元素发布，并在组合路径上被真实
- * im-markdown 展开——终态负载含标题文本而 `##` 记号消失（真机联调修复轮 2）。
+ * im-markdown 展开——终态负载含标题文本而 `##` 记号消失（真机联调修复轮 2）；
+ * 工作表情回应插件随组合挂载：轮次在触发消息上的 THINKING / DONE / ERROR 序
+ * 列与无能力 bot 的零动作（真机联调修复轮 3）。
  * 装配（官方 im-bundle
  * patch + yootun patch、agent 栈、假模型、模块映射）在
  * `tests/support/boot-composition.ts`，与工单 M5 的切换演练共用；假平台 open
@@ -23,7 +25,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ImMessageKey } from '@deepseek-ai/dsh-im'
 import { WecomBot } from '@yootun/cordis-plugin-im-adapter-wecom'
 import { FakeWecomPlatform } from '../../dsh-im-adapter-wecom/tests/support/fake-wecom-platform.ts'
-import { bootComposition, waitFor, type Composition, type SetupHandles } from './support/boot-composition.ts'
+import { bootComposition, waitFor, ReactingFakeAdapter, type Composition, type SetupHandles } from './support/boot-composition.ts'
 
 test('a group mention routes into a per-chat conversation session with a streamed card', async () => {
   const composition = await bootComposition()
@@ -153,6 +155,71 @@ test('a /new wrapped in a leading <p> (the adapter-lark normalize shape) resets 
 
 test('a bare-text /new (the wecom shape) resets the router-owned session too', async () => {
   await runNewResetCase('bare', h('message', h.text('/new')))
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// 工作表情回应（真机联调修复轮 3）：轮次开始触发消息加 THINKING，结束撤掉并按终局
+// 加 DONE / ERROR（cancelled 只撤不加）；无表情能力的 bot（普通 FakeAdapter，同平台
+// 无方法）零表情调用。表情调用记在 `ReactingFakeAdapter` 子类自有的序列里（不混入
+// `operations`），既有用例不受影响。
+
+/** The reaction records of one composition, in platform order (empty for a plain adapter). */
+function reactionOps(composition: Composition): { op: 'react' | 'unreact'; message: string; emoji: string }[] {
+  const { fake } = composition
+  return fake instanceof ReactingFakeAdapter ? fake.reactions : []
+}
+
+/** The `op emoji` sequence of one composition's reactions, the assertion projection. */
+function reactionSequence(composition: Composition): string[] {
+  return reactionOps(composition).map(op => `${op.op} ${op.emoji}`)
+}
+
+test('a turn reacts THINKING on start, then unreacts it and reacts DONE on the trigger message', async () => {
+  const composition = await bootComposition()
+  try {
+    // boot fixture 的 m-1 轮次：等三条表情调用都落定（end 的撤加串在 start 的链后）。
+    const reactions = await waitFor(() => reactionOps(composition).length >= 3 ? reactionSequence(composition) : undefined)
+    assert.deepEqual(reactions, ['react THINKING', 'unreact THINKING', 'react DONE'])
+    assert.ok(reactionOps(composition).every(op => op.message === 'm-1'), `every call targets the trigger message: ${JSON.stringify(reactionOps(composition))}`)
+  } finally {
+    await composition.close()
+  }
+})
+
+test('an errored turn reacts ERROR after removing the running emoji', { timeout: 30_000 }, async () => {
+  const composition = await bootComposition()
+  const { model } = composition
+  try {
+    // 脚本化模型失败：新聊天里注入一条消息，其轮次以 error 收场。
+    await awaitTurnClosed(composition, 'chat-1')
+    model.failNext = true
+    await inject(composition, 'evt-err-1', 'chat-err', 4000, h('message', h.text(' 你好')))
+    const reactions = await waitFor(() => {
+      const ops = reactionOps(composition).filter(op => op.message === 'evt-err-1')
+      return ops.length >= 3 ? ops.map(op => `${op.op} ${op.emoji}`) : undefined
+    }, 15_000)
+    assert.deepEqual(reactions, ['react THINKING', 'unreact THINKING', 'react ERROR'])
+  } finally {
+    await composition.close()
+  }
+})
+
+test('a bot without reaction methods produces no reaction calls and the turn still completes', async () => {
+  const composition = await bootComposition(undefined, undefined, undefined, { plainAdapter: true })
+  const { fake } = composition
+  assert.equal('createReaction' in fake, false, 'the plain adapter carries no reaction methods')
+  try {
+    await awaitTurnClosed(composition, 'chat-1')
+    // 轮次已收尾；再等一拍确认 end 的表情链也没有产出（能力缺席 → 插件零动作）。
+    await new Promise(resolve => setTimeout(resolve, 200))
+    assert.deepEqual(reactionOps(composition), [])
+    // 轮次照常流式发布：终态负载含模型回答（能力缺席不阻塞轮次本身）。
+    const closed = fake.last('stream.close')
+    assert.ok(closed !== undefined && closed.target?.chat?.id === 'chat-1')
+    assert.match(fake.payloadText(closed.payload), /ack/u)
+  } finally {
+    await composition.close()
+  }
 })
 
 // ---------------------------------------------------------------------------------------------------------------

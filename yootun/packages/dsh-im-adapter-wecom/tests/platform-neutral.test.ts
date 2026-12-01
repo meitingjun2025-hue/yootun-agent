@@ -1,8 +1,9 @@
 /**
  * 平台中立红线用例：`dsh-im-router`、`dsh-im-output-card`、`dsh-im-bots`、
- * `dsh-client-ui-im` 的 `src/**` 不得含 `wecom` / `lark` / `feishu` 字面量
- * （大小写不敏感；配置与测试夹具不在扫描范围）。业务插件只经 `@yootun/dsh-im-kit`
- * 消费 IM 宿主，平台细节只属于适配器包（设计规格第 9 节）。
+ * `dsh-client-ui-im`、`dsh-im-reactions` 的 `src/**` 不得含 `wecom` / `lark` /
+ * `feishu` 字面量（大小写不敏感；配置与测试夹具不在扫描范围）。业务插件只经
+ * `@yootun/dsh-im-kit` 消费 IM 宿主，平台细节只属于适配器包（设计规格第 9 节）；
+ * 工作表情回应插件的表情 key 表同样住门面库（真机联调修复轮 3）。
  * 两处精确豁免：`dsh-im-bots/src/catalog.ts`（适配器目录表——用例另行断言其
  * 不含 `if (` / `switch (`）与 `dsh-client-ui-im/src/client/locales.ts`（文案
  * 词典）。其余文件零容忍。
@@ -22,6 +23,7 @@ const NEUTRAL_DIRS = [
   'plugins/dsh-im-output-card',
   'plugins/dsh-im-bots',
   'plugins/dsh-client-ui-im',
+  'plugins/dsh-im-reactions',
 ] as const
 
 /** The exact files the red line exempts (relative to `yootun/`), each with its own case below. */

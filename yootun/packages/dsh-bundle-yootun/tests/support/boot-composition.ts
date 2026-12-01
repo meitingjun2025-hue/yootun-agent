@@ -28,7 +28,7 @@ import { Context } from '@deepseek-ai/cordis'
 import Http from '@deepseek-ai/cordis-plugin-http'
 import Include, { parseEntryYaml, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
-import { h, Satori } from '@deepseek-ai/cordis-plugin-im-core'
+import { h, Satori, type MessageRef } from '@deepseek-ai/cordis-plugin-im-core'
 import * as Markdown from '@deepseek-ai/cordis-plugin-im-markdown'
 import { FakeAdapter, createTextMode } from '@deepseek-ai/cordis-plugin-im-core/testing'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
@@ -46,6 +46,7 @@ import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
+import * as Reactions from '@yootun/dsh-im-reactions'
 import * as Router from '@yootun/dsh-im-router'
 import * as OutputCard from '@yootun/dsh-im-output-card'
 import * as BotsPlugin from '@yootun/dsh-im-bots'
@@ -126,9 +127,15 @@ function bundlePatches(): PatchOptions[] {
  */
 export class BundleModel extends LlmAdapter {
   readonly requests: GenerateOptions[] = []
+  /** When set, the next request rejects once (scripting an errored turn). */
+  failNext = false
 
   override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
     this.requests.push(options)
+    if (this.failNext) {
+      this.failNext = false
+      throw new Error('bundle model: scripted failure')
+    }
     // The placeholder opens at the scheduler's first-publication delay (800 ms for `edit`); the
     // first delta lands well after it and the turn stays open long enough for that delta's tick
     // to publish before the terminal close coalesces everything. 正文带一个 GFM 标题行：
@@ -149,6 +156,33 @@ export class BundleModel extends LlmAdapter {
       .flatMap(message => message.content)
       .flatMap(block => (block.type === 'text' ? [block.text] : []))
       .join('\n')
+  }
+}
+
+/** One recorded reaction call of the fake platform (`react` = 添加，`unreact` = 撤除). */
+export interface RecordedReaction {
+  op: 'react' | 'unreact'
+  /** Platform message id the reaction targeted. */
+  message: string
+  emoji: string
+}
+
+/**
+ * 带表情回应能力的 `FakeAdapter` 子类：`im/activity` 驱动的表情调用记入子类
+ * 自有的 `reactions` 序列（`FakeOperation.op` 是封闭联合，不混入 `operations`，
+ * 既有用例的 op 过滤不受影响）。平台取 `lark`——表情目录表里有条目，反应插
+ * 件对每次托管轮次都会发布表情。
+ */
+export class ReactingFakeAdapter extends FakeAdapter {
+  /** Reaction calls in platform order. */
+  readonly reactions: RecordedReaction[] = []
+
+  override async createReaction(message: MessageRef, emoji: string): Promise<void> {
+    this.reactions.push({ op: 'react', message: message.id, emoji })
+  }
+
+  override async deleteReaction(message: MessageRef, emoji: string): Promise<void> {
+    this.reactions.push({ op: 'unreact', message: message.id, emoji })
   }
 }
 
@@ -228,6 +262,8 @@ export interface BootOptions {
   storage?: DomainFacility
   /** Mount the placeholder official adapter (`DrillAdapter`) on the `im-wecom` row instead of the real one. */
   drill?: boolean
+  /** Mount the plain `FakeAdapter` (no reaction methods) instead of `ReactingFakeAdapter`; default false. */
+  plainAdapter?: boolean
 }
 
 /** The group chat the switch drill's placeholder message lands in (the logical chat of the source boot). */
@@ -349,13 +385,16 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
   installStandIn(ctx, 'workingDirectory', { ensure: async () => root })
   ctx.llm.registerAdapter(['mock'], model)
 
-  // The Feishu application module replaced by the in-memory fake platform, which delivers one
-  // group @ message and one `/stop` command through the real intake.
+  // The Feishu application module replaced by the in-memory fake platform (platform `lark`,
+  // the working-reactions table's entry), which delivers one group @ message and one `/stop`
+  // command through the real intake. `plainAdapter` swaps in the method-less FakeAdapter for
+  // the capability-absent case; both carry the same platform so only capability varies.
   const fixture = {
     name: 'im-feishu',
     inject: ['satori'],
     apply: async (child: Context): Promise<void> => {
-      await child.plugin(FakeAdapter, { modes: { text: createTextMode() }, stream: { text: 'edit' } })
+      const adapter = options?.plainAdapter === true ? FakeAdapter : ReactingFakeAdapter
+      await child.plugin(adapter, { platform: 'lark', modes: { text: createTextMode() }, stream: { text: 'edit' } })
       const bot = child.bots.find((candidate): candidate is FakeAdapter => candidate instanceof FakeAdapter)
       if (bot === undefined) throw new Error('composition fixture: the FakeAdapter bot is not mounted')
       await bot.receive(bot.session({
@@ -434,6 +473,7 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
     ['@yootun/dsh-im-feishu-setup', SetupPlugin],
     ['@deepseek-ai/dsh-im', ImService],
     ['@deepseek-ai/dsh-im-session-commands', SessionCommands],
+    ['@yootun/dsh-im-reactions', Reactions],
     ['@yootun/dsh-im-router', Router],
     ['@yootun/dsh-im-output-card', OutputCard],
     ...(bots ? [['@yootun/dsh-im-bots', BotsPlugin] as const] : []),
