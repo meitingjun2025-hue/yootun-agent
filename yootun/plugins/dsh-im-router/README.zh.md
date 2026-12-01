@@ -23,7 +23,7 @@ M1（路由）与 M3（`yootunImRules` 提供者接入点）：路由行为由 `
 |---|---|---|
 | `fallback` | `ignore` | 未命中消息的处置：`ignore` 结算为 `{ kind: 'ignored', reason: 'yootun-im-router: no rule matched' }`——本路由之后什么都看不到；`default-dispatch` 以 `next()` 委托给宿主默认 dispatcher 与路由之后的监听器。 |
 | `locale` | `zh` | 路由失败回复文案的语言（`zh`、`en`）。 |
-| `approval` | `never` | 钉到 im 宿主每个托管会话上的审批策略（见下方「托管会话审批策略」）。 |
+| `approval` | `never` | 钉到 im 宿主每个托管会话上的审批策略（见下方「托管会话审批策略」）。产品 patch 在审批卡桥接（`@yootun/dsh-im-approval`）挂载时把本行覆盖为 `ask`；两行必须同插同撤。 |
 | `rules` | `[]` | 有序路由规则；第一条命中即路由。 |
 | `rules[].id` | 必填 | 规则 id；重复 id 在加载期拒绝。 |
 | `rules[].sources` | 必填 | 规则适用的准入来源 id；空清单在加载期拒绝。 |
@@ -50,7 +50,7 @@ M1（路由）与 M3（`yootunImRules` 提供者接入点）：路由行为由 `
 
 ### 托管会话审批策略
 
-在 `agent/created` 上（新建与恢复同样适用），路由把自身 `approval` 策略钉到 im 宿主名下的每个会话，会话的 override 已是该策略时不再追加。追加落在官方 `permission-presets` 的初始钉之后——后者在同一事件上以 `{ prepend: true }` 注册——因此路由的 override 是最后一个 `approval/policy` 事件，即生效策略。默认 `never` 对需审批的工具调用确定性拒绝：IM 聊天里没有审批人，`ask` 下这类调用会把轮次一直挂在占位卡上，直到 `/stop` 或进程重启。`ask` 留给把审批卡桥接进聊天的部署形态（另立工单）；托管会话之外的 agent、`approval: ask` 与没有 approval 服务的宿主零动作。
+在 `agent/created` 上（新建与恢复同样适用），路由把自身 `approval` 策略钉到 im 宿主名下的每个会话，会话的 override 已是该策略时不再追加。追加落在官方 `permission-presets` 的初始钉之后——后者在同一事件上以 `{ prepend: true }` 注册——因此路由的 override 是最后一个 `approval/policy` 事件，即生效策略。默认 `never` 对需审批的工具调用确定性拒绝：IM 聊天里没有审批人，没有应答者时 `ask` 下这类调用会把轮次一直挂在占位卡上，直到 `/stop` 或进程重启。产品 patch 把 `ask` 与审批卡桥接（`@yootun/dsh-im-approval`）成对使用，由桥接在聊天里应答托管会话的请求；撤除桥接时必须改回 `never`。托管会话之外的 agent、没有桥接的 `approval: ask` 与没有 approval 服务的宿主零动作。
 
 ## 命令
 

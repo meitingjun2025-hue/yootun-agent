@@ -23,7 +23,7 @@ Milestone M1 (routing) and M3 (the `yootunImRules` provider hook): the routing b
 |---|---|---|
 | `fallback` | `ignore` | What an unmatched message does: `ignore` settles it as `{ kind: 'ignored', reason: 'yootun-im-router: no rule matched' }` — nothing after this router sees it; `default-dispatch` delegates with `next()` to the host's default dispatcher and the listeners behind the router. |
 | `locale` | `zh` | Copy language of the reply a failed routing produces (`zh`, `en`). |
-| `approval` | `never` | Approval policy pinned onto every hosted session of the im host (see the hosted-session approval policy below). |
+| `approval` | `never` | Approval policy pinned onto every hosted session of the im host (see the hosted-session approval policy below). The product patch overrides this row to `ask` while the approval-card bridge (`@yootun/dsh-im-approval`) is mounted; the two rows must be inserted and removed together. |
 | `rules` | `[]` | Ordered routing rules; the first match routes. |
 | `rules[].id` | required | Stable rule id; duplicate ids are rejected at load. |
 | `rules[].sources` | required | Admission source ids the rule applies to; an empty list is rejected at load. |
@@ -50,7 +50,7 @@ Milestone M1 (routing) and M3 (the `yootunImRules` provider hook): the routing b
 
 ### Hosted-session approval policy
 
-On `agent/created` (fresh creation and resume alike) the router pins its `approval` policy onto every session the im host hosts, unless the session's override is already that policy. The append lands after the official `permission-presets` initial pin — that listener registers with `{ prepend: true }` on the same event — so the router's override is the last `approval/policy` event and the effective one. The default `never` rejects approval-needing tool calls deterministically: an IM chat has no approval answerer, and under `ask` such a call holds its turn open with the chat showing only the placeholder card until `/stop` or the process restart. `ask` stays available for a deployment that bridges approval cards into the chat (a separate work order); agents outside the hosted sessions, `approval: ask`, and hosts without the approval service are untouched.
+On `agent/created` (fresh creation and resume alike) the router pins its `approval` policy onto every session the im host hosts, unless the session's override is already that policy. The append lands after the official `permission-presets` initial pin — that listener registers with `{ prepend: true }` on the same event — so the router's override is the last `approval/policy` event and the effective one. The default `never` rejects approval-needing tool calls deterministically: an IM chat has no approval answerer, and under `ask` without an answerer such a call holds its turn open with the chat showing only the placeholder card until `/stop` or the process restart. The product patch pairs `ask` with the approval-card bridge (`@yootun/dsh-im-approval`), which answers hosted requests from the chat; removing the bridge must restore `never`. Agents outside the hosted sessions, `approval: ask` without the bridge, and hosts without the approval service are untouched.
 
 ## Commands
 
