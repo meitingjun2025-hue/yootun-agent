@@ -214,12 +214,12 @@ test('服务端码进路由 reason 槽的显式例外恰为 19 码（采集编�
   ])
 })
 
-test('action allowlist：白名单 42 项且全部有 schema（含 collect.cancel/running、账号作品/账号总览读路径、AI 报表三 action 与批量采集三 action，XH1/1130/xhs-report-client/xhs-collect-all）', () => {
+test('action allowlist：白名单 44 项且全部有 schema（含 collect.cancel/running、账号作品/账号总览读路径、AI 报表三 action、批量采集三 action 与 1201 作品详情两 action，XH1/1130/xhs-report-client/xhs-collect-all/xhs-work-detail-ingest）', () => {
   const expected = [
     'browser.status', 'accounts.list', 'account.beginLogin', 'account.loginStatus',
     'account.probe', 'account.removeLocal', 'collect.start', 'collect.status', 'collect.cancel', 'collect.running',
     'collectAll.start', 'collectAll.status', 'collectAll.cancel',
-    'works.list', 'work.get', 'work.trend',
+    'works.list', 'work.get', 'work.trend', 'work.detail', 'work.viewTrend',
     'overview.accounts', 'fans.profile.get',
     'task.create', 'task.status', 'task.result', 'task.cancel',
     'hotboard.overview', 'hotboard.noteDetail', 'hotboard.noteTagUpdate', 'hotboard.noteExclude',
@@ -239,15 +239,15 @@ test('插件 Config 可解析（stateDir 缺省空串、批量并发度缺省 3�
 
 // --- 批量采集契约（xhs-collect-all 实施单 2.1；T13）---
 
-test('collectAll 三 action：schema 无字段；start 工具集 = 入库八工具 + account_list，status/cancel 本地', () => {
+test('collectAll 三 action：schema 无字段；start 工具集 = 入库九工具（含 1201 详情批次）+ account_list，status/cancel 本地', () => {
   // 入参校验：三 action 均无字段（未知字段照常拒绝）。
   for (const action of ['collectAll.start', 'collectAll.status', 'collectAll.cancel']) {
     assert.deepEqual(ACTION_SCHEMAS[action]?.fields, {})
     assert.throws(() => validateActionArgs(action, { accountId: 'a' }), (error: unknown) =>
       error instanceof XhsError && error.code === 'XHS_ROUTE_INVALID_REQUEST')
   }
-  // 工具映射：2.1 清单（COLLECT_INGEST_TOOLS 八工具 + 账号列表；探测上报已在
-  // 入库工具集内，不重复列入）。
+  // 工具映射：2.1 清单（COLLECT_INGEST_TOOLS 九工具，1201 起含 ingest_detail_batch
+  // + 账号列表；探测上报已在入库工具集内，不重复列入）。
   const collectAllStart = ACTION_TOOL_MAP['collectAll.start']
   assert.ok(collectAllStart !== undefined && collectAllStart.kind === 'remote' && collectAllStart.domain === 'xhs')
   if (collectAllStart.kind === 'remote') {
@@ -258,6 +258,7 @@ test('collectAll 三 action：schema 无字段；start 工具集 = 入库八工�
       'workbench_xhs_collect_run_set_list_meta',
       'workbench_xhs_collect_run_heartbeat',
       'workbench_xhs_collect_ingest_batch',
+      'workbench_xhs_collect_ingest_detail_batch',
       'workbench_xhs_collect_ingest_daily',
       'workbench_xhs_collect_run_finish',
       'workbench_xhs_account_list',
@@ -1384,8 +1385,8 @@ test('projectHotboardWrite：results 行级披露三键截 50，run 只投影 ru
 
 // --- 1130 采集入库（ACTION_TOOL_MAP 对账 / collect.running / 恢复投影 / 登录远端同步）---
 
-test('ACTION_TOOL_MAP 对账：remote 工具名全部在 2.1 清单内且前缀正确（1130 §2.8 + 账号总览 §2.1 + xhs-report-client §2.1）', () => {
-  // 2.1 清单（10 个采集入库工具 + 账号作品读路径 3 工具 + 账号总览读路径 3 工具 + AI 报表 3 工具）。
+test('ACTION_TOOL_MAP 对账：remote 工具名全部在 2.1 清单内且前缀正确（1130 §2.8 + 账号总览 §2.1 + xhs-report-client §2.1 + 1201 §2）', () => {
+  // 2.1 清单（10 个采集入库工具（1201 起含详情批次）+ 账号作品读路径 5 工具 + 账号总览读路径 3 工具 + AI 报表 3 工具）。
   const contractTools = new Set([
     'workbench_xhs_account_save',
     'workbench_xhs_session_status_report',
@@ -1394,12 +1395,15 @@ test('ACTION_TOOL_MAP 对账：remote 工具名全部在 2.1 清单内且前缀�
     'workbench_xhs_collect_run_set_list_meta',
     'workbench_xhs_collect_run_heartbeat',
     'workbench_xhs_collect_ingest_batch',
+    'workbench_xhs_collect_ingest_detail_batch',
     'workbench_xhs_collect_ingest_daily',
     'workbench_xhs_collect_run_finish',
     'workbench_xhs_collect_run_get',
     'workbench_xhs_work_list',
     'workbench_xhs_work_get',
     'workbench_xhs_work_trend',
+    'workbench_xhs_work_detail_get',
+    'workbench_xhs_work_view_trend',
     'workbench_xhs_account_overview',
     'workbench_xhs_accounts_overview',
     'workbench_xhs_fans_profile_get',
@@ -1416,10 +1420,10 @@ test('ACTION_TOOL_MAP 对账：remote 工具名全部在 2.1 清单内且前缀�
       assert.ok(contractTools.has(tool), `${action}: ${tool} 不在 2.1 清单内`)
     }
   }
-  // collect.start 全链 8 工具；collect.cancel/running/removeLocal 纯本地（无 run_cancel 绑定）。
+  // collect.start 全链 9 工具（1201 起含详情批次）；collect.cancel/running/removeLocal 纯本地（无 run_cancel 绑定）。
   const collectStart = ACTION_TOOL_MAP['collect.start']
   assert.ok(collectStart?.kind === 'remote')
-  assert.equal(collectStart.tools.length, 8)
+  assert.equal(collectStart.tools.length, 9)
   for (const action of ['collect.cancel', 'collect.running', 'account.removeLocal']) {
     assert.equal(ACTION_TOOL_MAP[action]?.kind, 'local', action)
   }
@@ -1662,6 +1666,62 @@ test('work.get：accountId/workId 前置校验与 structuredContent 原样透传
   const snapshot = data.latest_snapshot as Record<string, unknown>
   assert.equal(work.work_id, 'w9')
   assert.equal(snapshot.day, '2026-11-29', 'data 信封保持服务端字段原样')
+  await rm(root, { recursive: true, force: true })
+})
+
+// --- 1201 作品详情两读 action（xhs-work-detail-ingest §2）---
+
+test('work.detail / work.viewTrend：前置校验、days 缺省不落字段与越界拒绝、WORK_NOT_FOUND 投影', async () => {
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = []
+  const workbench = {
+    async callTool(_caller: unknown, _domain: unknown, name: string, args: unknown) {
+      calls.push({ name, args: args as Record<string, unknown> })
+      return {
+        structuredContent: name === 'workbench_xhs_work_view_trend'
+          ? { points: [{ day: '2026-11-01', viewCount: 2 }, { day: '2026-11-02', viewCount: 3 }] }
+          : { kpi: { impCount: 10, viewCount: 5 }, fans: null, audience: null, capturedAt: '2026-12-01T00:00:00.000Z' },
+        content: null,
+      }
+    },
+  }
+  const root = await tempRoot()
+  const { deps } = await testDeps(root, { workbench })
+  const handlers = buildRouteHandlers(deps)
+  // 前置校验与 work.get 同口径。
+  const noAccount = await handlers['work.detail']!({ workId: 'w9' }) as Record<string, unknown>
+  assert.equal(noAccount.reason, 'account_id_required')
+  const noWork = await handlers['work.viewTrend']!({ accountId: 'a' }) as Record<string, unknown>
+  assert.equal(noWork.reason, 'work_id_required')
+  // work.detail：一 action 一门面工具，data 原样透传。
+  const detail = await handlers['work.detail']!({ accountId: 'acc-1', workId: 'w9' }) as Record<string, unknown>
+  assert.equal(detail.status, 'ready')
+  assert.deepEqual(calls.at(-1), { name: 'workbench_xhs_work_detail_get', args: { accountId: 'acc-1', workId: 'w9' } })
+  const detailData = detail.data as Record<string, unknown>
+  assert.equal((detailData.kpi as Record<string, unknown>).impCount, 10)
+  // work.viewTrend：days 缺省不落字段；给了透传；越界（0/15/小数）路由 schema 层拒绝。
+  await handlers['work.viewTrend']!({ accountId: 'acc-1', workId: 'w9' }) as Record<string, unknown>
+  assert.deepEqual(calls.at(-1)?.args, { accountId: 'acc-1', workId: 'w9' })
+  await handlers['work.viewTrend']!({ accountId: 'acc-1', workId: 'w9', days: 14 }) as Record<string, unknown>
+  assert.equal(calls.at(-1)?.args.days, 14)
+  const trend = await handlers['work.viewTrend']!({ accountId: 'acc-1', workId: 'w9' }) as Record<string, unknown>
+  assert.equal(trend.status, 'ready')
+  assert.equal((trend.data as Record<string, unknown>).points !== undefined, true)
+  for (const bad of [{ days: 0 }, { days: 15 }, { days: 1.5 }]) {
+    assert.throws(() => validateActionArgs('work.viewTrend', { accountId: 'acc-1', workId: 'w9', ...bad }),
+      (error: unknown) => error instanceof XhsError && error.code === 'XHS_ROUTE_INVALID_REQUEST', JSON.stringify(bad))
+  }
+  assert.equal(calls.filter(call => call.name === 'workbench_xhs_work_view_trend').length, 3, '越界拒绝不发远端调用（缺省 + days14 + ready 三次）')
+  // WORK_NOT_FOUND 信封 → 路由 reason 槽（读路径既有收敛口径）。
+  const missing = {
+    async callTool() {
+      return { structuredContent: { error: { code: 'WORK_NOT_FOUND' } }, content: null }
+    },
+  }
+  const { deps: depsMissing } = await testDeps(await tempRoot(), { workbench: missing })
+  const handlersMissing = buildRouteHandlers(depsMissing)
+  const notFound = await handlersMissing['work.detail']!({ accountId: 'acc-1', workId: 'gone' }) as Record<string, unknown>
+  assert.equal(notFound.status, 'error')
+  assert.equal(notFound.reason, 'WORK_NOT_FOUND')
   await rm(root, { recursive: true, force: true })
 })
 

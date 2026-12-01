@@ -22,7 +22,7 @@ tools 新增 `work_list` / `work_get` / `work_trend` 三个读工具（源 route
 | summary 聚合 | 作品数 / 播放 / 涨粉 / 加权完播率 / 缺口数 | 同构 | 作品数 / 曝光 / 观看 / 涨粉 / 加权封面点击率 / 缺口数 | 小红书口径 |
 | 数据流 | `createWorksQuery<WorkRow, Summary>` | 同左 | 同左（第三个消费者） | 跨单约束 |
 | 左栏 | `AccountSidebar` | 同左 | 由现有 `AccountsPage` 改造，`accounts-machine.ts` 全部逻辑保留 | 跨单约束：账号管理栏并入账号作品页左栏 |
-| 详情弹窗 | 趋势 / 流量 / 观众 / 投流 | 同构 | **本单只有核心数据 + 趋势**（流量来源 / 观众画像随 `note/base` 详情采集单） | 范围控制 |
+| 详情弹窗 | 趋势 / 流量 / 观众 / 投流 | 同构 | **本单只有核心数据 + 趋势**（流量来源 / 观众画像随[详情采集单](../1201/features/xhs-work-detail-ingest.md)） | 范围控制 |
 | 折线图 | `charts.tsx`：单系列折线 + 分布条 + 性别环 | `charts.tsx`：多系列折线 + 环形 + 柱状 + Top-N（与抖音差异 649 行） | 本单把抖音 `LineTrendChart` / `LineRow` / `useMeasuredWidth` / `workTrendRows` 上移 kit 新文件 `line-trend.tsx`，抖音改 import，xhs 消费；视频号多系列折线不动 | 两份 `charts.tsx` 本就不同构，「三平台共用一份」的前提不成立；单系列折线是三平台共有的最小子集，先上移它 |
 
 ## 1. 范围
@@ -37,7 +37,7 @@ tools 新增 `work_list` / `work_get` / `work_trend` 三个读工具（源 route
 
 不做：
 
-- 不做 `note/base` 逐篇详情采集（流量来源 / 观众画像 / 2 秒跳出 / 完播等增强字段），随详情采集单；
+- 不做 `note/base` 逐篇详情采集（流量来源 / 观众画像 / 2 秒跳出 / 完播等增强字段），随[详情采集单](../1201/features/xhs-work-detail-ingest.md)；
 - 不做账号总览页（第 4 单）、报表页（第 5、6 单）、「采集全部」（第 7 单）；
 - 不做导出（xlsx / csv）、投流、发布排期、负责人（抖音特有）；
 - 不上移视频号的多系列折线、环形图、柱状分布（第 4 单总览页时评估）；

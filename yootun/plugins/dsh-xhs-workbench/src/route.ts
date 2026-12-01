@@ -8,8 +8,8 @@
  * 由 [kit](../../../packages/dsh-workbench-host-kit/src/route.ts) 承担，本模块
  * 只保留小红书的 action 契约、校验器与稳定码实例化。
  *
- * action 集合按批次扩充：已实现 42 项（X1+X2 骨架 8 + 采集 2（含 1130 collect.running）+ 批量采集 3（xhs-collect-all）+ X4 任务 4 +
- * X5 看板 15 + X6 发布 2 + 1130 账号作品 3 + 1130 账号总览 2 + AI 报表 3（xhs-report-client））；hotboard 其余、upload 各 action 随对应批次加入（assistant 已定案不做，D-6），
+ * action 集合按批次扩充：已实现 44 项（X1+X2 骨架 8 + 采集 2（含 1130 collect.running）+ 批量采集 3（xhs-collect-all）+ X4 任务 4 +
+ * X5 看板 15 + X6 发布 2 + 1130 账号作品 3 + 1130 账号总览 2 + AI 报表 3（xhs-report-client）+ 1201 作品详情 2）；hotboard 其余、upload 各 action 随对应批次加入（assistant 已定案不做，D-6），
  * 未实现项按 unknown_action 拒绝（fail loud，不做静默半实现）。action 可触达的远端工具全集由
  * {@linkcode ACTION_TOOL_MAP} 冻结并在 host 测试对账。
  * @module
@@ -68,6 +68,10 @@ export const ACTION_SCHEMAS: Readonly<Record<string, ActionSchema>> = Object.fre
   },
   'work.get': { fields: { accountId: 'string', workId: 'string' }, limits: { accountId: 128, workId: 128 } },
   'work.trend': { fields: { accountId: 'string', workId: 'string' }, limits: { accountId: 128, workId: 128 } },
+  // 1201 作品详情（实施单 xhs-work-detail-ingest §2）：两个只读查询。days 的
+  // 1..14 边界由 ranges 覆盖（缺省 7 同服务端 DTO，缺省不落字段）。
+  'work.detail': { fields: { accountId: 'string', workId: 'string' }, limits: { accountId: 128, workId: 128 } },
+  'work.viewTrend': { fields: { accountId: 'string', workId: 'string', days: 'integer' }, limits: { accountId: 128, workId: 128 }, ranges: { days: { min: 1, max: 14 } } },
   // 1130 账号总览页（实施单 xhs-accounts-overview §2.6）：两个只读查询。window/
   // sort/sessionStatus 的值域校验在 handler（枚举），此处只管类型与长度。
   'overview.accounts': {
@@ -358,7 +362,7 @@ export type ActionToolBinding =
   | { kind: 'local' }
   | { kind: 'remote'; domain: 'xhs'; tools: readonly string[] }
 
-/** 采集入库编排触达的远端工具全集（2.1 清单；collect.start 全链 8 个）。 */
+/** 采集入库编排触达的远端工具全集（2.1 清单 + 1201 详情批次；collect.start 全链 9 个）。 */
 const COLLECT_INGEST_TOOLS: readonly string[] = Object.freeze([
   'workbench_xhs_account_save',
   'workbench_xhs_session_status_report',
@@ -366,14 +370,16 @@ const COLLECT_INGEST_TOOLS: readonly string[] = Object.freeze([
   'workbench_xhs_collect_run_set_list_meta',
   'workbench_xhs_collect_run_heartbeat',
   'workbench_xhs_collect_ingest_batch',
+  'workbench_xhs_collect_ingest_detail_batch',
   'workbench_xhs_collect_ingest_daily',
   'workbench_xhs_collect_run_finish',
 ])
 
 /** Per-action remote/local bindings（host 测试对账：remote 工具必须在 2.1 清单内）。
- * 覆盖实施单 §2.8 的 10 个 action、xhs-work-list §2.5 的 3 个读 action 与
- * xhs-report-client §2.1 的 3 个报表 action 与 xhs-collect-all 的 3 个批量
- * action；task/hotboard/publish 的绑定随对应批次接入。 */
+ * 覆盖实施单 §2.8 的 10 个 action、xhs-work-list §2.5 的 3 个读 action、
+ * xhs-report-client §2.1 的 3 个报表 action、xhs-collect-all 的 3 个批量 action
+ * 与 1201 xhs-work-detail-ingest §2 的 2 个详情读 action；task/hotboard/publish
+ * 的绑定随对应批次接入。 */
 export const ACTION_TOOL_MAP: Readonly<Record<string, ActionToolBinding>> = Object.freeze({
   'browser.status': { kind: 'local' },
   'accounts.list': { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_account_list'] },
@@ -396,6 +402,9 @@ export const ACTION_TOOL_MAP: Readonly<Record<string, ActionToolBinding>> = Obje
   'works.list': { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_work_list'] },
   'work.get': { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_work_get'] },
   'work.trend': { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_work_trend'] },
+  // 作品详情两个读 action（1201 xhs-work-detail-ingest §2）：一 action 一门面工具。
+  'work.detail': { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_work_detail_get'] },
+  'work.viewTrend': { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_work_view_trend'] },
   // 账号总览两个读 action（xhs-accounts-overview §2.6）：overview.accounts 在
   // accountId 非空时并发触达 account_overview（取 fans_trend.daily 合并
   // accountDetail），工具集冻结两者；fans.profile.get 一 action 一门面工具。

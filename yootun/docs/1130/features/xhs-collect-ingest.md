@@ -21,7 +21,7 @@
 | 工具暴露 | 源 route + Workbench 门面双暴露 | 同左 | 同左（源 route 新增 10 个 `xhs_operation_*`） | 契约测试 `test_source_capability_mapping_targets_real_legacy_tools` 要求源能力必须真实注册；用户要求对齐抖音 / 视频号 |
 | `runId` 来源 | 服务端 `uuid4()` | 设备端 UUID | **服务端生成**（抖音方式），幂等键 `xhs:run_start:{runAttemptId}` | 本仓移植抖音 `ingest.ts` / `runs.ts`，改动最小 |
 | 采集范围 | `publishSince` 固定 `2026-05-31T16:00:00Z` | 无 | 同抖音：`WORK_PUBLISH_SINCE_ISO` 固定字面量，`PUBLISH_SINCE_MISMATCH` 零副作用拒绝 | 用户 2026-11-30 定案 |
-| 作品日度 | 列表累计值 → 当日快照；详情 `play_trend_daily` 回填 | 官方给当日增量 | 列表累计值 → 当日快照（本单）；逐篇 `note/base.day` 增量回填随第 3 单 | fixture §5.1 / §5.2 |
+| 作品日度 | 列表累计值 → 当日快照；详情 `play_trend_daily` 回填 | 官方给当日增量 | 列表累计值 → 当日快照（本单）；逐篇 `note/base.day` 增量回填随[详情采集单](../1201/features/xhs-work-detail-ingest.md) | fixture §5.1 / §5.2 |
 | 账号日度 | 单表 `douyin_account_daily`（dashboard + fans 合一） | 分表 `account_metric_daily` / `fans_daily` / `fans_profile` | 分表（视频号方式）：`account/base` 与 `fans/overall_new` 两个接口的日期序列范围不对齐（样本相差 1 天），不能按行合并 | fixture §5.4 / §5.5；探测核对 |
 | 假清零防御 | 五个累计计数列 | 无 | 六个累计计数列（曝光 / 观看 / 点赞 / 收藏 / 评论 / 分享） | 对齐抖音写侧防御 |
 | 批次类型 | 单类型 `works` | 四类型 | 单类型 `works`（本单）；日度走独立工具 `ingest_daily` | 抖音方式 |
@@ -39,7 +39,7 @@
 
 - 不新增 MCP server、不新增域、不改白名单（`xhs` 域已在 `CALLER_DOMAINS`）；
 - 不做作品列表 / 详情 / 趋势查询工具（第 3 单）、总览工具（第 4 单）、报表（第 5、6 单）、「采集全部」（第 7 单）；
-- 不做逐篇 `note/base` 详情采集（第 3 单随作品详情页接入，含 `work_snapshot` 日增量回填）；
+- 不做逐篇 `note/base` 详情采集（[1201 详情采集单](../1201/features/xhs-work-detail-ingest.md)接入：逐篇三接口 + 详情批次 + `work_view_daily` 日增量）；
 - 不做远端账号删除 `account_remove`、不做 `collect_run_cancel` 工具（服务层保留 `cancel_run` 供租约回收，不暴露；采集取消只经 AbortController / dispose，与抖音一致）；
 - 不改现有仿写任务、看板、发布链路的任何行为；
 - 不改 `posted` 列表的既有采集（保留为媒体字段补充源；第 3 单决定是否消费 `images_list`）。

@@ -479,6 +479,8 @@ export const zh = {
   'accounts.lastCollected': '上次采集：{time}',
   'accounts.syncLabel': '最近同步 {time}',
   'accounts.collecting': '采集中…（已 {pages} 页 / {notes} 篇）',
+  // 详情阶段进度（1201 xhs-work-detail-ingest：列表入库后的逐篇详情采集）。
+  'accounts.collectingDetail': '正在采集作品详情…（已 {done}/{total} 篇）',
   'accounts.gapHint': '其中 {count} 篇缺少该数据',
   'accounts.statNotes': '笔记数',
   'accounts.statPlays': '总观看',
@@ -1132,6 +1134,8 @@ export const en: Record<keyof typeof zh, string> = {
   'accounts.lastCollected': 'Last collected: {time}',
   'accounts.syncLabel': 'Last synced {time}',
   'accounts.collecting': 'Collecting… ({pages} pages / {notes} notes)',
+  // Detail-phase progress (1201 xhs-work-detail-ingest: per-work details after list ingest).
+  'accounts.collectingDetail': 'Collecting work details… ({done}/{total} done)',
   'accounts.gapHint': '{count} notes lack this metric',
   'accounts.statNotes': 'Notes',
   'accounts.statPlays': 'Plays',

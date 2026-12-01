@@ -144,7 +144,14 @@ export function WorksPanel(props: WorksPanelProps): ReactNode {
         </div>
         {collectHere && accountsState.collect !== null && (
           <div className={css.toolbarStatus} role='status' aria-live='polite' aria-busy='true'>
-            <span>{t('accounts.collecting', { pages: accountsState.collect.pagesDone, notes: accountsState.collect.notesTotal })}</span>
+            {/* 详情阶段进行中（1201）切详情文案，不做布局改动。 */}
+            <span>
+              {accountsState.collect.collectStatus === 'running'
+                && (accountsState.collect.detailTotal ?? 0) > 0
+                && (accountsState.collect.detailDone ?? 0) < (accountsState.collect.detailTotal ?? 0)
+                ? t('accounts.collectingDetail', { done: accountsState.collect.detailDone ?? 0, total: accountsState.collect.detailTotal ?? 0 })
+                : t('accounts.collecting', { pages: accountsState.collect.pagesDone, notes: accountsState.collect.notesTotal })}
+            </span>
           </div>
         )}
       </div>

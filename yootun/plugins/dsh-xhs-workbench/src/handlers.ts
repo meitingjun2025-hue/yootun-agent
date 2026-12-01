@@ -1,5 +1,5 @@
 /**
- * 已实现 42 项 action 的 Host 实现（与 route.ts allowlist 同数；依赖注入面 + 处理器表）。登录/采集均为
+ * 已实现 44 项 action 的 Host 实现（与 route.ts allowlist 同数；依赖注入面 + 处理器表）。登录/采集均为
  * 进程内 AbortController 生命周期（dispose 统一 abort + 等待 settle）；profile
  * 互斥按旧口径即时占（登录/采集全程持锁，probe/删除 try 语义立即拒绝）。响应
  * 形状沿用旧路由契约（status: ready/started/created/error），client 半按同形状
@@ -1330,6 +1330,24 @@ export function buildRouteHandlers(deps: XhsHostDeps): Record<string, ActionHand
     'work.get': async (args, signal) => worksPassthrough(deps, 'workbench_xhs_work_get', args, signal),
 
     'work.trend': async (args, signal) => worksPassthrough(deps, 'workbench_xhs_work_trend', args, signal),
+
+    // ---- 作品详情两个读 action（1201 xhs-work-detail-ingest §2；与 work.get /
+    // work.trend 同构 passthrough：viewTrend 的 days 缺省走服务端默认 7，给了才
+    // 落字段）----
+
+    'work.detail': async (args, signal) => worksPassthrough(deps, 'workbench_xhs_work_detail_get', args, signal),
+
+    'work.viewTrend': async (args, signal) => {
+      const accountId = stringValue(args, 'accountId')
+      if (accountId === '') return { status: 'error', reason: 'account_id_required' }
+      const workId = stringValue(args, 'workId')
+      if (workId === '') return { status: 'error', reason: 'work_id_required' }
+      const toolArgs: Record<string, unknown> = { accountId, workId }
+      if (args.days !== undefined) toolArgs.days = args.days
+      const payload = await worksRead(deps, 'workbench_xhs_work_view_trend', toolArgs, signal)
+      if (payload.error !== null) return errorPayload(payload.error)
+      return { status: 'ready', data: payload.data }
+    },
 
     // ---- 账号总览两个读 action（xhs-accounts-overview §2.6）----
 

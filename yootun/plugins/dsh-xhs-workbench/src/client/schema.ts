@@ -266,6 +266,126 @@ export function snapshotTrendPoints(snapshots: readonly XhsSnapshotRow[], field:
     .sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0))
 }
 
+// ---- work.detail / work.viewTrend（1201 xhs-work-detail-ingest §2）----
+//
+// 字段名以详情批次契约同源的服务端出参为准（camelCase 直通）；缺失为 null 不造
+// 0。UI 消费随详情弹层重做单（单 B），本节只冻结读取器形状。
+
+/** work.detail 的 KPI 投影（11 个累计指标；缺失为 null；type 字面量保持 Record 约束兼容）。 */
+export type XhsWorkDetailKpi = {
+  impCount: number | null
+  viewCount: number | null
+  likeCount: number | null
+  commentCount: number | null
+  collectCount: number | null
+  shareCount: number | null
+  riseFansCount: number | null
+  interactionCount: number | null
+  viewTimeAvgS: number | null
+  coverClickRatePct: number | null
+  fullViewRatePct: number | null
+}
+
+/** work.detail 的粉丝对比投影（9 个 `*WithFans` 百分数；缺失为 null）。 */
+export type XhsWorkDetailFans = {
+  impRateWithFans: number | null
+  viewRateWithFans: number | null
+  likeRateWithFans: number | null
+  commentRateWithFans: number | null
+  collectRateWithFans: number | null
+  shareRateWithFans: number | null
+  interactionRateWithFans: number | null
+  coverClickRateWithFans: number | null
+  viewTimeAvgWithFans: number | null
+}
+
+/** work.detail 投影（尚未采到时 kpi/fans/audience 为 null）。 */
+export interface XhsWorkDetailFresh {
+  kpi: XhsWorkDetailKpi | null
+  fans: XhsWorkDetailFans | null
+  audience: XhsWorkAudience | null
+  capturedAt: string | null
+}
+
+/** work.detail 的 audience 块投影（观看来源 + 画像四维 + 更新时间）。 */
+export interface XhsWorkAudience {
+  viewSource: Array<{ sourceType: number | null; title: string | null; valuePct: number | null; info: Record<string, unknown> | null }>
+  gender: unknown[] | null
+  age: unknown[] | null
+  city: unknown[] | null
+  interest: unknown[] | null
+  sourceUpdatedAt: string | null
+}
+
+/**
+ * work.detail → 详情投影（Host `data` 信封直通；kpi/fans 缺块为 null，块内字段
+ * 逐键 numberOf 收敛）。
+ * @param payload - work.detail Host 响应。
+ * @returns the detail projection.
+ */
+export function readWorkDetailFresh(payload: Record<string, unknown>): XhsWorkDetailFresh {
+  const data = recordOf(payload.data) ?? {}
+  const readBlock = <T extends Record<string, unknown>>(block: unknown, keys: readonly string[]): T | null => {
+    const record = recordOf(block)
+    if (record === undefined) return null
+    const out: Record<string, unknown> = {}
+    for (const key of keys) out[key] = numberOf(record[key])
+    return out as T
+  }
+  const audienceRecord = recordOf(data.audience)
+  const audience: XhsWorkAudience | null = audienceRecord === undefined ? null : {
+    viewSource: arrayOf(audienceRecord.viewSource).map(entry => {
+      const row = recordOf(entry)
+      return {
+        sourceType: row === undefined ? null : numberOf(row.sourceType),
+        title: row === undefined ? null : textOf(row.title),
+        valuePct: row === undefined ? null : numberOf(row.valuePct),
+        info: row === undefined ? null : recordOf(row.info) ?? null,
+      }
+    }),
+    gender: Array.isArray(audienceRecord.gender) ? audienceRecord.gender : null,
+    age: Array.isArray(audienceRecord.age) ? audienceRecord.age : null,
+    city: Array.isArray(audienceRecord.city) ? audienceRecord.city : null,
+    interest: Array.isArray(audienceRecord.interest) ? audienceRecord.interest : null,
+    sourceUpdatedAt: textOf(audienceRecord.sourceUpdatedAt),
+  }
+  return {
+    kpi: readBlock<XhsWorkDetailKpi>(data.kpi, [
+      'impCount', 'viewCount', 'likeCount', 'commentCount', 'collectCount', 'shareCount',
+      'riseFansCount', 'interactionCount', 'viewTimeAvgS', 'coverClickRatePct', 'fullViewRatePct',
+    ]),
+    fans: readBlock<XhsWorkDetailFans>(data.fans, [
+      'impRateWithFans', 'viewRateWithFans', 'likeRateWithFans', 'commentRateWithFans', 'collectRateWithFans',
+      'shareRateWithFans', 'interactionRateWithFans', 'coverClickRateWithFans', 'viewTimeAvgWithFans',
+    ]),
+    audience,
+    capturedAt: textOf(data.capturedAt),
+  }
+}
+
+/** work.viewTrend 的单点（观看按天日增量）。 */
+export interface XhsWorkViewTrendPoint {
+  day: string | null
+  viewCount: number | null
+}
+
+/**
+ * work.viewTrend → 日点数组（`data.points[]`；无 work_id 行的丢弃语义不适用，
+ * 缺 day 的行保留为 null 由调用方决定展示）。
+ * @param payload - work.viewTrend Host 响应。
+ * @returns the daily points.
+ */
+export function readWorkViewTrend(payload: Record<string, unknown>): XhsWorkViewTrendPoint[] {
+  const data = recordOf(payload.data) ?? {}
+  return arrayOf(data.points).map(entry => {
+    const point = recordOf(entry)
+    return {
+      day: point === undefined ? null : textOf(point.day),
+      viewCount: point === undefined ? null : numberOf(point.viewCount),
+    }
+  })
+}
+
 // ---- overview.accounts / fans.profile.get（xhs-accounts-overview §2.4–2.5）----
 //
 // 字段名以 Workbench 服务端真实出参为准（snake_case 直通，含

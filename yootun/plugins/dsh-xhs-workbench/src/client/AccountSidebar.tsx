@@ -96,6 +96,10 @@ export function AccountSidebar(props: AccountSidebarProps): ReactNode {
 
   const loginWaiting = state.login !== null && state.login.status === 'waiting'
   const collectRunning = state.collect !== null && state.collect.collectStatus === 'running'
+  // 详情阶段进行中（1201）：detailTotal 已下发且逐篇推进未完成。
+  const detailCollecting = collectRunning
+    && (state.collect?.detailTotal ?? 0) > 0
+    && (state.collect?.detailDone ?? 0) < (state.collect?.detailTotal ?? 0)
   // 批量运行中账号卡的采集 / 登录 / 删除 / 探测入口一并禁用（xhs-collect-all
   // §2.7，与抖音 collectLocked 同口径）。
   const anyRunning = loginWaiting || collectRunning || state.probing.size > 0 || props.batchBusy
@@ -162,7 +166,10 @@ export function AccountSidebar(props: AccountSidebarProps): ReactNode {
       )}
       {collectRunning && (
         <p className={css.sidebarHint} role='status' aria-busy='true'>
-          {t('accounts.collecting', { pages: state.collect?.pagesDone ?? 0, notes: state.collect?.notesTotal ?? 0 })}
+          {/* 详情阶段进行中（1201）切详情文案，不做布局改动。 */}
+          {detailCollecting
+            ? t('accounts.collectingDetail', { done: state.collect?.detailDone ?? 0, total: state.collect?.detailTotal ?? 0 })
+            : t('accounts.collecting', { pages: state.collect?.pagesDone ?? 0, notes: state.collect?.notesTotal ?? 0 })}
         </p>
       )}
       {!collectRunning && lastSummary !== null && (
