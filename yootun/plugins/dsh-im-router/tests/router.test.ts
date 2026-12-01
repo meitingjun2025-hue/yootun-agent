@@ -2,16 +2,27 @@
  * 路由行为测试（node --test，真实 @deepseek-ai/dsh-im + FakeAdapter）：规则命中
  * 与未命中按 `fallback` 处置（ignore 短路、default-dispatch 委托后置监听器）、
  * 每聊天会话键、oneshot、幂等重派不重复投递、composition 失效按 locale 回复
- * 可读错误并抛出、Config 加载期拒绝。
+ * 可读错误并抛出、Config 加载期拒绝；托管会话在 `agent/created` 上被钉成
+ * `never` 审批策略且落在 permission-presets 初始钉之后（真实 ApprovalService +
+ * PermissionPresetService 装配，真机联调修复轮 4）：非托管 agent 与 `ask` 零动作，
+ * 跨重启 resume 补钉一次且不重复。
  * 运行：`pnpm --filter @yootun/dsh-im-router test`。
  */
 import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
+import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ImChatKey, ImMessageKey } from '@deepseek-ai/dsh-im'
+import type { Session, SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
+import Storage from '@deepseek-ai/dsh-storage'
+import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import type { RouterComposition, RouterRule, RouterScope } from '../src/index.ts'
 import { Config, assertRules } from '../src/index.ts'
 import { boot, chatKey, conversationKey, deliver, waitFor, type Harness } from './support/host.ts'
+import { MemoryStorageBackend } from './support/memory-backend.ts'
 
 /**
  * The one rule the default boot routes with: source `team`, every chat kind, groups on mention,
@@ -263,5 +274,103 @@ test('a provider rule change takes effect on the next message without a reload',
     assert.equal(harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-2'))?.outcome?.kind, 'handled')
   } finally {
     await harness.close()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// 托管会话审批钉策略（真机联调修复轮 4）：IM 聊天里没有审批人，`ask` 会把需审批
+// 的工具调用挂在占位卡直到 /stop 或重启；路由默认在 `agent/created` 上把托管会话
+// 钉成 `never`（官方 permission-presets 以 `{ prepend: true }` 先钉初始策略，路由
+// 的监听在其后运行，本组用例由真实 ApprovalService + PermissionPresetService 装配
+// 验证顺序与终态）。
+
+/** The `approval/policy` values of one session, in log order (the assertion projection). */
+function approvalPolicies(session: Session): string[] {
+  return session.snapshotEvents()
+    .filter((event): event is Extract<SessionEvent, { type: 'approval/policy' }> => event.type === 'approval/policy')
+    .map(event => event.data.policy)
+}
+
+test('a hosted session is pinned to approval never behind the presets initial pin', async () => {
+  const harness = await bootRouter()
+  try {
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: ' 你好', self: true })
+    const record = await waitFor(() => harness.ctx.im.sessions.get(conversationKey('chat-1')))
+    const agent = await waitFor(() => harness.ctx.agents.get(record.sessionId))
+    // permission-presets 先钉（prepend：preset + sandbox + ask），路由后钉 never，
+    // never 是最后一个 approval/policy 事件，即生效策略。
+    assert.deepEqual(approvalPolicies(agent.session), ['ask', 'never'])
+    assert.equal(harness.ctx.approval.overrideOf(agent.session), 'never')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('an agent outside the hosted sessions stays at the presets initial policy', async () => {
+  const harness = await bootRouter()
+  try {
+    const handle = await harness.ctx.agents.create({
+      sessionId: brandString<SessionId>('yootun-router-plain'),
+      meta: { cwd: harness.root },
+    })
+    const agent = handle.agent
+    assert.deepEqual(approvalPolicies(agent.session), ['ask'])
+    assert.equal(harness.ctx.approval.overrideOf(agent.session), 'ask')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('approval ask keeps hosted sessions at the presets initial policy', async () => {
+  const harness = await boot({ rules: [rule()], approval: 'ask' })
+  try {
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: ' 你好', self: true })
+    const record = await waitFor(() => harness.ctx.im.sessions.get(conversationKey('chat-1')))
+    const agent = await waitFor(() => harness.ctx.agents.get(record.sessionId))
+    assert.deepEqual(approvalPolicies(agent.session), ['ask'])
+    assert.equal(harness.ctx.approval.overrideOf(agent.session), 'ask')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a hosted session resumed after a restart gains the never pin once', { timeout: 30_000 }, async () => {
+  // 共享存储 facility（`im_sessions` 记录跨 boot 存续，宿主 dispose 在各 boot 之间
+  // 关闭域）+ 同一持久化根（会话日志跨 boot 存续）：三次 boot 复演真实重启。
+  const root = await mkdtemp(join(tmpdir(), 'yootun-im-router-resume-'))
+  const backend = new MemoryStorageBackend()
+  const storageCtx = new Context()
+  await storageCtx.plugin(Storage)
+  storageCtx.storage.backend.register('memory', backend)
+  const facility = new DomainFacility(storageCtx, { backend: 'memory', routes: {} })
+  storageCtx.provide('storageDomain', facility)
+  try {
+    // Boot 1（approval ask）：会话只带 permission-presets 的初始 ask 钉。
+    const first = await boot({ rules: [rule()], approval: 'ask', root, storage: facility })
+    await deliver(first, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: ' 你好', self: true })
+    const record = await waitFor(() => first.ctx.im.sessions.get(conversationKey('chat-1')))
+    const agent = await waitFor(() => first.ctx.agents.get(record.sessionId))
+    await agent.whenIdle()
+    assert.deepEqual(approvalPolicies(agent.session), ['ask'])
+    await first.close()
+
+    // Boot 2（默认 never）：同一记录键走确定性 sessionId 的 resume，agent/created
+    // 再发，路由在 ask 之后追加 never。
+    const second = await boot({ rules: [rule()], root, storage: facility })
+    await deliver(second, { eventId: 'evt-2', messageId: 'm-2', chatId: 'chat-1', chatType: 'group', text: ' 在吗', self: true })
+    const resumed = await waitFor(() => second.ctx.agents.get(record.sessionId))
+    assert.deepEqual(approvalPolicies(resumed.session), ['ask', 'never'])
+    assert.equal(second.ctx.approval.overrideOf(resumed.session), 'never')
+    await second.close()
+
+    // Boot 3：override 已是 never，resume 不重复追加。
+    const third = await boot({ rules: [rule()], root, storage: facility })
+    await deliver(third, { eventId: 'evt-3', messageId: 'm-3', chatId: 'chat-1', chatType: 'group', text: ' 再见', self: true })
+    const again = await waitFor(() => third.ctx.agents.get(record.sessionId))
+    assert.deepEqual(approvalPolicies(again.session), ['ask', 'never'])
+    await third.close()
+  } finally {
+    await storageCtx.fiber.dispose()
+    await rm(root, { recursive: true, force: true })
   }
 })

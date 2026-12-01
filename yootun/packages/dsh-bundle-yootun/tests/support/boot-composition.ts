@@ -497,7 +497,7 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
           row.config = {
             sources: [{ id: 'yootun-all', bot: '*', writable: true, store: 'addressed' }],
             media: { source: { file: false, internal: false } },
-            tools: { readOnly: false, fileDir: '.dsh/im' },
+            tools: { readOnly: true, fileDir: '.dsh/im' },
           }
         } else {
           // 企微 boot 需要接纳 wecom 来源，并放开 `satori:` 内部媒体（解密路由交付图片）。
@@ -507,7 +507,7 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
               ...(wecom ? [{ id: 'wecom', bot: `wecom:${wecom.botId}`, writable: true, store: 'all' }] : []),
             ],
             media: { source: { file: false, internal: wecom !== undefined } },
-            tools: { readOnly: false, fileDir: '.dsh/im' },
+            tools: { readOnly: true, fileDir: '.dsh/im' },
           }
         }
       }

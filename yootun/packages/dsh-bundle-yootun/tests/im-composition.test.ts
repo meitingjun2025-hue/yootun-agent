@@ -8,7 +8,8 @@
  * 性守卫）；渲染器正文按 GFM 经 `<markdown>` 元素发布，并在组合路径上被真实
  * im-markdown 展开——终态负载含标题文本而 `##` 记号消失（真机联调修复轮 2）；
  * 工作表情回应插件随组合挂载：轮次在触发消息上的 THINKING / DONE / ERROR 序
- * 列与无能力 bot 的零动作（真机联调修复轮 3）。
+ * 列与无能力 bot 的零动作（真机联调修复轮 3）；`tools.readOnly` 下模型工具面
+ * 只含只读 IM 工具、发布类不注册（真机联调修复轮 4）。
  * 装配（官方 im-bundle
  * patch + yootun patch、agent 栈、假模型、模块映射）在
  * `tests/support/boot-composition.ts`，与工单 M5 的切换演练共用；假平台 open
@@ -47,6 +48,15 @@ test('a group mention routes into a per-chat conversation session with a streame
     // The model read the message under its `<im-chat>` header.
     await waitFor(() => model.requests.length > 0)
     assert.match(model.promptText(0), /<im-chat key="fake:bot\|chat-1" source="team" type="group" user="user-1" \/>/u)
+
+    // `tools.readOnly`（真机联调修复轮 4）：模型工具面只含只读 IM 工具，发布类
+    // （im_send / im_reply / im_send_file）不注册——模型经 im_reply 自发答案会与
+    // 渲染器的正文卡重复，答案统一写正文由 yootun-card 发布。
+    const toolNames = (model.requests[0]?.tools ?? []).map(tool => tool.name)
+    for (const readonly of ['im_read', 'im_history']) assert.ok(toolNames.includes(readonly), `the read tools stay registered: ${JSON.stringify(toolNames)}`)
+    for (const publishing of ['im_send', 'im_reply', 'im_send_file']) {
+      assert.equal(toolNames.includes(publishing), false, `${publishing} must not be registered under tools.readOnly`)
+    }
 
     // The renderer published through the per-turn stream: open, at least one refresh, terminal close.
     await waitFor(() => fake.last('stream.close') !== undefined)

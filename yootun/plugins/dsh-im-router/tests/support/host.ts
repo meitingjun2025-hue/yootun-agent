@@ -2,7 +2,10 @@
  * 路由测试装配：真实 agent 栈 + 真实 `@deepseek-ai/dsh-im` + Satori + `FakeAdapter`
  * （官方 testing 构建产物，经包子路径导入）。官方 sessions-harness 是 vitest 装
  * 配、官方 memory-backend 带参数属性，node --test 都加载不了，这里按其最小装
- * 配镜像；模型与 agentPresets 可注入，供 composition 失效用例拒绝挂载。
+ * 配镜像；模型与 agentPresets 可注入，供 composition 失效用例拒绝挂载。官方审
+ * 批缝（user-approval + permission-presets，shell 用只读 `sandboxMode` 的替身）
+ * 与产品宿主一致挂载：permission-presets 以 `{ prepend: true }` 钉初始审批策略，
+ * 路由在 `agent/created` 上的钉策略监听在其后运行。
  * @module
  */
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -19,6 +22,7 @@ import CommandRuntime from '@deepseek-ai/dsh-commands'
 import LlmRuntime, { LlmAdapter } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import ImService from '@deepseek-ai/dsh-im'
+import PermissionPresetService from '@deepseek-ai/dsh-permission-presets'
 import SessionStore from '@deepseek-ai/dsh-session'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
@@ -27,6 +31,7 @@ import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
+import ApprovalService, { type ApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import { MemoryStorageBackend } from './memory-backend.ts'
 import type { RouterFallback, RouterLocale, RouterRule } from '../../src/index.ts'
 import * as Router from '../../src/index.ts'
@@ -57,6 +62,19 @@ export interface BootOptions {
   fallback?: RouterFallback
   /** Router locale of the routing-failure reply; absent, the schema default (`zh`) applies. */
   locale?: RouterLocale
+  /** Router approval policy for hosted sessions; absent, the schema default (`never`) applies. */
+  approval?: ApprovalPolicy
+  /**
+   * Reuse an existing root (the multi-boot resume test boots the same persistence root
+   * repeatedly); absent, a fresh temp root is created. The caller owns removal.
+   */
+  root?: string
+  /**
+   * Shared storage facility: when given, the boot mounts it instead of a fresh in-memory one,
+   * so `im_sessions` records persist across boots (the resume test). The caller owns the
+   * facility's lifetime and disposes it after the last boot closed.
+   */
+  storage?: DomainFacility
 }
 
 /**
@@ -149,11 +167,11 @@ export async function deliver(
 
 /**
  * Boot one harness: agent stack, storage domain, real IM host, Satori and the fake platform.
- * @param options - preset-mount replacement and extra admission sources.
- * @returns the harness, whose `close` disposes the whole context and removes the temp root.
+ * @param options - preset-mount replacement, extra admission sources, router config overrides, and an existing root to reuse.
+ * @returns the harness, whose `close` disposes the whole context and removes the temp root (not one the caller supplied).
  */
 export async function boot(options: BootOptions = {}): Promise<Harness> {
-  const root = await mkdtemp(join(tmpdir(), 'yootun-im-router-'))
+  const root = options.root ?? await mkdtemp(join(tmpdir(), 'yootun-im-router-'))
   const ctx = new Context()
   ctx.baseUrl = `${pathToFileURL(root).href}/`
   await ctx.plugin(LlmRuntime)
@@ -168,16 +186,28 @@ export async function boot(options: BootOptions = {}): Promise<Harness> {
   await ctx.plugin(CommandRuntime)
   await ctx.plugin(Storage)
   ctx.storage.backend.register('memory', new MemoryStorageBackend())
-  const facility = new DomainFacility(ctx, { backend: 'memory', routes: {} })
+  const facility = options.storage ?? new DomainFacility(ctx, { backend: 'memory', routes: {} })
   ctx.storage.mount('domain', facility)
   ctx.provide('storageDomain', facility)
   installStandIn(ctx, 'agentPresets', { mount: options.mount ?? (async () => {}) })
   installStandIn(ctx, 'attachments', { saveImages: async () => [] })
   installStandIn(ctx, 'fs', { resolve: async () => ({}), processPath: () => '', writeBytes: async () => ({}) })
   installStandIn(ctx, 'workingDirectory', { ensure: async () => root })
+  // 官方审批缝（approval + permission-presets，与产品宿主一致）：permission-presets
+  // 在 `agent/created` 上以 `{ prepend: true }` 钉初始策略，路由的监听在其后运行。
+  // shell 是 permission-presets 的必需注入，且它只读 `sandboxMode`——投递抛错的替
+  // 身即可。
+  installStandIn(ctx, 'shell', {
+    sandboxMode: 'workspace-write',
+    resolve: () => { throw new Error('router harness does not execute shell commands') },
+    run: () => { throw new Error('router harness does not execute shell commands') },
+    start: () => { throw new Error('router harness does not execute shell commands') },
+  })
   const model = new ScriptedModel()
   ctx.llm.registerAdapter(['mock'], model)
 
+  await ctx.plugin(ApprovalService)
+  await ctx.plugin(PermissionPresetService)
   await ctx.plugin(Satori)
   await ctx.plugin(ImService, {
     sources: [{ id: 'team', bot: 'fake:bot', writable: true, store: 'all' as const }, ...(options.sources ?? [])],
@@ -191,6 +221,7 @@ export async function boot(options: BootOptions = {}): Promise<Harness> {
       rules: options.rules,
       ...options.fallback === undefined ? {} : { fallback: options.fallback },
       ...options.locale === undefined ? {} : { locale: options.locale },
+      ...options.approval === undefined ? {} : { approval: options.approval },
     })
   }
   return {
@@ -200,7 +231,7 @@ export async function boot(options: BootOptions = {}): Promise<Harness> {
     root,
     async close(): Promise<void> {
       await ctx.fiber.dispose()
-      await rm(root, { recursive: true, force: true })
+      if (options.root === undefined) await rm(root, { recursive: true, force: true })
     },
   }
 }
