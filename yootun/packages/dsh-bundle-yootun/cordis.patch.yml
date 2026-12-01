@@ -148,3 +148,10 @@
     appSecret: !!js process.env.DSH_FEISHU_APP_SECRET
     cardStreaming: true
     callbacks: true
+
+# 斜杠命令（真机联调修复轮 2026-12-01）：官方 resettable 默认只含 dispatcher，
+# 而本产品的会话 owner 是 yootun-im-router——不覆盖则 /new /clear 一律回复
+# 「没有可重置的会话」。其余字段沿用官方行缺省（Config schema 默认值）。
+- id: im-session-commands
+  config:
+    resettable: [dispatcher, yootun-im-router]

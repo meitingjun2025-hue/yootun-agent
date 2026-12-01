@@ -659,8 +659,11 @@ export function draftOf(bot: Bot, message: InboundMessage, source: ImSourceConfi
 
 /**
  * Parse a slash command after stripping leading self-mentions: `@bot /stop` → `{ name: 'stop', rawInput: '' }`.
- * Only the leading text run is inspected; everything after the command name — further text, mentions rendered as
- * `@name` — becomes `rawInput` with its leading whitespace kept, so a passthrough command sees exactly what was typed.
+ * A leading `<p>` the adapter's decode normalized the visible run into (adapter-lark) is descended into once — no
+ * recursion, no other container is unwrapped — and its decorations are skipped the same way. Only the leading text
+ * run is inspected; everything after the command name — the rest of that text, further nodes of the paragraph and its
+ * top-level siblings, mentions rendered as `@name` — becomes `rawInput` with its leading whitespace kept, so a
+ * passthrough command sees exactly what was typed.
  * @param content - Message content.
  * @param selfId - The bot's platform user id (mentions of it are stripped).
  * @returns the parsed command, or undefined when the message does not start with a `/name` token.
@@ -668,12 +671,29 @@ export function draftOf(bot: Bot, message: InboundMessage, source: ImSourceConfi
 export function parseCommand(content: InboundMessage['content'], selfId: string): ImCommand | undefined {
   const children = content.children
   const index = children.findIndex(child => !isLeadingDecoration(child, selfId))
-  const head = children[index]
+  const first = children[index]
+  if (first === undefined) return undefined
+  if (first.type !== 'p') return commandAt(first, [], children.slice(index + 1))
+  const inner = first.children
+  const at = inner.findIndex(child => !isLeadingDecoration(child, selfId))
+  return commandAt(inner[at], inner.slice(at + 1), children.slice(index + 1))
+}
+
+/**
+ * The command one candidate head opens, with everything after it for `rawInput`.
+ * @param head - the first non-decoration node (of the message or of its leading paragraph).
+ * @param afterHead - the nodes of the same scope after `head`.
+ * @param siblings - the nodes after the scope `head` lives in.
+ * @returns the parsed command, or undefined when `head` is absent, not text, or not a `/name` token.
+ */
+function commandAt(
+  head: Element | undefined, afterHead: readonly Element[], siblings: readonly Element[],
+): ImCommand | undefined {
   if (head === undefined || head.type !== 'text') return undefined
   const text = head.attrs.content.replace(/^\s+/, '')
   const name = commandName(text)
   if (name === undefined) return undefined
-  return { name, rawInput: text.slice(name.length + 1) + toText(children.slice(index + 1)) }
+  return { name, rawInput: text.slice(name.length + 1) + toText(afterHead) + toText(siblings) }
 }
 
 /** Whether a leading child is stripped before looking for the command: a self-mention or blank text. */
