@@ -708,6 +708,8 @@ export interface WorkDetailsCollection {
   failures: WorkDetailFailure[]
   /** 停止原因（CAPTCHA_DETECTED / SESSION_EXPIRED / safeCode(error)）；null = 完整跑完。 */
   stopReason: string | null
+  /** 停止时的底层错误信息（截 200 字符，仅进 Host 诊断日志，不进 runs.json / 页面）；缺省 = 无。 */
+  stopMessage?: string | null
 }
 
 /** 逐篇详情采集的选项（间隔与等待接缝；signal 贯穿篇间与篇内检查点）。 */
@@ -790,11 +792,16 @@ export async function collectWorkDetailsOn(page: XhsPage, noteIds: string[], opt
   let done = 0
   let index = 0
   let stopReason: string | null = null
+  let stopMessage: string | null = null
   /** 停止详情阶段：fromIndex 起的剩余篇目（含正在采的当前篇）全部记缺口。 */
-  const failRest = (fromIndex: number, reason: string): void => {
+  const failRest = (fromIndex: number, reason: string, message: string | null = null): void => {
     stopReason = reason
+    stopMessage = message
     for (const remaining of noteIds.slice(fromIndex)) failures.push({ workId: remaining, error: reason })
   }
+  /** 底层错误信息（截 200 字符）：只供 Host 日志定位停止原因，不进 runs.json / 页面。 */
+  const stopMessageOf = (error: unknown): string | null =>
+    error instanceof Error && error.message !== '' ? error.message.slice(0, 200) : null
   for (const noteId of noteIds) {
     // 篇间间隔（首篇除外）：与篇内间隔同口径，间隔后查验证码；篇间是取消的
     // 主检查点（1201 §1「取消在篇间生效」）。
@@ -813,7 +820,7 @@ export async function collectWorkDetailsOn(page: XhsPage, noteIds: string[], opt
       // 取消优先于失败归类：篇内检查点/等待窗口中受理的 abort 不伪装成单篇失败。
       if (aborted()) throw new CollectError('COLLECT_FAILED', 'collect_aborted')
       if (error instanceof CollectError && (error.code === 'CAPTCHA_DETECTED' || error.code === 'SESSION_EXPIRED')) {
-        failRest(index - 1, error.code)
+        failRest(index - 1, error.code, stopMessageOf(error))
         break
       }
       if (error instanceof CollectError) {
@@ -822,11 +829,11 @@ export async function collectWorkDetailsOn(page: XhsPage, noteIds: string[], opt
         options.onProgress?.({ workId: noteId, done, total })
         continue
       }
-      failRest(index - 1, safeCode(error))
+      failRest(index - 1, safeCode(error), stopMessageOf(error))
       break
     }
     done += 1
     options.onProgress?.({ workId: noteId, done, total })
   }
-  return { details, failures, stopReason }
+  return { details, failures, stopReason, stopMessage }
 }

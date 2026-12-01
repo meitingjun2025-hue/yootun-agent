@@ -433,6 +433,10 @@ export async function runCollect(deps: RunnerDeps, options: RunOptions): Promise
       detailFailed: detailCollection.failures.length,
       ...(detailCollection.stopReason !== null ? { detailStopReason: detailCollection.stopReason } : {}),
     })
+    // 停止原因只以稳定码进 runs.json / 页面；底层错误信息只进 Host 日志，供定位环境类失败。
+    if (detailCollection.stopReason !== null) {
+      deps.logger?.warn(`xhs detail phase stopped (${accountId}) at ${detailCollection.details.length}/${collected.works.length}: ${detailCollection.stopReason}${detailCollection.stopMessage ? ` ${detailCollection.stopMessage}` : ''}`)
+    }
 
     // 5) 入库编排（batch 失败记缺口不阻断；list_meta 失败返回 ingest_failed）。
     //    详情已采集完毕：run_start → set_list_meta → ingest_batch×N →

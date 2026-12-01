@@ -93,6 +93,8 @@ function runnerDeps(root: string, workbench: IngestWorkbench, options: {
   collectFn?: RunnerDeps['collectFn']
   /** 逐篇详情采集接缝（缺省空成果：详情阶段零请求零等待，按用例显式注入）。 */
   collectDetailsFn?: RunnerDeps['collectDetailsFn']
+  /** 传入即收集 logger.warn 文案（断言诊断日志用）。 */
+  warns?: string[]
 } = {}): RunnerDeps {
   return {
     callTool: async (tool, args, signal) => workbench.callTool(tool, args, signal),
@@ -103,7 +105,7 @@ function runnerDeps(root: string, workbench: IngestWorkbench, options: {
     collectFn: options.collectFn ?? collectOf(),
     // 详情阶段缺省空成果（1201）：无详情可采 → 无 ingest_detail_batch 调用。
     collectDetailsFn: options.collectDetailsFn ?? (async () => ({ details: [], failures: [], stopReason: null })),
-    logger: { warn: () => undefined },
+    logger: { warn: (message: string) => { options.warns?.push(message) } },
   }
 }
 
@@ -443,16 +445,22 @@ test('详情阶段取消：run 之前中止 → 不建远端 run、无任何入�
 test('详情阶段 CAPTCHA 停止：作品 + 已采详情照常入库、剩余记缺口、不做 ok 上报、detailStopReason 投影', async () => {
   const root = await readyRoot()
   const { workbench, calls } = scriptWorkbench(withDetailIngest())
+  const warns: string[] = []
   try {
     const result = await runCollect(runnerDeps(root, workbench, {
+      warns,
       collectDetailsFn: detailsOf({
         details: [],
         failures: [
           { workId: 'w1', error: 'CAPTCHA_DETECTED' },
         ],
         stopReason: 'CAPTCHA_DETECTED',
+        stopMessage: 'simulated underlying failure',
       }),
     }), { accountId: 'acc-1', root })
+    // 停止原因进 Host 诊断日志（稳定码 + 底层错误信息），页面与 runs.json 只有稳定码。
+    const stopWarn = warns.find(message => message.startsWith('xhs detail phase stopped'))
+    assert.ok(stopWarn?.includes('CAPTCHA_DETECTED') && stopWarn.includes('simulated underlying failure'))
     assert.equal(result.status, 'ready')
     assert.equal(result.runStatus, 'completed', '详情停止不改 run 终态（作品列表完整）')
     assert.equal(result.detailStopReason, 'CAPTCHA_DETECTED')
