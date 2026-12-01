@@ -23,6 +23,7 @@ Milestone M1 (routing) and M3 (the `yootunImRules` provider hook): the routing b
 |---|---|---|
 | `fallback` | `ignore` | What an unmatched message does: `ignore` settles it as `{ kind: 'ignored', reason: 'yootun-im-router: no rule matched' }` — nothing after this router sees it; `default-dispatch` delegates with `next()` to the host's default dispatcher and the listeners behind the router. |
 | `locale` | `zh` | Copy language of the reply a failed routing produces (`zh`, `en`). |
+| `approval` | `never` | Approval policy pinned onto every hosted session of the im host (see the hosted-session approval policy below). |
 | `rules` | `[]` | Ordered routing rules; the first match routes. |
 | `rules[].id` | required | Stable rule id; duplicate ids are rejected at load. |
 | `rules[].sources` | required | Admission source ids the rule applies to; an empty list is rejected at load. |
@@ -46,6 +47,10 @@ Milestone M1 (routing) and M3 (the `yootunImRules` provider hook): the routing b
 | A rule matches | `ensureConversation` with the rule's composition, one home binding carrying the source's `writable`, `output`, `ephemeral` per `sessionKey` and `meta.ruleId`; then `deliver` with the configured mode, the `<im-chat>` header and `media: true`; the outcome is `{ kind: 'handled', by: 'yootun-im-router', sessions: [sessionId] }`. |
 | The composition cannot resolve (unknown preset, offline provider) | One readable failure line via `event.reply`, then rethrow — the intake keeps the message pending. |
 | Config load | Rejects duplicate rule ids and rules with an empty `sources` list; the schema rejects out-of-enum values and missing composition fields. |
+
+### Hosted-session approval policy
+
+On `agent/created` (fresh creation and resume alike) the router pins its `approval` policy onto every session the im host hosts, unless the session's override is already that policy. The append lands after the official `permission-presets` initial pin — that listener registers with `{ prepend: true }` on the same event — so the router's override is the last `approval/policy` event and the effective one. The default `never` rejects approval-needing tool calls deterministically: an IM chat has no approval answerer, and under `ask` such a call holds its turn open with the chat showing only the placeholder card until `/stop` or the process restart. `ask` stays available for a deployment that bridges approval cards into the chat (a separate work order); agents outside the hosted sessions, `approval: ask`, and hosts without the approval service are untouched.
 
 ## Commands
 

@@ -15,11 +15,14 @@
   en: 869fbe8177f09d00
   zh: 7f0fd0ff83f8d318
 /yootun-dsh-im-router/configuration:
-  en: fa23ebec31367b77
-  zh: 5e930edc7d0b01ca
+  en: 6b3c75f3acf1daad
+  zh: fb3f3e2d35eafe1e
 /yootun-dsh-im-router/behavior:
   en: 96ed4cce1be22916
   zh: 402425360a235c46
+/yootun-dsh-im-router/behavior/hosted-session-approval-policy:
+  en: d158b6aa59b83c67
+  zh: 8839845bb086b9fc
 /yootun-dsh-im-router/commands:
   en: 36cd3f2bb454f575
   zh: a7897921911d1d21

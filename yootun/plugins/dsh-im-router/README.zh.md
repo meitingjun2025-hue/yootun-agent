@@ -23,6 +23,7 @@ M1（路由）与 M3（`yootunImRules` 提供者接入点）：路由行为由 `
 |---|---|---|
 | `fallback` | `ignore` | 未命中消息的处置：`ignore` 结算为 `{ kind: 'ignored', reason: 'yootun-im-router: no rule matched' }`——本路由之后什么都看不到；`default-dispatch` 以 `next()` 委托给宿主默认 dispatcher 与路由之后的监听器。 |
 | `locale` | `zh` | 路由失败回复文案的语言（`zh`、`en`）。 |
+| `approval` | `never` | 钉到 im 宿主每个托管会话上的审批策略（见下方「托管会话审批策略」）。 |
 | `rules` | `[]` | 有序路由规则；第一条命中即路由。 |
 | `rules[].id` | 必填 | 规则 id；重复 id 在加载期拒绝。 |
 | `rules[].sources` | 必填 | 规则适用的准入来源 id；空清单在加载期拒绝。 |
@@ -46,6 +47,10 @@ M1（路由）与 M3（`yootunImRules` 提供者接入点）：路由行为由 `
 | 规则命中 | 以规则的 composition、携带来源 `writable` 的 home 绑定、`output`、按 `sessionKey` 的 `ephemeral` 与 `meta.ruleId` 执行 `ensureConversation`；再以配置方式、`<im-chat>` 头与 `media: true` 执行 `deliver`；结果为 `{ kind: 'handled', by: 'yootun-im-router', sessions: [sessionId] }`。 |
 | composition 无法解析（未知 preset、提供方不可用） | 经 `event.reply` 回一条可读失败说明，随后重新抛出——intake 保持消息待处理。 |
 | 配置加载 | 拒绝重复规则 id 与 `sources` 为空的规则；schema 拒绝枚举外取值与缺失的 composition 字段。 |
+
+### 托管会话审批策略
+
+在 `agent/created` 上（新建与恢复同样适用），路由把自身 `approval` 策略钉到 im 宿主名下的每个会话，会话的 override 已是该策略时不再追加。追加落在官方 `permission-presets` 的初始钉之后——后者在同一事件上以 `{ prepend: true }` 注册——因此路由的 override 是最后一个 `approval/policy` 事件，即生效策略。默认 `never` 对需审批的工具调用确定性拒绝：IM 聊天里没有审批人，`ask` 下这类调用会把轮次一直挂在占位卡上，直到 `/stop` 或进程重启。`ask` 留给把审批卡桥接进聊天的部署形态（另立工单）；托管会话之外的 agent、`approval: ask` 与没有 approval 服务的宿主零动作。
 
 ## 命令
 
