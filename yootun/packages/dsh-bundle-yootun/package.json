@@ -34,6 +34,7 @@
     "@yootun/dsh-im-feishu-setup": "workspace:*",
     "@yootun/dsh-im-kit": "workspace:*",
     "@yootun/dsh-im-output-card": "workspace:*",
+    "@yootun/dsh-im-reactions": "workspace:*",
     "@yootun/dsh-im-router": "workspace:*",
     "@yootun/dsh-managed-mcp": "workspace:*",
     "@yootun/dsh-media-upload": "workspace:*",

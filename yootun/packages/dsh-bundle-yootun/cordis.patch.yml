@@ -91,6 +91,9 @@
     # 者；设置页分区（yootun-ui-im）由浏览器半承载。
     - { id: yootun-im-router, name: '@yootun/dsh-im-router', inject: [im] }
     - { id: yootun-im-output, name: '@yootun/dsh-im-output-card', inject: [im] }
+    # 工作表情回应（真机联调修复轮 3，2026-12-01）：托管轮次在触发消息上以平台
+    # 表情回应表达处理中 / 已完成 / 出错；能力或表情表缺席（企微）时零动作。
+    - { id: yootun-im-reactions, name: '@yootun/dsh-im-reactions', inject: [im] }
     - { id: yootun-im-bots, name: '@yootun/dsh-im-bots', inject: [im], isolate: { http: im } }
     # 飞书扫码建应用 / 补权限（工单 M4）：状态机 + 四条同源 setup 路由。http 与
     # 其它 IM 行同口径取 im 隔离实例（产品 profile 的根上没有 http 服务；平台
