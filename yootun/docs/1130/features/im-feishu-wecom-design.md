@@ -338,6 +338,8 @@ rules:
 
 流程：未命中（`!message.addressed` 且 `groupPolicy: mention`、来源/聊天/用户/范围不匹配）按 `fallback` 处置：`ignore` 直接返回 `{ kind: 'ignored', reason }` 短路，宿主默认分派器看不到该消息；`default-dispatch` 调用 `next()` 交给瀑布流后面的监听器。命中 → `imKit.ensureConversation({ key: 'conversation:' + chat.key 或 'oneshot:' + message.key, owner: 'yootun-im-router', composition, bindings: [{ chat: chat.key, writable: source.writable, home: true }], output, ephemeral: sessionKey === 'oneshot', meta: { ruleId } })` → `event.deliver(sessionId, { mode: delivery, header: '<im-chat key="<chat.key>" source="<source.id>" type="<chat.ref.type>" user="<sender.id>" />' })` → 返回 `{ kind: 'handled', by: 'yootun-im-router', sessions: [sessionId] }`。`composition` 引用失效由宿主 `ensure()` 或投递 admit 期抛错；路由捕获后用 `event.reply()` 回一条可读错误再重新抛出（fails loud），消息记录保持待处理。规则 `id` 重复、`sources` 为空、`composition` 缺字段在 Config 加载期拒绝。
 
+托管会话审批策略（真机联调修复轮 4 回写，2026-12-01）：配置 `approval`（`ask` | `never`，默认 `never`）。IM 聊天里没有审批应答者，`ask` 下需审批的工具调用会让轮次停在占位卡直到 `/stop` 或重启（真机实证）；`never` 让每次询问确定性拒绝，模型收到明确说明后转告用户。实现在 `agent/created`（创建与恢复都发）上钉：经 `ctx.get('approval')` 机会读取审批服务，仅对 `ctx.im.sessions.get(agent.id)` 命中的托管会话、且当前策略不是目标值时 `setApprovalPolicy(agent.session, 'never')`；官方 `permission-presets` 在同一事件上以 `{ prepend: true }` 先钉初始值，本覆盖因此是最后一条 `approval/policy` 事件。非托管会话、`ask`、无审批服务的装配均零动作。聊天内审批卡桥接另立工单，落地时把默认改回 `ask`。
+
 ### 7.2 `@yootun/dsh-im-output-card`
 
 `inject = ['im']`；`imKit.registerOutput(ctx, { id: 'yootun-card', begin })`。`begin(activity, io)`：`io.stream()` 无参打开流（官方 per-turn IO 已自动以 `activity.trigger` 作 quote/thread，`StreamOptions` 没有 `quote` 字段），首帧 `placeholder`（默认「正在处理…」）；`update(activity, change)`：按活动快照重绘整张卡——`'tool'` 的工具行（`showTools` 为 true 时）、`'delta'` 的助手文本、`showReasoning` 时的推理行；无增量超过 `probeIntervalMs`（默认 2 分钟，最小 1000）发一次探测刷新——因流式调度器对与已发布负载相同的内容按 noop 跳过，探测刷新在正文下追加一行「仍在处理…（n）」/「Still working… (n)」，真实增量到达即复位计数；`end(activity)`：`done` 只保留最终文本，`cancelled` 标注已停止并保留已生成部分，`error` 给出可读错误；流从未打开或 `close()` 失败时 `io.send()` 补发终态。配置：`showTools`（默认 false）、`showReasoning`（默认 false）、`probeIntervalMs`、`placeholder`、`locale`（zh | en）。
@@ -381,7 +383,8 @@ yootun bundle patch 增量（`@yootun/dsh-bundle-yootun` 的 `dependencies` 必�
       - { id: lark-team, bot: lark:cli_example, chats: [oc_example], users: [ou_operator], writable: true }
       - { id: wecom-main, bot: wecom:aibVGv7Iexample, writable: true }
     media: { source: { file: false, internal: false } }
-    tools: { readOnly: false, fileDir: .dsh/im }
+    # readOnly：IM 工具面只读——模型经 im_reply / im_send 自发答案会与 yootun-card 的正文卡重复（真机实证），答案统一写正文发布
+    tools: { readOnly: true, fileDir: .dsh/im }
 - id: im-feishu
   disabled: !!js "!process.env.DSH_FEISHU_APP_ID"
   config:
