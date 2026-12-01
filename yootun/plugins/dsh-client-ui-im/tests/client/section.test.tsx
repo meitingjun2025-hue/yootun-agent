@@ -1,18 +1,20 @@
 /**
- * 「消息渠道」分区组件测试（jsdom）：表单按 `platforms` 投影数据驱动渲染
- * （secret 字段为密码框）、提交体形态（verify 支持的平台先校验，失败阻断；
- * verify 返回的应用名作为 label 随绑定提交）、状态灯映射（含 displaced /
- * fatal 专属文案与停用态）、解绑调用；扫码区块按 setup 能力表渲染（空表不
- * 渲染）、二维码只在 qr_ready / polling 出现、取消调用、补权限按钮只对支持
- * repair 的平台出现、倒计时按剩余秒数人性化。轮询器用受控替身驱动，不触网。
+ * 「消息渠道」分区组件测试（jsdom）：平台 tab 过滤（当前平台之外的机器人不
+ * 显示）与在线计数；动作按平台能力表渲染（支持 create 的平台有扫码按钮；
+ * 手动按钮按平台词条）、手动表单字段按状态目录投影（secret 字段密码框）、
+ * 提交体形态（verify 支持的平台先校验，失败阻断；verify 返回的应用名作为
+ * label 随绑定提交）、状态灯映射（含 displaced / fatal 专属文案与停用态）、
+ * 卡片脱敏与原因行、补权限按钮只对支持 repair 的平台出现、解绑调用；扫码
+ * 面板在 attempt 活动期替换动作条、二维码只在 qr_ready / polling 出现、取消
+ * 调用、倒计时按剩余秒数人性化、终态文案。轮询器用受控替身驱动，不触网。
+ * 「浅层渲染不依赖平台字面量」用目录外平台 id（alpha / beta）驱动同一组件。
  * 运行：`pnpm --filter @yootun/dsh-client-ui-im test`（vitest 段）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { ImSection, type ImSectionProps } from '../../src/client/section.tsx'
-import { botStatusPresentation, remainingCopy } from '../../src/client/status.ts'
-import type { ImSetupPoller, ImStatusPoller } from '../../src/client/status.ts'
+import { botStatusPresentation, maskPrincipal, remainingCopy } from '../../src/client/status.ts'
 import type { BindingInput, ImSetupView, ImStatusView, VerifyAnswerView } from '../../src/client/routes.ts'
 import type { ImLocaleKey } from '../../src/client/locales.ts'
 
@@ -78,7 +80,7 @@ const STATUS_VIEW: ImStatusView = {
     { id: 'wecom', fields: [{ key: 'botId', secret: false }, { key: 'secret', secret: true }] },
   ],
   bots: [
-    { id: 'bot-1', platform: 'lark', label: 'Feishu App', principal: 'cli_demo', enabled: true, state: 'online' },
+    { id: 'bot-1', platform: 'lark', label: 'Feishu App', principal: 'cli_ab86dc14a1f0', enabled: true, state: 'online' },
     { id: 'bot-2', platform: 'wecom', label: 'WeCom Bot', principal: 'aibot_demo', enabled: true, state: 'displaced', reason: 'taken over by another deployment' },
   ],
 }
@@ -100,6 +102,8 @@ function sectionProps(overrides: Partial<ImSectionProps> = {}): ImSectionProps {
     t: translate,
     platformName: id => `name:${id}`,
     platformHint: id => `hint:${id}`,
+    manualTitle: id => `manualTitle:${id}`,
+    manualButton: id => `manualButton:${id}`,
     fieldLabel: key => `label:${key}`,
     createStatus: () => pollerOf(STATUS_VIEW),
     createSetup: () => setupPollerOf(SETUP_VIEW),
@@ -112,7 +116,6 @@ function sectionProps(overrides: Partial<ImSectionProps> = {}): ImSectionProps {
   }
 }
 
-
 /** React 受控输入的写入通道：走原型 setter 绕过 React 的值追踪去重（jsdom 惯例）。 */
 function typeInto(input: HTMLInputElement, value: string): void {
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
@@ -120,7 +123,14 @@ function typeInto(input: HTMLInputElement, value: string): void {
   input.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
-describe('ImSection 渲染', () => {
+/** 点击一个按可见文案定位的按钮。 */
+async function clickButton(container: HTMLElement, text: string): Promise<void> {
+  const button = [...container.querySelectorAll('button')].find(node => node.textContent === text)
+  expect(button, `button ${text} not found`).toBeDefined()
+  await act(async () => { button?.dispatchEvent(new Event('click', { bubbles: true })) })
+}
+
+describe('平台 tab 与机器人卡', () => {
   let container: HTMLElement
   let root: Root
 
@@ -135,106 +145,298 @@ describe('ImSection 渲染', () => {
     container.remove()
   })
 
-  it('机器人列表按状态投影渲染：平台名、状态词与原因文案', () => {
+  it('机器人卡按当前平台过滤：logo 头像、label、脱敏 principal、状态词与原因行', () => {
     act(() => { root.render(<ImSection {...sectionProps()} />) })
-    const list = container.querySelectorAll('li')
-    expect(list).toHaveLength(2)
-    expect(list[0]?.textContent).toContain('name:lark')
-    expect(list[0]?.textContent).toContain('stateOnline')
-    expect(list[1]?.textContent).toContain('stateDisplaced')
-    expect(list[1]?.textContent).toContain('taken over by another deployment')
+    // 默认 tab（状态目录首平台）：只显示该平台的机器人。
+    const cards = [...container.querySelectorAll('li')]
+    expect(cards).toHaveLength(1)
+    expect(cards[0]?.textContent).toContain('Feishu App')
+    // 脱敏：长度 > 12 → 前 7 + •••• + 后 4。
+    expect(cards[0]?.textContent).toContain('cli_ab8••••a1f0')
+    expect(cards[0]?.textContent).not.toContain('cli_ab86dc14a1f0')
+    expect(cards[0]?.textContent).toContain('stateOnline')
+    // 当前平台之外的机器人不显示。
+    expect(container.textContent).not.toContain('WeCom Bot')
+    expect(container.textContent).toContain('name:lark')
+
+    // 切到 wecom tab：显示 displaced 机器人的专属文案与原因行。
+    const wecomTab = [...container.querySelectorAll('[role="tab"]')].find(node => node.getAttribute('aria-selected') === 'false')
+    act(() => { wecomTab?.dispatchEvent(new Event('click', { bubbles: true })) })
+    const switched = [...container.querySelectorAll('li')]
+    expect(switched).toHaveLength(1)
+    expect(switched[0]?.textContent).toContain('WeCom Bot')
+    expect(switched[0]?.textContent).toContain('stateDisplaced')
+    expect(switched[0]?.textContent).toContain('taken over by another deployment')
+    // wecom 无 repair 能力：卡内无补权限按钮。
+    expect([...switched[0]!.querySelectorAll('button')].some(node => node.textContent === 'setupRepair')).toBe(false)
   })
 
-  it('未加载（路由缺席）显示未加载提示，空目录显示占位', () => {
-    act(() => { root.render(<ImSection {...sectionProps({ createStatus: () => pollerOf(undefined) })} />) })
-    expect(container.textContent).toContain('notLoaded')
+  it('在线计数随当前平台统计（n / m 在线）', () => {
+    const view: ImStatusView = {
+      ...STATUS_VIEW,
+      bots: [
+        { id: 'b1', platform: 'lark', label: 'A', principal: 'p1', enabled: true, state: 'online' },
+        { id: 'b2', platform: 'lark', label: 'B', principal: 'p2', enabled: true, state: 'connecting' },
+        { id: 'b3', platform: 'lark', label: 'C', principal: 'p3', enabled: false, state: 'offline' },
+      ],
+    }
+    act(() => { root.render(<ImSection {...sectionProps({ createStatus: () => pollerOf(view) })} />) })
+    expect(container.textContent).toContain('onlineCount')
   })
 
-  it('绑定表单按所选平台的 fields 渲染：非 secret 字段文本框、secret 字段密码框', () => {
+  it('tab 计数徽标按平台统计机器人数量', () => {
+    const view: ImStatusView = {
+      ...STATUS_VIEW,
+      bots: [
+        { id: 'b1', platform: 'lark', label: 'A', principal: 'p1', enabled: true, state: 'online' },
+        { id: 'b2', platform: 'lark', label: 'B', principal: 'p2', enabled: true, state: 'offline' },
+        { id: 'b3', platform: 'wecom', label: 'C', principal: 'p3', enabled: true, state: 'online' },
+      ],
+    }
+    act(() => { root.render(<ImSection {...sectionProps({ createStatus: () => pollerOf(view) })} />) })
+    const tabs = [...container.querySelectorAll('[role="tab"]')]
+    expect(tabs).toHaveLength(2)
+    expect(tabs[0]?.textContent).toContain('name:lark')
+    expect(tabs[0]?.textContent).toContain('2')
+    expect(tabs[1]?.textContent).toContain('name:wecom')
+    expect(tabs[1]?.textContent).toContain('1')
+  })
+
+  it('浅层渲染不依赖平台字面量：目录外平台（alpha / beta）驱动同一组件', () => {
+    const view: ImStatusView = {
+      schemaVersion: 1,
+      platforms: [
+        { id: 'alpha', fields: [{ key: 'token', secret: false }, { key: 'secret', secret: true }] },
+        { id: 'beta', fields: [{ key: 'token', secret: false }, { key: 'secret', secret: true }] },
+      ],
+      bots: [{ id: 'bot-x', platform: 'beta', label: 'Beta Bot', principal: 'tok_demo', enabled: true, state: 'online' }],
+    }
+    const setup: ImSetupView = { schemaVersion: 1, platforms: [{ id: 'alpha', modes: ['create'] }], attempt: null }
+    act(() => { root.render(<ImSection {...sectionProps({ createStatus: () => pollerOf(view), createSetup: () => setupPollerOf(setup) })} />) })
+    // 默认 tab（alpha）：动作行有扫码（能力表带 create）与手动按钮；列表空态。
+    expect([...container.querySelectorAll('button')].some(node => node.textContent === 'setupScanCreate')).toBe(true)
+    expect(container.textContent).toContain('manualButton:alpha')
+    expect(container.textContent).toContain('noBots')
+    expect(container.textContent).toContain('hint:alpha')
+    // beta tab：无扫码按钮（能力表无 create），机器人卡显示（logo 回落文字占位）。
+    const betaTab = [...container.querySelectorAll('[role="tab"]')].find(node => node.textContent?.includes('name:beta'))
+    act(() => { betaTab?.dispatchEvent(new Event('click', { bubbles: true })) })
+    expect([...container.querySelectorAll('button')].some(node => node.textContent === 'setupScanCreate')).toBe(false)
+    expect(container.textContent).toContain('Beta Bot')
+  })
+})
+
+describe('接入动作与手动表单', () => {
+  let container: HTMLElement
+  let root: Root
+
+  beforeEach(() => {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+  })
+
+  afterEach(() => {
+    act(() => { root.unmount() })
+    container.remove()
+  })
+
+  it('动作按平台：支持 create 的平台有扫码按钮；手动按钮文案按平台词条', () => {
     act(() => { root.render(<ImSection {...sectionProps()} />) })
-    // 分区里有两枚下拉（扫码区块 + 绑定表单）：按 id 取绑定表单那枚。
-    const select = [...container.querySelectorAll('select')].find(node => !node.id.includes('setup'))!
-    // 默认选第一个平台（lark）：appId 文本框 + secret 密码框，主键标签走 field.<key> 词条。
+    expect([...container.querySelectorAll('button')].some(node => node.textContent === 'setupScanCreate')).toBe(true)
+    expect(container.textContent).toContain('manualButton:lark')
+    // wecom tab：无扫码按钮（能力表无 create），手动按钮为平台词条。
+    const wecomTab = [...container.querySelectorAll('[role="tab"]')].find(node => node.getAttribute('aria-selected') === 'false')
+    act(() => { wecomTab?.dispatchEvent(new Event('click', { bubbles: true })) })
+    expect([...container.querySelectorAll('button')].some(node => node.textContent === 'setupScanCreate')).toBe(false)
+    expect(container.textContent).toContain('manualButton:wecom')
+  })
+
+  it('扫码按钮发起 create attempt；attempt 活动期动作条被扫码面板替换，取消调用 cancelSetup', async () => {
+    const startSetup = vi.fn(async () => true)
+    const cancelSetup = vi.fn(async () => true)
+    const setup = setupPollerOf(SETUP_VIEW)
+    const refresh = vi.spyOn(setup, 'refresh')
+    act(() => { root.render(<ImSection {...sectionProps({ createSetup: () => setup, startSetup, cancelSetup })} />) })
+    await clickButton(container, 'setupScanCreate')
+    expect(startSetup).toHaveBeenCalledWith({ platform: 'lark', mode: 'create' })
+    expect(refresh).toHaveBeenCalled()
+
+    // attempt 进入 qr_ready：动作条消失，扫码面板出现（二维码 + 步骤 + 倒计时）。
+    act(() => { setup.publish({ ...SETUP_VIEW, attempt: attemptOf({ state: 'qr_ready', qrUrl: 'https://open.feishu.cn/page/launcher?tp=sdk&addons=abc', remainingSeconds: 42 }) }) })
+    expect([...container.querySelectorAll('button')].some(node => node.textContent === 'setupScanCreate')).toBe(false)
+    expect(container.querySelector('svg')).not.toBeNull()
+    expect(container.textContent).toContain('setupQrHeading')
+    expect(container.textContent).toContain('setupStep1')
+    expect(container.textContent).toContain('setupStep3')
+    expect(container.textContent).toContain('setupRemainingSeconds')
+    // 打开链接入口 + 取消。
+    const link = container.querySelector('a')
+    expect(link?.getAttribute('href')).toBe('https://open.feishu.cn/page/launcher?tp=sdk&addons=abc')
+    await clickButton(container, 'setupCancel')
+    expect(cancelSetup).toHaveBeenCalled()
+  })
+
+  it('attempt 只在所属平台 tab 显示；终态面板收起并显示状态文案', () => {
+    const setup = setupPollerOf({ ...SETUP_VIEW, attempt: attemptOf({ state: 'qr_ready', qrUrl: 'https://x' }) })
+    act(() => { root.render(<ImSection {...sectionProps({ createSetup: () => setup })} />) })
+    // lark（attempt 所属平台）：面板在。
+    expect(container.textContent).toContain('setupQrHeading')
+    // 切到 wecom：面板不跟随。
+    const wecomTab = [...container.querySelectorAll('[role="tab"]')].find(node => node.getAttribute('aria-selected') === 'false')
+    act(() => { wecomTab?.dispatchEvent(new Event('click', { bubbles: true })) })
+    expect(container.textContent).not.toContain('setupQrHeading')
+    // 切回 lark，attempt 进入终态：面板收起，动作条恢复，终态文案显示。
+    const larkTab = [...container.querySelectorAll('[role="tab"]')].find(node => node.getAttribute('aria-selected') === 'false')
+    act(() => { larkTab?.dispatchEvent(new Event('click', { bubbles: true })) })
+    act(() => { setup.publish({ ...SETUP_VIEW, attempt: attemptOf({ state: 'succeeded' }) }) })
+    expect(container.textContent).not.toContain('setupQrHeading')
+    expect(container.textContent).toContain('setupStateSucceeded')
+    expect([...container.querySelectorAll('button')].some(node => node.textContent === 'setupScanCreate')).toBe(true)
+  })
+
+  it('无二维码的 attempt 活动态（starting）：打开链接入口为禁用按钮', () => {
+    const setup = setupPollerOf({ ...SETUP_VIEW, attempt: attemptOf({ state: 'starting' }) })
+    act(() => { root.render(<ImSection {...sectionProps({ createSetup: () => setup })} />) })
+    const disabled = [...container.querySelectorAll('button')].find(node => node.textContent === 'setupQrOpen')
+    expect(disabled?.disabled).toBe(true)
+  })
+
+  it('手动表单内联展开：标题与指引按平台、字段按状态目录投影；取消收起且空态恢复', async () => {
+    act(() => { root.render(<ImSection {...sectionProps()} />) })
+    await clickButton(container, 'manualButton:lark')
+    expect(container.textContent).toContain('manualTitle:lark')
+    expect(container.textContent).toContain('hint:lark')
     const inputs = [...container.querySelectorAll('input')]
     expect(inputs.map(input => input.id.split('-').at(-1))).toEqual(['appId', 'secret'])
     expect(inputs.find(input => input.id.endsWith('-secret'))!.getAttribute('type')).toBe('password')
     expect(inputs.find(input => input.id.endsWith('-appId'))!.getAttribute('type')).toBe('text')
     expect(container.textContent).toContain('label:appId')
-    // 切换平台后字段键随投影变化，标签同为词条（企微 → Bot ID）。
-    act(() => {
-      select.value = 'wecom'
-      select.dispatchEvent(new Event('change', { bubbles: true }))
-    })
+    // 切平台后重新展开：字段键随投影变化（企微 → Bot ID），标题按平台。
+    const wecomTab = [...container.querySelectorAll('[role="tab"]')].find(node => node.getAttribute('aria-selected') === 'false')
+    act(() => { wecomTab?.dispatchEvent(new Event('click', { bubbles: true })) })
+    await clickButton(container, 'manualButton:wecom')
+    expect(container.textContent).toContain('manualTitle:wecom')
     const switched = [...container.querySelectorAll('input')]
     expect(switched.map(input => input.id.split('-').at(-1))).toEqual(['botId', 'secret'])
     expect(container.textContent).toContain('label:botId')
-    expect(container.textContent).not.toContain('label:appId')
+    // 取消：表单收起。
+    await clickButton(container, 'setupCancel')
+    expect(container.textContent).not.toContain('manualTitle:wecom')
   })
 
-  it('提交体形态：支持 verify 的平台先校验再绑定；绑定体携带平台、主键、secret 与 enabled', async () => {
+  it('提交体形态：支持 verify 的平台先校验再绑定；verify 失败就地显示原因且不绑定', async () => {
     const bind = vi.fn(async () => true)
     const verify = vi.fn(okVerify)
     act(() => { root.render(<ImSection {...sectionProps({ bind, verify })} />) })
-    const appId = container.querySelector<HTMLInputElement>('[id$="-appId"]')!
-    const secret = container.querySelector<HTMLInputElement>('[id$="-secret"]')!
-    await act(async () => {
-      typeInto(appId, 'cli_demo')
-      typeInto(secret, 'sec-1')
-    })
-    const button = [...container.querySelectorAll('button')].find(node => node.textContent === 'bind')!
-    await act(async () => { button.dispatchEvent(new Event('click', { bubbles: true })) })
-    expect(verify).toHaveBeenCalledWith({ platform: 'lark', appId: 'cli_demo', secret: 'sec-1' })
-    expect(bind).toHaveBeenCalledWith({ platform: 'lark', principalKey: 'appId', principalValue: 'cli_demo', secret: 'sec-1' })
-  })
-
-  it('verify 失败就地显示原因且不绑定；不支持 verify 的平台直接绑定', async () => {
-    const bind = vi.fn(async () => true)
-    const verify = vi.fn(badVerify)
-    act(() => { root.render(<ImSection {...sectionProps({ bind, verify })} />) })
+    await clickButton(container, 'manualButton:lark')
     await act(async () => {
       typeInto(container.querySelector<HTMLInputElement>('[id$="-appId"]')!, 'cli_demo')
       typeInto(container.querySelector<HTMLInputElement>('[id$="-secret"]')!, 'sec-1')
     })
-    const button = [...container.querySelectorAll('button')].find(node => node.textContent === 'bind')!
-    await act(async () => { button.dispatchEvent(new Event('click', { bubbles: true })) })
-    expect(bind).not.toHaveBeenCalled()
-    expect(container.textContent).toContain('verifyInvalidCredentials')
-    // 切到 wecom（不在 setup 能力表）：跳过 verify，直接绑定。
-    const select = [...container.querySelectorAll('select')].find(node => !node.id.includes('setup'))!
+    await clickButton(container, 'bind')
+    expect(verify).toHaveBeenCalledWith({ platform: 'lark', appId: 'cli_demo', secret: 'sec-1' })
+    expect(bind).toHaveBeenCalledWith({ platform: 'lark', principalKey: 'appId', principalValue: 'cli_demo', secret: 'sec-1' })
+
+    // verify 失败：阻断绑定，原因就地显示，输入保留。
+    const blocked = vi.fn(async () => false)
+    const badVerifyFn = vi.fn(badVerify)
+    act(() => { root.render(<ImSection key="blocked" {...sectionProps({ bind: blocked, verify: badVerifyFn })} />) })
+    await clickButton(container, 'manualButton:lark')
     await act(async () => {
-      select.value = 'wecom'
-      select.dispatchEvent(new Event('change', { bubbles: true }))
+      typeInto(container.querySelector<HTMLInputElement>('[id$="-appId"]')!, 'cli_demo')
+      typeInto(container.querySelector<HTMLInputElement>('[id$="-secret"]')!, 'sec-1')
+    })
+    await clickButton(container, 'bind')
+    expect(blocked).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('verifyInvalidCredentials')
+
+    // 不支持 verify 的平台直接绑定（wecom 不在能力表）。
+    const bindDirect = vi.fn(async (): Promise<boolean> => true)
+    act(() => { root.render(<ImSection key="direct" {...sectionProps({ bind: bindDirect })} />) })
+    const wecomTab = [...container.querySelectorAll('[role="tab"]')].find(node => node.getAttribute('aria-selected') === 'false')
+    act(() => { wecomTab?.dispatchEvent(new Event('click', { bubbles: true })) })
+    await clickButton(container, 'manualButton:wecom')
+    await act(async () => {
       typeInto(container.querySelector<HTMLInputElement>('[id$="-botId"]')!, 'aibot_demo')
       typeInto(container.querySelector<HTMLInputElement>('[id$="-secret"]')!, 'sec-2')
-      button.dispatchEvent(new Event('click', { bubbles: true }))
     })
-    expect(verify).toHaveBeenCalledTimes(1)
-    expect(bind).toHaveBeenCalledWith({ platform: 'wecom', principalKey: 'botId', principalValue: 'aibot_demo', secret: 'sec-2' })
+    await clickButton(container, 'bind')
+    expect(bindDirect).toHaveBeenCalledWith({ platform: 'wecom', principalKey: 'botId', principalValue: 'aibot_demo', secret: 'sec-2' })
   })
 
   it('绑定体 label：verify 返回应用名时携带，未返回时不含 label 键', async () => {
     const bind = vi.fn(async () => true)
     const verify = vi.fn(async (): Promise<VerifyAnswerView> => ({ valid: true, name: 'Scripted App' }))
     act(() => { root.render(<ImSection {...sectionProps({ bind, verify })} />) })
+    await clickButton(container, 'manualButton:lark')
     await act(async () => {
       typeInto(container.querySelector<HTMLInputElement>('[id$="-appId"]')!, 'cli_demo')
       typeInto(container.querySelector<HTMLInputElement>('[id$="-secret"]')!, 'sec-1')
     })
-    const button = [...container.querySelectorAll('button')].find(node => node.textContent === 'bind')!
-    await act(async () => { button.dispatchEvent(new Event('click', { bubbles: true })) })
+    await clickButton(container, 'bind')
     expect(bind).toHaveBeenCalledWith({ platform: 'lark', principalKey: 'appId', principalValue: 'cli_demo', secret: 'sec-1', label: 'Scripted App' })
 
     // verify 未返回 name：绑定体不带 label 键（label 缺省由服务端取主键值）。
     const bindDefault = vi.fn(async (_input: BindingInput) => true)
     const verifyNoName = vi.fn(okVerify)
-    act(() => { root.render(<ImSection {...sectionProps({ bind: bindDefault, verify: verifyNoName })} />) })
+    act(() => { root.render(<ImSection key="default" {...sectionProps({ bind: bindDefault, verify: verifyNoName })} />) })
+    await clickButton(container, 'manualButton:lark')
     await act(async () => {
       typeInto(container.querySelector<HTMLInputElement>('[id$="-appId"]')!, 'cli_demo')
       typeInto(container.querySelector<HTMLInputElement>('[id$="-secret"]')!, 'sec-1')
     })
-    await act(async () => { button.dispatchEvent(new Event('click', { bubbles: true })) })
+    await clickButton(container, 'bind')
     expect(bindDefault).toHaveBeenCalledTimes(1)
     expect(Object.keys(bindDefault.mock.calls[0]![0])).not.toContain('label')
+  })
+
+  it('绑定成功收起表单并清空输入；失败显示绑定错误且保留输入', async () => {
+    const bind = vi.fn(async () => true)
+    act(() => { root.render(<ImSection {...sectionProps({ bind })} />) })
+    await clickButton(container, 'manualButton:lark')
+    await act(async () => {
+      typeInto(container.querySelector<HTMLInputElement>('[id$="-appId"]')!, 'cli_demo')
+      typeInto(container.querySelector<HTMLInputElement>('[id$="-secret"]')!, 'sec-1')
+    })
+    await clickButton(container, 'bind')
+    expect(container.textContent).not.toContain('manualTitle:lark')
+
+    const failing = vi.fn(async () => false)
+    act(() => { root.render(<ImSection key="failing" {...sectionProps({ bind: failing })} />) })
+    await clickButton(container, 'manualButton:lark')
+    await act(async () => {
+      typeInto(container.querySelector<HTMLInputElement>('[id$="-appId"]')!, 'cli_demo')
+      typeInto(container.querySelector<HTMLInputElement>('[id$="-secret"]')!, 'sec-1')
+    })
+    await clickButton(container, 'bind')
+    expect(container.textContent).toContain('bindError')
+    expect(container.querySelector<HTMLInputElement>('[id$="-appId"]')!.value).toBe('cli_demo')
+  })
+
+  it('补权限按钮只对支持 repair 的平台的机器人卡出现，并携带主键；点击后面板按该平台显示', async () => {
+    const startSetup = vi.fn(async () => true)
+    const setup = setupPollerOf({ ...SETUP_VIEW, platforms: [{ id: 'lark', modes: ['create', 'repair'] }, { id: 'wecom', modes: [] }] })
+    act(() => { root.render(<ImSection {...sectionProps({ createSetup: () => setup, startSetup })} />) })
+    const repairButtons = [...container.querySelectorAll('button')].filter(node => node.textContent === 'setupRepair')
+    expect(repairButtons).toHaveLength(1)
+    await act(async () => { repairButtons[0]?.dispatchEvent(new Event('click', { bubbles: true })) })
+    expect(startSetup).toHaveBeenCalledWith({ platform: 'lark', mode: 'repair', appId: 'cli_ab86dc14a1f0' })
+  })
+
+  it('空态卡：虚线卡 + logo + 尚未绑定 + 平台指引 + 该平台的接入按钮；手动表单打开时空态隐藏', async () => {
+    // wecom 无机器人：切到 wecom tab 显示空态卡。
+    const view: ImStatusView = { ...STATUS_VIEW, bots: [STATUS_VIEW.bots[0]!] }
+    act(() => { root.render(<ImSection {...sectionProps({ createStatus: () => pollerOf(view) })} />) })
+    const wecomTab = [...container.querySelectorAll('[role="tab"]')].find(node => node.getAttribute('aria-selected') === 'false')
+    act(() => { wecomTab?.dispatchEvent(new Event('click', { bubbles: true })) })
+    expect(container.textContent).toContain('noBots')
+    expect(container.textContent).toContain('hint:wecom')
+    expect(container.textContent).toContain('manualButton:wecom')
+    // 打开手动表单：空态卡隐藏，表单出现。
+    await clickButton(container, 'manualButton:wecom')
+    expect(container.textContent).not.toContain('noBots')
+    expect(container.textContent).toContain('manualTitle:wecom')
   })
 
   it('解绑调用携带机器人 id；失败显示解绑错误', async () => {
@@ -246,104 +448,9 @@ describe('ImSection 渲染', () => {
     expect(container.textContent).toContain('unbindError')
   })
 
-  it('失败提交显示绑定错误且不清空输入', async () => {
-    const bind = vi.fn(async () => false)
-    const verify = vi.fn(okVerify)
-    act(() => { root.render(<ImSection {...sectionProps({ bind, verify })} />) })
-    const appId = container.querySelector<HTMLInputElement>('[id$="-appId"]')!
-    await act(async () => {
-      typeInto(appId, 'cli_demo')
-      typeInto(container.querySelector<HTMLInputElement>('[id$="-secret"]')!, 'sec-1')
-    })
-    const button = [...container.querySelectorAll('button')].find(node => node.textContent === 'bind')!
-    await act(async () => { button.dispatchEvent(new Event('click', { bubbles: true })) })
-    expect(container.textContent).toContain('bindError')
-    expect(container.querySelector<HTMLInputElement>('[id$="-appId"]')!.value).toBe('cli_demo')
-  })
-})
-
-describe('扫码区块', () => {
-  let container: HTMLElement
-  let root: Root
-
-  beforeEach(() => {
-    container = document.createElement('div')
-    document.body.appendChild(container)
-    root = createRoot(container)
-  })
-
-  afterEach(() => {
-    act(() => { root.unmount() })
-    container.remove()
-  })
-
-  it('能力表为空时不渲染区块；路由缺失同样不渲染', () => {
-    // 三种注入面各自对应一次真实的区块挂载（轮询器随挂载创建）：用 key 强制
-    // React 重挂载（同一 root 复用渲染是更新，不会重跑挂载期的工厂）。
-    act(() => { root.render(<ImSection key="empty" {...sectionProps({ createSetup: () => setupPollerOf({ ...SETUP_VIEW, platforms: [] }) }) } />) })
-    expect(container.textContent).not.toContain('setupTitle')
-    act(() => { root.render(<ImSection key="missing" {...sectionProps({ createSetup: () => setupPollerOf(undefined) }) } />) })
-    expect(container.textContent).not.toContain('setupTitle')
-    act(() => { root.render(<ImSection key="present" {...sectionProps()} />) })
-    expect(container.textContent).toContain('setupTitle')
-  })
-
-  it('二维码只在 qr_ready / polling 出现；终态显示状态文案', () => {
-    const setup = setupPollerOf({ ...SETUP_VIEW, attempt: attemptOf({ state: 'qr_ready', qrUrl: 'https://open.feishu.cn/page/launcher?tp=sdk&addons=abc', remainingSeconds: 42 }) })
-    act(() => { root.render(<ImSection {...sectionProps({ createSetup: () => setup })} />) })
-    expect(container.querySelector('svg')).not.toBeNull()
-    expect(container.textContent).toContain('setupQrHint')
-    // 42 秒 < 120：按秒词条渲染。
-    expect(container.textContent).toContain('setupRemainingSeconds')
-
-    act(() => { setup.publish({ ...SETUP_VIEW, attempt: attemptOf({ state: 'polling', qrUrl: 'https://open.feishu.cn/page/launcher?tp=sdk&addons=abc' }) }) })
-    expect(container.querySelector('svg')).not.toBeNull()
-
-    act(() => { setup.publish({ ...SETUP_VIEW, attempt: attemptOf({ state: 'saving' }) }) })
-    expect(container.querySelector('svg')).toBeNull()
-
-    act(() => { setup.publish({ ...SETUP_VIEW, attempt: attemptOf({ state: 'succeeded' }) }) })
-    expect(container.querySelector('svg')).toBeNull()
-    expect(container.textContent).toContain('setupStateSucceeded')
-  })
-
-  it('start 携带平台与 create；取消调用 cancelSetup 并刷新', async () => {
-    const startSetup = vi.fn(async () => true)
-    const cancelSetup = vi.fn(async () => true)
-    const setup = setupPollerOf(SETUP_VIEW)
-    const refresh = vi.spyOn(setup, 'refresh')
-    act(() => { root.render(<ImSection {...sectionProps({ createSetup: () => setup, startSetup, cancelSetup })} />) })
-    // 无进行中 attempt 时渲染 create；点击后刷新扫码轮询器。
-    const create = [...container.querySelectorAll('button')].find(node => node.textContent === 'setupCreate')!
-    await act(async () => { create.dispatchEvent(new Event('click', { bubbles: true })) })
-    expect(startSetup).toHaveBeenCalledWith({ platform: 'lark', mode: 'create' })
-    expect(refresh).toHaveBeenCalled()
-
-    // attempt 进入 qr_ready：cancel 按钮出现，create 消失。
-    act(() => { setup.publish({ ...SETUP_VIEW, attempt: attemptOf({ state: 'qr_ready', qrUrl: 'https://open.feishu.cn/page/launcher?tp=sdk&addons=abc' }) }) })
-    expect([...container.querySelectorAll('button')].some(node => node.textContent === 'setupCreate')).toBe(false)
-    const cancel = [...container.querySelectorAll('button')].find(node => node.textContent === 'setupCancel')!
-    await act(async () => { cancel.dispatchEvent(new Event('click', { bubbles: true })) })
-    expect(cancelSetup).toHaveBeenCalled()
-  })
-
-  it('expired / error 展示对应文案；error 按 code 取词条', () => {
-    const setup = setupPollerOf({ ...SETUP_VIEW, attempt: attemptOf({ state: 'expired' }) })
-    act(() => { root.render(<ImSection {...sectionProps({ createSetup: () => setup })} />) })
-    expect(container.textContent).toContain('setupStateExpired')
-    act(() => { setup.publish({ ...SETUP_VIEW, attempt: attemptOf({ state: 'error', error: { code: 'access_denied', message: 'fixed copy' } }) }) })
-    expect(container.textContent).toContain('setupError.access_denied')
-    expect(container.textContent).not.toContain('fixed copy')
-  })
-
-  it('补权限按钮只对支持 repair 的平台的机器人行出现，并携带主键', async () => {
-    const startSetup = vi.fn(async () => true)
-    const setup = setupPollerOf({ ...SETUP_VIEW, platforms: [{ id: 'lark', modes: ['create', 'repair'] }, { id: 'wecom', modes: [] }] })
-    act(() => { root.render(<ImSection {...sectionProps({ createSetup: () => setup, startSetup })} />) })
-    const repairButtons = [...container.querySelectorAll('button')].filter(node => node.textContent === 'setupRepair')
-    expect(repairButtons).toHaveLength(1)
-    await act(async () => { repairButtons[0]?.dispatchEvent(new Event('click', { bubbles: true })) })
-    expect(startSetup).toHaveBeenCalledWith({ platform: 'lark', mode: 'repair', appId: 'cli_demo' })
+  it('未加载（路由缺席）显示未加载提示', () => {
+    act(() => { root.render(<ImSection {...sectionProps({ createStatus: () => pollerOf(undefined) })} />) })
+    expect(container.textContent).toContain('notLoaded')
   })
 })
 
@@ -358,6 +465,15 @@ describe('botStatusPresentation 状态灯映射', () => {
   })
 })
 
+describe('maskPrincipal 脱敏', () => {
+  it('长度 ≤12 原样；更长取前 7 + 固定掩码 + 后 4', () => {
+    expect(maskPrincipal('cli_demo')).toBe('cli_demo')
+    expect(maskPrincipal('123456789012')).toBe('123456789012')
+    expect(maskPrincipal('1234567890123')).toBe('1234567••••0123')
+    expect(maskPrincipal('')).toBe('')
+  })
+})
+
 describe('remainingCopy 倒计时投影', () => {
   it('两分钟及以上按整分钟词条（四舍五入），以下按原始秒数词条', () => {
     // 平台下发的 expires_in 约 3600 秒：原始秒数不可读，按分钟人性化。
@@ -369,24 +485,30 @@ describe('remainingCopy 倒计时投影', () => {
 })
 
 describe('字段标签词典', () => {
-  it('zh 与 en 同形：主键字段词条为 App ID / Bot ID，键集对齐', async () => {
+  it('zh 与 en 同形：主键字段词条为 App ID / Bot ID，键集对齐，manualTitle / manualButton 按平台成对', async () => {
     const { zh, en } = await import('../../src/client/locales.ts')
     expect(zh['field.appId']).toBe('App ID')
     expect(zh['field.botId']).toBe('Bot ID')
     expect(en['field.appId']).toBe(zh['field.appId'])
     expect(en['field.botId']).toBe(zh['field.botId'])
     expect(Object.keys(zh).sort()).toEqual(Object.keys(en).sort())
+    expect(zh['manualTitle.lark']).toContain('飞书')
+    expect(zh['manualTitle.wecom']).toContain('企业微信')
+    expect(zh['manualButton.lark']).toBe('手动接入')
+    expect(zh['manualButton.wecom']).toBe('手动接入机器人')
   })
 })
 
 describe('parseImStatus / parseImSetup wire 校验', () => {
-  it('拒绝缺字段与非封闭 state 的负载', async () => {
+  it('拒绝缺字段与非封闭 state 的负载；revision 为可选字段', async () => {
     const { parseImStatus, parseImSetup } = await import('../../src/client/routes.ts')
     expect(parseImStatus({})).toBeUndefined()
     expect(parseImStatus({ ...STATUS_VIEW, schemaVersion: 2 })).toBeUndefined()
     expect(parseImStatus({ ...STATUS_VIEW, bots: [{ id: 'x' }] })).toBeUndefined()
     expect(parseImStatus({ ...STATUS_VIEW, bots: [{ ...STATUS_VIEW.bots[0]!, state: 'paused' }] })).toBeUndefined()
     expect(parseImStatus(STATUS_VIEW)).toBeDefined()
+    expect(parseImStatus({ ...STATUS_VIEW, revision: 7 })?.revision).toBe(7)
+    expect(parseImStatus(STATUS_VIEW)?.revision).toBeUndefined()
     // 缺 principal 的 bot 行拒绝（M4 契约）。
     const noPrincipal = { ...STATUS_VIEW, bots: [{ ...STATUS_VIEW.bots[0]!, principal: undefined }] }
     expect(parseImStatus(noPrincipal)).toBeUndefined()

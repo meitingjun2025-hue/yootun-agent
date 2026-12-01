@@ -36,6 +36,14 @@ export function apply(ctx: ClientContext): void {
   const raw: Translate = ctx.locale.bind(NS as string)
   const platformName = (id: string): string => raw(`platform.${id}`)
   const platformHint = (id: string): string => raw(`platform.${id}.hint`)
+  // 手动接入标题与按钮文案按 `manualTitle.<id>` / `manualButton.<id>` 推导；
+  // 词典未收录该平台时回落 `prefix` 通用词条（缺失键返回键本身，即以此判别）。
+  const platformWord = (id: string, prefix: 'manualTitle' | 'manualButton'): string => {
+    const specific = raw(`${prefix}.${id}`)
+    return specific === `${prefix}.${id}` ? raw(prefix) : specific
+  }
+  const manualTitle = (id: string): string => platformWord(id, 'manualTitle')
+  const manualButton = (id: string): string => platformWord(id, 'manualButton')
   // 绑定表单的主键字段标签按 `field.<key>` 词条取词；目录外键回落原始键。
   const fieldLabel = (key: string): string => raw(`field.${key}`)
   ctx.effect(
@@ -49,6 +57,8 @@ export function apply(ctx: ClientContext): void {
         t,
         platformName,
         platformHint,
+        manualTitle,
+        manualButton,
         fieldLabel,
         // 轮询器由区块组件在挂载时经工厂创建、卸载时释放：注册期共享实例会在
         // 区块关闭后被 dispose，再次打开设置页将永不再拉取（真机列表不刷新根因）。

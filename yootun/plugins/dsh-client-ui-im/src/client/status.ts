@@ -325,6 +325,18 @@ export function setupStatePresentation(attempt: NonNullable<ImSetupView['attempt
   }
 }
 
+/**
+ * Mask one bot's platform principal for display: short values read as-is,
+ * longer ones keep the first 7 and last 4 characters with a fixed mask
+ * between (`cli_ab86••••dc14`).
+ * @param principal - the platform principal of the binding.
+ * @returns the masked display value.
+ */
+export function maskPrincipal(principal: string): string {
+  if (principal.length <= 12) return principal
+  return `${principal.slice(0, 7)}••••${principal.slice(-4)}`
+}
+
 /** 二维码倒计时的文案投影：词典键与词条参数（分钟或秒）。 */
 export interface ImRemainingCopy {
   /** 词典键（`yootun.im` namespace）。 */

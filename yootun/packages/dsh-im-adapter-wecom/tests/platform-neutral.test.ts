@@ -5,9 +5,10 @@
  * 范围）。业务插件只经 `@yootun/dsh-im-kit` 消费 IM 宿主，平台细节只属于适
  * 配器包（设计规格第 9 节）；工作表情回应插件的表情 key 表同样住门面库（真
  * 机联调修复轮 3）。
- * 两处精确豁免：`dsh-im-bots/src/catalog.ts`（适配器目录表——用例另行断言其
- * 不含 `if (` / `switch (`）与 `dsh-client-ui-im/src/client/locales.ts`（文案
- * 词典）。其余文件零容忍。
+ * 三处精确豁免：`dsh-im-bots/src/catalog.ts`（适配器目录表——用例另行断言其
+ * 不含 `if (` / `switch (`）、`dsh-client-ui-im/src/client/locales.ts`（文案
+ * 词典）与 `dsh-client-ui-im/src/client/platform-art.tsx`（平台显示资产，同
+ * locales 豁免口径）。其余文件零容忍。
  * 运行：`pnpm --filter @yootun/cordis-plugin-im-adapter-wecom test`。
  */
 import assert from 'node:assert/strict'
@@ -32,6 +33,7 @@ const NEUTRAL_DIRS = [
 const EXEMPT_FILES = [
   'plugins/dsh-im-bots/src/catalog.ts',
   'plugins/dsh-client-ui-im/src/client/locales.ts',
+  'plugins/dsh-client-ui-im/src/client/platform-art.tsx',
 ] as const
 
 /** Platform literals that must never surface in a business plugin's sources. */
@@ -55,7 +57,7 @@ function sourceFiles(dir: string): string[] {
   return files
 }
 
-test('business plugins stay platform-neutral outside the two exempt files', () => {
+test('business plugins stay platform-neutral outside the three exempt files', () => {
   const offenders: string[] = []
   for (const dir of NEUTRAL_DIRS) {
     for (const path of sourceFiles(dir)) {

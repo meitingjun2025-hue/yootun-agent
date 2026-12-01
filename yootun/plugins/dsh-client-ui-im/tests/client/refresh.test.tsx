@@ -57,6 +57,8 @@ function propsOf(overrides: Partial<ImSectionProps> = {}): ImSectionProps {
     t: translate,
     platformName: id => `name:${id}`,
     platformHint: () => '',
+    manualTitle: id => `manualTitle:${id}`,
+    manualButton: id => `manualButton:${id}`,
     fieldLabel: key => `label:${key}`,
     createStatus: () => {
       const snapshot: ImStatusPollerSnapshot = { ready: true, view: STATUS_VIEW }
@@ -188,6 +190,9 @@ describe('轮询器生命周期与主动刷新', () => {
         bind,
       })} />)
     })
+    // 先展开手动接入表单，再填入凭据提交。
+    const manualButton = [...host.container.querySelectorAll('button')].find(node => node.textContent === 'manualButton:lark')!
+    await act(async () => { manualButton.dispatchEvent(new Event('click', { bubbles: true })) })
     await act(async () => {
       typeInto(host.container.querySelector<HTMLInputElement>('[id$="-appId"]')!, 'cli_demo')
       typeInto(host.container.querySelector<HTMLInputElement>('[id$="-secret"]')!, 'sec-1')

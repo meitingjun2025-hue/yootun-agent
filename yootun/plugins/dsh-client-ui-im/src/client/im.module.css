@@ -1,5 +1,6 @@
-/* 「消息渠道」设置区块（设计规格 7.4）。视觉走官方 token：区块行结构与
-   dsh-client-ui-access 的设置区块同构（label 左列 + 值右列），无新增视觉档。 */
+/* 「消息渠道」设置区块（按平台重构）：视觉规格为工单下发原型 im-ui-mock-v2.html，
+   令牌与 packages/client/ui-theme 浅色别名一一对应（平台 tab 行、嵌套组 R16 +
+   module 填充、设置卡 R20 + 0.5px settings-card-stroke、官方 StateDot 语义）。 */
 
 .section {
   display: flex;
@@ -11,6 +12,7 @@
 .sectionTitle {
   margin: 0;
   font-size: 16px;
+  line-height: 24px;
   font-weight: 600;
 }
 
@@ -19,12 +21,301 @@
   color: var(--dsw-alias-label-secondary);
 }
 
-.blockLabel {
-  margin-top: 8px;
-  font-weight: 600;
+/* 平台行：tablist + 右侧在线计数。 */
+.platformRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
-.bots {
+/* 平台 tablist：等宽段 + 滑动指示器（官方 SegmentedControl 的指示器机制）。 */
+.tabs {
+  position: relative;
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.tabIndicator {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: calc((100% - 8px - 2px * (var(--dsh-segment-count) - 1)) / var(--dsh-segment-count));
+  height: calc(100% - 8px);
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: var(--dsw-elevation-soft);
+  transform: translateX(calc(var(--dsh-segment-index) * (100% + 2px)));
+  transition: transform 160ms ease;
+  pointer-events: none;
+}
+
+.tab {
+  box-sizing: border-box;
+  position: relative;
+  z-index: 1;
+  height: 28px;
+  padding: 0 12px 0 8px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 120ms ease;
+}
+
+.tab[aria-selected='true'] {
+  color: var(--dsw-alias-label-primary);
+}
+
+@media (hover: hover) {
+  .tab:hover:not(:disabled) {
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+.tab:focus-visible {
+  outline: 2px solid var(--dsw-alias-label-primary);
+  outline-offset: 2px;
+}
+
+.tabCount {
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-tertiary);
+  background: var(--dsw-alias-interactive-bg-hover);
+  border-radius: 8px;
+  padding: 0 6px;
+  min-width: 16px;
+  text-align: center;
+}
+
+.tab[aria-selected='true'] .tabCount {
+  background: var(--dsw-alias-interactive-bg-active);
+  color: var(--dsw-alias-label-primary);
+}
+
+.onlineCount {
+  margin-left: auto;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary);
+  white-space: nowrap;
+}
+
+/* 平台 logo：白底托彩色 glyph（品牌底，深浅色一致）；tab 内 20px、卡头像 36px。 */
+.logo {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  background: #fff;
+  box-shadow: 0 0 0 0.5px var(--dsw-alias-border-l3);
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+.logo svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+.logoLg {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--dsw-radius-md);
+}
+
+.logoLg svg {
+  width: 22px;
+  height: 22px;
+}
+
+/* 动作行：接入按钮（扫码 primary / 手动 outline）。 */
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* 嵌套组：手动接入表单与扫码面板（R16 + module 填充）。 */
+.form {
+  display: grid;
+  gap: 10px;
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-module-platform);
+  padding: 16px;
+}
+
+.formLabel {
+  font-weight: 600;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.hint {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.field {
+  display: grid;
+  grid-template-columns: 56px 1fr;
+  align-items: center;
+  gap: 12px;
+}
+
+.fieldLabel {
+  font-size: 14px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.fieldInput {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.formButtons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.notice {
+  margin: 0;
+  color: var(--dsw-alias-label-error, var(--dsw-alias-label-primary));
+}
+
+/* 扫码面板：二维码框 + 步骤说明两栏。 */
+.qr {
+  display: grid;
+  grid-template-columns: 176px 1fr;
+  gap: 20px;
+  align-items: start;
+}
+
+.qrBox {
+  width: 176px;
+  height: 176px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+  padding: 12px;
+  box-sizing: border-box;
+  box-shadow: 0 0 0 0.5px var(--dsw-alias-border-l3);
+  display: grid;
+  place-items: center;
+}
+
+.qrBox svg {
+  width: 100%;
+  height: 100%;
+}
+
+.qrHeading {
+  font-weight: 600;
+  margin: 0 0 10px;
+}
+
+.steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+  display: grid;
+  gap: 8px;
+}
+
+.steps li {
+  position: relative;
+  padding-left: 26px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.steps li::before {
+  counter-increment: step;
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: 1px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-primary);
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.qrRemaining {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary);
+  margin: 10px 0 12px;
+}
+
+.qrLink {
+  font-size: 13px;
+}
+
+.attemptState {
+  margin: 0;
+  font-size: 13px;
+}
+
+/* 机器人列表：标题行 + 设置卡。 */
+.listLabel {
+  margin-top: 8px;
+  font-weight: 600;
+  font-size: 14px;
+  line-height: 22px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.listHelp {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 10px;
+  font-weight: 600;
+  border: 0;
+  padding: 0;
+  cursor: help;
+}
+
+.list {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -33,107 +324,139 @@
   list-style: none;
 }
 
-.bot {
+/* 设置卡：R20 + 0.5px settings-card-stroke。 */
+.card {
+  border-radius: var(--dsw-radius-xl);
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  background: var(--dsw-alias-settings-card-fill);
+  padding: 16px;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.cardIdentity {
   display: flex;
   align-items: center;
   gap: 12px;
-}
-
-.botState {
-  display: inline-flex;
-  align-items: center;
-}
-
-.botName {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
   min-width: 0;
-  flex: 1;
 }
 
-.botStatus {
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
+.cardName {
+  font-weight: 600;
+  font-size: 14px;
+  line-height: 22px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.actions {
+.cardPrincipal {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cardText {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.cardHeadline {
+  margin-left: auto;
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  flex: none;
+}
+
+.cardState {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-}
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.selector {
-  height: 32px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: var(--dsw-radius-control, 8px);
-  background: var(--dsw-alias-bg-layer-2);
-  color: inherit;
-  outline: none;
-}
-
-.hint {
-  margin: 0;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-}
-
-.notice {
-  margin: 0;
-  color: var(--dsw-alias-label-error, var(--dsw-alias-label-primary));
-}
-
-.empty {
-  margin: 0;
-  color: var(--dsw-alias-label-secondary);
-}
-
-.block {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.attempt {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  align-items: flex-start;
-}
-
-.qr {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  align-items: flex-start;
-}
-
-.qrHint {
-  margin: 0;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-}
-
-.qrLink {
-  font-size: 12px;
-}
-
-.qrRemaining {
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-}
-
-.attemptState {
-  margin: 0;
   font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary);
+  white-space: nowrap;
+}
+
+.cardBody {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.reason {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary);
+  padding: 10px 12px;
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-module-platform);
+}
+
+.reason b {
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+.cardTools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+/* 空态卡：虚线描边。 */
+.empty {
+  border-radius: var(--dsw-radius-xl);
+  border: 0.5px dashed var(--dsw-alias-border-l4);
+  padding: 28px 16px;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  text-align: center;
+}
+
+.emptyTitle {
+  margin: 0;
+  font-weight: 600;
+}
+
+.emptyHint {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 20px;
+  max-width: 360px;
+  margin: 0 0 4px;
+}
+
+@media (max-width: 480px) {
+  .qr {
+    grid-template-columns: 1fr;
+  }
+
+  .qrBox {
+    width: 148px;
+    height: 148px;
+    margin: 0 auto;
+  }
+
+  .field {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tabIndicator {
+    transition: none;
+  }
 }
