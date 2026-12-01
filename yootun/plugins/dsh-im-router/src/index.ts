@@ -8,6 +8,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { ImMessageEvent, ImOutcome, ImSessionRecord } from '@deepseek-ai/dsh-im'
+import { setApprovalPolicy, type ApprovalPolicy, type ApprovalService } from '@deepseek-ai/dsh-user-approval'
 import { imKit } from '@yootun/dsh-im-kit'
 import z from '@deepseek-ai/schemastery'
 
@@ -77,6 +78,8 @@ export interface Config {
   fallback: RouterFallback
   /** Copy language of the reply a failed routing produces. */
   locale: RouterLocale
+  /** Approval policy pinned onto every hosted session of the im host. */
+  approval: ApprovalPolicy
   /** Ordered rules; first match routes. Product default ships no rules (nothing is admitted). */
   rules: RouterRule[]
 }
@@ -101,6 +104,7 @@ declare module '@deepseek-ai/cordis' {
 export const Config = z.object({
   fallback: z.union(['ignore', 'default-dispatch'] as const).default('ignore').description('未命中消息的处置：忽略（短路为 ignored），或交给宿主默认 dispatcher。'),
   locale: z.union(['zh', 'en'] as const).default('zh').description('路由失败回复文案的语言。'),
+  approval: z.union(['ask', 'never'] as const).default('never').description('托管会话的审批策略：never 在每次需审批的操作上确定性拒绝（IM 聊天里没有审批人，ask 会把轮次挂在占位卡直到 /stop 或进程重启）；ask 留给将来的审批卡桥接。'),
   rules: z.array(z.object({
     id: z.string().required().description('规则 id，加载期查重。'),
     sources: z.array(z.string()).required().description('适用的准入来源 id，加载期拒绝空清单。'),
@@ -238,11 +242,32 @@ async function route(ctx: Context, rule: RouterRule, event: ImMessageEvent, loca
  * The candidate rules of one message are read per message: a mounted `yootunImRules` provider's
  * rules come first, the static `rules` follow, so a registry change reaches the next message
  * without a reload; with the provider absent only the static rules apply.
+ *
+ * Every hosted session of the im host is also pinned to the configured approval policy on
+ * `agent/created` (create and resume alike): an IM chat has no approval answerer, so under
+ * `ask` a tool call that needs approval parks its turn on the placeholder card until `/stop`
+ * or restart, while `never` (the default) rejects such calls deterministically. The listener
+ * runs after the official `permission-presets` initial pin — that one registers with
+ * `{ prepend: true }` on the same event — so this override is the last `approval/policy`
+ * event and therefore the effective one. Agents outside this host's hosted sessions, the
+ * `ask` setting, and hosts without an approval service are zero-action; bridging approval
+ * cards into chats is a separate work order.
  * @param ctx - host plugin context.
  * @param config - loader-provided config.
  */
 export function apply(ctx: Context, config: Config): void {
   assertRules(config.rules)
+  ctx.on('agent/created', ({ agent }): undefined => {
+    if (config.approval !== 'never') return
+    // approval 经严格 `ctx.get` 读取（属性代理是拓扑敏感的；缺席——最小组合、
+    // 测试装配没有审批缝——零动作）。
+    const approval: ApprovalService | undefined = ctx.get('approval')
+    if (approval === undefined) return
+    if (ctx.im.sessions.get(agent.id) === undefined) return
+    if (approval.overrideOf(agent.session) === 'never') return
+    setApprovalPolicy(agent.session, 'never')
+    return undefined
+  })
   imKit.onMessage(ctx, async (event, next) => {
     const provider = ctx.get('yootunImRules')
     const rules = provider === undefined ? config.rules : [...provider.list(), ...config.rules]

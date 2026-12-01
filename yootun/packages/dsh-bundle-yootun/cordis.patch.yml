@@ -137,7 +137,10 @@
         file: false
         internal: false
     tools:
-      readOnly: false
+      # readOnly：IM 工具面只读——模型经 im_reply / im_send 自发答案会与渲染器的
+      # 正文卡重复（真机实证：同一问题发出两条消息），答案统一写正文由 yootun-card
+      # 发布。
+      readOnly: true
       fileDir: .dsh/im
 
 # 飞书长连接：无 DSH_FEISHU_APP_ID 时整行停用（!!js 仅允许出现在 config 与
