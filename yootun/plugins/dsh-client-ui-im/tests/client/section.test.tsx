@@ -1,18 +1,19 @@
 /**
  * 「消息渠道」分区组件测试（jsdom）：表单按 `platforms` 投影数据驱动渲染
- * （secret 字段为密码框）、提交体形态（verify 支持的平台先校验，失败阻断）、
- * 状态灯映射（含 displaced / fatal 专属文案与停用态）、解绑调用；扫码区块按
- * setup 能力表渲染（空表不渲染）、二维码只在 qr_ready / polling 出现、取消
- * 调用、补权限按钮只对支持 repair 的平台出现。轮询器用受控替身驱动，不触网。
+ * （secret 字段为密码框）、提交体形态（verify 支持的平台先校验，失败阻断；
+ * verify 返回的应用名作为 label 随绑定提交）、状态灯映射（含 displaced /
+ * fatal 专属文案与停用态）、解绑调用；扫码区块按 setup 能力表渲染（空表不
+ * 渲染）、二维码只在 qr_ready / polling 出现、取消调用、补权限按钮只对支持
+ * repair 的平台出现、倒计时按剩余秒数人性化。轮询器用受控替身驱动，不触网。
  * 运行：`pnpm --filter @yootun/dsh-client-ui-im test`（vitest 段）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { ImSection, type ImSectionProps } from '../../src/client/section.tsx'
-import { botStatusPresentation } from '../../src/client/status.ts'
+import { botStatusPresentation, remainingCopy } from '../../src/client/status.ts'
 import type { ImSetupPoller, ImStatusPoller } from '../../src/client/status.ts'
-import type { ImSetupView, ImStatusView, VerifyAnswerView } from '../../src/client/routes.ts'
+import type { BindingInput, ImSetupView, ImStatusView, VerifyAnswerView } from '../../src/client/routes.ts'
 import type { ImLocaleKey } from '../../src/client/locales.ts'
 
 /** verify 替身（通过）。 */
@@ -211,6 +212,31 @@ describe('ImSection 渲染', () => {
     expect(bind).toHaveBeenCalledWith({ platform: 'wecom', principalKey: 'botId', principalValue: 'aibot_demo', secret: 'sec-2' })
   })
 
+  it('绑定体 label：verify 返回应用名时携带，未返回时不含 label 键', async () => {
+    const bind = vi.fn(async () => true)
+    const verify = vi.fn(async (): Promise<VerifyAnswerView> => ({ valid: true, name: 'Scripted App' }))
+    act(() => { root.render(<ImSection {...sectionProps({ bind, verify })} />) })
+    await act(async () => {
+      typeInto(container.querySelector<HTMLInputElement>('[id$="-appId"]')!, 'cli_demo')
+      typeInto(container.querySelector<HTMLInputElement>('[id$="-secret"]')!, 'sec-1')
+    })
+    const button = [...container.querySelectorAll('button')].find(node => node.textContent === 'bind')!
+    await act(async () => { button.dispatchEvent(new Event('click', { bubbles: true })) })
+    expect(bind).toHaveBeenCalledWith({ platform: 'lark', principalKey: 'appId', principalValue: 'cli_demo', secret: 'sec-1', label: 'Scripted App' })
+
+    // verify 未返回 name：绑定体不带 label 键（label 缺省由服务端取主键值）。
+    const bindDefault = vi.fn(async (_input: BindingInput) => true)
+    const verifyNoName = vi.fn(okVerify)
+    act(() => { root.render(<ImSection {...sectionProps({ bind: bindDefault, verify: verifyNoName })} />) })
+    await act(async () => {
+      typeInto(container.querySelector<HTMLInputElement>('[id$="-appId"]')!, 'cli_demo')
+      typeInto(container.querySelector<HTMLInputElement>('[id$="-secret"]')!, 'sec-1')
+    })
+    await act(async () => { button.dispatchEvent(new Event('click', { bubbles: true })) })
+    expect(bindDefault).toHaveBeenCalledTimes(1)
+    expect(Object.keys(bindDefault.mock.calls[0]![0])).not.toContain('label')
+  })
+
   it('解绑调用携带机器人 id；失败显示解绑错误', async () => {
     const unbind = vi.fn(async () => false)
     act(() => { root.render(<ImSection {...sectionProps({ unbind })} />) })
@@ -265,7 +291,8 @@ describe('扫码区块', () => {
     act(() => { root.render(<ImSection {...sectionProps({ setup })} />) })
     expect(container.querySelector('svg')).not.toBeNull()
     expect(container.textContent).toContain('setupQrHint')
-    expect(container.textContent).toContain('setupRemaining')
+    // 42 秒 < 120：按秒词条渲染。
+    expect(container.textContent).toContain('setupRemainingSeconds')
 
     act(() => { setup.publish({ ...SETUP_VIEW, attempt: attemptOf({ state: 'polling', qrUrl: 'https://open.feishu.cn/page/launcher?tp=sdk&addons=abc' }) }) })
     expect(container.querySelector('svg')).not.toBeNull()
@@ -326,6 +353,16 @@ describe('botStatusPresentation 状态灯映射', () => {
     expect(botStatusPresentation({ enabled: true, state: 'displaced' })).toEqual({ dot: 'error', key: 'stateDisplaced' })
     expect(botStatusPresentation({ enabled: true, state: 'fatal' })).toEqual({ dot: 'error', key: 'stateFatal' })
     expect(botStatusPresentation({ enabled: false, state: 'online' })).toEqual({ dot: 'idle', key: 'botDisabled' })
+  })
+})
+
+describe('remainingCopy 倒计时投影', () => {
+  it('两分钟及以上按整分钟词条（四舍五入），以下按原始秒数词条', () => {
+    // 平台下发的 expires_in 约 3600 秒：原始秒数不可读，按分钟人性化。
+    expect(remainingCopy(3578)).toEqual({ key: 'setupRemainingMinutes', params: { minutes: 60 } })
+    expect(remainingCopy(120)).toEqual({ key: 'setupRemainingMinutes', params: { minutes: 2 } })
+    expect(remainingCopy(119)).toEqual({ key: 'setupRemainingSeconds', params: { seconds: 119 } })
+    expect(remainingCopy(0)).toEqual({ key: 'setupRemainingSeconds', params: { seconds: 0 } })
   })
 })
 

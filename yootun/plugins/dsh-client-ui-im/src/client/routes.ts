@@ -116,11 +116,13 @@ export interface BindingInput {
   principalValue: string
   /** The entered secret. */
   secret: string
+  /** Display label (the verify application name); omitted keeps the server default, the principal value. */
+  label?: string
 }
 
 /**
  * Submit one binding through the upsert route; the server fills the deployable
- * composition defaults and the label when omitted.
+ * composition defaults and the label when `label` is absent or empty.
  * @param input - the binding to submit.
  * @returns whether the route answered ok.
  */
@@ -134,6 +136,7 @@ export async function bindBot(input: BindingInput): Promise<boolean> {
     body: JSON.stringify({
       platform: input.platform,
       [input.principalKey]: input.principalValue,
+      ...(input.label !== undefined && input.label.length > 0 ? { label: input.label } : {}),
       secret: input.secret,
       enabled: true,
     }),

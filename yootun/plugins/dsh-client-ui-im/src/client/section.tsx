@@ -3,7 +3,7 @@ import { useId, useSyncExternalStore, useEffect, useState, type ReactNode } from
 import { QRCodeSVG } from 'qrcode.react'
 import { Button, Input, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { botStatusPresentation, setupStatePresentation, type ImSetupPoller, type ImStatusPoller } from './status.ts'
+import { botStatusPresentation, remainingCopy, setupStatePresentation, type ImSetupPoller, type ImStatusPoller } from './status.ts'
 import type { BindingInput, SetupStartInput, VerifyAnswerView, VerifyReasonView } from './routes.ts'
 import css from './im.module.css'
 
@@ -73,6 +73,9 @@ export function ImSection(props: ImSectionProps): ReactNode {
   const attempt = setupView?.attempt ?? null
   const attemptActive = attempt !== null && (attempt.state === 'starting' || attempt.state === 'qr_ready'
     || attempt.state === 'polling' || attempt.state === 'saving')
+  const remaining = attempt !== null && attemptActive && attempt.remainingSeconds !== undefined
+    ? remainingCopy(attempt.remainingSeconds)
+    : undefined
   // 平台支持 setup（出现在能力表）即支持手动绑定前的 verify 校验。
   const verifySupported = (platformId: string): boolean =>
     setupPlatforms.some(entry => entry.id === platformId)
@@ -93,14 +96,24 @@ export function ImSection(props: ImSectionProps): ReactNode {
     setError('')
     try {
       // 校验先行（不落盘）：支持 verify 的平台凭据错误就地显示原因，且不进入绑定。
+      let label: string | undefined
       if (verifySupported(selected.id)) {
         const answer = await props.verify({ platform: selected.id, appId: principalValue, secret: secretValue })
         if (!answer.valid) {
           setError(t(VERIFY_REASON_KEYS[answer.reason ?? 'verify_failed']))
           return
         }
+        // 与扫码路径同一 label 口径：verify 返回的应用名非空时用作显示名，
+        // 否则沿用服务端缺省（主键值）。
+        if (answer.name) label = answer.name
       }
-      if (!await props.bind({ platform: selected.id, principalKey: principal.key, principalValue, secret: secretValue })) {
+      if (!await props.bind({
+        platform: selected.id,
+        principalKey: principal.key,
+        principalValue,
+        secret: secretValue,
+        ...(label !== undefined ? { label } : {}),
+      })) {
         setError(t('bindError'))
         return
       }
@@ -186,8 +199,8 @@ export function ImSection(props: ImSectionProps): ReactNode {
                               <QRCodeSVG value={attempt.qrUrl} size={148} marginSize={1} />
                               <p className={css.qrHint}>{t('setupQrHint')}</p>
                               <a className={css.qrLink} href={attempt.qrUrl} target="_blank" rel="noreferrer">{t('setupQrOpen')}</a>
-                              {attempt.remainingSeconds !== undefined
-                                ? <span className={css.qrRemaining}>{t('setupRemaining', { seconds: attempt.remainingSeconds })}</span>
+                              {remaining !== undefined
+                                ? <span className={css.qrRemaining}>{t(remaining.key, remaining.params)}</span>
                                 : null}
                             </div>
                           )

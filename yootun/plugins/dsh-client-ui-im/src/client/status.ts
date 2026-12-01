@@ -310,3 +310,23 @@ export function setupStatePresentation(attempt: NonNullable<ImSetupView['attempt
     case 'error': return 'setupError.registration_failed'
   }
 }
+
+/** 二维码倒计时的文案投影：词典键与词条参数（分钟或秒）。 */
+export interface ImRemainingCopy {
+  /** 词典键（`yootun.im` namespace）。 */
+  key: ImLocaleKey
+  /** 词条模板参数。 */
+  params: Record<string, number>
+}
+
+/**
+ * Humanize the QR countdown: two minutes and above reads in whole minutes
+ * (platforms hand out hour-long codes, so raw seconds are unreadable), below
+ * it reads the raw seconds.
+ * @param seconds - the remaining seconds of the attempt.
+ * @returns the dictionary key and template params to render.
+ */
+export function remainingCopy(seconds: number): ImRemainingCopy {
+  if (seconds >= 120) return { key: 'setupRemainingMinutes', params: { minutes: Math.round(seconds / 60) } }
+  return { key: 'setupRemainingSeconds', params: { seconds } }
+}
