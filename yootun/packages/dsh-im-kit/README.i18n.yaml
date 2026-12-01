@@ -3,14 +3,17 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write yootun/packages/dsh-im-kit/README.md
 /:
-  en: b1ce3a39f7371e90
-  zh: a2732afb3f5f15f2
+  en: 0daa208ad2988c35
+  zh: 6828bb3901f18249
 /yootun-dsh-im-kit:
   en: 8a8717f94fed16d8
   zh: 4d3c9516ce5107aa
 /yootun-dsh-im-kit/summary:
-  en: 8ac3e49da77d7aa7
-  zh: 7dbbaed1197a6677
+  en: 95e1725677f44b9d
+  zh: 1607081c81577753
+/yootun-dsh-im-kit/working-reactions:
+  en: b7c84830fe57a9d0
+  zh: f096690d5554aa5d
 /yootun-dsh-im-kit/status:
   en: e27a55f6a62bb850
   zh: 05115889edb3430d

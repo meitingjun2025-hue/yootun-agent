@@ -35,6 +35,7 @@ yootun 行：
 | `im-feishu` | 覆盖 | 加 `platform: feishu` 并把凭据钉在 `DSH_FEISHU_APP_ID` / `DSH_FEISHU_APP_SECRET`；未设 `DSH_FEISHU_APP_ID` 时整行停用（`!!js "!process.env.DSH_FEISHU_APP_ID"`）。`inject [im]` 与 `http: im` 隔离沿用官方行。静态适配器行与注册表的动态挂载互斥——产品组合出厂即停用。 |
 | `im-session-commands` | 覆盖 | 把 `resettable` 钉在 `[dispatcher, yootun-im-router]`：官方默认只重置 dispatcher 名下的会话，路由插件名下的会话对话 `/clear` 与 `/new` 只会回复「没有可重置的会话」。其余字段沿用插件 schema 缺省。 |
 | `yootun-im-output` | 插入 | `yootun-card` 流式输出渲染器。 |
+| `yootun-im-reactions` | 插入 | 工作表情回应发布器（`@yootun/dsh-im-reactions`）：在每个托管轮次的触发消息上以平台工作表情回应（开始加 running；结束撤掉并按终局加 done / error；cancelled 只撤不加）。无表情能力的 bot（企微智能机器人）零调用，调用失败只记一条 warn、不触碰轮次本身。`inject [im]`。 |
 | `yootun-im-bots` | 插入 | 机器人注册表（`@yootun/dsh-im-bots`）：从 credentials 解析每个注册表 bot 的 secret，按目录表动态挂载对应适配器，为每个启用 bot 派生一条路由规则（来源 `yootun-all`、composition 来自注册表、`output: yootun-card`），并承载三条同源状态/绑定路由。`inject [im]`、`isolate: { http: im }`。 |
 | `yootun-im-feishu-setup` | 插入 | 飞书扫码接入（`@yootun/dsh-im-feishu-setup`）：RFC 8628 注册状态机、四条同源 setup 路由，凭据落盘经 `yootunImBots` 服务复用注册表写序。`isolate: { http: im }`——与其余 IM 行同口径取 im 隔离 `http` 实例（产品 profile 的根上没有 `http` 服务），平台请求与适配器走同一传输钩子。 |
 | `yootun-ui-im` | 插入 | 设置页「消息渠道」分区（`@yootun/dsh-client-ui-im`）；浏览器半轮询状态路由，渲染扫码区块与补权限按钮，驱动绑定、解绑与 setup 路由。 |
