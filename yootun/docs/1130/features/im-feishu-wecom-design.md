@@ -28,6 +28,7 @@
 | `@yootun/dsh-client-ui-im` | `yootun/plugins/dsh-client-ui-im` | 设置页「消息渠道」 | client 入口、`dsh-im-kit` 类型 |
 | `@yootun/dsh-im-feishu-setup` | `yootun/plugins/dsh-im-feishu-setup` | 飞书扫码建应用 / 补权限（RFC 8628 设备授权直连）与手动绑定校验；四条同源 `setup` 路由 | `@yootun/dsh-workbench-host-kit`（`permitted`）、`@yootun/dsh-im-bots`（`yootunImBots` 服务与 `UpsertRequest` 类型）；peer `@deepseek-ai/cordis-plugin-http` |
 | `@yootun/dsh-im-reactions` | `yootun/plugins/dsh-im-reactions` | 工作表情回应：托管轮次在触发消息上加「处理中」表情，结束撤掉并按终局加「已完成」/「出错」表情（真机联调修复轮 3 增补，2026-12-01） | `@yootun/dsh-im-kit`（`WORKING_REACTIONS` / `reactionsOf` / `messageIdOf`）；类型 `@deepseek-ai/dsh-im`、`@deepseek-ai/cordis-plugin-im-core` |
+| `@yootun/dsh-im-approval` | `yootun/plugins/dsh-im-approval` | 审批卡桥接：托管会话需审批的工具调用在聊天里出「批准 / 拒绝」按钮卡，点击即决定（真机联调修复轮 5 增补，2026-12-01） | `@yootun/dsh-im-kit`（`imKit.stream`）；类型 `@deepseek-ai/dsh-im`、`@deepseek-ai/dsh-user-approval`、`@deepseek-ai/cordis-plugin-im-core` |
 
 依赖方向只能自上而下：业务插件 → `dsh-im-kit` → `@deepseek-ai/dsh-im`；业务插件不得 import 任何适配器包——唯一例外是 `dsh-im-bots/src/catalog.ts`，一张「平台 id → 适配器类 + 配置映射 + 表单字段投影 + 静态行环境名」的目录表（纯表，不含分支），动态挂载只经它取适配器；适配器不得 import 任何 yootun 业务插件。状态路由的响应类型（`ImPlatform`、`ImPlatformCatalogEntry`、`ImBotStatus`、`ImStatusResponse`）由 `dsh-im-kit` 导出：`dsh-im-bots` 产出，`dsh-client-ui-im` 只作类型消费。workspace 依赖写法遵循仓规：yootun 包依赖官方包用 `workspace:*`，vendor 包用 `workspace:~`，`@deepseek-ai/cordis` 写在 `peerDependencies` 与 `devDependencies`。
 
@@ -370,6 +371,10 @@ client 插件，注册设置页分区「消息渠道」：机器人列表与状�
 
 `inject = ['im']`；配置 `enabled`（默认 true，关闭时不订阅）。订阅 `im/activity`：`start` 时经 `ctx.get('satori').bots[trigger.chat.bot]` 取 bot，仅当 bot 同时实现 core `Bot` 的可选方法 `createReaction` / `deleteReaction`、且其 `platform` 在 kit 的 `WORKING_REACTIONS` 表内才动作（企微两者皆无 → 零动作；缺一会留下撤不掉的处理中表情，故要求齐全）；目标为 `MessageRef { id: messageIdOf(trigger.key), chat: trigger.chat.ref }`，先加 `running`（飞书 `THINKING`）。`end` 时先撤 `running`，再按终局加 `done`（`DONE`）/ `error`（`ERROR`），`cancelled` 只撤不加。同一（触发消息, 轮次）的调用串成一条 promise 链——轮次在毫秒内结束时撤除不得跑到添加之前；链结束即清理表项。所有表情调用 fire-and-forget：失败只记一条服务端 warn（同一轮次至多一条），绝不抛进事件发射方、绝不阻塞或改变轮次。表情 key 是平台目录常量，住 kit 表；插件源码不含平台字面量（在 `platform-neutral` 扫描清单内）。飞书需开通「添加 / 删除表情回复」（`im:message.reactions:write_only`；扫码建应用已申请，手动绑定的应用由运营者开通）。官方宿主已把机器人自己的表情从入站 `reaction-added` 过滤，无自循环。
 
+### 7.7 `@yootun/dsh-im-approval`
+
+`inject = ['im']`；配置 `enabled`（默认 true）、`approvers`（`sender` 默认：只有触发消息的发送者可点；`chat`：准入聊天内任何用户，官方 `users` 白名单已兜底）、`timeoutMs`（默认 300000，最小 10000，超时按拒绝收场）、`locale`。应答者以 `{ prepend: true }` 注册 `approval/request` 瀑布（先于根上其它应答者——官方 typert 网关会把无 UI 客户端的托管 agent 请求永久挂起）：非托管 agent 一律 `next()`；托管会话取可写主绑定聊天，经 `imKit.stream` 发卡（标题、工具、原因、超时提示为纯 `text`，按钮对 `h('button', { type: 'action', id, data: 'allow' | 'reject' })` 共用一个 uuid id）。触发发送者取 `ctx.im.sessions.trigger(sessionId)`，回退主绑定最近一条存储消息，皆缺时退化为任何人可点并记 warn。收场：点击（`im/button` 按 id 认领，`approvers: sender` 下非发送者忽略）→ `allowed-once` / `rejected`；超时 → `rejected`；`req.signal` 中止（`/stop`、轮次取消）→ `cancelled`；插件卸载 → 在途全部 `cancelled`。同一请求只收场一次；先 resolve 审批让工具继续，再异步把卡改为结果文案（失败只记 warn）。fail-closed 边界：无可写主绑定、发卡打开失败 → `unavailable`，不放行。与路由的配合：产品 patch 给 `yootun-im-router` 行覆盖 `approval: ask`（否则 `never` 在派发前短路，桥接收不到请求）；两行同插同撤。
+
 ## 8. 组合接线
 
 唯一官方目录内联改动（登记 `inline-changes.md` #12）：`apps/desktop/src/project-manager.ts` 的 `DESKTOP_BUNDLES` 改为 `[...WEB_PROFILE.bundles, '@deepseek-ai/dsh-im-bundle', '@yootun/dsh-bundle-yootun']`；若 `apps/desktop/scripts/prepare-package-set.ts` / `pack-local-packages.ts` 的打包闭包不会带入官方 `@deepseek-ai/dsh-im-bundle`，把必要改动一并纳入 #12 并更新其测试夹具。
@@ -438,7 +443,7 @@ yootun bundle patch 增量（`@yootun/dsh-bundle-yootun` 的 `dependencies` 必�
 | 凭据 | 只存 `ctx.credentials`；日志脱敏；`cordis.yml` 的 `!!js process.env` 仅开发与服务器部署 |
 | 准入 | `sources` 白名单；大群 `writable: false` + `store: 'addressed'`；`compat_info` 来源默认拒绝 |
 | 传输 | 仅 `wss://`；`allowInsecureWs` 显式放开 |
-| 审批 | 托管会话沿用 profile 审批策略；IM 内审批按钮不在本期范围 |
+| 审批 | 托管会话经 `yootun-im-approval` 在聊天里出批准 / 拒绝卡片（真机联调修复轮 5，见 7.7）；桥接缺席时路由 `approval: never` 自动拒绝，二者同插同撤 |
 
 ## 11. 内核升级兼容与官方适配器切换
 
