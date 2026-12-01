@@ -1,6 +1,6 @@
 # xhs-账号作品页实施单（work_list / work_get / work_trend 与导航重组）
 
-状态：开发完成，独立 review 通过，待合入（2026-12-01） ｜ 创建：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 前置：[xhs-collect-ingest.md](xhs-collect-ingest.md)（第 2 单）
+状态：开发完成，独立 review 通过，已合入（2026-12-01，本地提交未 push），本地联调通过 ｜ 创建：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 前置：[xhs-collect-ingest.md](xhs-collect-ingest.md)（第 2 单）
 
 ## 0. 背景与目标
 
@@ -169,9 +169,9 @@ tools 新增 `work_list` / `work_get` / `work_trend` 三个读工具（源 route
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文 + 1130 索引） | 2026-11-30 | `main` | 首版建单；同日按开发与 review 结果回填（12 册修订随 yootun feat 分支） |
-| tools 合入 `dev` | | `feat/xhs-work-list` → `dev`（基于第 2 单分支） | 开发 + review 修复完成（2026-11-30，两次本地提交；review 0 P0 / 0 P1 / 2 P2 已补）；**用户决定全部开发完成后统一真实数据 e2e，暂不合入** |
+| tools 合入 `dev` | 2026-12-01 | `feat/xhs-work-list` → `dev`（基于第 2 单分支） | 开发 + review 修复完成（2026-11-30，两次本地提交；review 0 P0 / 0 P1 / 2 P2 已补）；2026-12-01 快进合入 `dev`（本地提交，未 push），本地联调通过，见 [验收记录](../01-local-acceptance-20261201.md) |
 | docker-helm 部署测试环境 | | — | 不涉及 |
-| yootun-agent 合入 `main` | | `feat/xhs-work-list` → `main`（基于第 2 单分支） | 开发 + review 修复完成（2026-11-30，两次本地提交；review 2 P1 阻塞 + 8 P2，P1 已修复并复验通过，2026-11-30）；2026-12-01 修复本单引入的一处回归：折线图上移 kit 时四个样式类名与共享报表包撞名、触发报表包样式隔离守卫（kit 类名加 `lt` 前缀）；本单既有的 `partial` 终态通知条与摘要行口径不一致已随第 4 单修复轮对齐；**暂不合入**，同上 |
+| yootun-agent 合入 `main` | 2026-12-01 | `feat/xhs-work-list` → `main`（基于第 2 单分支） | 开发 + review 修复完成（2026-11-30，两次本地提交；review 2 P1 阻塞 + 8 P2，P1 已修复并复验通过，2026-11-30）；2026-12-01 修复本单引入的一处回归：折线图上移 kit 时四个样式类名与共享报表包撞名、触发报表包样式隔离守卫（kit 类名加 `lt` 前缀）；本单既有的 `partial` 终态通知条与摘要行口径不一致已随第 4 单修复轮对齐；2026-12-01 快进合入 `main`（本地提交，未 push），本地联调通过，见 [验收记录](../01-local-acceptance-20261201.md) |
 | 发版 | | | 与第 2 单一起 |
 
 ## 5. 验收
@@ -189,7 +189,7 @@ tools 新增 `work_list` / `work_get` / `work_trend` 三个读工具（源 route
 
 | # | 步骤 | 预期 |
 |---|---|---|
-| W1 | 进入小红书工作台 | 默认落在「账号作品」；五个 tab 顺序正确；账号总览 / 报表置灰带提示 |
+| W1 | 进入小红书工作台 | 默认落在「账号作品」；五个 tab 顺序正确且全部可用（账号总览随第 4 单、报表随第 6 单解禁） |
 | W2 | 左栏有第 2 单已扫码账号 | 头像 / 昵称 / 状态点；点「采集」进度条与摘要正常；采集完成后右栏自动刷新 |
 | W3 | 右栏 KPI 四卡 | 作品数 = 第 2 单 `expectedWorkCount`；曝光 / 涨粉 / 封面点击率为聚合值 |
 | W4 | 点「曝光」表头两次 | 第一次降序、第二次升序；URL 不变、请求带 `sort=imp_count&order=asc`；NULL 行排最后 |
@@ -207,7 +207,7 @@ tools 新增 `work_list` / `work_get` / `work_trend` 三个读工具（源 route
   - yootun：**2 P1 阻塞 + 8 P2**，9 条自报偏差核实（偏差 1「抖音 OverviewPage 未改」与偏差 3「表格 12 列」暴露本文两处笔误：§2.8 误列 OverviewPage、§2.6 布局图「8 列」应为 9 数值列）。P1-1 / P1-2 同一根因：`accounts-machine.ts` 的 `settleCollectTerminal` 直接 `setState({ collect: null })`，终态帧（含 Host 返回的 `result`）从不进入投影 → 「采集完成后右栏自动刷新」与「左栏采集摘要行」两个真实功能失效；旧测试因 mock 让 `collect.start` 直接返回 completed 而假绿。修法：`AccountsSnapshot` 新增 `lastCollect` 持久槽（终态投影保留到下次采集开始），`use-workbench-page` 失效判定改为消费 `lastCollect`（仅 completed / partial 触发），`AccountSidebar` 摘要改为纯派生；新增 `xhs-collect-settle.test.tsx` 走真实 `collect.status` 轮询链路（fake timers）。P2 必修（`handlers.ts` 头注释 31→34、`locales.ts` 删三死键）与顺手三条（`rel` 加 `noopener`、删 `disabledHintKeyOf` 死导出、`SERVER_COLLECT ∩ STABLE` 三码对账用例）已修；可延后四条（禁用 tab `aria-disabled`、排序端到端参数断言、趋势失败态、官方件 disabled 支持）记录于此。修复后 node --test 14 文件全过 + vitest 56 passed；独立复验进行中。
 - 开发侧验证（2026-11-30）：tools `pytest tests/xhs_operation/ tests/yootun/ tests/mcp/` 1611 passed；`WORKBENCH_TOOLS` 111；真实 FastMCP `tools/list` 核对 3 个新工具 `inputSchema`。yootun kit 94 passed / 抖音 178 passed / 小红书 56 passed；typecheck 0 错误；三包 build 过；lint 过。
 - 待真机确认（e2e 时核对）：W1–W9；`type=2` 是否为视频（R5）；`page_size=50` 是否被接口接受（R9）。
-- 未做：本地三仓联调与真机验收——用户决定全部开发完成后统一真实数据 e2e。
+- 本地联调（2026-12-01）：`works.list`、`work.get`、`work.trend` 真实链路通过，Host 投影与直连 MCP 逐字段一致；页面侧 W1–W7、W9 经 Playwright 截图验收通过。验收中发现并修复三处与抖音、视频号的布局走样：tab 行限宽导致「车衣爆款看板」折行、作品表格区域未固定高度（现为 60vh）、详情弹层未覆盖官方 Modal 的 380px 默认宽度（现为 1080px），详见 [验收记录](../01-local-acceptance-20261201.md)。
 
 ## 附录 A：逐文件规格
 

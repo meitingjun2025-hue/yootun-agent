@@ -1,6 +1,6 @@
 # xhs-账号总览页实施单（account_overview / accounts_overview / fans_profile_get）
 
-状态：开发完成，独立 review 通过，待合入（2026-12-01） ｜ 创建：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 前置：[xhs-collect-ingest.md](xhs-collect-ingest.md)（日度表）、[xhs-work-list.md](xhs-work-list.md)（kit 折线上移、五 tab 导航）
+状态：开发完成，独立 review 通过，已合入（2026-12-01，本地提交未 push），本地联调通过 ｜ 创建：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 前置：[xhs-collect-ingest.md](xhs-collect-ingest.md)（日度表）、[xhs-work-list.md](xhs-work-list.md)（kit 折线上移、五 tab 导航）
 
 ## 0. 背景与目标
 
@@ -191,9 +191,9 @@ tools 新增 `account_overview` / `accounts_overview` / `fans_profile_get` 三�
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文 + 1130 索引） | 2026-11-30 | `main` | 首版建单 |
-| tools 合入 `dev` | | `feat/xhs-accounts-overview` → `dev`（基于第 3 单分支） | 开发 + review 修复完成（2026-11-30，两次本地提交；review 0 P0 / 0 P1 / 9 P2，必修 3 + 顺手 3 已修、文档 2 已回填、延后 1）；**用户决定全部开发完成后统一真实数据 e2e，暂不合入** |
+| tools 合入 `dev` | 2026-12-01 | `feat/xhs-accounts-overview` → `dev`（基于第 3 单分支） | 开发 + review 修复完成（2026-11-30，两次本地提交；review 0 P0 / 0 P1 / 9 P2，必修 3 + 顺手 3 已修、文档 2 已回填、延后 1）；2026-12-01 快进合入 `dev`（本地提交，未 push），本地联调通过，见 [验收记录](../01-local-acceptance-20261201.md) |
 | docker-helm 部署测试环境 | | — | 不涉及 |
-| yootun-agent 合入 `main` | | `feat/xhs-accounts-overview` → `main`（基于第 3 单分支） | 开发完成（worktree 并行开发，2026-11-30 至 12-01）；rebase 到第 3 单分支头后独立 review 0 P0 / 0 P1 / 2 P2：头注释计数已修，竞态守卫 / 缓存命中 / yesterday 环比三个行为用例已补；rebase 整合（禁用 tab、稳定码例外对账五码）经独立复核正当；**用户决定全部开发完成后统一真实数据 e2e，暂不合入** |
+| yootun-agent 合入 `main` | 2026-12-01 | `feat/xhs-accounts-overview` → `main`（基于第 3 单分支） | 开发完成（worktree 并行开发，2026-11-30 至 12-01）；rebase 到第 3 单分支头后独立 review 0 P0 / 0 P1 / 2 P2：头注释计数已修，竞态守卫 / 缓存命中 / yesterday 环比三个行为用例已补；rebase 整合（禁用 tab、稳定码例外对账五码）经独立复核正当；2026-12-01 快进合入 `main`（本地提交，未 push），本地联调通过，见 [验收记录](../01-local-acceptance-20261201.md) |
 | 发版 | | | 与第 2、3 单一起 |
 
 ## 5. 验收
@@ -225,7 +225,7 @@ tools 新增 `account_overview` / `accounts_overview` / `fans_profile_get` 三�
 - P2 处置：必修三条已修——P2-1 补 `cover_click_rate_pct` 的 imp / view 加权可区分数据与 `video_full_view_rate_pct` 正向断言；P2-2 `trendDaily` 行内键 `fansCount` → `fans_count`（本文 §2.4 同步修订；yootun 第 4 单与 tools 第 5 单已同步该变更）；P2-3 测试注释数值 6.2 → 5.8。顺手修三条——P2-4 补「无作品记录账号 `work_count` 不出现键」断言、P2-5 补 `account_overview` 全缺数据三块独立 `no_data` 用例、P2-9 补 `net_fans` / `followers` 真降序断言。文档两条已回填本文——P2-6 §2.9 补 `TOO_MANY_ACCOUNTS` 两道拦截、P2-7 §2.4 补 `followerTotalCount` 回退规则。可延后一条——P2-8 「一次 IN 查询」无 SQL 计数断言（视频号模板同款无此断言，结构审查已证实正确），随后续补。
 - 既有问题（视频号，不属本单）：视频号 `schema.ts` 的 `readAccountsOverview` 从 `summary.availability` 读取，而其服务端把 `availability` 放在响应顶层；页面靠降级路径正常，建议另行建单修复。
 - 待确认（真机）：`type=2` 是否为视频；`page_size=50` 是否被接口接受。
-- 未做：yootun 侧 OverviewPage（同单并行开发中）、本地三仓联调、真机验收 5.2 O1–O7。
+- 本地联调（2026-12-01）：`overview.accounts` 四档窗口与两种排序真实链路通过，环比仅「昨日」携带；页面侧 O1–O5、O7 经 Playwright 截图验收通过，两个账号的合并汇总与下钻均正常。超长自定义窗口被服务端拒绝时原先只有通用失败态，已补上原因文案（O3）。O6 需要未采集过的账号，待真机执行。详见 [验收记录](../01-local-acceptance-20261201.md)。
 
 ## 附录 A：逐文件规格
 

@@ -1,6 +1,6 @@
 # xhs-AI 报表客户端实施单（三 action、报表页消费共享报表包、Agent 面只读登记）
 
-状态：开发完成，独立 review 通过，待合入（2026-12-01） ｜ 创建：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 前置：[xhs-report-server.md](xhs-report-server.md)（tools 契约与 `result_json.data` 键）、[xhs-accounts-overview.md](xhs-accounts-overview.md)（五 tab 接入模式）
+状态：开发完成，独立 review 通过，已合入（2026-12-01，本地提交未 push），本地联调通过 ｜ 创建：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 前置：[xhs-report-server.md](xhs-report-server.md)（tools 契约与 `result_json.data` 键）、[xhs-accounts-overview.md](xhs-accounts-overview.md)（五 tab 接入模式）
 
 ## 0. 背景与目标
 
@@ -196,7 +196,7 @@ work = {
 | 文档（本文） | 2026-11-30 | `main` | 建单 |
 | yootun-agent 开发 | 2026-11-30 至 12-01 | `feat/xhs-report-client`（基于 `feat/xhs-accounts-overview`） | worktree 并行开发；共享包两个注入面 + 小红书三 action / 报表 tab / 轻通知 + Agent 面只读登记 |
 | yootun-agent review 通过 | 2026-12-01 | | 独立 review 0 P0 / 2 P1 / 6 P2：P1（`report.list` 缺枚举校验、发布日期直出 ISO 原串）已修，P2 四条小项已修、一条文案引号差异不改；rebase 到第 4 单分支头的整合经独立复核 |
-| yootun-agent 合入 `main` | | | 用户决定全部开发完成后统一真实数据 e2e，暂不合入 |
+| yootun-agent 合入 `main` | 2026-12-01 | | 2026-12-01 快进合入 `main`（本地提交，未 push），本地联调通过，见 [验收记录](../01-local-acceptance-20261201.md) |
 
 ## 5. 验收
 
@@ -214,8 +214,8 @@ work = {
 | # | 步骤 | 预期 |
 |---|---|---|
 | R1 | 进入「报表」tab | 日报 / 周报列表；默认每周期最新一行；空态文案为调度时刻说明 |
-| R2 | 打开一条已生成报表 | 头部口径为小红书措辞（曝光 / 观看 / 收藏）；KPI 卡；趋势图柱 = 曝光增量、线 = 净增粉丝；账号明细 8 个指标列；作品卡 4 + 5 指标与笔记类型徽标；AI 洞察四段 |
-| R3 | 点「重新生成」并确认 | 新版本 `pending` → 轮询 → `succeeded`；同周期已有 pending 时按钮禁用；重复点击不产生第二个版本 |
+| R2 | 打开一条已生成报表 | 头部口径为小红书措辞（曝光 / 观看 / 收藏）；KPI 卡；趋势图柱 = 曝光增量、线 = 净增粉丝；账号明细为固定的账号、负责人、现有粉丝三列加 8 个注入指标列；作品卡 4 + 5 指标与笔记类型徽标；AI 洞察四段 |
+| R3 | 点「重新生成」并确认 | 确认弹层追加新版本 `pending` → 轮询 → `succeeded`；重复点击不产生第二个版本（防重复由确认弹层与服务端承担，同周期已有 pending 或 running 时服务端返回该运行；按钮不禁用，与抖音、视频号一致） |
 | R4 | 导出 HTML | 自包含单文件，文件名以「小红书运营」开头 |
 | R5 | 在 Agent 会话里调用两个报表读工具 | 免审批直接返回 |
 | R6 | 无采集数据时打开报表 | 状态「数据不足」，不调模型 |
@@ -225,6 +225,7 @@ work = {
 - 开发侧自动验收（2026-12-01）：共享包、抖音、视频号、小红书、managed-mcp 测试与构建全绿（抖音 / 视频号不传新 props，作为渲染不变的证据）；`typecheck-tests` 三包 0 错误；lint、duplication（0 clones）、`git diff --check` 通过。
 - 与实施单的偏差：账号明细列与作品卡的 label 经词典构造（2.4 给的是 zh 字面值；zh 逐字一致，en 同步给出）；导出 HTML 的账号表与详情页同表按注入列渲染。
 - 本地没有真实报表数据，页面载荷按第 5 单 §2.6 的键构造；真实数据 e2e 待用户安排。
+- 本地联调（2026-12-01）：报表 tab 的 R1–R4 经 Playwright 截图验收通过——列表只显示每周期最新版本、详情五个段落均为小红书口径、「重新生成」追加新版本成功、导出 `小红书运营日报_<日期>.html` 为自包含单文件；Agent 面两个报表读工具的登记随 e2e 一并核对。详见 [验收记录](../01-local-acceptance-20261201.md)。
 
 ## 附录 A：逐文件规格
 

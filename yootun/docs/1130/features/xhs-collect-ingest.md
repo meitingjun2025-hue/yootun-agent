@@ -1,6 +1,6 @@
 # xhs-小红书采集入库实施单（账号表、采集 run、作品与日度入库）
 
-状态：开发完成，独立 review 通过，待合入（2026-12-01） ｜ 创建：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 契约字段事实源：[fixture OVERVIEW.md](../../../plugins/dsh-xhs-workbench/tests/fixtures/creator-api/OVERVIEW.md)
+状态：开发完成，独立 review 通过，已合入（2026-12-01，本地提交未 push），本地联调通过 ｜ 创建：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 契约字段事实源：[fixture OVERVIEW.md](../../../plugins/dsh-xhs-workbench/tests/fixtures/creator-api/OVERVIEW.md)
 
 ## 0. 背景与目标
 
@@ -320,9 +320,9 @@ R14 **账号日度「今天」**：`day == 今天(Asia/Shanghai)` 的行设备�
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文 + 1130 索引） | 2026-11-30 | `main` | 首版建单；同日按开发与 review 结果修订口径（2.3.1 / 2.3.2 / 2.3.6 出参、2.7 去 `SESSION_SEQ_REGRESSED`、2.8 投影、R9 退档、A1 实体位置 / `_jsonable` / `service_policies` +9 与契约强制同步项、A2 `parseAccountBase` / `runs` / 会话上报三重防御） |
-| tools 合入 `dev` | | `feat/xhs-collect-ingest` → `dev` | 开发 + review 修复完成（2026-11-30，两次本地提交）；2026-12-01 补修批次入库测试对系统本地时区的隐性依赖（原在上海时间 00:00–08:00 必败，仅测试侧，产品侧日期推导无误，另补跨日界回归用例）；**用户决定全部开发完成后统一真实数据 e2e，暂不合入** |
+| tools 合入 `dev` | 2026-12-01 | `feat/xhs-collect-ingest` → `dev` | 开发 + review 修复完成（2026-11-30，两次本地提交）；2026-12-01 补修批次入库测试对系统本地时区的隐性依赖（原在上海时间 00:00–08:00 必败，仅测试侧，产品侧日期推导无误，另补跨日界回归用例）；2026-12-01 快进合入 `dev`（本地提交，未 push），本地联调通过，见 [验收记录](../01-local-acceptance-20261201.md) |
 | docker-helm 部署测试环境 | | — | 不涉及 |
-| yootun-agent 合入 `main` | | `feat/xhs-collect-ingest` → `main` | 开发 + review 修复完成（2026-11-30，两次本地提交），待用户确认合入；分支基于第 1 单 `feat/xhs-creator-api-probe` 并已合入 `main`，依赖第 1 单与 tools 先合入 |
+| yootun-agent 合入 `main` | 2026-12-01 | `feat/xhs-collect-ingest` → `main` | 开发 + review 修复完成（2026-11-30，两次本地提交）；2026-12-01 快进合入 `main`（本地提交，未 push），本地联调通过，见 [验收记录](../01-local-acceptance-20261201.md)；分支基于第 1 单 `feat/xhs-creator-api-probe`，依赖第 1 单与 tools 先合入 |
 | 发版 | | | 随第 3 单页面一起发版 |
 
 ## 5. 验收
@@ -365,9 +365,9 @@ yootun-agent：
 - review（2026-11-30，两仓各一轮，独立 Claude Code 只读审查，对照实施单与抖音模板逐项核实）：
 - tools：0 P0 / 3 P1 / 4 P2，8 条自报偏差全部成立（迁移往返、既有表完好、`future annotations` 移除零影响均独立复验）。P1-1 门面 `ingest_daily` 直传 `None` 拒绝合法单段投递 → `or []` 与源 route 一致；P1-2 空三段校验在 `with_db` 外返回裸文本 → 移入 `_op`，测试改为显式空数组断言信封并新增只传 `fansDaily` 的成功用例；P1-3 本文 `SESSION_SEQ_REGRESSED` 为幽灵码（抖音域同样不存在，实现忠实 `stale_report`）→ 本文修订。P2-1 `_WORK_VALUE_FIELDS` 注释对齐已修；P2-2 PG 数据路径测试（`on_conflict_do_update` 迟到防护）待补；P2-3 `clientCounts` 签名统一、P2-4 `heartbeat` / `account_save` 出参如实随本文回填。修复后 1032 passed。
 - yootun：0 P0 / 2 P1 / 6 P2，8 条自报偏差：7 条成立（其中偏差 7「ingest 恢复路径重发 listMeta」是对抖音次序缺陷的修正），1 条（recover 与 collect.start 竞态）不成立——全部 `runs.json` 读写走同一 per-root FIFO 队列，recover 在 `createXhsHostDeps` 时入队先于任何写入。P1-1 `reportSessionOk` 缺抖音三重防御（身份门槛 / 远端对账 / seq floor；profile 被重扫为另一账号时会把 ok 上报到旧账号远端行，多设备远端 seq 推高后本地永远追不上）→ 逐条移植，`nextSessionSeqWithFloor`，探测后 / 采集后 / 登录链三调用点接入，3 条用例；P1-2 `ingest.test.ts` 缺 list_meta 失败用例 → 补。P2-3 `collect.summary` 恒 null（无来源、client 不消费）→ 移除；P2-4 `PAYLOAD_TOO_LARGE` 不在 `safeCode` 服务端白名单（会无谓退避 3 次）→ 补；P2-6 `OPEN_TIMEOUT_MS` / `SIGN_WAIT_TIMEOUT_MS` 两处重复 → collector 导出复用；P2-5 `ANALYZE_PAGE_SIZE` 配置化、P2-7 `getRun`、P2-8 签名级偏差随本文回填。修复后 191 passed。
-- 开发侧验证（2026-11-30）：tools `pytest tests/xhs_operation/ tests/yootun/` 1032 passed；`ruff src tests` 与 `dev` 基线一致（迁移目录在 ruff 排除范围，与模板 0088 同口径）；`alembic heads` 单 head 0093；真实 PG 迁移往返（临时库）通过，开发库 `alembic current` 回到 0092 且既有 19 张 `xhs_operation_*` 表完好；真实 FastMCP `tools/list`：`xhs_operation` 35、`yootun-workbench` 108。yootun 191 passed；typecheck 0 错误；build 过；lint 过；`test:docs` 21 passed。
+- 开发侧验证（2026-11-30）：tools `pytest tests/xhs_operation/ tests/yootun/` 1032 passed；`ruff src tests` 与 `dev` 基线一致（`make lint` 的范围另含 `alembic/`，本单迁移文件的 ruff 问题已于 2026-12-01 修复，见 [验收记录](../01-local-acceptance-20261201.md)）；`alembic heads` 单 head 0093；真实 PG 迁移往返（临时库）通过，开发库 `alembic current` 回到 0092 且既有 19 张 `xhs_operation_*` 表完好；真实 FastMCP `tools/list`：`xhs_operation` 35、`yootun-workbench` 108。yootun 191 passed；typecheck 0 错误；build 过；lint 过；`test:docs` 21 passed。
 - 待真机确认：`type=2` 是否为视频（R5，集中在 `NOTE_TYPE_MAP` 一处）；`page_size=50` 是否被接口接受（R9）；多账号 `userId` 是否按登录账号返回。
-- 未做：本地三仓联调（需启动 docker-helm 的 PG / Redis / RabbitMQ + tools 服务 + 桌面端）与真机验收 5.2 Q1–Q8——待用户确认合入后执行。
+- 本地联调（2026-12-01）：迁移往返与全量测试通过；真实采集入库 67 篇、2 批，账号日度 30 行、粉丝日度 30 行、画像 1 份，Q3、Q4 命中；取消终态与幂等重放通过。真实界面暴露「采集在未注入浏览器工厂时必然失败」并已修复，详见 [验收记录](../01-local-acceptance-20261201.md)。
 
 ## 附录 A：逐文件规格
 
