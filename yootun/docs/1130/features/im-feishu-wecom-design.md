@@ -27,6 +27,7 @@
 | `@yootun/dsh-im-bots` | `yootun/plugins/dsh-im-bots` | 机器人注册表、凭据解析、动态挂载适配器、规则提供者、状态路由 | `dsh-im-kit`、`dsh-im-router`（`RouterRule` 类型）、`dsh-workbench-host-kit`、`@deepseek-ai/dsh-credentials`、`@deepseek-ai/dsh-home-paths`、`@deepseek-ai/cordis-plugin-im-core`、官方两个适配器（只经 `catalog.ts`） |
 | `@yootun/dsh-client-ui-im` | `yootun/plugins/dsh-client-ui-im` | 设置页「消息渠道」 | client 入口、`dsh-im-kit` 类型 |
 | `@yootun/dsh-im-feishu-setup` | `yootun/plugins/dsh-im-feishu-setup` | 飞书扫码建应用 / 补权限（RFC 8628 设备授权直连）与手动绑定校验；四条同源 `setup` 路由 | `@yootun/dsh-workbench-host-kit`（`permitted`）、`@yootun/dsh-im-bots`（`yootunImBots` 服务与 `UpsertRequest` 类型）；peer `@deepseek-ai/cordis-plugin-http` |
+| `@yootun/dsh-im-reactions` | `yootun/plugins/dsh-im-reactions` | 工作表情回应：托管轮次在触发消息上加「处理中」表情，结束撤掉并按终局加「已完成」/「出错」表情（真机联调修复轮 3 增补，2026-12-01） | `@yootun/dsh-im-kit`（`WORKING_REACTIONS` / `reactionsOf` / `messageIdOf`）；类型 `@deepseek-ai/dsh-im`、`@deepseek-ai/cordis-plugin-im-core` |
 
 依赖方向只能自上而下：业务插件 → `dsh-im-kit` → `@deepseek-ai/dsh-im`；业务插件不得 import 任何适配器包——唯一例外是 `dsh-im-bots/src/catalog.ts`，一张「平台 id → 适配器类 + 配置映射 + 表单字段投影 + 静态行环境名」的目录表（纯表，不含分支），动态挂载只经它取适配器；适配器不得 import 任何 yootun 业务插件。状态路由的响应类型（`ImPlatform`、`ImPlatformCatalogEntry`、`ImBotStatus`、`ImStatusResponse`）由 `dsh-im-kit` 导出：`dsh-im-bots` 产出，`dsh-client-ui-im` 只作类型消费。workspace 依赖写法遵循仓规：yootun 包依赖官方包用 `workspace:*`，vendor 包用 `workspace:~`，`@deepseek-ai/cordis` 写在 `peerDependencies` 与 `devDependencies`。
 
@@ -362,6 +363,10 @@ client 插件，注册设置页分区「消息渠道」：机器人列表与状�
 路由（同源，随 `webServer` 可用性注册，信任判定与 64 KiB 体上限沿用 `dsh-im-bots` 口径）：`GET /api/desktop/yootun/im/setup` → `{ schemaVersion: 1, platforms: [{ id: 'lark', modes: ['create', 'repair'] }], attempt: 快照 | null }`；`POST …/im/setup/start`（`{ platform, mode, appId? }`，repair 的 `appId` 须匹配 `^cli_[A-Za-z0-9]+$`，重复 start 取代前一次）；`POST …/im/setup/cancel`；`POST …/im/setup/verify`（`{ platform, appId, secret }` → `{ valid: true, name?, openId?, activated? } | { valid: false, reason }`，不落盘）。Config：`accountsDomain` / `larkAccountsDomain` / `requestTimeoutMs`（默认 15000，经 `ctx.http` 的 `timeout` 下发）/ `source` / `appName` / `appDesc` / `extraTenantScopes`。权限清单以官方 `adapter-lark` 实际调用的 API 推导并逐项对照开放平台文档核实：`im:message.p2p_msg:readonly`、`im:message.group_at_msg:readonly`、`im:message:send_as_bot`、`im:message:readonly`、`im:message.reactions:write_only`、`im:resource`、`im:chat:readonly`，事件 `im.message.receive_v1`，回调 `card.action.trigger`；不申请 `im:message.group_msg`（全群消息敏感权限；群聊历史工具随之不可用，运维可经 `extraTenantScopes` 追加）、Slash 面板与 CardKit 权限（列为不做 / 不适用）。
 
 设置页的「扫码接入」区块按 `GET …/im/setup` 的 `platforms` 数据驱动（组件不含平台字面量）：平台下拉 → 「扫码创建并绑定」；进行中每 1 秒轮询、页面隐藏即停；二维码用 `qrcode.react` 的 `QRCodeSVG` 本地渲染（禁止把验证链接发给第三方二维码服务）+ 链接 + 剩余秒数 + 状态文案；取消；`succeeded` 触发机器人列表刷新；每个已绑定且平台支持 repair 的 bot 行有「补权限」按钮；手动绑定表单提交前先调 `verify`，失败就地显示原因且不保存。升级核对：端点属 SDK 内部协议，升级时对比新版 SDK `registerApp` 区段（新包 README「升级」节）。
+
+### 7.6 `@yootun/dsh-im-reactions`
+
+`inject = ['im']`；配置 `enabled`（默认 true，关闭时不订阅）。订阅 `im/activity`：`start` 时经 `ctx.get('satori').bots[trigger.chat.bot]` 取 bot，仅当 bot 同时实现 core `Bot` 的可选方法 `createReaction` / `deleteReaction`、且其 `platform` 在 kit 的 `WORKING_REACTIONS` 表内才动作（企微两者皆无 → 零动作；缺一会留下撤不掉的处理中表情，故要求齐全）；目标为 `MessageRef { id: messageIdOf(trigger.key), chat: trigger.chat.ref }`，先加 `running`（飞书 `THINKING`）。`end` 时先撤 `running`，再按终局加 `done`（`DONE`）/ `error`（`ERROR`），`cancelled` 只撤不加。同一（触发消息, 轮次）的调用串成一条 promise 链——轮次在毫秒内结束时撤除不得跑到添加之前；链结束即清理表项。所有表情调用 fire-and-forget：失败只记一条服务端 warn（同一轮次至多一条），绝不抛进事件发射方、绝不阻塞或改变轮次。表情 key 是平台目录常量，住 kit 表；插件源码不含平台字面量（在 `platform-neutral` 扫描清单内）。飞书需开通「添加 / 删除表情回复」（`im:message.reactions:write_only`；扫码建应用已申请，手动绑定的应用由运营者开通）。官方宿主已把机器人自己的表情从入站 `reaction-added` 过滤，无自循环。
 
 ## 8. 组合接线
 
