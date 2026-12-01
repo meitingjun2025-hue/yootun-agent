@@ -11,7 +11,7 @@ import { test } from 'node:test'
 import { PlatformError, Status } from '@deepseek-ai/cordis-plugin-im-core'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { IM_DISPLACED_ERROR_CODE } from '@yootun/dsh-im-kit'
-import { secretRefOf } from '../src/registry.ts'
+import { defaultComposition, secretRefOf } from '../src/registry.ts'
 import {
   clearLatchedState, imHomeDir, latchState, mutateRegistry, parseRegistry, parseState, principalOf,
   readRegistry, readState, registryPath, statePath,
@@ -134,4 +134,10 @@ test('the status projection maps the core bot status and error onto the five sta
   const plain = projectBotState({ status: Status.DISCONNECT, error: new Error('socket closed') })
   assert.equal(plain.state, 'offline')
   assert.equal(plain.reason, 'socket closed')
+})
+
+test('defaultComposition withdraws the denied tools and carries no restrict when nothing is denied', () => {
+  const base = { agentPreset: 'standard', provider: 'yootun', model: 'm', cwd: '/w' }
+  assert.deepEqual(defaultComposition({ ...base, denyTools: ['ask_user_question'] }), { ...base, restrict: { deny: ['ask_user_question'] } })
+  assert.deepEqual(defaultComposition({ ...base, denyTools: [] }), base)
 })

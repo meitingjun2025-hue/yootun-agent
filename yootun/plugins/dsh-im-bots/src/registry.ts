@@ -156,6 +156,8 @@ export interface CompositionDefaults {
   model: string
   /** Default working directory of hosted sessions; absent resolves per call to {@link defaultWorkspaceDir}. */
   cwd?: string | undefined
+  /** Global tools withdrawn from every hosted session (tools that have no answerer in a chat); empty leaves the preset's tools. */
+  denyTools: readonly string[]
 }
 
 /**
@@ -183,6 +185,7 @@ export function defaultComposition(defaults: CompositionDefaults): BotCompositio
     provider: defaults.provider,
     model: defaults.model,
     cwd: defaults.cwd ?? defaultWorkspaceDir(),
+    ...defaults.denyTools.length > 0 ? { restrict: { deny: [...defaults.denyTools] } } : {},
   }
 }
 

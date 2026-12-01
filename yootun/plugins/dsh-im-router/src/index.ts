@@ -46,6 +46,8 @@ export interface RouterComposition {
   model: string
   /** Absolute working directory of the hosted session. */
   cwd: string
+  /** Global tools the hosted session keeps visible; `deny` withdraws tools that have no answerer in a chat (e.g. `ask_user_question`). Set by rule providers; the static-rule schema does not take it (schemastery materializes an absent `allow` as `[]`, which withdraws every tool). */
+  restrict?: { readonly allow?: readonly string[]; readonly deny?: readonly string[] }
 }
 
 /** One ordered routing rule: the first match routes, the rest see nothing. */
@@ -249,23 +251,25 @@ async function route(ctx: Context, rule: RouterRule, event: ImMessageEvent, loca
  * or restart, while `never` (the default) rejects such calls deterministically. The listener
  * runs after the official `permission-presets` initial pin — that one registers with
  * `{ prepend: true }` on the same event — so this override is the last `approval/policy`
- * event and therefore the effective one. Agents outside this host's hosted sessions, the
- * `ask` setting, and hosts without an approval service are zero-action; bridging approval
- * cards into chats is a separate work order.
+ * event and therefore the effective one. The configured value is pinned on create and resume
+ * alike, so a session whose log still carries an earlier deployment's `never` regains `ask`
+ * once the approval bridge is mounted. Agents outside this host's hosted sessions and hosts
+ * without an approval service are zero-action.
  * @param ctx - host plugin context.
  * @param config - loader-provided config.
  */
 export function apply(ctx: Context, config: Config): void {
   assertRules(config.rules)
   ctx.on('agent/created', ({ agent }): undefined => {
-    if (config.approval !== 'never') return
     // approval 经严格 `ctx.get` 读取（属性代理是拓扑敏感的；缺席——最小组合、
     // 测试装配没有审批缝——零动作）。
     const approval: ApprovalService | undefined = ctx.get('approval')
     if (approval === undefined) return
     if (ctx.im.sessions.get(agent.id) === undefined) return
-    if (approval.overrideOf(agent.session) === 'never') return
-    setApprovalPolicy(agent.session, 'never')
+    // 创建与恢复都钉配置值：会话日志里陈旧的策略（如早期部署写入的 never）在
+    // resume 时被覆盖，当前策略已等于配置值时不追加事件。
+    if (approval.overrideOf(agent.session) === config.approval) return
+    setApprovalPolicy(agent.session, config.approval)
     return undefined
   })
   imKit.onMessage(ctx, async (event, next) => {

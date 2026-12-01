@@ -90,6 +90,7 @@ output: 'yootun-card', delivery: 'steer', sessionKey: 'conversation'
 | `defaultProvider` | `yootun` | 默认模型提供方。 |
 | `defaultModel` | `deepseek-v4-flash` | 默认模型 id。 |
 | `defaultCwd` | 未设置 | 托管会话的默认工作目录。未设置时按调用解析为 `$DSH_HOME/yootun/im/workspace`（插件加载期创建，mode 0700）；设置后目录由部署自负——缺失时托管会话创建失败，路由失败回复带原因。 |
+| `denyTools` | `[ask_user_question]` | 托管会话不可见的全局工具（组合的 `restrict.deny`）：聊天里没有用户问答的应答者，`ask_user_question` 会让轮次卡在占位卡直到 `/stop`；空 = 保留 preset 的全部工具。注册表覆写不能改写本项。 |
 
 注册表覆写优先于所有默认值。目录条目还带有各 patch 静态适配器行读取主键的 env 名（`DSH_FEISHU_APP_ID`、`DSH_WECOM_BOT_ID`）；加载时静态行与注册表绑定同指一个主键会产生告警——两条连接会互相踢下线。
 

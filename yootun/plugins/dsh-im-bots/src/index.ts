@@ -75,6 +75,8 @@ export interface Config {
   defaultModel: string
   /** Default working directory of hosted sessions; absent resolves per call to the IM workspace directory (created at load). */
   defaultCwd?: string
+  /** Global tools withdrawn from every hosted session (no answerer in a chat); empty leaves the preset's tools. */
+  denyTools: string[]
 }
 
 export const Config = z.object({
@@ -82,6 +84,7 @@ export const Config = z.object({
   defaultProvider: z.string().default('yootun').description('托管会话组合的默认模型提供方（注册表覆写优先）。'),
   defaultModel: z.string().default('deepseek-v4-flash').description('托管会话组合的默认模型 id（注册表覆写优先）。'),
   defaultCwd: z.string().description('托管会话的默认工作目录；缺省按调用解析为 $DSH_HOME/yootun/im/workspace（加载期自动创建）。配置了本字段的部署自负目录创建。'),
+  denyTools: z.array(z.string()).default(['ask_user_question']).description('托管会话不可见的全局工具：聊天里没有应答者的交互式工具（默认 ask_user_question）会让轮次卡住；空 = 保留 preset 的全部工具。'),
 }).description('IM 机器人注册表设置；绑定值在注册表文件里，这里只承载组合默认值。')
 
 /** One live runtime entry: the registry record plus its mount and connection state. */
@@ -124,6 +127,7 @@ export function apply(ctx: Context, config: Config): void {
     provider: config.defaultProvider,
     model: config.defaultModel,
     ...(config.defaultCwd !== undefined ? { cwd: config.defaultCwd } : {}),
+    denyTools: config.denyTools,
   }
   // 默认工作目录属宿主托管状态：加载期创建（0700）。配置了 defaultCwd 的部署自负
   // 其责——目录缺失时宿主会话创建失败 → 路由失败回复带原因（既有行为）。

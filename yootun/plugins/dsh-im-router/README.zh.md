@@ -50,7 +50,7 @@ M1（路由）与 M3（`yootunImRules` 提供者接入点）：路由行为由 `
 
 ### 托管会话审批策略
 
-在 `agent/created` 上（新建与恢复同样适用），路由把自身 `approval` 策略钉到 im 宿主名下的每个会话，会话的 override 已是该策略时不再追加。追加落在官方 `permission-presets` 的初始钉之后——后者在同一事件上以 `{ prepend: true }` 注册——因此路由的 override 是最后一个 `approval/policy` 事件，即生效策略。默认 `never` 对需审批的工具调用确定性拒绝：IM 聊天里没有审批人，没有应答者时 `ask` 下这类调用会把轮次一直挂在占位卡上，直到 `/stop` 或进程重启。产品 patch 把 `ask` 与审批卡桥接（`@yootun/dsh-im-approval`）成对使用，由桥接在聊天里应答托管会话的请求；撤除桥接时必须改回 `never`。托管会话之外的 agent、没有桥接的 `approval: ask` 与没有 approval 服务的宿主零动作。
+在 `agent/created` 上（新建与恢复同样适用），路由把自身 `approval` 策略钉到 im 宿主名下的每个会话，会话的 override 已是该策略时不再追加；会话日志里陈旧的策略（如早期部署写入的 `never`）在 resume 时被覆盖，桥接挂载后无需重建会话。追加落在官方 `permission-presets` 的初始钉之后——后者在同一事件上以 `{ prepend: true }` 注册——因此路由的 override 是最后一个 `approval/policy` 事件，即生效策略。默认 `never` 对需审批的工具调用确定性拒绝：IM 聊天里没有审批人，没有应答者时 `ask` 下这类调用会把轮次一直挂在占位卡上，直到 `/stop` 或进程重启。产品 patch 把 `ask` 与审批卡桥接（`@yootun/dsh-im-approval`）成对使用，由桥接在聊天里应答托管会话的请求；撤除桥接时必须改回 `never`。托管会话之外的 agent、没有桥接的 `approval: ask` 与没有 approval 服务的宿主零动作。
 
 ## 命令
 

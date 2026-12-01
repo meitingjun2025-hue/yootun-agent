@@ -90,6 +90,7 @@ The config carries the deployable composition defaults a record's overrides merg
 | `defaultProvider` | `yootun` | Default model provider route. |
 | `defaultModel` | `deepseek-v4-flash` | Default model id. |
 | `defaultCwd` | unset | Default working directory of hosted sessions. Unset, it resolves per call to `$DSH_HOME/yootun/im/workspace`, which the plugin creates at load (mode 0700); set, the deployment owns the directory — a missing one fails the hosted session's creation and the routing failure reply carries the reason. |
+| `denyTools` | `[ask_user_question]` | Global tools withdrawn from every hosted session (the composition's `restrict.deny`): a chat has no answerer for user questions, so `ask_user_question` parks the turn on the placeholder card until `/stop`; empty keeps every tool of the preset. Registry overrides cannot change this field. |
 
 Registry overrides win over every default. The catalog entries also carry the env name each patch's static adapter row reads its principal from (`DSH_FEISHU_APP_ID`, `DSH_WECOM_BOT_ID`); at load, a static row and a registry binding addressing the same principal produce a warning — the two connections would kick each other offline.
 

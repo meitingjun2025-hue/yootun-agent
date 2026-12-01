@@ -374,3 +374,34 @@ test('a hosted session resumed after a restart gains the never pin once', { time
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('a hosted session pinned never by an earlier deployment regains ask on resume', { timeout: 30_000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'yootun-im-router-regain-'))
+  const backend = new MemoryStorageBackend()
+  const storageCtx = new Context()
+  await storageCtx.plugin(Storage)
+  storageCtx.storage.backend.register('memory', backend)
+  const facility = new DomainFacility(storageCtx, { backend: 'memory', routes: {} })
+  storageCtx.provide('storageDomain', facility)
+  try {
+    // Boot 1（默认 never，桥接缺席时的止血部署）：会话带上 never 钉。
+    const first = await boot({ rules: [rule()], root, storage: facility })
+    await deliver(first, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: ' 你好', self: true })
+    const record = await waitFor(() => first.ctx.im.sessions.get(conversationKey('chat-1')))
+    const agent = await waitFor(() => first.ctx.agents.get(record.sessionId))
+    await agent.whenIdle()
+    assert.deepEqual(approvalPolicies(agent.session), ['ask', 'never'])
+    await first.close()
+
+    // Boot 2（桥接挂载，配置 ask）：resume 时追加 ask，桥接才能收到审批请求。
+    const second = await boot({ rules: [rule()], approval: 'ask', root, storage: facility })
+    await deliver(second, { eventId: 'evt-2', messageId: 'm-2', chatId: 'chat-1', chatType: 'group', text: ' 在吗', self: true })
+    const resumed = await waitFor(() => second.ctx.agents.get(record.sessionId))
+    assert.deepEqual(approvalPolicies(resumed.session), ['ask', 'never', 'ask'])
+    assert.equal(second.ctx.approval.overrideOf(resumed.session), 'ask')
+    await second.close()
+  } finally {
+    await storageCtx.fiber.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+})

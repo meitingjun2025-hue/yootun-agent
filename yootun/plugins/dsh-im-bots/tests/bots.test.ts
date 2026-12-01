@@ -82,7 +82,7 @@ test('an enabled wecom bot mounts on boot, reports online and the provider emits
       users: [],
       scope: 'both',
       groupPolicy: 'mention',
-      composition: { agentPreset: 'standard', provider: 'yootun', model: 'deepseek-v4-flash', cwd: join(harness.root, 'yootun', 'im', 'workspace') },
+      composition: { agentPreset: 'standard', provider: 'yootun', model: 'deepseek-v4-flash', cwd: join(harness.root, 'yootun', 'im', 'workspace'), restrict: { deny: ['ask_user_question'] } },
       output: 'yootun-card',
       delivery: 'steer',
       sessionKey: 'conversation',
@@ -311,9 +311,11 @@ test('config defaults fill rule compositions and registry overrides still win', 
     assert.deepEqual(demo?.composition, {
       agentPreset: 'im', provider: 'yootun', model: 'mock-large',
       cwd: join(harness.root, 'yootun', 'im', 'workspace'),
+      // 默认撤走 ask_user_question：聊天里没有用户问答的应答者，轮次会卡在占位卡。
+      restrict: { deny: ['ask_user_question'] },
     })
     const over = rules.find(rule => rule.id === 'bot:aibot_over')
-    assert.deepEqual(over?.composition, { agentPreset: 'im', provider: 'yootun', model: 'registry-model', cwd: '/opt/over' })
+    assert.deepEqual(over?.composition, { agentPreset: 'im', provider: 'yootun', model: 'registry-model', cwd: '/opt/over', restrict: { deny: ['ask_user_question'] } })
   } finally {
     await harness.close()
   }
