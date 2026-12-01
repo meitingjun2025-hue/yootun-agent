@@ -127,7 +127,9 @@ test('品牌包素材被 access 包按官方 asset 契约持有副本且生成�
 
 test('桌面 profile bundles 与打包闭包都接入 yootun bundle', () => {
   const projectManager = readFileSync(join(repositoryRoot, 'apps', 'desktop', 'src', 'project-manager.ts'), 'utf8')
-  assert.match(projectManager, /DESKTOP_BUNDLES = \[\.\.\.WEB_PROFILE\.bundles, '@yootun\/dsh-bundle-yootun'\]/u)
+  // 内联改动 #12（IM 接入打包闭包）：官方 im-bundle 夹在 web 模板与 yootun bundle 之间，
+  // 同 id 覆盖行以 yootun 层为准；yootun bundle 仍是最后一层。
+  assert.match(projectManager, /DESKTOP_BUNDLES = \[\.\.\.WEB_PROFILE\.bundles, '@deepseek-ai\/dsh-im-bundle', '@yootun\/dsh-bundle-yootun'\]/u)
   const packageSet = readFileSync(join(repositoryRoot, 'apps', 'desktop', 'scripts', 'prepare-package-set.ts'), 'utf8')
   assert.match(packageSet, /YOOTUN_BUNDLE_PACKAGE = '@yootun\/dsh-bundle-yootun'/u)
 })
