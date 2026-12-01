@@ -9,7 +9,7 @@
  * @module
  */
 import type { BrowserStatus, ChromeFactory } from './chrome.ts'
-import { DEFAULT_BROWSER_CLOSE_TIMEOUT_MS, DEFAULT_LAUNCH_TIMEOUT_MS } from './chrome.ts'
+import { DEFAULT_BROWSER_CLOSE_TIMEOUT_MS, DEFAULT_LAUNCH_TIMEOUT_MS, launchChrome } from './chrome.ts'
 import { safeCode, STABLE_ERROR_CODES, type StableErrorCode } from './errors.ts'
 import { createProfileLocks, type ProfileLockRelease } from '@yootun/dsh-workbench-host-kit'
 import { DEFAULT_DISPOSE_BUDGET_MS, createTaskRegistry, type TaskRegistry } from './lifecycle.ts'
@@ -154,7 +154,7 @@ export interface XhsHostDeps {
   callTool: (tool: string, args: Record<string, unknown>, signal?: AbortSignal) => Promise<{ structuredContent: unknown; content: unknown }>
   browserStatusFn: () => Promise<BrowserStatus>
   logger: { warn(message: string): void }
-  /** Chrome launcher seam（测试注入；undefined = launchChrome 真实实现）。 */
+  /** Chrome launcher seam（createXhsHostDeps 缺省落定 launchChrome；手工构造的 deps 可留空，消费侧走真实缺省）。 */
   chromeFactory: ChromeFactory | undefined
   /** 会话探测接缝（缺省 probeSession；测试注入受控三态）。 */
   probeFn: typeof probeSession | undefined
@@ -234,7 +234,7 @@ function startCollectRun(deps: XhsHostDeps, input: {
   deps.taskRegistry.track(runCollect(runnerDepsOf(deps), {
     accountId,
     root: deps.root,
-    chromeFactory: deps.chromeFactory ?? undefined,
+    chromeFactory: deps.chromeFactory,
     signal,
     ...(input.probed !== undefined ? { probed: input.probed } : {}),
     launchTimeoutMs: deps.launchTimeoutMs,
@@ -331,6 +331,7 @@ async function probeBatchAccount(deps: XhsHostDeps, accountId: string, signal?: 
  * @param options.launchTimeoutMs - Chrome launch budget (Config.launchTimeoutMs; defaults to 60000).
  * @param options.batchConcurrency - batch collect concurrency (Config.batchConcurrency; defaults to 3).
  * @param options.probeFn - session probe seam (defaults to probeSession).
+ * @param options.chromeFactory - Chrome launcher seam (defaults to launchChrome).
  * @param options.collectFn - data-center collect seam (defaults to collectAccountDataOn).
  * @returns the deps bundle.
  */
@@ -393,7 +394,7 @@ export function createXhsHostDeps(options: {
     callTool: createWorkbenchCaller(options.workbench),
     browserStatusFn: options.browserStatusFn,
     logger: options.logger,
-    chromeFactory: options.chromeFactory,
+    chromeFactory: options.chromeFactory ?? launchChrome,
     probeFn: options.probeFn,
     collectFn: options.collectFn,
     taskRegistry: options.taskRegistry ?? createTaskRegistry(),

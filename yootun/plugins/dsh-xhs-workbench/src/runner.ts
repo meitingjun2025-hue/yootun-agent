@@ -22,7 +22,7 @@ import { createAttemptId, updateRun, type RunRecord } from './runs.ts'
 import type { TaskRegistry } from './lifecycle.ts'
 import {
   DEFAULT_BROWSER_CLOSE_TIMEOUT_MS, DEFAULT_LAUNCH_TIMEOUT_MS, browserCloseTimeoutMessage,
-  closeContext, launchWithTimeout,
+  closeContext, launchChrome, launchWithTimeout,
 } from './chrome.ts'
 import { detectCaptcha, probeSession, type XhsBrowserContext, type XhsPage } from './session.ts'
 import type { ChromeFactory } from './chrome.ts'
@@ -48,6 +48,7 @@ export interface RunnerDeps {
   root: string
   /** 账号 profile 锁实例（采集全程持锁；随 deps 创建）。 */
   locks: ProfileLocks
+  /** Chrome launcher 接缝（缺省 launchChrome；测试注入 fake context）。 */
   chromeFactory?: ChromeFactory | undefined
   /** 会话探测接缝（缺省 probeSession；测试注入受控三态）。 */
   probeFn?: typeof probeSession | undefined
@@ -234,6 +235,7 @@ export interface RunOptions {
   onProgress?: ((event: Record<string, unknown>) => void) | undefined
   signal?: AbortSignal | undefined
   taskRegistry?: TaskRegistry | undefined
+  /** Chrome launcher 接缝（缺省 launchChrome；测试注入 fake context）。 */
   chromeFactory?: ChromeFactory | undefined
   /** 前置探测结果（有效期内复用，过期或非 ok 照旧重新探测）。 */
   probed?: ProbedSession | undefined
@@ -317,7 +319,7 @@ export async function runCollect(deps: RunnerDeps, options: RunOptions): Promise
       : await (deps.probeFn ?? probeSession)({
         accountId,
         root,
-        chromeFactory: options.chromeFactory ?? deps.chromeFactory,
+        chromeFactory: options.chromeFactory ?? deps.chromeFactory ?? launchChrome,
         signal,
         launchTimeoutMs,
         browserCloseTimeoutMs: closeTimeoutMs,
@@ -341,8 +343,7 @@ export async function runCollect(deps: RunnerDeps, options: RunOptions): Promise
     // 3) 无头系统 Chrome（与 collectNotes 同款启动参数；与旧口径一致）。
     emit({ phase: 'session_open' })
     const profileDir = paths(root).profileDir(accountId)
-    const chromeFactory = options.chromeFactory ?? deps.chromeFactory
-    if (chromeFactory === undefined) throw new XhsError('GOOGLE_CHROME_MISSING', 'chrome factory unavailable')
+    const chromeFactory = options.chromeFactory ?? deps.chromeFactory ?? launchChrome
     ;({ context } = await launchWithTimeout(
       () => chromeFactory({ headless: true, profileDir }),
       launchTimeoutMs,
