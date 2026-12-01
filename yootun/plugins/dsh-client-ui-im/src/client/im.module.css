@@ -414,6 +414,173 @@
   border-top: 0.5px solid var(--dsw-alias-border-l2);
 }
 
+/* 常用配置：行列表 + 行内嵌套组编辑器（原型 ③④）。 */
+.config {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.configLabel {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-secondary);
+  padding: 0 8px 4px;
+}
+
+.configRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 36px;
+  padding: 4px 8px;
+  border-radius: var(--dsw-radius-sm);
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+@media (hover: hover) {
+  .configRow:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.configRow:focus-visible {
+  outline: 2px solid var(--dsw-alias-label-primary);
+  outline-offset: -1px;
+}
+
+.configKey {
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--dsw-alias-label-secondary);
+  flex: none;
+}
+
+.configValue {
+  margin-left: auto;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--dsw-alias-label-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.configValueMuted {
+  font-style: normal;
+  color: var(--dsw-alias-label-tertiary);
+  white-space: nowrap;
+  flex: none;
+}
+
+.configValuePath {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.configChevron {
+  width: 16px;
+  height: 16px;
+  color: var(--dsw-alias-label-tertiary);
+  flex: none;
+}
+
+.configEditor {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-module-platform);
+  min-width: 0;
+}
+
+.configEditor .field {
+  grid-template-columns: 56px 1fr auto;
+}
+
+.configEditorButtons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.configList {
+  display: grid;
+  gap: 2px;
+  padding: 6px;
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-module-platform);
+}
+
+.configOption {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+  padding: 4px 8px;
+  border-radius: var(--dsw-radius-sm);
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+@media (hover: hover) {
+  .configOption:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.configOption:focus-visible {
+  outline: 2px solid var(--dsw-alias-label-primary);
+  outline-offset: -1px;
+}
+
+.configOption[aria-selected='true'] {
+  background: var(--dsw-alias-interactive-bg-active);
+}
+
+.configOptionKey {
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--dsw-alias-label-primary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.configOptionValue {
+  margin-left: auto;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--dsw-alias-label-tertiary);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.configCheck {
+  width: 16px;
+  height: 16px;
+  color: var(--dsw-alias-label-primary);
+  flex: none;
+}
+
 /* 空态卡：虚线描边。 */
 .empty {
   border-radius: var(--dsw-radius-xl);

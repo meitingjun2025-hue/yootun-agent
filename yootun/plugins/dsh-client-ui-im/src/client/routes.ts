@@ -28,16 +28,44 @@ export const IM_SETUP_VERIFY_ROUTE_PATH = '/api/desktop/yootun/im/setup/verify'
 /** 客户端请求的共同超时（毫秒）。 */
 export const REQUEST_TIMEOUT_MS = 10_000
 
+/** 机器人组合覆写的客户端投影（与服务端词表同集）。 */
+export interface BotCompositionOverridesView {
+  /** Agent preset 覆写。 */
+  agentPreset?: string
+  /** 模型提供方路由覆写。 */
+  provider?: string
+  /** 模型 id 覆写。 */
+  model?: string
+  /** 工作目录覆写。 */
+  cwd?: string
+}
+
+/** 机器人行的组合覆写形态（与 wire 词表同集，只含四个部署标量键）。 */
+export type BotCompositionRow = BotCompositionOverridesView
+
 /** 状态路由 200 响应的客户端投影（wire 解析产物）。 */
 export interface ImStatusView {
   /** Wire format version. */
   schemaVersion: 1
   /** 服务端注册表提交的单调计数（进程内，不落盘）；测试断言新鲜度用，客户端不据其分支。 */
   revision?: number
+  /** 部署生效的默认工作目录（覆写缺席时工作区行的显示值）。 */
+  workspaceDir?: string
   /** 平台目录投影（绑定表单数据驱动）。 */
   platforms: { id: string; fields: { key: string; secret: boolean }[] }[]
   /** 机器人行。 */
-  bots: { id: string; platform: string; label: string; principal: string; enabled: boolean; state: ImBotStateView; reason?: string; lastErrorAt?: string }[]
+  bots: {
+    id: string
+    platform: string
+    label: string
+    principal: string
+    enabled: boolean
+    state: ImBotStateView
+    reason?: string
+    lastErrorAt?: string
+    /** 记录的组合覆写原样回传；无覆写省略。 */
+    composition?: BotCompositionRow
+  }[]
 }
 
 /** 状态封闭取值（与 host 半 ImBotState 同集）。 */
@@ -51,7 +79,7 @@ export type ImBotStateView = 'online' | 'connecting' | 'offline' | 'displaced' |
  */
 export function parseImStatus(value: unknown): ImStatusView | undefined {
   if (typeof value !== 'object' || value === null) return undefined
-  const record = value as { schemaVersion?: unknown; revision?: unknown; platforms?: unknown; bots?: unknown }
+  const record = value as { schemaVersion?: unknown; revision?: unknown; workspaceDir?: unknown; platforms?: unknown; bots?: unknown }
   if (record.schemaVersion !== 1 || !Array.isArray(record.platforms) || !Array.isArray(record.bots)) return undefined
   const platforms: ImStatusView['platforms'] = []
   for (const entry of record.platforms) {
@@ -75,6 +103,7 @@ export function parseImStatus(value: unknown): ImStatusView | undefined {
       || typeof bot.principal !== 'string' || typeof bot.enabled !== 'boolean') return undefined
     const state = bot.state
     if (state !== 'online' && state !== 'connecting' && state !== 'offline' && state !== 'displaced' && state !== 'fatal') return undefined
+    const composition = isCompositionRow(bot.composition)
     bots.push({
       id: bot.id,
       platform: bot.platform,
@@ -84,14 +113,39 @@ export function parseImStatus(value: unknown): ImStatusView | undefined {
       state,
       ...(typeof bot.reason === 'string' ? { reason: bot.reason } : {}),
       ...(typeof bot.lastErrorAt === 'string' ? { lastErrorAt: bot.lastErrorAt } : {}),
+      ...(composition !== undefined ? { composition } : {}),
     })
   }
   return {
     schemaVersion: 1,
     ...(typeof record.revision === 'number' ? { revision: record.revision } : {}),
+    ...(typeof record.workspaceDir === 'string' ? { workspaceDir: record.workspaceDir } : {}),
     platforms,
     bots,
   }
+}
+
+/** 组合覆写的已知键集（与服务端 upsert 校验同集）。 */
+const COMPOSITION_OVERRIDE_KEYS = ['agentPreset', 'provider', 'model', 'cwd'] as const
+
+/**
+ * Whether one unknown value is a usable composition-override row (a plain
+ * object whose known keys carry non-empty strings; unknown keys drop the row
+ * as unusable — the server never sends them).
+ * @param value - the unknown value.
+ * @returns the narrowed row, or `undefined` when unusable.
+ */
+function isCompositionRow(value: unknown): BotCompositionRow | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+  const source = value as Record<string, unknown>
+  const row: BotCompositionRow = {}
+  for (const key of COMPOSITION_OVERRIDE_KEYS) {
+    const entry = source[key]
+    if (entry === undefined) continue
+    if (typeof entry !== 'string' || entry.length === 0) return undefined
+    row[key] = entry
+  }
+  return row
 }
 
 /**
@@ -166,6 +220,55 @@ export async function unbindBot(id: string): Promise<boolean> {
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({ id }),
+  })
+  if (!response.ok) return false
+  return (await response.json() as { status?: unknown }).status === 'ok'
+}
+
+/** 一次常用配置保存的输入（按 id 的 upsert 更新；更新不需要 secret）。 */
+export interface BotConfigInput {
+  /** 注册表 id（更新的目标记录）。 */
+  id: string
+  /** 平台 id。 */
+  platform: string
+  /** 主键字段键（`appId` / `botId`）。 */
+  principalKey: string
+  /** 主键值（原样回传，服务端按它定位同主键记录）。 */
+  principalValue: string
+  /** 显示名（原样回传；validateUpsert 缺省时取主键值，不能省）。 */
+  label: string
+  /** 启用旗标（原样回传；validateUpsert 缺省时取 true，不能省）。 */
+  enabled: boolean
+  /**
+   * 组合覆写的完整集合（整体替换语义）：不含的键即清掉该覆写。
+   * `agentPreset` 沿用记录既有覆写；`provider` / `model` 成对出现或同时缺席
+   * （跟随 DSH 默认）；`cwd` 仅在用户覆写工作目录时携带。
+   */
+  composition: BotCompositionOverridesView
+}
+
+/**
+ * Save one bot's composition overrides through the upsert route. Updating an
+ * existing record needs no secret; the label and the enabled flag ride along
+ * because the server defaults them (`label` → principal, `enabled` → true).
+ * @param input - the current row values plus the full override set.
+ * @returns whether the route answered ok.
+ */
+export async function saveBotConfig(input: BotConfigInput): Promise<boolean> {
+  const response = await fetch(IM_BOTS_ROUTE_PATH, {
+    method: 'POST',
+    credentials: 'same-origin',
+    redirect: 'error',
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({
+      id: input.id,
+      platform: input.platform,
+      [input.principalKey]: input.principalValue,
+      label: input.label,
+      enabled: input.enabled,
+      composition: input.composition,
+    }),
   })
   if (!response.ok) return false
   return (await response.json() as { status?: unknown }).status === 'ok'

@@ -90,6 +90,11 @@ export interface BootOptions {
   env?: Record<string, string>
   /** Artificial delay inside the credential store's `set` (concurrency interleaving). */
   slowSetMs?: number
+  /**
+   * The DSH default-model selection behind a stand-in `agentDefaultModel`
+   * service; absent boots no such service (the optional read falls back).
+   */
+  defaultModelSelection?: { provider: string; model: string }
 }
 
 /**
@@ -281,6 +286,11 @@ export async function boot(options: BootOptions = {}): Promise<Harness> {
   credentials.setDelayMs = options.slowSetMs ?? 0
   for (const [ref, value] of Object.entries(options.secrets ?? {})) credentials.values.set(ref, value)
   installStandIn(ctx, 'credentials', credentials)
+  // DSH 默认模型替身：插件经 ctx.get 可选读取；缺席 = 服务未挂载的回落路径。
+  if (options.defaultModelSelection !== undefined) {
+    const selection = options.defaultModelSelection
+    installStandIn(ctx, 'agentDefaultModel', { currentSelection: () => ({ provider: selection.provider, model: selection.model }) })
+  }
 
   const routes = new Map<string, RouteHandler>()
   installStandIn(ctx, 'webServer', {

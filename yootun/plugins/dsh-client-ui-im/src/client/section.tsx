@@ -15,8 +15,18 @@ import {
 } from './status.ts'
 import { platformGlyph } from './platform-art.tsx'
 import { PlatformTabs } from './platform-tabs.tsx'
-import type { BindingInput, SetupStartInput, VerifyAnswerView, VerifyReasonView } from './routes.ts'
+import type {
+  BindingInput, BotCompositionOverridesView, BotConfigInput, SetupStartInput, VerifyAnswerView, VerifyReasonView,
+} from './routes.ts'
 import css from './im.module.css'
+
+/** 一次模型目录读取的投影（模型行展开的数据源；由注入面从 Host 目录推导）。 */
+export interface ModelCatalogFace {
+  /** DSH 默认模型选择（目录缺席时为 undefined，模型行只显示「跟随 DSH 默认」）。 */
+  default?: { provider: string; model: string } | undefined
+  /** Provider 分组与可选模型（组序即目录序）。 */
+  groups: { id: string; name: string; models: { id: string; name: string }[] }[]
+}
 
 /** settings.section slot 注入的组件面。 */
 export interface ImSectionProps {
@@ -46,6 +56,12 @@ export interface ImSectionProps {
   cancelSetup(): Promise<boolean>
   /** 手动绑定前的凭据校验（verify 路由，不落盘）。 */
   verify(input: { platform: string; appId: string; secret: string }): Promise<VerifyAnswerView>
+  /** 保存机器人常用配置（upsert 更新，不需 secret）；false 表示失败。 */
+  saveConfig(input: BotConfigInput): Promise<boolean>
+  /** Host 原生目录选择；服务缺席为 undefined（隐藏「选择目录」按钮只留输入）。 */
+  pickDirectory?: (() => Promise<string | null>) | undefined
+  /** 模型目录（展开模型行时读取一次）；undefined 表示读不到（只显示「跟随 DSH 默认」）。 */
+  modelCatalog(): Promise<ModelCatalogFace | undefined>
 }
 
 /** verify 的固定失败原因 → 词典键。 */
@@ -53,6 +69,56 @@ const VERIFY_REASON_KEYS: Record<VerifyReasonView, Parameters<TranslateNS<'yootu
   invalid_credentials: 'verifyInvalidCredentials',
   bot_unavailable: 'verifyBotUnavailable',
   verify_failed: 'verifyFailed',
+}
+
+/** 组合覆写的键集（与服务端 upsert 校验同集）。 */
+const COMPOSITION_KEYS = ['agentPreset', 'provider', 'model', 'cwd'] as const
+
+/** One composition-override key. */
+type CompositionKey = (typeof COMPOSITION_KEYS)[number]
+
+/**
+ * Merge one edit into a bot's existing overrides: `set` carries the edited
+ * values, `clear` names the overrides the edit withdraws (following the DSH
+ * default), and the untouched keys keep the record's stored values — the
+ * upsert body always carries the full set.
+ * @param bot - the bot row with its stored overrides.
+ * @param set - the edited values (known keys only, non-empty strings).
+ * @param clear - the keys this edit clears.
+ * @returns the complete override set to submit.
+ */
+function mergedComposition(bot: { composition?: BotCompositionOverridesView | undefined }, set: Partial<Record<CompositionKey, string>>, clear: readonly CompositionKey[]): BotCompositionOverridesView {
+  const out: BotCompositionOverridesView = {}
+  for (const key of COMPOSITION_KEYS) {
+    if (clear.includes(key)) continue
+    const value = key in set ? set[key] : bot.composition?.[key]
+    if (value !== undefined) out[key] = value
+  }
+  return out
+}
+
+/**
+ * The display name of one model selection: the catalog entry's name when the
+ * directory carries it, the raw model id otherwise.
+ * @param catalog - the model catalog, when it loaded.
+ * @param provider - the provider route of the selection.
+ * @param model - the model id of the selection.
+ * @returns the display name.
+ */
+function modelDisplayName(catalog: ModelCatalogFace | undefined, provider: string, model: string): string {
+  const entry = catalog?.groups.flatMap(group => group.models.map(item => ({ group: group.id, id: item.id, name: item.name })))
+    .find(candidate => candidate.group === provider && candidate.id === model)
+  return entry?.name ?? model
+}
+
+/** One bot row's fields the config editor reads. */
+type ConfigBot = {
+  id: string
+  platform: string
+  label: string
+  principal: string
+  enabled: boolean
+  composition?: BotCompositionOverridesView | undefined
 }
 
 /**
@@ -83,6 +149,15 @@ export function ImSection(props: ImSectionProps): ReactNode {
   const [setupError, setSetupError] = useState(false)
   // 解绑成功后的乐观移除：行先消失，refresh 落地的新快照不再携带该 id 时自然收敛。
   const [removed, setRemoved] = useState<ReadonlySet<string>>(() => new Set())
+  // 常用配置：一次只有一个展开的编辑器（卡 id + 字段）；工作区与模型选择为
+  // 草稿态，「保存」经 upsert 提交完整覆写集。
+  const [configEditor, setConfigEditor] = useState<{ id: string; field: 'cwd' | 'model' } | undefined>()
+  const [cwdDraft, setCwdDraft] = useState('')
+  const [modelPick, setModelPick] = useState<'follow' | { provider: string; model: string } | undefined>()
+  const [catalog, setCatalog] = useState<ModelCatalogFace | undefined>(undefined)
+  const [catalogLoading, setCatalogLoading] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState(false)
   const formId = useId()
 
   const platforms = snapshot.ready && snapshot.view !== undefined ? snapshot.view.platforms : []
@@ -150,6 +225,85 @@ export function ImSection(props: ImSectionProps): ReactNode {
       return next.size === current.size ? current : next
     })
   }, [snapshot])
+
+  // 模型目录挂载即读一次（跟随默认的显示名）；读不到只显示「跟随 DSH 默认」。
+  const loadCatalog = (): void => {
+    if (catalogLoading) return
+    setCatalogLoading(true)
+    void props.modelCatalog().then((face) => {
+      setCatalog(face)
+      setCatalogLoading(false)
+    })
+  }
+  useEffect(() => { loadCatalog() }, [])
+  const workspaceDir = snapshot.ready && snapshot.view !== undefined ? snapshot.view.workspaceDir : undefined
+  const defaultModelName = catalog?.default === undefined
+    ? undefined
+    : modelDisplayName(catalog, catalog.default.provider, catalog.default.model)
+
+  /** Open one card's config editor, seeding the drafts from its stored values. */
+  const openConfig = (bot: ConfigBot, field: 'cwd' | 'model'): void => {
+    setConfigEditor({ id: bot.id, field })
+    setCwdDraft(bot.composition?.cwd ?? workspaceDir ?? '')
+    setModelPick(bot.composition?.provider !== undefined && bot.composition?.model !== undefined
+      ? { provider: bot.composition.provider, model: bot.composition.model }
+      : 'follow')
+    setSaveError(false)
+    if (catalog === undefined) loadCatalog()
+  }
+
+  const closeConfig = (): void => {
+    setConfigEditor(undefined)
+    setSaveError(false)
+  }
+
+  /** Pick one directory via the native chooser; the draft keeps the current value on cancel. */
+  const pickDirectory = async (): Promise<void> => {
+    const picked = await props.pickDirectory?.()
+    if (picked !== null && picked !== undefined) setCwdDraft(picked)
+  }
+
+  /**
+   * Save one card's edited config field: the upsert body carries the current
+   * row values (label / enabled / principal) plus the full override set with
+   * only the edited field patched.
+   */
+  const saveConfig = async (bot: ConfigBot): Promise<void> => {
+    if (configEditor === undefined || configEditor.id !== bot.id || saving) return
+    const principalKey = platforms.find(entry => entry.id === bot.platform)?.fields.find(field => !field.secret)?.key
+    if (principalKey === undefined) return
+    setSaving(true)
+    setSaveError(false)
+    try {
+      // 工作区：空值或与默认目录同值即不覆写（清 cwd 键）；模型：选具体模型写
+      // provider + model 两键，选「跟随」清掉两键。其余键保留记录既有覆写。
+      const cwdValue = cwdDraft.trim()
+      const [set, clear]: [Partial<Record<CompositionKey, string>>, readonly CompositionKey[]] = configEditor.field === 'cwd'
+        ? (cwdValue === '' || cwdValue === workspaceDir ? [{}, ['cwd']] : [{ cwd: cwdValue }, []])
+        : modelPick === 'follow' || modelPick === undefined
+          ? [{}, ['provider', 'model']]
+          : [{ provider: modelPick.provider, model: modelPick.model }, []]
+      if (await props.saveConfig({
+        id: bot.id,
+        platform: bot.platform,
+        principalKey,
+        principalValue: bot.principal,
+        label: bot.label,
+        enabled: bot.enabled,
+        composition: mergedComposition(bot, set, clear),
+      })) {
+        // 覆写已落盘：拉一次状态（行的 composition 显示值随之更新）。
+        status.refresh()
+        closeConfig()
+      } else {
+        setSaveError(true)
+      }
+    } catch {
+      setSaveError(true)
+    } finally {
+      setSaving(false)
+    }
+  }
 
   const submit = async (): Promise<void> => {
     if (busy || manualFields === undefined) return
@@ -253,6 +407,159 @@ export function ImSection(props: ImSectionProps): ReactNode {
       setSetupBusy(false)
     }
     setup.refresh()
+  }
+
+  /** 右向 chevron（收起行）。 */
+  const chevron = (
+    <svg aria-hidden="true" className={css.configChevron} viewBox="0 0 16 16" fill="none">
+      <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+  /** 选中对勾（模型列表选中项）。 */
+  const check = (
+    <svg aria-hidden="true" className={css.configCheck} viewBox="0 0 16 16" fill="none">
+      <path d="M3.5 8.5l3 3 6-6.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+
+  /**
+   * One bot card's config block: the workspace row (effective cwd; the editor
+   * offers the input plus the native chooser when the service is present) and
+   * the model row (follow-the-DSH-default or one catalog model).
+   * @param bot - the card's bot row.
+   * @returns the block, or `null` when the platform has no principal field.
+   */
+  const configBlock = (bot: ConfigBot): ReactNode => {
+    const editing = configEditor !== undefined && configEditor.id === bot.id
+    const overrides = bot.composition
+    const editorButtons = (
+      <div className={css.configEditorButtons}>
+        <Button size="sm" variant="ghost" disabled={saving} onClick={closeConfig}>{t('setupCancel')}</Button>
+        <Button size="sm" variant="primary" disabled={saving} onClick={() => { void saveConfig(bot) }}>
+          {saving ? t('configSaving') : t('configSave')}
+        </Button>
+      </div>
+    )
+    const workspaceValue = overrides?.cwd ?? workspaceDir
+    return (
+      <div className={css.config}>
+        <div className={css.configLabel}>{t('configTitle')}</div>
+        {workspaceValue !== undefined
+          ? (
+              <div>
+                {editing && configEditor?.field === 'cwd'
+                  ? (
+                      <div className={css.configEditor}>
+                        <div className={css.field}>
+                          <label htmlFor={`${formId}-cwd-${bot.id}`}>{t('configWorkspace')}</label>
+                          <Input
+                            id={`${formId}-cwd-${bot.id}`}
+                            className={css.fieldInput ?? ''}
+                            type="text"
+                            autoComplete="off"
+                            value={cwdDraft}
+                            disabled={saving}
+                            onChange={(event) => {
+                              const entered = event.currentTarget.value
+                              setCwdDraft(entered)
+                            }}
+                          />
+                          {props.pickDirectory !== undefined
+                            ? <Button size="sm" variant="outline" disabled={saving} onClick={() => { void pickDirectory() }}>{t('configPickDirectory')}</Button>
+                            : null}
+                        </div>
+                        {editorButtons}
+                      </div>
+                    )
+                  : (
+                      <button type="button" className={css.configRow} onClick={() => { openConfig(bot, 'cwd') }}>
+                        <span className={css.configKey}>{t('configWorkspace')}</span>
+                        <span className={css.configValue}>
+                          {overrides?.cwd === undefined
+                            ? <em className={css.configValueMuted}>{t('configFollowDefault')} · </em>
+                            : null}
+                          <span className={css.configValuePath}>{workspaceValue}</span>
+                          {chevron}
+                        </span>
+                      </button>
+                    )}
+              </div>
+            )
+          : null}
+        <div>
+          {editing && configEditor?.field === 'model'
+            ? (
+                <div className={css.configEditor}>
+                  <div className={css.configLabel}>{t('configModel')}</div>
+                  {catalog === undefined
+                    ? <p className={css.hint}>{catalogLoading ? t('configModelLoading') : t('configModelUnavailable')}</p>
+                    : (
+                        <div className={css.configList} role="listbox" aria-label={t('configModel')}>
+                          <button
+                            type="button"
+                            role="option"
+                            aria-selected={modelPick === 'follow'}
+                            className={css.configOption}
+                            onClick={() => { setModelPick('follow') }}
+                          >
+                            <span className={css.configOptionKey}>{t('configFollowDefault')}</span>
+                            <span className={css.configOptionValue}>
+                              {defaultModelName !== undefined ? <em className={css.configValueMuted}>{defaultModelName}</em> : null}
+                              {modelPick === 'follow' ? check : null}
+                            </span>
+                          </button>
+                          {catalog.groups.flatMap(group => group.models.map(model => {
+                            const selected = modelPick !== 'follow' && modelPick !== undefined
+                              && modelPick.provider === group.id && modelPick.model === model.id
+                            return (
+                              <button
+                                key={`${group.id}:${model.id}`}
+                                type="button"
+                                role="option"
+                                aria-selected={selected}
+                                className={css.configOption}
+                                onClick={() => { setModelPick({ provider: group.id, model: model.id }) }}
+                              >
+                                <span className={css.configOptionKey}>{model.name}</span>
+                                <span className={css.configOptionValue}>
+                                  <em className={css.configValueMuted}>{group.name}</em>
+                                  {selected ? check : null}
+                                </span>
+                              </button>
+                            )
+                          }))}
+                        </div>
+                      )}
+                  {editorButtons}
+                </div>
+              )
+            : (
+                <button type="button" className={css.configRow} onClick={() => { openConfig(bot, 'model') }}>
+                  <span className={css.configKey}>{t('configModel')}</span>
+                  <span className={css.configValue}>
+                    {overrides?.model !== undefined
+                      ? (
+                          <>
+                            <span className={css.configValuePath}>
+                              {modelDisplayName(catalog, overrides.provider ?? '', overrides.model)}
+                            </span>
+                            {chevron}
+                          </>
+                        )
+                      : (
+                          <>
+                            <em className={css.configValueMuted}>
+                              {defaultModelName !== undefined ? `${t('configFollowDefault')} · ${defaultModelName}` : t('configFollowDefault')}
+                            </em>
+                            {chevron}
+                          </>
+                        )}
+                  </span>
+                </button>
+              )}
+        </div>
+      </div>
+    )
   }
 
   /** 平台 tab 的 glyph；目录外平台回落 undefined（tab 渲染文字占位）。 */
@@ -469,6 +776,10 @@ export function ImSection(props: ImSectionProps): ReactNode {
                                     </div>
                                   )
                                 : null}
+                              {platforms.find(entry => entry.id === bot.platform)?.fields.some(field => !field.secret) === true
+                                ? configBlock(bot)
+                                : null}
+                              {saveError && configEditor?.id === bot.id ? <p className={css.notice} role="alert">{t('configSaveError')}</p> : null}
                               <div className={css.cardTools}>
                                 {repairable
                                   ? (

@@ -83,6 +83,8 @@ function propsOf(overrides: Partial<ImSectionProps> = {}): ImSectionProps {
     startSetup: vi.fn(async () => true),
     cancelSetup: vi.fn(async () => true),
     verify: vi.fn(async () => ({ valid: true })),
+    saveConfig: vi.fn(async () => true),
+    modelCatalog: vi.fn(async () => undefined),
     ...overrides,
   }
 }

@@ -159,3 +159,23 @@ test('registerOutput registers through the outputs registry and its effect dispo
   disposer()
   assert.deepEqual(calls, ['register:yootun-card', 'unregister:yootun-card'])
 })
+
+test('the status wire types expose the revision, workspaceDir and composition-override fields', () => {
+  // wire 契约（status.ts）：状态响应的顶层增量与机器人行的覆写行结构在此钉形——
+  // 消费方（dsh-client-ui-im 的 client 半）按可选字段解析，产出方按同一类型填。
+  const overrides: ImKit.ImBotCompositionOverrides = { provider: 'openai', model: 'gpt-x', cwd: '/opt', agentPreset: 'im' }
+  const response: ImKit.ImStatusResponse = {
+    schemaVersion: 1,
+    revision: 3,
+    workspaceDir: '/home/u/.dsh/yootun/im/workspace',
+    platforms: [{ id: 'p', fields: [{ key: 'appId', secret: false }] }],
+    bots: [{ id: 'b', platform: 'p', label: 'L', principal: 'a', enabled: true, state: 'online', composition: overrides }],
+  }
+  assert.equal(response.bots[0]?.composition?.model, 'gpt-x')
+  assert.equal(response.revision, 3)
+  // 可选字段缺席的旧形态同样合法（schemaVersion 不变，读者不猜）。
+  const legacy: ImKit.ImStatusResponse = { schemaVersion: 1, platforms: [], bots: [{ id: 'b', platform: 'p', label: 'L', principal: 'a', enabled: true, state: 'offline' }] }
+  assert.equal(legacy.revision, undefined)
+  assert.equal(legacy.workspaceDir, undefined)
+  assert.equal(legacy.bots[0]?.composition, undefined)
+})

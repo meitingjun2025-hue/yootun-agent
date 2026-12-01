@@ -2,27 +2,32 @@
  * `@yootun/dsh-client-ui-im` 浏览器半：设置页「消息渠道」分区。机器人列表与
  * 状态灯（5 秒可见性驱动轮询同源状态路由）、扫码接入区块（1 秒轮询同源 setup
  * 路由，attempt 终态即停）——两组轮询器随分区挂载创建、卸载释放（挂载即拉取；
- * 解绑 / 绑定成功与扫码 succeeded 时主动刷新）、数据驱动的绑定表单（平台下拉
- * 与字段来自 `platforms` 投影，secret 字段密码框，提交前经 verify 校验）、解
- * 绑；固定文案走类型化词典与 `t`，平台名与指引按平台 id 从词典推导（design
+ * 解绑 / 绑定成功与扫码 succeeded 时主动刷新）、按平台的接入动作与机器人设置
+ * 卡（常用配置：工作区 / 模型覆写经 upsert 保存）、数据驱动的手动绑定表单
+ * （字段来自 `platforms` 投影，secret 字段密码框，提交前经 verify 校验）、解
+ * 绑；固定文案走类型化词典与 `t`，平台相关词按平台 id 从词典推导（design
  * spec 7.4）。
  * @module @yootun/dsh-client-ui-im/client
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
+// Type-only: pulls the remote service merge (ctx.remote for the model catalog).
+import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { ImSection } from './section.tsx'
+// Type-only: pulls the uiWorkspace service merge (optional read, directory picker).
+import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
+import { ImSection, type ModelCatalogFace } from './section.tsx'
 import {
-  bindBot, cancelImSetup, startImSetup, unbindBot, verifyBinding,
-  type BindingInput, type SetupStartInput, type VerifyAnswerView,
+  bindBot, cancelImSetup, saveBotConfig, startImSetup, unbindBot, verifyBinding,
+  type BindingInput, type BotConfigInput, type SetupStartInput, type VerifyAnswerView,
 } from './routes.ts'
 import { createImSetupPoller, createImStatusPoller, documentVisibility } from './status.ts'
 import { NS, en, zh } from './locales.ts'
 
 /** Required services (cordis fiber inject). */
-export const inject = ['slots', 'locale']
+export const inject = ['slots', 'locale', 'remote']
 
 /**
  * Mount the message-channels settings section.
@@ -46,6 +51,23 @@ export function apply(ctx: ClientContext): void {
   const manualButton = (id: string): string => platformWord(id, 'manualButton')
   // 绑定表单的主键字段标签按 `field.<key>` 词条取词；目录外键回落原始键。
   const fieldLabel = (key: string): string => raw(`field.${key}`)
+  // Host 原生目录选择器：uiWorkspace 服务缺席（如无目录能力的宿主）时不注入，
+  // 区块隐藏「选择目录」按钮只留输入框。
+  const uiWorkspace = ctx.get('uiWorkspace')
+  // 模型目录：区块模型行展开时读取一次；读不到（远端缺席 / 目录失败）返回
+  // undefined，模型行只显示「跟随 DSH 默认」。
+  const modelCatalog = async (): Promise<ModelCatalogFace | undefined> => {
+    const response = await ctx.remote.session.modelCatalog()
+    if (!response.ok) return undefined
+    return {
+      default: { provider: response.value.default.provider, model: response.value.default.model },
+      groups: response.value.groups.map(group => ({
+        id: group.id,
+        name: group.name,
+        models: group.models.map(model => ({ id: model.id, name: model.name })),
+      })),
+    }
+  }
   ctx.effect(
     () => ctx.slots.inject('settings.section', () => ctx.slots.register({
       name: 'settings.section',
@@ -69,6 +91,11 @@ export function apply(ctx: ClientContext): void {
         startSetup: async (input: SetupStartInput): Promise<boolean> => await startImSetup(input).catch(() => false),
         cancelSetup: async (): Promise<boolean> => await cancelImSetup().catch(() => false),
         verify: async (input): Promise<VerifyAnswerView> => await verifyBinding(input),
+        // 常用配置（工作区 / 模型）：保存走 upsert 更新（不需 secret）；目录
+        // 选择器服务缺席为 undefined。
+        saveConfig: async (input: BotConfigInput): Promise<boolean> => await saveBotConfig(input).catch(() => false),
+        ...(uiWorkspace !== undefined ? { pickDirectory: () => uiWorkspace.pickDirectory() } : {}),
+        modelCatalog: () => modelCatalog().catch(() => undefined),
       }),
     }, ImSection)),
     'yootun-ui-im: settings section',

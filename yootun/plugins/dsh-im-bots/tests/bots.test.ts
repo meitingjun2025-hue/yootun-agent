@@ -321,6 +321,135 @@ test('config defaults fill rule compositions and registry overrides still win', 
   }
 })
 
+test('rule compositions follow the agentDefaultModel selection when the record has no model override', async () => {
+  const overRef = String(secretRefOf('wecom', 'aibot_over'))
+  const providerOnlyRef = String(secretRefOf('wecom', 'aibot_prov'))
+  const harness = await boot({
+    records: [
+      { botId: 'aibot_demo' },
+      { id: 'bot-w3', platform: 'wecom', botId: 'aibot_over', secretRef: overRef, label: 'Over', enabled: true, composition: { model: 'registry-model' } },
+      { id: 'bot-w4', platform: 'wecom', botId: 'aibot_prov', secretRef: providerOnlyRef, label: 'Prov', enabled: true, composition: { provider: 'only-provider' } },
+    ],
+    secrets: { [REF]: 'wecom-secret-1', [overRef]: 'wecom-secret-over', [providerOnlyRef]: 'wecom-secret-prov' },
+    config: { defaultModel: 'mock-large', defaultProvider: 'config-provider' },
+    defaultModelSelection: { provider: 'dsh-default', model: 'dsh-model' },
+  })
+  try {
+    const provider = harness.ctx.get('yootunImRules')
+    assert.ok(provider !== undefined)
+    const rules = provider.list()
+    // 无 model 覆写：provider/model 都跟随 DSH 默认选择。
+    const demo = rules.find(rule => rule.id === 'bot:aibot_demo')
+    assert.equal(demo?.composition.model, 'dsh-model')
+    assert.equal(demo?.composition.provider, 'dsh-default')
+    // 有 model 覆写：维持现状口径（provider 缺省用部署 Config，model 用覆写）。
+    const over = rules.find(rule => rule.id === 'bot:aibot_over')
+    assert.equal(over?.composition.model, 'registry-model')
+    assert.equal(over?.composition.provider, 'config-provider')
+    // 仅 provider 覆写：provider 保留覆写，model 跟随 DSH 默认。
+    const prov = rules.find(rule => rule.id === 'bot:aibot_prov')
+    assert.equal(prov?.composition.provider, 'only-provider')
+    assert.equal(prov?.composition.model, 'dsh-model')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('the status route carries the overrides verbatim, the workspaceDir and omits empty overrides', async () => {
+  const overRef = String(secretRefOf('wecom', 'aibot_over'))
+  const harness = await boot({
+    records: [
+      { botId: 'aibot_demo' },
+      { id: 'bot-w3', platform: 'wecom', botId: 'aibot_over', secretRef: overRef, label: 'Over', enabled: true, composition: { provider: 'openai', model: 'gpt-x', cwd: '/opt/over' } },
+    ],
+    secrets: { [REF]: 'wecom-secret-1', [overRef]: 'wecom-secret-over' },
+    config: { defaultCwd: '/opt/deploy-cwd' },
+  })
+  try {
+    const payload = JSON.parse(await statusBody(harness)) as {
+      workspaceDir?: string
+      bots: { id: string; composition?: Record<string, string> }[]
+    }
+    // workspaceDir：配置了 defaultCwd 的部署回传该目录。
+    assert.equal(payload.workspaceDir, '/opt/deploy-cwd')
+    // 覆写原样回传；无覆写的行省略 composition 键。
+    const demo = payload.bots.find(row => row.id === 'bot-w1')
+    assert.equal(demo?.composition, undefined)
+    const over = payload.bots.find(row => row.id === 'bot-w3')
+    assert.deepEqual(over?.composition, { provider: 'openai', model: 'gpt-x', cwd: '/opt/over' })
+  } finally {
+    await harness.close()
+  }
+})
+
+test('updating the composition needs no secret and {} clears every override', async () => {
+  const harness = await boot({ records: [{ botId: 'aibot_demo' }], secrets: { [REF]: 'wecom-secret-1' } })
+  try {
+    // 更新 composition：不带 secret（更新既有记录语义），label / enabled 原样回传。
+    const updated = await callRoute(harness, IM_BOTS_PATH, {
+      id: 'bot-w1', platform: 'wecom', botId: 'aibot_demo', label: 'Demo', enabled: true,
+      composition: { provider: 'openai', model: 'gpt-x', cwd: '/opt/new' },
+    })
+    assert.equal(updated.code, 200)
+    const row = await statusRow(harness, 'bot-w1')
+    assert.deepEqual(row.composition, { provider: 'openai', model: 'gpt-x', cwd: '/opt/new' })
+    // 存储凭据不受影响（更新不需 secret）。
+    assert.equal(harness.credentials.values.get(REF), 'wecom-secret-1')
+
+    // 空 composition：清空全部覆写（行回到无覆写，composition 键省略）。
+    const cleared = await callRoute(harness, IM_BOTS_PATH, {
+      id: 'bot-w1', platform: 'wecom', botId: 'aibot_demo', label: 'Demo', enabled: true,
+      composition: {},
+    })
+    assert.equal(cleared.code, 200)
+    const clearedRow = await statusRow(harness, 'bot-w1')
+    assert.equal(clearedRow.composition, undefined)
+    assert.equal(harness.credentials.values.get(REF), 'wecom-secret-1')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a schemaVersion-1 registry record without composition loads, mounts and keeps the fallback defaults', async () => {
+  // 旧注册表（飞书扫码绑定记录，无 composition）：加载、挂载、规则缺省回落、
+  // 状态行不带 composition 键——新版本下旧行为全部保留。
+  const larkRef = String(secretRefOf('lark', 'cli_legacy'))
+  const harness = await boot({
+    records: [{
+      id: 'bot-legacy',
+      platform: 'lark',
+      appId: 'cli_legacy',
+      secretRef: secretRefOf('lark', 'cli_legacy'),
+      label: 'Legacy App',
+      enabled: false,
+      createdAt: '2026-11-30T00:00:00.000Z',
+    }],
+    secrets: { [larkRef]: 'legacy-secret' },
+  })
+  try {
+    const registry = JSON.parse(await readFile(registryPath(harness.home), 'utf8')) as { schemaVersion: number; bots: { id: string; composition?: unknown }[] }
+    assert.equal(registry.schemaVersion, 1)
+    assert.equal(registry.bots[0]?.id, 'bot-legacy')
+    assert.equal(registry.bots[0]?.composition, undefined)
+    const payload = JSON.parse(await statusBody(harness)) as {
+      workspaceDir?: string
+      bots: { id: string; platform: string; enabled: boolean; state: string; composition?: unknown }[]
+    }
+    const row = payload.bots.find(entry => entry.id === 'bot-legacy')
+    assert.equal(row?.platform, 'lark')
+    assert.equal(row?.enabled, false)
+    assert.equal(row?.state, 'offline')
+    assert.equal(row?.composition, undefined)
+    // 停用的旧记录不出规则；默认目录在响应顶层（客户端工作区行的默认显示值）。
+    const provider = harness.ctx.get('yootunImRules')
+    assert.ok(provider !== undefined)
+    assert.deepEqual(provider.list(), [])
+    assert.equal(payload.workspaceDir, join(harness.root, 'yootun', 'im', 'workspace'))
+  } finally {
+    await harness.close()
+  }
+})
+
 test('the default workspace directory is created at load under the IM home with private mode', async () => {
   const harness = await boot({ records: [{ botId: 'aibot_demo' }], secrets: { [REF]: 'wecom-secret-1' } })
   try {

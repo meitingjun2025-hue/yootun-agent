@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import { credentialRef, isCredentialRefName, type CredentialRef } from '@deepseek-ai/dsh-credentials'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { atomicWriteJson, runInRootQueue } from '@yootun/dsh-workbench-host-kit'
-import type { ImBotState } from '@yootun/dsh-im-kit'
+import type { ImBotCompositionOverrides, ImBotState } from '@yootun/dsh-im-kit'
 import type { RouterComposition } from '@yootun/dsh-im-router'
 
 /** 注册表文件结构版本。 */
@@ -190,13 +190,44 @@ export function defaultComposition(defaults: CompositionDefaults): BotCompositio
 }
 
 /**
- * One record's composition with the deployment defaults filled for absent fields.
+ * One record's composition with the deployment defaults filled for absent
+ * fields. When the record carries no `model` override and `defaultModel` is
+ * given (the DSH default-model selection), `model` takes that selection and
+ * `provider` follows it unless the record overrides `provider` itself; a
+ * record that overrides `model` keeps the deployment provider default for its
+ * absent `provider` (the previous reading).
  * @param record - the registry record.
  * @param defaults - the composition defaults the deployment configured.
+ * @param defaultModel - the DSH default-model selection; absent (service not
+ * mounted) falls back to the deployment's `provider` / `model` config.
  * @returns the full composition.
  */
-export function compositionOf(record: BotRecord, defaults: CompositionDefaults): BotComposition {
-  return { ...defaultComposition(defaults), ...record.composition }
+export function compositionOf(record: BotRecord, defaults: CompositionDefaults, defaultModel?: { provider: string; model: string }): BotComposition {
+  const composition = { ...defaultComposition(defaults), ...record.composition }
+  if (record.composition?.model !== undefined || defaultModel === undefined) return composition
+  return {
+    ...composition,
+    model: defaultModel.model,
+    ...(record.composition?.provider !== undefined ? {} : { provider: defaultModel.provider }),
+  }
+}
+
+/**
+ * The status-route projection of one record's overrides: the four deployable
+ * scalar keys verbatim (`restrict` never persists in a record), absent when
+ * the record carries none.
+ * @param record - the registry record.
+ * @returns the override row for the status route, or `undefined` for none.
+ */
+export function compositionOverridesOf(record: BotRecord): ImBotCompositionOverrides | undefined {
+  const overrides = record.composition
+  if (overrides === undefined || Object.keys(overrides).length === 0) return undefined
+  return {
+    ...(overrides.agentPreset !== undefined ? { agentPreset: overrides.agentPreset } : {}),
+    ...(overrides.provider !== undefined ? { provider: overrides.provider } : {}),
+    ...(overrides.model !== undefined ? { model: overrides.model } : {}),
+    ...(overrides.cwd !== undefined ? { cwd: overrides.cwd } : {}),
+  }
 }
 
 /**

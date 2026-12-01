@@ -13,6 +13,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { mkdirSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+// Type-only: pulls the `agentDefaultModel` service merge (ctx.get, optional read).
+import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { Session } from '@deepseek-ai/cordis-plugin-im-core'
 import type { Bot } from '@deepseek-ai/cordis-plugin-im-core'
@@ -21,7 +23,7 @@ import type { ImBotState, ImStatusResponse } from '@yootun/dsh-im-kit'
 import type { ImRuleProvider, RouterRule } from '@yootun/dsh-im-router'
 import { catalog, catalogPlatforms } from './catalog.ts'
 import {
-  clearLatchedState, compositionOf, defaultWorkspaceDir, imHomeDir, latchState, mutateRegistry, newBotId,
+  clearLatchedState, compositionOf, compositionOverridesOf, defaultWorkspaceDir, imHomeDir, latchState, mutateRegistry, newBotId,
   principalOf, readRegistry, readRegistrySync, readState, secretRefOf, statePath,
   type BotRecord, type CompositionDefaults, type LatchedState, type RegistryFile, type StateFile,
 } from './registry.ts'
@@ -326,6 +328,8 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   // 规则提供者（M3 契约）：每条消息由路由现读，注册表变更下一条消息即生效。
+  // 记录无 model 覆写时 provider/model 跟随 DSH 默认模型服务（每条消息现读；
+  // 服务缺席回落部署 Config 缺省），记录有 model 覆写时维持 Config 缺省口径。
   const ruleOf = (record: BotRecord): RouterRule => ({
     id: `bot:${principalOf(record)}`,
     sources: ['yootun-all'],
@@ -333,7 +337,7 @@ export function apply(ctx: Context, config: Config): void {
     users: [],
     scope: 'both',
     groupPolicy: 'mention',
-    composition: compositionOf(record, defaults),
+    composition: compositionOf(record, defaults, ctx.get('agentDefaultModel')?.currentSelection()),
     output: 'yootun-card',
     delivery: 'steer',
     sessionKey: 'conversation',
@@ -363,21 +367,28 @@ export function apply(ctx: Context, config: Config): void {
 
   // 状态路由只读快照：目录投影 + 注册表全部 bot 的当前状态，永不携带 secret。
   // principal（工单 M4）：主键值随行下发，设置页据此构造 repair 扫码链接的
-  // 目标应用；记录缺主键时按 principalOf 以记录 id 兜底。
+  // 目标应用；记录缺主键时按 principalOf 以记录 id 兜底。composition 是记录
+  // 覆写的原样回传（空覆写省略），workspaceDir 是部署生效的默认工作目录（覆写
+  // 缺席时设置页工作区行的显示值；客户端无从得知 $DSH_HOME）。
   const snapshot = (): ImStatusResponse => ({
     schemaVersion: 1,
     revision,
+    workspaceDir: defaults.cwd ?? defaultWorkspaceDir(),
     platforms: catalogPlatforms(),
-    bots: [...runtimes.values()].map(runtime => ({
-      id: runtime.record.id,
-      platform: runtime.record.platform,
-      label: runtime.record.label,
-      principal: principalOf(runtime.record),
-      enabled: runtime.record.enabled,
-      state: runtime.state,
-      ...(runtime.reason !== undefined ? { reason: runtime.reason } : {}),
-      ...(runtime.lastErrorAt !== undefined ? { lastErrorAt: runtime.lastErrorAt } : {}),
-    })),
+    bots: [...runtimes.values()].map((runtime) => {
+      const overrides = compositionOverridesOf(runtime.record)
+      return {
+        id: runtime.record.id,
+        platform: runtime.record.platform,
+        label: runtime.record.label,
+        principal: principalOf(runtime.record),
+        enabled: runtime.record.enabled,
+        state: runtime.state,
+        ...(runtime.reason !== undefined ? { reason: runtime.reason } : {}),
+        ...(runtime.lastErrorAt !== undefined ? { lastErrorAt: runtime.lastErrorAt } : {}),
+        ...(overrides !== undefined ? { composition: overrides } : {}),
+      }
+    }),
   })
 
   /**

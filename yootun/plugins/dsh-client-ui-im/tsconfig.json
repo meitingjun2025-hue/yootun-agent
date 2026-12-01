@@ -16,6 +16,9 @@
       "path": "../../../vendor/schemastery"
     },
     {
+      "path": "../../../packages/api/remotes/tsconfig.client.json"
+    },
+    {
       "path": "../../../packages/client/locale/tsconfig.client.json"
     },
     {
@@ -29,6 +32,9 @@
     },
     {
       "path": "../../../packages/client/ui-slots"
+    },
+    {
+      "path": "../../../packages/client/ui-workspace/tsconfig.client.json"
     },
     {
       "path": "../../packages/dsh-im-kit"

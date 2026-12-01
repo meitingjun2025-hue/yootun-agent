@@ -28,6 +28,22 @@ export interface ImPlatformCatalogEntry {
 /** Connection state of one registered bot. */
 export type ImBotState = 'online' | 'connecting' | 'offline' | 'displaced' | 'fatal'
 
+/**
+ * The composition overrides one registry record carries (the four deployable
+ * scalar fields; absent fields resolve to the deployment defaults, and since
+ * this writing the model default follows the DSH default-model selection).
+ */
+export interface ImBotCompositionOverrides {
+  /** Override of the hosted session's agent preset. */
+  agentPreset?: string
+  /** Override of the model provider route. */
+  provider?: string
+  /** Override of the model id. */
+  model?: string
+  /** Override of the hosted session's working directory. */
+  cwd?: string
+}
+
 /** One registered bot's row in the status response. */
 export interface ImBotStatus {
   /** Stable registry id. */
@@ -46,6 +62,8 @@ export interface ImBotStatus {
   reason?: string
   /** ISO 8601 time of the last failure the reason describes. */
   lastErrorAt?: string
+  /** The record's composition overrides verbatim; absent when the record carries none. */
+  composition?: ImBotCompositionOverrides
 }
 
 /** The status route's response body. */
@@ -58,6 +76,12 @@ export interface ImStatusResponse {
    * assert freshness (absent in older deployments).
    */
   revision?: number
+  /**
+   * The deployment's effective default working directory of hosted sessions
+   * (`defaultCwd` or the IM workspace directory); the settings page shows it
+   * for a bot whose record carries no `cwd` override.
+   */
+  workspaceDir?: string
   /** The adapter catalog's UI projection. */
   platforms: ImPlatformCatalogEntry[]
   /** Every registered bot with its current state. */

@@ -19,7 +19,7 @@ export { IM_DISPLACED_ERROR_CODE, isDisplacedError } from './displaced.ts'
 export type { RemapManualSource, RemapOptions, RemapReport } from './remap.ts'
 export { remapChatKeys } from './remap.ts'
 export type {
-  ImBotState, ImBotStatus, ImPlatform, ImPlatformCatalogEntry, ImPlatformField, ImStatusResponse,
+  ImBotCompositionOverrides, ImBotState, ImBotStatus, ImPlatform, ImPlatformCatalogEntry, ImPlatformField, ImStatusResponse,
 } from './status.ts'
 export type { WorkingReactionSet } from './reactions.ts'
 export { WORKING_REACTIONS, messageIdOf, reactionsOf } from './reactions.ts'

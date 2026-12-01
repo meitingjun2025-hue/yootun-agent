@@ -11,7 +11,7 @@ import { test } from 'node:test'
 import { PlatformError, Status } from '@deepseek-ai/cordis-plugin-im-core'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { IM_DISPLACED_ERROR_CODE } from '@yootun/dsh-im-kit'
-import { defaultComposition, secretRefOf } from '../src/registry.ts'
+import { compositionOf, defaultComposition, secretRefOf } from '../src/registry.ts'
 import {
   clearLatchedState, imHomeDir, latchState, mutateRegistry, parseRegistry, parseState, principalOf,
   readRegistry, readState, registryPath, statePath,
@@ -140,4 +140,21 @@ test('defaultComposition withdraws the denied tools and carries no restrict when
   const base = { agentPreset: 'standard', provider: 'yootun', model: 'm', cwd: '/w' }
   assert.deepEqual(defaultComposition({ ...base, denyTools: ['ask_user_question'] }), { ...base, restrict: { deny: ['ask_user_question'] } })
   assert.deepEqual(defaultComposition({ ...base, denyTools: [] }), base)
+})
+
+test('compositionOf follows the DSH default model only for records without a model override', () => {
+  const defaults = { agentPreset: 'standard', provider: 'config-provider', model: 'config-model', cwd: '/w', denyTools: [] }
+  const record = (composition?: { provider?: string; model?: string }): Parameters<typeof compositionOf>[0] => ({
+    id: 'bot-1', platform: 'p', secretRef: credentialRef('YOOTUN_IM_SECRET_X'), label: 'B', enabled: true, createdAt: '', composition,
+  })
+  const dsh = { provider: 'dsh-provider', model: 'dsh-model' }
+  // 无 model 覆写：provider/model 都跟随；其余默认字段照常。
+  assert.deepEqual(compositionOf(record(), defaults, dsh), { agentPreset: 'standard', provider: 'dsh-provider', model: 'dsh-model', cwd: '/w' })
+  // 仅 provider 覆写：provider 保留覆写，model 跟随。
+  assert.deepEqual(compositionOf(record({ provider: 'own' }), defaults, dsh).model, 'dsh-model')
+  assert.equal(compositionOf(record({ provider: 'own' }), defaults, dsh).provider, 'own')
+  // 有 model 覆写：维持现状（provider 缺省用部署 Config，model 用覆写）。
+  assert.deepEqual(compositionOf(record({ model: 'own-model' }), defaults, dsh), { agentPreset: 'standard', provider: 'config-provider', model: 'own-model', cwd: '/w' })
+  // 服务缺席（defaultModel undefined）：全部回落部署 Config。
+  assert.deepEqual(compositionOf(record(), defaults), { agentPreset: 'standard', provider: 'config-provider', model: 'config-model', cwd: '/w' })
 })
