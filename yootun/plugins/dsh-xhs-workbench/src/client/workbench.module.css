@@ -1833,7 +1833,8 @@ button.hbSoftAction {
 
 /* ---- 账号作品页（xhs-work-list §2.6：左栏 AccountSidebar | 右栏 WorksPanel）----
    布局取值与抖音 worksLayout/worksPanel 同构：宽容器双栏（左栏 280px 独立滚动），
-   窄容器上下结构（侧栏在上、表格给定高度），列表高度不随行数变化。 */
+   窄容器上下结构（侧栏在上）。表格区域固定 60vh（与视频号 worksTableWrap 同构），
+   列表高度不随行数变化。 */
 
 .worksLayout {
   display: flex;
@@ -1869,11 +1870,28 @@ button.hbSoftAction {
 }
 
 .tableWrap {
-  min-height: 0;
-  flex: 1 1 0;
   overflow: auto;
   border-radius: var(--dsw-radius-r8, 8px);
   background: var(--dsw-alias-bg-layer-2);
+}
+
+/* 作品页表格区域：固定 60vh（与行数无关，对齐视频号 worksTableWrap），行多时
+   区域内滚动；worksLayout→worksPanel 链无确定高度，flex 生长会把表格压到两三行。 */
+.worksTableWrap {
+  height: 60vh;
+}
+
+/* 无表格时（无账号引导 / 加载骨架 / 失败提示 / 空列表）内容在区域内水平垂直
+   居中，区域高度不变。 */
+.worksTableWrap[data-state] {
+  display: flex;
+  flex-direction: column;
+}
+
+/* 垂直居中用 auto 外边距：内容高于区域时外边距归零，从顶部起可滚动。 */
+.worksTableWrap[data-state] > * {
+  width: 100%;
+  margin-block: auto;
 }
 
 .workTable {
@@ -2299,8 +2317,7 @@ button.hbSoftAction {
   color: var(--dsw-alias-label-tertiary);
 }
 
-/* 容器断点：880 双栏完整还原 / 879 以下上下结构（表格给定高度） / 639 以下
-   KPI 与指标卡降列。 */
+/* 容器断点：880 双栏完整还原 / 879 以下上下结构 / 639 以下 KPI 与指标卡降列。 */
 
 @container yootun-kit-page (min-width: 880px) {
   .worksLayout {
@@ -2313,14 +2330,9 @@ button.hbSoftAction {
 
 @container yootun-kit-page (max-width: 879px) {
   /* 账号栏在上、作品面板在下：面板不再有可分配的剩余高度，页面按自然高度由
-     外层滚动，表格区域改为给定高度（与行数无关）。 */
+     外层滚动。 */
   .worksLayout {
     flex: none;
-  }
-
-  .worksPanelBody .tableWrap {
-    flex: none;
-    height: 60vh;
   }
 }
 

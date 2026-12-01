@@ -99,7 +99,7 @@ export function WorksPanel(props: WorksPanelProps): ReactNode {
         <KpiCard label={t('works.kpi.fansGainTotal')} value={formatCount(summary?.fans_gain_count ?? null, props.localeTag)} state={kpiState} />
         <KpiCard label={t('works.kpi.coverClick')} value={formatPercent(summary?.cover_click_rate_pct ?? null)} footnote={t('works.kpi.coverClickHint')} state={kpiState} />
       </div>
-      <div className={css.tableWrap} role='region' aria-label={t('works.table.scrollLabel')} tabIndex={0} data-state={listState === 'ready' ? undefined : listState}>
+      <div className={`${css.tableWrap} ${css.worksTableWrap}`} role='region' aria-label={t('works.table.scrollLabel')} tabIndex={0} data-state={listState === 'ready' ? undefined : listState}>
         {listState === 'blank' && props.accountId === '' && <DataState state='empty' emptyLabel={t('works.noAccount')} />}
         {listState === 'blank' && props.accountId !== '' && <DataState state='empty' emptyLabel={t('works.empty')} />}
         {listState === 'loading' && <DataState state='loading' shape='rows' skeletonRows={WORKS_PAGE_SIZE} />}
