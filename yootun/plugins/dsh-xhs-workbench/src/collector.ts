@@ -693,7 +693,6 @@ export type WorkDetailPayload = {
     interest: FansPortraitItem[] | null
     sourceUpdatedAt: string | null
   }
-  capturedAt: string
 }
 
 /** 单篇详情失败（workId + 稳定码；单篇失败不阻塞整轮）。 */
@@ -760,7 +759,6 @@ export async function collectWorkDetailOn(page: XhsPage, noteId: string, options
       interest: portrait.interest,
       sourceUpdatedAt: source.sourceUpdatedAt,
     },
-    capturedAt: new Date().toISOString(),
   }
 }
 

@@ -433,7 +433,6 @@ test('collectWorkDetailsOn：逐篇三接口顺序与载荷、进度推进、请
   assert.equal(first?.viewDaily[0]?.day, '2026-11-22')
   assert.deepEqual(first?.audience.viewSource, [])
   assert.equal(first?.audience.gender, null)
-  assert.equal(typeof first?.capturedAt, 'string')
   // 每篇 3 请求：base → source → detail；篇内 2 间隔 + 篇间 1 间隔 = 5 次。
   assert.deepEqual(calls.slice(0, 3).map(path => path.split('?')[0]), [
     '/api/galaxy/creator/datacenter/note/base',

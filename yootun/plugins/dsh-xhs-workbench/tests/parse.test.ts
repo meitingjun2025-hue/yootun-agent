@@ -296,6 +296,30 @@ test('parseAudienceSource：09 mid 样本 4 类来源、99 类无 info、value �
   assert.equal(fresh.sourceUpdatedAt, null)
 })
 
+test('parseAudienceSource：sourceType/valuePct 缺失的行丢弃（服务端必填，null 行会让整批被拒）', () => {
+  const raw = {
+    success: true,
+    code: 0,
+    data: {
+      last_update_time: 1796054400000,
+      source: [
+        { source_type: 1, title: '首页推荐', value_with_double: 88.3, info: { imp_count: 10 } },
+        { source_type: null, title: '无来源类型', value_with_double: 5 },
+        { title: '无来源类型键', value_with_double: 5 },
+        { source_type: 2, title: '无占比', value: null },
+        { source_type: 3, title: '占比越界', value_with_double: 120 },
+        { source_type: -1, title: '负来源类型', value_with_double: 1 },
+      ],
+    },
+  }
+  const { viewSource } = parseAudienceSource(raw)
+  // 合法行保留；null/越界/负值行全部丢弃（类型收窄为非 null）。
+  assert.deepEqual(viewSource.map(item => item.sourceType), [1])
+  assert.equal(viewSource[0]?.valuePct, 88.3)
+  assert.equal(viewSource[0]?.title, '首页推荐')
+  assert.equal(viewSource[0]?.info?.impCount, 10)
+})
+
 test('parseAudienceSourceDetail：四维画像与粉丝画像同构；fresh 亦有画像', async () => {
   const raw = await sampleResponse('09-note-detail-probe-20261201', 'GET-api-galaxy-creator-datacenter-note-audience-source-detail-0.sample.json')
   const detail = parseAudienceSourceDetail(raw)

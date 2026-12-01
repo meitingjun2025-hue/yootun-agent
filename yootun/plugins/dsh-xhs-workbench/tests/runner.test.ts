@@ -334,7 +334,6 @@ function detailsOf(collection: Partial<WorkDetailsCollection> = {}): NonNullable
         fans: {},
         viewDaily: [{ day: '2026-11-01', viewCount: 2 }],
         audience: { viewSource: [], gender: null, age: null, city: null, interest: null, sourceUpdatedAt: null },
-        capturedAt: '2026-12-01T00:00:00.000Z',
       }],
       failures: [],
       stopReason: null,

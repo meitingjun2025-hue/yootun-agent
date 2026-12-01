@@ -561,9 +561,9 @@ export interface AudienceSourceInfo {
 
 /** 观看来源单类（info = 分来源指标；「其他来源」无 info 键 → null）。 */
 export interface AudienceSourceItem {
-  sourceType: number | null
+  sourceType: number
   title: string
-  valuePct: number | null
+  valuePct: number
   info: AudienceSourceInfo | null
 }
 
@@ -693,10 +693,12 @@ export function parseNoteBase(raw: unknown): NoteBaseResult {
 }
 
 /**
- * `note/audience/source` 解析：`data.source[]` 的 `source_type` / `title` /
- * `value_with_double`（缺失退 `value`，0..100 守卫）与 `info` 分来源指标；
- * 「其他来源」（无 `info` 键）的 info 为 null；`no_data=true` 或 source 缺失
- * 返回空列表。`sourceUpdatedAt` ← `data.last_update_time`（毫秒 → ISO）。
+ * `note/audience/source` 解析：`data.source[]` 的 `source_type`（int ≥0）与
+ * `value_with_double`（缺失退 `value`，0..100 守卫）必填——缺 `sourceType` 或
+ * `valuePct` 的行丢弃（服务端 schema 非空约束，含 null 行会让整批 ≤50 篇被拒，
+ * 且无来源类型或占比的行无法展示）；`info` 分来源指标，「其他来源」（无 `info`
+ * 键）的 info 为 null；`no_data=true` 或 source 缺失返回空列表。
+ * `sourceUpdatedAt` ← `data.last_update_time`（毫秒 → ISO）。
  */
 export function parseAudienceSource(raw: unknown): AudienceSourceResult {
   const payload = recordOf(raw)
@@ -708,7 +710,9 @@ export function parseAudienceSource(raw: unknown): AudienceSourceResult {
   for (const row of objectsOf(data.source)) {
     const title = clampText(row.title, 64)
     if (title === null) continue
+    const sourceType = toInt(row.source_type)
     const valuePct = pct0to100(row.value_with_double) ?? pct0to100(row.value)
+    if (sourceType === null || sourceType < 0 || valuePct === null) continue
     const infoRecord = recordOf(row.info)
     let info: AudienceSourceInfo | null = null
     if (infoRecord !== null) {
@@ -738,7 +742,7 @@ export function parseAudienceSource(raw: unknown): AudienceSourceResult {
       const infoViewTime = nonNegativeRound2(infoRecord.view_time_avg)
       if (infoViewTime !== null) info.viewTimeAvgS = infoViewTime
     }
-    viewSource.push({ sourceType: toInt(row.source_type), title, valuePct, info })
+    viewSource.push({ sourceType, title, valuePct, info })
   }
   return { viewSource, sourceUpdatedAt }
 }
