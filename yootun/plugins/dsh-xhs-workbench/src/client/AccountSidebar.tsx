@@ -100,6 +100,16 @@ export function AccountSidebar(props: AccountSidebarProps): ReactNode {
   const detailCollecting = collectRunning
     && (state.collect?.detailTotal ?? 0) > 0
     && (state.collect?.detailDone ?? 0) < (state.collect?.detailTotal ?? 0)
+  // 详情阶段中途停止（1201）：stopReason 非空即提示（运行中的入库阶段与终态摘要各一行）；
+  // 缺口数 = 详情总量 − 已完成（停止后 done 不再推进）。验证码单独给原因文案。
+  const stoppedHintOf = (collect: CollectState | null): string | null => {
+    const reason = collect?.detailStopReason ?? null
+    if (reason === null || reason === '') return null
+    const missing = Math.max(0, (collect?.detailTotal ?? 0) - (collect?.detailDone ?? 0))
+    return t(reason === 'CAPTCHA_DETECTED' ? 'accounts.detailStoppedCaptcha' : 'accounts.detailStopped', { count: missing })
+  }
+  const collectStoppedHint = stoppedHintOf(state.collect)
+  const lastStoppedHint = stoppedHintOf(state.lastCollect)
   // 批量运行中账号卡的采集 / 登录 / 删除 / 探测入口一并禁用（xhs-collect-all
   // §2.7，与抖音 collectLocked 同口径）。
   const anyRunning = loginWaiting || collectRunning || state.probing.size > 0 || props.batchBusy
@@ -166,10 +176,12 @@ export function AccountSidebar(props: AccountSidebarProps): ReactNode {
       )}
       {collectRunning && (
         <p className={css.sidebarHint} role='status' aria-busy='true'>
-          {/* 详情阶段进行中（1201）切详情文案，不做布局改动。 */}
+          {/* 详情阶段进行中（1201）切详情文案；中途停止切停止提示，不做布局改动。 */}
           {detailCollecting
             ? t('accounts.collectingDetail', { done: state.collect?.detailDone ?? 0, total: state.collect?.detailTotal ?? 0 })
-            : t('accounts.collecting', { pages: state.collect?.pagesDone ?? 0, notes: state.collect?.notesTotal ?? 0 })}
+            : collectStoppedHint !== null
+              ? collectStoppedHint
+              : t('accounts.collecting', { pages: state.collect?.pagesDone ?? 0, notes: state.collect?.notesTotal ?? 0 })}
         </p>
       )}
       {!collectRunning && lastSummary !== null && (
@@ -181,6 +193,9 @@ export function AccountSidebar(props: AccountSidebarProps): ReactNode {
               { works: lastSummary.works ?? 0 },
             )}
         </p>
+      )}
+      {!collectRunning && lastStoppedHint !== null && (
+        <p className={css.sidebarHint} role='status'>{lastStoppedHint}</p>
       )}
       <RemoveModal removeAccount={removing} machine={machine} t={t} onClose={() => { setRemoving(null) }} />
     </aside>

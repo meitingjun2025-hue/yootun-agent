@@ -479,8 +479,11 @@ export const zh = {
   'accounts.lastCollected': '上次采集：{time}',
   'accounts.syncLabel': '最近同步 {time}',
   'accounts.collecting': '采集中…（已 {pages} 页 / {notes} 篇）',
-  // 详情阶段进度（1201 xhs-work-detail-ingest：列表入库后的逐篇详情采集）。
+  // 详情阶段进度（1201 xhs-work-detail-ingest：run 之前的逐篇详情采集）。
   'accounts.collectingDetail': '正在采集作品详情…（已 {done}/{total} 篇）',
+  // 详情阶段中途停止（1201：验证码/会话失效/异常）——作品照常入库，缺口数 = 详情总量 − 已完成。
+  'accounts.detailStoppedCaptcha': '作品已入库；详情采集中途停止（验证码），{count} 篇详情缺失',
+  'accounts.detailStopped': '作品已入库；详情采集中途停止，{count} 篇详情缺失',
   'accounts.gapHint': '其中 {count} 篇缺少该数据',
   'accounts.statNotes': '笔记数',
   'accounts.statPlays': '总观看',
@@ -1134,8 +1137,11 @@ export const en: Record<keyof typeof zh, string> = {
   'accounts.lastCollected': 'Last collected: {time}',
   'accounts.syncLabel': 'Last synced {time}',
   'accounts.collecting': 'Collecting… ({pages} pages / {notes} notes)',
-  // Detail-phase progress (1201 xhs-work-detail-ingest: per-work details after list ingest).
+  // Detail-phase progress (1201 xhs-work-detail-ingest: per-work details before the ingest run).
   'accounts.collectingDetail': 'Collecting work details… ({done}/{total} done)',
+  // Detail phase stopped midway (1201: captcha / expired session / error) — works still ingest; missing = detail total − done.
+  'accounts.detailStoppedCaptcha': 'Works are ingested; detail collection stopped midway (captcha), {count} details missing',
+  'accounts.detailStopped': 'Works are ingested; detail collection stopped midway, {count} details missing',
   'accounts.gapHint': '{count} notes lack this metric',
   'accounts.statNotes': 'Notes',
   'accounts.statPlays': 'Plays',

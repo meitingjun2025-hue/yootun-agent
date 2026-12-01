@@ -48,6 +48,8 @@ export interface CollectState {
   /** 详情阶段进度（1201；阶段未进入为 0）。 */
   detailDone?: number
   detailTotal?: number
+  /** 详情阶段停止原因（1201：验证码/会话失效等；完整跑完缺省）。 */
+  detailStopReason?: string | null
   truncated?: boolean
   error?: string | null
   /** 编排终态结果投影（Host projectCollect.result 原样透传；仅终态帧携带）。 */

@@ -123,6 +123,9 @@ test('dispose：预算耗尽且 ingest 挂起不响应 abort → running 记录�
       total: 1, pagesDone: 1, truncated: false, outOfRangeCount: 0, missingPublishTimeCount: 0,
       accountMetrics: [], fansDaily: [], fansSummary: null, fansProfile: null,
     }),
+    // 详情阶段空成果（1201 后详情在 run 之前）：本用例模拟 ingest_batch 挂起，
+    // 详情不能先被 abort 受理截断时序。
+    collectDetailsFn: async () => ({ details: [], failures: [], stopReason: null }),
     disposeBudgetMs: 50,
   })
   await mkdir(join(root, 'storage-state'), { recursive: true })

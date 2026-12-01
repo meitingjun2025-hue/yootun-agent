@@ -304,7 +304,8 @@ test('详情批次：时序 batch×N → detail_batch×M → daily → finish；
     listComplete: true,
     expectedWorkCount: 1,
     publishSince: null,
-    collectDetails: async () => ({ details: [detailItem('w1'), detailItem('w2'), detailItem('w3')], failures: [] }),
+    details: [detailItem('w1'), detailItem('w2'), detailItem('w3')],
+    detailFailures: [],
     daily: { accountMetrics: [{ day: '2026-11-28', imp_count: 1 }], fansDaily: [] },
   })
   assert.equal(outcome.error, null)
@@ -386,7 +387,7 @@ test('详情批次 RUN_NOT_RUNNING：重建 run 重发 listMeta 后重投', asyn
   assert.deepEqual(result.succeededWorkIds, ['w1'])
 })
 
-test('详情阶段取消：collectDetails 抛 ingest_aborted → 编排抛出不结算', async () => {
+test('编排取消：signal 预先 abort → list_meta 检查点受理、不进批次与结算', async () => {
   const controller = new AbortController()
   const { workbench, calls } = scriptWorkbench((name) => {
     if (name === 'workbench_xhs_collect_run_start') return { run: { run_id: 'run-x', status: 'running' } }
@@ -394,23 +395,28 @@ test('详情阶段取消：collectDetails 抛 ingest_aborted → 编排抛出不
     return {}
   })
   const client = createIngestClient({ workbench, accountId: 'acc-1', retries: 0, signal: controller.signal })
-  await assert.rejects(() => ingestCollectedWorks({
+  // 详情采集已在 run 之前完成（不在编排内）：abort 在 withRetry 的首个检查点
+  // （publishListMeta）受理，list_meta 失败路径返回、绝不进批次与结算
+  // （runner 侧按 aborted() 收敛为 cancelled 终态）。
+  controller.abort()
+  const outcome = await ingestCollectedWorks({
     client,
     works: works(1),
     listComplete: true,
     expectedWorkCount: 1,
     publishSince: null,
-    collectDetails: async () => {
-      controller.abort()
-      throw new Error('ingest_aborted')
-    },
+    details: [detailItem('w1')],
+    detailFailures: [],
     daily: { accountMetrics: [], fansDaily: [] },
-  }), (error: unknown) => error instanceof Error && error.message === 'ingest_aborted')
+  })
+  assert.equal(outcome.error, 'list_meta_failed')
+  assert.ok(!calls.some(call => call.name === 'workbench_xhs_collect_ingest_batch'), '取消后不进作品批次')
+  assert.ok(!calls.some(call => call.name === 'workbench_xhs_collect_ingest_detail_batch'), '取消后不进详情批次')
   assert.ok(!calls.some(call => call.name === 'workbench_xhs_collect_ingest_daily'), '取消后不进 daily')
   assert.ok(!calls.some(call => call.name === 'workbench_xhs_collect_run_finish'), '取消后不结算')
 })
 
-test('详情钩子缺省与空详情：不调 ingest_detail_batch、detailIngest 为空投影', async () => {
+test('details 缺省与空详情：不调 ingest_detail_batch、detailIngest 为空投影', async () => {
   const { workbench, calls } = scriptWorkbench(successHandler())
   const client = createIngestClient({ workbench, accountId: 'acc-1', retries: 0 })
   const noHook = await ingestCollectedWorks({
@@ -421,7 +427,7 @@ test('详情钩子缺省与空详情：不调 ingest_detail_batch、detailIngest
     publishSince: null,
     daily: { accountMetrics: [], fansDaily: [] },
   })
-  assert.ok(!calls.some(call => call.name === 'workbench_xhs_collect_ingest_detail_batch'), '钩子缺省不调详情批次')
+  assert.ok(!calls.some(call => call.name === 'workbench_xhs_collect_ingest_detail_batch'), 'details 缺省不调详情批次')
   assert.deepEqual(noHook.detailIngest, { batchLog: [], succeededWorkIds: [], failedWorkIds: [], replayedAny: false })
   assert.deepEqual(noHook.detailFailures, [])
   const { workbench: wb2, calls: calls2 } = scriptWorkbench(successHandler())
@@ -432,9 +438,10 @@ test('详情钩子缺省与空详情：不调 ingest_detail_batch、detailIngest
     listComplete: true,
     expectedWorkCount: 1,
     publishSince: null,
-    collectDetails: async () => ({ details: [], failures: [{ workId: 'w1', error: 'COLLECT_FAILED' }] }),
+    details: [],
+    detailFailures: [{ workId: 'w1', error: 'COLLECT_FAILED' }],
     daily: { accountMetrics: [], fansDaily: [] },
   })
   assert.ok(!calls2.some(call => call.name === 'workbench_xhs_collect_ingest_detail_batch'), '空详情不发批次')
-  assert.deepEqual(empty.detailFailures, [{ workId: 'w1', error: 'COLLECT_FAILED' }], '采集侧失败清单独立透出')
+  assert.deepEqual(empty.detailFailures, [{ workId: 'w1', error: 'COLLECT_FAILED' }], '采集侧失败清单直传透出')
 })

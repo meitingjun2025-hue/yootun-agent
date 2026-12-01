@@ -390,12 +390,10 @@ export interface IngestDeps {
   expectedWorkCount: number
   publishSince: string | null
   daily: DailyPayload
-  /**
-   * 作品批次入库后、详情批次入库前的详情采集钩子（1201 时序
-   * ingest_batch×N → 详情采集 → ingest_detail_batch×M）：返回成功篇载荷与
-   * 失败篇清单；取消（ingest_aborted 语义的 signal 抛错）原样传播由调用方收敛。
-   */
-  collectDetails?: (() => Promise<{ details: IngestDetailItem[]; failures: Array<{ workId: string; error: string }> }>) | undefined
+  /** run 之前已采集的逐篇详情（1201：详情阶段在 run_start 之前完成，run 内只入批）。 */
+  details?: IngestDetailItem[] | undefined
+  /** 详情采集阶段的单篇失败清单（采集侧记缺口；不阻塞入库结算）。 */
+  detailFailures?: Array<{ workId: string; error: string }> | undefined
   newAttempt?: boolean
   onProgress?: ((event: IngestEvent) => void) | undefined
   signal?: AbortSignal | undefined
@@ -410,7 +408,7 @@ export interface WorkPayloadLike extends Record<string, unknown> {
 export interface IngestOutcome {
   runId: string | null
   ingest: IngestBatchResult | null
-  /** 详情批次入库结果（钩子缺省或详情空时为空投影，非 null）。 */
+  /** 详情批次入库结果（details 缺省或详情空时为空投影，非 null）。 */
   detailIngest: IngestBatchResult | null
   /** 详情采集阶段的单篇失败清单（采集侧记缺口）。 */
   detailFailures: Array<{ workId: string; error: string }>
@@ -420,10 +418,11 @@ export interface IngestOutcome {
 }
 
 /**
- * 总入库编排：startRun → list_meta（失败即返回不进入结算）→ 分批 → 详情采集 +
- * 详情批次（collectDetails 钩子；采集侧单篇失败记清单不阻塞）→ daily（失败/
- * 空三段只记事件）→ finish。详情阶段的取消/风控/会话失效抛错由调用方按整轮
- * 中止收尾（作品批次结果已在账本，run 终态照实收敛）。
+ * 总入库编排（1201 缺陷修复后的时序）：startRun → list_meta（失败即返回不进入
+ * 结算）→ ingest_batch×N → ingest_detail_batch×M（deps.details 直传，采集已在
+ * run 之前完成）→ daily（失败/空三段只记事件）→ finish——run 内全部背靠背写入，
+ * 不再做任何页面采集（服务端 run 租约 120s，run 内长时间零写入会被租约回收，
+ * 后续 ingest_daily 报 RUN_NOT_RUNNING）。
  */
 export async function ingestCollectedWorks(deps: IngestDeps): Promise<IngestOutcome> {
   const client = deps.client
@@ -444,16 +443,12 @@ export async function ingestCollectedWorks(deps: IngestDeps): Promise<IngestOutc
   const ingest = deps.works.length > 0
     ? await client.ingestAll(deps.works, { observedCount: deps.expectedWorkCount })
     : { batchLog: [], succeededWorkIds: [], failedWorkIds: [], replayedAny: false }
-  // 详情阶段（1201 时序）：作品批次账本落定后采集逐篇详情并入详情批次；单篇
-  // 失败记清单，整轮级失败（取消/风控/会话失效）抛错由调用方收敛。
+  // 详情批次：run 之前采集的 details 背靠背入批（单篇失败清单透传不改 run 终态）。
   let detailIngest: IngestBatchResult = emptyDetailIngest
-  let detailFailures: Array<{ workId: string; error: string }> = []
-  if (deps.collectDetails !== undefined) {
-    const collectedDetails = await deps.collectDetails()
-    detailFailures = collectedDetails.failures
-    if (collectedDetails.details.length > 0) {
-      detailIngest = await client.ingestDetailAll(collectedDetails.details)
-    }
+  const detailFailures: Array<{ workId: string; error: string }> = deps.detailFailures ?? []
+  const details = deps.details ?? []
+  if (details.length > 0) {
+    detailIngest = await client.ingestDetailAll(details)
   }
   let dailyAccepted: DailyAccepted = { accountMetrics: 0, fansDaily: 0, fansProfile: 0 }
   const hasDaily = deps.daily.accountMetrics.length > 0 || deps.daily.fansDaily.length > 0

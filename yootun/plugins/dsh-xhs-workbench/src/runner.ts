@@ -1,10 +1,13 @@
 /**
  * 单账号采集编排（与抖音 runner 单账号部分同构，实施单 1130 A2）：会话探测
  * （设备端实测优先）→ ok 上报 → 远端账号自愈 → 无头系统 Chrome → 数据中心
- * 采集（collectAccountDataOn）→ 入库编排（ingestCollectedWorks）→ ok 恢复上报
- * → 落快照 v2 → runs.json 终态。会话中途失效走过期收尾（部分成果入库保留、
- * listComplete 强制 false、无作品不建 run）。取消只经 AbortController/dispose
- * （本地 run 标 cancelled；远端 run 交由服务端租约回收，编排内不调 run_cancel）。
+ * 采集（collectAccountDataOn）→ 逐篇详情采集（run 之前；1201）→ 入库编排
+ * （ingestCollectedWorks，run 内背靠背写入）→ ok 恢复上报 → 落快照 v2 →
+ * runs.json 终态。详情阶段停止（验证码/会话失效/异常）不阻断入库——已采数据
+ * 照常结算、剩余篇目记缺口、该轮不做 ok 上报（会话失效另补失效标记 + 上报）。
+ * 会话中途失效走过期收尾（部分成果入库保留、listComplete 强制 false、无作品
+ * 不建 run）。取消只经 AbortController/dispose（本地 run 标 cancelled；远端
+ * run 交由服务端租约回收，编排内不调 run_cancel）。
  * @module
  */
 import { createHash } from 'node:crypto'
@@ -220,6 +223,8 @@ export interface CollectResult {
     /** 详情采集与入库失败的 workId 并集（去重；缺失不影响 run 终态）。 */
     detailFailedWorkIds: string[]
   }
+  /** 详情阶段停止原因（1201：CAPTCHA_DETECTED / SESSION_EXPIRED 等；null = 完整跑完）。 */
+  detailStopReason?: string | null
   dailyAccepted?: { accountMetrics: number; fansDaily: number; fansProfile: number }
   remoteSync?: 'ok' | 'failed' | 'skipped'
   /** 快照 v2 落盘路径（仅成功路径携带；响应投影不含本地路径，白名单字段）。 */
@@ -284,7 +289,7 @@ export async function runCollect(deps: RunnerDeps, options: RunOptions): Promise
     }
   }
   /** 终态落盘（await 保证 handler 收尾时已持久；写失败 warn 可见）。 */
-  const persistFinalRun = async (patch: { runId?: string | null; status: RunRecord['status']; error: string | null; publishSince?: string }): Promise<void> => {
+  const persistFinalRun = async (patch: { runId?: string | null; status: RunRecord['status']; error: string | null; publishSince?: string; detailStopReason?: string | null }): Promise<void> => {
     const write = updateRun(root, accountId, attemptId, { ...patch, finishedAt: new Date().toISOString() })
     options.taskRegistry?.track(write)
     try {
@@ -410,12 +415,29 @@ export async function runCollect(deps: RunnerDeps, options: RunOptions): Promise
       missingPublishTimeCount: collected.missingPublishTimeCount,
     })
 
-    // 5) 入库编排（batch 失败记缺口不阻断；list_meta 失败返回 ingest_failed）。
-    //    详情阶段挂 collectDetails 钩子：作品批次入库后逐篇采集并入详情批次
-    //    （1201 时序 ingest_batch×N → 详情 → ingest_detail_batch×M）。
-    emit({ phase: 'ingesting' })
-    // page 的非空收窄不进闭包：钩子构造处先快照（钩子只在步骤 3 打开页面后执行）。
+    // 4.5) 逐篇详情采集（1201：run 之前——run 内只允许背靠背写入，服务端 run
+    //    租约 120s，68 篇 × 3 请求 × 1s 间隔的详情采集在 run 内必然超租约，
+    //    ingest_daily 报 RUN_NOT_RUNNING）。取消在此抛 collect_aborted（整轮
+    //    中止、不建 run）；验证码/会话失效/异常停止详情阶段（stopReason 带出），
+    //    已采作品与已采详情照常走入库结算（详情失败不阻断入库）。
+    emit({ phase: 'detail', detailTotal: collected.works.length })
+    // page 的非空收窄不进闭包：此处先快照（步骤 3 已打开页面）。
     const detailPage: XhsPage = page
+    const detailCollection = await (deps.collectDetailsFn ?? collectWorkDetailsOn)(detailPage, collected.works.map(work => work.work_id), {
+      onProgress: info => emit({ phase: 'detail_done', detailDone: info.done, detailTotal: info.total }),
+      signal,
+    })
+    emit({
+      phase: 'detail_collected',
+      detailDone: detailCollection.details.length,
+      detailFailed: detailCollection.failures.length,
+      ...(detailCollection.stopReason !== null ? { detailStopReason: detailCollection.stopReason } : {}),
+    })
+
+    // 5) 入库编排（batch 失败记缺口不阻断；list_meta 失败返回 ingest_failed）。
+    //    详情已采集完毕：run_start → set_list_meta → ingest_batch×N →
+    //    ingest_detail_batch×M → ingest_daily → run_finish 全程背靠背。
+    emit({ phase: 'ingesting' })
     const client = createIngestClient({
       workbench: { callTool: async (tool, args, callSignal) => deps.callTool(tool, args, callSignal) },
       accountId,
@@ -430,15 +452,8 @@ export async function runCollect(deps: RunnerDeps, options: RunOptions): Promise
         listComplete: !collected.truncated,
         expectedWorkCount: collected.works.length,
         publishSince: WORK_PUBLISH_SINCE_REPORT,
-        collectDetails: async () => {
-          emit({ phase: 'detail', detailTotal: collected.works.length })
-          const details = await (deps.collectDetailsFn ?? collectWorkDetailsOn)(detailPage, collected.works.map(work => work.work_id), {
-            onProgress: info => emit({ phase: 'detail_done', detailDone: info.done, detailTotal: info.total }),
-            signal,
-          })
-          emit({ phase: 'detail_collected', detailDone: details.details.length, detailFailed: details.failures.length })
-          return details
-        },
+        details: detailCollection.details,
+        detailFailures: detailCollection.failures,
         daily: {
           accountMetrics: collected.accountMetrics,
           fansDaily: collected.fansDaily,
@@ -460,8 +475,19 @@ export async function runCollect(deps: RunnerDeps, options: RunOptions): Promise
       return { status: 'ingest_failed', reason: ingestOutcome.error, runId: ingestOutcome.runId, remoteSync: 'failed' }
     }
 
-    // 6) ok 恢复上报（任何 skip / 失败不改变采集/入库结果）。
-    const okReport = await reportSessionOk(deps, accountId, { profile: probe.profile, onProgress: emit, signal })
+    // 6) ok 恢复上报（任何 skip / 失败不改变采集/入库结果）。详情阶段停止
+    //    （验证码/会话失效/异常）的会话绝不上报 ok：跳过（remoteSync 记
+    //    skipped）；会话失效再补既有失效标记 + 上报（finishExpiredSession 的
+    //    reportSessionStatus 语义）。
+    let okReport: SessionOkReport
+    if (detailCollection.stopReason !== null) {
+      if (detailCollection.stopReason === 'SESSION_EXPIRED') {
+        await reportSessionStatus(deps, accountId, { sessionStatus: 'expired' }, signal)
+      }
+      okReport = { reported: false, skipped: detailCollection.stopReason, reason: null }
+    } else {
+      okReport = await reportSessionOk(deps, accountId, { profile: probe.profile, onProgress: emit, signal })
+    }
 
     // 7) 落快照 v2（works/日度/画像留档；回写最近采集时间与粉丝总数）。
     const capturedAt = new Date().toISOString()
@@ -509,11 +535,12 @@ export async function runCollect(deps: RunnerDeps, options: RunOptions): Promise
         detailSucceededWorkIds: ingestOutcome.detailIngest?.succeededWorkIds ?? [],
         detailFailedWorkIds,
       },
+      detailStopReason: detailCollection.stopReason,
       dailyAccepted: ingestOutcome.dailyAccepted,
       remoteSync: okReport.reported ? 'ok' : okReport.skipped !== null ? 'skipped' : 'failed',
       snapshotPath,
     }
-    await persistFinalRun({ runId: ingestOutcome.runId, status: runStatus ?? 'completed', error: null, publishSince: WORK_PUBLISH_SINCE_REPORT })
+    await persistFinalRun({ runId: ingestOutcome.runId, status: runStatus ?? 'completed', error: null, publishSince: WORK_PUBLISH_SINCE_REPORT, ...(detailCollection.stopReason !== null ? { detailStopReason: detailCollection.stopReason } : {}) })
     return result
   } catch (error) {
     // 取消（dispose/abort）：浏览器关闭，本地 run 标 cancelled（远端 run 交由
@@ -677,6 +704,7 @@ export function projectResult(result: CollectResult): Record<string, unknown> {
       detailSucceededWorkIds: result.ingest?.detailSucceededWorkIds ?? [],
       detailFailedWorkIds: result.ingest?.detailFailedWorkIds ?? [],
     },
+    detailStopReason: result.detailStopReason ?? null,
     dailyAccepted: result.dailyAccepted ?? { accountMetrics: 0, fansDaily: 0, fansProfile: 0 },
     remoteSync: result.remoteSync ?? null,
   }

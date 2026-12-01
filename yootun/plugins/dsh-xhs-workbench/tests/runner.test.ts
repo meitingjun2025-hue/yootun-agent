@@ -102,7 +102,7 @@ function runnerDeps(root: string, workbench: IngestWorkbench, options: {
     probeFn: options.probeFn ?? okProbe,
     collectFn: options.collectFn ?? collectOf(),
     // 详情阶段缺省空成果（1201）：无详情可采 → 无 ingest_detail_batch 调用。
-    collectDetailsFn: options.collectDetailsFn ?? (async () => ({ details: [], failures: [] })),
+    collectDetailsFn: options.collectDetailsFn ?? (async () => ({ details: [], failures: [], stopReason: null })),
     logger: { warn: () => undefined },
   }
 }
@@ -324,7 +324,7 @@ function withDetailIngest(failedWorkIds: string[] = []): (name: string, args: Re
   }
 }
 
-/** 固定详情采集接缝（details + failures；推进与真实现同形状的逐篇进度）。 */
+/** 固定详情采集接缝（details + failures + stopReason；推进与真实现同形状的逐篇进度）。 */
 function detailsOf(collection: Partial<WorkDetailsCollection> = {}): NonNullable<RunnerDeps['collectDetailsFn']> {
   return async (_page, _noteIds, options) => {
     const rows: WorkDetailsCollection = {
@@ -337,6 +337,7 @@ function detailsOf(collection: Partial<WorkDetailsCollection> = {}): NonNullable
         capturedAt: '2026-12-01T00:00:00.000Z',
       }],
       failures: [],
+      stopReason: null,
       ...collection,
     }
     for (const detail of rows.details) {
@@ -346,7 +347,7 @@ function detailsOf(collection: Partial<WorkDetailsCollection> = {}): NonNullable
   }
 }
 
-test('详情阶段：时序 ingest_batch → ingest_detail_batch → daily；进度事件与 result 投影', async () => {
+test('详情阶段在 run 之前：run_start → meta → ingest_batch → ingest_detail_batch → daily → finish；进度与 result 投影', async () => {
   const root = await readyRoot()
   const { workbench, calls } = scriptWorkbench(withDetailIngest())
   const events: Record<string, unknown>[] = []
@@ -358,12 +359,22 @@ test('详情阶段：时序 ingest_batch → ingest_detail_batch → daily；进
     })
     assert.equal(result.status, 'ready')
     assert.equal(result.runStatus, 'completed', '单篇详情成功不改 run 终态')
-    // 时序：详情批次在作品批次与 daily 之间。
+    // 时序（1201 缺陷修复）：详情采集在 run_start 之前，run 内背靠背入库——
+    // run_start → set_list_meta → ingest_batch → ingest_detail_batch → daily → finish。
+    // （successIngest 对 account_list 应答 {}：ok 上报按远端缺失 skip，不产生
+    // session_status_report 调用。）
     const names = calls.map(call => call.name)
-    const batchAt = names.indexOf('workbench_xhs_collect_ingest_batch')
-    const detailAt = names.indexOf('workbench_xhs_collect_ingest_detail_batch')
-    const dailyAt = names.indexOf('workbench_xhs_collect_ingest_daily')
-    assert.ok(batchAt >= 0 && detailAt > batchAt && dailyAt > detailAt, 'ingest_batch → detail_batch → daily')
+    assert.deepEqual(names, [
+      'workbench_xhs_account_list',
+      'workbench_xhs_account_save',
+      'workbench_xhs_collect_run_start',
+      'workbench_xhs_collect_run_set_list_meta',
+      'workbench_xhs_collect_ingest_batch',
+      'workbench_xhs_collect_ingest_detail_batch',
+      'workbench_xhs_collect_ingest_daily',
+      'workbench_xhs_collect_run_finish',
+      'workbench_xhs_account_list',
+    ])
     const detailCall = calls.find(call => call.name === 'workbench_xhs_collect_ingest_detail_batch')
     assert.equal(detailCall?.args.runId, 'run-x')
     assert.deepEqual((detailCall?.args.details as Array<{ workId: string }>)[0]?.workId, 'w1')
@@ -372,10 +383,13 @@ test('详情阶段：时序 ingest_batch → ingest_detail_batch → daily；进
     assert.deepEqual(progressFromEvent({ phase: 'detail_done', detailDone: 1, detailTotal: 1 }), { phase: 'detail_done', detailDone: 1, detailTotal: 1 })
     assert.ok(events.some(event => event.phase === 'detail'), '详情阶段起始事件带 detailTotal')
     assert.ok(events.some(event => event.phase === 'detail_done' && event.detailDone === 1), '逐篇完成事件')
-    // result 投影：详情成功清单独立于作品清单。
+    // result 投影：详情成功清单独立于作品清单；详情完整跑完 detailStopReason 为 null。
     assert.deepEqual(result.ingest?.detailSucceededWorkIds, ['w1'])
     assert.deepEqual(result.ingest?.detailFailedWorkIds, [])
     assert.deepEqual(result.ingest?.succeededWorkIds, ['w1'], '作品清单不受详情影响')
+    assert.equal(result.detailStopReason, null)
+    const projected = projectResult(result)
+    assert.equal(projected.detailStopReason, null)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -393,6 +407,7 @@ test('详情单篇失败不改 run 终态：采集侧失败与批次失败并集
     assert.deepEqual(result.ingest?.detailSucceededWorkIds, [])
     // 采集侧 w2（去重保序在前）∪ 批次侧 w1。
     assert.deepEqual(result.ingest?.detailFailedWorkIds, ['w2', 'w1'])
+    assert.equal(result.detailStopReason, null, '单篇失败不置 stopReason')
     const runs = await readRuns(root)
     assert.equal(Object.values(runs)[0]?.status, 'completed')
   } finally {
@@ -400,10 +415,10 @@ test('详情单篇失败不改 run 终态：采集侧失败与批次失败并集
   }
 })
 
-test('详情阶段取消：collectDetailsFn 抛错且 signal 已 abort → cancelled 终态', async () => {
+test('详情阶段取消：run 之前中止 → 不建远端 run、无任何入库调用、本地 run cancelled', async () => {
   const root = await readyRoot()
   const controller = new AbortController()
-  const { workbench } = scriptWorkbench(withDetailIngest())
+  const { workbench, calls } = scriptWorkbench(withDetailIngest())
   try {
     const result = await runCollect(runnerDeps(root, workbench, {
       // 模拟 collectWorkDetailsOn 的篇间取消检查点：abort 受理后抛既有取消错误。
@@ -414,9 +429,78 @@ test('详情阶段取消：collectDetailsFn 抛错且 signal 已 abort → cance
     }), { accountId: 'acc-1', root, signal: controller.signal })
     assert.equal(result.status, 'collect_failed')
     assert.equal(result.reason, 'collect_cancelled')
+    // 取消在详情阶段（run 之前）：远端 run 与入库链路零调用（服务端不再留下
+    // 等租约过期的 running run）。
+    const runCalls = calls.filter(call => call.name.startsWith('workbench_xhs_collect_run_start') || call.name === 'workbench_xhs_collect_ingest_batch' || call.name === 'workbench_xhs_collect_ingest_detail_batch')
+    assert.deepEqual(runCalls, [], '取消后不建 run、不入库')
     const runs = await readRuns(root)
     assert.equal(Object.values(runs)[0]?.status, 'cancelled')
     assert.equal(Object.values(runs)[0]?.error, 'collect_cancelled')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('详情阶段 CAPTCHA 停止：作品 + 已采详情照常入库、剩余记缺口、不做 ok 上报、detailStopReason 投影', async () => {
+  const root = await readyRoot()
+  const { workbench, calls } = scriptWorkbench(withDetailIngest())
+  try {
+    const result = await runCollect(runnerDeps(root, workbench, {
+      collectDetailsFn: detailsOf({
+        details: [],
+        failures: [
+          { workId: 'w1', error: 'CAPTCHA_DETECTED' },
+        ],
+        stopReason: 'CAPTCHA_DETECTED',
+      }),
+    }), { accountId: 'acc-1', root })
+    assert.equal(result.status, 'ready')
+    assert.equal(result.runStatus, 'completed', '详情停止不改 run 终态（作品列表完整）')
+    assert.equal(result.detailStopReason, 'CAPTCHA_DETECTED')
+    assert.deepEqual(result.ingest?.detailFailedWorkIds, ['w1'])
+    // 照常入库结算：run_start → … → run_finish 全链发生。
+    const names = calls.map(call => call.name)
+    assert.ok(names.includes('workbench_xhs_collect_run_start'), '照常建 run')
+    assert.ok(names.includes('workbench_xhs_collect_run_finish'), '照常结算 finish')
+    // 出过验证码的会话绝不上报 ok：探测后的 ok 上报按远端缺失 skip（无调用），
+    // 详情停止后同样不产生 session_status_report 调用。
+    const reports = calls.filter(call => call.name === 'workbench_xhs_session_status_report')
+    assert.equal(reports.length, 0, '详情停止后不做 ok 恢复上报')
+    assert.equal(result.remoteSync, 'skipped')
+    // 投影可见（collect.status 的 result 字段同形状）。
+    const projected = projectResult(result)
+    assert.equal(projected.detailStopReason, 'CAPTCHA_DETECTED')
+    // runs.json 终态带 detailStopReason。
+    const runs = await readRuns(root)
+    assert.equal(Object.values(runs)[0]?.detailStopReason, 'CAPTCHA_DETECTED')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('详情阶段 SESSION_EXPIRED 停止：照常入库 + 失效标记上报 expired + 不做 ok 上报', async () => {
+  const root = await readyRoot()
+  const { workbench, calls } = scriptWorkbench(withDetailIngest())
+  try {
+    const result = await runCollect(runnerDeps(root, workbench, {
+      collectDetailsFn: detailsOf({
+        details: [],
+        failures: [{ workId: 'w1', error: 'SESSION_EXPIRED' }],
+        stopReason: 'SESSION_EXPIRED',
+      }),
+    }), { accountId: 'acc-1', root })
+    assert.equal(result.status, 'ready')
+    assert.equal(result.detailStopReason, 'SESSION_EXPIRED')
+    assert.equal(result.runStatus, 'completed')
+    assert.equal(result.remoteSync, 'skipped', '不把失效会话上报为 ok')
+    // 会话失效既有收尾：入库后补 expired 上报（唯一一次 session_status_report）。
+    const reports = calls.filter(call => call.name === 'workbench_xhs_session_status_report')
+    assert.equal(reports.length, 1, 'expired 上报恰好一次（探测后 ok 上报按远端缺失 skip）')
+    assert.equal(reports[0]?.args.sessionStatus, 'expired')
+    const names = calls.map(call => call.name)
+    const expiredAt = names.indexOf('workbench_xhs_session_status_report')
+    const finishAt = names.indexOf('workbench_xhs_collect_run_finish')
+    assert.ok(finishAt >= 0 && expiredAt > finishAt, 'expired 上报在入库结算之后')
   } finally {
     await rm(root, { recursive: true, force: true })
   }

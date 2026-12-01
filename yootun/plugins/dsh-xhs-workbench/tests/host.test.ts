@@ -113,7 +113,7 @@ async function testDeps(root: string, options: {
     ...(options.collectFn !== undefined ? { collectFn: options.collectFn } : {}),
     // 详情阶段缺省空成果（1201）：无详情可采 → 无 ingest_detail_batch 调用，
     // 既有用例的应答脚本与断言不受影响。
-    collectDetailsFn: options.collectDetailsFn ?? (async () => ({ details: [], failures: [] })),
+    collectDetailsFn: options.collectDetailsFn ?? (async () => ({ details: [], failures: [], stopReason: null })),
   })
   deps.loginTimeoutMs = 80
   return { deps, state: fake.state }
@@ -688,6 +688,8 @@ test('collect.start：采集入库完成、快照 v2 落盘、result 投影 runI
   assert.equal(result.expectedWorkCount, 1)
   assert.equal(result.publishSince, WORK_PUBLISH_SINCE_ISO)
   assert.equal(result.remoteSync, 'ok')
+  assert.equal(collect.detailStopReason, null, '详情完整跑完投影 null（1201）')
+  assert.equal(result.detailStopReason, null)
   // §2.8 ingest 明细：批账本 + 成功/失败作品 id 列表（Q3 验收口径）。
   const ingest = result.ingest as { batchLog: unknown[]; succeededWorkIds: string[]; failedWorkIds: string[] }
   assert.deepEqual(ingest.succeededWorkIds, ['w1'])
@@ -708,6 +710,30 @@ test('collect.start：采集入库完成、快照 v2 落盘、result 投影 runI
   // 采集完成回写 lastCollectedAt。
   const accounts = await readFile(join(root, 'accounts.json'), 'utf8')
   assert.ok(accounts.includes('"lastCollectedAt"'))
+  await rm(root, { recursive: true, force: true })
+})
+
+test('collect.status：详情阶段停止的 detailStopReason 投影（1201）', async () => {
+  const root = await tempRoot()
+  const fake = createFakeWorkbench({ outcomes: ingestOutcomes('run-detail-stop') })
+  const { deps } = await testDeps(root, {
+    workbench: fake.face,
+    probeFn: okProbeFn('acc-1'),
+    collectFn: fakeCollectFn(),
+    collectDetailsFn: async () => ({ details: [], failures: [{ workId: 'w1', error: 'CAPTCHA_DETECTED' }], stopReason: 'CAPTCHA_DETECTED' }),
+  })
+  await mkdir(join(root, 'storage-state'), { recursive: true })
+  await writeFile(join(root, 'storage-state', 'acc-1.json'), '{"cookies":[]}\n', { mode: 0o600 })
+  const handlers = buildRouteHandlers(deps)
+  const payload = await handlers['collect.start']!({ accountId: 'acc-1', idempotencyKey: 'k-detail-stop' }) as Record<string, unknown>
+  await deps.taskRegistry.awaitSettled()
+  const status = await handlers['collect.status']!({ collectId: String(payload.collectId) }) as Record<string, unknown>
+  const collect = status.collect as Record<string, unknown>
+  assert.equal(collect.collectStatus, 'completed', '详情停止不改 run 终态')
+  assert.equal(collect.detailStopReason, 'CAPTCHA_DETECTED')
+  const result = collect.result as Record<string, unknown>
+  assert.equal(result.detailStopReason, 'CAPTCHA_DETECTED')
+  assert.equal(result.remoteSync, 'skipped', '出过验证码的会话不上报 ok')
   await rm(root, { recursive: true, force: true })
 })
 

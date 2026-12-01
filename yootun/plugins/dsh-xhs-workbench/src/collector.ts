@@ -14,6 +14,7 @@
  * @module
  */
 import { DEFAULT_BROWSER_CLOSE_TIMEOUT_MS, DEFAULT_LAUNCH_TIMEOUT_MS, browserCloseTimeoutMessage, closeContext, launchChrome, launchWithTimeout, type ChromeFactory } from './chrome.ts'
+import { safeCode } from './errors.ts'
 import {
   ANALYZE_PAGE_SIZE, filterInRange, mapAnalyzeWork, parseAccountBase, parseAnalyzeListPage, parseAudienceSource,
   parseAudienceSourceDetail, parseFansOverall, parseFansPortrait, parseNoteBase, requireBusinessOk, ParseCollectError,
@@ -677,7 +678,8 @@ export async function collectAccountData(options: {
 // ---- 逐篇作品详情采集（1201 详情采集单）----
 
 /** 单篇详情入库载荷（camelCase 直投 `ingest_detail_batch` 契约；type 字面量保
- * 持与 `IngestDetailItem` 的 Record 索引签名兼容）。 */
+ * 持与 `IngestDetailItem` 的 Record 索引签名兼容）。契约不含 `capturedAt`：
+ * 服务端 `captured_at` 由服务端自己写（1201 §2）。 */
 export type WorkDetailPayload = {
   workId: string
   kpi: NoteKpi
@@ -700,10 +702,13 @@ export interface WorkDetailFailure {
   error: string
 }
 
-/** collectWorkDetailsOn 的结果（details 为成功篇载荷；failures 为失败篇清单）。 */
+/** collectWorkDetailsOn 的结果（details 为成功篇载荷；failures 为失败篇清单；
+ * stopReason = 详情阶段停止原因，null = 完整跑完）。 */
 export interface WorkDetailsCollection {
   details: WorkDetailPayload[]
   failures: WorkDetailFailure[]
+  /** 停止原因（CAPTCHA_DETECTED / SESSION_EXPIRED / safeCode(error)）；null = 完整跑完。 */
+  stopReason: string | null
 }
 
 /** 逐篇详情采集的选项（间隔与等待接缝；signal 贯穿篇间与篇内检查点）。 */
@@ -720,8 +725,8 @@ export interface WorkDetailCollectOptions {
  * 已打开页面上的单篇详情采集（1201 §1）：依次 `note/base` →
  * `note/audience/source` → `note/audience/source/detail`，相邻请求间隔
  * `intervalMs`（间隔后查验证码）。任一接口抛错直接传播（失败归类由
- * {@linkcode collectWorkDetailsOn} 收敛：取消与风控/会话失效整轮中止，其余
- * 记单篇失败）。
+ * {@linkcode collectWorkDetailsOn} 收敛：取消整轮中止，风控/会话失效与其余
+ * 错误停止阶段，单篇失败记缺口继续）。
  * @param page - the creator-center page（签名函数已就绪）.
  * @param noteId - one note id（与 `note_infos[].id` 同一值）.
  * @param options - interval/wait seams + signal.
@@ -761,16 +766,20 @@ export async function collectWorkDetailOn(page: XhsPage, noteId: string, options
 
 /**
  * 逐篇详情采集（1201 §1「详情」阶段）：对列表中的每篇笔记依次三接口，逐篇推进
- * 并发进度；篇间检查 signal（取消 → 既有 collect_aborted 错误，由 runner 收敛为
- * 取消终态）与验证码。单篇失败（CAPTCHA_DETECTED / SESSION_EXPIRED 之外的
- * CollectError）记入 failures 不抛出、继续下一篇——作品批次已完整入库，单篇
- * 详情缺失只记缺口。
+ * 进度；篇间检查 signal（取消 → 既有 collect_aborted 错误，由 runner 收敛为
+ * 取消终态、不建 run）与验证码。失败语义（详情失败不阻断入库）：
+ * - 单篇失败（CAPTCHA_DETECTED / SESSION_EXPIRED 之外的 CollectError）记入
+ *   failures、继续下一篇；
+ * - CAPTCHA_DETECTED / SESSION_EXPIRED：停止阶段（不对验证码页继续硬采），当前
+ *   篇 + 剩余篇目全部记入 failures（reason = 该稳定码），返回 stopReason；
+ * - 其它错误（浏览器链路等非 CollectError）：同样停止，剩余篇目 reason =
+ *   safeCode(error)。
+ * 已采到的 details/failures 照常返回——入库编排正常结算，run 内只剩背靠背写入。
  * @param page - the creator-center page（签名函数已就绪）.
  * @param noteIds - note ids（作品列表行的 work_id）.
  * @param options - interval/wait/progress/signal.
- * @returns the collection（details + failures）.
- * @throws {CollectError} 取消（collect_aborted）、CAPTCHA_DETECTED、
- *   SESSION_EXPIRED 与浏览器链路失败（整轮中止）。
+ * @returns the collection（details + failures + stopReason）.
+ * @throws {CollectError} 取消（collect_aborted；唯一剩余抛错路径）。
  */
 export async function collectWorkDetailsOn(page: XhsPage, noteIds: string[], options: WorkDetailCollectOptions = {}): Promise<WorkDetailsCollection> {
   const intervalMs = options.intervalMs ?? DETAIL_INTERVAL_MS
@@ -782,13 +791,22 @@ export async function collectWorkDetailsOn(page: XhsPage, noteIds: string[], opt
   const total = noteIds.length
   let done = 0
   let index = 0
+  let stopReason: string | null = null
+  /** 停止详情阶段：fromIndex 起的剩余篇目（含正在采的当前篇）全部记缺口。 */
+  const failRest = (fromIndex: number, reason: string): void => {
+    stopReason = reason
+    for (const remaining of noteIds.slice(fromIndex)) failures.push({ workId: remaining, error: reason })
+  }
   for (const noteId of noteIds) {
     // 篇间间隔（首篇除外）：与篇内间隔同口径，间隔后查验证码；篇间是取消的
     // 主检查点（1201 §1「取消在篇间生效」）。
     if (index > 0) {
       if (aborted()) throw new CollectError('COLLECT_FAILED', 'collect_aborted')
       await sleepFn(intervalMs)
-      if (await detectCaptcha(page)) throw new CollectError('CAPTCHA_DETECTED', 'captcha detected')
+      if (await detectCaptcha(page)) {
+        failRest(index, 'CAPTCHA_DETECTED')
+        break
+      }
     }
     index += 1
     try {
@@ -796,12 +814,21 @@ export async function collectWorkDetailsOn(page: XhsPage, noteIds: string[], opt
     } catch (error) {
       // 取消优先于失败归类：篇内检查点/等待窗口中受理的 abort 不伪装成单篇失败。
       if (aborted()) throw new CollectError('COLLECT_FAILED', 'collect_aborted')
-      if (error instanceof CollectError && (error.code === 'CAPTCHA_DETECTED' || error.code === 'SESSION_EXPIRED')) throw error
-      if (error instanceof CollectError) failures.push({ workId: noteId, error: error.code })
-      else throw error
+      if (error instanceof CollectError && (error.code === 'CAPTCHA_DETECTED' || error.code === 'SESSION_EXPIRED')) {
+        failRest(index - 1, error.code)
+        break
+      }
+      if (error instanceof CollectError) {
+        failures.push({ workId: noteId, error: error.code })
+        done += 1
+        options.onProgress?.({ workId: noteId, done, total })
+        continue
+      }
+      failRest(index - 1, safeCode(error))
+      break
     }
     done += 1
     options.onProgress?.({ workId: noteId, done, total })
   }
-  return { details, failures }
+  return { details, failures, stopReason }
 }

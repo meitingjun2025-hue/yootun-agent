@@ -424,6 +424,7 @@ test('collectWorkDetailsOn：逐篇三接口顺序与载荷、进度推进、请
     sleepFn: async ms => { sleeps.push(ms) },
     onProgress: info => { progress.push(info) },
   })
+  assert.equal(result.stopReason, null)
   assert.equal(result.failures.length, 0)
   assert.equal(result.details.length, 2)
   const first = result.details[0]
@@ -453,6 +454,7 @@ test('collectWorkDetailsOn：单篇业务失败记 failures 不抛出、继续�
     '/api/galaxy/creator/datacenter/note/base?note_id=bad': JSON.stringify({ success: true, code: 500, msg: '内部错误' }),
   } })
   const result = await collectWorkDetailsOn(page, ['bad', 'good'], { sleepFn: async () => undefined })
+  assert.equal(result.stopReason, null, '单篇失败不置 stopReason')
   assert.deepEqual(result.failures, [{ workId: 'bad', error: 'COLLECT_FAILED' }])
   assert.deepEqual(result.details.map(detail => detail.workId), ['good'])
 })
@@ -468,9 +470,85 @@ test('collectWorkDetailsOn：取消抛 collect_aborted（不伪装成单篇失�
     error instanceof Error && (error as { code?: string }).code === 'COLLECT_FAILED')
 })
 
-test('collectWorkDetailsOn：间隔后验证码 → 整轮抛 CAPTCHA_DETECTED', async () => {
+test('collectWorkDetailsOn：篇内验证码 → 停止阶段不抛出，当前篇 + 剩余记缺口、已采 details 保留', async () => {
   const { collectWorkDetailsOn } = await import('../src/collector.ts')
-  const { page } = detailPage({ paths: {}, visible: () => true })
-  await assert.rejects(() => collectWorkDetailsOn(page, ['n1'], { sleepFn: async () => undefined }),
-    (error: unknown) => (error as { code?: string }).code === 'CAPTCHA_DETECTED')
+  // 第 2 篇篇内间隔检测点出现验证码（每篇 3 请求：n2 的 base 是第 4 次请求）：
+  // n1 已采到、n2（当前篇）与 n3 全部记缺口。
+  let requestCount = 0
+  const raw = detailPage({ paths: {} })
+  const page: import('../src/session.ts').XhsPage = {
+    ...raw.page,
+    async isVisible(selector) {
+      if (selector.includes('captcha') && requestCount >= 4) return true
+      return false
+    },
+    async evaluate<T>(fn: (arg: string) => T | Promise<T>, arg: string): Promise<T> {
+      requestCount += 1
+      return await raw.page.evaluate(fn, arg)
+    },
+  }
+  const result = await collectWorkDetailsOn(page, ['n1', 'n2', 'n3'], { sleepFn: async () => undefined })
+  assert.equal(result.stopReason, 'CAPTCHA_DETECTED')
+  assert.deepEqual(result.details.map(detail => detail.workId), ['n1'], '已采到的第 1 篇保留')
+  assert.deepEqual(result.failures, [
+    { workId: 'n2', error: 'CAPTCHA_DETECTED' },
+    { workId: 'n3', error: 'CAPTCHA_DETECTED' },
+  ])
+})
+
+test('collectWorkDetailsOn：SESSION_EXPIRED 停止阶段并记缺口（同验证码口径）', async () => {
+  const { collectWorkDetailsOn } = await import('../src/collector.ts')
+  const { page } = detailPage({ paths: {
+    '/api/galaxy/creator/datacenter/note/base?note_id=n2': JSON.stringify({ success: true, code: -1, msg: '登录失效' }),
+  } })
+  const result = await collectWorkDetailsOn(page, ['n1', 'n2', 'n3'], { sleepFn: async () => undefined })
+  assert.equal(result.stopReason, 'SESSION_EXPIRED')
+  assert.deepEqual(result.details.map(detail => detail.workId), ['n1'])
+  assert.deepEqual(result.failures, [
+    { workId: 'n2', error: 'SESSION_EXPIRED' },
+    { workId: 'n3', error: 'SESSION_EXPIRED' },
+  ])
+})
+
+test('collectWorkDetailsOn：非 CollectError（浏览器链路）停止阶段，reason=safeCode', async () => {
+  const { collectWorkDetailsOn } = await import('../src/collector.ts')
+  const { page } = detailPage({})
+  // 第 2 篇 evaluate 抛 playwright 形态错误（非 CollectError）。
+  const patched: import('../src/session.ts').XhsPage = {
+    ...page,
+    async evaluate<T>(fn: (arg: string) => T | Promise<T>, arg: string): Promise<T> {
+      if (arg.includes('note_id=n2')) throw new Error('Target closed')
+      return await page.evaluate(fn, arg)
+    },
+  }
+  const result = await collectWorkDetailsOn(patched, ['n1', 'n2', 'n3'], { sleepFn: async () => undefined })
+  assert.equal(result.stopReason, 'xhs_operation_request_failed', 'safeCode 收敛非 CollectError（域请求失败兜底码）')
+  assert.deepEqual(result.details.map(detail => detail.workId), ['n1'])
+  assert.deepEqual(result.failures, [
+    { workId: 'n2', error: 'xhs_operation_request_failed' },
+    { workId: 'n3', error: 'xhs_operation_request_failed' },
+  ])
+})
+
+test('collectWorkDetailsOn：篇间验证码 → 剩余篇目（含未开始篇）全部记缺口', async () => {
+  const { collectWorkDetailsOn } = await import('../src/collector.ts')
+  // 篇间检测点（第 1 篇采完、第 2 篇未开始，第 3 次请求之后）出现验证码：
+  // n1 保留，n2（未开始）记缺口。
+  let requestCount = 0
+  const raw = detailPage({ paths: {} })
+  const page: import('../src/session.ts').XhsPage = {
+    ...raw.page,
+    async isVisible(selector) {
+      if (selector.includes('captcha') && requestCount >= 3) return true
+      return false
+    },
+    async evaluate<T>(fn: (arg: string) => T | Promise<T>, arg: string): Promise<T> {
+      requestCount += 1
+      return await raw.page.evaluate(fn, arg)
+    },
+  }
+  const result = await collectWorkDetailsOn(page, ['n1', 'n2'], { sleepFn: async () => undefined })
+  assert.equal(result.stopReason, 'CAPTCHA_DETECTED')
+  assert.deepEqual(result.details.map(detail => detail.workId), ['n1'])
+  assert.deepEqual(result.failures, [{ workId: 'n2', error: 'CAPTCHA_DETECTED' }])
 })

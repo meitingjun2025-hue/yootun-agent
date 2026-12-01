@@ -23,6 +23,8 @@ export interface RunRecord {
   status: 'running' | 'completed' | 'partial' | 'failed' | 'cancelled' | 'interrupted'
   /** 采集编排阶段（probing/list/ingest/finishing…，白名单投影）。 */
   phase: string | null
+  /** 详情阶段停止原因（1201：CAPTCHA_DETECTED 等；完整跑完/旧记录缺省 null）。 */
+  detailStopReason?: string | null
   /** 本轮采集范围起点（固定 2026-05-31T16:00:00Z 字面量；空 run 亦声明）。 */
   publishSince: string | null
   startedAt: string
@@ -64,7 +66,7 @@ function parseRunRecord(key: string, value: unknown): RunRecord {
   if (status !== 'running' && status !== 'completed' && status !== 'partial' && status !== 'failed' && status !== 'cancelled' && status !== 'interrupted') {
     throw new XhsError('XHS_RUN_STATE_CORRUPT', `runs.json record "${key}": unknown status ${JSON.stringify(status)}`)
   }
-  for (const field of ['attemptId', 'runId', 'phase', 'publishSince', 'finishedAt', 'error'] as const) {
+  for (const field of ['attemptId', 'runId', 'phase', 'publishSince', 'finishedAt', 'error', 'detailStopReason'] as const) {
     const raw = record[field]
     if (raw !== undefined && raw !== null && typeof raw !== 'string') {
       throw new XhsError('XHS_RUN_STATE_CORRUPT', `runs.json record "${key}": ${field} must be a string or null`)
@@ -80,6 +82,8 @@ function parseRunRecord(key: string, value: unknown): RunRecord {
     runId: typeof record.runId === 'string' && record.runId !== '' ? record.runId : null,
     status,
     phase: typeof record.phase === 'string' && record.phase !== '' ? record.phase : null,
+    // detailStopReason 是 1201 新增可选字段：旧记录缺失容忍为 null。
+    detailStopReason: typeof record.detailStopReason === 'string' && record.detailStopReason !== '' ? record.detailStopReason : null,
     publishSince: typeof record.publishSince === 'string' && record.publishSince !== '' ? record.publishSince : null,
     startedAt: record.startedAt,
     finishedAt: typeof record.finishedAt === 'string' ? record.finishedAt : null,
