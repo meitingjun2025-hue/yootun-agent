@@ -1998,14 +1998,20 @@ button.hbSoftAction {
   cursor: not-allowed;
 }
 
-/* ---- 作品详情弹窗（本单只有核心数据 + 趋势；区块顺序对齐抖音）---- */
+/* ---- 作品详情弹窗（本单只有核心数据 + 趋势；区块顺序对齐抖音）----
+   官方 Modal 默认宽 min(380px, 100%)，此处覆盖为视频号同款 1080 口径；
+   高度封顶在 Modal padding box 内，内容区自身滚动。弹层 portal 到 body，
+   不在 yootun-kit-page 容器内，降列断点用视口媒体查询。 */
 
 .detailDialog {
+  width: min(1080px, 100%);
   min-width: 0;
+  max-height: 100%;
 }
 
 .detailContent {
-  max-width: 720px;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .detailBody {
@@ -2129,6 +2135,24 @@ button.hbSoftAction {
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
+}
+
+/* 弹层随视口收窄降列（宽档 5 列 / ≤879 三列 / ≤639 两列）；≤879 时封面与
+   元信息也堆叠为单列。 */
+@media (max-width: 879px) {
+  .detailGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .metricGrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 639px) {
+  .metricGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 /* ---- 账号总览页（xhs-accounts-overview §2.7；视觉全部官方 token 与 kit 组件，
@@ -2344,10 +2368,6 @@ button.hbSoftAction {
 
 @container yootun-kit-page (max-width: 639px) {
   .summaryGrid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .metricGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
