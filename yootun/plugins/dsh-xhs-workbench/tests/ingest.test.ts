@@ -268,3 +268,173 @@ test('batchSize 越界抛（0 与 51 均拒绝）；abort 后退避不再发起�
   await new Promise(resolve => setTimeout(resolve, 120))
   assert.equal(attempts, attemptsAfterAbort, 'abort 后不再发起下一次重试')
 })
+
+// --- 详情批次入库（1201：ingest_detail_batch）---
+
+/** 详情批次成功应答（出参契约：ingestedWorkCount + failedWorkIds + replayed）。 */
+function detailHandler(failedWorkIds: string[] = []): (name: string, args: Record<string, unknown>) => unknown {
+  return (name, args) => {
+    const runId = typeof args.runId === 'string' ? args.runId : 'run-x'
+    if (name === 'workbench_xhs_collect_run_start') return { run: { run_id: 'run-x', status: 'running' } }
+    if (name === 'workbench_xhs_collect_run_set_list_meta') return { run: { run_id: runId } }
+    if (name === 'workbench_xhs_collect_ingest_batch') {
+      return { run: { run_id: runId }, batch: { batch_no: args.batchNo, status: 'completed', succeeded_work_ids: (args.works as Array<{ work_id: string }>).map(work => work.work_id), failed_work_ids: [] } }
+    }
+    if (name === 'workbench_xhs_collect_ingest_detail_batch') {
+      const details = (args.details ?? []) as Array<{ workId: string }>
+      const batchFailed = details.map(item => item.workId).filter(workId => failedWorkIds.includes(workId))
+      return { ingestedWorkCount: details.length - batchFailed.length, failedWorkIds: batchFailed, replayed: false }
+    }
+    if (name === 'workbench_xhs_collect_run_finish') return { run: { run_id: runId, status: 'completed' }, replayed: false }
+    return {}
+  }
+}
+
+/** 一条详情载荷（workId + 最小 KPI）。 */
+function detailItem(workId: string): { workId: string } & Record<string, unknown> {
+  return { workId, kpi: { impCount: 1, viewCount: 2 } }
+}
+
+test('详情批次：时序 batch×N → detail_batch×M → daily → finish；幂等键 xhs:ingest_detail:{runId}:{n}', async () => {
+  const { workbench, calls } = scriptWorkbench(detailHandler())
+  const client = createIngestClient({ workbench, accountId: 'acc-1', batchSize: 2, retries: 0 })
+  const outcome = await ingestCollectedWorks({
+    client,
+    works: works(1),
+    listComplete: true,
+    expectedWorkCount: 1,
+    publishSince: null,
+    collectDetails: async () => ({ details: [detailItem('w1'), detailItem('w2'), detailItem('w3')], failures: [] }),
+    daily: { accountMetrics: [{ day: '2026-11-28', imp_count: 1 }], fansDaily: [] },
+  })
+  assert.equal(outcome.error, null)
+  const names = calls.map(call => call.name)
+  assert.deepEqual(names, [
+    'workbench_xhs_collect_run_start',
+    'workbench_xhs_collect_run_set_list_meta',
+    'workbench_xhs_collect_ingest_batch',
+    'workbench_xhs_collect_ingest_detail_batch',
+    'workbench_xhs_collect_ingest_detail_batch',
+    'workbench_xhs_collect_ingest_daily',
+    'workbench_xhs_collect_run_finish',
+  ])
+  const detail1 = calls[3]?.args
+  assert.equal(detail1?.idempotencyKey, 'xhs:ingest_detail:run-x:1')
+  assert.equal(detail1?.accountId, 'acc-1')
+  const detail2 = calls[4]?.args
+  assert.equal(detail2?.idempotencyKey, 'xhs:ingest_detail:run-x:2')
+  assert.deepEqual(detail2?.details, [detailItem('w3')], '第三篇落第 2 批')
+  assert.deepEqual(outcome.detailIngest?.succeededWorkIds, ['w1', 'w2', 'w3'])
+  assert.deepEqual(outcome.detailIngest?.failedWorkIds, [])
+  assert.deepEqual(outcome.detailFailures, [])
+  // 详情成功不计入作品 succeededWorkCount（run 终态只看作品批次）。
+  assert.deepEqual(outcome.finish?.run.status, 'completed')
+})
+
+test('详情批次出参：failedWorkIds → 该篇进 failed、其余进 succeeded；replayed 投影', async () => {
+  const { workbench } = scriptWorkbench(detailHandler(['w2']))
+  const client = createIngestClient({ workbench, accountId: 'acc-1', batchSize: 2, retries: 0 })
+  const result = await client.startRun({ newAttempt: true })
+    .then(() => client.ingestDetailAll([detailItem('w1'), detailItem('w2')]))
+  assert.deepEqual(result.succeededWorkIds, ['w1'])
+  assert.deepEqual(result.failedWorkIds, ['w2'])
+  assert.equal(result.replayedAny, false)
+  assert.equal(result.batchLog.length, 1)
+  assert.equal(result.batchLog[0]?.status, 'succeeded')
+})
+
+test('详情批次单批失败记账继续：恒失败两批 → 两批 failed、全部篇进 failedWorkIds', async () => {
+  const { workbench, calls } = scriptWorkbench((name) => {
+    if (name === 'workbench_xhs_collect_run_start') return { run: { run_id: 'run-x', status: 'running' } }
+    if (name === 'workbench_xhs_collect_run_set_list_meta') return { run: { run_id: 'run-x' } }
+    if (name === 'workbench_xhs_collect_ingest_detail_batch') throw new FakeWorkbenchError('VALIDATION_ERROR')
+    return {}
+  })
+  const client = createIngestClient({ workbench, accountId: 'acc-1', batchSize: 1, retries: 0 })
+  const result = await client.startRun({ newAttempt: true })
+    .then(() => client.ingestDetailAll([detailItem('w1'), detailItem('w2')]))
+  // VALIDATION_ERROR 是确定性错误：不重试，两批各失败一次记账继续。
+  assert.equal(calls.filter(call => call.name === 'workbench_xhs_collect_ingest_detail_batch').length, 2)
+  assert.deepEqual(result.failedWorkIds, ['w1', 'w2'])
+  assert.deepEqual(result.succeededWorkIds, [])
+  assert.deepEqual(result.batchLog.map(row => row.status), ['failed', 'failed'])
+  assert.equal(result.batchLog[0]?.error, 'VALIDATION_ERROR')
+})
+
+test('详情批次 RUN_NOT_RUNNING：重建 run 重发 listMeta 后重投', async () => {
+  let runStartCalls = 0
+  let detailCalls = 0
+  const { workbench, calls } = scriptWorkbench((name) => {
+    if (name === 'workbench_xhs_collect_run_start') {
+      runStartCalls += 1
+      return { run: { run_id: `run-${String(runStartCalls)}`, status: 'running' } }
+    }
+    if (name === 'workbench_xhs_collect_run_set_list_meta') return { run: { run_id: 'run-2' } }
+    if (name === 'workbench_xhs_collect_ingest_detail_batch') {
+      detailCalls += 1
+      if (detailCalls === 1) throw new FakeWorkbenchError('RUN_NOT_RUNNING')
+      return { ingestedWorkCount: 1, failedWorkIds: [], replayed: false }
+    }
+    return {}
+  })
+  const client = createIngestClient({ workbench, accountId: 'acc-1', retries: 2 })
+  const result = await client.startRun({ newAttempt: true })
+    .then(() => client.publishListMeta({ expectedWorkCount: 1, listComplete: true }))
+    .then(() => client.ingestDetailAll([detailItem('w1')]))
+  assert.ok(runStartCalls >= 2, 'RUN_NOT_RUNNING 触发重建 run')
+  assert.ok(calls.filter(call => call.name === 'workbench_xhs_collect_run_set_list_meta').length >= 2, '重建后重发 listMeta')
+  assert.deepEqual(result.succeededWorkIds, ['w1'])
+})
+
+test('详情阶段取消：collectDetails 抛 ingest_aborted → 编排抛出不结算', async () => {
+  const controller = new AbortController()
+  const { workbench, calls } = scriptWorkbench((name) => {
+    if (name === 'workbench_xhs_collect_run_start') return { run: { run_id: 'run-x', status: 'running' } }
+    if (name === 'workbench_xhs_collect_run_set_list_meta') return { run: { run_id: 'run-x' } }
+    return {}
+  })
+  const client = createIngestClient({ workbench, accountId: 'acc-1', retries: 0, signal: controller.signal })
+  await assert.rejects(() => ingestCollectedWorks({
+    client,
+    works: works(1),
+    listComplete: true,
+    expectedWorkCount: 1,
+    publishSince: null,
+    collectDetails: async () => {
+      controller.abort()
+      throw new Error('ingest_aborted')
+    },
+    daily: { accountMetrics: [], fansDaily: [] },
+  }), (error: unknown) => error instanceof Error && error.message === 'ingest_aborted')
+  assert.ok(!calls.some(call => call.name === 'workbench_xhs_collect_ingest_daily'), '取消后不进 daily')
+  assert.ok(!calls.some(call => call.name === 'workbench_xhs_collect_run_finish'), '取消后不结算')
+})
+
+test('详情钩子缺省与空详情：不调 ingest_detail_batch、detailIngest 为空投影', async () => {
+  const { workbench, calls } = scriptWorkbench(successHandler())
+  const client = createIngestClient({ workbench, accountId: 'acc-1', retries: 0 })
+  const noHook = await ingestCollectedWorks({
+    client,
+    works: works(1),
+    listComplete: true,
+    expectedWorkCount: 1,
+    publishSince: null,
+    daily: { accountMetrics: [], fansDaily: [] },
+  })
+  assert.ok(!calls.some(call => call.name === 'workbench_xhs_collect_ingest_detail_batch'), '钩子缺省不调详情批次')
+  assert.deepEqual(noHook.detailIngest, { batchLog: [], succeededWorkIds: [], failedWorkIds: [], replayedAny: false })
+  assert.deepEqual(noHook.detailFailures, [])
+  const { workbench: wb2, calls: calls2 } = scriptWorkbench(successHandler())
+  const client2 = createIngestClient({ workbench: wb2, accountId: 'acc-1', retries: 0 })
+  const empty = await ingestCollectedWorks({
+    client: client2,
+    works: works(1),
+    listComplete: true,
+    expectedWorkCount: 1,
+    publishSince: null,
+    collectDetails: async () => ({ details: [], failures: [{ workId: 'w1', error: 'COLLECT_FAILED' }] }),
+    daily: { accountMetrics: [], fansDaily: [] },
+  })
+  assert.ok(!calls2.some(call => call.name === 'workbench_xhs_collect_ingest_detail_batch'), '空详情不发批次')
+  assert.deepEqual(empty.detailFailures, [{ workId: 'w1', error: 'COLLECT_FAILED' }], '采集侧失败清单独立透出')
+})

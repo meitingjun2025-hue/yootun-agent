@@ -122,6 +122,9 @@ export interface CollectRun {
   status: 'running' | 'completed' | 'partial' | 'failed' | 'cancelled'
   pagesDone: number
   notesTotal: number
+  /** 详情阶段进度（1201：detail 事件推进；阶段未进入为 0）。 */
+  detailDone: number
+  detailTotal: number
   truncated: boolean
   error: string | null
   /** 编排终态投影（runner.CollectResult；2.8 result 字段来源）。 */
@@ -160,6 +163,8 @@ export interface XhsHostDeps {
   probeFn: typeof probeSession | undefined
   /** 数据中心采集接缝（缺省 collectAccountDataOn；测试注入固定成果/抛错）。 */
   collectFn: RunnerDeps['collectFn'] | undefined
+  /** 逐篇详情采集接缝（缺省 collectWorkDetailsOn；测试注入固定成果/抛错）。 */
+  collectDetailsFn: RunnerDeps['collectDetailsFn'] | undefined
   /** 任务登记表：登录/采集/probe/晚 factory 清理等后台 promise 统一登记，dispose 等待。 */
   taskRegistry: TaskRegistry
   /** dispose 开始后 route handler 稳定拒绝新 action（稳定码 plugin_disposing）。 */
@@ -220,7 +225,7 @@ function startCollectRun(deps: XhsHostDeps, input: {
   const collectId = `col-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
   let settleDone!: (result: CollectResult | null) => void
   const done = new Promise<CollectResult | null>(resolve => { settleDone = resolve })
-  const run: CollectRun = { collectId, accountId, status: 'running', pagesDone: 0, notesTotal: 0, truncated: false, error: null, result: null, release, done }
+  const run: CollectRun = { collectId, accountId, status: 'running', pagesDone: 0, notesTotal: 0, detailDone: 0, detailTotal: 0, truncated: false, error: null, result: null, release, done }
   deps.collectRuns.set(collectId, run)
   deps.collectIdempotency.set(input.idempotencyKey, collectId)
   // 2.1 按账号查询的最近 run 索引（同一账号新 run 覆盖旧索引）。
@@ -242,11 +247,16 @@ function startCollectRun(deps: XhsHostDeps, input: {
     taskRegistry: deps.taskRegistry,
     onProgress: event => {
       if (deps.collectRuns.get(collectId) !== run) return
-      // 进度投影：list_done / collected 事件推进 pagesDone / notesTotal。
+      // 进度投影：list_done / collected 事件推进 pagesDone / notesTotal；detail_done
+      // 事件推进详情阶段进度（1201）。
       const pages = Number(event.pagesDone)
       const works = Number(event.worksTotal ?? event.expectedWorkCount)
       if (Number.isFinite(pages)) run.pagesDone = pages
       if (Number.isFinite(works)) run.notesTotal = works
+      const detailDone = Number(event.detailDone)
+      const detailTotal = Number(event.detailTotal)
+      if (Number.isFinite(detailDone)) run.detailDone = detailDone
+      if (Number.isFinite(detailTotal)) run.detailTotal = detailTotal
     },
   }).then(result => {
     // 迟到成功不覆盖取消终态（终局检查点之后的极小窗口内 abort 已受理）：
@@ -343,6 +353,8 @@ export function createXhsHostDeps(options: {
   chromeFactory?: ChromeFactory
   probeFn?: typeof probeSession
   collectFn?: RunnerDeps['collectFn']
+  /** 逐篇详情采集接缝（缺省 collectWorkDetailsOn；测试注入固定成果/抛错）。 */
+  collectDetailsFn?: RunnerDeps['collectDetailsFn']
   taskRegistry?: TaskRegistry
   disposeBudgetMs?: number
   browserCloseTimeoutMs?: number
@@ -397,6 +409,7 @@ export function createXhsHostDeps(options: {
     chromeFactory: options.chromeFactory ?? launchChrome,
     probeFn: options.probeFn,
     collectFn: options.collectFn,
+    collectDetailsFn: options.collectDetailsFn,
     taskRegistry: options.taskRegistry ?? createTaskRegistry(),
     locks: createProfileLocks(),
     disposing: false,
@@ -433,6 +446,7 @@ function runnerDepsOf(deps: XhsHostDeps): RunnerDeps {
     chromeFactory: deps.chromeFactory,
     ...(deps.probeFn !== undefined ? { probeFn: deps.probeFn } : {}),
     ...(deps.collectFn !== undefined ? { collectFn: deps.collectFn } : {}),
+    ...(deps.collectDetailsFn !== undefined ? { collectDetailsFn: deps.collectDetailsFn } : {}),
     logger: { warn: (message: string) => { deps.logger.warn(message) } },
   }
 }
@@ -481,6 +495,8 @@ function projectCollect(run: CollectRun): Record<string, unknown> {
     collectStatus: run.status,
     pagesDone: run.pagesDone,
     notesTotal: run.notesTotal,
+    detailDone: run.detailDone,
+    detailTotal: run.detailTotal,
     truncated: run.truncated,
     error: run.error,
     result: run.result === null ? null : projectResult(run.result),

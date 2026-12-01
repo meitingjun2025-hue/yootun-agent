@@ -12,8 +12,8 @@ import { safeCode, XhsError } from './errors.ts'
 import { accountSaveIdempotencyKey, sessionIdempotencyKey } from './idempotency.ts'
 import { createIngestClient, ingestCollectedWorks, type IngestEvent } from './ingest.ts'
 import {
-  CollectError, collectAccountDataOn, NOTE_MANAGER_URL, OPEN_TIMEOUT_MS, SessionExpiredError,
-  SIGN_WAIT_TIMEOUT_MS, type CollectedAccountData, type PartialAccountData,
+  CollectError, collectAccountDataOn, collectWorkDetailsOn, NOTE_MANAGER_URL, OPEN_TIMEOUT_MS, SessionExpiredError,
+  SIGN_WAIT_TIMEOUT_MS, type CollectedAccountData, type PartialAccountData, type WorkDetailsCollection,
 } from './collector.ts'
 import { WORK_PUBLISH_SINCE_ISO } from './parse.ts'
 import { getAccount, hasStorageState, nextSessionSeqWithFloor, paths, readAccounts, saveSnapshot, stateRoot, updateAccount } from './state.ts'
@@ -58,6 +58,11 @@ export interface RunnerDeps {
     onProgress?: ((info: { phase: string; detail?: Record<string, unknown> }) => void) | null
     signal?: AbortSignal | undefined
   }) => Promise<CollectedAccountData>) | undefined
+  /** 逐篇详情采集接缝（缺省 collectWorkDetailsOn；测试注入固定成果/抛错）。 */
+  collectDetailsFn?: ((page: XhsPage, noteIds: string[], options: {
+    onProgress?: ((info: { workId: string; done: number; total: number }) => void) | null
+    signal?: AbortSignal | undefined
+  }) => Promise<WorkDetailsCollection>) | undefined
   maxPages?: number
   logger?: { warn(message: string): void } | undefined
   /** context.close 的等待预算毫秒（Config.browserCloseTimeoutMs 透传）。 */
@@ -205,8 +210,16 @@ export interface CollectResult {
   missingPublishTimeCount?: number
   succeededWorkCount?: number
   failedWorkCount?: number
-  /** 分批入库明细（§2.8：批账本 + 成功/失败作品 id 列表，Q3 验收口径）。 */
-  ingest?: { batchLog: { batchNo: number; status: string; error: string | null }[]; succeededWorkIds: string[]; failedWorkIds: string[] }
+  /** 分批入库明细（§2.8：批账本 + 成功/失败作品 id 列表，Q3 验收口径；详情两键随 1201 详情阶段）。 */
+  ingest?: {
+    batchLog: { batchNo: number; status: string; error: string | null }[]
+    succeededWorkIds: string[]
+    failedWorkIds: string[]
+    /** 详情批次入库成功的 workId（1201：单篇详情成功清单）。 */
+    detailSucceededWorkIds: string[]
+    /** 详情采集与入库失败的 workId 并集（去重；缺失不影响 run 终态）。 */
+    detailFailedWorkIds: string[]
+  }
   dailyAccepted?: { accountMetrics: number; fansDaily: number; fansProfile: number }
   remoteSync?: 'ok' | 'failed' | 'skipped'
   /** 快照 v2 落盘路径（仅成功路径携带；响应投影不含本地路径，白名单字段）。 */
@@ -398,7 +411,11 @@ export async function runCollect(deps: RunnerDeps, options: RunOptions): Promise
     })
 
     // 5) 入库编排（batch 失败记缺口不阻断；list_meta 失败返回 ingest_failed）。
+    //    详情阶段挂 collectDetails 钩子：作品批次入库后逐篇采集并入详情批次
+    //    （1201 时序 ingest_batch×N → 详情 → ingest_detail_batch×M）。
     emit({ phase: 'ingesting' })
+    // page 的非空收窄不进闭包：钩子构造处先快照（钩子只在步骤 3 打开页面后执行）。
+    const detailPage: XhsPage = page
     const client = createIngestClient({
       workbench: { callTool: async (tool, args, callSignal) => deps.callTool(tool, args, callSignal) },
       accountId,
@@ -413,6 +430,15 @@ export async function runCollect(deps: RunnerDeps, options: RunOptions): Promise
         listComplete: !collected.truncated,
         expectedWorkCount: collected.works.length,
         publishSince: WORK_PUBLISH_SINCE_REPORT,
+        collectDetails: async () => {
+          emit({ phase: 'detail', detailTotal: collected.works.length })
+          const details = await (deps.collectDetailsFn ?? collectWorkDetailsOn)(detailPage, collected.works.map(work => work.work_id), {
+            onProgress: info => emit({ phase: 'detail_done', detailDone: info.done, detailTotal: info.total }),
+            signal,
+          })
+          emit({ phase: 'detail_collected', detailDone: details.details.length, detailFailed: details.failures.length })
+          return details
+        },
         daily: {
           accountMetrics: collected.accountMetrics,
           fansDaily: collected.fansDaily,
@@ -460,6 +486,10 @@ export async function runCollect(deps: RunnerDeps, options: RunOptions): Promise
 
     const finishRun = (ingestOutcome.finish?.run ?? {}) as Record<string, unknown>
     const runStatus = normalizeRemoteRunStatus(typeof finishRun.status === 'string' ? finishRun.status : null)
+    // 详情失败清单 = 采集侧单篇失败 ∪ 详情批次入库失败（去重保序；单篇失败不
+    // 改变 run 终态——作品数据已完整）。
+    const detailFailed = new Set(ingestOutcome.detailFailures.map(failure => failure.workId))
+    const detailFailedWorkIds = [...detailFailed, ...(ingestOutcome.detailIngest?.failedWorkIds ?? []).filter(workId => !detailFailed.has(workId))]
     const result: CollectResult = {
       status: 'ready',
       runId: ingestOutcome.runId,
@@ -476,6 +506,8 @@ export async function runCollect(deps: RunnerDeps, options: RunOptions): Promise
         batchLog: ingestOutcome.ingest?.batchLog ?? [],
         succeededWorkIds: ingestOutcome.ingest?.succeededWorkIds ?? [],
         failedWorkIds: ingestOutcome.ingest?.failedWorkIds ?? [],
+        detailSucceededWorkIds: ingestOutcome.detailIngest?.succeededWorkIds ?? [],
+        detailFailedWorkIds,
       },
       dailyAccepted: ingestOutcome.dailyAccepted,
       remoteSync: okReport.reported ? 'ok' : okReport.skipped !== null ? 'skipped' : 'failed',
@@ -609,6 +641,8 @@ export function progressFromEvent(event: Record<string, unknown>): Record<string
       return { phase: 'list_done', pagesDone: event.pagesDone, worksTotal: event.worksTotal }
     case 'batch_done':
       return { phase: 'batch_done', batchNo: event.batchNo, totalBatches: event.totalBatches, succeeded: event.succeeded, failed: event.failed }
+    case 'detail_done':
+      return { phase: 'detail_done', detailDone: event.detailDone, detailTotal: event.detailTotal }
     case 'daily_ingested':
       return { phase: 'daily_ingested', dailyAccepted: event.dailyAccepted }
     case 'collected':
@@ -640,6 +674,8 @@ export function projectResult(result: CollectResult): Record<string, unknown> {
       batchLog: result.ingest?.batchLog ?? [],
       succeededWorkIds: result.ingest?.succeededWorkIds ?? [],
       failedWorkIds: result.ingest?.failedWorkIds ?? [],
+      detailSucceededWorkIds: result.ingest?.detailSucceededWorkIds ?? [],
+      detailFailedWorkIds: result.ingest?.detailFailedWorkIds ?? [],
     },
     dailyAccepted: result.dailyAccepted ?? { accountMetrics: 0, fansDaily: 0, fansProfile: 0 },
     remoteSync: result.remoteSync ?? null,

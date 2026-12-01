@@ -12,10 +12,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createProfileLocks } from '@yootun/dsh-workbench-host-kit'
-import { CollectError, SessionExpiredError, type CollectedAccountData } from '../src/collector.ts'
+import { CollectError, SessionExpiredError, type CollectedAccountData, type WorkDetailsCollection } from '../src/collector.ts'
 import type { IngestWorkbench } from '../src/ingest.ts'
 import { WORK_PUBLISH_SINCE_ISO } from '../src/parse.ts'
-import { checkCollectionReadiness, collectOutcomeStatus, finishExpiredSession, projectResult, runCollect, type RunnerDeps } from '../src/runner.ts'
+import { checkCollectionReadiness, collectOutcomeStatus, finishExpiredSession, progressFromEvent, projectResult, runCollect, type RunnerDeps } from '../src/runner.ts'
 import { readRuns } from '../src/runs.ts'
 import { getAccount, writeAccounts } from '../src/state.ts'
 import { createFakeChrome, FakeWorkbenchError } from './fakes.ts'
@@ -91,6 +91,8 @@ function collectOf(data: Partial<CollectedAccountData> = {}): NonNullable<Runner
 function runnerDeps(root: string, workbench: IngestWorkbench, options: {
   probeFn?: RunnerDeps['probeFn']
   collectFn?: RunnerDeps['collectFn']
+  /** 逐篇详情采集接缝（缺省空成果：详情阶段零请求零等待，按用例显式注入）。 */
+  collectDetailsFn?: RunnerDeps['collectDetailsFn']
 } = {}): RunnerDeps {
   return {
     callTool: async (tool, args, signal) => workbench.callTool(tool, args, signal),
@@ -99,6 +101,8 @@ function runnerDeps(root: string, workbench: IngestWorkbench, options: {
     chromeFactory: createFakeChrome().factory,
     probeFn: options.probeFn ?? okProbe,
     collectFn: options.collectFn ?? collectOf(),
+    // 详情阶段缺省空成果（1201）：无详情可采 → 无 ingest_detail_batch 调用。
+    collectDetailsFn: options.collectDetailsFn ?? (async () => ({ details: [], failures: [] })),
     logger: { warn: () => undefined },
   }
 }
@@ -304,4 +308,116 @@ test('projectResult：白名单投影（无 snapshotPath；本地路径不进响
   assert.equal((projected as Record<string, unknown>).runId, 'run-x')
   assert.equal((projected as Record<string, unknown>).remoteSync, null)
   assert.ok(!JSON.stringify(projected).includes('/home/user'), '本地路径不进投影')
+})
+
+// --- 详情阶段（1201：进度、批次入库、单篇失败不改终态、取消）---
+
+/** 详情批次成功应答（挂进 successIngest 的脚本）。 */
+function withDetailIngest(failedWorkIds: string[] = []): (name: string, args: Record<string, unknown>) => unknown {
+  return (name, args) => {
+    if (name === 'workbench_xhs_collect_ingest_detail_batch') {
+      const details = (args.details ?? []) as Array<{ workId: string }>
+      const batchFailed = details.map(item => item.workId).filter(workId => failedWorkIds.includes(workId))
+      return { ingestedWorkCount: details.length - batchFailed.length, failedWorkIds: batchFailed, replayed: false }
+    }
+    return successIngest(name, args)
+  }
+}
+
+/** 固定详情采集接缝（details + failures；推进与真实现同形状的逐篇进度）。 */
+function detailsOf(collection: Partial<WorkDetailsCollection> = {}): NonNullable<RunnerDeps['collectDetailsFn']> {
+  return async (_page, _noteIds, options) => {
+    const rows: WorkDetailsCollection = {
+      details: [{
+        workId: 'w1',
+        kpi: { impCount: 10, viewCount: 5, interactionCount: 3 },
+        fans: {},
+        viewDaily: [{ day: '2026-11-01', viewCount: 2 }],
+        audience: { viewSource: [], gender: null, age: null, city: null, interest: null, sourceUpdatedAt: null },
+        capturedAt: '2026-12-01T00:00:00.000Z',
+      }],
+      failures: [],
+      ...collection,
+    }
+    for (const detail of rows.details) {
+      options.onProgress?.({ workId: detail.workId, done: rows.details.indexOf(detail) + 1, total: rows.details.length + rows.failures.length })
+    }
+    return rows
+  }
+}
+
+test('详情阶段：时序 ingest_batch → ingest_detail_batch → daily；进度事件与 result 投影', async () => {
+  const root = await readyRoot()
+  const { workbench, calls } = scriptWorkbench(withDetailIngest())
+  const events: Record<string, unknown>[] = []
+  try {
+    const result = await runCollect(runnerDeps(root, workbench, { collectDetailsFn: detailsOf() }), {
+      accountId: 'acc-1',
+      root,
+      onProgress: event => { events.push(event) },
+    })
+    assert.equal(result.status, 'ready')
+    assert.equal(result.runStatus, 'completed', '单篇详情成功不改 run 终态')
+    // 时序：详情批次在作品批次与 daily 之间。
+    const names = calls.map(call => call.name)
+    const batchAt = names.indexOf('workbench_xhs_collect_ingest_batch')
+    const detailAt = names.indexOf('workbench_xhs_collect_ingest_detail_batch')
+    const dailyAt = names.indexOf('workbench_xhs_collect_ingest_daily')
+    assert.ok(batchAt >= 0 && detailAt > batchAt && dailyAt > detailAt, 'ingest_batch → detail_batch → daily')
+    const detailCall = calls.find(call => call.name === 'workbench_xhs_collect_ingest_detail_batch')
+    assert.equal(detailCall?.args.runId, 'run-x')
+    assert.deepEqual((detailCall?.args.details as Array<{ workId: string }>)[0]?.workId, 'w1')
+    assert.deepEqual(detailCall?.args.idempotencyKey, 'xhs:ingest_detail:run-x:1')
+    // 进度事件：detail 总量与逐篇推进（runs.json 的 progress 投影同形状）。
+    assert.deepEqual(progressFromEvent({ phase: 'detail_done', detailDone: 1, detailTotal: 1 }), { phase: 'detail_done', detailDone: 1, detailTotal: 1 })
+    assert.ok(events.some(event => event.phase === 'detail'), '详情阶段起始事件带 detailTotal')
+    assert.ok(events.some(event => event.phase === 'detail_done' && event.detailDone === 1), '逐篇完成事件')
+    // result 投影：详情成功清单独立于作品清单。
+    assert.deepEqual(result.ingest?.detailSucceededWorkIds, ['w1'])
+    assert.deepEqual(result.ingest?.detailFailedWorkIds, [])
+    assert.deepEqual(result.ingest?.succeededWorkIds, ['w1'], '作品清单不受详情影响')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('详情单篇失败不改 run 终态：采集侧失败与批次失败并集进 detailFailedWorkIds', async () => {
+  const root = await readyRoot()
+  const { workbench } = scriptWorkbench(withDetailIngest(['w1']))
+  try {
+    const result = await runCollect(runnerDeps(root, workbench, {
+      collectDetailsFn: detailsOf({ failures: [{ workId: 'w2', error: 'COLLECT_FAILED' }] }),
+    }), { accountId: 'acc-1', root })
+    assert.equal(result.status, 'ready')
+    assert.equal(result.runStatus, 'completed', '单篇失败不改变 run 终态（作品数据已完整）')
+    assert.deepEqual(result.ingest?.detailSucceededWorkIds, [])
+    // 采集侧 w2（去重保序在前）∪ 批次侧 w1。
+    assert.deepEqual(result.ingest?.detailFailedWorkIds, ['w2', 'w1'])
+    const runs = await readRuns(root)
+    assert.equal(Object.values(runs)[0]?.status, 'completed')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('详情阶段取消：collectDetailsFn 抛错且 signal 已 abort → cancelled 终态', async () => {
+  const root = await readyRoot()
+  const controller = new AbortController()
+  const { workbench } = scriptWorkbench(withDetailIngest())
+  try {
+    const result = await runCollect(runnerDeps(root, workbench, {
+      // 模拟 collectWorkDetailsOn 的篇间取消检查点：abort 受理后抛既有取消错误。
+      collectDetailsFn: async () => {
+        controller.abort()
+        throw new CollectError('COLLECT_FAILED', 'collect_aborted')
+      },
+    }), { accountId: 'acc-1', root, signal: controller.signal })
+    assert.equal(result.status, 'collect_failed')
+    assert.equal(result.reason, 'collect_cancelled')
+    const runs = await readRuns(root)
+    assert.equal(Object.values(runs)[0]?.status, 'cancelled')
+    assert.equal(Object.values(runs)[0]?.error, 'collect_cancelled')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

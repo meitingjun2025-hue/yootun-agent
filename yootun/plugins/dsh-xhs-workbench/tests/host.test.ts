@@ -99,6 +99,8 @@ async function testDeps(root: string, options: {
   workbench?: ReturnType<typeof createFakeWorkbench>['face']
   probeFn?: import('../src/runner.ts').RunnerDeps['probeFn']
   collectFn?: import('../src/runner.ts').RunnerDeps['collectFn']
+  /** 逐篇详情采集接缝（缺省空成果：详情阶段零请求零等待，按用例显式注入）。 */
+  collectDetailsFn?: import('../src/runner.ts').RunnerDeps['collectDetailsFn']
 } = {}): Promise<{ deps: XhsHostDeps; state: import('./fakes.ts').FakeCreatorState }> {
   const fake = createFakeChrome()
   const deps = createXhsHostDeps({
@@ -109,6 +111,9 @@ async function testDeps(root: string, options: {
     chromeFactory: options.factory === undefined ? fake.factory : options.factory(fake.state),
     ...(options.probeFn !== undefined ? { probeFn: options.probeFn } : {}),
     ...(options.collectFn !== undefined ? { collectFn: options.collectFn } : {}),
+    // 详情阶段缺省空成果（1201）：无详情可采 → 无 ingest_detail_batch 调用，
+    // 既有用例的应答脚本与断言不受影响。
+    collectDetailsFn: options.collectDetailsFn ?? (async () => ({ details: [], failures: [] })),
   })
   deps.loginTimeoutMs = 80
   return { deps, state: fake.state }

@@ -12,7 +12,7 @@
  */
 import {
   attemptUuid, heartbeatIdempotencyKey, ingestBatchIdempotencyKey, ingestDailyIdempotencyKey,
-  listMetaIdempotencyKey, runFinishIdempotencyKey, runStartIdempotencyKey,
+  ingestDetailBatchIdempotencyKey, listMetaIdempotencyKey, runFinishIdempotencyKey, runStartIdempotencyKey,
 } from './idempotency.ts'
 import { safeCode } from './errors.ts'
 import { resolveClientStatus } from './parse.ts'
@@ -83,6 +83,11 @@ export interface DailyPayload {
   fansProfile?: unknown
 }
 
+/** 单篇详情入库载荷（camelCase 直投 `ingest_detail_batch`；collector.WorkDetailPayload 的结构子集）。 */
+export interface IngestDetailItem extends Record<string, unknown> {
+  workId: string
+}
+
 /** ingest_daily 结果（三段计数投影；fansProfileWritten 投影 0/1）。 */
 export interface DailyAccepted {
   accountMetrics: number
@@ -99,6 +104,7 @@ export interface IngestClient {
   publishListMeta(meta: { expectedWorkCount: number; listComplete: boolean; publishSince?: string | undefined }): Promise<void>
   heartbeat(): Promise<void>
   ingestAll(works: Record<string, unknown>[], options?: { observedCount?: number }): Promise<IngestBatchResult>
+  ingestDetailAll(details: IngestDetailItem[]): Promise<IngestBatchResult>
   ingestDaily(daily: DailyPayload): Promise<{ replayed: boolean; accepted: DailyAccepted }>
   finish(options: { clientStatus: string; clientCounts?: { expectedWorkCount: number; succeededWorkCount: number; failedWorkCount: number } | null }): Promise<{ run: Record<string, unknown>; replayed: boolean }>
 }
@@ -283,6 +289,59 @@ export function createIngestClient(options: {
       return { batchLog, succeededWorkIds, failedWorkIds, replayedAny }
     },
 
+    async ingestDetailAll(details) {
+      if (runId === null) throw new Error('run_not_started')
+      const batchLog: IngestBatchResult['batchLog'] = []
+      const succeededWorkIds: string[] = []
+      const failedWorkIds: string[] = []
+      let replayedAny = false
+      const totalBatches = Math.max(1, Math.ceil(details.length / batchSize))
+      for (let offset = 0, batchNo = 1; offset < details.length; offset += batchSize, batchNo += 1) {
+        if (batchNo > MAX_BATCH_NO) throw new Error('batch_no_out_of_range')
+        const slice = details.slice(offset, offset + batchSize)
+        if (slice.length === 0) break
+        if (aborted()) throw new Error('ingest_aborted')
+        const attempt = async (): Promise<void> => {
+          const outcome = await options.workbench.callTool('workbench_xhs_collect_ingest_detail_batch', {
+            runId,
+            accountId,
+            batchNo,
+            details: slice,
+            idempotencyKey: ingestDetailBatchIdempotencyKey(runId ?? '', batchNo),
+          }, signal)
+          // 出参契约（1201 §2）：{ ingestedWorkCount, failedWorkIds, replayed }；
+          // succeeded 由本批 workId 减 failedWorkIds 收敛（服务端不下发成功清单）。
+          const payload = payloadOf(outcome)
+          const failed = Array.isArray(payload.failedWorkIds) ? payload.failedWorkIds.map(String) : []
+          const failedSet = new Set(failed)
+          const succeeded = slice.map(item => String(item.workId)).filter(workId => !failedSet.has(workId))
+          succeededWorkIds.push(...succeeded)
+          failedWorkIds.push(...failed)
+          if (payload.replayed === true) replayedAny = true
+          batchLog.push({ batchNo, status: 'succeeded', error: null })
+          emit({ phase: 'detail_batch_done', batchNo, totalBatches, succeeded: succeededWorkIds.length, failed: failedWorkIds.length })
+        }
+        try {
+          await withRetry(attempt, {
+            onRecover: async () => {
+              // 与作品批次同构：先快照再重建（startRun 清 listMeta；重建后的新
+              // run 必须重发列表元信息才能继续入库）。
+              const pendingMeta = listMeta
+              await client.startRun({ newAttempt: true })
+              if (pendingMeta !== null) await client.publishListMeta(pendingMeta)
+              emit({ phase: 'run_recovered', runId })
+            },
+          })
+        } catch (error) {
+          // 单批最终失败：失败篇记账后继续后续批（详情批次失败不改 run 终态）。
+          batchLog.push({ batchNo, status: 'failed', error: safeCode(error) })
+          failedWorkIds.push(...slice.map(item => String(item.workId)))
+          emit({ phase: 'detail_batch_failed', batchNo, reason: safeCode(error) })
+        }
+      }
+      return { batchLog, succeededWorkIds, failedWorkIds, replayedAny }
+    },
+
     async ingestDaily(daily) {
       if (runId === null) throw new Error('run_not_started')
       const hasProfile = daily.fansProfile !== undefined && daily.fansProfile !== null && typeof daily.fansProfile === 'object'
@@ -331,6 +390,12 @@ export interface IngestDeps {
   expectedWorkCount: number
   publishSince: string | null
   daily: DailyPayload
+  /**
+   * 作品批次入库后、详情批次入库前的详情采集钩子（1201 时序
+   * ingest_batch×N → 详情采集 → ingest_detail_batch×M）：返回成功篇载荷与
+   * 失败篇清单；取消（ingest_aborted 语义的 signal 抛错）原样传播由调用方收敛。
+   */
+  collectDetails?: (() => Promise<{ details: IngestDetailItem[]; failures: Array<{ workId: string; error: string }> }>) | undefined
   newAttempt?: boolean
   onProgress?: ((event: IngestEvent) => void) | undefined
   signal?: AbortSignal | undefined
@@ -345,18 +410,25 @@ export interface WorkPayloadLike extends Record<string, unknown> {
 export interface IngestOutcome {
   runId: string | null
   ingest: IngestBatchResult | null
+  /** 详情批次入库结果（钩子缺省或详情空时为空投影，非 null）。 */
+  detailIngest: IngestBatchResult | null
+  /** 详情采集阶段的单篇失败清单（采集侧记缺口）。 */
+  detailFailures: Array<{ workId: string; error: string }>
   finish: { run: Record<string, unknown>; replayed: boolean } | null
   dailyAccepted: DailyAccepted
   error: string | null
 }
 
 /**
- * 总入库编排：startRun → list_meta（失败即返回不进入结算）→ 分批 → daily
- * （失败/空三段只记事件）→ finish。signal 中止抛错由调用方按取消收尾。
+ * 总入库编排：startRun → list_meta（失败即返回不进入结算）→ 分批 → 详情采集 +
+ * 详情批次（collectDetails 钩子；采集侧单篇失败记清单不阻塞）→ daily（失败/
+ * 空三段只记事件）→ finish。详情阶段的取消/风控/会话失效抛错由调用方按整轮
+ * 中止收尾（作品批次结果已在账本，run 终态照实收敛）。
  */
 export async function ingestCollectedWorks(deps: IngestDeps): Promise<IngestOutcome> {
   const client = deps.client
   client.setProgress(deps.onProgress)
+  const emptyDetailIngest: IngestBatchResult = { batchLog: [], succeededWorkIds: [], failedWorkIds: [], replayedAny: false }
   const started = await client.startRun({ newAttempt: deps.newAttempt ?? true })
   try {
     await client.publishListMeta({
@@ -367,11 +439,22 @@ export async function ingestCollectedWorks(deps: IngestDeps): Promise<IngestOutc
   } catch (error) {
     // list_meta 失败不得进入结算（服务端 RUN_LIST_META_REQUIRED 会拒绝）。
     emitSafe(deps.onProgress, { phase: 'list_meta_failed', error: safeCode(error) })
-    return { runId: started.runId, ingest: null, finish: null, dailyAccepted: { accountMetrics: 0, fansDaily: 0, fansProfile: 0 }, error: 'list_meta_failed' }
+    return { runId: started.runId, ingest: null, detailIngest: null, detailFailures: [], finish: null, dailyAccepted: { accountMetrics: 0, fansDaily: 0, fansProfile: 0 }, error: 'list_meta_failed' }
   }
   const ingest = deps.works.length > 0
     ? await client.ingestAll(deps.works, { observedCount: deps.expectedWorkCount })
     : { batchLog: [], succeededWorkIds: [], failedWorkIds: [], replayedAny: false }
+  // 详情阶段（1201 时序）：作品批次账本落定后采集逐篇详情并入详情批次；单篇
+  // 失败记清单，整轮级失败（取消/风控/会话失效）抛错由调用方收敛。
+  let detailIngest: IngestBatchResult = emptyDetailIngest
+  let detailFailures: Array<{ workId: string; error: string }> = []
+  if (deps.collectDetails !== undefined) {
+    const collectedDetails = await deps.collectDetails()
+    detailFailures = collectedDetails.failures
+    if (collectedDetails.details.length > 0) {
+      detailIngest = await client.ingestDetailAll(collectedDetails.details)
+    }
+  }
   let dailyAccepted: DailyAccepted = { accountMetrics: 0, fansDaily: 0, fansProfile: 0 }
   const hasDaily = deps.daily.accountMetrics.length > 0 || deps.daily.fansDaily.length > 0
     || (deps.daily.fansProfile !== undefined && deps.daily.fansProfile !== null && typeof deps.daily.fansProfile === 'object')
@@ -396,7 +479,7 @@ export async function ingestCollectedWorks(deps: IngestDeps): Promise<IngestOutc
     clientStatus,
     clientCounts: { expectedWorkCount: deps.expectedWorkCount, succeededWorkCount: succeeded, failedWorkCount: failed },
   })
-  return { runId: started.runId, ingest, finish, dailyAccepted, error: null }
+  return { runId: started.runId, ingest, detailIngest, detailFailures, finish, dailyAccepted, error: null }
 }
 
 /** 旁路发射（onProgress 可能缺省）。 */

@@ -676,8 +676,9 @@ export async function collectAccountData(options: {
 
 // ---- 逐篇作品详情采集（1201 详情采集单）----
 
-/** 单篇详情入库载荷（camelCase 直投 `ingest_detail_batch` 契约）。 */
-export interface WorkDetailPayload {
+/** 单篇详情入库载荷（camelCase 直投 `ingest_detail_batch` 契约；type 字面量保
+ * 持与 `IngestDetailItem` 的 Record 索引签名兼容）。 */
+export type WorkDetailPayload = {
   workId: string
   kpi: NoteKpi
   fans: NoteFans

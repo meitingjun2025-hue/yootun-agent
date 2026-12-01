@@ -118,6 +118,8 @@ async function batchDeps(root: string, options: {
     chromeFactory: createFakeChrome().factory,
     probeFn: options.probeFn ?? okProbeFn(),
     collectFn: options.collectFn ?? fixedCollectFn,
+    // 详情阶段空成果（1201）：批量条目无详情请求与等待。
+    collectDetailsFn: async () => ({ details: [], failures: [] }),
     batchSleep: async () => undefined,
     batchRand: () => 0,
   })
