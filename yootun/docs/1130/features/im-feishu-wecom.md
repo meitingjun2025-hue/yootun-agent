@@ -79,7 +79,7 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增的是 yootun 自有
 | M1 飞书最小闭环 | 2026-11-30 | `feat/yootun-im-feishu-wecom` | 开发完成，验收通过（修复轮后），见 5.3 |
 | M2 企业微信适配器 | 2026-11-30 | `feat/yootun-im-feishu-wecom` | 开发完成，验收通过（修复轮后），见 5.3 |
 | M3 产品化 | 2026-11-30 | `feat/yootun-im-feishu-wecom` | 开发完成，验收通过（修复轮后），见 5.3 |
-| M4 飞书接入体验 | 2026-11-30 | `feat/yootun-im-feishu-wecom` | 开发完成，验收通过（修复轮后），见 5.3 |
+| M4 飞书接入体验 | 2026-11-30 | `feat/yootun-im-feishu-wecom` | 开发完成，验收通过（修复轮后），见 5.3；打磨轮：手动绑定以 verify 返回的应用名作 label、扫码倒计时按剩余时长分钟化 |
 | M5 兼容门禁与统一测试 | 2026-12-01 | `feat/yootun-im-feishu-wecom` | 开发与统一测试完成，验收通过（输出摘要见 5.3 M5 行；双平台工作流待推送后确认） |
 | 合入 `main` | | | 统一测试通过且真机验收后，推送经用户确认 |
 | 发版 | | | 待填 |
