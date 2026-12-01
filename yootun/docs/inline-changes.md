@@ -2,7 +2,7 @@
 
 本仓库对官方目录（`packages/` `vendor/` `apps/` `docs/` `scripts/` `.github/` `native/` `benchmarks/` `website/` `python/`，第 0 层）原则上零改动；允许触碰的仅限本登记簿所列第 2 层内联改动。红线：**任何官方文件改动必须先登记后动工**；每批结束时以 `git diff main --stat -- packages vendor apps docs scripts .github native benchmarks website python ':(exclude).github/workflows/yootun-*.yml'` 与本簿对账，官方目录 diff 中出现簿外条目即违规。对账口径：批次开发中用 `git diff main`（分支工作区相对 main 的批次增量）；第一步全部批次合入后按分册 5.1 以 `git diff master..main` 做第一步总对账。`.github/workflows/yootun-*.yml` 是总纲第 3 节架构图明列的自有 CI 新增文件（第 1 层），虽物理位于官方目录下但不属内联改动，对账命令中排除。
 
-初始清单按 `yootun/docs/1110/00-overview.md` 第五节 7 处预登记（2026-11-13），批次 5 经用户确认增补 #8；macOS 手动替换批次（2026-11-23）增补 #9；IM 接入批次（2026-11-30）增补 #12（#10/#11 为上游同步自检路径登记）；真机联调修复轮（2026-12-01）增补 #13；本文当前维护 #1–#13。同步策略详见 `yootun/docs/upstream-sync.md`。「落实」列按批次与日期定位（不记裸 commit hash）。
+初始清单按 `yootun/docs/1110/00-overview.md` 第五节 7 处预登记（2026-11-13），批次 5 经用户确认增补 #8；macOS 手动替换批次（2026-11-23）增补 #9；IM 接入批次（2026-11-30）增补 #12（#10/#11 为上游同步自检路径登记）；真机联调修复轮（2026-12-01）增补 #13；桌面打包闭包修复（2026-12-01）增补 #14；本文当前维护 #1–#14。同步策略详见 `yootun/docs/upstream-sync.md`。「落实」列按批次与日期定位（不记裸 commit hash）。
 
 | # | 文件 | 改动 | 状态 | 落实 | 同步策略 |
 |---|---|---|---|---|---|
@@ -19,6 +19,7 @@
 | 11 | `scripts/no-unknown-casts.baseline.json` | `yootun/plugins/dsh-xhs-workbench/tests/host.test.ts` 的断言指纹基线漂移修正（2026-11-29，上游 0.2.3 同步 gate 复核发现）：测试类型门禁批次（2026-11-28）修改该文件断言形态后基线未同步，留下一条死指纹、缺一条活指纹，main 上 verify-no-unknown-casts 已失败；按当前源码实测指纹替换死条目，只减不增口径不变 | 已落实 | 上游 0.2.3-alpha.3 同步（2026-11-29） | 批次改动 unknown 断言形态时同步基线 |
 | 12 | `apps/desktop/src/project-manager.ts` + `apps/desktop/scripts/prepare-package-set.ts`（含配套测试闭包 fixture 更新 `apps/desktop/tests/prepare-package-set.spec.ts`） | IM 接入打包闭包：`DESKTOP_BUNDLES` 在 web 模板与 yootun bundle 之间插入官方 `@deepseek-ai/dsh-im-bundle`（桌面 profile 挂载 IM 平面）；`ROOT_PACKAGES` 追加该 bundle 使其进入打包闭包——其 dependencies 指向的 dsh 系包在 packedDsh、peer/依赖指向的 vendor 系包（im-core、adapter-lark、http、cordis 等）已在既有 packedVendor 输入里，`pack-local-packages.ts` 无需再改（dsh release family 覆盖 `packages/*/*` 全量，vendor family 由 package-target.ts 无条件打包） | 已落实 | 本单 M0（2026-11-30） | 重放（两处一行 + 测试 fixture 同步；上游调整 im-bundle 依赖构成时核对闭包） |
 | 13 | `packages/experimental/im/src/intake.ts` + `packages/experimental/im/tests/intake.spec.ts` | `parseCommand` 下钻一层前导 `<p>`（adapter-lark 经 Satori normalize 的输出形态）再识别 `/name`，`rawInput` 含段落内其余子节点与 `<p>` 之后的顶层兄弟；只影响入站命令判定，不改 `content`、`toText`、渲染 | 已落实 | 本单 M5 后真机联调修复轮（2026-12-01） | 上游含等效修复则以官方为准：合并冲突取官方侧，无冲突但官方已剥 `<p>` 则删除本地改动并注销本行（对账回到 #12 的 3 个文件）；yootun 组合测试的 `<p>` 包裹 `/new` 用例作为等效性守卫 |
+| 14 | `apps/desktop/scripts/runtime-patch-policy.ts` + `apps/desktop/tests/prepare-runtime-patches.spec.ts`（共享补丁清单与版本钉断言同步） | 桌面运行时补丁策略：`mdast-util-gfm-autolink-literal@2.0.1` 与 `micromark-extension-gfm-autolink-literal@2.1.0` 两个 Markdown 自动链接补丁由 `workspace-only` 改为 `shared`，并在 `DESKTOP_RUNTIME_DEPENDENCY_OVERRIDES` 钉到补丁对应的版本（`^2.0.0`→2.0.1、`^2.1.0`→2.1.0）。原因：桌面 profile 挂入官方 im-bundle（#12）后，`im-markdown` 在桌面运行时展开 Markdown，独立安装会从 registry 解析到未打补丁的 2.1.2，触发「workspace-only 依赖进入运行时」校验失败（GitHub Actions 实证）；IM 渲染同样需要补丁修的中文标点不被吞进 URL | 已落实 | IM 接入合入 main 后的桌面打包修复（2026-12-01） | 重放（两行 scope + 两条版本钉）；上游把 IM 面纳入桌面闭包并自带等效决定时以官方为准、注销本行 |
 
 不改的官方面（明确排除，见 00-overview 第五节）：`PROFILE_TEMPLATES`（packages/util/official-bundles）、desktop-host 的 package.json、全部 `vendor/`、官方 workflow 文件。
 

@@ -17,8 +17,8 @@ export const DESKTOP_RUNTIME_PATCHES: Readonly<Record<string, DesktopRuntimePatc
   'app-builder-lib@26.17.0': { scope: 'workspace-only', reason: 'DMG format validation executes on the build host.' },
   'exceljs@4.4.0': { scope: 'workspace-only', reason: 'The patched parser is embedded in the client bundle and worker.' },
   'lexical@0.49.0': { scope: 'workspace-only', reason: 'The patched editor is embedded in the client bundle.' },
-  'mdast-util-gfm-autolink-literal@2.0.1': { scope: 'workspace-only', reason: 'The patched Markdown parser is embedded in the client bundle.' },
-  'micromark-extension-gfm-autolink-literal@2.1.0': { scope: 'workspace-only', reason: 'The patched Markdown parser is embedded in the client bundle.' },
+  'mdast-util-gfm-autolink-literal@2.0.1': { scope: 'shared', reason: 'The patched Markdown parser is embedded in the client bundle, and the IM host expands Markdown in the runtime (IM bundle in the desktop profile). The CJK autolink fix must hold in both.' },
+  'micromark-extension-gfm-autolink-literal@2.1.0': { scope: 'shared', reason: 'The patched Markdown parser is embedded in the client bundle, and the IM host expands Markdown in the runtime (IM bundle in the desktop profile). The CJK autolink fix must hold in both.' },
   'node-pty@1.2.0-beta.15': { scope: 'shared', reason: 'Runtime terminals need helper resolution and Windows worker cleanup.' },
 }
 
@@ -26,4 +26,9 @@ export const DESKTOP_RUNTIME_PATCHES: Readonly<Record<string, DesktopRuntimePatc
 export const DESKTOP_RUNTIME_DEPENDENCY_OVERRIDES: Readonly<Record<string, string>> = {
   // The provider declares ^1.3.0; its patch is qualified against 1.3.0.
   '@earendil-works/pi-ai@^1.3.0': '1.3.0',
+  // mdast-util-gfm declares ^2.0.0 and would resolve past the patched 2.0.1 in an independent install;
+  // the IM host reaches this parser at runtime, so the runtime resolves the version the patch qualifies.
+  'mdast-util-gfm-autolink-literal@^2.0.0': '2.0.1',
+  // Declared ^2.1.0 by mdast-util-gfm-autolink-literal; pinned to the version the patch qualifies.
+  'micromark-extension-gfm-autolink-literal@^2.1.0': '2.1.0',
 }
