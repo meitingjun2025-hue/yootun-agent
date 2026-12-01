@@ -32,6 +32,8 @@ export const REQUEST_TIMEOUT_MS = 10_000
 export interface ImStatusView {
   /** Wire format version. */
   schemaVersion: 1
+  /** 服务端注册表提交的单调计数（进程内，不落盘）；测试断言新鲜度用，客户端不据其分支。 */
+  revision?: number
   /** 平台目录投影（绑定表单数据驱动）。 */
   platforms: { id: string; fields: { key: string; secret: boolean }[] }[]
   /** 机器人行。 */
@@ -49,7 +51,7 @@ export type ImBotStateView = 'online' | 'connecting' | 'offline' | 'displaced' |
  */
 export function parseImStatus(value: unknown): ImStatusView | undefined {
   if (typeof value !== 'object' || value === null) return undefined
-  const record = value as { schemaVersion?: unknown; platforms?: unknown; bots?: unknown }
+  const record = value as { schemaVersion?: unknown; revision?: unknown; platforms?: unknown; bots?: unknown }
   if (record.schemaVersion !== 1 || !Array.isArray(record.platforms) || !Array.isArray(record.bots)) return undefined
   const platforms: ImStatusView['platforms'] = []
   for (const entry of record.platforms) {
@@ -84,7 +86,12 @@ export function parseImStatus(value: unknown): ImStatusView | undefined {
       ...(typeof bot.lastErrorAt === 'string' ? { lastErrorAt: bot.lastErrorAt } : {}),
     })
   }
-  return { schemaVersion: 1, platforms, bots }
+  return {
+    schemaVersion: 1,
+    ...(typeof record.revision === 'number' ? { revision: record.revision } : {}),
+    platforms,
+    bots,
+  }
 }
 
 /**
@@ -99,6 +106,7 @@ export async function fetchImStatus(signal: AbortSignal): Promise<ImStatusView |
     method: 'GET',
     credentials: 'same-origin',
     redirect: 'error',
+    cache: 'no-store',
     signal,
     headers: { Accept: 'application/json' },
   })
@@ -296,6 +304,7 @@ export async function fetchImSetup(signal: AbortSignal): Promise<ImSetupView | u
     method: 'GET',
     credentials: 'same-origin',
     redirect: 'error',
+    cache: 'no-store',
     signal,
     headers: { Accept: 'application/json' },
   })

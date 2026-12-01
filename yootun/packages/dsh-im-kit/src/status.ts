@@ -52,6 +52,12 @@ export interface ImBotStatus {
 export interface ImStatusResponse {
   /** Wire format version; readers reject other values instead of guessing. */
   schemaVersion: 1
+  /**
+   * Monotonic in-process counter of registry commits (upsert / remove), bumped
+   * once per commit; it never persists across restarts. Clients read it only to
+   * assert freshness (absent in older deployments).
+   */
+  revision?: number
   /** The adapter catalog's UI projection. */
   platforms: ImPlatformCatalogEntry[]
   /** Every registered bot with its current state. */

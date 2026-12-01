@@ -1,9 +1,11 @@
 /**
  * `@yootun/dsh-client-ui-im` 浏览器半：设置页「消息渠道」分区。机器人列表与
  * 状态灯（5 秒可见性驱动轮询同源状态路由）、扫码接入区块（1 秒轮询同源 setup
- * 路由，attempt 终态即停）、数据驱动的绑定表单（平台下拉与字段来自
- * `platforms` 投影，secret 字段密码框，提交前经 verify 校验）、解绑；固定文案
- * 走类型化词典与 `t`，平台名与指引按平台 id 从词典推导（design spec 7.4）。
+ * 路由，attempt 终态即停）——两组轮询器随分区挂载创建、卸载释放（挂载即拉取；
+ * 解绑 / 绑定成功与扫码 succeeded 时主动刷新）、数据驱动的绑定表单（平台下拉
+ * 与字段来自 `platforms` 投影，secret 字段密码框，提交前经 verify 校验）、解
+ * 绑；固定文案走类型化词典与 `t`，平台名与指引按平台 id 从词典推导（design
+ * spec 7.4）。
  * @module @yootun/dsh-client-ui-im/client
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
@@ -48,8 +50,10 @@ export function apply(ctx: ClientContext): void {
         platformName,
         platformHint,
         fieldLabel,
-        status: createImStatusPoller({ visibility: documentVisibility() }),
-        setup: createImSetupPoller({ visibility: documentVisibility() }),
+        // 轮询器由区块组件在挂载时经工厂创建、卸载时释放：注册期共享实例会在
+        // 区块关闭后被 dispose，再次打开设置页将永不再拉取（真机列表不刷新根因）。
+        createStatus: () => createImStatusPoller({ visibility: documentVisibility() }),
+        createSetup: () => createImSetupPoller({ visibility: documentVisibility() }),
         bind: async (input: BindingInput): Promise<boolean> => await bindBot(input).catch(() => false),
         unbind: async (id: string): Promise<boolean> => await unbindBot(id).catch(() => false),
         startSetup: async (input: SetupStartInput): Promise<boolean> => await startImSetup(input).catch(() => false),

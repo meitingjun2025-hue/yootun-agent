@@ -502,6 +502,31 @@ test('a registry seeded with enabled and disabled bots boots only the enabled on
   }
 })
 
+test('the status route revision bumps once per registry commit and survives failed writes unchanged', async () => {
+  const harness = await boot({ records: [{ botId: 'aibot_demo' }], secrets: { [REF]: 'wecom-secret-1' } })
+  try {
+    // 初始快照携带 revision（进程内计数，从 0 起）。
+    const first = JSON.parse(await statusBody(harness)) as { revision: number }
+    assert.equal(first.revision, 0)
+    // 每次 upsert 提交 +1。
+    const upsert = await callRoute(harness, IM_BOTS_PATH, { platform: 'wecom', botId: 'aibot_second', secret: 's2', label: 'Second', enabled: false })
+    assert.equal(upsert.code, 200)
+    const afterUpsert = JSON.parse(await statusBody(harness)) as { revision: number }
+    assert.equal(afterUpsert.revision, 1)
+    // 被拒绝的写（400）不推进计数。
+    const rejected = await callRoute(harness, IM_BOTS_PATH, { platform: 'wecom', botId: '', secret: 's3' })
+    assert.equal(rejected.code, 400)
+    assert.equal((JSON.parse(await statusBody(harness)) as { revision: number }).revision, 1)
+    // 删除 +1。
+    const created = JSON.parse(upsert.body) as { bot: { id: string } }
+    const removed = await callRoute(harness, IM_BOTS_DELETE_PATH, { id: created.bot.id })
+    assert.equal(removed.code, 200)
+    assert.equal((JSON.parse(await statusBody(harness)) as { revision: number }).revision, 2)
+  } finally {
+    await harness.close()
+  }
+})
+
 test('the seeded registry file keeps its schema after a route-driven upsert', async () => {
   const harness = await boot({ records: [{ botId: 'aibot_demo' }], secrets: { [REF]: 'wecom-secret-1' } })
   try {

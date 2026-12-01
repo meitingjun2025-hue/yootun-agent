@@ -137,6 +137,9 @@ export function apply(ctx: Context, config: Config): void {
   const runtimes = new Map<string, BotRuntime>()
   let latch: StateFile = { schemaVersion: 1, bots: {} }
   let disposing = false
+  // 注册表提交的单调计数（进程内，不落盘）：状态响应携带 revision，客户端只
+  // 用它断言新鲜度。提交在写串行链内 +1，读快照与之无锁（计数读取是原子值）。
+  let revision = 0
   // 挂载操作串行链：bootstrap、upsert 重载与删除共用，挂载期间的平台 bot 差集才可靠。
   let chain: Promise<unknown> = Promise.resolve()
 
@@ -363,6 +366,7 @@ export function apply(ctx: Context, config: Config): void {
   // 目标应用；记录缺主键时按 principalOf 以记录 id 兜底。
   const snapshot = (): ImStatusResponse => ({
     schemaVersion: 1,
+    revision,
     platforms: catalogPlatforms(),
     bots: [...runtimes.values()].map(runtime => ({
       id: runtime.record.id,
@@ -463,6 +467,7 @@ export function apply(ctx: Context, config: Config): void {
           target.composition = request.composition ?? target.composition
           committedId = target.id
         }))
+      revision += 1
       } catch (error: unknown) {
         // 注册表写失败回滚凭据：新增（或换引用）的 unset，更新的写回旧值。
         if (request.secret !== undefined) {
@@ -512,6 +517,7 @@ export function apply(ctx: Context, config: Config): void {
         const index = draft.bots.findIndex(record => record.id === id)
         if (index >= 0) draft.bots.splice(index, 1)
       }))
+      revision += 1
       runtimes.delete(id)
       delete latch.bots[id]
       await loggedStep('clearing the latched state', id, () => clearLatchedState(dir, id))

@@ -71,7 +71,9 @@ export function documentVisibility(): ImStatusVisibility {
 
 /**
  * Create the visibility-driven poller: while the page is visible it pulls once immediately and then
- * on the interval; hiding stops the interval and aborts the in-flight request (late results are
+ * on the interval; a tick or `refresh()` arriving while the previous pull is still in flight is
+ * skipped (a slow request is never aborted mid-cycle, so polling converges instead of restarting
+ * forever); hiding stops the interval and aborts the in-flight request (late results are
  * discarded); returning to visibility pulls immediately again. Dispose releases everything.
  * @param deps - fetcher, visibility, and optional scheduling seams.
  * @returns the poller.
@@ -83,8 +85,9 @@ export function createImStatusPoller(deps: ImStatusPollerDeps): ImStatusPoller {
   let snapshot: ImStatusSnapshot = { ready: false, view: undefined }
   const observers = new Set<() => void>()
   let cancelInterval: (() => void) | undefined
+  /** The in-flight pull's controller; present exactly while one pull runs. */
   let controller: AbortController | undefined
-  /** Monotonic pull id; a stale result (superseded pull or a stop) never publishes. */
+  /** Monotonic pull id; a stale result (a stop) never publishes. */
   let generation = 0
 
   const publish = (): void => {
@@ -92,10 +95,10 @@ export function createImStatusPoller(deps: ImStatusPollerDeps): ImStatusPoller {
   }
 
   const pull = async (): Promise<void> => {
-    const id = ++generation
-    controller?.abort()
+    if (controller !== undefined) return
     const next = new AbortController()
     controller = next
+    const id = ++generation
     try {
       const view = await fetch(next.signal)
       if (id !== generation) return
@@ -103,8 +106,19 @@ export function createImStatusPoller(deps: ImStatusPollerDeps): ImStatusPoller {
     } catch {
       if (id !== generation) return
       snapshot = { ready: true, view: undefined }
+    } finally {
+      if (controller === next) controller = undefined
     }
     publish()
+  }
+
+  /** Stop polling and drop the in-flight pull (its stale result never publishes). */
+  const stop = (): void => {
+    generation += 1
+    controller?.abort()
+    controller = undefined
+    cancelInterval?.()
+    cancelInterval = undefined
   }
 
   const setActive = (active: boolean): void => {
@@ -114,11 +128,7 @@ export function createImStatusPoller(deps: ImStatusPollerDeps): ImStatusPoller {
       cancelInterval = every(intervalMs, () => { void pull() })
       return
     }
-    generation += 1
-    controller?.abort()
-    controller = undefined
-    cancelInterval?.()
-    cancelInterval = undefined
+    stop()
   }
 
   const unsubscribeVisibility = deps.visibility.onChange(() => { setActive(deps.visibility.visible()) })
@@ -204,8 +214,9 @@ export const IM_SETUP_POLL_INTERVAL_MS = 1_000
  * is active — while the page is visible it pulls immediately (and on every
  * visibility change), keeps a 1-second interval only while the snapshot
  * carries an active attempt, and drops the interval on a terminal state.
- * `refresh()` re-arms after a start or cancel; hiding aborts the in-flight
- * request. Dispose releases everything.
+ * A tick or `refresh()` arriving while the previous pull is still in flight
+ * is skipped. `refresh()` re-arms after a start or cancel; hiding aborts the
+ * in-flight request. Dispose releases everything.
  * @param deps - fetcher, visibility, and optional scheduling seams.
  * @returns the poller.
  */
@@ -216,8 +227,9 @@ export function createImSetupPoller(deps: ImSetupPollerDeps): ImSetupPoller {
   let snapshot: ImSetupSnapshot = { ready: false, view: undefined }
   const observers = new Set<() => void>()
   let cancelInterval: (() => void) | undefined
+  /** The in-flight pull's controller; present exactly while one pull runs. */
   let controller: AbortController | undefined
-  /** Monotonic pull id; a stale result (superseded pull or a stop) never publishes. */
+  /** Monotonic pull id; a stale result (a stop) never publishes. */
   let generation = 0
 
   const publish = (): void => {
@@ -241,10 +253,10 @@ export function createImSetupPoller(deps: ImSetupPollerDeps): ImSetupPoller {
   }
 
   const pull = async (): Promise<void> => {
-    const id = ++generation
-    controller?.abort()
+    if (controller !== undefined) return
     const next = new AbortController()
     controller = next
+    const id = ++generation
     try {
       const view = await fetch(next.signal)
       if (id !== generation) return
@@ -252,6 +264,8 @@ export function createImSetupPoller(deps: ImSetupPollerDeps): ImSetupPoller {
     } catch {
       if (id !== generation) return
       snapshot = { ready: true, view: undefined }
+    } finally {
+      if (controller === next) controller = undefined
     }
     syncInterval()
     publish()

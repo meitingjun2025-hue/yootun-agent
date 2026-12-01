@@ -1,5 +1,5 @@
 /** 设置页「消息渠道」区块：机器人列表与状态灯、扫码接入区块、数据驱动的绑定表单、解绑。 */
-import { useId, useSyncExternalStore, useEffect, useState, type ReactNode } from 'react'
+import { useId, useSyncExternalStore, useEffect, useRef, useState, type ReactNode } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { Button, Input, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -17,10 +17,10 @@ export interface ImSectionProps {
   platformHint(id: string): string
   /** 绑定表单主键字段标签（`field.<key>` 词条；目录外键回落原始键）。 */
   fieldLabel(key: string): string
-  /** 状态轮询器（组件卸载时释放）。 */
-  status: ImStatusPoller
-  /** 扫码轮询器（组件卸载时释放）。 */
-  setup: ImSetupPoller
+  /** 状态轮询器工厂：随区块挂载创建、卸载释放（每次打开设置页立即拉取）。 */
+  createStatus(): ImStatusPoller
+  /** 扫码轮询器工厂：随区块挂载创建、卸载释放。 */
+  createSetup(): ImSetupPoller
   /** 提交绑定（写路由）；false 表示失败。 */
   bind(input: BindingInput): Promise<boolean>
   /** 解绑（写路由）；false 表示失败。 */
@@ -50,7 +50,12 @@ const VERIFY_REASON_KEYS: Record<VerifyReasonView, Parameters<TranslateNS<'yootu
  * @returns the section.
  */
 export function ImSection(props: ImSectionProps): ReactNode {
-  const { t, status, setup } = props
+  const { t } = props
+  // 轮询器随本区块的组件实例创建（挂载即拉取一次），卸载时释放；工厂由注入面
+  // 提供，测试可注入受控替身。注册期共享实例会在区块关闭后被 dispose（轮询器
+  // 定时停摆、可见性退订），再次打开设置页将永不再拉取——真机列表不刷新的根因。
+  const [status] = useState(props.createStatus)
+  const [setup] = useState(props.createSetup)
   const snapshot = useSyncExternalStore(status.subscribe, status.getSnapshot, status.getSnapshot)
   const setupSnapshot = useSyncExternalStore(setup.subscribe, setup.getSnapshot, setup.getSnapshot)
   useEffect(() => () => { status.dispose() }, [status])
@@ -62,10 +67,13 @@ export function ImSection(props: ImSectionProps): ReactNode {
   const [setupPlatformId, setSetupPlatformId] = useState('')
   const [setupBusy, setSetupBusy] = useState(false)
   const [setupError, setSetupError] = useState(false)
+  // 解绑成功后的乐观移除：行先消失，refresh 落地的新快照不再携带该 id 时自然收敛。
+  const [removed, setRemoved] = useState<ReadonlySet<string>>(() => new Set())
   const formId = useId()
 
   const platforms = snapshot.ready && snapshot.view !== undefined ? snapshot.view.platforms : []
-  const bots = snapshot.ready && snapshot.view !== undefined ? snapshot.view.bots : []
+  const allBots = snapshot.ready && snapshot.view !== undefined ? snapshot.view.bots : []
+  const bots = allBots.filter(bot => !removed.has(bot.id))
   const selected = platforms.find(entry => entry.id === selectedPlatform) ?? platforms[0]
   const setupView = setupSnapshot.ready ? setupSnapshot.view : undefined
   const setupPlatforms = setupView?.platforms ?? []
@@ -76,6 +84,30 @@ export function ImSection(props: ImSectionProps): ReactNode {
   const remaining = attempt !== null && attemptActive && attempt.remainingSeconds !== undefined
     ? remainingCopy(attempt.remainingSeconds)
     : undefined
+
+  // 扫码 attempt 进入 succeeded 时机器人列表已在服务端落盘：主动拉一次状态。
+  // 终态只报一次（快照停留在 succeeded 期间不重复 refresh）。
+  const succeededSeen = useRef(false)
+  useEffect(() => {
+    if (attempt?.state === 'succeeded') {
+      if (!succeededSeen.current) {
+        succeededSeen.current = true
+        status.refresh()
+      }
+      return
+    }
+    succeededSeen.current = false
+  }, [attempt?.state, status])
+
+  // 快照收敛：refresh 落地后已不在服务端数据里的乐观移除 id 随之清掉。
+  useEffect(() => {
+    const latest = snapshot.ready && snapshot.view !== undefined ? snapshot.view.bots : []
+    setRemoved((current) => {
+      if (current.size === 0) return current
+      const next = new Set([...current].filter(id => latest.some(bot => bot.id === id)))
+      return next.size === current.size ? current : next
+    })
+  }, [snapshot])
   // 平台支持 setup（出现在能力表）即支持手动绑定前的 verify 校验。
   const verifySupported = (platformId: string): boolean =>
     setupPlatforms.some(entry => entry.id === platformId)
@@ -117,6 +149,8 @@ export function ImSection(props: ImSectionProps): ReactNode {
         setError(t('bindError'))
         return
       }
+      // 绑定已落盘：主动拉一次列表（轮询周期最长 5 秒，不等下一次 tick）。
+      status.refresh()
       setValues({})
     } catch {
       setError(t('bindError'))
@@ -130,7 +164,13 @@ export function ImSection(props: ImSectionProps): ReactNode {
     setBusy(true)
     setError('')
     try {
-      if (!await props.unbind(id)) setError(t('unbindError'))
+      if (await props.unbind(id)) {
+        // 服务端已删除：行立即消失（乐观移除），再拉一次快照收敛。
+        setRemoved(current => new Set(current).add(id))
+        status.refresh()
+      } else {
+        setError(t('unbindError'))
+      }
     } catch {
       setError(t('unbindError'))
     } finally {
@@ -149,7 +189,7 @@ export function ImSection(props: ImSectionProps): ReactNode {
     } finally {
       setSetupBusy(false)
     }
-    props.setup.refresh()
+    setup.refresh()
   }
 
   const cancelSetup = async (): Promise<void> => {
@@ -163,7 +203,7 @@ export function ImSection(props: ImSectionProps): ReactNode {
     } finally {
       setSetupBusy(false)
     }
-    props.setup.refresh()
+    setup.refresh()
   }
 
   return (

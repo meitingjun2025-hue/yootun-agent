@@ -101,8 +101,8 @@ function sectionProps(overrides: Partial<ImSectionProps> = {}): ImSectionProps {
     platformName: id => `name:${id}`,
     platformHint: id => `hint:${id}`,
     fieldLabel: key => `label:${key}`,
-    status: pollerOf(STATUS_VIEW),
-    setup: setupPollerOf(SETUP_VIEW),
+    createStatus: () => pollerOf(STATUS_VIEW),
+    createSetup: () => setupPollerOf(SETUP_VIEW),
     bind: vi.fn(async () => true),
     unbind: vi.fn(async () => true),
     startSetup: vi.fn(async () => true),
@@ -146,7 +146,7 @@ describe('ImSection 渲染', () => {
   })
 
   it('未加载（路由缺席）显示未加载提示，空目录显示占位', () => {
-    act(() => { root.render(<ImSection {...sectionProps({ status: pollerOf(undefined) })} />) })
+    act(() => { root.render(<ImSection {...sectionProps({ createStatus: () => pollerOf(undefined) })} />) })
     expect(container.textContent).toContain('notLoaded')
   })
 
@@ -278,17 +278,19 @@ describe('扫码区块', () => {
   })
 
   it('能力表为空时不渲染区块；路由缺失同样不渲染', () => {
-    act(() => { root.render(<ImSection {...sectionProps({ setup: setupPollerOf({ ...SETUP_VIEW, platforms: [] }) }) } />) })
+    // 三种注入面各自对应一次真实的区块挂载（轮询器随挂载创建）：用 key 强制
+    // React 重挂载（同一 root 复用渲染是更新，不会重跑挂载期的工厂）。
+    act(() => { root.render(<ImSection key="empty" {...sectionProps({ createSetup: () => setupPollerOf({ ...SETUP_VIEW, platforms: [] }) }) } />) })
     expect(container.textContent).not.toContain('setupTitle')
-    act(() => { root.render(<ImSection {...sectionProps({ setup: setupPollerOf(undefined) }) } />) })
+    act(() => { root.render(<ImSection key="missing" {...sectionProps({ createSetup: () => setupPollerOf(undefined) }) } />) })
     expect(container.textContent).not.toContain('setupTitle')
-    act(() => { root.render(<ImSection {...sectionProps()} />) })
+    act(() => { root.render(<ImSection key="present" {...sectionProps()} />) })
     expect(container.textContent).toContain('setupTitle')
   })
 
   it('二维码只在 qr_ready / polling 出现；终态显示状态文案', () => {
     const setup = setupPollerOf({ ...SETUP_VIEW, attempt: attemptOf({ state: 'qr_ready', qrUrl: 'https://open.feishu.cn/page/launcher?tp=sdk&addons=abc', remainingSeconds: 42 }) })
-    act(() => { root.render(<ImSection {...sectionProps({ setup })} />) })
+    act(() => { root.render(<ImSection {...sectionProps({ createSetup: () => setup })} />) })
     expect(container.querySelector('svg')).not.toBeNull()
     expect(container.textContent).toContain('setupQrHint')
     // 42 秒 < 120：按秒词条渲染。
@@ -310,7 +312,7 @@ describe('扫码区块', () => {
     const cancelSetup = vi.fn(async () => true)
     const setup = setupPollerOf(SETUP_VIEW)
     const refresh = vi.spyOn(setup, 'refresh')
-    act(() => { root.render(<ImSection {...sectionProps({ setup, startSetup, cancelSetup })} />) })
+    act(() => { root.render(<ImSection {...sectionProps({ createSetup: () => setup, startSetup, cancelSetup })} />) })
     // 无进行中 attempt 时渲染 create；点击后刷新扫码轮询器。
     const create = [...container.querySelectorAll('button')].find(node => node.textContent === 'setupCreate')!
     await act(async () => { create.dispatchEvent(new Event('click', { bubbles: true })) })
@@ -327,7 +329,7 @@ describe('扫码区块', () => {
 
   it('expired / error 展示对应文案；error 按 code 取词条', () => {
     const setup = setupPollerOf({ ...SETUP_VIEW, attempt: attemptOf({ state: 'expired' }) })
-    act(() => { root.render(<ImSection {...sectionProps({ setup })} />) })
+    act(() => { root.render(<ImSection {...sectionProps({ createSetup: () => setup })} />) })
     expect(container.textContent).toContain('setupStateExpired')
     act(() => { setup.publish({ ...SETUP_VIEW, attempt: attemptOf({ state: 'error', error: { code: 'access_denied', message: 'fixed copy' } }) }) })
     expect(container.textContent).toContain('setupError.access_denied')
@@ -337,7 +339,7 @@ describe('扫码区块', () => {
   it('补权限按钮只对支持 repair 的平台的机器人行出现，并携带主键', async () => {
     const startSetup = vi.fn(async () => true)
     const setup = setupPollerOf({ ...SETUP_VIEW, platforms: [{ id: 'lark', modes: ['create', 'repair'] }, { id: 'wecom', modes: [] }] })
-    act(() => { root.render(<ImSection {...sectionProps({ setup, startSetup })} />) })
+    act(() => { root.render(<ImSection {...sectionProps({ createSetup: () => setup, startSetup })} />) })
     const repairButtons = [...container.querySelectorAll('button')].filter(node => node.textContent === 'setupRepair')
     expect(repairButtons).toHaveLength(1)
     await act(async () => { repairButtons[0]?.dispatchEvent(new Event('click', { bubbles: true })) })
