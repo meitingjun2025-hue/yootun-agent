@@ -17,8 +17,13 @@ import {
   FilterMenu, KpiCard, LineTrendChart, RankBars,
   type FilterChip, type LineRow, type PortraitSlice,
 } from '@yootun/dsh-client-ui-kit'
+// 与 api.ts 同一 kit 叶子路径：HostActionError 须与 hostAction 抛出的类同源，instanceof 才成立。
+import { HostActionError } from '@yootun/dsh-client-ui-kit/src/host-action.ts'
 import { hostAction } from './api.ts'
-import { formatCount, formatDelta, formatPercent, formatSeconds, type Translate } from './format.ts'
+import {
+  COVERED_REASON_KEYS, formatCount, formatDelta, formatPercent, formatSeconds, reasonText,
+  type Translate,
+} from './format.ts'
 import css from './workbench.module.css'
 import {
   readAccountsOverview, readFansProfile,
@@ -171,6 +176,8 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
   const filters = props.filters
   const [data, setData] = useState<XhsAccountsOverviewData | null>(null)
   const [overviewState, setOverviewState] = useState<LoadState>('loading')
+  /** 总览加载失败的稳定 reason（HostActionError.code）；成功 / 缓存命中即清空。 */
+  const [errorReason, setErrorReason] = useState<string | null>(null)
   const [profile, setProfile] = useState<XhsFansProfile | null>(null)
   const [profileState, setProfileState] = useState<ProfileState>('hidden')
   const [refreshing, setRefreshing] = useState(false)
@@ -197,6 +204,7 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
       // 同筛选键缓存命中：即时渲染缓存值（ready），后台刷新期间淡化。
       setData(cached)
       setOverviewState(overviewStateOf(cached))
+      setErrorReason(null)
       setRefreshing(true)
     } else {
       // 无缓存：清空已渲染值进 loading（旧筛选数值不得在新筛选名下展示）。
@@ -216,13 +224,16 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
         if (oldest === undefined) break
         cacheRef.current.delete(oldest)
       }
+      setErrorReason(null)
       setData(next)
       setOverviewState(overviewStateOf(next))
-    } catch {
+    } catch (error: unknown) {
       if (seqRef.current !== seq || requestKeyRef.current !== key) return
       // 失败丢已渲染值进 error，不保留陈旧数据（ACCOUNT_NOT_FOUND / INVALID_TIME_WINDOW 等同）。
       setData(null)
       setOverviewState('error')
+      // 稳定 reason 供失败原因提示行；hostAction 承诺只抛 HostActionError，其余按无 reason 处理。
+      setErrorReason(error instanceof HostActionError && error.code !== '' ? error.code : null)
     }
     if (!single) {
       setRefreshing(false)
@@ -400,6 +411,11 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
     const partial = row.metrics.rowAvailability === 'ok' ? row.fans_trend : row.metrics
     return t('overview.availability.partial', { observed: partial.daysObserved ?? 0, expected: partial.daysExpected ?? 0 })
   }
+  /** 失败原因提示：稳定码全集内的已知 reason 出专有文案（附原码）；缺失 / 未知码不提示，保持通用失败态。 */
+  const errorHint = overviewState === 'error' && errorReason !== null
+    && Object.hasOwn(COVERED_REASON_KEYS, errorReason)
+    ? reasonText(errorReason, t)
+    : null
 
   return (
     <div className={css.overviewBody}>
@@ -446,6 +462,11 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
           onSelect={id => { updateFilters({ ...filters, sort: id as OverviewSort }) }}
         />
       </FilterBar>
+      {/* 失败原因提示行（与下方 DataState 错误空态并存：一行专有原因 + 重试按钮），
+          超长自定义窗口被拒（INVALID_TIME_WINDOW）等场景不再只有通用「加载失败」。 */}
+      {errorHint !== null && (
+        <p className={css.errorReasonHint} role='status'>{errorHint}</p>
+      )}
       {/* ① 汇总 KPI 6 卡（第 2 单采集入库后有值；缺失键显示「—」不显示 0）。 */}
       <DataState
         state={metricsState === 'ready' || metricsState === 'partial' || metricsState === 'empty' ? 'ready' : metricsState}

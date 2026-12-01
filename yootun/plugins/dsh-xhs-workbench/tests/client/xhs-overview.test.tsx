@@ -8,6 +8,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useState, type ReactNode } from 'react'
+import { HostActionError } from '@yootun/dsh-client-ui-kit/src/host-action.ts'
 import { OverviewPage, DEFAULT_OVERVIEW_FILTERS, type OverviewFilters } from '../../src/client/OverviewPage.tsx'
 import { WorkbenchPage } from '../../src/client/WorkbenchPage.tsx'
 import { readAccountsOverview, readFansProfile } from '../../src/client/schema.ts'
@@ -339,6 +340,29 @@ describe('OverviewPage（渲染与筛选）', () => {
     render(<OverviewHarness />)
     // kit DataState 无 Provider 时的 zh 默认重试文案。
     await waitFor(() => expect(screen.getAllByRole('button', { name: '重试' }).length).toBeGreaterThan(0))
+  })
+
+  it('overview.accounts 拒绝带稳定 reason INVALID_TIME_WINDOW：渲染专有原因文案并保留重试入口', async () => {
+    apiMock.hostAction.mockImplementation(async (action: string) => {
+      if (action === 'overview.accounts') throw new HostActionError('INVALID_TIME_WINDOW')
+      throw new Error(`unexpected action ${action}`)
+    })
+    render(<OverviewHarness />)
+    // 超长自定义窗口被拒：reasonText 对已知稳定码出专有文案并附原码，不再是笼统「加载失败」。
+    await waitFor(() => expect(
+      screen.getByText(`${en['reason.INVALID_TIME_WINDOW']}（INVALID_TIME_WINDOW）`),
+    ).not.toBeNull())
+    expect(screen.getAllByRole('button', { name: '重试' }).length).toBeGreaterThan(0)
+  })
+
+  it('overview.accounts 失败无稳定 reason（错误非 HostActionError）：不渲染原因提示行', async () => {
+    apiMock.hostAction.mockImplementation(async (action: string) => {
+      if (action === 'overview.accounts') throw new Error('boom')
+      throw new Error(`unexpected action ${action}`)
+    })
+    render(<OverviewHarness />)
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '重试' }).length).toBeGreaterThan(0))
+    expect(screen.queryByText(`${en['reason.INVALID_TIME_WINDOW']}（INVALID_TIME_WINDOW）`)).toBeNull()
   })
 
   it('竞态守卫：last_7d→last_30d→last_7d 快速切窗，先前 last_7d 的迟到响应被丢弃', async () => {

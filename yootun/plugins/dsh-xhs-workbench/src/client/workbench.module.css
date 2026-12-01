@@ -2188,6 +2188,16 @@ button.hbSoftAction {
   margin-top: 12px;
 }
 
+/* 账号总览失败原因提示行（筛选条与汇总区之间）：Host 稳定 reason 的专有文案，
+   次要文字色与字号同 .sidebarHint。 */
+.errorReasonHint {
+  margin: 0;
+  padding: 0 2px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+
 .refreshDim {
   transition: opacity var(--ds-transition-duration, 160ms) ease;
   min-width: 0;
