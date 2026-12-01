@@ -9,9 +9,9 @@
 做：
 
 - 设备端列表：`analyze/list` 补 `post_end_time`（采集日 23:59:59.999，Asia/Shanghai），起点保持 2026-06-01 不变。
-- 设备端逐篇详情：列表入库完成后新增「详情」阶段，对本次列表中的每篇笔记依次请求 `note/base`、`note/audience/source`、`note/audience/source/detail`（每篇 3 次），请求间隔缺省 1000ms（与分页间隔同口径，测试可注入）；阶段进度、取消在篇间生效、单篇失败记入失败清单不阻塞整轮。
+- 设备端逐篇详情：列表采集完成后、入库编排（`run_start`）之前新增「详情」阶段，对本次列表中的每篇笔记依次请求 `note/base`、`note/audience/source`、`note/audience/source/detail`（每篇 3 次），请求间隔缺省 1000ms（与分页间隔同口径，测试可注入）；阶段进度、取消在篇间生效、单篇失败记入失败清单不阻塞整轮。详情必须在 run 之前：服务端 run 租约 120s，run 内只允许背靠背写入（`run_start → set_list_meta → ingest_batch×N → ingest_detail_batch×M → ingest_daily → run_finish`），68 篇 × 3 请求 × 1s 间隔的详情采集若放进 run 内必然超租约（零写入被租约回收，`ingest_daily` 报 `RUN_NOT_RUNNING`），不引入心跳定时器。详情阶段的失败语义（详情失败不阻断入库）：取消整轮中止（不建 run、什么都不存）；`CAPTCHA_DETECTED` / `SESSION_EXPIRED` / 其它异常停止详情阶段，当前篇与剩余篇目全部记详情缺口，已采作品与已采详情照常入库结算并正常 finish；该轮不做 ok 上报（`remoteSync` 记 `skipped`；会话失效另补既有失效标记 + 上报）；采集结果以 `detailStopReason` 透出（null = 详情完整跑完）。
 - 采什么：`note/base` 顶层的 KPI 累计值（曝光 / 观看 / 点赞 / 评论 / 收藏 / 分享 / 涨粉 / 互动数 / 观看时长 / 封面点击率 / 完播率）与粉丝占比（`*_with_fans`）；`day.view_list` 观看按天数据（仅观看）；`audience/source` 观看来源；`audience/source/detail` 性别 / 年龄 / 城市 / 兴趣。
-- 服务端：三张新表与迁移、一个写工具、两个读工具（源 route 与 Workbench 门面），注册表 / 策略 / 分类 / 目录快照同步。
+- 服务端：四张新表与迁移（三张数据表 + 详情批次账本表）、一个写工具、两个读工具（源 route 与 Workbench 门面），注册表 / 策略 / 分类 / 目录快照同步。
 - Host：`collect.start` 接入「详情」阶段；新增 `work.detail` 与 `work.viewTrend` 两个 action。UI 消费随单 B。
 - 契约样本：把 2026-12-01 的实测响应补进 `tests/fixtures/creator-api/`，作为解析器与单测的依据。
 
@@ -25,7 +25,7 @@
 实测事实（2026-12-01，真实账号，响应样本见 `tests/fixtures/creator-api/`）：
 
 - `note/base` 顶层累计值不受 14 天限制：11-01 发布的笔记在 29 天后与内容分析列表逐项一致；`basic_data_last_update_time` 每日 00:00 刷新，观看与互动为实时值，粉丝占比次日更新。
-- `day.view_list` 是日增量：元素 `{date: "MM-DD HH:mm", count, count_with_double}`，只更新到发布后第 14 天（11-01 发布 → 11-01 至 11-15 共 15 条）；`date` 不带年份，需按 `note_info.post_time` 推年，跨年时取发布日期之后的年份。
+- `day.view_list` 是日增量：元素 `{date, count, count_with_double}`，`date` 实测为毫秒时间戳（上海自然日直换）；只更新到发布后第 14 天（11-01 发布 → 11-01 至 11-15 共 15 条）。不带年份的 `"MM-DD HH:mm"` 字符串形态按 `note_info.post_time` 推年兼容（月日 ≥ 发布日取发布年，早于取发布年 + 1，跨年）。
 - 刚发布的笔记短期内没有数据：列表行缺 `imp_count` 等键，`day` / `hour` 各列表为空；解析与页面都要有空态。
 - `analyze/audience/trend` 是受众趋势，与按天数据无关，不采。
 - 成本：68 篇 → 204 次请求，间隔 1 秒约 3.5 分钟，每次采集都会发生。
@@ -36,7 +36,7 @@
 
 | 面 | 工具名 | 入参 | 出参 | 错误码 | 读/写 | 进普通会话 |
 |---|---|---|---|---|---|---|
-| Workbench | `workbench_xhs_collect_ingest_detail_batch`（源 `xhs_operation_collect_ingest_detail_batch`） | `accountId`、`runId`、`batchNo`、`idempotencyKey`、`details`（≤50）：每项 `workId`、`kpi`、`fans`、`viewDaily[]`、`audience` | `{ ingestedWorkCount, failedWorkIds, replayed }` | `VALIDATION_ERROR`、`ACCOUNT_NOT_FOUND`、`RUN_NOT_FOUND`；单篇作品不存在记入 `failedWorkIds`，不整批失败 | 写 | 否 |
+| Workbench | `workbench_xhs_collect_ingest_detail_batch`（源 `xhs_operation_collect_ingest_detail_batch`） | `accountId`、`runId`、`batchNo`、`idempotencyKey`、`details`（≤50）：每项仅 `workId`、`kpi`、`fans`、`viewDaily[]`、`audience` 五键（不含 `capturedAt`——`captured_at` 由服务端自己写） | `{ ingestedWorkCount, failedWorkIds, replayed }` | `VALIDATION_ERROR`、`ACCOUNT_NOT_FOUND`、`RUN_NOT_FOUND`；单篇作品不存在记入 `failedWorkIds`，不整批失败 | 写 | 否 |
 | Workbench | `workbench_xhs_work_detail_get`（源 `xhs_operation_work_detail_get`） | `accountId`、`workId` | 最新一份 `day` 的详情：`kpi`、`fans`、`audience`、`capturedAt`；尚未采到时 `kpi` 与 `audience` 为 null | `WORK_NOT_FOUND` | 读 | 是 |
 | Workbench | `workbench_xhs_work_view_trend`（源 `xhs_operation_work_view_trend`） | `accountId`、`workId`、`days`（缺省 7，上限 14） | `points[]`：`{ day, viewCount }`，按 `day` 升序，取最新 `days` 天 | `WORK_NOT_FOUND` | 读 | 是 |
 
@@ -45,13 +45,14 @@
 - `kpi`：`impCount` ← `impl_count`、`viewCount` ← `view_count`、`likeCount`、`commentCount`、`collectCount`、`shareCount`、`riseFansCount` ← `rise_fans_count`、`interactionCount`（响应有则取，无则取赞 / 评 / 藏 / 享之和，以样本为准）、`viewTimeAvgS` ← `view_time_avg`、`coverClickRatePct` ← `cover_click_rate`、`fullViewRatePct` ← `full_view_rate`。
 - `fans`：`impRateWithFans`、`viewRateWithFans`、`likeRateWithFans`、`commentRateWithFans`、`collectRateWithFans`、`shareRateWithFans`、`interactionRateWithFans`、`coverClickRateWithFans`、`viewTimeAvgWithFans`，均取自 `note/base` 的 `*_with_fans`，缺失为 null。
 - `viewDaily[]`：`day`（YYYY-MM-DD，按实测事实推年）、`viewCount`（当日增量）。
-- `audience`：`viewSource[]`（`sourceType`、`title`、`valuePct`、`info`：该来源的曝光 / 观看 / 点赞 / 收藏 / 评论 / 互动数与各项比率）、`gender[]` / `age[]` / `city[]` / `interest[]`（`title`、`valuePct`）、`sourceUpdatedAt` ← `last_update_time`。
+- `audience`：`viewSource[]`（`sourceType` int ≥0 必填、`title`、`valuePct` 0..100 必填——缺失 `sourceType` 或 `valuePct` 的行设备端直接丢弃，不上报 null；`info`：该来源的曝光 / 观看 / 点赞 / 收藏 / 评论 / 互动数与五项比率，键名钉死为 `clickRatePct` / `impRatePct` / `viewRatePct` / `interactionRatePct` / `viewTimeAvgS`，与 `kpi` 的 `coverClickRatePct` / `viewTimeAvgS` 同一 Pct/S 后缀约定）、`gender[]` / `age[]` / `city[]` / `interest[]`（`title`、`valuePct`）、`sourceUpdatedAt` ← `last_update_time`。
 
-数据表（迁移 0095，均以 `(account_id, work_id, day)` 唯一，同日重复投递覆盖为最新）：
+数据表（迁移 0095，共 4 张：三张数据表 + 详情批次账本表；数据表均以 `(account_id, work_id, day)` 唯一，同日重复投递覆盖为最新）：
 
 - `xhs_operation_work_detail`：`run_id`、`captured_at` 与 `kpi` / `fans` 的各列（计数 BIGINT、比率与秒数 NUMERIC，缺失 NULL）。
 - `xhs_operation_work_view_daily`：`view_count BIGINT`、`captured_at`。
 - `xhs_operation_work_audience`：`view_source JSONB`、`gender JSONB`、`age JSONB`、`city JSONB`、`interest JSONB`（与 `xhs_operation_fans_profile` 的分布存法同构）、`source_updated_at timestamptz NULL`。
+- `xhs_operation_collect_run_detail_batch`（批次账本）：与 `xhs_operation_collect_run_batch`（[1130 采集单](../../1130/features/xhs-collect-ingest.md)的作品批次账本）同构——`(run_id, batch_no)` 唯一，`status` / `work_count` / `succeeded_work_ids JSONB` / `failed_work_ids JSONB` / `error` / `created_at` / `updated_at`，重复投递返回既有账本（`replayed=true`）。
 
 tools 契约文档对齐：`docs/1116/yootun-mcp.md` §Workbench 工具清单（待同步，随本单实现，2026-12-01）。
 

@@ -286,7 +286,7 @@ R14 **账号日度「今天」**：`day == 今天(Asia/Shanghai)` 的行设备�
 | `account.beginLogin` | local + `remote: [workbench_xhs_account_save, workbench_xhs_session_status_report]` | 登录成功后 `account_save` + `session_status_report(ok)`；失败不阻断登录（`remoteSync: 'failed'`） |
 | `account.probe` | local + `remote: [workbench_xhs_session_status_report]` | 探测后上报（现有 seq 逻辑保留） |
 | `account.removeLocal` | local | 行为不变；远端账号不删（见 0.3） |
-| `collect.start` | `remote: [account_save, session_status_report, collect_run_start, collect_run_set_list_meta, collect_run_heartbeat, collect_ingest_batch, collect_ingest_daily, collect_run_finish]` | 第 2 单主体：探测 → 采集 → 入库编排 |
+| `collect.start` | `remote: [account_save, session_status_report, collect_run_start, collect_run_set_list_meta, collect_run_heartbeat, collect_ingest_batch, collect_ingest_detail_batch, collect_ingest_daily, collect_run_finish]` | 第 2 单主体：探测 → 采集 → 入库编排（`collect_ingest_detail_batch` 随 [1201 详情采集单](../1201/features/xhs-work-detail-ingest.md)接入；详情采集在 `run_start` 之前完成，run 内只剩背靠背写入） |
 | `collect.status` | local + `remote: [workbench_xhs_collect_run_get]` | 本地 `runs.json` 记录 + 远端终态投影；远端不可达给 `recovery_required` |
 | `collect.cancel` | local | AbortController，不调远端 |
 | `collect.running` | local | 新增：当前 running run 的 accountId 列表（供页面刷新后恢复）；本单只做 host action，client 侧接线随第 3 单 |
