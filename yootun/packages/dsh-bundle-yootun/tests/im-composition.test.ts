@@ -9,7 +9,9 @@
  * im-markdown 展开——终态负载含标题文本而 `##` 记号消失（真机联调修复轮 2）；
  * 工作表情回应插件随组合挂载：轮次在触发消息上的 THINKING / DONE / ERROR 序
  * 列与无能力 bot 的零动作（真机联调修复轮 3）；`tools.readOnly` 下模型工具面
- * 只含只读 IM 工具、发布类不注册（真机联调修复轮 4）。
+ * 只含只读 IM 工具、发布类不注册（真机联调修复轮 4）；审批卡桥接随组合挂载，
+ * 探针工具的审批请求在聊天里出「批准 / 拒绝」卡片，经假平台派发的点击放行
+ * / 拒绝工具、轮次继续、审批卡就地落终态（真机联调修复轮 5）。
  * 装配（官方 im-bundle
  * patch + yootun patch、agent 栈、假模型、模块映射）在
  * `tests/support/boot-composition.ts`，与工单 M5 的切换演练共用；假平台 open
@@ -517,6 +519,97 @@ test('the feishu setup scan persists the binding through yootunImBots and the pr
     assert.ok(larkRow !== undefined)
     assert.equal(larkRow.principal, SCAN_APP_ID)
     assert.equal(larkRow.label, 'Scripted App')
+  } finally {
+    await composition.close()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// 审批卡桥接（真机联调修复轮 5）：探针工具的审批请求经桥接在会话的可写主绑定
+// 聊天里出卡（两个按钮带同一 id 与 data），点击经假平台真实 core 派发
+// （interaction/button → im 宿主重发 im/button → 桥接收场）：放行则探针工具
+// 返回、轮次继续到回答卡终态；拒绝则探针工具按失败收场、轮次同样继续。两种
+// 收场都把审批卡就地改为不带按钮的终态文本。
+
+/** The `[button id=…]`-marked stream.open of the approval card, once published. */
+function approvalOpen(composition: Composition): { text: string; id: string } | undefined {
+  for (const operation of composition.fake.calls('stream.open')) {
+    const text = composition.fake.payloadText(operation.payload)
+    const id = /\[button id=([0-9a-f-]{36}) data=allow\]/u.exec(text)?.[1]
+    if (id !== undefined) return { text, id }
+  }
+  return undefined
+}
+
+/** Dispatch one approval-card click through the real core path of the fake platform. */
+function clickApproval(composition: Composition, id: string, data: 'allow' | 'reject'): void {
+  composition.fake.dispatch(composition.fake.session({
+    type: 'interaction/button',
+    id: `evt-approval-${data}`,
+    timestamp: 3000,
+    button: {
+      bot: composition.fake,
+      id,
+      data,
+      referrer: {},
+      time: 3000,
+      user: { id: 'user-1', name: 'User' },
+      chat: { id: 'chat-1', type: 'group' },
+    },
+  }))
+}
+
+/** The settled approval card (`stream.close` carrying the verdict line), once published. */
+function approvalSettled(composition: Composition, verdict: RegExp): string | undefined {
+  for (const operation of composition.fake.calls('stream.close')) {
+    const text = composition.fake.payloadText(operation.payload)
+    if (verdict.test(text)) return text
+  }
+  return undefined
+}
+
+test('a probe tool ask publishes an approval card and an approving click continues the turn', { timeout: 30_000 }, async () => {
+  const composition = await bootComposition(undefined, undefined, undefined, { probeTool: true })
+  const { model, fake } = composition
+  try {
+    // 轮次起跑：模型第一个请求调用探针工具，工具在审批缝上挂起；桥接发卡。
+    await waitFor(() => model.requests.length > 0)
+    const open = await waitFor(() => approvalOpen(composition))
+    assert.match(open.text, /yootun_probe_needs_approval/u)
+    assert.match(open.text, /组合测试探针：需要批准才能继续/u)
+    assert.equal((open.text.match(/\[button id=/gu) ?? []).length, 2)
+
+    clickApproval(composition, open.id, 'allow')
+
+    // 工具放行、轮次继续：第二个模型请求带探针结果，回答卡照常闭合。
+    await waitFor(() => model.requests.length >= 2)
+    assert.match(model.promptText(1), /probe approved/u)
+    await waitFor(() => fake.calls('stream.close').some(operation => /ack/u.test(fake.payloadText(operation.payload))))
+    // 审批卡就地落终态：已批准、带操作人、不再含按钮。
+    const settled = await waitFor(() => approvalSettled(composition, /已批准/u))
+    assert.match(settled ?? '', /操作人 user-1/u)
+    assert.doesNotMatch(settled ?? '', /\[button/u)
+  } finally {
+    await composition.close()
+  }
+})
+
+test('a rejecting click fails the probe tool and the turn still completes', { timeout: 30_000 }, async () => {
+  const composition = await bootComposition(undefined, undefined, undefined, { probeTool: true })
+  const { model, fake } = composition
+  try {
+    await waitFor(() => model.requests.length > 0)
+    const open = await waitFor(() => approvalOpen(composition))
+
+    clickApproval(composition, open.id, 'reject')
+
+    // 工具按拒绝收场（失败结果回灌模型），轮次继续到回答卡终态。
+    await waitFor(() => model.requests.length >= 2)
+    assert.match(model.promptText(1), /probe rejected/u)
+    await waitFor(() => fake.calls('stream.close').some(operation => /ack/u.test(fake.payloadText(operation.payload))))
+    const settled = await waitFor(() => approvalSettled(composition, /已拒绝/u))
+    assert.match(settled ?? '', /操作人 user-1/u)
+    assert.doesNotMatch(settled ?? '', /\[button/u)
   } finally {
     await composition.close()
   }

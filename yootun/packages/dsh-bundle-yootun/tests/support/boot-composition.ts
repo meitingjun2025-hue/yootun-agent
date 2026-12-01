@@ -18,6 +18,11 @@
  *
  * 工单 M5 的切换演练经 `BootOptions.storage`（跨 boot 共享存储 facility）与
  * `BootOptions.drill`（`im-wecom` 行挂占位官方适配器）两个装配选项复用本函数。
+ * 真机联调修复轮 5 增加审批缝：装配真实 `ApprovalService`，路由覆盖行
+ * （`approval: ask`）按 applyPatches 原生合并；`BootOptions.probeTool` 再注册
+ * 探针工具（执行体在审批缝上挂起）并把模型第一个请求脚本化为对该工具的调
+ * 用，假适配器带按钮渲染模式（`[button id=… data=…]` 标记），用例据此派发点
+ * 击。
  */
 import { readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -30,12 +35,13 @@ import Include, { parseEntryYaml, type PatchOptions } from '@deepseek-ai/cordis-
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { h, Satori, type MessageRef } from '@deepseek-ai/cordis-plugin-im-core'
 import * as Markdown from '@deepseek-ai/cordis-plugin-im-markdown'
-import { FakeAdapter, createTextMode } from '@deepseek-ai/cordis-plugin-im-core/testing'
+import { FakeAdapter } from '@deepseek-ai/cordis-plugin-im-core/testing'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
 import LlmRuntime, { LlmAdapter } from '@deepseek-ai/dsh-llm'
-import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, StreamChunk, ToolCallId } from '@deepseek-ai/dsh-llm'
 import ImService from '@deepseek-ai/dsh-im'
 import * as SessionCommands from '@deepseek-ai/dsh-im-session-commands'
 import SessionStore from '@deepseek-ai/dsh-session'
@@ -45,7 +51,9 @@ import Storage from '@deepseek-ai/dsh-storage'
 import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
-import ToolRuntime from '@deepseek-ai/dsh-tools'
+import ToolRuntime, { defineTool, type ParameterSchemaSpec, type ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
+import ApprovalService from '@deepseek-ai/dsh-user-approval'
+import * as ApprovalBridge from '@yootun/dsh-im-approval'
 import * as Reactions from '@yootun/dsh-im-reactions'
 import * as Router from '@yootun/dsh-im-router'
 import * as OutputCard from '@yootun/dsh-im-output-card'
@@ -54,6 +62,9 @@ import * as SetupPlugin from '@yootun/dsh-im-feishu-setup'
 import WecomAdapter, { WecomBot } from '@yootun/cordis-plugin-im-adapter-wecom'
 // 假企微平台是适配器包的测试支撑（未发布面），经仓内相对路径复用一份事实。
 import { FakeWecomPlatform } from '../../../dsh-im-adapter-wecom/tests/support/fake-wecom-platform.ts'
+// 审批桥接包的按钮渲染模式（按钮渲染为 `[button id=… data=…]标签` 标记），
+// 组合用例据此从流式负载提取按钮 id 再派发点击；同样经仓内相对路径复用。
+import { createButtonMode } from '../../../../plugins/dsh-im-approval/tests/support/host.ts'
 import { DrillAdapter } from './drill-adapter.ts'
 import { MemoryStorageBackend } from './memory-backend.ts'
 
@@ -69,6 +80,7 @@ interface Row {
 interface PatchList {
   id?: string
   insert?: Row[]
+  config?: Record<string, unknown>
 }
 
 /**
@@ -136,11 +148,17 @@ export class BundleModel extends LlmAdapter {
       this.failNext = false
       throw new Error('bundle model: scripted failure')
     }
-    // The placeholder opens at the scheduler's first-publication delay (800 ms for `edit`); the
-    // first delta lands well after it and the turn stays open long enough for that delta's tick
-    // to publish before the terminal close coalesces everything. 正文带一个 GFM 标题行：
-    // 组合测试据此断言渲染器发的 `<markdown>` 经真实 im-markdown 展开（`##` 记号被
-    // 解析掉）而不是按字面送达。
+    yield* this.replyScript()
+  }
+
+  /**
+   * The scripted answer. The placeholder opens at the scheduler's first-publication delay (800 ms
+   * for `edit`); the first delta lands well after it and the turn stays open long enough for that
+   * delta's tick to publish before the terminal close coalesces everything. 正文带一个 GFM 标题
+   * 行：组合测试据此断言渲染器发的 `<markdown>` 经真实 im-markdown 展开（`##` 记号被解析
+   * 掉）而不是按字面送达。
+   */
+  protected async *replyScript(): AsyncIterable<StreamChunk> {
     const reply = 'ack\n\n## 小标题'
     await new Promise(resolve => setTimeout(resolve, 1400))
     yield { type: 'block-start', index: 0, blockType: 'text' }
@@ -156,6 +174,33 @@ export class BundleModel extends LlmAdapter {
       .flatMap(message => message.content)
       .flatMap(block => (block.type === 'text' ? [block.text] : []))
       .join('\n')
+  }
+}
+
+/** The probe tool the approval-bridge cases script the model to call (`bootComposition({ probeTool })`). */
+export const PROBE_TOOL = 'yootun_probe_needs_approval'
+/** The ask reason the probe tool carries onto the approval card. */
+export const PROBE_REASON = '组合测试探针：需要批准才能继续'
+
+/**
+ * 审批桥接用例的模型：第一个请求发一次 `yootun_probe_needs_approval` 工具调用
+ * （工具执行体在审批缝上挂起，点击后放行 / 拒绝），后续请求走基类的回答脚本。
+ */
+export class ProbeModel extends BundleModel {
+  override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+    this.requests.push(options)
+    if (this.requests.length === 1) {
+      yield { type: 'block-start', index: 0, blockType: 'tool-call' }
+      yield {
+        type: 'block-end',
+        index: 0,
+        block: { type: 'tool-call', id: brandString<ToolCallId>('call-probe-1'), name: PROBE_TOOL, arguments: '{}' },
+      }
+      yield { type: 'usage', usage: { inputTokens: 5, outputTokens: 5 } }
+      yield { type: 'finish', reason: { kind: 'tool-calls' } }
+      return
+    }
+    yield* this.replyScript()
   }
 }
 
@@ -264,6 +309,12 @@ export interface BootOptions {
   drill?: boolean
   /** Mount the plain `FakeAdapter` (no reaction methods) instead of `ReactingFakeAdapter`; default false. */
   plainAdapter?: boolean
+  /**
+   * Mount the real `ApprovalService`, register the probe tool (`PROBE_TOOL`, its execute asks at
+   * the approval seam) and script the first model request to call it; the test drives the
+   * approval card by dispatching a button click. Default false.
+   */
+  probeTool?: boolean
 }
 
 /** The group chat the switch drill's placeholder message lands in (the logical chat of the source boot). */
@@ -320,10 +371,13 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
   ctx.loader.builtins.include = Include
 
   // The agent stack the hosted sessions run on (the second official loader-composition case).
-  const model = new BundleModel()
+  const model = options?.probeTool === true ? new ProbeModel() : new BundleModel()
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(SessionStore)
   await ctx.plugin(SessionProjectionRegistry)
+  // 审批缝（真机联调修复轮 5 的 probeTool 用例需要）：托管会话策略由 patch 的
+  // yootun-im-router 覆盖行钉 ask，审批请求经瀑布流落到桥接插件。
+  await ctx.plugin(ApprovalService)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(NativeToolRegistry)
@@ -385,6 +439,32 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
   installStandIn(ctx, 'workingDirectory', { ensure: async () => root })
   ctx.llm.registerAdapter(['mock'], model)
 
+  // 审批桥接用例的探针工具：执行体只在审批缝上挂起一次——放行返回 approved，
+  // 其余结果按拒绝抛错（工具失败）。注册在根工具注册表上，托管会话的工具面
+  // 因此多出这个探针（既有用例的模型不调用任何工具，不受影响）。
+  if (options?.probeTool === true) {
+    ctx.tools.register(defineTool({
+      name: PROBE_TOOL,
+      description: 'Composition-test probe: the whole effect is one approval ask the chat must settle.',
+      parameters: {} as const satisfies ParameterSchemaSpec,
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { status: { type: 'string', required: true } },
+        } as const satisfies ValueSchemaSpec,
+        render: (_args, value) => [{ type: 'text', text: `probe ${value.status}` }],
+      },
+      execute: async (_args, exec) => {
+        const agent = exec.agent
+        if (agent === undefined) throw new Error('the probe tool needs an agent')
+        const outcome = await ctx.approval.request({ agent, toolName: PROBE_TOOL, reason: PROBE_REASON })
+        if (outcome !== 'allowed-once') throw new Error(`probe rejected (${outcome})`)
+        return { status: 'approved' }
+      },
+    }))
+  }
+
   // The Feishu application module replaced by the in-memory fake platform (platform `lark`,
   // the working-reactions table's entry), which delivers one group @ message and one `/stop`
   // command through the real intake. `plainAdapter` swaps in the method-less FakeAdapter for
@@ -394,7 +474,10 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
     inject: ['satori'],
     apply: async (child: Context): Promise<void> => {
       const adapter = options?.plainAdapter === true ? FakeAdapter : ReactingFakeAdapter
-      await child.plugin(adapter, { platform: 'lark', modes: { text: createTextMode() }, stream: { text: 'edit' } })
+      // 按钮渲染模式：审批桥接用例从流式负载提取 `[button id=… data=…]` 标记
+      // 再派发点击；文本 / p / br 的渲染与 createTextMode 一致，既有用例的负载
+      // 断言不受影响。
+      await child.plugin(adapter, { platform: 'lark', modes: { text: createButtonMode() }, stream: { text: 'edit' } })
       const bot = child.bots.find((candidate): candidate is FakeAdapter => candidate instanceof FakeAdapter)
       if (bot === undefined) throw new Error('composition fixture: the FakeAdapter bot is not mounted')
       await bot.receive(bot.session({
@@ -475,6 +558,7 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
     ['@deepseek-ai/dsh-im-session-commands', SessionCommands],
     ['@yootun/dsh-im-reactions', Reactions],
     ['@yootun/dsh-im-router', Router],
+    ['@yootun/dsh-im-approval', ApprovalBridge],
     ['@yootun/dsh-im-output-card', OutputCard],
     ...(bots ? [['@yootun/dsh-im-bots', BotsPlugin] as const] : []),
   ])
@@ -485,6 +569,26 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
     // that would disable the Feishu row here; the entry configs below replace them directly.
     .filter(patch => !['ui-brand-official', 'llm-pi-ai', 'agent-default-model', 'im', 'im-feishu'].includes(patch.id ?? ''))
   for (const patch of list as PatchList[]) {
+    // 路由覆盖行（真机联调修复轮 5）：产品 patch 的顶层同 id 行按 applyPatches
+    // 语义整体替换 insert 行的 config（桥接挂载 ⇒ approval ask）。本组合把测
+    // 试规则集并进同一份 config，经 Loader 原生合并生效。
+    if (patch.id === 'yootun-im-router' && patch.insert === undefined) {
+      patch.config = {
+        approval: 'ask',
+        rules: bots
+          ? []
+          : [{
+              id: 'default',
+              sources: wecom ? ['team', 'wecom'] : ['team'],
+              scope: 'both',
+              groupPolicy: 'mention',
+              composition: { agentPreset: 'im', provider: 'mock', model: 'mock', cwd: root },
+              output: 'yootun-card',
+              delivery: 'steer',
+              sessionKey: 'conversation',
+            }],
+      }
+    }
     for (const row of patch.insert ?? []) {
       if (row.id === 'im-feishu') {
         row.name = 'fixture:fake-adapter'
@@ -510,22 +614,6 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
             tools: { readOnly: true, fileDir: '.dsh/im' },
           }
         }
-      }
-      if (row.id === 'yootun-im-router') {
-        row.config = bots
-          ? { rules: [] }
-          : {
-              rules: [{
-                id: 'default',
-                sources: wecom ? ['team', 'wecom'] : ['team'],
-                scope: 'both',
-                groupPolicy: 'mention',
-                composition: { agentPreset: 'im', provider: 'mock', model: 'mock', cwd: root },
-                output: 'yootun-card',
-                delivery: 'steer',
-                sessionKey: 'conversation',
-              }],
-            }
       }
       if (row.id === 'im-http' && (wecom !== undefined || bots !== undefined)) {
         // 钩子必须挂在 im 隔离 Http 自己的 fiber 上：cordis 瀑布从服务所在的 fiber
