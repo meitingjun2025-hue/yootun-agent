@@ -90,6 +90,12 @@
     # 表（yootun-im-bots）按注册表与 credentials 动态挂载适配器并提供规则提供
     # 者；设置页分区（yootun-ui-im）由浏览器半承载。
     - { id: yootun-im-router, name: '@yootun/dsh-im-router', inject: [im] }
+    # 审批卡桥接（真机联调修复轮 5，2026-12-01）：托管会话的需审批工具调用在
+    # 聊天里出「批准 / 拒绝」卡片，点按钮即决定。与下一行的顶层覆盖行成对：
+    # 桥接挂载 ⇒ 路由 approval 必须是 ask（never 在派发前短路，桥接收不到请
+    # 求）；桥接行被撤时，覆盖行必须一并撤（路由回 never），否则需审批操作会
+    # 挂起占位卡。
+    - { id: yootun-im-approval, name: '@yootun/dsh-im-approval', inject: [im] }
     - { id: yootun-im-output, name: '@yootun/dsh-im-output-card', inject: [im] }
     # 工作表情回应（真机联调修复轮 3，2026-12-01）：托管轮次在触发消息上以平台
     # 表情回应表达处理中 / 已完成 / 出错；能力或表情表缺席（企微）时零动作。
@@ -142,6 +148,16 @@
       # 发布。
       readOnly: true
       fileDir: .dsh/im
+
+# 托管会话审批策略（真机联调修复轮 5，2026-12-01）：同 id 行覆盖上面 insert
+# 块的 yootun-im-router 行（applyPatches 的 config 是整体替换）。路由的出厂
+# 默认是 never（无审批人时的安全姿态），审批卡桥接挂载时必须改回 ask——never
+# 在审批服务派发前短路，桥接收不到任何请求；桥接行被撤时本行必须一并撤（路
+# 由回 never），否则需审批操作会挂起占位卡。其余字段沿用 schema 默认（产品
+# 不带静态规则，准入判定由规则提供者运行时给出）。
+- id: yootun-im-router
+  config:
+    approval: ask
 
 # 飞书长连接：无 DSH_FEISHU_APP_ID 时整行停用（!!js 仅允许出现在 config 与
 # disabled 上；以 `!` 开头的表达式按仓内惯例加引号）；其余字段沿用官方行

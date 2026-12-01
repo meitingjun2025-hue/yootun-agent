@@ -30,6 +30,7 @@
     "@yootun/dsh-client-ui-brand": "workspace:*",
     "@yootun/dsh-client-ui-im": "workspace:*",
     "@yootun/dsh-douyin-workbench": "workspace:*",
+    "@yootun/dsh-im-approval": "workspace:*",
     "@yootun/dsh-im-bots": "workspace:*",
     "@yootun/dsh-im-feishu-setup": "workspace:*",
     "@yootun/dsh-im-kit": "workspace:*",
@@ -69,6 +70,7 @@
     "@deepseek-ai/dsh-system-prompt": "workspace:*",
     "@deepseek-ai/dsh-tool-registry-native": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*",
+    "@deepseek-ai/dsh-user-approval": "workspace:*",
     "tsdown": "^0.22.2",
     "typescript": "^5.9.3"
   },
