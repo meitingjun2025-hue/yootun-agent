@@ -57,9 +57,10 @@ export function apply(ctx: ClientContext): void {
   const manualButton = (id: string): string => platformWord(id, 'manualButton')
   // 绑定表单的主键字段标签按 `field.<key>` 词条取词；目录外键回落原始键。
   const fieldLabel = (key: string): string => raw(`field.${key}`)
-  // Host 原生目录选择器：uiWorkspace 服务缺席（如无目录能力的宿主）时不注入，
-  // 区块隐藏「选择目录」按钮只留输入框。
-  const uiWorkspace = ctx.get('uiWorkspace')
+  // Host 原生目录选择器：uiWorkspace 可能晚于本插件就绪，apply 期读一次会永远拿到
+  // undefined（真机「选择目录」按钮从不出现）；按调用 / 渲染时刻延迟读取。
+  const pickDirectory = (): Promise<string | null> => ctx.get('uiWorkspace')?.pickDirectory() ?? Promise.resolve(null)
+  const canPickDirectory = (): boolean => ctx.get('uiWorkspace') !== undefined
   // 模型目录：区块模型行展开时读取一次；读不到（远端缺席 / 目录失败）返回
   // undefined，模型行只显示「跟随 DSH 默认」。
   const modelCatalog = async (): Promise<ModelCatalogFace | undefined> => {
@@ -100,7 +101,8 @@ export function apply(ctx: ClientContext): void {
         // 常用配置（工作区 / 模型）：保存走 upsert 更新（不需 secret）；目录
         // 选择器服务缺席为 undefined。
         saveConfig: async (input: BotConfigInput): Promise<boolean> => await saveBotConfig(input).catch(() => false),
-        ...(uiWorkspace !== undefined ? { pickDirectory: () => uiWorkspace.pickDirectory() } : {}),
+        pickDirectory,
+        canPickDirectory,
         modelCatalog: () => modelCatalog().catch(() => undefined),
       }),
     }, ImSection)),

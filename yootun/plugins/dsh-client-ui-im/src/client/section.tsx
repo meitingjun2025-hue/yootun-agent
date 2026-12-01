@@ -58,8 +58,10 @@ export interface ImSectionProps {
   verify(input: { platform: string; appId: string; secret: string }): Promise<VerifyAnswerView>
   /** 保存机器人常用配置（upsert 更新，不需 secret）；false 表示失败。 */
   saveConfig(input: BotConfigInput): Promise<boolean>
-  /** Host 原生目录选择；服务缺席为 undefined（隐藏「选择目录」按钮只留输入）。 */
+  /** Host 原生目录选择；缺席为 undefined（隐藏「选择目录」按钮只留输入）。 */
   pickDirectory?: (() => Promise<string | null>) | undefined
+  /** 渲染时判定目录选择服务是否就绪（服务晚于插件就绪时按渲染时刻读取）；缺席视为可用。 */
+  canPickDirectory?: (() => boolean) | undefined
   /** 模型目录（展开模型行时读取一次）；undefined 表示读不到（只显示「跟随 DSH 默认」）。 */
   modelCatalog(): Promise<ModelCatalogFace | undefined>
 }
@@ -464,7 +466,7 @@ export function ImSection(props: ImSectionProps): ReactNode {
                               setCwdDraft(entered)
                             }}
                           />
-                          {props.pickDirectory !== undefined
+                          {props.pickDirectory !== undefined && (props.canPickDirectory?.() ?? true)
                             ? <Button size="sm" variant="outline" disabled={saving} onClick={() => { void pickDirectory() }}>{t('configPickDirectory')}</Button>
                             : null}
                         </div>
