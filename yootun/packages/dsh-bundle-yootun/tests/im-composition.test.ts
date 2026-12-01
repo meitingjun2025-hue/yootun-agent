@@ -3,7 +3,9 @@
  * 进入每聊天会话、模型收到带 `<im-chat>` 头的用户消息、渲染器经假适配器发出
  * 流式部件、`/stop` 由 `session-commands` 处理（M1）；企微组合经真实
  * `WecomBot` + 假平台跑流式端到端与图片解密（M2）；注册表 bot 动态挂载与提
- * 供者规则路由（M3）；扫码 setup 落盘与规则出现（M4）。装配（官方 im-bundle
+ * 供者规则路由（M3）；扫码 setup 落盘与规则出现（M4）；`<p>` 包裹与裸 text 形
+ * 态的 `/new` 重置路由会话（真机联调修复轮 2026-12-01，兼作内联改动 #13 的等效
+ * 性守卫）。装配（官方 im-bundle
  * patch + yootun patch、agent 栈、假模型、模块映射）在
  * `tests/support/boot-composition.ts`，与工单 M5 的切换演练共用；假平台 open
  * 的派发时机（监听器注册先于 open）也在该支撑模块统一收敛。
@@ -14,7 +16,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { Status } from '@deepseek-ai/cordis-plugin-im-core'
+import { h, Status, type Element } from '@deepseek-ai/cordis-plugin-im-core'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ImMessageKey } from '@deepseek-ai/dsh-im'
 import { WecomBot } from '@yootun/cordis-plugin-im-adapter-wecom'
@@ -65,6 +67,81 @@ test('a /stop command is handled by session-commands before the router sees it',
   } finally {
     await composition.close()
   }
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// 会话重置（真机联调修复轮 2026-12-01）：飞书侧命令文本被 Satori normalize 包进
+// 前导 `<p>`（入站命令判定因此失灵），官方 `resettable` 默认又不含本产品的会话
+// owner——两条用例分别以 `<p>` 形态与裸 text 形态发 `/new`，断言同一聊天记录代
+// 际前进（session-commands 重置了 `yootun-im-router` 的会话）且命令不进模型。
+
+/** One group @ message injected through the real intake; `mentions.self` keeps it addressed in a group. */
+async function inject(composition: Composition, id: string, chat: string, time: number, content: Element<'message'>): Promise<void> {
+  await composition.fake.receive(composition.fake.session({
+    type: 'message',
+    id,
+    timestamp: time,
+    message: {
+      id,
+      chat: { id: chat, type: 'group' },
+      sender: { id: 'user-1', name: 'User' },
+      content,
+      mentions: { self: true, all: false, users: [] },
+      time,
+      referrer: undefined,
+      raw: null,
+    },
+  }))
+}
+
+/** Texts of the `send` publications the fake adapter delivered into one chat. */
+function sentTexts(composition: Composition, chat: string): string[] {
+  return composition.fake.calls('send')
+    .filter(operation => operation.target?.chat?.id === chat && operation.error === undefined)
+    .map(operation => composition.fake.payloadText(operation.payload))
+}
+
+/** Wait until the streamed turn of one chat has closed, so a later model-request count is stable. */
+async function awaitTurnClosed(composition: Composition, chat: string): Promise<void> {
+  await waitFor(() => composition.fake.calls('stream.close').some(operation => operation.target?.chat?.id === chat))
+}
+
+/** The `/new` flow of one chat: an ordinary message builds the router session, the command resets it. */
+async function runNewResetCase(name: string, content: Element<'message'>): Promise<void> {
+  const composition = await bootComposition()
+  const { ctx, model } = composition
+  try {
+    const chat = `chat-reset-${name}`
+    await inject(composition, `evt-${name}-1`, chat, 3000, h('message', h.text(' 你好')))
+    const key = `conversation:fake:bot|${chat}`
+    const before = await waitFor(() => ctx.im.sessions.get(key))
+    assert.equal(before.owner, 'yootun-im-router')
+    await awaitTurnClosed(composition, chat)
+    const requestsBefore = model.requests.length
+    await inject(composition, `evt-${name}-new`, chat, 3001, content)
+    const keyOf = brandString<ImMessageKey>(`fake:bot|evt-${name}-new`)
+    const outcome = await waitFor(() => ctx.im.store.state(keyOf)?.outcome)
+    assert.deepEqual(outcome, { kind: 'handled', by: 'session-commands', sessions: [before.sessionId] })
+    assert.equal(ctx.im.store.state(keyOf)?.message.command?.name, 'new')
+    // The same chat record advanced to a fresh generation; the command never became model input.
+    const after = ctx.im.sessions.get(key)
+    assert.ok(after !== undefined, 'the chat record survives the reset')
+    assert.notEqual(after.sessionId, before.sessionId)
+    assert.equal(model.requests.length, requestsBefore)
+    const texts = sentTexts(composition, chat)
+    assert.ok(texts.some(text => text.includes('已重置')), `the reply names the reset: ${JSON.stringify(texts)}`)
+    assert.ok(texts.every(text => !text.includes('没有可重置')), `no nothingToReset reply: ${JSON.stringify(texts)}`)
+  } finally {
+    await composition.close()
+  }
+}
+
+test('a /new wrapped in a leading <p> (the adapter-lark normalize shape) resets the router-owned session', async () => {
+  await runNewResetCase('p', h('message', h('p', h.text('/new'))))
+})
+
+test('a bare-text /new (the wecom shape) resets the router-owned session too', async () => {
+  await runNewResetCase('bare', h('message', h.text('/new')))
 })
 
 // ---------------------------------------------------------------------------------------------------------------
