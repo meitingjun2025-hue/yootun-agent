@@ -1,11 +1,27 @@
 /* 爆款仿写页局部样式（12 册 §3 布局 / §6 断点；视觉全部官方 token，
    容器名 yootun-kit-page 与 kit 页面壳共享）。 */
 
-/* 顶部三级 tab 限宽左对齐（对齐 wx 工作台口径，不平分整行）。 */
+/* 顶部 tab 行随内容收敛、不平分整行（对齐抖音 fit-content 口径）：官方
+   SegmentedTabs 等分容器宽，五项下「车衣爆款看板」六字需 108px，固定
+   480px 时每项约 94px 会折行。超出可用宽度整行横向滚动，不折行不截断。 */
 .tabsRow {
   padding-top: 12px;
-  max-width: 480px;
   margin-bottom: 12px;
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+/* 列模板是官方组件的内联 repeat(n, minmax(0, 1fr))，track 下限为 0，仅
+   nowrap 挡不住窄容器压扁列（文字出格重叠且无滚动条）；在不改官方包的
+   前提下给 tablist 加内容宽下限，让它撑出上方的横向滚动区。 */
+.tabsRow [role='tablist'] {
+  min-width: max-content;
+}
+
+/* 对官方 tab 元素的最小约束：文案单行，英文长标签同受滚动兜底。 */
+.tabsRow [role='tab'] {
+  white-space: nowrap;
 }
 
 .headerStatus {

@@ -1,6 +1,6 @@
 # workbench-真机验收修复 实施单
 
-状态：开发完成（2026-11-27，自动验收通过），待真机验收 ｜ 创建：2026-11-27 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+状态：开发完成（2026-11-27，自动验收通过），待真机验收 ｜ 创建：2026-11-27 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 2026-12-01 修订：小红书 Tab 行限宽随「车衣爆款看板」折行修复调整（§2.1），视频号不变
 
 来源：2026-11-27 真机客户端验收反馈（P0、P1 与视频号 AI 报表客户端合入后的第一轮），涉及抖音工作台的账号总览页、账号作品页与视频号工作台的顶级导航。需求由用户在反馈中直接给出，修复在 `main` 上实施。
 
@@ -18,7 +18,7 @@
 - tools.dofe.ai、docker-helm.dofe.ai 的任何改动。
 - 抖音顶级导航的分组、顺序与二级控件；账号总览的下钻路径（账号行的「查看分析」进入单账号分析）与筛选条件。
 - 「AI 报表」作为功能名的用法：共享包报表页内、Host action 说明、Agent 面工具名都不变，只改视频号的 Tab 文案。
-- 视频号、小红书的 Tab 容器限宽方式（固定 `max-width: 480px`）。
+- 视频号、小红书的 Tab 容器限宽方式（固定 `max-width: 480px`；小红书 2026-12-01 起随折行修复改为随内容收敛，见 §2.1 修订）。
 
 ## 2. 契约增量
 
@@ -26,7 +26,7 @@ MCP 工具、Host action、路由、稳定码：无变化。本单只有界面�
 
 ### 2.1 顶级导航的宽度
 
-官方 `SegmentedTabs` 按项数等分（`gridTemplateColumns: repeat(n, minmax(0, 1fr))`），容器多宽每项就多宽，容器必须限宽。视频号与小红书给容器 `max-width: 480px`；抖音顶级有 4 项，英文标签「Material and knowledge」在 480px 下放不下，所以抖音的 `.tabsRow` 用 `width: fit-content`：宽度等于项数乘以最宽一项，窄容器下受容器宽度约束。二级 `SegmentedControl` 随内容宽度，不变。
+官方 `SegmentedTabs` 按项数等分（`gridTemplateColumns: repeat(n, minmax(0, 1fr))`），容器多宽每项就多宽，容器必须限宽。视频号与小红书给容器 `max-width: 480px`；抖音顶级有 4 项，英文标签「Material and knowledge」在 480px 下放不下，所以抖音的 `.tabsRow` 用 `width: fit-content`：宽度等于项数乘以最宽一项，窄容器下受容器宽度约束。二级 `SegmentedControl` 随内容宽度，不变。2026-12-01 修订：小红书五项中「车衣爆款看板」六字需 108px，480px 五等分每项约 94px 会折行，`.tabsRow` 改为 `width: fit-content` 并加 `max-width: 100%`、`overflow-x: auto`，tab 文案 `white-space: nowrap`、tablist `min-width: max-content`（官方列模板 track 下限为 0，不加则窄容器压扁列不出滚动条）；超出可用宽度整行横向滚动。视频号仍为 `max-width: 480px`。
 
 ### 2.2 账号管理栏的归属
 
