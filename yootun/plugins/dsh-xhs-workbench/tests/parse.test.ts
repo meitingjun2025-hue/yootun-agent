@@ -11,8 +11,9 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
   ANALYZE_PAGE_SIZE, NOTE_TYPE_MAP, ParseCollectError, WORK_PUBLISH_SINCE_ISO, WORK_PUBLISH_SINCE_MS,
-  filterInRange, mapAnalyzeWork, parseAccountBase, parseAnalyzeListPage, parseFansOverall,
-  parseFansPortrait, parseUserInfo, resolveClientStatus,
+  filterInRange, mapAnalyzeWork, parseAccountBase, parseAnalyzeListPage, parseAudienceSource,
+  parseAudienceSourceDetail, parseFansOverall, parseFansPortrait, parseNoteBase, parseUserInfo,
+  resolveClientStatus, shanghaiDayEndMs,
 } from '../src/parse.ts'
 
 const FIXTURE_DIR = join(fileURLToPath(new URL('.', import.meta.url)), 'fixtures', 'creator-api')
@@ -186,4 +187,134 @@ test('resolveClientStatus：三态（与抖音同语义）', () => {
   assert.equal(resolveClientStatus({ listComplete: false, expected: 3, succeeded: 3, failed: 0 }), 'partial')
   assert.equal(resolveClientStatus({ listComplete: true, expected: 3, succeeded: 0, failed: 3 }), 'failed')
   assert.equal(resolveClientStatus({ listComplete: true, expected: 3, succeeded: 1, failed: 2 }), 'partial')
+})
+
+// --- 1201 详情采集解析（09 批次样本）---
+
+test('parseNoteBase：09 p4 样本（发布满 14 天）——KPI 累计值、fans 对比、view_list 15 条日增量', async () => {
+  const raw = await sampleResponse('09-note-detail-probe-20261201', 'GET-api-galaxy-creator-datacenter-note-base-0.sample.json')
+  const { kpi, fans, viewDaily, notePostDays } = parseNoteBase(raw)
+  assert.equal(kpi.impCount, 89972)
+  assert.equal(kpi.viewCount, 19462)
+  assert.equal(kpi.likeCount, 589)
+  assert.equal(kpi.commentCount, 28)
+  assert.equal(kpi.collectCount, 56)
+  assert.equal(kpi.shareCount, 24)
+  assert.equal(kpi.riseFansCount, 3)
+  // 响应无互动量直发字段：interactionCount = 赞 589 + 评 28 + 藏 56 + 享 24。
+  assert.equal(kpi.interactionCount, 697)
+  assert.equal(kpi.viewTimeAvgS, 32)
+  assert.equal(kpi.coverClickRatePct, 22.6)
+  assert.equal(kpi.fullViewRatePct, 0)
+  assert.equal(fans.impRateWithFans, 0)
+  assert.equal(fans.likeRateWithFans, 0.5)
+  assert.equal(fans.interactionRateWithFans, 55.6)
+  assert.equal(fans.coverClickRateWithFans, 45)
+  assert.equal(fans.viewTimeAvgWithFans, 24)
+  // day.view_list：11-01 至 11-15 共 15 条日增量（止于发布后第 14 天），date 为毫秒时间戳。
+  assert.equal(notePostDays, 29)
+  assert.equal(viewDaily.length, 15)
+  assert.equal(viewDaily[0]?.day, '2026-11-01')
+  assert.equal(viewDaily[0]?.viewCount, 834)
+  assert.equal(viewDaily.at(-1)?.day, '2026-11-15')
+  assert.deepEqual(viewDaily.map(point => point.day), [...viewDaily.map(point => point.day)].sort())
+})
+
+test('parseNoteBase：09 fresh 空态——viewDaily 空、-1 占位记缺口、interactionCount 取实时四项之和', async () => {
+  const raw = await sampleResponse('09-note-detail-probe-20261201', 'GET-api-galaxy-creator-datacenter-note-base-2.sample.json')
+  const { kpi, fans, viewDaily, notePostDays } = parseNoteBase(raw)
+  // note_post_days=-1 → null；无 day 键 → viewDaily 空数组。
+  assert.equal(notePostDays, null)
+  assert.deepEqual(viewDaily, [])
+  // 观看 / 点赞等实时值仍在；曝光等暂无指标 -1 记缺口（键省略）。
+  assert.equal(kpi.viewCount, 174)
+  assert.equal(kpi.likeCount, 21)
+  assert.equal(kpi.collectCount, 12)
+  assert.equal(kpi.commentCount, 0)
+  assert.equal(kpi.shareCount, 2)
+  assert.equal(kpi.interactionCount, 35)
+  assert.equal(kpi.impCount, undefined)
+  assert.equal(kpi.coverClickRatePct, undefined)
+  assert.equal(fans.impRateWithFans, undefined)
+  // data 缺失是结构漂移：fail-loud，绝不静默伪装成空态。
+  assert.throws(() => parseNoteBase({ success: true, code: 0 }), (error: unknown) =>
+    error instanceof ParseCollectError && error.code === 'COLLECT_FAILED')
+})
+
+test('parseNoteBase：字符串 date（"MM-DD HH:mm"）按 post_time 推年，跨年取发布年 + 1', () => {
+  const postTimeMs = Date.parse('2026-12-20T12:00:00+08:00')
+  const raw = {
+    success: true,
+    code: 0,
+    data: {
+      note_info: { post_time: postTimeMs },
+      day: {
+        view_list: [
+          { date: '12-25 00:00', count: 5, count_with_double: 5 },
+          { date: '01-05 00:00', count: 7, count_with_double: 7 },
+          { date: '12-20 00:00', count: 3, count_with_double: 3 },
+          { date: 1793462400000, count: 9, count_with_double: 9 },
+          { date: '13-99 00:00', count: 1 },
+          { count: 2 },
+        ],
+      },
+    },
+  }
+  const { viewDaily } = parseNoteBase(raw)
+  // 数字时间戳 1793462400000 = 2026-11-01；字符串 ≥ 发布日 MM-DD 取发布年，早于取 +1。
+  assert.deepEqual(viewDaily, [
+    { day: '2026-11-01', viewCount: 9 },
+    { day: '2026-12-20', viewCount: 3 },
+    { day: '2026-12-25', viewCount: 5 },
+    { day: '2027-01-05', viewCount: 7 },
+  ])
+  // post_time 缺失：字符串行无法推年 → 丢弃；数字行不受影响。
+  const noPost = parseNoteBase({ success: true, code: 0, data: { day: { view_list: [{ date: 1793462400000, count: 4 }] } } })
+  assert.deepEqual(noPost.viewDaily, [{ day: '2026-11-01', viewCount: 4 }])
+})
+
+test('parseAudienceSource：09 mid 样本 4 类来源、99 类无 info、value 取 with_double；fresh no_data 返回空', async () => {
+  const raw = await sampleResponse('09-note-detail-probe-20261201', 'GET-api-galaxy-creator-datacenter-note-audience-source-0.sample.json')
+  const { viewSource, sourceUpdatedAt } = parseAudienceSource(raw)
+  assert.equal(viewSource.length, 4)
+  const first = viewSource[0]
+  assert.equal(first?.sourceType, 1)
+  assert.equal(first?.title, '首页推荐')
+  assert.equal(first?.valuePct, 88.3)
+  assert.equal(first?.info?.impCount, 1961)
+  assert.equal(first?.info?.interactionCount, 67)
+  assert.equal(first?.info?.viewTimeAvgS, 20.2)
+  // 「其他来源」（source_type 99）无 info 键 → null。
+  const other = viewSource.find(item => item.sourceType === 99)
+  assert.equal(other?.title, '其他来源')
+  assert.equal(other?.info, null)
+  // last_update_time 毫秒 → ISO。
+  assert.equal(sourceUpdatedAt, new Date(1796054400000).toISOString())
+  const freshRaw = await sampleResponse('09-note-detail-probe-20261201', 'GET-api-galaxy-creator-datacenter-note-audience-source-1.sample.json')
+  const fresh = parseAudienceSource(freshRaw)
+  assert.deepEqual(fresh.viewSource, [])
+  assert.equal(fresh.sourceUpdatedAt, null)
+})
+
+test('parseAudienceSourceDetail：四维画像与粉丝画像同构；fresh 亦有画像', async () => {
+  const raw = await sampleResponse('09-note-detail-probe-20261201', 'GET-api-galaxy-creator-datacenter-note-audience-source-detail-0.sample.json')
+  const detail = parseAudienceSourceDetail(raw)
+  assert.deepEqual(detail.gender?.[0], { title: '男性', value: 66, color: '#3D8AF5' })
+  assert.equal(detail.gender?.length, 2)
+  assert.equal(detail.age?.length, 5)
+  assert.ok((detail.city?.length ?? 0) > 0)
+  assert.ok((detail.interest?.length ?? 0) > 0)
+  const freshRaw = await sampleResponse('09-note-detail-probe-20261201', 'GET-api-galaxy-creator-datacenter-note-audience-source-detail-1.sample.json')
+  const fresh = parseAudienceSourceDetail(freshRaw)
+  assert.ok((fresh.gender?.length ?? 0) > 0)
+  assert.equal(parseAudienceSourceDetail({ success: true, code: 0 }).gender, null)
+})
+
+test('shanghaiDayEndMs：采集日 23:59:59.999（Asia/Shanghai 日界）', () => {
+  // 2026-12-01 12:00 Asia/Shanghai 的毫秒值。
+  const noon = Date.parse('2026-12-01T04:00:00Z')
+  assert.equal(shanghaiDayEndMs(() => noon), Date.parse('2026-12-01T15:59:59.999Z'))
+  // UTC 2026-12-01 20:00 = 上海 12-02 04:00 → 日界跟随上海日期。
+  const utcNight = Date.parse('2026-12-01T20:00:00Z')
+  assert.equal(shanghaiDayEndMs(() => utcNight), Date.parse('2026-12-02T15:59:59.999Z'))
 })

@@ -388,3 +388,89 @@ test('collectAnalyzeListOn：翻页中途 code=-1 抛 SessionExpiredError，部�
     assert.equal(error.partial.total, 40)
   }
 })
+
+// --- 1201 详情采集：逐篇三接口、单篇失败、取消与风控整轮中止 ---
+
+/** 详情三接口的按 path 分派假 page（与真实签名 fetch 同契约：evaluate 返回 text）。 */
+function detailPage(script: { paths?: Record<string, string>; visible?: () => boolean }): { page: import('../src/session.ts').XhsPage; calls: string[] } {
+  const calls: string[] = []
+  const page: import('../src/session.ts').XhsPage = {
+    async evaluate<T>(_pageFunction: (arg: string) => T | Promise<T>, arg: string): Promise<T> {
+      calls.push(arg)
+      return (script.paths?.[arg] ?? baseJson()) as T
+    },
+    async isVisible() { return script.visible?.() ?? false },
+    url() { return 'https://creator.xiaohongshu.com/new/note-manager' },
+    async waitForFunction() { return null },
+    context(): never { throw new Error('not used') },
+    async goto() { return null },
+    async reload() { return null },
+    isClosed() { return false },
+  }
+  return { page, calls }
+}
+
+/** 正常 note/base 业务体（KPI 齐全 + day.view_list 毫秒 date）。 */
+function baseJson(): string {
+  return JSON.stringify({ success: true, code: 0, data: { impl_count: 5, view_count: 3, like_count: 1, comment_count: 0, collect_count: 1, share_count: 0, note_post_days: 2, note_info: { post_time: 1795313518000 }, day: { view_list: [{ date: 1795276800000, count: 2, count_with_double: 2 }] } } })
+}
+
+test('collectWorkDetailsOn：逐篇三接口顺序与载荷、进度推进、请求间隔（篇内 2 + 篇间 1）', async () => {
+  const { collectWorkDetailsOn } = await import('../src/collector.ts')
+  const { page, calls } = detailPage({})
+  const sleeps: number[] = []
+  const progress: Array<{ workId: string; done: number; total: number }> = []
+  const result = await collectWorkDetailsOn(page, ['n1', 'n2'], {
+    sleepFn: async ms => { sleeps.push(ms) },
+    onProgress: info => { progress.push(info) },
+  })
+  assert.equal(result.failures.length, 0)
+  assert.equal(result.details.length, 2)
+  const first = result.details[0]
+  assert.equal(first?.workId, 'n1')
+  assert.equal(first?.kpi.impCount, 5)
+  assert.equal(first?.viewDaily[0]?.day, '2026-11-22')
+  assert.deepEqual(first?.audience.viewSource, [])
+  assert.equal(first?.audience.gender, null)
+  assert.equal(typeof first?.capturedAt, 'string')
+  // 每篇 3 请求：base → source → detail；篇内 2 间隔 + 篇间 1 间隔 = 5 次。
+  assert.deepEqual(calls.slice(0, 3).map(path => path.split('?')[0]), [
+    '/api/galaxy/creator/datacenter/note/base',
+    '/api/galaxy/creator/datacenter/note/audience/source',
+    '/api/galaxy/creator/datacenter/note/audience/source/detail',
+  ])
+  assert.ok(calls[0]?.includes('note_id=n1') === true, 'note_id 参数携带')
+  assert.deepEqual(sleeps, [1000, 1000, 1000, 1000, 1000])
+  assert.deepEqual(progress, [
+    { workId: 'n1', done: 1, total: 2 },
+    { workId: 'n2', done: 2, total: 2 },
+  ])
+})
+
+test('collectWorkDetailsOn：单篇业务失败记 failures 不抛出、继续下一篇', async () => {
+  const { collectWorkDetailsOn } = await import('../src/collector.ts')
+  const { page } = detailPage({ paths: {
+    '/api/galaxy/creator/datacenter/note/base?note_id=bad': JSON.stringify({ success: true, code: 500, msg: '内部错误' }),
+  } })
+  const result = await collectWorkDetailsOn(page, ['bad', 'good'], { sleepFn: async () => undefined })
+  assert.deepEqual(result.failures, [{ workId: 'bad', error: 'COLLECT_FAILED' }])
+  assert.deepEqual(result.details.map(detail => detail.workId), ['good'])
+})
+
+test('collectWorkDetailsOn：取消抛 collect_aborted（不伪装成单篇失败）', async () => {
+  const { collectWorkDetailsOn } = await import('../src/collector.ts')
+  const controller = new AbortController()
+  const { page } = detailPage({ paths: {} })
+  const pending = collectWorkDetailsOn(page, ['n1', 'n2'], { sleepFn: async () => undefined, signal: controller.signal })
+  // 第 1 篇的进度事件后篇间取消。
+  controller.abort()
+  await assert.rejects(() => pending, (error: unknown) =>
+    error instanceof Error && (error as { code?: string }).code === 'COLLECT_FAILED')
+})
+
+test('collectWorkDetailsOn：间隔后验证码 → 整轮抛 CAPTCHA_DETECTED', async () => {
+  const { collectWorkDetailsOn } = await import('../src/collector.ts')
+  const { page } = detailPage({ paths: {}, visible: () => true })
+  await assert.rejects(() => collectWorkDetailsOn(page, ['n1'], { sleepFn: async () => undefined }),
+    (error: unknown) => (error as { code?: string }).code === 'CAPTCHA_DETECTED')
+})

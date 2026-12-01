@@ -15,9 +15,11 @@
  */
 import { DEFAULT_BROWSER_CLOSE_TIMEOUT_MS, DEFAULT_LAUNCH_TIMEOUT_MS, browserCloseTimeoutMessage, closeContext, launchChrome, launchWithTimeout, type ChromeFactory } from './chrome.ts'
 import {
-  ANALYZE_PAGE_SIZE, filterInRange, mapAnalyzeWork, parseAccountBase, parseAnalyzeListPage, parseFansOverall,
-  parseFansPortrait, requireBusinessOk, ParseCollectError, WORK_PUBLISH_SINCE_MS,
-  type AccountMetricDailyRow, type FansDailyRow, type FansProfilePayload,
+  ANALYZE_PAGE_SIZE, filterInRange, mapAnalyzeWork, parseAccountBase, parseAnalyzeListPage, parseAudienceSource,
+  parseAudienceSourceDetail, parseFansOverall, parseFansPortrait, parseNoteBase, requireBusinessOk, ParseCollectError,
+  shanghaiDayEndMs, WORK_PUBLISH_SINCE_MS,
+  type AccountMetricDailyRow, type AudienceSourceItem, type FansDailyRow, type FansPortraitItem, type FansProfilePayload,
+  type NoteFans, type NoteKpi, type ViewDailyPoint,
 } from './parse.ts'
 import { detectCaptcha, type XhsBrowserContext, type XhsPage, type BrowserCloseBudget } from './session.ts'
 import { ensureProfileDir, saveSnapshot, stateRoot, updateAccount, type SnapshotNote } from './state.ts'
@@ -29,6 +31,12 @@ export const POSTED_PATH = '/api/galaxy/v2/creator/note/user/posted'
 
 /** 内容分析笔记列表（数据中心作品主源；服务端分页）。 */
 export const ANALYZE_LIST_PATH = '/api/galaxy/creator/datacenter/note/analyze/list'
+/** 单篇笔记核心数据（1201 详情采集：KPI 累计值 + day.view_list + 粉丝对比）。 */
+export const NOTE_BASE_PATH = '/api/galaxy/creator/datacenter/note/base'
+/** 单篇观看来源（1201 详情采集）。 */
+export const NOTE_AUDIENCE_SOURCE_PATH = '/api/galaxy/creator/datacenter/note/audience/source'
+/** 单篇观众画像（1201 详情采集）。 */
+export const NOTE_AUDIENCE_SOURCE_DETAIL_PATH = '/api/galaxy/creator/datacenter/note/audience/source/detail'
 /** 账号概览核心（7 日 / 30 日汇总 + 按日序列）。 */
 export const ACCOUNT_BASE_PATH = '/api/galaxy/v2/creator/datacenter/account/base'
 /** 粉丝总览（总数 / 新增 / 流失 按日）。 */
@@ -44,6 +52,8 @@ export const PAGE_INTERVAL_MS = 1000
 export const SIGN_WAIT_TIMEOUT_MS = 20_000
 /** 笔记管理页打开预算（goto；runner 会话打开段复用同值）。 */
 export const OPEN_TIMEOUT_MS = 60_000
+/** 详情阶段相邻请求间隔（每篇 3 请求 + 篇间 1 次；68 篇 ≈ 204 秒，1201 实施单成本口径）。 */
+export const DETAIL_INTERVAL_MS = 1000
 
 /** 带 code 的采集失败（CollectError.code ∈ 稳定本地码）。 */
 export class CollectError extends Error {
@@ -396,6 +406,8 @@ export interface AnalyzeCollectOptions {
   pageIntervalMs?: number | undefined
   /** 等待接缝（测试注入零等待）。 */
   sleepFn?: ((ms: number) => Promise<void>) | undefined
+  /** 时钟接缝（post_end_time 取值；缺省 Date.now，测试注入）。 */
+  nowFn?: (() => number) | undefined
   onProgress?: ((info: { pagesDone: number; worksTotal: number; total: number | null }) => void) | null
   signal?: AbortSignal | undefined
 }
@@ -412,9 +424,10 @@ export interface AnalyzeListCollection {
 
 /**
  * 内容分析笔记列表采集（R9/R10）：`analyze/list?post_begin_time=<范围起点毫秒>
- * &type=0&page_size=<N>&page_num=<从 1 起>` 翻页，本地按 `post_time` 范围防御性
- * 过滤；跨页按 work_id 去重；`page_num × page_size >= total` 或本页为空终止；
- * 触达页数上限且 total 未覆盖 → truncated=true。翻页间隔 ≥1s，间隔后查验证码。
+ * &post_end_time=<采集日 23:59:59.999 毫秒>&type=0&page_size=<N>&page_num=<从
+ * 1 起>` 翻页，本地按 `post_time` 范围防御性过滤；跨页按 work_id 去重；
+ * `page_num × page_size >= total` 或本页为空终止；触达页数上限且 total 未覆盖
+ * → truncated=true。翻页间隔 ≥1s，间隔后查验证码。
  * @param page - the creator-center page（签名函数已就绪）.
  * @param options - pageSize/maxPages/interval/progress/signal.
  * @returns the collection（含两个范围计数）.
@@ -426,6 +439,9 @@ export async function collectAnalyzeListOn(page: XhsPage, options: AnalyzeCollec
   const maxPages = options.maxPages ?? DEFAULT_MAX_PAGES
   const pageIntervalMs = options.pageIntervalMs ?? PAGE_INTERVAL_MS
   const sleepFn = options.sleepFn ?? sleep
+  // post_end_time 固定为采集日 23:59:59.999（Asia/Shanghai；1201 §1）：与列表
+  // 行的防御性范围过滤无关，只收窄服务端扫描窗。
+  const postEndTimeMs = shanghaiDayEndMs(options.nowFn ?? Date.now)
   const signal = options.signal
   const aborted = (): boolean => signal?.aborted === true
   const collected: Array<{ work_id: string } & Record<string, unknown>> = []
@@ -441,7 +457,7 @@ export async function collectAnalyzeListOn(page: XhsPage, options: AnalyzeCollec
       truncated = true
       break
     }
-    const path = `${ANALYZE_LIST_PATH}?post_begin_time=${String(WORK_PUBLISH_SINCE_MS)}&type=0&page_size=${String(pageSize)}&page_num=${String(pageNum)}`
+    const path = `${ANALYZE_LIST_PATH}?post_begin_time=${String(WORK_PUBLISH_SINCE_MS)}&post_end_time=${String(postEndTimeMs)}&type=0&page_size=${String(pageSize)}&page_num=${String(pageNum)}`
     let raw: SignedJson
     try {
       raw = await signedFetchJson(page, path)
@@ -656,4 +672,135 @@ export async function collectAccountData(options: {
   } finally {
     if (context !== null) await closeTimeout(context)
   }
+}
+
+// ---- 逐篇作品详情采集（1201 详情采集单）----
+
+/** 单篇详情入库载荷（camelCase 直投 `ingest_detail_batch` 契约）。 */
+export interface WorkDetailPayload {
+  workId: string
+  kpi: NoteKpi
+  fans: NoteFans
+  viewDaily: ViewDailyPoint[]
+  audience: {
+    viewSource: AudienceSourceItem[]
+    gender: FansPortraitItem[] | null
+    age: FansPortraitItem[] | null
+    city: FansPortraitItem[] | null
+    interest: FansPortraitItem[] | null
+    sourceUpdatedAt: string | null
+  }
+  capturedAt: string
+}
+
+/** 单篇详情失败（workId + 稳定码；单篇失败不阻塞整轮）。 */
+export interface WorkDetailFailure {
+  workId: string
+  error: string
+}
+
+/** collectWorkDetailsOn 的结果（details 为成功篇载荷；failures 为失败篇清单）。 */
+export interface WorkDetailsCollection {
+  details: WorkDetailPayload[]
+  failures: WorkDetailFailure[]
+}
+
+/** 逐篇详情采集的选项（间隔与等待接缝；signal 贯穿篇间与篇内检查点）。 */
+export interface WorkDetailCollectOptions {
+  /** 相邻请求间隔毫秒（缺省 {@linkcode DETAIL_INTERVAL_MS}）。 */
+  intervalMs?: number | undefined
+  /** 等待接缝（测试注入零等待）。 */
+  sleepFn?: ((ms: number) => Promise<void>) | undefined
+  onProgress?: ((info: { workId: string; done: number; total: number }) => void) | null
+  signal?: AbortSignal | undefined
+}
+
+/**
+ * 已打开页面上的单篇详情采集（1201 §1）：依次 `note/base` →
+ * `note/audience/source` → `note/audience/source/detail`，相邻请求间隔
+ * `intervalMs`（间隔后查验证码）。任一接口抛错直接传播（失败归类由
+ * {@linkcode collectWorkDetailsOn} 收敛：取消与风控/会话失效整轮中止，其余
+ * 记单篇失败）。
+ * @param page - the creator-center page（签名函数已就绪）.
+ * @param noteId - one note id（与 `note_infos[].id` 同一值）.
+ * @param options - interval/wait seams + signal.
+ * @returns the detail payload.
+ * @throws {CollectError} 采集链路上的稳定失败（含间隔后的 CAPTCHA_DETECTED）。
+ */
+export async function collectWorkDetailOn(page: XhsPage, noteId: string, options: WorkDetailCollectOptions = {}): Promise<WorkDetailPayload> {
+  const intervalMs = options.intervalMs ?? DETAIL_INTERVAL_MS
+  const sleepFn = options.sleepFn ?? sleep
+  const aborted = (): boolean => options.signal?.aborted === true
+  const noteQuery = `?note_id=${encodeURIComponent(noteId)}`
+  const base = parseNoteBase(await signedFetchJson(page, `${NOTE_BASE_PATH}${noteQuery}`))
+  if (aborted()) throw new CollectError('COLLECT_FAILED', 'collect_aborted')
+  await sleepFn(intervalMs)
+  if (await detectCaptcha(page)) throw new CollectError('CAPTCHA_DETECTED', 'captcha detected')
+  const source = parseAudienceSource(await signedFetchJson(page, `${NOTE_AUDIENCE_SOURCE_PATH}${noteQuery}`))
+  if (aborted()) throw new CollectError('COLLECT_FAILED', 'collect_aborted')
+  await sleepFn(intervalMs)
+  if (await detectCaptcha(page)) throw new CollectError('CAPTCHA_DETECTED', 'captcha detected')
+  const portrait = parseAudienceSourceDetail(await signedFetchJson(page, `${NOTE_AUDIENCE_SOURCE_DETAIL_PATH}${noteQuery}`))
+  return {
+    workId: noteId,
+    kpi: base.kpi,
+    fans: base.fans,
+    viewDaily: base.viewDaily,
+    audience: {
+      viewSource: source.viewSource,
+      gender: portrait.gender,
+      age: portrait.age,
+      city: portrait.city,
+      interest: portrait.interest,
+      sourceUpdatedAt: source.sourceUpdatedAt,
+    },
+    capturedAt: new Date().toISOString(),
+  }
+}
+
+/**
+ * 逐篇详情采集（1201 §1「详情」阶段）：对列表中的每篇笔记依次三接口，逐篇推进
+ * 并发进度；篇间检查 signal（取消 → 既有 collect_aborted 错误，由 runner 收敛为
+ * 取消终态）与验证码。单篇失败（CAPTCHA_DETECTED / SESSION_EXPIRED 之外的
+ * CollectError）记入 failures 不抛出、继续下一篇——作品批次已完整入库，单篇
+ * 详情缺失只记缺口。
+ * @param page - the creator-center page（签名函数已就绪）.
+ * @param noteIds - note ids（作品列表行的 work_id）.
+ * @param options - interval/wait/progress/signal.
+ * @returns the collection（details + failures）.
+ * @throws {CollectError} 取消（collect_aborted）、CAPTCHA_DETECTED、
+ *   SESSION_EXPIRED 与浏览器链路失败（整轮中止）。
+ */
+export async function collectWorkDetailsOn(page: XhsPage, noteIds: string[], options: WorkDetailCollectOptions = {}): Promise<WorkDetailsCollection> {
+  const intervalMs = options.intervalMs ?? DETAIL_INTERVAL_MS
+  const sleepFn = options.sleepFn ?? sleep
+  const signal = options.signal
+  const aborted = (): boolean => signal?.aborted === true
+  const details: WorkDetailPayload[] = []
+  const failures: WorkDetailFailure[] = []
+  const total = noteIds.length
+  let done = 0
+  let index = 0
+  for (const noteId of noteIds) {
+    // 篇间间隔（首篇除外）：与篇内间隔同口径，间隔后查验证码；篇间是取消的
+    // 主检查点（1201 §1「取消在篇间生效」）。
+    if (index > 0) {
+      if (aborted()) throw new CollectError('COLLECT_FAILED', 'collect_aborted')
+      await sleepFn(intervalMs)
+      if (await detectCaptcha(page)) throw new CollectError('CAPTCHA_DETECTED', 'captcha detected')
+    }
+    index += 1
+    try {
+      details.push(await collectWorkDetailOn(page, noteId, options))
+    } catch (error) {
+      // 取消优先于失败归类：篇内检查点/等待窗口中受理的 abort 不伪装成单篇失败。
+      if (aborted()) throw new CollectError('COLLECT_FAILED', 'collect_aborted')
+      if (error instanceof CollectError && (error.code === 'CAPTCHA_DETECTED' || error.code === 'SESSION_EXPIRED')) throw error
+      if (error instanceof CollectError) failures.push({ workId: noteId, error: error.code })
+      else throw error
+    }
+    done += 1
+    options.onProgress?.({ workId: noteId, done, total })
+  }
+  return { details, failures }
 }

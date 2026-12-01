@@ -48,6 +48,14 @@ export function shanghaiTodayIso(now: () => number = Date.now): string {
   return shanghaiDayFromMs(now()) ?? '1970-01-01'
 }
 
+/**
+ * 上海采集日 23:59:59.999 的毫秒时间戳（`analyze/list` 的 `post_end_time` 参数
+ * 值；上海语义日 = shanghaiTodayIso 的次日 00:00 减 1 毫秒）。
+ */
+export function shanghaiDayEndMs(now: () => number = Date.now): number {
+  return Date.parse(`${shanghaiTodayIso(now)}T00:00:00+08:00`) + 86_400_000 - 1
+}
+
 /** 对象守卫（非对象返回 null，调用方走兜底链）。 */
 function recordOf(value: unknown): Record<string, unknown> | null {
   if (value === null || value === undefined || typeof value !== 'object' || Array.isArray(value)) return null
@@ -489,6 +497,266 @@ export function parseUserInfo(raw: unknown): UserInfoResult | null {
     nickname: clampText(data.userName, 256),
     avatar: httpUrlOrNull(data.userAvatar),
     redId: clampText(data.redId, 64),
+  }
+}
+
+// ---- 单篇作品详情（1201 详情采集单；输入为 note/base 与 note/audience/* 响应）----
+
+/** `note/base` 顶层累计 KPI（camelCase 直投详情批次契约；缺失键省略 = 服务端 NULL）。 */
+export interface NoteKpi {
+  impCount?: number
+  viewCount?: number
+  likeCount?: number
+  commentCount?: number
+  collectCount?: number
+  shareCount?: number
+  riseFansCount?: number
+  interactionCount?: number
+  viewTimeAvgS?: number
+  coverClickRatePct?: number
+  fullViewRatePct?: number
+}
+
+/** `note/base` 粉丝维度对比（`*_with_fans` 百分数；缺失键省略）。 */
+export interface NoteFans {
+  impRateWithFans?: number
+  viewRateWithFans?: number
+  likeRateWithFans?: number
+  commentRateWithFans?: number
+  collectRateWithFans?: number
+  shareRateWithFans?: number
+  interactionRateWithFans?: number
+  coverClickRateWithFans?: number
+  viewTimeAvgWithFans?: number
+}
+
+/** 观看按天日增量单点（day 为 YYYY-MM-DD 上海语义日；viewCount 为当日增量）。 */
+export interface ViewDailyPoint {
+  day: string
+  viewCount: number
+}
+
+/** parseNoteBase 的结果（notePostDays = `note_post_days`，非负；-1/缺失为 null）。 */
+export interface NoteBaseResult {
+  kpi: NoteKpi
+  fans: NoteFans
+  viewDaily: ViewDailyPoint[]
+  notePostDays: number | null
+}
+
+/** 观看来源单类分来源指标（计数 + 比率；缺失键省略）。 */
+export interface AudienceSourceInfo {
+  impCount?: number
+  viewCount?: number
+  likeCount?: number
+  collectCount?: number
+  commentCount?: number
+  interactionCount?: number
+  clickRatePct?: number
+  impRatePct?: number
+  viewRatePct?: number
+  interactionRatePct?: number
+  viewTimeAvgS?: number
+}
+
+/** 观看来源单类（info = 分来源指标；「其他来源」无 info 键 → null）。 */
+export interface AudienceSourceItem {
+  sourceType: number | null
+  title: string
+  valuePct: number | null
+  info: AudienceSourceInfo | null
+}
+
+/** parseAudienceSource 的结果（no_data=true → viewSource 空数组）。 */
+export interface AudienceSourceResult {
+  viewSource: AudienceSourceItem[]
+  /** `data.last_update_time`（毫秒 → ISO）；缺失为 null。 */
+  sourceUpdatedAt: string | null
+}
+
+/** parseAudienceSourceDetail 的结果（四维画像，与粉丝画像同构；空维度为 null）。 */
+export interface AudienceSourceDetailResult {
+  gender: FansPortraitItem[] | null
+  age: FansPortraitItem[] | null
+  city: FansPortraitItem[] | null
+  interest: FansPortraitItem[] | null
+}
+
+/** 真实月日校验（按目标年历，含闰年；推年产出日期前的守卫）。 */
+function isRealMonthDay(year: number, mmdd: string): boolean {
+  const match = /^(\d{2})-(\d{2})$/.exec(mmdd)
+  if (match === null) return false
+  const month = Number(match[1])
+  const day = Number(match[2])
+  if (month < 1 || month > 12 || day < 1) return false
+  return day <= new Date(Date.UTC(year, month, 0)).getUTCDate()
+}
+
+/**
+ * 按天序列单点的语义日：`date` 实测为毫秒时间戳（上海日直换）；字符串形态
+ * `"MM-DD HH:mm"` 不带年份，按 `note_info.post_time` 推年——月日 ≥ 发布日取发
+ * 布年，早于发布日取发布年 + 1（跨年）。post_time 缺失或月日非真实日期时该行
+ * 记缺口丢弃。
+ */
+function viewDailyDay(point: Record<string, unknown>, postTimeMs: number | null): string | null {
+  if (typeof point.date === 'number' && Number.isFinite(point.date)) return shanghaiDayFromMs(point.date)
+  if (typeof point.date !== 'string' || postTimeMs === null) return null
+  const match = /^(\d{2})-(\d{2})/.exec(point.date.trim())
+  const postDay = shanghaiDayFromMs(postTimeMs)
+  if (match === null || postDay === null) return null
+  const mmdd = `${match[1]}-${match[2]}`
+  const year = Number(postDay.slice(0, 4))
+  const resolvedYear = mmdd >= postDay.slice(5) ? year : year + 1
+  if (!isRealMonthDay(resolvedYear, mmdd)) return null
+  return `${resolvedYear}-${mmdd}`
+}
+
+/**
+ * `note/base` 解析（1201 实施单 §2 字段口径）：顶层累计 KPI 与 `*_with_fans`
+ * 粉丝对比、`day.view_list` 观看按天日增量（同 day 以最后一次出现为准；只更新
+ * 到发布后第 14 天，接口不给今天行）、`note_post_days`。刚发布的空态
+ * （`note_post_days=-1`、无 `day` 键）返回空 viewDaily；暂无指标的 `-1` 占位按
+ * 负值记缺口不透传。响应无互动量直发字段：`interactionCount` 优先取
+ * `interaction_count`，缺失取 赞+评+藏+享 之和（四项全有才求和）。
+ * @param raw - the parsed business payload（`{success, code, data}`）.
+ * @returns the detail projection.
+ * @throws {ParseCollectError} `data` 非对象（结构漂移 fail-loud：静默空态会把
+ *   接口故障伪装成「刚发布无数据」）。
+ */
+export function parseNoteBase(raw: unknown): NoteBaseResult {
+  const payload = recordOf(raw)
+  const data = payload === null ? null : recordOf(payload.data)
+  if (data === null) throw new ParseCollectError('COLLECT_FAILED', 'note/base response data is not an object')
+  const kpi: NoteKpi = {}
+  const counters: Array<[key: keyof NoteKpi, source: string]> = [
+    ['impCount', 'impl_count'],
+    ['viewCount', 'view_count'],
+    ['likeCount', 'like_count'],
+    ['commentCount', 'comment_count'],
+    ['collectCount', 'collect_count'],
+    ['shareCount', 'share_count'],
+    ['riseFansCount', 'rise_fans_count'],
+  ]
+  for (const [key, source] of counters) {
+    const value = nonNegativeInt(data[source])
+    if (value !== null) kpi[key] = value
+  }
+  // interactionCount：优先直发字段；实测样本无该键 → 赞+评+藏+享之和（四项全
+  // 有才求和，任一缺失记缺口不编造部分和）。
+  const directInteraction = nonNegativeInt(data.interaction_count)
+  if (directInteraction !== null) {
+    kpi.interactionCount = directInteraction
+  } else {
+    const parts = [data.like_count, data.comment_count, data.collect_count, data.share_count].map(nonNegativeInt)
+    if (parts.every(part => part !== null)) {
+      kpi.interactionCount = (parts[0] ?? 0) + (parts[1] ?? 0) + (parts[2] ?? 0) + (parts[3] ?? 0)
+    }
+  }
+  const viewTimeAvg = nonNegativeRound2(data.view_time_avg)
+  if (viewTimeAvg !== null) kpi.viewTimeAvgS = viewTimeAvg
+  const coverClickRate = pct0to100(data.cover_click_rate)
+  if (coverClickRate !== null) kpi.coverClickRatePct = coverClickRate
+  const fullViewRate = pct0to100(data.full_view_rate)
+  if (fullViewRate !== null) kpi.fullViewRatePct = fullViewRate
+  const fans: NoteFans = {}
+  const fanPairs: Array<[key: keyof NoteFans, source: string]> = [
+    ['impRateWithFans', 'impl_count_rate_with_fans'],
+    ['viewRateWithFans', 'view_rate_with_fans'],
+    ['likeRateWithFans', 'like_rate_with_fans'],
+    ['commentRateWithFans', 'comment_rate_with_fans'],
+    ['collectRateWithFans', 'collect_rate_with_fans'],
+    ['shareRateWithFans', 'share_rate_with_fans'],
+    ['interactionRateWithFans', 'interaction_rate_with_fans'],
+    ['coverClickRateWithFans', 'cover_click_rate_with_fans'],
+    ['viewTimeAvgWithFans', 'view_time_avg_with_fans'],
+  ]
+  for (const [key, source] of fanPairs) {
+    const value = pct0to100(data[source])
+    if (value !== null) fans[key] = value
+  }
+  const postTimeMs = toNumber(recordOf(data.note_info)?.post_time)
+  const day = recordOf(data.day)
+  const viewDaily: ViewDailyPoint[] = []
+  if (day !== null) {
+    const byDay = new Map<string, number>()
+    for (const point of objectsOf(Array.isArray(day.view_list) ? day.view_list : [])) {
+      const resolved = viewDailyDay(point, postTimeMs)
+      const value = nonNegativeInt(point.count)
+      if (resolved === null || value === null) continue
+      byDay.set(resolved, value)
+    }
+    for (const [dayKey, viewCount] of byDay) viewDaily.push({ day: dayKey, viewCount })
+    viewDaily.sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0))
+  }
+  const notePostDays = nonNegativeInt(data.note_post_days)
+  return { kpi, fans, viewDaily, notePostDays }
+}
+
+/**
+ * `note/audience/source` 解析：`data.source[]` 的 `source_type` / `title` /
+ * `value_with_double`（缺失退 `value`，0..100 守卫）与 `info` 分来源指标；
+ * 「其他来源」（无 `info` 键）的 info 为 null；`no_data=true` 或 source 缺失
+ * 返回空列表。`sourceUpdatedAt` ← `data.last_update_time`（毫秒 → ISO）。
+ */
+export function parseAudienceSource(raw: unknown): AudienceSourceResult {
+  const payload = recordOf(raw)
+  const data = payload === null ? null : recordOf(payload.data)
+  if (data === null || data.no_data === true) return { viewSource: [], sourceUpdatedAt: null }
+  const lastUpdateMs = toNumber(data.last_update_time)
+  const sourceUpdatedAt = lastUpdateMs !== null ? new Date(lastUpdateMs).toISOString() : null
+  const viewSource: AudienceSourceItem[] = []
+  for (const row of objectsOf(data.source)) {
+    const title = clampText(row.title, 64)
+    if (title === null) continue
+    const valuePct = pct0to100(row.value_with_double) ?? pct0to100(row.value)
+    const infoRecord = recordOf(row.info)
+    let info: AudienceSourceInfo | null = null
+    if (infoRecord !== null) {
+      info = {}
+      const infoCounters: Array<[key: keyof AudienceSourceInfo, source: string]> = [
+        ['impCount', 'imp_count'],
+        ['viewCount', 'view_count'],
+        ['likeCount', 'like_count'],
+        ['collectCount', 'collect_count'],
+        ['commentCount', 'comment_count'],
+        ['interactionCount', 'interaction_count'],
+      ]
+      for (const [key, source] of infoCounters) {
+        const value = nonNegativeInt(infoRecord[source])
+        if (value !== null) info[key] = value
+      }
+      const infoRates: Array<[key: keyof AudienceSourceInfo, source: string]> = [
+        ['clickRatePct', 'click_rate'],
+        ['impRatePct', 'imp_rate'],
+        ['viewRatePct', 'view_rate'],
+        ['interactionRatePct', 'interaction_rate'],
+      ]
+      for (const [key, source] of infoRates) {
+        const value = pct0to100(infoRecord[source])
+        if (value !== null) info[key] = value
+      }
+      const infoViewTime = nonNegativeRound2(infoRecord.view_time_avg)
+      if (infoViewTime !== null) info.viewTimeAvgS = infoViewTime
+    }
+    viewSource.push({ sourceType: toInt(row.source_type), title, valuePct, info })
+  }
+  return { viewSource, sourceUpdatedAt }
+}
+
+/**
+ * `note/audience/source/detail` 解析：`data.{gender,age,city,interest}[]` 的
+ * title/value/color（与 `fans_portrait_new` 同构；每类 ≤32）；四维独立收敛，
+ * 空维度为 null。
+ */
+export function parseAudienceSourceDetail(raw: unknown): AudienceSourceDetailResult {
+  const payload = recordOf(raw)
+  const data = payload === null ? null : recordOf(payload.data)
+  if (data === null) return { gender: null, age: null, city: null, interest: null }
+  return {
+    gender: portraitBlock(data.gender, 32),
+    age: portraitBlock(data.age, 32),
+    city: portraitBlock(data.city, 32),
+    interest: portraitBlock(data.interest, 32),
   }
 }
 
