@@ -1,6 +1,7 @@
 # IM 消息渠道设置页——列表不刷新修复 + 按平台重构 + 常用配置 实施单
 
 状态：开发完成（待验收） ｜ 创建：2026-12-01 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+实施记录：阶段 0–2 与响应式修复、README 双语、独立 review（只读审查，结论「通过可交付」，三项注释/风格级保留已修复并复验）均于 2026-12-01 本地完成；浏览器实测在隔离实例（`DSH_HOME=/tmp/dsh-im-ui-verify`，端口 4862）完成并已释放。
 视觉与交互规格：`/home/ubuntu/im-ui-mock-v2.html`（工单下发原型，CSS 变量与 `packages/client/ui-theme` 浅色别名一一对应）；设计规格 `yootun/docs/1130/**` 本轮不动（验收人回写）。
 
 ## 1. 需求
