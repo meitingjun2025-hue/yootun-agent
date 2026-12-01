@@ -1,17 +1,17 @@
 # 小红书创作者中心接口 fixture 说明
 
-本目录是 2026-11-30 对小红书创作服务平台（`creator.xiaohongshu.com`）数据中心相关接口的探测样本，供小红书工作台对齐抖音 / 视频号（账号作品、账号总览、AI 报表）的后续实施单作为契约字段事实源与解析器开发输入。探测脚本与格式约定见 [docs/1130/features/xhs-creator-api-probe.md](../../../../docs/1130/features/xhs-creator-api-probe.md)。
+本目录是 2026-11-30 对小红书创作服务平台（`creator.xiaohongshu.com`）数据中心相关接口的探测样本，供小红书工作台对齐抖音 / 视频号（账号作品、账号总览、AI 报表）的后续实施单作为契约字段事实源与解析器开发输入。探测脚本与格式约定见 [docs/1130/features/xhs-creator-api-probe.md](../../../../docs/1130/features/xhs-creator-api-probe.md)。2026-12-01 追加 `09-note-detail-probe-20261201/` 批次（作品详情采集实施单 [docs/1201/features/xhs-work-detail-ingest.md](../../../../docs/1201/features/xhs-work-detail-ingest.md) 的契约依据）：生产 `signedFetchJson` 同形态直调接口的响应（签名头 `x-s` / `x-t`，值不落盘），覆盖 `note/base` 三种数据态（发布满 14 天 / 7-14 天内 / 刚发布空态）、观看来源与观众画像的有数据及空态、`analyze/list` 带 `post_end_time` 的自然请求。
 
 ## 1. 来源与探测方式
 
 | 项 | 值 |
 |---|---|
-| 探测日期 | 2026-11-30（manifest `capturedAt` 为 UTC） |
-| 脚本 | `yootun/scripts/probe-xhs-creator-api.mjs --explore --fresh`（交互探索模式） |
+| 探测日期 | 2026-11-30（manifest `capturedAt` 为 UTC）；2026-12-01 追加 09 批次（真机实测） |
+| 脚本 | `yootun/scripts/probe-xhs-creator-api.mjs --explore --fresh`（交互探索模式）；09 批次为生产采集链直调（无脚本产物） |
 | 浏览器 | 系统 Chrome 有头，独立 profile（非生产目录）；登录态由用户扫码一次后复用 |
 | 账号 | 单个创作者账号，全部 67 篇笔记；样本中 `userId` / `userName` / `redId` / 笔记标题与封面为真实值 |
 | 签名机制 | 请求头 `x-s` / `x-s-common` / `x-t`（页面 `_webmsxyw` 生成）+ `authorization`；与生产 `collector.ts` 已用机制相同。样本只记录头名，不记录值 |
-| 采集方式 | 只记录页面自然发出的请求，不主动构造；点击侧栏菜单与页面按钮触发路由 |
+| 采集方式 | 只记录页面自然发出的请求，不主动构造；点击侧栏菜单与页面按钮触发路由。09 批次例外：采集链直调接口的响应留存（`note/base` / `note/audience/source` / `note/audience/source/detail` 的 `note_id` 参数与同批 base 样本交叉核对） |
 
 创作者中心是 JS 路由的单页应用，侧栏菜单项不是 `<a href>`，`/new/*` 路径无法从链接发现；数据中心三个页面与笔记详情页都是通过点击逐步探测得到。
 
@@ -30,7 +30,7 @@
 
 ## 3. 接口清单
 
-`manifest.json` 按 `kind + method + path` 聚合，`sampleFiles` 指向样本；同接口在不同页面触发的样本归入同一条。样本目录名 = 触发它的探索步骤。入库的是 17 个业务接口的 23 个样本（7 个目录）；埋点与安全类噪声接口的样本在落盘后删除、不入库，`manifest.json` 已按删除后的目录重建。
+`manifest.json` 按 `kind + method + path` 聚合，`sampleFiles` 指向样本；同接口在不同页面触发的样本归入同一条。样本目录名 = 触发它的探索步骤（09 批次为 API 直调留存）。入库的是 17 个业务接口的 31 个样本（8 个目录）；埋点与安全类噪声接口的样本在落盘后删除、不入库，`manifest.json` 已按删除后的目录重建。
 
 ### 3.1 业务接口
 
@@ -41,12 +41,12 @@
 | account-dashboard | GET | `/api/galaxy/v2/creator/datacenter/audience/source/account` | 账号流量来源（3 类，7 日 / 30 日） | `01-click-账号概览/` |
 | account-dashboard | GET | `/api/galaxy/creator/datacenter/permission/query` | 数据中心权限 | 多目录 |
 | account-dashboard | POST | `/api/galaxy/v2/creator/datacenter/livedata/overview` | 直播数据（不在需求范围） | `01-click-账号概览/` |
-| note-list | GET | `/api/galaxy/creator/datacenter/note/analyze/list` | **内容分析笔记列表**（服务端分页，数据指标齐全） | `02-click-内容分析/` |
+| note-list | GET | `/api/galaxy/creator/datacenter/note/analyze/list` | **内容分析笔记列表**（服务端分页，数据指标齐全） | `02-click-内容分析/`、`07-click-分析详情-popup/`、`09-note-detail-probe-20261201/` |
 | note-list | GET | `/api/galaxy/v2/creator/note/user/posted` | 笔记管理列表（生产 `collector.ts` 已用；有图片列表，无数据中心指标） | `08-goto-new-note-manager/` |
-| note-detail | GET | `/api/galaxy/creator/datacenter/note/base` | **单篇笔记核心数据**：指标 + 按日 / 按小时序列 + 诊断 | `07-click-分析详情-popup/` |
-| note-detail | GET | `/api/galaxy/creator/datacenter/note/analyze/audience/trend` | 单篇趋势（本次样本 `trend_list` 为空，待确认触发条件） | 同上 |
-| note-detail | GET | `/api/galaxy/creator/datacenter/note/audience/source` | 单篇观看来源（4 类，每类带分来源指标） | 同上 |
-| note-detail | GET | `/api/galaxy/creator/datacenter/note/audience/source/detail` | 单篇观众画像（性别 / 年龄 / 城市 / 兴趣） | 同上 |
+| note-detail | GET | `/api/galaxy/creator/datacenter/note/base` | **单篇笔记核心数据**：指标 + 按日 / 按小时序列 + 诊断 | `07-click-分析详情-popup/`、`09-note-detail-probe-20261201/` |
+| note-detail | GET | `/api/galaxy/creator/datacenter/note/analyze/audience/trend` | 单篇受众趋势（`trend_list` 为空；受众趋势与按天数据无关，详情采集不消费） | 同上 |
+| note-detail | GET | `/api/galaxy/creator/datacenter/note/audience/source` | 单篇观看来源（4 类，每类带分来源指标） | 同上、`09-note-detail-probe-20261201/` |
+| note-detail | GET | `/api/galaxy/creator/datacenter/note/audience/source/detail` | 单篇观众画像（性别 / 年龄 / 城市 / 兴趣） | 同上、`09-note-detail-probe-20261201/` |
 | fans | GET | `/api/galaxy/creator/data/fans/overall_new` | 粉丝总览：总数 / 新增 / 流失 按日（7 日 / 30 日） | `03-click-粉丝数据/` |
 | fans | GET | `/api/galaxy/creator/data/fans_portrait_new` | 粉丝画像（性别 / 年龄 / 城市 / 兴趣） | 同上 |
 | fans | GET | `/api/galaxy/creator/data/fans_source` | 粉丝来源 | 同上 |
@@ -62,7 +62,7 @@
 
 | 接口 | 参数 | 说明 |
 |---|---|---|
-| `note/analyze/list` | `type`（样本 `0`）、`page_size`（样本 `10`）、`page_num`（从 1 起）、`post_begin_time` / `post_end_time`（毫秒时间戳，**可选**） | 内容分析页默认传近 30 天发布范围；笔记详情页的请求不带时间参数也能成功。服务端返回 `total`，全量翻页到 `page_num × page_size ≥ total` |
+| `note/analyze/list` | `type`（样本 `0`）、`page_size`（样本 `10`）、`page_num`（从 1 起）、`post_begin_time` / `post_end_time`（毫秒时间戳，**可选**） | 内容分析页默认传近 30 天发布范围；页面自然请求带 `post_begin_time=2026-06-01 00:00 Asia/Shanghai` 与 `post_end_time=采集时刻毫秒`（09 批次 007 号样本）。生产采集固定 `post_begin_time` 为范围起点、`post_end_time` 为采集日 23:59:59.999（Asia/Shanghai）。服务端返回 `total`，全量翻页到 `page_num × page_size ≥ total` |
 | `note/user/posted` | `tab`（样本 `0`）、`page`（从 0 起） | 与生产一致 |
 | `note/base`、`note/analyze/audience/trend`、`note/audience/source`、`note/audience/source/detail` | `note_id` | 笔记 id，与 `note_infos[].id` / `posted` 的 `id` 同一值 |
 | `account/base`、`audience/view/periods`、`audience/source/account`、`fans/*` | 无 | 7 日与 30 日两段在同一个响应里返回 |
@@ -92,16 +92,23 @@
 | 基础 | `note_info{id,type,cover_url,desc,view_count,like_count,comment_count,post_time,tags[],labels[],good_names[]}` |
 | 核心指标 | `impl_count`（曝光）、`view_count`、`like_count`、`collect_count`、`comment_count`、`share_count`、`quote_count`、`rise_fans_count`、`danmaku_count` |
 | 比率 | `interaction_rate`、`cover_click_rate`、`view_time_avg`、`exit_view2s_rate`（2 秒跳出）、`finish5s_rate`、`full_view_rate`（完播）、`avg_view_image`、`play60s_count` |
-| 粉丝维度对比 | 上述比率各一份 `*_with_fans`（粉丝观众 vs 全部观众） |
+| 粉丝维度对比 | 上述比率各一份 `*_with_fans`（粉丝观众 vs 全部观众；键名为 `impl_count_rate_with_fans` 等，见样本） |
 | 诊断 | `analyse_infos[]{quota, count, scale, median, summary, priority, special_display}`（6 项，雷达图与建议文案） |
 | 按日序列 | `day.{imp_list, view_list, collect_list, comment_list, share_list, interact_list, rise_fans_list, finish_list, finish5s_list, avg_view_image_list, ...}` |
 | 按小时序列 | `hour.{imp_list, view_list, view_time_list, collect_list, comment_list, share_list, finish_list, finish5s_list, rise_fans_list, avg_view_image_list, cover_click_rate_list}` |
 
 每个序列项形如 `{ date, count, count_with_double }`。`day` 与 `hour` 的完整键集见样本。
 
+09 批次实测补充（`note/base`，生产采集口径）：
+
+- 顶层累计值不受 14 天限制：11-01 发布的笔记在 29 天后与内容分析列表逐项一致；`basic_data_last_update_time` 每日 00:00 刷新，观看与互动为实时值，粉丝占比次日更新。
+- `day.*_list` 是**日增量**且止于发布后第 14 天（11-01 发布 → `day.view_list` 11-01 至 11-15 共 15 条）；`date` 实测为毫秒时间戳（当日 00:00 Asia/Shanghai），不含今天（当日数据次日刷新）。`hour.*_list` 为按小时序列，生产不采。
+- 刚发布的笔记短期内没有统计：`note_post_days=-1`、无 `day` 键、`analyse_infos` 空，暂无指标以 `-1` 占位（观看 / 点赞等实时值仍在）；解析按负值记缺口，不透传。
+- 响应无互动量直发字段：`interaction_count` 缺失，生产按 赞+评+藏+享 之和计算。
+
 ### 5.3 `note/audience/source` → `data.source[]`
 
-4 类来源，每类 `{ title, source_type, value, value_with_double, info{ imp_count, view_count, like_count, collect_count, comment_count, interaction_count, click_rate, imp_rate, view_rate, view_time_avg, interaction_rate } }`；`data.note_post_days`、`data.last_update_time`。
+4 类来源，每类 `{ title, source_type, value, value_with_double, info{ imp_count, view_count, like_count, collect_count, comment_count, interaction_count, click_rate, imp_rate, view_rate, view_time_avg, interaction_rate } }`；`data.note_post_days`、`data.last_update_time`。09 批次实测：「其他来源」（`source_type=99`）无 `info` 键；刚发布的笔记 `no_data=true`、`source` 空、`no_data_tip_msg` 为提示文案（空态样本在 09 目录）。
 
 ### 5.4 `account/base` → `data.seven` / `data.thirty`
 
@@ -143,7 +150,7 @@
 | 排序 | 入库后由服务端排序（小红书页面本身是前端本地排序，接口无 sort 参数） | 用户 2026-11-30 确认；§4 |
 | 总览时间窗 | 入库后由服务端从日度表聚合；单次采集只能拿到最近 30 天按日序列，更长窗口靠多天累积 | 用户 2026-11-30 确认；§5.4 |
 | 账号日度入库 | `account/base.data.thirty.*_list`（曝光 / 观看 / 点赞 / 收藏 / 评论 / 分享 / 净增粉 / 流失粉 / 发布数）+ `fans/overall_new.data.thirty.*_list` | §5.4、§5.5 |
-| 作品日度 | `note/base.data.day.*_list`（逐篇详情页才有；是否逐篇采集、采集多少篇，在入库单决定） | §5.2 |
+| 作品日度 | `note/base.data.day.view_list` 观看按天日增量（只更新到发布后第 14 天；逐篇采集已由 [1201 详情采集单](../../../../docs/1201/features/xhs-work-detail-ingest.md) 接入，观看以外指标的按天数据与 `hour.*_list` 不采） | §5.2 |
 | 指标口径 | 以小红书创作者中心为准：曝光 `imp_count` / 观看 `read_count` / 点赞 / 收藏 / 评论 / 分享 / 涨粉 / 平均观看时长 / 封面点击率；详情页另有 2 秒跳出、完播、5 秒完播 | 用户 2026-11-30 确认 |
 | 单篇详情入口 | 内容分析行「分析详情」→ 新标签页 `/statistics/note-detail?noteId=…`；采集只需直接调 `note/base` 等四个接口，不必打开页面 | §2 |
 | 账号标识 | `user/info.data.userId` 作账号 ID；`userName` / `userAvatar` / `redId` 作展示 | §5.6 |
@@ -153,7 +160,7 @@
 | # | 项 | 说明 |
 |---|---|---|
 | 1 | `page_size` 上限 | 样本只有 10；联调时试 50 / 100，决定全量翻页的页大小 |
-| 2 | `note/analyze/audience/trend` 的 `trend_list` 为空 | 可能需要笔记发布满一定天数或切「核心数据」tab 的子项；入库单若需要逐篇趋势，以 `note/base.data.day` 为主，此接口可不用 |
+| 2 | `note/analyze/audience/trend` 的 `trend_list` 为空 | 可能需要笔记发布满一定天数或切「核心数据」tab 的子项；受众趋势与按天数据无关，详情采集单（1201）不采此接口；逐篇趋势以 `note/base.data.day.view_list` 为准 |
 | 3 | `creator/user/video` 用途 | 笔记管理页触发，结构见样本；本期不消费 |
 | 4 | 多账号 | 本次只探了一个账号；多账号的 `user/info.userId` 与各接口是否按当前登录账号返回，联调时核对 |
 | 5 | 发布时间缺失 | `note_infos[].post_time` 为毫秒时间戳，本次样本全部有值；解析器仍按抖音口径对缺失值计数不入库 |

@@ -1,0 +1,399 @@
+{
+  "capturedAt": "2026-12-01T10:41:34.581Z",
+  "kind": "note-detail",
+  "page": {
+    "name": "09-note-detail-probe-20261201",
+    "url": "https://creator.xiaohongshu.com/new/note-manager",
+    "title": null,
+    "screenshot": null,
+    "html": null
+  },
+  "request": {
+    "url": "https://creator.xiaohongshu.com/api/galaxy/creator/datacenter/note/base?note_id=6b0e3cd4000000002c0335e3",
+    "method": "GET",
+    "searchParams": {
+      "note_id": "6b0e3cd4000000002c0335e3"
+    },
+    "postData": null,
+    "headerNames": [
+      "x-s",
+      "x-t"
+    ]
+  },
+  "response": {
+    "status": 200,
+    "contentType": "application/json; charset=utf-8",
+    "json": {
+      "code": 0,
+      "success": true,
+      "msg": "成功",
+      "data": {
+        "share_count": 2,
+        "rise_fans_count": -1,
+        "view_time_avg_with_double": -1,
+        "share_rate_with_fans": -1,
+        "hour": {
+          "view_time_list": [
+            {
+              "date": 1796097600000,
+              "count": 24,
+              "count_with_double": 24
+            },
+            {
+              "date": 1796101200000,
+              "count": 19,
+              "count_with_double": 19
+            },
+            {
+              "date": 1796104800000,
+              "count": 23,
+              "count_with_double": 23
+            },
+            {
+              "date": 1796108400000,
+              "count": 24,
+              "count_with_double": 24
+            },
+            {
+              "date": 1796112000000,
+              "count": 26,
+              "count_with_double": 26
+            }
+          ],
+          "comment_list": [
+            {
+              "date": 1796097600000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1796101200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1796104800000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1796108400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1796112000000,
+              "count": 0,
+              "count_with_double": 0
+            }
+          ],
+          "cover_click_rate_list": [],
+          "interact_list": [
+            {
+              "date": 1796097600000,
+              "count": 18,
+              "count_with_double": 18.2
+            },
+            {
+              "date": 1796101200000,
+              "count": 22,
+              "count_with_double": 22.2
+            },
+            {
+              "date": 1796104800000,
+              "count": 28,
+              "count_with_double": 28.6
+            },
+            {
+              "count_with_double": 0,
+              "date": 1796108400000,
+              "count": 0
+            },
+            {
+              "date": 1796112000000,
+              "count": 0,
+              "count_with_double": 0
+            }
+          ],
+          "quote_list": [],
+          "imp_list": [],
+          "view_list": [
+            {
+              "date": 1796097600000,
+              "count": 33,
+              "count_with_double": 33
+            },
+            {
+              "count": 9,
+              "count_with_double": 9,
+              "date": 1796101200000
+            },
+            {
+              "date": 1796104800000,
+              "count": 7,
+              "count_with_double": 7
+            },
+            {
+              "date": 1796108400000,
+              "count": 2,
+              "count_with_double": 2
+            },
+            {
+              "date": 1796112000000,
+              "count": 3,
+              "count_with_double": 3
+            }
+          ],
+          "collect_list": [
+            {
+              "date": 1796097600000,
+              "count": 1,
+              "count_with_double": 1
+            },
+            {
+              "date": 1796101200000,
+              "count": 1,
+              "count_with_double": 1
+            },
+            {
+              "date": 1796104800000,
+              "count": 1,
+              "count_with_double": 1
+            },
+            {
+              "date": 1796108400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count": 0,
+              "count_with_double": 0,
+              "date": 1796112000000
+            }
+          ],
+          "share_list": [
+            {
+              "date": 1796097600000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1796101200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count": 0,
+              "count_with_double": 0,
+              "date": 1796104800000
+            },
+            {
+              "date": 1796108400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1796112000000,
+              "count": 0,
+              "count_with_double": 0
+            }
+          ],
+          "finish_list": [],
+          "danmaku_list": [
+            {
+              "date": 1796097600000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1796101200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1796104800000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1796108400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count_with_double": 0,
+              "date": 1796112000000,
+              "count": 0
+            }
+          ],
+          "finish5s_list": [],
+          "play60s_list": [],
+          "like_list": [
+            {
+              "date": 1796097600000,
+              "count": 5,
+              "count_with_double": 5
+            },
+            {
+              "date": 1796101200000,
+              "count": 1,
+              "count_with_double": 1
+            },
+            {
+              "count_with_double": 1,
+              "date": 1796104800000,
+              "count": 1
+            },
+            {
+              "date": 1796108400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count_with_double": 0,
+              "date": 1796112000000,
+              "count": 0
+            }
+          ],
+          "rise_fans_list": [
+            {
+              "count_with_double": 0,
+              "date": 1796097600000,
+              "count": 0
+            },
+            {
+              "date": 1796101200000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count_with_double": 0,
+              "date": 1796104800000,
+              "count": 0
+            },
+            {
+              "date": 1796108400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1796112000000,
+              "count": 0,
+              "count_with_double": 0
+            }
+          ],
+          "avg_view_image_list": [
+            {
+              "date": 1796097600000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count": 0,
+              "count_with_double": 0,
+              "date": 1796101200000
+            },
+            {
+              "date": 1796104800000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "date": 1796108400000,
+              "count": 0,
+              "count_with_double": 0
+            },
+            {
+              "count_with_double": 0,
+              "date": 1796112000000,
+              "count": 0
+            }
+          ],
+          "exit_view2s_list": [],
+          "data_last_update_time": 1796112000000
+        },
+        "view_rate_with_fans": -1,
+        "cover_click_rate_with_fans": -1,
+        "interaction_rate": -1,
+        "play60s_count_rate_with_fans": -1,
+        "finish5s_rate": -1,
+        "full_view_rate_with_fans": -1,
+        "like_count": 21,
+        "collect_count": 12,
+        "comment_count": 0,
+        "cover_click_rate": -1,
+        "avg_view_image": -1,
+        "like_rate_with_fans": -1,
+        "impl_count_rate_with_fans": -1,
+        "view_time_avg_with_fans": -1,
+        "comment_rate_with_fans": -1,
+        "danmaku_rate_with_fans": -1,
+        "exit_view2s_rate_with_fans": -1,
+        "impl_count": -1,
+        "interaction_rate_with_fans": -1,
+        "note_info": {
+          "id": "6b0e3cd4000000002c0335e3",
+          "type": "NORMAL",
+          "cover_url": "http://sns-na-i1.xhscdn.com/notes_pre_post/1040g3k83287j4kammqdg5qj9nr14oe00122u0m8?imageView2/2/w/1080/format/jpg&ext=H4sIAAAAAAAAAC3MsQ6DMAwE0H_xXJGYQBpYO_UzTGJopBZQsFoqxL_XQ2-54Z7ugPyabrJDf0BeoQcMrqqxrRqtxsEF3pk_XO5JN0--GzjW9h901rpgrSopFFlJQgzk2xBRM1wbsmMMATvXtSN5l5SuJA-VhtZsJnrS_jWxMMlSTCLRm1m4mHkRNgNtDOf5A0X-_GGlAAAA",
+          "desc": "我把买房的账算了一遍，决定去和房东谈房租",
+          "view_count": 174,
+          "comment_count": 0,
+          "labels": [],
+          "good_names": [],
+          "post_time": 1796095188000,
+          "like_count": 21,
+          "tags": [
+            {
+              "type": "topic",
+              "name": "女性成长",
+              "id": "5bed21275b78d40001310fc8"
+            },
+            {
+              "type": "topic",
+              "name": "财富认知",
+              "id": "61153d7f0000000001003a08"
+            },
+            {
+              "name": "买房",
+              "id": "5bea1cc9e2d07100012c4176",
+              "type": "topic"
+            },
+            {
+              "type": "topic",
+              "name": "金钱心理",
+              "id": "64563a16000000001a007364"
+            },
+            {
+              "type": "topic",
+              "name": "科迪桑切斯",
+              "id": "6818ae04000000001303d0f2"
+            }
+          ],
+          "update_time": 1796095291000,
+          "user_update_time": 1796095189000,
+          "audit_status": 1
+        },
+        "note_post_days": -1,
+        "full_view_rate": -1,
+        "avg_view_image_with_fans": -1,
+        "finish5s_rate_with_fans": -1,
+        "quote_count": -1,
+        "quote_rate_with_fans": -1,
+        "danmaku_count": 0,
+        "analyse_infos": [],
+        "view_count": 174,
+        "collect_rate_with_fans": -1,
+        "result": {
+          "code": 0,
+          "message": "success",
+          "success": true
+        },
+        "view_time_avg": -1,
+        "exit_view2s_rate": -1,
+        "play60s_count": -1
+      }
+    }
+  },
+  "sampleFile": "09-note-detail-probe-20261201/GET-api-galaxy-creator-datacenter-note-base-2.sample.json",
+  "_note": "2026-12-01 真机实测（生产 signedFetchJson 同形态，签名头 x-s/x-t，值不落盘）；刚发布无统计数据的空态（6b0e3cd4000000002c0335e3）：note_post_days=-1、无 day 键、analyse_infos 空、暂无指标为 -1（解析记缺口不透传）；观看/点赞等实时值仍在。hour 键存在（按小时序列不采）。"
+}

@@ -54,6 +54,13 @@
       "title": "小红书创作服务平台",
       "screenshot": "08-goto-new-note-manager.png",
       "html": "08-goto-new-note-manager.html"
+    },
+    {
+      "name": "09-note-detail-probe-20261201",
+      "url": "https://creator.xiaohongshu.com/new/note-manager",
+      "title": null,
+      "screenshot": null,
+      "html": null
     }
   ],
   "endpoints": [
@@ -143,11 +150,12 @@
       "kind": "note-list",
       "method": "GET",
       "path": "/api/galaxy/creator/datacenter/note/analyze/list",
-      "count": 3,
+      "count": 4,
       "sampleFiles": [
         "02-click-内容分析/GET-api-galaxy-creator-datacenter-note-analyze-list-0.sample.json",
         "05-click-内容分析/GET-api-galaxy-creator-datacenter-note-analyze-list-0.sample.json",
-        "07-click-分析详情-popup/GET-api-galaxy-creator-datacenter-note-analyze-list-0.sample.json"
+        "07-click-分析详情-popup/GET-api-galaxy-creator-datacenter-note-analyze-list-0.sample.json",
+        "09-note-detail-probe-20261201/GET-api-galaxy-creator-datacenter-note-analyze-list-0.sample.json"
       ],
       "topLevelKeys": [
         "data",
@@ -242,9 +250,11 @@
       "kind": "note-detail",
       "method": "GET",
       "path": "/api/galaxy/creator/datacenter/note/audience/source",
-      "count": 1,
+      "count": 3,
       "sampleFiles": [
-        "07-click-分析详情-popup/GET-api-galaxy-creator-datacenter-note-audience-source-0.sample.json"
+        "07-click-分析详情-popup/GET-api-galaxy-creator-datacenter-note-audience-source-0.sample.json",
+        "09-note-detail-probe-20261201/GET-api-galaxy-creator-datacenter-note-audience-source-0.sample.json",
+        "09-note-detail-probe-20261201/GET-api-galaxy-creator-datacenter-note-audience-source-1.sample.json"
       ],
       "topLevelKeys": [
         "msg",
@@ -258,9 +268,11 @@
       "kind": "note-detail",
       "method": "GET",
       "path": "/api/galaxy/creator/datacenter/note/audience/source/detail",
-      "count": 1,
+      "count": 3,
       "sampleFiles": [
-        "07-click-分析详情-popup/GET-api-galaxy-creator-datacenter-note-audience-source-detail-0.sample.json"
+        "07-click-分析详情-popup/GET-api-galaxy-creator-datacenter-note-audience-source-detail-0.sample.json",
+        "09-note-detail-probe-20261201/GET-api-galaxy-creator-datacenter-note-audience-source-detail-0.sample.json",
+        "09-note-detail-probe-20261201/GET-api-galaxy-creator-datacenter-note-audience-source-detail-1.sample.json"
       ],
       "topLevelKeys": [
         "code",
@@ -274,9 +286,12 @@
       "kind": "note-detail",
       "method": "GET",
       "path": "/api/galaxy/creator/datacenter/note/base",
-      "count": 1,
+      "count": 4,
       "sampleFiles": [
-        "07-click-分析详情-popup/GET-api-galaxy-creator-datacenter-note-base-0.sample.json"
+        "07-click-分析详情-popup/GET-api-galaxy-creator-datacenter-note-base-0.sample.json",
+        "09-note-detail-probe-20261201/GET-api-galaxy-creator-datacenter-note-base-0.sample.json",
+        "09-note-detail-probe-20261201/GET-api-galaxy-creator-datacenter-note-base-1.sample.json",
+        "09-note-detail-probe-20261201/GET-api-galaxy-creator-datacenter-note-base-2.sample.json"
       ],
       "topLevelKeys": [
         "code",

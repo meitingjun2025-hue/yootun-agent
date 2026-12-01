@@ -1,0 +1,44 @@
+{
+  "capturedAt": "2026-12-01T10:41:34.581Z",
+  "kind": "note-detail",
+  "page": {
+    "name": "09-note-detail-probe-20261201",
+    "url": "https://creator.xiaohongshu.com/new/note-manager",
+    "title": null,
+    "screenshot": null,
+    "html": null
+  },
+  "request": {
+    "url": "https://creator.xiaohongshu.com/api/galaxy/creator/datacenter/note/audience/source?note_id=6b0e3cd4000000002c0335e3",
+    "method": "GET",
+    "searchParams": {
+      "note_id": "6b0e3cd4000000002c0335e3"
+    },
+    "postData": null,
+    "headerNames": [
+      "x-s",
+      "x-t"
+    ]
+  },
+  "response": {
+    "status": 200,
+    "contentType": "application/json; charset=utf-8",
+    "json": {
+      "code": 0,
+      "success": true,
+      "msg": "成功",
+      "data": {
+        "result": {
+          "success": true,
+          "code": 0,
+          "message": "success"
+        },
+        "source": [],
+        "no_data": true,
+        "no_data_tip_msg": "数据统计中，请稍后查看"
+      }
+    }
+  },
+  "sampleFile": "09-note-detail-probe-20261201/GET-api-galaxy-creator-datacenter-note-audience-source-1.sample.json",
+  "_note": "2026-12-01 真机实测（生产 signedFetchJson 同形态，签名头 x-s/x-t，值不落盘）；观看来源空态（6b0e3cd4000000002c0335e3）：no_data=true、source 空、no_data_tip_msg 提示文案；解析返回空列表。"
+}

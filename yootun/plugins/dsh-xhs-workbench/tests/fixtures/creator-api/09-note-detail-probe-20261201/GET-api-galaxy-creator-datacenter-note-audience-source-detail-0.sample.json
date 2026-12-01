@@ -1,0 +1,161 @@
+{
+  "capturedAt": "2026-12-01T10:41:34.581Z",
+  "kind": "note-detail",
+  "page": {
+    "name": "09-note-detail-probe-20261201",
+    "url": "https://creator.xiaohongshu.com/new/note-manager",
+    "title": null,
+    "screenshot": null,
+    "html": null
+  },
+  "request": {
+    "url": "https://creator.xiaohongshu.com/api/galaxy/creator/datacenter/note/audience/source/detail?note_id=6b024f6e000000002b029579",
+    "method": "GET",
+    "searchParams": {
+      "note_id": "6b024f6e000000002b029579"
+    },
+    "postData": null,
+    "headerNames": [
+      "x-s",
+      "x-t"
+    ]
+  },
+  "response": {
+    "status": 200,
+    "contentType": "application/json; charset=utf-8",
+    "json": {
+      "code": 0,
+      "success": true,
+      "msg": "成功",
+      "data": {
+        "age": [
+          {
+            "title": "<18",
+            "color": "#FF2442",
+            "value": 1
+          },
+          {
+            "title": "18-24",
+            "color": "#FF2442",
+            "value": 18
+          },
+          {
+            "title": "25-34",
+            "color": "#FF2442",
+            "value": 59
+          },
+          {
+            "title": "35-44",
+            "color": "#FF2442",
+            "value": 19
+          },
+          {
+            "title": ">44",
+            "color": "#FF2442",
+            "value": 3
+          }
+        ],
+        "city": [
+          {
+            "title": "海外",
+            "color": "#FF2442",
+            "value": 26
+          },
+          {
+            "title": "深圳",
+            "color": "#FF2442",
+            "value": 8
+          },
+          {
+            "title": "广州",
+            "color": "#FF2442",
+            "value": 5
+          },
+          {
+            "color": "#FF2442",
+            "value": 4,
+            "title": "北京"
+          },
+          {
+            "title": "上海",
+            "color": "#FF2442",
+            "value": 4
+          },
+          {
+            "title": "成都",
+            "color": "#FF2442",
+            "value": 3
+          },
+          {
+            "title": "杭州",
+            "color": "#FF2442",
+            "value": 2
+          },
+          {
+            "title": "佛山",
+            "color": "#FF2442",
+            "value": 2
+          }
+        ],
+        "interest": [
+          {
+            "value": 15,
+            "title": "生活记录",
+            "color": "#FF2442"
+          },
+          {
+            "title": "娱乐",
+            "color": "#FF2442",
+            "value": 12
+          },
+          {
+            "title": "职场",
+            "color": "#FF2442",
+            "value": 9
+          },
+          {
+            "title": "影视",
+            "color": "#FF2442",
+            "value": 6
+          },
+          {
+            "title": "美食",
+            "color": "#FF2442",
+            "value": 5
+          },
+          {
+            "title": "商业财经",
+            "color": "#FF2442",
+            "value": 4
+          },
+          {
+            "title": "体育运动",
+            "color": "#FF2442",
+            "value": 4
+          },
+          {
+            "title": "情感",
+            "color": "#FF2442",
+            "value": 4
+          }
+        ],
+        "last_update_time": 1796112000000,
+        "note_post_days": 8,
+        "gender": [
+          {
+            "title": "男性",
+            "color": "#3D8AF5",
+            "value": 66
+          },
+          {
+            "title": "女性",
+            "color": "#FF2442",
+            "value": 34
+          }
+        ]
+      }
+    }
+  },
+  "sampleFile": "09-note-detail-probe-20261201/GET-api-galaxy-creator-datacenter-note-audience-source-detail-0.sample.json",
+  "_note": "2026-12-01 真机实测（生产 signedFetchJson 同形态，签名头 x-s/x-t，值不落盘）；观众画像有数据形态（6b024f6e000000002b029579）：gender/age/city/interest 四维（title/value/color，与 fans_portrait_new 同构）；last_update_time 毫秒。"
+}

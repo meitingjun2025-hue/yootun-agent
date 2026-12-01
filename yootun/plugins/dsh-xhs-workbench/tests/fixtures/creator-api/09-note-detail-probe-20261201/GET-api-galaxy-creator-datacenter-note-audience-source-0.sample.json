@@ -1,0 +1,114 @@
+{
+  "capturedAt": "2026-12-01T10:41:34.581Z",
+  "kind": "note-detail",
+  "page": {
+    "name": "09-note-detail-probe-20261201",
+    "url": "https://creator.xiaohongshu.com/new/note-manager",
+    "title": null,
+    "screenshot": null,
+    "html": null
+  },
+  "request": {
+    "url": "https://creator.xiaohongshu.com/api/galaxy/creator/datacenter/note/audience/source?note_id=6b024f6e000000002b029579",
+    "method": "GET",
+    "searchParams": {
+      "note_id": "6b024f6e000000002b029579"
+    },
+    "postData": null,
+    "headerNames": [
+      "x-s",
+      "x-t"
+    ]
+  },
+  "response": {
+    "status": 200,
+    "contentType": "application/json; charset=utf-8",
+    "json": {
+      "code": 0,
+      "success": true,
+      "msg": "成功",
+      "data": {
+        "result": {
+          "success": true,
+          "code": 0,
+          "message": "success"
+        },
+        "source": [
+          {
+            "value_with_double": 88.3,
+            "info": {
+              "comment_count": 0,
+              "imp_rate": 89.3,
+              "view_rate": 88.3,
+              "view_count": 271,
+              "interaction_count": 67,
+              "click_rate": 13.8,
+              "view_time_avg": 20.2,
+              "collect_count": 29,
+              "imp_count": 1961,
+              "interaction_rate": 24.7,
+              "like_count": 38
+            },
+            "source_type": 1,
+            "title": "首页推荐",
+            "color": "#FF2442",
+            "value": 88
+          },
+          {
+            "title": "搜索",
+            "color": "#FF5068",
+            "value": 0,
+            "value_with_double": 0.7,
+            "info": {
+              "like_count": 0,
+              "imp_rate": 2.8,
+              "view_count": 2,
+              "interaction_count": 0,
+              "collect_count": 0,
+              "comment_count": 0,
+              "view_rate": 0.7,
+              "imp_count": 61,
+              "click_rate": 3.3,
+              "interaction_rate": 0,
+              "view_time_avg": 70.4
+            },
+            "source_type": 2
+          },
+          {
+            "title": "关注页面",
+            "color": "#FF7C8E",
+            "value": 0,
+            "value_with_double": 0.3,
+            "info": {
+              "imp_count": 5,
+              "interaction_rate": 0,
+              "comment_count": 0,
+              "imp_rate": 0.2,
+              "interaction_count": 0,
+              "click_rate": 20,
+              "view_time_avg": 16.7,
+              "like_count": 0,
+              "collect_count": 0,
+              "view_rate": 0.3,
+              "view_count": 1
+            },
+            "source_type": 5
+          },
+          {
+            "source_type": 99,
+            "title": "其他来源",
+            "color": "#FF9CAA",
+            "value": 12,
+            "value_with_double": 10.7
+          }
+        ],
+        "last_update_time": 1796054400000,
+        "note_post_days": 8,
+        "no_data": false,
+        "no_data_tip_msg": ""
+      }
+    }
+  },
+  "sampleFile": "09-note-detail-probe-20261201/GET-api-galaxy-creator-datacenter-note-audience-source-0.sample.json",
+  "_note": "2026-12-01 真机实测（生产 signedFetchJson 同形态，签名头 x-s/x-t，值不落盘）；观看来源有数据形态（6b024f6e000000002b029579）：4 类来源（source_type 1/2/5/99），前三类带 info（曝光/观看/点赞/收藏/评论/互动数与比率），「其他来源」（99）无 info 键；last_update_time 为毫秒时间戳。"
+}
