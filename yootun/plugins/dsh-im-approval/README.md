@@ -9,9 +9,17 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-im-approval` answers approval requests of the im host's hosted sessions from the chat itself. The answerer registers on `approval/request` with `{ prepend: true }`, ahead of every answerer the official host registers in regular order (typert gateway, session controller, ACP bridge): those hang a hosted agent's request on a client the agent does not have, so the chat card must claim the request first. For a hosted session the bridge publishes one card into the session's writable home chat — title, tool name, the asker's reason, the deadline hint, and an approve / reject button pair sharing one uuid id — and settles the request by click, deadline or withdrawal. Sessions the im host does not host delegate with `next()`, so the official surfaces keep their behavior.
+`dsh-im-approval` answers approval requests of the im host's hosted sessions from the chat itself. The answerer registers on `approval/request` with `{ prepend: true }`, ahead of every answerer the official host registers in regular order (typert gateway, session controller, ACP bridge): those hang a hosted agent's request on a client the agent does not have, so the chat card must claim the request first. For a hosted session the bridge publishes one card into the session's writable home chat — a title bar, the tool name, the asker's reason, the deadline hint, and an approve / reject button pair sharing one uuid id — and settles the request by click, deadline or withdrawal. Sessions the im host does not host delegate with `next()`, so the official surfaces keep their behavior.
 
-Every card line is a plain `text` element: the tool name and the reason are external text, and plain text keeps them from changing the card structure. Platform calls are fire-and-forget — a failure logs one warn and never throws into the approval service.
+The external text of a card (tool name, reason) rides plain `text` elements, and the title bar carries only a fixed theme and copy, so external text cannot change the card structure. Platform calls are fire-and-forget — a failure logs one warn and never throws into the approval service.
+
+## Presentation
+
+| Item | Resolution and fallback |
+|---|---|
+| Tool name | The first sentence of the tool registry's description (cut at the first fullwidth/halfwidth parenthesis, colon, period or newline; adopted when 2–30 characters long). Without a description, an overlong first sentence, or an unusable registry (no selected root, several definitions of one name), the fallback is the short name without the `mcp__<server>__` prefix. Cached per tool name, so the pending and the settled card agree. |
+| Operator | The name the click event carries is used directly; a Lark card click reports only the id, so the chat's member roster is read for the name (at most 3 pages / 150 members, cached per chat for 10 minutes). An unreadable roster or an unknown member falls back to the platform id with one info each. The settle releases the tool first and reads the name afterwards — the name is presentation and never delays the decision. |
+| Colors | Lark buttons only take platform-fixed types, aligned with the DSH design system's semantics: approve = solid blue (the primary action, the brand primary), reject = neutral gray (the secondary action, matching a confirm dialog's cancel). Title bars: the pending card is warning orange, a settled card is green after approval, red after rejection, and default gray after a cancel or timeout. |
 
 ## Who may approve
 
@@ -24,7 +32,7 @@ A click whose user does not qualify is ignored with one warn and the card keeps 
 
 ## Status
 
-Landed in the Feishu + WeCom integration hardening round 5 (2026-12-01), covered by `tests/approval.test.ts` and `tests/smoke.test.ts` (a real `@deepseek-ai/dsh-im` host over a fake platform, a real `ApprovalService`, clicks dispatched through the real core `interaction/button` path) and by two composition cases in `@yootun/dsh-bundle-yootun` (the full Loader path: a probe tool's ask publishes the card, a dispatched click lets the turn continue or fails the tool, and the card settles in place).
+Landed in the Feishu + WeCom integration hardening round 5 (2026-12-01); the presentation (tool display names, operator names, colors) was polished in round 6 (2026-12-01). Covered by `tests/approval.test.ts`, `tests/display-names.test.ts` and `tests/smoke.test.ts` (a real `@deepseek-ai/dsh-im` host over a fake platform, a real `ApprovalService`, clicks dispatched through the real core `interaction/button` path) and by two composition cases in `@yootun/dsh-bundle-yootun` (the full Loader path: a probe tool's ask publishes the card, a dispatched click lets the turn continue or fails the tool, and the card settles in place).
 
 ## Configuration
 
@@ -40,8 +48,8 @@ Landed in the Feishu + WeCom integration hardening round 5 (2026-12-01), covered
 | Input | What the plugin does |
 |---|---|
 | An approval request of a hosted session (route `approval: 'ask'`) | Publishes the card into the record's writable home chat and returns a promise that the click, the deadline or the withdrawal resolves. |
-| An approving click | Settles `'allowed-once'`; the card becomes "Approved (by user)" without buttons. |
-| A rejecting click (or any non-`allow` data) | Settles `'rejected'`; the card becomes "Rejected (by user)". |
+| An approving click | Settles `'allowed-once'`; the card becomes "✅ Approved (by operator name)" without buttons. |
+| A rejecting click (or any non-`allow` data) | Settles `'rejected'`; the card becomes "❌ Rejected (by operator name)". |
 | The deadline passes | Settles `'rejected'`; the card becomes "Rejected: the approval deadline passed". |
 | The asker withdraws (`req.signal` abort) or the plugin unloads | Settles `'cancelled'`; the card becomes "Cancelled". |
 | The session has no writable home binding, or the card cannot be opened | Settles `'unavailable'` (fail-closed) with a warn; no platform operation happens. |
