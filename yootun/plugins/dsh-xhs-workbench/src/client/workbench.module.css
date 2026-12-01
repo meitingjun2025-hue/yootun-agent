@@ -1876,8 +1876,11 @@ button.hbSoftAction {
 }
 
 /* 作品页表格区域：固定 60vh（与行数无关，对齐视频号 worksTableWrap），行多时
-   区域内滚动；worksLayout→worksPanel 链无确定高度，flex 生长会把表格压到两三行。 */
+   区域内滚动。它是列向 flex 子项，默认可收缩，父容器比 60vh 矮时高度会被压回
+   （窄容器下父容器高 0 时表格完全不可见），flex: none 禁止收缩，页面按自然
+   高度由外层容器滚动。 */
 .worksTableWrap {
+  flex: none;
   height: 60vh;
 }
 
