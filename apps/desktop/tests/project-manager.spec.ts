@@ -330,3 +330,56 @@ describe('desktop link-backend projections', () => {
     expect(existsSync(join(target, 'package.json'))).toBe(true)
   })
 })
+
+describe('desktop profile bundle sync on upgrade', () => {
+  function readBundles(manager: DesktopProjectManager): string[] {
+    return (JSON.parse(readFileSync(join(manager.paths.profile, 'package.json'), 'utf8')) as {
+      dsh: { profile: { bundles: string[] } }
+    }).dsh.profile.bundles
+  }
+  function writeBundles(manager: DesktopProjectManager, bundles: string[]): void {
+    const path = join(manager.paths.profile, 'package.json')
+    const manifest = JSON.parse(readFileSync(path, 'utf8')) as { dsh: { profile: { bundles: string[] } } }
+    manifest.dsh.profile.bundles = bundles
+    writeFileSync(path, JSON.stringify(manifest, undefined, 2) + '\n')
+  }
+
+  it('inserts a template bundle added after profile creation at its template-relative position', async () => {
+    const { manager } = setup()
+    await manager.applyRelease()
+    // 模拟一个早于 IM 平面创建的 profile：模板 bundles 去掉 im-bundle，尾部留用户 bundle。
+    const stale = readBundles(manager).filter(name => name !== '@deepseek-ai/dsh-im-bundle')
+    stale.push('user-extra')
+    writeBundles(manager, stale)
+
+    await manager.applyRelease()
+
+    const synced = readBundles(manager)
+    expect(synced).toContain('@deepseek-ai/dsh-im-bundle')
+    expect(synced).toContain('user-extra')
+    // 模板相对顺序保持：im-bundle 在 web-app 之后、yootun bundle 之前；用户 bundle 仍居尾。
+    expect(synced.indexOf('@deepseek-ai/dsh-im-bundle'))
+      .toBeGreaterThan(synced.indexOf('@deepseek-ai/dsh-web-app'))
+    expect(synced.indexOf('@deepseek-ai/dsh-im-bundle'))
+      .toBeLessThan(synced.indexOf('@yootun/dsh-bundle-yootun'))
+    expect(synced.at(-1)).toBe('user-extra')
+  })
+
+  it('leaves a current profile byte-identical when preparing a launch', async () => {
+    const { manager } = setup()
+    await manager.applyRelease()
+    const path = join(manager.paths.profile, 'package.json')
+    const before = readFileSync(path, 'utf8')
+    await expect(manager.applyRelease()).resolves.toBeUndefined()
+    expect(readFileSync(path, 'utf8')).toBe(before)
+  })
+
+  it('leaves a broken profile manifest for the loader to report', async () => {
+    const { manager } = setup()
+    await manager.applyRelease()
+    const path = join(manager.paths.profile, 'package.json')
+    writeFileSync(path, '{broken')
+    await expect(manager.applyRelease()).resolves.toBeUndefined()
+    expect(readFileSync(path, 'utf8')).toBe('{broken')
+  })
+})

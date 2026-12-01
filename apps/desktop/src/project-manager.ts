@@ -60,6 +60,62 @@ function migrateProfileSettings(projectDir: string): void {
   }
 }
 
+interface ProfileManifestLike {
+  dsh?: { profile?: { bundles?: unknown } }
+}
+
+function readLocalProfileManifest(path: string): ProfileManifestLike | null {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'))
+    if (parsed === null || typeof parsed !== 'object') return null
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Carry template bundle additions into an existing profile: `initProfile` writes
+ * the bundle list only on first creation, so an upgraded install kept loading a
+ * profile that predates a bundle (e.g. the IM plane) and the Host silently ran
+ * without it. Missing bundles are inserted at their template-relative position —
+ * after the last already-present template predecessor, or at the head — so the
+ * same-id patch "later row wins" order survives; user-added bundles and the
+ * existing relative order are kept untouched. A manifest that is absent,
+ * unparseable, or not shaped like a profile is left for the loader to report.
+ */
+function syncProfileBundles(projectDir: string): void {
+  const path = join(projectDir, 'package.json')
+  if (!existsSync(path)) return
+  const manifest = readLocalProfileManifest(path)
+  const bundles = manifest?.dsh?.profile?.bundles
+  if (manifest === null || !Array.isArray(bundles)) return
+  const current = bundles.filter((bundle): bundle is string => typeof bundle === 'string')
+  if (current.length !== bundles.length) return
+  const missing = DESKTOP_BUNDLES.filter(bundle => !current.includes(bundle))
+  if (missing.length === 0) return
+  const merged = [...current]
+  for (const bundle of missing) {
+    const templateIndex = DESKTOP_BUNDLES.indexOf(bundle)
+    let insertAt = -1
+    for (let before = templateIndex - 1; before >= 0; before--) {
+      const predecessor = DESKTOP_BUNDLES[before]
+      if (predecessor === undefined) continue
+      const at = merged.indexOf(predecessor)
+      if (at !== -1) {
+        insertAt = at + 1
+        break
+      }
+    }
+    merged.splice(insertAt === -1 ? 0 : insertAt, 0, bundle)
+  }
+  const updated: ProfileManifestLike = {
+    ...(manifest as Record<string, unknown>),
+    dsh: { ...manifest.dsh, profile: { ...manifest.dsh?.profile, bundles: merged } },
+  }
+  writeFileSync(path, `${JSON.stringify(updated, undefined, 2)}\n`, { mode: 0o600 })
+}
+
 /** Initializes the Desktop profile and disables third-party bundles during recovery. */
 export class DesktopProjectManager {
   /**
@@ -88,6 +144,7 @@ export class DesktopProjectManager {
       // Validation only: an unreadable or mismatched runtime descriptor stops preparation before the Host starts.
       readDesktopRuntime(this.runtime.dsh)
       migrateProfileSettings(this.paths.profile)
+      syncProfileBundles(this.paths.profile)
       createPluginProfile(this.paths.profile)
       removeLinkProjections(this.paths.profile)
     })
