@@ -2,10 +2,11 @@
  * 账号总览页（多账号数据汇总，xhs-accounts-overview §2.7；对照视频号
  * OverviewPage 裁剪）：筛选条（时间窗含自定义起止 / 排序）→ 汇总 KPI 6 卡
  * （空态「未采集数据」）→ 趋势图「观看 / 粉丝」切换（随筛选的时间窗与账号
- * 变化，默认观看；两条序列都取 summary 的逐日行：粉丝 trendDaily、观看
- * viewDaily，同一日轴；切换只换序列不重新请求）→ 账号表现表（行点击 / Enter
- * 选中）→ 单账号下钻（选中后展开：观看来源与观看时段两张卡（账号级观众快照，
- * 窗口选取见 pickAudienceSnapshot）左右并列 + 画像四维 2×2）。
+ * 变化，默认观看；两条序列都取 summary 的逐日行并按筛选窗口裁剪：粉丝
+ * trendDaily、观看 viewDaily，同一日轴；切换只换序列不重新请求）→ 账号表现
+ * 表（行点击 / Enter 选中）→ 单账号下钻（选中后展开：观看来源与观看时段
+ * 两张卡（账号级观众快照，窗口选取见 pickAudienceSnapshot）左右并列 + 画像
+ * 四维 2×2）。
  * 数据一次取多账号 + 合计趋势（overview.accounts：accountId 非空时 Host 并发
  * 合并 accountDetail）；画像仅单账号模式拉取（fans.profile.get）。缺失不补
  * 0；筛选键缓存（切回即时渲染 + 后台刷新）+ 请求代次与筛选键双重守卫；自定义
@@ -303,18 +304,20 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
       : serverState(summaryAvailability?.fans_trend ?? null, fansHasData)
 
   // ② 趋势图「观看 / 粉丝」切换（随筛选的时间窗与账号变化，默认观看）。两条序列
-  // 都取 summary（服务端按 max(窗口天数, 7) 给行、共用同一日轴，缺失日 null 断线）；
-  // 旧服务端不返回 viewDaily 时观看序列为空、落空态。
+  // 都取 summary：服务端按 max(窗口天数, 7) 给趋势行，这里按筛选窗口
+  // summary.window 裁剪——窗口不足 7 天时只保留窗口内的日（昨日即单点），
+  // ≥ 7 天时与趋势窗口同界；缺失日 null 断线。旧服务端不返回 viewDaily 时观看
+  // 序列为空、落空态；窗口起止日缺失时不裁剪。
+  const trendStart = summary?.window.startDay ?? null
+  const trendEnd = summary?.window.endDay ?? null
   const trendRows: LineRow[] = useMemo(() => {
     if (summary === null) return []
-    return summary.trendDaily.map(row => ({ day: row.day, value: row.fans_count }))
-  }, [summary])
+    return clipTrendRows(summary.trendDaily, row => row.fans_count, trendStart, trendEnd)
+  }, [summary, trendStart, trendEnd])
   const viewTrendRows: LineRow[] = useMemo(() => {
     if (summary === null) return []
-    return summary.viewDaily.map(row => ({ day: row.day, value: row.view_count }))
-  }, [summary])
-  const trendStart = summary?.trendWindow.startDay ?? null
-  const trendEnd = summary?.trendWindow.endDay ?? null
+    return clipTrendRows(summary.viewDaily, row => row.view_count, trendStart, trendEnd)
+  }, [summary, trendStart, trendEnd])
   const trendLabel = trendStart !== null && trendEnd !== null
     ? trendStart === trendEnd
       ? trendStart.slice(5)
@@ -648,6 +651,26 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
       )}
     </div>
   )
+}
+
+/**
+ * 趋势行按筛选窗口起止日裁剪为折线行（闭区间；YYYY-MM-DD 字典序即日期序）。
+ * @param rows - 服务端逐日行（按趋势窗口给出）。
+ * @param valueOf - 取该行的序列值（缺失为 null，不补 0）。
+ * @param startDay - 筛选窗口首日；与 endDay 任一为 null 时不裁剪。
+ * @param endDay - 筛选窗口末日。
+ * @returns 窗口内的折线行，保持原行序。
+ */
+function clipTrendRows<T extends { day: string }>(
+  rows: readonly T[],
+  valueOf: (row: T) => number | null,
+  startDay: string | null,
+  endDay: string | null,
+): LineRow[] {
+  const clipped = startDay === null || endDay === null
+    ? rows
+    : rows.filter(row => row.day >= startDay && row.day <= endDay)
+  return clipped.map(row => ({ day: row.day, value: valueOf(row) }))
 }
 
 /** 上海语义的「昨日」（YYYY-MM-DD；custom 窗口初值与 date input 上界共用）。 */

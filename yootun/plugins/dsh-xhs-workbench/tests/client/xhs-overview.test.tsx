@@ -379,6 +379,40 @@ describe('OverviewPage（渲染与筛选）', () => {
     expect(screen.getByRole('button', { name: `2026-11-29 ${en['chart.fansSeries']} 1,500` })).not.toBeNull()
   })
 
+  it('趋势行按筛选窗口裁剪：昨日窗口只保留窗口内的日（单点 + 单日标题），观看与粉丝同受裁剪', async () => {
+    // 服务端对昨日窗口仍按 max(窗口天数, 7) 给趋势行；summary.window 是筛选窗口。
+    const base = summaryWithout('')
+    const days = ['2026-11-23', '2026-11-28', '2026-11-29']
+    mockOverview({
+      ...OVERVIEW_RESPONSE,
+      window: 'yesterday',
+      summary: {
+        ...base,
+        window: { startDay: '2026-11-29', endDay: '2026-11-29' },
+        trendWindow: { startDay: '2026-11-23', endDay: '2026-11-29' },
+        viewDaily: days.map(day => ({ day, view_count: day === '2026-11-29' ? 150 : 99 })),
+        trendDaily: days.map(day => ({ day, fans_count: day === '2026-11-29' ? 1500 : 900 })),
+      },
+    })
+    render(<OverviewHarness />)
+    await waitFor(() => expect(screen.getByRole('button', { name: `2026-11-29 ${en['chart.viewSeries']} 150` })).not.toBeNull())
+    // 窗口外的 11-23 / 11-28 不进趋势图；标题取筛选窗口（单日）而非 7 天趋势窗口。
+    expect(screen.queryByRole('button', { name: `2026-11-28 ${en['chart.viewSeries']} 99` })).toBeNull()
+    expect(screen.queryByRole('button', { name: `2026-11-23 ${en['chart.viewSeries']} 99` })).toBeNull()
+    expect(screen.getByText(t('chart.viewTrendRange', { range: '11-29' }))).not.toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: en['overview.trend.fans'] }))
+    expect(screen.getByRole('button', { name: `2026-11-29 ${en['chart.fansSeries']} 1,500` })).not.toBeNull()
+    expect(screen.queryByRole('button', { name: `2026-11-28 ${en['chart.fansSeries']} 900` })).toBeNull()
+    expect(screen.getByText(t('chart.fansTrendRange', { range: '11-29' }))).not.toBeNull()
+  })
+
+  it('趋势行裁剪容错：窗口起止日缺失时不裁剪（旧服务端），近 7 日窗口全画', async () => {
+    mockOverview({ ...OVERVIEW_RESPONSE, summary: { ...summaryWithout(''), window: { startDay: null, endDay: null } } })
+    render(<OverviewHarness />)
+    await waitFor(() => expect(screen.getByRole('button', { name: `2026-11-27 ${en['chart.viewSeries']} 111` })).not.toBeNull())
+    expect(screen.getByRole('button', { name: `2026-11-29 ${en['chart.viewSeries']} 150` })).not.toBeNull()
+  })
+
   it('窗口切换：请求参数带新 window 且 sort 缺省 imp；排序切换带新 sort', async () => {
     mockOverview(OVERVIEW_RESPONSE)
     render(<OverviewHarness />)
