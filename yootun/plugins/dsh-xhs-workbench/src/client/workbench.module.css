@@ -2235,6 +2235,23 @@ button.hbSoftAction {
   flex: none;
 }
 
+/* 详情弹层「观看来源」：图例按内容宽、圆环紧随其后整体靠左（对照小红书观看来源块），
+   不让图例撑满整行把圆环推到最右。 */
+.detailSources .shareDonutRow {
+  justify-content: flex-start;
+  gap: 40px;
+}
+
+.detailSources .shareLegend {
+  flex: 0 1 auto;
+  min-width: 160px;
+}
+
+.detailSources .shareDonut {
+  width: 160px;
+  height: 160px;
+}
+
 .shareDonutTrack {
   stroke: var(--yt-chart-grid);
   stroke-width: 6;

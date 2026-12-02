@@ -158,7 +158,7 @@ export function WorkDetailModal(props: WorkDetailModalProps): ReactNode {
             )}
           </DataState>
         </section>
-        <section className={css.detailSection} aria-label={t('detail.section.sources')}>
+        <section className={`${css.detailSection} ${css.detailSources}`} aria-label={t('detail.section.sources')}>
           <h4 className={css.detailSectionTitle}>{t('detail.section.sources')}</h4>
           <DataState state={sourceState} shape='rows' emptyLabel={sourceEmptyLabel} onRetry={props.onRetryDetail}>
             {sourceState === 'ready' && sourceSlices.length > 0 && (
