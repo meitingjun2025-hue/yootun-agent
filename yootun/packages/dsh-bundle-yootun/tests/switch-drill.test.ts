@@ -9,9 +9,10 @@
  * `remapChatKeys({ from: wecomKeyScheme, to: drillKeyScheme })`——同一
  * `DomainFacility` 上 `im_sessions` 只能打开一次，迁移必须先于宿主打开（维护
  * 模式），断言 `report` 的改写计数与 `manualSources` 清单；③第二次运行改写为
- * 零（幂等，同时证明持久化绑定已是占位方案）；④占位适配器推一条群 @：通配
- * 来源与提供者规则零改动即命中，会话键落到占位方案，模型收到 `<im-chat>` 头，
- * 渲染器流式到终态。
+ * 零（幂等，同时证明持久化绑定已是占位方案）；④占位适配器推一条群 @：提供者
+ * 规则零改动即命中（规则按 bot 匹配，占位适配器与注册表记录同平台主键
+ * `aibot_demo`，id 方案差异不参与），会话键落到占位方案，模型收到 `<im-chat>`
+ * 头，渲染器流式到终态。
  *
  * 已知边界（偏离验收人提示的「会话 id 与源 boot 相同」断言，见工单交付报告）：
  * `remapChatKeys` 的契约只重写 `bindings[].chat` 与 meta，不改写记录键；宿主
@@ -121,13 +122,13 @@ test('the switch drill migrates stored chat keys and routes the placeholder adap
   try {
     assert.ok(drill.drill)
     const drillHeader = new RegExp(
-      `<im-chat key="drill:aibot_demo\\|chat:${DRILL_CHAT_ID}" source="yootun-all" type="group" user="${DRILL_USER_ID}" \\/>`, 'u')
+      `<im-chat key="drill:aibot_demo\\|chat:${DRILL_CHAT_ID}" source="feishu" type="group" user="${DRILL_USER_ID}" \\/>`, 'u')
     const record = await waitFor(
       () => drill.ctx.im.sessions.get(`conversation:drill:aibot_demo|chat:${DRILL_CHAT_ID}`), 15_000)
     assert.equal(record.owner, 'yootun-im-router')
     assert.equal(record.meta?.ruleId, 'bot:aibot_demo', 'the provider rule routed the placeholder adapter unchanged')
     assert.equal(record.bindings[0]?.chat, `drill:aibot_demo|chat:${DRILL_CHAT_ID}`)
-    assert.equal(record.bindings[0]?.writable, true, 'the wildcard yootun-all source admits the placeholder bot')
+    assert.equal(record.bindings[0]?.writable, true, 'the wildcard bot source admits the placeholder bot')
 
     // 模型收到占位方案的 `<im-chat>` 头。
     await waitFor(() => drill.model.requests.some((_, index) => drillHeader.test(drill.model.promptText(index))), 15_000)
