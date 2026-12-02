@@ -2,7 +2,7 @@
  * 账号总览页 client 测试（jsdom；账号总览页实施单 §2.7 + 附录 B T10/T11，1201
  * 单 C3 增补）：schema 投影（summary / trendDaily / accountDetail / 下钻
  * metricsDaily 与 audience 快照 / 画像四维）、OverviewPage 渲染（汇总 KPI、
- * 合计趋势、账号表可用度）、窗口切换请求参数、空态与下钻展开（18 项指标 +
+ * 合计趋势、账号表可用度）、窗口切换请求参数、空态与下钻展开（趋势切换 +
  * 观看/粉丝趋势切换 + 观看来源快照卡 + 画像 2×2）、WorkbenchPage 五 tab。
  */
 // @vitest-environment jsdom
@@ -364,18 +364,17 @@ describe('OverviewPage（渲染与筛选）', () => {
     await waitFor(() => expect(screen.getByText('甲')).not.toBeNull())
     // 可用度：metrics ok + fans partial → observed/expected 天（fans 源 6/7）。
     expect(screen.getByText('6/7 days')).not.toBeNull()
-    // 行点击 → 下钻展开：18 项指标 + 下钻趋势 + 画像四卡。
+    // 行点击 → 下钻展开：趋势切换 + 下钻趋势 + 观看来源 + 画像四卡（18 项指标块已按
+    // 用户要求移除：顶部六卡即该账号的窗口指标）。
     fireEvent.click(screen.getByRole('row', { name: t('overview.row.selectAria', { name: '甲' }) }))
-    await waitFor(() => expect(screen.getByRole('group', { name: en['overview.detail.metrics'] })).not.toBeNull())
+    await waitFor(() => expect(screen.getByRole('tab', { name: en['overview.trend.views'] })).not.toBeNull())
     expect(apiMock.hostAction).toHaveBeenCalledWith('fans.profile.get', { accountId: 'acc-1' })
-    // 18 项指标卡标签齐全（15 计数 + 3 比率；kpi.imp 与表格列同文案，用数量断言）。
-    for (const key of ['kpi.danmaku', 'kpi.quote', 'kpi.lossFans', 'kpi.homeView', 'kpi.avgViewTime', 'kpi.coverClick', 'kpi.videoFullView'] as const) {
-      expect(screen.getByText(en[key])).not.toBeNull()
+    // 18 项指标块已移除：只在该块出现的指标标签不再渲染；kpi.imp 与表格列头
+    // col.imp 同文案，剩余顶部汇总 KPI 卡与表格列头两处。
+    for (const key of ['kpi.danmaku', 'kpi.homeView', 'kpi.avgViewTime'] as const) {
+      expect(screen.queryByText(en[key])).toBeNull()
     }
-    expect(screen.getAllByText(en['kpi.imp']).length).toBeGreaterThanOrEqual(2)
-    // yesterday 环比不出现（当前窗口 last_7d 无 previousTotals）；均值格式化生效。
-    expect(screen.getByText('12.5s')).not.toBeNull()
-    expect(screen.getByText('8.1%')).not.toBeNull()
+    expect(screen.getAllByText(en['kpi.imp']).length).toBe(2)
     // 下钻趋势默认观看序列（1201 单 C3）：metricsDaily 的 11-29 观看 150；
     // 粉丝序列只余顶部合计趋势一处（原 2 处，因下钻默认不再画粉丝序列）。
     expect(screen.getByRole('button', { name: `2026-11-29 ${en['chart.viewSeries']} 150` })).not.toBeNull()
@@ -393,7 +392,7 @@ describe('OverviewPage（渲染与筛选）', () => {
     expect(screen.getByLabelText(t('portrait.sliceAria', { name: '广州', share: '5%' }))).not.toBeNull()
   })
 
-  it('下钻窗口块无数据（rowAvailability=no_data）呈「未采集」空态，不显示 0', async () => {
+  it('下钻窗口块无数据（rowAvailability=no_data）：趋势区与观看来源呈「未采集」空态，不画折线热区', async () => {
     const noData = {
       ...OVERVIEW_RESPONSE,
       accountDetail: {
@@ -405,10 +404,10 @@ describe('OverviewPage（渲染与筛选）', () => {
     render(<OverviewHarness />)
     await waitFor(() => expect(screen.getByText('甲')).not.toBeNull())
     fireEvent.click(screen.getByRole('row', { name: t('overview.row.selectAria', { name: '甲' }) }))
-    // 18 项 KPI 区空态：DataState 的 empty 文案（「未采集数据」），不显示 0。
+    // 趋势区与观看来源各出一处「未采集」空态；无任何有效点时不画折线热区（不造 0 值点）。
     await waitFor(() => expect(screen.getAllByText(en['overview.notCollected']).length).toBeGreaterThan(0))
-    // 指标网格（role=group）不在：空态替换了卡片区，且无 0 值文本。
-    expect(screen.queryByRole('group', { name: en['overview.detail.metrics'] })).toBeNull()
+    expect(screen.getByRole('tab', { name: en['overview.trend.views'] })).not.toBeNull()
+    expect(screen.queryAllByRole('button', { name: new RegExp(` ${en['chart.viewSeries']} `) })).toHaveLength(0)
   })
 
   it('overview.accounts 失败呈错误态并保留重试入口，不保留陈旧数据', async () => {
@@ -500,7 +499,7 @@ describe('OverviewPage（渲染与筛选）', () => {
     expect(screen.queryByText('1,234')).toBeNull()
   })
 
-  it('yesterday 下钻环比正向出现：accountDetail 带 previousTotals 时曝光卡显示较前日 delta', async () => {
+  it('yesterday 窗口下钻：overview.accounts 请求带 accountId（18 项环比块已移除）', async () => {
     mockOverview(withDetail(OVERVIEW_RESPONSE), FANS_PROFILE_OK)
     render(<OverviewHarness />)
     await waitFor(() => expect(screen.getByText('甲')).not.toBeNull())
@@ -510,10 +509,8 @@ describe('OverviewPage（渲染与筛选）', () => {
     await waitFor(() => expect(apiMock.hostAction).toHaveBeenCalledWith('overview.accounts', { window: 'yesterday', sort: 'imp' }))
     await waitFor(() => expect(screen.getByText('甲')).not.toBeNull())
     fireEvent.click(screen.getByRole('row', { name: t('overview.row.selectAria', { name: '甲' }) }))
-    await waitFor(() => expect(screen.getByRole('group', { name: en['overview.detail.metrics'] })).not.toBeNull())
+    await waitFor(() => expect(screen.getByRole('tab', { name: en['overview.trend.views'] })).not.toBeNull())
     expect(apiMock.hostAction).toHaveBeenCalledWith('overview.accounts', { window: 'yesterday', sort: 'imp', accountId: 'acc-1' })
-    // 正向：窗口指标 1234 − previousTotals 1000 → 曝光卡带「vs previous day +234」。
-    expect(screen.getByText('vs previous day +234')).not.toBeNull()
   })
 
   it('下钻趋势默认观看（metricsDaily.view_count）；切粉丝只换序列不发新请求，切回观看恢复', async () => {
@@ -611,8 +608,8 @@ describe('OverviewPage（渲染与筛选）', () => {
     await waitFor(() => expect(screen.getByText('甲')).not.toBeNull())
     fireEvent.click(screen.getByRole('row', { name: t('overview.row.selectAria', { name: '甲' }) }))
     await waitFor(() => expect(screen.getAllByText(en['portrait.dimMissing']).length).toBeGreaterThan(0))
-    // 其它分区不受影响：18 项指标组与观看来源卡都在。
-    expect(screen.getByRole('group', { name: en['overview.detail.metrics'] })).not.toBeNull()
+    // 其它分区不受影响：趋势切换与观看来源卡都在。
+    expect(screen.getByRole('tab', { name: en['overview.trend.views'] })).not.toBeNull()
     expect(screen.getByText(en['overview.section.viewSource'])).not.toBeNull()
   })
 

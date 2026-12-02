@@ -2,8 +2,7 @@
  * 账号总览页（多账号数据汇总，xhs-accounts-overview §2.7；对照视频号
  * OverviewPage 裁剪）：筛选条（时间窗含自定义起止 / 排序）→ 汇总 KPI 6 卡
  * （空态「未采集数据」）→ 粉丝总数趋势（summary.trendDaily，kit 单系列折线）
- * → 账号表现表（行点击 / Enter 选中）→ 单账号下钻（选中后展开：18 项窗口
- * 指标 + 趋势图「观看 / 粉丝」切换（观看 = 下钻 metrics.daily 的 view_count
+ * → 账号表现表（行点击 / Enter 选中）→ 单账号下钻（选中后展开：趋势图「观看 / 粉丝」切换（观看 = 下钻 metrics.daily 的 view_count
  * 按天，粉丝 = 逐日粉丝总数；切换只换序列不重新请求，默认观看）+ 观看来源
  * （账号级观众快照，窗口映射与退窗口见 ViewSourceCard）+ 画像四维 2×2）。
  * 数据一次取多账号 + 合计趋势（overview.accounts：accountId 非空时 Host 并发
@@ -23,7 +22,7 @@ import {
 import { HostActionError } from '@yootun/dsh-client-ui-kit/src/host-action.ts'
 import { hostAction } from './api.ts'
 import {
-  COVERED_REASON_KEYS, formatCount, formatDelta, formatPercent, formatSeconds, reasonText,
+  COVERED_REASON_KEYS, formatCount, formatDelta, reasonText,
   type Translate,
 } from './format.ts'
 import css from './workbench.module.css'
@@ -32,7 +31,7 @@ import { ShareDonut } from './share-charts.tsx'
 import {
   readAccountsOverview, readFansProfile,
   type XhsAccountAudienceSnapshot, type XhsAccountDetail, type XhsAccountsOverviewData,
-  type XhsAccountsOverviewRow, type XhsOverviewTotals, type XhsFansProfile,
+  type XhsAccountsOverviewRow, type XhsFansProfile,
 } from './schema.ts'
 
 type LoadState = 'loading' | 'ready' | 'empty' | 'error' | 'partial'
@@ -65,28 +64,6 @@ export interface OverviewPageProps {
   /** 账号集合签名（账号 id 串接；增删账号即变化，变化清空筛选缓存）。 */
   accountsKey: string
 }
-
-/** 下钻 18 项窗口指标（15 计数 + 3 比率）的定义：labelKey + totals 字段 + 展示格式。 */
-const DETAIL_CARDS: readonly { labelKey: Parameters<Translate>[0]; field: keyof XhsOverviewTotals; format: 'count' | 'percent' | 'seconds' }[] = [
-  { labelKey: 'kpi.imp', field: 'imp_count', format: 'count' },
-  { labelKey: 'kpi.view', field: 'view_count', format: 'count' },
-  { labelKey: 'kpi.like', field: 'like_count', format: 'count' },
-  { labelKey: 'kpi.collect', field: 'collect_count', format: 'count' },
-  { labelKey: 'kpi.comment', field: 'comment_count', format: 'count' },
-  { labelKey: 'kpi.share', field: 'share_count', format: 'count' },
-  { labelKey: 'kpi.danmaku', field: 'danmaku_count', format: 'count' },
-  { labelKey: 'kpi.quote', field: 'quote_count', format: 'count' },
-  { labelKey: 'kpi.riseFans', field: 'rise_fans_count', format: 'count' },
-  { labelKey: 'kpi.lossFans', field: 'loss_fans_count', format: 'count' },
-  { labelKey: 'kpi.netFans', field: 'net_rise_fans_count', format: 'count' },
-  { labelKey: 'kpi.publishNote', field: 'publish_note_num', format: 'count' },
-  { labelKey: 'kpi.publishNormalNote', field: 'publish_normal_note_num', format: 'count' },
-  { labelKey: 'kpi.publishVideoNote', field: 'publish_video_note_num', format: 'count' },
-  { labelKey: 'kpi.homeView', field: 'home_view_count', format: 'count' },
-  { labelKey: 'kpi.avgViewTime', field: 'avg_view_time_s', format: 'seconds' },
-  { labelKey: 'kpi.coverClick', field: 'cover_click_rate_pct', format: 'percent' },
-  { labelKey: 'kpi.videoFullView', field: 'video_full_view_rate_pct', format: 'percent' },
-]
 
 /** 缓存条目上限（超出按插入顺序淘汰）。 */
 const CACHE_LIMIT = 32
@@ -302,7 +279,7 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
 
   const summary = data?.summary ?? null
   const detail: XhsAccountDetail | null = data?.accountDetail ?? null
-  // ① 6 卡数据源：全部账号取 summary（下钻有独立 18 项区，不切数据源）。
+  // ① 6 卡数据源：全部账号取 summary（单账号选中时即为该账号的窗口指标，下钻不重复出指标卡）。
   const totals = summary !== null && summary.accountCount !== 0 ? summary.totals : null
   const fansTotals = summary?.fans_totals ?? null
   const followerTotalCount = summary?.followerTotalCount ?? null
@@ -622,7 +599,7 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
           </div>
         )}
       </DataCard>
-      {/* ④ 单账号下钻（选中后展开）：18 项窗口指标 + 观看/粉丝趋势切换 + 观看来源 + 画像四维。 */}
+      {/* ④ 单账号下钻（选中后展开）：观看/粉丝趋势切换 + 观看来源 + 画像四维。 */}
       {filters.accountId !== '' && (
         <DetailSection
           t={t}
@@ -648,8 +625,7 @@ function recentDay(): string {
 }
 
 /**
- * 单账号下钻区块：18 项窗口指标（缺失显示「—」，yesterday 窗口带较前日环比）
- * + 趋势图「观看 / 粉丝」切换（观看 = metrics.daily 的 view_count 按天，粉丝 =
+ * 单账号下钻区块：趋势图「观看 / 粉丝」切换（观看 = metrics.daily 的 view_count 按天，粉丝 =
  * fansTrend.daily 逐日粉丝总数；切换只换已取回的序列，不重新请求）+ 观看来源
  * （账号级观众快照）+ 画像四维（fans.profile.get）。窗口块无数据
  * （rowAvailability=no_data）时呈「未采集」空态，不显示 0；partial 时 footnote
@@ -687,11 +663,6 @@ function DetailSection(props: {
   const detailTrendHasData = detailRows.some(row => row.value !== null)
   const viewTrendHasData = viewRows.some(row => row.value !== null)
   const metricsRowAvailability = metrics?.rowAvailability ?? 'no_data'
-  const metricsHasData = metrics !== null
-    && DETAIL_CARDS.some(card => metrics.totals[card.field] !== null)
-  const metricsState: LoadState = metricsHasData
-    ? (metricsRowAvailability === 'partial' ? 'partial' : 'ready')
-    : 'empty'
   // 序列级状态：观看随 metrics 行可用度，粉丝随 fans_trend 行可用度；无任何
   // 有效点的序列呈「未采集」空态（不换数据源兜底）。
   const trendState: LoadState = seriesIsViews
@@ -700,62 +671,9 @@ function DetailSection(props: {
   const seriesRows = seriesIsViews ? viewRows : detailRows
   const seriesHasData = seriesIsViews ? viewTrendHasData : detailTrendHasData
   const seriesLabel = seriesIsViews ? t('chart.viewSeries') : t('chart.fansSeries')
-  /** 环比文本：yesterday 窗口且前日有值时给 delta 文案；缺失返回 undefined。 */
-  const deltaText = (field: keyof XhsOverviewTotals): { direction: 'up' | 'down' | 'flat'; text: string } | undefined => {
-    const current = metrics?.totals[field]
-    const previous = metrics?.previousTotals?.[field]
-    if (current === null || current === undefined || previous === null || previous === undefined) return undefined
-    const delta = current - previous
-    if (delta === 0) return undefined
-    const formatted = formatDelta(delta, locale)
-    return { direction: formatted.tone, text: t('overview.detail.previousDay', { delta: formatted.text }) }
-  }
-  const formatValue = (value: number | null, format: 'count' | 'percent' | 'seconds'): string => {
-    if (format === 'percent') return formatPercent(value)
-    if (format === 'seconds') return formatSeconds(value, t)
-    return formatCount(value, locale)
-  }
-  const metricsFootnote = metricsState === 'partial' && metrics !== null
-    ? `${t('overview.dataSource')} · ${t('overview.availability.partial', {
-        observed: metrics.daysObserved ?? 0,
-        expected: metrics.daysExpected ?? 0,
-      })}`
-    : t('overview.dataSource')
   const profile = props.profile
   return (
     <>
-      <DataCard
-        title={t('overview.section.singleAccount', { window: props.windowLabel })}
-        state='ready'
-        footnote={metricsFootnote}
-      >
-        <DataState
-          state={metricsState === 'ready' || metricsState === 'partial' ? 'ready' : metricsState}
-          shape='block'
-          emptyLabel={t('overview.notCollected')}
-          onRetry={props.onRetry}
-        >
-          <div className={css.refreshDim} data-refreshing={props.refreshing || undefined}>
-            <div className={css.kpiGrid6} role='group' aria-label={t('overview.detail.metrics')}>
-              {DETAIL_CARDS.map(card => {
-                const value = metrics?.totals[card.field] ?? null
-                const delta = metricsRowAvailability !== 'no_data' ? deltaText(card.field) : undefined
-                return (
-                  <KpiCard
-                    key={card.labelKey}
-                    label={t(card.labelKey)}
-                    value={formatValue(value, card.format)}
-                    state={kpiState(metricsState, value)}
-                    {...(delta !== undefined ? { delta } : {})}
-                    onRetry={props.onRetry}
-                    emptyLabel={t('overview.notCollected')}
-                  />
-                )
-              })}
-            </div>
-          </div>
-        </DataState>
-      </DataCard>
       <ChartFrame
         title={seriesIsViews
           ? t('chart.viewTrendRange', { range: props.windowLabel })
