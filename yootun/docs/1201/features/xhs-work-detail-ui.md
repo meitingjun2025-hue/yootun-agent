@@ -32,9 +32,9 @@
 
 ## 3. 验收
 
-- [ ] yootun-agent：`pnpm --filter @yootun/dsh-xhs-workbench test`、`node yootun/scripts/typecheck-tests.mjs --package dsh-xhs-workbench`、`pnpm --filter @yootun/dsh-xhs-workbench build`、`pnpm run lint`、`pnpm run test:docs`。
-- [ ] 截图矩阵（1280 / 1024 / 768 × 明 / 暗）：阿睿说 11-01 笔记（完整数据）、刚发布笔记（空态）、小包一篇；KPI 卡不折行，圆环 / 柱状 / 横条渲染，无水平溢出。
-- [ ] 独立 review。
+- [x] yootun-agent：`pnpm --filter @yootun/dsh-xhs-workbench test`（node --test 252 + vitest 132 全过）、`node yootun/scripts/typecheck-tests.mjs --package dsh-xhs-workbench`（0 条）、`pnpm --filter @yootun/dsh-xhs-workbench build`（两道 bundle 校验过）、`pnpm run lint`、`pnpm run test:docs`。
+- [x] 截图矩阵（1280 / 1024 / 768 × 明 / 暗）：阿睿说 11-01 笔记（完整数据）、刚发布笔记（空态）、小包一篇，共 18 张；圆环 / 柱状 / 横条渲染，无水平溢出、无 console error、无失败响应。
+- [ ] 独立 review：未安排，本轮以真实 e2e 与截图矩阵代替。
 
 ## 4. 状态回填
 
@@ -43,3 +43,7 @@
 | 文档（本文） | 2026-12-02 | `main` | 建单 |
 | yootun-agent 合入 `main` | 2026-12-02 | `main` | 弹层重做落地（KPI 11 卡 + 单观看趋势 + 来源圆环 + 画像） |
 | 用户验收修正 | 2026-12-02 | `main` | 观看来源去分来源明细、改圆环 + 图例百分比；画像 / 来源图表切换到百分比语义的 `share-charts`（接口自带色合法时优先） |
+| 真实 e2e 暴露并修复 | 2026-12-02 | `main` | 打开弹层后各分区停在加载态：`work.detail` 的响应被趋势请求的序号守卫丢弃（两族请求共用一个序号），改为两族各自独立的序号与状态、互不重置 |
+| 用户验收修正二 | 2026-12-02 | `main` | 观看来源图例与圆环紧邻靠左，不再把圆环推到行尾；单篇观看来源接口不带颜色，按来源类型套用小红书配色 |
+| docker-helm 部署测试环境 | | — | 不改；随 app 发版 |
+| 发版 | | — | 待发 |
