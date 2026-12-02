@@ -89,9 +89,11 @@ async function startCapture(): Promise<CaptureServer> {
 }
 
 const servers: CaptureServer[] = []
+const contexts: Context[] = []
 
 afterEach(async () => {
   for (const server of servers.splice(0)) await server.close()
+  for (const ctx of contexts.splice(0)) await ctx.fiber.dispose()
 })
 
 /**
@@ -103,6 +105,7 @@ async function mountApi(): Promise<{ api: LarkApi; server: CaptureServer }> {
   const server = await startCapture()
   servers.push(server)
   const ctx = new Context()
+  contexts.push(ctx)
   await ctx.plugin(Http)
   const http: LarkHttp = (url, init) => {
     const request: Http.RequestConfig = {}
@@ -230,15 +233,17 @@ describe('captured wire shape of the message route', () => {
     )
     // The media draft is its own platform message of `msg_type: file`; no separate interactive card rides along.
     expect(payloads).toHaveLength(1)
-    expect(payloads[0]).toMatchObject({ msg_type: 'file', content: { file_key: expect.any(String) } })
+    const payload = payloads[0]!
+    if (payload.msg_type !== 'file') throw new Error(`expected a file payload, got ${payload.msg_type}`)
+    expect(typeof payload.content.file_key).toBe('string')
 
     const { api, server } = await mountApi()
-    await api.createMessage('chat_id', { ...cardRequestBody(payloads[0]!), receive_id: 'oc_chat' })
+    await api.createMessage('chat_id', { ...cardRequestBody(payload), receive_id: 'oc_chat' })
     const request = server.requests[0]!
     expect(request.url).toBe('/open-apis/im/v1/messages?receive_id_type=chat_id')
     const body = JSON.parse(request.body.toString('utf8')) as { msg_type: string; content: string }
     expect(body.msg_type).toBe('file')
-    expect(JSON.parse(body.content)).toEqual({ file_key: payloads[0]!.content.file_key })
+    expect(JSON.parse(body.content)).toEqual({ file_key: payload.content.file_key })
   })
 
   it('publishes a picture inside the card JSON by img_key, never as a standalone image message', async () => {
@@ -247,15 +252,35 @@ describe('captured wire shape of the message route', () => {
     )
     // The adapter has no `msg_type: 'image'` path: a picture is a card element keyed by `img_key`.
     expect(payloads).toHaveLength(1)
-    expect(payloads[0]!.msg_type).toBe('interactive')
-    const elements = payloads[0]!.content.body.elements as Record<string, unknown>[]
+    const payload = payloads[0]!
+    if (payload.msg_type !== 'interactive') throw new Error(`expected an interactive payload, got ${payload.msg_type}`)
+    const elements = payload.content.body.elements as Record<string, unknown>[]
     expect(elements.some(element => element.tag === 'img' && typeof element.img_key === 'string')).toBe(true)
 
     const { api, server } = await mountApi()
-    await api.createMessage('chat_id', { ...cardRequestBody(payloads[0]!), receive_id: 'oc_chat' })
+    await api.createMessage('chat_id', { ...cardRequestBody(payload), receive_id: 'oc_chat' })
     const body = JSON.parse(server.requests[0]!.body.toString('utf8')) as { msg_type: string; content: string }
     expect(body.msg_type).toBe('interactive')
     const card = JSON.parse(body.content) as { body: { elements: Record<string, unknown>[] } }
     expect(card.body.elements.some(element => element.tag === 'img' && typeof element.img_key === 'string')).toBe(true)
+  })
+
+  it('publishes audio and video messages with file_key as well', async () => {
+    for (const [element, msgType] of [
+      [h('audio', { src: 'https://example.com/media/voice.opus', name: 'voice.opus', duration: 3000 }), 'audio'],
+      [h('video', { src: 'https://example.com/media/clip.mp4', name: 'clip.mp4', duration: 12000 }), 'media'],
+    ] as const) {
+      const payloads = await cardPayloads(h('message', element))
+      expect(payloads).toHaveLength(1)
+      const payload = payloads[0]!
+      if (payload.msg_type !== msgType) throw new Error(`expected a ${msgType} payload, got ${payload.msg_type}`)
+      expect(typeof payload.content.file_key).toBe('string')
+
+      const { api, server } = await mountApi()
+      await api.createMessage('chat_id', { ...cardRequestBody(payload), receive_id: 'oc_chat' })
+      const body = JSON.parse(server.requests[0]!.body.toString('utf8')) as { msg_type: string; content: string }
+      expect(body.msg_type).toBe(msgType)
+      expect(JSON.parse(body.content)).toEqual({ file_key: payload.content.file_key })
+    }
   })
 })

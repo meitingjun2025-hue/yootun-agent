@@ -311,21 +311,22 @@ export function classify(error: unknown): PlatformError {
     // A code the taxonomy does not know keeps the platform's own text: it is the only description of what was wrong
     // (e.g. 230099 "Failed to create card content … element exceeds the limit"). Every refusal with an answer names
     // the answered status and route, and the generic rejections also excerpt the body — without them, a gateway
-    // refusal answers "the platform rejected the request" and nothing else.
+    // refusal answers "the platform rejected the request" and nothing else. An anomaly in a successful answer (a
+    // missing key at HTTP 200) is not a rejection: its own message names what is missing.
     const suffix = httpSuffixOf(error)
     let message: string
     if (rule !== undefined) {
       message = `${rule.message}${suffix}`
     } else if (error.code !== undefined) {
       message = `${fallback?.message ?? 'the platform rejected the request'} (${error.code}): ${error.message}${suffix}`
-    } else if (error.status === undefined) {
-      message = error.message
-    } else {
+    } else if (error.status !== undefined && error.status >= 400) {
       message = `${fallback?.message ?? 'the platform rejected the request'}${suffix}`
       if (isGenericRejection(error.status)) {
         const excerpt = bodyExcerptOf(error.body)
         if (excerpt) message += `: ${excerpt}`
       }
+    } else {
+      message = error.message
     }
     return new PlatformError(kind, message, init)
   }

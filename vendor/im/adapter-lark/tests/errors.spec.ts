@@ -251,4 +251,15 @@ describe('Lark error classification', () => {
     expect(error.message).toContain('failed: fetch failed')
     expect(error.message).not.toContain('(HTTP')
   })
+
+  it('names what a successful answer is missing instead of calling it a rejection', () => {
+    // `requiredKey` / `answer()` raise against a 200 envelope: the refusal sentence would misread it, and the
+    // message must keep saying which key the caller cannot work without.
+    const error = classify(new LarkApiError('POST /im/v1/files answered without file key', {
+      status: 200, method: 'POST', path: '/im/v1/files', published: 'unknown',
+    }))
+    expect(error.message).toBe('POST /im/v1/files answered without file key')
+    expect(error.message).not.toContain('rejected')
+    expect(error.published).toBe('unknown')
+  })
 })
