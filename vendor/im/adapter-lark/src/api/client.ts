@@ -114,6 +114,24 @@ export type LarkReceiveIdType = 'open_id' | 'user_id' | 'union_id' | 'email' | '
 /** File kind of an upload; the platform matches it to the message kind it is sent as. */
 export type LarkFileType = Im.File.CreateForm['file_type']
 
+/**
+ * Media type of the multipart `file` part, derived from the `file_type` the bytes are uploaded as. The part carries
+ * the real type instead of undici's `application/octet-stream` default, which keeps the wire consistent with the
+ * `file_type` field a gateway may check it against (`doc`/`xls`/`ppt` also name the docx/xlsx/pptx suffixes).
+ */
+const FILE_TYPE_MEDIA: Readonly<Record<LarkFileType, string>> = Object.assign(
+  Object.create(null) as Record<LarkFileType, string>,
+  {
+    opus: 'audio/ogg',
+    mp4: 'video/mp4',
+    pdf: 'application/pdf',
+    doc: 'application/msword',
+    xls: 'application/vnd.ms-excel',
+    ppt: 'application/vnd.ms-powerpoint',
+    stream: 'application/octet-stream',
+  },
+)
+
 /** Bytes of one downloaded resource plus the media type the platform answered with. */
 export interface LarkResourceAnswer {
   data: ArrayBuffer
@@ -514,11 +532,12 @@ export class LarkApi {
    * @returns the platform `file_key`.
    */
   async uploadFile(data: Uint8Array, name: string, fileType: LarkFileType, signal?: AbortSignal, duration?: number): Promise<string> {
+    const file = new File([data as unknown as BlobPart], name, { type: FILE_TYPE_MEDIA[fileType] })
     const form = new FormData()
     form.append('file_type', fileType)
     form.append('file_name', name)
     if (duration !== undefined) form.append('duration', String(duration))
-    form.append('file', new File([data as unknown as BlobPart], name), name)
+    form.append('file', file, file.name)
     const answer = await this.answer<Im.File.CreateResponse>('POST', '/im/v1/files', { data: form, signal })
     return requiredKey(answer.file_key, 'file key')
   }

@@ -171,11 +171,8 @@ describe('captured wire shape of the upload routes', () => {
     expect(form.get('file_name')).toBe(name)
     const file = form.get('file') as File
     expect(file.name).toBe(name)
-    // Captured deviation: `uploadFile` builds its `File` without a media type, so the `file` part travels as the
-    // undici default `application/octet-stream` instead of the type the `file_type` field names. Recorded as the
-    // wire truth while the fix is pending.
-    expect(file.type).toBe('application/octet-stream')
-    expect(request.body.toString('utf8')).toContain('Content-Type: application/octet-stream\r\n')
+    // The `file` part carries the media type derived from `file_type`, not the undici octet-stream default.
+    expect(file.type).toBe('application/pdf')
     expect(file.size).toBe(bytes.length)
     expect(Buffer.from(await file.arrayBuffer()).equals(Buffer.from(bytes))).toBe(true)
     // The raw part headers, for the report: the original name travels verbatim in `Content-Disposition` (UTF-8 on
@@ -184,6 +181,7 @@ describe('captured wire shape of the upload routes', () => {
     expect(dispositions).toEqual([
       `Content-Disposition: form-data; name="file"; filename="${name}"`,
     ])
+    expect(request.body.toString('utf8')).toContain('Content-Type: application/pdf\r\n')
     expect(boundary.length).toBeGreaterThan(0)
   })
 
@@ -220,6 +218,8 @@ describe('captured wire shape of the upload routes', () => {
     const form = await formOf(request)
     expect(form.get('file_type')).toBe('opus')
     expect(form.get('duration')).toBe('3200')
+    expect((form.get('file') as File).type).toBe('audio/ogg')
+    expect(request.body.toString('utf8')).toContain('Content-Type: audio/ogg\r\n')
   })
 })
 
