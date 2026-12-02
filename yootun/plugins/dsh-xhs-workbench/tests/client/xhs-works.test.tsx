@@ -6,7 +6,7 @@
  * work.viewTrend）与五 tab 导航。
  */
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorksPanel } from '../../src/client/WorksPanel.tsx'
 import { WorkDetailModal } from '../../src/client/WorkDetailModal.tsx'
@@ -397,8 +397,6 @@ describe('WorkbenchPage 五 tab 导航与详情取数（xhs-work-list §2.7；12
     render(<WorkbenchPage t={t} locale={locale} />)
     await waitFor(() => expect(screen.getByText('标题一')).not.toBeNull())
     fireEvent.click(screen.getByText('标题一'))
-    // work.detail 到达 → 核心数据分区渲染 KPI 值（en compact：1234 < 1 万千分位直排）。
-    await waitFor(() => expect(screen.getByText('1,234')).not.toBeNull())
     const calls = apiMock.hostAction.mock.calls.map(call => call[0])
     expect(calls).toContain('work.detail')
     expect(calls).toContain('work.viewTrend')
@@ -406,6 +404,30 @@ describe('WorkbenchPage 五 tab 导航与详情取数（xhs-work-list §2.7；12
     expect(calls).not.toContain('work.trend')
     const trendCall = apiMock.hostAction.mock.calls.find(call => call[0] === 'work.viewTrend')
     expect(trendCall?.[1]).toEqual({ accountId: 'acc-1', workId: 'w1', days: 7 })
+  })
+
+  it('并行取数的到达顺序不影响详情：趋势先返回、详情后返回时弹层内仍渲染 KPI（序号守卫按请求族独立）', async () => {
+    apiMock.hostAction.mockImplementation(async (action: string) => {
+      if (action === 'browser.status') return { status: 'ready', chromeAvailable: true, driverAvailable: true, platform: 'linux' }
+      if (action === 'accounts.list') return { status: 'ready', accounts: [ACCOUNT] }
+      if (action === 'works.list') {
+        return { status: 'ready', accountId: 'acc-1', works: [ROW_A], total: 1, limit: 10, offset: 0, summary: SUMMARY }
+      }
+      if (action === 'work.detail') {
+        // 真实网络里 work.detail 比 work.viewTrend 慢：推迟一个宏任务再回。
+        await new Promise(resolve => setTimeout(resolve, 0))
+        return { status: 'ready', data: { kpi: { impCount: 1234, viewCount: 1000, interactionCount: 777 }, fans: null, audience: null, capturedAt: '2026-12-01T10:00:00.000Z' } }
+      }
+      if (action === 'work.viewTrend') return { status: 'ready', data: { points: [{ day: '2026-11-27', viewCount: 10 }] } }
+      throw new Error(`unexpected action ${action}`)
+    })
+    render(<WorkbenchPage t={t} locale={locale} />)
+    await waitFor(() => expect(screen.getByText('标题一')).not.toBeNull())
+    fireEvent.click(screen.getByText('标题一'))
+    const dialog = await screen.findByRole('dialog')
+    // 777 只出现在弹层的「互动数」卡（行数据与表格里没有这个值）。
+    await waitFor(() => expect(within(dialog).getByText('777')).not.toBeNull())
+    expect(within(dialog).getByText('1,234')).not.toBeNull()
   })
 
   it('报表 tab 已启用：点击切换选中，五 tab 均无置灰提示（总览/报表两占位已接入解禁）', () => {

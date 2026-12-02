@@ -205,7 +205,9 @@ export function useXhsWorkbenchPage(props: WorkbenchPageProps) {
   const [detailState, setDetailState] = useState<DetailState>('loading')
   const [viewTrend, setViewTrend] = useState<XhsWorkViewTrendPoint[]>([])
   const [viewTrendState, setViewTrendState] = useState<DetailState>('loading')
+  // 两族请求各用各的序号：并行发出时后发的一族不得使先发一族的响应被当成过期。
   const detailSeqRef = useRef(0)
+  const viewTrendSeqRef = useRef(0)
   /** 打开与分区重试共用的目标（row 由 state 持有，这里只存请求参数）。 */
   const detailTargetRef = useRef<{ accountId: string; workId: string } | null>(null)
 
@@ -226,14 +228,14 @@ export function useXhsWorkbenchPage(props: WorkbenchPageProps) {
 
   /** work.viewTrend（days: 7）：观看趋势分区的 7 天观看日增量。 */
   const fetchViewTrend = useCallback((accountId: string, workId: string): void => {
-    const seq = ++detailSeqRef.current
+    const seq = ++viewTrendSeqRef.current
     setViewTrendState('loading')
     void hostAction('work.viewTrend', { accountId, workId, days: 7 }).then(res => {
-      if (detailSeqRef.current !== seq) return
+      if (viewTrendSeqRef.current !== seq) return
       setViewTrend(readWorkViewTrend(res))
       setViewTrendState('ready')
     }).catch(() => {
-      if (detailSeqRef.current !== seq) return
+      if (viewTrendSeqRef.current !== seq) return
       setViewTrend([])
       setViewTrendState('error')
     })
@@ -262,6 +264,7 @@ export function useXhsWorkbenchPage(props: WorkbenchPageProps) {
 
   const closeDetail = useCallback((): void => {
     detailSeqRef.current += 1
+    viewTrendSeqRef.current += 1
     detailTargetRef.current = null
     setDetailTarget(null)
     setDetail(null)
