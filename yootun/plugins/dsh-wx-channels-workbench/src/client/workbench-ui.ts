@@ -34,6 +34,8 @@ export interface SingleCollectRecord {
   status: string | null
   progress: Record<string, unknown> | null
   error: string | null
+  /** 编排终态结果（仅终态帧携带；运行中为 null）。 */
+  result?: { runId: string | null; works: number } | null
 }
 
 /** 作品列表页大小（固定 10，不提供页大小选择）。 */

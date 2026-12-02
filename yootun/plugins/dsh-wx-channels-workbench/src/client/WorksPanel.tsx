@@ -1,12 +1,12 @@
 /**
  * 作品面板（作品数据页右侧，对齐旧工作台布局）：作品工具栏（采集本账号全部 /
- * 刷新 / 最近采集时间；采集进度与刷新提示在按钮下方就地呈现，不进顶部通知条）
- * → 4 张作品摘要卡（作品总数 / 近7日播放 / 近7日关注量 / 作品完播率，空态
- * 「未采集数据」）→ 高密度作品表格（13 个数据列 + 行末「查看详情」操作列）+
- * 底部分页（kit Pager，固定每页 10 条）。表头排序为服务端排序：点击发起新查询
- * 并回第 1 页（button + aria-sort；行 tabIndex=0，鼠标双击、行内 Enter 或
- * 「查看详情」按钮打开作品详情 Modal，焦点回归由官方 Modal 承担；详情乐观打开，
- * 行数据立即上屏，work.get 到达后增量替换）。
+ * 刷新 / 最近采集时间；采集进度、刷新提示与最近一次采集终态提示在按钮下方就
+ * 地呈现，不进顶部通知条）→ 4 张作品摘要卡（作品总数 / 近7日播放 / 近7日关
+ * 注量 / 作品完播率，空态「未采集数据」）→ 高密度作品表格（13 个数据列 + 行
+ * 末「查看详情」操作列）+ 底部分页（kit Pager，固定每页 10 条）。表头排序为
+ * 服务端排序：点击发起新查询并回第 1 页（button + aria-sort；行 tabIndex=0，
+ * 鼠标双击、行内 Enter 或「查看详情」按钮打开作品详情 Modal，焦点回归由官方
+ * Modal 承担；详情乐观打开，行数据立即上屏，work.get 到达后增量替换）。
  * 完播率与最近采集时间读 works.list 随带的整账号聚合值，不在页面基于当页行
  * 计算。
  * @module
@@ -67,7 +67,7 @@ export interface WorksPanelProps {
   onRetrySummary: () => void
   /** 任一账号采集运行中（宿主互斥的提前反馈：采集与刷新按钮禁用）。 */
   collectBusy: boolean
-  /** 本账号的运行中采集记录（页面按账号轮询的投影；终态即清除）。 */
+  /** 本账号的采集记录（页面按账号轮询的投影；终态保留到下一次 collect.start）。 */
   collectRecord: SingleCollectRecord | null
   collectStartReason: string | null
   onStartCollect: (accountId: string) => void
@@ -100,6 +100,13 @@ export function WorksPanel(props: WorksPanelProps): ReactNode {
     : props.refreshFailedParts.length > 0
       ? t('works.refreshPartial', { parts: props.refreshFailedParts.map(part => t(REFRESH_PART_KEYS[part as keyof typeof REFRESH_PART_KEYS])).join('、') })
       : null
+  // 最近一次采集终态提示（保留到下一次 collect.start）：只对本账号的
+  // completed/partial/failed 显示（cancelled 不提示——未保存，无作品数可报）。
+  const record = collectHere ? props.collectRecord : null
+  const settledStatus = record !== null && (record.status === 'completed' || record.status === 'partial' || record.status === 'failed')
+    ? record.status
+    : null
+  const settledWorks = settledStatus !== null && typeof record?.result?.works === 'number' ? record.result.works : null
   const sort = props.worksSort
   // 行序即服务端排序结果（当页 10 条），页面不再本地重排。
   const visibleWorks = props.works
@@ -220,7 +227,7 @@ export function WorksPanel(props: WorksPanelProps): ReactNode {
           </Button>
           <span className={css.toolbarNote}>{t('works.latestCollectedAt', { time: formatDateTime(props.worksLatestCollectedAt) ?? '—' })}</span>
         </div>
-        {(statusText !== null || running || props.collectStartReason !== null) && (
+        {(statusText !== null || running || props.collectStartReason !== null || settledStatus !== null) && (
           <div
             className={css.toolbarStatus}
             role={props.collectStartReason !== null ? 'alert' : 'status'}
@@ -238,6 +245,13 @@ export function WorksPanel(props: WorksPanelProps): ReactNode {
               <Button variant='ghost' size='sm' onClick={() => { props.onCancelCollect(props.accountId) }}>
                 {t('works.cancel')}
               </Button>
+            )}
+            {settledStatus !== null && (
+              <span className={css.toolbarStatusFull}>
+                {settledStatus === 'failed'
+                  ? t('works.collectSummary.failed')
+                  : t(settledStatus === 'partial' ? 'works.collectSummary.partial' : 'works.collectSummary.completed', { works: settledWorks ?? 0 })}
+              </span>
             )}
           </div>
         )}

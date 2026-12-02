@@ -529,6 +529,90 @@ describe('作品工具栏（单账号采集入口与就地进度）', () => {
     await waitFor(() => expect(calls.filter(call => call.action === 'works.list').length).toBeGreaterThanOrEqual(2))
     expect(calls.filter(call => call.action === 'accounts.list').length).toBeGreaterThanOrEqual(2)
   })
+
+  /** 单账号采集链路：start 后轮询首帧 running、随后返回指定终态（再次 start 重置序列）。 */
+  function collectTerminalHandlers(terminal: { status: string; result?: { runId: string | null; works: number } | null }): Record<string, Handler> {
+    let started = false
+    let polls = 0
+    return baseHandlers({
+      'collect.start': () => { started = true; polls = 0; return { ...OK, started: true, runId: 'run-1' } },
+      'collect.status': () => {
+        if (!started) return { ...OK, busy: false, collect: null, runningAccountIds: [], lastRun: null }
+        polls += 1
+        if (polls === 1) {
+          return { ...OK, busy: true, collect: { accountId: 'finder-a', status: 'running', progress: null, error: null }, runningAccountIds: ['finder-a'], lastRun: null }
+        }
+        return {
+          ...OK,
+          busy: false,
+          collect: {
+            accountId: 'finder-a', status: terminal.status, progress: null, error: null,
+            ...(terminal.result !== undefined ? { result: terminal.result } : {}),
+          },
+          runningAccountIds: [],
+          lastRun: null,
+        }
+      },
+    })
+  }
+
+  it('completed 终态提示行显示入库作品数，终态保留到下一次采集发起', async () => {
+    await renderPage(collectTerminalHandlers({ status: 'completed', result: { runId: 'run-1', works: 9 } }))
+    expect(screen.queryByText(t('works.collectSummary.completed', { works: 9 }))).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: t('works.collect') }))
+    // 运行中：进度 + 取消采集按钮（行为不变）。
+    expect(await screen.findByRole('button', { name: t('works.cancel') })).not.toBeNull()
+    // 终态：提示行出现（result.works 9），取消按钮消失，入口回「采集本账号全部」。
+    expect(await screen.findByText(t('works.collectSummary.completed', { works: 9 }))).not.toBeNull()
+    expect(screen.queryByRole('button', { name: t('works.cancel') })).toBeNull()
+    // 终态保留到下一次 collect.start：再次发起后提示行被乐观 running 投影覆盖。
+    fireEvent.click(screen.getByRole('button', { name: t('works.collect') }))
+    await waitFor(() => expect(screen.queryByText(t('works.collectSummary.completed', { works: 9 }))).toBeNull())
+    expect(screen.getByRole('button', { name: t('works.cancel') })).not.toBeNull()
+  })
+
+  it('partial 终态提示行显示部分完成与入库数', async () => {
+    await renderPage(collectTerminalHandlers({ status: 'partial', result: { runId: 'run-1', works: 3 } }))
+    fireEvent.click(screen.getByRole('button', { name: t('works.collect') }))
+    expect(await screen.findByText(t('works.collectSummary.partial', { works: 3 }))).not.toBeNull()
+    await waitFor(() => expect(screen.queryByRole('button', { name: t('works.cancel') })).toBeNull())
+  })
+
+  it('failed 终态提示行显示失败文案（无入库作品数）', async () => {
+    await renderPage(collectTerminalHandlers({ status: 'failed' }))
+    fireEvent.click(screen.getByRole('button', { name: t('works.collect') }))
+    expect(await screen.findByText(t('works.collectSummary.failed'))).not.toBeNull()
+    // 不显示带入库数的完成 / 部分完成文案。
+    expect(screen.queryByText(t('works.collectSummary.completed', { works: 0 }))).toBeNull()
+    expect(screen.queryByText(t('works.collectSummary.partial', { works: 0 }))).toBeNull()
+  })
+
+  it('cancelled 终态不显示终态提示行（未入库无作品数可报）', async () => {
+    await renderPage(collectTerminalHandlers({ status: 'cancelled' }))
+    fireEvent.click(screen.getByRole('button', { name: t('works.collect') }))
+    expect(await screen.findByRole('button', { name: t('works.collect') })).not.toBeNull()
+    expect(screen.queryByText(t('works.collectSummary.completed', { works: 0 }))).toBeNull()
+    expect(screen.queryByText(t('works.collectSummary.partial', { works: 0 }))).toBeNull()
+    expect(screen.queryByText(t('works.collectSummary.failed'))).toBeNull()
+    expect(screen.queryByRole('button', { name: t('works.cancel') })).toBeNull()
+  })
+
+  it('非当前账号的终态不显示；切回该账号后提示行恢复', async () => {
+    const ACCOUNT_B = { ...ACCOUNT, accountId: 'finder-b', nickname: '备用账号' }
+    const handlers = collectTerminalHandlers({ status: 'completed', result: { runId: 'run-1', works: 9 } })
+    const originalAccounts = handlers['accounts.list']!
+    handlers['accounts.list'] = () => ({ ...OK, accounts: [ACCOUNT, ACCOUNT_B], remoteOk: true })
+    void originalAccounts
+    await renderPage(handlers)
+    fireEvent.click(screen.getByRole('button', { name: t('works.collect') }))
+    expect(await screen.findByText(t('works.collectSummary.completed', { works: 9 }))).not.toBeNull()
+    // 切到账号 B：A 的终态提示行不显示。
+    fireEvent.click(screen.getByText('备用账号'))
+    await waitFor(() => expect(screen.queryByText(t('works.collectSummary.completed', { works: 9 }))).toBeNull())
+    // 切回 A：终态提示行恢复（保留未清）。
+    fireEvent.click(screen.getByText('演示账号'))
+    expect(await screen.findByText(t('works.collectSummary.completed', { works: 9 }))).not.toBeNull()
+  })
 })
 
 describe('采集状态挂载恢复（页面卸载期间采集照常运行，重新挂载还原）', () => {

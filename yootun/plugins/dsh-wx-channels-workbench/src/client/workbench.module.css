@@ -374,6 +374,11 @@
   color: var(--dsw-alias-label-secondary);
 }
 
+/* 终态提示行独占一行（进度与取消按钮仍同行）。 */
+.toolbarStatusFull {
+  flex-basis: 100%;
+}
+
 .reasonText {
   color: var(--dsw-alias-label-secondary);
   word-break: break-all;

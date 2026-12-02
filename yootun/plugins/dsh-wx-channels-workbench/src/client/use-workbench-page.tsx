@@ -366,11 +366,17 @@ export function useWxWorkbenchPage(props: WorkbenchPageProps) {
   } = ui
   const loginActive = loginSnap.login !== null
   const machineRecord = collectSnap.record
-  // 乐观启动/轮询在途均投影为 running；面板只显示选中账号的发起/恢复路记录。
-  const collectRecord = machineRecord !== null && machineRecord.status === 'running'
+  // 发起/恢复路记录投影到选中账号的面板，优先级：运行中的 machine 记录 → 选中
+  // 驱动路的实时进度（批量运行中的第二路，终态保留会让位给实时进度）→ 同账号
+  // 的最近终态（保留到下一次 collect.start——machine 的乐观 running 投影覆盖
+  // 记录；作品工具栏据此显示终态提示行）。
+  const machineRecordHere = machineRecord !== null
     && machineRecord.accountId !== null && machineRecord.accountId === selectedAccountId
     ? machineRecord
-    : ui.selectedRecord
+    : null
+  const collectRecord = machineRecordHere !== null && machineRecordHere.status === 'running'
+    ? machineRecordHere
+    : ui.selectedRecord ?? machineRecordHere
   const collectStartReason = collectSnap.startReason
   const batch = batchSnap.batch
   const batchRunningIds = batch !== null && batch.ready !== true && batch.phase !== 'finished' ? batch.runningAccountIds : []

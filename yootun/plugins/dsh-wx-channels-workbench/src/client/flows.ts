@@ -171,7 +171,9 @@ export function createWxFlows(deps: WxFlowDeps): WxFlows {
     }
     return view
   }
-  const collect = createCollectMachine({
+  // CollectView 显式定为 SingleCollectRecord（含可选 result 终态投影）：
+  // 端口返回形状（start 的乐观投影 vs status 的完整投影）不再依赖推断统一。
+  const collect = createCollectMachine<SingleCollectRecord>({
     start: async (accountId) => {
       try {
         const res = await hostAction('collect.start', { accountId, newAttempt: true })

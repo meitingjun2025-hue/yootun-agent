@@ -117,6 +117,10 @@ export const zh = {
   'works.refreshing': '刷新中…',
   'works.latestCollectedAt': '最近采集时间：{time}',
   'works.cancel': '取消采集',
+  // 最近一次采集终态提示（与小红书 works.collectSummary.* 词条口径一致）。
+  'works.collectSummary.completed': '采集完成，入库 {works} 篇作品',
+  'works.collectSummary.partial': '部分完成，入库 {works} 篇作品',
+  'works.collectSummary.failed': '采集失败，未入库作品',
   'works.refreshPartial': '部分刷新失败：{parts}',
   'works.refreshPart.works': '作品列表',
   'works.refreshPart.overview': '账号总览',
@@ -466,6 +470,10 @@ export const en: Record<WxLocaleKey, string> = {
   'works.refreshing': 'Refreshing…',
   'works.latestCollectedAt': 'Last collected: {time}',
   'works.cancel': 'Cancel collection',
+  // Terminal-state hint for the last collection (same keys and wording as the xhs works.collectSummary.* entries).
+  'works.collectSummary.completed': 'Collection finished; {works} works ingested',
+  'works.collectSummary.partial': 'Partially finished; {works} works ingested',
+  'works.collectSummary.failed': 'Collection failed; no works ingested',
   'works.refreshPartial': 'Partial refresh failed: {parts}',
   'works.refreshPart.works': 'works',
   'works.refreshPart.overview': 'account overview',
