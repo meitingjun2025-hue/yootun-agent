@@ -1,8 +1,13 @@
 /**
  * Multipart request bodies reach the fetch implementation the HTTP service dispatches with, and request
- * configuration resolves through the Core rc.12 intercept API the vendored http 1.6.0 source uses.
+ * configuration resolves through the Core rc.12 intercept API the vendored http 1.6.0 source uses, and the
+ * `file:`/`data:` URL hooks accept the lower-case method name of the `get` shortcut.
  */
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer, type IncomingHttpHeaders } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Http from '@deepseek-ai/cordis-plugin-http'
@@ -111,5 +116,36 @@ describe('cordis http request configuration', () => {
     } finally {
       await close()
     }
+  })
+})
+
+describe('cordis http file and data URL hooks', () => {
+  it('serves a file: URL to the get shortcut and still refuses other methods', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-http-file-'))
+    const ctx = new Context()
+    contexts.push(ctx)
+    try {
+      const path = join(dir, 'probe.txt')
+      await writeFile(path, 'probe')
+      const url = pathToFileURL(path).href
+      await ctx.plugin(Http)
+      const answer = await ctx.http.get(url, { responseType: (raw: Response) => raw })
+      expect(answer.status).toBe(200)
+      expect(await answer.text()).toBe('probe')
+      await expect(ctx.http.post(url, {})).rejects.toMatchObject({ code: 'STATUS_ERROR', response: { status: 405 } })
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('serves a data: URL to the get shortcut and still refuses other methods', async () => {
+    const url = 'data:text/plain;base64,cHJvYmU='
+    const ctx = new Context()
+    contexts.push(ctx)
+    await ctx.plugin(Http)
+    const answer = await ctx.http.get(url, { responseType: (raw: Response) => raw })
+    expect(answer.status).toBe(200)
+    expect(await answer.text()).toBe('probe')
+    await expect(ctx.http.post(url, {})).rejects.toMatchObject({ code: 'STATUS_ERROR', response: { status: 405 } })
   })
 })

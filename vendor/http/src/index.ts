@@ -252,7 +252,8 @@ export class Http extends Service<Http.Intercept> {
     // file: URL
     this.ctx.on('http/fetch', async (url, init, config, next) => {
       if (url.protocol !== 'file:') return next()
-      if (init.method !== 'GET') {
+      // The `get` shortcut passes its method name in lower case; only the fetch implementation normalizes it.
+      if (init.method?.toUpperCase() !== 'GET') {
         return new Response(null, { status: 405, statusText: 'Method Not Allowed' })
       }
       return fetchFile(url, init as globalThis.RequestInit, {
@@ -267,7 +268,7 @@ export class Http extends Service<Http.Intercept> {
       // data:[<media-type>][;base64],<data>
       const capture = /^data:([^,]*),(.*)$/.exec(url.href)
       if (!capture) return next()
-      if (init.method !== 'GET') {
+      if (init.method?.toUpperCase() !== 'GET') {
         return new Response(null, { status: 405, statusText: 'Method Not Allowed' })
       }
       let [, type, data] = capture
