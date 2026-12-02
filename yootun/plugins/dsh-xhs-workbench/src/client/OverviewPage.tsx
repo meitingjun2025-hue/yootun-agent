@@ -702,6 +702,7 @@ function DetailSection(props: {
           ? t('overview.portraitAsOf', { day: profile.day })
           : t('overview.portraitAsOfCurrent')}
         state={props.profileState === 'ready' || props.profileState === 'empty' || props.profileState === 'hidden' ? 'ready' : props.profileState}
+        onRetry={props.onRetry}
       >
         {profile === null ? (
           <p className={css.sidebarHint}>{t('portrait.dimMissing')}</p>

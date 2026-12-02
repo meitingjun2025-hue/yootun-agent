@@ -7,7 +7,7 @@
  * 小时档卡 + 画像 2×2）、WorkbenchPage 五 tab。
  */
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useState, type ReactNode } from 'react'
 import { HostActionError } from '@yootun/dsh-client-ui-kit/src/host-action.ts'
@@ -674,6 +674,36 @@ describe('OverviewPage（渲染与筛选）', () => {
     // 其它分区不受影响：趋势切换与观看来源卡都在。
     expect(screen.getByRole('tab', { name: en['overview.trend.views'] })).not.toBeNull()
     expect(screen.getByText(en['overview.section.viewSource'])).not.toBeNull()
+  })
+
+  it('画像接口失败：画像卡错误态带重试入口，点击后重新请求 fans.profile.get 并恢复画像', async () => {
+    let profileCalls = 0
+    apiMock.hostAction.mockImplementation(async (action: string) => {
+      if (action === 'browser.status') return { status: 'ready', chromeAvailable: true, driverAvailable: true, platform: 'linux' }
+      if (action === 'overview.accounts') return withDetail(OVERVIEW_RESPONSE)
+      if (action === 'fans.profile.get') {
+        profileCalls += 1
+        if (profileCalls === 1) throw new Error('boom')
+        return FANS_PROFILE_OK
+      }
+      throw new Error(`unexpected action ${action}`)
+    })
+    render(<OverviewHarness />)
+    await waitFor(() => expect(screen.getByText('甲')).not.toBeNull())
+    fireEvent.click(screen.getByRole('row', { name: t('overview.row.selectAria', { name: '甲' }) }))
+    const portraitCard = (): HTMLElement => {
+      const card = screen.getByRole('heading', { name: en['overview.section.portrait'] }).closest('section')
+      if (card === null) throw new Error('画像卡 section 未找到')
+      return card
+    }
+    // kit DataState 无 Provider 时的 zh 默认文案；重试入口在画像卡内（就近可行动）。
+    await waitFor(() => expect(within(portraitCard()).getByRole('alert')).not.toBeNull())
+    expect(within(portraitCard()).getByText('加载失败')).not.toBeNull()
+    expect(profileCalls).toBe(1)
+    fireEvent.click(within(portraitCard()).getByRole('button', { name: '重试' }))
+    await waitFor(() => expect(within(portraitCard()).getByText('18-24 岁')).not.toBeNull())
+    expect(profileCalls).toBe(2)
+    expect(within(portraitCard()).queryByRole('alert')).toBeNull()
   })
 
   it('兴趣标签（ShareTags）：按占比降序取前 8、只显示名称不带数字、aria 带占比、share ≤ 0 不显示', () => {

@@ -65,6 +65,20 @@ describe('ViewPeriodChart（24 小时档柱状分布）', () => {
     expect(bar(slotButton('21:00', '22:00', '900'))?.style.height).toBe('90%')
   })
 
+  it('半量刻度只在整数时显示：峰值 5 不出 2.5，只标峰值与 0', () => {
+    renderChart([{ startHour: 3, endHour: 4, viewCount: 3 }])
+    expect(screen.getByText('5')).not.toBeNull()
+    expect(screen.getByText('0')).not.toBeNull()
+    expect(screen.queryByText('2.5')).toBeNull()
+  })
+
+  it('半量刻度只在整数时显示：峰值 1 不出 0.5，只标峰值与 0', () => {
+    renderChart([{ startHour: 3, endHour: 4, viewCount: 1 }])
+    expect(screen.getByText('1')).not.toBeNull()
+    expect(screen.getByText('0')).not.toBeNull()
+    expect(screen.queryByText('0.5')).toBeNull()
+  })
+
   it('观看为 0 的档位仍可聚焦（次数 0），柱高 0 不产生 NaN', () => {
     renderChart([{ startHour: 5, endHour: 6, viewCount: 0 }])
     const button = slotButton('05:00', '06:00', '0')

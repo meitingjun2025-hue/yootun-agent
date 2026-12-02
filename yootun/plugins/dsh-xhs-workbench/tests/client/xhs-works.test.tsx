@@ -6,7 +6,7 @@
  * 切换（只发 work.detail + work.viewTrend）与五 tab 导航。
  */
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorksPanel } from '../../src/client/WorksPanel.tsx'
 import { WorkDetailModal } from '../../src/client/WorkDetailModal.tsx'
@@ -471,6 +471,53 @@ describe('WorkbenchPage 五 tab 导航与详情取数（xhs-work-list §2.7；12
     // 777 只出现在弹层的「互动数」卡（行数据与表格里没有这个值）。
     await waitFor(() => expect(within(dialog).getByText('777')).not.toBeNull())
     expect(within(dialog).getByText('1,234')).not.toBeNull()
+  })
+
+  it('跨目标迟到响应：打开 A → 关闭 → 打开 B 后，A 的 work.detail / work.viewTrend 迟到返回被丢弃，弹层仍是 B 的数据', async () => {
+    const ROW_B: XhsWorkRow = { ...ROW_A, work_id: 'w2', title: '标题二', url: 'https://www.xiaohongshu.com/explore/w2' }
+    let resolveDetailA: (value: unknown) => void = () => undefined
+    let resolveTrendA: (value: unknown) => void = () => undefined
+    // A 的两族请求挂起，直到 B 的数据渲染后才返回。
+    const detailA = new Promise<unknown>(resolve => { resolveDetailA = resolve })
+    const trendA = new Promise<unknown>(resolve => { resolveTrendA = resolve })
+    apiMock.hostAction.mockImplementation(async (action: string, args: { workId?: string } = {}) => {
+      if (action === 'browser.status') return { status: 'ready', chromeAvailable: true, driverAvailable: true, platform: 'linux' }
+      if (action === 'accounts.list') return { status: 'ready', accounts: [ACCOUNT] }
+      if (action === 'works.list') {
+        return { status: 'ready', accountId: 'acc-1', works: [ROW_A, ROW_B], total: 2, limit: 10, offset: 0, summary: SUMMARY }
+      }
+      if (action === 'work.detail') {
+        if (args.workId === 'w1') return detailA
+        // 888 只出现在 B 的「互动数」卡。
+        return { status: 'ready', data: { kpi: { impCount: 1234, viewCount: 1000, interactionCount: 888 }, fans: null, audience: null, capturedAt: '2026-12-01T10:00:00.000Z' } }
+      }
+      if (action === 'work.viewTrend') {
+        if (args.workId === 'w1') return trendA
+        return { status: 'ready', data: { points: [{ day: '2026-11-27', viewCount: 22 }] } }
+      }
+      throw new Error(`unexpected action ${action}`)
+    })
+    // kit LineTrendChart 的宽度测量在 jsdom 无 ResizeObserver，注入空实现。
+    vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} })
+    render(<WorkbenchPage t={t} locale={locale} />)
+    await waitFor(() => expect(screen.getByText('标题一')).not.toBeNull())
+    fireEvent.click(screen.getByText('标题一'))
+    const dialogA = await screen.findByRole('dialog')
+    fireEvent.click(within(dialogA).getByRole('button', { name: en['detail.close'] }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    fireEvent.click(screen.getByText('标题二'))
+    const dialogB = await screen.findByRole('dialog')
+    await waitFor(() => expect(within(dialogB).getByText('888')).not.toBeNull())
+    await waitFor(() => expect(
+      within(dialogB).getByRole('button', { name: `2026-11-27 ${en['col.view']} 22` }),
+    ).not.toBeNull())
+    await act(async () => {
+      resolveDetailA({ status: 'ready', data: { kpi: { interactionCount: 777 }, fans: null, audience: null, capturedAt: null } })
+      resolveTrendA({ status: 'ready', data: { points: [{ day: '2026-11-26', viewCount: 11 }] } })
+    })
+    expect(within(dialogB).queryByText('777')).toBeNull()
+    expect(within(dialogB).getByText('888')).not.toBeNull()
+    expect(screen.queryByRole('button', { name: `2026-11-26 ${en['col.view']} 11` })).toBeNull()
   })
 
   it('报表 tab 已启用：点击切换选中，五 tab 均无置灰提示（总览/报表两占位已接入解禁）', () => {

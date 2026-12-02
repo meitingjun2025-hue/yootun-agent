@@ -1,8 +1,8 @@
 /**
  * 观看时段图（账号级观众快照的 viewPeriods，对照小红书账号概览「观看时段」）：
  * 24 个小时档等宽柱状分布，柱高按观看次数相对纵轴峰值；横轴标 00:00 / 06:00 /
- * 12:00 / 18:00 / 24:00，纵轴 0 / 半量 / 峰值；悬停或键盘聚焦某档显示
- * 「HH:00-HH:00 + 观看次数」提示。接口未下发的档位不出柱也不可聚焦（不造 0）；
+ * 12:00 / 18:00 / 24:00，纵轴 0 / 半量 / 峰值（半量仅整数时显示）；悬停或键盘
+ * 聚焦某档显示「HH:00-HH:00 + 观看次数」提示。接口未下发的档位不出柱也不可聚焦（不造 0）；
  * 观看次数为 0 的档位出基线短柱。提示气泡用 kit ChartTooltip，绘图只用集中
  * `--yt-chart-*` 语义变量与文本 token。
  * @module
@@ -32,6 +32,12 @@ export function viewPeriodAxisTop(max: number): number {
   const unit = 10 ** Math.floor(Math.log10(max))
   const scaled = max / unit
   return (scaled <= 1 ? 1 : scaled <= 2 ? 2 : scaled <= 5 ? 5 : 10) * unit
+}
+
+/** 纵轴刻度：峰值 / 半量 / 0；半量非整数（峰值 1 或 5）时不出半量刻度。 */
+function viewPeriodAxisTicks(top: number): number[] {
+  const half = top / 2
+  return Number.isInteger(half) ? [top, half, 0] : [top, 0]
 }
 
 interface ActiveSlot {
@@ -74,7 +80,7 @@ export function ViewPeriodChart(props: { periods: readonly XhsViewPeriodSlot[]; 
       aria-label={props.t('overview.viewPeriod.aria', { count: formatCount(total, props.localeTag) })}
     >
       <div className={css.viewPeriodAxis} aria-hidden="true">
-        {[top, top / 2, 0].map(value => (
+        {viewPeriodAxisTicks(top).map(value => (
           <span key={value} className={css.viewPeriodAxisText}>{formatCount(value, props.localeTag)}</span>
         ))}
       </div>
