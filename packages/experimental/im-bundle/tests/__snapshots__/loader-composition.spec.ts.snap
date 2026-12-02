@@ -80,6 +80,7 @@ exports[`IM bundle rows > renders every configurable row through its own schema 
         "maxMemberPages": 10,
         "maxMembers": 200,
         "maxReadBytes": 65536,
+        "publishFiles": false,
         "readOnly": false,
       },
     },
