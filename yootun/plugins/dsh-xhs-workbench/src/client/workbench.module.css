@@ -2245,6 +2245,13 @@ button.hbSoftAction {
   min-width: 160px;
 }
 
+/* 画像卡比同页的观看来源圆环多 12px 内边距：性别环图例收窄 12px，
+   使性别环与观看来源圆环左右对齐（账号总览下钻与详情弹层同一取值）。 */
+.overviewPortrait .shareDonutRowAdjacent .shareLegend,
+.detailPortrait .shareDonutRowAdjacent .shareLegend {
+  min-width: 148px;
+}
+
 /* 详情弹层「观看来源」圆环放大到与右侧指标行等高量级。 */
 .detailSources .shareDonut {
   width: 160px;
@@ -2474,6 +2481,86 @@ button.hbSoftAction {
   }
 }
 
+/* ---- 观看时段图（view-period-chart.tsx）：横轴 24 档等宽柱，纵轴 0 / 半量 / 峰值 ---- */
+.viewPeriodChart {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: 150px auto;
+  column-gap: 8px;
+  min-width: 0;
+}
+
+.viewPeriodAxis {
+  grid-row: 1;
+  grid-column: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-end;
+}
+
+.viewPeriodAxisText {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.viewPeriodPlot {
+  grid-row: 1;
+  grid-column: 2;
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  align-items: end;
+  column-gap: 3px;
+  border-bottom: 1px solid var(--yt-chart-grid);
+}
+
+/* 档位热区占满绘图高度（整列可悬停 / 聚焦）；无数据档位是不可聚焦的空位。 */
+.viewPeriodSlot {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  height: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+button.viewPeriodSlot {
+  cursor: default;
+}
+
+button.viewPeriodSlot:hover,
+button.viewPeriodSlot:focus-visible {
+  background: var(--dsw-alias-bg-multi-select);
+}
+
+button.viewPeriodSlot:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: -1px;
+}
+
+/* 观看次数为 0 的档位保留基线短柱，与「接口未下发」的空档区分。 */
+.viewPeriodBar {
+  width: 100%;
+  max-width: 18px;
+  min-height: 2px;
+  border-radius: 3px 3px 0 0;
+  background: var(--yt-chart-1);
+}
+
+.viewPeriodHours {
+  grid-row: 2;
+  grid-column: 2;
+  display: flex;
+  justify-content: space-between;
+  margin-top: 6px;
+}
+
 /* ---- 账号总览页（xhs-accounts-overview §2.7；视觉全部官方 token 与 kit 组件，
    布局取值对齐视频号 OverviewPage）---- */
 
@@ -2482,6 +2569,20 @@ button.hbSoftAction {
   flex-direction: column;
   gap: 20px;
   min-width: 0;
+}
+
+/* 下钻「观看来源」「观看时段」两卡左右并列（对照小红书账号概览）；≤879 上下堆叠。 */
+.overviewAudienceGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  min-width: 0;
+}
+
+@media (max-width: 879px) {
+  .overviewAudienceGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .tabBody {

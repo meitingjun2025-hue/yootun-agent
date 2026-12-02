@@ -391,8 +391,10 @@ export interface XhsAccountsOverviewSummary {
   followerTotalCount: number | null
   /** 合计趋势窗口（max(窗口天数, 7)，以窗口末日为锚）。 */
   trendWindow: XhsDayRange
-  /** 合计趋势逐日行（缺失日 null，行不省略）。 */
+  /** 合计粉丝趋势逐日行（缺失日 null，行不省略）。 */
   trendDaily: Array<{ day: string; fans_count: number | null }>
+  /** 合计观看趋势逐日行（与 trendDaily 同窗同行数；旧服务端不返回时为空数组）。 */
+  viewDaily: Array<{ day: string; view_count: number | null }>
   /** 汇总窗口内有日表行的去重日历天数（分源）。 */
   daysObserved: { account_metrics: number | null; fans_trend: number | null }
   /** 分源可用性（ok / partial / no_data；缺失 null；audience_snapshot 由单账号下钻并入）。 */
@@ -424,7 +426,14 @@ export interface XhsAccountsOverviewData {
   accountDetail: XhsAccountDetail | null
 }
 
-/** 账号级观众快照单窗口（C1 `audience{seven,thirty}`；UI 只消费窗口日期与 viewSource）。 */
+/** 观看时段单个小时档（startHour 0..23、endHour 1..24；viewCount 为该档观看次数）。 */
+export interface XhsViewPeriodSlot {
+  startHour: number
+  endHour: number
+  viewCount: number
+}
+
+/** 账号级观众快照单窗口（C1 `audience{seven,thirty}`）。 */
 export interface XhsAccountAudienceSnapshot {
   /** 快照统计窗口起始日（YYYY-MM-DD；缺失 null）。 */
   windowBeginDay: string | null
@@ -432,40 +441,44 @@ export interface XhsAccountAudienceSnapshot {
   windowEndDay: string | null
   /** 观看来源行（color 为账号级接口下发色，缺失 null；valuePct 为 0..100 百分点）。 */
   viewSource: Array<{ sourceType: number | null; title: string | null; valuePct: number | null; color: string | null }>
+  /** 观看时段小时档（按 startHour 升序；越界档丢弃，同一 startHour 只留后出现的一档）。 */
+  viewPeriods: XhsViewPeriodSlot[]
 }
 
-/** 下钻 metrics.daily 单日指标行（15 计数列；缺失键 null，不补 0）。 */
-export interface XhsOverviewDailyRow {
-  day: string
-  imp_count: number | null
-  view_count: number | null
-  like_count: number | null
-  collect_count: number | null
-  comment_count: number | null
-  share_count: number | null
-  danmaku_count: number | null
-  quote_count: number | null
-  rise_fans_count: number | null
-  loss_fans_count: number | null
-  net_rise_fans_count: number | null
-  publish_note_num: number | null
-  publish_normal_note_num: number | null
-  publish_video_note_num: number | null
-  home_view_count: number | null
+/** 合计趋势逐日行投影（trendDaily / viewDaily 同构：缺 day 的行丢弃，数值缺失 null）。 */
+function readDailyValues(value: unknown, key: string): Array<{ day: string; value: number | null }> {
+  const series: Array<{ day: string; value: number | null }> = []
+  for (const entry of arrayOf(value)) {
+    const record = recordOf(entry)
+    if (record === undefined) continue
+    const day = textOf(record.day)
+    if (day === null) continue
+    series.push({ day, value: numberOf(record[key]) })
+  }
+  return series
 }
 
-/** metrics.daily 的 15 个计数列（行内逐键 numberOf 收敛，缺失 null）。 */
-const DAILY_COUNT_KEYS = [
-  'imp_count', 'view_count', 'like_count', 'collect_count', 'comment_count', 'share_count',
-  'danmaku_count', 'quote_count', 'rise_fans_count', 'loss_fans_count', 'net_rise_fans_count',
-  'publish_note_num', 'publish_normal_note_num', 'publish_video_note_num', 'home_view_count',
-] as const
+/** 观看时段单档投影：startHour / endHour 须为契约范围内的整数、viewCount 为非负数，否则丢弃该档。 */
+function viewPeriodOf(value: unknown): XhsViewPeriodSlot | null {
+  const record = recordOf(value)
+  if (record === undefined) return null
+  const startHour = numberOf(record.startHour)
+  const endHour = numberOf(record.endHour)
+  const viewCount = numberOf(record.viewCount)
+  if (startHour === null || endHour === null || viewCount === null || viewCount < 0) return null
+  if (!Number.isInteger(startHour) || startHour < 0 || startHour > 23) return null
+  if (!Number.isInteger(endHour) || endHour < 1 || endHour > 24) return null
+  return { startHour, endHour, viewCount }
+}
 
-/** metrics.daily 单行投影（缺 day 的行由调用方丢弃）。 */
-function dailyRowOf(day: string, record: Record<string, unknown>): XhsOverviewDailyRow {
-  const row = { day } as XhsOverviewDailyRow
-  for (const key of DAILY_COUNT_KEYS) row[key] = numberOf(record[key])
-  return row
+/** 观看时段小时档投影（图表以 startHour 为键：同一档只留后出现的一行，结果按 startHour 升序）。 */
+function viewPeriodsOf(value: unknown): XhsViewPeriodSlot[] {
+  const byStart = new Map<number, XhsViewPeriodSlot>()
+  for (const entry of arrayOf(value)) {
+    const slot = viewPeriodOf(entry)
+    if (slot !== null) byStart.set(slot.startHour, slot)
+  }
+  return [...byStart.values()].sort((left, right) => left.startHour - right.startHour)
 }
 
 /** 观众快照单窗口投影（块缺失为 null；行内逐键收敛，不造行）。 */
@@ -484,6 +497,7 @@ function audienceSnapshotOf(value: unknown): XhsAccountAudienceSnapshot | null {
         color: row === undefined ? null : textOf(row.color),
       }
     }),
+    viewPeriods: viewPeriodsOf(record.viewPeriods),
   }
 }
 
@@ -491,8 +505,6 @@ function audienceSnapshotOf(value: unknown): XhsAccountAudienceSnapshot | null {
 export interface XhsAccountDetail {
   /** 窗口指标块（yesterday 窗口另带 previousTotals 供环比）。 */
   metrics: (XhsWindowMeta & { totals: XhsOverviewTotals; previousTotals: XhsOverviewTotals | null }) | null
-  /** 窗口逐日指标行（来自 metrics.daily；按 day 升序透传，缺失日不出行、缺失键 null）。 */
-  metricsDaily: XhsOverviewDailyRow[]
   /** 粉丝趋势块（含逐日 daily 与 previousTotals）。 */
   fansTrend: (XhsWindowMeta & {
     totals: XhsFansTotals
@@ -555,15 +567,10 @@ export function readAccountsOverview(payload: Record<string, unknown>): XhsAccou
   // availability 由服务端在响应顶层下发（accounts_overview 返回值顶层键），Host 平铺透传。
   const availability = recordOf(payload.availability)
   const daysObserved = recordOf(summaryRecord?.daysObserved)
-  const trendRows = Array.isArray(summaryRecord?.trendDaily) ? summaryRecord.trendDaily : []
-  const trendDaily: XhsAccountsOverviewSummary['trendDaily'] = []
-  for (const entry of trendRows) {
-    const record = recordOf(entry)
-    if (record === undefined) continue
-    const day = textOf(record.day)
-    if (day === null) continue
-    trendDaily.push({ day, fans_count: numberOf(record.fans_count) })
-  }
+  const trendDaily = readDailyValues(summaryRecord?.trendDaily, 'fans_count')
+    .map(row => ({ day: row.day, fans_count: row.value }))
+  const viewDaily = readDailyValues(summaryRecord?.viewDaily, 'view_count')
+    .map(row => ({ day: row.day, view_count: row.value }))
   const numberField = (key: string): number | null =>
     summaryRecord === undefined ? null : numberOf(summaryRecord[key])
   const accounts = Array.isArray(payload.accounts) ? payload.accounts : []
@@ -611,20 +618,6 @@ export function readAccountsOverview(payload: Record<string, unknown>): XhsAccou
         rowAvailability: textOf(metrics.rowAvailability),
       }
     })(),
-    metricsDaily: (() => {
-      // metrics.daily 与 metrics 同源：块缺失即无逐日行；缺 day 的行丢弃，不补缺失日。
-      const metrics = recordOf(detailRecord.metrics)
-      if (metrics === undefined) return []
-      const rows: XhsOverviewDailyRow[] = []
-      for (const entry of arrayOf(metrics.daily)) {
-        const dayRecord = recordOf(entry)
-        if (dayRecord === undefined) continue
-        const day = textOf(dayRecord.day)
-        if (day === null) continue
-        rows.push(dailyRowOf(day, dayRecord))
-      }
-      return rows
-    })(),
     fansTrend: readAccountFansTrend(detailRecord.fans_trend),
     audience: (() => {
       const audienceRecord = recordOf(detailRecord.audience)
@@ -646,6 +639,7 @@ export function readAccountsOverview(payload: Record<string, unknown>): XhsAccou
       followerTotalCount: numberField('followerTotalCount'),
       trendWindow: readDayRange(summaryRecord?.trendWindow),
       trendDaily,
+      viewDaily,
       daysObserved: {
         account_metrics: daysObserved === undefined ? null : numberOf(daysObserved.account_metrics),
         fans_trend: daysObserved === undefined ? null : numberOf(daysObserved.fans_trend),

@@ -1805,7 +1805,7 @@ test('overview.accounts：accountId 非空并发合并 accountDetail；custom �
       calls.push({ name, args: args as Record<string, unknown> })
       if (name === 'workbench_xhs_accounts_overview') {
         await hold('accounts')
-        return { structuredContent: { window: 'last_7d', summary: { accountCount: 1, accountTotal: 1 }, accounts: [{ account_id: 'acc-1' }], availability: { account_metrics: 'ok', fans_trend: 'ok' } }, content: null }
+        return { structuredContent: { window: 'last_7d', summary: { accountCount: 1, accountTotal: 1, viewDaily: [{ day: '2026-11-29', view_count: 150 }] }, accounts: [{ account_id: 'acc-1' }], availability: { account_metrics: 'ok', fans_trend: 'ok' } }, content: null }
       }
       if (name === 'workbench_xhs_account_overview') {
         await hold('detail')
@@ -1813,7 +1813,7 @@ test('overview.accounts：accountId 非空并发合并 accountDetail；custom �
           structuredContent: {
             metrics: { totals: { imp_count: 9 }, daysObserved: 7, daysExpected: 7, rowAvailability: 'ok', daily: [{ day: '2026-11-28', view_count: 5 }] },
             fans_trend: { totals: { rise_fans_count: 2, leave_fans_count: 1, net_rise_fans_count: 1 }, followerTotalCount: 100, daysObserved: 7, daysExpected: 7, rowAvailability: 'ok', daily: [{ day: '2026-11-28', fans_count: 100, net_rise_fans_count: 1 }] },
-            audience: { seven: { window: 'seven', windowBeginDay: '2026-11-23', windowEndDay: '2026-11-29', viewSource: [{ sourceType: 1, title: '首页推荐', valuePct: 93, color: '#FF2442' }] }, thirty: null },
+            audience: { seven: { window: 'seven', windowBeginDay: '2026-11-23', windowEndDay: '2026-11-29', viewSource: [{ sourceType: 1, title: '首页推荐', valuePct: 93, color: '#FF2442' }], viewPeriods: [{ startHour: 2, endHour: 3, viewCount: 335 }] }, thirty: null },
             availability: { account_metrics: 'ok', fans_trend: 'ok', fans_profile: 'ok', audience_snapshot: 'ok' },
           },
           content: null,
@@ -1845,6 +1845,12 @@ test('overview.accounts：accountId 非空并发合并 accountDetail；custom �
   assert.ok(audience !== null && typeof audience === 'object', '观众快照随 accountDetail 透传')
   assert.equal((audience.seven as Record<string, unknown>).windowBeginDay, '2026-11-23', 'seven 快照窗口日期透传')
   assert.equal((audience as Record<string, unknown>).thirty, null, 'thirty 快照缺失保持 null 不造块')
+  assert.deepEqual((audience.seven as Record<string, unknown>).viewPeriods, [{ startHour: 2, endHour: 3, viewCount: 335 }], '观看时段小时档随快照整体透传')
+  assert.deepEqual(
+    (payload.summary as Record<string, unknown>).viewDaily,
+    [{ day: '2026-11-29', view_count: 150 }],
+    '合计观看逐日序列随 summary 整体透传（顶部趋势图数据源）',
+  )
   assert.equal((payload.availability as Record<string, unknown>).audience_snapshot, 'ok', '下钻 audience_snapshot 并入顶层 availability')
   // custom 窗口：fromDay/toDay 透传到两跳；非 custom 不携带日期。
   await handlers['overview.accounts']!({ accountId: 'acc-1', window: 'custom', fromDay: '2026-11-01', toDay: '2026-11-15' }) as Record<string, unknown>

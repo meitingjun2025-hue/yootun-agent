@@ -1,9 +1,10 @@
 /**
  * 账号总览页 client 测试（jsdom；账号总览页实施单 §2.7 + 附录 B T10/T11，1201
  * 单 C3 增补）：schema 投影（summary / trendDaily / accountDetail / 下钻
- * metricsDaily 与 audience 快照 / 画像四维）、OverviewPage 渲染（汇总 KPI、
+ * viewDaily 与 audience 快照 / 画像四维）、OverviewPage 渲染（汇总 KPI、
  * 合计趋势、账号表可用度）、窗口切换请求参数、空态与下钻展开（趋势切换 +
- * 观看/粉丝趋势切换 + 观看来源快照卡 + 画像 2×2）、WorkbenchPage 五 tab。
+ * 顶部趋势图「观看 / 粉丝」切换随筛选变化、下钻为观看来源快照卡 + 观看时段
+ * 小时档卡 + 画像 2×2）、WorkbenchPage 五 tab。
  */
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -42,6 +43,14 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} })
 })
 
+/** overview.accounts 的调用次数。 */
+const overviewCalls = (): number =>
+  apiMock.hostAction.mock.calls.filter(([action]) => action === 'overview.accounts').length
+
+/** 去掉汇总里的某个键（模拟旧服务端不返回新字段）。 */
+const summaryWithout = (key: string): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(OVERVIEW_RESPONSE.summary as Record<string, unknown>).filter(([name]) => name !== key))
+
 const t = (key: XhsLocaleKey, values?: Record<string, string | number>): string => {
   const text = en[key] ?? key
   if (values === undefined) return text
@@ -72,6 +81,11 @@ const OVERVIEW_RESPONSE: Record<string, unknown> = {
       { day: '2026-11-28', fans_count: null },
       { day: '2026-11-29', fans_count: 1500 },
     ],
+    viewDaily: [
+      { day: '2026-11-27', view_count: 111 },
+      { day: '2026-11-28', view_count: 120 },
+      { day: '2026-11-29', view_count: 150 },
+    ],
     daysObserved: { account_metrics: 7, fans_trend: 6 },
   },
   accounts: [{
@@ -94,7 +108,7 @@ const OVERVIEW_RESPONSE: Record<string, unknown> = {
   availability: { account_metrics: 'ok', fans_trend: 'partial', audience_snapshot: 'ok' },
 }
 
-/** 单账号模式的 accountDetail（Host 并发合并 account_overview 的窗口块；1201 单 C3 含 metrics.daily 与 audience 快照）。 */
+/** 单账号模式的 accountDetail（Host 并发合并 account_overview 的窗口块；1201 单 C3 含 audience 快照）。 */
 function withDetail(response: Record<string, unknown>): Record<string, unknown> {
   return {
     ...response,
@@ -103,10 +117,6 @@ function withDetail(response: Record<string, unknown>): Record<string, unknown> 
         totals: { imp_count: 1234, avg_view_time_s: 12.5, cover_click_rate_pct: 8.1, video_full_view_rate_pct: 30 },
         previousTotals: { imp_count: 1000 },
         daysObserved: 7, daysExpected: 7, rowAvailability: 'ok',
-        daily: [
-          { day: '2026-11-28', view_count: 120, imp_count: 200 },
-          { day: '2026-11-29', view_count: 150 },
-        ],
       },
       fans_trend: {
         totals: { rise_fans_count: 8, leave_fans_count: 3, net_rise_fans_count: 5 },
@@ -127,11 +137,21 @@ function withDetail(response: Record<string, unknown>): Record<string, unknown> 
             { sourceType: 2, title: '搜索', valuePct: 2, color: '#ff6b3d' },
             { sourceType: 0, title: '其他来源', valuePct: 5, color: null },
           ],
+          // 乱序下发；越界档（endHour 26；仅 startHour 越界的 24 / 24）与缺字段的档由读取器丢弃。
+          viewPeriods: [
+            { startHour: 21, endHour: 22, viewCount: 900 },
+            { startHour: 0, endHour: 1, viewCount: 300 },
+            { startHour: 2, endHour: 3, viewCount: 335 },
+            { startHour: 25, endHour: 26, viewCount: 9999 },
+            { startHour: 24, endHour: 24, viewCount: 8888 },
+            { startHour: 5 },
+          ],
         },
         thirty: {
           window: 'thirty',
           windowBeginDay: '2026-10-31', windowEndDay: '2026-11-29',
           viewSource: [{ sourceType: 1, title: '首页推荐', valuePct: 88, color: '#FF2442' }],
+          viewPeriods: [{ startHour: 13, endHour: 14, viewCount: 1200 }],
         },
       },
     },
@@ -155,7 +175,7 @@ const FANS_PROFILE_OK: Record<string, unknown> = {
 }
 
 describe('readAccountsOverview（schema 投影）', () => {
-  it('summary / rows 投影：缺失键 null 不补 0；trendDaily 行内 snake_case fans_count', () => {
+  it('summary / rows 投影：缺失键 null 不补 0；trendDaily / viewDaily 行内 snake_case', () => {
     const data = readAccountsOverview(OVERVIEW_RESPONSE)
     expect(data.window).toBe('last_7d')
     expect(data.summary.accountCount).toBe(1)
@@ -169,6 +189,11 @@ describe('readAccountsOverview（schema 投影）', () => {
       { day: '2026-11-28', fans_count: null },
       { day: '2026-11-29', fans_count: 1500 },
     ])
+    expect(data.summary.viewDaily).toEqual([
+      { day: '2026-11-27', view_count: 111 },
+      { day: '2026-11-28', view_count: 120 },
+      { day: '2026-11-29', view_count: 150 },
+    ])
     expect(data.summary.availability.fans_trend).toBe('partial')
     expect(data.summary.availability.audience_snapshot).toBe('ok')
     expect(data.rows).toHaveLength(1)
@@ -178,29 +203,32 @@ describe('readAccountsOverview（schema 投影）', () => {
     expect(data.accountDetail).toBeNull()
   })
 
-  it('accountDetail 投影：metrics 带 previousTotals；metricsDaily 逐日 15 列缺失键 null 且不补缺失日；fansTrend 带逐日 daily', () => {
+  it('accountDetail 投影：metrics 带 previousTotals；fansTrend 带逐日 daily', () => {
     const data = readAccountsOverview(withDetail(OVERVIEW_RESPONSE))
     expect(data.accountDetail?.metrics?.totals.imp_count).toBe(1234)
     expect(data.accountDetail?.metrics?.previousTotals?.imp_count).toBe(1000)
-    // 窗口 7 天只回 2 行：缺失日不出行；行内未下发键 null 不补 0。
-    expect(data.accountDetail?.metricsDaily).toEqual([
-      {
-        day: '2026-11-28', imp_count: 200, view_count: 120, like_count: null, collect_count: null,
-        comment_count: null, share_count: null, danmaku_count: null, quote_count: null,
-        rise_fans_count: null, loss_fans_count: null, net_rise_fans_count: null,
-        publish_note_num: null, publish_normal_note_num: null, publish_video_note_num: null, home_view_count: null,
-      },
-      {
-        day: '2026-11-29', imp_count: null, view_count: 150, like_count: null, collect_count: null,
-        comment_count: null, share_count: null, danmaku_count: null, quote_count: null,
-        rise_fans_count: null, loss_fans_count: null, net_rise_fans_count: null,
-        publish_note_num: null, publish_normal_note_num: null, publish_video_note_num: null, home_view_count: null,
-      },
-    ])
     expect(data.accountDetail?.fansTrend?.daily).toEqual([
       { day: '2026-11-28', fans_count: 1490, net_rise_fans_count: 2 },
       { day: '2026-11-29', fans_count: 1500, net_rise_fans_count: 10 },
     ])
+  })
+
+  it('accountDetail.audience 投影：viewPeriods 越界 / 缺字段档丢弃、按 startHour 升序、同档留后者、缺键为空数组', () => {
+    const data = readAccountsOverview(withDetail(OVERVIEW_RESPONSE))
+    expect(data.accountDetail?.audience?.seven?.viewPeriods).toEqual([
+      { startHour: 0, endHour: 1, viewCount: 300 },
+      { startHour: 2, endHour: 3, viewCount: 335 },
+      { startHour: 21, endHour: 22, viewCount: 900 },
+    ])
+    expect(data.accountDetail?.audience?.thirty?.viewPeriods).toEqual([{ startHour: 13, endHour: 14, viewCount: 1200 }])
+    // 缺 viewPeriods 键的快照为空数组，不造档。
+    const noPeriods = withDetail(OVERVIEW_RESPONSE)
+    ;(noPeriods.accountDetail as Record<string, unknown>).audience = { seven: { windowBeginDay: '2026-11-23', windowEndDay: '2026-11-29', viewSource: [] }, thirty: null }
+    expect(readAccountsOverview(noPeriods).accountDetail?.audience?.seven?.viewPeriods).toEqual([])
+    // 同一 startHour 出现两次只留后出现的一档。
+    const dup = withDetail(OVERVIEW_RESPONSE)
+    ;(dup.accountDetail as Record<string, unknown>).audience = { seven: { viewPeriods: [{ startHour: 3, endHour: 4, viewCount: 1 }, { startHour: 3, endHour: 4, viewCount: 7 }] }, thirty: null }
+    expect(readAccountsOverview(dup).accountDetail?.audience?.seven?.viewPeriods).toEqual([{ startHour: 3, endHour: 4, viewCount: 7 }])
   })
 
   it('accountDetail.audience 投影：seven / thirty 快照窗口日期与 viewSource color 直通', () => {
@@ -218,22 +246,18 @@ describe('readAccountsOverview（schema 投影）', () => {
     ])
   })
 
-  it('accountDetail 缺失容错：audience 缺块 null、daily 缺 day 行丢弃、availability.audience_snapshot 缺失 null', () => {
+  it('容错：audience 缺块 null、availability.audience_snapshot 缺失 null；viewDaily 缺 day 的行丢弃、旧服务端不返回时为空数组', () => {
     const data = readAccountsOverview({
       ...OVERVIEW_RESPONSE,
+      summary: { ...summaryWithout('viewDaily'), viewDaily: [{ view_count: 5 }, { day: '2026-11-28', view_count: 120 }] },
       availability: { account_metrics: 'ok', fans_trend: 'ok' },
-      accountDetail: {
-        metrics: { totals: {}, daily: [{ view_count: 5 }, { day: '2026-11-28', view_count: 120 }] },
-        fans_trend: null,
-      },
+      accountDetail: { metrics: { totals: {} }, fans_trend: null },
     })
     expect(data.accountDetail?.audience).toBeNull()
-    // 缺 day 的行丢弃（第一行），合法行保留且未下发键 null。
-    expect(data.accountDetail?.metricsDaily).toHaveLength(1)
-    expect(data.accountDetail?.metricsDaily[0]?.day).toBe('2026-11-28')
-    expect(data.accountDetail?.metricsDaily[0]?.view_count).toBe(120)
-    expect(data.accountDetail?.metricsDaily[0]?.imp_count).toBeNull()
+    // 缺 day 的行丢弃（第一行），合法行保留。
+    expect(data.summary.viewDaily).toEqual([{ day: '2026-11-28', view_count: 120 }])
     expect(data.summary.availability.audience_snapshot).toBeNull()
+    expect(readAccountsOverview({ ...OVERVIEW_RESPONSE, summary: summaryWithout('viewDaily') }).summary.viewDaily).toEqual([])
   })
 
   it('全空响应投影不造数据：summary 数值全 null、rows 空、accountDetail null', () => {
@@ -329,12 +353,29 @@ describe('OverviewPage（渲染与筛选）', () => {
     expect(screen.getAllByText('1,500').length).toBeGreaterThanOrEqual(1)
   })
 
-  it('合计趋势消费 summary.trendDaily（snake_case fans_count），缺失日不断图', async () => {
+  it('趋势图默认观看：消费 summary.viewDaily（snake_case view_count），全部账号模式同样有数据；切粉丝换为 trendDaily', async () => {
     mockOverview(OVERVIEW_RESPONSE)
     render(<OverviewHarness />)
     await waitFor(() => expect(document.querySelector('svg')).not.toBeNull())
-    // 三个趋势日各有一个聚焦热区（缺失 null 的 11-28 也有热区与 —）。
+    // 默认视图（全部账号 + 近 7 天）即有观看逐日序列，三个趋势日各有一个聚焦热区。
+    expect(screen.getByRole('button', { name: `2026-11-28 ${en['chart.viewSeries']} 120` })).not.toBeNull()
+    expect(screen.getByRole('button', { name: `2026-11-29 ${en['chart.viewSeries']} 150` })).not.toBeNull()
+    // 默认不画粉丝序列；切「粉丝」后换为 trendDaily（缺失 null 的 11-28 也保留热区与 —），不发新请求。
+    expect(screen.queryByRole('button', { name: new RegExp(` ${en['chart.fansSeries']} `) })).toBeNull()
+    const calls = overviewCalls()
+    fireEvent.click(screen.getByRole('tab', { name: en['overview.trend.fans'] }))
     expect(screen.getByRole('button', { name: `2026-11-28 ${en['chart.fansSeries']} —` })).not.toBeNull()
+    expect(screen.getByRole('button', { name: `2026-11-29 ${en['chart.fansSeries']} 1,500` })).not.toBeNull()
+    expect(screen.queryByRole('button', { name: new RegExp(` ${en['chart.viewSeries']} `) })).toBeNull()
+    expect(overviewCalls()).toBe(calls)
+  })
+
+  it('旧服务端不返回 viewDaily：观看序列落「未采集」空态，切粉丝仍有合计粉丝趋势', async () => {
+    mockOverview({ ...OVERVIEW_RESPONSE, summary: summaryWithout('viewDaily') })
+    render(<OverviewHarness />)
+    await waitFor(() => expect(screen.getAllByText(en['overview.notCollected']).length).toBeGreaterThan(0))
+    expect(screen.queryByRole('button', { name: new RegExp(` ${en['chart.viewSeries']} `) })).toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: en['overview.trend.fans'] }))
     expect(screen.getByRole('button', { name: `2026-11-29 ${en['chart.fansSeries']} 1,500` })).not.toBeNull()
   })
 
@@ -367,7 +408,7 @@ describe('OverviewPage（渲染与筛选）', () => {
     // 行点击 → 下钻展开：趋势切换 + 下钻趋势 + 观看来源 + 画像四卡（18 项指标块已按
     // 用户要求移除：顶部六卡即该账号的窗口指标）。
     fireEvent.click(screen.getByRole('row', { name: t('overview.row.selectAria', { name: '甲' }) }))
-    await waitFor(() => expect(screen.getByRole('tab', { name: en['overview.trend.views'] })).not.toBeNull())
+    await waitFor(() => expect(screen.getByText(en['overview.section.viewSource'])).not.toBeNull())
     expect(apiMock.hostAction).toHaveBeenCalledWith('fans.profile.get', { accountId: 'acc-1' })
     // 18 项指标块已移除：只在该块出现的指标标签不再渲染；kpi.imp 与表格列头
     // col.imp 同文案，剩余顶部汇总 KPI 卡与表格列头两处。
@@ -375,10 +416,9 @@ describe('OverviewPage（渲染与筛选）', () => {
       expect(screen.queryByText(en[key])).toBeNull()
     }
     expect(screen.getAllByText(en['kpi.imp']).length).toBe(2)
-    // 下钻趋势默认观看序列（1201 单 C3）：metricsDaily 的 11-29 观看 150；
-    // 粉丝序列只余顶部合计趋势一处（原 2 处，因下钻默认不再画粉丝序列）。
+    // 趋势图只有顶部一张（下钻不重复出图），选中账号后仍是默认的观看序列。
+    expect(screen.getAllByRole('tab', { name: en['overview.trend.views'] })).toHaveLength(1)
     expect(screen.getByRole('button', { name: `2026-11-29 ${en['chart.viewSeries']} 150` })).not.toBeNull()
-    expect(screen.getAllByRole('button', { name: `2026-11-29 ${en['chart.fansSeries']} 1,500` }).length).toBe(1)
     await waitFor(() => expect(screen.getByText(en['portrait.gender'])).not.toBeNull())
     expect(screen.getByText(en['portrait.age'])).not.toBeNull()
     expect(screen.getByText(en['portrait.city'])).not.toBeNull()
@@ -392,22 +432,21 @@ describe('OverviewPage（渲染与筛选）', () => {
     expect(screen.getByLabelText(t('portrait.sliceAria', { name: '广州', share: '5%' }))).not.toBeNull()
   })
 
-  it('下钻窗口块无数据（rowAvailability=no_data）：趋势区与观看来源呈「未采集」空态，不画折线热区', async () => {
+  it('下钻窗口块无数据（rowAvailability=no_data）：观看来源与观看时段呈「采集后显示」；顶部趋势图取 summary 不受影响', async () => {
     const noData = {
       ...OVERVIEW_RESPONSE,
       accountDetail: {
         metrics: { totals: {}, previousTotals: null, daysObserved: 0, daysExpected: 7, rowAvailability: 'no_data' },
         fans_trend: { totals: {}, previousTotals: null, followerTotalCount: null, daysObserved: 0, daysExpected: 7, rowAvailability: 'no_data', daily: [] },
+        audience: null,
       },
     }
     mockOverview(noData, FANS_PROFILE_OK)
     render(<OverviewHarness />)
     await waitFor(() => expect(screen.getByText('甲')).not.toBeNull())
     fireEvent.click(screen.getByRole('row', { name: t('overview.row.selectAria', { name: '甲' }) }))
-    // 趋势区与观看来源各出一处「未采集」空态；无任何有效点时不画折线热区（不造 0 值点）。
-    await waitFor(() => expect(screen.getAllByText(en['overview.notCollected']).length).toBeGreaterThan(0))
-    expect(screen.getByRole('tab', { name: en['overview.trend.views'] })).not.toBeNull()
-    expect(screen.queryAllByRole('button', { name: new RegExp(` ${en['chart.viewSeries']} `) })).toHaveLength(0)
+    await waitFor(() => expect(screen.getAllByText(en['overview.audience.notCollected'])).toHaveLength(2))
+    expect(screen.getByRole('button', { name: `2026-11-29 ${en['chart.viewSeries']} 150` })).not.toBeNull()
   })
 
   it('overview.accounts 失败呈错误态并保留重试入口，不保留陈旧数据', async () => {
@@ -509,26 +548,27 @@ describe('OverviewPage（渲染与筛选）', () => {
     await waitFor(() => expect(apiMock.hostAction).toHaveBeenCalledWith('overview.accounts', { window: 'yesterday', sort: 'imp' }))
     await waitFor(() => expect(screen.getByText('甲')).not.toBeNull())
     fireEvent.click(screen.getByRole('row', { name: t('overview.row.selectAria', { name: '甲' }) }))
-    await waitFor(() => expect(screen.getByRole('tab', { name: en['overview.trend.views'] })).not.toBeNull())
+    await waitFor(() => expect(screen.getByText(en['overview.section.viewSource'])).not.toBeNull())
     expect(apiMock.hostAction).toHaveBeenCalledWith('overview.accounts', { window: 'yesterday', sort: 'imp', accountId: 'acc-1' })
   })
 
-  it('下钻趋势默认观看（metricsDaily.view_count）；切粉丝只换序列不发新请求，切回观看恢复', async () => {
+  it('趋势图随筛选变化且只有一张：默认观看取 summary.viewDaily；选中账号、切粉丝、切回观看都不发新请求', async () => {
     mockOverview(withDetail(OVERVIEW_RESPONSE), FANS_PROFILE_OK)
     render(<OverviewHarness />)
-    await waitFor(() => expect(screen.getByText('甲')).not.toBeNull())
+    // 全部账号模式（默认视图）：观看序列来自 summary.viewDaily，页面只有一张趋势图。
+    await waitFor(() => expect(screen.getByRole('button', { name: `2026-11-29 ${en['chart.viewSeries']} 150` })).not.toBeNull())
+    expect(screen.getAllByRole('tab', { name: en['overview.trend.views'] })).toHaveLength(1)
+    // 选中账号后仍是同一张图、同一序列（下钻不重复出趋势图）。
     fireEvent.click(screen.getByRole('row', { name: t('overview.row.selectAria', { name: '甲' }) }))
-    // 默认观看：下钻图为观看序列（11-28 观看 120 / 11-29 观看 150）。
-    await waitFor(() => expect(screen.getByRole('button', { name: `2026-11-28 ${en['chart.viewSeries']} 120` })).not.toBeNull())
-    expect(screen.getByRole('button', { name: `2026-11-29 ${en['chart.viewSeries']} 150` })).not.toBeNull()
-    expect(screen.getAllByRole('button', { name: `2026-11-29 ${en['chart.fansSeries']} 1,500` }).length).toBe(1)
-    const overviewCalls = (): number =>
-      apiMock.hostAction.mock.calls.filter(([action]) => action === 'overview.accounts').length
+    await waitFor(() => expect(screen.getByText(en['overview.section.viewSource'])).not.toBeNull())
+    expect(screen.getAllByRole('tab', { name: en['overview.trend.views'] })).toHaveLength(1)
+    expect(screen.getByRole('button', { name: `2026-11-28 ${en['chart.viewSeries']} 120` })).not.toBeNull()
     // 基线在展开完成后取（行点击选账号本身触发过一次请求）。
     const callsAfterSelect = overviewCalls()
-    // 切粉丝：序列变为逐日粉丝总数（顶部合计趋势 + 下钻各一处热区），无新请求。
+    // 切粉丝：换为 summary.trendDaily（缺失 null 的 11-28 也保留热区），无新请求。
     fireEvent.click(screen.getByRole('tab', { name: en['overview.trend.fans'] }))
-    expect(screen.getAllByRole('button', { name: `2026-11-29 ${en['chart.fansSeries']} 1,500` }).length).toBe(2)
+    expect(screen.getByRole('button', { name: `2026-11-28 ${en['chart.fansSeries']} —` })).not.toBeNull()
+    expect(screen.getByRole('button', { name: `2026-11-29 ${en['chart.fansSeries']} 1,500` })).not.toBeNull()
     expect(screen.queryByRole('button', { name: `2026-11-29 ${en['chart.viewSeries']} 150` })).toBeNull()
     expect(overviewCalls()).toBe(callsAfterSelect)
     // 切回观看：观看序列恢复，仍无新请求。
@@ -543,15 +583,35 @@ describe('OverviewPage（渲染与筛选）', () => {
     await waitFor(() => expect(screen.getByText('甲')).not.toBeNull())
     fireEvent.click(screen.getByRole('row', { name: t('overview.row.selectAria', { name: '甲' }) }))
     // last_7d → seven：统计周期文案 + 图例百分比（93 + 2 + 5 = 100 合计）。
-    await waitFor(() => expect(screen.getByText(t('overview.viewSource.period', { from: '11-23', to: '11-29' }))).not.toBeNull())
+    // 统计周期文案由观看来源与观看时段两卡共用 → 2 处。
+    await waitFor(() => expect(screen.getAllByText(t('overview.audience.period', { from: '11-23', to: '11-29' }))).toHaveLength(2))
     expect(screen.getByText('首页推荐 93%')).not.toBeNull()
     expect(screen.getByRole('img', { name: t('portrait.aria', { title: en['overview.section.viewSource'], share: '100%' }) })).not.toBeNull()
     // 切 last_30d → thirty：快照与统计周期随之切换（88% 单来源）。
     fireEvent.click(screen.getByRole('button', { name: en['overview.filter.window'] }))
     fireEvent.click(screen.getByRole('menuitem', { name: en['overview.window.last_30d'] }))
-    await waitFor(() => expect(screen.getByText(t('overview.viewSource.period', { from: '10-31', to: '11-29' }))).not.toBeNull())
+    await waitFor(() => expect(screen.getAllByText(t('overview.audience.period', { from: '10-31', to: '11-29' }))).toHaveLength(2))
     expect(screen.getByText('首页推荐 88%')).not.toBeNull()
     expect(screen.queryByText('搜索 2%')).toBeNull()
+  })
+
+  it('观看时段卡：近 7 日取 seven 小时档（只有接口下发的档位可聚焦）；切近 30 日换 thirty 小时档', async () => {
+    mockOverview(withDetail(OVERVIEW_RESPONSE), FANS_PROFILE_OK)
+    render(<OverviewHarness />)
+    await waitFor(() => expect(screen.getByText('甲')).not.toBeNull())
+    fireEvent.click(screen.getByRole('row', { name: t('overview.row.selectAria', { name: '甲' }) }))
+    const slot = (start: string, end: string, count: string): HTMLElement => screen.getByRole('button', { name: t('overview.viewPeriod.slotAria', { start, end, count }) })
+    await waitFor(() => expect(slot('02:00', '03:00', '335')).not.toBeNull())
+    expect(slot('00:00', '01:00', '300')).not.toBeNull()
+    expect(slot('21:00', '22:00', '900')).not.toBeNull()
+    // 整图 aria：300 + 335 + 900 = 1,535；越界档 9999 不出现。
+    expect(screen.getByRole('group', { name: t('overview.viewPeriod.aria', { count: '1,535' }) })).not.toBeNull()
+    // 可聚焦的小时档只有接口下发的 3 个（未下发档位不造 0、不可聚焦）。
+    expect(screen.getAllByRole('button', { name: /: [\d,]+ views$/u })).toHaveLength(3)
+    fireEvent.click(screen.getByRole('button', { name: en['overview.filter.window'] }))
+    fireEvent.click(screen.getByRole('menuitem', { name: en['overview.window.last_30d'] }))
+    await waitFor(() => expect(slot('13:00', '14:00', '1,200')).not.toBeNull())
+    expect(screen.queryByRole('button', { name: t('overview.viewPeriod.slotAria', { start: '02:00', end: '03:00', count: '335' }) })).toBeNull()
   })
 
   it('观看来源退窗口：所选窗口无快照而另一窗口有时退另一窗口，统计周期如实标注', async () => {
@@ -568,19 +628,22 @@ describe('OverviewPage（渲染与筛选）', () => {
     render(<OverviewHarness />)
     await waitFor(() => expect(screen.getByText('甲')).not.toBeNull())
     fireEvent.click(screen.getByRole('row', { name: t('overview.row.selectAria', { name: '甲' }) }))
-    // last_7d 的 seven 缺失 → 退 thirty，周期如实显示 thirty 的 10-31 ~ 11-29。
-    await waitFor(() => expect(screen.getByText(t('overview.viewSource.period', { from: '10-31', to: '11-29' }))).not.toBeNull())
+    // last_7d 的 seven 缺失 → 退 thirty，周期如实显示 thirty 的 10-31 ~ 11-29；
+    // 观看时段卡同样退到 thirty：该快照无小时档 → 「暂无观看时段数据」。
+    await waitFor(() => expect(screen.getAllByText(t('overview.audience.period', { from: '10-31', to: '11-29' }))).toHaveLength(2))
     expect(screen.getByText('首页推荐 88%')).not.toBeNull()
+    expect(screen.getByText(en['overview.viewPeriod.empty'])).not.toBeNull()
   })
 
-  it('观看来源空态：两窗口全缺「采集后显示」；快照无可见来源行（valuePct 全缺或 ≤ 0）「暂无观看来源数据」', async () => {
+  it('观看来源空态：两窗口全缺两卡均「采集后显示」；快照无可见来源行（valuePct 全缺或 ≤ 0）「暂无观看来源数据」', async () => {
     const noAudience = withDetail(OVERVIEW_RESPONSE)
     ;(noAudience.accountDetail as Record<string, unknown>).audience = null
     mockOverview(noAudience, FANS_PROFILE_OK)
     render(<OverviewHarness />)
     await waitFor(() => expect(screen.getByText('甲')).not.toBeNull())
     fireEvent.click(screen.getByRole('row', { name: t('overview.row.selectAria', { name: '甲' }) }))
-    await waitFor(() => expect(screen.getByText(en['overview.viewSource.notCollected'])).not.toBeNull())
+    // 两窗口全缺：观看来源与观看时段两卡都是「采集后显示」。
+    await waitFor(() => expect(screen.getAllByText(en['overview.audience.notCollected'])).toHaveLength(2))
     cleanup()
     const noVisible = withDetail(OVERVIEW_RESPONSE)
     ;(noVisible.accountDetail as Record<string, unknown>).audience = {

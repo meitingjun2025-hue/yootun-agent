@@ -198,7 +198,11 @@ export function WorkDetailModal(props: WorkDetailModalProps): ReactNode {
         <section className={css.detailSection} aria-label={t('detail.section.audience')}>
           <h4 className={css.detailSectionTitle}>{t('detail.section.audience')}</h4>
           <DataState state={audienceState} shape='block' emptyLabel={t('detail.emptyDetail')} onRetry={props.onRetryDetail}>
-            {audience !== null && <PortraitCards t={t} profile={audience} genderDonutAdjacent />}
+            {audience !== null && (
+              <div className={css.detailPortrait}>
+                <PortraitCards t={t} profile={audience} />
+              </div>
+            )}
           </DataState>
         </section>
       </div>
