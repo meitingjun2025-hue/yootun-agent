@@ -692,6 +692,20 @@ test('collectAccountDataOn：来源接口 CAPTCHA_DETECTED 传播（不记缺口
   assert.deepEqual(calls.map(path => path.split('?')[0]).at(-1), '/api/galaxy/v2/creator/datacenter/audience/source/account')
 })
 
+test('collectAccountDataOn：来源接口抛非 CollectError（如 TypeError）原样传播，不降级成段落缺口', async () => {
+  const { collectAccountDataOn } = await import('../src/collector.ts')
+  const { page, calls } = accountPage({ throwPaths: {
+    '/api/galaxy/v2/creator/datacenter/audience/source/account': new TypeError('page crashed'),
+  } })
+  const warns: string[] = []
+  await assert.rejects(
+    () => collectAccountDataOn(page, { sleepFn: async () => undefined, logger: { warn: message => { warns.push(message) } } }),
+    (error: unknown) => error instanceof TypeError,
+  )
+  assert.deepEqual(warns, [], '非采集错误不记成段落缺口')
+  assert.deepEqual(calls.map(path => path.split('?')[0]).at(-1), '/api/galaxy/v2/creator/datacenter/audience/source/account')
+})
+
 test('collectAccountDataOn：时段接口 SESSION_EXPIRED 与既有账号级请求同口径传播', async () => {
   const { collectAccountDataOn, CollectError } = await import('../src/collector.ts')
   const { page, calls } = accountPage({ throwPaths: {

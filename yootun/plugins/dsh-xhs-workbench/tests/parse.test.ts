@@ -360,7 +360,7 @@ test('parseAccountAudienceSource：01 样本两窗口切片与窗口日期（毫
   assert.equal(result.thirtyEndDay, '2026-11-29')
 })
 
-test('parseAccountAudienceSource：value 越界/非数值、title 缺失、source_type 负数的行丢弃；color 超长置 null', () => {
+test('parseAccountAudienceSource：value 越界/非数值、title 缺失、source_type 负数的行丢弃；color 超长或空串置 null', () => {
   const result = parseAccountAudienceSource({ success: true, code: 0, data: {
     seven: [
       { source_type: 1, title: 'a', value: 92, color: '#FF2442' },
@@ -370,11 +370,14 @@ test('parseAccountAudienceSource：value 越界/非数值、title 缺失、sourc
       { source_type: 5, value: 10 },
       { source_type: -1, title: 'e', value: 10 },
       { source_type: 6, title: 'f', value: 7, color: 'x'.repeat(17) },
+      // 空串不是合法颜色（服务端 color 长度 ≥ 1）：置 null 而不是原样透传。
+      { source_type: 7, title: 'g', value: 1, color: '' },
     ],
   } })
   assert.deepEqual(result.seven, [
     { sourceType: 1, title: 'a', valuePct: 92, color: '#FF2442' },
     { sourceType: 6, title: 'f', valuePct: 7, color: null },
+    { sourceType: 7, title: 'g', valuePct: 1, color: null },
   ])
 })
 
