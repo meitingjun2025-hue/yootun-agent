@@ -31,7 +31,7 @@ yootun 行：
 
 | 行 | 类别 | 作用 |
 |---|---|---|
-| `im` | 覆盖 | 替换官方 IM 宿主行的 config：`sources` 出厂预置一条通配准入 `yootun-all`（`bot: '*'`、`writable: true`、`store: addressed`——只存 @ 消息，不扩大隐私面）。准入判定上移到注册表提供者按启用 bot 派生的路由规则；运维 patch 仍可改写本行或追加静态来源。`tools.readOnly: true` 只注册只读工具：答案统一经会话渲染器发布的正文送出，模型侧 `im_reply` / `im_send` 不会在答案卡之外再发第二条重复消息。media 按接入设计第 8 节的默认。 |
+| `im` | 覆盖 | 替换官方 IM 宿主行的 config：`sources` 出厂预置一条通配准入 `yootun-all`（`bot: '*'`、`writable: true`、`store: addressed`——只存 @ 消息，不扩大隐私面）。准入判定上移到注册表提供者按启用 bot 派生的路由规则；运维 patch 仍可改写本行或追加静态来源。`tools.readOnly: true` + `tools.publishFiles: true`：模型侧保留 `im_send_file`、不注册 `im_reply` / `im_send`——答案统一经会话渲染器发布的正文送出，模型侧回复不会在答案卡之外再发第二条重复消息，工作区文件仍可发成图片 / 视频 / 文件消息（飞书 mp4 内嵌可播放、其余为文件卡片）。media 按接入设计第 8 节的默认。 |
 | `im-feishu` | 覆盖 | 加 `platform: feishu` 并把凭据钉在 `DSH_FEISHU_APP_ID` / `DSH_FEISHU_APP_SECRET`；未设 `DSH_FEISHU_APP_ID` 时整行停用（`!!js "!process.env.DSH_FEISHU_APP_ID"`）。`inject [im]` 与 `http: im` 隔离沿用官方行。静态适配器行与注册表的动态挂载互斥——产品组合出厂即停用。 |
 | `im-session-commands` | 覆盖 | 把 `resettable` 钉在 `[dispatcher, yootun-im-router]`：官方默认只重置 dispatcher 名下的会话，路由插件名下的会话对话 `/clear` 与 `/new` 只会回复「没有可重置的会话」。其余字段沿用插件 schema 缺省。 |
 | `yootun-im-router` | 插入 + 覆盖 | 消息路由（`@yootun/dsh-im-router`）：有序规则把 `im/message` 投递进托管会话。覆盖行把托管会话的审批策略钉成 `ask`——与下一行审批卡桥接成对：桥接只在 `ask` 下收得到请求；撤除桥接时必须在同一次改动里把路由默认改回 `never`。`inject [im]`。 |
@@ -71,7 +71,7 @@ pnpm --filter @yootun/dsh-bundle-yootun build
 pnpm --filter @yootun/dsh-bundle-yootun test
 ```
 
-组合测试（`tests/im-composition.test.ts`）以真实 Loader 启动官方 `@deepseek-ai/dsh-im-bundle` patch 与本 patch，飞书模块替换为假适配器，断言消息 → 每聊天会话 → 流式卡片路径（`tools.readOnly` 下模型工具面只读）与 `/stop` 处理、假平台上的企微适配器端到端，以及注册表装配（`yootun-im-bots` 行动态挂载种子 bot 并由提供者规则路由其消息）与扫码接入：脚本化传输驱动 路由 → 状态机 → `yootunImBots.upsert`，注册表出现扫码创建的应用及其提供者规则。审批卡桥接用例脚本化一个探针工具（执行体在审批缝上挂起）：卡片出现在聊天里，派发的点击放行（批准）或按失败收场（拒绝）且轮次继续，审批卡就地落为不带按钮的终态。切换演练（`tests/switch-drill.test.ts`）复用同一装配助手（`tests/support/boot-composition.ts`），以聊天键方案不同于企微的占位适配器演练：存量绑定经维护模式 boot 由 `remapChatKeys` 迁移、第二次运行零改写（幂等），占位消息随后以零改动的提供者规则路由进占位方案的会话。切换官方适配器的手册见 [upstream-sync.md 附录 B.2](../../docs/upstream-sync.md)。
+组合测试（`tests/im-composition.test.ts`）以真实 Loader 启动官方 `@deepseek-ai/dsh-im-bundle` patch 与本 patch，飞书模块替换为假适配器，断言消息 → 每聊天会话 → 流式卡片路径（`tools.readOnly` + `tools.publishFiles` 下模型工具面：只读工具加 `im_send_file`，无 `im_reply` / `im_send`；脚本化调用把工作区文件经假平台发布）与 `/stop` 处理、假平台上的企微适配器端到端，以及注册表装配（`yootun-im-bots` 行动态挂载种子 bot 并由提供者规则路由其消息）与扫码接入：脚本化传输驱动 路由 → 状态机 → `yootunImBots.upsert`，注册表出现扫码创建的应用及其提供者规则。审批卡桥接用例脚本化一个探针工具（执行体在审批缝上挂起）：卡片出现在聊天里，派发的点击放行（批准）或按失败收场（拒绝）且轮次继续，审批卡就地落为不带按钮的终态。切换演练（`tests/switch-drill.test.ts`）复用同一装配助手（`tests/support/boot-composition.ts`），以聊天键方案不同于企微的占位适配器演练：存量绑定经维护模式 boot 由 `remapChatKeys` 迁移、第二次运行零改写（幂等），占位消息随后以零改动的提供者规则路由进占位方案的会话。切换官方适配器的手册见 [upstream-sync.md 附录 B.2](../../docs/upstream-sync.md)。
 
 ## 所属工单
 

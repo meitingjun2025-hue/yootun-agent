@@ -143,10 +143,11 @@
         file: false
         internal: false
     tools:
-      # readOnly：IM 工具面只读——模型经 im_reply / im_send 自发答案会与渲染器的
-      # 正文卡重复（真机实证：同一问题发出两条消息），答案统一写正文由 yootun-card
-      # 发布。
+      # readOnly 不注册 im_send / im_reply（避免与渲染器正文卡重复，真机实证：同一
+      # 问题发出两条消息）；publishFiles 放开 im_send_file（模型可把工作区文件发成
+      # 图片 / 视频 / 文件，飞书 mp4 内嵌可播放、其余为文件卡片）。
       readOnly: true
+      publishFiles: true
       fileDir: .dsh/im
 
 # 托管会话审批策略（真机联调修复轮 5，2026-12-01）：同 id 行覆盖上面 insert

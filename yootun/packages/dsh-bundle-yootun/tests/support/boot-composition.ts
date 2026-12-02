@@ -204,6 +204,36 @@ export class ProbeModel extends BundleModel {
   }
 }
 
+/** The path `SendFileModel` scripts the `im_send_file` call with (the fs stand-in admits it; no real file needed). */
+export const SEND_FILE_PATH = 'report.png'
+
+/**
+ * 出站文件放开用例（`bootComposition({ sendFile: true })`）的模型：第一个请求发一次
+ * `im_send_file` 调用（`publishFiles` 下的只读预设仍注册该工具），后续请求走基类的回答脚本。
+ */
+export class SendFileModel extends BundleModel {
+  override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+    this.requests.push(options)
+    if (this.requests.length === 1) {
+      yield { type: 'block-start', index: 0, blockType: 'tool-call' }
+      yield {
+        type: 'block-end',
+        index: 0,
+        block: {
+          type: 'tool-call',
+          id: brandString<ToolCallId>('call-send-file-1'),
+          name: 'im_send_file',
+          arguments: `{"path":"${SEND_FILE_PATH}"}`,
+        },
+      }
+      yield { type: 'usage', usage: { inputTokens: 5, outputTokens: 5 } }
+      yield { type: 'finish', reason: { kind: 'tool-calls' } }
+      return
+    }
+    yield* this.replyScript()
+  }
+}
+
 /** One recorded reaction call of the fake platform (`react` = 添加，`unreact` = 撤除). */
 export interface RecordedReaction {
   op: 'react' | 'unreact'
@@ -315,6 +345,12 @@ export interface BootOptions {
    * approval card by dispatching a button click. Default false.
    */
   probeTool?: boolean
+  /**
+   * Script the first model request to call `im_send_file` with `SEND_FILE_PATH`（出站文件放开
+   * 轮的组合守卫）：托管会话工具面在 `readOnly` + `publishFiles` 下仍含 `im_send_file`，
+   * 执行体经 fs 替身走宿主内文件路径发布。Default false.
+   */
+  sendFile?: boolean
 }
 
 /** The group chat the switch drill's placeholder message lands in (the logical chat of the source boot). */
@@ -371,7 +407,9 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
   ctx.loader.builtins.include = Include
 
   // The agent stack the hosted sessions run on (the second official loader-composition case).
-  const model = options?.probeTool === true ? new ProbeModel() : new BundleModel()
+  const model = options?.probeTool === true
+    ? new ProbeModel()
+    : options?.sendFile === true ? new SendFileModel() : new BundleModel()
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(SessionStore)
   await ctx.plugin(SessionProjectionRegistry)
@@ -435,7 +473,17 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
       unset: async () => {},
     })
   }
-  installStandIn(ctx, 'fs', { resolve: async () => ({}), processPath: () => '', writeBytes: async () => ({}) })
+  // fs 替身覆盖 im_read_file / im_send_file 执行体的最小读取面：resolve 把传入路径
+  // 直认为常规文件，processPathFromHostPath 回映射成立 → im_send_file 以 file:// URL
+  // 发布（宿主内路径不读字节）；sendFile 用例据此断言发布负载，不需要真实文件。
+  installStandIn(ctx, 'fs', {
+    resolve: async (path: string) => ({ targetKey: path, displayPath: path, kind: 'file' }),
+    processPath: (target: { targetKey: string }) => target.targetKey,
+    processPathFromHostPath: (hostPath: string) => hostPath,
+    fileUrl: (target: { targetKey: string }) => `file://${target.targetKey}`,
+    stat: async () => ({ type: 'file', size: 4, version: 'v1' }),
+    writeBytes: async () => ({ operation: 'create', version: 'v1' }),
+  })
   installStandIn(ctx, 'workingDirectory', { ensure: async () => root })
   ctx.llm.registerAdapter(['mock'], model)
 
@@ -601,7 +649,7 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
           row.config = {
             sources: [{ id: 'yootun-all', bot: '*', writable: true, store: 'addressed' }],
             media: { source: { file: false, internal: false } },
-            tools: { readOnly: true, fileDir: '.dsh/im' },
+            tools: { readOnly: true, publishFiles: true, fileDir: '.dsh/im' },
           }
         } else {
           // 企微 boot 需要接纳 wecom 来源，并放开 `satori:` 内部媒体（解密路由交付图片）。
@@ -611,7 +659,7 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
               ...(wecom ? [{ id: 'wecom', bot: `wecom:${wecom.botId}`, writable: true, store: 'all' }] : []),
             ],
             media: { source: { file: false, internal: wecom !== undefined } },
-            tools: { readOnly: true, fileDir: '.dsh/im' },
+            tools: { readOnly: true, publishFiles: true, fileDir: '.dsh/im' },
           }
         }
       }

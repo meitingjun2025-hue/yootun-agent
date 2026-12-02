@@ -8,12 +8,14 @@
  * 性守卫）；渲染器正文按 GFM 经 `<markdown>` 元素发布，并在组合路径上被真实
  * im-markdown 展开——终态负载含标题文本而 `##` 记号消失（真机联调修复轮 2）；
  * 工作表情回应插件随组合挂载：轮次在触发消息上的 THINKING / DONE / ERROR 序
- * 列与无能力 bot 的零动作（真机联调修复轮 3）；`tools.readOnly` 下模型工具面
- * 只含只读 IM 工具、发布类不注册（真机联调修复轮 4）；审批卡桥接随组合挂载，
+ * 列与无能力 bot 的零动作（真机联调修复轮 3）；`tools.readOnly` + `publishFiles`
+ * 下模型工具面含只读 IM 工具与 im_send_file、im_send / im_reply 不注册，提示词指
+ * 名 im_send_file（真机联调修复轮 4；出站文件放开轮 2026-12-02 改口径，兼作内联改
+ * 动 #16 的工具面守卫）；审批卡桥接随组合挂载，
  * 探针工具的审批请求在聊天里出「批准 / 拒绝」卡片（警示橙标题条、工具显示描
  * 述首句的展示名），经假平台派发的点击放行 / 拒绝工具、轮次继续、审批卡就地
  * 落终态（绿 / 红标题条、操作人姓名、操作行带展示名）（真机联调修复轮 5，
- * 打磨见修复轮 6）。
+ * 打磨见修复轮 6）；脚本化 im_send_file 发布工作区文件到假平台（出站文件放开轮）。
  * 装配（官方 im-bundle
  * patch + yootun patch、agent 栈、假模型、模块映射）在
  * `tests/support/boot-composition.ts`，与工单 M5 的切换演练共用；假平台 open
@@ -30,7 +32,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ImMessageKey } from '@deepseek-ai/dsh-im'
 import { WecomBot } from '@yootun/cordis-plugin-im-adapter-wecom'
 import { FakeWecomPlatform } from '../../dsh-im-adapter-wecom/tests/support/fake-wecom-platform.ts'
-import { bootComposition, waitFor, ReactingFakeAdapter, type Composition, type SetupHandles } from './support/boot-composition.ts'
+import { bootComposition, waitFor, ReactingFakeAdapter, SEND_FILE_PATH, type Composition, type SetupHandles } from './support/boot-composition.ts'
 
 test('a group mention routes into a per-chat conversation session with a streamed card', async () => {
   const composition = await bootComposition()
@@ -53,14 +55,22 @@ test('a group mention routes into a per-chat conversation session with a streame
     await waitFor(() => model.requests.length > 0)
     assert.match(model.promptText(0), /<im-chat key="fake:bot\|chat-1" source="team" type="group" user="user-1" \/>/u)
 
-    // `tools.readOnly`（真机联调修复轮 4）：模型工具面只含只读 IM 工具，发布类
-    // （im_send / im_reply / im_send_file）不注册——模型经 im_reply 自发答案会与
-    // 渲染器的正文卡重复，答案统一写正文由 yootun-card 发布。
+    // `tools.readOnly` + `publishFiles`（出站文件放开轮 2026-12-02）：模型工具面含
+    // 只读 IM 工具与 im_send_file；im_send / im_reply 仍不注册——模型经它们自发答案
+    // 会与渲染器的正文卡重复（真机实证：同一问题发出两条消息），答案统一写正文由
+    // yootun-card 发布。
     const toolNames = (model.requests[0]?.tools ?? []).map(tool => tool.name)
-    for (const readonly of ['im_read', 'im_history']) assert.ok(toolNames.includes(readonly), `the read tools stay registered: ${JSON.stringify(toolNames)}`)
-    for (const publishing of ['im_send', 'im_reply', 'im_send_file']) {
+    for (const readonly of ['im_read', 'im_history', 'im_send_file']) {
+      assert.ok(toolNames.includes(readonly), `${readonly} must be registered: ${JSON.stringify(toolNames)}`)
+    }
+    for (const publishing of ['im_send', 'im_reply']) {
       assert.equal(toolNames.includes(publishing), false, `${publishing} must not be registered under tools.readOnly`)
     }
+    // 提示词指名 im_send_file 且不提文本发布工具（词边界断言——im_send_file 自身含
+    // im_send 子串，\b 在 d 与 _ 之间不成立）。
+    assert.match(model.promptText(0), /\bim_send_file\b/u)
+    assert.doesNotMatch(model.promptText(0), /\bim_send\b/u)
+    assert.doesNotMatch(model.promptText(0), /\bim_reply\b/u)
 
     // The renderer published through the per-turn stream: open, at least one refresh, terminal close.
     await waitFor(() => fake.last('stream.close') !== undefined)
@@ -91,6 +101,33 @@ test('a /stop command is handled by session-commands before the router sees it',
     await waitFor(() => model.requests.length > 0)
     assert.equal(model.requests.length, 1)
     assert.doesNotMatch(model.promptText(0), /\/stop/u)
+  } finally {
+    await composition.close()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// 出站文件放开（2026-12-02，内联改动 #16 的组合守卫）：readOnly + publishFiles 下脚本化
+// 模型调用 im_send_file，执行体经 fs 替身以 file:// URL 发布（宿主内路径不读字节），
+// 假平台记录到带 img 元素的 send（.png 扩展名选图片消息）；工具结果回灌后轮次以回答
+// 卡收尾。
+
+test('a scripted im_send_file call publishes the workspace file through the fake platform', { timeout: 30_000 }, async () => {
+  const composition = await bootComposition(undefined, undefined, undefined, { sendFile: true })
+  const { model, fake } = composition
+  try {
+    // 第一个请求即脚本化 im_send_file 调用；发布落定后第二个请求带工具结果。
+    await waitFor(() => model.requests.length >= 2)
+    assert.match(model.promptText(0), /\bim_send_file\b/u)
+    // chat-2 的 /stop 回复也走 send；只认 chat-1 里带发布文件的那条。
+    const operation = fake.calls('send').filter(operation => operation.error === undefined)
+      .find(call => fake.payloadText(call.payload).includes(SEND_FILE_PATH))
+    assert.ok(operation !== undefined, `the file publication reached the platform: ${JSON.stringify(fake.operations.map(entry => entry.op))}`)
+    // 假适配器的文本模式把 img 元素渲染为 [图片: …]：扩展名选型（.png → 图片消息）
+    // 与发布路径都落到了平台上。
+    assert.equal(fake.payloadText(operation.payload), '[图片: report.png]')
+    // 轮次继续到回答卡终态。
+    await waitFor(() => fake.calls('stream.close').some(operation => /ack/u.test(fake.payloadText(operation.payload))))
   } finally {
     await composition.close()
   }
