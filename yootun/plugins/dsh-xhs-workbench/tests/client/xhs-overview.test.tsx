@@ -176,10 +176,13 @@ describe('readAccountsOverview（schema 投影）', () => {
 })
 
 describe('readFansProfile（schema 投影）', () => {
-  it('画像四维投影：title 即展示文本，value 计数', () => {
+  it('画像四维投影：title 即展示文本，value 即 0..100 百分点', () => {
     const profile = readFansProfile(FANS_PROFILE_OK.data as Record<string, unknown>)
     expect(profile?.day).toBe('2026-11-29')
-    expect(profile?.gender).toEqual([{ key: '女', label: '女', count: 60 }, { key: '男', label: '男', count: 40 }])
+    expect(profile?.gender).toEqual([
+      { key: '女', label: '女', share: 60, color: null },
+      { key: '男', label: '男', share: 40, color: null },
+    ])
     expect(profile?.age).toHaveLength(2)
     expect(profile?.city).toHaveLength(3)
     expect(profile?.interest).toHaveLength(2)
@@ -308,10 +311,12 @@ describe('OverviewPage（渲染与筛选）', () => {
     expect(screen.getByText(en['portrait.age'])).not.toBeNull()
     expect(screen.getByText(en['portrait.city'])).not.toBeNull()
     expect(screen.getByText(en['portrait.interest'])).not.toBeNull()
-    expect(screen.getByRole('img', { name: t('portrait.aria', { title: en['portrait.gender'], count: 100 }) })).not.toBeNull()
-    expect(screen.getByText('女 60 · 60%')).not.toBeNull()
-    // 城市 RankBars：Top 5 截断说明与全量占比（广州 5/75）。
+    // 性别环：图例只显示百分比（60 + 40 = 100 合计），行文本即可见明细。
+    expect(screen.getByRole('img', { name: t('portrait.aria', { title: en['portrait.gender'], share: '100%' }) })).not.toBeNull()
+    expect(screen.getByText('女 60%')).not.toBeNull()
+    // 城市横条：Top 5 截断说明 + 行尾百分比（接口 value 直接是百分点，广州 5%）。
     expect(screen.getByText(t('portrait.topNote', { top: 3, total: 3 }))).not.toBeNull()
+    expect(screen.getByLabelText(t('portrait.sliceAria', { name: '广州', share: '5%' }))).not.toBeNull()
   })
 
   it('下钻窗口块无数据（rowAvailability=no_data）呈「未采集」空态，不显示 0', async () => {

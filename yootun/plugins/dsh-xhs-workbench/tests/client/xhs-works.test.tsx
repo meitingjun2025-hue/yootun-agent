@@ -1,9 +1,9 @@
 /**
  * 账号作品页 client 测试（jsdom；xhs-work-list §2.6/§2.7 + 1201 弹层重做单 B
  * 行为锁定）：WorksPanel 的 KPI / 表格渲染、服务端排序回调、空态与缺失占位；
- * WorkDetailModal 的 KPI 11 卡 / 单观看趋势 / 来源圆环与明细行 / 画像四维 /
- * 四类空态 / 失败重试；WorkbenchPage 的取数切换（只发 work.detail +
- * work.viewTrend）与五 tab 导航。
+ * WorkDetailModal 的 KPI 11 卡 / 单观看趋势 / 来源圆环图例（单 B 修正后不再
+ * 渲染分来源明细行）/ 画像四维 / 四类空态 / 失败重试；WorkbenchPage 的取数
+ * 切换（只发 work.detail + work.viewTrend）与五 tab 导航。
  */
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -191,15 +191,15 @@ describe('WorkDetailModal（作品详情弹层，1201 单 B 重做）', () => {
   const AUDIENCE: XhsWorkAudience = {
     viewSource: [
       {
-        sourceType: 1, title: '首页推荐', valuePct: 95.9,
+        sourceType: 1, title: '首页推荐', valuePct: 95.9, color: '#FF2442',
         info: { impCount: 73159, viewCount: 16082, likeCount: 492, collectCount: 48, commentCount: 26, interactionCount: 566 },
       },
-      { sourceType: 99, title: '其他来源', valuePct: 2.7, info: null },
+      { sourceType: 99, title: '其他来源', valuePct: 2.7, color: null, info: null },
     ],
-    gender: [{ key: '女性', label: '女性', count: 97 }, { key: '男性', label: '男性', count: 3 }],
-    age: [{ key: '25-34', label: '25-34', count: 56 }, { key: '18-24', label: '18-24', count: 25 }],
-    city: [{ key: '海外', label: '海外', count: 16 }, { key: '上海', label: '上海', count: 8 }],
-    interest: [{ key: '娱乐', label: '娱乐', count: 18 }, { key: '生活记录', label: '生活记录', count: 15 }],
+    gender: [{ key: '女性', label: '女性', share: 97 }, { key: '男性', label: '男性', share: 3 }],
+    age: [{ key: '25-34', label: '25-34', share: 56 }, { key: '18-24', label: '18-24', share: 25 }],
+    city: [{ key: '海外', label: '海外', share: 16 }, { key: '上海', label: '上海', share: 8 }],
+    interest: [{ key: '娱乐', label: '娱乐', share: 18 }, { key: '生活记录', label: '生活记录', share: 15 }],
     sourceUpdatedAt: '2026-11-16T00:00:00+08:00',
   }
 
@@ -249,7 +249,7 @@ describe('WorkDetailModal（作品详情弹层，1201 单 B 重做）', () => {
 
   it('核心数据 KPI 11 卡齐全：计数走 locale compact，秒 / 百分比按格式渲染', () => {
     renderModal()
-    // 11 个 KPI 标签逐一在卡上（col.imp 等与来源明细列名同词，取首次出现即可）。
+    // 11 个 KPI 标签逐一在卡上。
     for (const key of ['col.imp', 'col.view', 'col.like', 'col.comment', 'col.collect', 'col.share', 'col.fansGain', 'detail.kpi.interaction', 'kpi.avgViewTime', 'col.coverClick', 'kpi.videoFullView'] as const) {
       expect(screen.getAllByText(en[key]).length).toBeGreaterThan(0)
     }
@@ -272,23 +272,22 @@ describe('WorkDetailModal（作品详情弹层，1201 单 B 重做）', () => {
     expect(screen.queryByRole('radiogroup')).toBeNull()
   })
 
-  it('观看来源：圆环 + 明细行渲染六项计数，「其他来源」info null 只显示占比', () => {
+  it('观看来源：圆环图例只显示名称 + 百分比，不再渲染分来源明细行', () => {
     renderModal()
     expect(screen.getByText(en['detail.section.sources'])).not.toBeNull()
-    // 明细行：占比 + info 六项（en locale ≥ 1 万走 compact 单位，以下千分位直排）。
-    expect(screen.getByText('首页推荐')).not.toBeNull()
-    expect(screen.getByText('95.9%')).not.toBeNull()
-    expect(screen.getByText('73.2K')).not.toBeNull()
-    expect(screen.getByText('16.1K')).not.toBeNull()
-    expect(screen.getByText('492')).not.toBeNull()
-    expect(screen.getByText('566')).not.toBeNull()
-    // 「其他来源」行只显示占比；互动数标签只出现 KPI 卡 1 次 + 首页推荐行 1 次。
-    expect(screen.getByText('其他来源')).not.toBeNull()
-    expect(screen.getByText('2.7%')).not.toBeNull()
-    expect(screen.getAllByText(en['detail.kpi.interaction'])).toHaveLength(2)
+    // 图例：95.9 / 2.7 取整为 96% / 3%；汇总 aria 98.6 → 99%。
+    expect(screen.getByText('首页推荐 96%')).not.toBeNull()
+    expect(screen.getByText('其他来源 3%')).not.toBeNull()
+    expect(screen.getByRole('img', { name: t('detail.source.aria', { title: en['detail.section.sources'], share: '99%' }) })).not.toBeNull()
+    // 明细行已删：info 六项计数与列名不再出现（互动数标签只剩 KPI 卡一处）。
+    expect(screen.queryByText('73.2K')).toBeNull()
+    expect(screen.queryByText('16.1K')).toBeNull()
+    expect(screen.queryByText('492')).toBeNull()
+    expect(screen.queryByText('95.9%')).toBeNull()
+    expect(screen.getAllByText(en['detail.kpi.interaction'])).toHaveLength(1)
   })
 
-  it('观众画像：四维卡渲染（与总览下钻同源 PortraitCards），维度齐全无空态', () => {
+  it('观众画像：四维卡渲染（与总览下钻同源 PortraitCards），图例 / 柱顶 / 条尾只显示百分比', () => {
     renderModal()
     expect(screen.getByText(en['detail.section.audience'])).not.toBeNull()
     expect(screen.getByText(en['portrait.gender'])).not.toBeNull()
@@ -296,6 +295,14 @@ describe('WorkDetailModal（作品详情弹层，1201 单 B 重做）', () => {
     expect(screen.getByText(en['portrait.city'])).not.toBeNull()
     expect(screen.getByText(en['portrait.interest'])).not.toBeNull()
     expect(screen.queryByText(en['portrait.dimMissing'])).toBeNull()
+    // 性别环图例（97 + 3 = 100 合计）与年龄柱顶百分比（柱下无个数）。
+    expect(screen.getByText('女性 97%')).not.toBeNull()
+    expect(screen.getByText('男性 3%')).not.toBeNull()
+    expect(screen.getByRole('img', { name: t('portrait.aria', { title: en['portrait.gender'], share: '100%' }) })).not.toBeNull()
+    expect(screen.getByText('56%')).not.toBeNull()
+    expect(screen.getByLabelText(t('portrait.sliceAria', { name: '25-34', share: '56%' }))).not.toBeNull()
+    // 城市横条行尾百分比（不再显示人数）。
+    expect(screen.getByLabelText(t('portrait.sliceAria', { name: '海外', share: '16%' }))).not.toBeNull()
     // 城市 / 兴趣两卡都有 Top 截断说明（夹具各 2 项全量）。
     expect(screen.getAllByText(en['portrait.topNote'].replace('{top}', '2').replace('{total}', '2'))).toHaveLength(2)
   })
@@ -320,6 +327,16 @@ describe('WorkDetailModal（作品详情弹层，1201 单 B 重做）', () => {
     renderModal({ detail: { ...DETAIL_READY, audience: { ...AUDIENCE, viewSource: [] } } })
     expect(screen.getByText(en['detail.emptyViewSource'])).not.toBeNull()
     expect(screen.getByText(en['portrait.gender'])).not.toBeNull()
+  })
+
+  it('空态：viewSource 行的 valuePct 全缺失 → 来源分区空态（不渲染无份额圆环）', () => {
+    renderModal({
+      detail: {
+        ...DETAIL_READY,
+        audience: { ...AUDIENCE, viewSource: [{ ...AUDIENCE.viewSource[0]!, valuePct: null, color: null }] },
+      },
+    })
+    expect(screen.getByText(en['detail.emptyViewSource'])).not.toBeNull()
   })
 
   it('空态：单个画像维度 null → 该卡显示维度缺失，其余维度照常渲染', () => {

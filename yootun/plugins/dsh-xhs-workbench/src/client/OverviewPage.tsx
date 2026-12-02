@@ -766,7 +766,7 @@ function DetailSection(props: {
           <p className={css.sidebarHint}>{t('portrait.dimMissing')}</p>
         ) : (
           <div className={css.refreshDim} data-refreshing={props.refreshing || undefined}>
-            <PortraitCards t={t} localeTag={locale} profile={profile} />
+            <PortraitCards t={t} profile={profile} />
           </div>
         )}
       </DataCard>

@@ -2186,89 +2186,204 @@ button.hbSoftAction {
   overflow-wrap: anywhere;
 }
 
-/* 观看来源双栏：左占比圆环（kit DonutChart 自带图例）+ 右来源明细行列表；
-   ≤879 堆叠为单列。 */
-.sourceSplit {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+/* ---- 小红书百分比图表（share-charts.tsx；接口分布本身是 0..100 百分点）----
+   观看来源圆环：图例左（色点 + 名称 + 百分比）环右，≤879 堆叠为环上图例下。 */
+.shareDonutRow {
+  display: flex;
+  align-items: center;
   gap: 16px;
   min-width: 0;
 }
 
-.sourceRows {
+.shareLegend {
+  margin: 0;
+  padding: 0;
+  list-style: none;
   display: flex;
   flex-direction: column;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.shareLegendRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+  min-width: 0;
+}
+
+.shareDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex: none;
+}
+
+.shareLegendText {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.shareDonut {
+  width: 112px;
+  height: 112px;
+  flex: none;
+}
+
+.shareDonutTrack {
+  stroke: var(--yt-chart-grid);
+  stroke-width: 6;
+  fill: none;
+}
+
+.shareDonutSlice {
+  stroke-width: 6;
+  fill: none;
+}
+
+/* 年龄柱状：柱顶百分比、柱下只有年龄段；柱高按占比相对最大档。 */
+.shareColumns {
+  display: flex;
+  align-items: stretch;
   gap: 8px;
+  height: 150px;
   margin: 0;
   padding: 0;
   list-style: none;
   min-width: 0;
 }
 
-.sourceRow {
+.shareColumn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 2px;
+  border-radius: var(--dsw-radius-sm);
+  cursor: default;
+}
+
+.shareColumn:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: 1px;
+}
+
+.shareColumnValue {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.shareColumnTrack {
+  width: 56%;
+  flex: 1;
+  min-height: 40px;
+  display: flex;
+  align-items: flex-end;
+}
+
+.shareColumnBar {
+  width: 100%;
+  border-radius: 2px 2px 0 0;
+  background: var(--yt-chart-1);
+}
+
+.shareColumnLabel {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary);
+  white-space: nowrap;
+}
+
+/* 城市 / 兴趣横条：名 + 条 + 行尾百分比，行即可见明细。 */
+.shareBars {
+  margin: 0;
+  padding: 0;
+  list-style: none;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 10px 12px;
-  border-radius: var(--dsw-radius-r8, 8px);
-  background: var(--dsw-alias-bg-layer-1);
   min-width: 0;
+  /* 分布/条形是图形不是文本域：禁用拖选高亮，避免误选出现选区样式。 */
+  user-select: none;
 }
 
-.sourceRowHead {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+.shareBarRow {
+  display: grid;
+  grid-template-columns: minmax(84px, 26%) minmax(0, 1fr) auto;
+  align-items: center;
   gap: 8px;
+  min-height: 28px;
+  padding: 2px 8px;
+  border-radius: var(--dsw-radius-md);
   min-width: 0;
+  cursor: default;
 }
 
-.sourceRowName {
+@media (hover: hover) {
+  .shareBarRow:hover {
+    background: var(--dsw-alias-bg-multi-select);
+  }
+}
+
+.shareBarRow:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: 1px;
+  background: var(--dsw-alias-bg-multi-select);
+}
+
+.shareBarLabel {
+  min-width: 0;
   font-size: 12px;
   line-height: 18px;
   color: var(--dsw-alias-label-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: start;
 }
 
-.sourceRowPct {
-  flex: none;
+.shareBarTrack {
+  min-width: 0;
+  height: 12px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--yt-chart-grid);
+  overflow: clip;
+}
+
+.shareBarFill {
+  display: block;
+  height: 100%;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--yt-chart-2);
+}
+
+.shareBarValue {
+  flex-shrink: 0;
   font-size: 12px;
   line-height: 18px;
   color: var(--dsw-alias-label-secondary);
   font-variant-numeric: tabular-nums;
 }
 
-.sourceRowStats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4px 12px;
-  min-width: 0;
-}
-
-.sourceStat {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-
-.sourceStatLabel {
-  flex: none;
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--dsw-alias-label-tertiary);
-}
-
-.sourceStatValue {
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--dsw-alias-label-primary);
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
+@media (max-width: 879px) {
+  .shareDonutRow {
+    flex-direction: column-reverse;
+    align-items: flex-start;
+  }
 }
 
 /* 弹层随视口收窄降列（宽档 4 列 / ≤879 三列 / ≤639 两列）；≤879 时封面与
-   元信息堆叠为单列、来源双栏也堆叠。 */
+   元信息堆叠为单列、来源圆环与图例也堆叠。 */
 @media (max-width: 879px) {
   .detailGrid {
     grid-template-columns: minmax(0, 1fr);
@@ -2276,10 +2391,6 @@ button.hbSoftAction {
 
   .metricGrid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .sourceSplit {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 

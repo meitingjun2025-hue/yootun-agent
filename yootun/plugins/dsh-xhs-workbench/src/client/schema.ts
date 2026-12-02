@@ -4,7 +4,7 @@
  * （snake_case 直通）。缺失与非数值一律 null 不补 0；URL 只接受白名单。
  * @module
  */
-import type { PortraitSlice } from '@yootun/dsh-client-ui-kit'
+import type { ShareSlice } from './share-charts.tsx'
 import { safeHttpUrl, safeWorkUrl } from './format.ts'
 
 /** record 读取：对象返回原值，否则 undefined。 */
@@ -149,20 +149,20 @@ export function readWorksPage(payload: Record<string, unknown>): XhsWorksPage {
 // 字段名以详情批次契约同源的服务端出参为准（camelCase 直通）；缺失为 null 不造
 // 0。UI 消费随详情弹层重做单（单 B）：kpi 卡、观看趋势、来源圆环与画像卡。
 
-/** 服务端画像条目 → kit PortraitSlice（title 即展示文本；color 不消费，用 kit 语义色）。 */
-function portraitSliceOf(entry: unknown): PortraitSlice | null {
+/** 服务端画像条目 → 百分比切片（title 即展示文本；value 即 0..100 百分点；color 直通，合法性由图表校验）。 */
+function portraitSliceOf(entry: unknown): ShareSlice | null {
   const record = recordOf(entry)
   if (record === undefined) return null
   const title = textOf(record.title)
-  const count = numberOf(record.value)
-  if (title === null || count === null) return null
-  return { key: title, label: title, count }
+  const share = numberOf(record.value)
+  if (title === null || share === null) return null
+  return { key: title, label: title, share, color: textOf(record.color) }
 }
 
 /** 画像一个维度：空分布保留 null（渲染「该画像维度本次未提供」）。 */
-export function portraitDimension(value: unknown): PortraitSlice[] | null {
+export function portraitDimension(value: unknown): ShareSlice[] | null {
   if (!Array.isArray(value)) return null
-  const slices = value.map(portraitSliceOf).filter((slice): slice is PortraitSlice => slice !== null)
+  const slices = value.map(portraitSliceOf).filter((slice): slice is ShareSlice => slice !== null)
   return slices.length > 0 ? slices : null
 }
 
@@ -204,11 +204,11 @@ export interface XhsWorkDetailFresh {
 
 /** work.detail 的 audience 块投影（观看来源 + 画像四维 + 更新时间）。 */
 export interface XhsWorkAudience {
-  viewSource: Array<{ sourceType: number | null; title: string | null; valuePct: number | null; info: Record<string, unknown> | null }>
-  gender: PortraitSlice[] | null
-  age: PortraitSlice[] | null
-  city: PortraitSlice[] | null
-  interest: PortraitSlice[] | null
+  viewSource: Array<{ sourceType: number | null; title: string | null; valuePct: number | null; color: string | null; info: Record<string, unknown> | null }>
+  gender: ShareSlice[] | null
+  age: ShareSlice[] | null
+  city: ShareSlice[] | null
+  interest: ShareSlice[] | null
   sourceUpdatedAt: string | null
 }
 
@@ -235,6 +235,7 @@ export function readWorkDetailFresh(payload: Record<string, unknown>): XhsWorkDe
         sourceType: row === undefined ? null : numberOf(row.sourceType),
         title: row === undefined ? null : textOf(row.title),
         valuePct: row === undefined ? null : numberOf(row.valuePct),
+        color: row === undefined ? null : textOf(row.color),
         info: row === undefined ? null : recordOf(row.info) ?? null,
       }
     }),
@@ -572,10 +573,10 @@ export function readAccountsOverview(payload: Record<string, unknown>): XhsAccou
 /** fans.profile.get 顶层投影（画像 + 快照日；无画像返回 null，不造空分布）。 */
 export interface XhsFansProfile {
   day: string | null
-  gender: PortraitSlice[] | null
-  age: PortraitSlice[] | null
-  city: PortraitSlice[] | null
-  interest: PortraitSlice[] | null
+  gender: ShareSlice[] | null
+  age: ShareSlice[] | null
+  city: ShareSlice[] | null
+  interest: ShareSlice[] | null
 }
 
 /**

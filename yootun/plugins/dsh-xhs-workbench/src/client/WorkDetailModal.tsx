@@ -2,16 +2,16 @@
  * 作品详情 Modal（1201 单 B 重做；对齐抖音 / 视频号弹层区块顺序）：头部
  * （封面 + 类型徽标 + 发布时间 / 最近采集 / 详情采集时间 / 原文链接）→ 核心
  * 数据 KPI 11 卡（work.detail 的 kpi 块）→ 观看趋势（单系列近 7 天观看日
- * 增量，work.viewTrend）→ 观看来源（占比圆环 + 按来源明细行）→ 观众画像
- * （与账号总览下钻共用的 PortraitCards）。行数据乐观展示头部；work.detail
- * 与 work.viewTrend 并行到达，四个分区各自独立加载 / 失败 + 重试 / 空态
- * （DataState）。Escape / 焦点陷阱由官方 Modal 承担。
+ * 增量，work.viewTrend）→ 观看来源（占比圆环 + 图例百分比，单 B 修正：不展
+ * 示分来源明细）→ 观众画像（与账号总览下钻共用的 PortraitCards）。行数据乐
+ * 观展示头部；work.detail 与 work.viewTrend 并行到达，四个分区各自独立加载
+ * / 失败 + 重试 / 空态（DataState）。Escape / 焦点陷阱由官方 Modal 承担。
  * @module
  */
 import { useMemo, type ReactNode } from 'react'
 import { Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
-  DataState, DonutChart, LineTrendChart, workTrendRows, ytChartStyle,
+  DataState, LineTrendChart, workTrendRows, ytChartStyle,
   type DataStateKind, type LineRow,
 } from '@yootun/dsh-client-ui-kit'
 import {
@@ -19,8 +19,9 @@ import {
 } from './format.ts'
 import css from './workbench.module.css'
 import { PortraitCards } from './PortraitCards.tsx'
+import { ShareDonut } from './share-charts.tsx'
 import {
-  numberOf, type XhsWorkAudience, type XhsWorkDetailFresh, type XhsWorkDetailKpi,
+  type XhsWorkDetailFresh, type XhsWorkDetailKpi,
   type XhsWorkRow, type XhsWorkViewTrendPoint,
 } from './schema.ts'
 import { NoteTypeBadge, WorkCover } from './WorkCover.tsx'
@@ -70,14 +71,20 @@ export function WorkDetailModal(props: WorkDetailModalProps): ReactNode {
   const detail = props.detailState === 'ready' ? props.detail : null
   const kpi = detail?.kpi ?? null
   const audience = detail?.audience ?? null
-  const viewSource = audience?.viewSource ?? []
+  // 占比圆环只消费 valuePct 已下发的行；全缺行时分区落空态。
+  const sourceSlices = (audience?.viewSource ?? []).flatMap(row => row.valuePct === null ? [] : [{
+    key: String(row.sourceType ?? row.title ?? ''),
+    label: row.title ?? '—',
+    share: row.valuePct ?? 0,
+    color: row.color,
+  }])
 
   // 三分区共享 work.detail 的请求态；缺块按空态口径落文案。
   const detailPhase: DataStateKind = props.detailState === 'loading' ? 'loading' : props.detailState === 'error' ? 'error' : 'ready'
   const coreState: DataStateKind = detailPhase !== 'ready' ? detailPhase : kpi === null ? 'empty' : 'ready'
   const sourceState: DataStateKind = detailPhase !== 'ready'
     ? detailPhase
-    : audience === null || viewSource.length === 0 ? 'empty' : 'ready'
+    : audience === null || sourceSlices.length === 0 ? 'empty' : 'ready'
   const sourceEmptyLabel = audience === null ? t('detail.emptyDetail') : t('detail.emptyViewSource')
   const audienceState: DataStateKind = detailPhase !== 'ready' ? detailPhase : audience === null ? 'empty' : 'ready'
   const trendState: DataStateKind = props.viewTrendState === 'loading'
@@ -150,66 +157,22 @@ export function WorkDetailModal(props: WorkDetailModalProps): ReactNode {
         <section className={css.detailSection} aria-label={t('detail.section.sources')}>
           <h4 className={css.detailSectionTitle}>{t('detail.section.sources')}</h4>
           <DataState state={sourceState} shape='rows' emptyLabel={sourceEmptyLabel} onRetry={props.onRetryDetail}>
-            {sourceState === 'ready' && viewSource.length > 0 && (
-              <div className={css.sourceSplit}>
-                <DonutChart
-                  slices={viewSource.map((row, index) => ({
-                    key: `${index}:${row.title ?? ''}`,
-                    label: row.title ?? '—',
-                    count: row.valuePct ?? 0,
-                  }))}
-                  localeTag={props.localeTag}
-                  totalLabel={t('detail.source.totalLabel')}
-                  title={t('detail.section.sources')}
-                  aria={(title, count) => t('detail.source.aria', { title, count })}
-                />
-                <ul className={css.sourceRows}>
-                  {viewSource.map((row, index) => (
-                    <SourceRow key={`${index}:${row.sourceType ?? ''}:${row.title ?? ''}`} row={row} t={t} localeTag={props.localeTag} />
-                  ))}
-                </ul>
-              </div>
+            {sourceState === 'ready' && sourceSlices.length > 0 && (
+              <ShareDonut
+                slices={sourceSlices}
+                title={t('detail.section.sources')}
+                aria={(title, share) => t('detail.source.aria', { title, share })}
+              />
             )}
           </DataState>
         </section>
         <section className={css.detailSection} aria-label={t('detail.section.audience')}>
           <h4 className={css.detailSectionTitle}>{t('detail.section.audience')}</h4>
           <DataState state={audienceState} shape='block' emptyLabel={t('detail.emptyDetail')} onRetry={props.onRetryDetail}>
-            {audience !== null && <PortraitCards t={t} localeTag={props.localeTag} profile={audience} />}
+            {audience !== null && <PortraitCards t={t} profile={audience} />}
           </DataState>
         </section>
       </div>
     </Modal>
-  )
-}
-
-/** 来源明细行：来源名 + 占比 + 该来源 info 六项计数（info null 只显示占比）。 */
-function SourceRow(props: { row: XhsWorkAudience['viewSource'][number]; t: Translate; localeTag: string }): ReactNode {
-  const info = props.row.info
-  const stats: readonly { label: string; value: string }[] = info === null ? [] : [
-    { label: props.t('col.imp'), value: formatCount(numberOf(info.impCount), props.localeTag) },
-    { label: props.t('col.view'), value: formatCount(numberOf(info.viewCount), props.localeTag) },
-    { label: props.t('col.like'), value: formatCount(numberOf(info.likeCount), props.localeTag) },
-    { label: props.t('col.collect'), value: formatCount(numberOf(info.collectCount), props.localeTag) },
-    { label: props.t('col.comment'), value: formatCount(numberOf(info.commentCount), props.localeTag) },
-    { label: props.t('detail.kpi.interaction'), value: formatCount(numberOf(info.interactionCount), props.localeTag) },
-  ]
-  return (
-    <li className={css.sourceRow}>
-      <span className={css.sourceRowHead}>
-        <span className={css.sourceRowName}>{props.row.title ?? '—'}</span>
-        <span className={css.sourceRowPct}>{formatPercent(props.row.valuePct)}</span>
-      </span>
-      {stats.length > 0 && (
-        <div className={css.sourceRowStats}>
-          {stats.map(stat => (
-            <span key={stat.label} className={css.sourceStat}>
-              <span className={css.sourceStatLabel}>{stat.label}</span>
-              <span className={css.sourceStatValue}>{stat.value}</span>
-            </span>
-          ))}
-        </div>
-      )}
-    </li>
   )
 }

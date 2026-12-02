@@ -1,14 +1,14 @@
 /**
  * 作品详情读取器测试（1201 xhs-work-detail-ingest §2 + 弹层重做单 B；schema
  * 投影纯函数）：work.detail 的 kpi/fans/audience/capturedAt 投影（缺块 null、
- * 块内缺失逐键 null、画像条目收敛为 kit PortraitSlice）、work.viewTrend 的
- * points 投影与空态。
+ * 块内缺失逐键 null、画像条目收敛为百分比切片）、work.viewTrend 的 points 投
+ * 影与空态。
  */
 import { describe, expect, it } from 'vitest'
 import { readWorkDetailFresh, readWorkViewTrend } from '../../src/client/schema.ts'
 
 describe('readWorkDetailFresh（work.detail 投影）', () => {
-  it('完整块逐键收敛；viewSource info 直通；画像条目收敛为 PortraitSlice（title/value，color 不消费）', () => {
+  it('完整块逐键收敛；viewSource info / color 直通；画像条目收敛为百分比切片（title/value/color）', () => {
     const detail = readWorkDetailFresh({
       status: 'ready',
       data: {
@@ -16,7 +16,7 @@ describe('readWorkDetailFresh（work.detail 投影）', () => {
         fans: { interactionRateWithFans: 55.6, viewTimeAvgWithFans: 24 },
         audience: {
           viewSource: [
-            { sourceType: 1, title: '首页推荐', valuePct: 88.3, info: { impCount: 1961 } },
+            { sourceType: 1, title: '首页推荐', valuePct: 88.3, color: '#FF2442', info: { impCount: 1961 } },
             { sourceType: 99, title: '其他来源', valuePct: 10.7, info: null },
           ],
           gender: [{ color: '#3D8AF5', title: '男性', value: 66 }],
@@ -35,8 +35,11 @@ describe('readWorkDetailFresh（work.detail 投影）', () => {
     expect(detail.fans?.impRateWithFans).toBeNull()
     expect(detail.audience?.viewSource).toHaveLength(2)
     expect(detail.audience?.viewSource[0]?.info).toEqual({ impCount: 1961 })
+    expect(detail.audience?.viewSource[0]?.color).toBe('#FF2442')
     expect(detail.audience?.viewSource[1]?.info).toBeNull()
-    expect(detail.audience?.gender).toEqual([{ key: '男性', label: '男性', count: 66 }])
+    expect(detail.audience?.viewSource[1]?.color).toBeNull()
+    expect(detail.audience?.gender).toEqual([{ key: '男性', label: '男性', share: 66, color: '#3D8AF5' }])
+    expect(detail.audience?.city).toEqual([{ key: '海外', label: '海外', share: 26, color: '#FF2442' }])
     expect(detail.audience?.age).toBeNull()
     expect(detail.audience?.sourceUpdatedAt).toBe('2026-12-01T00:00:00.000Z')
     expect(detail.capturedAt).toBe('2026-12-01T10:00:00.000Z')
@@ -52,8 +55,8 @@ describe('readWorkDetailFresh（work.detail 投影）', () => {
       },
     })
     expect(detail.audience?.gender).toEqual([
-      { key: '男性', label: '男性', count: 66 },
-      { key: '女性', label: '女性', count: 34 },
+      { key: '男性', label: '男性', share: 66, color: null },
+      { key: '女性', label: '女性', share: 34, color: null },
     ])
   })
 
