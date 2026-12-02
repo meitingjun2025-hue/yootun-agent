@@ -2235,21 +2235,37 @@ button.hbSoftAction {
   flex: none;
 }
 
-/* 详情弹层「观看来源」：图例按内容宽、圆环紧随其后整体靠左（对照小红书观看来源块），
-   不让图例撑满整行把圆环推到最右。 */
-.detailSources .shareDonutRow {
+.shareDonutRowAdjacent {
   justify-content: flex-start;
   gap: 40px;
 }
 
-.detailSources .shareLegend {
+.shareDonutRowAdjacent .shareLegend {
   flex: 0 1 auto;
   min-width: 160px;
 }
 
+/* 详情弹层「观看来源」圆环放大到与右侧指标行等高量级。 */
 .detailSources .shareDonut {
   width: 160px;
   height: 160px;
+}
+
+/* 详情弹层「观看来源」行：左列图例 + 圆环，右列 3 项比率 / 时长指标。两列取值
+   与 .portraitGrid 相同，右列因此与下方「年龄分布」卡左右对齐。 */
+.detailSourceRow {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: center;
+  min-width: 0;
+}
+
+.detailSourceStats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
 }
 
 .shareDonutTrack {
@@ -2396,6 +2412,14 @@ button.hbSoftAction {
   .shareDonutRow {
     flex-direction: column-reverse;
     align-items: flex-start;
+  }
+
+  .shareDonutRowAdjacent {
+    gap: 16px;
+  }
+
+  .detailSourceRow {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

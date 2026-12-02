@@ -1,9 +1,10 @@
 /**
  * 作品详情 Modal（1201 单 B 重做；对齐抖音 / 视频号弹层区块顺序）：头部
  * （封面 + 类型徽标 + 发布时间 / 最近采集 / 详情采集时间 / 原文链接）→ 核心
- * 数据 KPI 11 卡（work.detail 的 kpi 块）→ 观看趋势（单系列近 7 天观看日
- * 增量，work.viewTrend）→ 观看来源（占比圆环 + 图例百分比，单 B 修正：不展
- * 示分来源明细）→ 观众画像（与账号总览下钻共用的 PortraitCards）。行数据乐
+ * 数据 8 卡（计数类，work.detail 的 kpi 块）→ 观看趋势（单系列近 7 天观看日
+ * 增量，work.viewTrend）→ 观看来源（占比圆环 + 图例百分比，右侧并列 3 项
+ * 比率 / 时长指标；不展示分来源明细）→ 观众画像（与账号总览下钻共用的
+ * PortraitCards）。行数据乐
  * 观展示头部；work.detail 与 work.viewTrend 并行到达，四个分区各自独立加载
  * / 失败 + 重试 / 空态（DataState）。Escape / 焦点陷阱由官方 Modal 承担。
  * @module
@@ -29,7 +30,7 @@ import {
 } from './schema.ts'
 import { NoteTypeBadge, WorkCover } from './WorkCover.tsx'
 
-/** 核心数据 11 卡定义：labelKey + kpi 字段 + 展示格式。 */
+/** 核心数据 8 卡（计数类）：labelKey + kpi 字段 + 展示格式。 */
 const CORE_CARDS: readonly { labelKey: Parameters<Translate>[0]; field: keyof XhsWorkDetailKpi; format: 'count' | 'percent' | 'seconds' }[] = [
   { labelKey: 'col.imp', field: 'impCount', format: 'count' },
   { labelKey: 'col.view', field: 'viewCount', format: 'count' },
@@ -39,6 +40,10 @@ const CORE_CARDS: readonly { labelKey: Parameters<Translate>[0]; field: keyof Xh
   { labelKey: 'col.share', field: 'shareCount', format: 'count' },
   { labelKey: 'col.fansGain', field: 'riseFansCount', format: 'count' },
   { labelKey: 'detail.kpi.interaction', field: 'interactionCount', format: 'count' },
+]
+
+/** 观看来源右侧 3 项（比率 / 时长类，与来源同属观看行为）：labelKey + kpi 字段 + 展示格式。 */
+const SOURCE_SIDE_CARDS: readonly { labelKey: Parameters<Translate>[0]; field: keyof XhsWorkDetailKpi; format: 'count' | 'percent' | 'seconds' }[] = [
   { labelKey: 'kpi.avgViewTime', field: 'viewTimeAvgS', format: 'seconds' },
   { labelKey: 'col.coverClick', field: 'coverClickRatePct', format: 'percent' },
   { labelKey: 'kpi.videoFullView', field: 'fullViewRatePct', format: 'percent' },
@@ -89,6 +94,11 @@ export function WorkDetailModal(props: WorkDetailModalProps): ReactNode {
   const sourceState: DataStateKind = detailPhase !== 'ready'
     ? detailPhase
     : audience === null || sourceSlices.length === 0 ? 'empty' : 'ready'
+  // 来源行：左侧来源圆环、右侧 3 项指标。kpi 与来源都缺才落整行空态；
+  // 只缺一侧时该侧显示自己的空态文案，另一侧照常。
+  const sourceRowState: DataStateKind = detailPhase !== 'ready'
+    ? detailPhase
+    : kpi === null && sourceState === 'empty' ? 'empty' : 'ready'
   const sourceEmptyLabel = audience === null ? t('detail.emptyDetail') : t('detail.emptyViewSource')
   const audienceState: DataStateKind = detailPhase !== 'ready' ? detailPhase : audience === null ? 'empty' : 'ready'
   const trendState: DataStateKind = props.viewTrendState === 'loading'
@@ -158,22 +168,37 @@ export function WorkDetailModal(props: WorkDetailModalProps): ReactNode {
             )}
           </DataState>
         </section>
-        <section className={`${css.detailSection} ${css.detailSources}`} aria-label={t('detail.section.sources')}>
+        <section className={css.detailSection} aria-label={t('detail.section.sources')}>
           <h4 className={css.detailSectionTitle}>{t('detail.section.sources')}</h4>
-          <DataState state={sourceState} shape='rows' emptyLabel={sourceEmptyLabel} onRetry={props.onRetryDetail}>
-            {sourceState === 'ready' && sourceSlices.length > 0 && (
-              <ShareDonut
-                slices={sourceSlices}
-                title={t('detail.section.sources')}
-                aria={(title, share) => t('detail.source.aria', { title, share })}
-              />
-            )}
+          <DataState state={sourceRowState} shape='rows' emptyLabel={sourceEmptyLabel} onRetry={props.onRetryDetail}>
+            <div className={css.detailSourceRow}>
+              <div className={css.detailSources}>
+                {sourceState === 'ready'
+                  ? (
+                    <ShareDonut
+                      adjacent
+                      slices={sourceSlices}
+                      title={t('detail.section.sources')}
+                      aria={(title, share) => t('detail.source.aria', { title, share })}
+                    />
+                  )
+                  : <p className={css.chartEmpty}>{sourceEmptyLabel}</p>}
+              </div>
+              <div className={css.detailSourceStats}>
+                {SOURCE_SIDE_CARDS.map(card => (
+                  <div key={card.labelKey} className={css.metricCard}>
+                    <span className={css.metricLabel}>{t(card.labelKey)}</span>
+                    <strong className={css.metricValue}>{formatValue(kpi !== null ? kpi[card.field] : null, card.format)}</strong>
+                  </div>
+                ))}
+              </div>
+            </div>
           </DataState>
         </section>
         <section className={css.detailSection} aria-label={t('detail.section.audience')}>
           <h4 className={css.detailSectionTitle}>{t('detail.section.audience')}</h4>
           <DataState state={audienceState} shape='block' emptyLabel={t('detail.emptyDetail')} onRetry={props.onRetryDetail}>
-            {audience !== null && <PortraitCards t={t} profile={audience} />}
+            {audience !== null && <PortraitCards t={t} profile={audience} genderDonutAdjacent />}
           </DataState>
         </section>
       </div>

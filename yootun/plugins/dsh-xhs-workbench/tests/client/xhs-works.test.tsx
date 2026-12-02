@@ -1,8 +1,8 @@
 /**
  * 账号作品页 client 测试（jsdom；xhs-work-list §2.6/§2.7 + 1201 弹层重做单 B
  * 行为锁定）：WorksPanel 的 KPI / 表格渲染、服务端排序回调、空态与缺失占位；
- * WorkDetailModal 的 KPI 11 卡 / 单观看趋势 / 来源圆环图例（单 B 修正后不再
- * 渲染分来源明细行）/ 画像四维 / 四类空态 / 失败重试；WorkbenchPage 的取数
+ * WorkDetailModal 的 KPI 8 卡 + 观看来源右侧 3 项 / 单观看趋势 / 来源圆环图例
+ * （单 B 修正后不再渲染分来源明细行）/ 画像四维 / 四类空态 / 失败重试；WorkbenchPage 的取数
  * 切换（只发 work.detail + work.viewTrend）与五 tab 导航。
  */
 // @vitest-environment jsdom
@@ -247,20 +247,46 @@ describe('WorkDetailModal（作品详情弹层，1201 单 B 重做）', () => {
     )
   }
 
-  it('核心数据 KPI 11 卡齐全：计数走 locale compact，秒 / 百分比按格式渲染', () => {
+  it('核心数据 8 卡（计数类）；比率 / 时长 3 项挪到观看来源右侧', () => {
     renderModal()
-    // 11 个 KPI 标签逐一在卡上。
-    for (const key of ['col.imp', 'col.view', 'col.like', 'col.comment', 'col.collect', 'col.share', 'col.fansGain', 'detail.kpi.interaction', 'kpi.avgViewTime', 'col.coverClick', 'kpi.videoFullView'] as const) {
-      expect(screen.getAllByText(en[key]).length).toBeGreaterThan(0)
+    const core = within(screen.getByRole('region', { name: en['detail.section.core'] }))
+    const sources = within(screen.getByRole('region', { name: en['detail.section.sources'] }))
+    // 核心数据只留 8 个计数指标。
+    for (const key of ['col.imp', 'col.view', 'col.like', 'col.comment', 'col.collect', 'col.share', 'col.fansGain', 'detail.kpi.interaction'] as const) {
+      expect(core.getByText(en[key])).not.toBeNull()
+    }
+    // 比率 / 时长 3 项从核心数据挪到观看来源分区，每项标签全页只出现一次。
+    for (const key of ['kpi.avgViewTime', 'col.coverClick', 'kpi.videoFullView'] as const) {
+      expect(core.queryByText(en[key])).toBeNull()
+      expect(sources.getByText(en[key])).not.toBeNull()
+      expect(screen.getAllByText(en[key])).toHaveLength(1)
     }
     // 格式化值：千分位直排（589 < 1 万）、秒单位（en 's'）、两位百分比、0 不当缺失。
-    expect(screen.getByText('589')).not.toBeNull()
-    expect(screen.getByText('32s')).not.toBeNull()
-    expect(screen.getByText('22.6%')).not.toBeNull()
-    expect(screen.getByText('0%')).not.toBeNull()
+    expect(core.getByText('589')).not.toBeNull()
+    expect(sources.getByText('32s')).not.toBeNull()
+    expect(sources.getByText('22.6%')).not.toBeNull()
+    expect(sources.getByText('0%')).not.toBeNull()
     // 头部乐观基准 + 详情采集时间行。
     expect(screen.getByText('标题一')).not.toBeNull()
     expect(screen.getByText(en['detail.capturedAt'].replace('{time}', '2026-12-01 22:50'))).not.toBeNull()
+  })
+
+  it('kpi 有、来源缺块 → 来源分区左侧显示空态文案，右侧 3 项指标照常', () => {
+    renderModal({ detail: { kpi: DETAIL_READY.kpi, fans: null, audience: null, capturedAt: null } })
+    const sources = within(screen.getByRole('region', { name: en['detail.section.sources'] }))
+    expect(sources.getByText(en['detail.emptyDetail'])).not.toBeNull()
+    expect(sources.getByText('32s')).not.toBeNull()
+    expect(sources.getByText('22.6%')).not.toBeNull()
+    expect(sources.getByText('0%')).not.toBeNull()
+    // 没有来源份额时不渲染无份额圆环。
+    expect(sources.queryByRole('img')).toBeNull()
+  })
+
+  it('kpi 缺块、来源有数据 → 圆环照常，右侧 3 项指标各显示缺失占位', () => {
+    renderModal({ detail: { kpi: null, fans: null, audience: AUDIENCE, capturedAt: null } })
+    const sources = within(screen.getByRole('region', { name: en['detail.section.sources'] }))
+    expect(sources.getByRole('img', { name: t('detail.source.aria', { title: en['detail.section.sources'], share: '99%' }) })).not.toBeNull()
+    expect(sources.getAllByText('—')).toHaveLength(3)
   })
 
   it('观看趋势 7 点：单系列曲线渲染，无趋势空态与单点提示，不再有指标切换器', () => {

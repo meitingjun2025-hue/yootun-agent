@@ -11,7 +11,7 @@
 - **C3（yootun-agent Host + 页面）**：
   - `overview.accounts` 投影与 `schema.ts` 读取器补两处服务端已返回但客户端未消费的数据：下钻 `metrics.daily` 的按天指标行（此前只消费粉丝序列的 `fans_count`）、`audience` 段；下钻 `availability.audience_snapshot` 并入顶层 `availability` 透传。
   - 趋势图（单账号下钻趋势卡）：`SegmentedControl`「观看 / 粉丝」，默认观看；观看为下钻 `metrics.daily` 的 `view_count` 按天，粉丝沿用现有逐日粉丝趋势；切换只换序列不重新请求；`LineTrendChart` 的刻度与单点处理沿用抖音 / 视频号所用的 kit 行为（日期多时只显示固定几个刻度、单点锚在末日），不改 kit。
-  - 观看来源卡（新分区，置于下钻趋势图之后）：`ShareDonut` 按 `valuePct`，图例「来源名 + 百分比」，标题旁标「统计周期 MM-DD 至 MM-DD」（取所选快照自带的窗口日期）；`last_30d` 取 `thirty`、其余窗口取 `seven`；所选窗口无快照而另一窗口有时退另一窗口并如实标注其统计周期；两窗口全缺 → 空态「采集后显示」，快照无可见来源行 → 「暂无观看来源数据」。
+  - 观看来源卡（新分区，置于下钻趋势图之后）：`ShareDonut` 按 `valuePct`，图例「来源名 + 百分比」与圆环紧邻靠左（2026-12-02 用户验收），标题旁标「统计周期 MM-DD 至 MM-DD」（取所选快照自带的窗口日期）；`last_30d` 取 `thirty`、其余窗口取 `seven`；所选窗口无快照而另一窗口有时退另一窗口并如实标注其统计周期；两窗口全缺 → 空态「采集后显示」，快照无可见来源行 → 「暂无观看来源数据」。
   - 粉丝画像（共享画像卡模块 `PortraitCards` 内扩展，详情弹层同步）：性别 `ShareDonut` + 图例；年龄 `ShareColumns` 柱顶带百分比；兴趣改 `ShareTags` 标签（按占比降序前 8、只显示名称、占比进 aria）；地域横条带百分比（前 10）；「城市分布」文案更名「地域分布」。
   - 下钻不重复出窗口指标卡：用户验收（2026-12-02）拍板移除下钻原有的「该账号 · 近 N 天」18 项指标块（与顶部 KPI 卡重复；单账号选中时顶部六卡即该账号的窗口指标），下钻只保留趋势切换、观看来源与粉丝画像。
   - 各分区独立 `DataState` 三态；词条 zh / en 成对。
@@ -46,5 +46,5 @@
 | 文档（本文） | 2026-12-02 | `main` | 建单 |
 | C1 tools 合入 `dev` | 2026-12-02 | `dev` | 迁移 0096 新表、`ingest_daily` 新段 `audienceSnapshots`、`account_overview` 的 `audience` 段；另补下钻 `metrics.daily` 逐日指标行。「至少一段非空」由三段扩为四段（`accountMetrics` / `fansDaily` / `fansProfile` / `audienceSnapshots`），`ingest_daily` 写入即续租 |
 | docker-helm 部署测试环境 | | — | 不改；须先部署 tools 再发 app——设备端已随 `ingest_daily` 投递 `audienceSnapshots`，旧服务端按未声明字段拒收整次调用 |
-| C2 + C3 yootun-agent 合入 `main` | 2026-12-02 | `main` | 设备端采集观看来源与观看时段两接口并随 `ingest_daily` 投递；总览下钻趋势「观看 / 粉丝」切换、观看来源卡、画像 2×2；用户验收后移除下钻 18 项指标块 |
+| C2 + C3 yootun-agent 合入 `main` | 2026-12-02 | `main` | 设备端采集观看来源与观看时段两接口并随 `ingest_daily` 投递；总览下钻趋势「观看 / 粉丝」切换、观看来源卡、画像 2×2；用户验收后移除下钻 18 项指标块，观看来源圆环改为图例紧邻靠左 |
 | 发版 | | — | 待发 |

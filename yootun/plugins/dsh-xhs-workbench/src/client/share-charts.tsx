@@ -47,12 +47,15 @@ export function formatSharePercent(share: number): string {
  * @param props.title - 图表标题（aria 组装用）。
  * @param props.aria - localized「{title}：占比合计 {share}」组装函数（share
  *   为可见份额合计的百分比文案）。
+ * @param props.adjacent - 图例按内容宽、圆环紧随其后整体靠左；缺省为图例撑满
+ *   整行、圆环在行尾。
  * @returns 图例 + 圆环；无可见行时为 null。
  */
 export function ShareDonut(props: {
   slices: readonly ShareSlice[]
   title: string
   aria: (title: string, totalShare: string) => string
+  adjacent?: boolean
 }): ReactNode {
   const visible = props.slices.filter(slice => slice.share > 0)
   if (visible.length === 0) return null
@@ -72,7 +75,11 @@ export function ShareDonut(props: {
     }
   })
   return (
-    <div className={css.shareDonutRow} role="img" aria-label={props.aria(props.title, formatSharePercent(totalShare))}>
+    <div
+      className={props.adjacent === true ? `${css.shareDonutRow} ${css.shareDonutRowAdjacent}` : css.shareDonutRow}
+      role="img"
+      aria-label={props.aria(props.title, formatSharePercent(totalShare))}
+    >
       <ul className={css.shareLegend}>
         {visible.map((slice, index) => (
           <li key={slice.key} className={css.shareLegendRow}>

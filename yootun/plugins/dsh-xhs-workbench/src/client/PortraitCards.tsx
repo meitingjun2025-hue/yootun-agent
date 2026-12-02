@@ -43,9 +43,15 @@ function PortraitCard(props: { title: string; note?: string; children: ReactNode
  * 性别环 / 年龄柱 / 兴趣标签 / 地域条两行排布，单维度缺失显示卡内空态。
  * @param props.t - 页面翻译函数。
  * @param props.profile - 画像四维投影。
+ * @param props.genderDonutAdjacent - 性别环的图例与圆环紧邻靠左（详情弹层）；
+ *   缺省图例撑满、圆环在卡内行尾（账号总览下钻）。
  * @returns 画像区内容。
  */
-export function PortraitCards(props: { t: Translate; profile: PortraitDimensions | null }): ReactNode {
+export function PortraitCards(props: {
+  t: Translate
+  profile: PortraitDimensions | null
+  genderDonutAdjacent?: boolean
+}): ReactNode {
   const t = props.t
   const profile = props.profile
   if (profile === null) return <p className={css.chartEmpty}>{t('portrait.dimMissing')}</p>
@@ -55,7 +61,7 @@ export function PortraitCards(props: { t: Translate; profile: PortraitDimensions
       <div className={css.portraitGrid}>
         <PortraitCard title={t('portrait.gender')}>
           {profile.gender !== null
-            ? <ShareDonut slices={profile.gender} title={t('portrait.gender')} aria={(title, share) => t('portrait.aria', { title, share })} />
+            ? <ShareDonut adjacent={props.genderDonutAdjacent === true} slices={profile.gender} title={t('portrait.gender')} aria={(title, share) => t('portrait.aria', { title, share })} />
             : <p className={css.chartEmpty}>{t('portrait.dimMissing')}</p>}
         </PortraitCard>
         <PortraitCard title={t('portrait.age')}>

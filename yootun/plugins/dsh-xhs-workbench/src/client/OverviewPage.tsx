@@ -745,7 +745,7 @@ function DetailSection(props: {
  * 其余取 seven；所选窗口无快照而另一窗口有时退另一窗口并如实显示其统计周期；
  * 两窗口全缺呈「采集后显示」空态；快照无可见来源行（valuePct 全缺或 ≤ 0）
  * 呈「暂无观看来源数据」。加载 / 失败随总览请求（复用页面失败原因行），快照
- * 数据不单独发请求。
+ * 数据不单独发请求。图例按内容宽、圆环紧随其后整体靠左。
  */
 function ViewSourceCard(props: {
   t: Translate
@@ -798,6 +798,7 @@ function ViewSourceCard(props: {
         {visibleSlices.length > 0 && (
           <div className={css.refreshDim} data-refreshing={props.refreshing || undefined}>
             <ShareDonut
+              adjacent
               slices={visibleSlices}
               title={t('overview.section.viewSource')}
               aria={(title, share) => t('portrait.aria', { title, share })}
