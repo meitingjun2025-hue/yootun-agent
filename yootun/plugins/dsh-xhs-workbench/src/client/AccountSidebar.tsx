@@ -7,7 +7,8 @@
  * 未完成明细）→ 通知条（成功/警告/错误可关闭；错误走稳定码文案映射）→ 账号
  * 卡片列表（头像/昵称/最近同步/会话状态行（含发布窗口打开中标识；该账号采集
  * 中时追加采集中状态点）+ 按会话状态分流的 ghost sm 操作：检测或重新登录 +
- * 红字移除本地；批次运行中全部禁用；采集入口只在右侧作品面板）→ 添加账号宽
+ * 红字删除账号（弹层确认后两步走：本机清理成功才远端删除，失败提示稳定码，
+ * 可重新发起）；批次运行中全部禁用；采集入口只在右侧作品面板）→ 添加账号宽
  * 主按钮 → 登录等待提示。Chrome 缺失时栏内阻断提示。
  * @module
  */
@@ -210,7 +211,7 @@ function AccountCard(props: {
           )}
         <Button variant='ghost' size='sm' className={css.dangerButton} disabled={props.anyRunning}
           onClick={() => { props.onRemove(account) }}>
-          {t('accounts.removeLocal')}
+          {t('accounts.remove')}
         </Button>
       </div>
     </article>
@@ -232,17 +233,17 @@ function NoticeBar(props: { notice: AccountsNotice; machine: AccountsMachine; t:
   )
 }
 
-/** 移除确认弹层（官方 Modal 承担焦点陷阱与 Esc）。 */
+/** 删除账号确认弹层（官方 Modal 承担焦点陷阱与 Esc）：确认后 machine 两步走。 */
 function RemoveModal(props: { removeAccount: AccountRow | null; machine: AccountsMachine; t: Translate; onClose: () => void }): ReactNode {
   const { removeAccount, machine, t } = props
   return (
     <Modal
       open={removeAccount !== null}
       onClose={props.onClose}
-      title={t('accounts.removeLocal')}
+      title={t('accounts.remove')}
       closeLabel={t('hb.closeDrawer')}
     >
-      <p className={css.confirmText}>{t('accounts.removeConfirm')}</p>
+      <p className={css.confirmText}>{t('accounts.removeWarning')}</p>
       <div className={css.actionRow}>
         <Button variant='primary' onClick={() => {
           if (removeAccount !== null) void machine.removeAccount(removeAccount.accountId)

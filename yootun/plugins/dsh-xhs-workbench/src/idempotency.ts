@@ -19,6 +19,9 @@ export const sessionIdempotencyKey = (accountId: string, seq: number): string =>
 /** account_save 键：刻意时间戳（upsert 幂等由 accountId 承载，键只做收据去重）。 */
 export const accountSaveIdempotencyKey = (accountId: string, stamp = Date.now()): string => `xhs:account:${accountId}:${String(stamp)}`
 
+/** account_remove 键：每次操作新键（远端删除的收据去重；与 account_save 同形）。 */
+export const accountRemoveIdempotencyKey = (accountId: string, stamp = Date.now()): string => `xhs:account_remove:${accountId}:${String(stamp)}`
+
 /** run_start 键：键段必须是本次 runAttemptId（服务端前缀匹配 + 尝试号非空校验）。 */
 export const runStartIdempotencyKey = (runAttemptId: string): string => `xhs:run_start:${runAttemptId}`
 

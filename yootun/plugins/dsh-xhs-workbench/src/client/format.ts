@@ -89,6 +89,10 @@ const REASON_KEYS: Readonly<Record<StableErrorCode, XhsLocaleKey>> = {
   'WORK_NOT_FOUND': 'reason.WORK_NOT_FOUND',
   'ACCOUNT_NOT_FOUND': 'reason.ACCOUNT_NOT_FOUND',
   'ACCOUNT_DELETED': 'reason.ACCOUNT_DELETED',
+  // 账号删除路径（account.removeRemote）的三码（与 SERVER_COLLECT 段同组）。
+  'RUN_STILL_ACTIVE': 'reason.RUN_STILL_ACTIVE',
+  'DELETE_CLEANUP_FAILED': 'reason.DELETE_CLEANUP_FAILED',
+  'LOCAL_CLEARED_REQUIRED': 'reason.LOCAL_CLEARED_REQUIRED',
   'INVALID_TIME_WINDOW': 'reason.INVALID_TIME_WINDOW',
   'INVALID_SORT': 'reason.INVALID_SORT',
   'work_id_required': 'reason.work_id_required',

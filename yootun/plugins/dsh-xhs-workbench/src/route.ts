@@ -8,7 +8,7 @@
  * 由 [kit](../../../packages/dsh-workbench-host-kit/src/route.ts) 承担，本模块
  * 只保留小红书的 action 契约、校验器与稳定码实例化。
  *
- * action 集合按批次扩充：已实现 44 项（X1+X2 骨架 8 + 采集 2（含 1130 collect.running）+ 批量采集 3（xhs-collect-all）+ X4 任务 4 +
+ * action 集合按批次扩充：已实现 45 项（X1+X2 骨架 8 + 采集 2（含 1130 collect.running）+ 账号删除 1（account.removeRemote）+ 批量采集 3（xhs-collect-all）+ X4 任务 4 +
  * X5 看板 15 + X6 发布 2 + 1130 账号作品 3 + 1130 账号总览 2 + AI 报表 3（xhs-report-client）+ 1201 作品详情 2）；hotboard 其余、upload 各 action 随对应批次加入（assistant 已定案不做，D-6），
  * 未实现项按 unknown_action 拒绝（fail loud，不做静默半实现）。action 可触达的远端工具全集由
  * {@linkcode ACTION_TOOL_MAP} 冻结并在 host 测试对账。
@@ -51,6 +51,8 @@ export const ACTION_SCHEMAS: Readonly<Record<string, ActionSchema>> = Object.fre
   'account.loginStatus': { fields: { loginId: 'string', accountId: 'string' }, limits: { loginId: 128, accountId: 128 } },
   'account.probe': { fields: { accountId: 'string' }, limits: { accountId: 128 } },
   'account.removeLocal': { fields: { accountId: 'string' }, limits: { accountId: 128 } },
+  // 两步删除的第二步（本机清理成功后远端删除）；幂等键由 Host 生成，不经页面。
+  'account.removeRemote': { fields: { accountId: 'string' }, limits: { accountId: 128 } },
   'collect.start': { fields: { accountId: 'string', idempotencyKey: 'string' }, limits: { accountId: 128, idempotencyKey: 128 } },
   'collect.status': { fields: { collectId: 'string', accountId: 'string' }, limits: { collectId: 128, accountId: 128 } },
   'collect.cancel': { fields: { collectId: 'string' }, limits: { collectId: 128 } },
@@ -386,8 +388,10 @@ export const ACTION_TOOL_MAP: Readonly<Record<string, ActionToolBinding>> = Obje
   'account.beginLogin': { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_account_save', 'workbench_xhs_session_status_report'] },
   'account.loginStatus': { kind: 'local' },
   'account.probe': { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_session_status_report'] },
-  // 远端账号不删（本单不做 account_remove）；removeLocal 纯本地（runs 清理无远端调用）。
+  // 两步删除：removeLocal 纯本地清理（runs 清理无远端调用）；removeRemote 是
+  // 第二步——本机已清前置复查通过后才调 account_remove（远端删除 + 墓碑）。
   'account.removeLocal': { kind: 'local' },
+  'account.removeRemote': { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_account_remove'] },
   'collect.start': { kind: 'remote', domain: 'xhs', tools: COLLECT_INGEST_TOOLS },
   'collect.status': { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_collect_run_get'] },
   'collect.cancel': { kind: 'local' },

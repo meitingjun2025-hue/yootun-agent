@@ -67,6 +67,10 @@ const SERVER_COLLECT_ERROR_CODE_VALUES = [
   'INVALID_IDEMPOTENCY_KEY',
   'ACCOUNT_NOT_FOUND',
   'ACCOUNT_DELETED',
+  // 账号删除（workbench_xhs_account_remove envelope；与抖音/视频号同名码同值）。
+  'RUN_STILL_ACTIVE',
+  'DELETE_CLEANUP_FAILED',
+  'LOCAL_CLEARED_REQUIRED',
   'WORK_NOT_FOUND',
   'INVALID_TIME_WINDOW',
   'INVALID_SORT',
@@ -172,6 +176,13 @@ const LOCAL_ERROR_CODE_VALUES = [
   'WORK_NOT_FOUND',
   'INVALID_TIME_WINDOW',
   'INVALID_SORT',
+  // 账号删除路径（account.removeRemote）的路由可达服务端码：本机已清前置复查
+  // 直返 LOCAL_CLEARED_REQUIRED；远端失败经 safeCode 投影 RUN_STILL_ACTIVE /
+  // DELETE_CLEANUP_FAILED——三码直达路由 reason 槽供页面两步删除提示（其余
+  // SERVER_COLLECT 码在编排内消化，仍不进本白名单），文案见 reason.* 词典。
+  'RUN_STILL_ACTIVE',
+  'DELETE_CLEANUP_FAILED',
+  'LOCAL_CLEARED_REQUIRED',
   // AI 报表三 action（xhs-report-client §2.3）的路由可达服务端码：report.list /
   // get / regenerate 直接面向报表页消费，13 个 REPORT_* 码经信封与抛错两路原样
   // 投影到路由 reason 槽，是 SERVER 分段「不进 STABLE」口径的显式例外（与上面

@@ -1,5 +1,5 @@
 /**
- * 已实现 44 项 action 的 Host 实现（与 route.ts allowlist 同数；依赖注入面 + 处理器表）。登录/采集均为
+ * 已实现 45 项 action 的 Host 实现（与 route.ts allowlist 同数；依赖注入面 + 处理器表）。登录/采集均为
  * 进程内 AbortController 生命周期（dispose 统一 abort + 等待 settle）；profile
  * 互斥按旧口径即时占（登录/采集全程持锁，probe/删除 try 语义立即拒绝）。响应
  * 形状沿用旧路由契约（status: ready/started/created/error），client 半按同形状
@@ -25,7 +25,8 @@ import {
   type AccountProfile, type LoginResult, type RemoveLocalResult,
 } from './session.ts'
 import { LOGIN_TIMEOUT_MS } from './session.ts'
-import { latestSnapshot, readAccounts, updateAccount, type SnapshotNote } from './state.ts'
+import { latestSnapshot, readAccounts, updateAccount, getAccount, hasStorageState, type SnapshotNote } from './state.ts'
+import { accountRemoveIdempotencyKey } from './idempotency.ts'
 import { readRuns, recoverInterruptedRuns, removeAccountRuns, updateRun, type RunRecord } from './runs.ts'
 import { createWorkbenchCaller, type XhsWorkbenchFace } from './workbench.ts'
 import type { ActionArgs, ActionHandler, HandlerPayload } from './route.ts'
@@ -1176,6 +1177,39 @@ export function buildRouteHandlers(deps: XhsHostDeps): Record<string, ActionHand
       })
       // 幂等删除：源不存在也视为已清除（removed 布尔仅反映删除动作执行成功）。
       return { status: 'ready', accountId, removed: { profile: result.cleared.profile !== false, storageState: result.cleared.storageState !== false } }
+    },
+
+    'account.removeRemote': async args => {
+      const accountId = stringValue(args, 'accountId')
+      if (accountId === '') return { status: 'error', reason: 'account_id_required' }
+      // 批次运行中拒绝远端删除（与 removeLocal 同一互斥矩阵：批次内后续清理动作
+      // 与远端墓碑落库顺序无保证，删除整体后置）。
+      if (deps.batch.hasRunning()) return errorPayload('collect_busy')
+      // 两步删除第二步的前置复查：本机已清（accounts.json 无记录且 storage_state
+      // 文件不存在）才允许远端删除；任一残留即拒绝，零远端写入可重试。
+      const record = await getAccount(accountId, deps.root)
+      if (record !== null || await hasStorageState(accountId, deps.root)) return errorPayload('LOCAL_CLEARED_REQUIRED')
+      let payload: Record<string, unknown>
+      try {
+        payload = await callWorkbench(deps, 'workbench_xhs_account_remove', {
+          accountId,
+          confirm: true,
+          localCleared: true,
+          idempotencyKey: accountRemoveIdempotencyKey(accountId),
+        })
+      } catch (error) {
+        const reason = safeCode(error)
+        deps.logger.warn(`yootun xhs workbench_xhs_account_remove failed: ${reason}`)
+        return errorPayload(reason)
+      }
+      // 服务端业务信封（非抛错形态）同口径收敛：信封码白名单内原样透出。
+      const envelope = envelopeCodeOf(payload)
+      if (envelope !== null) return errorPayload(stableOr(envelope, 'xhs_operation_request_failed'))
+      // delete_state / deleteState 缺失按远端删除终态投影（服务端契约的墓碑态）。
+      const deleteState = typeof payload.delete_state === 'string' && payload.delete_state !== '' ? payload.delete_state
+        : typeof payload.deleteState === 'string' && payload.deleteState !== '' ? payload.deleteState
+          : 'remote_deleted'
+      return { status: 'ready', accountId, deleteState }
     },
 
     'collect.start': async args => {

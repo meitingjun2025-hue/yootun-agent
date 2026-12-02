@@ -4,8 +4,9 @@
  * ok/timeout/failed 与采集 completed/partial/failed/cancelled 停止轮询并刷新列表；
  * 采集终态帧写入 lastCollect 快照槽（保留到下次采集开始清空）供页面失效与
  * 摘要行消费。宿主侧终态 run 读取一次即清理，轮询返回 idle 视为扫码中断
- * （进程重启/窗口丢失）。Chrome 缺失时浏览器动作前置阻断（不动浏览器，直接
- * 受控提示）。
+ * （进程重启/窗口丢失）。删除账号两步走：removeLocal 成功后才 removeRemote，
+ * 每步失败短路为稳定码提示；全部成功提示并刷新列表。Chrome 缺失时浏览器动作
+ * 前置阻断（不动浏览器，直接受控提示）。
  * @module
  */
 import { hostAction } from './api.ts'
@@ -98,6 +99,8 @@ export interface AccountsMachinePorts {
   loginStatus(args: { loginId?: string }): Promise<{ login?: { status: string; loginId?: string | null; accountId?: string | null; nickname?: string | null; avatar?: string | null; reason?: string | null } }>
   probe(args: { accountId: string }): Promise<{ status?: string; sessionStatus?: string }>
   removeLocal(args: { accountId: string }): Promise<unknown>
+  /** 两步删除第二步：本机清理成功后才调用（Host 前置复查本机已清）。 */
+  removeRemote(args: { accountId: string }): Promise<unknown>
   startCollect(args: { accountId: string; idempotencyKey: string }): Promise<{ collect?: CollectState }>
   collectStatus(args: { collectId: string } | { accountId: string }): Promise<{ status?: string; collect?: CollectState | null }>
   cancelCollect(args: { collectId: string }): Promise<{ status?: string; collect?: CollectState | null }>
@@ -202,6 +205,11 @@ export function createAccountsMachine(ports: AccountsMachinePorts): AccountsMach
       PUBLISH_FAILED: 'reason.PUBLISH_FAILED',
       PROBE_FAILED: 'reason.PROBE_FAILED',
       LOGIN_FAILED: 'reason.LOGIN_FAILED',
+      // 两步删除（account.removeRemote）的远端失败码：专属提示（本地清理已成功，
+      // 只差远端删除——重试只重发远端一步）。
+      RUN_STILL_ACTIVE: 'reason.RUN_STILL_ACTIVE',
+      DELETE_CLEANUP_FAILED: 'reason.DELETE_CLEANUP_FAILED',
+      LOCAL_CLEARED_REQUIRED: 'reason.LOCAL_CLEARED_REQUIRED',
     }
     return keys[reason] ?? null
   }
@@ -461,14 +469,24 @@ export function createAccountsMachine(ports: AccountsMachinePorts): AccountsMach
       }
     },
     async removeAccount(accountId) {
+      // 两步删除：本机清理成功后才远端删除；每步失败短路（notice 稳定码文案），
+      // 可重新确认后单步重试（removeLocal 幂等，源不存在视为已清除）。
       try {
         await ports.removeLocal({ accountId })
-        if (!active) return
-        setNotice('ok', 'accounts.removedDone')
-        await refresh()
-      } catch {
-        if (active) noticeForReason('error', undefined, 'accounts.actionFailed')
+      } catch (error) {
+        if (active) noticeForReason('error', error instanceof Error ? error.message : undefined, 'accounts.actionFailed')
+        return
       }
+      if (!active) return
+      try {
+        await ports.removeRemote({ accountId })
+      } catch (error) {
+        if (active) noticeForReason('error', error instanceof Error ? error.message : undefined, 'accounts.actionFailed')
+        return
+      }
+      if (!active) return
+      setNotice('ok', 'accounts.removedDone')
+      await refresh()
     },
     async startCollectFlow(accountId) {
       restoreGeneration += 1
@@ -544,6 +562,7 @@ export function createAccountsMachineWithHost(): AccountsMachine {
     loginStatus: async args => await hostAction('account.loginStatus', args) as { login?: { status: string; loginId?: string | null; accountId?: string | null; nickname?: string | null; avatar?: string | null; reason?: string | null } },
     probe: async args => await hostAction('account.probe', args) as { status?: string; sessionStatus?: string },
     removeLocal: async args => await hostAction('account.removeLocal', args),
+    removeRemote: async args => await hostAction('account.removeRemote', args),
     startCollect: async args => await hostAction('collect.start', args) as { collect?: CollectState },
     collectStatus: async args => await hostAction('collect.status', args) as { status?: string; collect?: CollectState | null },
     cancelCollect: async args => await hostAction('collect.cancel', args) as { status?: string; collect?: CollectState | null },
