@@ -10,6 +10,7 @@ import { chmod, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'no
 import { atomicWriteJson, runInRootQueue } from '@yootun/dsh-workbench-host-kit'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import type { AccountAudienceSnapshot } from './parse.ts'
 
 /** 状态 schema 版本（与旧一致；无法识别的版本保留原样并报可恢复错误）。 */
 export const STATE_VERSION = 1
@@ -396,6 +397,8 @@ export interface CollectSnapshotV2 {
   accountMetrics: Array<{ day: string } & Record<string, unknown>>
   fansDaily: Array<{ day: string } & Record<string, unknown>>
   fansProfile: { gender: unknown; age: unknown; city: unknown; interest: unknown } | null
+  /** 账号级观看来源/时段快照（1201 单 C2；非空才留档，空数组省键）。 */
+  audienceSnapshots?: AccountAudienceSnapshot[]
   truncated?: true
 }
 

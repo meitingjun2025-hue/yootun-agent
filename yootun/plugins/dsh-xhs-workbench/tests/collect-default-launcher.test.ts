@@ -90,6 +90,7 @@ function collectOf(): NonNullable<RunnerDeps['collectFn']> {
     fansDaily: [{ day: '2026-11-28', fans_count: 72 }],
     fansSummary: { fanCount: 72, rise: 17, loss: 2 },
     fansProfile: { gender: [{ title: '男性', value: 18, color: null }], age: null, city: null, interest: null },
+    audienceSnapshots: [],
   })
 }
 

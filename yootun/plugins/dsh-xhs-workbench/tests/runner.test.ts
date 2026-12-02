@@ -83,6 +83,7 @@ function collectOf(data: Partial<CollectedAccountData> = {}): NonNullable<Runner
     fansDaily: [{ day: '2026-11-28', fans_count: 72 }],
     fansSummary: { fanCount: 72, rise: 17, loss: 2 },
     fansProfile: { gender: [{ title: '男性', value: 18, color: null }], age: null, city: null, interest: null },
+    audienceSnapshots: [],
     ...data,
   })
 }
@@ -531,6 +532,70 @@ test('详情阶段 SESSION_EXPIRED 停止：照常入库 + 失效标记上报 ex
     const expiredAt = names.indexOf('workbench_xhs_session_status_report')
     const finishAt = names.indexOf('workbench_xhs_collect_run_finish')
     assert.ok(finishAt >= 0 && expiredAt > finishAt, 'expired 上报在入库结算之后')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+// --- 账号级观众快照（1201 单 C2：daily 载荷、快照留档、result 投影计数） ---
+
+/** 一条 seven 窗口观众快照（与 parse 契约同形）。 */
+const audienceSnapshotSeven = {
+  window: 'seven' as const,
+  windowBeginDay: '2026-11-23',
+  windowEndDay: '2026-11-29',
+  viewSource: [{ sourceType: 1, title: '首页推荐', valuePct: 92, color: '#FF2442' }],
+  viewPeriods: [{ startHour: 0, endHour: 1, viewCount: 338 }],
+}
+
+test('audienceSnapshots：采集成果随 ingest_daily 投递、快照 v2 留档、dailyAccepted 取服务端 audienceSnapshotsWritten', async () => {
+  const root = await readyRoot()
+  const { workbench, calls } = scriptWorkbench((name, args) => {
+    if (name === 'workbench_xhs_collect_ingest_daily') {
+      return { run: { run_id: 'run-x' }, accountMetricsAccepted: 1, fansDailyAccepted: 1, fansProfileWritten: true, audienceSnapshotsWritten: 1 }
+    }
+    return successIngest(name, args)
+  })
+  try {
+    const result = await runCollect(runnerDeps(root, workbench, {
+      collectFn: collectOf({ audienceSnapshots: [audienceSnapshotSeven] }),
+    }), { accountId: 'acc-1', root })
+    assert.equal(result.status, 'ready')
+    const daily = calls.find(call => call.name === 'workbench_xhs_collect_ingest_daily')
+    assert.ok(daily !== undefined)
+    assert.deepEqual(daily.args.audienceSnapshots, [audienceSnapshotSeven])
+    assert.equal(result.dailyAccepted?.audienceSnapshots, 1, '取服务端 audienceSnapshotsWritten')
+    // 快照 v2 留档（非空才落键）。
+    const dataDir = join(root, 'data', 'acc-1')
+    const entries = await (await import('node:fs/promises')).readdir(dataDir)
+    const snapshot = JSON.parse(await readFile(join(dataDir, entries[0] ?? ''), 'utf8')) as { audienceSnapshots?: unknown }
+    assert.deepEqual(snapshot.audienceSnapshots, [audienceSnapshotSeven])
+    // collect.status 的 result 投影透传计数。
+    const projected = projectResult(result) as { dailyAccepted?: { audienceSnapshots?: number } }
+    assert.equal(projected.dailyAccepted?.audienceSnapshots, 1)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('audienceSnapshots：采集成果为空 → daily 不带该键、快照省键、投影缺省 0', async () => {
+  const root = await readyRoot()
+  const { workbench, calls } = scriptWorkbench(successIngest)
+  try {
+    const result = await runCollect(runnerDeps(root, workbench, {
+      collectFn: collectOf({ audienceSnapshots: [] }),
+    }), { accountId: 'acc-1', root })
+    assert.equal(result.status, 'ready')
+    const daily = calls.find(call => call.name === 'workbench_xhs_collect_ingest_daily')
+    assert.ok(daily !== undefined)
+    assert.equal('audienceSnapshots' in daily.args, false, '空快照不携带该键')
+    const dataDir = join(root, 'data', 'acc-1')
+    const entries = await (await import('node:fs/promises')).readdir(dataDir)
+    const snapshot = JSON.parse(await readFile(join(dataDir, entries[0] ?? ''), 'utf8')) as { audienceSnapshots?: unknown }
+    assert.equal('audienceSnapshots' in snapshot, false, '快照空数组省键')
+    // projectResult 缺省投影补零（collect.status 在早退路径也形状完整）。
+    const projected = projectResult({ status: 'ready' }) as { dailyAccepted?: Record<string, number> }
+    assert.deepEqual(projected.dailyAccepted, { accountMetrics: 0, fansDaily: 0, fansProfile: 0, audienceSnapshots: 0 })
   } finally {
     await rm(root, { recursive: true, force: true })
   }

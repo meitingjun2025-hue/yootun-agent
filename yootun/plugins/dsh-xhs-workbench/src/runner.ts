@@ -60,6 +60,8 @@ export interface RunnerDeps {
     maxPages?: number | undefined
     onProgress?: ((info: { phase: string; detail?: Record<string, unknown> }) => void) | null
     signal?: AbortSignal | undefined
+    /** 段落缺口日志接缝（观看来源/时段接口失败记 warn；透传 deps.logger）。 */
+    logger?: { warn(message: string): void } | undefined
   }) => Promise<CollectedAccountData>) | undefined
   /** 逐篇详情采集接缝（缺省 collectWorkDetailsOn；测试注入固定成果/抛错）。 */
   collectDetailsFn?: ((page: XhsPage, noteIds: string[], options: {
@@ -225,7 +227,7 @@ export interface CollectResult {
   }
   /** 详情阶段停止原因（1201：CAPTCHA_DETECTED / SESSION_EXPIRED 等；null = 完整跑完）。 */
   detailStopReason?: string | null
-  dailyAccepted?: { accountMetrics: number; fansDaily: number; fansProfile: number }
+  dailyAccepted?: { accountMetrics: number; fansDaily: number; fansProfile: number; audienceSnapshots: number }
   remoteSync?: 'ok' | 'failed' | 'skipped'
   /** 快照 v2 落盘路径（仅成功路径携带；响应投影不含本地路径，白名单字段）。 */
   snapshotPath?: string
@@ -405,6 +407,7 @@ export async function runCollect(deps: RunnerDeps, options: RunOptions): Promise
         maxPages: options.maxPages ?? deps.maxPages ?? DEFAULT_MAX_PAGES,
         onProgress: info => emit({ phase: info.phase, ...(info.detail ?? {}) }),
         signal,
+        logger: deps.logger,
       })
     } catch (error) {
       if (error instanceof SessionExpiredError) {
@@ -474,6 +477,7 @@ export async function runCollect(deps: RunnerDeps, options: RunOptions): Promise
           accountMetrics: collected.accountMetrics,
           fansDaily: collected.fansDaily,
           ...(collected.fansProfile !== null ? { fansProfile: collected.fansProfile } : {}),
+          ...(collected.audienceSnapshots.length > 0 ? { audienceSnapshots: collected.audienceSnapshots } : {}),
         },
         newAttempt: options.newAttempt ?? true,
         onProgress: emit,
@@ -506,7 +510,7 @@ export async function runCollect(deps: RunnerDeps, options: RunOptions): Promise
       okReport = await reportSessionOk(deps, accountId, { profile: probe.profile, onProgress: emit, signal })
     }
 
-    // 7) 落快照 v2（works/日度/画像留档；回写最近采集时间与粉丝总数）。
+    // 7) 落快照 v2（works/日度/画像/观众快照留档；回写最近采集时间与粉丝总数）。
     const capturedAt = new Date().toISOString()
     const snapshotPath = await saveSnapshot(accountId, {
       schemaVersion: 2,
@@ -518,6 +522,7 @@ export async function runCollect(deps: RunnerDeps, options: RunOptions): Promise
       accountMetrics: collected.accountMetrics,
       fansDaily: collected.fansDaily,
       fansProfile: collected.fansProfile,
+      ...(collected.audienceSnapshots.length > 0 ? { audienceSnapshots: collected.audienceSnapshots } : {}),
       ...(collected.truncated ? { truncated: true as const } : {}),
     }, root)
     await updateAccount(accountId, {
@@ -722,7 +727,7 @@ export function projectResult(result: CollectResult): Record<string, unknown> {
       detailFailedWorkIds: result.ingest?.detailFailedWorkIds ?? [],
     },
     detailStopReason: result.detailStopReason ?? null,
-    dailyAccepted: result.dailyAccepted ?? { accountMetrics: 0, fansDaily: 0, fansProfile: 0 },
+    dailyAccepted: result.dailyAccepted ?? { accountMetrics: 0, fansDaily: 0, fansProfile: 0, audienceSnapshots: 0 },
     remoteSync: result.remoteSync ?? null,
   }
 }

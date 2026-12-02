@@ -7,7 +7,7 @@
 做：
 
 - **C1（tools.dofe.ai）**：账号级「观看来源」与「观看时段」快照入库与读取。新表 `xhs_operation_account_audience`（`(account_id, day, window)` 唯一，`window` 为 `seven` / `thirty`，迁移 0096）；`collect_ingest_daily` 新增可选段 `audienceSnapshots[]`（每窗口一项：`window`、`windowBeginDay`、`windowEndDay`、`viewSource[]{sourceType,title,valuePct,color}`、`viewPeriods[]{startHour,endHour,viewCount}`，同日同窗口覆盖为最新）；`account_overview` 下钻响应新增 `audience{seven,thirty}` 与 `availability.audience_snapshot`，独立降级。
-- **C2（yootun-agent 设备端）**：账号级采集阶段在 `account/base`、粉丝两接口之后追加两个签名请求 `datacenter/audience/source/account` 与 `datacenter/audience/view/periods`，解析 `seven` / `thirty` 两窗口及四个窗口时间戳（毫秒 → Asia/Shanghai 日），随 `ingest_daily` 投递；请求间隔与验证码检查同既有账号级请求；任一接口失败只记段落缺口、不阻断采集与入库（与粉丝画像同口径）。
+- **C2（yootun-agent 设备端）**：账号级采集阶段在 `account/base`、粉丝两接口之后追加两个签名请求 `datacenter/audience/source/account` 与 `datacenter/audience/view/periods`，解析 `seven` / `thirty` 两窗口及四个窗口时间戳（毫秒 → Asia/Shanghai 日），随 `ingest_daily` 投递；请求间隔与验证码检查同既有账号级请求（背靠背，无额外间隔）；任一接口失败只记段落缺口、不阻断采集与入库（与粉丝画像同口径；CAPTCHA / SESSION_EXPIRED 除外——按既有账号级请求口径传播）；两段全缺或窗口时间戳不齐的窗口不投递（服务端契约窗口日期必填且单项两段不能同空）。
 - **C3（yootun-agent Host + 页面）**：
   - `overview.accounts` 投影与 `schema.ts` 读取器补两处服务端已返回但客户端未消费的数据：下钻 `metrics.trendDaily` 的按天指标行（现只读 `fans_count`）、`audience` 段。
   - 趋势图：`SegmentedControl`「观看 / 粉丝」，默认观看；观看为 `view_count` 按天，粉丝沿用现有粉丝趋势；`LineTrendChart` 的刻度与单点处理沿用抖音 / 视频号所用的 kit 行为（日期多时只显示固定几个刻度、单点锚在末日），不改 kit。
@@ -26,7 +26,7 @@
 | 仓 | 位置 | 改动 | 必改 |
 |---|---|---|---|
 | tools.dofe.ai | `alembic/versions/20261202_0096_xhs_operation_account_audience.py`、`models/entities.py`、`services/xhs_operation/collect_schemas.py`、`collect_ingest.py`、`collect_overview.py`、`docs/1116/yootun-mcp.md`、目录快照 | C1 | 是 |
-| yootun-agent | `plugins/dsh-xhs-workbench/src/collector.ts`、`parse.ts`、`ingest.ts`、`runner.ts`、契约样本 | C2 | 是 |
+| yootun-agent | `plugins/dsh-xhs-workbench/src/collector.ts`、`parse.ts`、`ingest.ts`、`runner.ts`、`state.ts`（快照 v2 留档）、契约样本 | C2 | 是 |
 | yootun-agent | `src/handlers.ts`、`client/schema.ts`、`client/OverviewPage.tsx`、共享画像卡模块、`client/locales.ts`、`workbench.module.css`、`tests/client/*` | C3 | 是 |
 | docker-helm.dofe.ai | — | 不改（`ingest_daily` / `account_overview` 均为既有工具） | — |
 

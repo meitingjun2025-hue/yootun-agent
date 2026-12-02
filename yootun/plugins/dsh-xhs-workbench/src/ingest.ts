@@ -15,7 +15,7 @@ import {
   ingestDetailBatchIdempotencyKey, listMetaIdempotencyKey, runFinishIdempotencyKey, runStartIdempotencyKey,
 } from './idempotency.ts'
 import { safeCode } from './errors.ts'
-import { resolveClientStatus } from './parse.ts'
+import { resolveClientStatus, type AccountAudienceSnapshot } from './parse.ts'
 
 /** 批次大小与档位（服务端 schema 上限）。 */
 export const BATCH_SIZE = 50
@@ -76,11 +76,13 @@ function payloadOf(outcome: { structuredContent: unknown }): Record<string, unkn
     : {}
 }
 
-/** ingest_daily 三段载荷（accountMetrics/fansDaily 行 + 可选 fansProfile）。 */
+/** ingest_daily 载荷（accountMetrics/fansDaily 行 + 可选 fansProfile / audienceSnapshots）。 */
 export interface DailyPayload {
   accountMetrics: Record<string, unknown>[]
   fansDaily: Record<string, unknown>[]
   fansProfile?: unknown
+  /** 账号级观看来源/时段快照（1201 单 C2；非空才随工具参数携带）。 */
+  audienceSnapshots?: AccountAudienceSnapshot[]
 }
 
 /** 单篇详情入库载荷（camelCase 直投 `ingest_detail_batch`；collector.WorkDetailPayload 的结构子集）。 */
@@ -88,11 +90,12 @@ export interface IngestDetailItem extends Record<string, unknown> {
   workId: string
 }
 
-/** ingest_daily 结果（三段计数投影；fansProfileWritten 投影 0/1）。 */
+/** ingest_daily 结果（四段计数投影；fansProfileWritten 投影 0/1，audienceSnapshotsWritten 缺失记 0）。 */
 export interface DailyAccepted {
   accountMetrics: number
   fansDaily: number
   fansProfile: number
+  audienceSnapshots: number
 }
 
 /** ingest 客户端（run 级状态机 + 重试 + 事件）。 */
@@ -345,8 +348,9 @@ export function createIngestClient(options: {
     async ingestDaily(daily) {
       if (runId === null) throw new Error('run_not_started')
       const hasProfile = daily.fansProfile !== undefined && daily.fansProfile !== null && typeof daily.fansProfile === 'object'
-      if (daily.accountMetrics.length === 0 && daily.fansDaily.length === 0 && !hasProfile) {
-        return { replayed: false, accepted: { accountMetrics: 0, fansDaily: 0, fansProfile: 0 } }
+      const snapshots = Array.isArray(daily.audienceSnapshots) ? daily.audienceSnapshots : []
+      if (daily.accountMetrics.length === 0 && daily.fansDaily.length === 0 && !hasProfile && snapshots.length === 0) {
+        return { replayed: false, accepted: { accountMetrics: 0, fansDaily: 0, fansProfile: 0, audienceSnapshots: 0 } }
       }
       const args: Record<string, unknown> = {
         runId,
@@ -355,14 +359,18 @@ export function createIngestClient(options: {
         fansDaily: daily.fansDaily,
         idempotencyKey: ingestDailyIdempotencyKey(runId),
       }
-      // fansProfile 仅对象时携带。
+      // fansProfile 仅对象时携带；audienceSnapshots 仅非空时携带（undefined
+      // 属性会被宿主整调用拒绝）。
       if (hasProfile) args.fansProfile = daily.fansProfile
+      if (snapshots.length > 0) args.audienceSnapshots = snapshots
       const outcome = await withRetry(() => options.workbench.callTool('workbench_xhs_collect_ingest_daily', args, signal))
       const payload = payloadOf(outcome)
       const accepted: DailyAccepted = {
         accountMetrics: Number.isFinite(Number(payload.accountMetricsAccepted)) ? Number(payload.accountMetricsAccepted) : daily.accountMetrics.length,
         fansDaily: Number.isFinite(Number(payload.fansDailyAccepted)) ? Number(payload.fansDailyAccepted) : daily.fansDaily.length,
         fansProfile: payload.fansProfileWritten === true ? 1 : 0,
+        // 服务端出参缺失记 0（快照段是本轮新增，旧应答不带该字段）。
+        audienceSnapshots: Number.isFinite(Number(payload.audienceSnapshotsWritten)) ? Number(payload.audienceSnapshotsWritten) : 0,
       }
       emit({ phase: 'daily_ingested', dailyAccepted: accepted })
       return { replayed: payload.replayed === true, accepted }
@@ -438,7 +446,7 @@ export async function ingestCollectedWorks(deps: IngestDeps): Promise<IngestOutc
   } catch (error) {
     // list_meta 失败不得进入结算（服务端 RUN_LIST_META_REQUIRED 会拒绝）。
     emitSafe(deps.onProgress, { phase: 'list_meta_failed', error: safeCode(error) })
-    return { runId: started.runId, ingest: null, detailIngest: null, detailFailures: [], finish: null, dailyAccepted: { accountMetrics: 0, fansDaily: 0, fansProfile: 0 }, error: 'list_meta_failed' }
+    return { runId: started.runId, ingest: null, detailIngest: null, detailFailures: [], finish: null, dailyAccepted: { accountMetrics: 0, fansDaily: 0, fansProfile: 0, audienceSnapshots: 0 }, error: 'list_meta_failed' }
   }
   const ingest = deps.works.length > 0
     ? await client.ingestAll(deps.works, { observedCount: deps.expectedWorkCount })
@@ -450,9 +458,11 @@ export async function ingestCollectedWorks(deps: IngestDeps): Promise<IngestOutc
   if (details.length > 0) {
     detailIngest = await client.ingestDetailAll(details)
   }
-  let dailyAccepted: DailyAccepted = { accountMetrics: 0, fansDaily: 0, fansProfile: 0 }
+  let dailyAccepted: DailyAccepted = { accountMetrics: 0, fansDaily: 0, fansProfile: 0, audienceSnapshots: 0 }
+  const dailySnapshots = Array.isArray(deps.daily.audienceSnapshots) ? deps.daily.audienceSnapshots : []
   const hasDaily = deps.daily.accountMetrics.length > 0 || deps.daily.fansDaily.length > 0
     || (deps.daily.fansProfile !== undefined && deps.daily.fansProfile !== null && typeof deps.daily.fansProfile === 'object')
+    || dailySnapshots.length > 0
   if (hasDaily) {
     try {
       const outcome = await client.ingestDaily(deps.daily)

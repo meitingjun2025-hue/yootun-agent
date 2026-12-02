@@ -11,9 +11,9 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
   ANALYZE_PAGE_SIZE, NOTE_TYPE_MAP, ParseCollectError, WORK_PUBLISH_SINCE_ISO, WORK_PUBLISH_SINCE_MS,
-  filterInRange, mapAnalyzeWork, parseAccountBase, parseAnalyzeListPage, parseAudienceSource,
-  parseAudienceSourceDetail, parseFansOverall, parseFansPortrait, parseNoteBase, parseUserInfo,
-  resolveClientStatus, shanghaiDayEndMs,
+  filterInRange, mapAnalyzeWork, parseAccountAudienceSource, parseAccountBase, parseAccountViewPeriods,
+  parseAnalyzeListPage, parseAudienceSource, parseAudienceSourceDetail, parseFansOverall, parseFansPortrait,
+  parseNoteBase, parseUserInfo, resolveClientStatus, shanghaiDayEndMs,
 } from '../src/parse.ts'
 
 const FIXTURE_DIR = join(fileURLToPath(new URL('.', import.meta.url)), 'fixtures', 'creator-api')
@@ -341,4 +341,100 @@ test('shanghaiDayEndMs：采集日 23:59:59.999（Asia/Shanghai 日界）', () =
   // UTC 2026-12-01 20:00 = 上海 12-02 04:00 → 日界跟随上海日期。
   const utcNight = Date.parse('2026-12-01T20:00:00Z')
   assert.equal(shanghaiDayEndMs(() => utcNight), Date.parse('2026-12-02T15:59:59.999Z'))
+})
+
+// ---- 1201 单 C2：账号级观众快照（source/account + view/periods 两接口）----
+
+test('parseAccountAudienceSource：01 样本两窗口切片与窗口日期（毫秒 → 上海语义日）', async () => {
+  const raw = await sampleResponse('01-click-账号概览', 'GET-api-galaxy-v2-creator-datacenter-audience-source-account-0.sample.json')
+  const result = parseAccountAudienceSource(raw)
+  assert.deepEqual(result.seven, [
+    { sourceType: 1, title: '首页推荐', valuePct: 92, color: '#FF2442' },
+    { sourceType: 2, title: '搜索', valuePct: 3, color: '#FF5068' },
+    { sourceType: 99, title: '其他来源', valuePct: 5, color: '#FF7C8E' },
+  ])
+  assert.deepEqual(result.thirty.map(item => item.valuePct), [91, 4, 5])
+  assert.equal(result.sevenBeginDay, '2026-11-23')
+  assert.equal(result.sevenEndDay, '2026-11-29')
+  assert.equal(result.thirtyBeginDay, '2026-10-31')
+  assert.equal(result.thirtyEndDay, '2026-11-29')
+})
+
+test('parseAccountAudienceSource：value 越界/非数值、title 缺失、source_type 负数的行丢弃；color 超长置 null', () => {
+  const result = parseAccountAudienceSource({ success: true, code: 0, data: {
+    seven: [
+      { source_type: 1, title: 'a', value: 92, color: '#FF2442' },
+      { source_type: 2, title: 'b', value: 150 },
+      { source_type: 3, title: 'c', value: -1 },
+      { source_type: 4, title: 'd', value: 'x' },
+      { source_type: 5, value: 10 },
+      { source_type: -1, title: 'e', value: 10 },
+      { source_type: 6, title: 'f', value: 7, color: 'x'.repeat(17) },
+    ],
+  } })
+  assert.deepEqual(result.seven, [
+    { sourceType: 1, title: 'a', valuePct: 92, color: '#FF2442' },
+    { sourceType: 6, title: 'f', valuePct: 7, color: null },
+  ])
+})
+
+test('parseAccountAudienceSource：data 非对象 → COLLECT_FAILED；窗口时间戳缺失为 null；列表缺失宽容为空', () => {
+  assert.throws(() => parseAccountAudienceSource({ success: true, code: 0, data: 'nope' }), (error: unknown) =>
+    error instanceof ParseCollectError && error.code === 'COLLECT_FAILED')
+  assert.throws(() => parseAccountAudienceSource({ success: true, code: 0 }), (error: unknown) =>
+    error instanceof ParseCollectError && error.code === 'COLLECT_FAILED')
+  const result = parseAccountAudienceSource({ success: true, code: 0, data: {} })
+  assert.deepEqual(result.seven, [])
+  assert.deepEqual(result.thirty, [])
+  assert.equal(result.sevenBeginDay, null)
+  assert.equal(result.sevenEndDay, null)
+  assert.equal(result.thirtyBeginDay, null)
+  assert.equal(result.thirtyEndDay, null)
+})
+
+test('parseAccountAudienceSource：超 32 项截断（服务端 ingest_daily schema 上限）', () => {
+  const rows = Array.from({ length: 40 }, (_, index) => ({ source_type: index + 1, title: `s${String(index)}`, value: 1 }))
+  const result = parseAccountAudienceSource({ success: true, code: 0, data: { seven: rows } })
+  assert.equal(result.seven.length, 32)
+})
+
+test('parseAccountViewPeriods：01 样本两窗口各 24 项 + 窗口日期', async () => {
+  const raw = await sampleResponse('01-click-账号概览', 'GET-api-galaxy-v2-creator-datacenter-audience-view-periods-0.sample.json')
+  const result = parseAccountViewPeriods(raw)
+  assert.equal(result.seven.length, 24)
+  assert.equal(result.thirty.length, 24)
+  assert.deepEqual(result.seven[0], { startHour: 0, endHour: 1, viewCount: 338 })
+  assert.deepEqual(result.thirty[0], { startHour: 0, endHour: 1, viewCount: 982 })
+  assert.deepEqual(result.seven.at(-1), { startHour: 23, endHour: 24, viewCount: 728 })
+  assert.equal(result.sevenBeginDay, '2026-11-23')
+  assert.equal(result.thirtyBeginDay, '2026-10-31')
+})
+
+test('parseAccountViewPeriods：start/end/count 越界行丢弃；超 24 项截断', () => {
+  const rows = [
+    { start_point: 0, end_point: 1, count: 10 },
+    { start_point: 24, end_point: 25, count: 10 },
+    { start_point: -1, end_point: 1, count: 10 },
+    { start_point: 1, end_point: 0, count: 10 },
+    { start_point: 1, end_point: 25, count: 10 },
+    { start_point: 2, end_point: 3, count: -5 },
+    { start_point: 3, end_point: 4 },
+    { start_point: 4, end_point: 5, count: 20 },
+  ]
+  const result = parseAccountViewPeriods({ success: true, code: 0, data: { seven: rows } })
+  assert.deepEqual(result.seven, [
+    { startHour: 0, endHour: 1, viewCount: 10 },
+    { startHour: 4, endHour: 5, viewCount: 20 },
+  ])
+  assert.deepEqual(result.thirty, [])
+  const overflow = parseAccountViewPeriods({
+    success: true, code: 0,
+    data: { seven: Array.from({ length: 30 }, (_, index) => ({ start_point: index, end_point: index + 1, count: 1 })) },
+  })
+  assert.equal(overflow.seven.length, 24)
+})
+
+test('parseAccountViewPeriods：data 非对象 → COLLECT_FAILED', () => {
+  assert.throws(() => parseAccountViewPeriods({ success: true, code: 0, data: 3 }), (error: unknown) =>
+    error instanceof ParseCollectError && error.code === 'COLLECT_FAILED')
 })

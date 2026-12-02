@@ -121,7 +121,7 @@ test('dispose：预算耗尽且 ingest 挂起不响应 abort → running 记录�
     collectFn: async () => ({
       works: [{ work_id: 'w-hang', publish_time: '2026-06-15T00:00:00.000Z' }],
       total: 1, pagesDone: 1, truncated: false, outOfRangeCount: 0, missingPublishTimeCount: 0,
-      accountMetrics: [], fansDaily: [], fansSummary: null, fansProfile: null,
+      accountMetrics: [], fansDaily: [], fansSummary: null, fansProfile: null, audienceSnapshots: [],
     }),
     // 详情阶段空成果（1201 后详情在 run 之前）：本用例模拟 ingest_batch 挂起，
     // 详情不能先被 abort 受理截断时序。
@@ -195,7 +195,7 @@ test('dispose：扫描码成功与 abort 竞态——清理不误删正式账号
 const batchCollectFn: NonNullable<import('../src/runner.ts').RunnerDeps['collectFn']> = async () => ({
   works: [{ work_id: 'w1', title: '一', url: 'https://www.xiaohongshu.com/explore/w1', publish_time: '2026-06-15T00:00:00.000Z', imp_count: 10, view_count: 5 }],
   total: 1, pagesDone: 1, truncated: false, outOfRangeCount: 0, missingPublishTimeCount: 0,
-  accountMetrics: [], fansDaily: [], fansSummary: null, fansProfile: null,
+  accountMetrics: [], fansDaily: [], fansSummary: null, fansProfile: null, audienceSnapshots: [],
 })
 
 /** 批量测试 deps（零等待错峰；探测 / 采集接缝 / Workbench face 可注入）。 */

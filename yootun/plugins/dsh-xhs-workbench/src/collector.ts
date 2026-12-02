@@ -16,10 +16,11 @@
 import { DEFAULT_BROWSER_CLOSE_TIMEOUT_MS, DEFAULT_LAUNCH_TIMEOUT_MS, browserCloseTimeoutMessage, closeContext, launchChrome, launchWithTimeout, type ChromeFactory } from './chrome.ts'
 import { safeCode } from './errors.ts'
 import {
-  ANALYZE_PAGE_SIZE, filterInRange, mapAnalyzeWork, parseAccountBase, parseAnalyzeListPage, parseAudienceSource,
-  parseAudienceSourceDetail, parseFansOverall, parseFansPortrait, parseNoteBase, requireBusinessOk, ParseCollectError,
-  shanghaiDayEndMs, WORK_PUBLISH_SINCE_MS,
-  type AccountMetricDailyRow, type AudienceSourceItem, type FansDailyRow, type FansPortraitItem, type FansProfilePayload,
+  ANALYZE_PAGE_SIZE, filterInRange, mapAnalyzeWork, parseAccountAudienceSource, parseAccountBase, parseAccountViewPeriods,
+  parseAnalyzeListPage, parseAudienceSource, parseAudienceSourceDetail, parseFansOverall, parseFansPortrait, parseNoteBase,
+  requireBusinessOk, ParseCollectError, shanghaiDayEndMs, WORK_PUBLISH_SINCE_MS,
+  type AccountAudienceSnapshot, type AccountAudienceSourceResult, type AccountMetricDailyRow,
+  type AccountViewPeriodsResult, type AudienceSourceItem, type FansDailyRow, type FansPortraitItem, type FansProfilePayload,
   type NoteFans, type NoteKpi, type ViewDailyPoint,
 } from './parse.ts'
 import { detectCaptcha, type XhsBrowserContext, type XhsPage, type BrowserCloseBudget } from './session.ts'
@@ -44,6 +45,10 @@ export const ACCOUNT_BASE_PATH = '/api/galaxy/v2/creator/datacenter/account/base
 export const FANS_OVERALL_PATH = '/api/galaxy/creator/data/fans/overall_new'
 /** 粉丝画像（性别 / 年龄 / 城市 / 兴趣）。 */
 export const FANS_PORTRAIT_PATH = '/api/galaxy/creator/data/fans_portrait_new'
+/** 账号级观看来源（seven / thirty 两窗口占比；1201 单 C2）。 */
+export const ACCOUNT_AUDIENCE_SOURCE_PATH = '/api/galaxy/v2/creator/datacenter/audience/source/account'
+/** 账号级观看时段（24 小时分布，只采只存；1201 单 C2）。 */
+export const ACCOUNT_VIEW_PERIODS_PATH = '/api/galaxy/v2/creator/datacenter/audience/view/periods'
 
 /** 单次采集页数上限（触达且还有下一页时 truncated 置位，绝不静默截断）。 */
 export const DEFAULT_MAX_PAGES = 30
@@ -520,7 +525,53 @@ export async function collectFansPortraitOn(page: XhsPage): Promise<FansProfileP
   return parseFansPortrait(raw)
 }
 
-/** 数据中心采集的汇总结果（works 已范围过滤；日度与画像为载荷投影）。 */
+/** 账号级观看来源采集（1201 单 C2；两窗口切片 + 窗口日期）。 */
+export async function collectAccountAudienceSourceOn(page: XhsPage): Promise<AccountAudienceSourceResult> {
+  return parseAccountAudienceSource(await signedFetchJson(page, ACCOUNT_AUDIENCE_SOURCE_PATH))
+}
+
+/** 账号级观看时段采集（1201 单 C2；两窗口 24 小时分布 + 窗口日期）。 */
+export async function collectAccountViewPeriodsOn(page: XhsPage): Promise<AccountViewPeriodsResult> {
+  return parseAccountViewPeriods(await signedFetchJson(page, ACCOUNT_VIEW_PERIODS_PATH))
+}
+
+/**
+ * 两接口结果 → `audienceSnapshots`（每窗口一项）：窗口日期取来源接口的
+ * `*_begin_time` / `*_end_time`，缺失退时段接口的同名字段；窗口日期不齐（服
+ * 务端契约必填）或该窗口两段都空（服务端契约禁止同空）的窗口不出现在数组里。
+ */
+export function buildAudienceSnapshots(source: AccountAudienceSourceResult, periods: AccountViewPeriodsResult): AccountAudienceSnapshot[] {
+  const snapshots: AccountAudienceSnapshot[] = []
+  for (const entry of [
+    {
+      window: 'seven' as const,
+      slices: source.seven,
+      points: periods.seven,
+      beginDay: source.sevenBeginDay ?? periods.sevenBeginDay,
+      endDay: source.sevenEndDay ?? periods.sevenEndDay,
+    },
+    {
+      window: 'thirty' as const,
+      slices: source.thirty,
+      points: periods.thirty,
+      beginDay: source.thirtyBeginDay ?? periods.thirtyBeginDay,
+      endDay: source.thirtyEndDay ?? periods.thirtyEndDay,
+    },
+  ]) {
+    if (entry.beginDay === null || entry.endDay === null) continue
+    if (entry.slices.length === 0 && entry.points.length === 0) continue
+    snapshots.push({
+      window: entry.window,
+      windowBeginDay: entry.beginDay,
+      windowEndDay: entry.endDay,
+      viewSource: entry.slices,
+      viewPeriods: entry.points,
+    })
+  }
+  return snapshots
+}
+
+/** 数据中心采集的汇总结果（works 已范围过滤；日度、画像与观众快照为载荷投影）。 */
 export interface CollectedAccountData {
   works: Array<{ work_id: string } & Record<string, unknown>>
   total: number | null
@@ -532,18 +583,26 @@ export interface CollectedAccountData {
   fansDaily: FansDailyRow[]
   fansSummary: { fanCount: number | null; rise: number | null; loss: number | null } | null
   fansProfile: FansProfilePayload | null
+  /** 账号级观看来源/时段快照（1201 单 C2；窗口全缺为空数组）。 */
+  audienceSnapshots: AccountAudienceSnapshot[]
 }
 
 /**
  * 已打开页面上的数据中心采集（顺序：作品列表 → 账号日度 → 粉丝日度 → 粉丝
- * 画像）。作品列表会话失效时抛 {@linkcode SessionExpiredError}（部分成果带出）；
- * 三个日度/画像接口失败直接抛（无部分成果语义）。
+ * 画像 → 观看来源 → 观看时段；后四者背靠背，同既有账号级请求口径）。作品列表
+ * 会话失效时抛 {@linkcode SessionExpiredError}（部分成果带出）；三个日度/画像
+ * 接口失败直接抛（无部分成果语义）。观看来源/时段接口：CAPTCHA_DETECTED /
+ * SESSION_EXPIRED 与既有账号级请求同口径传播；其余 CollectError 只记段落缺口
+ * （该接口段为空 + logger warn），不阻断采集——两段都空或窗口日期不齐的窗口
+ * 不进 `audienceSnapshots`。
  * @param page - the creator-center page（签名函数已就绪）.
- * @param options - 列表翻页选项 + 进度回调.
+ * @param options - 列表翻页选项 + 进度回调 + 段落缺口日志接缝.
  * @returns the collected data.
  */
 export async function collectAccountDataOn(page: XhsPage, options: Omit<AnalyzeCollectOptions, 'onProgress'> & {
   onProgress?: ((info: { phase: string; detail?: Record<string, unknown> }) => void) | null
+  /** 段落缺口的 Host 日志接缝（观看来源/时段接口失败记 warn；缺省静默）。 */
+  logger?: { warn(message: string): void } | undefined
 } = {}): Promise<CollectedAccountData> {
   const emit = options.onProgress ?? null
   emit?.({ phase: 'list' })
@@ -568,6 +627,26 @@ export async function collectAccountDataOn(page: XhsPage, options: Omit<AnalyzeC
     if (!(error instanceof CollectError)) throw error
     emit?.({ phase: 'fans_profile_failed', detail: { reason: error.code } })
   }
+  // 观看来源/时段（1201 单 C2）：风控类错误传播（不对验证码/失效会话继续硬
+  // 采），其余 CollectError 记段落缺口继续（与粉丝画像同口径的独立降级）。
+  let audienceSource: AccountAudienceSourceResult = { seven: [], thirty: [], sevenBeginDay: null, sevenEndDay: null, thirtyBeginDay: null, thirtyEndDay: null }
+  try {
+    audienceSource = await collectAccountAudienceSourceOn(page)
+  } catch (error) {
+    if (!(error instanceof CollectError) || error.code === 'CAPTCHA_DETECTED' || error.code === 'SESSION_EXPIRED') throw error
+    options.logger?.warn(`xhs account audience source fetch failed: ${error.code}`)
+    emit?.({ phase: 'audience_source_failed', detail: { reason: error.code } })
+  }
+  let audiencePeriods: AccountViewPeriodsResult = { seven: [], thirty: [], sevenBeginDay: null, sevenEndDay: null, thirtyBeginDay: null, thirtyEndDay: null }
+  try {
+    audiencePeriods = await collectAccountViewPeriodsOn(page)
+  } catch (error) {
+    if (!(error instanceof CollectError) || error.code === 'CAPTCHA_DETECTED' || error.code === 'SESSION_EXPIRED') throw error
+    options.logger?.warn(`xhs account audience view periods fetch failed: ${error.code}`)
+    emit?.({ phase: 'audience_periods_failed', detail: { reason: error.code } })
+  }
+  const audienceSnapshots = buildAudienceSnapshots(audienceSource, audiencePeriods)
+  emit?.({ phase: 'audience_done', detail: { audienceSnapshots: audienceSnapshots.length } })
   return {
     works: list.works,
     total: list.total,
@@ -579,6 +658,7 @@ export async function collectAccountDataOn(page: XhsPage, options: Omit<AnalyzeC
     fansDaily: fansOverall.daily,
     fansSummary: fansOverall.summary,
     fansProfile,
+    audienceSnapshots,
   }
 }
 
@@ -592,9 +672,10 @@ export interface CollectAccountDataResult {
 
 /**
  * 数据中心采集无头入口（与 collectNotes 同骨架）：无头复用该账号持久 Profile →
- * 打开笔记管理页（签名 JS 加载）→ 会话/验证码判定 → 签名等待 → 数据中心四接口
- * 采集 → 落快照 v2（notes 恒空数组）→ 回写最近采集时间与粉丝总数。Profile 互斥
- * 由调用方持有；Chrome 启动受 `launchTimeoutMs` 预算。
+ * 打开笔记管理页（签名 JS 加载）→ 会话/验证码判定 → 签名等待 → 数据中心采集
+ * （列表 + 日度 + 画像 + 观众快照）→ 落快照 v2（notes 恒空数组）→ 回写最近
+ * 采集时间与粉丝总数。Profile 互斥由调用方持有；Chrome 启动受 `launchTimeoutMs`
+ * 预算。
  * @param options - accountId/root/chrome factory/翻页选项/进度/signal/预算。
  * @returns the collection result（含快照路径）。
  * @throws {CollectError} 采集链路上的稳定失败。
@@ -662,6 +743,7 @@ export async function collectAccountData(options: {
       accountMetrics: data.accountMetrics,
       fansDaily: data.fansDaily,
       fansProfile: data.fansProfile,
+      ...(data.audienceSnapshots.length > 0 ? { audienceSnapshots: data.audienceSnapshots } : {}),
       ...(data.truncated ? { truncated: true as const } : {}),
     }
     const snapshotPath = await saveSnapshot(accountId, snapshot, root)

@@ -551,3 +551,188 @@ test('collectWorkDetailsOn：篇间验证码 → 剩余篇目（含未开始篇�
   assert.deepEqual(result.details.map(detail => detail.workId), ['n1'])
   assert.deepEqual(result.failures, [{ workId: 'n2', error: 'CAPTCHA_DETECTED' }])
 })
+
+// --- 1201 单 C2：账号级观看来源/时段采集（collectAccountDataOn 六接口尾部） ---
+
+/** 账号级采集的样本业务体（来源接口：两窗口切片 + 窗口时间戳）。 */
+function accountSourceJson(): string {
+  return JSON.stringify({ success: true, code: 0, data: {
+    seven: [
+      { value: 92, source_type: 1, title: '首页推荐', color: '#FF2442' },
+      { value: 3, source_type: 2, title: '搜索', color: '#FF5068' },
+    ],
+    thirty: [{ value: 91, source_type: 1, title: '首页推荐', color: '#FF2442' }],
+    seven_begin_time: 1795363200000,
+    seven_end_time: 1795881600000,
+    thirty_begin_time: 1793376000000,
+    thirty_end_time: 1795881600000,
+  } })
+}
+
+/** 账号级采集的样本业务体（时段接口：两窗口各 2 点 + 同组窗口时间戳）。 */
+function accountPeriodsJson(): string {
+  return JSON.stringify({ success: true, code: 0, data: {
+    seven: [{ start_point: 0, end_point: 1, count: 338 }, { start_point: 9, end_point: 10, count: 1300 }],
+    thirty: [{ start_point: 12, end_point: 13, count: 2201 }],
+    seven_begin_time: 1795363200000,
+    seven_end_time: 1795881600000,
+    thirty_begin_time: 1793376000000,
+    thirty_end_time: 1795881600000,
+  } })
+}
+
+/** 账号级六接口的按 path 分派假 page（列表空页单页终止 + 账号/粉丝空段）。 */
+function accountPage(script: { paths?: Record<string, string>; throwPaths?: Record<string, Error> }): { page: import('../src/session.ts').XhsPage; calls: string[] } {
+  const calls: string[] = []
+  const defaults: Record<string, string> = {
+    '/api/galaxy/creator/datacenter/note/analyze/list': JSON.stringify({ success: true, code: 0, data: { note_infos: [], total: 0 } }),
+    '/api/galaxy/v2/creator/datacenter/account/base': JSON.stringify({ success: true, code: 0, data: {} }),
+    '/api/galaxy/creator/data/fans/overall_new': JSON.stringify({ success: true, code: 0, data: {} }),
+    '/api/galaxy/creator/data/fans_portrait_new': JSON.stringify({ success: true, code: 0, data: {} }),
+    '/api/galaxy/v2/creator/datacenter/audience/source/account': accountSourceJson(),
+    '/api/galaxy/v2/creator/datacenter/audience/view/periods': accountPeriodsJson(),
+  }
+  const page: import('../src/session.ts').XhsPage = {
+    async evaluate<T>(_pageFunction: (arg: string) => T | Promise<T>, arg: string): Promise<T> {
+      calls.push(arg)
+      const thrown = script.throwPaths?.[arg.split('?')[0] ?? '']
+      if (thrown !== undefined) throw thrown
+      const body = script.paths?.[arg.split('?')[0] ?? ''] ?? defaults[arg.split('?')[0] ?? '']
+      return (body ?? '{}') as T
+    },
+    async isVisible() { return false },
+    url() { return 'https://creator.xiaohongshu.com/new/note-manager' },
+    async waitForFunction() { return null },
+    context(): never { throw new Error('not used') },
+    async goto() { return null },
+    async reload() { return null },
+    isClosed() { return false },
+  }
+  return { page, calls }
+}
+
+test('collectAccountDataOn：账号级请求顺序 列表 → base → 粉丝 → 画像 → 来源 → 时段；audienceSnapshots 两窗口组装', async () => {
+  const { collectAccountDataOn } = await import('../src/collector.ts')
+  const { page, calls } = accountPage({})
+  const result = await collectAccountDataOn(page, { sleepFn: async () => undefined })
+  assert.deepEqual(calls.map(path => path.split('?')[0]), [
+    '/api/galaxy/creator/datacenter/note/analyze/list',
+    '/api/galaxy/v2/creator/datacenter/account/base',
+    '/api/galaxy/creator/data/fans/overall_new',
+    '/api/galaxy/creator/data/fans_portrait_new',
+    '/api/galaxy/v2/creator/datacenter/audience/source/account',
+    '/api/galaxy/v2/creator/datacenter/audience/view/periods',
+  ])
+  assert.equal(result.audienceSnapshots.length, 2)
+  const seven = result.audienceSnapshots[0]
+  assert.ok(seven !== undefined)
+  assert.equal(seven.window, 'seven')
+  assert.equal(seven.windowBeginDay, '2026-11-23')
+  assert.equal(seven.windowEndDay, '2026-11-29')
+  assert.deepEqual(seven.viewSource, [
+    { sourceType: 1, title: '首页推荐', valuePct: 92, color: '#FF2442' },
+    { sourceType: 2, title: '搜索', valuePct: 3, color: '#FF5068' },
+  ])
+  assert.deepEqual(seven.viewPeriods, [
+    { startHour: 0, endHour: 1, viewCount: 338 },
+    { startHour: 9, endHour: 10, viewCount: 1300 },
+  ])
+  const thirty = result.audienceSnapshots[1]
+  assert.ok(thirty !== undefined)
+  assert.equal(thirty.window, 'thirty')
+  assert.equal(thirty.windowBeginDay, '2026-10-31')
+  assert.deepEqual(thirty.viewSource, [{ sourceType: 1, title: '首页推荐', valuePct: 91, color: '#FF2442' }])
+})
+
+test('collectAccountDataOn：来源接口失败 → 该段空、时段仍在、窗口日期退时段接口、logger 记缺口、不阻断', async () => {
+  const { collectAccountDataOn } = await import('../src/collector.ts')
+  const { page } = accountPage({ paths: {
+    '/api/galaxy/v2/creator/datacenter/audience/source/account': JSON.stringify({ success: true, code: 500, msg: '内部错误' }),
+  } })
+  const warns: string[] = []
+  const result = await collectAccountDataOn(page, { sleepFn: async () => undefined, logger: { warn: message => { warns.push(message) } } })
+  assert.equal(result.audienceSnapshots.length, 2, '两接口都返回窗口日期 → 两窗口仍在')
+  const seven = result.audienceSnapshots[0]
+  assert.ok(seven !== undefined)
+  assert.deepEqual(seven.viewSource, [], '来源段缺口为空')
+  assert.deepEqual(seven.viewPeriods, [
+    { startHour: 0, endHour: 1, viewCount: 338 },
+    { startHour: 9, endHour: 10, viewCount: 1300 },
+  ])
+  assert.equal(seven.windowBeginDay, '2026-11-23', '窗口日期退时段接口的 seven_begin_time')
+  assert.ok(warns.some(message => message.includes('audience source fetch failed: COLLECT_FAILED')), '段落缺口进 logger.warn')
+})
+
+test('collectAccountDataOn：时段接口失败 → 来源段仍在（对称降级）；两接口都失败 → 数组空、采集照常完成', async () => {
+  const { collectAccountDataOn } = await import('../src/collector.ts')
+  const failed = JSON.stringify({ success: true, code: 500, msg: '内部错误' })
+  const first = await collectAccountDataOn(accountPage({ paths: {
+    '/api/galaxy/v2/creator/datacenter/audience/view/periods': failed,
+  } }).page, { sleepFn: async () => undefined })
+  assert.deepEqual(first.audienceSnapshots[0]?.viewSource.length, 2, '时段失败不砍来源段')
+  const both = await collectAccountDataOn(accountPage({ paths: {
+    '/api/galaxy/v2/creator/datacenter/audience/source/account': failed,
+    '/api/galaxy/v2/creator/datacenter/audience/view/periods': failed,
+  } }).page, { sleepFn: async () => undefined })
+  assert.deepEqual(both.audienceSnapshots, [], '两段全缺 → 无窗口可出')
+  assert.deepEqual(both.fansDaily, [], '其余采集段照常返回（不阻断）')
+})
+
+test('collectAccountDataOn：来源接口 CAPTCHA_DETECTED 传播（不记缺口继续）', async () => {
+  const { collectAccountDataOn, CollectError } = await import('../src/collector.ts')
+  const { page, calls } = accountPage({ throwPaths: {
+    '/api/galaxy/v2/creator/datacenter/audience/source/account': new CollectError('CAPTCHA_DETECTED', 'captcha detected'),
+  } })
+  const warns: string[] = []
+  await assert.rejects(
+    () => collectAccountDataOn(page, { sleepFn: async () => undefined, logger: { warn: message => { warns.push(message) } } }),
+    (error: unknown) => error instanceof CollectError && error.code === 'CAPTCHA_DETECTED',
+  )
+  assert.deepEqual(warns, [], '风控类失败不记段落缺口')
+  assert.deepEqual(calls.map(path => path.split('?')[0]).at(-1), '/api/galaxy/v2/creator/datacenter/audience/source/account')
+})
+
+test('collectAccountDataOn：时段接口 SESSION_EXPIRED 与既有账号级请求同口径传播', async () => {
+  const { collectAccountDataOn, CollectError } = await import('../src/collector.ts')
+  const { page, calls } = accountPage({ throwPaths: {
+    '/api/galaxy/v2/creator/datacenter/audience/view/periods': new CollectError('SESSION_EXPIRED', 'business code -1'),
+  } })
+  const progress: string[] = []
+  await assert.rejects(
+    () => collectAccountDataOn(page, { sleepFn: async () => undefined, onProgress: info => { progress.push(info.phase) } }),
+    (error: unknown) => error instanceof CollectError && error.code === 'SESSION_EXPIRED',
+  )
+  assert.deepEqual(calls.map(path => path.split('?')[0]).at(-1), '/api/galaxy/v2/creator/datacenter/audience/view/periods')
+})
+
+test('buildAudienceSnapshots：窗口日期取来源接口、缺失退时段接口；日期不齐或两段同空的窗口不出现', async () => {
+  const { buildAudienceSnapshots } = await import('../src/collector.ts')
+  const source = {
+    seven: [{ sourceType: 1, title: 'a', valuePct: 100, color: null }],
+    thirty: [],
+    sevenBeginDay: '2026-11-23', sevenEndDay: '2026-11-29',
+    thirtyBeginDay: null, thirtyEndDay: null,
+  }
+  const periods = {
+    seven: [{ startHour: 0, endHour: 1, viewCount: 1 }],
+    thirty: [{ startHour: 0, endHour: 1, viewCount: 2 }],
+    sevenBeginDay: null, sevenEndDay: null,
+    thirtyBeginDay: '2026-10-31', thirtyEndDay: '2026-11-29',
+  }
+  const snapshots = buildAudienceSnapshots(source, periods)
+  assert.equal(snapshots.length, 2)
+  assert.deepEqual(snapshots[0], {
+    window: 'seven', windowBeginDay: '2026-11-23', windowEndDay: '2026-11-29',
+    viewSource: source.seven, viewPeriods: periods.seven,
+  })
+  assert.deepEqual(snapshots[1], {
+    window: 'thirty', windowBeginDay: '2026-10-31', windowEndDay: '2026-11-29',
+    viewSource: [], viewPeriods: periods.thirty,
+  })
+  // 两段同空（来源与时段都空）→ 该窗口不出现在数组里。
+  const empty = buildAudienceSnapshots(
+    { ...source, thirty: [] },
+    { ...periods, thirty: [] },
+  )
+  assert.deepEqual(empty.map(snapshot => snapshot.window), ['seven'])
+})

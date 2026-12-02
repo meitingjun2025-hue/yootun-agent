@@ -445,3 +445,79 @@ test('details 缺省与空详情：不调 ingest_detail_batch、detailIngest 为
   assert.ok(!calls2.some(call => call.name === 'workbench_xhs_collect_ingest_detail_batch'), '空详情不发批次')
   assert.deepEqual(empty.detailFailures, [{ workId: 'w1', error: 'COLLECT_FAILED' }], '采集侧失败清单直传透出')
 })
+
+// --- 账号级观众快照段（1201 单 C2：ingest_daily 的 audienceSnapshots） ---
+
+/** 两条观众快照（窗口日期 + 来源切片 + 时段点）。 */
+function audienceSnapshots(): Array<{ window: 'seven' | 'thirty'; windowBeginDay: string; windowEndDay: string; viewSource: Array<{ sourceType: number; title: string; valuePct: number; color: string | null }>; viewPeriods: Array<{ startHour: number; endHour: number; viewCount: number }> }> {
+  return [
+    {
+      window: 'seven', windowBeginDay: '2026-11-23', windowEndDay: '2026-11-29',
+      viewSource: [{ sourceType: 1, title: '首页推荐', valuePct: 92, color: '#FF2442' }],
+      viewPeriods: [{ startHour: 0, endHour: 1, viewCount: 338 }],
+    },
+    {
+      window: 'thirty', windowBeginDay: '2026-10-31', windowEndDay: '2026-11-29',
+      viewSource: [{ sourceType: 99, title: '其他来源', valuePct: 5, color: null }],
+      viewPeriods: [{ startHour: 12, endHour: 13, viewCount: 2201 }],
+    },
+  ]
+}
+
+test('audienceSnapshots：非空随 ingest_daily 携带并投影 audienceSnapshotsWritten；无快照不带该键、投影记 0', async () => {
+  // 服务端应答带 audienceSnapshotsWritten: 2 → 投影取服务端值。
+  const withWritten = scriptWorkbench((name, args) => {
+    if (name === 'workbench_xhs_collect_ingest_daily') return { run: { run_id: 'run-x' }, accountMetricsAccepted: 1, fansDailyAccepted: 0, fansProfileWritten: false, audienceSnapshotsWritten: 2 }
+    return successHandler()(name, args)
+  })
+  const client = createIngestClient({ workbench: withWritten.workbench, accountId: 'acc-1', retries: 0 })
+  const outcome = await ingestCollectedWorks({
+    client,
+    works: works(1),
+    listComplete: true,
+    expectedWorkCount: 1,
+    publishSince: null,
+    daily: { accountMetrics: [{ day: '2026-11-28', imp_count: 1 }], fansDaily: [], audienceSnapshots: audienceSnapshots() },
+  })
+  const dailyCall = withWritten.calls.find(call => call.name === 'workbench_xhs_collect_ingest_daily')
+  assert.ok(dailyCall !== undefined)
+  assert.deepEqual(dailyCall.args.audienceSnapshots, audienceSnapshots())
+  assert.deepEqual(outcome.dailyAccepted, { accountMetrics: 1, fansDaily: 0, fansProfile: 0, audienceSnapshots: 2 })
+
+  // 无快照：daily 参数不带 audienceSnapshots 键；服务端应答缺字段 → 投影记 0。
+  const without = scriptWorkbench(successHandler())
+  const client2 = createIngestClient({ workbench: without.workbench, accountId: 'acc-1', retries: 0 })
+  const outcome2 = await ingestCollectedWorks({
+    client: client2,
+    works: works(1),
+    listComplete: true,
+    expectedWorkCount: 1,
+    publishSince: null,
+    daily: { accountMetrics: [{ day: '2026-11-28', imp_count: 1 }], fansDaily: [] },
+  })
+  const dailyCall2 = without.calls.find(call => call.name === 'workbench_xhs_collect_ingest_daily')
+  assert.ok(dailyCall2 !== undefined)
+  assert.equal('audienceSnapshots' in dailyCall2.args, false, '无快照不携带该键')
+  assert.equal(outcome2.dailyAccepted.audienceSnapshots, 0)
+})
+
+test('audienceSnapshots-only 也调 ingest_daily；服务端应答缺 audienceSnapshotsWritten → 本地非空也投影 0', async () => {
+  // 应答不带任何 Accepted 字段（旧版出参形态）：三段各投影 0，绝不以本地条数冒充。
+  const { workbench, calls } = scriptWorkbench((name, args) => {
+    if (name === 'workbench_xhs_collect_ingest_daily') return { run: { run_id: 'run-x' }, replayed: false }
+    return successHandler()(name, args)
+  })
+  const client = createIngestClient({ workbench, accountId: 'acc-1', retries: 0 })
+  const outcome = await ingestCollectedWorks({
+    client,
+    works: [],
+    listComplete: true,
+    expectedWorkCount: 0,
+    publishSince: null,
+    daily: { accountMetrics: [], fansDaily: [], audienceSnapshots: audienceSnapshots() },
+  })
+  const dailyCall = calls.find(call => call.name === 'workbench_xhs_collect_ingest_daily')
+  assert.ok(dailyCall !== undefined, 'snapshots-only 也调 daily')
+  assert.deepEqual(dailyCall.args.audienceSnapshots, audienceSnapshots())
+  assert.deepEqual(outcome.dailyAccepted, { accountMetrics: 0, fansDaily: 0, fansProfile: 0, audienceSnapshots: 0 })
+})

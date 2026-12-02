@@ -764,6 +764,151 @@ export function parseAudienceSourceDetail(raw: unknown): AudienceSourceDetailRes
   }
 }
 
+// ---- 账号级观众快照（1201 单 C2；输入为 datacenter/audience/source/account 与 audience/view/periods 响应）----
+
+/** 账号级观看来源每窗口上限（服务端 ingest_daily schema ≤32）。 */
+export const ACCOUNT_AUDIENCE_SOURCE_MAX_ITEMS = 32
+
+/** 账号级观看时段每窗口上限（24 小时分布）。 */
+export const ACCOUNT_VIEW_PERIODS_MAX_ITEMS = 24
+
+/** 账号级观看来源单切片（直投 ingest_daily `viewSource[]`；`source_type` 非法行丢弃）。 */
+export interface AudienceSourceSlice {
+  sourceType: number
+  title: string
+  valuePct: number
+  color: string | null
+}
+
+/** parseAccountAudienceSource 的结果（两窗口切片 + 四个窗口日期，毫秒 → 上海语义日）。 */
+export interface AccountAudienceSourceResult {
+  seven: AudienceSourceSlice[]
+  thirty: AudienceSourceSlice[]
+  sevenBeginDay: string | null
+  sevenEndDay: string | null
+  thirtyBeginDay: string | null
+  thirtyEndDay: string | null
+}
+
+/** 账号级观看时段单点（`start_point` 0..23 / `end_point` 1..24；越界行丢弃）。 */
+export interface AccountViewPeriodPoint {
+  startHour: number
+  endHour: number
+  viewCount: number
+}
+
+/** parseAccountViewPeriods 的结果（两窗口 24 小时分布 + 四个窗口日期）。 */
+export interface AccountViewPeriodsResult {
+  seven: AccountViewPeriodPoint[]
+  thirty: AccountViewPeriodPoint[]
+  sevenBeginDay: string | null
+  sevenEndDay: string | null
+  thirtyBeginDay: string | null
+  thirtyEndDay: string | null
+}
+
+/** ingest_daily `audienceSnapshots[]` 单窗口（服务端 `XhsAccountAudienceSnapshot` 同形）。 */
+export interface AccountAudienceSnapshot {
+  window: 'seven' | 'thirty'
+  windowBeginDay: string
+  windowEndDay: string
+  viewSource: AudienceSourceSlice[]
+  viewPeriods: AccountViewPeriodPoint[]
+}
+
+/** 颜色守卫：缺失或长度 >16 置 null（截断会产生伪造的部分颜色值，不如整体置空）。 */
+function colorOrNull(value: unknown): string | null {
+  return typeof value === 'string' && value !== '' && value.length <= 16 ? value : null
+}
+
+/** 窗口时间戳（毫秒）→ 上海语义日（缺失/非法为 null；null 直传 shanghaiDayFromMs 会被 Number() 收敛成 0 伪日）。 */
+function audienceWindowDay(ms: unknown): string | null {
+  const num = toNumber(ms)
+  return num !== null ? shanghaiDayFromMs(num) : null
+}
+
+/** 四个窗口时间戳（毫秒）→ 上海语义日（缺失/非法为 null）。 */
+function audienceWindowDays(data: Record<string, unknown>): Pick<AccountAudienceSourceResult, 'sevenBeginDay' | 'sevenEndDay' | 'thirtyBeginDay' | 'thirtyEndDay'> {
+  return {
+    sevenBeginDay: audienceWindowDay(data.seven_begin_time),
+    sevenEndDay: audienceWindowDay(data.seven_end_time),
+    thirtyBeginDay: audienceWindowDay(data.thirty_begin_time),
+    thirtyEndDay: audienceWindowDay(data.thirty_end_time),
+  }
+}
+
+/** 单窗口观看来源切片解析：title/value/sourceType 任一非法丢行（服务端非空约束）；≤32 项。 */
+function audienceSourceBlock(value: unknown): AudienceSourceSlice[] {
+  const rows: AudienceSourceSlice[] = []
+  for (const record of objectsOf(value)) {
+    const title = clampText(record.title, 64)
+    const valuePct = pct0to100(record.value)
+    const sourceType = toInt(record.source_type)
+    if (title === null || valuePct === null || sourceType === null || sourceType < 0) continue
+    rows.push({ sourceType, title, valuePct, color: colorOrNull(record.color) })
+    if (rows.length >= ACCOUNT_AUDIENCE_SOURCE_MAX_ITEMS) break
+  }
+  return rows
+}
+
+/** 单窗口 24 小时分布解析：起点/终点/计数任一越界丢行；≤24 项。 */
+function viewPeriodsBlock(value: unknown): AccountViewPeriodPoint[] {
+  const rows: AccountViewPeriodPoint[] = []
+  for (const record of objectsOf(value)) {
+    const startHour = toInt(record.start_point)
+    const endHour = toInt(record.end_point)
+    const viewCount = nonNegativeInt(record.count)
+    if (startHour === null || startHour < 0 || startHour > 23) continue
+    if (endHour === null || endHour < 1 || endHour > 24) continue
+    if (viewCount === null) continue
+    rows.push({ startHour, endHour, viewCount })
+    if (rows.length >= ACCOUNT_VIEW_PERIODS_MAX_ITEMS) break
+  }
+  return rows
+}
+
+/**
+ * `datacenter/audience/source/account` 解析：`data.{seven,thirty}[]` 的
+ * `source_type`（int ≥0）/`title`/`value`（0..100）必填——任一缺失或越界的行
+ * 丢弃（服务端 ingest_daily schema 非空约束，null 行会让整批被拒）；`color`
+ * 缺失或长度 >16 置 null；`*_begin_time` / `*_end_time` 毫秒 → 上海语义日
+ * （缺失为 null）。窗口列表缺失宽容为空（与 `parseAudienceSource` 的 no_data
+ * 口径一致），`data` 非对象为结构漂移 fail-loud。
+ * @param raw - the parsed business payload（`{success, code, data}`）.
+ * @returns the account audience source projection.
+ * @throws {ParseCollectError} `data` 非对象。
+ */
+export function parseAccountAudienceSource(raw: unknown): AccountAudienceSourceResult {
+  const payload = recordOf(raw)
+  const data = payload === null ? null : recordOf(payload.data)
+  if (data === null) throw new ParseCollectError('COLLECT_FAILED', 'audience/source/account response data is not an object')
+  return {
+    seven: audienceSourceBlock(data.seven),
+    thirty: audienceSourceBlock(data.thirty),
+    ...audienceWindowDays(data),
+  }
+}
+
+/**
+ * `audience/view/periods` 解析：`data.{seven,thirty}[]` 的 `start_point`
+ * （0..23）/`end_point`（1..24）/`count`（非负整数）任一越界丢行；≤24 项；
+ * 四个窗口时间戳与 `parseAccountAudienceSource` 同口径。`data` 非对象为结构
+ * 漂移 fail-loud。
+ * @param raw - the parsed business payload（`{success, code, data}`）.
+ * @returns the account view periods projection.
+ * @throws {ParseCollectError} `data` 非对象。
+ */
+export function parseAccountViewPeriods(raw: unknown): AccountViewPeriodsResult {
+  const payload = recordOf(raw)
+  const data = payload === null ? null : recordOf(payload.data)
+  if (data === null) throw new ParseCollectError('COLLECT_FAILED', 'audience/view/periods response data is not an object')
+  return {
+    seven: viewPeriodsBlock(data.seven),
+    thirty: viewPeriodsBlock(data.thirty),
+    ...audienceWindowDays(data),
+  }
+}
+
 /** 客户端结算状态（服务端按账本重算，仅参考；与抖音同语义）。 */
 export function resolveClientStatus(options: {
   listComplete: boolean

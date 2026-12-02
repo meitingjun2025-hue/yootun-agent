@@ -77,6 +77,7 @@ const fixedCollectFn: NonNullable<RunnerDeps['collectFn']> = async () => ({
   fansDaily: [],
   fansSummary: null,
   fansProfile: null,
+  audienceSnapshots: [],
 })
 
 /** 探测接缝（profile.accountId 与请求账号一致，ok 上报身份门槛通过）。 */

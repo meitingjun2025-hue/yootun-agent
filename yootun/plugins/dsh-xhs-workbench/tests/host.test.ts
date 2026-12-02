@@ -138,6 +138,7 @@ const FIXED_COLLECT_DATA: import('../src/collector.ts').CollectedAccountData = {
   fansDaily: [],
   fansSummary: null,
   fansProfile: null,
+  audienceSnapshots: [],
 }
 
 /** 固定成果的数据中心采集接缝。 */
@@ -153,6 +154,7 @@ function fakeCollectFn(data: Partial<import('../src/collector.ts').CollectedAcco
     fansDaily: [],
     fansSummary: null,
     fansProfile: null,
+    audienceSnapshots: [],
     ...data,
   })
 }
