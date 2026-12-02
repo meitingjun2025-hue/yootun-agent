@@ -4,8 +4,8 @@
  * ok/timeout/failed 与采集 completed/partial/failed/cancelled 停止轮询并刷新列表；
  * 采集终态帧写入 lastCollect 快照槽（保留到下次采集开始清空）供页面失效与
  * 摘要行消费。宿主侧终态 run 读取一次即清理，轮询返回 idle 视为扫码中断
- * （进程重启/窗口丢失）。删除账号两步走：removeLocal 成功后才 removeRemote，
- * 每步失败短路为稳定码提示；全部成功提示并刷新列表。Chrome 缺失时浏览器动作
+ * （进程重启/窗口丢失）。删除账号两步走：removeLocal 成功且本机各项均清理干净后
+ * 才 removeRemote，每步失败短路为稳定码提示；全部成功提示并刷新列表。Chrome 缺失时浏览器动作
  * 前置阻断（不动浏览器，直接受控提示）。
  * @module
  */
@@ -98,8 +98,9 @@ export interface AccountsMachinePorts {
   beginLogin(args?: { accountId?: string }): Promise<{ login?: LoginState }>
   loginStatus(args: { loginId?: string }): Promise<{ login?: { status: string; loginId?: string | null; accountId?: string | null; nickname?: string | null; avatar?: string | null; reason?: string | null } }>
   probe(args: { accountId: string }): Promise<{ status?: string; sessionStatus?: string }>
-  removeLocal(args: { accountId: string }): Promise<unknown>
-  /** 两步删除第二步：本机清理成功后才调用（Host 前置复查本机已清）。 */
+  /** 两步删除第一步；`removed` 为逐项清理结果（profile / storageState 任一 false 即未清理干净）。 */
+  removeLocal(args: { accountId: string }): Promise<{ status?: string; removed?: { profile?: boolean; storageState?: boolean } }>
+  /** 两步删除第二步：本机清理全部成功后才调用（Host 前置复查本机已清）。 */
   removeRemote(args: { accountId: string }): Promise<unknown>
   startCollect(args: { accountId: string; idempotencyKey: string }): Promise<{ collect?: CollectState }>
   collectStatus(args: { collectId: string } | { accountId: string }): Promise<{ status?: string; collect?: CollectState | null }>
@@ -469,10 +470,15 @@ export function createAccountsMachine(ports: AccountsMachinePorts): AccountsMach
       }
     },
     async removeAccount(accountId) {
-      // 两步删除：本机清理成功后才远端删除；每步失败短路（notice 稳定码文案），
-      // 可重新确认后单步重试（removeLocal 幂等，源不存在视为已清除）。
+      // 两步删除：本机清理成功且各项均清理干净后才远端删除；每步失败短路（notice
+      // 稳定码文案），可重新确认后单步重试（removeLocal 幂等，源不存在视为已清除）。
       try {
-        await ports.removeLocal({ accountId })
+        const local = await ports.removeLocal({ accountId })
+        const removed = local.removed
+        if (removed?.profile === false || removed?.storageState === false) {
+          if (active) setNotice('error', 'accounts.removeLocalIncomplete')
+          return
+        }
       } catch (error) {
         if (active) noticeForReason('error', error instanceof Error ? error.message : undefined, 'accounts.actionFailed')
         return
@@ -561,7 +567,7 @@ export function createAccountsMachineWithHost(): AccountsMachine {
     beginLogin: async args => await hostAction('account.beginLogin', args ?? {}) as { login?: LoginState },
     loginStatus: async args => await hostAction('account.loginStatus', args) as { login?: { status: string; loginId?: string | null; accountId?: string | null; nickname?: string | null; avatar?: string | null; reason?: string | null } },
     probe: async args => await hostAction('account.probe', args) as { status?: string; sessionStatus?: string },
-    removeLocal: async args => await hostAction('account.removeLocal', args),
+    removeLocal: async args => await hostAction('account.removeLocal', args) as { status?: string; removed?: { profile?: boolean; storageState?: boolean } },
     removeRemote: async args => await hostAction('account.removeRemote', args),
     startCollect: async args => await hostAction('collect.start', args) as { collect?: CollectState },
     collectStatus: async args => await hostAction('collect.status', args) as { status?: string; collect?: CollectState | null },

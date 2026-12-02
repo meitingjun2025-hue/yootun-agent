@@ -1,7 +1,7 @@
 /**
  * accounts-machine 删除账号两步流程回归（account.removeRemote 接入）：本机清理
- * 成功后才远端删除；每步失败短路（零下一步调用）且 notice 为稳定码文案；全部
- * 成功提示并刷新列表。
+ * 成功且各项均清理干净后才远端删除；每步失败短路（零下一步调用）且 notice 为
+ * 稳定码文案；全部成功提示并刷新列表。
  * 运行：`node --test tests/accounts-machine-remove.test.ts`。
  */
 import assert from 'node:assert/strict'
@@ -30,7 +30,7 @@ function fakePorts(overrides: Partial<AccountsMachinePorts> = {}): AccountsMachi
     probe: async () => ({}),
     removeLocal: async () => {
       calls.push('removeLocal')
-      return undefined
+      return { status: 'ready', removed: { profile: true, storageState: true } }
     },
     removeRemote: async () => {
       calls.push('removeRemote')
@@ -57,6 +57,27 @@ test('两步顺序：本地清理成功后才调远端删除', async () => {
     const notice = machine.get().notice
     assert.equal(notice?.key, 'accounts.removedDone')
     assert.equal(notice?.kind, 'ok')
+  } finally {
+    machine.stop()
+  }
+})
+
+test('本机清理部分失败短路：profile 或 storageState 任一未清理干净即不调远端', async () => {
+  calls.length = 0
+  const machine = createAccountsMachine(fakePorts({
+    removeLocal: async () => {
+      calls.push('removeLocal')
+      return { status: 'ready', removed: { profile: false, storageState: true } }
+    },
+  }))
+  machine.init()
+  try {
+    await flush()
+    await machine.removeAccount('a1')
+    assert.deepEqual(calls, ['removeLocal'], '本机未清理干净绝不进入 removeRemote')
+    const notice = machine.get().notice
+    assert.equal(notice?.kind, 'error')
+    assert.equal(notice?.key, 'accounts.removeLocalIncomplete')
   } finally {
     machine.stop()
   }
