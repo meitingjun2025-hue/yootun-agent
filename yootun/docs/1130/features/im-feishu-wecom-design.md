@@ -388,8 +388,8 @@ yootun bundle patch 增量（`@yootun/dsh-bundle-yootun` 的 `dependencies` 必�
       - { id: lark-team, bot: lark:cli_example, chats: [oc_example], users: [ou_operator], writable: true }
       - { id: wecom-main, bot: wecom:aibVGv7Iexample, writable: true }
     media: { source: { file: false, internal: false } }
-    # readOnly：IM 工具面只读——模型经 im_reply / im_send 自发答案会与 yootun-card 的正文卡重复（真机实证），答案统一写正文发布
-    tools: { readOnly: true, fileDir: .dsh/im }
+    # readOnly 不注册 im_send / im_reply（避免与渲染器正文卡重复，真机实证）；publishFiles 放开 im_send_file（模型可把工作区文件发成图片 / 视频 / 文件，飞书 mp4 内嵌可播放、其余为文件卡片）
+    tools: { readOnly: true, publishFiles: true, fileDir: .dsh/im }
 - id: im-feishu
   disabled: !!js "!process.env.DSH_FEISHU_APP_ID"
   config:

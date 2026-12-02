@@ -73,7 +73,7 @@
 
 ## 附录 B：IM 附录
 
-适用范围：`feat/yootun-im-feishu-wecom` 接入的飞书 + 企业微信 IM 面（实施单 [1130/features/im-feishu-wecom.md](1130/features/im-feishu-wecom.md)，设计规格与阶段工单同目录）。官方 `im` 内核（`vendor/im/**`、`packages/experimental/im*`）升级时，同步 SOP 第 5 步在本面的展开是 B.1 的十步；官方企微适配器出现时按 B.2 评估切换；B.3 记录已知加固项与边界。
+适用范围：`feat/yootun-im-feishu-wecom` 接入的飞书 + 企业微信 IM 面（实施单 [1130/features/im-feishu-wecom.md](1130/features/im-feishu-wecom.md)，设计规格与阶段工单同目录）。官方 `im` 内核（`vendor/im/**`、`packages/experimental/im*`）升级时，同步 SOP 第 5 步在本面的展开是 B.1 的十一步；官方企微适配器出现时按 B.2 评估切换；B.3 记录已知加固项与边界。
 
 ### B.1 IM 专项升级清单
 
@@ -87,6 +87,7 @@
 8. **门面而非直调**：业务插件对 `@deepseek-ai/dsh-im*` 的直接引用只允许出现在 `@yootun/dsh-im-kit` 与 `dsh-im-bots/src/catalog.ts`；用 `platform-neutral.test.ts` 加 grep 对账双确认。
 9. **真机冒烟**：实施单 5.2 的 S1–S3（飞书绑定与对话）、S5–S7（企微绑定与对话）、S12–S13（重启恢复、扫码创建）升级后必跑；其余真机项按改动面选跑。
 10. **内联改动 #13**：核对 [inline-changes.md](inline-changes.md) #13（`parseCommand` 剥前导 `<p>`，adapter-lark 经 Satori normalize 的输出形态）是否已被上游等效修复取代；若上游已修则按登记簿同步策略删除本地改动并注销该行，`yootun/packages/dsh-bundle-yootun/tests/im-composition.test.ts` 的 `<p>` 包裹 `/new` 用例作为等效性守卫（上游修复后该用例仍须过）。
+11. **内联改动 #16**：核对 [inline-changes.md](inline-changes.md) #16（`tools.publishFiles`——`readOnly` 下仍注册 `im_send_file`）是否已被上游等效配置取代；若上游已提供则按登记簿同步策略删除本地改动并注销该行，`yootun/packages/dsh-bundle-yootun/tests/im-composition.test.ts` 的 `im_send_file` 工具面用例作为等效性守卫（上游等效配置下该用例仍须过）。
 
 另记本分支引入的两条行为变化，运维升级须知：
 
