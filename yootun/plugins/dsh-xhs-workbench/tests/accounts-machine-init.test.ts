@@ -25,6 +25,7 @@ function fakePorts(overrides: Partial<AccountsMachinePorts> = {}): AccountsMachi
     loginStatus: async () => ({}),
     probe: async () => ({}),
     removeLocal: async () => undefined,
+    removeRemote: async () => undefined,
     startCollect: async () => ({}),
     collectStatus: async () => ({ collect: null }),
     cancelCollect: async () => ({}),

@@ -42,6 +42,7 @@ beforeEach(() => {
       return { status: 'started', collectId: 'col-1', collect: { collectId: 'col-1', accountId: args?.accountId, collectStatus: 'completed', pagesDone: 2, notesTotal: 9, truncated: true, error: null } }
     }
     if (action === 'account.removeLocal') return { status: 'ready', removed: { profile: true, storageState: true } }
+    if (action === 'account.removeRemote') return { status: 'ready', accountId: args?.accountId, deleteState: 'remote_deleted' }
     throw new Error(`unexpected action ${action}`)
   })
 })
@@ -71,7 +72,7 @@ describe('账号管理页（12 册 §4）', () => {
     // 卡操作按会话状态分流（视频号 AccountSidebar 同款）：ok=检测、unknown=重新登录。
     await waitFor(() => expect(screen.getAllByRole('button', { name: en['accounts.probe'] }).length).toBe(1))
     expect(screen.getAllByRole('button', { name: en['accounts.relogin'] }).length).toBe(1)
-    expect(screen.getAllByRole('button', { name: en['accounts.removeLocal'] }).length).toBe(2)
+    expect(screen.getAllByRole('button', { name: en['accounts.remove'] }).length).toBe(2)
     expect(screen.getAllByText('甲').length).toBeGreaterThanOrEqual(1)
     // 账号 ID 不在任何界面展示（2026-11-21 真机反馈）。
     expect(screen.queryByText('acc-a')).toBeNull()
@@ -186,17 +187,34 @@ describe('账号管理页（12 册 §4）', () => {
     }
   })
 
-  it('移除账号走确认弹层，确认后调 removeLocal', async () => {
+  it('删除账号走确认弹层（云端删除警示），确认后两步：removeLocal 成功才 removeRemote', async () => {
+    const removeCalls: Array<{ action: string; accountId: unknown }> = []
+    apiMock.hostAction.mockImplementation(async (action: string, args?: Record<string, unknown>) => {
+      if (action === 'browser.status') return { status: 'ready', chromeAvailable: true, driverAvailable: true, platform: 'linux' }
+      if (action === 'accounts.list') return { status: 'ready', accounts: [ACCOUNT_A, ACCOUNT_B] }
+      if (action === 'account.removeLocal') {
+        removeCalls.push({ action, accountId: args?.accountId })
+        return { status: 'ready', removed: { profile: true, storageState: true } }
+      }
+      if (action === 'account.removeRemote') {
+        removeCalls.push({ action, accountId: args?.accountId })
+        return { status: 'ready', accountId: args?.accountId, deleteState: 'remote_deleted' }
+      }
+      throw new Error(`unexpected action ${action}`)
+    })
     await renderAccounts()
-    await waitFor(() => expect(screen.getAllByRole('button', { name: en['accounts.removeLocal'] }).length).toBeGreaterThan(0))
-    fireEvent.click(screen.getAllByRole('button', { name: en['accounts.removeLocal'] })[0] as HTMLButtonElement)
-    expect(await screen.findByText(en['accounts.removeConfirm'])).not.toBeNull()
+    await waitFor(() => expect(screen.getAllByRole('button', { name: en['accounts.remove'] }).length).toBeGreaterThan(0))
+    fireEvent.click(screen.getAllByRole('button', { name: en['accounts.remove'] })[0] as HTMLButtonElement)
+    // 弹层标题与警示正文（云端数据一并删除）。
+    expect(await screen.findByText(en['accounts.removeWarning'])).not.toBeNull()
+    expect(screen.getByRole('heading', { name: en['accounts.remove'] })).not.toBeNull()
     fireEvent.click(screen.getByRole('button', { name: en['action.confirmYes'] }))
     await waitFor(() => {
-      const calls = apiMock.hostAction.mock.calls.filter(([action]) => action === 'account.removeLocal')
-      expect(calls.length).toBe(1)
-      expect((calls[0]?.[1] as Record<string, unknown>).accountId).toBe('acc-a')
+      expect(removeCalls.map(call => call.action)).toEqual(['account.removeLocal', 'account.removeRemote'])
+      expect(removeCalls.every(call => call.accountId === 'acc-a')).toBe(true)
     })
+    // 全部成功提示「账号已删除」。
+    await waitFor(() => expect(screen.getByText(en['accounts.removedDone'])).not.toBeNull())
   })
 
   it('Chrome 缺失阻断提示出现在页面顶部', async () => {
@@ -292,6 +310,7 @@ describe('账号管理页（12 册 §4）', () => {
       loginStatus: async () => ({ login: { status: 'idle' } }),
       probe: async () => ({ status: 'ready', accountId: 'acc-a', sessionStatus: 'ok' }),
       removeLocal: async () => ({ status: 'ready', removed: { profile: true, storageState: true } }),
+      removeRemote: async () => ({ status: 'ready', accountId: 'acc-a', deleteState: 'remote_deleted' }),
       startCollect: async () => ({ status: 'started', collectId: 'col-mine', collect: { collectId: 'col-mine', accountId: 'acc-a', collectStatus: 'running', pagesDone: 0, notesTotal: 0, truncated: false, error: null } }),
       collectStatus: async (args: { collectId: string } | { accountId: string }) => {
         if ('accountId' in args) {

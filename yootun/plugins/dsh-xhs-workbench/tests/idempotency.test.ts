@@ -7,9 +7,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  accountSaveIdempotencyKey, attemptUuid, heartbeatIdempotencyKey, ingestBatchIdempotencyKey,
-  ingestDailyIdempotencyKey, listMetaIdempotencyKey, runFinishIdempotencyKey, runStartIdempotencyKey,
-  sessionIdempotencyKey,
+  accountRemoveIdempotencyKey, accountSaveIdempotencyKey, attemptUuid, heartbeatIdempotencyKey,
+  ingestBatchIdempotencyKey, ingestDailyIdempotencyKey, listMetaIdempotencyKey, runFinishIdempotencyKey,
+  runStartIdempotencyKey, sessionIdempotencyKey,
 } from '../src/idempotency.ts'
 
 /** 键形状断言：前缀、段数、每段非空。 */
@@ -37,6 +37,15 @@ test('accountSaveIdempotencyKey：xhs:account:{accountId}:{stamp}（默认刻意
   assertKeyShape(key, 'xhs:account', 4, 'account')
   assert.equal(key, 'xhs:account:acc-1:1700000000000')
   assert.ok(accountSaveIdempotencyKey('acc-1').startsWith('xhs:account:acc-1:'))
+})
+
+test('accountRemoveIdempotencyKey：xhs:account_remove:{accountId}:{stamp}（与 account_save 同形；服务端要求 stamp 尾段）', () => {
+  const key = accountRemoveIdempotencyKey('acc-1', 1700000000000)
+  assertKeyShape(key, 'xhs:account_remove', 4, 'account_remove')
+  assert.equal(key, 'xhs:account_remove:acc-1:1700000000000')
+  assert.ok(accountRemoveIdempotencyKey('acc-1').startsWith('xhs:account_remove:acc-1:'))
+  // 每次操作新键（默认时间戳单调，重发不撞收据）。
+  assert.notEqual(accountRemoveIdempotencyKey('acc-1'), accountRemoveIdempotencyKey('acc-1', 1700000000001))
 })
 
 test('runStartIdempotencyKey：xhs:run_start:{attemptId}（尝试号非空）', () => {

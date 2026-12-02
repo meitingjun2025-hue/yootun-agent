@@ -197,29 +197,30 @@ test('稳定码集合无重复元素（本地码表与去重后的全集）', ()
   assert.equal(new Set(STABLE_ERROR_CODES).size, STABLE_ERROR_CODES.length)
 })
 
-test('服务端码进路由 reason 槽的显式例外恰为 19 码（采集编排六码 + AI 报表十三码）', () => {
+test('服务端码进路由 reason 槽的显式例外恰为 22 码（采集编排九码 + AI 报表十三码）', () => {
   // SERVER_COLLECT_ERROR_CODES / SERVER_REPORT_ERROR_CODES 默认只在编排内消化
   // 为 result.reason；进 STABLE_ERROR_CODES（路由顶层 reason 槽）的必须是显式
   // 登记的例外，防止 RUN_* 等编排码被误提升到页面可达的白名单。例外全集：
   // 账号作品读路径三码（WORK_NOT_FOUND / ACCOUNT_NOT_FOUND / ACCOUNT_DELETED）
   // + 账号总览读路径的窗口 / 排序两码（INVALID_TIME_WINDOW / INVALID_SORT）+
   // report.regenerate 幂等键模板的路由拒绝码 INVALID_IDEMPOTENCY_KEY（采集段）
-  // = 六码；AI 报表十三码（xhs-report-client 报表页直达 reason 槽）。
+  // + 账号删除路径三码（RUN_STILL_ACTIVE / DELETE_CLEANUP_FAILED /
+  // LOCAL_CLEARED_REQUIRED）= 九码；AI 报表十三码（报表页直达 reason 槽）。
   const serverCodes = [...SERVER_COLLECT_ERROR_CODES, ...SERVER_REPORT_ERROR_CODES]
   const intersection = serverCodes.filter(code => (STABLE_ERROR_CODES as readonly string[]).includes(code))
   assert.deepEqual([...new Set(intersection)].sort(), [
-    'ACCOUNT_DELETED', 'ACCOUNT_NOT_FOUND', 'INVALID_IDEMPOTENCY_KEY', 'INVALID_SORT', 'INVALID_TIME_WINDOW',
-    'REPORT_DISABLED', 'REPORT_ENQUEUE_FAILED', 'REPORT_INPUT_TOO_LARGE', 'REPORT_INSUFFICIENT_DATA',
-    'REPORT_LEASE_EXPIRED', 'REPORT_MODEL_CONFIG_MISSING', 'REPORT_MODEL_FAILED', 'REPORT_NOT_FOUND',
-    'REPORT_PAYLOAD_TOO_LARGE', 'REPORT_PROMPT_INVALID', 'REPORT_SCHEMA_INVALID', 'REPORT_TIMEOUT',
-    'REPORT_TRUNCATED', 'WORK_NOT_FOUND',
+    'ACCOUNT_DELETED', 'ACCOUNT_NOT_FOUND', 'DELETE_CLEANUP_FAILED', 'INVALID_IDEMPOTENCY_KEY', 'INVALID_SORT',
+    'INVALID_TIME_WINDOW', 'LOCAL_CLEARED_REQUIRED', 'REPORT_DISABLED', 'REPORT_ENQUEUE_FAILED',
+    'REPORT_INPUT_TOO_LARGE', 'REPORT_INSUFFICIENT_DATA', 'REPORT_LEASE_EXPIRED', 'REPORT_MODEL_CONFIG_MISSING',
+    'REPORT_MODEL_FAILED', 'REPORT_NOT_FOUND', 'REPORT_PAYLOAD_TOO_LARGE', 'REPORT_PROMPT_INVALID',
+    'REPORT_SCHEMA_INVALID', 'REPORT_TIMEOUT', 'REPORT_TRUNCATED', 'RUN_STILL_ACTIVE', 'WORK_NOT_FOUND',
   ])
 })
 
-test('action allowlist：白名单 44 项且全部有 schema（含 collect.cancel/running、账号作品/账号总览读路径、AI 报表三 action、批量采集三 action 与 1201 作品详情两 action，XH1/1130/xhs-report-client/xhs-collect-all/xhs-work-detail-ingest）', () => {
+test('action allowlist：白名单 45 项且全部有 schema（含 collect.cancel/running、账号删除 removeRemote、账号作品/账号总览读路径、AI 报表三 action、批量采集三 action 与 1201 作品详情两 action，XH1/1130/xhs-report-client/xhs-collect-all/xhs-work-detail-ingest）', () => {
   const expected = [
     'browser.status', 'accounts.list', 'account.beginLogin', 'account.loginStatus',
-    'account.probe', 'account.removeLocal', 'collect.start', 'collect.status', 'collect.cancel', 'collect.running',
+    'account.probe', 'account.removeLocal', 'account.removeRemote', 'collect.start', 'collect.status', 'collect.cancel', 'collect.running',
     'collectAll.start', 'collectAll.status', 'collectAll.cancel',
     'works.list', 'work.get', 'work.trend', 'work.detail', 'work.viewTrend',
     'overview.accounts', 'fans.profile.get',
@@ -663,6 +664,88 @@ test('account.removeLocal：锁占用即拒绝（PROFILE_BUSY），不删除任�
   assert.equal(payload.status, 'error')
   assert.equal(payload.reason, 'PROFILE_BUSY')
   assert.ok(await readFile(join(root, 'storage-state', 'acc-1.json'), 'utf8'))
+  await rm(root, { recursive: true, force: true })
+})
+
+test('account.removeRemote：本机未清前置拒绝（LOCAL_CLEARED_REQUIRED），零远端调用', async () => {
+  const root = await tempRoot()
+  const fake = createFakeWorkbench()
+  const { deps } = await testDeps(root, { workbench: fake.face })
+  const handlers = buildRouteHandlers(deps)
+  // accounts.json 有记录 → 拒绝。
+  await writeAccounts({ version: 1, accounts: { 'acc-1': { accountId: 'acc-1' } } }, root)
+  const withRecord = await handlers['account.removeRemote']!({ accountId: 'acc-1' }) as Record<string, unknown>
+  assert.deepEqual([withRecord.status, withRecord.reason], ['error', 'LOCAL_CLEARED_REQUIRED'])
+  // 记录已清但 storage_state 残留 → 同样拒绝。
+  await mkdir(join(root, 'storage-state'), { recursive: true })
+  await writeFile(join(root, 'storage-state', 'acc-2.json'), '{"cookies":[]}\n', { mode: 0o600 })
+  const withFile = await handlers['account.removeRemote']!({ accountId: 'acc-2' }) as Record<string, unknown>
+  assert.deepEqual([withFile.status, withFile.reason], ['error', 'LOCAL_CLEARED_REQUIRED'])
+  // 前置复查失败绝不触达远端（零写入可重试）。
+  assert.equal(fake.calls.length, 0)
+  await rm(root, { recursive: true, force: true })
+})
+
+test('account.removeRemote：本机已清后调 account_remove（confirm/localCleared/幂等键带 stamp），deleteState 投影', async () => {
+  const root = await tempRoot()
+  const fake = createFakeWorkbench({ outcomes: [{ structuredContent: { delete_state: 'remote_deleted' } }] })
+  const { deps } = await testDeps(root, { workbench: fake.face })
+  const handlers = buildRouteHandlers(deps)
+  const payload = await handlers['account.removeRemote']!({ accountId: 'acc-1' }) as Record<string, unknown>
+  assert.equal(payload.status, 'ready')
+  assert.equal(payload.accountId, 'acc-1')
+  assert.equal(payload.deleteState, 'remote_deleted')
+  assert.equal(fake.calls.length, 1)
+  const call = fake.calls[0]!
+  assert.equal(call.name, 'workbench_xhs_account_remove')
+  const args = call.args as Record<string, unknown>
+  assert.equal(args.accountId, 'acc-1')
+  assert.equal(args.confirm, true)
+  assert.equal(args.localCleared, true)
+  const key = typeof args.idempotencyKey === 'string' ? args.idempotencyKey : ''
+  assert.ok(key.startsWith('xhs:account_remove:acc-1:'), `幂等键前缀: ${key}`)
+  assert.ok(/^\d+$/.test(key.split(':').pop() ?? ''), `幂等键带 stamp 尾段: ${key}`)
+  await rm(root, { recursive: true, force: true })
+})
+
+test('account.removeRemote：服务端失败信封原样透出（抛错与 structuredContent 两路）', async () => {
+  const root = await tempRoot()
+  // 抛错形态（WorkbenchMcpError payload.error.code）。
+  const throwing = createFakeWorkbench({ outcomes: [{ throwCode: 'RUN_STILL_ACTIVE' }] })
+  const throwDeps = await testDeps(root, { workbench: throwing.face })
+  const throwHandlers = buildRouteHandlers(throwDeps.deps)
+  const thrown = await throwHandlers['account.removeRemote']!({ accountId: 'acc-1' }) as Record<string, unknown>
+  assert.deepEqual([thrown.status, thrown.reason], ['error', 'RUN_STILL_ACTIVE'])
+  // 响应体信封形态（structuredContent.error.code）。
+  const enveloped = createFakeWorkbench({ outcomes: [{ structuredContent: { error: { code: 'DELETE_CLEANUP_FAILED' } } }] })
+  const envDeps = await testDeps(root, { workbench: enveloped.face })
+  const envHandlers = buildRouteHandlers(envDeps.deps)
+  const viaEnvelope = await envHandlers['account.removeRemote']!({ accountId: 'acc-1' }) as Record<string, unknown>
+  assert.deepEqual([viaEnvelope.status, viaEnvelope.reason], ['error', 'DELETE_CLEANUP_FAILED'])
+  await rm(root, { recursive: true, force: true })
+})
+
+test('account.removeRemote：批次运行中拒绝（collect_busy）', async () => {
+  const root = await tempRoot()
+  let releaseProbe: (() => void) | undefined
+  const probeGate = new Promise<void>(resolve => { releaseProbe = resolve })
+  const { deps } = await testDeps(root, {
+    probeFn: async options => {
+      await probeGate
+      return { status: 'ok' as const, reason: null, profile: { accountId: options.accountId, nickname: null, avatar: null } }
+    },
+    // 批次阶段 2 用假采集成果（缺省会走真实采集，本用例不触网）。
+    collectFn: fakeCollectFn(),
+  })
+  const handlers = buildRouteHandlers(deps)
+  const started = deps.batch.start([{ accountId: 'acc-a', skipped: false, reason: null }])
+  assert.equal(started.started, true)
+  await new Promise(resolve => { setTimeout(resolve, 0) })
+  const payload = await handlers['account.removeRemote']!({ accountId: 'acc-a' }) as Record<string, unknown>
+  assert.deepEqual([payload.status, payload.reason], ['error', 'collect_busy'])
+  // 收尾：放行挂起的探测，批次以假采集成果收敛，不留活任务。
+  releaseProbe?.()
+  await deps.taskRegistry.awaitSettled()
   await rm(root, { recursive: true, force: true })
 })
 
@@ -1419,6 +1502,7 @@ test('ACTION_TOOL_MAP 对账：remote 工具名全部在 2.1 清单内且前缀�
     'workbench_xhs_account_save',
     'workbench_xhs_session_status_report',
     'workbench_xhs_account_list',
+    'workbench_xhs_account_remove',
     'workbench_xhs_collect_run_start',
     'workbench_xhs_collect_run_set_list_meta',
     'workbench_xhs_collect_run_heartbeat',
@@ -1455,6 +1539,8 @@ test('ACTION_TOOL_MAP 对账：remote 工具名全部在 2.1 清单内且前缀�
   for (const action of ['collect.cancel', 'collect.running', 'account.removeLocal']) {
     assert.equal(ACTION_TOOL_MAP[action]?.kind, 'local', action)
   }
+  // 两步删除：removeLocal 纯本地；removeRemote 一 action 一门面工具（account_remove）。
+  assert.deepEqual(ACTION_TOOL_MAP['account.removeRemote'], { kind: 'remote', domain: 'xhs', tools: ['workbench_xhs_account_remove'] })
   assert.ok(!JSON.stringify(ACTION_TOOL_MAP).includes('collect_run_cancel'), 'run_cancel 不得出现在任何绑定')
   // 账号总览两个读 action（账号总览 §2.6）：overview.accounts 因单账号下钻合并
   // 冻结两个工具；fans.profile.get 一 action 一门面工具。
