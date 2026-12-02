@@ -11,6 +11,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorksPanel } from '../../src/client/WorksPanel.tsx'
 import { WorkDetailModal } from '../../src/client/WorkDetailModal.tsx'
 import { WorkbenchPage } from '../../src/client/WorkbenchPage.tsx'
+import { getAccountsMachine } from '../../src/client/AccountSidebar.tsx'
+import type { AccountsMachine } from '../../src/client/accounts-machine.ts'
 import { DEFAULT_WORK_SORT, type WorkSortState } from '../../src/client/format.ts'
 import { en, type XhsLocaleKey } from '../../src/client/locales.ts'
 import type { XhsWorkAudience, XhsWorkDetailFresh, XhsWorkRow, XhsWorksSummary, XhsWorkViewTrendPoint } from '../../src/client/schema.ts'
@@ -25,6 +27,8 @@ vi.mock('../../src/client/api.ts', () => apiMock)
 
 afterEach(() => {
   cleanup()
+  // machine 单例跨用例保留：停掉轮询与 active（快照残留由各用例自行管理）。
+  getAccountsMachine().stop()
   vi.unstubAllGlobals()
 })
 
@@ -86,6 +90,23 @@ const SUMMARY: XhsWorksSummary = {
 const ACCOUNT = {
   accountId: 'acc-1', nickname: '甲', avatar: null, publishWindowOpen: false,
   sessionStatus: 'ok', sessionCheckedAt: null, lastCollectedAt: '2026-11-20T10:00:00.000Z',
+}
+
+/** machine 单例跨用例保留：清掉上一用例残留的运行中采集（mock 需带 collect.cancel 分支）。 */
+async function clearRunningCollect(machine: AccountsMachine): Promise<void> {
+  if (machine.get().collect !== null) await machine.cancelCollectFlow()
+}
+
+/**
+ * 直渲染 WorksPanel 用例的 machine 挂载：init 填充账号列表（active 才接受
+ * refresh），挂载恢复三路查询（collect.running / collect.status 恢复）由用例
+ * mock 承接。 afterEach 统一 stop。
+ */
+async function mountMachine(): Promise<AccountsMachine> {
+  const machine = getAccountsMachine()
+  await act(async () => { machine.init() })
+  await act(async () => { await Promise.resolve() })
+  return machine
 }
 
 describe('WorksPanel（作品面板）', () => {
@@ -179,6 +200,115 @@ describe('WorksPanel（作品面板）', () => {
   it('缺失恒显示「—」并带缺口 tooltip 数据（不造 0）', () => {
     renderWorksPanel({ works: [{ ...ROW_A, imp_count: null, data_gap: { imp_count: { reason: 'not_exposed' } } }] })
     expect(screen.getByText('—')).not.toBeNull()
+  })
+
+  it('表头采集按钮词条「采集本账号全部」与「最近采集时间：」文本（对齐视频号）', async () => {
+    apiMock.hostAction.mockImplementation(async (action: string) => {
+      if (action === 'browser.status') return { status: 'ready', chromeAvailable: true, driverAvailable: true, platform: 'linux' }
+      if (action === 'accounts.list') return { status: 'ready', accounts: [ACCOUNT] }
+      if (action === 'collect.running') return { status: 'ready', runningAccountIds: [], batchRunning: false }
+      // 挂载恢复查询（带 accountId）：无运行中 run。
+      if (action === 'collect.status') return { status: 'ready', collect: null }
+      throw new Error(`unexpected action ${action}`)
+    })
+    await mountMachine()
+    renderWorksPanel()
+    const collectButton = screen.getByRole('button', { name: en['works.collect'] }) as HTMLButtonElement
+    expect(collectButton.disabled).toBe(false)
+    expect(screen.queryByRole('button', { name: en['works.collecting'] })).toBeNull()
+    // 账号行的 lastCollectedAt（UTC+8 展示）驱动「最近采集时间：」文本。
+    expect(screen.getByText(en['works.latestCollectedAt'].replace('{time}', '2026-11-20 18:00'))).not.toBeNull()
+    // 无采集运行：状态区不渲染。
+    expect(screen.queryByRole('button', { name: en['works.cancel'] })).toBeNull()
+    expect(screen.queryByText(en['works.collectSummary.completed'].replace('{works}', '7'))).toBeNull()
+  })
+
+  it('运行中且本账号在采：按钮呈「采集中…」禁用 + aria-busy，状态行出现「取消采集」按钮与进度文案', async () => {
+    const machine = getAccountsMachine()
+    apiMock.hostAction.mockImplementation(async (action: string, args?: Record<string, unknown>) => {
+      if (action === 'browser.status') return { status: 'ready', chromeAvailable: true, driverAvailable: true, platform: 'linux' }
+      if (action === 'accounts.list') return { status: 'ready', accounts: [ACCOUNT] }
+      if (action === 'collect.start') {
+        return { status: 'started', collectId: 'col-w1', collect: { collectId: 'col-w1', accountId: args?.accountId, collectStatus: 'running', pagesDone: 2, notesTotal: 5, truncated: false, error: null } }
+      }
+      if (action === 'collect.cancel') {
+        return { status: 'ready', collect: { collectId: 'col-w1', accountId: 'acc-1', collectStatus: 'cancelled', pagesDone: 0, notesTotal: 0, truncated: false, error: 'collect_cancelled' } }
+      }
+      if (action === 'collect.running') return { status: 'ready', runningAccountIds: [], batchRunning: false }
+      if (action === 'collect.status') return { status: 'ready', collect: null }
+      throw new Error(`unexpected action ${action}`)
+    })
+    await mountMachine()
+    renderWorksPanel()
+    await act(async () => { await machine.startCollectFlow('acc-1') })
+    const collecting = screen.getByRole('button', { name: en['works.collecting'] }) as HTMLButtonElement
+    expect(collecting.disabled).toBe(true)
+    expect(collecting.getAttribute('aria-busy')).toBe('true')
+    // 取消入口在状态行（ghost sm），按钮本身不再变「取消」。
+    expect(screen.getByRole('button', { name: en['works.cancel'] })).not.toBeNull()
+    expect(screen.getByText('Collecting… (2 pages / 5 notes)')).not.toBeNull()
+  })
+
+  it('终态提示行：completed / partial / failed 各自文案 + 入库作品数；详情中途停止另起一行', async () => {
+    const machine = getAccountsMachine()
+    const RESULT = { runStatus: 'succeeded', succeededWorkCount: 7, ingest: { succeededWorkIds: ['w1'], failedWorkIds: [] }, dailyAccepted: null }
+    /** 当次采集的终态投影（用例内逐段切换）。 */
+    let terminal: Record<string, unknown> = { collectStatus: 'completed', result: RESULT }
+    apiMock.hostAction.mockImplementation(async (action: string) => {
+      if (action === 'browser.status') return { status: 'ready', chromeAvailable: true, driverAvailable: true, platform: 'linux' }
+      if (action === 'accounts.list') return { status: 'ready', accounts: [ACCOUNT] }
+      if (action === 'collect.start') {
+        return { status: 'started', collectId: 'col-w2', collect: { collectId: 'col-w2', accountId: 'acc-1', pagesDone: 2, notesTotal: 5, truncated: false, error: null, ...terminal } }
+      }
+      if (action === 'collect.cancel') {
+        return { status: 'ready', collect: { collectId: 'col-w2', accountId: 'acc-1', collectStatus: 'cancelled', pagesDone: 0, notesTotal: 0, truncated: false, error: 'collect_cancelled' } }
+      }
+      if (action === 'collect.running') return { status: 'ready', runningAccountIds: [], batchRunning: false }
+      if (action === 'collect.status') return { status: 'ready', collect: null }
+      throw new Error(`unexpected action ${action}`)
+    })
+    await mountMachine()
+    renderWorksPanel()
+    await act(async () => { await clearRunningCollect(machine) })
+    await act(async () => { await machine.startCollectFlow('acc-1') })
+    expect(screen.getByText(en['works.collectSummary.completed'].replace('{works}', '7'))).not.toBeNull()
+    expect(screen.queryByRole('button', { name: en['works.cancel'] })).toBeNull()
+
+    // partial + 验证码中途停止：摘要行 + 停止提示行（缺口 2 篇详情）。
+    terminal = { collectStatus: 'partial', detailDone: 3, detailTotal: 5, detailStopReason: 'CAPTCHA_DETECTED', result: RESULT }
+    await act(async () => { await machine.startCollectFlow('acc-1') })
+    expect(screen.getByText(en['works.collectSummary.partial'].replace('{works}', '7'))).not.toBeNull()
+    expect(screen.getByText(en['accounts.detailStoppedCaptcha'].replace('{count}', '2'))).not.toBeNull()
+
+    // failed：失败文案（无入库作品数）。
+    terminal = { collectStatus: 'failed' }
+    await act(async () => { await machine.startCollectFlow('acc-1') })
+    expect(screen.getByText(en['works.collectSummary.failed'])).not.toBeNull()
+  })
+
+  it('cancelled 终态与非本账号终态都不显示终态提示行（cancelled 未入库无作品数可报）', async () => {
+    const machine = getAccountsMachine()
+    apiMock.hostAction.mockImplementation(async (action: string) => {
+      if (action === 'browser.status') return { status: 'ready', chromeAvailable: true, driverAvailable: true, platform: 'linux' }
+      if (action === 'accounts.list') return { status: 'ready', accounts: [ACCOUNT] }
+      if (action === 'collect.start') {
+        return { status: 'started', collectId: 'col-w4', collect: { collectId: 'col-w4', accountId: 'acc-1', collectStatus: 'cancelled', pagesDone: 1, notesTotal: 2, truncated: false, error: null } }
+      }
+      if (action === 'collect.running') return { status: 'ready', runningAccountIds: [], batchRunning: false }
+      if (action === 'collect.status') return { status: 'ready', collect: null }
+      throw new Error(`unexpected action ${action}`)
+    })
+    await mountMachine()
+    renderWorksPanel()
+    await act(async () => { await machine.startCollectFlow('acc-1') })
+    expect(screen.queryByText(/works ingested/u)).toBeNull()
+    expect(screen.queryByText(en['works.collectSummary.failed'])).toBeNull()
+
+    // 非本账号（acc-2）的终态：本账号面板不显示。
+    await act(async () => { await machine.startCollectFlow('acc-2') })
+    expect(screen.queryByText(/works ingested/u)).toBeNull()
+    // 按钮回「采集本账号全部」。
+    expect(screen.getByRole('button', { name: en['works.collect'] })).not.toBeNull()
   })
 })
 

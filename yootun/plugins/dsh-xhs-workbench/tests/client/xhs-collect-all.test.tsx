@@ -178,11 +178,11 @@ describe('批量采集面板与挂载恢复', () => {
     expect(screen.getByText(t('batch.concurrency', { count: 2 }))).not.toBeNull()
     expect(screen.getByText(t('batch.counts', { completed: 0, partial: 0, failed: 0, skipped: 0 }))).not.toBeNull()
     expect(screen.getByRole('button', { name: t('batch.cancel') })).not.toBeNull()
-    // 批次运行中：采集全部按钮变「进行中」并禁用；账号卡采集入口禁用。
+    // 批次运行中：采集全部按钮变「进行中」并禁用；右栏采集入口一并禁用。
     const collectAll = screen.getByRole('button', { name: t('accounts.collectAllRunning') }) as HTMLButtonElement
     expect(collectAll.disabled).toBe(true)
-    const cardCollect = screen.getAllByRole('button', { name: t('sidebar.collect') })[0] as HTMLButtonElement
-    expect(cardCollect.disabled).toBe(true)
+    const panelCollect = screen.getByRole('button', { name: t('works.collect') }) as HTMLButtonElement
+    expect(panelCollect.disabled).toBe(true)
     // 轮询继续（collectAll.status 每 2s 一次）。
     const before = callsOf('collectAll.status')
     await advancePollCycle()
@@ -206,8 +206,8 @@ describe('批量采集面板与挂载恢复', () => {
     expect(screen.queryByText(t('batch.progress.checking', { index: 0, total: 2 }))).toBeNull()
     const collectAll = screen.getByRole('button', { name: t('accounts.collectAll') }) as HTMLButtonElement
     expect(collectAll.disabled).toBe(false)
-    const cardCollect = screen.getAllByRole('button', { name: t('sidebar.collect') })[0] as HTMLButtonElement
-    expect(cardCollect.disabled).toBe(false)
+    const panelCollect = screen.getByRole('button', { name: t('works.collect') }) as HTMLButtonElement
+    expect(panelCollect.disabled).toBe(false)
   })
 
   it('批次运行中 Host 重启：collectAll.status 返回空投影 → 停表不再轮询并解除入口锁定', async () => {

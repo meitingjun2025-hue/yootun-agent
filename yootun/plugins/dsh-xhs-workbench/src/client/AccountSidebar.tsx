@@ -5,11 +5,10 @@
  * 给原因；批次运行中变「采集全部进行中」并禁用）」→ 批量进度面板（运行中进度
  * + 运行中账号 + 并发数 + 计数行 + 取消按钮；终态三态汇总 + 熔断暂停提示 +
  * 未完成明细）→ 通知条（成功/警告/错误可关闭；错误走稳定码文案映射）→ 账号
- * 卡片列表（头像/昵称/最近同步/会话状态行（含发布窗口打开中标识）+ 按会话状
- * 态分流的 ghost sm 操作：检测或重新登录 + 采集（运行中变取消）+ 红字移除本
- * 地；批次运行中全部禁用）→ 添加账号宽主按钮 → 登录等待提示 → 采集进度（运
- * 行中页数/作品数）与最近一次采集结果摘要行（成功 / 部分成功 / 失败 + 入库作
- * 品数，取 machine 的 lastCollect 终态投影）。Chrome 缺失时栏内阻断提示。
+ * 卡片列表（头像/昵称/最近同步/会话状态行（含发布窗口打开中标识；该账号采集
+ * 中时追加采集中状态点）+ 按会话状态分流的 ghost sm 操作：检测或重新登录 +
+ * 红字移除本地；批次运行中全部禁用；采集入口只在右侧作品面板）→ 添加账号宽
+ * 主按钮 → 登录等待提示。Chrome 缺失时栏内阻断提示。
  * @module
  */
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
@@ -17,7 +16,7 @@ import { Button, Modal, StateDot, Tooltip } from '@deepseek-ai/dsh-client-ui-pri
 import { ReasonButton } from '@yootun/dsh-client-ui-kit'
 import { avatarFallbackChar, batchReasonKey, formatDateTime, reasonText, safeHttpUrl, type Translate } from './format.ts'
 import css from './workbench.module.css'
-import { createAccountsMachineWithHost, type AccountRow, type AccountsMachine, type AccountsNotice, type CollectState } from './accounts-machine.ts'
+import { createAccountsMachineWithHost, type AccountRow, type AccountsMachine, type AccountsNotice } from './accounts-machine.ts'
 import type { XhsBatchView } from './schema.ts'
 
 class AccountHolder {
@@ -45,25 +44,6 @@ export function getAccountsMachine(): AccountsMachine {
   return machine
 }
 
-/** 采集终态的摘要投影（collect.start 结果投影的白名单视图）。 */
-export interface CollectSummaryView {
-  status: 'completed' | 'partial' | 'failed'
-  /** 入库成功作品数（result.succeededWorkCount，缺失回退 ingest 成功清单长度）。 */
-  works: number | null
-}
-
-/** 终态 run 投影 → 摘要（取消态不给摘要行：取消未保存，无作品数可报；无投影返回 null）。 */
-function summaryOf(collect: CollectState | null): CollectSummaryView | null {
-  if (collect === null) return null
-  const status = collect.collectStatus
-  if (status !== 'completed' && status !== 'partial' && status !== 'failed') return null
-  const result = collect.result
-  const works = typeof result?.succeededWorkCount === 'number' && Number.isFinite(result.succeededWorkCount)
-    ? result.succeededWorkCount
-    : Array.isArray(result?.ingest?.succeededWorkIds) ? result.ingest.succeededWorkIds.length : null
-  return { status, works }
-}
-
 export interface AccountSidebarProps {
   t: Translate
   /** 批量面板投影（页面 hook 的 batch machine 快照；null = 无批量记录）。 */
@@ -78,7 +58,7 @@ export interface AccountSidebarProps {
 
 /**
  * Render the account sidebar (标题 + 采集全部 + 批量面板 + 通知条 + 账号卡列表
- * + 添加 + 登录等待 + 采集进度与结果摘要).
+ * + 添加 + 登录等待).
  * @param props - page translator and batch wiring.
  * @returns the sidebar node.
  */
@@ -96,26 +76,9 @@ export function AccountSidebar(props: AccountSidebarProps): ReactNode {
 
   const loginWaiting = state.login !== null && state.login.status === 'waiting'
   const collectRunning = state.collect !== null && state.collect.collectStatus === 'running'
-  // 详情阶段进行中（1201）：detailTotal 已下发且逐篇推进未完成。
-  const detailCollecting = collectRunning
-    && (state.collect?.detailTotal ?? 0) > 0
-    && (state.collect?.detailDone ?? 0) < (state.collect?.detailTotal ?? 0)
-  // 详情阶段中途停止（1201）：stopReason 非空即提示（运行中的入库阶段与终态摘要各一行）；
-  // 缺口数 = 详情总量 − 已完成（停止后 done 不再推进）。验证码单独给原因文案。
-  const stoppedHintOf = (collect: CollectState | null): string | null => {
-    const reason = collect?.detailStopReason ?? null
-    if (reason === null || reason === '') return null
-    const missing = Math.max(0, (collect?.detailTotal ?? 0) - (collect?.detailDone ?? 0))
-    return t(reason === 'CAPTCHA_DETECTED' ? 'accounts.detailStoppedCaptcha' : 'accounts.detailStopped', { count: missing })
-  }
-  const collectStoppedHint = stoppedHintOf(state.collect)
-  const lastStoppedHint = stoppedHintOf(state.lastCollect)
-  // 批量运行中账号卡的采集 / 登录 / 删除 / 探测入口一并禁用（xhs-collect-all
+  // 批量运行中账号卡的登录 / 删除 / 探测入口一并禁用（xhs-collect-all
   // §2.7，与抖音 collectLocked 同口径）。
   const anyRunning = loginWaiting || collectRunning || state.probing.size > 0 || props.batchBusy
-  // 最近一次采集结果摘要：直接派生自 machine 的 lastCollect 终态投影（异步终
-  // 态帧同样可见）；运行中不显示，取消态 summaryOf 返回 null 不显示摘要行。
-  const lastSummary = collectRunning ? null : summaryOf(state.lastCollect)
   const batchRunning = props.batch !== null && props.batch.status === 'running'
   // 采集全部的资格：存在会话 ok 的账号且浏览器可用（候选口径与 Host
   // batchCandidates 对齐：本机登录备份缺失的账号由批次条目逐个给出原因）。
@@ -155,12 +118,10 @@ export function AccountSidebar(props: AccountSidebarProps): ReactNode {
               probing={state.probing.has(account.accountId)}
               anyRunning={anyRunning}
               loginWaiting={loginWaiting}
-              collectRunning={collectRunning && (state.collect?.accountId === account.accountId || state.collect?.accountId === '')}
+              collecting={collectRunning && (state.collect?.accountId === account.accountId || state.collect?.accountId === '')}
               onProbe={accountId => { void machine.probeNow(accountId) }}
               onRelogin={() => { void machine.beginLoginFlow({ accountId: account.accountId }) }}
               onSelect={accountId => { machine.select(accountId) }}
-              onCollect={accountId => { void machine.startCollectFlow(accountId) }}
-              onCancelCollect={() => { void machine.cancelCollectFlow() }}
               onRemove={setRemoving}
             />
           ))}
@@ -174,35 +135,12 @@ export function AccountSidebar(props: AccountSidebarProps): ReactNode {
           <StateDot state='ongoing' /> {t('accounts.loginWaiting')}
         </p>
       )}
-      {collectRunning && (
-        <p className={css.sidebarHint} role='status' aria-busy='true'>
-          {/* 详情阶段进行中（1201）切详情文案；中途停止切停止提示，不做布局改动。 */}
-          {detailCollecting
-            ? t('accounts.collectingDetail', { done: state.collect?.detailDone ?? 0, total: state.collect?.detailTotal ?? 0 })
-            : collectStoppedHint !== null
-              ? collectStoppedHint
-              : t('accounts.collecting', { pages: state.collect?.pagesDone ?? 0, notes: state.collect?.notesTotal ?? 0 })}
-        </p>
-      )}
-      {!collectRunning && lastSummary !== null && (
-        <p className={css.sidebarHint} role='status' data-tone={lastSummary.status}>
-          {lastSummary.status === 'failed'
-            ? t('sidebar.collectSummary.failed')
-            : t(
-              lastSummary.status === 'partial' ? 'sidebar.collectSummary.partial' : 'sidebar.collectSummary.completed',
-              { works: lastSummary.works ?? 0 },
-            )}
-        </p>
-      )}
-      {!collectRunning && lastStoppedHint !== null && (
-        <p className={css.sidebarHint} role='status'>{lastStoppedHint}</p>
-      )}
       <RemoveModal removeAccount={removing} machine={machine} t={t} onClose={() => { setRemoving(null) }} />
     </aside>
   )
 }
 
-/** 单张账号卡片：主体切换选中，操作行按会话状态分流（探测或重新登录 + 采集 + 移除）。 */
+/** 单张账号卡片：主体切换选中，操作行按会话状态分流（探测或重新登录 + 移除）。 */
 function AccountCard(props: {
   t: Translate
   account: AccountRow
@@ -210,12 +148,11 @@ function AccountCard(props: {
   probing: boolean
   anyRunning: boolean
   loginWaiting: boolean
-  collectRunning: boolean
+  /** 该账号采集中（含账号 ID 缺失的运行投影）：会话状态行追加采集中状态点。 */
+  collecting: boolean
   onProbe: (accountId: string) => void
   onRelogin: () => void
   onSelect: (accountId: string) => void
-  onCollect: (accountId: string) => void
-  onCancelCollect: () => void
   onRemove: (account: AccountRow) => void
 }): ReactNode {
   const t = props.t
@@ -240,6 +177,12 @@ function AccountCard(props: {
           <span className={css.accountStateLine}>
             <StateDot state={account.sessionStatus === 'ok' ? 'done' : account.sessionStatus === 'expired' ? 'error' : 'idle'} />
             <span>{account.sessionStatus === 'ok' ? t('accounts.statusOk') : account.sessionStatus === 'expired' ? t('accounts.statusExpired') : t('accounts.statusUnknown')}</span>
+            {props.collecting && (
+              <>
+                <StateDot state='ongoing' />
+                <span>{t('account.collecting')}</span>
+              </>
+            )}
           </span>
           {/* 发布窗口打开中（存在 running 发布 run）：警示状态点 + 说明。 */}
           {account.publishWindowOpen === true && (
@@ -250,7 +193,7 @@ function AccountCard(props: {
           )}
         </span>
       </button>
-      {/* 操作按会话状态分流（原账号管理页同款）+ 采集入口（运行中变取消）。 */}
+      {/* 操作按会话状态分流（原账号管理页同款）；采集入口只在右侧作品面板。 */}
       <div className={css.accountActions}>
         {account.sessionStatus === 'ok'
           ? (
@@ -263,18 +206,6 @@ function AccountCard(props: {
             <Button variant='ghost' size='sm' disabled={props.loginWaiting || props.anyRunning}
               onClick={props.onRelogin}>
               {t('accounts.relogin')}
-            </Button>
-          )}
-        {props.collectRunning
-          ? (
-            <Button variant='ghost' size='sm' onClick={props.onCancelCollect}>
-              {t('collect.cancel')}
-            </Button>
-          )
-          : (
-            <Button variant='primary' size='sm' disabled={props.anyRunning}
-              onClick={() => { props.onCollect(account.accountId) }}>
-              {t('sidebar.collect')}
             </Button>
           )}
         <Button variant='ghost' size='sm' className={css.dangerButton} disabled={props.anyRunning}

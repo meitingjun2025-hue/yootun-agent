@@ -1900,6 +1900,11 @@ button.hbSoftAction {
   color: var(--dsw-alias-label-secondary);
 }
 
+/* 终态提示行独占一行（停止提示随之另起一行）；运行中进度与取消按钮仍同行。 */
+.toolbarStatusFull {
+  flex-basis: 100%;
+}
+
 .summaryGrid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

@@ -1,14 +1,16 @@
 /**
- * 作品面板（账号作品页右侧，xhs-work-list §2.6）：工具行（采集本账号——运行中
- * 变取消，与左栏账号卡同款交互——+ 刷新 + 最近同步时间文本，采集状态取账号
- * machine 单例）→ KPI 行四卡（作品数 / 曝光合计 / 涨粉合计 / 封面点击率，值与
- * 状态全部来自 works.list 的 summary，卡片不重复列表的失败提示）→ 固定高度的
- * 列表区域（无账号引导 / 加载骨架 / 失败提示 + 重试 / 空列表 / 高密度 12 列
- * 作品表格）。表格列序冻结：封面 + 标题 + 类型徽标；排序由服务端执行：表头
- * 三态循环发起重查并回第 1 页（可排序 10 列 = 发布时间 + 9 数值列）；缺失恒
- * 显示「—」并带缺口 tooltip（data_gap reason），不造 0；封面点击率百分比
- * clamp。行单击 / Enter 打开详情；请求在途 aria-busy；表头 aria-sort。区域
- * 下方是 kit Pager（固定 10 条/页，total 来自服务端）。
+ * 作品面板（账号作品页右侧，xhs-work-list §2.6）：工具行（采集本账号全部——
+ * 运行中且本账号在采时呈「采集中…」并禁用——+ 刷新 + 最近采集时间文本，采集
+ * 状态取账号 machine 单例）→ 工具行下方状态区：运行中进度文案 + 「取消采集」
+ * 按钮，或最近一次采集终态提示（完成 / 部分完成 / 失败 + 入库作品数；详情中
+ * 途停止时另起一行停止提示）→ KPI 行四卡（作品数 / 曝光合计 / 涨粉合计 / 封
+ * 面点击率，值与状态全部来自 works.list 的 summary，卡片不重复列表的失败提
+ * 示）→ 固定高度的列表区域（无账号引导 / 加载骨架 / 失败提示 + 重试 / 空列
+ * 表 / 高密度 12 列作品表格）。表格列序冻结：封面 + 标题 + 类型徽标；排序由
+ * 服务端执行：表头三态循环发起重查并回第 1 页（可排序 10 列 = 发布时间 +
+ * 9 数值列）；缺失恒显示「—」并带缺口 tooltip（data_gap reason），不造 0；
+ * 封面点击率百分比 clamp。行单击 / Enter 打开详情；请求在途 aria-busy；表头
+ * aria-sort。区域下方是 kit Pager（固定 10 条/页，total 来自服务端）。
  * @module
  */
 import { useSyncExternalStore, type ReactNode } from 'react'
@@ -22,6 +24,7 @@ import css from './workbench.module.css'
 import type { XhsWorkRow, XhsWorksSummary } from './schema.ts'
 import { NoteTypeBadge, WorkCover } from './WorkCover.tsx'
 import { getAccountsMachine } from './AccountSidebar.tsx'
+import type { CollectState } from './accounts-machine.ts'
 
 type WorksLoadState = 'loading' | 'ready' | 'error' | 'partial'
 
@@ -80,6 +83,43 @@ function numCell(row: XhsWorkRow, field: 'imp_count' | 'view_count' | 'like_coun
   return <GapCell row={row} field={field} text={formatCount(row[field], localeTag)} t={t} />
 }
 
+/** 采集终态的摘要投影（collect.start 结果投影的白名单视图）。 */
+interface CollectSummaryView {
+  status: 'completed' | 'partial' | 'failed'
+  /** 入库成功作品数（result.succeededWorkCount，缺失回退 ingest 成功清单长度）。 */
+  works: number | null
+}
+
+/** 终态 run 投影 → 摘要（取消态不给提示：取消未保存，无作品数可报；无投影返回 null）。 */
+function summaryOf(collect: CollectState | null): CollectSummaryView | null {
+  if (collect === null) return null
+  const status = collect.collectStatus
+  if (status !== 'completed' && status !== 'partial' && status !== 'failed') return null
+  const result = collect.result
+  const works = typeof result?.succeededWorkCount === 'number' && Number.isFinite(result.succeededWorkCount)
+    ? result.succeededWorkCount
+    : Array.isArray(result?.ingest?.succeededWorkIds) ? result.ingest.succeededWorkIds.length : null
+  return { status, works }
+}
+
+/** 详情采集中途停止提示（1201：作品已入库，缺口数 = 详情总量 − 已完成；验证码单独给原因）。 */
+function stoppedHintOf(collect: CollectState, t: Translate): string | null {
+  const reason = collect.detailStopReason ?? null
+  if (reason === null || reason === '') return null
+  const missing = Math.max(0, (collect.detailTotal ?? 0) - (collect.detailDone ?? 0))
+  return t(reason === 'CAPTCHA_DETECTED' ? 'accounts.detailStoppedCaptcha' : 'accounts.detailStopped', { count: missing })
+}
+
+/** 运行中进度文案三选一：详情阶段进行中 / 中途停止提示 / 页数与篇数。 */
+function progressTextOf(collect: CollectState, t: Translate): string {
+  const detailTotal = collect.detailTotal ?? 0
+  const detailDone = collect.detailDone ?? 0
+  if (detailTotal > 0 && detailDone < detailTotal) {
+    return t('accounts.collectingDetail', { done: detailDone, total: detailTotal })
+  }
+  return stoppedHintOf(collect, t) ?? t('accounts.collecting', { pages: collect.pagesDone, notes: collect.notesTotal })
+}
+
 /** 作品面板组件。 */
 export function WorksPanel(props: WorksPanelProps): ReactNode {
   const t = props.t
@@ -87,9 +127,10 @@ export function WorksPanel(props: WorksPanelProps): ReactNode {
   const sort = props.worksSort
   const visibleWorks = props.works
   const summary = props.worksSummary
-  // 顶部工具行（对齐视频号作品表 toolbar 口径）：采集本账号（运行中变取消，与
-  // 左栏账号卡同款交互）+ 刷新（重拉当前账号作品列表）+ 最近同步时间文本。
-  // 采集状态取账号 machine 单例（与 AccountSidebar 同一实例，无需页面转传）。
+  // 顶部工具行（对齐视频号作品表 toolbar 口径）：采集本账号全部（运行中且本账
+  // 号在采时呈「采集中…」并禁用）+ 刷新（重拉当前账号作品列表）+ 最近采集时
+  // 间文本。采集状态取账号 machine 单例（与 AccountSidebar 同一实例，无需页面
+  // 转传）。
   const machine = getAccountsMachine()
   const accountsState = useSyncExternalStore(machine.subscribe, machine.get, machine.get)
   const collectRunning = accountsState.collect !== null && accountsState.collect.collectStatus === 'running'
@@ -99,6 +140,10 @@ export function WorksPanel(props: WorksPanelProps): ReactNode {
   const collectLocked = props.accountId === '' || loginWaiting || accountsState.probing.size > 0
     || props.batchBusy || (collectRunning && !collectHere) || accountsState.chromeAvailable === false
   const accountRow = accountsState.accounts.find(row => row.accountId === props.accountId) ?? null
+  // 最近一次采集终态（保留到下次采集开始）：只对本账号的 completed/partial/failed
+  // 提示（cancelled 不提示——未保存，无作品数可报）；详情中途停止另起一行。
+  const lastSummary = summaryOf(accountsState.lastCollect !== null && accountsState.lastCollect.accountId === props.accountId ? accountsState.lastCollect : null)
+  const lastStoppedHint = accountsState.lastCollect !== null && lastSummary !== null ? stoppedHintOf(accountsState.lastCollect, t) : null
   // 列表区域四态：无账号引导 / 加载骨架 / 失败（提示 + 重试）/ 空列表 / 表格。
   // 部分失败（worksState = partial）保留已展示的行。
   const listLoading = props.worksState === 'loading' && props.accountId !== ''
@@ -113,22 +158,15 @@ export function WorksPanel(props: WorksPanelProps): ReactNode {
     <div className={css.worksPanelBody}>
       <div className={css.workToolbar}>
         <div className={css.workToolbarRow}>
-          {collectHere
-            ? (
-              <Button variant='primary' size='sm' onClick={() => { void machine.cancelCollectFlow() }}>
-                {t('collect.cancel')}
-              </Button>
-            )
-            : (
-              <Button
-                variant='primary'
-                size='sm'
-                disabled={collectLocked}
-                onClick={() => { void machine.startCollectFlow(props.accountId) }}
-              >
-                {t('sidebar.collect')}
-              </Button>
-            )}
+          <Button
+            variant='primary'
+            size='sm'
+            disabled={collectLocked || collectHere}
+            aria-busy={collectHere || undefined}
+            onClick={() => { void machine.startCollectFlow(props.accountId) }}
+          >
+            {collectHere ? t('works.collecting') : t('works.collect')}
+          </Button>
           <Button
             variant='outline'
             size='sm'
@@ -139,25 +177,30 @@ export function WorksPanel(props: WorksPanelProps): ReactNode {
             {props.worksBusy ? t('works.refreshing') : t('works.refresh')}
           </Button>
           <span className={css.toolbarNote}>
-            {t('accounts.syncLabel', { time: accountRow?.lastCollectedAt != null ? formatDateTime(accountRow.lastCollectedAt) : '—' })}
+            {t('works.latestCollectedAt', { time: accountRow?.lastCollectedAt != null ? formatDateTime(accountRow.lastCollectedAt) : '—' })}
           </span>
         </div>
-        {collectHere && accountsState.collect !== null && (
-          <div className={css.toolbarStatus} role='status' aria-live='polite' aria-busy='true'>
-            {/* 详情阶段进行中（1201）切详情文案；中途停止切停止提示，不做布局改动。 */}
-            <span>
-              {accountsState.collect.collectStatus === 'running'
-                && (accountsState.collect.detailTotal ?? 0) > 0
-                && (accountsState.collect.detailDone ?? 0) < (accountsState.collect.detailTotal ?? 0)
-                ? t('accounts.collectingDetail', { done: accountsState.collect.detailDone ?? 0, total: accountsState.collect.detailTotal ?? 0 })
-                : (accountsState.collect.detailStopReason ?? '') !== ''
-                  ? t(accountsState.collect.detailStopReason === 'CAPTCHA_DETECTED' ? 'accounts.detailStoppedCaptcha' : 'accounts.detailStopped', {
-                    count: Math.max(0, (accountsState.collect.detailTotal ?? 0) - (accountsState.collect.detailDone ?? 0)),
-                  })
-                  : t('accounts.collecting', { pages: accountsState.collect.pagesDone, notes: accountsState.collect.notesTotal })}
-            </span>
+        {(collectHere && accountsState.collect !== null) || lastSummary !== null ? (
+          <div className={css.toolbarStatus} role='status' aria-live='polite' aria-busy={collectHere || undefined}>
+            {collectHere && accountsState.collect !== null && (
+              <>
+                {/* 详情阶段进行中（1201）切详情文案；中途停止切停止提示。 */}
+                <span>{progressTextOf(accountsState.collect, t)}</span>
+                <Button variant='ghost' size='sm' onClick={() => { void machine.cancelCollectFlow() }}>
+                  {t('works.cancel')}
+                </Button>
+              </>
+            )}
+            {lastSummary !== null && (
+              <span className={css.toolbarStatusFull} data-tone={lastSummary.status}>
+                {lastSummary.status === 'failed'
+                  ? t('works.collectSummary.failed')
+                  : t(lastSummary.status === 'partial' ? 'works.collectSummary.partial' : 'works.collectSummary.completed', { works: lastSummary.works ?? 0 })}
+              </span>
+            )}
+            {lastStoppedHint !== null && <span className={css.toolbarStatusFull}>{lastStoppedHint}</span>}
           </div>
-        )}
+        ) : null}
       </div>
       <div className={css.summaryGrid}>
         <KpiCard label={t('works.kpi.worksTotal')} value={formatCount(summary?.work_count ?? null, props.localeTag)} state={kpiState} />

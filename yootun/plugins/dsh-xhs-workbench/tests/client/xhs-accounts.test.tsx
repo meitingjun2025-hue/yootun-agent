@@ -4,7 +4,7 @@
  * 规则、移除确认弹层、发布面板账号选择与轮询。
  */
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorkbenchPage } from '../../src/client/WorkbenchPage.tsx'
 import { PublishPanel } from '../../src/client/PublishPanel.tsx'
@@ -77,6 +77,8 @@ describe('账号管理页（12 册 §4）', () => {
     expect(screen.queryByText('acc-a')).toBeNull()
     expect(screen.getAllByText(en['accounts.statusOk']).length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByText(en['accounts.statusUnknown']).length).toBeGreaterThanOrEqual(1)
+    // 卡片无采集入口（对齐视频号：采集只在右侧作品面板）。
+    expect(screen.getAllByRole('button', { name: en['works.collect'] }).length).toBe(1)
     // 右栏作品面板（xhs-work-list §2.6）：KPI 行与空列表文案可达。
     expect(screen.getAllByText(en['works.kpi.worksTotal']).length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText(en['works.empty'])).not.toBeNull()
@@ -84,9 +86,9 @@ describe('账号管理页（12 册 §4）', () => {
 
   it('采集数据运行 → truncated 警示通知条 + 列表刷新', async () => {
     await renderAccounts()
-    await waitFor(() => expect(screen.getAllByRole('button', { name: en['sidebar.collect'] }).length).toBe(3))
+    await waitFor(() => expect(screen.getByRole('button', { name: en['works.collect'] })).not.toBeNull())
     const listCallsBefore = apiMock.hostAction.mock.calls.filter(([action]) => action === 'accounts.list').length
-    fireEvent.click(screen.getAllByRole('button', { name: en['sidebar.collect'] })[0] as HTMLButtonElement)
+    fireEvent.click(screen.getByRole('button', { name: en['works.collect'] }))
     await waitFor(() => expect(screen.getByText(en['accounts.truncated'])).not.toBeNull(), { timeout: 4000 })
     // 完成后刷新列表（最近采集时间/基本数据随之更新）。
     await waitFor(() => {
@@ -95,7 +97,7 @@ describe('账号管理页（12 册 §4）', () => {
     }, { timeout: 4000 })
   })
 
-  it('采集运行中按钮变「取消采集」，点击调用 collect.cancel，收到 cancelled 停止轮询并提示（XC1）', async () => {
+  it('采集运行中表头按钮变「采集中…」，状态行「取消采集」点击调用 collect.cancel，收到 cancelled 停止轮询并提示（XC1）', async () => {
     apiMock.hostAction.mockImplementation(async (action: string, args?: Record<string, unknown>) => {
       if (action === 'browser.status') return { status: 'ready', chromeAvailable: true, driverAvailable: true, platform: 'linux' }
       if (action === 'accounts.list') return { status: 'ready', accounts: [ACCOUNT_A, ACCOUNT_B] }
@@ -112,16 +114,16 @@ describe('账号管理页（12 册 §4）', () => {
       throw new Error(`unexpected action ${action}`)
     })
     await renderAccounts()
-    fireEvent.click(screen.getAllByRole('button', { name: en['sidebar.collect'] })[0] as HTMLButtonElement)
-    const cancelBtns = await screen.findAllByRole('button', { name: en['collect.cancel'] })
-    const cancelBtn = cancelBtns[0] as HTMLButtonElement
-    // 运行中的页数与笔记进度在侧栏与作品面板工具行都显示（采集入口与进度双位）。
-    expect(screen.getAllByText(/Collecting… \(\d+ pages \/ \d+ notes\)/).length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByRole('button', { name: en['works.collect'] }))
+    const cancelBtn = await screen.findByRole('button', { name: en['works.cancel'] })
+    // 运行中的页数与笔记进度只在右侧作品工具栏一处（左栏底部已无进度行）。
+    expect(screen.getByText(/Collecting… \(\d+ pages \/ \d+ notes\)/)).not.toBeNull()
     fireEvent.click(cancelBtn)
-    // 终态提示「已取消，未保存本次采集」，账号卡按钮回「采集」。
+    // 终态提示「已取消，未保存本次采集」，表头按钮回「采集本账号全部」。
     await waitFor(() => expect(screen.getByText(en['collect.cancelled'])).not.toBeNull())
-    await waitFor(() => expect(screen.getAllByRole('button', { name: en['sidebar.collect'] }).length).toBe(3))
+    await waitFor(() => expect(screen.getByRole('button', { name: en['works.collect'] })).not.toBeNull())
     expect(screen.queryByText(/Collecting… \(\d+ pages \/ \d+ notes\)/)).toBeNull()
+    expect(screen.queryByRole('button', { name: en['works.cancel'] })).toBeNull()
     const cancelCalls = apiMock.hostAction.mock.calls.filter(([action]) => action === 'collect.cancel')
     expect(cancelCalls).toHaveLength(1)
     expect((cancelCalls[0]?.[1] as Record<string, unknown>).collectId).toBe('col-run')
@@ -132,7 +134,7 @@ describe('账号管理页（12 册 §4）', () => {
     expect(pollsAfter).toBe(pollsAtCancel)
   })
 
-  it('采集自然结束后按钮回「采集」，再点只发 collect.start、不发取消请求（XC1/X2）', async () => {
+  it('采集自然结束后按钮回「采集本账号全部」，再点只发 collect.start、不发取消请求（XC1/X2）', async () => {
     let started = 0
     apiMock.hostAction.mockImplementation(async (action: string) => {
       if (action === 'browser.status') return { status: 'ready', chromeAvailable: true, driverAvailable: true, platform: 'linux' }
@@ -145,12 +147,12 @@ describe('账号管理页（12 册 §4）', () => {
       throw new Error(`unexpected action ${action}`)
     })
     await renderAccounts()
-    fireEvent.click(screen.getAllByRole('button', { name: en['sidebar.collect'] })[0] as HTMLButtonElement)
+    fireEvent.click(screen.getByRole('button', { name: en['works.collect'] }))
     await waitFor(() => expect(screen.getByText(en['accounts.collectDone'])).not.toBeNull(), { timeout: 4000 })
     // 自然结束后没有「取消采集」按钮可点。
-    expect(screen.queryByRole('button', { name: en['collect.cancel'] })).toBeNull()
+    expect(screen.queryByRole('button', { name: en['works.cancel'] })).toBeNull()
     // 再次点击只发新的 collect.start，绝不发 collect.cancel。
-    fireEvent.click(screen.getAllByRole('button', { name: en['sidebar.collect'] })[0] as HTMLButtonElement)
+    fireEvent.click(screen.getByRole('button', { name: en['works.collect'] }))
     await waitFor(() => expect(started).toBe(2))
     const cancelCalls = apiMock.hostAction.mock.calls.filter(([action]) => action === 'collect.cancel')
     expect(cancelCalls).toHaveLength(0)
@@ -172,7 +174,7 @@ describe('账号管理页（12 册 §4）', () => {
     expect(screen.queryByText(en['account.publishWindowOpen'])).toBeNull()
     // 采集终态刷新列表：新投影的 publishWindowOpen 进入账号卡。
     publishOpen = true
-    fireEvent.click(screen.getAllByRole('button', { name: en['sidebar.collect'] })[0] as HTMLButtonElement)
+    fireEvent.click(screen.getByRole('button', { name: en['works.collect'] }))
     await waitFor(() => expect(screen.getByText(en['account.publishWindowOpen'])).not.toBeNull(), { timeout: 4000 })
     {
       // 阶段 7（ui-accessibility）：title 改 Tooltip 承载——悬停气泡显示完整说明。
@@ -221,18 +223,59 @@ describe('账号管理页（12 册 §4）', () => {
       if (action === 'collect.status' && args?.collectId === 'col-restore') {
         return { status: 'ready', collect: { collectId: 'col-restore', accountId: 'acc-a', collectStatus: 'running', pagesDone: 2, notesTotal: 3, truncated: false, error: null } }
       }
+      if (action === 'collect.cancel') {
+        return { status: 'ready', collect: { collectId: 'col-restore', accountId: 'acc-a', collectStatus: 'cancelled', pagesDone: 2, notesTotal: 3, truncated: false, error: 'collect_cancelled' } }
+      }
       throw new Error(`unexpected action ${action}`)
     })
     await renderAccounts()
-    // 恢复进入运行态：取消按钮出现（进度条随之显示）。
-    const cancelBtns = await screen.findAllByRole('button', { name: en['collect.cancel'] }, { timeout: 4000 })
-    expect(cancelBtns.length).toBeGreaterThan(0)
-    expect(screen.getAllByText(/Collecting… \(\d+ pages \/ \d+ notes\)/).length).toBeGreaterThan(0)
+    // 恢复进入运行态：状态行取消按钮出现（进度随之显示）。
+    const cancelBtn = await screen.findByRole('button', { name: en['works.cancel'] }, { timeout: 4000 })
+    expect(cancelBtn).not.toBeNull()
+    // 进度文案只在右侧作品工具栏一处（左栏底部已无进度行）。
+    expect(screen.getByText(/Collecting… \(\d+ pages \/ \d+ notes\)/)).not.toBeNull()
     // 轮询按恢复到的 collectId 继续（后续 collect.status 带 collectId）。
     await waitFor(() => {
       const polls = apiMock.hostAction.mock.calls.filter(([action, args]) => action === 'collect.status' && (args as Record<string, unknown>).collectId === 'col-restore')
       expect(polls.length).toBeGreaterThan(0)
     }, { timeout: 4000 })
+    // 收尾取消收敛：不留运行中残留（machine 单例快照跨用例保留）。
+    fireEvent.click(cancelBtn)
+    await waitFor(() => expect(screen.queryByRole('button', { name: en['works.cancel'] })).toBeNull(), { timeout: 4000 })
+  })
+
+  it('采集中账号卡状态行追加采集中状态点；左栏底部无采集进度与结果摘要行（采集入口收敛到右侧）', async () => {
+    apiMock.hostAction.mockImplementation(async (action: string, args?: Record<string, unknown>) => {
+      if (action === 'browser.status') return { status: 'ready', chromeAvailable: true, driverAvailable: true, platform: 'linux' }
+      if (action === 'accounts.list') return { status: 'ready', accounts: [ACCOUNT_A, ACCOUNT_B] }
+      if (action === 'collect.start') {
+        return { status: 'started', collectId: 'col-dot', collect: { collectId: 'col-dot', accountId: args?.accountId, collectStatus: 'running', pagesDone: 1, notesTotal: 2, truncated: false, error: null } }
+      }
+      if (action === 'collect.status' && (args as Record<string, unknown> | undefined)?.collectId !== undefined) {
+        return { status: 'ready', collect: { collectId: 'col-dot', accountId: 'acc-a', collectStatus: 'running', pagesDone: 2, notesTotal: 3, truncated: false, error: null } }
+      }
+      if (action === 'collect.status') return { status: 'ready', collect: null }
+      if (action === 'collect.cancel') {
+        return { status: 'ready', collect: { collectId: 'col-dot', accountId: 'acc-a', collectStatus: 'cancelled', pagesDone: 1, notesTotal: 2, truncated: false, error: 'collect_cancelled' } }
+      }
+      throw new Error(`unexpected action ${action}`)
+    })
+    await renderAccounts()
+    // 无采集运行：账号卡无采集中状态点。
+    expect(screen.queryByText(en['account.collecting'])).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: en['works.collect'] }))
+    // 该账号状态行：StateDot ongoing + 「采集中」（非带页数的 accounts.collecting 进度文案）。
+    await waitFor(() => expect(screen.getByText(en['account.collecting'])).not.toBeNull())
+    const stateDot = screen.getByText(en['account.collecting']).previousElementSibling as HTMLElement
+    expect(stateDot.tagName).toBe('svg')
+    expect(stateDot.getAttribute('data-state')).toBe('ongoing')
+    // 左栏（aside）底部无进度行：进度文案只出现在右栏作品工具栏。
+    const sidebar = screen.getByRole('complementary', { name: en['accounts.title'] })
+    expect(within(sidebar).queryByText(/Collecting… \(\d+ pages \/ \d+ notes\)/)).toBeNull()
+    // 取消收敛到 cancelled：状态点消失；无终态摘要行（cancelled 不提示）。
+    fireEvent.click(screen.getByRole('button', { name: en['works.cancel'] }))
+    await waitFor(() => expect(screen.queryByText(en['account.collecting'])).toBeNull())
+    expect(within(sidebar).queryByText(/works ingested/u)).toBeNull()
   })
 
   it('X7 恢复响应到达前用户已点「采集」→ 恢复结果丢弃（machine 级代次守卫）', async () => {

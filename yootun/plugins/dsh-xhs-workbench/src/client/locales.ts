@@ -456,8 +456,9 @@ export const zh = {
   'hb.schedPeriods': '凌晨|上午|中午|下午|晚上',
   // 账号管理（12 册 §4；文案基线 = 旧 client.js 账号区词典）
   // 采集取消与发布窗口状态（1126 xhs-collect-cancel-and-publish-state §2.4）
-  'collect.cancel': '取消采集',
   'collect.cancelled': '已取消，未保存本次采集',
+  // 账号卡状态行的采集中标识（进度数字文案见 accounts.collecting）。
+  'account.collecting': '采集中',
   'account.publishWindowOpen': '发布窗口打开中',
   'account.publishWindowHint': '该账号的浏览器发布页仍打开；关闭后可继续登录、探测、采集或移除',
   'accounts.title': '账号管理',
@@ -517,6 +518,14 @@ export const zh = {
   'works.table.scrollLabel': '作品列表，可横向滚动',
   'works.refresh': '刷新',
   'works.refreshing': '刷新中…',
+  // 采集入口与终态提示（词条与文案对齐视频号 works.* 口径）。
+  'works.collect': '采集本账号全部',
+  'works.collecting': '采集中…',
+  'works.cancel': '取消采集',
+  'works.latestCollectedAt': '最近采集时间：{time}',
+  'works.collectSummary.completed': '采集完成，入库 {works} 篇作品',
+  'works.collectSummary.partial': '部分完成，入库 {works} 篇作品',
+  'works.collectSummary.failed': '采集失败，未入库作品',
   'col.cover': '封面',
   'col.title': '标题',
   'col.noteType': '类型',
@@ -543,10 +552,6 @@ export const zh = {
   'works.gapCell': '{field}缺失：{reason}',
   'cover.fallback': '封面',
   'unit.seconds': '秒',
-  'sidebar.collect': '采集',
-  'sidebar.collectSummary.completed': '采集完成，入库 {works} 篇作品',
-  'sidebar.collectSummary.partial': '部分完成，入库 {works} 篇作品',
-  'sidebar.collectSummary.failed': '采集失败，未入库作品',
   // 批量采集面板（1130 xhs-collect-all §2.7；对齐抖音 batch.* 词条口径）
   'batch.cancel': '取消批量采集',
   'batch.progress.checking': '正在检查会话 {index}/{total}',
@@ -1130,8 +1135,9 @@ export const en: Record<keyof typeof zh, string> = {
   'hb.schedWeekly': 'Every ',
   'hb.schedDowNames': 'Sun|Mon|Tue|Wed|Thu|Fri|Sat',
   'hb.schedPeriods': '|||||',
-  'collect.cancel': 'Cancel collection',
   'collect.cancelled': 'Cancelled, this collection was not saved',
+  // Collecting marker on the account card state line (numeric progress copy: accounts.collecting).
+  'account.collecting': 'Collecting',
   'account.publishWindowOpen': 'Publish window open',
   'account.publishWindowHint': 'The publish page is still open for this account; close it to sign in, probe, collect or remove',
   'accounts.title': 'Accounts',
@@ -1189,6 +1195,14 @@ export const en: Record<keyof typeof zh, string> = {
   'works.table.scrollLabel': 'Works list, scroll horizontally',
   'works.refresh': 'Refresh',
   'works.refreshing': 'Refreshing…',
+  // Collect entry and terminal-state hints (wording aligned with the wx-channels works.* keys).
+  'works.collect': 'Collect all works of this account',
+  'works.collecting': 'Collecting…',
+  'works.cancel': 'Cancel collection',
+  'works.latestCollectedAt': 'Last collected: {time}',
+  'works.collectSummary.completed': 'Collection finished; {works} works ingested',
+  'works.collectSummary.partial': 'Partially finished; {works} works ingested',
+  'works.collectSummary.failed': 'Collection failed; no works ingested',
   'col.cover': 'Cover',
   'col.title': 'Title',
   'col.noteType': 'Type',
@@ -1215,10 +1229,6 @@ export const en: Record<keyof typeof zh, string> = {
   'works.gapCell': '{field} missing: {reason}',
   'cover.fallback': 'Cover',
   'unit.seconds': 's',
-  'sidebar.collect': 'Collect',
-  'sidebar.collectSummary.completed': 'Collection finished; {works} works ingested',
-  'sidebar.collectSummary.partial': 'Partially finished; {works} works ingested',
-  'sidebar.collectSummary.failed': 'Collection failed; no works ingested',
   // Batch-collect panel (1130 xhs-collect-all §2.7; aligned with douyin batch.* wording)
   'batch.cancel': 'Cancel batch',
   'batch.progress.checking': 'Checking sessions {index}/{total}',
