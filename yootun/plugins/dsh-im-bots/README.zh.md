@@ -73,10 +73,12 @@ upsert 语义：带 `id` 按 id 匹配，否则按平台 + 主键（重绑同一
 插件提供 `yootunImRules`（`{ list(): RouterRule[] }`，`RouterRule` 来自 `@yootun/dsh-im-router`）。每个启用 bot 一条：
 
 ```text
-id: 'bot:<principal>', sources: ['yootun-all'], chats: [], users: [], scope: 'both',
+id: 'bot:<principal>', sources: ['*'], bots: ['<catalog bot id>'], chats: [], users: [], scope: 'both',
 groupPolicy: 'mention', composition: <registry overrides over the deployable defaults>,
 output: 'yootun-card', delivery: 'steer', sessionKey: 'conversation'
 ```
+
+规则按 bot 匹配、不依赖准入来源 id：`sources: ['*']` 表示任意已准入来源（准入本身仍由 im 宿主的 sources 规则把关），`bots` 携带目录条目从主键派生的平台 bot id——飞书为 `lark:<appId>`（adapter-lark 注册的 id），企微为 `wecom:<botId>`（`wecomKeyScheme.bot`）。路由按完整 id 或平台主键（末个冒号后的远端 id）比对，替换适配器（同主键、不同 id 方案）零改动迁移。目录缺条目的记录不出规则：其挂载本就以 fatal 收场，空 `bots` 等于任意 bot，会让这条死记录的规则抢走别的 bot 的消息。提供者首次读取时对 im 宿主的准入来源探测一次，没有名为 `yootun-all` 的来源即记一条警告——把该来源改名的 profile 在旧的按来源 id 匹配下会静默丢弃每条消息；现行规则不再依赖来源 id，警告提示运维检查 `im` 行 sources 是否准入该 bot。
 
 组合按消息现读解析：记录覆写合并部署默认值，记录无 `model` 覆写时 `provider` / `model` 缺省来自 `agentDefaultModel` 服务（`ctx.get('agentDefaultModel')?.currentSelection()`）而非配置——有 `model` 覆写的记录对其缺失的 `provider` 保留配置缺省，服务缺席的部署回落配置值。清单每条消息现读，绑定变更下一条消息即生效，无需重载。
 
@@ -94,7 +96,7 @@ output: 'yootun-card', delivery: 'steer', sessionKey: 'conversation'
 | `defaultCwd` | 未设置 | 托管会话的默认工作目录。未设置时按调用解析为 `$DSH_HOME/yootun/im/workspace`（插件加载期创建，mode 0700）；设置后目录由部署自负——缺失时托管会话创建失败，路由失败回复带原因。 |
 | `denyTools` | `[ask_user_question]` | 托管会话不可见的全局工具（组合的 `restrict.deny`）：聊天里没有用户问答的应答者，`ask_user_question` 会让轮次卡在占位卡直到 `/stop`；空 = 保留 preset 的全部工具。注册表覆写不能改写本项。 |
 
-注册表覆写优先于所有默认值。目录条目还带有各 patch 静态适配器行读取主键的 env 名（`DSH_FEISHU_APP_ID`、`DSH_WECOM_BOT_ID`）；加载时静态行与注册表绑定同指一个主键会产生告警——两条连接会互相踢下线。
+注册表覆写优先于所有默认值。目录条目还把绑定的主键映射为其适配器注册的平台 bot id（`botId`，路由规则 `bots` 的取值），并带有各 patch 静态适配器行读取主键的 env 名（`DSH_FEISHU_APP_ID`、`DSH_WECOM_BOT_ID`）；加载时静态行与注册表绑定同指一个主键会产生告警——两条连接会互相踢下线。
 
 ## 命令
 

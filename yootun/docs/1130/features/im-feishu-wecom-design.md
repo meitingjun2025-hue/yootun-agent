@@ -325,7 +325,8 @@ export async function remapChatKeys(ctx: Context, options: { from: KeyScheme; to
 fallback: ignore            # ignore | default-dispatch
 rules:
   - id: default
-    sources: [lark-team, wecom-main]
+    sources: [lark-team, wecom-main]  # 成员 * = 任意已准入来源（准入仍由 im 宿主把关）
+    bots: []                # 适用 bot id（挂载适配器注册的 <方案>:<主键> id）；空 = 任意 bot
     chats: []
     users: []
     scope: both             # p2p | group | both
@@ -337,7 +338,7 @@ rules:
     locale: zh                # zh | en，路由失败回复文案的语言
 ```
 
-流程：未命中（`!message.addressed` 且 `groupPolicy: mention`、来源/聊天/用户/范围不匹配）按 `fallback` 处置：`ignore` 直接返回 `{ kind: 'ignored', reason }` 短路，宿主默认分派器看不到该消息；`default-dispatch` 调用 `next()` 交给瀑布流后面的监听器。命中 → `imKit.ensureConversation({ key: 'conversation:' + chat.key 或 'oneshot:' + message.key, owner: 'yootun-im-router', composition, bindings: [{ chat: chat.key, writable: source.writable, home: true }], output, ephemeral: sessionKey === 'oneshot', meta: { ruleId } })` → `event.deliver(sessionId, { mode: delivery, header: '<im-chat key="<chat.key>" source="<source.id>" type="<chat.ref.type>" user="<sender.id>" />' })` → 返回 `{ kind: 'handled', by: 'yootun-im-router', sessions: [sessionId] }`。`composition` 引用失效由宿主 `ensure()` 或投递 admit 期抛错；路由捕获后用 `event.reply()` 回一条可读错误再重新抛出（fails loud），消息记录保持待处理。规则 `id` 重复、`sources` 为空、`composition` 缺字段在 Config 加载期拒绝。
+流程：未命中（`!message.addressed` 且 `groupPolicy: mention`、来源/bot/聊天/用户/范围不匹配）按 `fallback` 处置：`ignore` 直接返回 `{ kind: 'ignored', reason }` 短路，宿主默认分派器看不到该消息；`default-dispatch` 调用 `next()` 交给瀑布流后面的监听器。`sources` 成员 `*` 表示任意已准入来源；`bots` 按完整 bot id 或平台主键（末个冒号后的远端 id）比对，同主键、不同 id 方案的适配器替换零改动迁移。命中 → `imKit.ensureConversation({ key: 'conversation:' + chat.key 或 'oneshot:' + message.key, owner: 'yootun-im-router', composition, bindings: [{ chat: chat.key, writable: source.writable, home: true }], output, ephemeral: sessionKey === 'oneshot', meta: { ruleId } })` → `event.deliver(sessionId, { mode: delivery, header: '<im-chat key="<chat.key>" source="<source.id>" type="<chat.ref.type>" user="<sender.id>" />' })` → 返回 `{ kind: 'handled', by: 'yootun-im-router', sessions: [sessionId] }`。`composition` 引用失效由宿主 `ensure()` 或投递 admit 期抛错；路由捕获后用 `event.reply()` 回一条可读错误再重新抛出（fails loud），消息记录保持待处理。规则 `id` 重复、`sources` 为空、`composition` 缺字段在 Config 加载期拒绝。
 
 托管会话审批策略（真机联调修复轮 4 回写，2026-12-01）：配置 `approval`（`ask` | `never`，默认 `never`）。IM 聊天里没有审批应答者，`ask` 下需审批的工具调用会让轮次停在占位卡直到 `/stop` 或重启（真机实证）；`never` 让每次询问确定性拒绝，模型收到明确说明后转告用户。实现在 `agent/created`（创建与恢复都发）上钉：经 `ctx.get('approval')` 机会读取审批服务，仅对 `ctx.im.sessions.get(agent.id)` 命中的托管会话、且当前策略不是目标值时 `setApprovalPolicy(agent.session, 'never')`；官方 `permission-presets` 在同一事件上以 `{ prepend: true }` 先钉初始值，本覆盖因此是最后一条 `approval/policy` 事件。非托管会话、`ask`、无审批服务的装配均零动作。聊天内审批卡桥接另立工单，落地时把默认改回 `ask`。
 
@@ -351,7 +352,7 @@ rules:
 
 `inject = ['im', 'credentials']`，`isolate: { http: im }`。注册表 `$DSH_HOME/yootun/im/bots.json`（经 `dsh-workbench-host-kit` 原子写，加载期同步读，损坏或版本不符即加载失败）：`{ schemaVersion: 1, bots: [{ id, platform: 'lark' | 'wecom', appId | botId, secretRef, label, enabled, createdAt, composition? }] }`，只存 `secretRef`；`composition` 存覆写，缺省字段由 Config 的组合默认值补齐（`defaultAgentPreset` / `defaultProvider` / `defaultModel` / `defaultCwd`，默认 `standard` / `yootun` / `deepseek-v4-flash` / `$DSH_HOME/yootun/im/workspace`；默认工作区在加载期以 0700 创建，配置了 `defaultCwd` 的部署自负目录）。记录无 `model` 覆写时，组合的 `provider` / `model` 跟随 DSH 默认模型（`ctx.get('agentDefaultModel')?.currentSelection()`，可选读取，服务缺席回落 Config；自身有 `provider` 覆写时保留），组合在会话创建时固定，改配置只对新会话生效。状态响应增量：顶层 `revision`（进程内单调计数，每次注册表提交 +1，不落盘）与 `workspaceDir`（生效的默认工作目录），bot 行可选 `composition`（记录覆写原样回传，空覆写省略）；三者对旧客户端为未知字段，无害。凭据经 `ctx.credentials.resolve(secretRef)`，写序「凭据 → 注册表提交（失败回滚凭据）→ 挂载重载」，预检到提交整段持有写串行链（与挂载链分开，并发同主键 upsert 不会互删凭据，草稿内重复主键唯一不变量），换主键的更新必须带 secret。对每个 `enabled` bot 用 effect 动态挂载目录表里的适配器：`ctx.effect(async () => { const fiber = await ctx.plugin(impl, config); …; return async () => fiber.dispose() })`（`ctx.plugin()` 返回 Fiber 而非 disposer，字面 `ctx.effect(() => ctx.plugin(…))` 不可用），重载即销毁旧 effect 再挂新，单 bot 挂载失败记入自身 fatal 不拖垮其他 bot；与 patch 中 env 驱动的静态行互斥，加载期对同指一个 bot 的静态行与注册表绑定告警（目录项 `envKey`）。适配器类只来自 `src/catalog.ts`：`platform → { impl, config(bot, secret), fields, envKey? }`——`fields` 是绑定表单与 upsert 校验的字段投影（主键在前、secret 在后），`envKey` 是静态行读取的环境名，纯表成员不含分支；飞书映射为 `LarkBot` 的 `{ platform: 'feishu', appId, appSecret, cardStreaming: true, callbacks: true }`，企微映射为 `WecomBot` 的 `{ botId, secret }`；切换官方企微适配器时只改这一条目录项。状态：订阅适配器 `login-*` 事件投影 `status` / `error`，displaced 按 `@yootun/dsh-im-kit` 的 `IM_DISPLACED_ERROR_CODE` 结构化识别，displaced 与 fatal 写入 `$DSH_HOME/yootun/im/state.json` 并经同源路由 `GET /api/desktop/yootun/im/status` 暴露（注册方式参照 `yootun/plugins/dsh-managed-mcp/src/status-route.ts` 随 `webServer` 可用性注册），响应里的 `platforms: [{ id, fields: [{ key, secret }] }]` 是目录的 UI 投影（飞书 `appId` / `secret`，企微 `botId` / `secret`），永不携带 secret。路由语义：POST upsert 的 `secret` 创建必填、更新可选（缺省保留已存凭据），`composition` 可选且只收四个已知键（更新缺省保留既有覆写），`label` 缺省取主键值、`enabled` 缺省 `true`；POST delete 幂等，先 unset 凭据再提交注册表；写路由内部故障以 500 `internal_error` 收敛并在调用点记日志（凭据服务错误只记错误名）。状态只经内存与状态文件流转，不写 session。进程内写面 `yootunImBots`（`ctx.provide`，`{ upsert(request), remove(id) }`，与两条写路由的 action 是同一函数）供扫码建应用落盘；状态响应的 bot 行携带 `principal`（主键值，非 secret），设置页据此构造补权限链接。
 
-规则提供者 `yootunImRules`（`ctx.provide`，接口 `{ list(): RouterRule[] }`，`RouterRule` 来自 `@yootun/dsh-im-router`）：每个启用 bot 一条 `sources: ['yootun-all']`、`scope: 'both'`、`groupPolicy: 'mention'`、`composition` 为注册表覆写合并 Config 默认值、`output: 'yootun-card'`、`delivery: 'steer'`、`sessionKey: 'conversation'` 的规则；`dsh-im-router` 每条消息先读提供者再回退静态 `rules`（提供者在前），禁用的 bot 不出规则，注册表变更下一条消息即生效。
+规则提供者 `yootunImRules`（`ctx.provide`，接口 `{ list(): RouterRule[] }`，`RouterRule` 来自 `@yootun/dsh-im-router`）：每个启用 bot 一条 `sources: ['*']` + `bots: [目录派生的平台 bot id]`（目录条目 `botId(principal)`：飞书 `lark:<appId>`、企微 `wecom:<botId>`；路由按完整 id 或平台主键比对，适配器替换同主键零改动迁移）、`scope: 'both'`、`groupPolicy: 'mention'`、`composition` 为注册表覆写合并 Config 默认值、`output: 'yootun-card'`、`delivery: 'steer'`、`sessionKey: 'conversation'` 的规则；规则按 bot 匹配、不依赖准入来源 id（准入仍由 im 宿主的 sources 规则把关）；`dsh-im-router` 每条消息先读提供者再回退静态 `rules`（提供者在前），禁用的 bot 与目录缺条目的记录不出规则（后者的挂载本就以 fatal 收场，空 `bots` 会让死记录的规则抢走别的 bot 的消息），注册表变更下一条消息即生效；提供者首次读取对准入来源探测一次，im 宿主没有 `yootun-all` 来源即记一条警告（提示检查 `im` 行 sources 准入面，不打断加载与路由）。
 
 ### 7.4 `@yootun/dsh-client-ui-im`
 
@@ -379,7 +380,7 @@ client 插件，注册设置页分区「消息渠道」，按平台组织（交�
 
 唯一官方目录内联改动（登记 `inline-changes.md` #12）：`apps/desktop/src/project-manager.ts` 的 `DESKTOP_BUNDLES` 改为 `[...WEB_PROFILE.bundles, '@deepseek-ai/dsh-im-bundle', '@yootun/dsh-bundle-yootun']`；若 `apps/desktop/scripts/prepare-package-set.ts` / `pack-local-packages.ts` 的打包闭包不会带入官方 `@deepseek-ai/dsh-im-bundle`，把必要改动一并纳入 #12 并更新其测试夹具。
 
-yootun bundle patch 增量（`@yootun/dsh-bundle-yootun` 的 `dependencies` 必须列出每个裸插件名）：
+yootun bundle patch 增量（`@yootun/dsh-bundle-yootun` 的 `dependencies` 必须列出每个裸插件名）。`im` 行是同 id 覆盖行（整体替换官方 im-bundle 对应行的 config）：profile patch 若再覆盖本行，必须整段照抄（含 `tools` 与 `media`），只改 `sources` 会让 `tools` / `media` 丢失：
 
 ```yaml
 - id: im
@@ -416,7 +417,7 @@ yootun bundle patch 增量（`@yootun/dsh-bundle-yootun` 的 `dependencies` 必�
 
 `sources` 里的 `lark:cli_example` / `wecom:aibVGv7Iexample` 是示例值，由运维 patch 覆盖；产品默认 `sources` 为空（不接纳任何聊天），直到运维 patch 写入来源。以 `!` 开头的 `!!js` 表达式必须加引号（YAML 会把第二个 `!` 当作 tag），与 `packages/bundle/sdk-app/cordis.patch.yml` 的既有写法一致。
 
-`sources` 动态化（M3）：`im.sources` 是静态配置，设置页绑定机器人后无法改写。M3 采用"通配来源 + 路由规则运行时提供者"：产品 patch 预置一条 `sources: [{ id: 'yootun-all', bot: '*', writable: true, store: 'addressed' }]`（只存 @ 消息，不扩大隐私面），准入判定上移到路由规则；`@yootun/dsh-im-bots` 注册一个规则提供者服务，`@yootun/dsh-im-router` 先问提供者、再回退静态 `rules`。不走 Loader 重载 `im` 行（插件层拿不到可靠的行级重载面）。
+`sources` 动态化（M3）：`im.sources` 是静态配置，设置页绑定机器人后无法改写。M3 采用"通配来源 + 路由规则运行时提供者"：产品 patch 预置一条 `sources: [{ id: 'yootun-all', bot: '*', writable: true, store: 'addressed' }]`（只存 @ 消息，不扩大隐私面），准入判定上移到路由规则；路由规则本身按 bot 匹配、不依赖来源 id（注册表派生规则为 `sources: ['*']` + `bots`，静态规则的 `sources` 也可用 `'*'` 成员表达任意已准入来源），来源 id 叫什么都能路由；`@yootun/dsh-im-bots` 注册一个规则提供者服务，`@yootun/dsh-im-router` 先问提供者、再回退静态 `rules`。不走 Loader 重载 `im` 行（插件层拿不到可靠的行级重载面）。
 
 ## 9. 编码红线与工程约束
 

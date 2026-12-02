@@ -91,7 +91,7 @@
 
 另记本分支引入的两条行为变化，运维升级须知：
 
-- 产品 patch 的 `im.sources` 由空改为预置通配来源 `yootun-all`（`bot: '*'`、`writable: true`、`store: addressed`）：以「sources 为空即不接纳」为前提的运维 patch，升级后默认开始接纳启用 bot 的 @ 消息；准入判定已上移到 `yootun-im-router` 的路由规则（注册表启用 bot 运行时提供）。
+- 产品 patch 的 `im.sources` 由空改为预置通配来源 `yootun-all`（`bot: '*'`、`writable: true`、`store: addressed`）：以「sources 为空即不接纳」为前提的运维 patch，升级后默认开始接纳启用 bot 的 @ 消息；准入判定已上移到 `yootun-im-router` 的路由规则（注册表启用 bot 运行时提供）。路由规则按 bot 匹配、不依赖来源 id（注册表派生规则为 `sources: ['*']` + `bots`，见设计规格 7.3）：把该来源改名的运维 patch 同样路由，写死 `sources: ['yootun-all']` 的自定义静态规则行为不变——宿主没有该命名来源时依旧不命中（旧有行为）。
 - 新增持久化面 `$DSH_HOME/yootun/im/{bots,state}.json` 与同源路由 / 服务面（`/api/desktop/yootun/im/*`、`yootunImRules`、`yootunImBots`），契约见实施单第 2 节。
 
 ### B.2 官方企微适配器切换手册
@@ -101,7 +101,7 @@
 | 场景 | 工作量 | 步骤 |
 |---|---|---|
 | A 官方 ID 约定一致 | 半天 | patch 的 `im-wecom` 行换官方包名；`dsh-im-bots/src/catalog.ts` 企微项换官方导出（配置映射按官方 Config 调整）；跑 B.1 ④–⑥；真机冒烟（5.2 S5–S7） |
-| B 官方 ID 约定不一致 | 1 天 | 场景 A 全部步骤，加维护模式迁移：备份 `$DSH_HOME`；停用 `im` 行与 `yootun-im-bots` 行后启动（`im_sessions` 未被宿主打开）；运行 `remapChatKeys({ from: wecomKeyScheme, to: <官方 KeyScheme> })`，核对 `report.remapped` 计数与 `report.manualSources` 清单；按清单改写运维 patch 的 `im.sources[].bot`；恢复两行。旧键记录原样保留（记录键不迁移），旧消息引用回复退化为普通回复，新键对话以新会话开始 |
+| B 官方 ID 约定不一致 | 1 天 | 场景 A 全部步骤，加维护模式迁移：备份 `$DSH_HOME`；停用 `im` 行与 `yootun-im-bots` 行后启动（`im_sessions` 未被宿主打开）；运行 `remapChatKeys({ from: wecomKeyScheme, to: <官方 KeyScheme> })`，核对 `report.remapped` 计数与 `report.manualSources` 清单；按清单改写运维 patch 的 `im.sources[].bot`；恢复两行。旧键记录原样保留（记录键不迁移），旧消息引用回复退化为普通回复，新键对话以新会话开始。注册表派生的路由规则零改动——规则按 bot 平台主键匹配，id 方案差异不参与（切换演练用例钉住该行为） |
 | C 自研适配器被上游合入 | 零 | 删自研包，vendor 同步带入；`catalog.ts` 企微项改官方导出，注册表绑定的平台字段按官方 Config 迁移 |
 
 切换注意事项：

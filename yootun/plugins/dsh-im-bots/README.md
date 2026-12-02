@@ -73,10 +73,12 @@ Alongside the routes the plugin provides `yootunImBots` (`{ upsert(request): Pro
 The plugin provides `yootunImRules` (`{ list(): RouterRule[] }`, with `RouterRule` from `@yootun/dsh-im-router`). Every enabled bot contributes:
 
 ```text
-id: 'bot:<principal>', sources: ['yootun-all'], chats: [], users: [], scope: 'both',
+id: 'bot:<principal>', sources: ['*'], bots: ['<catalog bot id>'], chats: [], users: [], scope: 'both',
 groupPolicy: 'mention', composition: <registry overrides over the deployable defaults>,
 output: 'yootun-card', delivery: 'steer', sessionKey: 'conversation'
 ```
+
+The rule matches by bot, not by an admission source id: `sources: ['*']` means any admitted source (admission itself stays with the im host's `sources` rules), and `bots` carries the platform bot id the catalog entry derives from the principal — `lark:<appId>` for Feishu (the id adapter-lark registers), `wecom:<botId>` for WeCom (`wecomKeyScheme.bot`). The router compares the full id or the platform principal (the segment after the last `:`), so replacing an adapter with one that renames the id scheme around the same principal keeps routing without a registry or rule change. A record whose platform is missing from the catalog contributes no rule: its mount fails as fatal anyway, and an empty `bots` list would let that dead rule capture other bots' messages. On its first read the provider also probes the im host's admission sources once and logs a warning when no source named `yootun-all` exists — profiles that renamed that source silently dropped every message under the old source-id matching; rules no longer depend on the source id, and the warning asks the operator to check that the `im` row's sources admit the bot.
 
 The composition is resolved per message: the record's overrides merge over the deployable defaults, and when the record carries no `model` override the `provider` / `model` defaults come from the `agentDefaultModel` service (`ctx.get('agentDefaultModel')?.currentSelection()`) instead of the config — a record that overrides `model` keeps the config provider default for its absent `provider`, and a deployment without the service falls back to the config values. The list is read per message, so a binding change reaches the next message without a reload.
 
@@ -94,7 +96,7 @@ The config carries the deployable composition defaults a record's overrides merg
 | `defaultCwd` | unset | Default working directory of hosted sessions. Unset, it resolves per call to `$DSH_HOME/yootun/im/workspace`, which the plugin creates at load (mode 0700); set, the deployment owns the directory — a missing one fails the hosted session's creation and the routing failure reply carries the reason. |
 | `denyTools` | `[ask_user_question]` | Global tools withdrawn from every hosted session (the composition's `restrict.deny`): a chat has no answerer for user questions, so `ask_user_question` parks the turn on the placeholder card until `/stop`; empty keeps every tool of the preset. Registry overrides cannot change this field. |
 
-Registry overrides win over every default. The catalog entries also carry the env name each patch's static adapter row reads its principal from (`DSH_FEISHU_APP_ID`, `DSH_WECOM_BOT_ID`); at load, a static row and a registry binding addressing the same principal produce a warning — the two connections would kick each other offline.
+Registry overrides win over every default. Each catalog entry also maps the binding's principal to the platform bot id its adapter registers under (`botId`, the routing rule's `bots` value), and carries the env name each patch's static adapter row reads its principal from (`DSH_FEISHU_APP_ID`, `DSH_WECOM_BOT_ID`); at load, a static row and a registry binding addressing the same principal produce a warning — the two connections would kick each other offline.
 
 ## Commands
 
