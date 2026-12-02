@@ -1,9 +1,7 @@
 /**
- * 账号作品页 Host action 载荷 → 页面视图模型的投影层（xhs-work-list §2.2–2.4；
+ * 账号作品页 Host action 载荷 → 页面视图模型的投影层（xhs-work-list §2.2；
  * 对照抖音 schema.ts 的读取器方式）：字段名以 Workbench 服务端真实 schema 为准
- * （snake_case 直通）。缺失与非数值一律 null 不补 0；URL 只接受白名单。快照行
- * 含全部指标字段，趋势点由调用方按选中指标投影（同日多次采集按 captured_at
- * 取日收盘值）。
+ * （snake_case 直通）。缺失与非数值一律 null 不补 0；URL 只接受白名单。
  * @module
  */
 import type { PortraitSlice } from '@yootun/dsh-client-ui-kit'
@@ -78,7 +76,7 @@ export function readWorkRows(payload: Record<string, unknown>): XhsWorkRow[] {
   return rows
 }
 
-/** 单行投影（work.get 的 work 字段同构）。 */
+/** works.list 单行投影。 */
 function workRowOf(entry: unknown): XhsWorkRow | null {
   const record = recordOf(entry)
   if (record === undefined) return null
@@ -146,130 +144,27 @@ export function readWorksPage(payload: Record<string, unknown>): XhsWorksPage {
   }
 }
 
-// ---- work_get / work_trend（§2.3–2.4）----
-
-/** 日度快照行（work_trend snapshots / work_get latest_snapshot 同构投影）。 */
-export interface XhsSnapshotRow {
-  account_id: string | null
-  work_id: string | null
-  day: string | null
-  run_id: string | null
-  captured_at: string | null
-  imp_count: number | null
-  view_count: number | null
-  like_count: number | null
-  collect_count: number | null
-  comment_count: number | null
-  share_count: number | null
-  fans_gain_count: number | null
-  avg_view_time_s: number | null
-  cover_click_rate_pct: number | null
-  data_gap: Record<string, unknown> | null
-}
-
-/** 快照行的可趋势数值字段（随行定义派生；snapshotTrendPoints 的 field 取值）。 */
-export type XhsSnapshotMetricField = {
-  [K in keyof XhsSnapshotRow]: XhsSnapshotRow[K] extends number | null ? K : never
-}[keyof XhsSnapshotRow]
-
-/** 快照行投影。 */
-function snapshotRowOf(entry: unknown): XhsSnapshotRow | null {
-  const record = recordOf(entry)
-  if (record === undefined) return null
-  return {
-    account_id: textOf(record.account_id),
-    work_id: textOf(record.work_id),
-    day: textOf(record.day),
-    run_id: textOf(record.run_id),
-    captured_at: textOf(record.captured_at),
-    imp_count: numberOf(record.imp_count),
-    view_count: numberOf(record.view_count),
-    like_count: numberOf(record.like_count),
-    collect_count: numberOf(record.collect_count),
-    comment_count: numberOf(record.comment_count),
-    share_count: numberOf(record.share_count),
-    fans_gain_count: numberOf(record.fans_gain_count),
-    avg_view_time_s: numberOf(record.avg_view_time_s),
-    cover_click_rate_pct: numberOf(record.cover_click_rate_pct),
-    data_gap: recordOf(record.data_gap) ?? null,
-  }
-}
-
-/** work.get 详情投影：作品当前值 + 最近一天快照（首采当天与当前值相同）。 */
-export interface XhsWorkDetail {
-  work: XhsWorkRow | null
-  latest_snapshot: XhsSnapshotRow | null
-}
-
-/** work.get → 详情投影（Host `data` 信封直通）。 */
-export function readWorkDetail(payload: Record<string, unknown>): XhsWorkDetail {
-  const data = recordOf(payload.data) ?? {}
-  const workRecord = recordOf(data.work)
-  const snapshotRecord = recordOf(data.latest_snapshot)
-  return {
-    work: workRecord === undefined ? null : workRowOf(workRecord),
-    latest_snapshot: snapshotRecord === undefined ? null : snapshotRowOf(snapshotRecord),
-  }
-}
-
-/** work.trend 响应投影（快照序列 + total）。 */
-export interface XhsWorkTrend {
-  snapshots: XhsSnapshotRow[]
-  total: number
-}
-
-/** work.trend → 投影。 */
-export function readWorkTrend(payload: Record<string, unknown>): XhsWorkTrend {
-  const data = recordOf(payload.data) ?? {}
-  const snapshots = arrayOf(data.snapshots).map(snapshotRowOf).filter((row): row is XhsSnapshotRow => row !== null)
-  return { snapshots, total: numberOf(data.total) ?? snapshots.length }
-}
-
-/** 趋势日点（kit workTrendRows / accountTrendRows 的入参形态）。 */
-export interface XhsTrendPoint {
-  day: string
-  value: number | null
-}
-
-/**
- * 快照序列 → 指标趋势日点（旧 snapshotTrendPoints 同构）：同日多次采集按
- * captured_at 取最大（日收盘语义）；day 缺失回退 captured_at + 8h 的上海自然
- * 日，两者皆缺的行丢弃；指标值缺失的行不参与该指标曲线。
- * @param snapshots - work.trend 的快照投影。
- * @param field - 趋势指标字段名（imp_count 等）。
- * @returns 按自然日升序的日点。
- */
-export function snapshotTrendPoints(snapshots: readonly XhsSnapshotRow[], field: XhsSnapshotMetricField): XhsTrendPoint[] {
-  const byDay = new Map<string, { value: number; capturedMs: number }>()
-  for (const row of snapshots) {
-    const value = numberOf(row[field])
-    if (value === null) continue
-    const rowDay = row.day
-    // captured_at 先行解析（非法日期串 NaN，不进入 toISOString，避免 RangeError）。
-    const capturedMs = row.captured_at === null ? null : Date.parse(row.captured_at)
-    // 语义日优先取 day；缺 day 时由合法 captured_at 换算上海自然日；两者皆缺的行丢弃。
-    const day = rowDay ?? (capturedMs !== null && Number.isFinite(capturedMs)
-      ? new Date(capturedMs + 8 * 3_600_000).toISOString().slice(0, 10)
-      : null)
-    if (day === null) continue
-    // 同日多次采集按 captured_at 取最大（日收盘语义）；captured_at 缺失或非法时
-    // 以该日 00:00Z 为序，仍可保留该点。
-    const orderMs = capturedMs !== null && Number.isFinite(capturedMs) ? capturedMs : Date.parse(`${day}T00:00:00Z`)
-    if (!Number.isFinite(orderMs)) continue
-    const existing = byDay.get(day)
-    if (existing === undefined || orderMs >= existing.capturedMs) {
-      byDay.set(day, { value, capturedMs: orderMs })
-    }
-  }
-  return [...byDay.entries()]
-    .map(([day, entry]) => ({ day, value: entry.value }))
-    .sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0))
-}
-
 // ---- work.detail / work.viewTrend（1201 xhs-work-detail-ingest §2）----
 //
 // 字段名以详情批次契约同源的服务端出参为准（camelCase 直通）；缺失为 null 不造
-// 0。UI 消费随详情弹层重做单（单 B），本节只冻结读取器形状。
+// 0。UI 消费随详情弹层重做单（单 B）：kpi 卡、观看趋势、来源圆环与画像卡。
+
+/** 服务端画像条目 → kit PortraitSlice（title 即展示文本；color 不消费，用 kit 语义色）。 */
+function portraitSliceOf(entry: unknown): PortraitSlice | null {
+  const record = recordOf(entry)
+  if (record === undefined) return null
+  const title = textOf(record.title)
+  const count = numberOf(record.value)
+  if (title === null || count === null) return null
+  return { key: title, label: title, count }
+}
+
+/** 画像一个维度：空分布保留 null（渲染「该画像维度本次未提供」）。 */
+export function portraitDimension(value: unknown): PortraitSlice[] | null {
+  if (!Array.isArray(value)) return null
+  const slices = value.map(portraitSliceOf).filter((slice): slice is PortraitSlice => slice !== null)
+  return slices.length > 0 ? slices : null
+}
 
 /** work.detail 的 KPI 投影（11 个累计指标；缺失为 null；type 字面量保持 Record 约束兼容）。 */
 export type XhsWorkDetailKpi = {
@@ -310,10 +205,10 @@ export interface XhsWorkDetailFresh {
 /** work.detail 的 audience 块投影（观看来源 + 画像四维 + 更新时间）。 */
 export interface XhsWorkAudience {
   viewSource: Array<{ sourceType: number | null; title: string | null; valuePct: number | null; info: Record<string, unknown> | null }>
-  gender: unknown[] | null
-  age: unknown[] | null
-  city: unknown[] | null
-  interest: unknown[] | null
+  gender: PortraitSlice[] | null
+  age: PortraitSlice[] | null
+  city: PortraitSlice[] | null
+  interest: PortraitSlice[] | null
   sourceUpdatedAt: string | null
 }
 
@@ -343,10 +238,10 @@ export function readWorkDetailFresh(payload: Record<string, unknown>): XhsWorkDe
         info: row === undefined ? null : recordOf(row.info) ?? null,
       }
     }),
-    gender: Array.isArray(audienceRecord.gender) ? audienceRecord.gender : null,
-    age: Array.isArray(audienceRecord.age) ? audienceRecord.age : null,
-    city: Array.isArray(audienceRecord.city) ? audienceRecord.city : null,
-    interest: Array.isArray(audienceRecord.interest) ? audienceRecord.interest : null,
+    gender: portraitDimension(audienceRecord.gender),
+    age: portraitDimension(audienceRecord.age),
+    city: portraitDimension(audienceRecord.city),
+    interest: portraitDimension(audienceRecord.interest),
     sourceUpdatedAt: textOf(audienceRecord.sourceUpdatedAt),
   }
   return {
@@ -681,23 +576,6 @@ export interface XhsFansProfile {
   age: PortraitSlice[] | null
   city: PortraitSlice[] | null
   interest: PortraitSlice[] | null
-}
-
-/** 画像单条目投影：服务端 {title, value, color} → PortraitSlice（title 即展示文本）。 */
-function portraitSlice(entry: unknown): PortraitSlice | null {
-  const record = recordOf(entry)
-  if (record === undefined) return null
-  const title = textOf(record.title)
-  const count = numberOf(record.value)
-  if (title === null || count === null) return null
-  return { key: title, label: title, count }
-}
-
-/** 画像一个维度：空分布保留 null（渲染「该画像维度本次未提供」）。 */
-function portraitDimension(value: unknown): PortraitSlice[] | null {
-  if (!Array.isArray(value)) return null
-  const slices = value.map(portraitSlice).filter((slice): slice is PortraitSlice => slice !== null)
-  return slices.length > 0 ? slices : null
 }
 
 /**

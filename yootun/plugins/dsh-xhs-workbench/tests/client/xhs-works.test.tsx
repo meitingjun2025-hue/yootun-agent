@@ -1,7 +1,9 @@
 /**
- * 账号作品页 client 测试（jsdom；xhs-work-list §2.6/§2.7 行为锁定）：
- * WorksPanel 的 KPI / 表格渲染、服务端排序回调、空态与缺失占位；WorkDetailModal
- * 的趋势 0 / 1 / 多点投影；WorkbenchPage 的五 tab 导航、默认账号作品与禁用占位。
+ * 账号作品页 client 测试（jsdom；xhs-work-list §2.6/§2.7 + 1201 弹层重做单 B
+ * 行为锁定）：WorksPanel 的 KPI / 表格渲染、服务端排序回调、空态与缺失占位；
+ * WorkDetailModal 的 KPI 11 卡 / 单观看趋势 / 来源圆环与明细行 / 画像四维 /
+ * 四类空态 / 失败重试；WorkbenchPage 的取数切换（只发 work.detail +
+ * work.viewTrend）与五 tab 导航。
  */
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -11,7 +13,7 @@ import { WorkDetailModal } from '../../src/client/WorkDetailModal.tsx'
 import { WorkbenchPage } from '../../src/client/WorkbenchPage.tsx'
 import { DEFAULT_WORK_SORT, type WorkSortState } from '../../src/client/format.ts'
 import { en, type XhsLocaleKey } from '../../src/client/locales.ts'
-import type { XhsSnapshotRow, XhsWorkRow, XhsWorksSummary } from '../../src/client/schema.ts'
+import type { XhsWorkAudience, XhsWorkDetailFresh, XhsWorkRow, XhsWorksSummary, XhsWorkViewTrendPoint } from '../../src/client/schema.ts'
 
 const apiMock = vi.hoisted(() => ({
   hostAction: vi.fn(),
@@ -84,16 +86,6 @@ const SUMMARY: XhsWorksSummary = {
 const ACCOUNT = {
   accountId: 'acc-1', nickname: '甲', avatar: null, publishWindowOpen: false,
   sessionStatus: 'ok', sessionCheckedAt: null, lastCollectedAt: '2026-11-20T10:00:00.000Z',
-}
-
-/** 快照行夹具（day 与 captured_at 同日，日收盘投影直接可用）。 */
-function snap(day: string, imp: number | null): XhsSnapshotRow {
-  return {
-    account_id: 'acc-1', work_id: 'w1', day, run_id: 'r1', captured_at: `${day}T12:00:00.000Z`,
-    imp_count: imp, view_count: imp === null ? null : imp * 2, like_count: 1, collect_count: 0,
-    comment_count: 0, share_count: 0, fans_gain_count: 0, avg_view_time_s: 3, cover_click_rate_pct: 2,
-    data_gap: null,
-  }
 }
 
 describe('WorksPanel（作品面板）', () => {
@@ -190,66 +182,184 @@ describe('WorksPanel（作品面板）', () => {
   })
 })
 
-describe('WorkDetailModal（作品详情弹层）', () => {
+describe('WorkDetailModal（作品详情弹层，1201 单 B 重做）', () => {
   beforeEach(() => {
     // kit LineTrendChart 的宽度测量在 jsdom 无 ResizeObserver，注入空实现。
     vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} })
   })
 
-  function renderModal(props: { trendSnapshots?: XhsSnapshotRow[] } = {}): void {
+  const AUDIENCE: XhsWorkAudience = {
+    viewSource: [
+      {
+        sourceType: 1, title: '首页推荐', valuePct: 95.9,
+        info: { impCount: 73159, viewCount: 16082, likeCount: 492, collectCount: 48, commentCount: 26, interactionCount: 566 },
+      },
+      { sourceType: 99, title: '其他来源', valuePct: 2.7, info: null },
+    ],
+    gender: [{ key: '女性', label: '女性', count: 97 }, { key: '男性', label: '男性', count: 3 }],
+    age: [{ key: '25-34', label: '25-34', count: 56 }, { key: '18-24', label: '18-24', count: 25 }],
+    city: [{ key: '海外', label: '海外', count: 16 }, { key: '上海', label: '上海', count: 8 }],
+    interest: [{ key: '娱乐', label: '娱乐', count: 18 }, { key: '生活记录', label: '生活记录', count: 15 }],
+    sourceUpdatedAt: '2026-11-16T00:00:00+08:00',
+  }
+
+  const DETAIL_READY: XhsWorkDetailFresh = {
+    kpi: {
+      impCount: 89972, viewCount: 19465, likeCount: 589, commentCount: 28, collectCount: 56,
+      shareCount: 24, riseFansCount: 3, interactionCount: 697, viewTimeAvgS: 32,
+      coverClickRatePct: 22.6, fullViewRatePct: 0,
+    },
+    fans: null,
+    audience: AUDIENCE,
+    capturedAt: '2026-12-01T22:50:21+08:00',
+  }
+
+  const VIEW_TREND: XhsWorkViewTrendPoint[] = [
+    { day: '2026-11-09', viewCount: 410 }, { day: '2026-11-10', viewCount: 279 },
+    { day: '2026-11-11', viewCount: 240 }, { day: '2026-11-12', viewCount: 162 },
+    { day: '2026-11-13', viewCount: 153 }, { day: '2026-11-14', viewCount: 122 },
+    { day: '2026-11-15', viewCount: 150 },
+  ]
+
+  interface ModalOverrides {
+    detail?: XhsWorkDetailFresh | null
+    detailState?: 'loading' | 'ready' | 'error'
+    viewTrend?: XhsWorkViewTrendPoint[]
+    viewTrendState?: 'loading' | 'ready' | 'error'
+    onRetryDetail?: () => void
+    onRetryViewTrend?: () => void
+  }
+
+  function renderModal(overrides: ModalOverrides = {}): void {
     render(
       <WorkDetailModal
         t={t}
         localeTag='en'
         target={{ accountId: 'acc-1', row: ROW_A }}
-        detail={{ work: ROW_A, latest_snapshot: null }}
-        detailState='ready'
-        trendSnapshots={props.trendSnapshots ?? []}
-        onRetry={vi.fn()}
+        detail={overrides.detail !== undefined ? overrides.detail : DETAIL_READY}
+        detailState={overrides.detailState ?? 'ready'}
+        viewTrend={overrides.viewTrend !== undefined ? overrides.viewTrend : VIEW_TREND}
+        viewTrendState={overrides.viewTrendState ?? 'ready'}
+        onRetryDetail={overrides.onRetryDetail ?? vi.fn()}
+        onRetryViewTrend={overrides.onRetryViewTrend ?? vi.fn()}
         onClose={vi.fn()}
       />,
     )
   }
 
-  it('趋势 0 点：无快照显示空态文案', () => {
+  it('核心数据 KPI 11 卡齐全：计数走 locale compact，秒 / 百分比按格式渲染', () => {
     renderModal()
-    expect(screen.getByText(en['trend.empty'])).not.toBeNull()
-  })
-
-  it('趋势 1 点：提示采集多天后生成趋势，不显示空态', () => {
-    renderModal({ trendSnapshots: [snap('2026-11-27', 10)] })
-    expect(screen.getByText(en['trend.singleHint'])).not.toBeNull()
-    expect(screen.queryByText(en['trend.empty'])).toBeNull()
-  })
-
-  it('趋势多点（含 0 值日）：曲线渲染，0 不当缺失，核心指标卡齐全', () => {
-    renderModal({ trendSnapshots: [snap('2026-11-27', 10), snap('2026-11-28', 0), snap('2026-11-29', 9)] })
-    expect(screen.queryByText(en['trend.empty'])).toBeNull()
-    expect(screen.queryByText(en['trend.singleHint'])).toBeNull()
-    expect(document.querySelector('svg')).not.toBeNull()
-    expect(screen.getByText('1,234')).not.toBeNull()
-  })
-
-  it('work.get 失败（detailState=error）展示重试入口，行数据仍乐观呈现', () => {
-    render(
-      <WorkDetailModal
-        t={t}
-        localeTag='en'
-        target={{ accountId: 'acc-1', row: ROW_A }}
-        detail={null}
-        detailState='error'
-        trendSnapshots={[]}
-        onRetry={vi.fn()}
-        onClose={vi.fn()}
-      />,
-    )
+    // 11 个 KPI 标签逐一在卡上（col.imp 等与来源明细列名同词，取首次出现即可）。
+    for (const key of ['col.imp', 'col.view', 'col.like', 'col.comment', 'col.collect', 'col.share', 'col.fansGain', 'detail.kpi.interaction', 'kpi.avgViewTime', 'col.coverClick', 'kpi.videoFullView'] as const) {
+      expect(screen.getAllByText(en[key]).length).toBeGreaterThan(0)
+    }
+    // 格式化值：千分位直排（589 < 1 万）、秒单位（en 's'）、两位百分比、0 不当缺失。
+    expect(screen.getByText('589')).not.toBeNull()
+    expect(screen.getByText('32s')).not.toBeNull()
+    expect(screen.getByText('22.6%')).not.toBeNull()
+    expect(screen.getByText('0%')).not.toBeNull()
+    // 头部乐观基准 + 详情采集时间行。
     expect(screen.getByText('标题一')).not.toBeNull()
-    // kit DataState 的重试入口（无 Provider 时 zh 默认文案）。
-    expect(screen.getByRole('button', { name: '重试' })).not.toBeNull()
+    expect(screen.getByText(en['detail.capturedAt'].replace('{time}', '2026-12-01 22:50'))).not.toBeNull()
+  })
+
+  it('观看趋势 7 点：单系列曲线渲染，无趋势空态与单点提示，不再有指标切换器', () => {
+    renderModal()
+    expect(screen.getByText(en['detail.section.viewTrend'])).not.toBeNull()
+    expect(screen.queryByText(en['detail.emptyViewTrend'])).toBeNull()
+    expect(screen.queryByText(en['trend.singleHint'])).toBeNull()
+    // 无 SegmentedControl（旧「趋势指标」切换器已随词条一起删除）。
+    expect(screen.queryByRole('radiogroup')).toBeNull()
+  })
+
+  it('观看来源：圆环 + 明细行渲染六项计数，「其他来源」info null 只显示占比', () => {
+    renderModal()
+    expect(screen.getByText(en['detail.section.sources'])).not.toBeNull()
+    // 明细行：占比 + info 六项（en locale ≥ 1 万走 compact 单位，以下千分位直排）。
+    expect(screen.getByText('首页推荐')).not.toBeNull()
+    expect(screen.getByText('95.9%')).not.toBeNull()
+    expect(screen.getByText('73.2K')).not.toBeNull()
+    expect(screen.getByText('16.1K')).not.toBeNull()
+    expect(screen.getByText('492')).not.toBeNull()
+    expect(screen.getByText('566')).not.toBeNull()
+    // 「其他来源」行只显示占比；互动数标签只出现 KPI 卡 1 次 + 首页推荐行 1 次。
+    expect(screen.getByText('其他来源')).not.toBeNull()
+    expect(screen.getByText('2.7%')).not.toBeNull()
+    expect(screen.getAllByText(en['detail.kpi.interaction'])).toHaveLength(2)
+  })
+
+  it('观众画像：四维卡渲染（与总览下钻同源 PortraitCards），维度齐全无空态', () => {
+    renderModal()
+    expect(screen.getByText(en['detail.section.audience'])).not.toBeNull()
+    expect(screen.getByText(en['portrait.gender'])).not.toBeNull()
+    expect(screen.getByText(en['portrait.age'])).not.toBeNull()
+    expect(screen.getByText(en['portrait.city'])).not.toBeNull()
+    expect(screen.getByText(en['portrait.interest'])).not.toBeNull()
+    expect(screen.queryByText(en['portrait.dimMissing'])).toBeNull()
+    // 城市 / 兴趣两卡都有 Top 截断说明（夹具各 2 项全量）。
+    expect(screen.getAllByText(en['portrait.topNote'].replace('{top}', '2').replace('{total}', '2'))).toHaveLength(2)
+  })
+
+  it('空态：kpi 与 audience 均 null → 核心 / 来源 / 画像三分区显示「尚未采集」', () => {
+    renderModal({ detail: { kpi: null, fans: null, audience: null, capturedAt: null } })
+    expect(screen.getAllByText(en['detail.emptyDetail'])).toHaveLength(3)
+    expect(screen.getByText(en['detail.section.core'])).not.toBeNull()
+  })
+
+  it('空态：capturedAt null 时头部不显示详情采集行', () => {
+    renderModal({ detail: { ...DETAIL_READY, capturedAt: null } })
+    expect(screen.queryByText(/Details captured/u)).toBeNull()
+  })
+
+  it('空态：points 空 → 趋势分区「暂无按天数据」', () => {
+    renderModal({ viewTrend: [] })
+    expect(screen.getByText(en['detail.emptyViewTrend'])).not.toBeNull()
+  })
+
+  it('空态：viewSource 空数组 → 来源分区空态（画像仍渲染）', () => {
+    renderModal({ detail: { ...DETAIL_READY, audience: { ...AUDIENCE, viewSource: [] } } })
+    expect(screen.getByText(en['detail.emptyViewSource'])).not.toBeNull()
+    expect(screen.getByText(en['portrait.gender'])).not.toBeNull()
+  })
+
+  it('空态：单个画像维度 null → 该卡显示维度缺失，其余维度照常渲染', () => {
+    renderModal({ detail: { ...DETAIL_READY, audience: { ...AUDIENCE, age: null } } })
+    expect(screen.getAllByText(en['portrait.dimMissing'])).toHaveLength(1)
+    expect(screen.getByText(en['portrait.age'])).not.toBeNull()
+    expect(screen.getByText(en['portrait.gender'])).not.toBeNull()
+  })
+
+  it('失败 + 重试：work.detail 失败 → 三个分区各自重试入口，行数据头部乐观保留', () => {
+    const onRetryDetail = vi.fn()
+    const onRetryViewTrend = vi.fn()
+    renderModal({ detail: null, detailState: 'error', onRetryDetail, onRetryViewTrend })
+    expect(screen.getByText('标题一')).not.toBeNull()
+    // 核心数据 / 来源 / 画像三分区重试（趋势独立 ready 无重试）。
+    expect(screen.getAllByRole('button', { name: '重试' })).toHaveLength(3)
+    fireEvent.click(screen.getAllByRole('button', { name: '重试' })[0]!)
+    expect(onRetryDetail).toHaveBeenCalledTimes(1)
+    expect(onRetryViewTrend).not.toHaveBeenCalled()
+    expect(screen.queryByText('589')).toBeNull()
+  })
+
+  it('失败 + 重试：work.viewTrend 失败 → 仅趋势分区重试，其余分区不受影响', () => {
+    const onRetryViewTrend = vi.fn()
+    renderModal({ viewTrendState: 'error', onRetryViewTrend })
+    expect(screen.getByText('589')).not.toBeNull()
+    expect(screen.getAllByRole('button', { name: '重试' })).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    expect(onRetryViewTrend).toHaveBeenCalledTimes(1)
+  })
+
+  it('加载中：分区骨架（无 KPI 值、无重试按钮），行数据头部乐观呈现', () => {
+    renderModal({ detailState: 'loading' })
+    expect(screen.getByText('标题一')).not.toBeNull()
+    expect(screen.queryByText('589')).toBeNull()
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
   })
 })
 
-describe('WorkbenchPage 五 tab 导航（xhs-work-list §2.7）', () => {
+describe('WorkbenchPage 五 tab 导航与详情取数（xhs-work-list §2.7；1201 单 B）', () => {
   function mockHost(): void {
     apiMock.hostAction.mockImplementation(async (action: string) => {
       if (action === 'browser.status') return { status: 'ready', chromeAvailable: true, driverAvailable: true, platform: 'linux' }
@@ -257,8 +367,10 @@ describe('WorkbenchPage 五 tab 导航（xhs-work-list §2.7）', () => {
       if (action === 'works.list') {
         return { status: 'ready', accountId: 'acc-1', works: [ROW_A], total: 1, limit: 10, offset: 0, summary: SUMMARY }
       }
-      if (action === 'work.get') return { status: 'ready', data: { work: ROW_A, latest_snapshot: null } }
-      if (action === 'work.trend') return { status: 'ready', data: { snapshots: [snap('2026-11-27', 10)], total: 1 } }
+      if (action === 'work.detail') {
+        return { status: 'ready', data: { kpi: { impCount: 1234, viewCount: 1000 }, fans: null, audience: null, capturedAt: '2026-12-01T10:00:00.000Z' } }
+      }
+      if (action === 'work.viewTrend') return { status: 'ready', data: { points: [{ day: '2026-11-27', viewCount: 10 }] } }
       throw new Error(`unexpected action ${action}`)
     })
   }
@@ -278,6 +390,22 @@ describe('WorkbenchPage 五 tab 导航（xhs-work-list §2.7）', () => {
     render(<WorkbenchPage t={t} locale={locale} />)
     await waitFor(() => expect(screen.getByRole('button', { name: en['accounts.add'] })).not.toBeNull())
     await waitFor(() => expect(screen.getByText('标题一')).not.toBeNull())
+  })
+
+  it('打开详情只发 work.detail 与 work.viewTrend（days: 7），不再请求 work.get / work.trend', async () => {
+    mockHost()
+    render(<WorkbenchPage t={t} locale={locale} />)
+    await waitFor(() => expect(screen.getByText('标题一')).not.toBeNull())
+    fireEvent.click(screen.getByText('标题一'))
+    // work.detail 到达 → 核心数据分区渲染 KPI 值（en compact：1234 < 1 万千分位直排）。
+    await waitFor(() => expect(screen.getByText('1,234')).not.toBeNull())
+    const calls = apiMock.hostAction.mock.calls.map(call => call[0])
+    expect(calls).toContain('work.detail')
+    expect(calls).toContain('work.viewTrend')
+    expect(calls).not.toContain('work.get')
+    expect(calls).not.toContain('work.trend')
+    const trendCall = apiMock.hostAction.mock.calls.find(call => call[0] === 'work.viewTrend')
+    expect(trendCall?.[1]).toEqual({ accountId: 'acc-1', workId: 'w1', days: 7 })
   })
 
   it('报表 tab 已启用：点击切换选中，五 tab 均无置灰提示（总览/报表两占位已接入解禁）', () => {

@@ -17,7 +17,7 @@ import { hostAction } from './api.ts'
 import css from './workbench.module.css'
 import { localeTagOf, type WorkSortState } from './format.ts'
 import type { OverviewFilters } from './OverviewPage.tsx'
-import { readWorkDetail, readWorkTrend, type XhsBatchView, type XhsSnapshotRow, type XhsWorkRow } from './schema.ts'
+import { readWorkDetailFresh, readWorkViewTrend, type XhsBatchView, type XhsWorkDetailFresh, type XhsWorkRow, type XhsWorkViewTrendPoint } from './schema.ts'
 import { createXhsFlows, type XhsFlows } from './flows.ts'
 import { getAccountsMachine } from './AccountSidebar.tsx'
 import { initialWorkbenchUi, tabItems, workbenchReducer, type TabItem, type TabValue } from './workbench-ui.ts'
@@ -197,44 +197,77 @@ export function useXhsWorkbenchPage(props: WorkbenchPageProps) {
     flows.batch.stop()
   }, [flows])
 
-  // ---- 详情弹层（行数据乐观展示；work.get / work.trend 并行，序号守卫）----
+  // ---- 详情弹层（行数据乐观展示；work.detail / work.viewTrend 并行，序号守卫，
+  // 两个分区族各自独立加载 / 失败与重试，互不重置）----
 
   const [detailTarget, setDetailTarget] = useState<{ accountId: string; row: XhsWorkRow } | null>(null)
-  const [detail, setDetail] = useState<ReturnType<typeof readWorkDetail> | null>(null)
+  const [detail, setDetail] = useState<XhsWorkDetailFresh | null>(null)
   const [detailState, setDetailState] = useState<DetailState>('loading')
-  const [trendSnapshots, setTrendSnapshots] = useState<XhsSnapshotRow[]>([])
+  const [viewTrend, setViewTrend] = useState<XhsWorkViewTrendPoint[]>([])
+  const [viewTrendState, setViewTrendState] = useState<DetailState>('loading')
   const detailSeqRef = useRef(0)
+  /** 打开与分区重试共用的目标（row 由 state 持有，这里只存请求参数）。 */
+  const detailTargetRef = useRef<{ accountId: string; workId: string } | null>(null)
 
-  const openDetail = useCallback((accountId: string, row: XhsWorkRow): void => {
+  /** work.detail：核心数据 / 来源 / 画像三个分区的数据源（缺块 null 不造空壳）。 */
+  const fetchDetail = useCallback((accountId: string, workId: string): void => {
     const seq = ++detailSeqRef.current
-    setDetailTarget({ accountId, row })
-    setDetail(null)
-    setTrendSnapshots([])
     setDetailState('loading')
-    void hostAction('work.get', { accountId, workId: row.work_id }).then(res => {
+    void hostAction('work.detail', { accountId, workId }).then(res => {
       if (detailSeqRef.current !== seq) return
-      setDetail(readWorkDetail(res))
+      setDetail(readWorkDetailFresh(res))
       setDetailState('ready')
     }).catch(() => {
       if (detailSeqRef.current !== seq) return
       setDetail(null)
       setDetailState('error')
     })
-    void hostAction('work.trend', { accountId, workId: row.work_id }).then(res => {
+  }, [])
+
+  /** work.viewTrend（days: 7）：观看趋势分区的 7 天观看日增量。 */
+  const fetchViewTrend = useCallback((accountId: string, workId: string): void => {
+    const seq = ++detailSeqRef.current
+    setViewTrendState('loading')
+    void hostAction('work.viewTrend', { accountId, workId, days: 7 }).then(res => {
       if (detailSeqRef.current !== seq) return
-      setTrendSnapshots(readWorkTrend(res).snapshots)
+      setViewTrend(readWorkViewTrend(res))
+      setViewTrendState('ready')
     }).catch(() => {
       if (detailSeqRef.current !== seq) return
-      setTrendSnapshots([])
+      setViewTrend([])
+      setViewTrendState('error')
     })
   }, [])
 
+  const openDetail = useCallback((accountId: string, row: XhsWorkRow): void => {
+    detailTargetRef.current = { accountId, workId: row.work_id }
+    setDetailTarget({ accountId, row })
+    setDetail(null)
+    setViewTrend([])
+    fetchDetail(accountId, row.work_id)
+    fetchViewTrend(accountId, row.work_id)
+  }, [fetchDetail, fetchViewTrend])
+
+  const retryDetail = useCallback((): void => {
+    const target = detailTargetRef.current
+    if (target === null) return
+    fetchDetail(target.accountId, target.workId)
+  }, [fetchDetail])
+
+  const retryViewTrend = useCallback((): void => {
+    const target = detailTargetRef.current
+    if (target === null) return
+    fetchViewTrend(target.accountId, target.workId)
+  }, [fetchViewTrend])
+
   const closeDetail = useCallback((): void => {
     detailSeqRef.current += 1
+    detailTargetRef.current = null
     setDetailTarget(null)
     setDetail(null)
-    setTrendSnapshots([])
+    setViewTrend([])
     setDetailState('loading')
+    setViewTrendState('loading')
   }, [])
 
   // ---- 页面级轻通知（一次性通知条；第 6 单起只被报表页调用）----
@@ -280,7 +313,8 @@ export function useXhsWorkbenchPage(props: WorkbenchPageProps) {
     browser, browserBlocking, headerStatus,
     batch, batchBusy,
     changeWorksSort, changeWorksPage, loadWorks,
-    detailTarget, detail, detailState, trendSnapshots, openDetail, closeDetail,
+    detailTarget, detail, detailState, viewTrend, viewTrendState,
+    openDetail, retryDetail, retryViewTrend, closeDetail,
     switchTab, setOverviewFilters, notify, dismissNotice, notice: ui.notice,
     startBatch, cancelBatch,
   }

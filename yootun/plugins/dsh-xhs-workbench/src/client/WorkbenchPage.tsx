@@ -177,7 +177,8 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
     headerStatus,
     batch, batchBusy,
     changeWorksSort, changeWorksPage, loadWorks,
-    detailTarget, detail, detailState, trendSnapshots, openDetail, closeDetail,
+    detailTarget, detail, detailState, viewTrend, viewTrendState,
+    openDetail, retryDetail, retryViewTrend, closeDetail,
     switchTab, setOverviewFilters, notify, dismissNotice, notice, startBatch, cancelBatch,
   } = useXhsWorkbenchPage(props)
   const tabsRef = useRef<HTMLDivElement | null>(null)
@@ -287,11 +288,10 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
           target={detailTarget}
           detail={detail}
           detailState={detailState}
-          trendSnapshots={trendSnapshots}
-          onRetry={() => {
-            const row = detailTarget?.row ?? null
-            if (detailTarget !== null && row !== null) openDetail(detailTarget.accountId, row)
-          }}
+          viewTrend={viewTrend}
+          viewTrendState={viewTrendState}
+          onRetryDetail={retryDetail}
+          onRetryViewTrend={retryViewTrend}
           onClose={closeDetail}
         />
       </PluginPageShell>

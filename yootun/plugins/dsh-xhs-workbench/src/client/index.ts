@@ -28,10 +28,11 @@ export { WorkCover, type WorkCoverProps } from './WorkCover.tsx'
 export { createXhsFlows, type XhsFlows, type XhsWorksQuery, type XhsBatchQuery, type XhsFlowDeps } from './flows.ts'
 export { tabItems, workbenchReducer, initialWorkbenchUi, DISABLED_TABS, type TabValue, type TabItem, type WorkbenchUiState, type WorkbenchUiAction } from './workbench-ui.ts'
 export {
-  readWorkRows, readWorksPage, readWorkDetail, readWorkTrend, snapshotTrendPoints,
+  readWorkRows, readWorksPage, readWorkDetailFresh, readWorkViewTrend,
   readAccountsOverview, readFansProfile, readBatchStatus,
-  type XhsWorkRow, type XhsWorksSummary, type XhsWorksPage, type XhsWorkDetail, type XhsWorkTrend,
-  type XhsSnapshotRow, type XhsSnapshotMetricField, type XhsTrendPoint,
+  type XhsWorkRow, type XhsWorksSummary, type XhsWorksPage,
+  type XhsWorkDetailFresh, type XhsWorkDetailKpi, type XhsWorkDetailFans, type XhsWorkAudience,
+  type XhsWorkViewTrendPoint,
   type XhsAccountsOverviewData, type XhsAccountsOverviewRow, type XhsAccountsOverviewSummary,
   type XhsAccountDetail, type XhsFansProfile, type XhsOverviewTotals, type XhsFansTotals,
   type XhsDayRange, type XhsWindowMeta,

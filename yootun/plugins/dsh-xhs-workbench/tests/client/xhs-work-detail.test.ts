@@ -1,13 +1,14 @@
 /**
- * 作品详情读取器测试（1201 xhs-work-detail-ingest §2；schema 投影纯函数）：
- * work.detail 的 kpi/fans/audience/capturedAt 投影（缺块 null、块内缺失逐键
- * null）、work.viewTrend 的 points 投影与空态。
+ * 作品详情读取器测试（1201 xhs-work-detail-ingest §2 + 弹层重做单 B；schema
+ * 投影纯函数）：work.detail 的 kpi/fans/audience/capturedAt 投影（缺块 null、
+ * 块内缺失逐键 null、画像条目收敛为 kit PortraitSlice）、work.viewTrend 的
+ * points 投影与空态。
  */
 import { describe, expect, it } from 'vitest'
 import { readWorkDetailFresh, readWorkViewTrend } from '../../src/client/schema.ts'
 
 describe('readWorkDetailFresh（work.detail 投影）', () => {
-  it('完整块逐键收敛；audience.viewSource 行内 info 直通', () => {
+  it('完整块逐键收敛；viewSource info 直通；画像条目收敛为 PortraitSlice（title/value，color 不消费）', () => {
     const detail = readWorkDetailFresh({
       status: 'ready',
       data: {
@@ -18,9 +19,9 @@ describe('readWorkDetailFresh（work.detail 投影）', () => {
             { sourceType: 1, title: '首页推荐', valuePct: 88.3, info: { impCount: 1961 } },
             { sourceType: 99, title: '其他来源', valuePct: 10.7, info: null },
           ],
-          gender: [{ title: '男性', value: 66 }],
+          gender: [{ color: '#3D8AF5', title: '男性', value: 66 }],
           age: null,
-          city: [{ title: '海外', value: 26 }],
+          city: [{ color: '#FF2442', title: '海外', value: 26 }],
           interest: null,
           sourceUpdatedAt: '2026-12-01T00:00:00.000Z',
         },
@@ -35,10 +36,25 @@ describe('readWorkDetailFresh（work.detail 投影）', () => {
     expect(detail.audience?.viewSource).toHaveLength(2)
     expect(detail.audience?.viewSource[0]?.info).toEqual({ impCount: 1961 })
     expect(detail.audience?.viewSource[1]?.info).toBeNull()
-    expect(detail.audience?.gender).toEqual([{ title: '男性', value: 66 }])
+    expect(detail.audience?.gender).toEqual([{ key: '男性', label: '男性', count: 66 }])
     expect(detail.audience?.age).toBeNull()
     expect(detail.audience?.sourceUpdatedAt).toBe('2026-12-01T00:00:00.000Z')
     expect(detail.capturedAt).toBe('2026-12-01T10:00:00.000Z')
+  })
+
+  it('画像条目缺失 title / value 时丢弃该行，全空分布保留 null', () => {
+    const detail = readWorkDetailFresh({
+      status: 'ready',
+      data: {
+        audience: {
+          gender: [{ title: '男性', value: 66 }, { color: '#FF2442' }, { title: null, value: 1 }, { title: '女性', value: '34' }],
+        },
+      },
+    })
+    expect(detail.audience?.gender).toEqual([
+      { key: '男性', label: '男性', count: 66 },
+      { key: '女性', label: '女性', count: 34 },
+    ])
   })
 
   it('尚未采到的空态：kpi/fans/audience 为 null 不造空壳', () => {

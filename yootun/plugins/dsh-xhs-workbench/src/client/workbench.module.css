@@ -2053,7 +2053,8 @@ button.hbSoftAction {
   cursor: not-allowed;
 }
 
-/* ---- 作品详情弹窗（本单只有核心数据 + 趋势；区块顺序对齐抖音）----
+/* ---- 作品详情弹窗（1201 单 B 重做：核心数据 / 观看趋势 / 观看来源 /
+   观众画像；区块顺序对齐抖音 / 视频号）----
    官方 Modal 默认宽 min(380px, 100%)，此处覆盖为视频号同款 1080 口径；
    高度封顶在 Modal padding box 内，内容区自身滚动。弹层 portal 到 body，
    不在 yootun-kit-page 容器内，降列断点用视口媒体查询。 */
@@ -2158,7 +2159,7 @@ button.hbSoftAction {
 
 .metricGrid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
   min-width: 0;
 }
@@ -2185,15 +2186,89 @@ button.hbSoftAction {
   overflow-wrap: anywhere;
 }
 
-.trendMetricRow {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
+/* 观看来源双栏：左占比圆环（kit DonutChart 自带图例）+ 右来源明细行列表；
+   ≤879 堆叠为单列。 */
+.sourceSplit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  min-width: 0;
 }
 
-/* 弹层随视口收窄降列（宽档 5 列 / ≤879 三列 / ≤639 两列）；≤879 时封面与
-   元信息也堆叠为单列。 */
+.sourceRows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+.sourceRow {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--dsw-radius-r8, 8px);
+  background: var(--dsw-alias-bg-layer-1);
+  min-width: 0;
+}
+
+.sourceRowHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sourceRowName {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.sourceRowPct {
+  flex: none;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.sourceRowStats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px 12px;
+  min-width: 0;
+}
+
+.sourceStat {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sourceStatLabel {
+  flex: none;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.sourceStatValue {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-primary);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* 弹层随视口收窄降列（宽档 4 列 / ≤879 三列 / ≤639 两列）；≤879 时封面与
+   元信息堆叠为单列、来源双栏也堆叠。 */
 @media (max-width: 879px) {
   .detailGrid {
     grid-template-columns: minmax(0, 1fr);
@@ -2201,6 +2276,10 @@ button.hbSoftAction {
 
   .metricGrid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .sourceSplit {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
