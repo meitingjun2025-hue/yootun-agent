@@ -95,6 +95,11 @@ export interface BootOptions {
    * service; absent boots no such service (the optional read falls back).
    */
   defaultModelSelection?: { provider: string; model: string }
+  /**
+   * Admission sources of the im host (default none). The rule provider's first
+   * read probes them for the legacy `yootun-all` id and warns when absent.
+   */
+  imSources?: { id: string; bot: string; writable: boolean; store?: 'all' | 'addressed' }[]
 }
 
 /**
@@ -280,7 +285,7 @@ export async function boot(options: BootOptions = {}): Promise<Harness> {
   await ctx.plugin(Http)
 
   await ctx.plugin(Satori)
-  await ctx.plugin(ImService, { sources: [], retryIntervalMs: 60_000 })
+  await ctx.plugin(ImService, { sources: options.imSources ?? [], retryIntervalMs: 60_000 })
 
   const credentials = new FakeCredentialStore()
   credentials.setDelayMs = options.slowSetMs ?? 0

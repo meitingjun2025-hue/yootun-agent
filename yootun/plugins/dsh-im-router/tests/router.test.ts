@@ -120,6 +120,64 @@ test('a rule narrowed to one sender leaves other senders unmatched', async () =>
   }
 })
 
+// ---------------------------------------------------------------------------------------------------------------
+// 来源通配与 bot 过滤：`'*'` 表示任意已准入来源（准入本身仍由 im 宿主的 sources
+// 规则把关）；`bots` 按完整 bot id 或平台主键（末个冒号后的远端 id）比对，空 =
+// 任意 bot。假平台的 bot id 是 `fake:bot`。
+
+test('a source wildcard matches any admitted source', async () => {
+  const harness = await bootRouter({ id: 'wild', sources: ['*'] })
+  try {
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: ' 你好', self: true })
+    const outcome = await waitFor(() => harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))?.outcome)
+    assert.equal(outcome?.kind, 'handled', 'the wildcard rule routed the team-source message')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a bot filter admits its own bot and leaves other bots unmatched', async () => {
+  const harness = await bootRouter({ bots: ['fake:bot'] })
+  try {
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: ' 你好', self: true })
+    const outcome = await waitFor(() => harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))?.outcome)
+    assert.equal(outcome?.kind, 'handled', 'the full bot id matched')
+  } finally {
+    await harness.close()
+  }
+  const other = await bootRouter({ bots: ['wecom:aibot_other'] })
+  try {
+    await deliver(other, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: ' 你好', self: true })
+    const outcome = await waitFor(() => other.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))?.outcome)
+    assert.equal(outcome?.kind, 'ignored', 'another bot id stays unmatched')
+    assert.deepEqual(other.ctx.im.sessions.list({ owner: 'yootun-im-router' }), [])
+  } finally {
+    await other.close()
+  }
+})
+
+test('an empty bot filter admits every bot and the principal segment matches a renamed scheme', async () => {
+  // 空 bots（schema 缺省形状）= 任意 bot：来源通配规则的既有部署语义不变。
+  const empty = await bootRouter({ bots: [] })
+  try {
+    await deliver(empty, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: ' 你好', self: true })
+    const outcome = await waitFor(() => empty.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))?.outcome)
+    assert.equal(outcome?.kind, 'handled')
+  } finally {
+    await empty.close()
+  }
+  // 平台主键口径：规则登记的 id 方案与事件 bot 不同（`wecom:bot` vs `fake:bot`），
+  // 主键段（末个冒号后）一致即命中——替换适配器（同主键、不同 id 方案）零改动迁移。
+  const renamed = await bootRouter({ bots: ['wecom:bot'] })
+  try {
+    await deliver(renamed, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: ' 你好', self: true })
+    const outcome = await waitFor(() => renamed.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))?.outcome)
+    assert.equal(outcome?.kind, 'handled', 'the same principal under a renamed scheme matched')
+  } finally {
+    await renamed.close()
+  }
+})
+
 test('each chat gets its own conversation session', async () => {
   const harness = await bootRouter()
   try {
@@ -218,6 +276,7 @@ test('config load rejects an out-of-enum scope, a missing composition field, emp
   assert.throws(() => assertRules([{ ...base, sources: [] }]), /no admission source/u)
   assert.throws(() => assertRules([base, { ...base, id: 'default' }]), /more than once/u)
   assert.doesNotThrow(() => assertRules([base]))
+  assert.doesNotThrow(() => assertRules([{ ...base, sources: ['*'] }]), 'the wildcard is a non-empty sources list')
 })
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -8,7 +8,7 @@
 import type { Plugin } from '@deepseek-ai/cordis'
 import LarkBot from '@deepseek-ai/cordis-plugin-im-adapter-lark'
 import { WecomBot } from '@yootun/cordis-plugin-im-adapter-wecom'
-import type { ImPlatformCatalogEntry } from '@yootun/dsh-im-kit'
+import { wecomKeyScheme, type ImPlatformCatalogEntry } from '@yootun/dsh-im-kit'
 import type { BotRecord } from './registry.ts'
 
 /** One catalog entry: the adapter to mount, its config mapping and the binding-form projection. */
@@ -21,6 +21,12 @@ export interface CatalogEntry {
    * callbacks }`；企微 → `WecomBot` 的 `{ botId, secret }`).
    */
   config(bot: BotRecord, secret: string): Record<string, unknown>
+  /**
+   * The platform bot id one mounted adapter registers under (the router's `bots` filter matches it):
+   * 飞书为 `` `lark:${appId}` ``（adapter-lark 构造 `id: \`lark:${config.appId}\``），企微与
+   * `wecomKeyScheme.bot` 同构。纯表成员，与 `impl` 同换。
+   */
+  botId(principal: string): string
   /** Binding-form fields of the upsert body, principal first, secret last. */
   fields: ImPlatformCatalogEntry['fields']
   /**
@@ -43,6 +49,7 @@ export const catalog: Record<string, CatalogEntry> = {
       cardStreaming: true,
       callbacks: true,
     }),
+    botId: (appId) => `lark:${appId}`,
     fields: [
       { key: 'appId', secret: false },
       { key: 'secret', secret: true },
@@ -52,6 +59,7 @@ export const catalog: Record<string, CatalogEntry> = {
   wecom: {
     impl: WecomBot,
     config: (bot, secret) => ({ botId: bot.botId, secret }),
+    botId: wecomKeyScheme.bot,
     fields: [
       { key: 'botId', secret: false },
       { key: 'secret', secret: true },

@@ -72,12 +72,14 @@ test('an enabled wecom bot mounts on boot, reports online and the provider emits
     assert.deepEqual(wecom?.fields, [{ key: 'botId', secret: false }, { key: 'secret', secret: true }])
 
     // 规则提供者：启用 bot 一条规则，字段恰为契约集合，composition 是可部署默认值
-    // （cwd 缺省解析为 IM 工作区目录，不是 $DSH_HOME 根）。
+    // （cwd 缺省解析为 IM 工作区目录，不是 $DSH_HOME 根）。规则按 bot 匹配（目录表
+    // 派生的平台 bot id）、来源通配，不依赖准入来源 id。
     const provider = harness.ctx.get('yootunImRules')
     assert.ok(provider !== undefined)
     assert.deepEqual(provider.list(), [{
       id: 'bot:aibot_demo',
-      sources: ['yootun-all'],
+      sources: ['*'],
+      bots: ['wecom:aibot_demo'],
       chats: [],
       users: [],
       scope: 'both',
@@ -583,7 +585,7 @@ test('the lark catalog entry mounts the adapter for feishu bindings', async () =
   const larkRef = secretRefOf('lark', 'cli_demo')
   const original = catalog.lark
   if (original === undefined) throw new Error('the lark catalog entry is missing')
-  catalog.lark = { impl: FakeAdapter, config: () => ({ modes: { text: createTextMode() } }), fields: original.fields }
+  catalog.lark = { impl: FakeAdapter, config: () => ({ modes: { text: createTextMode() } }), botId: original.botId, fields: original.fields }
   try {
     const harness = await boot({
       records: [{ id: 'bot-f1', platform: 'lark', appId: 'cli_demo', secretRef: secretRefOf('lark', 'cli_demo'), label: 'Feishu', composition: undefined }],
@@ -599,6 +601,15 @@ test('the lark catalog entry mounts the adapter for feishu bindings', async () =
       const provider = harness.ctx.get('yootunImRules')
       assert.ok(provider !== undefined)
       assert.deepEqual(provider.list().map(rule => rule.id), ['bot:cli_demo'])
+      // 规则的 bot id 来自目录表派生（`lark:<appId>`），与挂载替身自己的 id 无关。
+      assert.deepEqual(provider.list()[0]?.bots, ['lark:cli_demo'])
+      // 挂载 id（替身 `fake:bot`）与目录派生值漂移时有显式告警——规则的 bots 过滤
+      // 按目录 id 登记，漂移会让消息静默不路由。
+      const logged = harness.warns.map(args => args.map(String).join(' '))
+      assert.ok(
+        logged.some(line => line.includes('registered as') && line.includes('but the catalog derives')),
+        'the mount id drift against the catalog derivation is warned',
+      )
     } finally {
       await harness.close()
     }
@@ -704,6 +715,78 @@ test('the yootunImBots service shares the route implementation: a service upsert
     assert.deepEqual(await statusRow(harness, answer.id), {})
     assert.equal(harness.credentials.values.has(svcRef), false)
     assert.ok(provider?.list().every(rule => rule.id !== 'bot:aibot_svc'))
+  } finally {
+    await harness.close()
+  }
+})
+
+test('catalog bot ids follow each platform adapter scheme', () => {
+  // 飞书与 adapter-lark 的 `id: \`lark:${config.appId}\`` 同构，企微复用
+  // `wecomKeyScheme.bot`——目录表是派生路由规则 bot id 的唯一来源，格式钉死。
+  assert.equal(catalog.lark?.botId('cli_demo'), 'lark:cli_demo')
+  assert.equal(catalog.wecom?.botId('aibot_demo'), 'wecom:aibot_demo')
+})
+
+test('the rule provider probes the admission sources once and warns when the legacy id is gone', async () => {
+  const harness = await boot({
+    records: [{ botId: 'aibot_demo' }],
+    secrets: { [REF]: 'wecom-secret-1' },
+    imSources: [{ id: 'feishu', bot: '*', writable: true, store: 'addressed' }],
+  })
+  try {
+    const provider = harness.ctx.get('yootunImRules')
+    assert.ok(provider !== undefined)
+    // 首次读取探测一次：im 宿主没有 yootun-all 来源时提示（规则已按 bot 匹配，
+    // 不打断加载与路由）。
+    provider.list()
+    const logged = harness.warns.map(args => args.map(String).join(' '))
+    assert.ok(
+      logged.some(line => line.includes('no source named yootun-all') && line.includes('match by bot id')),
+      'the missing legacy source id is warned once with the bot-matching note',
+    )
+    provider.list()
+    assert.equal(harness.warns.map(args => args.map(String).join(' ')).filter(line => line.includes('no source named yootun-all')).length, 1,
+      'the probe runs only on the first read')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('no admission warning fires while the legacy source id is present', async () => {
+  const harness = await boot({
+    records: [{ botId: 'aibot_demo' }],
+    secrets: { [REF]: 'wecom-secret-1' },
+    imSources: [{ id: 'yootun-all', bot: '*', writable: true, store: 'addressed' }],
+  })
+  try {
+    const provider = harness.ctx.get('yootunImRules')
+    assert.ok(provider !== undefined)
+    provider.list()
+    const logged = harness.warns.map(args => args.map(String).join(' '))
+    assert.ok(logged.every(line => !line.includes('no source named yootun-all')),
+      'the product-patch shape (yootun-all present) stays silent')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a record whose platform is missing from the catalog mounts fatal and contributes no rule', async () => {
+  const unknownRef = String(secretRefOf('unknown', 'lost_bot'))
+  const harness = await boot({
+    records: [
+      { botId: 'aibot_demo' },
+      { id: 'bot-x1', platform: 'unknown', appId: 'lost_bot', secretRef: secretRefOf('unknown', 'lost_bot'), label: 'Lost', enabled: true, composition: undefined },
+    ],
+    secrets: { [REF]: 'wecom-secret-1', [unknownRef]: 'lost-secret' },
+  })
+  try {
+    // 目录缺条目：凭据可解析但挂载仍以 fatal 收场（状态路由可见，fails loud），
+    // 规则提供者不出该记录的规则——空 bots 等于任意 bot，死记录的规则会抢走
+    // 别的 bot 的消息。
+    await waitFor(async () => (await statusRow(harness, 'bot-x1')).state === 'fatal')
+    const provider = harness.ctx.get('yootunImRules')
+    assert.ok(provider !== undefined)
+    assert.deepEqual(provider.list().map(rule => rule.id), ['bot:aibot_demo'])
   } finally {
     await harness.close()
   }

@@ -54,8 +54,19 @@ export interface RouterComposition {
 export interface RouterRule {
   /** Stable rule id; duplicate ids are rejected at load. */
   id: string
-  /** Admission source ids this rule applies to; required non-empty. */
+  /**
+   * Admission source ids this rule applies to; required non-empty. `'*'` as a member means every
+   * admitted source — admission itself stays with the im host's `sources` rules, this only picks
+   * the session a message is routed into.
+   */
   sources: string[]
+  /**
+   * Bot ids this rule applies to — the `<scheme>:<principal>` id the mounted adapter registers
+   * under; empty or absent = any bot. A bot matches by its full id or by its platform principal
+   * (the segment after the last `:`), so an adapter replacement that renames the id scheme around
+   * the same principal keeps matching without a rule change.
+   */
+  bots?: string[]
   /** Chat keys (`bot|chat.id`) this rule applies to; empty = any chat. */
   chats: string[]
   /** Sender ids this rule applies to; empty = any sender. */
@@ -109,7 +120,8 @@ export const Config = z.object({
   approval: z.union(['ask', 'never'] as const).default('never').description('托管会话的审批策略：never 在每次需审批的操作上确定性拒绝（IM 聊天里没有审批人，ask 会把轮次挂在占位卡直到 /stop 或进程重启）；ask 留给将来的审批卡桥接。'),
   rules: z.array(z.object({
     id: z.string().required().description('规则 id，加载期查重。'),
-    sources: z.array(z.string()).required().description('适用的准入来源 id，加载期拒绝空清单。'),
+    sources: z.array(z.string()).required().description('适用的准入来源 id，`*` 表示任意已准入来源（准入本身仍由 im 宿主的 sources 规则把关）；加载期拒绝空清单。'),
+    bots: z.array(z.string()).default([]).description('适用的 bot id（`<方案>:<主键>`，即挂载适配器注册的 id）；空 = 任意 bot。完整 id 或平台主键（末个冒号后的远端 id）一致即命中，替换适配器（同主键、不同 id 方案）零改动迁移。'),
     chats: z.array(z.string()).default([]).description('适用的聊天键（bot|chat.id）；空 = 任意聊天。'),
     users: z.array(z.string()).default([]).description('适用的发送者 id；空 = 任意发送者。'),
     scope: z.union(['p2p', 'group', 'both'] as const).default('both').description('接纳的聊天类型。'),
@@ -147,15 +159,34 @@ export function assertRules(rules: readonly RouterRule[]): void {
 }
 
 /**
- * Whether one rule matches an admitted message: source, chat key, sender, chat kind, and (in groups
- * under the `mention` policy) that the bot was addressed.
+ * The platform principal of one bot id: the segment after its last `:` (`<scheme>:<principal>` →
+ * `<principal>`), or the whole id when it carries no `:`. Adapters may rename the id scheme around
+ * an unchanged principal (the switch-drill's placeholder official adapter), so the `bots` filter
+ * compares it alongside the full id.
+ * @param bot - the bot id.
+ * @returns the principal segment.
+ */
+function botPrincipal(bot: string): string {
+  const at = bot.lastIndexOf(':')
+  return at < 0 ? bot : bot.slice(at + 1)
+}
+
+/**
+ * Whether one rule matches an admitted message: source, bot, chat key, sender, chat kind, and (in
+ * groups under the `mention` policy) that the bot was addressed.
  * @param rule - the candidate rule.
  * @param event - the admitted message with its chat and admitting source.
  * @returns true when the rule owns this message.
  */
 function matches(rule: RouterRule, event: ImMessageEvent): boolean {
   const { message } = event
-  if (!rule.sources.includes(event.source.id)) return false
+  if (!rule.sources.includes('*') && !rule.sources.includes(event.source.id)) return false
+  if (rule.bots !== undefined && rule.bots.length > 0) {
+    const id = event.bot.id
+    const principal = botPrincipal(id)
+    const admitted = rule.bots.some(bot => bot === id || botPrincipal(bot) === principal)
+    if (!admitted) return false
+  }
   if (rule.chats.length > 0 && !rule.chats.includes(message.chat.key)) return false
   if (rule.users.length > 0 && !rule.users.includes(message.sender.id)) return false
   const group = message.chat.ref.type === 'group'

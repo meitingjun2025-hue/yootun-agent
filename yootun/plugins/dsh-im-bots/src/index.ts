@@ -6,8 +6,8 @@
  * 状态，不拖垮其他 bot）；被踢下线（displaced）与鉴权失败（fatal）落盘
  * `state.json` 并经内存与同源状态路由对外呈现——状态只经内存与状态文件流转，
  * 不写 session。同时注册规则提供者服务 `yootunImRules`：每个启用的 bot 一条
- * `yootun-all` 通配来源的路由规则（composition 来自注册表，缺省字段给可部署
- * 默认值），由 `@yootun/dsh-im-router` 在每条消息上消费。
+ * `sources: ['*']` + 按 bot id 匹配的路由规则（composition 来自注册表，缺省
+ * 字段给可部署默认值），由 `@yootun/dsh-im-router` 在每条消息上消费。
  * @module @yootun/dsh-im-bots
  */
 import type { Context } from '@deepseek-ai/cordis'
@@ -16,6 +16,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 // Type-only: pulls the `agentDefaultModel` service merge (ctx.get, optional read).
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-host-webserver'
+// Type-only: pulls the `im` service declaration (ctx.im, injected).
+import type {} from '@deepseek-ai/dsh-im'
 import type { Session } from '@deepseek-ai/cordis-plugin-im-core'
 import type { Bot } from '@deepseek-ai/cordis-plugin-im-core'
 import z from '@deepseek-ai/schemastery'
@@ -289,6 +291,14 @@ export function apply(ctx: Context, config: Config): void {
         failRuntime(runtime, new Error(`yootun-im-bots: the mounted adapter of bot ${runtime.record.id} registered no platform bot`))
         return () => {}
       }
+      // 挂载 id 与目录派生值漂移的显式诊断：路由规则的 bots 过滤按目录 id 登记，
+      // 漂移会让该 bot 的消息不命中任何注册表规则、被静默丢弃（旧版规则写死
+      // yootun-all、来源改名后静默丢消息的同型故障）。挂载本身有效，只告警不 fatal。
+      const expectedBotId = entry.botId(principalOf(runtime.record))
+      if (bot.id !== expectedBotId) {
+        ctx.logger.warn('yootun-im-bots: the mounted bot of %s registered as %s but the catalog derives %s; registry rules match %s, so messages of this bot stay unrouted until the catalog entry is corrected',
+          runtime.record.id, bot.id, expectedBotId, expectedBotId)
+      }
       runtime.bot = bot
       resetFailure(runtime)
       applyProjection(runtime, projectBotState(bot))
@@ -330,20 +340,50 @@ export function apply(ctx: Context, config: Config): void {
   // 规则提供者（M3 契约）：每条消息由路由现读，注册表变更下一条消息即生效。
   // 记录无 model 覆写时 provider/model 跟随 DSH 默认模型服务（每条消息现读；
   // 服务缺席回落部署 Config 缺省），记录有 model 覆写时维持 Config 缺省口径。
-  const ruleOf = (record: BotRecord): RouterRule => ({
-    id: `bot:${principalOf(record)}`,
-    sources: ['yootun-all'],
-    chats: [],
-    users: [],
-    scope: 'both',
-    groupPolicy: 'mention',
-    composition: compositionOf(record, defaults, ctx.get('agentDefaultModel')?.currentSelection()),
-    output: 'yootun-card',
-    delivery: 'steer',
-    sessionKey: 'conversation',
-  })
+  // 规则按 bot 匹配、不依赖准入来源 id（sources '*' 只表达「任意已准入来源」，
+  // 准入仍由 im 宿主的 sources 规则把关）：bots 登记目录表派生的平台 bot id，
+  // 路由按完整 id 或平台主键比对——替换适配器（同主键、不同 id 方案，如官方
+  // 企微适配器上线）零改动迁移。目录缺条目的记录挂载必败（fatal），不出规则：
+  // 空 bots 等于任意 bot，会让这条死记录的规则抢走别的 bot 的消息。
+  const ruleOf = (record: BotRecord): RouterRule | undefined => {
+    const entry = catalog[record.platform]
+    if (entry === undefined) return undefined
+    return {
+      id: `bot:${principalOf(record)}`,
+      sources: ['*'],
+      bots: [entry.botId(principalOf(record))],
+      chats: [],
+      users: [],
+      scope: 'both',
+      groupPolicy: 'mention',
+      composition: compositionOf(record, defaults, ctx.get('agentDefaultModel')?.currentSelection()),
+      output: 'yootun-card',
+      delivery: 'steer',
+      sessionKey: 'conversation',
+    }
+  }
+  // 首条消息上探测一次准入来源：旧 profile patch 把 im 行来源改写成别的名字
+  // 时，旧版规则写死 yootun-all、永不命中、消息被静默丢弃；现行规则不再依赖
+  // 来源 id，缺失仅提示一次，帮助运维核对准入面。
+  let admissionProbed = false
   const provider: ImRuleProvider = {
-    list: () => [...runtimes.values()].filter(runtime => runtime.record.enabled).map(runtime => ruleOf(runtime.record)),
+    list: () => {
+      if (!admissionProbed) {
+        admissionProbed = true
+        try {
+          if (ctx.im.status().sources.every(source => source.id !== 'yootun-all')) {
+            ctx.logger.warn('yootun-im-bots: the im host admits no source named yootun-all; registry rules match by bot id and no longer depend on that source id — if messages are still ignored, check that the im row sources admit this bot')
+          }
+        } catch (error: unknown) {
+          // 探测失败不打断路由：im.status 是只读快照，宿主存活期不应抛错。
+          ctx.logger.warn('yootun-im-bots: probing the admission sources failed: %s', messageOf(error))
+        }
+      }
+      return [...runtimes.values()]
+        .filter(runtime => runtime.record.enabled)
+        .map(runtime => ruleOf(runtime.record))
+        .filter((rule): rule is RouterRule => rule !== undefined)
+    },
   }
   ctx.provide('yootunImRules', provider)
 
