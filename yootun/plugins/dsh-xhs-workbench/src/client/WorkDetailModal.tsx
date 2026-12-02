@@ -20,6 +20,9 @@ import {
 import css from './workbench.module.css'
 import { PortraitCards } from './PortraitCards.tsx'
 import { ShareDonut } from './share-charts.tsx'
+
+/** 观看来源类型 → 小红书配色（取自账号级 audience/source/account 接口的 color；单篇接口不带颜色时兜底）。 */
+const VIEW_SOURCE_COLORS: Readonly<Record<number, string>> = { 1: '#FF2442', 2: '#FF5068', 5: '#FF9EA9', 99: '#FF7C8E' }
 import {
   type XhsWorkDetailFresh, type XhsWorkDetailKpi,
   type XhsWorkRow, type XhsWorkViewTrendPoint,
@@ -76,7 +79,8 @@ export function WorkDetailModal(props: WorkDetailModalProps): ReactNode {
     key: String(row.sourceType ?? row.title ?? ''),
     label: row.title ?? '—',
     share: row.valuePct ?? 0,
-    color: row.color,
+    // 单篇来源接口不带颜色：按来源类型套用账号级接口同一套小红书配色（首页推荐 / 搜索 / 关注页面 / 其他来源）。
+    color: row.color ?? (row.sourceType === null ? undefined : VIEW_SOURCE_COLORS[row.sourceType]) ?? null,
   }])
 
   // 三分区共享 work.detail 的请求态；缺块按空态口径落文案。
