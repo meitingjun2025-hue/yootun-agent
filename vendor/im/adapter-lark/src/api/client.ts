@@ -221,6 +221,8 @@ export class LarkApi {
       throw new LarkApiError(`${method} ${path} answered ${response.status}`, {
         code,
         status: response.status,
+        method,
+        path,
         body,
         retryAfterMs: retryAfterMsOf(response),
       })
@@ -229,6 +231,8 @@ export class LarkApi {
       throw new LarkApiError(`${method} ${path} answered code ${code}${msgOf(body) ? `: ${msgOf(body)}` : ''}`, {
         code,
         status: response.status,
+        method,
+        path,
         body,
       })
     }
@@ -248,7 +252,7 @@ export class LarkApi {
     const envelope = await this.request<T>(method, path, options)
     if (envelope.data === undefined || envelope.data === null) {
       throw new LarkApiError(`${method} ${path} answered without data`, {
-        status: 200, published: 'unknown', body: envelope,
+        status: 200, method, path, published: 'unknown', body: envelope,
       })
     }
     return envelope.data
@@ -272,6 +276,8 @@ export class LarkApi {
       throw new LarkApiError(`${method} ${path} answered ${response.status}`, {
         code: codeOf(body),
         status: response.status,
+        method,
+        path,
         body,
         retryAfterMs: retryAfterMsOf(response),
       })

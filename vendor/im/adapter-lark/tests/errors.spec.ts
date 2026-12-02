@@ -175,4 +175,80 @@ describe('Lark error classification', () => {
     })
     expect(classified).toMatchObject({ kind: 'rate-limit', published: 'no', retryAfterMs: 4000 })
   })
+
+  it('names the answered status, method and path of a refusal without a platform code', () => {
+    // The route the real failure used is the only thing that tells a gateway refusal from a platform refusal.
+    const error = classify(new LarkApiError('POST /im/v1/files answered 400', {
+      status: 400, method: 'POST', path: '/im/v1/files', body: { message: 'InvalidRequestBody' },
+    }))
+    expect(error.kind).toBe('invalid')
+    expect(error.published).toBe('no')
+    expect(error.message).toContain('the platform rejected the request')
+    expect(error.message).toContain('(HTTP 400 POST /im/v1/files)')
+    expect(error.message).toContain('"message":"InvalidRequestBody"')
+  })
+
+  it('appends the answer body of a generic 4xx rejection on one line, cut by bytes', () => {
+    const error = classify(new LarkApiError('POST /im/v1/files answered 400', {
+      status: 400, method: 'POST', path: '/im/v1/files', body: 'line one\nline two\r\n{"trailing":true}',
+    }))
+    expect(error.message).toContain('line one line two {"trailing":true}')
+    expect(error.message).not.toMatch(/[\r\n]/)
+
+    const long = classify(new LarkApiError('answered 400', {
+      status: 400, method: 'POST', path: '/im/v1/files', body: 'x'.repeat(500),
+    }))
+    expect(long.message).toContain('…')
+    expect(long.message.length).toBeLessThan(300)
+  })
+
+  it('keeps no body excerpt for a refusal whose sentence already names the reason', () => {
+    const error = classify(new LarkApiError('POST /im/v1/files answered 403', {
+      status: 403, method: 'POST', path: '/im/v1/files', body: 'secret gateway page',
+    }))
+    expect(error.message).toContain('(HTTP 403 POST /im/v1/files)')
+    expect(error.message).not.toContain('secret gateway page')
+  })
+
+  it('names the status and route of a known code and of a code the table does not know', () => {
+    const known = classify(new LarkApiError('POST /im/v1/messages answered code 230020', {
+      code: 230020, status: 400, method: 'POST', path: '/im/v1/messages',
+    }))
+    expect(known.kind).toBe('rate-limit')
+    expect(known.message).toContain('the platform is rate limiting this bot')
+    expect(known.message).toContain('(HTTP 400 POST /im/v1/messages)')
+
+    const unknown = classify(new LarkApiError('POST /im/v1/messages answered code 230099: element exceeds the limit', {
+      code: 230099, status: 400, method: 'POST', path: '/im/v1/messages',
+    }))
+    expect(unknown.kind).toBe('invalid')
+    expect(unknown.message).toContain('(230099)')
+    expect(unknown.message).toContain('element exceeds the limit')
+    expect(unknown.message).toContain('(HTTP 400 POST /im/v1/messages)')
+  })
+
+  it('names the answered URL of an error that only carries the answer', () => {
+    // The token route and the resource fetcher ride `ctx.http.get`/`post`, whose STATUS_ERROR keeps the response
+    // alone: the answered URL is then the only route the message can name.
+    const error = classify(Object.assign(new Error('Bad Request'), {
+      response: new Response('{"message":"InvalidRequestBody"}', {
+        status: 400,
+        headers: { 'content-type': 'application/json' },
+        // `Response.url` is read-only; the undici answer of the real route always carries it.
+      }),
+    }))
+    expect(error.kind).toBe('invalid')
+    expect(error.published).toBe('no')
+    expect(error.message).toContain('the platform rejected the request (HTTP 400')
+    expect(error.message).not.toContain('InvalidRequestBody')
+  })
+
+  it('keeps the transport text when no answer arrived at all', () => {
+    const error = classify(new LarkApiError('POST https://open.feishu.cn/open-apis/im/v1/files failed: fetch failed', {
+      method: 'POST', path: '/im/v1/files', cause: new Error('fetch failed'),
+    }))
+    expect(error).toMatchObject({ kind: 'retryable', published: 'unknown' })
+    expect(error.message).toContain('failed: fetch failed')
+    expect(error.message).not.toContain('(HTTP')
+  })
 })

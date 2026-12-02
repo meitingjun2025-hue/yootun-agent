@@ -40,6 +40,10 @@ export interface LarkApiErrorInit {
   code?: number | undefined
   /** HTTP status the platform (or a proxy) answered with. */
   status?: number | undefined
+  /** HTTP method of the request, kept so the classified message can name the route. */
+  method?: string | undefined
+  /** Route path of the request (below the OpenAPI root), kept so the classified message can name the route. */
+  path?: string | undefined
   /** Decoded answer body, kept for diagnostics. */
   body?: unknown
   /** `Retry-After` of the answer, in milliseconds. */
@@ -56,6 +60,10 @@ export class LarkApiError extends Error {
   readonly code: number | undefined
   /** HTTP status of the answer, when a response was received. */
   readonly status: number | undefined
+  /** HTTP method of the request, when one was made. */
+  readonly method: string | undefined
+  /** Route path of the request, when one was made. */
+  readonly path: string | undefined
   /** Decoded answer body, kept for diagnostics. */
   readonly body: unknown
   /** `Retry-After` of the answer, in milliseconds. */
@@ -67,6 +75,8 @@ export class LarkApiError extends Error {
     super(message, init.cause === undefined ? undefined : { cause: init.cause })
     this.code = init.code
     this.status = init.status
+    this.method = init.method
+    this.path = init.path
     this.body = init.body
     this.retryAfterMs = init.retryAfterMs
     this.published = init.published
@@ -160,6 +170,70 @@ function ruleForStatus(status: number): LarkErrorRule {
   return { kind: 'invalid', message: 'the platform rejected the request' }
 }
 
+/**
+ * The 4xx statuses whose {@link ruleForStatus} sentence already names the refusal. The generic rejection keeps no
+ * reason of its own, so the answer body is excerpted into the message instead — that excerpt is the only diagnostic a
+ * gateway refusal (an HTTP 400 without a platform code) ever carries. Keep this in step with {@link ruleForStatus}.
+ */
+const SPECIFIC_STATUSES: ReadonlySet<number> = new Set([401, 403, 404, 429])
+
+/** Whether the generic rejection sentence of {@link ruleForStatus} answered this status. */
+function isGenericRejection(status: number): boolean {
+  return status >= 400 && status < 500 && !SPECIFIC_STATUSES.has(status)
+}
+
+/** Bytes of an answer body a classified message keeps. */
+const BODY_EXCERPT_BYTES = 200
+
+/** UTF-8 bytes of one character (the string is a single code point). */
+function utf8Length(char: string): number {
+  const point = char.codePointAt(0) ?? 0
+  if (point < 0x80) return 1
+  if (point < 0x800) return 2
+  if (point < 0x10000) return 3
+  return 4
+}
+
+/**
+ * One-line head of an answer body for diagnostics: control characters (newlines among them) collapse to single
+ * spaces and the text is cut at {@link BODY_EXCERPT_BYTES} bytes without splitting a character. Request headers are
+ * never recorded; the body is the platform's own answer, not a credential.
+ *
+ * @param body - decoded answer body of a {@link LarkApiError}.
+ * @returns the excerpt, or an empty string when the body carries nothing readable.
+ */
+function bodyExcerptOf(body: unknown): string {
+  if (body === undefined || body === null) return ''
+  let text: string
+  if (typeof body === 'string') {
+    text = body
+  } else {
+    try {
+      text = JSON.stringify(body) ?? String(body)
+    } catch {
+      // A body JSON cannot represent (a bigint among the fields) still names its string form.
+      text = String(body)
+    }
+  }
+  const flat = text.replace(/\p{Control}/gu, ' ').replace(/\s+/g, ' ').trim()
+  let bytes = 0
+  let cut = 0
+  for (const char of flat) {
+    const size = utf8Length(char)
+    if (bytes + size > BODY_EXCERPT_BYTES) break
+    bytes += size
+    cut += char.length
+  }
+  return cut === flat.length ? flat : `${flat.slice(0, cut)}…`
+}
+
+/** Diagnostic suffix of one failed request: the answered status and the route (`(HTTP 400 POST /im/v1/files)`). */
+function httpSuffixOf(error: LarkApiError): string {
+  if (error.status === undefined) return ''
+  const route = error.method !== undefined && error.path !== undefined ? ` ${error.method} ${error.path}` : ''
+  return ` (HTTP ${error.status}${route})`
+}
+
 /** `Retry-After` of a response in milliseconds (the header is in seconds). */
 function retryAfterOf(response: ResponseLike | undefined): number | undefined {
   if (!response) return undefined
@@ -171,13 +245,15 @@ function retryAfterOf(response: ResponseLike | undefined): number | undefined {
 interface ResponseLike {
   readonly status: number
   readonly headers: { get(name: string): string | null }
+  /** Absolute request URL of the answer, when the response reports one (undici's `Response.url`). */
+  readonly url?: unknown
 }
 
 /** The HTTP answer a transport failure carried, if any. */
 function responseOf(error: unknown): ResponseLike | undefined {
   const response = (error as { response?: unknown } | undefined)?.response
   if (typeof response !== 'object' || response === null) return undefined
-  const candidate = response as { status?: unknown; headers?: { get?: unknown } }
+  const candidate = response as { status?: unknown; headers?: { get?: unknown }; url?: unknown }
   if (typeof candidate.status !== 'number' || typeof candidate.headers?.get !== 'function') return undefined
   return response as ResponseLike
 }
@@ -194,7 +270,9 @@ function isAbort(error: unknown): boolean {
  * a 4xx (it definitively rejected the request) and `'unknown'` for a 5xx or a transport failure, whose request may
  * have reached the platform; a network failure and a 5xx are `retryable`; a cancellation is `fatal` and its
  * `published` is `'unknown'`, because the request may already have been written and answered — only a `published`
- * the thrown error itself carries overrides that.
+ * the thrown error itself carries overrides that. Every refusal that carries an answer names the answered status and
+ * route in its message (`(HTTP 400 POST /im/v1/files)` — the URL alone for an error that only carries the answer);
+ * the generic 4xx rejection also excerpts the answer body, since its sentence carries no reason of its own.
  *
  * @param error - the thrown value.
  * @returns the classified error; an already classified `PlatformError` passes through.
@@ -231,10 +309,24 @@ export function classify(error: unknown): PlatformError {
     init.published = error.published
       ?? (error.code !== undefined || (error.status !== undefined && error.status < 500) ? 'no' : 'unknown')
     // A code the taxonomy does not know keeps the platform's own text: it is the only description of what was wrong
-    // (e.g. 230099 "Failed to create card content … element exceeds the limit").
-    const message = rule !== undefined
-      ? rule.message
-      : `${fallback?.message ?? 'the platform rejected the request'}${error.code === undefined ? '' : ` (${error.code})`}: ${error.message}`
+    // (e.g. 230099 "Failed to create card content … element exceeds the limit"). Every refusal with an answer names
+    // the answered status and route, and the generic rejections also excerpt the body — without them, a gateway
+    // refusal answers "the platform rejected the request" and nothing else.
+    const suffix = httpSuffixOf(error)
+    let message: string
+    if (rule !== undefined) {
+      message = `${rule.message}${suffix}`
+    } else if (error.code !== undefined) {
+      message = `${fallback?.message ?? 'the platform rejected the request'} (${error.code}): ${error.message}${suffix}`
+    } else if (error.status === undefined) {
+      message = error.message
+    } else {
+      message = `${fallback?.message ?? 'the platform rejected the request'}${suffix}`
+      if (isGenericRejection(error.status)) {
+        const excerpt = bodyExcerptOf(error.body)
+        if (excerpt) message += `: ${excerpt}`
+      }
+    }
     return new PlatformError(kind, message, init)
   }
 
@@ -245,7 +337,9 @@ export function classify(error: unknown): PlatformError {
     const retryAfterMs = retryAfterOf(response)
     if (retryAfterMs !== undefined) init.retryAfterMs = retryAfterMs
     if (response.status < 500) init.published = 'no'
-    return new PlatformError(rule.kind, rule.message, init)
+    // This error carries the answer but not the request, so the answered URL is the only route the sentence can name.
+    const location = typeof response.url === 'string' && response.url ? ` ${response.url}` : ''
+    return new PlatformError(rule.kind, `${rule.message} (HTTP ${response.status}${location})`, init)
   }
 
   const message = error instanceof Error && error.message ? error.message : 'Lark request failed'
