@@ -134,7 +134,7 @@ export function ShareColumns(props: {
 }
 
 /**
- * Top-N 横向条形（城市 / 兴趣）：条长按占比相对 `max`（默认行内最大占比），
+ * Top-N 横向条形（地域分布）：条长按占比相对 `max`（默认行内最大占比），
  * 行尾百分比；行即明细（名 + 条 + 百分比可见），长尾由调用方截断。share ≤ 0
  * 的行不渲染。
  * @param props.slices - 已降序截断的分布行。
@@ -164,6 +164,35 @@ export function ShareBars(props: {
             <span className={css.shareBarFill} style={{ width: `${Math.max((slice.share / max) * 100, 2)}%` }} />
           </span>
           <span className={css.shareBarValue}>{formatSharePercent(slice.share)}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/**
+ * 兴趣标签（1201 单 C3 定稿图 2）：只显示名称的标签流，占比仅进 aria（可见
+ * 文本不带数字）；标签按调用方给定的占比降序排布，share ≤ 0 的标签不渲染。
+ * @param props.slices - 已降序截断的分布行。
+ * @param props.aria - localized「{name}：占比 {share}」组装函数。
+ * @returns 标签流；无可见标签时为 null。
+ */
+export function ShareTags(props: {
+  slices: readonly ShareSlice[]
+  aria: (name: string, share: string) => string
+}): ReactNode {
+  const visible = props.slices.filter(slice => slice.share > 0)
+  if (visible.length === 0) return null
+  return (
+    <ul className={css.shareTags}>
+      {visible.map(slice => (
+        <li
+          key={slice.key}
+          className={css.shareTag}
+          tabIndex={0}
+          aria-label={props.aria(slice.label, formatSharePercent(slice.share))}
+        >
+          {slice.label}
         </li>
       ))}
     </ul>

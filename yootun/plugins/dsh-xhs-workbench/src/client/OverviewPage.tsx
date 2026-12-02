@@ -3,15 +3,17 @@
  * OverviewPage 裁剪）：筛选条（时间窗含自定义起止 / 排序）→ 汇总 KPI 6 卡
  * （空态「未采集数据」）→ 粉丝总数趋势（summary.trendDaily，kit 单系列折线）
  * → 账号表现表（行点击 / Enter 选中）→ 单账号下钻（选中后展开：18 项窗口
- * 指标 + 逐日粉丝趋势 + 画像四维）。数据一次取多账号 + 合计趋势
- * （overview.accounts：accountId 非空时 Host 并发合并 accountDetail）；画像
- * 仅单账号模式拉取（fans.profile.get）。缺失不补 0；筛选键缓存（切回即时
- * 渲染 + 后台刷新）+ 请求代次与筛选键双重守卫；自定义日期空值不提交、越界
- * 纠偏只触发一次请求。
+ * 指标 + 趋势图「观看 / 粉丝」切换（观看 = 下钻 metrics.daily 的 view_count
+ * 按天，粉丝 = 逐日粉丝总数；切换只换序列不重新请求，默认观看）+ 观看来源
+ * （账号级观众快照，窗口映射与退窗口见 ViewSourceCard）+ 画像四维 2×2）。
+ * 数据一次取多账号 + 合计趋势（overview.accounts：accountId 非空时 Host 并发
+ * 合并 accountDetail）；画像仅单账号模式拉取（fans.profile.get）。缺失不补
+ * 0；筛选键缓存（切回即时渲染 + 后台刷新）+ 请求代次与筛选键双重守卫；自定义
+ * 日期空值不提交、越界纠偏只触发一次请求。
  * @module
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { SegmentedControl, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
   ChartFrame, ChartLegend, DataCard, DataState, FilterBar,
   FilterMenu, KpiCard, LineTrendChart,
@@ -26,10 +28,11 @@ import {
 } from './format.ts'
 import css from './workbench.module.css'
 import { PortraitCards } from './PortraitCards.tsx'
+import { ShareDonut } from './share-charts.tsx'
 import {
   readAccountsOverview, readFansProfile,
-  type XhsAccountDetail, type XhsAccountsOverviewData, type XhsAccountsOverviewRow,
-  type XhsOverviewTotals, type XhsFansProfile,
+  type XhsAccountAudienceSnapshot, type XhsAccountDetail, type XhsAccountsOverviewData,
+  type XhsAccountsOverviewRow, type XhsOverviewTotals, type XhsFansProfile,
 } from './schema.ts'
 
 type LoadState = 'loading' | 'ready' | 'empty' | 'error' | 'partial'
@@ -619,13 +622,15 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
           </div>
         )}
       </DataCard>
-      {/* ④ 单账号下钻（选中后展开）：18 项窗口指标 + 逐日粉丝趋势 + 画像四维。 */}
+      {/* ④ 单账号下钻（选中后展开）：18 项窗口指标 + 观看/粉丝趋势切换 + 观看来源 + 画像四维。 */}
       {filters.accountId !== '' && (
         <DetailSection
           t={t}
           localeTag={locale}
           accountId={filters.accountId}
           windowLabel={windowLabel}
+          timeWindow={filters.window}
+          overviewState={overviewState}
           detail={detail}
           profile={profile}
           profileState={profileState}
@@ -644,15 +649,19 @@ function recentDay(): string {
 
 /**
  * 单账号下钻区块：18 项窗口指标（缺失显示「—」，yesterday 窗口带较前日环比）
- * + 粉丝总数逐日趋势（accountDetail.fansTrend.daily）+ 画像四维
- * （fans.profile.get）。窗口块无数据（rowAvailability=no_data）时呈「未采集」
- * 空态，不显示 0；partial 时 footnote 显示 daysObserved/daysExpected。
+ * + 趋势图「观看 / 粉丝」切换（观看 = metrics.daily 的 view_count 按天，粉丝 =
+ * fansTrend.daily 逐日粉丝总数；切换只换已取回的序列，不重新请求）+ 观看来源
+ * （账号级观众快照）+ 画像四维（fans.profile.get）。窗口块无数据
+ * （rowAvailability=no_data）时呈「未采集」空态，不显示 0；partial 时 footnote
+ * 显示 daysObserved/daysExpected。
  */
 function DetailSection(props: {
   t: Translate
   localeTag: string
   accountId: string
   windowLabel: string
+  timeWindow: TimeWindow
+  overviewState: LoadState
   detail: XhsAccountDetail | null
   profile: XhsFansProfile | null
   profileState: ProfileState
@@ -663,20 +672,34 @@ function DetailSection(props: {
   const locale = props.localeTag
   const metrics = props.detail?.metrics ?? null
   const fansTrend = props.detail?.fansTrend ?? null
+  // 趋势序列选择（页面局部态）：默认观看（1201 单 C3 定稿）；切窗口 / 换账号
+  // 不重置，序列数据随同一响应内的行切换。
+  const [trendSeries, setTrendSeries] = useState<'views' | 'fans'>('views')
+  const seriesIsViews = trendSeries === 'views'
   const detailRows: LineRow[] = useMemo(() => {
     if (fansTrend === null) return []
     return fansTrend.daily.map(row => ({ day: row.day, value: row.fans_count }))
   }, [fansTrend])
+  const viewRows: LineRow[] = useMemo(() => {
+    if (props.detail === null) return []
+    return props.detail.metricsDaily.map(row => ({ day: row.day, value: row.view_count }))
+  }, [props.detail])
   const detailTrendHasData = detailRows.some(row => row.value !== null)
+  const viewTrendHasData = viewRows.some(row => row.value !== null)
   const metricsRowAvailability = metrics?.rowAvailability ?? 'no_data'
   const metricsHasData = metrics !== null
     && DETAIL_CARDS.some(card => metrics.totals[card.field] !== null)
   const metricsState: LoadState = metricsHasData
     ? (metricsRowAvailability === 'partial' ? 'partial' : 'ready')
     : 'empty'
-  const trendState: LoadState = detailTrendHasData
-    ? ((fansTrend?.rowAvailability ?? null) === 'partial' ? 'partial' : 'ready')
-    : 'empty'
+  // 序列级状态：观看随 metrics 行可用度，粉丝随 fans_trend 行可用度；无任何
+  // 有效点的序列呈「未采集」空态（不换数据源兜底）。
+  const trendState: LoadState = seriesIsViews
+    ? (viewTrendHasData ? (metricsRowAvailability === 'partial' ? 'partial' : 'ready') : 'empty')
+    : (detailTrendHasData ? ((fansTrend?.rowAvailability ?? null) === 'partial' ? 'partial' : 'ready') : 'empty')
+  const seriesRows = seriesIsViews ? viewRows : detailRows
+  const seriesHasData = seriesIsViews ? viewTrendHasData : detailTrendHasData
+  const seriesLabel = seriesIsViews ? t('chart.viewSeries') : t('chart.fansSeries')
   /** 环比文本：yesterday 窗口且前日有值时给 delta 文案；缺失返回 undefined。 */
   const deltaText = (field: keyof XhsOverviewTotals): { direction: 'up' | 'down' | 'flat'; text: string } | undefined => {
     const current = metrics?.totals[field]
@@ -734,20 +757,36 @@ function DetailSection(props: {
         </DataState>
       </DataCard>
       <ChartFrame
-        title={t('chart.fansTrendRange', { range: props.windowLabel })}
-        ariaLabel={t('chart.fansTrendAria')}
+        title={seriesIsViews
+          ? t('chart.viewTrendRange', { range: props.windowLabel })
+          : t('chart.fansTrendRange', { range: props.windowLabel })}
+        ariaLabel={seriesIsViews ? t('chart.viewTrendAria') : t('chart.fansTrendAria')}
         height='fit'
         state={trendState}
         emptyLabel={t('overview.notCollected')}
         onRetry={props.onRetry}
-        legend={<ChartLegend items={[{ id: 'fans-total', label: t('chart.fansSeries'), color: '--yt-chart-1' }]} />}
+        legend={
+          <span className={css.trendSeriesArea}>
+            <SegmentedControl
+              id='xhs-overview-trend-series'
+              value={trendSeries}
+              options={[
+                { value: 'views', label: t('overview.trend.views') },
+                { value: 'fans', label: t('overview.trend.fans') },
+              ]}
+              onChange={setTrendSeries}
+              label={t('overview.trend.metric')}
+            />
+            <ChartLegend items={[{ id: seriesIsViews ? 'view-count' : 'fans-total', label: seriesLabel, color: '--yt-chart-1' }]} />
+          </span>
+        }
         footnote={t('overview.dataSource')}
       >
-        {detailTrendHasData && (
+        {seriesHasData && (
           <div className={css.refreshDim} data-refreshing={props.refreshing || undefined}>
             <LineTrendChart
-              rows={detailRows}
-              seriesLabel={t('chart.fansSeries')}
+              rows={seriesRows}
+              seriesLabel={seriesLabel}
               localeTag={locale}
               emptyText={t('chart.trendEmpty')}
               singleHint={t('chart.trendSingleHint')}
@@ -755,6 +794,14 @@ function DetailSection(props: {
           </div>
         )}
       </ChartFrame>
+      <ViewSourceCard
+        t={t}
+        timeWindow={props.timeWindow}
+        detail={props.detail}
+        overviewState={props.overviewState}
+        refreshing={props.refreshing}
+        onRetry={props.onRetry}
+      />
       <DataCard
         title={t('overview.section.portrait')}
         description={profile?.day !== null && profile?.day !== undefined
@@ -771,5 +818,75 @@ function DetailSection(props: {
         )}
       </DataCard>
     </>
+  )
+}
+
+/**
+ * 观看来源卡（1201 单 C3 定稿图 1）：账号级观众快照的来源占比圆环（接口色
+ * 直通），标题旁标注所选快照的统计周期。窗口 → 快照：last_30d 取 thirty、
+ * 其余取 seven；所选窗口无快照而另一窗口有时退另一窗口并如实显示其统计周期；
+ * 两窗口全缺呈「采集后显示」空态；快照无可见来源行（valuePct 全缺或 ≤ 0）
+ * 呈「暂无观看来源数据」。加载 / 失败随总览请求（复用页面失败原因行），快照
+ * 数据不单独发请求。
+ */
+function ViewSourceCard(props: {
+  t: Translate
+  timeWindow: TimeWindow
+  detail: XhsAccountDetail | null
+  overviewState: LoadState
+  refreshing: boolean
+  onRetry: () => void
+}): ReactNode {
+  const t = props.t
+  const audience = props.detail?.audience ?? null
+  const primary: XhsAccountAudienceSnapshot | null = props.timeWindow === 'last_30d'
+    ? audience?.thirty ?? null
+    : audience?.seven ?? null
+  const secondary: XhsAccountAudienceSnapshot | null = props.timeWindow === 'last_30d'
+    ? audience?.seven ?? null
+    : audience?.thirty ?? null
+  const snapshot = primary ?? secondary
+  // 圆环行要求 title 与 valuePct 齐备；share ≤ 0 的行由 ShareDonut 自行隐藏。
+  const slices = (snapshot?.viewSource ?? []).flatMap(row => row.title === null || row.valuePct === null ? [] : [{
+    key: String(row.sourceType ?? row.title),
+    label: row.title,
+    share: row.valuePct,
+    color: row.color,
+  }])
+  const visibleSlices = slices.filter(slice => slice.share > 0)
+  const state: LoadState = props.overviewState === 'loading'
+    ? 'loading'
+    : props.overviewState === 'error'
+      ? 'error'
+      : visibleSlices.length === 0 ? 'empty' : 'ready'
+  // 空态区分口径：无快照（含退窗口后仍缺）是采集未覆盖；有快照但无可见行是
+  // 接口本次未下发来源分布。
+  const emptyLabel = snapshot === null ? t('overview.viewSource.notCollected') : t('overview.viewSource.empty')
+  const period = snapshot?.windowBeginDay != null && snapshot.windowEndDay != null
+    ? t('overview.viewSource.period', { from: snapshot.windowBeginDay.slice(5), to: snapshot.windowEndDay.slice(5) })
+    : undefined
+  return (
+    <DataCard
+      title={t('overview.section.viewSource')}
+      {...(period !== undefined ? { description: period } : {})}
+      state='ready'
+    >
+      <DataState
+        state={state}
+        shape='rows'
+        emptyLabel={emptyLabel}
+        onRetry={props.onRetry}
+      >
+        {visibleSlices.length > 0 && (
+          <div className={css.refreshDim} data-refreshing={props.refreshing || undefined}>
+            <ShareDonut
+              slices={visibleSlices}
+              title={t('overview.section.viewSource')}
+              aria={(title, share) => t('portrait.aria', { title, share })}
+            />
+          </div>
+        )}
+      </DataState>
+    </DataCard>
   )
 }

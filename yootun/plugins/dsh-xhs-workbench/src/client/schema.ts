@@ -286,7 +286,8 @@ export function readWorkViewTrend(payload: Record<string, unknown>): XhsWorkView
 //
 // 字段名以 Workbench 服务端真实出参为准（snake_case 直通，含
 // summary.trendDaily 行内 fans_count）。缺失与非数值一律 null 不补 0；画像
-// 条目为服务端 {title, value, color} 投影。
+// 条目为服务端 {title, value, color} 投影。单账号下钻另投影 metrics.daily
+// 逐日指标行与 audience 观众快照（1201 单 C3；缺失日不出行、不补 0）。
 
 /** 起止日闭区间（YYYY-MM-DD；window / trendWindow 的形状）。 */
 export interface XhsDayRange {
@@ -394,8 +395,8 @@ export interface XhsAccountsOverviewSummary {
   trendDaily: Array<{ day: string; fans_count: number | null }>
   /** 汇总窗口内有日表行的去重日历天数（分源）。 */
   daysObserved: { account_metrics: number | null; fans_trend: number | null }
-  /** 分源可用性（ok / partial / no_data；缺失 null）。 */
-  availability: { account_metrics: string | null; fans_trend: string | null }
+  /** 分源可用性（ok / partial / no_data；缺失 null；audience_snapshot 由单账号下钻并入）。 */
+  availability: { account_metrics: string | null; fans_trend: string | null; audience_snapshot: string | null }
 }
 
 /** overview.accounts 单账号行投影。 */
@@ -423,10 +424,75 @@ export interface XhsAccountsOverviewData {
   accountDetail: XhsAccountDetail | null
 }
 
+/** 账号级观众快照单窗口（C1 `audience{seven,thirty}`；UI 只消费窗口日期与 viewSource）。 */
+export interface XhsAccountAudienceSnapshot {
+  /** 快照统计窗口起始日（YYYY-MM-DD；缺失 null）。 */
+  windowBeginDay: string | null
+  /** 快照统计窗口截止日（YYYY-MM-DD；缺失 null）。 */
+  windowEndDay: string | null
+  /** 观看来源行（color 为账号级接口下发色，缺失 null；valuePct 为 0..100 百分点）。 */
+  viewSource: Array<{ sourceType: number | null; title: string | null; valuePct: number | null; color: string | null }>
+}
+
+/** 下钻 metrics.daily 单日指标行（15 计数列；缺失键 null，不补 0）。 */
+export interface XhsOverviewDailyRow {
+  day: string
+  imp_count: number | null
+  view_count: number | null
+  like_count: number | null
+  collect_count: number | null
+  comment_count: number | null
+  share_count: number | null
+  danmaku_count: number | null
+  quote_count: number | null
+  rise_fans_count: number | null
+  loss_fans_count: number | null
+  net_rise_fans_count: number | null
+  publish_note_num: number | null
+  publish_normal_note_num: number | null
+  publish_video_note_num: number | null
+  home_view_count: number | null
+}
+
+/** metrics.daily 的 15 个计数列（行内逐键 numberOf 收敛，缺失 null）。 */
+const DAILY_COUNT_KEYS = [
+  'imp_count', 'view_count', 'like_count', 'collect_count', 'comment_count', 'share_count',
+  'danmaku_count', 'quote_count', 'rise_fans_count', 'loss_fans_count', 'net_rise_fans_count',
+  'publish_note_num', 'publish_normal_note_num', 'publish_video_note_num', 'home_view_count',
+] as const
+
+/** metrics.daily 单行投影（缺 day 的行由调用方丢弃）。 */
+function dailyRowOf(day: string, record: Record<string, unknown>): XhsOverviewDailyRow {
+  const row = { day } as XhsOverviewDailyRow
+  for (const key of DAILY_COUNT_KEYS) row[key] = numberOf(record[key])
+  return row
+}
+
+/** 观众快照单窗口投影（块缺失为 null；行内逐键收敛，不造行）。 */
+function audienceSnapshotOf(value: unknown): XhsAccountAudienceSnapshot | null {
+  const record = recordOf(value)
+  if (record === undefined) return null
+  return {
+    windowBeginDay: textOf(record.windowBeginDay),
+    windowEndDay: textOf(record.windowEndDay),
+    viewSource: arrayOf(record.viewSource).map(entry => {
+      const row = recordOf(entry)
+      return {
+        sourceType: row === undefined ? null : numberOf(row.sourceType),
+        title: row === undefined ? null : textOf(row.title),
+        valuePct: row === undefined ? null : numberOf(row.valuePct),
+        color: row === undefined ? null : textOf(row.color),
+      }
+    }),
+  }
+}
+
 /** 单账号下钻合并块（Host overview.accounts 的 accountDetail 字段投影）。 */
 export interface XhsAccountDetail {
   /** 窗口指标块（yesterday 窗口另带 previousTotals 供环比）。 */
   metrics: (XhsWindowMeta & { totals: XhsOverviewTotals; previousTotals: XhsOverviewTotals | null }) | null
+  /** 窗口逐日指标行（来自 metrics.daily；按 day 升序透传，缺失日不出行、缺失键 null）。 */
+  metricsDaily: XhsOverviewDailyRow[]
   /** 粉丝趋势块（含逐日 daily 与 previousTotals）。 */
   fansTrend: (XhsWindowMeta & {
     totals: XhsFansTotals
@@ -434,6 +500,8 @@ export interface XhsAccountDetail {
     followerTotalCount: number | null
     daily: Array<{ day: string; fans_count: number | null; net_rise_fans_count: number | null }>
   }) | null
+  /** 账号级观众快照（seven / thirty 两窗口；块缺失为 null，单窗口缺失为 null）。 */
+  audience: { seven: XhsAccountAudienceSnapshot | null; thirty: XhsAccountAudienceSnapshot | null } | null
 }
 
 /** previousTotals 记录读取（缺失键 null）。 */
@@ -543,7 +611,29 @@ export function readAccountsOverview(payload: Record<string, unknown>): XhsAccou
         rowAvailability: textOf(metrics.rowAvailability),
       }
     })(),
+    metricsDaily: (() => {
+      // metrics.daily 与 metrics 同源：块缺失即无逐日行；缺 day 的行丢弃，不补缺失日。
+      const metrics = recordOf(detailRecord.metrics)
+      if (metrics === undefined) return []
+      const rows: XhsOverviewDailyRow[] = []
+      for (const entry of arrayOf(metrics.daily)) {
+        const dayRecord = recordOf(entry)
+        if (dayRecord === undefined) continue
+        const day = textOf(dayRecord.day)
+        if (day === null) continue
+        rows.push(dailyRowOf(day, dayRecord))
+      }
+      return rows
+    })(),
     fansTrend: readAccountFansTrend(detailRecord.fans_trend),
+    audience: (() => {
+      const audienceRecord = recordOf(detailRecord.audience)
+      if (audienceRecord === undefined) return null
+      return {
+        seven: audienceSnapshotOf(audienceRecord.seven),
+        thirty: audienceSnapshotOf(audienceRecord.thirty),
+      }
+    })(),
   }
   return {
     window: textOf(payload.window),
@@ -563,6 +653,7 @@ export function readAccountsOverview(payload: Record<string, unknown>): XhsAccou
       availability: {
         account_metrics: availability === undefined ? null : textOf(availability.account_metrics),
         fans_trend: availability === undefined ? null : textOf(availability.fans_trend),
+        audience_snapshot: availability === undefined ? null : textOf(availability.audience_snapshot),
       },
     },
     rows,

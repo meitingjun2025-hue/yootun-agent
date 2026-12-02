@@ -811,9 +811,11 @@ const OVERVIEW_SESSION_STATUS_VALUES: ReadonlySet<string> = new Set(['ok', 'expi
 
 /**
  * overview.accounts：多账号汇总 + 单账号下钻合并（§2.7 数据流）。accountId
- * 非空时并发第二跳 workbench_xhs_account_overview 取窗口块与 fans_trend.daily
- * 合并进 accountDetail（避免 client 发两次请求）；两跳任一失败按既有读路径
- * 口径收敛为稳定码 reason，不返回残缺合并结果。
+ * 非空时并发第二跳 workbench_xhs_account_overview 取窗口块（含 metrics.daily
+ * 逐日指标行）、fans_trend.daily 与 audience 观众快照合并进 accountDetail
+ * （避免 client 发两次请求），并把下钻 availability 的 audience_snapshot 并入
+ * 顶层 availability 透传；两跳任一失败按既有读路径口径收敛为稳定码 reason，
+ * 不返回残缺合并结果。
  */
 async function overviewAccounts(deps: XhsHostDeps, args: ActionArgs, signal?: AbortSignal): Promise<HandlerPayload> {
   const windowRaw = hotboardEnum(args, 'window', OVERVIEW_WINDOW_VALUES)
@@ -849,15 +851,28 @@ async function overviewAccounts(deps: XhsHostDeps, args: ActionArgs, signal?: Ab
   const data = overview.data
   const summary = data.summary
   const availability = data.availability
+  const availabilityRecord = availability !== null && typeof availability === 'object' && !Array.isArray(availability)
+    ? availability as Record<string, unknown>
+    : null
+  // 观众快照可用性只由下钻提供：单账号模式并入顶层 availability（浅拷贝合入，
+  // 不改工具原对象）；多账号模式保持原样透传。
+  const detailAvailability = detail !== null
+    && detail.data.availability !== null && typeof detail.data.availability === 'object' && !Array.isArray(detail.data.availability)
+    ? detail.data.availability as Record<string, unknown>
+    : null
+  const mergedAvailability = accountId !== '' && detailAvailability !== null && 'audience_snapshot' in detailAvailability
+    ? { ...(availabilityRecord ?? {}), audience_snapshot: detailAvailability.audience_snapshot }
+    : availabilityRecord
   return {
     status: 'ready',
     window: typeof data.window === 'string' ? data.window : window,
     summary: summary !== null && typeof summary === 'object' && !Array.isArray(summary) ? summary : null,
     accounts: Array.isArray(data.accounts) ? data.accounts : [],
-    availability: availability !== null && typeof availability === 'object' && !Array.isArray(availability) ? availability : null,
-    // 单账号模式附加窗口块与逐日粉丝序列（fans_trend.daily 只由 account_overview 提供）。
+    availability: mergedAvailability,
+    // 单账号模式附加窗口块（metrics.daily 随 metrics 整体透传）、逐日粉丝序列
+    // 与观众快照（fans_trend.daily / audience 只由 account_overview 提供）。
     ...(accountId !== '' && detail !== null
-      ? { accountDetail: { metrics: detail.data.metrics ?? null, fans_trend: detail.data.fans_trend ?? null } }
+      ? { accountDetail: { metrics: detail.data.metrics ?? null, fans_trend: detail.data.fans_trend ?? null, audience: detail.data.audience ?? null } }
       : {}),
   }
 }

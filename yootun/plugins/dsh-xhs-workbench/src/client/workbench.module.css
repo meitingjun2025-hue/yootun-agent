@@ -2399,6 +2399,39 @@ button.hbSoftAction {
   }
 }
 
+/* 兴趣标签（ShareTags；1201 单 C3 定稿图 2）：只显示名称的标签流，占比仅进
+   aria；标签换行自然，长兴趣名不撑破容器。 */
+.shareTags {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  /* 分布是图形不是文本域：禁用拖选高亮，避免误选出现选区样式。 */
+  user-select: none;
+}
+
+.shareTag {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 3px 10px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-multi-select);
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+  cursor: default;
+}
+
+.shareTag:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: 1px;
+}
+
 /* 弹层随视口收窄降列（宽档 4 列 / ≤879 三列 / ≤639 两列）；≤879 时封面与
    元信息堆叠为单列、来源圆环与图例也堆叠。 */
 @media (max-width: 879px) {
@@ -2464,6 +2497,15 @@ button.hbSoftAction {
 
 .refreshDim[data-refreshing='true'] {
   opacity: 0.55;
+}
+
+/* 下钻趋势卡头部右侧：序列切换（观看 / 粉丝）与图例同行，窄容器自动换行。 */
+.trendSeriesArea {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 /* 账号表现表：列宽与单元格布局；横向滚动容器另给 .overviewTableWrap。 */

@@ -57,7 +57,7 @@ export interface CollectState {
     runStatus?: string | null
     succeededWorkCount?: number | null
     ingest?: { succeededWorkIds: string[]; failedWorkIds: string[] } | null
-    dailyAccepted?: { accountMetrics: number; fansDaily: number; fansProfile: number } | null
+    dailyAccepted?: { accountMetrics: number; fansDaily: number; fansProfile: number; audienceSnapshots?: number } | null
   } | null
 }
 

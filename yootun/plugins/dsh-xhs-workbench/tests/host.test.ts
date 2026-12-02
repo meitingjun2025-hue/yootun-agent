@@ -1805,14 +1805,16 @@ test('overview.accounts：accountId 非空并发合并 accountDetail；custom �
       calls.push({ name, args: args as Record<string, unknown> })
       if (name === 'workbench_xhs_accounts_overview') {
         await hold('accounts')
-        return { structuredContent: { window: 'last_7d', summary: { accountCount: 1, accountTotal: 1 }, accounts: [{ account_id: 'acc-1' }] }, content: null }
+        return { structuredContent: { window: 'last_7d', summary: { accountCount: 1, accountTotal: 1 }, accounts: [{ account_id: 'acc-1' }], availability: { account_metrics: 'ok', fans_trend: 'ok' } }, content: null }
       }
       if (name === 'workbench_xhs_account_overview') {
         await hold('detail')
         return {
           structuredContent: {
-            metrics: { totals: { imp_count: 9 }, daysObserved: 7, daysExpected: 7, rowAvailability: 'ok' },
+            metrics: { totals: { imp_count: 9 }, daysObserved: 7, daysExpected: 7, rowAvailability: 'ok', daily: [{ day: '2026-11-28', view_count: 5 }] },
             fans_trend: { totals: { rise_fans_count: 2, leave_fans_count: 1, net_rise_fans_count: 1 }, followerTotalCount: 100, daysObserved: 7, daysExpected: 7, rowAvailability: 'ok', daily: [{ day: '2026-11-28', fans_count: 100, net_rise_fans_count: 1 }] },
+            audience: { seven: { window: 'seven', windowBeginDay: '2026-11-23', windowEndDay: '2026-11-29', viewSource: [{ sourceType: 1, title: '首页推荐', valuePct: 93, color: '#FF2442' }] }, thirty: null },
+            availability: { account_metrics: 'ok', fans_trend: 'ok', fans_profile: 'ok', audience_snapshot: 'ok' },
           },
           content: null,
         }
@@ -1836,6 +1838,14 @@ test('overview.accounts：accountId 非空并发合并 accountDetail；custom �
   const fansTrend = detail.fans_trend as Record<string, unknown>
   const daily = fansTrend.daily as Array<Record<string, unknown>>
   assert.equal(daily[0]?.fans_count, 100, '逐日粉丝序列随 accountDetail 透传')
+  // 1201 单 C3：metrics.daily 随 metrics 整体透传；audience 快照与 audience_snapshot 可用性并入。
+  const metrics = detail.metrics as Record<string, unknown>
+  assert.deepEqual((metrics.daily as Array<Record<string, unknown>>)[0], { day: '2026-11-28', view_count: 5 }, '下钻逐日指标行随 metrics 透传')
+  const audience = detail.audience as Record<string, unknown>
+  assert.ok(audience !== null && typeof audience === 'object', '观众快照随 accountDetail 透传')
+  assert.equal((audience.seven as Record<string, unknown>).windowBeginDay, '2026-11-23', 'seven 快照窗口日期透传')
+  assert.equal((audience as Record<string, unknown>).thirty, null, 'thirty 快照缺失保持 null 不造块')
+  assert.equal((payload.availability as Record<string, unknown>).audience_snapshot, 'ok', '下钻 audience_snapshot 并入顶层 availability')
   // custom 窗口：fromDay/toDay 透传到两跳；非 custom 不携带日期。
   await handlers['overview.accounts']!({ accountId: 'acc-1', window: 'custom', fromDay: '2026-11-01', toDay: '2026-11-15' }) as Record<string, unknown>
   for (const call of calls.slice(-2)) {
@@ -1847,6 +1857,7 @@ test('overview.accounts：accountId 非空并发合并 accountDetail；custom �
   const nonCustomArgs = calls.at(-1)?.args ?? {}
   assert.equal(nonCustom.status, 'ready')
   assert.equal(nonCustomArgs.fromDay, undefined, '非 custom 窗口不透传日期')
+  assert.equal('audience_snapshot' in (nonCustom.availability as Record<string, unknown>), false, '多账号模式不注入 audience_snapshot')
   await rm(root, { recursive: true, force: true })
 })
 
