@@ -21,9 +21,9 @@ const NO_STYLESHEET_EXPORTS = new Set([
   'LOCALE_PLACEHOLDERS', 'YtKitLocaleKey', 'YT_CHART_VARS', 'ytChartStyle',
   'YtChartColor', 'YtChartColorExport', 'ChartTooltipRow', 'KpiDeltaDirection',
   'ReasonButton', 'isOnInteractiveTarget', 'GestureEventLike', 'ReasonButtonProps',
-  // line-trend / portrait-charts 上移后的无样式导出（类型与函数）。
+  // line-trend / portrait-charts / data-state 的无样式导出（类型与函数）。
   'LineRow', 'workTrendRows', 'accountTrendRows', 'useMeasuredWidth', 'FilterChip',
-  'PortraitSlice',
+  'PortraitSlice', 'DataStateKind', 'DataStateProps', 'DataStateShape',
 ])
 
 /** 组件名 → 样式表文件的登记例外（其余按 kit 文件命名 kebab-case 推导）。 */

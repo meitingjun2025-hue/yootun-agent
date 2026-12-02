@@ -13,9 +13,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
-  ChartFrame, ChartLegend, ColumnChart, DataCard, DataState, DonutChart, FilterBar,
-  FilterMenu, KpiCard, LineTrendChart, RankBars,
-  type FilterChip, type LineRow, type PortraitSlice,
+  ChartFrame, ChartLegend, DataCard, DataState, FilterBar,
+  FilterMenu, KpiCard, LineTrendChart,
+  type FilterChip, type LineRow,
 } from '@yootun/dsh-client-ui-kit'
 // 与 api.ts 同一 kit 叶子路径：HostActionError 须与 hostAction 抛出的类同源，instanceof 才成立。
 import { HostActionError } from '@yootun/dsh-client-ui-kit/src/host-action.ts'
@@ -25,6 +25,7 @@ import {
   type Translate,
 } from './format.ts'
 import css from './workbench.module.css'
+import { PortraitCards } from './PortraitCards.tsx'
 import {
   readAccountsOverview, readFansProfile,
   type XhsAccountDetail, type XhsAccountsOverviewData, type XhsAccountsOverviewRow,
@@ -143,17 +144,6 @@ function chartState(state: LoadState, hasData: boolean): LoadState {
   if (state === 'partial') return hasData ? 'ready' : 'empty'
   if (state === 'ready') return hasData ? 'ready' : 'empty'
   return state
-}
-
-/** 省市分布取 Top 5（按人数降序；长尾不渲染成无限列表）。 */
-function topSlices(slices: PortraitSlice[] | null): PortraitSlice[] {
-  if (slices === null) return []
-  return [...slices].sort((left, right) => right.count - left.count).slice(0, 5)
-}
-
-/** 维度完整总数（占比分母：长尾截断后 share 仍按全量计算）。 */
-function dimensionTotal(slices: PortraitSlice[]): number {
-  return slices.reduce((sum, slice) => sum + slice.count, 0)
 }
 
 /** 取两日中较早者（字典序即日期序；空值让位）。 */
@@ -400,9 +390,6 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
     : t('overview.dataSource')
   const netTone = (tone: 'up' | 'down' | 'flat'): string | undefined =>
     tone === 'up' ? css.deltaUp : tone === 'down' ? css.deltaDown : undefined
-  const portraitAria = (title: string, count: number): string => t('portrait.aria', { title, count })
-  const barAria = (name: string, count: number, share: number): string => t('portrait.barAria', { name, count, share })
-  const columnAria = (name: string, count: number, share: number): string => t('portrait.columnAria', { name, count, share })
   /** 行级可用度 → 文案（ok / partial 带 observed/expected / no_data）。 */
   const availabilityText = (row: XhsAccountsOverviewRow): string => {
     if (row.metrics.rowAvailability === 'ok' && row.fans_trend.rowAvailability === 'ok') return t('overview.availability.full')
@@ -644,9 +631,6 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
           profileState={profileState}
           refreshing={refreshing}
           onRetry={retry}
-          portraitAria={portraitAria}
-          barAria={barAria}
-          columnAria={columnAria}
         />
       )}
     </div>
@@ -674,9 +658,6 @@ function DetailSection(props: {
   profileState: ProfileState
   refreshing: boolean
   onRetry: () => void
-  portraitAria: (title: string, count: number) => string
-  barAria: (name: string, count: number, share: number) => string
-  columnAria: (name: string, count: number, share: number) => string
 }): ReactNode {
   const t = props.t
   const locale = props.localeTag
@@ -785,52 +766,10 @@ function DetailSection(props: {
           <p className={css.sidebarHint}>{t('portrait.dimMissing')}</p>
         ) : (
           <div className={css.refreshDim} data-refreshing={props.refreshing || undefined}>
-            <div className={css.portraitGrid}>
-              <PortraitCard title={t('portrait.gender')}>
-                {profile.gender !== null
-                  ? <DonutChart slices={profile.gender} localeTag={locale} totalLabel={t('portrait.total')} title={t('portrait.gender')} aria={props.portraitAria} />
-                  : <p className={css.chartEmpty}>{t('portrait.dimMissing')}</p>}
-              </PortraitCard>
-              <PortraitCard title={t('portrait.age')}>
-                {profile.age !== null
-                  ? <ColumnChart slices={profile.age} localeTag={locale} aria={props.columnAria} />
-                  : <p className={css.chartEmpty}>{t('portrait.dimMissing')}</p>}
-              </PortraitCard>
-            </div>
-            <div className={css.portraitGrid}>
-              <PortraitCard
-                title={t('portrait.city')}
-                {...(profile.city !== null ? { note: t('portrait.topNote', { top: Math.min(5, profile.city.length), total: profile.city.length }) } : {})}
-              >
-                {profile.city !== null
-                  ? <RankBars slices={topSlices(profile.city)} total={dimensionTotal(profile.city)} localeTag={locale} aria={props.barAria} />
-                  : <p className={css.chartEmpty}>{t('portrait.dimMissing')}</p>}
-              </PortraitCard>
-              <PortraitCard
-                title={t('portrait.interest')}
-                {...(profile.interest !== null ? { note: t('portrait.topNote', { top: Math.min(5, profile.interest.length), total: profile.interest.length }) } : {})}
-              >
-                {profile.interest !== null
-                  ? <RankBars slices={topSlices(profile.interest)} total={dimensionTotal(profile.interest)} localeTag={locale} aria={props.barAria} />
-                  : <p className={css.chartEmpty}>{t('portrait.dimMissing')}</p>}
-              </PortraitCard>
-            </div>
+            <PortraitCards t={t} localeTag={locale} profile={profile} />
           </div>
         )}
       </DataCard>
     </>
-  )
-}
-
-/** 单维画像卡：标题行（小标题 + 截断说明）+ 图形或维度缺失文案。 */
-function PortraitCard(props: { title: string; note?: string; children: ReactNode }): ReactNode {
-  return (
-    <div className={css.portraitCard}>
-      <span className={css.portraitCardTitleRow}>
-        <span className={css.portraitCardTitle}>{props.title}</span>
-        {props.note !== undefined && <span className={css.portraitCardNote}>{props.note}</span>}
-      </span>
-      {props.children}
-    </div>
   )
 }

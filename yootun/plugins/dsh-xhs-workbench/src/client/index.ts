@@ -37,6 +37,7 @@ export {
   type XhsDayRange, type XhsWindowMeta,
   type XhsBatchView, type XhsBatchItemView,
 } from './schema.ts'
+export { PortraitCards, type PortraitDimensions } from './PortraitCards.tsx'
 export { RewritePage } from './RewritePage.tsx'
 export { HotboardPage } from './HotboardPage.tsx'
 export { createHotboardHub, type HotboardMachine, type HotboardSnapshot, type HotboardSub, type HotboardFilters, type HotboardOverview, type HotboardRun, type HotboardSettings, type HotboardNoteDetail, type HotboardWriteResult } from './hotboard-machine.ts'
