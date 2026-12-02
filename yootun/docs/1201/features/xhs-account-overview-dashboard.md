@@ -33,11 +33,14 @@
 
 ## 3. 验收
 
-- [x] tools：`pytest tests/xhs_operation` 753 过、`tests/yootun` 393 过、`tests/mcp` 三文件 40 过；ruff 全仓 41 与基线持平；迁移往返 0095 → 0096 → 0095 表集合一致。
-- [x] yootun-agent：`pnpm --filter @yootun/dsh-xhs-workbench test`（node --test 252 + vitest 143 全过）、`node yootun/scripts/typecheck-tests.mjs --package dsh-xhs-workbench`（0 条）、build（两道 bundle 校验过）、`pnpm run lint`、`pnpm run test:docs` 全过。
+- [x] tools：`pytest tests/xhs_operation` 754 过、`tests/yootun` 393 过、目录快照与 SDK probe 9 过；ruff 全仓 41 与基线持平；迁移往返 0095 → 0096 → 0095 表集合一致。
+- [x] yootun-agent：`pnpm --filter @yootun/dsh-xhs-workbench test`（node --test 253 + vitest 147 全过）、`node yootun/scripts/typecheck-tests.mjs --package dsh-xhs-workbench`（0 条）、build（两道 bundle 校验过）、`pnpm run lint`、`pnpm run test:docs` 全过。
 - [x] e2e（2026-12-02，本地 tools + 真实档案）：小包与阿睿说各采集一次，`xhs_operation_account_audience` 两账号 `seven` / `thirty` 各一行（观看来源 5 / 3 项、观看时段各 24 项，采集日 2026-12-02）；`overview.accounts` 下钻返回 `audience.seven` / `audience.thirty` 与按天指标行（页面近 30 日观看趋势 30 点、观看来源统计周期 11-02 至 12-01）。
-- [x] 截图矩阵（1280 / 1024 / 768 × 明 / 暗）：默认近 7 日、切近 30 日、下钻趋势「观看 / 粉丝」，共 24 张；无水平溢出、无 console error、无失败响应。移除下钻 18 项指标块后重拍，六组下钻文本无指标块残留。
-- [ ] 独立 review：未安排，本轮以真实 e2e 与截图矩阵代替。
+- [x] 截图矩阵（1280 / 1024 / 768 × 明 / 暗）：默认近 7 日、切近 30 日、下钻（观看来源 / 观看时段 / 画像）与趋势「粉丝」切换，共 24 张；独立 review 修复后重拍，无水平溢出、无 console error、无失败响应。趋势图单独核查：默认观看 7 点、粉丝 7 点、近 30 日两序列各 30 点、选账号后换为该账号序列（明 / 暗一致）。另补 390 × 844 窄屏：总览单列堆叠，无横向溢出。
+- [x] 独立 review（2026-12-02，三路，结论均可合入、无 P0）。
+- [x] review 修复——服务端：audience 段投影不在降级保护内、降级用例因无快照行未命中（投影移入 `try`，补查询失败与投影失败两条用例）；四个总览工具描述未提 `metrics.daily` / `audience` / `viewDaily`（同步并重生成目录快照）。
+- [x] review 修复——设备端：两条测试盲区（来源行 `color` 空串置 null、来源接口抛非采集错误原样传播）补用例。
+- [x] review 修复——客户端：画像卡失败态无重试入口（补 `onRetry`）；观看时段纵轴半量刻度出小数（仅整数时显示）；跨目标迟到响应用例见 [详情弹层实施单](xhs-work-detail-ui.md)。
 
 ## 4. 状态回填
 
@@ -49,4 +52,5 @@
 | C2 + C3 yootun-agent 合入 `main` | 2026-12-02 | `main` | 设备端采集观看来源与观看时段两接口并随 `ingest_daily` 投递；总览下钻趋势「观看 / 粉丝」切换、观看来源卡、画像 2×2；用户验收后移除下钻 18 项指标块，观看来源圆环改为图例紧邻靠左 |
 | 用户定稿：趋势图收敛为顶部一张 + 合计观看逐日 | 2026-12-02 | `dev` / `main` | 服务端汇总新增 `viewDaily`（方案 A）；页面去掉顶部粉丝总数趋势与下钻趋势图，改为顶部一张「观看 / 粉丝」切换、随筛选变化；读取器移除已无消费方的下钻逐日指标投影 |
 | 用户追加：观看时段卡 | 2026-12-02 | `main` | 读取器补 `viewPeriods`；新增 `view-period-chart.tsx` 与观看时段卡，和观看来源卡左右并列；统计周期 / 采集后显示两词条改为两卡共用的中性键；性别环与观看来源圆环左右对齐 |
+| 独立 review 与修复 | 2026-12-02 | `dev` / `main` | 三路 review 均可合入；修复服务端降级保护与工具描述、客户端画像卡重试与纵轴刻度，补设备端用例；提交在本地，未推送 |
 | 发版 | | — | 待发 |

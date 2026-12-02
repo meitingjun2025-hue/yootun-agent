@@ -32,9 +32,10 @@
 
 ## 3. 验收
 
-- [x] yootun-agent：`pnpm --filter @yootun/dsh-xhs-workbench test`（node --test 252 + vitest 132 全过）、`node yootun/scripts/typecheck-tests.mjs --package dsh-xhs-workbench`（0 条）、`pnpm --filter @yootun/dsh-xhs-workbench build`（两道 bundle 校验过）、`pnpm run lint`、`pnpm run test:docs`。
-- [x] 截图矩阵（1280 / 1024 / 768 × 明 / 暗）：阿睿说 11-01 笔记（完整数据）、刚发布笔记（空态）、小包一篇，共 18 张；圆环 / 柱状 / 横条渲染，无水平溢出、无 console error、无失败响应。
-- [ ] 独立 review：未安排，本轮以真实 e2e 与截图矩阵代替。
+- [x] yootun-agent：`pnpm --filter @yootun/dsh-xhs-workbench test`（node --test 253 + vitest 147 全过）、`node yootun/scripts/typecheck-tests.mjs --package dsh-xhs-workbench`（0 条）、`pnpm --filter @yootun/dsh-xhs-workbench build`（两道 bundle 校验过）、`pnpm run lint`、`pnpm run test:docs`。
+- [x] 截图矩阵（1280 / 1024 / 768 × 明 / 暗）：阿睿说 11-01 笔记（完整数据）、刚发布笔记（空态）、小包一篇，共 18 张；圆环 / 柱状 / 横条渲染，无水平溢出、无 console error、无失败响应。独立 review 后重拍（2026-12-02）：18 张，横向溢出 0、console error 0、失败响应 0；390 × 844 窄屏下弹层宽 342、内部无横向溢出，核心卡两列、来源圆环在上图例在下、右侧 3 卡一行。
+- [x] 独立 review（2026-12-02，与账号总览页同批，结论可合入、无 P0 / P1）：补跨目标迟到响应用例（打开 A → 关闭 → 打开 B 后，A 的 `work.detail` / `work.viewTrend` 迟到返回被丢弃）。
+- [ ] 390 窄屏核查发现：画像区单列规则写在 `@container yootun-kit-page (max-width: 639px)` 内，弹层挂到 body 后不命中，≤639px 视口下画像两列拥挤（年龄分布标签重叠）。是否改为视口断点待定。
 
 ## 4. 状态回填
 
@@ -47,4 +48,5 @@
 | 用户验收修正二 | 2026-12-02 | `main` | 观看来源图例与圆环紧邻靠左，不再把圆环推到行尾；单篇观看来源接口不带颜色，按来源类型套用小红书配色 |
 | 用户验收修正三 | 2026-12-02 | `main` | 比率 / 时长 3 项从核心数据挪到观看来源右侧（核心数据 8 卡排成 4 + 4）；来源圆环与性别环改为图例紧邻靠左且左右对齐；来源行两侧各自独立空态 |
 | docker-helm 部署测试环境 | | — | 不改；随 app 发版 |
+| 独立 review | 2026-12-02 | `main` | 可合入；补跨目标迟到响应用例；390 窄屏下画像两列问题待定是否修 |
 | 发版 | | — | 待发 |
