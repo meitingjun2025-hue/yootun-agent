@@ -12,7 +12,8 @@
  * - **Receipts.** Publishing tools mint their operation id from the trusted call identity ({@link operationId}), so a
  *   replayed tool call returns the recorded outcome instead of publishing twice.
  * - **Results.** Values are replayable JSON (`schema.ts`); the rendered text is bounded by `config.tools.maxReadBytes`
- *   and a publication result carries `report.summary()`. `config.tools.readOnly` registers no publishing tool.
+ *   and a publication result carries `report.summary()`. `config.tools.readOnly` registers no publishing tool, except
+ *   `im_send_file` when `config.tools.publishFiles` is also set.
  */
 import { createHash } from 'node:crypto'
 import { basename, extname } from 'node:path'
@@ -39,7 +40,10 @@ import {
 } from './schema.ts'
 import { grantChain, messageInThreads, operationId } from './send.ts'
 
-/** Names of the IM tools the service registers (`config.tools.readOnly` drops the publishing ones). */
+/**
+ * Names of the IM tools the service registers (`tools.readOnly` drops `im_send` / `im_reply`; `tools.publishFiles`
+ * keeps `im_send_file`).
+ */
 export const IM_TOOLS = [
   'im_read', 'im_history', 'im_members', 'im_send', 'im_reply', 'im_send_file', 'im_read_image', 'im_read_file',
 ] as const
@@ -67,6 +71,12 @@ export interface ImToolError {
 /** Placement of the `tool:im` prompt section (before the per-tool guidance of other tool plugins). */
 const SECTION_ORDER = 80
 
+/** Publication outcomes, shared verbatim by every preset that registers a publishing tool. */
+const PUBLICATION_OUTCOMES = 'confirmed means the platform published the message; failed means nothing was published '
+  + 'and the same content may be sent again; uncertain means the chat must be inspected before a new intentional '
+  + 'send, because the same tool call is never resent; partial means part of a multi-part send or an opened stream '
+  + 'was published before a later step failed. The report line names what the platform could not render natively.'
+
 /** Maximum UTF-8 byte length of a staged filename (`seq.index-name`), leaving room for atomic-write `.tmpdir`. */
 const MAX_STAGE_NAME_BYTES = 160
 /** Bound applied to one model-facing read, matching `config.tools.maxReadBytes`. */
@@ -92,7 +102,8 @@ const SEQ = /^#?(\d+)$/
  * Register the tools and prompt section on a context that has `tools` and `systemPrompt`.
  * @param ctx - the plugin scope owning the registrations.
  * @param im - the IM host (sessions, history, media, send funnel).
- * @param config - operator configuration (`tools.readOnly`, `tools.maxReadBytes`, `send.maxMediaBytes`).
+ * @param config - operator configuration (`tools.readOnly`, `tools.publishFiles`, `tools.maxReadBytes`,
+ *   `send.maxMediaBytes`).
  * @returns nothing; registrations are disposed with `ctx`.
  */
 export function applyTools(ctx: Context, im: ImToolHost, config: ImConfig): void {
@@ -230,77 +241,80 @@ export function applyTools(ctx: Context, im: ImToolHost, config: ImConfig): void
     }))
   })
 
-  if (config.tools.readOnly) return
-
-  ctx.tools.register(defineTool({
-    name: 'im_send',
-    description: 'Publish one markdown message into an IM chat you may write. Returns the delivery status: '
-      + 'confirmed, failed, uncertain or partial.',
-    parameters: imSendParameters,
-    output: { schema: imSendOutput, render },
-    execute: (args, exec) => run(async () => {
-      const { agent, record } = caller(im, exec)
-      const chat = chatOf(im, record, args.chat)
-      return sendValue(await im.send(chat, h.markdown(args.text), {
-        operationId: operationId(agent.session.id, exec.callId),
-        session: record.sessionId,
-        ...args.thread === undefined ? {} : { thread: args.thread },
-        signal: exec.signal,
-      }))
-    }),
-  }))
-
-  ctx.tools.register(defineTool({
-    name: 'im_reply',
-    description: 'Publish one markdown reply to a message of an IM chat you may write; a reply to a message inside a '
-      + 'thread or topic stays there.',
-    parameters: imReplyParameters,
-    output: { schema: imSendOutput, render },
-    execute: (args, exec) => run(async () => {
-      const { agent, record } = caller(im, exec)
-      const chat = chatOf(im, record, args.chat)
-      const allowed = allowedThreadsOf(im, record, chat)
-      const quoted = await messageOf(im, chat, args.message, exec.signal, allowed)
-      return sendValue(await im.send(chat, h.markdown(args.text), {
-        operationId: operationId(agent.session.id, exec.callId),
-        session: record.sessionId,
-        quote: quoted.key,
-        ...args.thread === true ? { thread: true } : {},
-        signal: exec.signal,
-      }))
-    }),
-  }))
-
-  // The file tool needs the filesystem seam; it is registered only where that seam exists (`ctx.inject` does not
-  // inherit the caller's injections, so `tools` is named again).
-  ctx.inject(['tools', 'fs', 'workingDirectory'], (scoped) => {
-    scoped.tools.register(defineTool({
-      name: 'im_send_file',
-      description: 'Publish one local file into an IM chat you may write as an image, video, audio or file message; '
-        + 'the extension picks the platform message kind.',
-      parameters: imSendFileParameters,
+  if (!config.tools.readOnly) {
+    ctx.tools.register(defineTool({
+      name: 'im_send',
+      description: 'Publish one markdown message into an IM chat you may write. Returns the delivery status: '
+        + 'confirmed, failed, uncertain or partial.',
+      parameters: imSendParameters,
       output: { schema: imSendOutput, render },
       execute: (args, exec) => run(async () => {
-        const { record, agent } = caller(im, exec)
+        const { agent, record } = caller(im, exec)
         const chat = chatOf(im, record, args.chat)
-        const cwd = await scoped.workingDirectory.ensure(agent, exec.signal)
-        const target = await scoped.fs.resolve(args.path, { cwd, signal: exec.signal })
-        const info = await scoped.fs.stat(target, exec.signal)
-        if (info?.type !== 'file') {
-          throw new ImError('capacity', `Cannot publish "${args.path}": it is not a regular file.`)
-        }
-        const content = await fileContent(scoped.fs, target, info, config, exec.signal)
-        const allowed = allowedThreadsOf(im, record, chat)
-        const quote = args.quote === undefined ? undefined : (await messageOf(im, chat, args.quote, exec.signal, allowed)).key
-        return sendValue(await im.send(chat, content, {
+        return sendValue(await im.send(chat, h.markdown(args.text), {
           operationId: operationId(agent.session.id, exec.callId),
           session: record.sessionId,
-          ...quote === undefined ? {} : { quote },
+          ...args.thread === undefined ? {} : { thread: args.thread },
           signal: exec.signal,
         }))
       }),
     }))
-  })
+
+    ctx.tools.register(defineTool({
+      name: 'im_reply',
+      description: 'Publish one markdown reply to a message of an IM chat you may write; a reply to a message inside a '
+        + 'thread or topic stays there.',
+      parameters: imReplyParameters,
+      output: { schema: imSendOutput, render },
+      execute: (args, exec) => run(async () => {
+        const { agent, record } = caller(im, exec)
+        const chat = chatOf(im, record, args.chat)
+        const allowed = allowedThreadsOf(im, record, chat)
+        const quoted = await messageOf(im, chat, args.message, exec.signal, allowed)
+        return sendValue(await im.send(chat, h.markdown(args.text), {
+          operationId: operationId(agent.session.id, exec.callId),
+          session: record.sessionId,
+          quote: quoted.key,
+          ...args.thread === true ? { thread: true } : {},
+          signal: exec.signal,
+        }))
+      }),
+    }))
+  }
+
+  // The file tool needs the filesystem seam; it is registered only where that seam exists (`ctx.inject` does not
+  // inherit the caller's injections, so `tools` is named again). `tools.publishFiles` keeps it registered under a
+  // read-only preset, so the session can still publish one local file.
+  if (!config.tools.readOnly || config.tools.publishFiles) {
+    ctx.inject(['tools', 'fs', 'workingDirectory'], (scoped) => {
+      scoped.tools.register(defineTool({
+        name: 'im_send_file',
+        description: 'Publish one local file into an IM chat you may write as an image, video, audio or file message; '
+          + 'the extension picks the platform message kind.',
+        parameters: imSendFileParameters,
+        output: { schema: imSendOutput, render },
+        execute: (args, exec) => run(async () => {
+          const { record, agent } = caller(im, exec)
+          const chat = chatOf(im, record, args.chat)
+          const cwd = await scoped.workingDirectory.ensure(agent, exec.signal)
+          const target = await scoped.fs.resolve(args.path, { cwd, signal: exec.signal })
+          const info = await scoped.fs.stat(target, exec.signal)
+          if (info?.type !== 'file') {
+            throw new ImError('capacity', `Cannot publish "${args.path}": it is not a regular file.`)
+          }
+          const content = await fileContent(scoped.fs, target, info, config, exec.signal)
+          const allowed = allowedThreadsOf(im, record, chat)
+          const quote = args.quote === undefined ? undefined : (await messageOf(im, chat, args.quote, exec.signal, allowed)).key
+          return sendValue(await im.send(chat, content, {
+            operationId: operationId(agent.session.id, exec.callId),
+            session: record.sessionId,
+            ...quote === undefined ? {} : { quote },
+            signal: exec.signal,
+          }))
+        }),
+      }))
+    })
+  }
 }
 
 /**
@@ -641,12 +655,22 @@ function guidance(im: ImToolHost, record: ImSessionRecord, config: ImConfig): st
       return threads === undefined ? [] : [`${chat} (${[...threads].join(', ')})`]
     })
     if (confined.length > 0) {
-      parts.push(`Thread-confined publishing chats (${confined.join('; ')}): `
-        + 'pass an allowed thread in im_send, or quote a message in that thread with im_reply or im_send_file.')
+      // A read-only preset with `publishFiles` has only the file tool, so its confinement names that one tool.
+      const how = config.tools.readOnly && config.tools.publishFiles
+        ? 'quote a message in that thread with im_send_file'
+        : 'pass an allowed thread in im_send, or quote a message in that thread with im_reply or im_send_file'
+      parts.push(`Thread-confined publishing chats (${confined.join('; ')}): ${how}.`)
     }
   }
   if (config.tools.readOnly) {
-    parts.push('Read with im_read, im_history, im_read_image and im_read_file; this preset publishes nothing.')
+    parts.push(config.tools.publishFiles
+      ? 'Read with im_read, im_history, im_read_image and im_read_file; publish a local file with im_send_file; this '
+        + 'preset publishes no text messages, so answer in your own reply text.'
+      : 'Read with im_read, im_history, im_read_image and im_read_file; this preset publishes nothing.')
+    if (config.tools.publishFiles) {
+      parts.push(PUBLICATION_OUTCOMES)
+      parts.push('A publication carries only what you pass it: im_send_file publishes the file at the path you name.')
+    }
   } else {
     // A session whose `output` names a registered renderer has its turn text rendered into the chat; every other
     // session — the default, whose output is `none` — publishes only through its tools.
@@ -656,10 +680,7 @@ function guidance(im: ImToolHost, record: ImSessionRecord, config: ImConfig): st
       : 'Only im_send, im_reply and im_send_file reach the chat: your reply text stays in the Session. Answer with '
         + 'im_reply (or im_send and the chat key); im_send publishes one markdown message, im_reply quotes a message '
         + 'and answers it, im_send_file publishes a local file.')
-    parts.push('confirmed means the platform published the message; failed means nothing was published and the same '
-      + 'content may be sent again; uncertain means the chat must be inspected before a new intentional send, because '
-      + 'the same tool call is never resent; partial means part of a multi-part send or an opened stream was published '
-      + 'before a later step failed. The report line names what the platform could not render natively.')
+    parts.push(PUBLICATION_OUTCOMES)
     parts.push('A publication carries only what you pass it: im_send and im_reply publish their own text and inline '
       + 'images, and im_send_file publishes the file at the path you name.')
     parts.push('To notify one person, write the mention in your markdown: <at user_id="ou_…">张三</at>. It addresses'

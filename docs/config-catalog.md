@@ -2508,8 +2508,13 @@ export interface ImConfig {
   }
   /** `im_*` tools (registered when the `tools` service exists). */
   tools: {
-    /** Register only the read tools, so the session never publishes or records a task status. */
+    /**
+     * Register no publishing tool except `im_send_file` when `publishFiles` is also set, so a session on this preset
+     * never publishes text messages or records a task status.
+     */
     readOnly: boolean
+    /** Also register `im_send_file` when `readOnly` is set, so the session can still publish one local file (default off). */
+    publishFiles: boolean
     /** Maximum UTF-8 bytes of one tool result text (default 64 KiB). */
     maxReadBytes: number
     /** Maximum messages of one `im_history` page (default 50). */

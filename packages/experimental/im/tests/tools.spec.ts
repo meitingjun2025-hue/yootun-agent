@@ -1,6 +1,6 @@
 /**
- * `im_*` tools: registration (incl. `readOnly`), the prompt section, read/history/media behaviour, the publishing
- * tools' inputs (operation id, quote, thread), declared `ImError` results and the bounded render text.
+ * `im_*` tools: registration (incl. `readOnly` and `publishFiles`), the prompt section, read/history/media behaviour,
+ * the publishing tools' inputs (operation id, quote, thread), declared `ImError` results and the bounded render text.
  */
 import { existsSync, realpathSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
@@ -309,11 +309,35 @@ describe('im tool registration', () => {
     const mounted = await mount({
       config: {
         tools: {
-          readOnly: true, maxReadBytes: 65536, maxHistoryItems: 50, maxMembers: 200, maxMemberPages: 10, fileDir: '.dsh/im',
+          readOnly: true, publishFiles: false, maxReadBytes: 65536, maxHistoryItems: 50, maxMembers: 200, maxMemberPages: 10, fileDir: '.dsh/im',
         },
       },
     })
     expect(mounted.names()).toEqual(['im_read', 'im_history', 'im_members', 'im_read_image', 'im_read_file'])
+  })
+
+  it('keeps im_send_file on a read-only preset that publishes files', async () => {
+    const mounted = await mount({
+      config: {
+        tools: {
+          readOnly: true, publishFiles: true, maxReadBytes: 65536, maxHistoryItems: 50, maxMembers: 200, maxMemberPages: 10,
+          fileDir: '.dsh/im',
+        },
+      },
+    })
+    expect(mounted.names())
+      .toEqual(['im_read', 'im_history', 'im_members', 'im_read_image', 'im_read_file', 'im_send_file'])
+    const text = await mounted.prompt(fakeAgent(SessionId('im-session')))
+    expect(text).toContain('publish a local file with im_send_file')
+    expect(text).toContain('this preset publishes no text messages')
+    expect(text).toContain('im_send_file publishes the file at the path you name')
+    expect(text).toContain('confirmed means the platform published the message')
+    // The text-publishing tools stay unregistered and stay out of the guidance, im_send_file's own name included.
+    expect(text).not.toMatch(/\bim_send\b/)
+    expect(text).not.toMatch(/\bim_reply\b/)
+    // The registered file tool also publishes; the shared execute path is covered by the writable-preset cases.
+    expect((await mounted.call('im_send_file', { path: 'notes.md' })).isError).toBe(false)
+    expect(mounted.im.sends).toHaveLength(1)
   })
 
   it('keeps the read tools parallel and the publishing tools exclusive', async () => {
@@ -361,7 +385,7 @@ describe('im tool registration', () => {
     const mounted = await mount({
       config: {
         tools: {
-          readOnly: true, maxReadBytes: 65536, maxHistoryItems: 50, maxMembers: 200, maxMemberPages: 10, fileDir: '.dsh/im',
+          readOnly: true, publishFiles: false, maxReadBytes: 65536, maxHistoryItems: 50, maxMembers: 200, maxMemberPages: 10, fileDir: '.dsh/im',
         },
       },
     })
@@ -459,7 +483,7 @@ describe('im_read and im_history', () => {
     const custom = await mount({
       config: {
         tools: {
-          readOnly: false, maxReadBytes: 65536, maxHistoryItems: 50, maxMembers: 200, maxMemberPages: 3, fileDir: '.dsh/im',
+          readOnly: false, publishFiles: false, maxReadBytes: 65536, maxHistoryItems: 50, maxMembers: 200, maxMemberPages: 3, fileDir: '.dsh/im',
         },
       },
     })
@@ -476,7 +500,7 @@ describe('im_read and im_history', () => {
     const large = await mount({
       config: {
         tools: {
-          readOnly: false, maxReadBytes: 65536, maxHistoryItems: 50, maxMembers: 600, maxMemberPages: 10, fileDir: '.dsh/im',
+          readOnly: false, publishFiles: false, maxReadBytes: 65536, maxHistoryItems: 50, maxMembers: 600, maxMemberPages: 10, fileDir: '.dsh/im',
         },
       },
     })
@@ -495,7 +519,7 @@ describe('im_read and im_history', () => {
     const small = await mount({
       config: {
         tools: {
-          readOnly: false, maxReadBytes: 65536, maxHistoryItems: 50, maxMembers: 2, maxMemberPages: 10, fileDir: '.dsh/im',
+          readOnly: false, publishFiles: false, maxReadBytes: 65536, maxHistoryItems: 50, maxMembers: 2, maxMemberPages: 10, fileDir: '.dsh/im',
         },
       },
     })
@@ -565,7 +589,7 @@ describe('im_read and im_history', () => {
     const mounted = await mount({
       config: {
         tools: {
-          readOnly: false, maxReadBytes: 80, maxHistoryItems: 50, maxMembers: 200, maxMemberPages: 10, fileDir: '.dsh/im',
+          readOnly: false, publishFiles: false, maxReadBytes: 80, maxHistoryItems: 50, maxMembers: 200, maxMemberPages: 10, fileDir: '.dsh/im',
         },
       },
     })
@@ -964,17 +988,27 @@ describe('model-visible surface', () => {
     const readOnlyMount = await mount({
       config: {
         tools: {
-          readOnly: true, maxReadBytes: 65536, maxHistoryItems: 50, maxMembers: 200, maxMemberPages: 10, fileDir: '.dsh/im',
+          readOnly: true, publishFiles: false, maxReadBytes: 65536, maxHistoryItems: 50, maxMembers: 200, maxMemberPages: 10, fileDir: '.dsh/im',
         },
       },
     })
     const readOnly = await readOnlyMount.prompt(fakeAgent(SessionId('im-session')))
 
+    const readOnlyPublishMount = await mount({
+      config: {
+        tools: {
+          readOnly: true, publishFiles: true, maxReadBytes: 65536, maxHistoryItems: 50, maxMembers: 200, maxMemberPages: 10,
+          fileDir: '.dsh/im',
+        },
+      },
+    })
+    const readOnlyPublish = await readOnlyPublishMount.prompt(fakeAgent(SessionId('im-session')))
+
     const bareMount = await mount()
     bareMount.im.sessions.add('bare-pin', [])
     const bare = await bareMount.prompt(fakeAgent(SessionId('bare-pin')))
 
-    expect({ writable, withRenderer, readOnly, bare }).toMatchSnapshot()
+    expect({ writable, withRenderer, readOnly, readOnlyPublish, bare }).toMatchSnapshot()
   })
 })
 
@@ -1055,7 +1089,7 @@ describe('thread confinement, subagent idempotency, and tiny maxReadBytes', () =
     const mounted = await mount({
       config: {
         tools: {
-          readOnly: false, maxReadBytes: 10, maxHistoryItems: 50, maxMembers: 200, maxMemberPages: 10, fileDir: '.dsh/im',
+          readOnly: false, publishFiles: false, maxReadBytes: 10, maxHistoryItems: 50, maxMembers: 200, maxMemberPages: 10, fileDir: '.dsh/im',
         },
       },
     })

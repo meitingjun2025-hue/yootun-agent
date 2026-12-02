@@ -61,7 +61,7 @@ kind: "package-reference"
 | `media.download` / `media.maxBytes` / `media.maxItems` / `media.timeoutMs` | `true` / 10 MiB / 9 / 30 秒 | 是否将入站图片与文件下载为附件、单条字节上限、单条消息下载数量上限，以及单次入站抓取的截止时间 |
 | `media.source.file` / `media.source.internal` | `false` / `false` | 收到的消息是否可让本机抓取 `file:` 源，以及是否可抓取主机为（或解析到）回环、私有、链路本地或组播地址的 `http(s)` 源 |
 | `send.maxMediaBytes` / `send.operationTimeoutMs` | 10 MiB / 30 秒 | 为另一执行世界的文件内联字节时的大小上限，以及单次发送超时时间 |
-| `tools.readOnly` / `tools.maxReadBytes` / `tools.maxHistoryItems` / `tools.maxMembers` / `tools.maxMemberPages` / `tools.fileDir` | `false` / 64 KiB / 50 / 200 / 10 / `.dsh/im` | 是否仅注册只读工具、单次工具返回最大字节数、`im_history` 单页最大条数、单次 `im_members` 最多列出的成员数与最多读取的平台页数，以及 `im_read_file` 暂存下载文件的会话内相对目录 |
+| `tools.readOnly` / `tools.publishFiles` / `tools.maxReadBytes` / `tools.maxHistoryItems` / `tools.maxMembers` / `tools.maxMemberPages` / `tools.fileDir` | `false` / `false` / 64 KiB / 50 / 200 / 10 / `.dsh/im` | 是否仅注册只读工具、只读预设下是否仍注册 `im_send_file`、单次工具返回最大字节数、`im_history` 单页最大条数、单次 `im_members` 最多列出的成员数与最多读取的平台页数，以及 `im_read_file` 暂存下载文件的会话内相对目录 |
 | `defaultDispatch` | 不配置 | 可选[默认分派会话](#the-default-dispatcher)：必填 `agentPreset`、`provider`、`model` 与绝对路径 `cwd`，可选 `output`（`'none'`）、`delivery`（`'steer'`）、`restrict`（不限制工具）与 `prompt`（`im:dispatcher`，order 81） |
 
 不匹配任何规则的聊天消息既不会入库也不会发出事件。完整字段定义见生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-im)。
@@ -119,7 +119,7 @@ kind: "package-reference"
 
 ### IM 工具
 
-当环境中存在 `tools` 与 `systemPrompt` 服务时，本包会注册 `im_read`、`im_history`、`im_members`、`im_read_image`、`im_read_file`、`im_send`、`im_reply` 以及 `im_send_file`（需同时存在 `fs` 与 `workingDirectory`）。若设置 `tools.readOnly: true`，则仅注册五个读取工具（`im_read`、`im_history`、`im_members`、`im_read_image`、`im_read_file`）。
+当环境中存在 `tools` 与 `systemPrompt` 服务时，本包会注册 `im_read`、`im_history`、`im_members`、`im_read_image`、`im_read_file`、`im_send`、`im_reply` 以及 `im_send_file`（需同时存在 `fs` 与 `workingDirectory`）。若设置 `tools.readOnly: true`，则仅注册五个读取工具（`im_read`、`im_history`、`im_members`、`im_read_image`、`im_read_file`）；`tools.publishFiles: true` 会让只读预设仍注册 `im_send_file`，从而保留发布一个本地文件的能力。
 
 `im_members` 列出平台报告的聊天成员，跨页合计不超过 `tools.maxMembers`，可选的 `query` 只保留名字包含该文本的成员；一次调用最多读取 `tools.maxMemberPages` 页平台结果（每页最多请求 100 条），因此在大群里一个无人匹配的 `query` 不会读完整份花名册。每个条目带有提及所指向的平台用户 id、显示名，以及可直接粘贴的 markdown `<at user_id="ou_…">名字</at>`——markdown 会把这个标签解析为 `at` 元素，正是它通知到对方。适配器未实现成员读取的平台返回 `unavailable`。
 

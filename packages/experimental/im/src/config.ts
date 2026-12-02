@@ -63,6 +63,11 @@ export const Config = z.object({
   }),
   tools: z.object({
     readOnly: z.boolean().default(false),
+    /**
+     * Register `im_send_file` even under `readOnly`, so the session can still publish one local file (needs `fs`
+     * and `workingDirectory`).
+     */
+    publishFiles: z.boolean().default(false),
     maxReadBytes: z.natural().min(1).default(65536),
     maxHistoryItems: z.natural().min(1).max(200).default(50),
     maxMembers: z.natural().min(1).max(1000).default(200),
