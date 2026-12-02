@@ -600,9 +600,7 @@ describe('作品工具栏（单账号采集入口与就地进度）', () => {
   it('非当前账号的终态不显示；切回该账号后提示行恢复', async () => {
     const ACCOUNT_B = { ...ACCOUNT, accountId: 'finder-b', nickname: '备用账号' }
     const handlers = collectTerminalHandlers({ status: 'completed', result: { runId: 'run-1', works: 9 } })
-    const originalAccounts = handlers['accounts.list']!
     handlers['accounts.list'] = () => ({ ...OK, accounts: [ACCOUNT, ACCOUNT_B], remoteOk: true })
-    void originalAccounts
     await renderPage(handlers)
     fireEvent.click(screen.getByRole('button', { name: t('works.collect') }))
     expect(await screen.findByText(t('works.collectSummary.completed', { works: 9 }))).not.toBeNull()
