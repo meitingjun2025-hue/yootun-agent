@@ -2,8 +2,9 @@
  * 账号总览页（多账号数据汇总，xhs-accounts-overview §2.7；对照视频号
  * OverviewPage 裁剪）：筛选条（时间窗含自定义起止 / 排序）→ 汇总 KPI 6 卡
  * （空态「未采集数据」）→ 趋势图「观看 / 粉丝」切换（随筛选的时间窗与账号
- * 变化，默认观看；两条序列都取 summary 的逐日行并按筛选窗口裁剪：粉丝
- * trendDaily、观看 viewDaily，同一日轴；切换只换序列不重新请求）→ 账号表现
+ * 变化，默认观看；两条序列共用同一套槽位并按筛选窗口出图：≥ 7 天逐日一行、
+ * < 7 天固定 7 槽靠右（左侧空位），粉丝 trendDaily、观看 viewDaily 同一日轴；
+ * 切换只换序列不重新请求）→ 账号表现
  * 表（行点击 / Enter 选中）→ 单账号下钻（选中后展开：观看来源与观看时段
  * 两张卡（账号级观众快照，窗口选取见 pickAudienceSnapshot）左右并列 + 画像
  * 四维 2×2）。
@@ -305,18 +306,19 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
 
   // ② 趋势图「观看 / 粉丝」切换（随筛选的时间窗与账号变化，默认观看）。两条序列
   // 都取 summary：服务端按 max(窗口天数, 7) 给趋势行，这里按筛选窗口
-  // summary.window 裁剪——窗口不足 7 天时只保留窗口内的日（昨日即单点），
-  // ≥ 7 天时与趋势窗口同界；缺失日 null 断线。旧服务端不返回 viewDaily 时观看
-  // 序列为空、落空态；窗口起止日缺失时不裁剪。
+  // summary.window 出槽位——窗口 < 7 天固定 7 槽、窗口日靠右、左侧补空位
+  // （昨日即最右侧单点）；≥ 7 天逐日一行与趋势窗口同界；缺失日 null 断线。
+  // 旧服务端不返回 viewDaily 时观看序列为空、落空态；窗口起止日缺失时不裁剪
+  // 不补位。
   const trendStart = summary?.window.startDay ?? null
   const trendEnd = summary?.window.endDay ?? null
   const trendRows: LineRow[] = useMemo(() => {
     if (summary === null) return []
-    return clipTrendRows(summary.trendDaily, row => row.fans_count, trendStart, trendEnd)
+    return slottedTrendRows(summary.trendDaily, row => row.fans_count, trendStart, trendEnd)
   }, [summary, trendStart, trendEnd])
   const viewTrendRows: LineRow[] = useMemo(() => {
     if (summary === null) return []
-    return clipTrendRows(summary.viewDaily, row => row.view_count, trendStart, trendEnd)
+    return slottedTrendRows(summary.viewDaily, row => row.view_count, trendStart, trendEnd)
   }, [summary, trendStart, trendEnd])
   const trendLabel = trendStart !== null && trendEnd !== null
     ? trendStart === trendEnd
@@ -653,24 +655,43 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
   )
 }
 
+/** 短窗口（昨日 / 自定义 2–6 天）趋势的固定槽位数：窗口日靠右、左侧补空位。 */
+const TREND_SLOT_COUNT = 7
+
 /**
- * 趋势行按筛选窗口起止日裁剪为折线行（闭区间；YYYY-MM-DD 字典序即日期序）。
+ * 筛选窗口 → 折线槽位（观看 / 粉丝两条序列共用同一套槽位）。窗口起止齐备时
+ * 按窗口天数分派：≥ 7 天逐日一行（闭区间裁剪，与趋势窗口同界——近 7 天 7 点、
+ * 近 30 天 30 点）；< 7 天固定 7 槽、窗口日靠右、左侧补 emptySlot 空位（kit
+ * 不画点、不出热区、不出轴标签）。起止缺失或非法（旧服务端）不裁剪不补位。
+ * 窗口内的日服务端缺失数值为 null（断线，不补 0）。
  * @param rows - 服务端逐日行（按趋势窗口给出）。
  * @param valueOf - 取该行的序列值（缺失为 null，不补 0）。
- * @param startDay - 筛选窗口首日；与 endDay 任一为 null 时不裁剪。
+ * @param startDay - 筛选窗口首日。
  * @param endDay - 筛选窗口末日。
- * @returns 窗口内的折线行，保持原行序。
+ * @returns 折线行（短窗口总长恒为 7）。
  */
-function clipTrendRows<T extends { day: string }>(
+function slottedTrendRows<T extends { day: string }>(
   rows: readonly T[],
   valueOf: (row: T) => number | null,
   startDay: string | null,
   endDay: string | null,
 ): LineRow[] {
-  const clipped = startDay === null || endDay === null
-    ? rows
-    : rows.filter(row => row.day >= startDay && row.day <= endDay)
-  return clipped.map(row => ({ day: row.day, value: valueOf(row) }))
+  const project = (row: T): LineRow => ({ day: row.day, value: valueOf(row) })
+  if (startDay === null || endDay === null) return rows.map(project)
+  const startMs = Date.parse(`${startDay}T00:00:00Z`)
+  const endMs = Date.parse(`${endDay}T00:00:00Z`)
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) return rows.map(project)
+  const windowDays = Math.round((endMs - startMs) / 86_400_000) + 1
+  if (windowDays >= TREND_SLOT_COUNT) {
+    return rows.filter(row => row.day >= startDay && row.day <= endDay).map(project)
+  }
+  const byDay = new Map(rows.map(row => [row.day, valueOf(row)]))
+  const windowRows: LineRow[] = Array.from({ length: windowDays }, (_, index) => {
+    const day = new Date(startMs + index * 86_400_000).toISOString().slice(0, 10)
+    return { day, value: byDay.get(day) ?? null }
+  })
+  const pad: LineRow[] = Array.from({ length: TREND_SLOT_COUNT - windowDays }, () => ({ day: '', value: null, emptySlot: true }))
+  return [...pad, ...windowRows]
 }
 
 /** 上海语义的「昨日」（YYYY-MM-DD；custom 窗口初值与 date input 上界共用）。 */

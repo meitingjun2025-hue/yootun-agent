@@ -20,12 +20,38 @@ function formatInt(value: number, localeTag: string): string {
   return formatter.format(value)
 }
 
-/** 坐轴标签：大数值用 locale compact（zh 万/亿、en K/M），小跨度保留必要精度。 */
+/** 坐轴标签：小跨度（整数刻度下 ≤ 8）先于 compact 判定，避免相邻大数档折成同一标签；大数值用 locale compact（zh 万/亿、en K/M）。 */
 function axisLabel(value: number, span: number, localeTag: string): string {
+  if (span < 10) return new Intl.NumberFormat(localeTag, { maximumFractionDigits: 1 }).format(value)
   const abs = Math.abs(value)
   if (abs >= 10_000) return new Intl.NumberFormat(localeTag, { notation: 'compact', maximumFractionDigits: 1 }).format(value)
-  if (span < 10) return new Intl.NumberFormat(localeTag, { maximumFractionDigits: 1 }).format(value)
   return String(Math.round(value))
+}
+
+/**
+ * y 轴 5 档整数刻度（nice 步长）：步长按数据跨度的 1/4 上取整到 1/2/5×10^k
+ * （最小 1）；下界向下取整到步长整数倍、上界 = 下界 + 4 步，盖不住数据上界时
+ * 整体上移；全部值相等（单点/平台）时以值居中 ±2 步，非负数据下界不越过 0。
+ * 5 档严格等步、恒为整数且互不重复——旧口径（跨度 v±1 五等分）在单点时会产生
+ * x.5 小数档。
+ */
+function niceScale(rawMin: number, rawMax: number): { min: number; max: number; step: number } {
+  const ideal = Math.max((rawMax - rawMin) / 4, 1)
+  const magnitude = 10 ** Math.floor(Math.log10(ideal))
+  const residual = ideal / magnitude
+  const step = residual <= 1 ? magnitude : residual <= 2 ? 2 * magnitude : residual <= 5 ? 5 * magnitude : 10 * magnitude
+  if (rawMin === rawMax) {
+    const center = Math.round(rawMin)
+    const min = rawMin >= 0 ? Math.max(center - 2 * step, 0) : center - 2 * step
+    return { min, max: min + 4 * step, step }
+  }
+  let min = Math.floor(rawMin / step) * step
+  let max = min + 4 * step
+  while (max < rawMax) {
+    min += step
+    max += step
+  }
+  return { min, max, step }
 }
 
 /** 折线窗口函数的入参日点：day 为 `YYYY-MM-DD`，value 缺失（null）断线。 */
@@ -38,13 +64,17 @@ interface TrendPoint {
 export interface LineRow {
   day: string
   value: number | null
+  /** 空位（横轴占位但窗口内无此日）：无点、无热区、无 x 轴标签；缺省不占位。 */
+  emptySlot?: boolean
 }
 
 /**
- * 单系列折线趋势：真实 y 轴 5 档刻度、x 轴自然日（MM-DD）；缺失日不画点；
- * 相邻有效日间隔 >1 天以虚线相连（缺口显式可见，不补零）；每个日期列是可
- * 聚焦的透明热区，focus/hover 弹出数值 tooltip。
- * @param props.rows - 顺序日行（缺失行 value=null）。
+ * 单系列折线趋势：真实 y 轴 5 档整数刻度（nice 等步）、x 轴自然日（MM-DD）；
+ * 缺失日不画点；相邻有效日间隔 >1 天以虚线相连（缺口显式可见，不补零）；
+ * 每个日期列是可聚焦的透明热区，focus/hover 弹出数值 tooltip。`emptySlot`
+ * 行只占横轴位：无点、无热区、无 x 轴标签，折线在此断开（短窗口靠右对齐
+ * 由调用方补空位实现）。
+ * @param props.rows - 顺序日行（缺失行 value=null；可含 emptySlot 空位行）。
  * @param props.seriesLabel - tooltip / aria 里的系列名。
  * @param props.localeTag - 数值格式化 locale。
  * @param props.emptyText - 无任何有效值时的空态文案。
@@ -106,22 +136,21 @@ export function LineTrendChart(props: {
     }
   }, [activeIndex, container, rowCount])
 
-  const valid = rows.filter(row => row.value !== null) as { day: string; value: number }[]
+  const valid = rows.filter(row => row.emptySlot !== true && row.value !== null) as { day: string; value: number }[]
   if (valid.length === 0) {
     return <p className={css.chartEmpty}>{props.emptyText}</p>
   }
   const single = valid.length === 1
   const rawMin = Math.min(...valid.map(row => row.value))
   const rawMax = Math.max(...valid.map(row => row.value))
-  const yMin = rawMin === rawMax ? Math.max(0, rawMin - 1) : rawMin
-  const yMax = rawMin === rawMax ? rawMax + 1 : rawMax
+  const { min: yMin, max: yMax, step: yStep } = niceScale(rawMin, rawMax)
   const yAt = (value: number): number => padTop + plotHeight - ((value - yMin) / (yMax - yMin)) * plotHeight
   const span = yMax - yMin
-  const ticks = Array.from({ length: 5 }, (_, index) => yMin + (span * index) / 4)
+  const ticks = Array.from({ length: 5 }, (_, index) => yMin + yStep * index)
 
   // 折线分段：相邻有效点成段；两点之间的缺口日（列间隔 >1）以虚线连接。
   const segments: { d: string; dashed: boolean }[] = []
-  const validIndexes = rows.map((row, index) => row.value === null ? null : index)
+  const validIndexes = rows.map((row, index) => row.value === null || row.emptySlot === true ? null : index)
     .filter((index): index is number => index !== null)
   for (let i = 1; i < validIndexes.length; i += 1) {
     const prev = validIndexes[i - 1] as number
@@ -168,19 +197,23 @@ export function LineTrendChart(props: {
           x1={padLeft} y1={padTop + plotHeight} x2={width - padRight} y2={padTop + plotHeight}
           className={css.ltPlotGrid}
         />
-        {rows.map((row, index) => row.value === null ? null : (
+        {rows.map((row, index) => row.value === null || row.emptySlot === true ? null : (
           <circle key={row.day} cx={xAt(index).toFixed(1)} cy={yAt(row.value as number).toFixed(1)} r={3} className={css.plotDot} style={{ fill: 'var(--yt-chart-1)' }} />
         ))}
-        {axisTickIndexes.map((index, tickIndex) => (
-          <text
-            key={rows[index]?.day ?? tickIndex}
-            x={xAt(index).toFixed(1)} y={height - 8}
-            textAnchor={tickIndex === 0 ? 'start' : tickIndex === axisTickIndexes.length - 1 ? 'end' : 'middle'}
-            className={css.ltAxisText}
-          >
-            {rows[index]?.day.slice(5) ?? ''}
-          </text>
-        ))}
+        {axisTickIndexes.map((index, tickIndex) => {
+          const row = rows[index]
+          if (row === undefined || row.emptySlot === true) return null
+          return (
+            <text
+              key={row.day}
+              x={xAt(index).toFixed(1)} y={height - 8}
+              textAnchor={tickIndex === 0 ? 'start' : tickIndex === axisTickIndexes.length - 1 ? 'end' : 'middle'}
+              className={css.ltAxisText}
+            >
+              {row.day.slice(5)}
+            </text>
+          )
+        })}
       </svg>
       {activeRow !== undefined && (
         <span
@@ -189,7 +222,7 @@ export function LineTrendChart(props: {
           style={{ left: `${(xAt(activeIndex as number) / width) * 100}%`, height: `${((height - padBottom) / height) * 100}%` }}
         />
       )}
-      {rows.map((row, index) => (
+      {rows.map((row, index) => row.emptySlot === true ? null : (
         <button
           key={row.day}
           type='button'

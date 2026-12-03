@@ -788,6 +788,73 @@ describe('账号表现表列头（2026-12-03 真机反馈修复轮更名）', ()
   })
 })
 
+describe('趋势槽位（短窗口 7 槽靠右，2026-12-03 真机反馈修复轮）', () => {
+  /** 昨日窗口响应：summary.window 单日 2026-11-29，趋势窗口仍是 7 天（11-23..11-29）。 */
+  function yesterdayResponse(options: {
+    summary?: Record<string, unknown>
+  } = {}): Record<string, unknown> {
+    return {
+      ...OVERVIEW_RESPONSE,
+      window: 'yesterday',
+      summary: {
+        ...summaryWithout(''),
+        window: { startDay: '2026-11-29', endDay: '2026-11-29' },
+        trendWindow: { startDay: '2026-11-23', endDay: '2026-11-29' },
+        ...options.summary,
+      },
+    }
+  }
+
+  /** aria 含观看系列名的热区按钮。 */
+  const viewButtons = (): HTMLElement[] =>
+    screen.getAllByRole('button').filter(button => button.getAttribute('aria-label')?.includes(en['chart.viewSeries']) === true)
+
+  it('昨日窗口：7 槽点靠右——唯一热区在最右位、窗口外日无热区、空位无 x 轴标签、单点刻度全整数', async () => {
+    mockOverview(yesterdayResponse({
+      summary: {
+        viewDaily: [
+          { day: '2026-11-27', view_count: 99 },
+          { day: '2026-11-28', view_count: 120 },
+          { day: '2026-11-29', view_count: 1048 },
+        ],
+      },
+    }))
+    render(<OverviewHarness />)
+    await waitFor(() => expect(screen.getByRole('button', { name: `2026-11-29 ${en['chart.viewSeries']} 1,048` })).not.toBeNull())
+    // 槽位：窗口内 11-29 一行 + 左侧 6 个空位（无热区）；窗口外 11-27/11-28 不画。
+    expect(viewButtons()).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: `2026-11-28 ${en['chart.viewSeries']} 120` })).toBeNull()
+    expect(screen.queryByRole('button', { name: `2026-11-27 ${en['chart.viewSeries']} 99` })).toBeNull()
+    // 点画在最右槽位（viewBox 宽 680、绘图区右缘 668 附近）。
+    const svg = document.querySelector('svg')
+    expect(svg).not.toBeNull()
+    expect(Number(svg!.querySelector('circle')?.getAttribute('cx'))).toBeGreaterThan(640)
+    // 空位行不产 x 轴日标签；末日 11-29 落在刻度位上照常出标签（唯一日标签）。
+    const texts = Array.from(svg!.querySelectorAll('text')).map(node => node.textContent ?? '')
+    expect(texts.filter(text => text.includes('-'))).toEqual(['11-29'])
+    const ticks = texts.filter(text => !text.includes('-'))
+    expect(ticks).toHaveLength(5)
+    expect(new Set(ticks).size).toBe(5)
+    expect(ticks).toContain('1,048')
+    for (const tick of ticks) expect(tick).toMatch(/^-?[\d,]+$/u)
+  })
+
+  it('近 7 天窗口：逐日 7 槽全画热区（不补空位），首点仍在绘图区左缘', async () => {
+    mockOverview({
+      ...OVERVIEW_RESPONSE,
+      summary: {
+        ...summaryWithout(''),
+        window: { startDay: '2026-11-23', endDay: '2026-11-29' },
+        viewDaily: Array.from({ length: 7 }, (_, index) => ({ day: `2026-11-2${3 + index}`, view_count: 100 + index })),
+      },
+    })
+    render(<OverviewHarness />)
+    await waitFor(() => expect(screen.getByRole('button', { name: `2026-11-29 ${en['chart.viewSeries']} 106` })).not.toBeNull())
+    expect(viewButtons()).toHaveLength(7)
+    expect(Number(document.querySelector('svg circle')?.getAttribute('cx'))).toBeLessThan(60)
+  })
+})
+
 describe('WorkbenchPage 五 tab（总览与报表均已接入，全部可用）', () => {
   it('账号总览 tab 可切换：点击渲染 OverviewPage；报表 tab 同样已启用（无置灰提示）', async () => {
     mockOverview(OVERVIEW_RESPONSE)
