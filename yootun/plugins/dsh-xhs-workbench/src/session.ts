@@ -466,10 +466,13 @@ export interface ProbeResult {
 }
 
 /**
- * 设备端会话探测：有头复用该账号持久 Profile 打开创作者中心，失效特征判定。
- * storage_state 备份缺失时直接 expired（storage_state_missing），不开浏览器。
- * Profile 互斥由调用方（handlers 层）持有。Chrome 启动受 `launchTimeoutMs`
- * 预算；迟到的启动结果立即关闭（promise 交 trackCleanup 登记）。
+ * 设备端会话探测：无头复用该账号持久 Profile 打开创作者中心，接口探测判定。
+ * 无头与采集侧（collector/runner）一致，且「检测」「采集前探测」「登录后检测」
+ * 都复用本函数——不再像有头探测那样在采集/检测前闪出一个约 1 秒的浏览器窗口
+ * （2026-12-03 真机反馈）。storage_state 备份缺失时直接 expired
+ * （storage_state_missing），不开浏览器。Profile 互斥由调用方（handlers 层）
+ * 持有。Chrome 启动受 `launchTimeoutMs` 预算；迟到的启动结果立即关闭（promise
+ * 交 trackCleanup 登记）。
  * @param options - accountId/root/chrome factory/signal。
  * @returns the probe verdict.
  */
@@ -492,7 +495,7 @@ export async function probeSession(options: {
   let context: XhsBrowserContext | null = null
   try {
     if (options.signal?.aborted === true) return { status: 'unknown', reason: 'probe_aborted', profile: null }
-    ;({ context } = await launchWithTimeout(() => chromeFactory({ headless: false, profileDir }), launchBudgetOf(options.launchTimeoutMs), result => {
+    ;({ context } = await launchWithTimeout(() => chromeFactory({ headless: true, profileDir }), launchBudgetOf(options.launchTimeoutMs), result => {
       // 迟到成功：立即关闭（探测已按超时失败返回）；promise 同步交登记表。
       const cleanup = closeTimeout(result.context).catch(() => undefined)
       options.trackCleanup?.(cleanup)

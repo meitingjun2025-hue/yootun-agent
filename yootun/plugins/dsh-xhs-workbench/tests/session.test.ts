@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { collectNotes, CollectError, mapNote, parsePostedPage, summarizeSnapshot } from '../src/collector.ts'
+import type { ChromeFactory } from '../src/chrome.ts'
 import { createProfileLocks } from '@yootun/dsh-workbench-host-kit'
 import {
   confirmSessionOnPage, loginWithQrCode, probeSession, readAccountProfileWithRetry,
@@ -203,6 +204,22 @@ test('probeSession：备份缺失不开浏览器直接 expired(storage_state_mis
   assert.equal(result.status, 'expired')
   assert.equal(result.reason, 'storage_state_missing')
   assert.equal(fake.state.closeCount, 0)
+  await rm(root, { recursive: true, force: true })
+})
+
+test('probeSession：无头复用账号 Profile 启动（检测/采集前不弹有头窗口，与采集侧同口径）', async () => {
+  const root = await tempRoot()
+  await seedStorageState(root, 'acc-1')
+  const fake = createFakeChrome()
+  fake.state.profileJson = userInfoPayload('acc-1', '昵称', null)
+  const launched: Array<{ headless: boolean; profileDir: string }> = []
+  const factory: ChromeFactory = async options => {
+    launched.push(options)
+    return fake.factory(options)
+  }
+  const result = await probeSession({ accountId: 'acc-1', root, chromeFactory: factory })
+  assert.equal(result.status, 'ok')
+  assert.deepEqual(launched, [{ headless: true, profileDir: join(root, 'profiles', 'acc-1') }])
   await rm(root, { recursive: true, force: true })
 })
 
