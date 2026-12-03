@@ -775,7 +775,7 @@ describe('OverviewPage（渲染与筛选）', () => {
   })
 })
 
-describe('趋势槽位与粉丝回退（2026-12-03 真机反馈修复轮）', () => {
+describe('趋势槽位与粉丝回退', () => {
   /** 昨日窗口响应：summary.window 单日 2026-11-29，趋势窗口仍是 7 天（11-23..11-29）。 */
   function yesterdayResponse(options: {
     summary?: Record<string, unknown>
@@ -923,6 +923,82 @@ describe('趋势槽位与粉丝回退（2026-12-03 真机反馈修复轮）', ()
     fireEvent.click(screen.getByRole('tab', { name: en['overview.trend.fans'] }))
     expect(screen.getAllByText('Not collected').length).toBeGreaterThanOrEqual(2)
     expect(screen.queryByText('Follower data is available up to 2026-11-28')).toBeNull()
+  })
+
+  it('fansLatest 两值全 null：粉丝趋势空态仍是通用「未采集数据」，不出滞后文案', async () => {
+    mockOverview(yesterdayResponse({
+      summary: {
+        fans_totals: { rise_fans_count: null, leave_fans_count: null, net_rise_fans_count: null },
+        followerTotalCount: null,
+        fansLatest: { day: '2026-11-28', fansCount: null, netRiseFansCount: null },
+        trendDaily: [{ day: '2026-11-28', fans_count: 1490 }],
+        viewDaily: [{ day: '2026-11-28', view_count: 88 }],
+        daysObserved: { account_metrics: 1, fans_trend: 0 },
+      },
+      availability: { account_metrics: 'ok', fans_trend: 'no_data' },
+    }))
+    render(<OverviewHarness />)
+    await waitFor(() => expect(screen.getAllByText('Not collected').length).toBeGreaterThanOrEqual(2))
+    fireEvent.click(screen.getByRole('tab', { name: en['overview.trend.fans'] }))
+    expect(screen.queryByText('Follower data is available up to 2026-11-28')).toBeNull()
+    expect(screen.getAllByText('Not collected').length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('自定义 3 天窗口：4 个空位 + 3 个窗口日，点靠右，空位无 x 轴标签', async () => {
+    mockOverview(yesterdayResponse({
+      summary: {
+        window: { startDay: '2026-11-27', endDay: '2026-11-29' },
+        viewDaily: [
+          { day: '2026-11-27', view_count: 10 },
+          { day: '2026-11-28', view_count: 20 },
+          { day: '2026-11-29', view_count: 30 },
+        ],
+      },
+    }))
+    render(<OverviewHarness />)
+    await waitFor(() => expect(screen.getByRole('button', { name: `2026-11-29 ${en['chart.viewSeries']} 30` })).not.toBeNull())
+    expect(viewButtons()).toHaveLength(3)
+    // 7 槽中窗口日占第 5–7 槽（viewBox 宽 680）：首点远离左缘。
+    expect(Number(document.querySelector('svg circle')?.getAttribute('cx'))).toBeGreaterThan(450)
+    // x 轴 5 等分刻度位落在第 5、7 槽（两个窗口日）；4 个空位不出标签。
+    const texts = Array.from(document.querySelector('svg')!.querySelectorAll('text')).map(node => node.textContent ?? '')
+    expect(texts.filter(text => text.includes('-'))).toEqual(['11-27', '11-29'])
+  })
+
+  it('近 30 天窗口：30 行逐日全画、不补空位，首点在绘图区左缘', async () => {
+    const start = Date.UTC(2026, 9, 31)
+    mockOverview({
+      ...OVERVIEW_RESPONSE,
+      summary: {
+        ...summaryWithout(''),
+        window: { startDay: '2026-10-31', endDay: '2026-11-29' },
+        viewDaily: Array.from({ length: 30 }, (_, index) => ({
+          day: new Date(start + index * 86_400_000).toISOString().slice(0, 10),
+          view_count: 100 + index,
+        })),
+      },
+    })
+    render(<OverviewHarness />)
+    await waitFor(() => expect(screen.getByRole('button', { name: `2026-11-29 ${en['chart.viewSeries']} 129` })).not.toBeNull())
+    expect(viewButtons()).toHaveLength(30)
+    expect(Number(document.querySelector('svg circle')?.getAttribute('cx'))).toBeLessThan(60)
+  })
+
+  it('窗口起止倒置 / 起止缺失：不裁剪不补位，服务端行原样全画', async () => {
+    const viewDaily = [
+      { day: '2026-11-27', view_count: 1 },
+      { day: '2026-11-28', view_count: 2 },
+      { day: '2026-11-29', view_count: 3 },
+    ]
+    let view = render(<OverviewHarness />)
+    for (const window of [{ startDay: '2026-11-29', endDay: '2026-11-27' }, { startDay: 'not-a-day', endDay: '2026-11-29' }, null]) {
+      mockOverview(yesterdayResponse({ summary: { window, viewDaily } }))
+      view.unmount()
+      view = render(<OverviewHarness />)
+      await waitFor(() => expect(screen.getByRole('button', { name: `2026-11-29 ${en['chart.viewSeries']} 3` })).not.toBeNull())
+      expect(viewButtons()).toHaveLength(3)
+      expect(Number(document.querySelector('svg circle')?.getAttribute('cx'))).toBeLessThan(60)
+    }
   })
 })
 

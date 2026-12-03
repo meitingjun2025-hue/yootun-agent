@@ -291,6 +291,11 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
   // 粉丝回退（fansLatest）：小红书粉丝源比账号指标滞后一天，窗口值缺失而回退
   // 值在时两卡显示回退值并给「最新至 {day}」脚注；两处都没有维持「未采集数据」。
   const fansLatest = summary?.fansLatest ?? null
+  /** fansLatest 至少带一个可用值；两值全 null 时各处回退与滞后文案都不生效。 */
+  const fansLatestWithValues = fansLatest !== null
+    && (fansLatest.netRiseFansCount !== null || fansLatest.fansCount !== null)
+    ? fansLatest
+    : null
   const netRiseWindow = fansTotals?.net_rise_fans_count ?? null
   const netRiseValue = netRiseWindow ?? fansLatest?.netRiseFansCount ?? null
   const followersValue = followerTotalCount ?? fansLatest?.fansCount ?? null
@@ -304,7 +309,7 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
   const fansHasData = (fansTotals !== null
     && (fansTotals.net_rise_fans_count !== null || fansTotals.rise_fans_count !== null
       || fansTotals.leave_fans_count !== null || followerTotalCount !== null))
-    || (fansLatest !== null && (fansLatest.netRiseFansCount !== null || fansLatest.fansCount !== null))
+    || fansLatestWithValues !== null
   const fansServerState = serverState(summaryAvailability?.fans_trend ?? null, fansHasData)
   // 回退值在而服务端窗口报 no_data：卡片不落空态（按 partial 呈现，kpiState 由
   // 回退值非空收敛为 ready）；回退值也缺失时维持 empty。
@@ -361,8 +366,8 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
       : chartState(serverState(seriesAvailability, seriesHasData), seriesHasData)
   // 粉丝序列窗口内无点而 fansLatest 在：空态文案改为「粉丝数据最新至 {day}」
   //（趋势图不画窗口外的点，回退只进文案不进图）；观看序列空态不受影响。
-  const trendEmptyLabel = !seriesIsViews && !seriesHasData && fansLatest !== null
-    ? t('overview.fansTrendLatestAt', { day: fansLatest.day })
+  const trendEmptyLabel = !seriesIsViews && !seriesHasData && fansLatestWithValues !== null
+    ? t('overview.fansTrendLatestAt', { day: fansLatestWithValues.day })
     : t('overview.notCollected')
 
   // chips：时间窗恒显示；账号 / 排序按偏离缺省显示。

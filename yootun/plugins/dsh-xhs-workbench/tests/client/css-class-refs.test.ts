@@ -1,9 +1,8 @@
 /**
- * 样式引用守卫（2026-12-03 真机反馈修复轮）：src/client 所有 `css.<name>` 引用
- * 必须能对上 workbench.module.css 的类定义。css-modules.d.ts 是
- * Record<string, string>，类被删除后引用方编译期不报错、运行期样式静默裸奔
- * （11-21 删 .accountsNotice* / .hbError 后组件无样式即此形态）。css 与
- * ts/tsx 两边都先剥注释再解析：注释掉的类视为已删除，守卫随之变红。
+ * 样式引用守卫：src/client 所有 `css.<name>` 引用必须能对上
+ * workbench.module.css 的类定义。css-modules.d.ts 是 Record<string, string>，
+ * 类被删除后引用方编译期不报错、运行期样式静默丢失。css 与 ts/tsx 两边都先
+ * 剥注释再解析：注释掉的类视为已删除，守卫随之变红。
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
