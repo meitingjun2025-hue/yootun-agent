@@ -20,12 +20,54 @@ function formatInt(value: number, localeTag: string): string {
   return formatter.format(value)
 }
 
-/** 坐轴标签：小跨度（整数刻度下 ≤ 8）先于 compact 判定，避免相邻大数档折成同一标签；大数值用 locale compact（zh 万/亿、en K/M）。 */
-function axisLabel(value: number, span: number, localeTag: string): string {
-  if (span < 10) return new Intl.NumberFormat(localeTag, { maximumFractionDigits: 1 }).format(value)
-  const abs = Math.abs(value)
-  if (abs >= 10_000) return new Intl.NumberFormat(localeTag, { notation: 'compact', maximumFractionDigits: 1 }).format(value)
-  return String(Math.round(value))
+const COMPACT_FORMATS = new Map<string, Intl.NumberFormat>()
+/** 紧凑数值（zh 万/亿、en K/M，最多 1 位小数）。 */
+function formatCompact(value: number, localeTag: string): string {
+  let formatter = COMPACT_FORMATS.get(localeTag)
+  if (formatter === undefined) {
+    formatter = new Intl.NumberFormat(localeTag, { notation: 'compact', maximumFractionDigits: 1 })
+    COMPACT_FORMATS.set(localeTag, formatter)
+  }
+  return formatter.format(value)
+}
+
+/**
+ * y 轴刻度标签。万级以下的刻度：跨度小于 10 用分组整数，否则用无分组整数；
+ * 万级及以上用 locale compact，且仅当每个紧凑标签都精确对应其刻度（刻度两侧
+ * 半步之内的值不会折成同一标签）时使用，否则全部刻度改用分组完整数字。
+ * @param ticks - 升序等步刻度值。
+ * @param localeTag - 数值格式化 locale。
+ * @returns 与 `ticks` 逐位对应的标签。
+ */
+function axisLabels(ticks: readonly number[], localeTag: string): string[] {
+  const span = (ticks[ticks.length - 1] as number) - (ticks[0] as number)
+  const label = (value: number): string => {
+    if (Math.abs(value) >= 10_000) return formatCompact(value, localeTag)
+    return span < 10 ? new Intl.NumberFormat(localeTag, { maximumFractionDigits: 1 }).format(value) : String(Math.round(value))
+  }
+  const halfStep = span / (ticks.length - 1) / 2
+  const exact = ticks.every(tick => Math.abs(tick) < 10_000
+    || (label(tick - halfStep) !== label(tick) && label(tick + halfStep) !== label(tick)))
+  return exact ? ticks.map(label) : ticks.map(tick => formatInt(tick, localeTag))
+}
+
+/**
+ * y 轴标签列宽（px）：12px 轴字号下数字与字母约 7px、小数点与千分位约 4px、
+ * 万/亿约 12px，外加与绘图区的间距；不小于常规列宽 46。
+ * @param labels - 本图全部 y 轴标签。
+ * @returns 绘图区左侧留白宽度。
+ */
+function axisPadLeft(labels: readonly string[]): number {
+  let widest = 0
+  for (const label of labels) {
+    let width = 0
+    for (const char of label) {
+      const code = char.codePointAt(0) ?? 0
+      width += char === '.' || char === ',' ? 4 : code >= 0x4e00 && code <= 0x9fff ? 12 : 7
+    }
+    widest = Math.max(widest, width)
+  }
+  return Math.max(46, widest + 6)
 }
 
 /**
@@ -112,7 +154,14 @@ export function LineTrendChart(props: {
   }, [container])
   const width = Math.max(320, measuredWidth)
   const height = 190
-  const padLeft = 46
+  const valid = rows.filter(row => row.emptySlot !== true && row.value !== null) as { day: string; value: number }[]
+  const scale = valid.length === 0
+    ? null
+    : niceScale(Math.min(...valid.map(row => row.value)), Math.max(...valid.map(row => row.value)))
+  const yLabels = scale === null
+    ? []
+    : axisLabels(Array.from({ length: 5 }, (_, index) => scale.min + scale.step * index), props.localeTag)
+  const padLeft = axisPadLeft(yLabels)
   const padRight = 12
   const padTop = 12
   const padBottom = 24
@@ -141,16 +190,12 @@ export function LineTrendChart(props: {
     }
   }, [activeIndex, container, rowCount])
 
-  const valid = rows.filter(row => row.emptySlot !== true && row.value !== null) as { day: string; value: number }[]
   if (valid.length === 0) {
     return <p className={css.chartEmpty}>{props.emptyText}</p>
   }
   const single = valid.length === 1
-  const rawMin = Math.min(...valid.map(row => row.value))
-  const rawMax = Math.max(...valid.map(row => row.value))
-  const { min: yMin, max: yMax, step: yStep } = niceScale(rawMin, rawMax)
+  const { min: yMin, max: yMax, step: yStep } = scale as { min: number; max: number; step: number }
   const yAt = (value: number): number => padTop + plotHeight - ((value - yMin) / (yMax - yMin)) * plotHeight
-  const span = yMax - yMin
   const ticks = Array.from({ length: 5 }, (_, index) => yMin + yStep * index)
 
   // 折线分段：相邻有效点成段；两点之间的缺口日（列间隔 >1）以虚线连接。
@@ -185,7 +230,7 @@ export function LineTrendChart(props: {
               className={css.ltPlotGrid}
             />
             <text x={padLeft - 8} y={(yAt(tick) + 3).toFixed(1)} textAnchor='end' className={css.ltAxisText}>
-              {axisLabel(tick, span, props.localeTag)}
+              {yLabels[index]}
             </text>
           </g>
         ))}

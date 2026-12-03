@@ -125,6 +125,51 @@ describe('LineTrendChart 空位行与 y 轴整数刻度', () => {
     expect(tickTexts(container)).toContain('20K')
   })
 
+  it('大数值小跨度：紧凑标签区分不了相邻刻度时全部改用完整数字，标签列随宽度加宽（单点 142,939）', () => {
+    const { container } = render(
+      <LineTrendChart rows={[{ day: '2026-11-30', value: 142_939 }]} seriesLabel='Fans' localeTag='en' emptyText='empty' singleHint='hint' />,
+    )
+    const ticks = [...container.querySelectorAll('svg text')].filter(node => !(node.textContent ?? '').includes('-'))
+    expect(ticks.map(node => node.textContent)).toEqual(['142,937', '142,938', '142,939', '142,940', '142,941'])
+    // 7 字符标签：列宽 46 + 6 = 52，标签右端锚在 52 - 8 = 44，左端不再被 SVG 裁切。
+    expect(Number(ticks[0]?.getAttribute('x'))).toBe(44)
+    expect(container.querySelector('svg line')?.getAttribute('x1')).toBe('52')
+  })
+
+  it('大数值中跨度（多日粉丝）：5 档紧凑标签全折成同一值时改用完整数字（142,900–142,940）', () => {
+    const rows: LineRow[] = [
+      { day: '2026-11-28', value: 142_900 },
+      { day: '2026-11-29', value: null },
+      { day: '2026-11-30', value: 142_940 },
+    ]
+    const { container } = render(<LineTrendChart rows={rows} seriesLabel='Fans' localeTag='en' emptyText='empty' singleHint='hint' />)
+    expect(tickTexts(container)).toEqual(['142,900', '142,910', '142,920', '142,930', '142,940'])
+  })
+
+  it('紧凑标签与刻度不精确对应（10,500 折成 1.1万）时改用完整数字', () => {
+    const rows: LineRow[] = [
+      { day: '2026-11-28', value: 9400 },
+      { day: '2026-11-29', value: null },
+      { day: '2026-11-30', value: 10_600 },
+    ]
+    const zh = render(<LineTrendChart rows={rows} seriesLabel='Fans' localeTag='zh-CN' emptyText='empty' singleHint='hint' />)
+    expect(tickTexts(zh.container)).toEqual(['9,000', '9,500', '10,000', '10,500', '11,000'])
+    // en 的 K 档保留 1 位小数即可精确对应（10.5K），照旧用紧凑写法。
+    const en = render(<LineTrendChart rows={rows} seriesLabel='Fans' localeTag='en' emptyText='empty' singleHint='hint' />)
+    expect(tickTexts(en.container)).toEqual(['9000', '9500', '10K', '10.5K', '11K'])
+  })
+
+  it('常规场景标签列宽不变：紧凑标签可精确区分时刻度与列宽照旧（0–2万，zh）', () => {
+    const rows: LineRow[] = [
+      { day: '2026-11-28', value: 0 },
+      { day: '2026-11-29', value: null },
+      { day: '2026-11-30', value: 10_900 },
+    ]
+    const { container } = render(<LineTrendChart rows={rows} seriesLabel='Views' localeTag='zh-CN' emptyText='empty' singleHint='hint' />)
+    expect(tickTexts(container)).toEqual(['0', '5000', '1万', '1.5万', '2万'])
+    expect(container.querySelector('svg line')?.getAttribute('x1')).toBe('46')
+  })
+
   it('多点下界不对齐步长：4 步盖不住上界时步长升档（50–8050 → 5000，范围 0–20000），最小值点不落到横轴以下', () => {
     const rows: LineRow[] = [
       { day: '2026-11-28', value: 50 },
