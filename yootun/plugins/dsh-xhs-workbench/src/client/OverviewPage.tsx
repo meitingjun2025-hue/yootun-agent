@@ -288,6 +288,12 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
   const fansTotals = summary?.fans_totals ?? null
   const followerTotalCount = summary?.followerTotalCount ?? null
   const summaryAvailability = summary?.availability ?? null
+  // 粉丝回退（fansLatest）：小红书粉丝源比账号指标滞后一天，窗口值缺失而回退
+  // 值在时两卡显示回退值并给「最新至 {day}」脚注；两处都没有维持「未采集数据」。
+  const fansLatest = summary?.fansLatest ?? null
+  const netRiseWindow = fansTotals?.net_rise_fans_count ?? null
+  const netRiseValue = netRiseWindow ?? fansLatest?.netRiseFansCount ?? null
+  const followersValue = followerTotalCount ?? fansLatest?.fansCount ?? null
   const metricsHasData = totals !== null
     && (totals.imp_count !== null || totals.view_count !== null || totals.work_count !== null)
   const metricsState = overviewState === 'loading'
@@ -295,14 +301,25 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
     : overviewState === 'error'
       ? 'error'
       : serverState(summaryAvailability?.account_metrics ?? null, metricsHasData)
-  const fansHasData = fansTotals !== null
+  const fansHasData = (fansTotals !== null
     && (fansTotals.net_rise_fans_count !== null || fansTotals.rise_fans_count !== null
-      || fansTotals.leave_fans_count !== null || followerTotalCount !== null)
+      || fansTotals.leave_fans_count !== null || followerTotalCount !== null))
+    || (fansLatest !== null && (fansLatest.netRiseFansCount !== null || fansLatest.fansCount !== null))
+  const fansServerState = serverState(summaryAvailability?.fans_trend ?? null, fansHasData)
+  // 回退值在而服务端窗口报 no_data：卡片不落空态（按 partial 呈现，kpiState 由
+  // 回退值非空收敛为 ready）；回退值也缺失时维持 empty。
   const fansCardsState = overviewState === 'loading'
     ? 'loading'
     : overviewState === 'error'
       ? 'error'
-      : serverState(summaryAvailability?.fans_trend ?? null, fansHasData)
+      : fansServerState === 'empty' && fansHasData ? 'partial' : fansServerState
+  /** 回退生效（窗口值缺失而 fansLatest 有对应值）时 KPI 卡脚注「最新至 {day}」。 */
+  const fansLatestFootnote = (windowValue: number | null, fallbackValue: number | null): string | undefined =>
+    windowValue === null && fallbackValue !== null && fansLatest !== null
+      ? t('overview.fansLatestAt', { day: fansLatest.day })
+      : undefined
+  const netRiseFootnote = fansLatestFootnote(netRiseWindow, netRiseValue)
+  const followersFootnote = fansLatestFootnote(followerTotalCount, followersValue)
 
   // ② 趋势图「观看 / 粉丝」切换（随筛选的时间窗与账号变化，默认观看）。两条序列
   // 都取 summary：服务端按 max(窗口天数, 7) 给趋势行，这里按筛选窗口
@@ -342,6 +359,11 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
     : overviewState === 'error'
       ? 'error'
       : chartState(serverState(seriesAvailability, seriesHasData), seriesHasData)
+  // 粉丝序列窗口内无点而 fansLatest 在：空态文案改为「粉丝数据最新至 {day}」
+  //（趋势图不画窗口外的点，回退只进文案不进图）；观看序列空态不受影响。
+  const trendEmptyLabel = !seriesIsViews && !seriesHasData && fansLatest !== null
+    ? t('overview.fansTrendLatestAt', { day: fansLatest.day })
+    : t('overview.notCollected')
 
   // chips：时间窗恒显示；账号 / 排序按偏离缺省显示。
   const chips: FilterChip[] = []
@@ -503,17 +525,19 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
                 />
                 <KpiCard
                   label={t('kpi.netFans')}
-                  value={<span className={netTone(formatDelta(fansTotals?.net_rise_fans_count ?? null, locale).tone)}>{formatDelta(fansTotals?.net_rise_fans_count ?? null, locale).text}</span>}
-                  state={kpiState(fansCardsState, fansTotals?.net_rise_fans_count ?? null)}
+                  value={<span className={netTone(formatDelta(netRiseValue, locale).tone)}>{formatDelta(netRiseValue, locale).text}</span>}
+                  state={kpiState(fansCardsState, netRiseValue)}
                   onRetry={retry}
                   emptyLabel={t('overview.notCollected')}
+                  {...(netRiseFootnote !== undefined ? { footnote: netRiseFootnote } : {})}
                 />
                 <KpiCard
                   label={t('kpi.fansTotal')}
-                  value={formatCount(followerTotalCount, locale)}
-                  state={kpiState(fansCardsState, followerTotalCount)}
+                  value={formatCount(followersValue, locale)}
+                  state={kpiState(fansCardsState, followersValue)}
                   onRetry={retry}
                   emptyLabel={t('overview.notCollected')}
+                  {...(followersFootnote !== undefined ? { footnote: followersFootnote } : {})}
                 />
               </div>
               {metricsState === 'empty' && (
@@ -534,7 +558,7 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
         ariaLabel={seriesIsViews ? t('chart.viewTrendAria') : t('chart.fansTrendAria')}
         height='fit'
         state={trendState}
-        emptyLabel={t('overview.notCollected')}
+        emptyLabel={trendEmptyLabel}
         onRetry={retry}
         legend={
           <span className={css.trendSeriesArea}>

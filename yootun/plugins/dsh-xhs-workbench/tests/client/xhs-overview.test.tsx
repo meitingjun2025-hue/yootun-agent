@@ -775,23 +775,11 @@ describe('OverviewPage（渲染与筛选）', () => {
   })
 })
 
-describe('账号表现表列头（2026-12-03 真机反馈修复轮更名）', () => {
-  it('列头 zh「数据覆盖」/ en Data coverage，旧「可用度 / Availability」不再出现', async () => {
-    // 词条内容锁定（zh/en 成对改名；渲染侧 locale 走 en）。
-    expect(zh['overview.col.availability']).toBe('数据覆盖')
-    expect(en['overview.col.availability']).toBe('Data coverage')
-    mockOverview(OVERVIEW_RESPONSE)
-    render(<OverviewHarness />)
-    await waitFor(() => expect(screen.getByText(en['overview.section.metrics'])).not.toBeNull())
-    expect(screen.getByRole('columnheader', { name: en['overview.col.availability'] })).not.toBeNull()
-    expect(screen.queryByRole('columnheader', { name: 'Availability' })).toBeNull()
-  })
-})
-
-describe('趋势槽位（短窗口 7 槽靠右，2026-12-03 真机反馈修复轮）', () => {
+describe('趋势槽位与粉丝回退（2026-12-03 真机反馈修复轮）', () => {
   /** 昨日窗口响应：summary.window 单日 2026-11-29，趋势窗口仍是 7 天（11-23..11-29）。 */
   function yesterdayResponse(options: {
     summary?: Record<string, unknown>
+    availability?: Record<string, unknown>
   } = {}): Record<string, unknown> {
     return {
       ...OVERVIEW_RESPONSE,
@@ -802,12 +790,29 @@ describe('趋势槽位（短窗口 7 槽靠右，2026-12-03 真机反馈修复�
         trendWindow: { startDay: '2026-11-23', endDay: '2026-11-29' },
         ...options.summary,
       },
+      ...(options.availability === undefined ? {} : { availability: options.availability }),
     }
   }
 
   /** aria 含观看系列名的热区按钮。 */
   const viewButtons = (): HTMLElement[] =>
     screen.getAllByRole('button').filter(button => button.getAttribute('aria-label')?.includes(en['chart.viewSeries']) === true)
+
+  it('schema 投影 fansLatest：day 缺失/非法 → 整体 null；数值缺失 null 不补 0；缺失键 null', () => {
+    const withFansLatest = (fansLatest: unknown): Record<string, unknown> => ({
+      ...OVERVIEW_RESPONSE,
+      summary: { ...summaryWithout(''), fansLatest },
+    })
+    expect(readAccountsOverview(withFansLatest({ day: '2026-11-28', fansCount: 1490, netRiseFansCount: 3 })).summary.fansLatest)
+      .toEqual({ day: '2026-11-28', fansCount: 1490, netRiseFansCount: 3 })
+    expect(readAccountsOverview(withFansLatest({ day: '2026-11-28' })).summary.fansLatest)
+      .toEqual({ day: '2026-11-28', fansCount: null, netRiseFansCount: null })
+    expect(readAccountsOverview(withFansLatest({ fansCount: 1490 })).summary.fansLatest).toBeNull()
+    expect(readAccountsOverview(withFansLatest({ day: 42, fansCount: 1490 })).summary.fansLatest).toBeNull()
+    // 旧服务端不返回该键：null，不报错。
+    expect(readAccountsOverview(OVERVIEW_RESPONSE).summary.fansLatest).toBeNull()
+    expect(readAccountsOverview({ status: 'ready' }).summary.fansLatest).toBeNull()
+  })
 
   it('昨日窗口：7 槽点靠右——唯一热区在最右位、窗口外日无热区、空位无 x 轴标签、单点刻度全整数', async () => {
     mockOverview(yesterdayResponse({
@@ -839,6 +844,17 @@ describe('趋势槽位（短窗口 7 槽靠右，2026-12-03 真机反馈修复�
     for (const tick of ticks) expect(tick).toMatch(/^-?[\d,]+$/u)
   })
 
+  it('账号表现表列头更名「数据覆盖」（en Data coverage），旧「可用度 / Availability」不再出现', async () => {
+    // 词条内容锁定（zh/en 成对改名；渲染侧 locale 走 en）。
+    expect(zh['overview.col.availability']).toBe('数据覆盖')
+    expect(en['overview.col.availability']).toBe('Data coverage')
+    mockOverview(OVERVIEW_RESPONSE)
+    render(<OverviewHarness />)
+    await waitFor(() => expect(screen.getByText(en['overview.section.metrics'])).not.toBeNull())
+    expect(screen.getByRole('columnheader', { name: en['overview.col.availability'] })).not.toBeNull()
+    expect(screen.queryByRole('columnheader', { name: 'Availability' })).toBeNull()
+  })
+
   it('近 7 天窗口：逐日 7 槽全画热区（不补空位），首点仍在绘图区左缘', async () => {
     mockOverview({
       ...OVERVIEW_RESPONSE,
@@ -852,6 +868,61 @@ describe('趋势槽位（短窗口 7 槽靠右，2026-12-03 真机反馈修复�
     await waitFor(() => expect(screen.getByRole('button', { name: `2026-11-29 ${en['chart.viewSeries']} 106` })).not.toBeNull())
     expect(viewButtons()).toHaveLength(7)
     expect(Number(document.querySelector('svg circle')?.getAttribute('cx'))).toBeLessThan(60)
+  })
+
+  it('昨日窗口 + fansLatest：净增粉/粉丝总数显示回退值与「最新至」脚注；粉丝趋势空态给滞后文案；窗口外不画点', async () => {
+    mockOverview(yesterdayResponse({
+      summary: {
+        fans_totals: { rise_fans_count: null, leave_fans_count: null, net_rise_fans_count: null },
+        followerTotalCount: null,
+        fansLatest: { day: '2026-11-28', fansCount: 1490, netRiseFansCount: 3 },
+        trendDaily: [{ day: '2026-11-28', fans_count: 1490 }],
+        viewDaily: [{ day: '2026-11-28', view_count: 88 }],
+        daysObserved: { account_metrics: 1, fans_trend: 0 },
+      },
+      availability: { account_metrics: 'ok', fans_trend: 'no_data' },
+    }))
+    render(<OverviewHarness />)
+    await waitFor(() => expect(screen.getByText('+3')).not.toBeNull())
+    // 两卡回退值 + 两处「最新至」脚注（en）；服务端 fans_trend no_data 不落空态。
+    expect(screen.getByText('1,490')).not.toBeNull()
+    expect(screen.getAllByText('Latest as of 2026-11-28')).toHaveLength(2)
+    // 默认观看序列窗口内无点：空态仍是通用文案，滞后文案只给粉丝序列。
+    expect(screen.queryByText('Follower data is available up to 2026-11-28')).toBeNull()
+    // 窗口外的 11-28 观看点不画。
+    expect(screen.queryByRole('button', { name: `2026-11-28 ${en['chart.viewSeries']} 88` })).toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: en['overview.trend.fans'] }))
+    // 粉丝窗口内无点：空态文案改为「粉丝数据最新至 {day}」，窗口外的点不画。
+    expect(screen.getByText('Follower data is available up to 2026-11-28')).not.toBeNull()
+    expect(screen.queryByRole('button', { name: `2026-11-28 ${en['chart.fansSeries']} 1,490` })).toBeNull()
+  })
+
+  it('窗口值在时不显示「最新至」脚注（fansLatest 只在窗口缺失时生效）', async () => {
+    mockOverview({
+      ...OVERVIEW_RESPONSE,
+      summary: { ...summaryWithout(''), fansLatest: { day: '2026-11-28', fansCount: 1490, netRiseFansCount: 3 } },
+    })
+    render(<OverviewHarness />)
+    await waitFor(() => expect(screen.getAllByText('+5').length).toBe(2))
+    expect(screen.queryByText(/Latest as of/u)).toBeNull()
+  })
+
+  it('fansLatest 缺失：昨日窗口粉丝两卡与趋势空态维持「未采集数据」', async () => {
+    mockOverview(yesterdayResponse({
+      summary: {
+        fans_totals: { rise_fans_count: null, leave_fans_count: null, net_rise_fans_count: null },
+        followerTotalCount: null,
+        trendDaily: [{ day: '2026-11-28', fans_count: 1490 }],
+        viewDaily: [{ day: '2026-11-28', view_count: 88 }],
+        daysObserved: { account_metrics: 1, fans_trend: 0 },
+      },
+      availability: { account_metrics: 'ok', fans_trend: 'no_data' },
+    }))
+    render(<OverviewHarness />)
+    await waitFor(() => expect(screen.getAllByText('Not collected').length).toBeGreaterThanOrEqual(2))
+    fireEvent.click(screen.getByRole('tab', { name: en['overview.trend.fans'] }))
+    expect(screen.getAllByText('Not collected').length).toBeGreaterThanOrEqual(2)
+    expect(screen.queryByText('Follower data is available up to 2026-11-28')).toBeNull()
   })
 })
 

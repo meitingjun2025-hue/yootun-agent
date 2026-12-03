@@ -295,6 +295,13 @@ export interface XhsDayRange {
   endDay: string | null
 }
 
+/** 窗口末日之前最近一个有粉丝数据的日子及合计（小红书粉丝源滞后一天时的回退展示）。 */
+export interface XhsFansLatest {
+  day: string
+  fansCount: number | null
+  netRiseFansCount: number | null
+}
+
 /** 窗口指标 totals（15 计数 + 3 比率 + work_count；缺失键投影为 null）。 */
 export interface XhsOverviewTotals {
   imp_count: number | null
@@ -359,6 +366,15 @@ function readFansTotals(record: Record<string, unknown> | undefined): XhsFansTot
   return { rise_fans_count: field('rise_fans_count'), leave_fans_count: field('leave_fans_count'), net_rise_fans_count: field('net_rise_fans_count') }
 }
 
+/** summary.fansLatest 投影：day 缺失或非法 → 整体 null；数值缺失为 null，不补 0。 */
+function readFansLatest(value: unknown): XhsFansLatest | null {
+  const record = recordOf(value)
+  if (record === undefined) return null
+  const day = textOf(record.day)
+  if (day === null) return null
+  return { day, fansCount: numberOf(record.fansCount), netRiseFansCount: numberOf(record.netRiseFansCount) }
+}
+
 /** 单日范围记录读取（startDay / endDay 缺失为 null）。 */
 function readDayRange(record: unknown): XhsDayRange {
   const dayRange = recordOf(record)
@@ -387,6 +403,8 @@ export interface XhsAccountsOverviewSummary {
   totals: XhsOverviewTotals
   /** 粉丝窗口求和（净增可负）。 */
   fans_totals: XhsFansTotals
+  /** 窗口末日之前最近一个有粉丝数据的日子及合计（服务端始终下发；旧服务端缺失为 null）。 */
+  fansLatest: XhsFansLatest | null
   /** 各账号 followerTotalCount 之和（全部缺失 null）。 */
   followerTotalCount: number | null
   /** 合计趋势窗口（max(窗口天数, 7)，以窗口末日为锚）。 */
@@ -636,6 +654,7 @@ export function readAccountsOverview(payload: Record<string, unknown>): XhsAccou
       window: readDayRange(summaryRecord?.window),
       totals: readTotals(recordOf(summaryRecord?.totals)),
       fans_totals: readFansTotals(recordOf(summaryRecord?.fans_totals)),
+      fansLatest: readFansLatest(summaryRecord?.fansLatest),
       followerTotalCount: numberField('followerTotalCount'),
       trendWindow: readDayRange(summaryRecord?.trendWindow),
       trendDaily,
