@@ -1,6 +1,6 @@
 # xhs-真机验证修复轮 实施单
 
-状态：三轮代码均已合入 `main` 并推送 origin（第三轮 2026-12-03）；发版标签 `yootun-v0.2.3-alpha.3` 已推送，出包中，feed 待上传，待真机验证 ｜ 创建：2026-12-01 ｜ 流程依据：[cross-repo-sync.md](../cross-repo-sync.md)
+状态：三轮代码与作品表封面、分隔线修复均已合入 `main` 并推送 origin（2026-12-03）；首轮出包 `yootun-v0.2.3-alpha.3` 未上传，待维护者在 Actions 页手动触发出包与上传 feed，待真机验证 ｜ 创建：2026-12-01 ｜ 流程依据：[cross-repo-sync.md](../cross-repo-sync.md)
 
 ## 1. 范围
 
@@ -128,9 +128,9 @@ tools.dofe.ai `dev`：`workbench_xhs_accounts_overview` 的 summary 新增 `fans
 | 仓 | 分支 | 提交内容 |
 |---|---|---|
 | tools.dofe.ai | `dev`（2026-12-03 合入 origin 与 upstream） | fansLatest 服务实现（feat）、用例与审查补充的 null 合计 / 未来日行排除用例（test）、契约文档（docs） |
-| yootun-agent | `main`（2026-12-03 合入 origin） | 无头探测（fix）、通知条样式与样式引用守卫（fix）、列名（feat）、趋势槽位与刻度（feat + fix ×4）、fansLatest 回退（feat + fix）、视频号用例相对日期（test）、作品表封面缩小（fix ×2：54×72，最终 48×64 顶满整格）、品牌 `baseVersion` 跟到官方 0.2.3-alpha.3（chore）、本文（docs） |
+| yootun-agent | `main`（2026-12-03 合入 origin） | 无头探测（fix）、通知条样式与样式引用守卫（fix）、列名（feat）、趋势槽位与刻度（feat + fix ×4）、fansLatest 回退（feat + fix）、视频号用例相对日期（test）、作品表封面（fix ×3：54×72、48×64，最终 48×48 左右填满并补行分隔线）、主题变量引用守卫（test）、品牌 `baseVersion` 跟到官方 0.2.3-alpha.3（chore）、本文（docs） |
 
-发版：标签 `yootun-v0.2.3-alpha.3` 于 2026-12-03 推送 origin，触发 `Yootun Desktop Package` workflow 双平台出包；安装包与 feed 清单由维护者按 [feed-upload-runbook.md](../../feed-upload-runbook.md) 上传，执行记录见该文第七节。
+发版：标签 `yootun-v0.2.3-alpha.3` 于 2026-12-03 推送 origin 并完成双平台出包（Windows 19 分钟、macOS 48 分钟），包内作品表封面为 48×64 方案，不上传 feed；作品表封面与分隔线修复后，由维护者在 Actions 页手动触发 `Yootun Desktop Package` 出包，包版本取 workspace 版本 `0.2.3-alpha.3`，或在 `build_version` 填其追加形态（如 `0.2.3-alpha.3.1`）。安装包与 feed 清单按 [feed-upload-runbook.md](../../feed-upload-runbook.md) 上传，执行记录见该文第七节。
 
 ### 7.5 验收
 
@@ -149,10 +149,17 @@ tools.dofe.ai `dev`：`workbench_xhs_accounts_overview` 的 summary 新增 `fans
 - 视频号自有 `charts.tsx` 的大数值小跨度序列仍可能 5 档同为「14.3万」（既有，未纳入本轮）。
 - 客户端 fansLatest 回退依赖新服务端字段：先部署 tools 再发 app。
 - 无头探测的真实风控与页面表现只能在真机上复核（单测锁定到启动参数）；账号卡「检测」与采集前探测随下一轮真机验证确认。
+- 小红书样式表其余区域有 16 处主题变量引用失效（品牌主色 14、警告底色 1、链接色 1），未修复；主题变量引用守卫将其登记为基线，只允许减少，待另立任务处理。
+- 小红书作品表行悬停背景没有 `@media (hover: hover)` 守卫（视频号有），触屏设备可能悬停粘滞；既有差异，待对齐。
 
 ### 7.6 打包验证补充（2026-12-03）
 
-- 作品表封面缩小：封面列缩略图由 84×84 改为 48×64（3:4），单元格无内边距，图顶满整格——图与「封面」表头齐表格左缘，图右缘紧贴标题列，行高 64px；详情弹层的封面尺寸不变。
-- [x] 本地 web 实例 1024 / 1280 / 1333 / 1900 四档宽度实测：封面 48×64 与单元格重合，表头与图左缘对齐，图右缘到标题文字 10px；1333 宽度明暗两套截图；横向溢出 0、console error 0。
-- [x] 独立 review（只读）结论「可合入」，无发现；推送前 `self-test` 22 过、`pnpm run doc-sync` 43 过、pre-push 类型检查 5 过
-- [ ] 真机：安装 `0.2.3-alpha.3` 新包复验作品表封面
+真机反馈两项：封面偏高、列内左右有留白；作品行之间没有分隔线、挤在一起。
+
+- 作品表封面：48×48 方形缩略图，左右撑满列宽（单元格左右无内边距），上下内边距与其余列一致，行高 65px；图与「封面」表头齐表格左缘，图右缘紧贴标题列；详情弹层的封面尺寸不变。
+- 作品表分隔线：该表 7 处样式引用了主题层不存在的变量且没写兜底值（行分隔线、表头底线、行悬停背景、三处键盘焦点轮廓、封面占位底色），声明整条失效，此前没有分隔线。逐处换成视频号同名规则使用的变量（`--dsw-alias-border-l2`、`--dsw-alias-border-selected`、`--dsw-alias-bg-multi-select`、`--dsw-alias-bg-layer-2`）。封面占位底色与详情弹层共用基座，弹层内无图占位由透明变为有底色，与视频号一致。
+- 主题变量引用守卫 `tests/client/css-var-refs.test.ts`：样式表中无兜底值的 `var(--dsw-*)` 引用必须在 `packages/client/ui-theme/src/styles` 有定义；其余区域已存在的 16 处失效引用登记为基线，只允许减少。
+- [x] 本地 web 实例 1024 / 1280 / 1333 / 1900 四档宽度实测，结果一致：封面 48×48，行高 65px，单元格内边距 `8px 0 8px 0`，行与表头分隔线 `1px solid rgba(0,0,0,0.1)`（深色 `rgba(255,255,255,0.12)`），图与单元格左右缘重合，表头与图左缘对齐，图右缘到标题文字 10px；悬停行背景与键盘 Tab 聚焦作品行的 2px 轮廓均已生效；横向溢出 0、console error 0。
+- [x] 小红书 172 过（含守卫 2 项）、测试类型门 0 错误、插件 build 通过；推送前 `pnpm run doc-sync` 43 过。
+- [x] 独立 review（只读）结论「可合入」，无 P0 / P1；P2 三条均为既有差异或盲区提示（行悬停缺 `(hover: hover)` 守卫、空兜底形态不在守卫内、守卫只覆盖单文件），未改动。
+- [ ] 真机：安装含本节修复的新包复验作品表封面与分隔线。
