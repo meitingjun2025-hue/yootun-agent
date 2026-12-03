@@ -2,7 +2,8 @@
  * 账号总览页 client 测试（jsdom；账号总览页实施单 §2.7 + 附录 B T10/T11，1201
  * 单 C3 增补）：schema 投影（summary / trendDaily / accountDetail / 下钻
  * viewDaily 与 audience 快照 / 画像四维）、OverviewPage 渲染（汇总 KPI、
- * 合计趋势、账号表可用度）、窗口切换请求参数、空态与下钻展开（趋势切换 +
+ * 合计趋势、账号表可用度）、筛选条（账号下拉与账号表行选中互通、窗口切换
+ * 请求参数）、空态与下钻展开（趋势切换 +
  * 顶部趋势图「观看 / 粉丝」切换随筛选变化、下钻为观看来源快照卡 + 观看时段
  * 小时档卡 + 画像 2×2）、WorkbenchPage 五 tab。
  */
@@ -11,6 +12,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useState, type ReactNode } from 'react'
 import { HostActionError } from '@yootun/dsh-client-ui-kit/src/host-action.ts'
+import type { AccountRow } from '../../src/client/accounts-machine.ts'
 import { OverviewPage, DEFAULT_OVERVIEW_FILTERS, type OverviewFilters } from '../../src/client/OverviewPage.tsx'
 import { PortraitCards } from '../../src/client/PortraitCards.tsx'
 import { WorkbenchPage } from '../../src/client/WorkbenchPage.tsx'
@@ -46,6 +48,13 @@ beforeEach(() => {
 /** overview.accounts 的调用次数。 */
 const overviewCalls = (): number =>
   apiMock.hostAction.mock.calls.filter(([action]) => action === 'overview.accounts').length
+
+/** 最近一次 overview.accounts 调用的请求参数（hostAction 各 action 共用一个 mock）。 */
+const lastOverviewArgs = (): unknown => {
+  const last = apiMock.hostAction.mock.calls.filter(([action]) => action === 'overview.accounts').at(-1)
+  if (last === undefined) throw new Error('overview.accounts 未被调用')
+  return last[1]
+}
 
 /** 去掉汇总里的某个键（模拟旧服务端不返回新字段）。 */
 const summaryWithout = (key: string): Record<string, unknown> =>
@@ -290,10 +299,16 @@ describe('readFansProfile（schema 投影）', () => {
   })
 })
 
+/** harness 账号列表：acc-1 与 OVERVIEW_RESPONSE 的账号行对应，acc-2 仅出现在下拉。 */
+const HARNESS_ACCOUNTS: AccountRow[] = [
+  { accountId: 'acc-1', nickname: '甲', avatar: null, sessionStatus: 'ok', sessionCheckedAt: null, lastCollectedAt: null },
+  { accountId: 'acc-2', nickname: '乙', avatar: null, sessionStatus: 'ok', sessionCheckedAt: null, lastCollectedAt: null },
+]
+
 /** OverviewPage 受控挂载（filters 状态由包装组件持有，与页面接线同构）。 */
 function OverviewHarness(): ReactNode {
   const [filters, setFilters] = useState<OverviewFilters>(DEFAULT_OVERVIEW_FILTERS)
-  return <OverviewPage t={t} localeTag='en' filters={filters} onFiltersChange={setFilters} accountsKey='acc-1' />
+  return <OverviewPage t={t} localeTag='en' filters={filters} onFiltersChange={setFilters} accounts={HARNESS_ACCOUNTS} />
 }
 
 function mockOverview(response: Record<string, unknown>, profile: Record<string, unknown> | null = null): void {
@@ -424,6 +439,66 @@ describe('OverviewPage（渲染与筛选）', () => {
     fireEvent.click(screen.getByRole('button', { name: en['overview.filter.sort'] }))
     fireEvent.click(screen.getByRole('menuitem', { name: en['overview.sort.followers'] }))
     await waitFor(() => expect(apiMock.hostAction).toHaveBeenLastCalledWith('overview.accounts', { window: 'yesterday', sort: 'followers' }))
+  })
+
+  it('筛选条首列「账号」下拉：默认全部账号，打开后菜单项恰为全部账号与各账号昵称', async () => {
+    mockOverview(OVERVIEW_RESPONSE)
+    render(<OverviewHarness />)
+    // 默认触发按钮文案为「全部账号」。
+    const accountButton = screen.getByRole('button', { name: en['overview.filter.account'] })
+    expect(accountButton.textContent).toBe(en['overview.filter.account.all'])
+    // 打开后菜单项恰为三项（其余筛选菜单未打开，不渲染各自 items）。
+    fireEvent.click(accountButton)
+    const labels = (await screen.findAllByRole('menuitem')).map(item => item.textContent)
+    expect(labels).toEqual([en['overview.filter.account.all'], '甲', '乙'])
+  })
+
+  it('下拉选账号「甲」：overview.accounts 带 accountId 且 window / sort 保持，出现账号 chip', async () => {
+    mockOverview(withDetail(OVERVIEW_RESPONSE), FANS_PROFILE_OK)
+    render(<OverviewHarness />)
+    await waitFor(() => expect(screen.getByText('甲')).not.toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: en['overview.filter.account'] }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '甲' }))
+    await waitFor(() => expect(lastOverviewArgs()).toEqual({ window: 'last_7d', sort: 'imp', accountId: 'acc-1' }))
+    expect(screen.getByText(t('overview.chip.account', { value: '甲' }))).not.toBeNull()
+  })
+
+  it('清除账号 chip：后续请求不再带 accountId，chip 消失，按钮回到全部账号', async () => {
+    mockOverview(OVERVIEW_RESPONSE)
+    render(<OverviewHarness />)
+    await waitFor(() => expect(screen.getByText('甲')).not.toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: en['overview.filter.account'] }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '甲' }))
+    await waitFor(() => expect(lastOverviewArgs()).toEqual({ window: 'last_7d', sort: 'imp', accountId: 'acc-1' }))
+    // chip 单项清除按钮（kit 默认 zh 文案「清除: <chip 文案>」）。
+    fireEvent.click(screen.getByRole('button', { name: `清除: ${t('overview.chip.account', { value: '甲' })}` }))
+    await waitFor(() => expect(lastOverviewArgs()).toEqual({ window: 'last_7d', sort: 'imp' }))
+    expect(screen.queryByText(t('overview.chip.account', { value: '甲' }))).toBeNull()
+    expect(screen.getByRole('button', { name: en['overview.filter.account'] }).textContent)
+      .toBe(en['overview.filter.account.all'])
+  })
+
+  it('「清除全部」：账号 chip 消失、筛选回缺省（请求不带 accountId）', async () => {
+    mockOverview(OVERVIEW_RESPONSE)
+    render(<OverviewHarness />)
+    await waitFor(() => expect(screen.getByText('甲')).not.toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: en['overview.filter.account'] }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '甲' }))
+    await waitFor(() => expect(screen.getByText(t('overview.chip.account', { value: '甲' }))).not.toBeNull())
+    // 清除全部按钮（kit 默认 zh 文案）。
+    fireEvent.click(screen.getByRole('button', { name: '清除全部' }))
+    await waitFor(() => expect(lastOverviewArgs()).toEqual({ window: 'last_7d', sort: 'imp' }))
+    expect(screen.queryByText(t('overview.chip.account', { value: '甲' }))).toBeNull()
+    expect(screen.getByRole('button', { name: en['overview.filter.account'] }).textContent)
+      .toBe(en['overview.filter.account.all'])
+  })
+
+  it('账号表行选中与下拉互通：行点击选中后「账号」按钮文案变为该账号昵称', async () => {
+    mockOverview(OVERVIEW_RESPONSE)
+    render(<OverviewHarness />)
+    await waitFor(() => expect(screen.getByText('甲')).not.toBeNull())
+    fireEvent.click(screen.getByRole('row', { name: t('overview.row.selectAria', { name: '甲' }) }))
+    expect(screen.getByRole('button', { name: en['overview.filter.account'] }).textContent).toBe('甲')
   })
 
   it('空账号响应呈「没有符合条件的账号」，不渲染表格', async () => {

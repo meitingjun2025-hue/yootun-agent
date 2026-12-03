@@ -250,7 +250,7 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
                 localeTag={localeTag}
                 filters={ui.overviewFilters}
                 onFiltersChange={setOverviewFilters}
-                accountsKey={accountsSnap.accounts.map(row => row.accountId).join(',')}
+                accounts={accountsSnap.accounts}
               />
             )}
             {ui.tab === 'rewrite' && <RewritePage t={t} />}

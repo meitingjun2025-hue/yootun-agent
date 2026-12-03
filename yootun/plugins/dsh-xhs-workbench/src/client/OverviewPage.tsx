@@ -1,6 +1,6 @@
 /**
  * 账号总览页（多账号数据汇总，xhs-accounts-overview §2.7；对照视频号
- * OverviewPage 裁剪）：筛选条（时间窗含自定义起止 / 排序）→ 汇总 KPI 6 卡
+ * OverviewPage 裁剪）：筛选条（账号 / 时间窗含自定义起止 / 排序）→ 汇总 KPI 6 卡
  * （空态「未采集数据」）→ 趋势图「观看 / 粉丝」切换（随筛选的时间窗与账号
  * 变化，默认观看；两条序列共用同一套槽位并按筛选窗口出图：≥ 7 天逐日一行、
  * < 7 天固定 7 槽靠右（左侧空位），粉丝 trendDaily、观看 viewDaily 同一日轴；
@@ -24,6 +24,7 @@ import {
 // 与 api.ts 同一 kit 叶子路径：HostActionError 须与 hostAction 抛出的类同源，instanceof 才成立。
 import { HostActionError } from '@yootun/dsh-client-ui-kit/src/host-action.ts'
 import { hostAction } from './api.ts'
+import type { AccountRow } from './accounts-machine.ts'
 import {
   COVERED_REASON_KEYS, formatCount, formatDelta, reasonText,
   type Translate,
@@ -65,8 +66,8 @@ export interface OverviewPageProps {
   localeTag: string
   filters: OverviewFilters
   onFiltersChange: (filters: OverviewFilters) => void
-  /** 账号集合签名（账号 id 串接；增删账号即变化，变化清空筛选缓存）。 */
-  accountsKey: string
+  /** 账号列表（accounts.list 投影；供筛选下拉项与账号 chip 昵称，Host 已剔除远端墓碑行）。 */
+  accounts: AccountRow[]
 }
 
 /** 缓存条目上限（超出按插入顺序淘汰）。 */
@@ -162,8 +163,9 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
   const cacheRef = useRef(new Map<string, XhsAccountsOverviewData>())
   /** 账号集合签名：新增 / 删除账号即视为缓存失效（与 wx OverviewPage 同构）。 */
   const accountsKeyRef = useRef('')
-  if (accountsKeyRef.current !== props.accountsKey) {
-    accountsKeyRef.current = props.accountsKey
+  const accountsKey = props.accounts.map(row => row.accountId).join(',')
+  if (accountsKeyRef.current !== accountsKey) {
+    accountsKeyRef.current = accountsKey
     cacheRef.current.clear()
   }
 
@@ -373,7 +375,7 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
   // chips：时间窗恒显示；账号 / 排序按偏离缺省显示。
   const chips: FilterChip[] = []
   if (filters.accountId !== '') {
-    const picked = data?.rows.find(row => row.account_id === filters.accountId)
+    const picked = props.accounts.find(row => row.accountId === filters.accountId)
     chips.push({
       id: 'account',
       label: t('overview.chip.account', { value: picked?.nickname ?? filters.accountId }),
@@ -401,6 +403,11 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
     { id: 'last_7d', label: t('overview.window.last_7d') },
     { id: 'last_30d', label: t('overview.window.last_30d') },
     { id: 'custom', label: t('overview.window.custom') },
+  ]
+  const accountLabel = t('overview.filter.account')
+  const accountItems = [
+    { id: '', label: t('overview.filter.account.all') },
+    ...props.accounts.map(row => ({ id: row.accountId, label: row.nickname ?? row.accountId })),
   ]
   const sortLabel = t('overview.filter.sort')
   const sortItems = (['imp', 'view', 'like', 'net_fans', 'followers', 'works'] as const).map(id => ({
@@ -439,6 +446,16 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
         chips={chips}
         onClearAll={() => { props.onFiltersChange({ ...DEFAULT_OVERVIEW_FILTERS }) }}
       >
+        <FilterMenu
+          label={accountLabel}
+          visibleLabel={accountLabel}
+          currentLabel={filters.accountId === ''
+            ? t('overview.filter.account.all')
+            : props.accounts.find(row => row.accountId === filters.accountId)?.nickname ?? filters.accountId}
+          items={accountItems}
+          selectedId={filters.accountId}
+          onSelect={selectAccountFromRow}
+        />
         <FilterMenu
           label={t('overview.filter.window')}
           visibleLabel={t('overview.filter.window')}
