@@ -2043,16 +2043,24 @@ button.hbSoftAction {
   outline-offset: 2px;
 }
 
-/* 封面列：54×72（3:4）缩略图，与视频号作品封面同尺寸；列宽 = 缩略图 + 左右
-   10px padding，缩略图占满内容框，旁边不留空白。 */
-.colCover {
-  width: 54px;
-  min-width: 54px;
+/* 封面列：48×64（3:4）缩略图顶满整格。单元格无内边距，列宽 = 缩略图宽度，
+   图与「封面」表头齐表格左缘，图右缘紧贴标题列；行高由缩略图决定。 */
+.workTable .colCover {
+  width: 48px;
+  min-width: 48px;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.workTable td.colCover {
+  padding-top: 0;
+  padding-bottom: 0;
 }
 
 .colCover .cover {
-  width: 54px;
-  height: 72px;
+  display: flex;
+  width: 48px;
+  height: 64px;
 }
 
 .sortText {
