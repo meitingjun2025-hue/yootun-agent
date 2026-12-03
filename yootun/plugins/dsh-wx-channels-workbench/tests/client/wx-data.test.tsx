@@ -78,7 +78,7 @@ const locale = {
 
 const OK = { status: 'ok' }
 
-/** 上海最近 N 个已完成日（测试夹具；与 works-format.recentDays 同口径）。 */
+/** 上海语义日：count 为距昨日的天数（1 = 昨日，与 works-format.recentDays 同口径；0 = 当日）。 */
 function recentDaysForTest(count = 1): string {
   const shifted = new Date(Date.now() + 8 * 3600 * 1000)
   shifted.setUTCDate(shifted.getUTCDate() - count)
@@ -1885,9 +1885,10 @@ describe('账号总览页（多账号汇总：筛选器 / 10 卡 / 账号表现�
     fireEvent.change(inputs[0] as HTMLInputElement, { target: { value: '' } })
     expect(calls.filter(call => call.action === 'overview.accounts').length).toBe(countAtCustom)
     expect((inputs[0] as HTMLInputElement).value).toBe('')
-    // 起始晚于截止：截止跟随（同一次 change 只发一次请求）。
-    fireEvent.change(inputs[0] as HTMLInputElement, { target: { value: '2026-12-01' } })
-    expect((inputs[1] as HTMLInputElement).value).toBe('2026-12-01')
+    // 起始晚于截止：截止跟随（同一次 change 只发一次请求）。起始取昨日之后一日，不写死日期。
+    const dayAfterYesterday = recentDaysForTest(0)
+    fireEvent.change(inputs[0] as HTMLInputElement, { target: { value: dayAfterYesterday } })
+    expect((inputs[1] as HTMLInputElement).value).toBe(dayAfterYesterday)
     expect(calls.filter(call => call.action === 'overview.accounts').length).toBe(countAtCustom + 1)
   })
 
