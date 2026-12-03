@@ -104,14 +104,14 @@ describe('LineTrendChart 空位行与 y 轴整数刻度', () => {
     for (const tick of ticks) expect(tick).toMatch(/^-?[\d,]+$/u)
   })
 
-  it('多点小跨度：5 档整数等步覆盖数据（1490–1500 → 步长 5）', () => {
+  it('多点：纵轴范围取数据最小值–最大值（折线占满绘图区），5 档等步', () => {
     const rows: LineRow[] = [
       { day: '2026-11-28', value: 1490 },
       { day: '2026-11-29', value: null },
-      { day: '2026-11-30', value: 1500 },
+      { day: '2026-11-30', value: 1510 },
     ]
     const { container } = render(<LineTrendChart rows={rows} seriesLabel='Fans' localeTag='en' emptyText='empty' singleHint='hint' />)
-    // 万级以下轴标签沿用 kit 原口径（无分组整数），关键约束是整数、等步、5 档。
+    // 万级以下轴标签沿用 kit 原口径（无分组整数）。
     expect(tickTexts(container)).toEqual(['1490', '1495', '1500', '1505', '1510'])
   })
 
@@ -122,7 +122,7 @@ describe('LineTrendChart 空位行与 y 轴整数刻度', () => {
       { day: '2026-11-30', value: 50_000 },
     ]
     const { container } = render(<LineTrendChart rows={rows} seriesLabel='Views' localeTag='en' emptyText='empty' singleHint='hint' />)
-    expect(tickTexts(container)).toContain('20K')
+    expect(tickTexts(container)).toEqual(['0', '12.5K', '25K', '37.5K', '50K'])
   })
 
   it('大数值小跨度：紧凑标签区分不了相邻刻度时全部改用完整数字，标签列随宽度加宽（单点 142,939）', () => {
@@ -146,37 +146,41 @@ describe('LineTrendChart 空位行与 y 轴整数刻度', () => {
     expect(tickTexts(container)).toEqual(['142,900', '142,910', '142,920', '142,930', '142,940'])
   })
 
-  it('紧凑标签与刻度不精确对应（10,500 折成 1.1万）时改用完整数字', () => {
+  it('紧凑标签区分不了相邻刻度（zh 的 10,000 与 10,300 都折成 1万）时改用完整数字', () => {
     const rows: LineRow[] = [
       { day: '2026-11-28', value: 9400 },
       { day: '2026-11-29', value: null },
       { day: '2026-11-30', value: 10_600 },
     ]
     const zh = render(<LineTrendChart rows={rows} seriesLabel='Fans' localeTag='zh-CN' emptyText='empty' singleHint='hint' />)
-    expect(tickTexts(zh.container)).toEqual(['9,000', '9,500', '10,000', '10,500', '11,000'])
-    // en 的 K 档保留 1 位小数即可精确对应（10.5K），照旧用紧凑写法。
+    expect(tickTexts(zh.container)).toEqual(['9,400', '9,700', '10,000', '10,300', '10,600'])
+    // en 的 K 档保留 1 位小数即可区分相邻刻度，照旧用紧凑写法。
     const en = render(<LineTrendChart rows={rows} seriesLabel='Fans' localeTag='en' emptyText='empty' singleHint='hint' />)
-    expect(tickTexts(en.container)).toEqual(['9000', '9500', '10K', '10.5K', '11K'])
+    expect(tickTexts(en.container)).toEqual(['9400', '9700', '10K', '10.3K', '10.6K'])
   })
 
-  it('常规场景标签列宽不变：紧凑标签可精确区分时刻度与列宽照旧（0–2万，zh）', () => {
+  it('常规场景标签列宽不变：紧凑标签可精确区分时刻度与列宽照旧（0–10,900，zh）', () => {
     const rows: LineRow[] = [
       { day: '2026-11-28', value: 0 },
       { day: '2026-11-29', value: null },
       { day: '2026-11-30', value: 10_900 },
     ]
     const { container } = render(<LineTrendChart rows={rows} seriesLabel='Views' localeTag='zh-CN' emptyText='empty' singleHint='hint' />)
-    expect(tickTexts(container)).toEqual(['0', '5000', '1万', '1.5万', '2万'])
+    expect(tickTexts(container)).toEqual(['0', '2725', '5450', '8175', '1.1万'])
     expect(container.querySelector('svg line')?.getAttribute('x1')).toBe('46')
   })
 
-  it('多点下界不对齐步长：4 步盖不住上界时步长升档（50–8050 → 5000，范围 0–20000），最小值点不落到横轴以下', () => {
+  it('多点纵轴贴合数据：最小值点落在最底档、最大值点落在最顶档（50–8050）', () => {
     const rows: LineRow[] = [
       { day: '2026-11-28', value: 50 },
       { day: '2026-11-29', value: 8050 },
     ]
     const { container } = render(<LineTrendChart rows={rows} seriesLabel='Views' localeTag='en' emptyText='empty' singleHint='hint' />)
-    expect(tickTexts(container)).toEqual(['0', '5000', '10K', '15K', '20K'])
+    expect(tickTexts(container)).toEqual(['50', '2050', '4050', '6050', '8050'])
+    const { top, bottom } = tickRange(container)
+    const dotYs = Array.from(container.querySelectorAll('svg circle')).map(node => Number(node.getAttribute('cy'))).sort((a, b) => a - b)
+    expect(dotYs[0]).toBeCloseTo(top, 1)
+    expect(dotYs[1]).toBeCloseTo(bottom, 1)
   })
 
   it.each([

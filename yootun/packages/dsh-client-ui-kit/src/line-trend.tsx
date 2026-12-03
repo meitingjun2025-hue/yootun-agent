@@ -71,34 +71,17 @@ function axisPadLeft(labels: readonly string[]): number {
 }
 
 /**
- * 1/2/5×10^k 序列中不小于 `value` 的最小步长（`value ≥ 1`，结果为整数）。
+ * y 轴 5 档等步范围。数据有起伏时下界 = 数据最小值、上界 = 数据最大值；全部值
+ * 相等（单点 / 持平）时以值居中取 5 档整数（步长 1），非负数据的下界不越过 0。
+ * @param rawMin - 有效点的最小值。
+ * @param rawMax - 有效点的最大值。
+ * @returns 下界、上界与相邻两档之差。
  */
-function niceStepAtLeast(value: number): number {
-  const magnitude = 10 ** Math.floor(Math.log10(value))
-  const residual = value / magnitude
-  return residual <= 1 ? magnitude : residual <= 2 ? 2 * magnitude : residual <= 5 ? 5 * magnitude : 10 * magnitude
-}
-
-/**
- * y 轴 5 档整数刻度（nice 步长）。步长取数据跨度 1/4 所在的 1/2/5×10^k 档（最小
- * 1）；下界是不大于数据最小值的步长整数倍，上界 = 下界 + 4 步；4 步盖不住数据
- * 上界时步长升一档重算下界，上界与下界始终同时覆盖全部数据。全部值相等（单点/
- * 平台）时以值居中 ±2 步，非负数据下界不越过 0。5 档恒为整数、严格等步、互不
- * 重复。
- */
-function niceScale(rawMin: number, rawMax: number): { min: number; max: number; step: number } {
-  let step = niceStepAtLeast(Math.max((rawMax - rawMin) / 4, 1))
-  if (rawMin === rawMax) {
-    const center = Math.round(rawMin)
-    const min = rawMin >= 0 ? Math.max(center - 2 * step, 0) : center - 2 * step
-    return { min, max: min + 4 * step, step }
-  }
-  let min = Math.floor(rawMin / step) * step
-  while (min + 4 * step < rawMax) {
-    step = niceStepAtLeast(step + 1)
-    min = Math.floor(rawMin / step) * step
-  }
-  return { min, max: min + 4 * step, step }
+function valueScale(rawMin: number, rawMax: number): { min: number; max: number; step: number } {
+  if (rawMin !== rawMax) return { min: rawMin, max: rawMax, step: (rawMax - rawMin) / 4 }
+  const center = Math.round(rawMin)
+  const min = rawMin >= 0 ? Math.max(center - 2, 0) : center - 2
+  return { min, max: min + 4, step: 1 }
 }
 
 /** 折线窗口函数的入参日点：day 为 `YYYY-MM-DD`，value 缺失（null）断线。 */
@@ -116,7 +99,7 @@ export interface LineRow {
 }
 
 /**
- * 单系列折线趋势：真实 y 轴 5 档整数刻度（nice 等步）、x 轴自然日（MM-DD）；
+ * 单系列折线趋势：真实 y 轴 5 档等步刻度（单点 / 持平为整数刻度）、x 轴自然日（MM-DD）；
  * 缺失日不画点；相邻有效日间隔 >1 天以虚线相连（缺口显式可见，不补零）；
  * 每个日期列是可聚焦的透明热区，focus/hover 弹出数值 tooltip。`emptySlot`
  * 行只占横轴位：无点、无热区、无 x 轴标签，折线在此断开（短窗口靠右对齐
@@ -157,7 +140,7 @@ export function LineTrendChart(props: {
   const valid = rows.filter(row => row.emptySlot !== true && row.value !== null) as { day: string; value: number }[]
   const scale = valid.length === 0
     ? null
-    : niceScale(Math.min(...valid.map(row => row.value)), Math.max(...valid.map(row => row.value)))
+    : valueScale(Math.min(...valid.map(row => row.value)), Math.max(...valid.map(row => row.value)))
   const yLabels = scale === null
     ? []
     : axisLabels(Array.from({ length: 5 }, (_, index) => scale.min + scale.step * index), props.localeTag)
