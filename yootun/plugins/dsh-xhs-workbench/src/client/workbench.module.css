@@ -571,6 +571,14 @@
   color: var(--dsw-alias-state-error-primary);
 }
 
+/* 抽屉内错误提示行（HotboardPage 的笔记/运行详情抽屉）：错误色文字，无独立
+   背景块（口径同 .hbNotice 的文字行形态）。 */
+.hbError {
+  margin: 0;
+  font-size: 13px;
+  color: var(--dsw-alias-state-error-primary);
+}
+
 .hbKpis {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1488,6 +1496,39 @@ button.hbSoftAction {
   font-size: 12px;
   line-height: 18px;
   color: var(--dsw-alias-label-secondary);
+}
+
+/* 侧栏通知条（成功/警告/错误可关闭，AccountSidebar）：状态色 10% 背景 + 40%
+   边框，error/warn 另有状态色文字；padding 收窄（8px 12px）适配 280px 侧栏，
+   字号 13px 与 .hbNotice 一致。 */
+.accountsNoticeOk,
+.accountsNoticeWarn,
+.accountsNoticeError {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--dsw-radius-r8, 8px);
+  font-size: 13px;
+}
+
+.accountsNoticeOk {
+  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-success-primary) 40%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 10%, transparent);
+}
+
+.accountsNoticeWarn {
+  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 40%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 10%, transparent);
+  color: var(--dsw-alias-state-warn-primary);
+}
+
+.accountsNoticeError {
+  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 40%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent);
+  color: var(--dsw-alias-state-error-primary);
 }
 
 .accountList {
