@@ -31,6 +31,17 @@ function formatCompact(value: number, localeTag: string): string {
   return formatter.format(value)
 }
 
+const FRACTION_FORMATS = new Map<string, Intl.NumberFormat>()
+/** 分组数字，最多保留 1 位小数（刻度为整数时即分组整数）。 */
+function formatFraction1(value: number, localeTag: string): string {
+  let formatter = FRACTION_FORMATS.get(localeTag)
+  if (formatter === undefined) {
+    formatter = new Intl.NumberFormat(localeTag, { maximumFractionDigits: 1 })
+    FRACTION_FORMATS.set(localeTag, formatter)
+  }
+  return formatter.format(value)
+}
+
 /**
  * y 轴刻度标签。万级以下的刻度：跨度小于 10 用分组整数，否则用无分组整数；
  * 万级及以上用 locale compact，且仅当每个紧凑标签都精确对应其刻度（刻度两侧
@@ -43,7 +54,7 @@ function axisLabels(ticks: readonly number[], localeTag: string): string[] {
   const span = (ticks[ticks.length - 1] as number) - (ticks[0] as number)
   const label = (value: number): string => {
     if (Math.abs(value) >= 10_000) return formatCompact(value, localeTag)
-    return span < 10 ? new Intl.NumberFormat(localeTag, { maximumFractionDigits: 1 }).format(value) : String(Math.round(value))
+    return span < 10 ? formatFraction1(value, localeTag) : String(Math.round(value))
   }
   const halfStep = span / (ticks.length - 1) / 2
   const exact = ticks.every(tick => Math.abs(tick) < 10_000
@@ -52,8 +63,8 @@ function axisLabels(ticks: readonly number[], localeTag: string): string[] {
 }
 
 /**
- * y 轴标签列宽（px）：12px 轴字号下数字与字母约 7px、小数点与千分位约 4px、
- * 万/亿约 12px，外加与绘图区的间距；不小于常规列宽 46。
+ * y 轴标签列宽（px）：12px 轴字号下数字与字母按 8px、小数点与千分位按 4px、
+ * 万/亿按 12px 估算（不小于实际渲染宽度），外加与绘图区的间距；不小于常规列宽 46。
  * @param labels - 本图全部 y 轴标签。
  * @returns 绘图区左侧留白宽度。
  */
@@ -63,7 +74,7 @@ function axisPadLeft(labels: readonly string[]): number {
     let width = 0
     for (const char of label) {
       const code = char.codePointAt(0) ?? 0
-      width += char === '.' || char === ',' ? 4 : code >= 0x4e00 && code <= 0x9fff ? 12 : 7
+      width += char === '.' || char === ',' ? 4 : code >= 0x4e00 && code <= 0x9fff ? 12 : 8
     }
     widest = Math.max(widest, width)
   }
@@ -173,11 +184,12 @@ export function LineTrendChart(props: {
     }
   }, [activeIndex, container, rowCount])
 
-  if (valid.length === 0) {
+  // scale 仅在没有有效点时为 null。
+  if (scale === null) {
     return <p className={css.chartEmpty}>{props.emptyText}</p>
   }
   const single = valid.length === 1
-  const { min: yMin, max: yMax, step: yStep } = scale as { min: number; max: number; step: number }
+  const { min: yMin, max: yMax, step: yStep } = scale
   const yAt = (value: number): number => padTop + plotHeight - ((value - yMin) / (yMax - yMin)) * plotHeight
   const ticks = Array.from({ length: 5 }, (_, index) => yMin + yStep * index)
 

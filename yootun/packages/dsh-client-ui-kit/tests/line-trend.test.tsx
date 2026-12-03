@@ -131,9 +131,30 @@ describe('LineTrendChart 空位行与 y 轴整数刻度', () => {
     )
     const ticks = [...container.querySelectorAll('svg text')].filter(node => !(node.textContent ?? '').includes('-'))
     expect(ticks.map(node => node.textContent)).toEqual(['142,937', '142,938', '142,939', '142,940', '142,941'])
-    // 7 字符标签：列宽 46 + 6 = 52，标签右端锚在 52 - 8 = 44，左端不再被 SVG 裁切。
-    expect(Number(ticks[0]?.getAttribute('x'))).toBe(44)
-    expect(container.querySelector('svg line')?.getAttribute('x1')).toBe('52')
+    // 7 字符标签：列宽 6 × 8 + 4 + 6 = 58，标签右端锚在 58 - 8 = 50，左端不被 SVG 裁切。
+    expect(Number(ticks[0]?.getAttribute('x'))).toBe(50)
+    expect(container.querySelector('svg line')?.getAttribute('x1')).toBe('58')
+  })
+
+  it('长标签列宽：9 位整数标签（123,456,787）列宽 86，左端留有余量', () => {
+    const { container } = render(
+      <LineTrendChart rows={[{ day: '2026-11-30', value: 123_456_789 }]} seriesLabel='Views' localeTag='en' emptyText='empty' singleHint='hint' />,
+    )
+    const ticks = [...container.querySelectorAll('svg g > text')].map(node => node.textContent)
+    expect(ticks).toEqual(['123,456,787', '123,456,788', '123,456,789', '123,456,790', '123,456,791'])
+    // 9 位数字 + 2 个千分位：9 × 8 + 2 × 4 + 6 = 86。
+    expect(container.querySelector('svg line')?.getAttribute('x1')).toBe('86')
+  })
+
+  it('单点负值与非整数：以取整后的值居中取 5 档整数（-3 → -5..-1；1047.5 → 1046..1050）', () => {
+    const negative = render(
+      <LineTrendChart rows={[{ day: '2026-11-30', value: -3 }]} seriesLabel='Net fans' localeTag='en' emptyText='empty' singleHint='hint' />,
+    )
+    expect([...negative.container.querySelectorAll('svg g > text')].map(node => node.textContent)).toEqual(['-5', '-4', '-3', '-2', '-1'])
+    const fraction = render(
+      <LineTrendChart rows={[{ day: '2026-11-30', value: 1047.5 }]} seriesLabel='Fans' localeTag='en' emptyText='empty' singleHint='hint' />,
+    )
+    expect(tickTexts(fraction.container)).toEqual(['1,046', '1,047', '1,048', '1,049', '1,050'])
   })
 
   it('大数值中跨度（多日粉丝）：5 档紧凑标签全折成同一值时改用完整数字（142,900–142,940）', () => {
@@ -190,6 +211,8 @@ describe('LineTrendChart 空位行与 y 轴整数刻度', () => {
     [-39, 4],
     [1048, 1048],
     [0, 0],
+    [-3, -3],
+    [1047.5, 1047.5],
   ])('数据点全部落在 y 轴刻度范围内（%j–%j）', (low, high) => {
     const rows: LineRow[] = [
       { day: '2026-11-28', value: low },
