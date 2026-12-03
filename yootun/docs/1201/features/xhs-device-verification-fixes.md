@@ -1,6 +1,6 @@
 # xhs-真机验证修复轮 实施单
 
-状态：前两轮已合入 `main`；第三轮开发完成（本地提交，未 push） ｜ 创建：2026-12-01 ｜ 流程依据：[cross-repo-sync.md](../cross-repo-sync.md)
+状态：三轮代码均已合入 `main`（第三轮 2026-12-03）；待真机验证与发版 ｜ 创建：2026-12-01 ｜ 流程依据：[cross-repo-sync.md](../cross-repo-sync.md)
 
 ## 1. 范围
 
@@ -78,8 +78,8 @@ tools.dofe.ai `dev`：新增源工具 `xhs_operation_account_remove` 与 Workben
 
 | 仓 | 分支 | 提交内容 |
 |---|---|---|
-| tools.dofe.ai | `dev`（本地提交，未 push） | 远端删除服务层 / 工具 / 门面 / 登记（feat）、用例与计数同步（test）、契约文档（docs）、幂等键时间戳尾段修复（fix）、键模板与跨面收据用例（test） |
-| yootun-agent | `main`（本地提交，未 push） | 采集入口对齐（refactor + test）、视频号终态提示行（feat）、趋势按窗口裁剪（fix）、测试盲区补充（test）、删除账号两步流程（feat + test）、本机清理未干净短路（fix）、本文 |
+| tools.dofe.ai | `dev`（已合入） | 远端删除服务层 / 工具 / 门面 / 登记（feat）、用例与计数同步（test）、契约文档（docs）、幂等键时间戳尾段修复（fix）、键模板与跨面收据用例（test） |
+| yootun-agent | `main`（已合入） | 采集入口对齐（refactor + test）、视频号终态提示行（feat）、趋势按窗口裁剪（fix）、测试盲区补充（test）、删除账号两步流程（feat + test）、本机清理未干净短路（fix）、本文 |
 
 ### 6.5 验收
 
@@ -127,14 +127,16 @@ tools.dofe.ai `dev`：`workbench_xhs_accounts_overview` 的 summary 新增 `fans
 
 | 仓 | 分支 | 提交内容 |
 |---|---|---|
-| tools.dofe.ai | `dev`（本地提交，未 push） | fansLatest 服务实现（feat）、用例与审查补充的 null 合计 / 未来日行排除用例（test）、契约文档（docs） |
-| yootun-agent | `main`（本地提交，未 push） | 无头探测（fix）、通知条样式与样式引用守卫（fix）、列名（feat）、趋势槽位与刻度（feat + fix ×4）、fansLatest 回退（feat + fix）、视频号用例相对日期（test）、本文（docs） |
+| tools.dofe.ai | `dev`（2026-12-03 合入 origin 与 upstream） | fansLatest 服务实现（feat）、用例与审查补充的 null 合计 / 未来日行排除用例（test）、契约文档（docs） |
+| yootun-agent | `main`（2026-12-03 合入 origin） | 无头探测（fix）、通知条样式与样式引用守卫（fix）、列名（feat）、趋势槽位与刻度（feat + fix ×4）、fansLatest 回退（feat + fix）、视频号用例相对日期（test）、本文（docs） |
 
 ### 7.5 验收
 
 - [x] tools：`tests/xhs_operation/test_collect_overview.py` + `tests/yootun/test_workbench_xhs.py` 66 过；改动文件 ruff 0 问题；目录快照 `--scope yootun --check` 通过
 - [x] yootun-agent：kit 121 过；小红书 170 过；抖音 178 过；视频号 123 过；四包测试类型门、kit 与三插件 build、`pnpm run lint`、`pnpm run test:docs` 通过
 - [x] 本地 web 实例截图 15 张（明暗双主题）：通知条；近 7 天 / 近 30 天观看趋势；近 7 天粉丝趋势；昨日 KPI「最新至」脚注与粉丝趋势空态；自定义单日 / 三日窗口。单点位于最右槽（热区 `left` 98.7%），单点刻度 10,898–10,902 全整数；全部场景无标签裁切、数据点均在网格范围内；横向溢出 0、console error 0
+- [x] 合入：tools `dev` 推送 origin 与 upstream，yootun-agent `main` rebase 后推送 origin（推送前完整 `pnpm run doc-sync` 43 过、pre-push 类型检查 5 过）
+- [ ] 真机：打包验证无头探测、昨日趋势点靠右与粉丝「最新至」、「数据覆盖」、通知条；发版前先部署 tools
 - [x] 独立 review（只读）结论「修复后可合入」，无 P0；P1 为本文缺第三轮记录（已补）；P2 五条全部修复——粉丝趋势滞后文案的回退判定、刻度格式器缓存、长标签列宽估算、类型断言、注释里的过程叙述；另补短窗口 2–6 天与 30 天补位、单点负值与非整数、槽位兜底分支三类盲区用例
 
 已知项：
