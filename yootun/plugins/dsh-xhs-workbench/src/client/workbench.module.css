@@ -1997,12 +1997,12 @@ button.hbSoftAction {
   background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-secondary);
   font-weight: 500;
-  border-bottom: 1px solid var(--dsw-alias-border-strong);
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
 }
 
 .workTable td {
   padding: 8px 10px;
-  border-bottom: 1px solid var(--dsw-alias-border);
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
   color: var(--dsw-alias-label-primary);
   font-variant-numeric: tabular-nums;
   vertical-align: middle;
@@ -2013,11 +2013,11 @@ button.hbSoftAction {
 }
 
 .workTable tbody tr:hover {
-  background: var(--dsw-alias-bg-inset);
+  background: var(--dsw-alias-bg-multi-select);
 }
 
 .workTable tbody tr:focus-visible {
-  outline: 2px solid var(--dsw-alias-border-strong);
+  outline: 2px solid var(--dsw-alias-border-selected);
   outline-offset: -2px;
 }
 
@@ -2039,12 +2039,12 @@ button.hbSoftAction {
 }
 
 .sortButton:focus-visible {
-  outline: 2px solid var(--dsw-alias-border-strong);
+  outline: 2px solid var(--dsw-alias-border-selected);
   outline-offset: 2px;
 }
 
-/* 封面列：48×64（3:4）缩略图顶满整格。单元格无内边距，列宽 = 缩略图宽度，
-   图与「封面」表头齐表格左缘，图右缘紧贴标题列；行高由缩略图决定。 */
+/* 封面列：48×48 方形缩略图，左右撑满列宽。单元格左右无内边距，列宽 = 缩略图宽度，
+   图与「封面」表头齐表格左缘，图右缘紧贴标题列；上下内边距与其余列一致。 */
 .workTable .colCover {
   width: 48px;
   min-width: 48px;
@@ -2052,15 +2052,10 @@ button.hbSoftAction {
   padding-right: 0;
 }
 
-.workTable td.colCover {
-  padding-top: 0;
-  padding-bottom: 0;
-}
-
 .colCover .cover {
   display: flex;
   width: 48px;
-  height: 64px;
+  height: 48px;
 }
 
 .sortText {
@@ -2146,7 +2141,7 @@ button.hbSoftAction {
   overflow: hidden;
   flex-shrink: 0;
   border-radius: var(--dsw-radius-r8, 8px);
-  background: var(--dsw-alias-bg-inset);
+  background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-tertiary);
   font-size: 12px;
 }
@@ -2190,7 +2185,7 @@ button.hbSoftAction {
 }
 
 .workLink:focus-visible {
-  outline: 2px solid var(--dsw-alias-border-strong);
+  outline: 2px solid var(--dsw-alias-border-selected);
   outline-offset: 2px;
 }
 
