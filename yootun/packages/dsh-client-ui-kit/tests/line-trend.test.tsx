@@ -54,6 +54,13 @@ describe('LineTrendChart 空位行与 y 轴整数刻度', () => {
     Array.from(container.querySelectorAll('svg text'))
       .map(node => node.textContent ?? '')
       .filter(text => !text.includes('-'))
+  /** 水平网格线的 y 范围：首条 = 顶刻度位，末条 = 底刻度位（与横轴重合）。 */
+  const tickRange = (container: HTMLElement): { top: number; bottom: number } => {
+    const ys = Array.from(container.querySelectorAll('svg line'))
+      .filter(node => node.getAttribute('x1') !== node.getAttribute('x2'))
+      .map(node => Number(node.getAttribute('y1')))
+    return { top: Math.min(...ys), bottom: Math.max(...ys) }
+  }
 
   it('emptySlot 行只占横轴位：无点、无热区、无 x 轴标签；有效行照常渲染', () => {
     const rows: LineRow[] = [
@@ -116,6 +123,37 @@ describe('LineTrendChart 空位行与 y 轴整数刻度', () => {
     ]
     const { container } = render(<LineTrendChart rows={rows} seriesLabel='Views' localeTag='en' emptyText='empty' singleHint='hint' />)
     expect(tickTexts(container)).toContain('20K')
+  })
+
+  it('多点下界不对齐步长：4 步盖不住上界时步长升档（50–8050 → 5000，范围 0–20000），最小值点不落到横轴以下', () => {
+    const rows: LineRow[] = [
+      { day: '2026-11-28', value: 50 },
+      { day: '2026-11-29', value: 8050 },
+    ]
+    const { container } = render(<LineTrendChart rows={rows} seriesLabel='Views' localeTag='en' emptyText='empty' singleHint='hint' />)
+    expect(tickTexts(container)).toEqual(['0', '5000', '10K', '15K', '20K'])
+  })
+
+  it.each([
+    [50, 8050],
+    [1900, 9900],
+    [1, 20_001],
+    [-39, 4],
+    [1048, 1048],
+    [0, 0],
+  ])('数据点全部落在 y 轴刻度范围内（%j–%j）', (low, high) => {
+    const rows: LineRow[] = [
+      { day: '2026-11-28', value: low },
+      { day: '2026-11-29', value: high },
+    ]
+    const { container } = render(<LineTrendChart rows={rows} seriesLabel='Views' localeTag='en' emptyText='empty' singleHint='hint' />)
+    const { top, bottom } = tickRange(container)
+    const dotYs = Array.from(container.querySelectorAll('svg circle')).map(node => Number(node.getAttribute('cy')))
+    expect(dotYs).toHaveLength(2)
+    for (const cy of dotYs) {
+      expect(cy).toBeGreaterThanOrEqual(top - 0.05)
+      expect(cy).toBeLessThanOrEqual(bottom + 0.05)
+    }
   })
 })
 

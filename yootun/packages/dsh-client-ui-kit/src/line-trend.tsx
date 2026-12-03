@@ -29,29 +29,34 @@ function axisLabel(value: number, span: number, localeTag: string): string {
 }
 
 /**
- * y 轴 5 档整数刻度（nice 步长）：步长按数据跨度的 1/4 上取整到 1/2/5×10^k
- * （最小 1）；下界向下取整到步长整数倍、上界 = 下界 + 4 步，盖不住数据上界时
- * 整体上移；全部值相等（单点/平台）时以值居中 ±2 步，非负数据下界不越过 0。
- * 5 档严格等步、恒为整数且互不重复——旧口径（跨度 v±1 五等分）在单点时会产生
- * x.5 小数档。
+ * 1/2/5×10^k 序列中不小于 `value` 的最小步长（`value ≥ 1`，结果为整数）。
+ */
+function niceStepAtLeast(value: number): number {
+  const magnitude = 10 ** Math.floor(Math.log10(value))
+  const residual = value / magnitude
+  return residual <= 1 ? magnitude : residual <= 2 ? 2 * magnitude : residual <= 5 ? 5 * magnitude : 10 * magnitude
+}
+
+/**
+ * y 轴 5 档整数刻度（nice 步长）。步长取数据跨度 1/4 所在的 1/2/5×10^k 档（最小
+ * 1）；下界是不大于数据最小值的步长整数倍，上界 = 下界 + 4 步；4 步盖不住数据
+ * 上界时步长升一档重算下界，上界与下界始终同时覆盖全部数据。全部值相等（单点/
+ * 平台）时以值居中 ±2 步，非负数据下界不越过 0。5 档恒为整数、严格等步、互不
+ * 重复。
  */
 function niceScale(rawMin: number, rawMax: number): { min: number; max: number; step: number } {
-  const ideal = Math.max((rawMax - rawMin) / 4, 1)
-  const magnitude = 10 ** Math.floor(Math.log10(ideal))
-  const residual = ideal / magnitude
-  const step = residual <= 1 ? magnitude : residual <= 2 ? 2 * magnitude : residual <= 5 ? 5 * magnitude : 10 * magnitude
+  let step = niceStepAtLeast(Math.max((rawMax - rawMin) / 4, 1))
   if (rawMin === rawMax) {
     const center = Math.round(rawMin)
     const min = rawMin >= 0 ? Math.max(center - 2 * step, 0) : center - 2 * step
     return { min, max: min + 4 * step, step }
   }
   let min = Math.floor(rawMin / step) * step
-  let max = min + 4 * step
-  while (max < rawMax) {
-    min += step
-    max += step
+  while (min + 4 * step < rawMax) {
+    step = niceStepAtLeast(step + 1)
+    min = Math.floor(rawMin / step) * step
   }
-  return { min, max, step }
+  return { min, max: min + 4 * step, step }
 }
 
 /** 折线窗口函数的入参日点：day 为 `YYYY-MM-DD`，value 缺失（null）断线。 */
