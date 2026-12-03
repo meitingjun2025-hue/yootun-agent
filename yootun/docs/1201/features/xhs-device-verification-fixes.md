@@ -120,7 +120,7 @@ tools.dofe.ai `dev`：`workbench_xhs_accounts_overview` 的 summary 新增 `fans
 |---|---|---|
 | tools.dofe.ai | `services/xhs_operation/collect_overview.py`、`tests/xhs_operation/test_collect_overview.py`、`tests/yootun/test_workbench_xhs.py`、`docs/1116/yootun-mcp.md` | fansLatest 服务实现、用例、契约文档 |
 | yootun-agent | `dsh-client-ui-kit` 的 `line-trend.tsx` 及测试 | 空位行、单点整数刻度、标签回退与列宽（抖音 / 视频号同用该组件，多点纵轴不变） |
-| yootun-agent | `dsh-xhs-workbench` 的 `session.ts`、`client/OverviewPage.tsx`、`client/schema.ts`、`client/locales.ts`、`client/workbench.module.css` 及测试 | 无头探测、槽位、fansLatest 回退、列名、通知条样式、css 引用守卫 |
+| yootun-agent | `dsh-xhs-workbench` 的 `session.ts`、`client/OverviewPage.tsx`、`client/schema.ts`、`client/locales.ts`、`client/workbench.module.css` 及测试 | 无头探测、槽位、fansLatest 回退、列名、通知条样式、css 引用守卫、作品表封面尺寸 |
 | yootun-agent | `dsh-wx-channels-workbench` 的 `tests/client/wx-data.test.tsx` | 用例相对日期 |
 
 ### 7.4 状态回填
@@ -128,7 +128,7 @@ tools.dofe.ai `dev`：`workbench_xhs_accounts_overview` 的 summary 新增 `fans
 | 仓 | 分支 | 提交内容 |
 |---|---|---|
 | tools.dofe.ai | `dev`（2026-12-03 合入 origin 与 upstream） | fansLatest 服务实现（feat）、用例与审查补充的 null 合计 / 未来日行排除用例（test）、契约文档（docs） |
-| yootun-agent | `main`（2026-12-03 合入 origin） | 无头探测（fix）、通知条样式与样式引用守卫（fix）、列名（feat）、趋势槽位与刻度（feat + fix ×4）、fansLatest 回退（feat + fix）、视频号用例相对日期（test）、本文（docs） |
+| yootun-agent | `main`（2026-12-03 合入 origin） | 无头探测（fix）、通知条样式与样式引用守卫（fix）、列名（feat）、趋势槽位与刻度（feat + fix ×4）、fansLatest 回退（feat + fix）、视频号用例相对日期（test）、作品表封面缩小（fix）、本文（docs） |
 
 ### 7.5 验收
 
@@ -147,3 +147,8 @@ tools.dofe.ai `dev`：`workbench_xhs_accounts_overview` 的 summary 新增 `fans
 - 视频号自有 `charts.tsx` 的大数值小跨度序列仍可能 5 档同为「14.3万」（既有，未纳入本轮）。
 - 客户端 fansLatest 回退依赖新服务端字段：先部署 tools 再发 app。
 - 无头探测的真实风控与页面表现只能在真机上复核（单测锁定到启动参数）；账号卡「检测」与采集前探测随下一轮真机验证确认。
+
+### 7.6 打包验证补充（2026-12-03）
+
+- 作品表封面缩小：封面列缩略图由 84×84 改为 54×72（3:4，与视频号作品封面同尺寸），列宽 74px，行高约 89px；详情弹层的封面尺寸不变。
+- [x] 本地 web 实例 1280 / 1900 两档宽度截图：封面 54×72、列宽 74px，与视频号作品封面实测尺寸一致。
