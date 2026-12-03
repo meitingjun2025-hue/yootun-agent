@@ -15,7 +15,7 @@ import { OverviewPage, DEFAULT_OVERVIEW_FILTERS, type OverviewFilters } from '..
 import { PortraitCards } from '../../src/client/PortraitCards.tsx'
 import { WorkbenchPage } from '../../src/client/WorkbenchPage.tsx'
 import { readAccountsOverview, readFansProfile } from '../../src/client/schema.ts'
-import { en, type XhsLocaleKey } from '../../src/client/locales.ts'
+import { en, zh, type XhsLocaleKey } from '../../src/client/locales.ts'
 
 const apiMock = vi.hoisted(() => ({
   hostAction: vi.fn(),
@@ -772,6 +772,19 @@ describe('OverviewPage（渲染与筛选）', () => {
     expect(screen.getByLabelText(t('portrait.sliceAria', { name: '美食', share: '90%' }))).not.toBeNull()
     expect(screen.queryByText('音乐')).toBeNull()
     expect(screen.queryByText('娱乐')).toBeNull()
+  })
+})
+
+describe('账号表现表列头（2026-12-03 真机反馈修复轮更名）', () => {
+  it('列头 zh「数据覆盖」/ en Data coverage，旧「可用度 / Availability」不再出现', async () => {
+    // 词条内容锁定（zh/en 成对改名；渲染侧 locale 走 en）。
+    expect(zh['overview.col.availability']).toBe('数据覆盖')
+    expect(en['overview.col.availability']).toBe('Data coverage')
+    mockOverview(OVERVIEW_RESPONSE)
+    render(<OverviewHarness />)
+    await waitFor(() => expect(screen.getByText(en['overview.section.metrics'])).not.toBeNull())
+    expect(screen.getByRole('columnheader', { name: en['overview.col.availability'] })).not.toBeNull()
+    expect(screen.queryByRole('columnheader', { name: 'Availability' })).toBeNull()
   })
 })
 
