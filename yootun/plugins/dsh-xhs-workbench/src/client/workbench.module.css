@@ -2043,18 +2043,16 @@ button.hbSoftAction {
   outline-offset: 2px;
 }
 
-/* 封面列：84px 最小内容宽（64px 缩略图 + 左右 10px padding）。auto 表格布局
-   会把 width:100% 的多余宽度分摊给所有列，列宽可能大于 84px——封面缩略图
-   随单元格填满剩余宽度（aspect-ratio 保持 1:1），不留缩略图旁的空白。 */
+/* 封面列：54×72（3:4）缩略图，与视频号作品封面同尺寸；列宽 = 缩略图 + 左右
+   10px padding，缩略图占满内容框，旁边不留空白。 */
 .colCover {
-  width: 84px;
-  min-width: 84px;
+  width: 54px;
+  min-width: 54px;
 }
 
 .colCover .cover {
-  width: 100%;
-  height: auto;
-  aspect-ratio: 1 / 1;
+  width: 54px;
+  height: 72px;
 }
 
 .sortText {
