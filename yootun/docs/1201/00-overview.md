@@ -6,7 +6,7 @@
 
 | 实施单 | 一句话 | 状态 |
 |---|---|---|
-| [xhs-device-verification-fixes.md](features/xhs-device-verification-fixes.md) | P3 小红书工作台与 IM 接入合入 main 后的首轮真机验证修复轮：顶层 tab 收缩裁剪、作品页工具行对齐视频号、封面填充列宽、桌面 profile bundles 升级传导（IM 404 根因）；另两项反馈为结论性答复（趋势快照未积累、采集侧移交）；第二轮（12-02）：作品页采集入口完全对齐视频号、删除账号两步流程（清业务表 + 墓碑 + 重新登录复位，tools 新增 `account_remove` 工具与门面）、总览趋势按筛选窗口裁剪（选昨日单点） | 开发完成（xhs 三项已本地提交；桌面传导 review 中） |
+| [xhs-device-verification-fixes.md](features/xhs-device-verification-fixes.md) | P3 小红书工作台与 IM 接入合入 main 后的首轮真机验证修复轮：顶层 tab 收缩裁剪、作品页工具行对齐视频号、封面填充列宽、桌面 profile bundles 升级传导（IM 404 根因）；另两项反馈为结论性答复（趋势快照未积累、采集侧移交）；第二轮（12-02）：作品页采集入口完全对齐视频号、删除账号两步流程（清业务表 + 墓碑 + 重新登录复位，tools 新增 `account_remove` 工具与门面）、总览趋势按筛选窗口裁剪（选昨日单点）；第三轮（12-03）：会话探测改无头、短窗口趋势点靠右与单点整数刻度、粉丝「最新至 {day}」回退（tools 新增 `summary.fansLatest`）、「可用度」改名「数据覆盖」、通知条样式 | 前两轮已合入 `main`；第三轮开发完成（本地提交未 push，独立 review 通过，待真机验证） |
 | [im-settings-ui.md](features/im-settings-ui.md) | IM 消息渠道设置页：真机列表不刷新修复（轮询器随 section 生命周期 + 主动刷新 + revision）、按平台重构（平台 tab / 设置卡 / 空态）、机器人常用配置（工作区 / 模型覆写与跟随 DSH 默认模型） | 开发中 |
 | [xhs-work-detail-ingest.md](features/xhs-work-detail-ingest.md) | 小红书作品详情采集：逐篇 `note/base`（KPI 累计值 + 粉丝占比 + 观看按天）、观看来源、观众画像；四张新表（含详情批次账本）、三个新工具、Host 两个新 action。承接真机反馈「趋势仅 1 个点」与「采集侧移交」 | 开发完成（tools 合入 `dev`、yootun-agent 合入 `main`；本地 e2e 通过；待部署与单 B 真机） |
 | [xhs-work-detail-ui.md](features/xhs-work-detail-ui.md) | 小红书作品详情弹层重做（单 B）：消费 `work.detail` / `work.viewTrend`，KPI 卡 + 近 7 天观看趋势 + 观看来源圆环 + 观众画像，结构对齐抖音 / 视频号 | 开发完成（已合入 main；独立 review 通过；截图矩阵与用户样式确认通过） |

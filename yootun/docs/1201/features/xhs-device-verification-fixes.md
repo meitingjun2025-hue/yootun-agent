@@ -1,6 +1,6 @@
 # xhs-真机验证修复轮 实施单
 
-状态：开发完成（本地提交，未 push） ｜ 创建：2026-12-01 ｜ 流程依据：[cross-repo-sync.md](../cross-repo-sync.md)
+状态：前两轮已合入 `main`；第三轮开发完成（本地提交，未 push） ｜ 创建：2026-12-01 ｜ 流程依据：[cross-repo-sync.md](../cross-repo-sync.md)
 
 ## 1. 范围
 
@@ -93,5 +93,55 @@ tools.dofe.ai `dev`：新增源工具 `xhs_operation_account_remove` 与 Workben
 - 视频号批量采集结束后，选中账号的表头回落显示上一次手动采集的终态（`collectRecord` 为 machine 记录语义重用；小红书为显式 `lastCollect` 槽，两侧不对称）。
 - 终态提示为进程内状态，应用重载后不显示（两插件既有口径）。
 - 墓碑账号不出现在账号列表（抖音口径）；重新登录复位后业务数据为空，需重新采集。
-- 单点趋势的 y 轴五档刻度显示同一数值（kit 折线图对单点的既有处理）。
+- 单点趋势的 y 轴五档刻度显示同一数值：第三轮已消除（见 7.1「趋势 y 轴标签」）。
 - 设备端 `account.removeRemote` 依赖新门面，发版顺序为先部署 tools 再发 app。
+
+## 7. 第三轮（2026-12-03 真机反馈）
+
+### 7.1 范围
+
+五项反馈，均为代码修复：
+
+- 会话探测改无头：`probeSession` 以无头方式复用账号持久 Profile，账号卡「检测」、采集前探测、登录后检测不再弹出浏览器窗口；扫码登录与发布流程保持有头。
+- 趋势短窗口靠右：时间窗不足 7 天（昨日 / 自定义 1–6 天）时固定 7 槽、窗口日靠右、左侧补空位（kit `LineTrendChart` 新增可选 `emptySlot` 行：无点、无热区、无 x 轴标签）；近 7 天 / 近 30 天逐日一行与纵轴范围（数据最小值–最大值）不变。纵轴仅在全部值相等（单点 / 持平）时取 5 档整数刻度。
+- 趋势 y 轴标签：万级及以上仅在紧凑标签能精确区分相邻刻度时使用 locale compact，否则 5 档改用分组完整数字；标签列宽按最长标签加宽。粉丝趋势 5 档同为「14.3万」、长标签首位被裁切两处问题随之消除，第 6 节已知项「单点趋势的 y 轴五档刻度显示同一数值」关闭。
+- 粉丝「最新至 {day}」回退：净增粉 / 粉丝总数两卡窗口值为 null 时显示 summary `fansLatest` 的值，并以 KPI 脚注小字标注「最新至 {day}」；粉丝趋势窗口内无点且 `fansLatest` 至少带一个非 null 值时，空态文案为「粉丝数据最新至 {day}」；旧服务端不返回该键时按 null 处理，显示与原先一致。
+- 「可用度」列更名「数据覆盖」（单元格口径不变：全有数据显示「完整」，部分为「有数据天数 / 应有天数 天」，全无显示「未采集」）。
+- 通知条样式：补回 `.accountsNoticeOk/Warn/Error`（13px、状态色文字、10% 背景 + 边框）与 `.hbError`；新增 `css-class-refs` 守卫，`src/client` 引用的每个 `css.<name>` 必须在样式表中有定义。
+- 附带：视频号 `wx-data.test.tsx`「自定义越界纠偏」用例硬编码起始日，自 2026-12-02 起必失败，改为相对日期。
+
+### 7.2 契约增量
+
+tools.dofe.ai `dev`：`workbench_xhs_accounts_overview` 的 summary 新增 `fansLatest`（对象或 null）。各账号取「day ≤ 窗口末日」的最新一行：`day` 为各账号最新日的最大值，`fansCount` / `netRiseFansCount` 为各账号该行非空值之和；无行的账号不参与，全部无行或账号集合为空时为 null。取行范围不限窗口起点，与 `followerTotalCount`（限窗口内；窗口内无值时回退账号记录的粉丝数）不同。工具计数与目录快照不变。
+
+### 7.3 影响面
+
+| 仓 | 位置 | 改动 |
+|---|---|---|
+| tools.dofe.ai | `services/xhs_operation/collect_overview.py`、`tests/xhs_operation/test_collect_overview.py`、`tests/yootun/test_workbench_xhs.py`、`docs/1116/yootun-mcp.md` | fansLatest 服务实现、用例、契约文档 |
+| yootun-agent | `dsh-client-ui-kit` 的 `line-trend.tsx` 及测试 | 空位行、单点整数刻度、标签回退与列宽（抖音 / 视频号同用该组件，多点纵轴不变） |
+| yootun-agent | `dsh-xhs-workbench` 的 `session.ts`、`client/OverviewPage.tsx`、`client/schema.ts`、`client/locales.ts`、`client/workbench.module.css` 及测试 | 无头探测、槽位、fansLatest 回退、列名、通知条样式、css 引用守卫 |
+| yootun-agent | `dsh-wx-channels-workbench` 的 `tests/client/wx-data.test.tsx` | 用例相对日期 |
+
+### 7.4 状态回填
+
+| 仓 | 分支 | 提交内容 |
+|---|---|---|
+| tools.dofe.ai | `dev`（本地提交，未 push） | fansLatest 服务实现（feat）、用例与审查补充的 null 合计 / 未来日行排除用例（test）、契约文档（docs） |
+| yootun-agent | `main`（本地提交，未 push） | 无头探测（fix）、通知条样式与样式引用守卫（fix）、列名（feat）、趋势槽位与刻度（feat + fix ×4）、fansLatest 回退（feat + fix）、视频号用例相对日期（test）、本文（docs） |
+
+### 7.5 验收
+
+- [x] tools：`tests/xhs_operation/test_collect_overview.py` + `tests/yootun/test_workbench_xhs.py` 66 过；改动文件 ruff 0 问题；目录快照 `--scope yootun --check` 通过
+- [x] yootun-agent：kit 121 过；小红书 170 过；抖音 178 过；视频号 123 过；四包测试类型门、kit 与三插件 build、`pnpm run lint`、`pnpm run test:docs` 通过
+- [x] 本地 web 实例截图 15 张（明暗双主题）：通知条；近 7 天 / 近 30 天观看趋势；近 7 天粉丝趋势；昨日 KPI「最新至」脚注与粉丝趋势空态；自定义单日 / 三日窗口。单点位于最右槽（热区 `left` 98.7%），单点刻度 10,898–10,902 全整数；全部场景无标签裁切、数据点均在网格范围内；横向溢出 0、console error 0
+- [x] 独立 review（只读）结论「修复后可合入」，无 P0；P1 为本文缺第三轮记录（已补）；P2 五条全部修复——粉丝趋势滞后文案的回退判定、刻度格式器缓存、长标签列宽估算、类型断言、注释里的过程叙述；另补短窗口 2–6 天与 30 天补位、单点负值与非整数、槽位兜底分支三类盲区用例
+
+已知项：
+
+- 粉丝「最新至」为只读回退展示：窗口内无粉丝数据时，净增粉显示的是 fansLatest 那一天的单日净涨粉，不是窗口累计值。
+- 「粉丝总数」卡不显示「最新至」脚注：服务端 `followerTotalCount` 在窗口内无值时回退到账号记录的当前粉丝数，窗口值非 null，客户端无从区分取值来源；是否由服务端下发取值来源标志待讨论。
+- kit 改动需各开发环境与 CI 自行 build kit 后插件产物才包含（`lib/` 不入库）。
+- 视频号自有 `charts.tsx` 的大数值小跨度序列仍可能 5 档同为「14.3万」（既有，未纳入本轮）。
+- 客户端 fansLatest 回退依赖新服务端字段：先部署 tools 再发 app。
+- 无头探测的真实风控与页面表现只能在真机上复核（单测锁定到启动参数）；账号卡「检测」与采集前探测随下一轮真机验证确认。
