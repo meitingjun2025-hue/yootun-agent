@@ -1,6 +1,6 @@
 # xhs-真机验证修复轮 实施单
 
-状态：三轮代码均已合入 `main`（第三轮 2026-12-03）；待真机验证与发版 ｜ 创建：2026-12-01 ｜ 流程依据：[cross-repo-sync.md](../cross-repo-sync.md)
+状态：三轮代码均已合入 `main` 并推送 origin（第三轮 2026-12-03）；发版标签 `yootun-v0.2.3-alpha.3` 已推送，出包中，feed 待上传，待真机验证 ｜ 创建：2026-12-01 ｜ 流程依据：[cross-repo-sync.md](../cross-repo-sync.md)
 
 ## 1. 范围
 
@@ -128,7 +128,9 @@ tools.dofe.ai `dev`：`workbench_xhs_accounts_overview` 的 summary 新增 `fans
 | 仓 | 分支 | 提交内容 |
 |---|---|---|
 | tools.dofe.ai | `dev`（2026-12-03 合入 origin 与 upstream） | fansLatest 服务实现（feat）、用例与审查补充的 null 合计 / 未来日行排除用例（test）、契约文档（docs） |
-| yootun-agent | `main`（2026-12-03 合入 origin） | 无头探测（fix）、通知条样式与样式引用守卫（fix）、列名（feat）、趋势槽位与刻度（feat + fix ×4）、fansLatest 回退（feat + fix）、视频号用例相对日期（test）、作品表封面缩小（fix）、本文（docs） |
+| yootun-agent | `main`（2026-12-03 合入 origin） | 无头探测（fix）、通知条样式与样式引用守卫（fix）、列名（feat）、趋势槽位与刻度（feat + fix ×4）、fansLatest 回退（feat + fix）、视频号用例相对日期（test）、作品表封面缩小（fix ×2：54×72，最终 48×64 顶满整格）、品牌 `baseVersion` 跟到官方 0.2.3-alpha.3（chore）、本文（docs） |
+
+发版：标签 `yootun-v0.2.3-alpha.3` 于 2026-12-03 推送 origin，触发 `Yootun Desktop Package` workflow 双平台出包；安装包与 feed 清单由维护者按 [feed-upload-runbook.md](../../feed-upload-runbook.md) 上传，执行记录见该文第七节。
 
 ### 7.5 验收
 
@@ -152,3 +154,5 @@ tools.dofe.ai `dev`：`workbench_xhs_accounts_overview` 的 summary 新增 `fans
 
 - 作品表封面缩小：封面列缩略图由 84×84 改为 48×64（3:4），单元格无内边距，图顶满整格——图与「封面」表头齐表格左缘，图右缘紧贴标题列，行高 64px；详情弹层的封面尺寸不变。
 - [x] 本地 web 实例 1024 / 1280 / 1333 / 1900 四档宽度实测：封面 48×64 与单元格重合，表头与图左缘对齐，图右缘到标题文字 10px；1333 宽度明暗两套截图；横向溢出 0、console error 0。
+- [x] 独立 review（只读）结论「可合入」，无发现；推送前 `self-test` 22 过、`pnpm run doc-sync` 43 过、pre-push 类型检查 5 过
+- [ ] 真机：安装 `0.2.3-alpha.3` 新包复验作品表封面
