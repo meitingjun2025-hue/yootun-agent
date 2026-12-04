@@ -113,6 +113,13 @@ test('loginWithQrCode abort 后 factory 晚 resolve：close + 二次清理，无
   const { loginWithQrCode } = await import('../src/session.ts')
   let closeCalled = false
   let lateResolved = false
+  // 屏障：factory 被调用即放行。产品先 await 建目录、再 checkAbort、之后才调用
+  // factory，且 abort 监听在 factory 被调用前已注册；等到屏障即保证此刻 abort
+  // 必然赢得 launch 的 race，不依赖任何固定等待。
+  let markFactoryStarted: () => void = () => undefined
+  const factoryStarted = new Promise<void>(resolve => { markFactoryStarted = resolve })
+  // 晚 resolve 清理 promise 的登记表：产品在 abort 后 close + 二次清理，完成后落定。
+  const cleanups: Promise<void>[] = []
 
   // 确定性时序：factory 等 abort 赢得 race 后，才创建 pending-* profile 并
   // resolve 一个可 close 的 context（模拟 Chrome persistent context 慢启动）。
@@ -120,6 +127,7 @@ test('loginWithQrCode abort 后 factory 晚 resolve：close + 二次清理，无
     root,
     locks: createProfileLocks(),
     chromeFactory: async options => {
+      markFactoryStarted()
       const signal = controller.signal
       while (!signal.aborted) await new Promise(resolve => setTimeout(resolve, 5))
       mkdirSync(options.profileDir, { recursive: true })
@@ -128,9 +136,11 @@ test('loginWithQrCode abort 后 factory 晚 resolve：close + 二次清理，无
       return { context: { close: async () => { closeCalled = true } } as never }
     },
     signal: controller.signal,
+    trackCleanup: promise => { cleanups.push(promise) },
   })
 
-  await new Promise(resolve => setTimeout(resolve, 10))
+  await factoryStarted
+  assert.equal(lateResolved, false, 'abort 时 factory 尚未 resolve（晚 resolve 场景成立）')
   controller.abort()
 
   const result = await Promise.race([
@@ -140,21 +150,17 @@ test('loginWithQrCode abort 后 factory 晚 resolve：close + 二次清理，无
   assert.equal(result.status, 'failed')
   assert.equal(result.reason, 'login_aborted')
 
-  // 等 factory 晚 resolve（abort 后才创建 profile + resolve）。
-  const lateDeadline = Date.now() + 3000
-  while (!lateResolved && Date.now() < lateDeadline) await new Promise(resolve => setTimeout(resolve, 10))
+  // 等晚 resolve 钩子（close + 二次清理）落定；超时只兜底挂起，不作为断言成立的条件。
+  await Promise.race([
+    Promise.all(cleanups),
+    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('late cleanup timeout')), 5000)),
+  ])
   assert.ok(lateResolved, 'factory 应在 abort 后晚 resolve')
-
-  // 等晚 resolve 钩子 close + 二次清理完成：profiles 目录不得残留 pending-*。
-  const cleanDeadline = Date.now() + 3000
-  let leftover: string[] = []
-  do {
-    leftover = existsSync(profilesDir) ? readdirSync(profilesDir).filter(name => name.startsWith('pending-')) : []
-    if (leftover.length === 0) break
-    await new Promise(resolve => setTimeout(resolve, 20))
-  } while (Date.now() < cleanDeadline)
-  assert.equal(leftover.length, 0, `pending-* 应已被晚 resolve 钩子清理，实际残留: ${JSON.stringify(leftover)}`)
   assert.equal(closeCalled, true, '晚 resolve 的 context 应被 close')
+
+  // 二次清理完成后 profiles 目录不得残留 pending-*。
+  const leftover = readdirSync(profilesDir).filter(name => name.startsWith('pending-'))
+  assert.equal(leftover.length, 0, `pending-* 应已被晚 resolve 钩子清理，实际残留: ${JSON.stringify(leftover)}`)
 
   rmSync(root, { recursive: true, force: true })
 })
