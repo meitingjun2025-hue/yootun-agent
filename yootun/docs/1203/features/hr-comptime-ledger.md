@@ -94,6 +94,7 @@
 | 状态标签 | 官方 `Tag` | 已驳回 `danger`；即将到期 `warning`；有效 `success`；已过期 / 已作废 / 已撤销 `outline`；作废且有使用的额度为「已作废 · 有使用」；已用完 `neutral` |
 | 按钮 | 官方 `Button` | `primary` md/sm 唯一主操作；其余 `ghost` / `outline` sm |
 | 弹窗 | 官方 `Modal` 380px + 场景层 `AllocationPlan` | 登记弹窗：字段 `Input` 36px，确认在 precision / insufficient 时 disabled；撤销弹窗：原因必填（1–512 字），确认按钮「确认撤销」 |
+| 操作记录 | 官方 `Modal` + 页面局部表格 | 页面底部「操作记录」入口；列：时间 / 操作人 / 操作 / 对象（实体类型 + 标识 mono 截断）；行展开显示变更前 / 变更后（审计 JSON 键值原样，mono、次级色）；分页 20 条 |
 | 分页 / 状态 | kit `Pager` / `DataState` | 骨架形状匹配（KPI `value`、表格 `rows`） |
 | 助手 Dock / 回执 / 撤销 | — | 不落地（规范 §六 2026-11-26 暂缓）；导入成功用页面级一次性通知 |
 
@@ -467,8 +468,10 @@ yootun/plugins/dsh-hr-workbench/
 ├─ src/client/RegisterDialog.tsx  # 官方 Modal + 表单 + AllocationPlan（dryRun 取计划）
 ├─ src/client/RevokeDialog.tsx   # 官方 Modal + 原因 Input（必填 1–512 字）+「确认撤销」
 ├─ src/client/Dropzone.tsx / AllocationPlan.tsx   # 场景层（§1.4）
+├─ src/client/AuditDialog.tsx     # 官方 Modal + 操作记录表（audit.list，分页 20）+ 行展开变更前 / 变更后
 ├─ src/client/workbench-ui.ts     # reducer：tab / import{file, preview, committing, notice} / search / summarySort{sortBy,sortOrder} / detailFilters{status,expiryFrom,expiryTo,page} / usageFilters{page} / register{open, form, plan, error} / revoke{open, usageId, reason, busy, error}
 ├─ src/client/flows.ts / schema.ts / format.ts   # Host 调用与响应读取器（含 HostActionError.detail 的读取）、locale 格式化
+├─ src/client/idempotency.ts     # attempt 标识（32 位小写 hex）与 §2.2 幂等键模板：usage.register / usage.revoke 的键由浏览器生成，一次用户提交一个、网络重试复用
 ├─ src/client/locales.ts          # zh 为键集事实源，en 全量同步（键清单见下）
 ├─ src/client/kit-styles.ts       # 装载 page-shell / plugin-header / filter-bar / filter-menu / data-card / data-state / kpi-card / pager 样式表
 ├─ src/client/api.ts              # hostAction = createHostAction(HOST_PATH, { actionTimeouts: { 'import.preview': 90_000, 'export': 90_000 } })
@@ -476,7 +479,7 @@ yootun/plugins/dsh-hr-workbench/
    ├─ host.test.ts                # node --test：allowlist / schema / ACTION_TOOL_MAP↔工具名 / 32MiB 体上限
    ├─ workbench-ui.test.ts        # node --test：reducer 纯函数
    ├─ primitives-shim.ts          # 受控 primitives 桶（同 xhs）
-   └─ client/                     # vitest：workbench-page.test.tsx、import-page.test.tsx、ledger-page.test.tsx、register-dialog.test.tsx、revoke-dialog.test.tsx、usage-panel.test.tsx、locales.test.ts、hr-bundle.test.ts、verify-bundle-stylesheets.mjs
+   └─ client/                     # vitest：workbench-page.test.tsx、import-page.test.tsx、ledger-page.test.tsx、register-dialog.test.tsx、revoke-dialog.test.tsx、usage-panel.test.tsx、audit-dialog.test.tsx、locales.test.ts、hr-bundle.test.ts、verify-bundle-stylesheets.mjs
 
 ```
 
@@ -494,7 +497,7 @@ Host action（12，与工具 1:1）：`import.preview{fileBase64, fileName, peri
 - 登记弹窗：`register.title`、`register.employee`、`register.date`、`register.hours`、`register.note`、`register.plan.title`、`register.plan.deduct{hours, remaining}`、`register.plan.untouched{remaining}`、`register.note{balance}`、`register.error.precision`、`register.error.insufficient{available}`、`action.confirmRegister`
 - 撤销弹窗：`revoke.title`、`revoke.desc{employee, date, hours}`、`revoke.reason`、`revoke.confirm`
 - 通知：`notice.imported{count}`、`notice.registered{hours, balance}`、`notice.revoked{hours, balance}`、`notice.exported{fileName, rows}`
-- 操作记录：`audit.title`、`audit.entity.employee` / `audit.entity.credit` / `audit.entity.usage` / `audit.entity.batch` / `audit.entity.export`、`audit.action.<§2.13 的 9 个 action，逐字为键，如 audit.action.credit.voided>`
+- 操作记录：`audit.title`、`audit.entity.employee` / `audit.entity.credit` / `audit.entity.usage` / `audit.entity.batch` / `audit.entity.export`、`audit.action.<§2.13 的 9 个 action，逐字为键，如 audit.action.credit.voided>`、`audit.object`、`audit.before`、`audit.after`、`audit.empty`
 - 错误：`error.IMPORT_FILE_UNSUPPORTED`、`error.PAYLOAD_TOO_LARGE`、`error.IMPORT_EMPTY`、`error.IMPORT_HEADER_MISSING`、`error.IMPORT_PARSE_FAILED`、`error.PREVIEW_NOT_FOUND`、`error.PREVIEW_EXPIRED`、`error.EMPLOYEE_NOT_FOUND`、`error.BATCH_NOT_FOUND`、`error.HOURS_PRECISION_INVALID`、`error.INSUFFICIENT_BALANCE`、`error.USAGE_NOT_FOUND`、`error.USAGE_ALREADY_REVOKED`、`error.CONCURRENT_MODIFICATION`、`error.EXPORT_TOO_LARGE`、`error.INVALID_IDEMPOTENCY_KEY`、`error.IDEMPOTENCY_CONFLICT`、`error.IDEMPOTENCY_IN_PROGRESS`、`error.IDEMPOTENCY_OUTCOME_UNKNOWN`、`error.CONFIRMATION_REQUIRED`、`error.VALIDATION_ERROR`、`error.INTERNAL_ERROR`、`error.TIMEOUT`、`error.NETWORK`；设备端与 kit 层稳定码同前缀、以码的逐字为键：`error.HR_ROUTE_INVALID_REQUEST`、`error.HR_ROUTE_PAYLOAD_TOO_LARGE`、`error.HR_ROUTE_REFUSED`、`error.HR_TOOL_UNAVAILABLE`、`error.method_not_allowed`、`error.forbidden`、`error.unknown_action`、`error.host_unreachable`（`HR_ROUTE_UNKNOWN_ACTION` 在完整链路被 kit 分发层先拦、不可达，不设键）
 
 [whitelist.ts](../../../plugins/dsh-workbench-mcp/src/whitelist.ts) 四处：`WorkbenchDomain` 与 `DOMAINS` 加 `'hr'`；`WorkbenchCaller` 加 `'hr-workbench'`；`CALLER_DOMAINS['hr-workbench'] = ['hr']`。[cordis.patch.yml](../../../packages/dsh-bundle-yootun/cordis.patch.yml) 在 `yootun-douyin-workbench` 之后追加 `- id: yootun-hr-workbench / name: '@yootun/dsh-hr-workbench'`（内置启用）。
@@ -520,7 +523,7 @@ yootun-agent 单元 5–6 与 tools 单元 1–4 并行开发（分属两仓，�
 
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
-| 文档（本文） | 2026-12-03 | `main` | 建单；2026-12-04 细化为可实施版并配 UI 原型与脱敏样本；2026-12-04 按文档审查意见修订（契约缺口 5 项、契约细节 8 项、原型 6 项、样本进一步泛化）；2026-12-04 需求方确认审查遗留的三项口径：样本按进一步泛化方案入库、实施单保留工具计数（带日期的快照，工具清单与计数的唯一来源仍是 tools 契约文档）、已冲销审批单再次通过按异常处理且驳回意见保留审批人名；2026-12-04 样本加班事由补齐泛化（对照原件逐格比对：姓名、账号、部门、审批流程均已泛化；事由 1 行逐字相同、5 行近似，已全部改为通用描述并重渲染台账原型）；草案待需求方放行后动代码；2026-12-04 需求方放行，tools 与 yootun-agent 两条特性分支并行开发；2026-12-04 首轮开发与独立 review 后修订（§2.7 落库字段写全、§2.13 补 19 列 NOT NULL、§3.4 常量名与设备端错误码的词典键、§5.1 迁移测试与 ruff 口径、docker-helm 路由 notes 补记；暂存行补部门原文列；kit 增加受控的错误说明通道，需求方确认向后兼容、不影响既有工作台）；2026-12-04 第四批修订（§2.4 截断键名、§2.6 驳回意见按审批节点行提取与时长上限、§2.7 员工比对行集三类与提交归属、§2.11 展示口径、§3.4 两条信封路径、§3.5 分步提交、§5.1 迁移测试库名每进程唯一与 `detail` 键口径）；2026-12-04 第五批修订（§2.7 覆盖字段去掉 credit 表不存的起止时间；§5.1 补 updated 成功写入用例）；2026-12-04 第六批修订（§2.5 补 `import_batch_get` 批次不存在的 `BATCH_NOT_FOUND`，§3.4 词典键同步）；2026-12-04 第七批修订（§2.2 usage_register / usage_revoke 的幂等 attempt 标识改由浏览器持有，Host 只做模板校验，保证响应丢失后的重试命中同一收据；§3.4 / §5.1 同步）；2026-12-04 第八批修订（§3.4 导入页词典补卡片描述、截断提示、行级异常原因、文件行数与周期识别注记——导入页独立 review 对照原型发现的键清单缺口；§2.5 补 `VALIDATION_ERROR` 归属） |
+| 文档（本文） | 2026-12-03 | `main` | 建单；2026-12-04 细化为可实施版并配 UI 原型与脱敏样本；2026-12-04 按文档审查意见修订（契约缺口 5 项、契约细节 8 项、原型 6 项、样本进一步泛化）；2026-12-04 需求方确认审查遗留的三项口径：样本按进一步泛化方案入库、实施单保留工具计数（带日期的快照，工具清单与计数的唯一来源仍是 tools 契约文档）、已冲销审批单再次通过按异常处理且驳回意见保留审批人名；2026-12-04 样本加班事由补齐泛化（对照原件逐格比对：姓名、账号、部门、审批流程均已泛化；事由 1 行逐字相同、5 行近似，已全部改为通用描述并重渲染台账原型）；草案待需求方放行后动代码；2026-12-04 需求方放行，tools 与 yootun-agent 两条特性分支并行开发；2026-12-04 首轮开发与独立 review 后修订（§2.7 落库字段写全、§2.13 补 19 列 NOT NULL、§3.4 常量名与设备端错误码的词典键、§5.1 迁移测试与 ruff 口径、docker-helm 路由 notes 补记；暂存行补部门原文列；kit 增加受控的错误说明通道，需求方确认向后兼容、不影响既有工作台）；2026-12-04 第四批修订（§2.4 截断键名、§2.6 驳回意见按审批节点行提取与时长上限、§2.7 员工比对行集三类与提交归属、§2.11 展示口径、§3.4 两条信封路径、§3.5 分步提交、§5.1 迁移测试库名每进程唯一与 `detail` 键口径）；2026-12-04 第五批修订（§2.7 覆盖字段去掉 credit 表不存的起止时间；§5.1 补 updated 成功写入用例）；2026-12-04 第六批修订（§2.5 补 `import_batch_get` 批次不存在的 `BATCH_NOT_FOUND`，§3.4 词典键同步）；2026-12-04 第七批修订（§2.2 usage_register / usage_revoke 的幂等 attempt 标识改由浏览器持有，Host 只做模板校验，保证响应丢失后的重试命中同一收据；§3.4 / §5.1 同步）；2026-12-04 第八批修订（§3.4 导入页词典补卡片描述、截断提示、行级异常原因、文件行数与周期识别注记——导入页独立 review 对照原型发现的键清单缺口；§2.5 补 `VALIDATION_ERROR` 归属）；2026-12-04 第九批修订（§3.4 / §5.1 补操作记录弹窗、幂等键生成模块与审计弹窗的词典键；§1.5 规格表补操作记录行） |
 | tools 合入 `dev` | | `feat/hr-comptime-ledger` | |
 | docker-helm 部署测试环境 | | `feat/hr-comptime-ledger` → `master` | workbench 路由 `notes` 补记 hr 域已本地提交，nginx / compose 不改；部署 tools 后 `curl tools/list` 核对新工具已广播 |
 | yootun-agent 合入 `main` | | `feat/hr-comptime-ledger` | |
@@ -587,7 +590,7 @@ yootun-agent：
 
 前置：先执行 `pnpm --filter @yootun/dsh-client-ui-kit build`（client 测试从 kit 构建产物解析，产物过期会假失败）。
 
-- [ ] `pnpm --filter @yootun/dsh-hr-workbench test`：`tests/host.test.ts`（12 action 全部放行、未知 action 拒绝、未知字段 / 缺必填拒绝、`ACTION_TOOL_MAP` 与工具名前缀 `workbench_hr_` 对账、32MiB 体上限、写 action 的幂等键模板与 §2.2 一致、浏览器传入的幂等键与前缀 / UUID 形态 / 目标标识不符 → `HR_ROUTE_INVALID_REQUEST`、`dryRun=true` 带 idempotencyKey → `HR_ROUTE_INVALID_REQUEST`）、`tests/workbench-ui.test.ts`（`search` 同时进入 summary / ledger / usage 请求；状态 / 到期 chip 只进入 ledger 请求；筛选变化重置对应分页；切页签保留筛选与导入草稿；三步互斥）、`tests/client/workbench-page.test.tsx`（页签与筛选保留）、`tests/client/import-page.test.tsx`（六计数、跳过明细含审批意见、确认 busy、通知）、`tests/client/ledger-page.test.tsx`（KPI 五项取自 `kpi`、余额概览合计 = KPI、逐笔明细含规则列、使用记录空态与行内「撤销」）、`tests/client/register-dialog.test.tsx`（三态：precision / insufficient / ready；`dryRun` 请求不带 `idempotencyKey`）、`tests/client/revoke-dialog.test.tsx`（原因为空禁用确认；成功后通知与列表刷新）、`tests/client/locales.test.ts`（zh / en 键集一致、占位符一致、键集与 §3.4 清单一致）、`tests/client/hr-bundle.test.ts`（kit-styles import 集合 ↔ 实际消费一致）。
+- [ ] `pnpm --filter @yootun/dsh-hr-workbench test`：`tests/host.test.ts`（12 action 全部放行、未知 action 拒绝、未知字段 / 缺必填拒绝、`ACTION_TOOL_MAP` 与工具名前缀 `workbench_hr_` 对账、32MiB 体上限、写 action 的幂等键模板与 §2.2 一致、浏览器传入的幂等键与前缀 / UUID 形态 / 目标标识不符 → `HR_ROUTE_INVALID_REQUEST`、`dryRun=true` 带 idempotencyKey → `HR_ROUTE_INVALID_REQUEST`）、`tests/workbench-ui.test.ts`（`search` 同时进入 summary / ledger / usage 请求；状态 / 到期 chip 只进入 ledger 请求；筛选变化重置对应分页；切页签保留筛选与导入草稿；三步互斥）、`tests/client/workbench-page.test.tsx`（页签与筛选保留）、`tests/client/import-page.test.tsx`（六计数、跳过明细含审批意见、确认 busy、通知）、`tests/client/ledger-page.test.tsx`（KPI 五项取自 `kpi`、余额概览合计 = KPI、逐笔明细含规则列、使用记录空态与行内「撤销」）、`tests/client/register-dialog.test.tsx`（三态：precision / insufficient / ready；`dryRun` 请求不带 `idempotencyKey`）、`tests/client/revoke-dialog.test.tsx`（原因为空禁用确认；成功后通知与列表刷新）、`tests/client/audit-dialog.test.tsx`（列取自 `audit.list`、空态、行展开变更前后）、`tests/client/locales.test.ts`（zh / en 键集一致、占位符一致、键集与 §3.4 清单一致）、`tests/client/hr-bundle.test.ts`（kit-styles import 集合 ↔ 实际消费一致）。
 - [ ] `pnpm --filter @yootun/dsh-workbench-mcp test`（whitelist：`'hr-workbench'` 放行 `workbench_hr_*`、拒绝 `workbench_xhs_*`；其余 caller 拒绝 `workbench_hr_*`）。
 - [ ] `pnpm --filter @yootun/dsh-hr-workbench build`；`node yootun/scripts/typecheck-tests.mjs --package dsh-hr-workbench`；`pnpm run lint`；`git diff --check`。
 - [ ] kit 错误说明通道（向后兼容）：`pnpm --filter @yootun/dsh-workbench-host-kit test`（未注入 `safeMessage` 时错误响应只含 `status` 与 `reason`；注入后仅白名单稳定码带 `detail`，kit 负责首尾 trim、超长截断由插件投影承担）、`pnpm --filter @yootun/dsh-client-ui-kit test`（`HostActionError.detail` 有则带、无则键不存在）；既有工作台 `@yootun/dsh-wx-channels-workbench`、`@yootun/dsh-xhs-workbench`、`@yootun/dsh-douyin-workbench`、`@yootun/dsh-media-upload` 的 `test` 与 `build` 全过（响应形态不变）。
