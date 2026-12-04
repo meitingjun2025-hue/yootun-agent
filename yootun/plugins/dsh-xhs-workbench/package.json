@@ -26,7 +26,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json && tsdown && node tests/client/verify-bundle-stylesheets.mjs && node ../../scripts/verify-plugin-runtime-bundle.mjs",
-    "test": "node --test tests/host.test.ts && node --test tests/state.test.ts && node --test tests/idempotency.test.ts && node --test tests/parse.test.ts && node --test tests/runs.test.ts && node --test tests/ingest.test.ts && node --test tests/runner.test.ts && node --test tests/clear-local-credentials-race.test.ts && node --test tests/session.test.ts && node --test tests/dispose.test.ts && node --test tests/lifecycle-budget.test.ts && node --test tests/upload-machine.test.ts && node --test tests/task-machine.test.ts && node --test tests/accounts-machine-init.test.ts && node --test tests/accounts-machine-remove.test.ts && vitest run"
+    "test": "node --test tests/host.test.ts && node --test tests/state.test.ts && node --test tests/idempotency.test.ts && node --test tests/parse.test.ts && node --test tests/runs.test.ts && node --test tests/ingest.test.ts && node --test tests/runner.test.ts && node --test tests/clear-local-credentials-race.test.ts && node --test tests/session.test.ts && node --test tests/dispose.test.ts && node --test tests/lifecycle-budget.test.ts && node --test tests/upload-machine.test.ts && node --test tests/task-machine.test.ts && node --test tests/accounts-machine-init.test.ts && node --test tests/accounts-machine-remove.test.ts && node --test tests/handlers-collect-all.test.ts && node --test tests/runner-batch.test.ts && vitest run"
   },
   "license": "MIT",
   "peerDependencies": {
