@@ -32,8 +32,10 @@
  *
  * 覆盖范围：tests/ 下的 .ts、.tsx、.mts、.cts 进聚合程序与文本检查；文件名像
  * 测试（*.test.*、*.spec.*）的文件若不在 tests/ 目录、或扩展名不做类型检查
- * （.js、.jsx、.mjs、.cjs），门禁直接失败并列出路径。tests/ 下的 .mjs 辅助脚本
- * 不做类型检查。
+ * （.js、.jsx、.mjs、.cjs），门禁直接失败并列出路径。文件名像测试的文件若不
+ * 会被包的 test 脚本执行（不在 node --test 的路径里、也不在 vitest 的 include
+ * 里，或包没有 test 脚本），门禁同样失败并列出路径；判定在 test-wiring.mjs，
+ * 全分区检查，不随 --package 收窄。tests/ 下的 .mjs 辅助脚本不做类型检查。
  *
  * 本模块可被导入：reviewFileText 是文本检查的纯函数，自检（self-test.mjs）用它
  * 做表驱动用例；只有作为入口直接运行才执行主流程。
@@ -49,6 +51,7 @@ import { spawnSync } from 'node:child_process'
 import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript'
+import { TEST_FILE_NAME, testWiringViolations } from './test-wiring.mjs'
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const yootunRoot = join(repositoryRoot, 'yootun')
@@ -61,8 +64,6 @@ const PREFIX = 'yootun 测试类型检查：'
 const USAGE = '用法：node yootun/scripts/typecheck-tests.mjs [--package <包目录名>]... [--verbose] [--tighten-baseline]'
 /** tests/ 下进聚合程序与文本检查的扩展名。 */
 const TYPECHECKABLE = /\.(ts|tsx|mts|cts)$/u
-/** 文件名像测试的形态，含不做类型检查的扩展名（.js、.jsx、.mjs、.cjs）。 */
-const TEST_FILE_NAME = /\.(test|spec)\.[cm]?[jt]sx?$/u
 /** 类型层断言文件的目录：@ts-expect-error 只在这里可用。 */
 const TYPE_ASSERTION_DIR = 'tests/types/'
 /** 禁止的指令。 */
@@ -450,6 +451,8 @@ function run(options) {
     ...strayTestFiles().map(path => ({ path: toPosix(relative(repositoryRoot, path)), reason: '测试文件不在 tests/ 目录' })),
     ...untypedTestFiles().map(path => ({ path: toPosix(relative(repositoryRoot, path)), reason: '测试文件的扩展名不做类型检查' })),
   ]
+  // 测试入口接线：不论是否 --package 都检查全分区。
+  const unwired = testWiringViolations()
   // 压制类型的写法。
   const reviews = selected.map(project => ({ project, review: reviewSuppressions(project, options.tightenBaseline) }))
   const suppressions = reviews.flatMap(({ review }) => review.violations)
@@ -469,7 +472,9 @@ function run(options) {
   if (suppressions.length > 0) process.stdout.write(`${suppressions.map(line => `  ${line}`).join('\n')}\n`)
   process.stdout.write(`游离的测试文件：${misplaced.length === 0 ? '无' : `${String(misplaced.length)} 个`}\n`)
   if (misplaced.length > 0) process.stdout.write(`${misplaced.map(entry => `  ${entry.path}：${entry.reason}`).join('\n')}\n`)
-  const ok = passed && suppressions.length === 0 && misplaced.length === 0
+  process.stdout.write(`未接入测试入口的测试文件：${unwired.length === 0 ? '无' : `${String(unwired.length)} 个`}\n`)
+  if (unwired.length > 0) process.stdout.write(`${unwired.map(entry => `  ${entry.path}：${entry.reason}`).join('\n')}\n`)
+  const ok = passed && suppressions.length === 0 && misplaced.length === 0 && unwired.length === 0
   process.stdout.write(`${PREFIX}${ok ? '通过' : '未通过'}\n`)
   // 不用 process.exit()：输出走管道时写入是异步的，立即退出会截断未写完的内容。
   process.exitCode = ok ? 0 : 1

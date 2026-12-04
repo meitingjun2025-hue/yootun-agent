@@ -16,6 +16,8 @@
 
 测试文件必须放在包的 `tests/` 目录（文件名 `*.test.*` 或 `*.spec.*`）；`tests/` 之外的测试文件不在聚合程序的覆盖范围内，门禁直接失败并列出路径。防的是「文件放错位置导致它从未被检查」。
 
+测试文件还必须被包的 `test` 脚本执行——`package.json` 的 `scripts.test` 里 `node --test` 的路径、或 vitest 的 `include` 要覆盖它（在 vitest `exclude` 里的不算），包有测试文件而没有 `test` 脚本同样不合规；门禁直接失败并列出路径，判定逻辑在 `yootun/scripts/test-wiring.mjs`，规则见 [1204/features/test-wiring-guard.md](1204/features/test-wiring-guard.md) 第二节；防的是「测试文件存在、类型检查也过，却从未被任何命令执行」，2026-12-04 清出小红书工作台 16 例与视频号工作台 2 例；新增测试文件时同步 `test` 脚本或 vitest 的 `include`。
+
 `tests/` 下的文件只检查 `.ts`、`.tsx`、`.mts`、`.cts` 四种扩展名；文件名像测试而扩展名不做类型检查（`.js`、`.jsx`、`.mjs`、`.cjs`）时门禁直接失败，`tests/` 下的 `.mjs` 辅助脚本不做类型检查。防的是「测试写在不做类型检查的扩展名里，看起来有检查其实没有」。
 
 模块增强载体由门禁自动带入：每次运行把所选包 `src/**` 里全部 `import type {}` 空类型导入的说明符生成一个载体文件加入聚合程序，测试不需要也不应该手工补 `import type {} from '…'`。防的是「tsc 生成声明文件丢弃空类型导入后 `Context` 上的增强成员在门禁程序缺席，测试用手工导入补偿并随载体清单漂移」。
@@ -48,7 +50,7 @@
 
 新增 `yootun` 包：无额外登记，包内有 `tests/` 目录即被纳入；尚无测试的包按零文件通过。
 
-新增或修改流程：`Run yootun test type gate` 步骤不可删除，且必须位于 `Build yootun packages` 之后、`Package unsigned installer` 之前；`yootun/scripts/self-test.mjs` 守护该步骤的位置与护栏文档清单里的本规范链接，删除会自检失败；门禁的文本检查由 self-test 的表驱动用例覆盖，判定规则变化时同步样例。
+新增或修改流程：`Run yootun test type gate` 步骤不可删除，且必须位于 `Build yootun packages` 之后、`Package unsigned installer` 之前；`yootun/scripts/self-test.mjs` 守护该步骤的位置与护栏文档清单里的本规范链接，删除会自检失败；门禁的文本检查由 self-test 的表驱动用例覆盖，判定规则变化时同步样例；测试入口接线的判定同样由 self-test 表驱动覆盖，并另有对真实仓库的断言。
 
 ## 出错时的处置流程
 
@@ -56,4 +58,5 @@
 2. 用 `--package <包目录名>` 收窄到单包复现。
 3. 修类型（假对象对齐真实签名、补取值辅助函数、删未用导入），不加压制写法。
 4. 跑包测试 `pnpm --filter <pkg> test`，再跑一次单包门禁确认通过。
-5. 提交。CI 全量门禁失败时同样按包定位，谁的包谁修。
+5. 门禁报「未接入测试入口的测试文件」时，把文件加进包 `test` 脚本的 `node --test` 段或 vitest 的 `include`，不要改检查。
+6. 提交。CI 全量门禁失败时同样按包定位，谁的包谁修。

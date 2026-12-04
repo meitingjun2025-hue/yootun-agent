@@ -1,6 +1,7 @@
 /**
  * yootun 分区自有自检（node --test，不进官方 vitest scope）：品牌单一来源结构、
- * bundle patch 层序、生成产物规格、品牌环境出口、测试类型门禁的文本检查用例。
+ * bundle patch 层序、生成产物规格、品牌环境出口、测试类型门禁的文本检查用例、
+ * 测试入口接线的用例。
  * 运行：`node --test yootun/scripts/self-test.mjs`。
  */
 
@@ -10,6 +11,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { reviewFileText } from './typecheck-tests.mjs'
+import { parseTestScript, parseVitestConfig, testWiringViolations, unwiredTestFiles } from './test-wiring.mjs'
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const brandRoot = join(repositoryRoot, 'yootun', 'brand')
@@ -442,4 +444,146 @@ test('门禁文本检查对真实文件 route-types.ts 的指令判定覆盖嵌�
   // 原样按 tests/types/ 判定合规（两处指令都在 tests/types/ 内且带原因）。
   const allowed = reviewFileText('tests/types/route-types.ts', source)
   assert.deepEqual(allowed.violations, [])
+})
+
+// ---------------------------------------------------------------------------
+// 测试入口接线的用例（2026-12-04）：test-wiring.mjs 导出的纯函数按表驱动样例
+// 自测，每个检查方向都有「必须报出」与「不得误报」两类样例，另有一条对真实
+// 仓库的断言（全分区零未接入）。规则全文见 yootun/docs/test-type-safety-standard.md。
+
+test('测试入口接线的脚本与 vitest 配置解析', () => {
+  assert.deepEqual(parseTestScript(undefined), { hasTestScript: false, nodePatterns: [], runsVitest: false })
+  assert.deepEqual(
+    parseTestScript('node --test tests/a.test.ts && vitest run'),
+    { hasTestScript: true, nodePatterns: ['tests/a.test.ts'], runsVitest: true },
+  )
+  assert.deepEqual(
+    parseTestScript('node --test --test-reporter=tap "tests/a.test.ts" tests/*.test.ts && node --test tests/b.test.ts && pnpm exec vitest run'),
+    { hasTestScript: true, nodePatterns: ['tests/a.test.ts', 'tests/*.test.ts', 'tests/b.test.ts'], runsVitest: true },
+  )
+  assert.deepEqual(parseTestScript('tsx tests/x.test.ts'), { hasTestScript: true, nodePatterns: [], runsVitest: false })
+  assert.deepEqual(
+    parseVitestConfig("export default defineConfig({ test: { include: ['tests/client/**/*.test.{ts,tsx}'], exclude: ['tests/client/slow.test.tsx'] } } })"),
+    { include: ['tests/client/**/*.test.{ts,tsx}'], exclude: ['tests/client/slow.test.tsx'], unparseable: false },
+  )
+  assert.deepEqual(
+    parseVitestConfig("export default defineConfig({ test: { environment: 'jsdom' } })"),
+    { include: null, exclude: [], unparseable: false },
+  )
+  assert.deepEqual(
+    parseVitestConfig("const patterns = ['a']\nexport default defineConfig({ test: { include: patterns } })"),
+    { include: null, exclude: [], unparseable: true },
+  )
+})
+
+test('测试入口接线对未接入的文件逐条报出', () => {
+  const base = { hasTestScript: true, nodePatterns: [], runsVitest: false, vitestInclude: [], vitestExclude: [], vitestUnparseable: false }
+  const cases = [
+    {
+      name: '包没有 test 脚本',
+      files: ['tests/a.test.ts'],
+      entry: { ...base, hasTestScript: false },
+      expected: [{ path: 'tests/a.test.ts', pattern: /包没有 test 脚本/u }],
+    },
+    {
+      name: 'node --test 显式路径不覆盖其它文件',
+      files: ['tests/a.test.ts', 'tests/b.test.ts'],
+      entry: { ...base, nodePatterns: ['tests/a.test.ts'] },
+      expected: [{ path: 'tests/b.test.ts', pattern: /均未覆盖/u }],
+    },
+    {
+      name: '单星不递归也不跨扩展名',
+      files: ['tests/client/a.test.ts', 'tests/a.test.tsx'],
+      entry: { ...base, nodePatterns: ['tests/*.test.ts'] },
+      expected: [
+        { path: 'tests/client/a.test.ts', pattern: /均未覆盖/u },
+        { path: 'tests/a.test.tsx', pattern: /均未覆盖/u },
+      ],
+    },
+    {
+      name: 'vitest include 不覆盖根目录',
+      files: ['tests/a.test.ts'],
+      entry: { ...base, runsVitest: true, vitestInclude: ['tests/client/**/*.test.{ts,tsx}'] },
+      expected: [{ path: 'tests/a.test.ts', pattern: /均未覆盖/u }],
+    },
+    {
+      name: 'vitest exclude 里的文件',
+      files: ['tests/slow.test.ts'],
+      entry: { ...base, runsVitest: true, vitestInclude: ['tests/**/*.test.ts'], vitestExclude: ['tests/slow.test.ts'] },
+      expected: [{ path: 'tests/slow.test.ts', pattern: /均未覆盖/u }],
+    },
+    {
+      name: '只被不识别的段引用',
+      files: ['tests/x.test.ts'],
+      entry: { ...base },
+      expected: [{ path: 'tests/x.test.ts', pattern: /均未覆盖/u }],
+    },
+    {
+      name: 'include 无法判定',
+      files: ['tests/x.test.ts', 'tests/y.test.ts'],
+      entry: { ...base, nodePatterns: ['tests/y.test.ts'], vitestUnparseable: true },
+      expected: [{ path: 'tests/x.test.ts', pattern: /无法判定/u }],
+    },
+    {
+      name: '脚本不运行 vitest 时 include 不算',
+      files: ['tests/a.test.ts'],
+      entry: { ...base, vitestInclude: ['**/*.test.ts'] },
+      expected: [{ path: 'tests/a.test.ts', pattern: /均未覆盖/u }],
+    },
+  ]
+  for (const { name, files, entry, expected } of cases) {
+    const unwired = unwiredTestFiles(files, entry)
+    assert.equal(unwired.length, expected.length, `「${name}」应报出 ${String(expected.length)} 条，实际：${JSON.stringify(unwired)}`)
+    for (let index = 0; index < expected.length; index += 1) {
+      assert.equal(unwired[index].path, expected[index].path, name)
+      assert.match(unwired[index].reason, expected[index].pattern, name)
+    }
+  }
+})
+
+test('测试入口接线对已接入的文件不误报', () => {
+  const base = { hasTestScript: true, nodePatterns: [], runsVitest: false, vitestInclude: [], vitestExclude: [], vitestUnparseable: false }
+  const cases = [
+    {
+      name: 'node --test 显式路径',
+      files: ['tests/a.test.ts'],
+      entry: { ...base, nodePatterns: ['tests/a.test.ts'] },
+    },
+    {
+      name: 'node --test 单星通配',
+      files: ['tests/a.test.ts'],
+      entry: { ...base, nodePatterns: ['tests/*.test.ts'] },
+    },
+    {
+      name: 'node --test 双星通配跨目录与扩展名',
+      files: ['tests/a.test.tsx', 'tests/client/deep/a.test.ts'],
+      entry: { ...base, nodePatterns: ['tests/**/*.test.{ts,tsx}'] },
+    },
+    {
+      name: 'vitest 默认模式',
+      files: ['tests/a.spec.ts', 'tests/a.test.mjs', 'tests/deep/b.test.tsx'],
+      entry: { ...base, runsVitest: true, vitestInclude: ['**/*.{test,spec}.?(c|m)[jt]s?(x)'] },
+    },
+    {
+      name: 'vitest exclude 不命中的文件',
+      files: ['tests/fast.test.ts'],
+      entry: { ...base, runsVitest: true, vitestInclude: ['tests/**/*.test.ts'], vitestExclude: ['tests/slow.test.ts'] },
+    },
+    {
+      name: '多段路径的并集',
+      files: ['tests/a.test.ts', 'tests/b.test.ts'],
+      entry: { ...base, nodePatterns: ['tests/a.test.ts'], runsVitest: true, vitestInclude: ['tests/b.test.ts'] },
+    },
+  ]
+  for (const { name, files, entry } of cases) {
+    assert.deepEqual(unwiredTestFiles(files, entry), [], `不得误报「${name}」`)
+  }
+})
+
+test('yootun 各包的测试文件都接入 test 脚本', () => {
+  assert.deepEqual(
+    testWiringViolations(),
+    [],
+    '有测试文件未被包的 test 脚本执行，把它加进 package.json 的 test 脚本（node --test 段）或 vitest 的 include',
+  )
 })
