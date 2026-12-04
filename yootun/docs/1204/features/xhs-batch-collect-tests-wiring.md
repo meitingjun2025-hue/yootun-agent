@@ -1,6 +1,6 @@
 # xhs-批量采集测试接入 实施单
 
-状态：验收通过，已合入 `main`（本地提交，未推送） ｜ 创建：2026-12-04 ｜ 流程依据：[cross-repo-sync.md](../cross-repo-sync.md)
+状态：验收通过，已合入 `main` 并推送 origin（2026-12-04） ｜ 创建：2026-12-04 ｜ 流程依据：[cross-repo-sync.md](../cross-repo-sync.md)
 
 ## 1. 范围
 
@@ -37,7 +37,7 @@
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文） | 2026-12-04 | `main` | 建单 |
-| yootun-agent 合入 `main` | 2026-12-04 | `feat/xhs-batch-collect-tests-wiring` | 开发由 Claude Code 子代理执行（`glm-5.3-flash`，推理强度 high），独立 review 子代理（同一配置）验证通过后 fast-forward 合入；未推送 |
+| yootun-agent 合入 `main` | 2026-12-04 | `feat/xhs-batch-collect-tests-wiring` | 开发由 Claude Code 子代理执行（`glm-5.3-flash`，推理强度 high），独立 review 子代理（同一配置）验证通过后 fast-forward 合入；2026-12-04 推送 origin |
 | tools 合入 `dev` | — | — | 不适用 |
 | docker-helm 部署测试环境 | — | — | 不适用 |
 | 发版 | — | — | 不适用（测试脚本不随包发布） |

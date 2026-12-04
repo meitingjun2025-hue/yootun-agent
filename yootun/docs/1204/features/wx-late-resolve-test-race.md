@@ -1,6 +1,6 @@
 # wx-登录晚 resolve 用例时序竞态修复 实施单
 
-状态：草案 ｜ 创建：2026-12-04 ｜ 流程依据：[cross-repo-sync.md](../cross-repo-sync.md)
+状态：验收通过，已合入 `main` 并推送 origin（2026-12-04） ｜ 创建：2026-12-04 ｜ 流程依据：[cross-repo-sync.md](../cross-repo-sync.md)
 
 ## 1. 范围
 
@@ -37,7 +37,7 @@
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文） | 2026-12-04 | `main` | 建单 |
-| yootun-agent 合入 `main` | | `feat/wx-late-resolve-test-race` | 开发由 Claude Code 子代理执行（`glm-5.3-flash`，推理强度 high），独立 review 子代理（同一配置）验证后合入 |
+| yootun-agent 合入 `main` | 2026-12-04 | `feat/wx-late-resolve-test-race` | 开发由 Claude Code 子代理执行（`glm-5.3-flash`，推理强度 high），独立 review 子代理（同一配置）验证通过后 fast-forward 合入；随本批提交推送 origin |
 | tools 合入 `dev` | — | — | 不适用 |
 | docker-helm 部署测试环境 | — | — | 不适用 |
 | 发版 | — | — | 不适用（测试不随包发布） |
@@ -45,9 +45,13 @@
 ## 5. 验收
 
 - [x] 改前（2026-12-04 实测）：CPU 满载下该用例 30 次失败 18 次，失败日志为「factory 应在 abort 后晚 resolve」；abort 先于目录准备时 factory 未被调用（确定性复现）。
-- [ ] 改后正常负载：该用例通过，用例内不再有固定睡眠。
-- [ ] 改后压力（同一负载配方：3 倍核数忙循环，压满期间顺序运行该用例 30 次）：0 失败。
-- [ ] 视频号包测试全过：node --test 8 文件 130 例、vitest 3 文件 123 例（用例数不变）。
-- [ ] 测试类型门禁 `--package dsh-wx-channels-workbench` 0 条；self-test 26 过。
-- [ ] `pnpm run lint`、`git diff --check` 干净；改动仅限该文件该用例。
-- [ ] 实施单第 4 节回填完整。
+- [x] 改后正常负载：该用例通过，用例内不再有固定睡眠（该文件 10 例全过）。
+- [x] 改后压力（同一负载配方：3 倍核数忙循环，压满期间顺序运行该用例 30 次）：开发子代理与 review 子代理各 30 次，均 0 失败。
+- [x] 视频号包测试全过：node --test 8 文件 130 例、vitest 3 文件 123 例（用例数不变）。
+- [x] 测试类型门禁 `--package dsh-wx-channels-workbench` 0 条；self-test 26 过。
+- [x] `pnpm run lint`、`git diff --check` 干净；改动仅限该文件该用例。
+- [x] 实施单第 4 节回填完整。
+
+独立 review（Claude Code 子代理，`glm-5.3-flash`，推理强度 high，只读）：自行阅读 `src/session.ts` 与 host-kit 的 `launchWithTimeout`，按行号确认 `checkAbort()` 先于 factory 调用、abort 监听同步注册且早于 factory 所在的微任务，屏障后 abort 必然赢得 race；在仓库之外用阴性对照（不等待立即 abort → factory 未被调用，5 遍）与阳性对照（屏障后 abort → 晚 resolve、close、无残留，5 遍）复现机理与修复；对照 `dsh-ci-test-reliability` 的「掩盖 flake」清单逐条判断无踩线（旧断言 5 条全部保留，新增 1 条）；结论通过，无阻断项。
+
+验收观察：用例末尾的 `rmSync` 没有 `try/finally`，断言失败时临时目录会残留——同文件各用例的既有模式，本次未恶化，不在本单范围。
