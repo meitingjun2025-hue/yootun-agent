@@ -1,10 +1,454 @@
-/* HR 工作台页面局部样式（骨架阶段仅页签行；页面内容随下一提交单元扩充）。 */
+/* HR 工作台页面局部样式（hr-comptime-ledger 实施单 §1.5；视觉全部官方 token，
+   容器名 yootun-kit-page 与 kit 页面壳共享）。骨架阶段的页签行保留；导入页
+   （6a）新增规则行 / 提醒块 / 拖放区 / KPI 六列 / 明细表 / 确认行 / 导入记录
+   样式；台账页样式随 6b 扩充。 */
 
 .tabsRow {
-  display: flex;
-  align-items: center;
+  padding-top: 12px;
+  margin-bottom: 12px;
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+
+/* 官方 SegmentedTabs 等分容器宽；两项短标签（加班导入 / 调休台账）不超宽，
+   内容宽下限仍保留以防英文长标签折行。 */
+.tabsRow [role='tablist'] {
+  min-width: max-content;
+}
+
+.tabsRow [role='tab'] {
+  white-space: nowrap;
 }
 
 .placeholderCard {
-  margin-top: 20px;
+  margin-top: 0;
+}
+
+/* header 状态行（§1.5 头部：StateDot + 文案；「已导入至」与「更新于」两段
+   「·」连接，与 douyin 工作台 headerStatus 同构）。 */
+.headerStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* ---- 导入页骨架：卡间距与台账页共用 16px（壳层 content 的 20px gap 作用于
+   页签行与 tabpanel 之间，页面内部由本根网格承担）---- */
+
+.importPage {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  min-width: 0;
+  padding-top: 8px;
+}
+
+/* 规则说明行（预览带 expiryRules 后呈现）：12px secondary 两段，quiet 常驻。 */
+.ruleNote {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* ---- 步骤①：上传卡 ---- */
+
+.uploadBody {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* 导入前提醒：bg-module-platform 块（§1.5），12px secondary 三条要点。 */
+.hintBlock {
+  display: grid;
+  gap: 6px;
+  padding: 10px 14px;
+  border-radius: var(--dsw-radius-r8, 8px);
+  background: var(--dsw-alias-bg-module-platform);
+}
+
+.hintTitle {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.hintList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+}
+
+.hintList li {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.hintList li::before {
+  content: '· ';
+}
+
+/* 拖放区（§1.4 Dropzone）：dashed border-l2 → business-primary（hover /
+   dragover）；禁用 / 忙碌降权。整区可点（label 包 sr-only input）。 */
+.dropzone {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 26px 20px;
+  border: 0.5px dashed var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-r12, 12px);
+  background: transparent;
+  cursor: pointer;
+  transition: border-color 120ms ease;
+}
+
+.dropzone:hover,
+.dropzone[data-dragover] {
+  border-color: var(--dsw-alias-business-primary);
+}
+
+.dropzone[data-locked] {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.dropzone[data-locked]:hover {
+  border-color: var(--dsw-alias-border-l2);
+}
+
+/* sr-only：不 display:none 保住原生键盘选择（Tab + Enter）。 */
+.dropInput {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.dropInput:focus-visible + .dropEmpty,
+.dropzone:has(.dropInput:focus-visible) {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: 2px;
+}
+
+.dropEmpty {
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.dropFileRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.dropFileBadge {
+  padding: 1px 6px;
+  border-radius: var(--dsw-radius-r4, 4px);
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.dropFileName {
+  font-size: 13px;
+  color: var(--dsw-alias-label-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dropFileSize {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.dropMeta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  column-gap: 6px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.dropRechoose {
+  color: var(--dsw-alias-business-primary);
+}
+
+/* ---- 操作失败就地呈现（预览 / 确认）：词典文案为主（error.*），服务端说明
+   detail 为辅单独一行、secondary 色可换行（§1.5 错误呈现口径）。 ---- */
+
+.actionError {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.errorDetail {
+  color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* ---- 预览区：六计数 KPI（§1.5 KpiCard ×6）---- */
+
+.kpiGrid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+/* ---- 步骤②：跳过明细表 + 异常区 ---- */
+
+.previewBody {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.tableTitle {
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* 横滚只在表内（§1.5）；容器圆角与卡片内缘协调。 */
+.tableWrap {
+  overflow: auto;
+  border-radius: var(--dsw-radius-r8, 8px);
+  min-width: 0;
+}
+
+/* 表头 32 / 12-500；行 36 / 13（§1.5 表格规格），数字右对齐 tabular。 */
+.dataTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.dataTable th {
+  height: 32px;
+  padding: 0 10px;
+  text-align: left;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+}
+
+.dataTable td {
+  height: 36px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--dsw-alias-border-l1);
+  color: var(--dsw-alias-label-primary);
+  vertical-align: middle;
+}
+
+.dataTable tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.dataTable .numCol {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 员工列「花名 + mono 账号」（§1.5）：两段块级，花名主色、账号 mono 次色。 */
+.employeeName {
+  display: block;
+  color: var(--dsw-alias-label-primary);
+}
+
+.accountMono {
+  display: block;
+  font-family: var(--ds-font-family-code);
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+td.accountMono {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 审批意见：长文本换行（不截断，意见是核对依据）。 */
+.opinionCell {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--dsw-alias-label-secondary);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.batchFileCell {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 异常区：空态居中两行；非空逐行列出（行首逻辑号与字段值 · 连接，行尾
+   登记码主文案 + 原码 mono 次级；未登记码回退只显示原码）。 */
+.anomalyBlock {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+}
+
+.anomalyEmpty {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 18px 12px;
+  text-align: center;
+}
+
+.anomalyEmpty span:first-child {
+  font-size: 13px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.anomalyEmptyHint {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--dsw-alias-label-secondary);
+  max-width: 640px;
+}
+
+.anomalyList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+
+.anomalyLine {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.anomalyMeta {
+  overflow-wrap: anywhere;
+}
+
+.anomalyCode {
+  font-family: var(--ds-font-family-code);
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+  white-space: nowrap;
+}
+
+/* 行尾组：登记码主文案 + mono 原码并排（次级呈现）。 */
+.anomalyReasonSide {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.anomalyReason {
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+
+/* 截断提示（跳过 / 异常列表被服务端截断时）：12px secondary 一行。 */
+.truncatedNote {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* ---- 步骤③：确认写入行 ---- */
+
+.commitBody {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
+}
+
+.commitNote {
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--dsw-alias-label-secondary);
+  min-width: 0;
+}
+
+.commitActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.commitActions .actionError {
+  margin-right: 8px;
+  max-width: 320px;
+}
+
+/* ---- 导入记录卡 ---- */
+
+.batchesBody {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* 容器断点（容器名与 kit 页面壳共享）：1119px KPI 六列转三列、确认行换行；
+   639px KPI 两列。 */
+@container yootun-kit-page (max-width: 1119px) {
+  .kpiGrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .commitBody {
+    flex-direction: column;
+  }
+
+  .commitActions {
+    flex-wrap: wrap;
+  }
+}
+
+@container yootun-kit-page (max-width: 639px) {
+  .kpiGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .dropzone {
+    padding: 20px 12px;
+  }
 }

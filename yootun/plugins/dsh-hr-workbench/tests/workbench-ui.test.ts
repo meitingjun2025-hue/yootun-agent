@@ -100,6 +100,22 @@ test('导入通知 seq 单调递增', () => {
   assert.deepEqual(state.import.notice, { text: '二', tone: undefined, seq: 2 })
 })
 
+test('importNoticeDone：Toast 淡出后清通知落态（seq 回到 1 起计）；importCommitFail：解除确认 busy 且预览保留', () => {
+  let state = workbenchReducer(fresh(), { type: 'importNotice', text: '已导入 11 笔', tone: 'success' })
+  state = workbenchReducer(state, { type: 'importNoticeDone' })
+  assert.equal(state.import.notice, null)
+  const reNotice = workbenchReducer(state, { type: 'importNotice', text: '二', tone: 'success' })
+  assert.equal(reNotice.import.notice?.seq, 1)
+  // 确认失败路径：committing 复位、file 与 preview 草稿原样保留（可重试）。
+  let failing = workbenchReducer(fresh(), { type: 'importFile', file: FILE })
+  failing = workbenchReducer(failing, { type: 'importPreview', preview: { previewToken: 't1' } })
+  failing = workbenchReducer(failing, { type: 'importCommitStart' })
+  failing = workbenchReducer(failing, { type: 'importCommitFail' })
+  assert.equal(failing.import.committing, false)
+  assert.ok(failing.import.file !== null)
+  assert.ok(failing.import.preview !== null)
+})
+
 // --- 搜索与筛选 ---
 
 test('search 更新：同时进入 summary / ledger / usage 查询，并重置两处分页', () => {

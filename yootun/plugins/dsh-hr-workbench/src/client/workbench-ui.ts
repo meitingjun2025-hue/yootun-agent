@@ -124,9 +124,11 @@ export type WorkbenchUiAction =
   | { type: 'importFile'; file: ImportFileInput }
   | { type: 'importPreview'; preview: ImportPreviewView }
   | { type: 'importCommitStart' }
+  | { type: 'importCommitFail' }
   | { type: 'importDone' }
   | { type: 'importReset' }
   | { type: 'importNotice'; text: string; tone: 'success' | undefined }
+  | { type: 'importNoticeDone' }
   | { type: 'search'; value: string }
   | { type: 'summarySort'; sort: SummarySortState }
   | { type: 'detailFilter'; patch: Partial<Pick<DetailFilters, 'status' | 'expiryFrom' | 'expiryTo'>> }
@@ -177,6 +179,9 @@ export function workbenchReducer(state: WorkbenchUiState, action: WorkbenchUiAct
       return { ...state, import: { ...state.import, preview: action.preview, committing: false } }
     case 'importCommitStart':
       return { ...state, import: { ...state.import, committing: true } }
+    case 'importCommitFail':
+      // 确认被拒（稳定码 + 服务端说明就地呈现）：解除 busy，预览保留可重试。
+      return { ...state, import: { ...state.import, committing: false } }
     case 'importDone':
       // 确认成功：三步草稿全部清空（notice 由 importNotice 单独承载）。
       return { ...state, import: { file: null, preview: null, committing: false, notice: state.import.notice } }
@@ -187,6 +192,9 @@ export function workbenchReducer(state: WorkbenchUiState, action: WorkbenchUiAct
       const seq = state.import.notice === null ? 1 : state.import.notice.seq + 1
       return { ...state, import: { ...state.import, notice: { text: action.text, tone: action.tone, seq } } }
     }
+    case 'importNoticeDone':
+      // Toast 淡出完成后的卸载动作：清空通知落态（下一次通知 seq 从头计）。
+      return { ...state, import: { ...state.import, notice: null } }
     case 'search':
       // 页级搜索：同时作用于 summary / ledger / usage，重置两处分页。
       return {
