@@ -84,12 +84,13 @@ async function assertRejects(run: () => Promise<unknown>, code: string, what: st
   }
 }
 
-test('CALLER_DOMAINS 结构：caller 域值精确，viral 仅 douyin-workbench 可达', () => {
-  assert.deepEqual(Object.keys(CALLER_DOMAINS), ['wx-workbench', 'xhs-workbench', 'douyin-workbench', 'media-upload'])
+test('CALLER_DOMAINS 结构：caller 域值精确，viral 仅 douyin-workbench 可达，hr 仅 hr-workbench 可达', () => {
+  assert.deepEqual(Object.keys(CALLER_DOMAINS), ['wx-workbench', 'xhs-workbench', 'douyin-workbench', 'media-upload', 'hr-workbench'])
   assert.deepEqual(CALLER_DOMAINS['wx-workbench'], ['wx'])
   assert.deepEqual(CALLER_DOMAINS['xhs-workbench'], ['xhs'])
   assert.deepEqual(CALLER_DOMAINS['douyin-workbench'], ['douyin', 'viral'])
   assert.deepEqual(CALLER_DOMAINS['media-upload'], ['tos'])
+  assert.deepEqual(CALLER_DOMAINS['hr-workbench'], ['hr'])
   // 每个 caller 的域都是合法域（经 domainOf 解析验证）。
   for (const domains of Object.values(CALLER_DOMAINS)) {
     for (const domain of domains) {
@@ -101,14 +102,20 @@ test('CALLER_DOMAINS 结构：caller 域值精确，viral 仅 douyin-workbench �
   for (const caller of ['wx-workbench', 'xhs-workbench', 'media-upload'] as const) {
     assert.equal(isAllowedFor(caller, 'workbench_viral_rewrite_rules_list'), false, `${caller} 不得触达 viral`)
   }
+  // hr 域仅 hr-workbench 可达（域级放行结构，hr-comptime-ledger 实施单 §3.4）。
+  assert.equal(isAllowedFor('hr-workbench', 'workbench_hr_comptime_summary_list'), true)
+  for (const caller of ['wx-workbench', 'xhs-workbench', 'douyin-workbench', 'media-upload'] as const) {
+    assert.equal(isAllowedFor(caller, 'workbench_hr_comptime_summary_list'), false, `${caller} 不得触达 hr`)
+  }
 })
 
-test('domainOf 解析：五域前缀与多段 rest 归属首段，非法名一律 undefined', () => {
+test('domainOf 解析：六域前缀与多段 rest 归属首段，非法名一律 undefined', () => {
   assert.equal(domainOf('workbench_wx_account_list'), 'wx')
   assert.equal(domainOf('workbench_xhs_task_create'), 'xhs')
   assert.equal(domainOf('workbench_douyin_publish_schedule_row_create'), 'douyin', '多段 rest 只按第一个下划线切分')
   assert.equal(domainOf('workbench_viral_rewrite_rules_list'), 'viral')
   assert.equal(domainOf('workbench_tos_upload_authorize'), 'tos')
+  assert.equal(domainOf('workbench_hr_comptime_ledger_list'), 'hr', '多段 rest 归属首段 hr')
   assert.equal(domainOf('workbench_wx_'), undefined, '空 rest 段')
   assert.equal(domainOf('workbench_wx'), undefined, '无 rest 段')
   assert.equal(domainOf('workbench_foo_x'), undefined, '未知域')
@@ -202,10 +209,31 @@ test('tos authorize 只允许 media-upload', async () => {
   )
 })
 
+test('hr 域工具只允许 hr-workbench 调用方', async () => {
+  const booted = await boot()
+  const outcome = await booted.service.callTool('hr-workbench', 'hr', 'workbench_hr_comptime_summary_list', {})
+  assert.deepEqual(outcome.structuredContent, { ok: true, tool: 'workbench_hr_comptime_summary_list' })
+  await assertRejects(
+    () => booted.service.callTool('hr-workbench', 'hr', 'workbench_xhs_task_create', {}),
+    'workbench_tool_denied',
+    'hr-workbench 不可调 xhs',
+  )
+  for (const [caller, domain] of [
+    ['wx-workbench', 'wx'], ['xhs-workbench', 'xhs'], ['douyin-workbench', 'douyin'], ['media-upload', 'tos'],
+  ] as const) {
+    await assertRejects(
+      () => booted.service.callTool(caller, domain, 'workbench_hr_comptime_summary_list', {}),
+      'workbench_tool_denied',
+      `${caller} 不可调 hr`,
+    )
+  }
+})
+
 test('Catalog yootun_business_* 工具全部拒绝', async () => {
   const booted = await boot()
   const callers: Array<[WorkbenchCaller, WorkbenchDomain]> = [
     ['wx-workbench', 'wx'], ['xhs-workbench', 'xhs'], ['douyin-workbench', 'douyin'], ['media-upload', 'tos'],
+    ['hr-workbench', 'hr'],
   ]
   for (const [caller, domain] of callers) {
     for (const catalogTool of CATALOG_TOOL_NAMES) {

@@ -85,6 +85,10 @@
     # Catalog 面仍不挂载（不插入）。
     - id: yootun-douyin-workbench
       name: '@yootun/dsh-douyin-workbench'
+    # HR 工作台（hr-comptime-ledger 实施单 §3.4，2026-12-04 需求方放行，骨架
+    # 单元先挂壳）：内置启用，口径同前三个工作台。
+    - id: yootun-hr-workbench
+      name: '@yootun/dsh-hr-workbench'
     # IM 接入（工单 M1 飞书最小闭环，2026-11-30；M3 产品化补齐监管与设置页）：
     # 路由与流式卡片渲染两个业务插件随官方 im-bundle 的 im 行生效；机器人注册
     # 表（yootun-im-bots）按注册表与 credentials 动态挂载适配器并提供规则提供

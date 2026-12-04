@@ -9,13 +9,13 @@
  */
 
 /** One Workbench tool group; a caller may only reach its allowed domains. */
-export type WorkbenchDomain = 'wx' | 'xhs' | 'douyin' | 'viral' | 'tos'
+export type WorkbenchDomain = 'wx' | 'xhs' | 'douyin' | 'viral' | 'tos' | 'hr'
 
 /** The in-process caller identities; each Host passes its own, never another's. */
-export type WorkbenchCaller = 'wx-workbench' | 'xhs-workbench' | 'douyin-workbench' | 'media-upload'
+export type WorkbenchCaller = 'wx-workbench' | 'xhs-workbench' | 'douyin-workbench' | 'media-upload' | 'hr-workbench'
 
 /** All legal domains; mirrors the {@link WorkbenchDomain} union for name parsing. */
-const DOMAINS: readonly WorkbenchDomain[] = ['wx', 'xhs', 'douyin', 'viral', 'tos']
+const DOMAINS: readonly WorkbenchDomain[] = ['wx', 'xhs', 'douyin', 'viral', 'tos', 'hr']
 
 /** Mandatory name prefix of every Workbench-face tool. */
 export const WORKBENCH_TOOL_PREFIX = 'workbench_'
@@ -26,6 +26,7 @@ export const CALLER_DOMAINS: Readonly<Record<WorkbenchCaller, readonly Workbench
   'xhs-workbench': ['xhs'],
   'douyin-workbench': ['douyin', 'viral'],
   'media-upload': ['tos'],
+  'hr-workbench': ['hr'],
 })
 
 /** Catalog 面 yootun_business_* 元工具永远不满足 Workbench 域门（测试对照用）。 */

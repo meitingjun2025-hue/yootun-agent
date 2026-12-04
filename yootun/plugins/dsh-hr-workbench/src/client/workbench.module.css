@@ -1,0 +1,10 @@
+/* HR 工作台页面局部样式（骨架阶段仅页签行；页面内容随下一提交单元扩充）。 */
+
+.tabsRow {
+  display: flex;
+  align-items: center;
+}
+
+.placeholderCard {
+  margin-top: 20px;
+}

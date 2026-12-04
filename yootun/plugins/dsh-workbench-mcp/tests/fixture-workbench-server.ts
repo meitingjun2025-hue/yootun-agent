@@ -49,6 +49,7 @@ const FIXTURE_TOOLS: Readonly<Record<WorkbenchDomain, readonly string[]>> = Obje
   douyin: ['workbench_douyin_account_list', SLOW_TOOL, 'workbench_douyin_publish_schedule_list'],
   viral: ['workbench_viral_rewrite_rules_list', 'workbench_viral_workflow_start', 'workbench_viral_dashboard_get'],
   tos: ['workbench_tos_upload_authorize', 'workbench_tos_upload_commit', 'workbench_tos_upload_abort'],
+  hr: ['workbench_hr_comptime_summary_list', 'workbench_hr_comptime_ledger_list'],
 })
 
 /**
