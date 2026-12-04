@@ -22,22 +22,40 @@ export { HOST_PATH, hostAction, type HostResponse } from './api.ts'
 export { NS, zh, en, type HrLocaleKey, type Translate } from './locales.ts'
 export { WorkbenchPage, type HeaderStatusPatch, type WorkbenchLocale, type WorkbenchPageProps } from './WorkbenchPage.tsx'
 export { ImportPage, IMPORT_PAGE_SIZE, type ImportPageProps } from './ImportPage.tsx'
+export { LedgerPage, SEARCH_DEBOUNCE_MS, type LedgerPageProps } from './LedgerPage.tsx'
+export { RegisterDialog, employeeRegisterForm, emptyRegisterForm, type RegisterDialogProps } from './RegisterDialog.tsx'
+export { RevokeDialog, type RevokeDialogProps } from './RevokeDialog.tsx'
+export { AuditDialog, type AuditDialogProps } from './AuditDialog.tsx'
+export { AllocationPlan, type AllocationPlanProps } from './AllocationPlan.tsx'
 export { Dropzone, type ImportPick, type DropzoneProps } from './Dropzone.tsx'
 export {
   checkImportFile, commitImport, failureOf, listBatches, previewImport,
-  MAX_IMPORT_FILE_BYTES, type FlowFailure, type ImportFileCheck,
+  listEmployees, fetchSummary, fetchLedger, fetchUsage, registerUsage, registerUsageDryRun,
+  revokeUsage, runExport, saveExportFile, fetchAudit,
+  MAX_IMPORT_FILE_BYTES, LEDGER_PAGE_SIZE, USAGE_PAGE_SIZE, AUDIT_PAGE_SIZE,
+  type ExportArgs, type FlowFailure, type ImportFileCheck, type LedgerQueryArgs,
+  type RegisterUsageInput, type SummaryQueryArgs, type UsageQueryArgs,
 } from './flows.ts'
 export {
   importPreviewDataOf, numberOf, textOf, booleanOf, arrayOf, readBatchesPage, readImportCommit,
-  type BatchesPage, type ExpiryRulesView, type ImportAnomalyRow, type ImportBatchRow,
-  type ImportCommitData, type ImportConflictRow, type ImportCounts, type ImportDateRange,
-  type ImportFormatInfo, type ImportPreviewData, type ImportSkippedRow, type ImportWarning,
+  readEmployeeRows, readSummaryData, readLedgerData, readUsageData, readRegisterResult,
+  readRevokeResult, readExportData, readAuditData,
+  type AuditData, type AuditRow, type BatchesPage, type EmployeeRow, type ExpiryRulesView,
+  type ExportData, type ImportAnomalyRow, type ImportBatchRow, type ImportCommitData,
+  type ImportConflictRow, type ImportCounts, type ImportDateRange, type ImportFormatInfo,
+  type ImportPreviewData, type ImportSkippedRow, type ImportWarning, type LedgerData,
+  type LedgerRow, type LedgerStatus, type RegisterAllocRow, type RegisterResultData,
+  type RevokeResultData, type RevokeRestoredRow, type SummaryData, type SummaryItem,
+  type SummaryKpi, type UsageAllocRow, type UsageData, type UsageRow,
 } from './schema.ts'
 export {
-  actorText, anomalyReasonKey, dateRangeText, detailText, encodingText, errorKey, errorText, formatBytes,
-  formatStamp, hoursText, periodText, ruleNoteLines, ruleShort, ruleSummaryText,
-  skippedFootCounts, EMPTY,
+  actorText, anomalyReasonKey, auditActionKey, auditEntityKey, auditJsonText, availableHoursFromDetail,
+  dateDayText, dateRangeText, detailText, encodingText, errorKey, errorText, formatBytes,
+  formatStamp, hoursText, isUsageDate, percentText, periodText, registerHoursOf, ruleFull,
+  ruleNoteLines, ruleShort, ruleSummaryText, skippedFootCounts, todayText, ledgerTagKey,
+  ledgerTagTone, usageTagKey, EMPTY,
 } from './format.ts'
+export { createAttemptLedger, newAttemptId, usageRegisterKey, usageRevokeKey, USAGE_KEY_PREFIX, REVOKE_KEY_PREFIX, type AttemptLedger } from './idempotency.ts'
 export {
   initialWorkbenchUi, ledgerQuery, summaryQuery, tabItems, usageQuery, workbenchReducer,
   type DetailFilters, type ImportFileInput, type ImportPreviewView, type ImportUiState,

@@ -22,10 +22,6 @@
   white-space: nowrap;
 }
 
-.placeholderCard {
-  margin-top: 0;
-}
-
 /* header 状态行（§1.5 头部：StateDot + 文案；「已导入至」与「更新于」两段
    「·」连接，与 douyin 工作台 headerStatus 同构）。 */
 .headerStatus {
@@ -427,10 +423,358 @@ td.accountMono {
   min-width: 0;
 }
 
-/* 容器断点（容器名与 kit 页面壳共享）：1119px KPI 六列转三列、确认行换行；
-   639px KPI 两列。 */
+/* ---- 台账页（单元 6b）：卡间距与导入页同 16px 网格 ---- */
+
+.ledgerPage {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  min-width: 0;
+  padding-top: 8px;
+}
+
+/* KPI 五列（§1.5 台账 5 张）。 */
+.ledgerKpiGrid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+/* 即将到期值与「30 天内到期」列的 warn 色（§1.5：即将到期值用 warn-label）。 */
+.warnValue {
+  color: var(--dsw-alias-state-warn-label);
+}
+
+/* 余额概览合计行：次级降权 + 顶部分隔线。 */
+.totalRow td {
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-secondary);
+  font-weight: 500;
+}
+
+/* 行内动作列（登记 / 撤销）右对齐窄列。 */
+.rowActionCol {
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* 事由 / 备注长文本：单行截断（title 全文），同 §1.5 原型省略形态。 */
+.reasonCell {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 规则 Tag 外包（title 全文提示挂在无样式 span 上）。 */
+.ruleTagWrap {
+  display: inline-flex;
+  max-width: 100%;
+}
+
+/* ---- 明细卡筛选行：状态 FilterMenu + 到期区间 + 已选 chip（只筛本表）---- */
+
+.detailFilters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+  min-width: 0;
+}
+
+.expiryRange {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.expiryRange input[type='date'] {
+  max-width: 150px;
+}
+
+.filterGroupLabel {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+  white-space: nowrap;
+}
+
+/* 已选筛选 chip（28px 高，带计数；清除钮 aria 由调用方给）。 */
+.chipRow {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 4px 0 10px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 14px;
+  background: var(--dsw-alias-bg-module-platform);
+  font-size: 12px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.chipLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.chipCount {
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.chipClear,
+.clearAllButton {
+  border: none;
+  background: none;
+  padding: 2px 6px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.chipClear:hover,
+.clearAllButton:hover {
+  color: var(--dsw-alias-label-primary);
+}
+
+/* ---- 页面底部说明行：导出范围说明 + 操作记录入口 ---- */
+
+.footerNote {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 4px 2px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--dsw-alias-label-secondary);
+  min-width: 0;
+}
+
+.footerNote span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ---- 登记弹窗：表单 + 扣减计划（§1.4 AllocationPlan，对照 receipts 32px /
+   border-l2 / R12）---- */
+
+.formBody {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.formField {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.formLabel {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.formRow {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.formError {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.employeePicker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.employeePicker > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.employeeAvailable {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.planBlock {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.planList {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.planRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-r12, 12px);
+  font-size: 13px;
+}
+
+.planDeducted .planCheck {
+  color: var(--dsw-alias-state-success-primary, var(--dsw-alias-business-primary));
+  flex-shrink: 0;
+}
+
+.planUntouched {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.planDot {
+  flex-shrink: 0;
+}
+
+.planBody {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.planBody .accountMono {
+  display: inline;
+}
+
+.planMeta {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+  white-space: nowrap;
+}
+
+.planDelta {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.planUntouched .planDelta {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.dialogFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+
+.dialogFootnote {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+  min-width: 0;
+}
+
+.dialogActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* ---- 撤销弹窗 ---- */
+
+.revokeDesc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--dsw-alias-label-primary);
+}
+
+/* ---- 操作记录弹窗：对象列 + 行展开变更前后 ---- */
+
+.auditObjectCell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.auditObjectCell .accountMono {
+  display: inline;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.auditExpandCol {
+  width: 48px;
+  text-align: right;
+}
+
+.auditDetailRow td {
+  background: var(--dsw-alias-bg-module-platform);
+  padding: 8px 10px;
+}
+
+.auditDetail {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.auditDetailLabel {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.auditJson {
+  margin: 0;
+  font-family: var(--ds-font-family-code);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--dsw-alias-label-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 容器断点（容器名与 kit 页面壳共享）：1119px KPI 六列转三列 / 台账五列转三列、
+   确认行换行；639px KPI 两列。 */
 @container yootun-kit-page (max-width: 1119px) {
   .kpiGrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .ledgerKpiGrid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
@@ -448,7 +792,15 @@ td.accountMono {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .ledgerKpiGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .dropzone {
     padding: 20px 12px;
+  }
+
+  .formRow {
+    grid-template-columns: 1fr;
   }
 }

@@ -1,8 +1,8 @@
 /**
  * HR 工作台页面 UI 态（hr-comptime-ledger 实施单 §3.4 的 reducer 字段冻结）：
  * 页签、导入三步草稿、页级搜索、台账排序与卡内筛选、使用记录翻页、登记与
- * 撤销弹窗。数据流（Host 调用与响应读取）随下一提交单元进入 flows.ts /
- * schema.ts；本模块是纯函数 reducer 与查询投影，无 React/DOM 依赖。
+ * 撤销弹窗。Host 调用与响应读取在 flows.ts / schema.ts；本模块是纯函数
+ * reducer 与查询投影，无 React/DOM 依赖。
  *
  * 查询口径：`search` 同时进入 summary / ledger / usage 请求（summaryQuery /
  * ledgerQuery / usageQuery）；状态与到期区间 chip 只进入 ledger 请求；筛选
@@ -62,7 +62,7 @@ export interface ImportFileInput {
   periodLabel: string | null
 }
 
-/** 预览结果落态（字段随下一提交单元由 schema.ts 的读取器投影收紧）。 */
+/** 预览结果落态（原始 Record；投影读取器在 schema.ts）。 */
 export type ImportPreviewView = Readonly<Record<string, unknown>>
 
 /** 页面级轻通知（导入成功等一次性通知；null = 无在途通知）。 */
@@ -215,8 +215,8 @@ export function workbenchReducer(state: WorkbenchUiState, action: WorkbenchUiAct
     case 'registerOpen':
       return { ...state, register: { open: true, form: action.form, plan: null, error: null } }
     case 'registerForm':
-      // 表单变化使既有 dryRun 计划失效：plan 清空。
-      return { ...state, register: { ...state.register, form: action.form, plan: null } }
+      // 新载荷新判定：表单变化使既有 dryRun 计划与旧错误一并失效。
+      return { ...state, register: { ...state.register, form: action.form, plan: null, error: null } }
     case 'registerPlan':
       return { ...state, register: { ...state.register, plan: action.plan } }
     case 'registerError':

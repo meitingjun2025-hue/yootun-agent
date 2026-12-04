@@ -341,3 +341,461 @@ export function readBatchesPage(payload: Record<string, unknown>): BatchesPage {
     pageSize: countOf(payload.pageSize) || 20,
   }
 }
+
+// ---- employee.list / summary.list（§2.4）----
+
+/** 员工行（account 为唯一主键；realName 审批单无括号时为 null）。 */
+export interface EmployeeRow {
+  employeeId: string | null
+  account: string | null
+  displayName: string | null
+  realName: string | null
+  department: string | null
+  availableHours: number | null
+}
+
+/** 员工行投影（缺 employeeId 的行丢弃——选择器与登记都以它为目标键）。 */
+function employeeRowOf(entry: unknown): EmployeeRow | null {
+  const record = recordOf(entry)
+  if (record === undefined) return null
+  const employeeId = textOf(record.employeeId)
+  if (employeeId === null) return null
+  return {
+    employeeId,
+    account: textOf(record.account),
+    displayName: textOf(record.displayName),
+    realName: textOf(record.realName),
+    department: textOf(record.department),
+    availableHours: numberOf(record.availableHours),
+  }
+}
+
+/**
+ * employee.list 响应 → 员工列表（按 displayName 升序由服务端排序）。
+ * @param payload - Host 响应。
+ * @returns the employee rows.
+ */
+export function readEmployeeRows(payload: Record<string, unknown>): EmployeeRow[] {
+  return rowsOf(payload.items, employeeRowOf)
+}
+
+/** summary.list 的 KPI 行（口径见实施单 §2.9；search 非空时只统计命中员工）。 */
+export interface SummaryKpi {
+  availableHours: number | null
+  expiring30dHours: number | null
+  expiredUnusedHours: number | null
+  monthNewHours: number | null
+  monthNewCredits: number | null
+  registeredHours: number | null
+  registeredCount: number | null
+  revokedCount: number | null
+}
+
+/** 余额概览行（员工粒度，与 KPI 同口径；nearestExpiry 无可用额度时为 null）。 */
+export interface SummaryItem {
+  employee: { employeeId: string | null; account: string | null; displayName: string | null; realName: string | null; department: string | null }
+  availableHours: number | null
+  expiring30dHours: number | null
+  expiredUnusedHours: number | null
+  nearestExpiry: string | null
+  nearestDays: number | null
+}
+
+/** summary.list 投影。type alias：与 reducer 落态类型同口径（Readonly Record）。 */
+export type SummaryData = {
+  items: SummaryItem[]
+  kpi: SummaryKpi
+  asOf: string | null
+  expiryRules: ExpiryRulesView | null
+}
+
+/** summary 行投影（缺 employeeId 的行丢弃）。 */
+function summaryItemOf(entry: unknown): SummaryItem | null {
+  const record = recordOf(entry)
+  if (record === undefined) return null
+  const employee = recordOf(record.employee)
+  const employeeId = textOf(employee?.employeeId)
+  if (employeeId === null) return null
+  return {
+    employee: {
+      employeeId,
+      account: textOf(employee?.account),
+      displayName: textOf(employee?.displayName),
+      realName: textOf(employee?.realName),
+      department: textOf(employee?.department),
+    },
+    availableHours: numberOf(record.availableHours),
+    expiring30dHours: numberOf(record.expiring30dHours),
+    expiredUnusedHours: numberOf(record.expiredUnusedHours),
+    nearestExpiry: textOf(record.nearestExpiry),
+    nearestDays: numberOf(record.nearestDays),
+  }
+}
+
+/** KPI 投影（缺失按 null，不造事实）。 */
+function summaryKpiOf(record: Record<string, unknown> | undefined): SummaryKpi {
+  return {
+    availableHours: numberOf(record?.availableHours),
+    expiring30dHours: numberOf(record?.expiring30dHours),
+    expiredUnusedHours: numberOf(record?.expiredUnusedHours),
+    monthNewHours: numberOf(record?.monthNewHours),
+    monthNewCredits: numberOf(record?.monthNewCredits),
+    registeredHours: numberOf(record?.registeredHours),
+    registeredCount: numberOf(record?.registeredCount),
+    revokedCount: numberOf(record?.revokedCount),
+  }
+}
+
+/**
+ * summary.list 响应 → 台账汇总投影。
+ * @param payload - Host 响应。
+ * @returns the summary projection.
+ */
+export function readSummaryData(payload: Record<string, unknown>): SummaryData {
+  return {
+    items: rowsOf(payload.items, summaryItemOf),
+    kpi: summaryKpiOf(recordOf(payload.kpi)),
+    asOf: textOf(payload.asOf),
+    expiryRules: expiryRulesOf(recordOf(payload.expiryRules)),
+  }
+}
+
+// ---- ledger.list（§2.4）----
+
+/** 额度读时派生状态（§2.9 五态；voided 为写入期冲销）。 */
+export type LedgerStatus = 'active' | 'expiring' | 'expired' | 'used_up' | 'voided'
+
+/** 逐笔额度行（status 为读时派生态 §2.9；conflict = 作废且有使用）。 */
+export interface LedgerRow {
+  creditId: string | null
+  employee: { employeeId: string | null; account: string | null; displayName: string | null }
+  approvalNo: string | null
+  applicantNameSnapshot: string | null
+  reason: string | null
+  overtimeType: string | null
+  overtimeDate: string | null
+  hoursGranted: number | null
+  hoursUsed: number | null
+  hoursVoided: number | null
+  hoursRemaining: number | null
+  expiryDate: string | null
+  daysRemaining: number | null
+  status: LedgerStatus | null
+  ruleCode: string | null
+  conflict: boolean
+}
+
+/** ledger.list 投影。type alias：与 reducer 落态类型同口径。 */
+export type LedgerData = {
+  items: LedgerRow[]
+  total: number
+  page: number
+  pageSize: number
+  asOf: string | null
+}
+
+/** ledger 行投影（缺 creditId 的行丢弃）。 */
+function ledgerRowOf(entry: unknown): LedgerRow | null {
+  const record = recordOf(entry)
+  if (record === undefined) return null
+  const creditId = textOf(record.creditId)
+  if (creditId === null) return null
+  const employee = recordOf(record.employee)
+  const status = textOf(record.status)
+  const knownStatus: LedgerStatus | null = status === 'active' || status === 'expiring' || status === 'expired' || status === 'used_up' || status === 'voided'
+    ? status
+    : null
+  return {
+    creditId,
+    employee: {
+      employeeId: textOf(employee?.employeeId),
+      account: textOf(employee?.account),
+      displayName: textOf(employee?.displayName),
+    },
+    approvalNo: textOf(record.approvalNo),
+    applicantNameSnapshot: textOf(record.applicantNameSnapshot),
+    reason: textOf(record.reason),
+    overtimeType: textOf(record.overtimeType),
+    overtimeDate: textOf(record.overtimeDate),
+    hoursGranted: numberOf(record.hoursGranted),
+    hoursUsed: numberOf(record.hoursUsed),
+    hoursVoided: numberOf(record.hoursVoided),
+    hoursRemaining: numberOf(record.hoursRemaining),
+    expiryDate: textOf(record.expiryDate),
+    daysRemaining: numberOf(record.daysRemaining),
+    status: knownStatus,
+    ruleCode: textOf(record.ruleCode),
+    conflict: booleanOf(record.conflict),
+  }
+}
+
+/**
+ * ledger.list 响应 → 逐笔明细投影。
+ * @param payload - Host 响应。
+ * @returns the ledger projection.
+ */
+export function readLedgerData(payload: Record<string, unknown>): LedgerData {
+  return {
+    items: rowsOf(payload.items, ledgerRowOf),
+    total: countOf(payload.total),
+    page: countOf(payload.page) || 1,
+    pageSize: countOf(payload.pageSize) || 50,
+    asOf: textOf(payload.asOf),
+  }
+}
+
+// ---- usage.list（§2.4）----
+
+/** 使用记录的分配行（orphaned = 所在额度已作废、撤销时不回加）。 */
+export interface UsageAllocRow {
+  creditId: string | null
+  approvalNo: string | null
+  hours: number | null
+  orphaned: boolean
+}
+
+/** 使用记录行（status: active / revoked；createdAt 为登记时间）。 */
+export interface UsageRow {
+  usageId: string | null
+  employee: { employeeId: string | null; account: string | null; displayName: string | null }
+  usageDate: string | null
+  hours: number | null
+  note: string | null
+  status: 'active' | 'revoked' | null
+  revokedAt: string | null
+  createdAt: string | null
+  actorId: string | null
+  allocations: UsageAllocRow[]
+}
+
+/** usage.list 投影。type alias：与 reducer 落态类型同口径。 */
+export type UsageData = {
+  items: UsageRow[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+/** 分配行投影。 */
+function usageAllocRowOf(entry: unknown): UsageAllocRow | null {
+  const record = recordOf(entry)
+  if (record === undefined) return null
+  return {
+    creditId: textOf(record.creditId),
+    approvalNo: textOf(record.approvalNo),
+    hours: numberOf(record.hours),
+    orphaned: booleanOf(record.orphaned),
+  }
+}
+
+/** 使用行投影（缺 usageId 的行丢弃——撤销以它为目标键）。 */
+function usageRowOf(entry: unknown): UsageRow | null {
+  const record = recordOf(entry)
+  if (record === undefined) return null
+  const usageId = textOf(record.usageId)
+  if (usageId === null) return null
+  const employee = recordOf(record.employee)
+  const status = textOf(record.status)
+  return {
+    usageId,
+    employee: {
+      employeeId: textOf(employee?.employeeId),
+      account: textOf(employee?.account),
+      displayName: textOf(employee?.displayName),
+    },
+    usageDate: textOf(record.usageDate),
+    hours: numberOf(record.hours),
+    note: textOf(record.note),
+    status: status === 'active' || status === 'revoked' ? status : null,
+    revokedAt: textOf(record.revokedAt),
+    // 登记时间（§2.4 投影，`YYYY-MM-DD HH:mm:ss` Asia/Shanghai）。
+    createdAt: textOf(record.createdAt),
+    actorId: textOf(record.actorId),
+    allocations: rowsOf(record.allocations, usageAllocRowOf),
+  }
+}
+
+/**
+ * usage.list 响应 → 使用记录投影。
+ * @param payload - Host 响应。
+ * @returns the usage projection.
+ */
+export function readUsageData(payload: Record<string, unknown>): UsageData {
+  return {
+    items: rowsOf(payload.items, usageRowOf),
+    total: countOf(payload.total),
+    page: countOf(payload.page) || 1,
+    pageSize: countOf(payload.pageSize) || 50,
+  }
+}
+
+// ---- usage.register / usage.revoke（§2.4）----
+
+/** dryRun 扣减计划行（逐笔扣减；overtimeDate 为来源审批单的加班日，缺失 null）。 */
+export interface RegisterAllocRow {
+  creditId: string | null
+  approvalNo: string | null
+  overtimeDate: string | null
+  expiryDate: string | null
+  hours: number | null
+  remainingAfter: number | null
+}
+
+/** usage_register 出参投影（dryRun 与正式提交同形）。 */
+export type RegisterResultData = {
+  usageId: string | null
+  dryRun: boolean
+  allocations: RegisterAllocRow[]
+  balanceAfter: number | null
+  idempotentReplay: boolean
+}
+
+/** 分配行投影（缺 creditId 的行丢弃）。 */
+function registerAllocRowOf(entry: unknown): RegisterAllocRow | null {
+  const record = recordOf(entry)
+  if (record === undefined) return null
+  const creditId = textOf(record.creditId)
+  if (creditId === null) return null
+  return {
+    creditId,
+    approvalNo: textOf(record.approvalNo),
+    overtimeDate: textOf(record.overtimeDate),
+    expiryDate: textOf(record.expiryDate),
+    hours: numberOf(record.hours),
+    remainingAfter: numberOf(record.remainingAfter),
+  }
+}
+
+/**
+ * usage.register 响应 → 登记结果投影（dryRun 计划与提交回执共用）。
+ * @param payload - Host 响应。
+ * @returns the register projection.
+ */
+export function readRegisterResult(payload: Record<string, unknown>): RegisterResultData {
+  return {
+    usageId: textOf(payload.usageId),
+    dryRun: booleanOf(payload.dryRun),
+    allocations: rowsOf(payload.allocations, registerAllocRowOf),
+    balanceAfter: numberOf(payload.balanceAfter),
+    idempotentReplay: booleanOf(payload.idempotentReplay),
+  }
+}
+
+/** 撤销回加行（skipped=true：额度已作废未回加，hours=0、reason="credit_voided"）。 */
+export interface RevokeRestoredRow {
+  creditId: string | null
+  approvalNo: string | null
+  hours: number | null
+  remainingAfter: number | null
+  skipped: boolean
+  reason: string | null
+}
+
+/** usage_revoke 出参投影。 */
+export type RevokeResultData = {
+  usageId: string | null
+  restored: RevokeRestoredRow[]
+  balanceAfter: number | null
+  idempotentReplay: boolean
+}
+
+/** 回加行投影。 */
+function revokeRestoredRowOf(entry: unknown): RevokeRestoredRow | null {
+  const record = recordOf(entry)
+  if (record === undefined) return null
+  return {
+    creditId: textOf(record.creditId),
+    approvalNo: textOf(record.approvalNo),
+    hours: numberOf(record.hours),
+    remainingAfter: numberOf(record.remainingAfter),
+    skipped: booleanOf(record.skipped),
+    reason: textOf(record.reason),
+  }
+}
+
+/**
+ * usage.revoke 响应 → 撤销结果投影。
+ * @param payload - Host 响应。
+ * @returns the revoke projection.
+ */
+export function readRevokeResult(payload: Record<string, unknown>): RevokeResultData {
+  return {
+    usageId: textOf(payload.usageId),
+    restored: rowsOf(payload.restored, revokeRestoredRowOf),
+    balanceAfter: numberOf(payload.balanceAfter),
+    idempotentReplay: booleanOf(payload.idempotentReplay),
+  }
+}
+
+// ---- export（§2.4 / §2.12）----
+
+/** export 出参投影（blobBase64 为 xlsx 工作簿）。 */
+export type ExportData = {
+  fileName: string | null
+  mimeType: string | null
+  blobBase64: string | null
+  rowCount: number | null
+}
+
+/**
+ * export 响应 → 下载投影（filters 回显不进页面）。
+ * @param payload - Host 响应。
+ * @returns the export projection.
+ */
+export function readExportData(payload: Record<string, unknown>): ExportData {
+  return {
+    fileName: textOf(payload.fileName),
+    mimeType: textOf(payload.mimeType),
+    blobBase64: textOf(payload.blobBase64),
+    rowCount: numberOf(payload.rowCount),
+  }
+}
+
+// ---- audit.list（§2.4 / §2.13）----
+
+/** 审计行（before / after 为审计 JSON 原值，页面原样展示不翻译键名）。 */
+export interface AuditRow {
+  entityType: 'employee' | 'credit' | 'usage' | 'batch' | 'export' | null
+  entityId: string | null
+  action: string | null
+  actorId: string | null
+  before: unknown
+  after: unknown
+  createdAt: string | null
+  batchId: string | null
+}
+
+/** audit.list 投影。type alias：与 reducer 落态类型同口径。 */
+export type AuditData = {
+  items: AuditRow[]
+  total: number
+}
+
+/** 审计行投影。 */
+function auditRowOf(entry: unknown): AuditRow | null {
+  const record = recordOf(entry)
+  if (record === undefined) return null
+  const entityType = textOf(record.entityType)
+  return {
+    entityType: entityType === 'employee' || entityType === 'credit' || entityType === 'usage' || entityType === 'batch' || entityType === 'export' ? entityType : null,
+    entityId: textOf(record.entityId),
+    action: textOf(record.action),
+    actorId: textOf(record.actorId),
+    before: 'before' in record ? record.before : null,
+    after: 'after' in record ? record.after : null,
+    createdAt: textOf(record.createdAt),
+    batchId: textOf(record.batchId),
+  }
+}
+
+/**
+ * audit.list 响应 → 操作记录投影。
+ * @param payload - Host 响应。
+ * @returns the audit projection.
+ */
+export function readAuditData(payload: Record<string, unknown>): AuditData {
+  return {
+    items: rowsOf(payload.items, auditRowOf),
+    total: countOf(payload.total),
+  }
+}

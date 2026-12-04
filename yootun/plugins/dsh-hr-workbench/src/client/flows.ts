@@ -11,10 +11,13 @@
 import { hostAction } from './api.ts'
 import type { HostActionError } from '@yootun/dsh-client-ui-kit'
 import {
-  importPreviewDataOf, readBatchesPage, readImportCommit,
-  type BatchesPage, type ImportCommitData, type ImportPreviewData,
+  importPreviewDataOf, readAuditData, readBatchesPage, readEmployeeRows, readExportData,
+  readImportCommit, readLedgerData, readRegisterResult, readRevokeResult, readSummaryData, readUsageData,
+  type AuditData, type BatchesPage, type EmployeeRow, type ExportData, type ImportCommitData,
+  type ImportPreviewData, type LedgerData, type RegisterResultData, type RevokeResultData,
+  type SummaryData, type UsageData,
 } from './schema.ts'
-import type { ImportFileInput } from './workbench-ui.ts'
+import type { ImportFileInput, SummarySortBy, SummarySortOrder } from './workbench-ui.ts'
 
 /** 服务端解码上限（§2.8 `[import] max_file_bytes`；发前校验用同值）。 */
 export const MAX_IMPORT_FILE_BYTES = 16_777_216
@@ -90,4 +93,170 @@ export async function commitImport(previewToken: string): Promise<ImportCommitDa
  */
 export async function listBatches(page: number): Promise<BatchesPage> {
   return readBatchesPage(await hostAction('import.batches.list', { page, pageSize: 20 }))
+}
+
+// ---- 台账页（单元 6b）----
+
+/**
+ * 员工目录（登记弹窗选择器；按花名升序，服务端排序）。
+ * @param search - 搜索词（null 不传字段）。
+ * @returns the employee rows.
+ * @throws {HostActionError} 稳定 reason。
+ */
+export async function listEmployees(search: string | null): Promise<EmployeeRow[]> {
+  return readEmployeeRows(await hostAction('employee.list', search === null ? {} : { search }))
+}
+
+/** summary.list 请求参数（workbench-ui summaryQuery 投影的输出）。 */
+export interface SummaryQueryArgs { search?: string; sortBy: SummarySortBy; sortOrder: SummarySortOrder }
+
+/**
+ * 台账汇总（KPI 与余额概览同源；只随 search 与排序变化）。
+ * @param query - 搜索与排序参数。
+ * @returns the summary projection.
+ * @throws {HostActionError} 稳定 reason。
+ */
+export async function fetchSummary(query: SummaryQueryArgs): Promise<SummaryData> {
+  return readSummaryData(await hostAction('summary.list', { ...query }))
+}
+
+/** ledger.list 请求参数（workbench-ui ledgerQuery 投影的输出；page 1 起）。 */
+export interface LedgerQueryArgs {
+  search?: string
+  status?: 'active' | 'expiring' | 'expired' | 'used_up' | 'voided'
+  expiryFrom?: string
+  expiryTo?: string
+  page: number
+}
+
+/** 逐笔明细分页大小（工具缺省 50；无页大小选择）。 */
+export const LEDGER_PAGE_SIZE = 50
+
+/**
+ * 逐笔明细分页（卡内状态 / 到期筛选与页级搜索一并进入；pageSize 固定 50）。
+ * @param query - 筛选与分页参数。
+ * @returns the ledger projection.
+ * @throws {HostActionError} 稳定 reason。
+ */
+export async function fetchLedger(query: LedgerQueryArgs): Promise<LedgerData> {
+  return readLedgerData(await hostAction('ledger.list', { ...query, pageSize: LEDGER_PAGE_SIZE }))
+}
+
+/** usage.list 请求参数（workbench-ui usageQuery 投影的输出）。 */
+export interface UsageQueryArgs { search?: string; page: number }
+
+/** 使用记录分页大小（工具缺省 50；无页大小选择）。 */
+export const USAGE_PAGE_SIZE = 50
+
+/**
+ * 使用记录分页（按登记时间降序；pageSize 固定 50）。
+ * @param query - 搜索与分页参数。
+ * @returns the usage projection.
+ * @throws {HostActionError} 稳定 reason。
+ */
+export async function fetchUsage(query: UsageQueryArgs): Promise<UsageData> {
+  return readUsageData(await hostAction('usage.list', { ...query, pageSize: USAGE_PAGE_SIZE }))
+}
+
+/** 登记表单的服务端载荷（dryRun 与正式提交共用；hours 为校验后的数值）。 */
+export interface RegisterUsageInput {
+  employeeId: string
+  usageDate: string
+  hours: number
+  note: string | null
+}
+
+/**
+ * 登记预演（`dryRun=true` 只读路径：不取锁、不写库、不带幂等键、不补
+ * confirm，§2.2 / §2.10）。余额不足抛 `INSUFFICIENT_BALANCE`，`detail` 为
+ * 服务端说明（含可用时长）。
+ * @param input - 登记载荷。
+ * @returns the deduction plan.
+ * @throws {HostActionError} 稳定 reason + 受控说明。
+ */
+export async function registerUsageDryRun(input: RegisterUsageInput): Promise<RegisterResultData> {
+  const payload: Record<string, unknown> = { employeeId: input.employeeId, usageDate: input.usageDate, hours: input.hours, dryRun: true }
+  if (input.note !== null) payload.note = input.note
+  return readRegisterResult(await hostAction('usage.register', payload))
+}
+
+/**
+ * 登记正式提交（幂等键由浏览器生成并随请求传入，Host 按模板校验后透传；
+ * 一次用户提交一个键，网络重试复用同一个，§2.2）。
+ * @param input - 登记载荷。
+ * @param idempotencyKey - `hr:comptime:usage:{employeeId}:{attempt}` 完整键。
+ * @returns the register projection（idempotentReplay 标记收据重放）。
+ * @throws {HostActionError} 稳定 reason。
+ */
+export async function registerUsage(input: RegisterUsageInput, idempotencyKey: string): Promise<RegisterResultData> {
+  const payload: Record<string, unknown> = { employeeId: input.employeeId, usageDate: input.usageDate, hours: input.hours, idempotencyKey }
+  if (input.note !== null) payload.note = input.note
+  return readRegisterResult(await hostAction('usage.register', payload))
+}
+
+/**
+ * 撤销登记（幂等键同上；不做日期限制，撤销后额度若已过期余额如实回到
+ * 过期口径，§2.10）。
+ * @param usageId - 目标使用记录。
+ * @param reason - 撤销原因（1–512 字，弹窗必填校验后传入）。
+ * @param idempotencyKey - `hr:comptime:revoke:{usageId}:{attempt}` 完整键。
+ * @returns the revoke projection.
+ * @throws {HostActionError} 稳定 reason。
+ */
+export async function revokeUsage(usageId: string, reason: string, idempotencyKey: string): Promise<RevokeResultData> {
+  return readRevokeResult(await hostAction('usage.revoke', { usageId, reason, idempotencyKey }))
+}
+
+/** export 请求参数（§2.12：余额表只带 search，台账带 search / 状态 / 到期区间）。 */
+export interface ExportArgs {
+  kind: 'summary' | 'ledger'
+  search?: string
+  status?: 'active' | 'expiring' | 'expired' | 'used_up' | 'voided'
+  expiryFrom?: string
+  expiryTo?: string
+}
+
+/**
+ * 导出 xlsx（服务端重动作，api.ts 已放宽预算；导出动作在服务端记入审计）。
+ * @param args - 导出类型与当前筛选。
+ * @returns the export projection.
+ * @throws {HostActionError} 稳定 reason。
+ */
+export async function runExport(args: ExportArgs): Promise<ExportData> {
+  return readExportData(await hostAction('export', { ...args }))
+}
+
+/**
+ * base64 工作簿落盘下载（Blob + `<a download>`，用后 revoke；同 douyin
+ * 工作台 downloadBase64 口径）。
+ * @param data - export 投影（fileName / mimeType / blobBase64 齐备才下载）。
+ */
+export function saveExportFile(data: ExportData): void {
+  if (data.fileName === null || data.mimeType === null || data.blobBase64 === null) return
+  const binary = atob(data.blobBase64)
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index)
+  }
+  const url = URL.createObjectURL(new Blob([bytes], { type: data.mimeType }))
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = data.fileName
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  URL.revokeObjectURL(url)
+}
+
+/** 操作记录分页大小（§1.5 操作记录弹窗：分页 20 条）。 */
+export const AUDIT_PAGE_SIZE = 20
+
+/**
+ * 操作记录分页（审计 JSON before / after 原样透传，页面不做键名翻译）。
+ * @param page - 1 起页码。
+ * @returns the audit projection.
+ * @throws {HostActionError} 稳定 reason。
+ */
+export async function fetchAudit(page: number): Promise<AuditData> {
+  return readAuditData(await hostAction('audit.list', { page, pageSize: AUDIT_PAGE_SIZE }))
 }

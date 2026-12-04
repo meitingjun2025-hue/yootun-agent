@@ -192,6 +192,8 @@ test('登记弹窗：打开带入表单、表单变化使 plan 失效、关闭�
   assert.equal(state.register.form.hours, '8')
   state = workbenchReducer(state, { type: 'registerError', error: 'INSUFFICIENT_BALANCE' })
   assert.equal(state.register.error, 'INSUFFICIENT_BALANCE')
+  state = workbenchReducer(state, { type: 'registerForm', form: { ...FORM, hours: '4' } })
+  assert.equal(state.register.error, null, '表单变化清旧错误（新载荷新判定）')
   const closed = workbenchReducer(state, { type: 'registerClose' })
   assert.deepEqual(closed.register, { open: false, form: { employeeId: '', displayName: '', usageDate: '', hours: '', note: '' }, plan: null, error: null })
 })

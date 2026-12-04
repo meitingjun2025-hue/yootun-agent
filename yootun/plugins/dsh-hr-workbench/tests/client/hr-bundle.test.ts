@@ -1,11 +1,11 @@
 /**
  * 源码层契约（source plane，始终运行）：kit 样式表装载清单与构建脚本容器名
- * 配置。清单以实施单 §3.4 冻结的 8 张全集为断言源（骨架单元的占位只消费其中
- * 四张，台账页四张随下一提交单元落地消费）；「实际消费 ⊆ 清单」方向守护新增
- * 组件漏样式，页面齐全后升级为严格相等推导（同 xhs-bundle.test.ts 口径）。
- * bundle 产物侧的样式表元数据断言在 `pnpm run build` 的收尾脚本
- * `tests/client/verify-bundle-stylesheets.mjs` 执行（artifact plane，明确依赖
- * 构建；两个 plane 不互相替代）。
+ * 配置。清单以实施单 §3.4 冻结的 8 张全集为断言源，并与 client 源码实际消费
+ * 的 kit 组件样式表严格相等推导（清单 = 冻结全集 = 实际消费，同
+ * xhs-bundle.test.ts 口径）——新增带样式的 kit 组件而漏声明、或删除消费而
+ * 留冗余声明都会失败。bundle 产物侧的样式表元数据断言在 `pnpm run build`
+ * 的收尾脚本 `tests/client/verify-bundle-stylesheets.mjs` 执行（artifact
+ * plane，明确依赖构建；两个 plane 不互相替代）。
  * @module
  */
 // @vitest-environment node
@@ -86,13 +86,10 @@ describe('kit 样式表装载清单（源码层）', () => {
     }
   })
 
-  it('实际消费的 kit 组件样式表是清单的子集（防新增组件漏样式）', () => {
-    const declaredSet = new Set(declared)
+  it('实际消费的 kit 组件样式表与清单严格相等（无缺漏、无冗余）', () => {
     const consumed = [...consumedKitComponents()].map(stylesheetFileOf)
     expect(consumed.length, '客户端至少消费一个带样式的 kit 组件').toBeGreaterThan(0)
-    for (const file of consumed) {
-      expect(declaredSet.has(file), `消费的 ${file} 未在 kit-styles.ts 声明`).toBe(true)
-    }
+    expect(new Set(consumed)).toEqual(new Set(declared))
   })
 })
 
