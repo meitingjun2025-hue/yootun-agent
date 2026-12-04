@@ -16,7 +16,7 @@
 | 4 | 撤销 | 任意时间允许，恢复到原额度（可能已过期）如实显示 |
 | 5 | 历史数据 | 首个批次即附件历史文件（提交周期 2026-11，加班日期 2026-10-06 ~ 11-29）；额度有效性按 `usageDate` 判定，补登不被「今天已过期」误拦 |
 | 6 | 周期 | 提交周期与加班日期范围分列展示与导出 |
-| 7 | 文件格式 | 仅 CSV（企微导出）；xlsx / xls 拒绝并提示改选 CSV 导出 |
+| 7 | 文件格式 | xlsx 与 CSV（2026-12-04 需求方更正：企业微信审批导出的原件是 xlsx，首版「仅 CSV」系误判；xlsx 直接上传，CSV 作为转换件继续兼容）；xls 及其它格式拒绝并提示改选企业微信导出的 xlsx |
 | 8 | 精度 | 非 0.5 小时整数倍进异常、不四舍五入；上传卡常驻「导入前提醒」 |
 | 9 | 图卡 | 到期分布图卡待 ≥2 个批次 / 到期日再接；v1 以 KPI + 表格为准 |
 | 10 | Agent 面 | 不开放，所有操作在工作台内完成 |
@@ -28,7 +28,7 @@
 
 样本为企业微信审批导出 `【审批】加班2026.11.01-2026.11.30.xlsx`：16 列 / 13 数据行（`A1:P14`，1 行表头）；已通过 11 / 已驳回 2；通过合计 120.5h / 8 个账号；全部为字符串单元格；提交周期 11 月但加班日期跨 10-06 ~ 11-29；含跨天单（脱敏编号 `202611030111`，10-06 09:00 ~ 10-07 09:30，16.5h）与多周汇总单（脱敏编号 `202611230106`，21h 落在 11-15）；全部加班日 ≤ 2026-11-30 → 全部 2026-12-31 到期。列集：审批编号、审批详情、提交时间、完成时间、申请人、申请人部门、申请人账号、加班事由、加班类型、开始时间、结束时间、加班时长、加班明细、当前审批状态、审批流程、备注。
 
-入库形态：本单资产目录 [assets/hr-comptime-ledger/](assets/hr-comptime-ledger/) 放两份脱敏副本——`【审批】加班2026.11.01-2026.11.30.desensitized.xlsx`（与原件同构：工作表「加班」、16 列、13 数据行、全部字符串单元格）与 `【审批】加班2026.11.01-2026.11.30.desensitized.csv`（同内容的 CSV，文件名可被 §2.3 `periodLabel` 正则识别，供 §5.2 真机上传）。两份保留原件的结构与业务数值：加班时长、开始 / 结束时间、提交 / 完成日期、审批状态、加班类型、加班明细与原件一致，员工间余额关系不变（§5.2 的 37.5h 员工仍是 16.5h + 21h 两笔）。已泛化的字段：账号改为 `E001`–`E008`，与姓名不构成拼音对应；姓名全部换为虚构姓名；部门换为虚构的「示例公司/<职能部>」；审批编号保留「提交日期 + 序号」的 12 位格式但序号重编；审批时间统一为 `09:00:00`；审批流程换为合成文本（审批人A / B / C）；驳回意见换为「信息有误，请修改」；加班事由换为通用描述；审批详情列置空。原件含员工真实姓名 / 账号 / 部门，不入任何仓库。tools 的测试 fixture（utf-8 / BOM / gb18030 / `;` 分隔、缺列、标题行偏移、空文件等变体）由本资产目录的脱敏 xlsx 生成。
+入库形态：本单资产目录 [assets/hr-comptime-ledger/](assets/hr-comptime-ledger/) 放两份脱敏副本——`【审批】加班2026.11.01-2026.11.30.desensitized.xlsx`（与原件同构：工作表「加班」、16 列、13 数据行、全部字符串单元格）与 `【审批】加班2026.11.01-2026.11.30.desensitized.csv`（同内容的 CSV，文件名可被 §2.3 `periodLabel` 正则识别，供 CSV 兼容路径验证）。两份保留原件的结构与业务数值：加班时长、开始 / 结束时间、提交 / 完成日期、审批状态、加班类型、加班明细与原件一致，员工间余额关系不变（§5.2 的 37.5h 员工仍是 16.5h + 21h 两笔）。已泛化的字段：账号改为 `E001`–`E008`，与姓名不构成拼音对应；姓名全部换为虚构姓名；部门换为虚构的「示例公司/<职能部>」；审批编号保留「提交日期 + 序号」的 12 位格式但序号重编；审批时间统一为 `09:00:00`；审批流程换为合成文本（审批人A / B / C）；驳回意见换为「信息有误，请修改」；加班事由换为通用描述；审批详情列置空。原件含员工真实姓名 / 账号 / 部门，不入任何仓库。tools 的测试 fixture（utf-8 / BOM / gb18030 / `;` 分隔、缺列、标题行偏移、空文件等变体）由本资产目录的脱敏 xlsx 生成。
 
 ### 1.3 做与不做
 
@@ -40,7 +40,7 @@
 不做：
 
 - 权限判断 / allowlist；Agent 面（`yootun_*`）与 Catalog 面工具。
-- `.xlsx` / `.xls` 导入；离职折算、员工清空 / 删除；异常行人工补录；到期提醒；企业微信审批 API 对接；到期分布图卡；模块层导航（第二个 HR 模块落地时再加）；TOS / REST 上传旁路。
+- `.xls`（旧二进制格式）导入；离职折算、员工清空 / 删除；异常行人工补录；到期提醒；企业微信审批 API 对接；到期分布图卡；模块层导航（第二个 HR 模块落地时再加）；TOS / REST 上传旁路。
 - 官方目录零改动（`pnpm-workspace.yaml` 的 `yootun/plugins/*` 已覆盖新插件，inline-changes 登记簿不动）；docker-helm 旧插件 `plugins/dsh-yootun-*` 不动。
 
 ### 1.4 设计决策与自创准入（[plugin-ui-ux-standard.md](../../plugin-ui-ux-standard.md) §8.2）
@@ -133,7 +133,7 @@ HrPageSize = Annotated[int, Field(ge=1, le=200)]
 
 class HrImportPreviewInput(BaseModel):
     fileBase64: str              # 解码后 ≤ import.max_file_bytes（16MB）
-    fileName: str                # 1..255，小写扩展名须为 .csv
+    fileName: str                # 1..255，小写扩展名须为 .xlsx 或 .csv（解析规则见 §2.6）
     periodLabel: str | None      # 提交周期，1..64 字，如 "2026-11-01 ~ 2026-11-30"；缺省从 fileName 解析 (\d{4}\.\d{2}\.\d{2})-(\d{4}\.\d{2}\.\d{2})，解析不出为 null
 
 class HrImportCommitInput(BaseModel):
@@ -197,7 +197,7 @@ class HrAuditListInput(BaseModel):
 
 | 工具 | 出参键 |
 |---|---|
-| `import_preview` | `previewToken`、`format{encoding, delimiter, headerRow}`、`periodLabel`、`overtimeDateRange{from, to}`（无候选时 null）、`counts{total, new, updated, reversed, skipped, duplicate, anomaly}`、`newHoursTotal`、`updatedHoursDelta`、`employees{toCreate, toRename}`、`ruleHits{TRANSITION_2026, ROLLING_3M}`、`expiryRules{transitionCutoff, transitionFixedDate, rollingMonths, expiringWindowDays}`、`skippedRows[]`、`anomalyRows[]`（各 ≤200 条）、`skippedTruncated` / `anomalyTruncated`（对应列表超 200 条被截断时为 true）、`warnings[]` |
+| `import_preview` | `previewToken`、`format{encoding, delimiter, headerRow}`（xlsx：`encoding="xlsx"`、`delimiter=""`、`headerRow` 为工作表行号；CSV：编码名、分隔符、记录序号）、`periodLabel`、`overtimeDateRange{from, to}`（无候选时 null）、`counts{total, new, updated, reversed, skipped, duplicate, anomaly}`、`newHoursTotal`、`updatedHoursDelta`、`employees{toCreate, toRename}`、`ruleHits{TRANSITION_2026, ROLLING_3M}`、`expiryRules{transitionCutoff, transitionFixedDate, rollingMonths, expiringWindowDays}`、`skippedRows[]`、`anomalyRows[]`（各 ≤200 条）、`skippedTruncated` / `anomalyTruncated`（对应列表超 200 条被截断时为 true）、`warnings[]` |
 | `skippedRows[]` 项 | `rowNo`（逻辑记录号，定义见 §2.6 引言）、`approvalNo`、`applicantAccount`、`applicantName`、`overtimeDate`、`hoursRaw`、`statusRaw`、`opinion`（审批流程中最后一个 `已驳回` 段的分隔符后原文，规则见 §2.6 步骤 8；无则 null） |
 | `anomalyRows[]` 项 | `rowNo`、`reasonCode`、`approvalNo`、`applicantAccount`、`hoursRaw`、`statusRaw`、`detail`（英文短句） |
 | `import_commit` | `batchId`、`committed{creditsCreated, creditsUpdated, creditsVoided, employeesCreated, employeesRenamed}`、`conflicts[]`（`creditId`、`approvalNo`、`employeeId`、`hoursUsed`）、`idempotentReplay` |
@@ -248,14 +248,15 @@ class HrAuditListInput(BaseModel):
 
 行级 `reasonCode`（`APPROVAL_NO_EMPTY` / `ACCOUNT_EMPTY` / `HOURS_UNPARSABLE` / `HOURS_PRECISION` / `DATETIME_UNPARSABLE` / `STATUS_UNKNOWN` / `APPROVAL_NO_CONFLICT` / `HOURS_REDUCED_BELOW_USED` / `APPROVAL_NO_REVIVED`）是预览结果里 `anomalyRows[]` 的分类值，不是错误码：出现时文件级不报错，对应行不进入额度写入，由 `anomalyRows[]` 逐行返回。
 
-### 2.6 CSV 解析规则（`services/hr/comp_time/parser.py`）
+### 2.6 导入文件解析规则（xlsx / CSV；`services/hr/comp_time/parser.py`）
 
-`rowNo` 是逻辑记录号：`csv.reader` 产出的记录序号，表头行为 `headerRow`，其后每条记录递增；全空行占号但不进入数据行；引号内含换行的单元格算一条记录。它与在 Excel 中打开同一 CSV 时看到的行号一致，所有行级输出（`skippedRows` / `anomalyRows` / `rows`）与错误 message 里的行号都用它。
+`rowNo` 是逻辑记录号，表头行为 `headerRow`，其后每条记录递增；全空行占号但不进入数据行。xlsx 取工作表行号（自 1 起），CSV 取 `csv.reader` 产出的记录序号（引号内含换行的单元格算一条记录）——两者都与在 Excel 中打开同一文件时看到的行号一致。所有行级输出（`skippedRows` / `anomalyRows` / `rows`）与错误 message 里的行号都用它。
 
-1. 解码：`base64.b64decode(validate=True)`；非 `.csv` 扩展名（大小写不敏感）→ `IMPORT_FILE_UNSUPPORTED`；字节数 > `import.max_file_bytes` → `PAYLOAD_TOO_LARGE`。
-2. 文本解码：UTF-8 BOM → `utf-8-sig`；否则 `utf-8` 严格；失败回退 `gb18030`。均失败，或解码后文本含 `\x00` 及除 `\t` `\r` `\n` 外的 C0 控制字符（二进制文件伪装扩展名的特征，`gb18030` 对这类字节常能解码成乱码）→ `IMPORT_FILE_UNSUPPORTED`。
-3. 分隔符：对前 4KB 用 `csv.Sniffer().sniff(sample, delimiters=",\t;")`，失败取 `,`；`csv.reader` 默认引号处理。
-4. 表头定位：前 5 条记录内，首个「每个单元格 NFKC + 去空白 + `帐`→`账` 后的集合覆盖全部必需列名（精确相等）」的记录为表头（`headerRow` = 其 `rowNo`）。必需列（10）：审批编号、申请人、申请人账号、申请人部门、加班事由、加班类型、开始时间、结束时间、加班时长、当前审批状态。可选列（有则读取）：加班明细（步骤 7）、审批流程（步骤 8）、提交时间、完成时间、备注；审批详情列忽略不存。找不到表头 → `IMPORT_HEADER_MISSING`，message 以首个非空记录的单元格集合比对并列出缺失列名；全部记录为空 → `IMPORT_EMPTY`。
+1. 解码与分派：`base64.b64decode(validate=True)`；扩展名（大小写不敏感）`.xlsx` 走步骤 2a，`.csv` 走步骤 2b，其余（含 `.xls`）→ `IMPORT_FILE_UNSUPPORTED`；字节数 > `import.max_file_bytes` → `PAYLOAD_TOO_LARGE`。
+2a. xlsx 读取：`openpyxl` 自内存以只读模式打开工作簿，取第一张工作表；打不开（非 xlsx 字节、文本或旧 `.xls` 改名等）→ `IMPORT_FILE_UNSUPPORTED`。每行转成字符串列表后进入步骤 4：字符串单元格原样，空单元格 → 空字符串，`datetime` → `YYYY-MM-DD HH:MM:SS`（秒为 0 时省略秒）、`date` → `YYYY-MM-DD`，整数值的数值单元格去掉小数部分（`16.0` → `16`）、其余数值原样（`7.5`），其它类型 `str()`；企微导出全部为字符串单元格，以上规则仅为兜底。工作表各行等长，尾部空行占号但不进入数据行。
+2b. CSV 文本解码：UTF-8 BOM → `utf-8-sig`；否则 `utf-8` 严格；失败回退 `gb18030`。均失败，或解码后文本含 `\x00` 及除 `\t` `\r` `\n` 外的 C0 控制字符（二进制文件伪装扩展名的特征，`gb18030` 对这类字节常能解码成乱码）→ `IMPORT_FILE_UNSUPPORTED`。
+3. 分隔符（仅 CSV）：对前 4KB 用 `csv.Sniffer().sniff(sample, delimiters=",\t;")`，失败取 `,`；`csv.reader` 默认引号处理。
+4. 表头定位（xlsx 与 CSV 共用）：前 5 条记录内，首个「每个单元格 NFKC + 去空白 + `帐`→`账` 后的集合覆盖全部必需列名（精确相等）」的记录为表头（`headerRow` = 其 `rowNo`）。必需列（10）：审批编号、申请人、申请人账号、申请人部门、加班事由、加班类型、开始时间、结束时间、加班时长、当前审批状态。可选列（有则读取）：加班明细（步骤 7）、审批流程（步骤 8）、提交时间、完成时间、备注；审批详情列忽略不存。找不到表头 → `IMPORT_HEADER_MISSING`，message 以首个非空记录的单元格集合比对并列出缺失列名；全部记录为空 → `IMPORT_EMPTY`。
 5. 数据行：跳过全空记录；字段数 ≠ 表头字段数 → `IMPORT_PARSE_FAILED`，message 给出 `rowNo` 与两侧字段数，整文件拒绝（企微导出不应出现，出现即文件损坏）。
 6. 单元格：全部 `strip`；审批编号去空白后为空 → `APPROVAL_NO_EMPTY`；账号为空 → `ACCOUNT_EMPTY`；时长匹配 `^(\d+(?:\.\d+)?)\s*(小时|h|H)?$`，不匹配或数值超出 `Numeric(6,1)` 范围（> 9999.9）→ `HOURS_UNPARSABLE`，匹配值非 0.5 整数倍或 ≤ 0 → `HOURS_PRECISION`；开始 / 结束时间匹配 `^(\d{4})[/-](\d{1,2})[/-](\d{1,2})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$`，不匹配或不是合法日期时间 → `DATETIME_UNPARSABLE`；`start_at` / `end_at` 按 Asia/Shanghai 解释，`overtime_date = start_at.date()`；状态精确匹配 `已通过 / 已驳回 / 审批中 / 已撤销`，其余 → `STATUS_UNKNOWN`；`加班类型` 去空白后原样保存，不枚举约束。
 7. 软校验：`加班明细` 按 `(\d{4})/(\d{1,2})/(\d{1,2})\s+(\d+(?:\.\d+)?)小时` 求和，≠ 时长 → `warnings` 追加 `{rowNo, detailSum, hours}`，不阻断。
@@ -457,7 +458,7 @@ yootun/plugins/dsh-hr-workbench/
 │                          # test = node --test tests/host.test.ts && node --test tests/workbench-ui.test.ts && vitest run（逐文件显式列举，不用 glob；新增 node --test 文件必须同步此脚本）
 ├─ vitest.config.ts        # 同 dsh-xhs-workbench：jsdom；include = ['tests/client/**/*.test.{ts,tsx}']；primitives 别名指向 tests/primitives-shim.ts
 ├─ src/index.ts            # Host 半入口：注册同源路由（POST）与 action allowlist
-├─ src/route.ts            # ROUTE_PATH='/api/desktop/yootun/hr-workbench'（client 侧 api.ts 的 HOST_PATH 取同值，分工同 xhs / douyin）；MAX_BODY_BYTES=32MiB（import.preview 携带 base64 CSV）；ACTION_SCHEMAS 12 项（显式字段、必填、封闭枚举）；ACTION_TOOL_MAP 冻结 action→tool；未知 action → HR_ROUTE_UNKNOWN_ACTION，未知字段 / 缺必填 → HR_ROUTE_INVALID_REQUEST；safeMessage 注入仅取 HrError.detail（截断至 512 字符），其余错误不带说明文字
+├─ src/route.ts            # ROUTE_PATH='/api/desktop/yootun/hr-workbench'（client 侧 api.ts 的 HOST_PATH 取同值，分工同 xhs / douyin）；MAX_BODY_BYTES=32MiB（import.preview 携带 base64 文件，xlsx 或 CSV）；ACTION_SCHEMAS 12 项（显式字段、必填、封闭枚举）；ACTION_TOOL_MAP 冻结 action→tool；未知 action → HR_ROUTE_UNKNOWN_ACTION，未知字段 / 缺必填 → HR_ROUTE_INVALID_REQUEST；safeMessage 注入仅取 HrError.detail（截断至 512 字符），其余错误不带说明文字
 ├─ src/handlers.ts         # 12 个 action 处理器：参数校验 → workbench caller → MCP 错误信封收敛为 reason 白名单；工具返回体的错误信封与连接器抛出的 `workbench_call_failed`（`payload` 带信封）两条路径都从信封取 message 作为 HrError.detail（稳定码命中白名单才带）；`import.commit` 的 idempotencyKey 在此由 previewToken 派生，`usage.register`（非 dryRun）/ `usage.revoke` 的 idempotencyKey 由浏览器传入并在此按 §2.2 模板校验
 ├─ src/workbench.ts        # createWorkbenchCaller(face)：caller 'hr-workbench'、domain 'hr'、前缀校验 workbench_hr_，投 ctx.yootunWorkbench.callTool
 ├─ src/errors.ts           # HrError（带可选 detail）+ STABLE_ERROR_CODES（reason 白名单 = §2.5 全部错误码 ∪ {VALIDATION_ERROR, INTERNAL_ERROR, TIMEOUT, NETWORK} ∪ 设备端本地码 {HR_ROUTE_UNKNOWN_ACTION, HR_ROUTE_INVALID_REQUEST, HR_ROUTE_PAYLOAD_TOO_LARGE, HR_ROUTE_REFUSED, HR_TOOL_UNAVAILABLE, host_unreachable}）
@@ -468,7 +469,7 @@ yootun/plugins/dsh-hr-workbench/
 ├─ src/client/LedgerPage.tsx      # FilterBar（搜索 + 排序）+ KpiCard×5 + 余额概览卡 + 逐笔明细卡（卡内状态 / 到期 chip）+ 使用记录卡 + Pager
 ├─ src/client/RegisterDialog.tsx  # 官方 Modal + 表单 + AllocationPlan（dryRun 取计划）
 ├─ src/client/RevokeDialog.tsx   # 官方 Modal + 原因 Input（必填 1–512 字）+「确认撤销」
-├─ src/client/Dropzone.tsx / AllocationPlan.tsx   # 场景层（§1.4）
+├─ src/client/Dropzone.tsx / AllocationPlan.tsx   # 场景层（§1.4）；选择器接受 `.xlsx` / `.csv`，发前校验（`flows.ts` 的 `checkImportFile`：扩展名大小写不敏感 `.xlsx` / `.csv`、16MB）拒绝时不发起请求
 ├─ src/client/AuditDialog.tsx     # 官方 Modal + 操作记录表（audit.list，分页 20）+ 行展开变更前 / 变更后
 ├─ src/client/workbench-ui.ts     # reducer：tab / import{file, preview, committing, notice} / search / summarySort{sortBy,sortOrder} / detailFilters{status,expiryFrom,expiryTo,page} / usageFilters{page} / register{open, form, plan, error} / revoke{open, usageId, reason, busy, error}
 ├─ src/client/flows.ts / schema.ts / format.ts   # Host 调用与响应读取器（含 HostActionError.detail 的读取）、locale 格式化；flows 先取 kit hostAction 响应信封的 data 再交读取器（信封不是载荷）
@@ -500,6 +501,7 @@ Host action（12，与工具 1:1）：`import.preview{fileBase64, fileName, peri
 - 通知：`notice.imported{count}`、`notice.registered{hours, balance}`、`notice.revoked{hours, balance}`、`notice.exported{fileName, rows}`
 - 操作记录：`audit.title`、`audit.entity.employee` / `audit.entity.credit` / `audit.entity.usage` / `audit.entity.batch` / `audit.entity.export`、`audit.action.<§2.13 的 9 个 action，逐字为键，如 audit.action.credit.voided>`、`audit.object`、`audit.before`、`audit.after`、`audit.empty`
 - 错误：`error.IMPORT_FILE_UNSUPPORTED`、`error.PAYLOAD_TOO_LARGE`、`error.IMPORT_EMPTY`、`error.IMPORT_HEADER_MISSING`、`error.IMPORT_PARSE_FAILED`、`error.PREVIEW_NOT_FOUND`、`error.PREVIEW_EXPIRED`、`error.EMPLOYEE_NOT_FOUND`、`error.BATCH_NOT_FOUND`、`error.HOURS_PRECISION_INVALID`、`error.INSUFFICIENT_BALANCE`、`error.USAGE_NOT_FOUND`、`error.USAGE_ALREADY_REVOKED`、`error.CONCURRENT_MODIFICATION`、`error.EXPORT_TOO_LARGE`、`error.INVALID_IDEMPOTENCY_KEY`、`error.IDEMPOTENCY_CONFLICT`、`error.IDEMPOTENCY_IN_PROGRESS`、`error.IDEMPOTENCY_OUTCOME_UNKNOWN`、`error.CONFIRMATION_REQUIRED`、`error.VALIDATION_ERROR`、`error.INTERNAL_ERROR`、`error.TIMEOUT`、`error.NETWORK`；设备端与 kit 层稳定码同前缀、以码的逐字为键：`error.HR_ROUTE_INVALID_REQUEST`、`error.HR_ROUTE_PAYLOAD_TOO_LARGE`、`error.HR_ROUTE_REFUSED`、`error.HR_TOOL_UNAVAILABLE`、`error.method_not_allowed`、`error.forbidden`、`error.unknown_action`、`error.host_unreachable`（`HR_ROUTE_UNKNOWN_ACTION` 在完整链路被 kit 分发层先拦、不可达，不设键）
+- 文案（2026-12-04 第十四批，键集不变）：`import.step.upload.desc` / `import.drop.empty` 改为「企业微信审批导出的 xlsx 或 CSV 文件」口径，`error.IMPORT_FILE_UNSUPPORTED` 改为「文件格式不支持，请改选企业微信导出的 xlsx 文件」，`import.drop.meta` 的「编码 {encoding}」改为「格式 {encoding}」（xlsx 不是编码）。
 
 [whitelist.ts](../../../plugins/dsh-workbench-mcp/src/whitelist.ts) 四处：`WorkbenchDomain` 与 `DOMAINS` 加 `'hr'`；`WorkbenchCaller` 加 `'hr-workbench'`；`CALLER_DOMAINS['hr-workbench'] = ['hr']`。[cordis.patch.yml](../../../packages/dsh-bundle-yootun/cordis.patch.yml) 在 `yootun-douyin-workbench` 之后追加 `- id: yootun-hr-workbench / name: '@yootun/dsh-hr-workbench'`（内置启用）。[package.json](../../../packages/dsh-bundle-yootun/package.json) 的 `dependencies` 登记 `"@yootun/dsh-hr-workbench": "workspace:*"`：profile 加载器经 bundle 的 `node_modules` 解析插件；`verify-cordis-config` 的 bundle 依赖校验只扫官方 `packages/`，不覆盖 yootun 分区，新增插件时需人工核对。
 
@@ -524,7 +526,7 @@ yootun-agent 单元 5–6 与 tools 单元 1–4 并行开发（分属两仓，�
 
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
-| 文档（本文） | 2026-12-03 | `main` | 建单；2026-12-04 细化为可实施版并配 UI 原型与脱敏样本；2026-12-04 按文档审查意见修订（契约缺口 5 项、契约细节 8 项、原型 6 项、样本进一步泛化）；2026-12-04 需求方确认审查遗留的三项口径：样本按进一步泛化方案入库、实施单保留工具计数（带日期的快照，工具清单与计数的唯一来源仍是 tools 契约文档）、已冲销审批单再次通过按异常处理且驳回意见保留审批人名；2026-12-04 样本加班事由补齐泛化（对照原件逐格比对：姓名、账号、部门、审批流程均已泛化；事由 1 行逐字相同、5 行近似，已全部改为通用描述并重渲染台账原型）；草案待需求方放行后动代码；2026-12-04 需求方放行，tools 与 yootun-agent 两条特性分支并行开发；2026-12-04 首轮开发与独立 review 后修订（§2.7 落库字段写全、§2.13 补 19 列 NOT NULL、§3.4 常量名与设备端错误码的词典键、§5.1 迁移测试与 ruff 口径、docker-helm 路由 notes 补记；暂存行补部门原文列；kit 增加受控的错误说明通道，需求方确认向后兼容、不影响既有工作台）；2026-12-04 第四批修订（§2.4 截断键名、§2.6 驳回意见按审批节点行提取与时长上限、§2.7 员工比对行集三类与提交归属、§2.11 展示口径、§3.4 两条信封路径、§3.5 分步提交、§5.1 迁移测试库名每进程唯一与 `detail` 键口径）；2026-12-04 第五批修订（§2.7 覆盖字段去掉 credit 表不存的起止时间；§5.1 补 updated 成功写入用例）；2026-12-04 第六批修订（§2.5 补 `import_batch_get` 批次不存在的 `BATCH_NOT_FOUND`，§3.4 词典键同步）；2026-12-04 第七批修订（§2.2 usage_register / usage_revoke 的幂等 attempt 标识改由浏览器持有，Host 只做模板校验，保证响应丢失后的重试命中同一收据；§3.4 / §5.1 同步）；2026-12-04 第八批修订（§3.4 导入页词典补卡片描述、截断提示、行级异常原因、文件行数与周期识别注记——导入页独立 review 对照原型发现的键清单缺口；§2.5 补 `VALIDATION_ERROR` 归属）；2026-12-04 第九批修订（§3.4 / §5.1 补操作记录弹窗、幂等键生成模块与审计弹窗的词典键；§1.5 规格表补操作记录行）；2026-12-04 第十批修订（单元 4 与 6 第二步开发、独立 review 后：§2.4 扣减计划行补加班日、使用记录补登记时间、「不返回」一句改正；§2.7 / §2.10 幂等 request 措辞；§3.1 / §3.2 补投影测试与 audit 查询；§3.4 词典补 9 个清单外必需键并消解 `register.note` 同名冲突；§1.5 规则列措辞）；2026-12-04 第十一批修订（台账页独立 review 后：§3.4 `rule.ROLLING_3M.full` 占位符补 cutoff、词典补「登记时间」列头；页面以「可用余额」标签为锚点从 message 取可用时长，措辞由服务层测试锁定）；2026-12-04 第十二批修订（§4 回填两仓本地提交状态，§5.1 勾选开发侧已执行项）；2026-12-04 第十三批修订（本机真实链路联调后：§2.4 导入记录仅列已确认导入的批次；§3.1 / §3.4 补 bundle 的 dependencies 登记与页面按 kit 响应信封解包载荷、`flows.test.ts`；§5.1 补对应验收项；§4 回填本机迁移与联调结果，§5 记录 5.2 代跑情况） |
+| 文档（本文） | 2026-12-03 | `main` | 建单；2026-12-04 细化为可实施版并配 UI 原型与脱敏样本；2026-12-04 按文档审查意见修订（契约缺口 5 项、契约细节 8 项、原型 6 项、样本进一步泛化）；2026-12-04 需求方确认审查遗留的三项口径：样本按进一步泛化方案入库、实施单保留工具计数（带日期的快照，工具清单与计数的唯一来源仍是 tools 契约文档）、已冲销审批单再次通过按异常处理且驳回意见保留审批人名；2026-12-04 样本加班事由补齐泛化（对照原件逐格比对：姓名、账号、部门、审批流程均已泛化；事由 1 行逐字相同、5 行近似，已全部改为通用描述并重渲染台账原型）；草案待需求方放行后动代码；2026-12-04 需求方放行，tools 与 yootun-agent 两条特性分支并行开发；2026-12-04 首轮开发与独立 review 后修订（§2.7 落库字段写全、§2.13 补 19 列 NOT NULL、§3.4 常量名与设备端错误码的词典键、§5.1 迁移测试与 ruff 口径、docker-helm 路由 notes 补记；暂存行补部门原文列；kit 增加受控的错误说明通道，需求方确认向后兼容、不影响既有工作台）；2026-12-04 第四批修订（§2.4 截断键名、§2.6 驳回意见按审批节点行提取与时长上限、§2.7 员工比对行集三类与提交归属、§2.11 展示口径、§3.4 两条信封路径、§3.5 分步提交、§5.1 迁移测试库名每进程唯一与 `detail` 键口径）；2026-12-04 第五批修订（§2.7 覆盖字段去掉 credit 表不存的起止时间；§5.1 补 updated 成功写入用例）；2026-12-04 第六批修订（§2.5 补 `import_batch_get` 批次不存在的 `BATCH_NOT_FOUND`，§3.4 词典键同步）；2026-12-04 第七批修订（§2.2 usage_register / usage_revoke 的幂等 attempt 标识改由浏览器持有，Host 只做模板校验，保证响应丢失后的重试命中同一收据；§3.4 / §5.1 同步）；2026-12-04 第八批修订（§3.4 导入页词典补卡片描述、截断提示、行级异常原因、文件行数与周期识别注记——导入页独立 review 对照原型发现的键清单缺口；§2.5 补 `VALIDATION_ERROR` 归属）；2026-12-04 第九批修订（§3.4 / §5.1 补操作记录弹窗、幂等键生成模块与审计弹窗的词典键；§1.5 规格表补操作记录行）；2026-12-04 第十批修订（单元 4 与 6 第二步开发、独立 review 后：§2.4 扣减计划行补加班日、使用记录补登记时间、「不返回」一句改正；§2.7 / §2.10 幂等 request 措辞；§3.1 / §3.2 补投影测试与 audit 查询；§3.4 词典补 9 个清单外必需键并消解 `register.note` 同名冲突；§1.5 规则列措辞）；2026-12-04 第十一批修订（台账页独立 review 后：§3.4 `rule.ROLLING_3M.full` 占位符补 cutoff、词典补「登记时间」列头；页面以「可用余额」标签为锚点从 message 取可用时长，措辞由服务层测试锁定）；2026-12-04 第十二批修订（§4 回填两仓本地提交状态，§5.1 勾选开发侧已执行项）；2026-12-04 第十三批修订（本机真实链路联调后：§2.4 导入记录仅列已确认导入的批次；§3.1 / §3.4 补 bundle 的 dependencies 登记与页面按 kit 响应信封解包载荷、`flows.test.ts`；§5.1 补对应验收项；§4 回填本机迁移与联调结果，§5 记录 5.2 代跑情况）；2026-12-04 第十四批修订（需求方更正企业微信审批导出原件为 xlsx：§1.1 第 7 条改为 xlsx 与 CSV、§1.3 不做项去掉 xlsx、§2.3 / §2.4 / §2.6 补 xlsx 读取与单元格字符串化规则、§3.4 选择器与文案、§5.1 / §5.2 验收同步） |
 | tools 合入 `dev` | 2026-12-04 本地提交，未推送 | `feat/hr-comptime-ledger`（自 `dev` 7f867f3） | 开发完成，10 个本地提交（数据底座与迁移 0097、暂存行部门列、CSV 解析、导入编排、台账 / 登记撤销 / 导出、入参与投影、12 个工具注册、出参小补、文案锚点测试、导入记录只列已确认导入的批次），每单元经独立 review 通过；迁移在一次性 PostgreSQL 实例上验证，12 个工具在 PostgreSQL 上经 handler 全链路冒烟通过；2026-12-04 已对本机 `.env` 指向的库应用迁移 0091 → 0097（0092–0096 为 `dev` 已合入的其它域迁移；迁移前做 schema-only 备份；7 张 hr 表的列集合与唯一 / 外键 / CHECK 约束核对一致），库内留有联调写入的测试数据（1 个已确认导入批次、11 笔额度、8 名员工、1 条已撤销的使用记录、若干导出审计），是否清理由需求方决定；推送、合入 `dev`、部署另行确认 |
 | docker-helm 部署测试环境 | | `feat/hr-comptime-ledger` → `master` | workbench 路由 `notes` 补记 hr 域已本地提交，nginx / compose 不改；部署 tools 后 `curl tools/list` 核对新工具已广播 |
 | yootun-agent 合入 `main` | 2026-12-04 本地提交，未推送 | `feat/hr-comptime-ledger`（自 `main`） | 开发完成，8 个本地提交（kit 错误说明通道、域门与插件骨架、错误说明接入、幂等 attempt 改由浏览器持有、导入页、台账页、页面按 kit 响应信封解包载荷、bundle 登记 HR 插件依赖），每单元经独立 review 通过；本机联调与 5.2 由开发方在本机代跑通过（见 §5）；推送与合入另行确认 |
@@ -550,7 +552,11 @@ tools（命令在 `tools.dofe.ai` 根目录执行）：
 | | `test_header_is_located_within_first_five_rows` | 标题行偏移 2 行仍定位 `header_row=3`，首条数据 `rowNo=4` |
 | | `test_missing_required_columns_lists_names` | 缺 `申请人账号,加班时长` → `IMPORT_HEADER_MISSING`，message 含两列名 |
 | | `test_column_order_and_extra_columns_are_tolerated` | 列序打乱 + 多两列 → 正常 |
-| | `test_non_csv_extension_is_rejected` | 内容为合法 CSV 但扩展名 `.xlsx` / `.XLSX` → `IMPORT_FILE_UNSUPPORTED` |
+| | `test_non_supported_extension_is_rejected` | 扩展名 `.xls` / `.txt` / 无扩展名 → `IMPORT_FILE_UNSUPPORTED` |
+| | `test_invalid_xlsx_payload_is_unsupported` | 文本或旧 `.xls` 字节改名 `.xlsx`（openpyxl 打不开）→ `IMPORT_FILE_UNSUPPORTED` |
+| | `test_xlsx_export_parses_identically_to_csv` | 运行时由 utf-8 CSV 生成全部为字符串单元格的 xlsx（含多行单元格）→ 归一化行、`rowNo`、`headerRow` 与 CSV 完全一致；`format` 为 `encoding="xlsx"` / `delimiter=""` / `headerRow` = 工作表行号 |
+| | `test_xlsx_cell_values_are_stringified` | 空单元格 → 空；整数与小数值 → `16` / `7.5`；日期时间 → `YYYY-MM-DD HH:MM[:SS]` |
+| | `test_xlsx_first_sheet_is_used` | 多张工作表时取第一张 |
 | | `test_binary_payload_renamed_to_csv_is_unsupported` | xlsx 二进制字节改名 `.csv` → `IMPORT_FILE_UNSUPPORTED`（控制字符判定优先于表头比对） |
 | | `test_hours_and_datetime_formats` | `"7.5小时"`→7.5；`"约 3 小时"`→`HOURS_UNPARSABLE`；`10000`→`HOURS_UNPARSABLE`；`7.3` / `0`→`HOURS_PRECISION`；`2026/11/29 14:00`→`2026-11-29 14:00`；`2026/13/01`→`DATETIME_UNPARSABLE` |
 | | `test_quoted_multiline_cell_counts_as_one_record` | 脱敏样本 `202611030111` 的多行「加班明细」只占一个 `rowNo` |
@@ -587,6 +593,7 @@ tools（命令在 `tools.dofe.ai` 根目录执行）：
 | | `test_import_batches_list_and_batch_get` | 列表仅含已确认导入的批次（仅预览未确认的不出现，`total` 同口径）；越界页 `items` 为空、`total` 不变；预览批次仍可经 `import_batch_get` 读取且 `committedAt` 为 null；不存在的批次 → `BATCH_NOT_FOUND` |
 | | `test_kpi_month_and_registered_metrics` | `monthNewHours` 只含 `as_of` 所在月写入的额度（上月写入的不计）；`registeredHours` 不含已撤销；`search` 命中 1 人时 KPI 各项只统计该员工；无可用额度时 `nearestExpiry` / `nearestDays` 为 null |
 
+- [ ] xlsx 全链路：xlsx 字节经 `workbench_hr_comptime_import_preview` 的六计数、`format`、`periodLabel` 与同一内容的 CSV 一致（`tests/yootun/test_workbench_hr_comptime_import.py`）。
 - [x] `uv run pytest tests/yootun tests/mcp/test_service_catalog_snapshot.py tests/mcp/test_yootun_sdk_probe.py tests/mcp/test_douyin_publish_schedule_tools.py`（含新增 `test_workbench_hr_comptime_import.py` / `…_ledger_usage.py`：经 `yootun_client` 真实 JSON-RPC 调 12 工具，`_assert_audit(yootun_audit, <tool>)` 为 `yootun-workbench`；写工具 `confirm=false` → `CONFIRMATION_REQUIRED`；`confirm=true` 全链路 preview→commit→register→revoke→export；`import_preview` 与 `summary_list` 的 `expiryRules` 与 TOML 一致；§2.5 路径 B 的 6 个码逐一触发并断言信封 `error.code` 等于该码，防漏登记哨兵表被降级为 `VALIDATION_ERROR`）。
 - [x] 抖音域既有测试全过（`current_actor_id` 转导出后行为不变）：`uv run pytest tests/douyin_operation tests/yootun/test_workbench_douyin_publish_schedule.py`。
 - [x] `PYTHONPATH=src .venv/bin/python scripts/export_service_catalog_snapshot.py --scope yootun --check`；`uv run ruff check src tests`。ruff 口径为不新增：`dev` 基线在 `src tests` 全量下有既有错误（2026-12-04 核实为 29 个，位于 viral_video 系列、`tests/mcp/test_mcp_observability.py`、`src/tools_dofe/cli.py`，均在本单写集之外），本单要求写集文件全过且全量报错文件集合与本单写集交集为空；基线清理不在本单范围，处理安排见 §4。
@@ -599,6 +606,7 @@ yootun-agent：
 - [x] `pnpm --filter @yootun/dsh-workbench-mcp test`（whitelist：`'hr-workbench'` 放行 `workbench_hr_*`、拒绝 `workbench_xhs_*`；其余 caller 拒绝 `workbench_hr_*`）。
 - [x] `pnpm --filter @yootun/dsh-hr-workbench build`；`node yootun/scripts/typecheck-tests.mjs --package dsh-hr-workbench`；`pnpm run lint`；`git diff --check`。
 - [x] `tests/client/flows.test.ts`（不 mock `api.ts`，`vi.stubGlobal('fetch')` 经真实 `createHostAction`）：12 个 flow 从响应信封的 `data` 读取载荷并断言 action 名 / POST / 同源路径；12 个 flow 的错误信封断言 `code` 与 `detail`；响应无 `data` 键时落空投影不抛错。组件测试的 `api` mock 一律返回 `{ status: 'ready', data }` 信封。
+- [ ] `tests/client/import-page.test.tsx`：上传 `.xlsx` 放行并发起 `import.preview`；上传 `.xls` 被发前校验拒绝（词典文案就地呈现）且不发起请求；`checkImportFile` 对 `.XLSX` 大小写不敏感（`tests/client/flows.test.ts`）。
 - [x] kit 错误说明通道（向后兼容）：`pnpm --filter @yootun/dsh-workbench-host-kit test`（未注入 `safeMessage` 时错误响应只含 `status` 与 `reason`；注入后仅白名单稳定码带 `detail`，kit 负责首尾 trim、超长截断由插件投影承担）、`pnpm --filter @yootun/dsh-client-ui-kit test`（`HostActionError.detail` 有则带、无则键不存在）；既有工作台 `@yootun/dsh-wx-channels-workbench`、`@yootun/dsh-xhs-workbench`、`@yootun/dsh-douyin-workbench`、`@yootun/dsh-media-upload` 的 `test` 与 `build` 全过（响应形态不变）。
 - [x] docker-helm：不改，不适用。
 
@@ -606,12 +614,12 @@ yootun-agent：
 
 时间窗：步骤 2–6 的数值以验收日在 2026-12-04 ~ 2026-12-31 之间为准（全部额度 12-31 到期 → 全部「即将到期」且计入可用）。2027-01-01 起同一批数据全部变为「已过期」、可用余额合计 0h：步骤 2 的预期改为「30 天内到期 0h / 已过期未用 120.5h」，步骤 4–5 仍可执行（使用日填 2026-12-10，D4 允许补登），步骤 6 余额表可用列为 0。
 
-1. 上传本单资产目录的 `【审批】加班2026.11.01-2026.11.30.desensitized.csv` → 预览六计数：新增 11 / 覆盖 0 / 冲销 0 / 跳过 2 / 重复 0 / 异常 0，新增 120.5h；跳过明细列出两条已驳回（`202611210108` 刘洋 E005、`202611020112` 阿辰 E008）及审批意见；元信息分列「提交周期 2026-11-01 ~ 11-30」（自文件名识别，未手填）与「加班日期范围 2026-10-06 ~ 11-29」。
+1. 上传本单资产目录的 `【审批】加班2026.11.01-2026.11.30.desensitized.xlsx` → 预览六计数：新增 11 / 覆盖 0 / 冲销 0 / 跳过 2 / 重复 0 / 异常 0，新增 120.5h；跳过明细列出两条已驳回（`202611210108` 刘洋 E005、`202611020112` 阿辰 E008）及审批意见；元信息分列「提交周期 2026-11-01 ~ 11-30」（自文件名识别，未手填）与「加班日期范围 2026-10-06 ~ 11-29」。
 2. 确认导入 → 通知「已导入 11 笔」；台账 KPI：可用余额合计 120.5h（8 人）/ 30 天内到期 120.5h / 已过期未用 0h / 本月新增额度 120.5h（11 笔）/ 累计已登记使用 0h；余额概览 8 行 + 合计 120.5h；逐笔明细 11 行全部「即将到期」、失效日 2026-12-31、规则 A；使用记录为空态。
 3. 再次上传同一文件 → 预览重复 11、新增 0（新 previewToken）；确认后余额不变，本月新增额度仍为 120.5h（没有新额度行）。
 4. 登记使用：余额概览点周明 E004 行「登记」→ 使用日 2026-12-10、4.0h → 扣减计划列 `202611020113` −4.0h → 12.5h、`202611230106` 不动 21.0h；确认后余额 33.5h，使用记录新增一行；输入 4.3 → 精度错误且确认禁用；输入 40 → 超出可用余额（文案含可用 37.5h，取自 dryRun）。
 5. 使用记录行点「撤销」→ 填原因 → 确认 → 额度 `202611020113` 恢复 16.5h，余额 37.5h，该记录状态「已撤销」。
 6. 导出余额表 / 台账 → xlsx 首列账号，列集与 §2.12 一致，行数与页面一致；选中状态 chip「已过期」后余额表导出不变、台账导出为 0 行。
-7. 上传把 `.xlsx` 直接改名为 `.csv` 的文件 / 缺列 CSV / GBK 编码 CSV → 分别得到「格式不支持，请改选 CSV 导出」/ 缺失列名列表 / 正常预览。另用一份真实企业微信导出（审批流程为每节点一行；只预览、不确认导入）核对：跳过明细的审批意见与审批单原文逐字一致（脱敏样本的该列是单行形态，覆盖不到多行节点分支）。
+7. 上传 `.xls`、把 xlsx 直接改名为 `.csv` 的文件、缺列的 xlsx、GBK 编码 CSV → 分别得到「格式不支持」/「格式不支持」（CSV 路径的控制字符判定）/ 缺失列名列表 / 正常预览（CSV 兼容路径）。另用一份真实企业微信导出的 xlsx（审批流程为每节点一行；只预览、不确认导入）核对：跳过明细的审批意见与审批单原文逐字一致（脱敏样本的该列是单行形态，覆盖不到多行节点分支）。
 8. 明暗主题 × 1333 / 1024 / 768 截图无横向溢出、控制台 0 错误；键盘：页签方向键、chip 清除、Modal Escape 关闭后焦点回触发按钮（「登记使用」或行内「撤销」）。
 - [x] 实施单第 4 节回填完整。
