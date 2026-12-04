@@ -6,4 +6,5 @@
 
 | 实施单 | 一句话 | 状态 |
 |---|---|---|
+| [test-wiring-guard.md](features/test-wiring-guard.md) | yootun 测试入口接线守卫：文件名像测试的文件必须被包的 `test` 脚本执行（`node --test` 路径或 vitest `include`），否则测试类型门禁与 self-test 失败；新模块 `test-wiring.mjs` + 表驱动用例 + 真实仓库断言；顺手接入盘点出的唯一遗留（视频号 `source-conventions` 2 例） | 草案（开发中） |
 | [xhs-batch-collect-tests-wiring.md](features/xhs-batch-collect-tests-wiring.md) | 小红书工作台批量采集的两个测试文件（16 例）从未接入包的 `test` 脚本：把 `handlers-collect-all` 与 `runner-batch` 追加进脚本，使既有验收命令真正执行它们；不改测试与被测代码 | 验收通过（已合入 main，未推送） |
