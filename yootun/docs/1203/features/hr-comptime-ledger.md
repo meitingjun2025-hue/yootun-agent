@@ -195,20 +195,22 @@ class HrAuditListInput(BaseModel):
 
 | 工具 | 出参键 |
 |---|---|
-| `import_preview` | `previewToken`、`format{encoding, delimiter, headerRow}`、`periodLabel`、`overtimeDateRange{from, to}`（无候选时 null）、`counts{total, new, updated, reversed, skipped, duplicate, anomaly}`、`newHoursTotal`、`updatedHoursDelta`、`employees{toCreate, toRename}`、`ruleHits{TRANSITION_2026, ROLLING_3M}`、`skippedRows[]`、`anomalyRows[]`（各 ≤200 条，`truncated` 标记）、`warnings[]` |
+| `import_preview` | `previewToken`、`format{encoding, delimiter, headerRow}`、`periodLabel`、`overtimeDateRange{from, to}`（无候选时 null）、`counts{total, new, updated, reversed, skipped, duplicate, anomaly}`、`newHoursTotal`、`updatedHoursDelta`、`employees{toCreate, toRename}`、`ruleHits{TRANSITION_2026, ROLLING_3M}`、`expiryRules{transitionCutoff, transitionFixedDate, rollingMonths, expiringWindowDays}`、`skippedRows[]`、`anomalyRows[]`（各 ≤200 条，`truncated` 标记）、`warnings[]` |
 | `skippedRows[]` 项 | `rowNo`（逻辑记录号，定义见 §2.6 引言）、`approvalNo`、`applicantAccount`、`applicantName`、`overtimeDate`、`hoursRaw`、`statusRaw`、`opinion`（审批流程中最后一个 `已驳回` 段的分隔符后原文，规则见 §2.6 步骤 8；无则 null） |
 | `anomalyRows[]` 项 | `rowNo`、`reasonCode`、`approvalNo`、`applicantAccount`、`hoursRaw`、`statusRaw`、`detail`（英文短句） |
 | `import_commit` | `batchId`、`committed{creditsCreated, creditsUpdated, creditsVoided, employeesCreated, employeesRenamed}`、`conflicts[]`（`creditId`、`approvalNo`、`employeeId`、`hoursUsed`）、`idempotentReplay` |
 | `import_batches_list` | `items[]{batchId, fileName, periodLabel, overtimeDateRange, counts, actorId, committedAt}`（按 `committedAt` 降序）、`total`、`page`、`pageSize` |
 | `import_batch_get` | 批次字段 + `rows[]{rowNo, approvalNo, applicantAccount, applicantName, classification, reasonCode, overtimeDate, hoursRaw, statusRaw}` |
 | `employee_list` | `items[]{employeeId, account, displayName, realName, department, availableHours}`（`realName` 审批单无括号时为 null；按 `displayName` 升序） |
-| `summary_list` | `items[]{employee{employeeId, account, displayName, realName, department}, availableHours, expiring30dHours, expiredUnusedHours, nearestExpiry, nearestDays}`、`kpi{availableHours, expiring30dHours, expiredUnusedHours, monthNewHours, monthNewCredits, registeredHours, registeredCount, revokedCount}`（口径见 §2.9，`search` 非空时各项只统计匹配员工）、`asOf` |
+| `summary_list` | `items[]{employee{employeeId, account, displayName, realName, department}, availableHours, expiring30dHours, expiredUnusedHours, nearestExpiry, nearestDays}`、`kpi{availableHours, expiring30dHours, expiredUnusedHours, monthNewHours, monthNewCredits, registeredHours, registeredCount, revokedCount}`（口径见 §2.9，`search` 非空时各项只统计匹配员工）、`asOf`、`expiryRules{transitionCutoff, transitionFixedDate, rollingMonths, expiringWindowDays}` |
 | `ledger_list` | `items[]{creditId, employee{employeeId, account, displayName}, approvalNo, applicantNameSnapshot, reason, overtimeType, overtimeDate, hoursGranted, hoursUsed, hoursVoided, hoursRemaining, expiryDate, daysRemaining, status, ruleCode, conflict}`、`total`、`page`、`pageSize`、`asOf` |
 | `usage_register` | `usageId`、`dryRun`、`allocations[]{creditId, approvalNo, expiryDate, hours, remainingAfter}`、`balanceAfter`、`idempotentReplay` |
 | `usage_revoke` | `usageId`、`restored[]{creditId, approvalNo, hours, remainingAfter, skipped, reason}`（`skipped=true` 表示该分配的额度已作废、未回加：`hours=0`、`reason="credit_voided"`；正常回加时 `skipped=false`、`reason=null`）、`balanceAfter`、`idempotentReplay` |
 | `usage_list` | `items[]{usageId, employee{employeeId, account, displayName}, usageDate, hours, note, status, revokedAt, actorId, allocations[]{creditId, approvalNo, hours, orphaned}}`（按 `created_at` 降序）、`total`、`page`、`pageSize` |
 | `export` | `fileName`、`mimeType`（`application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`）、`blobBase64`、`rowCount`、`filters`（回显） |
 | `audit_list` | `items[]{entityType, entityId, action, actorId, before, after, createdAt, batchId}`、`total` |
+
+`expiryRules` 取自配置 `[expiry]`（§2.8）：日期为 `YYYY-MM-DD`，`rollingMonths` / `expiringWindowDays` 为整数；前端据此填充规则全文（§3.4 `rule.*.full`）与到期窗口文案，不在前端硬编码配置值。
 
 不返回：`content_hash`（内部比对用）、任何 `details` 字典、`applicant_name_snapshot`。键名避开 `safe_mcp_projection` 的敏感键（`error` / `errorMessage` / `token` 等）。
 
@@ -570,7 +572,7 @@ tools（命令在 `tools.dofe.ai` 根目录执行）：
 | `test_ledger_status.py` | `test_status_and_balance_on_boundaries` | 失效日当天 `expiring` 且计入可用；次日 `expired` 不计入；剩余 0 → `used_up`；合计 = 各员工之和 = KPI |
 | | `test_kpi_month_and_registered_metrics` | `monthNewHours` 只含 `as_of` 所在月写入的额度（上月写入的不计）；`registeredHours` 不含已撤销；`search` 命中 1 人时 KPI 各项只统计该员工；无可用额度时 `nearestExpiry` / `nearestDays` 为 null |
 
-- [ ] `uv run pytest tests/yootun tests/mcp/test_service_catalog_snapshot.py tests/mcp/test_yootun_sdk_probe.py tests/mcp/test_douyin_publish_schedule_tools.py`（含新增 `test_workbench_hr_comptime_import.py` / `…_ledger_usage.py`：经 `yootun_client` 真实 JSON-RPC 调 12 工具，`_assert_audit(yootun_audit, <tool>)` 为 `yootun-workbench`；写工具 `confirm=false` → `CONFIRMATION_REQUIRED`；`confirm=true` 全链路 preview→commit→register→revoke→export；§2.5 路径 B 的 6 个码逐一触发并断言信封 `error.code` 等于该码，防漏登记哨兵表被降级为 `VALIDATION_ERROR`）。
+- [ ] `uv run pytest tests/yootun tests/mcp/test_service_catalog_snapshot.py tests/mcp/test_yootun_sdk_probe.py tests/mcp/test_douyin_publish_schedule_tools.py`（含新增 `test_workbench_hr_comptime_import.py` / `…_ledger_usage.py`：经 `yootun_client` 真实 JSON-RPC 调 12 工具，`_assert_audit(yootun_audit, <tool>)` 为 `yootun-workbench`；写工具 `confirm=false` → `CONFIRMATION_REQUIRED`；`confirm=true` 全链路 preview→commit→register→revoke→export；`import_preview` 与 `summary_list` 的 `expiryRules` 与 TOML 一致；§2.5 路径 B 的 6 个码逐一触发并断言信封 `error.code` 等于该码，防漏登记哨兵表被降级为 `VALIDATION_ERROR`）。
 - [ ] 抖音域既有测试全过（`current_actor_id` 转导出后行为不变）：`uv run pytest tests/douyin_operation tests/yootun/test_workbench_douyin_publish_schedule.py`。
 - [ ] `PYTHONPATH=src .venv/bin/python scripts/export_service_catalog_snapshot.py --scope yootun --check`；`uv run ruff check src tests`。ruff 口径为不新增：`dev` 基线在 `src tests` 全量下有既有错误（2026-12-04 核实为 29 个，位于 viral_video 系列、`tests/mcp/test_mcp_observability.py`、`src/tools_dofe/cli.py`，均在本单写集之外），本单要求写集文件全过且全量报错文件集合与本单写集交集为空；基线是否清理不在本单范围。
 
