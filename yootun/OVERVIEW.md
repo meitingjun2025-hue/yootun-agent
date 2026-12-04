@@ -17,7 +17,7 @@
 | `packages/dsh-bundle-yootun/` | yootun 产品 bundle：自有插件 + 默认配置组层，插进 desktop profile | 批次 3 起逐批充实 |
 | `plugins/` | `@yootun/dsh-*` 插件：managed MCP、Workbench 私有连接器、媒体上传、视频号 / 小红书 / 抖音三个工作台（Host 半 + client 半） | 第三步 P1–P4 |
 | `scripts/` | 自有工具脚本（品牌环境生成、desktop-compat 契约测试、插件 runtime bundle 校验等） | 批次 3 起 |
-| `docs/` | 迁移总纲、跨仓流程、实施分册、护栏文档；`docs/<MMDD>/features/` 按建单日期存放实施单 | 已就位 |
+| `docs/` | 迁移总纲、跨仓流程、实施分册、护栏文档；`docs/<MMDD>/features/` 按建单日期存放实施单；实施单配图与样本放 `docs/<MMDD>/features/assets/<slug>/`（只放 PNG 与脱敏样本，HTML 不入库，含个人信息的原件不入公开仓库） | 已就位 |
 | `AGENTS.md` | 分区 agent 约定（`CLAUDE.md` 软链指向它）：改动前必须知道的规则与指针 | 2026-11-24 |
 
 `brand/`、`packages/`、`scripts/` 下的空位目录以 `.gitkeep` 占位，后续批次填充时移除。
