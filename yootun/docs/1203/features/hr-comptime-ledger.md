@@ -11,7 +11,7 @@
 | # | 事项 | 结论 |
 |---|---|---|
 | 1 | 访问控制 | 不做权限判断，同 xhs / wx / douyin 工作台口径；仅 Workbench 域门放行 |
-| 2 | 员工主键 | 以企微导出的「申请人账号」（英文）为唯一主键与跨系统比对键，导入时自动建档；花名 / 真名 / 部门仅展示，随最新审批单更新 |
+| 2 | 员工主键 | 以企微导出的「申请人账号」（英文）为唯一主键与跨系统比对键，导入时自动建档；花名（「申请人」原文）/ 真名 / 部门仅展示，随最新审批单更新 |
 | 3 | 离职 | 本期不做；后期提供「清空 / 删除」 |
 | 4 | 撤销 | 任意时间允许，恢复到原额度（可能已过期）如实显示 |
 | 5 | 历史数据 | 首个批次即附件历史文件（提交周期 2026-11，加班日期 2026-10-06 ~ 11-29）；额度有效性按 `usageDate` 判定，补登不被「今天已过期」误拦 |
@@ -26,9 +26,9 @@
 
 ### 1.2 样本事实
 
-样本为企业微信审批导出 `【审批】加班2026.11.01-2026.11.30.xlsx`：16 列 / 13 行；已通过 11 / 已驳回 2；通过合计 120.5h / 8 个账号；全部为字符串单元格；提交周期 11 月但加班日期跨 10-06 ~ 11-29；含跨天单（`202611030035`，10-06 09:00 ~ 10-07 09:30，16.5h）与多周汇总单（`202611230036`，21h 落在 11-15）；全部加班日 ≤ 2026-11-30 → 全部 2026-12-31 到期。列集：审批编号、审批详情、提交时间、完成时间、申请人、申请人部门、申请人账号、加班事由、加班类型、开始时间、结束时间、加班时长、加班明细、当前审批状态、审批流程、备注。
+样本为企业微信审批导出 `【审批】加班2026.11.01-2026.11.30.xlsx`：16 列 / 13 数据行（`A1:P14`，1 行表头）；已通过 11 / 已驳回 2；通过合计 120.5h / 8 个账号；全部为字符串单元格；提交周期 11 月但加班日期跨 10-06 ~ 11-29；含跨天单（脱敏编号 `202611030111`，10-06 09:00 ~ 10-07 09:30，16.5h）与多周汇总单（脱敏编号 `202611230106`，21h 落在 11-15）；全部加班日 ≤ 2026-11-30 → 全部 2026-12-31 到期。列集：审批编号、审批详情、提交时间、完成时间、申请人、申请人部门、申请人账号、加班事由、加班类型、开始时间、结束时间、加班时长、加班明细、当前审批状态、审批流程、备注。
 
-入库形态：本单资产目录 [assets/hr-comptime-ledger/](assets/hr-comptime-ledger/) 放两份脱敏副本——`【审批】加班2026.11.01-2026.11.30.desensitized.xlsx`（与原件同构：工作表「加班」、16 列、13 行、全部字符串单元格）与 `overtime-2026-11.desensitized.csv`（同内容的 CSV，供 §5.2 真机上传）。两份的数值、日期、审批编号、部门与原件一致；姓名、账号、审批人、加班事由已替换，审批详情列置空，原件含员工真实姓名 / 账号，不入任何仓库。tools 的测试 fixture（utf-8 / BOM / gb18030 / `;` 分隔、缺列、标题行偏移、空文件等变体）由本资产目录的脱敏 xlsx 生成。
+入库形态：本单资产目录 [assets/hr-comptime-ledger/](assets/hr-comptime-ledger/) 放两份脱敏副本——`【审批】加班2026.11.01-2026.11.30.desensitized.xlsx`（与原件同构：工作表「加班」、16 列、13 数据行、全部字符串单元格）与 `【审批】加班2026.11.01-2026.11.30.desensitized.csv`（同内容的 CSV，文件名可被 §2.3 `periodLabel` 正则识别，供 §5.2 真机上传）。两份保留原件的结构与业务数值：加班时长、开始 / 结束时间、提交 / 完成日期、审批状态、加班类型、加班明细与原件一致，员工间余额关系不变（§5.2 的 37.5h 员工仍是 16.5h + 21h 两笔）。已泛化的字段：账号改为 `E001`–`E008`，与姓名不构成拼音对应；姓名全部换为虚构姓名；部门换为虚构的「示例公司/<职能部>」；审批编号保留「提交日期 + 序号」的 12 位格式但序号重编；审批时间统一为 `09:00:00`；审批流程换为合成文本（审批人A / B / C）；驳回意见换为「信息有误，请修改」；加班事由换为通用描述；审批详情列置空。原件含员工真实姓名 / 账号 / 部门，不入任何仓库。tools 的测试 fixture（utf-8 / BOM / gb18030 / `;` 分隔、缺列、标题行偏移、空文件等变体）由本资产目录的脱敏 xlsx 生成。
 
 ### 1.3 做与不做
 
@@ -47,16 +47,16 @@
 
 | # | 决策 | 选择 | 否决的备选 |
 |---|---|---|---|
-| D1 | 文件通道 | MCP 工具参数 base64（解码后 ≤16MB、≤10k 行，超限 `IMPORT_TOO_LARGE`） | TOS 预签名（敏感数据落桶）；REST 直传（新路由 + Host 持 key） |
+| D1 | 文件通道 | MCP 工具参数 base64（解码后 ≤16MB、≤10k 行，超限 `PAYLOAD_TOO_LARGE`） | TOS 预签名（敏感数据落桶）；REST 直传（新路由 + Host 持 key） |
 | D2 | 预览→确认 | 解析结果落 staging 表，`previewToken` 24h 有效；确认写入的即预览所见 | 前端暂存重传（确认时重解析会漂移） |
 | D3 | 到期状态 | 读时派生（Asia/Shanghai 当天） | 每日 beat 物化（多一个会失败的任务，导出与页面可能不一致） |
-| D4 | FIFO 有效性 | `usageDate ≤ expiryDate` 即可用 | 按登记当天判（补登历史调休被误拦） |
-| D5 | 冲销冲突 | 额度 `voided` + `hours_voided`；usage 保留、allocation 标 `orphaned` | 删除 usage（破坏可追溯） |
-| D6 | 规则 | TOML 版本化规则表，写入时固化 `ruleCode` 到每笔 | 读时重算（规则调整会追溯改历史到期日） |
+| D4 | FIFO 有效性 | `usageDate ≤ expiryDate` 即可用；不约束 `usageDate ≥ overtimeDate`（多周汇总单的加班日只是范围代表日，登记日早于它属正常） | 按登记当天判（补登历史调休被误拦）；要求登记日不早于加班日（汇总单会被误拦） |
+| D5 | 冲销冲突 | 额度 `voided`，`hours_voided = hours_granted − hours_used`；usage 保留、allocation 标 `orphaned`；撤销该 usage 时跳过 orphaned 分配，不向已作废额度回加 | 删除 usage（破坏可追溯）；把已用小时回加到已作废额度（剩余出现无意义值） |
+| D6 | 规则 | TOML 版本化规则表，写入时固化 `ruleCode` 与 `expiry_date` 到每笔；同单内容更正（覆盖）时随加班日重新固化（§2.7） | 读时重算（规则配置调整会追溯改历史到期日） |
 | D7 | 员工 | 按 `account` 自动 upsert；花名 / 部门变更写审计 | 人工维护花名册（决策 2 否决） |
 | D8 | CSV 解码 | BOM → utf-8 → gb18030；分隔符在 `,` `\t` `;` 内嗅探 | 仅 utf-8（Windows 导出 GBK 会失败） |
 | D9 | 操作者 | `actor_id = current_actor_id()`，表不带 tenant | supply_chain 的多租户约定（该域是跨团队共享库，场景不同） |
-| D10 | 并发写 | `SELECT … FOR UPDATE` + `version` 条件更新双保险 | 仅行锁（sqlite 测试无法覆盖行锁语义） |
+| D10 | 并发写 | `select(…).with_for_update()`（PostgreSQL 取行锁，sqlite 忽略）+ `version` 条件更新双保险，写法同 `services/supply_chain/` | 仅行锁（sqlite 测试无法覆盖行锁语义） |
 
 自创组件（插件场景层）：
 
@@ -70,7 +70,9 @@
 
 ### 1.5 UI 原型（低保真）
 
-渲染口径：面板宽 880px、2× DPR、DSH 浅色 token 实值（`--dsw-alias-*` 取自 `packages/client/ui-theme/src/styles/design-platform.css`）；数据取自 §1.2 脱敏样本；深色主题以实现后的真机截图为准。
+渲染口径：面板宽 880px、2× DPR（图中像素为 CSS 像素的 2 倍；弹窗图 760px 宽即 380 CSS px）、DSH 浅色 token 实值（`--dsw-alias-*` 取自 `packages/client/ui-theme/src/styles/design-platform.css`）；数据取自 §1.2 脱敏样本；深色主题以实现后的真机截图为准。
+
+原型要点：台账页五张 KPI 对应 `summary_list.kpi`；页级筛选只有搜索与排序，状态 / 到期区间 chip 位于「逐笔明细」卡内且只作用于该表；台账页三张卡依次为余额概览 / 逐笔明细 / 使用记录，撤销入口在使用记录行内；页面主操作只有 header 的「登记使用」；逐笔明细的「规则」列显示 `ruleCode` 对应的规则字母；作废但有使用的额度以「已作废 · 有使用」标出（样本无此类记录，图中不出现）。
 
 ![加班导入页](assets/hr-comptime-ledger/import.png)
 
@@ -85,12 +87,12 @@
 | 页签 | 官方 `SegmentedTabs` md | `fit-content`；选中 layer-3 + 0.5px 内描边 |
 | 规则说明 / 导入前提醒 | 页面局部 quiet 行 / `bg-module-platform` 块 | 12px secondary |
 | 卡片 | kit `DataCard` | R20、`bg-layer-2`、16px padding、标题 13/500 + 描述 12 tertiary |
-| 指标 | kit `KpiCard`（导入 6 / 台账 5） | 22/500 tabular-nums；即将到期值用 `warn-label` 色，footnote 同时说明 |
-| 筛选 | kit `FilterBar` + `SegmentedTabs sm` | 搜索 220px；chip 28px 带计数；「清除全部」 |
-| 表格 | 页面局部（官方无 Table 原子） | 表头 32 / 12-500；行 36 / 13；首列左、数字右 tabular；横滚只在表内；员工列「花名 + mono 账号」 |
-| 状态标签 | 官方 `Tag` | 已驳回 `danger`；即将到期 `warning`；有效 `success`；已过期 / 已作废 `outline`；已用完 `neutral` |
+| 指标 | kit `KpiCard`（导入 6 / 台账 5） | 台账五项 = 可用余额合计 / 30 天内到期 / 已过期未用 / 本月新增额度 / 累计已登记使用，全部取自 `summary_list.kpi`；22/500 tabular-nums；即将到期值用 `warn-label` 色，footnote 同时说明 |
+| 筛选 | kit `FilterBar` + `SegmentedTabs sm` | 页级 FilterBar 只有搜索与排序（搜索匹配花名 / 账号，同时作用于 KPI、余额概览、逐笔明细、使用记录与导出）；状态与到期区间 chip 放在「逐笔明细」卡内，只筛该表与其导出；搜索 220px；chip 28px 带计数；「清除全部」 |
+| 表格 | 页面局部（官方无 Table 原子） | 表头 32 / 12-500；行 36 / 13；首列左、数字右 tabular；横滚只在表内；员工列「花名 + mono 账号」；逐笔明细含「规则」列（outline Tag 显示规则 A / B，title 为规则全文）与「状态」列，固定按失效日升序、不提供列排序（表头 `aria-sort="none"`）；使用记录行内露出「撤销」一个高频按钮 |
+| 状态标签 | 官方 `Tag` | 已驳回 `danger`；即将到期 `warning`；有效 `success`；已过期 / 已作废 / 已撤销 `outline`；作废且有使用的额度为「已作废 · 有使用」；已用完 `neutral` |
 | 按钮 | 官方 `Button` | `primary` md/sm 唯一主操作；其余 `ghost` / `outline` sm |
-| 弹窗 | 官方 `Modal` 380px + 场景层 `AllocationPlan` | 字段 `Input` 36px；确认在 precision / insufficient 时 disabled |
+| 弹窗 | 官方 `Modal` 380px + 场景层 `AllocationPlan` | 登记弹窗：字段 `Input` 36px，确认在 precision / insufficient 时 disabled；撤销弹窗：原因必填（1–512 字），确认按钮「确认撤销」 |
 | 分页 / 状态 | kit `Pager` / `DataState` | 骨架形状匹配（KPI `value`、表格 `rows`） |
 | 助手 Dock / 回执 / 撤销 | — | 不落地（规范 §六 2026-11-26 暂缓）；导入成功用页面级一次性通知 |
 
@@ -98,14 +100,14 @@
 
 ### 2.1 命名与面
 
-按 tools.dofe.ai `docs/1116/yootun-mcp.md` 的命名规范：Workbench 面 `workbench_hr_<feature>_<capability>`，本单 feature 固定为 `comptime`；员工目录为域共享能力，命名 `workbench_hr_employee_list`。无独立源 route：工具直接调用 `services/hr/comp_time/` 服务层，不新建 public MCP route，不进入 schema parity 的源能力映射。MCP 边界字段 camelCase，Python 内 snake_case。
+按 tools.dofe.ai `docs/1116/yootun-mcp.md` 的命名规范：Workbench 面 `workbench_hr_<feature>_<capability>`，本单 feature 固定为 `comptime`；员工目录为域共享能力，命名 `workbench_hr_employee_list`。无独立源 route：工具直接调用 `services/hr/comp_time/` 服务层，不新建 public MCP route，不进入 schema parity 的源能力映射。MCP 边界字段 camelCase、枚举值 snake_case（同既有 `ai_draft` / `hot_count` 口径），Python 内 snake_case。
 
 ### 2.2 工具清单
 
 | 面 | 工具名 | 读/写 | confirm | 幂等键模板 | 进普通会话 |
 |---|---|---|---|---|---|
 | Workbench | `workbench_hr_comptime_import_preview` | 写（staging） | 否 | — | 否 |
-| Workbench | `workbench_hr_comptime_import_commit` | 写 | 是 | `hr:comptime:import:{fileSha256}` | 否 |
+| Workbench | `workbench_hr_comptime_import_commit` | 写 | 是 | `hr:comptime:import:{previewToken}` | 否 |
 | Workbench | `workbench_hr_comptime_import_batches_list` | 读 | — | — | 否 |
 | Workbench | `workbench_hr_comptime_import_batch_get` | 读 | — | — | 否 |
 | Workbench | `workbench_hr_employee_list` | 读 | — | — | 否 |
@@ -116,6 +118,8 @@
 | Workbench | `workbench_hr_comptime_usage_list` | 读 | — | — | 否 |
 | Workbench | `workbench_hr_comptime_export` | 读 | — | — | 否 |
 | Workbench | `workbench_hr_comptime_audit_list` | 读 | — | — | 否 |
+
+幂等键由 Host 生成、服务端校验（写法同抖音域 `require_*_idempotency_key`）：前缀必须匹配，键内嵌的目标标识（`previewToken` / `employeeId` / `usageId`）必须与入参一致，否则 `INVALID_IDEMPOTENCY_KEY`；`import_commit` 的键由 `previewToken` 派生，每次预览对应一个键，同一文件重新预览后可再次提交；`usage_register` / `usage_revoke` 的 `{attemptUuid}` 由 Host 在每次用户提交时新生成，网络重试复用同一个。各工具入参 / 出参 / 错误码见 §2.3–§2.5。
 
 ### 2.3 入参模型（`mcp/domains/yootun/workbench/schemas.py`）
 
@@ -128,13 +132,16 @@ HrPageSize = Annotated[int, Field(ge=1, le=200)]
 class HrImportPreviewInput(BaseModel):
     fileBase64: str              # 解码后 ≤ import.max_file_bytes（16MB）
     fileName: str                # 1..255，小写扩展名须为 .csv
-    periodLabel: str | None      # 提交周期，如 "2026-11-01 ~ 2026-11-30"；缺省从 fileName 解析 (\d{4}\.\d{2}\.\d{2})-(\d{4}\.\d{2}\.\d{2})
+    periodLabel: str | None      # 提交周期，1..64 字，如 "2026-11-01 ~ 2026-11-30"；缺省从 fileName 解析 (\d{4}\.\d{2}\.\d{2})-(\d{4}\.\d{2}\.\d{2})，解析不出为 null
 
 class HrImportCommitInput(BaseModel):
     previewToken: str            # uuid4 文本
-    idempotencyKey: HrIdempotencyKey   # 服务端校验模板 hr:comptime:import:{fileSha256}
+    idempotencyKey: HrIdempotencyKey   # 必须等于 hr:comptime:import:{previewToken}
     confirm: Literal[True]
 
+class HrImportBatchesListInput(BaseModel):
+    page: HrPage = 1
+    pageSize: HrPageSize = 20
 class HrImportBatchGetInput(BaseModel): batchId: str
 class HrEmployeeListInput(BaseModel): search: str | None = None
 class HrSummaryListInput(BaseModel):
@@ -157,20 +164,24 @@ class HrUsageRegisterInput(BaseModel):
     hours: Annotated[float, Field(gt=0, le=1000)]   # 服务端 Decimal(str(hours)) % 0.5 == 0
     note: str | None = Field(default=None, max_length=512)
     dryRun: bool = False
-    idempotencyKey: HrIdempotencyKey
+    idempotencyKey: HrIdempotencyKey | None = None   # dryRun=false 时必填：hr:comptime:usage:{employeeId}:{attemptUuid}
     confirm: Literal[True] | None = None   # dryRun=false 时必须为 True
 class HrUsageRevokeInput(BaseModel):
     usageId: str
     reason: str = Field(min_length=1, max_length=512)
-    idempotencyKey: HrIdempotencyKey
+    idempotencyKey: HrIdempotencyKey   # hr:comptime:revoke:{usageId}:{attemptUuid}
     confirm: Literal[True]
 class HrUsageListInput(BaseModel):
     employeeId: str | None = None
+    search: str | None = None
     dateFrom: HrDate | None = None
     dateTo: HrDate | None = None
+    page: HrPage = 1
+    pageSize: HrPageSize = 50
 class HrExportInput(BaseModel):
     kind: Literal["summary", "ledger"]
-    # 其余字段与 HrSummaryListInput / HrLedgerListInput 的筛选字段同名同约束，不含分页
+    # kind=summary 可带 search / asOf；kind=ledger 可带 employeeId / search / status / expiryFrom / expiryTo / asOf
+    # 字段与对应列表工具的同名字段同约束，不含分页与排序
 class HrAuditListInput(BaseModel):
     employeeId: str | None = None
     entityType: Literal["employee", "credit", "usage", "batch", "export"] | None = None
@@ -178,73 +189,95 @@ class HrAuditListInput(BaseModel):
     pageSize: HrPageSize = 50
 ```
 
-约束：所有模型 `extra="forbid"`；日期经 `date.fromisoformat` 二次校验；`hours` 以 `Decimal(str(value))` 参与运算并 `quantize(Decimal("0.1"))`。
+约束：所有模型 `extra="forbid"`；日期经 `date.fromisoformat` 二次校验；`hours` 以 `Decimal(str(value))` 参与运算并 `quantize(Decimal("0.1"))`；`dryRun=true` 时不要求 `confirm` 与 `idempotencyKey`，handler 走只读路径（不调 `_require_confirmation` 与 `execute_idempotent_mutation`）。
 
-### 2.4 出参投影（camelCase；小时一位小数；日期 `YYYY-MM-DD`）
+### 2.4 出参投影（camelCase；小时一位小数；日期 `YYYY-MM-DD`，日期时间 `YYYY-MM-DD HH:mm:ss` Asia/Shanghai；可为空的字段显式返回 `null`，不省略键）
 
 | 工具 | 出参键 |
 |---|---|
 | `import_preview` | `previewToken`、`format{encoding, delimiter, headerRow}`、`periodLabel`、`overtimeDateRange{from, to}`（无候选时 null）、`counts{total, new, updated, reversed, skipped, duplicate, anomaly}`、`newHoursTotal`、`updatedHoursDelta`、`employees{toCreate, toRename}`、`ruleHits{TRANSITION_2026, ROLLING_3M}`、`skippedRows[]`、`anomalyRows[]`（各 ≤200 条，`truncated` 标记）、`warnings[]` |
-| `skippedRows[]` 项 | `rowNo`、`approvalNo`、`applicantAccount`、`applicantName`、`overtimeDate`、`hoursRaw`、`statusRaw`、`opinion`（审批流程末段「已驳回｜<意见>」提取，无则 null） |
+| `skippedRows[]` 项 | `rowNo`（逻辑记录号，定义见 §2.6 引言）、`approvalNo`、`applicantAccount`、`applicantName`、`overtimeDate`、`hoursRaw`、`statusRaw`、`opinion`（审批流程中最后一个 `已驳回` 段的分隔符后原文，规则见 §2.6 步骤 8；无则 null） |
 | `anomalyRows[]` 项 | `rowNo`、`reasonCode`、`approvalNo`、`applicantAccount`、`hoursRaw`、`statusRaw`、`detail`（英文短句） |
 | `import_commit` | `batchId`、`committed{creditsCreated, creditsUpdated, creditsVoided, employeesCreated, employeesRenamed}`、`conflicts[]`（`creditId`、`approvalNo`、`employeeId`、`hoursUsed`）、`idempotentReplay` |
-| `import_batches_list` | `items[]{batchId, fileName, periodLabel, overtimeDateRange, counts, actorId, committedAt}`、`total` |
+| `import_batches_list` | `items[]{batchId, fileName, periodLabel, overtimeDateRange, counts, actorId, committedAt}`（按 `committedAt` 降序）、`total`、`page`、`pageSize` |
 | `import_batch_get` | 批次字段 + `rows[]{rowNo, approvalNo, applicantAccount, applicantName, classification, reasonCode, overtimeDate, hoursRaw, statusRaw}` |
-| `employee_list` | `items[]{employeeId, account, displayName, realName, department, availableHours}` |
-| `summary_list` | `items[]{employee{employeeId, account, displayName, department}, availableHours, expiring30dHours, expiredUnusedHours, nearestExpiry}`、`totals{availableHours, expiring30dHours, expiredUnusedHours}`、`asOf` |
+| `employee_list` | `items[]{employeeId, account, displayName, realName, department, availableHours}`（`realName` 审批单无括号时为 null；按 `displayName` 升序） |
+| `summary_list` | `items[]{employee{employeeId, account, displayName, realName, department}, availableHours, expiring30dHours, expiredUnusedHours, nearestExpiry, nearestDays}`、`kpi{availableHours, expiring30dHours, expiredUnusedHours, monthNewHours, monthNewCredits, registeredHours, registeredCount, revokedCount}`（口径见 §2.9，`search` 非空时各项只统计匹配员工）、`asOf` |
 | `ledger_list` | `items[]{creditId, employee{employeeId, account, displayName}, approvalNo, applicantNameSnapshot, reason, overtimeType, overtimeDate, hoursGranted, hoursUsed, hoursVoided, hoursRemaining, expiryDate, daysRemaining, status, ruleCode, conflict}`、`total`、`page`、`pageSize`、`asOf` |
 | `usage_register` | `usageId`、`dryRun`、`allocations[]{creditId, approvalNo, expiryDate, hours, remainingAfter}`、`balanceAfter`、`idempotentReplay` |
-| `usage_revoke` | `usageId`、`restored[]{creditId, hours, remainingAfter}`、`balanceAfter`、`idempotentReplay` |
-| `usage_list` | `items[]{usageId, employee{employeeId, account, displayName}, usageDate, hours, note, status, revokedAt, actorId, allocations[]{creditId, approvalNo, hours, orphaned}}` |
+| `usage_revoke` | `usageId`、`restored[]{creditId, approvalNo, hours, remainingAfter, skipped, reason}`（`skipped=true` 表示该分配的额度已作废、未回加：`hours=0`、`reason="credit_voided"`；正常回加时 `skipped=false`、`reason=null`）、`balanceAfter`、`idempotentReplay` |
+| `usage_list` | `items[]{usageId, employee{employeeId, account, displayName}, usageDate, hours, note, status, revokedAt, actorId, allocations[]{creditId, approvalNo, hours, orphaned}}`（按 `created_at` 降序）、`total`、`page`、`pageSize` |
 | `export` | `fileName`、`mimeType`（`application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`）、`blobBase64`、`rowCount`、`filters`（回显） |
 | `audit_list` | `items[]{entityType, entityId, action, actorId, before, after, createdAt, batchId}`、`total` |
 
-不返回：`source_url`（企微审批详情链接含凭据片段）、`content_hash`、任何 `details` 字典。键名避开 `safe_mcp_projection` 的敏感键（`error` / `errorMessage` / `token` 等）。
+不返回：`content_hash`（内部比对用）、任何 `details` 字典、`applicant_name_snapshot`。键名避开 `safe_mcp_projection` 的敏感键（`error` / `errorMessage` / `token` 等）。
 
 ### 2.5 错误码
 
-全部经 `BusinessError(message, error_code=…)` 抛出，由 `with_db` 收敛为 `{"error": {"code", "message", "retryable", "requestId"}}`；`details` 不进信封，结构化信息写入 `message`（列名 / 行号为数据而非文案）。除标注外 `retryable=false`。
+信封统一为 `{"error": {"code", "message", "retryable", "requestId"}}`，由 `with_db` 收敛；`BusinessError.details` 不进信封。抛出方式分两条路径，实现时不得混用：
 
-| 错误码 | 触发 | message 要点 |
-|---|---|---|
-| `IMPORT_FILE_UNSUPPORTED` | 扩展名非 `.csv`，或解码后非文本 | 提示「请在企业微信审批导出时选择 CSV」 |
-| `IMPORT_TOO_LARGE` | 解码后 >20MB 或行数 >10,000 | 给出实际大小 / 行数 |
-| `IMPORT_EMPTY` | 无表头或无数据行 | — |
-| `IMPORT_HEADER_MISSING` | 必需列缺失 | 逐列列出缺失的列名 |
-| `IMPORT_PARSE_FAILED` | 编码不可解码 / 行列数与表头不符 | 给出行号 |
-| `PREVIEW_NOT_FOUND` / `PREVIEW_EXPIRED` | token 不存在 / 已过期或已提交 | — |
-| `EMPLOYEE_NOT_FOUND` | `employeeId` 不存在 | — |
-| `HOURS_PRECISION_INVALID` | `hours` 非 0.5 整数倍 | — |
-| `INSUFFICIENT_BALANCE` | `usageDate` 当日可用不足 | 给出可用与请求时长 |
-| `USAGE_NOT_FOUND` / `USAGE_ALREADY_REVOKED` | 撤销目标不存在 / 已撤销 | — |
-| `EXPORT_TOO_LARGE` | 行数 >5,000 或序列化后超 `mcp_max_response_bytes` | 提示缩小筛选 |
-| `INVALID_IDEMPOTENCY_KEY` | 幂等键不符合模板（沿用既有哨兵） | — |
-| `IDEMPOTENCY_CONFLICT` | 同键不同载荷（`execute_idempotent_mutation` 既有语义） | — |
-| `CONFIRMATION_REQUIRED` | 写工具 `confirm` 非 true（`_require_confirmation` 既有哨兵） | — |
-| `CONCURRENT_MODIFICATION` | 额度 `version` 条件更新失败 | retryable=true |
+- 路径 A，直抛 `BusinessError(message, error_code=…)`：读路径、入参预检（在进入 `execute_idempotent_mutation` 之前）与 `dryRun=true`。`message` 可携带结构化数据（缺失列名、行号、实际大小），不含敏感信息。
+- 路径 B，幂等 `execute` 内的零副作用拒绝：`raise ValueError("<CODE>")`，并同时满足两个条件——该码登记在 `mcp/domains/common.py::_VALUE_ERROR_ENVELOPE`（未登记的 `ValueError` 会被降级为 `VALIDATION_ERROR`），且登记在该工具调用的 `retriable_rejections`（未登记的异常会把收据置为 `indeterminate`，同键重试得到 `IDEMPOTENCY_OUTCOME_UNKNOWN`）。`message` 取哨兵表的静态安全文案，不携带动态数值；前端需要的数值取自 `dryRun` 响应或列表数据。
+
+除标注外 `retryable=false`。
+
+| 错误码 | 路径 | 触发 | message 要点 |
+|---|---|---|---|
+| `IMPORT_FILE_UNSUPPORTED` | A | 扩展名非 `.csv`；或字节流按 `utf-8` / `gb18030` 均无法解码 | 提示「请在企业微信审批导出时选择 CSV」；后一种附「文件内容不是 CSV 文本」 |
+| `PAYLOAD_TOO_LARGE` | A | 解码后 >16MB 或数据行数 >10,000（沿用既有通用稳定码，不另造 `IMPORT_*` 同义码） | 给出实际大小 / 行数 |
+| `IMPORT_EMPTY` | A | 无表头或无数据行 | — |
+| `IMPORT_HEADER_MISSING` | A | 必需列缺失 | 逐列列出缺失的列名 |
+| `IMPORT_PARSE_FAILED` | A | 数据行字段数与表头不符 | 给出 `rowNo`（逻辑记录号）与两侧字段数 |
+| `PREVIEW_NOT_FOUND` | B | token 不存在，或对应批次已不是 `preview` 状态 | — |
+| `PREVIEW_EXPIRED` | B | token 已过 `expires_at` | 提示重新上传 |
+| `EMPLOYEE_NOT_FOUND` | A | `employeeId` 不存在（`usage_register` 在进入幂等前预检；员工行不删除，无竞态） | — |
+| `HOURS_PRECISION_INVALID` | A | `hours` 非 0.5 整数倍（进入幂等前预检） | — |
+| `INSUFFICIENT_BALANCE` | A（`dryRun`）/ B（提交） | `usageDate` 当日可用不足 | `dryRun` 的 message 给出可用与请求时长；提交路径为静态文案并提示刷新后重试 |
+| `USAGE_NOT_FOUND` / `USAGE_ALREADY_REVOKED` | B | 撤销目标不存在 / 已撤销 | — |
+| `CONCURRENT_MODIFICATION` | B | 额度 `version` 条件更新失败，事务已回滚 | retryable=true |
+| `EXPORT_TOO_LARGE` | A | 行数 >5,000 或序列化后超 `mcp_max_response_bytes` | 提示缩小筛选 |
+| `INVALID_IDEMPOTENCY_KEY` | A | 幂等键前缀不符，或键内目标标识与入参不一致（既有哨兵） | 给出期望模板 |
+| `IDEMPOTENCY_CONFLICT` / `IDEMPOTENCY_IN_PROGRESS` / `IDEMPOTENCY_OUTCOME_UNKNOWN` | 核心 | `execute_idempotent_mutation` 既有语义，不新增 | `IN_PROGRESS` 为 retryable=true |
+| `CONFIRMATION_REQUIRED` | 核心 | 写工具 `confirm` 非 true（`_require_confirmation` 既有哨兵） | — |
+
+行级 `reasonCode`（`APPROVAL_NO_EMPTY` / `ACCOUNT_EMPTY` / `HOURS_UNPARSABLE` / `HOURS_PRECISION` / `DATETIME_UNPARSABLE` / `STATUS_UNKNOWN` / `APPROVAL_NO_CONFLICT` / `HOURS_REDUCED_BELOW_USED` / `APPROVAL_NO_REVIVED`）是预览结果里 `anomalyRows[]` 的分类值，不是错误码：出现时文件级不报错，对应行不进入额度写入，由 `anomalyRows[]` 逐行返回。
 
 ### 2.6 CSV 解析规则（`services/hr/comp_time/parser.py`）
 
-1. 解码：`base64.b64decode(validate=True)`；非 `.csv` 扩展名 → `IMPORT_FILE_UNSUPPORTED`；字节数 > `import.max_file_bytes` → `IMPORT_TOO_LARGE`。
-2. 文本解码：UTF-8 BOM → `utf-8-sig`；否则 `utf-8` 严格；失败回退 `gb18030`；均失败 → `IMPORT_PARSE_FAILED("undecodable")`。
-3. 分隔符：对前 4KB 用 `csv.Sniffer().sniff(sample, delimiters=",\t;")`，失败取 `,`；`csv.reader` 默认引号处理。
-4. 表头定位：前 5 行内首个「NFKC + 去空白后包含全部必需列名」的行为表头（`headerRow` 从 1 计），别名只容忍 `帐号 / 账号`；找不到 → `IMPORT_HEADER_MISSING`（缺失列名取首个非空行比对）；全部为空 → `IMPORT_EMPTY`。
-5. 数据行：跳过全空行；列数 ≠ 表头列数 → 该行 `IMPORT_PARSE_FAILED` 整文件拒绝（企微导出不应出现，出现即文件损坏）。
-6. 单元格：全部 `strip`；审批编号去空白后为空 → `APPROVAL_NO_EMPTY`；账号为空 → `ACCOUNT_EMPTY`；时长匹配 `^(\d+(?:\.\d+)?)\s*(小时|h|H)?$`，不匹配 → `HOURS_UNPARSABLE`，匹配值非 0.5 整数倍 → `HOURS_PRECISION`；开始 / 结束时间匹配 `^(\d{4})[/-](\d{1,2})[/-](\d{1,2})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$`，不匹配 → `DATETIME_UNPARSABLE`；`overtime_date = start_at.date()`（Asia/Shanghai）；状态精确匹配 `已通过 / 已驳回 / 审批中 / 已撤销`，其余 → `STATUS_UNKNOWN`。
-7. 软校验：`加班明细` 按 `(\d{4})/(\d{1,2})/(\d{1,2})\s+(\d+(?:\.\d+)?)小时` 求和，≠ 时长 → `warnings` 追加（行号、两值），不阻断。
-8. `content_hash = sha256("|".join([approval_no, account, start_at.isoformat(), end_at.isoformat(), hours, status_raw, reason, overtime_type]))`。
+`rowNo` 是逻辑记录号：`csv.reader` 产出的记录序号，表头行为 `headerRow`，其后每条记录递增；全空行占号但不进入数据行；引号内含换行的单元格算一条记录。它与在 Excel 中打开同一 CSV 时看到的行号一致，所有行级输出（`skippedRows` / `anomalyRows` / `rows`）与错误 message 里的行号都用它。
 
-### 2.7 预览分类算法（`import_service.py::preview`，单事务）
+1. 解码：`base64.b64decode(validate=True)`；非 `.csv` 扩展名（大小写不敏感）→ `IMPORT_FILE_UNSUPPORTED`；字节数 > `import.max_file_bytes` → `PAYLOAD_TOO_LARGE`。
+2. 文本解码：UTF-8 BOM → `utf-8-sig`；否则 `utf-8` 严格；失败回退 `gb18030`。均失败，或解码后文本含 `\x00` 及除 `\t` `\r` `\n` 外的 C0 控制字符（二进制文件伪装扩展名的特征，`gb18030` 对这类字节常能解码成乱码）→ `IMPORT_FILE_UNSUPPORTED`。
+3. 分隔符：对前 4KB 用 `csv.Sniffer().sniff(sample, delimiters=",\t;")`，失败取 `,`；`csv.reader` 默认引号处理。
+4. 表头定位：前 5 条记录内，首个「每个单元格 NFKC + 去空白 + `帐`→`账` 后的集合覆盖全部必需列名（精确相等）」的记录为表头（`headerRow` = 其 `rowNo`）。必需列（10）：审批编号、申请人、申请人账号、申请人部门、加班事由、加班类型、开始时间、结束时间、加班时长、当前审批状态。可选列（有则读取）：加班明细（步骤 7）、审批流程（步骤 8）、提交时间、完成时间、备注；审批详情列忽略不存。找不到表头 → `IMPORT_HEADER_MISSING`，message 以首个非空记录的单元格集合比对并列出缺失列名；全部记录为空 → `IMPORT_EMPTY`。
+5. 数据行：跳过全空记录；字段数 ≠ 表头字段数 → `IMPORT_PARSE_FAILED`，message 给出 `rowNo` 与两侧字段数，整文件拒绝（企微导出不应出现，出现即文件损坏）。
+6. 单元格：全部 `strip`；审批编号去空白后为空 → `APPROVAL_NO_EMPTY`；账号为空 → `ACCOUNT_EMPTY`；时长匹配 `^(\d+(?:\.\d+)?)\s*(小时|h|H)?$`，不匹配 → `HOURS_UNPARSABLE`，匹配值非 0.5 整数倍或 ≤ 0 → `HOURS_PRECISION`；开始 / 结束时间匹配 `^(\d{4})[/-](\d{1,2})[/-](\d{1,2})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$`，不匹配或不是合法日期时间 → `DATETIME_UNPARSABLE`；`start_at` / `end_at` 按 Asia/Shanghai 解释，`overtime_date = start_at.date()`；状态精确匹配 `已通过 / 已驳回 / 审批中 / 已撤销`，其余 → `STATUS_UNKNOWN`；`加班类型` 去空白后原样保存，不枚举约束。
+7. 软校验：`加班明细` 按 `(\d{4})/(\d{1,2})/(\d{1,2})\s+(\d+(?:\.\d+)?)小时` 求和，≠ 时长 → `warnings` 追加 `{rowNo, detailSum, hours}`，不阻断。
+8. 驳回意见：`审批流程` 按空白切分为段，取最后一个匹配 `^已驳回[|｜](.+)$` 的段，`opinion` = 分隔符后的原文（含审批人显示名，不做姓名剥离）；无匹配 → null。只对非通过行计算。
+9. `content_hash = sha256("|".join([approval_no, account, start_at.isoformat(), end_at.isoformat(), hours, status_raw, reason, overtime_type]))`。
+
+### 2.7 预览分类与确认写入（`import_service.py`）
+
+预览（`preview`，单事务）：
 
 1. 执行 §2.6，得到归一化行列表；任何文件级错误在落 staging 前抛出，不产生批次。
-2. 同文件编号分组：同编号多行且 `content_hash` 全等 → 首行进入后续判定、其余 `duplicate`；不全等 → 全部 `APPROVAL_NO_CONFLICT`。
+2. 同文件编号分组：同编号多行且 `content_hash` 全等 → 首行进入后续判定、其余 `duplicate`（`reason_code="same_in_file"`）；不全等 → 全部 `anomaly`（`APPROVAL_NO_CONFLICT`）。
 3. 行内异常优先：任一 `*_EMPTY / *_UNPARSABLE / HOURS_PRECISION / STATUS_UNKNOWN` → `anomaly`，不再进入状态判定。
 4. 状态：`已通过` 为候选；`已驳回 / 审批中 / 已撤销` 为非通过。
-5. 按 `approval_no` 批量查既有 credit（一条 `IN` 查询）：非通过行且存在 `status='active'` 的 credit → `reversed`；非通过且无 credit → `skipped`。
-6. 候选行：无 credit → `new`；有且 `content_hash` 相同 → `duplicate`；有且不同 → `updated`，若新 `hours_granted < hours_used` → `HOURS_REDUCED_BELOW_USED` 异常，原 credit 不动。
-7. 员工：`new / updated` 行账号集合去重后一条 `IN` 查询 `hr_employee`：不存在计入 `toCreate`；存在且 `display_name / real_name / department` 任一不同计入 `toRename`。
-8. 统计：`newHoursTotal = Σ new.hours`；`updatedHoursDelta = Σ (updated.hours − 旧 granted)`；`ruleHits` 按 `new / updated` 的加班日期套 §2.8 计数；`overtimeDateRange` 取候选行最小 / 最大加班日。
-9. 落库：`hr_comp_time_import_batch(status='preview', preview_token=uuid4, expires_at=now+24h, counts, rule_hits, actor_id)` + 全部行写 `hr_comp_time_import_row(classification, reason_code, employee_id=null)`；提交；返回 §2.4。
+5. 按 `approval_no` 批量查既有 credit（一条 `IN` 查询）。非通过行：存在 `status='active'` 的 credit → `reversed`；credit 已 `voided` → `skipped`（`reason_code="already_voided"`）；无 credit → `skipped`（`reason_code` 按状态映射：`status_rejected` / `status_pending` / `status_cancelled`）。
+6. 候选行：无 credit → `new`；有、`active` 且 `content_hash` 相同 → `duplicate`（`reason_code="unchanged"`）；有、`active` 且不同 → `updated`，若新 `hours_granted < hours_used` → `anomaly`（`HOURS_REDUCED_BELOW_USED`），原 credit 不动；有且已 `voided` → `anomaly`（`APPROVAL_NO_REVIVED`，已冲销的审批单不应重新通过，需人工核对）。
+7. 员工：`new / updated` 行的账号集合去重后一条 `IN` 查询 `hr_employee`：不存在计入 `toCreate`；存在且 `display_name / real_name / department` 任一不同计入 `toRename`。预览阶段不写员工表。
+8. 统计：`newHoursTotal = Σ new.hours`；`updatedHoursDelta = Σ (updated.hours − 旧 granted)`；`ruleHits` 按 `new / updated` 的加班日期套 §2.8 计数；`overtimeDateRange` 取候选行（`new / updated / duplicate`）最小 / 最大加班日，无候选行为 null。
+9. 落库：`hr_comp_time_import_batch(status='preview', preview_token=uuid4, expires_at=now()+staging_ttl_hours, counts, rule_hits, actor_id=current_actor_id())` + 全部行写 `hr_comp_time_import_row(classification, reason_code, employee_id=null)`；提交；返回 §2.4。过期 preview 行保留不清理（每月一批，量可忽略）。
+
+确认写入（`commit`，在 `execute_idempotent_mutation` 的 `execute` 内，单事务；`request={"previewToken"}`，`retriable_rejections={PREVIEW_NOT_FOUND, PREVIEW_EXPIRED}`）：
+
+1. 锁 batch 行（`with_for_update`）；不存在或 `status != 'preview'` → `PREVIEW_NOT_FOUND`；`expires_at < now()` → `PREVIEW_EXPIRED`。
+2. 员工：按 §2.11 对 `new / updated` 行的账号 upsert。
+3. 逐行写入：`new` → 插入 credit（`status='active'`，`rule_code` / `expiry_date` 在此按 §2.8 固化）并审计 `credit.created`；`updated` → 更新 credit 的 `hours_granted / reason / overtime_type / start_at / end_at / overtime_date / expiry_date / rule_code / content_hash / applicant_name_snapshot`（`expiry_date` 与 `rule_code` 随加班日按当前规则重算，保证到期日与加班日一致；不动 `hours_used`、`hours_voided`、`created_at`，既有 allocation 不重算）并审计 `credit.updated`；`reversed` → credit `status='voided'`、`hours_voided = hours_granted − hours_used`、`void_reason='approval_revoked'`、`voided_at=now()`、`had_usage = hours_used > 0`，其 allocation 标 `orphaned=true`，审计 `credit.voided`；`skipped / duplicate / anomaly` 不写。
+4. 回填 `hr_comp_time_import_row.employee_id`（`new / updated / reversed` 行）。
+5. batch `status='committed'`、`committed_at=now()`，审计 `batch.committed`（after: `committed` 计数与 `periodLabel`）。
+6. 返回 §2.4 的 `import_commit` 出参；`conflicts[]` 即 `reversed` 中 `had_usage=true` 的额度。
 
 ### 2.8 有效期规则（`expiry.py` + `config/modules/hr_comp_time.toml`）
 
@@ -279,48 +312,75 @@ max_rows = 5000
 | `expiring` | `status='active' AND remaining > 0 AND expiry_date >= :as_of AND expiry_date <= :as_of_30` |
 | `active` | `status='active' AND remaining > 0 AND expiry_date > :as_of_30` |
 
-余额：`available = Σ remaining WHERE status='active' AND expiry_date >= :as_of`；`expiring30d = Σ remaining WHERE … AND expiry_date <= :as_of_30`；`expiredUnused = Σ remaining WHERE status='active' AND expiry_date < :as_of`；`nearestExpiry = MIN(expiry_date) WHERE remaining > 0 AND expiry_date >= :as_of`。`daysRemaining = (expiry_date − as_of).days`。`conflict = had_usage AND status='voided'`。搜索同时匹配 `display_name` 与 `account`（`ilike`，sqlite 下 `lower()`）。排序：summary 按 `sortBy / sortOrder`；ledger 固定 `expiry_date, overtime_date, credit_id` 升序。
+汇总口径（下表除 `registered*` / `revokedCount` 外全部限定 `status='active'`，并叠加 `search` 命中的员工集合；未传 `search` 时不限）：
+
+| 指标 | 定义 |
+|---|---|
+| `availableHours` | `Σ remaining WHERE expiry_date >= :as_of` |
+| `expiring30dHours` | `Σ remaining WHERE expiry_date >= :as_of AND expiry_date <= :as_of_30` |
+| `expiredUnusedHours` | `Σ remaining WHERE expiry_date < :as_of` |
+| `nearestExpiry` / `nearestDays` | 员工粒度：`MIN(expiry_date) WHERE remaining > 0 AND expiry_date >= :as_of` 及其与 `as_of` 的天数差；无匹配额度时均为 null |
+| `monthNewHours` / `monthNewCredits` | `Σ hours_granted` / `COUNT(*)` `WHERE created_at >= :month_start AND created_at < :next_month_start`（Asia/Shanghai 自然月，`as_of` 所在月；`created_at` 是额度行首次写入时间，覆盖与冲销不改变它） |
+| `registeredHours` / `registeredCount` | `Σ hours` / `COUNT(*)` `WHERE usage.status='active'`（累计，不含已撤销） |
+| `revokedCount` | `COUNT(*) WHERE usage.status='revoked'`（累计） |
+
+`summary_list` 的 KPI 行取 `kpi` 对象，余额概览每行取同口径的员工粒度值，两处合计一致；两者都只随 `search` 变化，状态 / 到期区间不作用于它们。`daysRemaining = (expiry_date − as_of).days`。`conflict = had_usage AND status='voided'`。搜索同时匹配 `display_name` 与 `account`（PostgreSQL `ilike`，sqlite `lower() like`），匹配任一即命中；`employeeId` 非空时与 `search` 取交集。排序：summary 按 `sortBy / sortOrder`（`balance` 比 `availableHours`，`nearest_expiry` 比 `nearestExpiry`，null 视为最晚，次序键 `account` 升序）；ledger 固定 `expiry_date, overtime_date, credit_id` 升序，不提供列排序；usage 固定 `created_at` 降序，次序键 `usage_id`。
 
 ### 2.10 登记与撤销（`usage_service.py`）
 
-登记（`dry_run=False`）在 `execute_idempotent_mutation` 的 `execute` 内执行，`request={"employeeId","usageDate","hours","note"}`：
+登记分两条路径。`dryRun=true`：在 `with_db` 内直接执行下列 1–2 与内存分配，不取锁、不写库；余额不足抛 `BusinessError(INSUFFICIENT_BALANCE)`，message 给出可用与请求时长（路径 A）。`dryRun=false`：进入幂等前预检 `employeeId`（`EMPLOYEE_NOT_FOUND`）与精度（`HOURS_PRECISION_INVALID`），再在 `execute_idempotent_mutation` 的 `execute` 内执行（`request={"employeeId","usageDate","hours","note"}`，`retriable_rejections={INSUFFICIENT_BALANCE, CONCURRENT_MODIFICATION}`）：
 
-1. `SELECT … FOR UPDATE` 该员工 `status='active' AND expiry_date >= :usageDate AND remaining > 0` 的额度，按 `expiry_date, overtime_date, credit_id` 升序。
-2. 可用 = Σ 剩余；`hours > 可用` → `INSUFFICIENT_BALANCE(可用)`；`hours % 0.5 ≠ 0` → `HOURS_PRECISION_INVALID`。
-3. 贪心分配：逐笔 `take = min(剩余, 待扣)`，写 `hr_comp_time_allocation`，并 `UPDATE hr_comp_time_credit SET hours_used = hours_used + :take, version = version + 1 WHERE credit_id = :id AND version = :v`；rowcount ≠ 1 → 回滚并抛 `CONCURRENT_MODIFICATION(retryable=True)`。
-4. 写 `hr_comp_time_usage(status='active', actor_id)` 与审计 `usage.registered`（before: 各额度剩余；after: 分配列表）。
-5. `dry_run=True` 只做 1–2 与内存分配，不写库，返回同一 `allocations` 结构。
-6. 服务层按既有写 handler 做法 `db.commit()`（参考 `services/douyin_operation/ownership.py::set_account_owner`）；同键重放返回收据并标 `idempotentReplay=true`。
+1. `select(HrCompTimeCredit).where(employee_id = :id, status='active', expiry_date >= :usageDate, hours_granted − hours_used − hours_voided > 0).with_for_update()`，按 `expiry_date, overtime_date, credit_id` 升序。不约束 `overtime_date <= :usageDate`（D4）。
+2. 可用 = Σ 剩余；`hours > 可用` → `raise ValueError("INSUFFICIENT_BALANCE")`（路径 B，零副作用）。
+3. 贪心分配：逐笔 `take = min(剩余, 待扣)`，写 `hr_comp_time_allocation`，并 `UPDATE hr_comp_time_credit SET hours_used = hours_used + :take, version = version + 1 WHERE credit_id = :id AND version = :v`；rowcount ≠ 1 → `raise ValueError("CONCURRENT_MODIFICATION")`（路径 B）。
+4. 写 `hr_comp_time_usage(status='active', actor_id=current_actor_id())` 与审计 `usage.registered`（before: 各额度剩余；after: 分配列表）。
+5. `execute` 返回后由 `execute_idempotent_mutation` 提交事务并落收据；同键重放返回收据并标 `idempotentReplay=true`。`balanceAfter` = 分配后该员工在 `usageDate` 口径下的可用余额（与 `summary_list` 的 `asOf = usageDate` 口径一致）。
 
-撤销：`usage.status` 非 `active` → `USAGE_ALREADY_REVOKED`；逐条 allocation 回滚 `hours_used -= hours`（同样带 `version` 条件），`usage.status='revoked'`，审计 `usage.revoked`；不做日期限制（决策 4）。
+撤销在 `execute` 内执行（`request={"usageId","reason"}`，`retriable_rejections={USAGE_NOT_FOUND, USAGE_ALREADY_REVOKED, CONCURRENT_MODIFICATION}`）：锁 usage 行；不存在 → `USAGE_NOT_FOUND`；`status != 'active'` → `USAGE_ALREADY_REVOKED`；逐条 allocation 处理——`orphaned=false` 的回滚 `hours_used -= hours`（带 `version` 条件，失败同上），记入 `restored[]`（`skipped=false`）；`orphaned=true` 的跳过，记入 `restored[]` 并标 `skipped=true, reason="credit_voided", hours=0`（D5）；最后 `usage.status='revoked'`、`revoked_at=now()`、`revoke_reason=:reason`，审计 `usage.revoked`（before: `{status}`；after: `{status, restored}`）。不做日期限制（决策 4）；撤销后额度若已过期，余额如实回到过期口径。`balanceAfter` 取 `as_of` 为当天。
 
 ### 2.11 员工自动建档（`employees.py`）
 
-`account = NFKC + strip`，精确区分大小写；`display_name` = 原始「申请人」；`nickname / real_name`：含 `（…）` 或 `(…)` 时取括号外 / 括号内，否则两者同 `display_name`；`department` = `申请人部门` 按 `/` 切分末段，`department_path` = 原文。确认导入事务内：`SELECT … FOR UPDATE WHERE account IN (…)`，缺失者插入并审计 `employee.created`；任一展示字段变化者更新并审计 `employee.profile_updated(before, after)`；两者均刷新 `last_seen_at`。额度行写 `applicant_name_snapshot = display_name`（审计用，不作比对键）。预览阶段不写员工表。
+`account = NFKC + strip`，精确区分大小写，是唯一键。`display_name`（花名）= 「申请人」原文去首尾空白；`real_name` = 「申请人」含 `（…）` 或 `(…)` 时取第一对括号内的文本，否则 null（前端以 `realName ?? displayName` 展示）；`department` = `申请人部门` 按 `/` 切分末段，`department_path` = 原文。确认导入事务内：`select(HrEmployee).where(account IN (…)).with_for_update()`，缺失者插入并审计 `employee.created`（after: `{account, displayName, realName, department}`）；任一展示字段变化者更新并审计 `employee.profile_updated`（before / after 只含变化字段）；两者均刷新 `last_seen_at`。额度行写 `applicant_name_snapshot = display_name`（审计用，不作比对键）。预览阶段不写员工表；员工行不删除（决策 3）。
 
 ### 2.12 导出（`export.py`）
 
-openpyxl 内存工作簿 → `BytesIO` → base64。余额表列：`账号 / 花名 / 真名 / 部门 / 可用余额(h) / 30 天内到期(h) / 已过期未用(h) / 最近到期日`；台账列：`账号 / 花名 / 审批编号 / 加班日 / 事由 / 类型 / 获得(h) / 已用(h) / 剩余(h) / 失效日 / 剩余天 / 状态 / 适用规则 / 来源批次提交周期 / 申请人(审批单)`。文件名 `调休余额表_{asOf}.xlsx` / `调休台账_{asOf}.xlsx`；筛选与 `summary_list / ledger_list` 同参，不加分页；行数 > `export.max_rows` 或 `len(json.dumps(payload)) > settings.mcp_max_response_bytes` → `EXPORT_TOO_LARGE`。导出动作写审计 `export.generated(kind, filters, rowCount)`。
+openpyxl 内存工作簿 → `BytesIO` → base64。余额表列：`账号 / 花名 / 真名 / 部门 / 可用余额(h) / 30 天内到期(h) / 已过期未用(h) / 最近到期日`；台账列：`账号 / 花名 / 审批编号 / 加班日 / 事由 / 类型 / 获得(h) / 已用(h) / 剩余(h) / 失效日 / 剩余天 / 状态 / 适用规则 / 来源批次提交周期 / 申请人(审批单)`。文件名 `调休余额表_{asOf}.xlsx` / `调休台账_{asOf}.xlsx`；筛选与 `summary_list / ledger_list` 同参（余额表只接受 `search` / `asOf`；台账接受 `employeeId / search / status / expiryFrom / expiryTo / asOf`），不加分页与排序；行数 > `export.max_rows` 或 `len(json.dumps(payload)) > settings.mcp_max_response_bytes` → `EXPORT_TOO_LARGE`。导出动作写审计 `export.generated(kind, filters, rowCount)`。
 
 ### 2.13 数据表（迁移 `0097_hr_comp_time`，`models/entities.py`；均不带 `tenant_id`）
 
 | 表 | 列（类型 / 约束） | 索引 |
 |---|---|---|
-| `hr_employee` | `employee_id String(64) PK`（uuid4）、`account String(128) NOT NULL`、`display_name String(128) NOT NULL`、`nickname String(128)`、`real_name String(128)`、`department String(128)`、`department_path String(256)`、`first_seen_at timestamptz NOT NULL`、`last_seen_at timestamptz NOT NULL`、`version Integer NOT NULL DEFAULT 0` | `UNIQUE(account)` |
-| `hr_comp_time_import_batch` | `batch_id String(64) PK`、`file_name String(255)`、`file_sha256 String(64)`、`file_size Integer`、`encoding String(16)`、`delimiter String(1)`、`header_row Integer`、`period_label String(64)`、`overtime_date_min Date`、`overtime_date_max Date`、`status String(16) CHECK IN ('preview','committed','cancelled','expired')`、`preview_token String(64) NOT NULL`、`counts JSONB NOT NULL`、`rule_hits JSONB NOT NULL`、`actor_id String(128) NOT NULL`、`expires_at timestamptz NOT NULL`、`committed_at timestamptz`、`created_at timestamptz NOT NULL DEFAULT now()` | `UNIQUE(preview_token)`、`(status, expires_at)` |
-| `hr_comp_time_import_row` | `row_id BigInt PK`、`batch_id FK→batch ON DELETE CASCADE`、`row_no Integer`、`approval_no String(64)`、`applicant_account String(128)`、`applicant_name_raw String(128)`、`reason String(512)`、`overtime_type String(64)`、`start_at timestamptz`、`end_at timestamptz`、`overtime_date Date`、`hours_raw String(64)`、`hours_parsed Numeric(6,1)`、`status_raw String(32)`、`detail_raw Text`、`source_url Text`、`content_hash String(64)`、`classification String(16) CHECK IN ('new','updated','reversed','skipped','duplicate','anomaly')`、`reason_code String(64)`、`employee_id FK→employee` | `(batch_id, classification)` |
-| `hr_comp_time_credit` | `credit_id String(64) PK`、`employee_id FK→employee NOT NULL`、`approval_no String(64) NOT NULL`、`batch_id FK→batch NOT NULL`、`applicant_name_snapshot String(128)`、`reason String(512)`、`overtime_type String(64)`、`overtime_date Date NOT NULL`、`hours_granted Numeric(6,1) NOT NULL CHECK (> 0)`、`hours_used Numeric(6,1) NOT NULL DEFAULT 0 CHECK (>= 0)`、`hours_voided Numeric(6,1) NOT NULL DEFAULT 0`、`expiry_date Date NOT NULL`、`rule_code String(32) NOT NULL`、`status String(16) NOT NULL CHECK IN ('active','voided')`、`void_reason String(64)`、`voided_at timestamptz`、`had_usage Boolean NOT NULL DEFAULT false`、`content_hash String(64)`、`version Integer NOT NULL DEFAULT 0`、`created_at / updated_at timestamptz NOT NULL DEFAULT now()` | `UNIQUE(approval_no)`、`(employee_id, expiry_date)` |
-| `hr_comp_time_usage` | `usage_id String(64) PK`、`employee_id FK→employee NOT NULL`、`usage_date Date NOT NULL`、`hours Numeric(6,1) NOT NULL CHECK (> 0)`、`note String(512)`、`status String(16) NOT NULL CHECK IN ('active','revoked')`、`revoked_at timestamptz`、`revoke_reason String(512)`、`idempotency_key String(128) NOT NULL`、`actor_id String(128) NOT NULL`、`created_at timestamptz NOT NULL DEFAULT now()` | `UNIQUE(idempotency_key)`、`(employee_id, usage_date)` |
+| `hr_employee` | `employee_id String(64) PK`（uuid4）、`account String(128) NOT NULL`、`display_name String(128) NOT NULL`、`real_name String(128)`、`department String(128)`、`department_path String(256)`、`first_seen_at timestamptz NOT NULL`、`last_seen_at timestamptz NOT NULL`、`version Integer NOT NULL DEFAULT 0` | `UNIQUE(account)` |
+| `hr_comp_time_import_batch` | `batch_id String(64) PK`、`file_name String(255)`、`file_sha256 String(64)`、`file_size Integer`、`encoding String(16)`、`delimiter String(1)`、`header_row Integer`、`period_label String(64)`、`overtime_date_min Date`、`overtime_date_max Date`、`status String(16) CHECK IN ('preview','committed')`（过期由 `expires_at` 判定，不是状态）、`preview_token String(64) NOT NULL`、`counts JSONB NOT NULL`、`rule_hits JSONB NOT NULL`、`actor_id String(128) NOT NULL`、`expires_at timestamptz NOT NULL`、`committed_at timestamptz`、`created_at timestamptz NOT NULL DEFAULT now()` | `UNIQUE(preview_token)`、`(status, expires_at)` |
+| `hr_comp_time_import_row` | `row_id BigInt PK`、`batch_id FK→batch ON DELETE CASCADE`、`row_no Integer`、`approval_no String(64)`、`applicant_account String(128)`、`applicant_name_raw String(128)`、`reason String(512)`、`overtime_type String(64)`、`start_at timestamptz`、`end_at timestamptz`、`overtime_date Date`、`hours_raw String(64)`、`hours_parsed Numeric(6,1)`、`status_raw String(32)`、`detail_raw Text`、`content_hash String(64)`、`classification String(16) CHECK IN ('new','updated','reversed','skipped','duplicate','anomaly')`、`reason_code String(64)`、`employee_id FK→employee` | `(batch_id, classification)` |
+| `hr_comp_time_credit` | `credit_id String(64) PK`、`employee_id FK→employee NOT NULL`、`approval_no String(64) NOT NULL`、`batch_id FK→batch NOT NULL`、`applicant_name_snapshot String(128)`、`reason String(512)`、`overtime_type String(64)`、`overtime_date Date NOT NULL`、`hours_granted Numeric(6,1) NOT NULL CHECK (> 0)`、`hours_used Numeric(6,1) NOT NULL DEFAULT 0 CHECK (>= 0)`、`hours_voided Numeric(6,1) NOT NULL DEFAULT 0 CHECK (>= 0)`、`expiry_date Date NOT NULL`、`rule_code String(32) NOT NULL`、`status String(16) NOT NULL CHECK IN ('active','voided')`、`void_reason String(64)`、`voided_at timestamptz`、`had_usage Boolean NOT NULL DEFAULT false`、`content_hash String(64)`、`version Integer NOT NULL DEFAULT 0`、`created_at / updated_at timestamptz NOT NULL DEFAULT now()`；表级 `CHECK (hours_used + hours_voided <= hours_granted)` | `UNIQUE(approval_no)`、`(employee_id, expiry_date)` |
+| `hr_comp_time_usage` | `usage_id String(64) PK`、`employee_id FK→employee NOT NULL`、`usage_date Date NOT NULL`、`hours Numeric(6,1) NOT NULL CHECK (> 0)`、`note String(512)`、`status String(16) NOT NULL CHECK IN ('active','revoked')`、`revoked_at timestamptz`、`revoke_reason String(512)`、`actor_id String(128) NOT NULL`、`created_at timestamptz NOT NULL DEFAULT now()` | `(employee_id, usage_date)`（原始幂等键不落业务表：去重由 `execute_idempotent_mutation` 的收据表承担，同核心「只存摘要」约定） |
 | `hr_comp_time_allocation` | `allocation_id BigInt PK`、`usage_id FK→usage ON DELETE CASCADE`、`credit_id FK→credit`、`hours Numeric(6,1) NOT NULL`、`orphaned Boolean NOT NULL DEFAULT false` | `(credit_id)` |
 | `hr_comp_time_audit_log` | `audit_id BigInt PK`、`entity_type String(16)`、`entity_id String(64)`、`action String(64)`、`actor_id String(128)`、`before JSONB`、`after JSONB`、`batch_id String(64)`、`created_at timestamptz NOT NULL DEFAULT now()` | `(entity_type, entity_id, created_at)` |
 
-迁移文件 `alembic/versions/2026MMDD_0097_hr_comp_time.py`，`down_revision` 取 `uv run alembic heads` 的当前值（预期 `20261202_0096`），`downgrade` 按逆序 `drop_table`。
+`JSONB` 沿用 `entities.py` 的 `sqlalchemy.dialects.postgresql.JSONB`（sqlite 测试库由 SQLAlchemy 按通用 JSON 处理）；`Numeric(6,1)` 在 sqlite 下按 NUMERIC 存储，服务层读出后统一 `Decimal(str(value))` 再运算。
+
+审计 `action` 枚举（写入 `hr_comp_time_audit_log.action`，词典键见 §3.4）：
+
+| action | 触发 | entity_type / entity_id | before → after |
+|---|---|---|---|
+| `batch.committed` | 确认导入 | `batch` / batchId | null → `{committed 各计数, periodLabel}` |
+| `credit.created` | `new` 行写入 | `credit` / creditId | null → `{approvalNo, overtimeDate, hoursGranted, expiryDate, ruleCode}` |
+| `credit.updated` | `updated` 行覆盖 | `credit` / creditId | 变化字段 → 变化字段 |
+| `credit.voided` | `reversed` 行冲销 | `credit` / creditId | `{status, hoursUsed, remaining}` → `{status, hoursVoided, hadUsage}` |
+| `employee.created` | 首次见到账号 | `employee` / employeeId | null → `{account, displayName, realName, department}` |
+| `employee.profile_updated` | 展示字段变化 | `employee` / employeeId | 变化字段 → 变化字段 |
+| `usage.registered` | 登记使用 | `usage` / usageId | 各额度剩余 → 分配列表 |
+| `usage.revoked` | 撤销登记 | `usage` / usageId | `{status}` → `{status, restored}` |
+| `export.generated` | 导出 | `export` / 文件名 | null → `{kind, filters, rowCount}` |
+
+迁移文件 `alembic/versions/20261204_0097_hr_comp_time.py`（文件名日期取实施当日，序号按 `alembic/versions/` 现有序号递增），`down_revision` 取 `uv run alembic heads` 的当前值（建单时为 `20261202_0096`，0097 空闲；实施时若已被占用则顺延并回填本单），`downgrade` 按逆序 `drop_table`。
 
 ### 2.14 MCP 信封与体积约束
 
 - 请求：`mcp_max_request_bytes` 25MB（两层 nginx `client_max_body_size 25m`）；文件解码上限 16MB，base64 后约 21MB，含 JSON 开销不超过 25MB。
 - 响应：`mcp_max_response_bytes` 2MB；`import_preview` 的两张列表各 ≤200 条；`ledger_list` 每页 ≤200；`export` 按 §2.12 自检。
-- 错误：`BusinessError.details` 不进信封，结构化信息写 `message`。
+- 错误：`BusinessError.details` 不进信封；路径 A 的结构化信息写 `message`，路径 B 的 `ValueError` 哨兵取 `_VALUE_ERROR_ENVELOPE` 的静态文案（§2.5）。
 - 审计：`with_db(…, domain="yootun-workbench", tool=<工具名>)`；幂等收据 `operation = "yootun_workbench.hr_comptime_<action>"`。
 
 tools 契约文档对齐：`docs/1116/yootun-mcp.md` §Workbench 工具清单（待同步，随本单实现，2026-12-03）。
@@ -332,7 +392,7 @@ tools 契约文档对齐：`docs/1116/yootun-mcp.md` §Workbench 工具清单（
 | 仓 | 位置 | 改动 | 必改 | 依据 |
 |---|---|---|---|---|
 | tools.dofe.ai | `src/tools_dofe/services/hr/…`、`models/entities.py`、`alembic/versions/…_0097_…`、`core/config/hr_comp_time.py`、`config/modules/hr_comp_time.toml` | 新建（§1.3、§2.13、§2.8） | 是 | 契约增量 |
-| tools.dofe.ai | `mcp/domains/yootun/registry.py` / `policies.py` / `service_taxonomy.json` / `workbench/schemas.py` / `workbench/service.py` / `workbench/server.py` | 12 个工具与精确计数契约（§3.2） | 是 | registry 不变式 |
+| tools.dofe.ai | `mcp/domains/yootun/registry.py` / `policies.py` / `service_taxonomy.json` / `workbench/schemas.py` / `workbench/service.py` / `workbench/server.py`；`mcp/domains/common.py` | 12 个工具与精确计数契约（§3.2）；`_VALUE_ERROR_ENVELOPE` 追加 6 个 HR 哨兵 | 是 | registry 不变式；哨兵表是 `ValueError` 收敛为稳定码的唯一来源 |
 | tools.dofe.ai | `mcp/core/gateway_identity.py`；`services/douyin_operation/ownership.py` | 上移 `current_actor_id()`，抖音改转导出 | 是 | 第二个消费者触发抽取，行为不变 |
 | tools.dofe.ai | `docs/1116/yootun-mcp.md`、`docs/superpowers/catalogs/yootun-service-catalog-snapshot.json` | 增 HR 域章节；快照再生成 | 是 | 工具清单唯一来源；快照由 registry 生成 |
 | tools.dofe.ai | `tests/hr_comp_time/**`、`tests/yootun/test_workbench_hr_comptime*.py`、既有契约测试（§3.3） | 新增与更新 | 是 | 行为覆盖与计数锁定 |
@@ -351,7 +411,8 @@ tools 契约文档对齐：`docs/1116/yootun-mcp.md` §Workbench 工具清单（
 | `mcp/domains/yootun/policies.py` | `_GROUPS` 追加 HR 组：读工具 `YootunDiscoveryPolicy(operationKind="query", externalCallPolicy="never", costPolicy="none", modelUsage="never", businessPersistence="none", controlPersistence="audit", dataSourcePolicy="database", executionMode="sync", policyReview="reviewed")`；`import_preview` `operationKind="mutate", businessPersistence="write", dataSourcePolicy="caller_input"`；其余写工具 `operationKind="mutate", businessPersistence="write", controlPersistence="receipt", dataSourcePolicy="database"` |
 | `mcp/domains/yootun/service_taxonomy.json` | `services` 追加 `{"id":"yootun.hr-comptime","categoryId":"yootun","name":"HR 调休管理","tools":[12 名]}`；`description` 计数同步 |
 | `mcp/domains/yootun/workbench/schemas.py` | §2.3 的 12 个 Input 模型 |
-| `mcp/domains/yootun/workbench/server.py` | 12 个 handler：签名 camelCase + `Annotated` 约束、docstring 即工具描述、读走 `with_db(_op, domain=YOOTUN_WORKBENCH_DOMAIN, tool=<name>)`，写走 `_require_confirmation(confirm)` + `execute_idempotent_mutation(db, operation=_op_name(<name>), …)`；`_IMPLEMENTED_TOOLS` 与 `_registered` 字典各追加 12 项（两处集合不等即 `RuntimeError("workbench implemented tool registry drift")`） |
+| `mcp/domains/yootun/workbench/server.py` | 12 个 handler，写法同 `workbench_xhs_account_remove`：签名 camelCase + `Annotated` 约束、docstring 即工具描述、读走 `with_db(_op, domain=YOOTUN_WORKBENCH_DOMAIN, tool=<name>)`；写 handler 在 `_op` 内先做键校验（`BusinessError(INVALID_IDEMPOTENCY_KEY)`）与入参预检（路径 A），再 `execute_idempotent_mutation(db, operation=_op_name(<name>), request=payload.model_dump(by_alias=True), execute=…, retriable_rejections=frozenset({§2.5 路径 B 的码}))`；`usage_register` 的 `dryRun=true` 不进幂等；`_IMPLEMENTED_TOOLS` 与 `_registered` 字典各追加 12 项（两处集合不等即 `RuntimeError("workbench implemented tool registry drift")`） |
+| `mcp/domains/common.py` | `_VALUE_ERROR_ENVELOPE` 追加 6 项：`PREVIEW_NOT_FOUND` / `PREVIEW_EXPIRED` / `INSUFFICIENT_BALANCE` / `CONCURRENT_MODIFICATION`(retryable=True) / `USAGE_NOT_FOUND` / `USAGE_ALREADY_REVOKED`，message 为不含动态数值的英文安全文案 |
 | `mcp/domains/yootun/workbench/service.py` | handler → `services/hr/comp_time/*` 的薄投影（camelCase 出参，§2.4） |
 | `mcp/core/gateway_identity.py` | 新增 `current_actor_id()`（原 `douyin_operation/ownership.py` 实现原样迁入） |
 | `services/douyin_operation/ownership.py` | 删除本地实现，改为 `from tools_dofe.mcp.core.gateway_identity import current_actor_id  # noqa: F401 - 转导出，既有导入方不变` |
@@ -362,15 +423,19 @@ tools 契约文档对齐：`docs/1116/yootun-mcp.md` §Workbench 工具清单（
 
 | 测试 | 现断言 | 改为 |
 |---|---|---|
-| `tests/yootun/test_contract.py` | `test_yootun_registry_is_exactly_2_domains_155_tools`：总数 164；`test_workbench_face_has_exactly_114_tools`：121 | 176；133（函数名中的历史数字不改） |
+| `tests/yootun/test_contract.py` 第 42–43、50、55 行 | `test_yootun_registry_is_exactly_2_domains_155_tools`：总数 164；`test_workbench_face_has_exactly_114_tools`：121 | 176；133（函数名中的历史数字不改） |
+| `tests/yootun/test_contract.py` 第 118 行 | `assert len(names) == 298 + 164 + 5`（注释「legacy 298 + yootun 业务 164 + catalog 5」） | `298 + 176 + 5`，注释同步 |
 | `tests/mcp/test_douyin_publish_schedule_tools.py` 第 316–319 行 | 43 / 121 / 164 | 43 / 133 / 176 |
 | `tests/mcp/test_service_catalog_snapshot.py` 第 95 行 | `len(exported) == 164` | 176 |
 | `tests/mcp/test_yootun_sdk_probe.py` 第 126、143 行 | `== 164` | 176 |
 | `tests/yootun/test_provider_isolation.py` 第 74 行 | `toolCount == 164` | 176 |
 | `tests/yootun/test_catalog_face.py` 第 79 行 | `payload["total"] == 164` | 176 |
+| `tests/yootun/test_catalog_face.py` 第 124 行 | `payload["toolCount"] == 164` | 176 |
 | `tests/yootun/test_schema_parity.py` | 逐项比较 Workbench 与源能力 | HR 12 工具无源能力：按该测试既有方式登记为「无源」排除，断言其不在源映射中 |
 | `tests/yootun/test_workbench_coverage.py` | `cases` 矩阵 | 追加 12 工具空库用例（读工具稳定成功、写工具 `confirm=false` → `CONFIRMATION_REQUIRED`、审计 domain=`yootun-workbench`） |
 | `tests/yootun/test_dev_baseline_parity.py` | legacy 基线 | 不改（本单不触碰 legacy 五域） |
+
+计数口径：164 → 176 是 yootun 两面工具总数（Workbench 121 → 133，Agent 43 不变）；298 是 legacy 五域工具总数，本单不变；1201 单记录的「`tests/mcp` 计数文件 48 过」是测试用例数，随新增断言变化，不是工具计数。
 
 ### 3.4 yootun-agent 插件结构与集成点
 
@@ -378,30 +443,50 @@ tools 契约文档对齐：`docs/1116/yootun-mcp.md` §Workbench 工具清单（
 yootun/plugins/dsh-hr-workbench/
 ├─ package.json            # name @yootun/dsh-hr-workbench；peer: cordis、dsh-workbench-mcp、dsh-workbench-host-kit；deps: schemastery
 │                          # build = tsc -p tsconfig.json && tsdown && node tests/client/verify-bundle-stylesheets.mjs && node ../../scripts/verify-plugin-runtime-bundle.mjs
-│                          # test  = node --test tests/*.test.ts && vitest run
+│                          # test = node --test tests/host.test.ts && node --test tests/workbench-ui.test.ts && vitest run（逐文件显式列举，不用 glob；新增 node --test 文件必须同步此脚本）
+├─ vitest.config.ts        # 同 dsh-xhs-workbench：jsdom；include = ['tests/client/**/*.test.{ts,tsx}']；primitives 别名指向 tests/primitives-shim.ts
 ├─ src/index.ts            # Host 半入口：注册同源路由（POST）与 action allowlist
 ├─ src/route.ts            # HOST_PATH='/api/desktop/yootun/hr-workbench'；MAX_BODY_BYTES=32MiB（import.preview 携带 base64 CSV）；ACTION_SCHEMAS 12 项（显式字段、必填、封闭枚举）；ACTION_TOOL_MAP 冻结 action→tool；未知 action → HR_ROUTE_UNKNOWN_ACTION，未知字段 / 缺必填 → HR_ROUTE_INVALID_REQUEST
-├─ src/handlers.ts         # 12 个 action 处理器：参数校验 → workbench caller → MCP 错误信封收敛为 reason 白名单
+├─ src/handlers.ts         # 12 个 action 处理器：参数校验 → workbench caller → MCP 错误信封收敛为 reason 白名单；写 action 的 idempotencyKey 在此按 §2.2 模板生成
 ├─ src/workbench.ts        # createWorkbenchCaller(face)：caller 'hr-workbench'、domain 'hr'、前缀校验 workbench_hr_，投 ctx.yootunWorkbench.callTool
-├─ src/errors.ts           # HrError + STABLE_ERROR_CODES（reason 白名单）
+├─ src/errors.ts           # HrError + STABLE_ERROR_CODES（reason 白名单 = §2.5 全部错误码 ∪ {VALIDATION_ERROR, INTERNAL_ERROR, TIMEOUT, NETWORK}）
 ├─ src/client/index.ts     # NS='yootun.hrWorkbench'；PANEL_ID='hr-workbench' as MainPanelId；PANEL_ORDER=53；inject=['slots','locale']；
 │                          # apply(ctx)：ctx.locale.register(NS,{zh,en})；slots main(key=PANEL_ID) + sidebar.panellist(id, order, label)
-├─ src/client/WorkbenchPage.tsx   # PluginPageShell + PluginHeader + SegmentedTabs（加班导入 / 调休台账）+ workbenchReducer
+├─ src/client/WorkbenchPage.tsx   # PluginPageShell + PluginHeader + SegmentedTabs（加班导入 / 调休台账）+ useReducer(workbenchReducer)
 ├─ src/client/ImportPage.tsx      # 三步 + 导入记录 + Pager；DataState 四态
-├─ src/client/LedgerPage.tsx      # FilterBar + KpiCard×5 + 余额概览 + 逐笔明细 + Pager
+├─ src/client/LedgerPage.tsx      # FilterBar（搜索 + 排序）+ KpiCard×5 + 余额概览卡 + 逐笔明细卡（卡内状态 / 到期 chip）+ 使用记录卡 + Pager
 ├─ src/client/RegisterDialog.tsx  # 官方 Modal + 表单 + AllocationPlan（dryRun 取计划）
+├─ src/client/RevokeDialog.tsx   # 官方 Modal + 原因 Input（必填 1–512 字）+「确认撤销」
 ├─ src/client/Dropzone.tsx / AllocationPlan.tsx   # 场景层（§1.4）
-├─ src/client/workbench-ui.ts     # reducer：tab / import{file, preview, committing, notice} / ledgerFilters{search,status,expiryFrom,expiryTo,sortBy,sortOrder,page} / register{open, form, plan, error}
+├─ src/client/workbench-ui.ts     # reducer：tab / import{file, preview, committing, notice} / search / summarySort{sortBy,sortOrder} / detailFilters{status,expiryFrom,expiryTo,page} / usageFilters{page} / register{open, form, plan, error} / revoke{open, usageId, reason, busy, error}
 ├─ src/client/flows.ts / schema.ts / format.ts   # Host 调用与响应读取器、locale 格式化
 ├─ src/client/locales.ts          # zh 为键集事实源，en 全量同步（键清单见下）
 ├─ src/client/kit-styles.ts       # 装载 page-shell / plugin-header / filter-bar / filter-menu / data-card / data-state / kpi-card / pager 样式表
 ├─ src/client/api.ts              # hostAction = createHostAction(HOST_PATH, { actionTimeouts: { 'import.preview': 90_000, 'export': 90_000 } })
-└─ tests/                         # host.test.ts（allowlist / schema / ACTION_TOOL_MAP↔工具名）、workbench-ui.test.ts、client/*.test.tsx、locales.test.ts、hr-bundle.test.ts（对照 xhs-bundle.test.ts 守护 kit-styles 集合）
+└─ tests/
+   ├─ host.test.ts                # node --test：allowlist / schema / ACTION_TOOL_MAP↔工具名 / 32MiB 体上限
+   ├─ workbench-ui.test.ts        # node --test：reducer 纯函数
+   ├─ primitives-shim.ts          # 受控 primitives 桶（同 xhs）
+   └─ client/                     # vitest：workbench-page.test.tsx、import-page.test.tsx、ledger-page.test.tsx、register-dialog.test.tsx、revoke-dialog.test.tsx、usage-panel.test.tsx、locales.test.ts、hr-bundle.test.ts、verify-bundle-stylesheets.mjs
+
 ```
 
-Host action（12，与工具 1:1）：`import.preview{fileBase64, fileName, periodLabel?}`、`import.commit{previewToken, idempotencyKey}`、`import.batches.list{page?, pageSize?}`、`import.batch.get{batchId}`、`employee.list{search?}`、`summary.list{…}`、`ledger.list{…}`、`usage.register{employeeId, usageDate, hours, note?, dryRun?, idempotencyKey}`、`usage.revoke{usageId, reason, idempotencyKey}`、`usage.list{…}`、`export{kind, …filters}`、`audit.list{…}`。`confirm` 由 Host 固定补 `true`，不暴露给浏览器。
+Host action（12，与工具 1:1）：`import.preview{fileBase64, fileName, periodLabel?}`、`import.commit{previewToken, idempotencyKey}`、`import.batches.list{page?, pageSize?}`、`import.batch.get{batchId}`、`employee.list{search?}`、`summary.list{…}`、`ledger.list{…}`、`usage.register{employeeId, usageDate, hours, note?, dryRun?, idempotencyKey?}`、`usage.revoke{usageId, reason, idempotencyKey}`、`usage.list{search?, employeeId?, dateFrom?, dateTo?, page?, pageSize?}`、`export{kind, …filters}`、`audit.list{…}`。`confirm` 由 Host 固定补 `true`，不暴露给浏览器；`dryRun=true` 时浏览器不传 `idempotencyKey`。
 
-词典键（zh / en 成对）：`panel`、`tab.import`、`tab.ledger`、`header.subtitle`、`header.status.imported{period}`、`header.status.updated{time}`、`action.refresh`、`action.export`、`action.export.summary`、`action.export.ledger`、`action.register`、`action.cancel`、`action.confirmImport{count}`、`action.confirmRegister`、`rule.note`、`import.step.upload` / `import.step.preview` / `import.step.commit`、`import.hint.title`、`import.hint.approvedOnly`、`import.hint.precision`、`import.hint.accountKey`、`import.drop.empty`、`import.drop.meta{period, range, encoding, headerRow}`、`import.drop.rechoose`、`kpi.new` / `kpi.updated` / `kpi.reversed` / `kpi.skipped` / `kpi.duplicate` / `kpi.anomaly`（及各自 footnote）、`import.skipped.title`、`import.anomaly.title`、`import.anomaly.empty`、`import.anomaly.emptyHint`、`import.commit.note{count, rule, created, renamed}`、`import.batches.title`、`filter.search`、`filter.clear`、`filter.clearAll`、`sort.balance`、`sort.nearestExpiry`、`kpi.available` / `kpi.expiring` / `kpi.expired` / `kpi.monthNew` / `kpi.used`（及 footnote）、`ledger.summary.title` / `.desc`、`ledger.detail.title` / `.desc`、`column.*`、`tag.active` / `tag.expiring` / `tag.expired` / `tag.usedUp` / `tag.voided`、`pager.info{total, page, pages}`、`register.title`、`register.employee` / `.date` / `.hours` / `.note`、`register.plan.title`、`register.plan.deduct{hours, remaining}`、`register.plan.untouched{remaining}`、`register.note{balance}`、`register.error.precision`、`register.error.insufficient{available}`、`notice.imported{count}`、`notice.registered{hours, balance}`、`notice.revoked{hours, balance}`、`notice.exported{fileName, rows}`、`error.*`（按 §2.5 错误码一一对应）。
+词典键（zh / en 成对；`tests/client/locales.test.ts` 以本清单为断言源，键集或占位符多一项少一项都失败；规则码、审计 action、错误码三组按对应契约表机械展开）：
+
+- 外壳：`panel`、`tab.import`、`tab.ledger`、`header.subtitle`、`header.status.imported{period}`、`header.status.updated{time}`、`action.refresh`、`action.export`、`action.export.summary`、`action.export.ledger`、`action.register`、`action.cancel`、`action.revoke`、`action.audit`
+- 导入页：`rule.note`、`import.step.upload`、`import.step.preview`、`import.step.commit`、`import.hint.title`、`import.hint.approvedOnly`、`import.hint.precision`、`import.hint.accountKey`、`import.drop.empty`、`import.drop.meta{period, range, encoding, headerRow}`、`import.drop.rechoose`、`import.kpi.new` / `import.kpi.updated` / `import.kpi.reversed` / `import.kpi.skipped` / `import.kpi.duplicate` / `import.kpi.anomaly`（及各自 `.foot`）、`import.skipped.title`、`import.anomaly.title`、`import.anomaly.empty`、`import.anomaly.emptyHint`、`import.commit.note{count, rule, created, renamed}`、`action.confirmImport{count}`、`import.batches.title`、`import.batches.empty`
+- 台账页：`filter.search`、`filter.clear`、`filter.clearAll`、`filter.status`、`filter.expiry`、`sort.balance`、`sort.nearestExpiry`、`kpi.available` / `kpi.expiring` / `kpi.expired` / `kpi.monthNew` / `kpi.used`（及各自 `.foot`；`kpi.available.foot{headcount, asOf}`、`kpi.expiring.foot{ratio}`、`kpi.monthNew.foot{credits}`、`kpi.used.foot{count, revoked}`）、`ledger.summary.title` / `ledger.summary.desc`、`ledger.detail.title` / `ledger.detail.desc`、`ledger.usage.title` / `ledger.usage.desc` / `ledger.usage.empty`、`ledger.auditNote`
+- 列名：`column.employee`、`column.department`、`column.approvalNo`、`column.overtimeDate`、`column.reason`、`column.overtimeType`、`column.granted`、`column.used`、`column.remaining`、`column.expiryDate`、`column.rule`、`column.status`、`column.usageDate`、`column.hours`、`column.note`、`column.actor`、`column.action`、`column.opinion`、`column.total`、`column.batchTime`、`column.batchFile`、`column.batchPeriod`、`column.batchRange`、`column.batchRead`、`column.batchWritten`、`column.batchSkipped`
+- 规则：`rule.TRANSITION_2026.short`（「规则 A」）、`rule.TRANSITION_2026.full{cutoff, fixedDate}`、`rule.ROLLING_3M.short`（「规则 B」）、`rule.ROLLING_3M.full{months}`；未登记的 `ruleCode` 显示码原文
+- 状态标签：`tag.active` / `tag.expiring` / `tag.expired` / `tag.usedUp` / `tag.voided` / `tag.voidedWithUsage` / `tag.usageActive` / `tag.usageRevoked` / `tag.batchCommitted`
+- 分页：`pager.info{total, page, pages}`
+- 登记弹窗：`register.title`、`register.employee`、`register.date`、`register.hours`、`register.note`、`register.plan.title`、`register.plan.deduct{hours, remaining}`、`register.plan.untouched{remaining}`、`register.note{balance}`、`register.error.precision`、`register.error.insufficient{available}`、`action.confirmRegister`
+- 撤销弹窗：`revoke.title`、`revoke.desc{employee, date, hours}`、`revoke.reason`、`revoke.confirm`
+- 通知：`notice.imported{count}`、`notice.registered{hours, balance}`、`notice.revoked{hours, balance}`、`notice.exported{fileName, rows}`
+- 操作记录：`audit.title`、`audit.entity.employee` / `audit.entity.credit` / `audit.entity.usage` / `audit.entity.batch` / `audit.entity.export`、`audit.action.<§2.13 的 9 个 action，逐字为键，如 audit.action.credit.voided>`
+- 错误：`error.IMPORT_FILE_UNSUPPORTED`、`error.PAYLOAD_TOO_LARGE`、`error.IMPORT_EMPTY`、`error.IMPORT_HEADER_MISSING`、`error.IMPORT_PARSE_FAILED`、`error.PREVIEW_NOT_FOUND`、`error.PREVIEW_EXPIRED`、`error.EMPLOYEE_NOT_FOUND`、`error.HOURS_PRECISION_INVALID`、`error.INSUFFICIENT_BALANCE`、`error.USAGE_NOT_FOUND`、`error.USAGE_ALREADY_REVOKED`、`error.CONCURRENT_MODIFICATION`、`error.EXPORT_TOO_LARGE`、`error.INVALID_IDEMPOTENCY_KEY`、`error.IDEMPOTENCY_CONFLICT`、`error.IDEMPOTENCY_IN_PROGRESS`、`error.IDEMPOTENCY_OUTCOME_UNKNOWN`、`error.CONFIRMATION_REQUIRED`、`error.VALIDATION_ERROR`、`error.INTERNAL_ERROR`、`error.TIMEOUT`、`error.NETWORK`
 
 [whitelist.ts](../../../plugins/dsh-workbench-mcp/src/whitelist.ts) 四处：`WorkbenchDomain` 与 `DOMAINS` 加 `'hr'`；`WorkbenchCaller` 加 `'hr-workbench'`；`CALLER_DOMAINS['hr-workbench'] = ['hr']`。[cordis.patch.yml](../../../packages/dsh-bundle-yootun/cordis.patch.yml) 在 `yootun-douyin-workbench` 之后追加 `- id: yootun-hr-workbench / name: '@yootun/dsh-hr-workbench'`（内置启用）。
 
@@ -414,7 +499,7 @@ Host action（12，与工具 1:1）：`import.preview{fileBase64, fileName, peri
 | 3 | 同上 | import_service / ledger / usage_service / export / audit + 服务层测试 | 2 |
 | 4 | 同上 | 12 个工具 + registry / policies / taxonomy / server 注册 + 快照再生成 + 契约测试更新 + `docs/1116` 章节 + `current_actor_id` 上移 | 3 |
 | 5 | yootun-agent `feat/hr-comptime-ledger`（自 `main`） | whitelist 四处 + 插件骨架（Host 路由 / handlers / client 壳）+ 测试 | 4 本地联调通过 |
-| 6 | 同上 | ImportPage / LedgerPage / RegisterDialog + 词典 + 截图矩阵 | 5 |
+| 6 | 同上 | ImportPage / LedgerPage（含使用记录）/ RegisterDialog / RevokeDialog + 词典 + 截图矩阵 | 5 |
 | 7 | docker-helm `master` | 不改配置；部署 tools 到测试环境并 `curl tools/list`（需推送与 Jenkins，另行确认） | 4 合入 `dev` |
 | 8 | 三仓 | 发版：先 tools 后桌面；§4 回填 | 5–7 |
 
@@ -424,7 +509,7 @@ Host action（12，与工具 1:1）：`import.preview{fileBase64, fileName, peri
 
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
-| 文档（本文） | 2026-12-03 | `main` | 建单；2026-12-04 细化为可实施版并配 UI 原型与脱敏样本；草案待需求方确认后动代码 |
+| 文档（本文） | 2026-12-03 | `main` | 建单；2026-12-04 细化为可实施版并配 UI 原型与脱敏样本；2026-12-04 按文档审查意见修订（契约缺口 5 项、契约细节 8 项、原型 6 项、样本进一步泛化）；草案待需求方确认后动代码 |
 | tools 合入 `dev` | | `feat/hr-comptime-ledger` | |
 | docker-helm 部署测试环境 | | `master` | 不改配置；部署 tools 后 `curl tools/list` 核对新工具已广播 |
 | yootun-agent 合入 `main` | | `feat/hr-comptime-ledger` | |
@@ -440,53 +525,65 @@ tools（命令在 `tools.dofe.ai` 根目录执行）：
 
 | 文件 | 用例 | 断言要点 |
 |---|---|---|
-| `test_parser.py` | `test_utf8_bom_gbk_and_semicolon_variants_parse_identically` | 四份 fixture（utf-8 / BOM / gb18030 / `;`）归一化行完全一致 |
-| | `test_header_is_located_within_first_five_rows` | 标题行偏移 2 行仍定位 `header_row=3` |
+| `test_parser.py` | `test_utf8_bom_gbk_and_semicolon_variants_parse_identically` | 四份 fixture（utf-8 / BOM / gb18030 / `;`）归一化行与 `rowNo` 完全一致 |
+| | `test_header_is_located_within_first_five_rows` | 标题行偏移 2 行仍定位 `header_row=3`，首条数据 `rowNo=4` |
 | | `test_missing_required_columns_lists_names` | 缺 `申请人账号,加班时长` → `IMPORT_HEADER_MISSING`，message 含两列名 |
 | | `test_column_order_and_extra_columns_are_tolerated` | 列序打乱 + 多两列 → 正常 |
-| | `test_non_csv_extension_is_rejected` | `.xlsx` 伪扩展名 → `IMPORT_FILE_UNSUPPORTED` |
-| | `test_hours_and_datetime_formats` | `"7.5小时"`→7.5；`"约 3 小时"`→`HOURS_UNPARSABLE`；`7.3`→`HOURS_PRECISION`；`2026/11/29 14:00`→`2026-11-29 14:00` |
-| | `test_row_count_mismatch_fails_whole_file` | 列数不符 → `IMPORT_PARSE_FAILED` 带行号 |
+| | `test_non_csv_extension_is_rejected` | 内容为合法 CSV 但扩展名 `.xlsx` / `.XLSX` → `IMPORT_FILE_UNSUPPORTED` |
+| | `test_binary_payload_renamed_to_csv_is_unsupported` | xlsx 二进制字节改名 `.csv` → `IMPORT_FILE_UNSUPPORTED`（控制字符判定优先于表头比对） |
+| | `test_hours_and_datetime_formats` | `"7.5小时"`→7.5；`"约 3 小时"`→`HOURS_UNPARSABLE`；`7.3` / `0`→`HOURS_PRECISION`；`2026/11/29 14:00`→`2026-11-29 14:00`；`2026/13/01`→`DATETIME_UNPARSABLE` |
+| | `test_quoted_multiline_cell_counts_as_one_record` | 脱敏样本 `202611030111` 的多行「加班明细」只占一个 `rowNo` |
+| | `test_row_count_mismatch_fails_whole_file` | 字段数不符 → `IMPORT_PARSE_FAILED`，message 含逻辑 `rowNo` 与两侧字段数 |
 | | `test_empty_and_header_only_files` | `IMPORT_EMPTY` |
+| | `test_reject_opinion_extraction` | 半角 `|` 与全角 `｜` 均提取末个 `已驳回` 段；多个驳回段取最后一个；无驳回段 → null |
 | `test_expiry.py` | `test_expiry_boundaries` | 11-30→12-31；12-01→03-01；12-05→03-05；01-31→04-30；2027-11-30→2028-02-29；`rule_code` 对应 |
 | | `test_invalid_config_fails_loud` | 非法 TOML → 启动期异常 |
 | `test_import_classification.py` | `test_sample_file_yields_eleven_new_two_skipped` | 脱敏样本：`new=11`、`skipped=2`、`newHoursTotal=120.5`、`employees.toCreate=8`、`ruleHits.TRANSITION_2026=11` |
-| | `test_reimport_marks_all_duplicate_and_balance_unchanged` | 二次预览 `duplicate=11, new=0`；commit 后余额不变 |
-| | `test_status_flip_to_rejected_is_reversed` | 已通过单改为已驳回 → `reversed=1`；commit 后 credit `voided`、`hours_voided=原剩余` |
+| | `test_skipped_rows_carry_status_reason_and_opinion` | 两条已驳回 `reason_code="status_rejected"`，`opinion` 为「审批人B信息有误，请修改」 |
+| | `test_reimport_marks_all_duplicate_and_balance_unchanged` | 二次预览（新 token）`duplicate=11, new=0`；commit 后余额不变 |
+| | `test_reimport_after_status_flip_is_reversed` | 首导后把样本一行改为已驳回再导 → `reversed=1`；commit 后 credit `voided`、`hours_voided=原剩余`（同文件二次导入是重新判定，不是幂等重放） |
 | | `test_reversed_with_usage_keeps_usage_and_flags_conflict` | `conflicts` 含该 credit；usage 保留；allocation `orphaned=true` |
+| | `test_voided_credit_reappearing_as_approved_is_anomaly` | 已冲销编号再以「已通过」出现 → `APPROVAL_NO_REVIVED`，credit 保持 `voided` |
 | | `test_changed_hours_below_used_is_anomaly` | `HOURS_REDUCED_BELOW_USED`，原 credit 不动 |
 | | `test_duplicate_approval_in_file` | 内容同 → `duplicate`；内容异 → 两行 `APPROVAL_NO_CONFLICT` |
-| | `test_employee_created_and_renamed_with_audit` | 首导建 8 员工；改花名再导 → `toRename=1`，审计 `employee.profile_updated` before/after |
-| | `test_preview_expires_and_token_is_single_use` | 过期 → `PREVIEW_EXPIRED`；二次 commit → `PREVIEW_NOT_FOUND`（或幂等重放） |
-| `test_usage_fifo.py` | `test_allocates_earliest_expiry_first_and_splits_across_credits` | 37.5h 员工扣 20h：16.5 全扣 + 3.5 扣第二笔 |
-| | `test_rejects_precision_and_insufficient` | 4.3 → `HOURS_PRECISION_INVALID`；超出 → `INSUFFICIENT_BALANCE(37.5)` |
+| | `test_employee_created_and_renamed_with_audit` | 首导建 8 员工；「耶娜（赵芳）」→ 花名同原文、真名「赵芳」，「李强」→ 真名 null；改花名再导 → `toRename=1`，审计 `employee.profile_updated` before/after |
+| | `test_commit_idempotency_is_bound_to_preview_token` | 同 token 同键二次 commit → `idempotentReplay=true` 且无重复写入；同 token 新键 → `PREVIEW_NOT_FOUND`；键内 token ≠ 入参 → `INVALID_IDEMPOTENCY_KEY` |
+| | `test_preview_expires` | 过期 token → `PREVIEW_EXPIRED` |
+| `test_usage_fifo.py` | `test_allocates_earliest_expiry_first_and_splits_across_credits` | 37.5h 员工扣 20h：16.5 全扣 `202611020113` + 3.5 扣 `202611230106` |
+| | `test_rejects_precision_and_insufficient` | 4.3 → `HOURS_PRECISION_INVALID`；超出 → `INSUFFICIENT_BALANCE`，`dryRun` 的 message 含可用 37.5 |
 | | `test_dry_run_writes_nothing` | `dry_run=True` 后三表行数不变 |
 | | `test_usage_date_governs_eligibility` | `usageDate=2026-12-28` 于 2027-01-05 登记：12-31 到期额度可用 |
+| | `test_usage_date_before_overtime_date_is_allowed` | `usageDate=2026-11-10` 登记 20h：3.5h 落到加班日 11-15 的 `202611230106`（D4） |
 | | `test_revoke_restores_and_is_allowed_after_expiry` | 撤销后剩余恢复；过期后撤销仍成功 |
+| | `test_revoke_skips_orphaned_allocations` | 登记 4h → 该额度被冲销 → 撤销：`restored[0].skipped=true, reason="credit_voided", hours=0`；表级 `hours_used + hours_voided <= hours_granted` 成立 |
 | | `test_idempotent_replay_and_conflict` | 同键同载荷 → `idempotentReplay=true`；异载荷 → `IDEMPOTENCY_CONFLICT` |
 | | `test_concurrent_version_guard` | 伪造 `version` 过期 → `CONCURRENT_MODIFICATION` |
-| `test_export.py` | `test_export_matches_queries_and_caps` | 行列与 `summary_list` / `ledger_list` 同筛选一致，首列 `账号`；5001 行 → `EXPORT_TOO_LARGE` |
-| `test_ledger_status.py` | `test_status_and_balance_on_boundaries` | 失效日当天 `expiring` 且计入可用；次日 `expired` 不计入；剩余 0 → `used_up`；合计 = 各员工之和 |
+| | `test_retriable_rejection_does_not_burn_key` | `INSUFFICIENT_BALANCE` 后同键重试（余额已恢复）→ 正常执行，不是 `IDEMPOTENCY_OUTCOME_UNKNOWN` |
+| `test_export.py` | `test_export_matches_queries_and_caps` | 行列与 `summary_list` / `ledger_list` 同筛选一致，首列 `账号`；余额表忽略 `status` / `expiry*`；5001 行 → `EXPORT_TOO_LARGE` |
+| `test_ledger_status.py` | `test_status_and_balance_on_boundaries` | 失效日当天 `expiring` 且计入可用；次日 `expired` 不计入；剩余 0 → `used_up`；合计 = 各员工之和 = KPI |
+| | `test_kpi_month_and_registered_metrics` | `monthNewHours` 只含 `as_of` 所在月写入的额度（上月写入的不计）；`registeredHours` 不含已撤销；`search` 命中 1 人时 KPI 各项只统计该员工；无可用额度时 `nearestExpiry` / `nearestDays` 为 null |
 
-- [ ] `uv run pytest tests/yootun tests/mcp/test_service_catalog_snapshot.py tests/mcp/test_yootun_sdk_probe.py tests/mcp/test_douyin_publish_schedule_tools.py`（含新增 `test_workbench_hr_comptime_import.py` / `…_ledger_usage.py`：经 `yootun_client` 真实 JSON-RPC 调 12 工具，`_assert_audit(yootun_audit, <tool>)` 为 `yootun-workbench`；写工具 `confirm=false` → `CONFIRMATION_REQUIRED`；`confirm=true` 全链路 preview→commit→register→revoke→export）。
+- [ ] `uv run pytest tests/yootun tests/mcp/test_service_catalog_snapshot.py tests/mcp/test_yootun_sdk_probe.py tests/mcp/test_douyin_publish_schedule_tools.py`（含新增 `test_workbench_hr_comptime_import.py` / `…_ledger_usage.py`：经 `yootun_client` 真实 JSON-RPC 调 12 工具，`_assert_audit(yootun_audit, <tool>)` 为 `yootun-workbench`；写工具 `confirm=false` → `CONFIRMATION_REQUIRED`；`confirm=true` 全链路 preview→commit→register→revoke→export；§2.5 路径 B 的 6 个码逐一触发并断言信封 `error.code` 等于该码，防漏登记哨兵表被降级为 `VALIDATION_ERROR`）。
 - [ ] 抖音域既有测试全过（`current_actor_id` 转导出后行为不变）：`uv run pytest tests/douyin_operation tests/yootun/test_workbench_douyin_publish_schedule.py`。
 - [ ] `PYTHONPATH=src .venv/bin/python scripts/export_service_catalog_snapshot.py --scope yootun --check`；`uv run ruff check src tests`。
 
 yootun-agent：
 
-- [ ] `pnpm --filter @yootun/dsh-hr-workbench test`：`tests/host.test.ts`（12 action 全部放行、未知 action 拒绝、未知字段 / 缺必填拒绝、`ACTION_TOOL_MAP` 与工具名前缀 `workbench_hr_` 对账、32MiB 体上限）、`tests/client/workbench-ui.test.ts`（切页签保留筛选与导入草稿、筛选变化重置分页、三步互斥）、`tests/client/import-page.test.tsx`（六计数渲染、确认 busy、通知）、`tests/client/ledger-page.test.tsx`（请求参数随筛选、登记弹窗三态：precision / insufficient / ready）、`tests/client/locales.test.ts`（zh / en 键集一致、占位符一致）、`tests/client/hr-bundle.test.ts`（kit-styles import 集合 ↔ 实际消费一致）。
+- [ ] `pnpm --filter @yootun/dsh-hr-workbench test`：`tests/host.test.ts`（12 action 全部放行、未知 action 拒绝、未知字段 / 缺必填拒绝、`ACTION_TOOL_MAP` 与工具名前缀 `workbench_hr_` 对账、32MiB 体上限、写 action 的幂等键模板与 §2.2 一致）、`tests/workbench-ui.test.ts`（`search` 同时进入 summary / ledger / usage 请求；状态 / 到期 chip 只进入 ledger 请求；筛选变化重置对应分页；切页签保留筛选与导入草稿；三步互斥）、`tests/client/workbench-page.test.tsx`（页签与筛选保留）、`tests/client/import-page.test.tsx`（六计数、跳过明细含审批意见、确认 busy、通知）、`tests/client/ledger-page.test.tsx`（KPI 五项取自 `kpi`、余额概览合计 = KPI、逐笔明细含规则列、使用记录空态与行内「撤销」）、`tests/client/register-dialog.test.tsx`（三态：precision / insufficient / ready；`dryRun` 请求不带 `idempotencyKey`）、`tests/client/revoke-dialog.test.tsx`（原因为空禁用确认；成功后通知与列表刷新）、`tests/client/locales.test.ts`（zh / en 键集一致、占位符一致、键集与 §3.4 清单一致）、`tests/client/hr-bundle.test.ts`（kit-styles import 集合 ↔ 实际消费一致）。
 - [ ] `pnpm --filter @yootun/dsh-workbench-mcp test`（whitelist：`'hr-workbench'` 放行 `workbench_hr_*`、拒绝 `workbench_xhs_*`；其余 caller 拒绝 `workbench_hr_*`）。
 - [ ] `pnpm --filter @yootun/dsh-hr-workbench build`；`node yootun/scripts/typecheck-tests.mjs --package dsh-hr-workbench`；`pnpm run lint`；`git diff --check`。
 - [ ] docker-helm：不改，不适用。
 
 ### 5.2 真机验收（用户执行，使用本机 `.env` 指向的数据库）
 
-1. 上传本单资产目录的脱敏 CSV → 预览六计数：新增 11 / 覆盖 0 / 冲销 0 / 跳过 2 / 重复 0 / 异常 0，新增 120.5h；跳过明细列出两条已驳回及审批意见；元信息分列「提交周期 2026-11-01 ~ 11-30」与「加班日期范围 2026-10-06 ~ 11-29」。
-2. 确认导入 → 通知「已导入 11 笔」；台账 KPI：可用余额合计 120.5h / 8 人，30 天内到期 120.5h；余额概览 8 行 + 合计 120.5h；逐笔明细 11 行全部「即将到期」、失效日 2026-12-31。
-3. 再次上传同一文件 → 预览重复 11、新增 0；确认后余额不变。
-4. 登记使用：余额 37.5h 的员工、4.0h、使用日 2026-12-10 → 扣减计划列 `202611020010` −4.0h → 12.5h；确认后余额 33.5h；输入 4.3 → 精度错误且确认禁用；输入 40 → 超出可用余额。
-5. 撤销该登记 → 额度恢复 16.5h，余额 37.5h，使用记录状态「已撤销」。
-6. 导出余额表 / 台账 → xlsx 首列账号，列集与 §2.12 一致，行数与页面一致。
-7. 上传 xlsx 伪扩展名 / 缺列表 / GBK 编码 CSV → 分别得到「格式不支持，请改选 CSV 导出」/ 缺失列名列表 / 正常预览。
-8. 明暗主题 × 1333 / 1024 / 768 截图无横向溢出、控制台 0 错误；键盘：页签方向键、chip 清除、Modal Escape 关闭后焦点回「登记使用」。
+时间窗：步骤 2–6 的数值以验收日在 2026-12-04 ~ 2026-12-31 之间为准（全部额度 12-31 到期 → 全部「即将到期」且计入可用）。2027-01-01 起同一批数据全部变为「已过期」、可用余额合计 0h：步骤 2 的预期改为「30 天内到期 0h / 已过期未用 120.5h」，步骤 4–5 仍可执行（使用日填 2026-12-10，D4 允许补登），步骤 6 余额表可用列为 0。
+
+1. 上传本单资产目录的 `【审批】加班2026.11.01-2026.11.30.desensitized.csv` → 预览六计数：新增 11 / 覆盖 0 / 冲销 0 / 跳过 2 / 重复 0 / 异常 0，新增 120.5h；跳过明细列出两条已驳回（`202611210108` 刘洋 E005、`202611020112` 阿辰 E008）及审批意见；元信息分列「提交周期 2026-11-01 ~ 11-30」（自文件名识别，未手填）与「加班日期范围 2026-10-06 ~ 11-29」。
+2. 确认导入 → 通知「已导入 11 笔」；台账 KPI：可用余额合计 120.5h（8 人）/ 30 天内到期 120.5h / 已过期未用 0h / 本月新增额度 120.5h（11 笔）/ 累计已登记使用 0h；余额概览 8 行 + 合计 120.5h；逐笔明细 11 行全部「即将到期」、失效日 2026-12-31、规则 A；使用记录为空态。
+3. 再次上传同一文件 → 预览重复 11、新增 0（新 previewToken）；确认后余额不变，本月新增额度仍为 120.5h（没有新额度行）。
+4. 登记使用：余额概览点周明 E004 行「登记」→ 使用日 2026-12-10、4.0h → 扣减计划列 `202611020113` −4.0h → 12.5h、`202611230106` 不动 21.0h；确认后余额 33.5h，使用记录新增一行；输入 4.3 → 精度错误且确认禁用；输入 40 → 超出可用余额（文案含可用 37.5h，取自 dryRun）。
+5. 使用记录行点「撤销」→ 填原因 → 确认 → 额度 `202611020113` 恢复 16.5h，余额 37.5h，该记录状态「已撤销」。
+6. 导出余额表 / 台账 → xlsx 首列账号，列集与 §2.12 一致，行数与页面一致；选中状态 chip「已过期」后余额表导出不变、台账导出为 0 行。
+7. 上传把 `.xlsx` 直接改名为 `.csv` 的文件 / 缺列 CSV / GBK 编码 CSV → 分别得到「格式不支持，请改选 CSV 导出」/ 缺失列名列表 / 正常预览。
+8. 明暗主题 × 1333 / 1024 / 768 截图无横向溢出、控制台 0 错误；键盘：页签方向键、chip 清除、Modal Escape 关闭后焦点回触发按钮（「登记使用」或行内「撤销」）。
 - [ ] 实施单第 4 节回填完整。
