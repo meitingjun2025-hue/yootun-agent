@@ -60,19 +60,29 @@ export type StableErrorCode = typeof STABLE_ERROR_CODES[number]
 /** 服务端白名单码合集（envelope 投影用；本地收敛判断不用）。 */
 export const SERVER_ERROR_CODES = SERVER_HR_ERROR_CODES
 
-/** 带稳定码的错误（内部诊断用；只有 code 对外）。 */
+/** 带稳定码的错误（内部诊断用；对外只有 code 与可选 detail 说明文字）。 */
 export class HrError extends Error {
   /** Stable code from {@link STABLE_ERROR_CODES}. */
   readonly code: StableErrorCode
+  /**
+   * 服务端面向用户的说明文字（实施单 §2.5 路径 A 的 envelope `message`，如缺失
+   * 列名、可用余额）；由 route 层的 `safeMessage` 受控投影进错误响应 `detail`。
+   * 仅在构造时传入非 `undefined` 才存在该属性（`declare` 声明：es2024 的类
+   * 字段 define 语义会把普通声明定义为 `undefined` 值的键）；`message`（诊断
+   * 文本）仍不外发。
+   */
+  declare readonly detail?: string
 
   /**
    * @param code - stable public code.
    * @param message - diagnostic text for logs (never returned to callers).
+   * @param detail - server-provided user-facing text（仅 trim 后非空时传入）。
    */
-  constructor(code: StableErrorCode, message: string) {
+  constructor(code: StableErrorCode, message: string, detail?: string) {
     super(message)
     this.name = 'HrError'
     this.code = code
+    if (detail !== undefined) this.detail = detail
   }
 }
 

@@ -13,7 +13,16 @@ import { buildRouteHandlers, createHrHostDeps, importCommitIdempotencyKey, usage
 import type { HrWorkbenchFace } from '../src/workbench.ts'
 
 /** 应答型假 Workbench face：记录调用、按脚本应答或抛 WorkbenchMcpError 形态。 */
-function fakeFace(script: Array<{ structuredContent?: unknown; throwCode?: string; payloadCode?: string }> = []) {
+function fakeFace(script: Array<{
+  structuredContent?: unknown
+  throwCode?: string
+  /** 连接器抛错时 payload 里的服务端信封码（信封形态 `payload.error`）。 */
+  payloadCode?: string
+  /** 信封 message（缺省不带 message 键，覆盖「信封无 message」形态）。 */
+  payloadMessage?: string
+  /** 直接给定 payload（覆盖「payload 本身就是信封」等形态；优先于 payloadCode）。 */
+  payload?: unknown
+}> = []) {
   const calls: Array<{ name: string; args: Record<string, unknown> }> = []
   const face: HrWorkbenchFace = {
     async callTool(_caller, _domain, name, args) {
@@ -25,8 +34,12 @@ function fakeFace(script: Array<{ structuredContent?: unknown; throwCode?: strin
         const error = new Error(`fake ${step.throwCode}`)
         error.name = 'WorkbenchMcpError'
         ;(error as Error & { code?: string }).code = step.throwCode
-        if (step.payloadCode !== undefined) {
-          ;(error as Error & { payload?: unknown }).payload = { error: { code: step.payloadCode, message: 'envelope', retryable: false, requestId: null } }
+        if (step.payload !== undefined) {
+          ;(error as Error & { payload?: unknown }).payload = step.payload
+        } else if (step.payloadCode !== undefined) {
+          ;(error as Error & { payload?: unknown }).payload = {
+            error: { code: step.payloadCode, ...(step.payloadMessage !== undefined ? { message: step.payloadMessage } : {}), retryable: false, requestId: null },
+          }
         }
         throw error
       }
@@ -347,9 +360,88 @@ test('MCP 响应体信封形态：error.code 白名单内原样投影，白名�
     await handler(fakeReq({ action, employeeId: 'e1', usageDate: '2026-12-10', hours: 4 }), fakeRes(responded))
   }
   assert.equal(responded[0]?.payload.reason, 'INSUFFICIENT_BALANCE')
-  assert.equal(JSON.stringify(responded[0]?.payload).includes('37.5'), false, 'envelope 动态数值不透传')
+  // 白名单码的信封 message 经受控通道进 detail（路径 A 面向用户文案，含数值
+  // 属预期，实施单 §2.5）；「不透传」仅约束白名单外收敛与连接器传输失败路径。
+  assert.equal(responded[0]?.payload.detail, '可用 37.5，请求 40')
   assert.equal(responded[1]?.payload.reason, 'INTERNAL_ERROR')
+  assert.equal('detail' in (responded[1]?.payload ?? {}), false, '白名单外不带 detail')
   assert.equal(responded[2]?.payload.status, 'ready')
+})
+
+test('受控说明通道：白名单服务端码的信封 message 进 detail（512 截断），白名单外/本地拒绝/连接器传输失败不带', async () => {
+  const responded: Array<{ status: number; payload: Record<string, unknown> }> = []
+  const { face } = fakeFace([
+    // 白名单码 + 信封 message → detail 透传说明文字。
+    { structuredContent: { error: { code: 'INSUFFICIENT_BALANCE', message: '可用 37.5 小时，请求 40 小时', retryable: false, requestId: 'r1' } } },
+    // 白名单码 + 信封无 message → 不带 detail。
+    { structuredContent: { error: { code: 'PREVIEW_EXPIRED', retryable: false, requestId: null } } },
+    // 非白名单码 → INTERNAL_ERROR 且不带 detail，message 原文不透传。
+    { structuredContent: { error: { code: 'HR_NEW_SERVER_CODE', message: 'internal server text', retryable: false, requestId: null } } },
+    // 超长 message → 截断到 512 字符。
+    { structuredContent: { error: { code: 'IMPORT_HEADER_MISSING', message: `缺失列：${'列'.repeat(600)}`, retryable: false, requestId: null } } },
+  ])
+  const handlers = buildRouteHandlers(createHrHostDeps({ face }))
+  const handler = createRouteHandler(() => 'http://127.0.0.1:1', handlers)
+  const registerArgs = { employeeId: 'e1', usageDate: '2026-12-10', hours: 4 }
+  await handler(fakeReq({ action: 'usage.register', ...registerArgs }), fakeRes(responded))
+  assert.equal(responded[0]?.payload.reason, 'INSUFFICIENT_BALANCE')
+  assert.equal(responded[0]?.payload.detail, '可用 37.5 小时，请求 40 小时')
+  await handler(fakeReq({ action: 'usage.register', ...registerArgs }), fakeRes(responded))
+  assert.equal(responded[1]?.payload.reason, 'PREVIEW_EXPIRED')
+  assert.equal('detail' in (responded[1]?.payload ?? {}), false)
+  await handler(fakeReq({ action: 'usage.register', ...registerArgs }), fakeRes(responded))
+  assert.equal(responded[2]?.payload.reason, 'INTERNAL_ERROR')
+  assert.equal('detail' in (responded[2]?.payload ?? {}), false)
+  assert.equal(JSON.stringify(responded[2]?.payload).includes('internal server text'), false)
+  await handler(fakeReq({ action: 'import.preview', fileBase64: 'aGVsbG8=', fileName: 'a.csv' }), fakeRes(responded))
+  assert.equal(responded[3]?.payload.reason, 'IMPORT_HEADER_MISSING')
+  const detail = responded[3]?.payload.detail
+  assert.equal(typeof detail, 'string')
+  assert.equal((detail as string).length, 512, '超长说明截断到 512 字符')
+  assert.equal((detail as string).startsWith('缺失列：'), true)
+  // 本地路由拒绝（未知字段校验）与 kit 自身拒绝（unknown_action）不带 detail。
+  await handler(fakeReq({ action: 'usage.register', theme: 'x' }), fakeRes(responded))
+  assert.equal(responded[4]?.payload.reason, 'HR_ROUTE_INVALID_REQUEST')
+  assert.equal('detail' in (responded[4]?.payload ?? {}), false)
+  await handler(fakeReq({ action: 'nonexistent' }), fakeRes(responded))
+  assert.equal(responded[5]?.payload.reason, 'unknown_action')
+  assert.equal('detail' in (responded[5]?.payload ?? {}), false)
+  // 连接器抛错路径按真实链路口径：服务端业务失败经连接器投影为
+  // workbench_call_failed（信封在 error.payload），与返回体信封同取说明文字；
+  // 传输失败不带 detail。
+  const { face: connectorFace } = fakeFace([
+    // 传输失败（超时、网络）：reason 正常投影，无 detail。
+    { throwCode: 'workbench_call_timeout' },
+    { throwCode: 'workbench_network_error' },
+    // 业务失败 + payload 信封含 message、码在白名单：detail 等于 message。
+    { throwCode: 'workbench_call_failed', payloadCode: 'INSUFFICIENT_BALANCE', payloadMessage: '可用 12.5 小时，请求 40 小时' },
+    // payload 码不在白名单：INTERNAL_ERROR、无 detail，message 原文不出现在响应。
+    { throwCode: 'workbench_call_failed', payloadCode: 'TOTALLY_NEW_CODE', payloadMessage: 'internal server text' },
+    // payload 信封无 message：reason 正常投影，无 detail。
+    { throwCode: 'workbench_call_failed', payloadCode: 'PREVIEW_EXPIRED' },
+    // payload 本身就是信封（无外层 error 键）：同样取到说明文字。
+    { throwCode: 'workbench_call_failed', payload: { code: 'IMPORT_HEADER_MISSING', message: '缺失列：申请人账号', retryable: false, requestId: null } },
+  ])
+  const connectorHandler = createRouteHandler(() => 'http://127.0.0.1:1', buildRouteHandlers(createHrHostDeps({ face: connectorFace })))
+  await connectorHandler(fakeReq({ action: 'summary.list' }), fakeRes(responded))
+  assert.equal(responded[6]?.payload.reason, 'TIMEOUT')
+  assert.equal('detail' in (responded[6]?.payload ?? {}), false)
+  await connectorHandler(fakeReq({ action: 'summary.list' }), fakeRes(responded))
+  assert.equal(responded[7]?.payload.reason, 'NETWORK')
+  assert.equal('detail' in (responded[7]?.payload ?? {}), false)
+  await connectorHandler(fakeReq({ action: 'summary.list' }), fakeRes(responded))
+  assert.equal(responded[8]?.payload.reason, 'INSUFFICIENT_BALANCE')
+  assert.equal(responded[8]?.payload.detail, '可用 12.5 小时，请求 40 小时')
+  await connectorHandler(fakeReq({ action: 'summary.list' }), fakeRes(responded))
+  assert.equal(responded[9]?.payload.reason, 'INTERNAL_ERROR')
+  assert.equal('detail' in (responded[9]?.payload ?? {}), false)
+  assert.equal(JSON.stringify(responded[9]?.payload).includes('internal server text'), false)
+  await connectorHandler(fakeReq({ action: 'summary.list' }), fakeRes(responded))
+  assert.equal(responded[10]?.payload.reason, 'PREVIEW_EXPIRED')
+  assert.equal('detail' in (responded[10]?.payload ?? {}), false)
+  await connectorHandler(fakeReq({ action: 'summary.list' }), fakeRes(responded))
+  assert.equal(responded[11]?.payload.reason, 'IMPORT_HEADER_MISSING')
+  assert.equal(responded[11]?.payload.detail, '缺失列：申请人账号')
 })
 
 test('handler 抛非稳定码错误收敛为 INTERNAL_ERROR，不透传原文', async () => {

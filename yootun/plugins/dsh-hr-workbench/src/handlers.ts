@@ -9,7 +9,7 @@
  * @module
  */
 import { randomBytes } from 'node:crypto'
-import { HrError, stableOr, type StableErrorCode } from './errors.ts'
+import { HrError, SERVER_ERROR_CODES, stableOr, type StableErrorCode } from './errors.ts'
 import type { ActionArgs, ActionHandler, HandlerPayload } from './route.ts'
 import { ACTION_TOOL_MAP } from './route.ts'
 import { createWorkbenchCaller, type HrWorkbenchFace } from './workbench.ts'
@@ -54,20 +54,64 @@ function asString(args: ActionArgs, key: string): string {
 }
 
 /**
+ * 错误信封 → {@link HrError}（返回体与连接器抛错两条路径共用的投影）：原始
+ * 服务端码（`code`）命中 {@link SERVER_ERROR_CODES} 白名单时 reason 原样投影、
+ * `detail` = 信封 `message`（服务端路径 A 的面向用户说明文字，实施单 §2.5，
+ * 如缺失列名、可用余额），交 route 层受控投影；白名单外（含收敛
+ * INTERNAL_ERROR）不带 `detail`，信封原文与动态数值不透传。`message` 为空白
+ * 字符串视为没有。
+ */
+function hrErrorOfEnvelope(envelope: Record<string, unknown>, tool: string): HrError {
+  const code = typeof envelope.code === 'string' ? envelope.code : ''
+  const reason = stableOr(code)
+  const message = typeof envelope.message === 'string' && envelope.message.trim() !== '' ? envelope.message : undefined
+  const detail = (SERVER_ERROR_CODES as readonly string[]).includes(code) ? message : undefined
+  return new HrError(reason, `tool ${tool} failed with an error envelope (${reason})`, detail)
+}
+
+/**
+ * 连接器抛错 → 投影：真实链路上服务端业务失败由连接器投影为
+ * WorkbenchMcpError(`workbench_call_failed`) 抛出、服务端稳定信封挂在
+ * `payload`（tools 侧 isError + 安全错误信封）——`payload.error` 是信封、或
+ * `payload` 本身就是信封（两种形态与 errors.ts `serverCodeOf` 同口径）时取
+ * 信封交 {@linkcode hrErrorOfEnvelope} 转 HrError；连接器传输失败（超时 /
+ * 网络 / 取消等）与其余错误原样返回，交 route 层 `safeCode` 投影，不带
+ * `detail`。
+ */
+function businessFailureOr(error: unknown, tool: string): unknown {
+  if (typeof error !== 'object' || error === null) return error
+  const shape = error as { name?: unknown; code?: unknown; payload?: unknown }
+  if (shape.name !== 'WorkbenchMcpError' || shape.code !== 'workbench_call_failed') return error
+  const payload = shape.payload
+  if (typeof payload !== 'object' || payload === null) return error
+  const record = payload as Record<string, unknown>
+  const nested = record.error
+  const envelope = nested !== null && typeof nested === 'object'
+    ? nested as Record<string, unknown>
+    : typeof record.code === 'string' ? record : undefined
+  return envelope === undefined ? error : hrErrorOfEnvelope(envelope, tool)
+}
+
+/**
  * 远端调用 → {status:'ready', data: payload} 直通投影；响应体里的稳定错误
- * envelope（`error.code`）与抛错路径同口径收敛为 reason 白名单（白名单外落
- * INTERNAL_ERROR），原文与动态数值不透传。
+ * envelope（`error.code`）与连接器抛错路径（服务端业务失败经连接器投影为
+ * workbench_call_failed 抛出、信封在 `error.payload`）同口径收敛为 reason
+ * 白名单（白名单外落 INTERNAL_ERROR），两条路径共用
+ * {@linkcode hrErrorOfEnvelope} 的信封投影。
  */
 async function passthrough(deps: HrHandlerDeps, action: string, args: Record<string, unknown>): Promise<HandlerPayload> {
   const tool = toolOf(action)
-  const outcome = await deps.callTool(tool, args)
+  let outcome: { structuredContent: unknown; content: unknown }
+  try {
+    outcome = await deps.callTool(tool, args)
+  } catch (error: unknown) {
+    throw businessFailureOr(error, tool)
+  }
   const payload = outcome.structuredContent
   const data = payload !== null && typeof payload === 'object' ? payload as Record<string, unknown> : {}
   const envelope = data.error
   if (envelope !== null && typeof envelope === 'object') {
-    const code = (envelope as { code?: unknown }).code
-    const reason = stableOr(typeof code === 'string' ? code : '')
-    throw new HrError(reason, `tool ${tool} returned an error envelope (${reason})`)
+    throw hrErrorOfEnvelope(envelope as Record<string, unknown>, tool)
   }
   return { status: 'ready', data }
 }

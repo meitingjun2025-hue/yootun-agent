@@ -4,7 +4,8 @@
  * 浏览器来源标记信任判定（显式 Origin 精确匹配、显式跨站拒绝；Desktop
  * `forwardWebRequest` 转发剥离两枚标记时放行）、请求体上限、显式 action
  * allowlist、每 action 输入 schema 并拒绝未知字段、稳定错误码（不透传内部
- * 异常）。信任判定、体读取与分发由
+ * 异常；服务端面向用户的说明文字经 `safeMessage` 受控投影进错误响应 `detail`，
+ * 白名单外与 kit 自身拒绝不带）。信任判定、体读取与分发由
  * [kit](../../../packages/dsh-workbench-host-kit/src/route.ts) 承担，本模块
  * 只保留 HR 的 action 契约、校验器与稳定码实例化。
  *
@@ -214,10 +215,31 @@ export type HandlerPayload = KitHandlerPayload<'ready', StableErrorCode>
 /** One action's business handler: receives validated args, returns the JSON payload. */
 export type ActionHandler = KitActionHandler<'ready', StableErrorCode, ActionArgs>
 
+/** 受控说明文字的长度上限（字符；超长截断，实施单 §3.4 冻结 512）。 */
+const SAFE_MESSAGE_MAX_LENGTH = 512
+
+/**
+ * 受控说明投影（kit `safeMessage` 注入面）：仅取 {@link HrError} 的 `detail`
+ * （服务端路径 A 的面向用户说明文字，实施单 §2.5），trim 后截断到 512 字符；
+ * 其余错误（本地校验、连接器超时 / 网络等）一律返回 `undefined`，不带说明。
+ * @param error - anything thrown by handlers or validation.
+ * @returns the user-facing text, or `undefined` when none is available.
+ */
+function safeMessage(error: unknown): string | undefined {
+  if (!(error instanceof HrError)) return undefined
+  const detail = error.detail
+  if (typeof detail !== 'string') return undefined
+  const text = detail.trim()
+  if (text === '') return undefined
+  return text.length > SAFE_MESSAGE_MAX_LENGTH ? text.slice(0, SAFE_MESSAGE_MAX_LENGTH) : text
+}
+
 /**
  * Build the POST handler for the route（分发矩阵由 kit {@linkcode createActionRoute}
  * 承担：405 `method_not_allowed`、403 `forbidden`、400 `unknown_action`、413
- * 体超限、稳定码白名单收敛）。本函数只绑定 HR 的 schema、校验器与稳定码前缀。
+ * 体超限、稳定码白名单收敛）。本函数只绑定 HR 的 schema、校验器、稳定码前缀
+ * 与受控说明投影（`safeMessage`：服务端 envelope 说明文字进 `detail`，见
+ * {@linkcode safeMessage}）。
  * @param expectedOrigin - origin provider (the local webServer binds during init).
  * @param handlers - per-action business handlers (must cover the allowlist).
  * @returns the webServer route handler.
@@ -238,6 +260,7 @@ export function createRouteHandler(
     },
     safeCode,
     isStableCode,
+    safeMessage,
     maxBodyBytes: MAX_BODY_BYTES,
   })
 }
