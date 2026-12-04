@@ -524,19 +524,21 @@ yootun-agent 单元 5–6 与 tools 单元 1–4 并行开发（分属两仓，�
 
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
-| 文档（本文） | 2026-12-03 | `main` | 建单；2026-12-04 细化为可实施版并配 UI 原型与脱敏样本；2026-12-04 按文档审查意见修订（契约缺口 5 项、契约细节 8 项、原型 6 项、样本进一步泛化）；2026-12-04 需求方确认审查遗留的三项口径：样本按进一步泛化方案入库、实施单保留工具计数（带日期的快照，工具清单与计数的唯一来源仍是 tools 契约文档）、已冲销审批单再次通过按异常处理且驳回意见保留审批人名；2026-12-04 样本加班事由补齐泛化（对照原件逐格比对：姓名、账号、部门、审批流程均已泛化；事由 1 行逐字相同、5 行近似，已全部改为通用描述并重渲染台账原型）；草案待需求方放行后动代码；2026-12-04 需求方放行，tools 与 yootun-agent 两条特性分支并行开发；2026-12-04 首轮开发与独立 review 后修订（§2.7 落库字段写全、§2.13 补 19 列 NOT NULL、§3.4 常量名与设备端错误码的词典键、§5.1 迁移测试与 ruff 口径、docker-helm 路由 notes 补记；暂存行补部门原文列；kit 增加受控的错误说明通道，需求方确认向后兼容、不影响既有工作台）；2026-12-04 第四批修订（§2.4 截断键名、§2.6 驳回意见按审批节点行提取与时长上限、§2.7 员工比对行集三类与提交归属、§2.11 展示口径、§3.4 两条信封路径、§3.5 分步提交、§5.1 迁移测试库名每进程唯一与 `detail` 键口径）；2026-12-04 第五批修订（§2.7 覆盖字段去掉 credit 表不存的起止时间；§5.1 补 updated 成功写入用例）；2026-12-04 第六批修订（§2.5 补 `import_batch_get` 批次不存在的 `BATCH_NOT_FOUND`，§3.4 词典键同步）；2026-12-04 第七批修订（§2.2 usage_register / usage_revoke 的幂等 attempt 标识改由浏览器持有，Host 只做模板校验，保证响应丢失后的重试命中同一收据；§3.4 / §5.1 同步）；2026-12-04 第八批修订（§3.4 导入页词典补卡片描述、截断提示、行级异常原因、文件行数与周期识别注记——导入页独立 review 对照原型发现的键清单缺口；§2.5 补 `VALIDATION_ERROR` 归属）；2026-12-04 第九批修订（§3.4 / §5.1 补操作记录弹窗、幂等键生成模块与审计弹窗的词典键；§1.5 规格表补操作记录行）；2026-12-04 第十批修订（单元 4 与 6 第二步开发、独立 review 后：§2.4 扣减计划行补加班日、使用记录补登记时间、「不返回」一句改正；§2.7 / §2.10 幂等 request 措辞；§3.1 / §3.2 补投影测试与 audit 查询；§3.4 词典补 9 个清单外必需键并消解 `register.note` 同名冲突；§1.5 规则列措辞）；2026-12-04 第十一批修订（台账页独立 review 后：§3.4 `rule.ROLLING_3M.full` 占位符补 cutoff、词典补「登记时间」列头；§2.5 注明 dryRun 余额不足文案的「可用余额」标签是页面取数锚点） |
-| tools 合入 `dev` | | `feat/hr-comptime-ledger` | |
+| 文档（本文） | 2026-12-03 | `main` | 建单；2026-12-04 细化为可实施版并配 UI 原型与脱敏样本；2026-12-04 按文档审查意见修订（契约缺口 5 项、契约细节 8 项、原型 6 项、样本进一步泛化）；2026-12-04 需求方确认审查遗留的三项口径：样本按进一步泛化方案入库、实施单保留工具计数（带日期的快照，工具清单与计数的唯一来源仍是 tools 契约文档）、已冲销审批单再次通过按异常处理且驳回意见保留审批人名；2026-12-04 样本加班事由补齐泛化（对照原件逐格比对：姓名、账号、部门、审批流程均已泛化；事由 1 行逐字相同、5 行近似，已全部改为通用描述并重渲染台账原型）；草案待需求方放行后动代码；2026-12-04 需求方放行，tools 与 yootun-agent 两条特性分支并行开发；2026-12-04 首轮开发与独立 review 后修订（§2.7 落库字段写全、§2.13 补 19 列 NOT NULL、§3.4 常量名与设备端错误码的词典键、§5.1 迁移测试与 ruff 口径、docker-helm 路由 notes 补记；暂存行补部门原文列；kit 增加受控的错误说明通道，需求方确认向后兼容、不影响既有工作台）；2026-12-04 第四批修订（§2.4 截断键名、§2.6 驳回意见按审批节点行提取与时长上限、§2.7 员工比对行集三类与提交归属、§2.11 展示口径、§3.4 两条信封路径、§3.5 分步提交、§5.1 迁移测试库名每进程唯一与 `detail` 键口径）；2026-12-04 第五批修订（§2.7 覆盖字段去掉 credit 表不存的起止时间；§5.1 补 updated 成功写入用例）；2026-12-04 第六批修订（§2.5 补 `import_batch_get` 批次不存在的 `BATCH_NOT_FOUND`，§3.4 词典键同步）；2026-12-04 第七批修订（§2.2 usage_register / usage_revoke 的幂等 attempt 标识改由浏览器持有，Host 只做模板校验，保证响应丢失后的重试命中同一收据；§3.4 / §5.1 同步）；2026-12-04 第八批修订（§3.4 导入页词典补卡片描述、截断提示、行级异常原因、文件行数与周期识别注记——导入页独立 review 对照原型发现的键清单缺口；§2.5 补 `VALIDATION_ERROR` 归属）；2026-12-04 第九批修订（§3.4 / §5.1 补操作记录弹窗、幂等键生成模块与审计弹窗的词典键；§1.5 规格表补操作记录行）；2026-12-04 第十批修订（单元 4 与 6 第二步开发、独立 review 后：§2.4 扣减计划行补加班日、使用记录补登记时间、「不返回」一句改正；§2.7 / §2.10 幂等 request 措辞；§3.1 / §3.2 补投影测试与 audit 查询；§3.4 词典补 9 个清单外必需键并消解 `register.note` 同名冲突；§1.5 规则列措辞）；2026-12-04 第十一批修订（台账页独立 review 后：§3.4 `rule.ROLLING_3M.full` 占位符补 cutoff、词典补「登记时间」列头；页面以「可用余额」标签为锚点从 message 取可用时长，措辞由服务层测试锁定）；2026-12-04 第十二批修订（§4 回填两仓本地提交状态，§5.1 勾选开发侧已执行项） |
+| tools 合入 `dev` | 2026-12-04 本地提交，未推送 | `feat/hr-comptime-ledger`（自 `dev` 7f867f3） | 开发完成，9 个本地提交（数据底座与迁移 0097、暂存行部门列、CSV 解析、导入编排、台账 / 登记撤销 / 导出、入参与投影、12 个工具注册、出参小补、文案锚点测试），每单元经独立 review 通过；迁移在一次性 PostgreSQL 实例上验证，12 个工具在 PostgreSQL 上经 handler 全链路冒烟通过；推送、合入 `dev`、部署与对 `.env` 库应用迁移另行确认 |
 | docker-helm 部署测试环境 | | `feat/hr-comptime-ledger` → `master` | workbench 路由 `notes` 补记 hr 域已本地提交，nginx / compose 不改；部署 tools 后 `curl tools/list` 核对新工具已广播 |
-| yootun-agent 合入 `main` | | `feat/hr-comptime-ledger` | |
+| yootun-agent 合入 `main` | 2026-12-04 本地提交，未推送 | `feat/hr-comptime-ledger`（自 `main`） | 开发完成，6 个本地提交（kit 错误说明通道、域门与插件骨架、错误说明接入、幂等 attempt 改由浏览器持有、导入页、台账页），每单元经独立 review 通过；本地联调（需先对 `.env` 库应用迁移 0097）与 §5.2 真机验收待执行；推送与合入另行确认 |
 | 发版 | | — | 先部署 tools，再发桌面 |
 
 ## 5. 验收
+
+2026-12-04 开发侧执行记录：5.1 各项已勾选，由开发方与独立 review 方各执行一遍（PostgreSQL 相关项在一次性实例上执行）；5.2 待需求方真机执行。
 
 ### 5.1 开发侧自动验收
 
 tools（命令在 `tools.dofe.ai` 根目录执行）：
 
-- [ ] `uv run pytest tests/hr_comp_time`：
+- [x] `uv run pytest tests/hr_comp_time`：
 
 | 文件 | 用例 | 断言要点 |
 |---|---|---|
@@ -583,19 +585,19 @@ tools（命令在 `tools.dofe.ai` 根目录执行）：
 | `test_ledger_status.py` | `test_status_and_balance_on_boundaries` | 失效日当天 `expiring` 且计入可用；次日 `expired` 不计入；剩余 0 → `used_up`；合计 = 各员工之和 = KPI |
 | | `test_kpi_month_and_registered_metrics` | `monthNewHours` 只含 `as_of` 所在月写入的额度（上月写入的不计）；`registeredHours` 不含已撤销；`search` 命中 1 人时 KPI 各项只统计该员工；无可用额度时 `nearestExpiry` / `nearestDays` 为 null |
 
-- [ ] `uv run pytest tests/yootun tests/mcp/test_service_catalog_snapshot.py tests/mcp/test_yootun_sdk_probe.py tests/mcp/test_douyin_publish_schedule_tools.py`（含新增 `test_workbench_hr_comptime_import.py` / `…_ledger_usage.py`：经 `yootun_client` 真实 JSON-RPC 调 12 工具，`_assert_audit(yootun_audit, <tool>)` 为 `yootun-workbench`；写工具 `confirm=false` → `CONFIRMATION_REQUIRED`；`confirm=true` 全链路 preview→commit→register→revoke→export；`import_preview` 与 `summary_list` 的 `expiryRules` 与 TOML 一致；§2.5 路径 B 的 6 个码逐一触发并断言信封 `error.code` 等于该码，防漏登记哨兵表被降级为 `VALIDATION_ERROR`）。
-- [ ] 抖音域既有测试全过（`current_actor_id` 转导出后行为不变）：`uv run pytest tests/douyin_operation tests/yootun/test_workbench_douyin_publish_schedule.py`。
-- [ ] `PYTHONPATH=src .venv/bin/python scripts/export_service_catalog_snapshot.py --scope yootun --check`；`uv run ruff check src tests`。ruff 口径为不新增：`dev` 基线在 `src tests` 全量下有既有错误（2026-12-04 核实为 29 个，位于 viral_video 系列、`tests/mcp/test_mcp_observability.py`、`src/tools_dofe/cli.py`，均在本单写集之外），本单要求写集文件全过且全量报错文件集合与本单写集交集为空；基线是否清理不在本单范围。
+- [x] `uv run pytest tests/yootun tests/mcp/test_service_catalog_snapshot.py tests/mcp/test_yootun_sdk_probe.py tests/mcp/test_douyin_publish_schedule_tools.py`（含新增 `test_workbench_hr_comptime_import.py` / `…_ledger_usage.py`：经 `yootun_client` 真实 JSON-RPC 调 12 工具，`_assert_audit(yootun_audit, <tool>)` 为 `yootun-workbench`；写工具 `confirm=false` → `CONFIRMATION_REQUIRED`；`confirm=true` 全链路 preview→commit→register→revoke→export；`import_preview` 与 `summary_list` 的 `expiryRules` 与 TOML 一致；§2.5 路径 B 的 6 个码逐一触发并断言信封 `error.code` 等于该码，防漏登记哨兵表被降级为 `VALIDATION_ERROR`）。
+- [x] 抖音域既有测试全过（`current_actor_id` 转导出后行为不变）：`uv run pytest tests/douyin_operation tests/yootun/test_workbench_douyin_publish_schedule.py`。
+- [x] `PYTHONPATH=src .venv/bin/python scripts/export_service_catalog_snapshot.py --scope yootun --check`；`uv run ruff check src tests`。ruff 口径为不新增：`dev` 基线在 `src tests` 全量下有既有错误（2026-12-04 核实为 29 个，位于 viral_video 系列、`tests/mcp/test_mcp_observability.py`、`src/tools_dofe/cli.py`，均在本单写集之外），本单要求写集文件全过且全量报错文件集合与本单写集交集为空；基线是否清理不在本单范围。
 
 yootun-agent：
 
 前置：先执行 `pnpm --filter @yootun/dsh-client-ui-kit build`（client 测试从 kit 构建产物解析，产物过期会假失败）。
 
-- [ ] `pnpm --filter @yootun/dsh-hr-workbench test`：`tests/host.test.ts`（12 action 全部放行、未知 action 拒绝、未知字段 / 缺必填拒绝、`ACTION_TOOL_MAP` 与工具名前缀 `workbench_hr_` 对账、32MiB 体上限、写 action 的幂等键模板与 §2.2 一致、浏览器传入的幂等键与前缀 / UUID 形态 / 目标标识不符 → `HR_ROUTE_INVALID_REQUEST`、`dryRun=true` 带 idempotencyKey → `HR_ROUTE_INVALID_REQUEST`）、`tests/workbench-ui.test.ts`（`search` 同时进入 summary / ledger / usage 请求；状态 / 到期 chip 只进入 ledger 请求；筛选变化重置对应分页；切页签保留筛选与导入草稿；三步互斥）、`tests/client/workbench-page.test.tsx`（页签与筛选保留）、`tests/client/import-page.test.tsx`（六计数、跳过明细含审批意见、确认 busy、通知）、`tests/client/ledger-page.test.tsx`（KPI 五项取自 `kpi`、余额概览合计 = KPI、逐笔明细含规则列、使用记录空态与行内「撤销」）、`tests/client/register-dialog.test.tsx`（三态：precision / insufficient / ready；`dryRun` 请求不带 `idempotencyKey`）、`tests/client/revoke-dialog.test.tsx`（原因为空禁用确认；成功后通知与列表刷新）、`tests/client/audit-dialog.test.tsx`（列取自 `audit.list`、空态、行展开变更前后）、`tests/client/locales.test.ts`（zh / en 键集一致、占位符一致、键集与 §3.4 清单一致）、`tests/client/hr-bundle.test.ts`（kit-styles import 集合 ↔ 实际消费一致）。
-- [ ] `pnpm --filter @yootun/dsh-workbench-mcp test`（whitelist：`'hr-workbench'` 放行 `workbench_hr_*`、拒绝 `workbench_xhs_*`；其余 caller 拒绝 `workbench_hr_*`）。
-- [ ] `pnpm --filter @yootun/dsh-hr-workbench build`；`node yootun/scripts/typecheck-tests.mjs --package dsh-hr-workbench`；`pnpm run lint`；`git diff --check`。
-- [ ] kit 错误说明通道（向后兼容）：`pnpm --filter @yootun/dsh-workbench-host-kit test`（未注入 `safeMessage` 时错误响应只含 `status` 与 `reason`；注入后仅白名单稳定码带 `detail`，kit 负责首尾 trim、超长截断由插件投影承担）、`pnpm --filter @yootun/dsh-client-ui-kit test`（`HostActionError.detail` 有则带、无则键不存在）；既有工作台 `@yootun/dsh-wx-channels-workbench`、`@yootun/dsh-xhs-workbench`、`@yootun/dsh-douyin-workbench`、`@yootun/dsh-media-upload` 的 `test` 与 `build` 全过（响应形态不变）。
-- [ ] docker-helm：不改，不适用。
+- [x] `pnpm --filter @yootun/dsh-hr-workbench test`：`tests/host.test.ts`（12 action 全部放行、未知 action 拒绝、未知字段 / 缺必填拒绝、`ACTION_TOOL_MAP` 与工具名前缀 `workbench_hr_` 对账、32MiB 体上限、写 action 的幂等键模板与 §2.2 一致、浏览器传入的幂等键与前缀 / UUID 形态 / 目标标识不符 → `HR_ROUTE_INVALID_REQUEST`、`dryRun=true` 带 idempotencyKey → `HR_ROUTE_INVALID_REQUEST`）、`tests/workbench-ui.test.ts`（`search` 同时进入 summary / ledger / usage 请求；状态 / 到期 chip 只进入 ledger 请求；筛选变化重置对应分页；切页签保留筛选与导入草稿；三步互斥）、`tests/client/workbench-page.test.tsx`（页签与筛选保留）、`tests/client/import-page.test.tsx`（六计数、跳过明细含审批意见、确认 busy、通知）、`tests/client/ledger-page.test.tsx`（KPI 五项取自 `kpi`、余额概览合计 = KPI、逐笔明细含规则列、使用记录空态与行内「撤销」）、`tests/client/register-dialog.test.tsx`（三态：precision / insufficient / ready；`dryRun` 请求不带 `idempotencyKey`）、`tests/client/revoke-dialog.test.tsx`（原因为空禁用确认；成功后通知与列表刷新）、`tests/client/audit-dialog.test.tsx`（列取自 `audit.list`、空态、行展开变更前后）、`tests/client/locales.test.ts`（zh / en 键集一致、占位符一致、键集与 §3.4 清单一致）、`tests/client/hr-bundle.test.ts`（kit-styles import 集合 ↔ 实际消费一致）。
+- [x] `pnpm --filter @yootun/dsh-workbench-mcp test`（whitelist：`'hr-workbench'` 放行 `workbench_hr_*`、拒绝 `workbench_xhs_*`；其余 caller 拒绝 `workbench_hr_*`）。
+- [x] `pnpm --filter @yootun/dsh-hr-workbench build`；`node yootun/scripts/typecheck-tests.mjs --package dsh-hr-workbench`；`pnpm run lint`；`git diff --check`。
+- [x] kit 错误说明通道（向后兼容）：`pnpm --filter @yootun/dsh-workbench-host-kit test`（未注入 `safeMessage` 时错误响应只含 `status` 与 `reason`；注入后仅白名单稳定码带 `detail`，kit 负责首尾 trim、超长截断由插件投影承担）、`pnpm --filter @yootun/dsh-client-ui-kit test`（`HostActionError.detail` 有则带、无则键不存在）；既有工作台 `@yootun/dsh-wx-channels-workbench`、`@yootun/dsh-xhs-workbench`、`@yootun/dsh-douyin-workbench`、`@yootun/dsh-media-upload` 的 `test` 与 `build` 全过（响应形态不变）。
+- [x] docker-helm：不改，不适用。
 
 ### 5.2 真机验收（用户执行，使用本机 `.env` 指向的数据库）
 
