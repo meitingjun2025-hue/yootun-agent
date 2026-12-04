@@ -1,6 +1,6 @@
 # xhs-批量采集测试接入 实施单
 
-状态：草案 ｜ 创建：2026-12-04 ｜ 流程依据：[cross-repo-sync.md](../cross-repo-sync.md)
+状态：验收通过，已合入 `main`（本地提交，未推送） ｜ 创建：2026-12-04 ｜ 流程依据：[cross-repo-sync.md](../cross-repo-sync.md)
 
 ## 1. 范围
 
@@ -37,7 +37,7 @@
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文） | 2026-12-04 | `main` | 建单 |
-| yootun-agent 合入 `main` | | `feat/xhs-batch-collect-tests-wiring` | 开发由 Claude Code 子代理执行（`glm-5.3-flash`，推理强度 high），独立 review 子代理验证后合入 |
+| yootun-agent 合入 `main` | 2026-12-04 | `feat/xhs-batch-collect-tests-wiring` | 开发由 Claude Code 子代理执行（`glm-5.3-flash`，推理强度 high），独立 review 子代理（同一配置）验证通过后 fast-forward 合入；未推送 |
 | tools 合入 `dev` | — | — | 不适用 |
 | docker-helm 部署测试环境 | — | — | 不适用 |
 | 发版 | — | — | 不适用（测试脚本不随包发布） |
@@ -46,9 +46,11 @@
 
 前置：本包的 client 测试从 `@yootun/dsh-client-ui-kit` 根入口解析折线图，根入口指向其构建产物 `lib/index.js`；产物过期会出现与本次改动无关的假失败（2026-12-04 实测：12-01 的产物缺 `emptySlot`，`tests/client/xhs-overview.test.tsx` 2 例失败，重建 kit 后 177 例全过）。执行下列命令前先 `pnpm --filter @yootun/dsh-client-ui-kit build`。
 
-- [ ] 改前基线：`pnpm --filter @yootun/dsh-xhs-workbench test` → node --test 15 文件 264 例、vitest 15 文件 177 例，0 失败（2026-12-04 实测）。
-- [ ] 改后：同一命令 → node --test 17 文件 280 例（264 + 6 + 10）、vitest 15 文件 177 例，0 失败；连跑 3 次结果一致。
-- [ ] 测试类型门禁：`node yootun/scripts/typecheck-tests.mjs --package dsh-xhs-workbench` 0 条。
-- [ ] `pnpm run lint`、`git diff --check` 干净；改动仅限 `package.json` 的 `test` 脚本一行。
+- [x] 改前基线：`pnpm --filter @yootun/dsh-xhs-workbench test` → node --test 15 文件 264 例、vitest 15 文件 177 例，0 失败（2026-12-04 实测，先重建 kit）。
+- [x] 改后：同一命令 → node --test 17 文件 280 例（264 + 6 + 10，其中既有 15 段合计仍为 264）、vitest 15 文件 177 例，0 失败；开发子代理连跑 3 次、review 子代理连跑 2 次，5 次结果一致。
+- [x] 测试类型门禁：`node yootun/scripts/typecheck-tests.mjs --package dsh-xhs-workbench` 0 条（游离的测试文件：无）。
+- [x] `pnpm run lint`、`git diff --check` 干净；改动仅限 `package.json` 的 `test` 脚本一行（新旧值逐字符比对，仅插入两段）。
 - [ ] 构建链未改动，不跑 `build`；真机 / tools / docker-helm：不适用。
-- [ ] 实施单第 4 节回填完整。
+- [x] 实施单第 4 节回填完整。
+
+独立 review（Claude Code 子代理，`glm-5.3-flash`，推理强度 high，只读）：17 段 `node --test` 引用的文件均存在，`tests/` 根目录 18 个 `.test.ts` 中 17 个接入脚本、`collect-default-launcher.test.ts` 由 vitest include 覆盖；`test` 脚本不参与构建、打包、CI 工作流与 lefthook；两测试在并发下无共享资源冲突（临时目录带毫秒时间戳与随机后缀、无端口、无真实计时器）；结论通过，无发现。
