@@ -30,6 +30,7 @@
     "@yootun/dsh-client-ui-brand": "workspace:*",
     "@yootun/dsh-client-ui-im": "workspace:*",
     "@yootun/dsh-douyin-workbench": "workspace:*",
+    "@yootun/dsh-hr-workbench": "workspace:*",
     "@yootun/dsh-im-approval": "workspace:*",
     "@yootun/dsh-im-bots": "workspace:*",
     "@yootun/dsh-im-feishu-setup": "workspace:*",

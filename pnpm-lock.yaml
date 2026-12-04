@@ -22645,6 +22645,9 @@ importers:
       '@yootun/dsh-douyin-workbench':
         specifier: workspace:*
         version: link:../../plugins/dsh-douyin-workbench
+      '@yootun/dsh-hr-workbench':
+        specifier: workspace:*
+        version: link:../../plugins/dsh-hr-workbench
       '@yootun/dsh-im-approval':
         specifier: workspace:*
         version: link:../../plugins/dsh-im-approval
