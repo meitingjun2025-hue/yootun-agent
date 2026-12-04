@@ -277,7 +277,7 @@ class HrAuditListInput(BaseModel):
 
 1. 锁 batch 行（`with_for_update`）；不存在或 `status != 'preview'` → `PREVIEW_NOT_FOUND`；`expires_at < now()` → `PREVIEW_EXPIRED`。
 2. 员工：按 §2.11 对 `new / updated / duplicate` 行的账号 upsert（与预览步骤 7 同一行集；花名原文与部门原文取暂存行的 `applicant_name_raw` / `applicant_department_raw`，同账号多行取 `row_no` 最小行）。
-3. 逐行写入：`new` → 插入 credit（`status='active'`，`rule_code` / `expiry_date` 在此按 §2.8 固化）并审计 `credit.created`；`updated` → 更新 credit 的 `hours_granted / reason / overtime_type / start_at / end_at / overtime_date / expiry_date / rule_code / content_hash / applicant_name_snapshot`（`expiry_date` 与 `rule_code` 随加班日按当前规则重算，保证到期日与加班日一致；不动 `hours_used`、`hours_voided`、`created_at`，既有 allocation 不重算）并审计 `credit.updated`；`updated` / `reversed` 涉写的 credit 行先 `with_for_update` 读回，写动作递增 `version`，但不做 `version` 条件拒绝：同编号并发导入为 last-writer-wins，与「随最新审批单更新」一致且审计齐全；`reversed` → credit `status='voided'`、`hours_voided = hours_granted − hours_used`、`void_reason='approval_revoked'`、`voided_at=now()`、`had_usage = hours_used > 0`，其 allocation 标 `orphaned=true`，审计 `credit.voided`；`skipped / duplicate / anomaly` 不写。
+3. 逐行写入：`new` → 插入 credit（`status='active'`，`rule_code` / `expiry_date` 在此按 §2.8 固化）并审计 `credit.created`；`updated` → 更新 credit 的 `hours_granted / reason / overtime_type / overtime_date / expiry_date / rule_code / content_hash / applicant_name_snapshot`（起止时间只存暂存行，credit 不存；`expiry_date` 与 `rule_code` 随加班日按当前规则重算，保证到期日与加班日一致；不动 `hours_used`、`hours_voided`、`created_at`，既有 allocation 不重算）并审计 `credit.updated`；`updated` / `reversed` 涉写的 credit 行先 `with_for_update` 读回，写动作递增 `version`，但不做 `version` 条件拒绝：同编号并发导入为 last-writer-wins，与「随最新审批单更新」一致且审计齐全；`reversed` → credit `status='voided'`、`hours_voided = hours_granted − hours_used`、`void_reason='approval_revoked'`、`voided_at=now()`、`had_usage = hours_used > 0`，其 allocation 标 `orphaned=true`，审计 `credit.voided`；`skipped / duplicate / anomaly` 不写。
 4. 回填 `hr_comp_time_import_row.employee_id`（`new / updated / reversed` 行）。
 5. batch `status='committed'`、`committed_at=now()`，审计 `batch.committed`（after: `committed` 计数与 `periodLabel`）。
 6. 返回 §2.4 的 `import_commit` 出参；`conflicts[]` 即 `reversed` 中 `had_usage=true` 的额度。
@@ -518,7 +518,7 @@ yootun-agent 单元 5–6 与 tools 单元 1–4 并行开发（分属两仓，�
 
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
-| 文档（本文） | 2026-12-03 | `main` | 建单；2026-12-04 细化为可实施版并配 UI 原型与脱敏样本；2026-12-04 按文档审查意见修订（契约缺口 5 项、契约细节 8 项、原型 6 项、样本进一步泛化）；2026-12-04 需求方确认审查遗留的三项口径：样本按进一步泛化方案入库、实施单保留工具计数（带日期的快照，工具清单与计数的唯一来源仍是 tools 契约文档）、已冲销审批单再次通过按异常处理且驳回意见保留审批人名；2026-12-04 样本加班事由补齐泛化（对照原件逐格比对：姓名、账号、部门、审批流程均已泛化；事由 1 行逐字相同、5 行近似，已全部改为通用描述并重渲染台账原型）；草案待需求方放行后动代码；2026-12-04 需求方放行，tools 与 yootun-agent 两条特性分支并行开发；2026-12-04 首轮开发与独立 review 后修订（§2.7 落库字段写全、§2.13 补 19 列 NOT NULL、§3.4 常量名与设备端错误码的词典键、§5.1 迁移测试与 ruff 口径、docker-helm 路由 notes 补记；暂存行补部门原文列；kit 增加受控的错误说明通道，需求方确认向后兼容、不影响既有工作台）；2026-12-04 第四批修订（§2.4 截断键名、§2.6 驳回意见按审批节点行提取与时长上限、§2.7 员工比对行集三类与提交归属、§2.11 展示口径、§3.4 两条信封路径、§3.5 分步提交、§5.1 迁移测试库名每进程唯一与 `detail` 键口径） |
+| 文档（本文） | 2026-12-03 | `main` | 建单；2026-12-04 细化为可实施版并配 UI 原型与脱敏样本；2026-12-04 按文档审查意见修订（契约缺口 5 项、契约细节 8 项、原型 6 项、样本进一步泛化）；2026-12-04 需求方确认审查遗留的三项口径：样本按进一步泛化方案入库、实施单保留工具计数（带日期的快照，工具清单与计数的唯一来源仍是 tools 契约文档）、已冲销审批单再次通过按异常处理且驳回意见保留审批人名；2026-12-04 样本加班事由补齐泛化（对照原件逐格比对：姓名、账号、部门、审批流程均已泛化；事由 1 行逐字相同、5 行近似，已全部改为通用描述并重渲染台账原型）；草案待需求方放行后动代码；2026-12-04 需求方放行，tools 与 yootun-agent 两条特性分支并行开发；2026-12-04 首轮开发与独立 review 后修订（§2.7 落库字段写全、§2.13 补 19 列 NOT NULL、§3.4 常量名与设备端错误码的词典键、§5.1 迁移测试与 ruff 口径、docker-helm 路由 notes 补记；暂存行补部门原文列；kit 增加受控的错误说明通道，需求方确认向后兼容、不影响既有工作台）；2026-12-04 第四批修订（§2.4 截断键名、§2.6 驳回意见按审批节点行提取与时长上限、§2.7 员工比对行集三类与提交归属、§2.11 展示口径、§3.4 两条信封路径、§3.5 分步提交、§5.1 迁移测试库名每进程唯一与 `detail` 键口径）；2026-12-04 第五批修订（§2.7 覆盖字段去掉 credit 表不存的起止时间；§5.1 补 updated 成功写入用例） |
 | tools 合入 `dev` | | `feat/hr-comptime-ledger` | |
 | docker-helm 部署测试环境 | | `feat/hr-comptime-ledger` → `master` | workbench 路由 `notes` 补记 hr 域已本地提交，nginx / compose 不改；部署 tools 后 `curl tools/list` 核对新工具已广播 |
 | yootun-agent 合入 `main` | | `feat/hr-comptime-ledger` | |
@@ -562,6 +562,7 @@ tools（命令在 `tools.dofe.ai` 根目录执行）：
 | | `test_employee_created_and_renamed_with_audit` | 首导建 8 员工；「耶娜（赵芳）」→ 花名同原文、真名「赵芳」，「李强」→ 真名 null；改花名再导 → `toRename=1`，审计 `employee.profile_updated` before/after |
 | | `test_commit_idempotency_is_bound_to_preview_token` | 同 token 同键二次 commit → `idempotentReplay=true` 且无重复写入；同 token 新键 → `PREVIEW_NOT_FOUND`；键内 token ≠ 入参 → `INVALID_IDEMPOTENCY_KEY` |
 | | `test_preview_expires` | 过期 token → `PREVIEW_EXPIRED` |
+| | `test_updated_row_overwrites_credit_fields_with_audit` | 改时长 / 事由再导 → `updated=1`、`updatedHoursDelta` 为差值；确认后 credit 字段覆盖、`hours_used` / `created_at` / 来源批次不变、审计 `credit.updated` 只含变化键；加班日跨规则边界时 `rule_code` 与 `expiry_date` 重算 |
 | `test_usage_fifo.py` | `test_allocates_earliest_expiry_first_and_splits_across_credits` | 37.5h 员工扣 20h：16.5 全扣 `202611020113` + 3.5 扣 `202611230106` |
 | | `test_rejects_precision_and_insufficient` | 4.3 → `HOURS_PRECISION_INVALID`；超出 → `INSUFFICIENT_BALANCE`，`dryRun` 的 message 含可用 37.5 |
 | | `test_dry_run_writes_nothing` | `dry_run=True` 后三表行数不变 |
