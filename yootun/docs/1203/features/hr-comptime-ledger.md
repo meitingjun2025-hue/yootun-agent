@@ -28,7 +28,7 @@
 
 样本为企业微信审批导出 `【审批】加班2026.11.01-2026.11.30.xlsx`：16 列 / 13 数据行（`A1:P14`，1 行表头）；已通过 11 / 已驳回 2；通过合计 120.5h / 8 个账号；全部为字符串单元格；提交周期 11 月但加班日期跨 10-06 ~ 11-29；含跨天单（脱敏编号 `202611030111`，10-06 09:00 ~ 10-07 09:30，16.5h）与多周汇总单（脱敏编号 `202611230106`，21h 落在 11-15）；全部加班日 ≤ 2026-11-30 → 全部 2026-12-31 到期。列集：审批编号、审批详情、提交时间、完成时间、申请人、申请人部门、申请人账号、加班事由、加班类型、开始时间、结束时间、加班时长、加班明细、当前审批状态、审批流程、备注。
 
-入库形态：本单资产目录 [assets/hr-comptime-ledger/](assets/hr-comptime-ledger/) 放两份脱敏副本——`【审批】加班2026.11.01-2026.11.30.desensitized.xlsx`（与原件同构：工作表「加班」、16 列、13 数据行、全部字符串单元格）与 `【审批】加班2026.11.01-2026.11.30.desensitized.csv`（同内容的 CSV，文件名可被 §2.3 `periodLabel` 正则识别，供 CSV 兼容路径验证）。两份保留原件的结构与业务数值：加班时长、开始 / 结束时间、提交 / 完成日期、审批状态、加班类型、加班明细与原件一致，员工间余额关系不变（§5.2 的 37.5h 员工仍是 16.5h + 21h 两笔）。已泛化的字段：账号改为 `E001`–`E008`，与姓名不构成拼音对应；姓名全部换为虚构姓名；部门换为虚构的「示例公司/<职能部>」；审批编号保留「提交日期 + 序号」的 12 位格式但序号重编；审批时间统一为 `09:00:00`；审批流程换为合成文本（审批人A / B / C）；驳回意见换为「信息有误，请修改」；加班事由换为通用描述；审批详情列置空。原件含员工真实姓名 / 账号 / 部门，不入任何仓库。tools 的测试 fixture（utf-8 / BOM / gb18030 / `;` 分隔、缺列、标题行偏移、空文件等变体）由本资产目录的脱敏 xlsx 生成。
+入库形态：本单资产目录 [assets/hr-comptime-ledger/](assets/hr-comptime-ledger/) 放两份脱敏副本——`【审批】加班2026.11.01-2026.11.30.desensitized.xlsx`（与原件同构：工作表「加班」、16 列、13 数据行、全部字符串单元格）与 `【审批】加班2026.11.01-2026.11.30.desensitized.csv`（同内容的 CSV，文件名可被 §2.3 `periodLabel` 正则识别，供 CSV 兼容路径验证）。两份保留原件的结构与业务数值：加班时长、开始 / 结束时间、提交 / 完成日期、审批状态、加班类型、加班明细与原件一致，员工间余额关系不变（§5.2 的 37.5h 员工仍是 16.5h + 21h 两笔）。已泛化的字段：账号改为 `E001`–`E008`，与姓名不构成拼音对应；姓名全部换为虚构姓名；部门换为虚构的「示例公司/<职能部>」；审批编号保留「提交日期 + 序号」的 12 位格式但序号重编；审批时间统一为 `09:00:00`；审批流程换为合成文本（审批人A / B / C）；`审批流程` 按原件逐节点同构（每节点一行，节点数、状态词、日期、时刻与原件一致；审批人显示名换为「审批人A / B / …」；2026-12-04 重写，此前被泛化为单行且无行尾日期时刻），驳回意见换为「信息有误，请修改」；加班事由换为通用描述；审批详情列置空。原件含员工真实姓名 / 账号 / 部门，不入任何仓库。tools 的测试 fixture（utf-8 / BOM / gb18030 / `;` 分隔、缺列、标题行偏移、空文件等变体）由本资产目录的脱敏 xlsx 生成。
 
 ### 1.3 做与不做
 
@@ -260,7 +260,7 @@ class HrAuditListInput(BaseModel):
 5. 数据行：跳过全空记录；字段数 ≠ 表头字段数 → `IMPORT_PARSE_FAILED`，message 给出 `rowNo` 与两侧字段数，整文件拒绝（企微导出不应出现，出现即文件损坏）。
 6. 单元格：全部 `strip`；审批编号去空白后为空 → `APPROVAL_NO_EMPTY`；账号为空 → `ACCOUNT_EMPTY`；时长匹配 `^(\d+(?:\.\d+)?)\s*(小时|h|H)?$`，不匹配或数值超出 `Numeric(6,1)` 范围（> 9999.9）→ `HOURS_UNPARSABLE`，匹配值非 0.5 整数倍或 ≤ 0 → `HOURS_PRECISION`；开始 / 结束时间匹配 `^(\d{4})[/-](\d{1,2})[/-](\d{1,2})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$`，不匹配或不是合法日期时间 → `DATETIME_UNPARSABLE`；`start_at` / `end_at` 按 Asia/Shanghai 解释，`overtime_date = start_at.date()`；状态精确匹配 `已通过 / 已驳回 / 审批中 / 已撤销`，其余 → `STATUS_UNKNOWN`；`加班类型` 去空白后原样保存，不枚举约束。
 7. 软校验：`加班明细` 按 `(\d{4})/(\d{1,2})/(\d{1,2})\s+(\d+(?:\.\d+)?)小时` 求和，≠ 时长 → `warnings` 追加 `{rowNo, detailSum, hours}`，不阻断。
-8. 驳回意见：只对非通过行计算。`审批流程` 按行切分，取最后一个匹配 `^已驳回[|｜](.*)$` 的审批节点行；其捕获组内以行尾固定三段「`已驳回` 日期 时刻」（正则 `已驳回\s+\d{4}[/-]\d{1,2}[/-]\d{1,2}\s+\d{1,2}:\d{2}(?::\d{2})?$`）为界，`opinion` = 界前原文（去首尾空白、保留内部空白与审批人显示名，不做姓名剥离）；界后剥除为空 → null；捕获组内无固定三段时取分隔符后全部（不截断）。单元格无换行（脱敏样本形态）时回退为按空白切分、取最后一个匹配 `^已驳回[|｜](.+)$` 的段。
+8. 驳回意见：只对非通过行计算。`审批流程` 每个审批节点一行，形如 `<状态词>|<文本> <状态词> <月/日> <时刻>`——2026-12-04 以需求方提供的真实导出核对：日期不带年份（如 `11/21`），驳回节点行为 `已驳回|<审批人显示名><意见> 已驳回 <月/日> <时刻>`，审批人与意见之间无分隔。按行切分，取最后一个匹配 `^已驳回[|｜](.*)$` 的审批节点行；其捕获组内以行尾固定三段「`已驳回` 日期 时刻」（正则 `已驳回\s+(?:\d{4}[/-])?\d{1,2}[/-]\d{1,2}\s+\d{1,2}:\d{2}(?::\d{2})?$`，年份可选）为界，`opinion` = 界前原文（去首尾空白、保留内部空白与审批人显示名，不做姓名剥离）；界后剥除为空 → null；捕获组内无固定三段时取分隔符后全部（不截断）。单元格无换行时回退为按空白切分、取最后一个匹配 `^已驳回[|｜](.+)$` 的段——该回退只适用于无行尾日期时刻的单行形态（意见含空格时会被截断），真实导出不走此分支。
 9. `content_hash = sha256("|".join([approval_no, account, start_at.isoformat(), end_at.isoformat(), hours, status_raw, reason, overtime_type]))`。
 
 ### 2.7 预览分类与确认写入（`import_service.py`）
@@ -563,11 +563,11 @@ tools（命令在 `tools.dofe.ai` 根目录执行）：
 | | `test_row_count_mismatch_fails_whole_file` | 字段数不符 → `IMPORT_PARSE_FAILED`，message 含逻辑 `rowNo` 与两侧字段数 |
 | | `test_empty_and_header_only_files` | `IMPORT_EMPTY` |
 | | `test_reject_opinion_extraction` | 半角 `|` 与全角 `｜` 均提取末个 `已驳回` 段；多个驳回段取最后一个；无驳回段 → null |
-| | `test_reject_opinion_multiline_nodes` | 多行审批节点：以行尾「已驳回 日期 时刻」为界、意见内部空白保留、无固定三段不截断、多个驳回节点取最后一个 |
+| | `test_reject_opinion_multiline_nodes` | 多行审批节点：以行尾「已驳回 日期 时刻」为界、意见内部空白保留、无固定三段不截断、多个驳回节点取最后一个；行尾日期为不带年份的「月/日」（真实导出形态）与带年份两种均剥离；意见含空格时完整保留 |
 | `test_expiry.py` | `test_expiry_boundaries` | 11-30→12-31；12-01→03-01；12-05→03-05；01-31→04-30；2027-11-30→2028-02-29；`rule_code` 对应 |
 | `test_employees.py` | 花名 / 真名 / 部门 / 账号解析；sqlite 内存库 upsert | 「花名（真名）」「花名(真名)」取括号内文本，无括号 / 未闭合 / 空括号 → null；部门按 `/` 取末段并保留原文；账号 NFKC + strip；upsert 的建档与更新审计、`last_seen_at` 刷新、无变化不动行 |
 | `test_import_classification.py` | `test_sample_file_yields_eleven_new_two_skipped` | 脱敏样本：`new=11`、`skipped=2`、`newHoursTotal=120.5`、`employees.toCreate=8`、`ruleHits.TRANSITION_2026=11` |
-| | `test_skipped_rows_carry_status_reason_and_opinion` | 两条已驳回 `reason_code="status_rejected"`，`opinion` 为「审批人B信息有误，请修改」 |
+| | `test_skipped_rows_carry_status_reason_and_opinion` | 两条已驳回 `reason_code="status_rejected"`，`opinion` 为「审批人B信息有误，请修改」（样本的驳回节点行带行尾「已驳回 月/日 时刻」，剥离后不含尾部） |
 | | `test_reimport_marks_all_duplicate_and_balance_unchanged` | 二次预览（新 token）`duplicate=11, new=0`；commit 后余额不变 |
 | | `test_reimport_after_status_flip_is_reversed` | 首导后把样本一行改为已驳回再导 → `reversed=1`；commit 后 credit `voided`、`hours_voided=原剩余`（同文件二次导入是重新判定，不是幂等重放） |
 | | `test_reversed_with_usage_keeps_usage_and_flags_conflict` | `conflicts` 含该 credit；usage 保留；allocation `orphaned=true` |
