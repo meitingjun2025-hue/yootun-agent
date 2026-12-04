@@ -1,7 +1,7 @@
 /**
- * 导入页上传拖放区（hr-comptime-ledger 实施单 §1.4 自创组件）：一次一个 CSV
- * 的点击 / 拖放选择 + 已选文件元信息行。交互与呈现归本组件，选择结果的校验
- * 与发送归 ImportPage / flows（{@linkcode ImportPick} 上抛）；hover / dragover /
+ * 导入页上传拖放区（hr-comptime-ledger 实施单 §1.4 自创组件）：一次一个
+ * xlsx / CSV 的点击 / 拖放选择 + 已选文件元信息行。交互与呈现归本组件，选择
+ * 结果的校验与发送归 ImportPage / flows（{@linkcode ImportPick} 上抛）；hover / dragover /
  * disabled / busy / error 状态经 data 属性呈现（dashed 描边，主题 token）。
  * 扩展名徽标由文件名数据推导，不落字面量；文件读取走 FileReader base64，
  * 读取失败收敛为 `unreadable` 结果（引导重选，与服务端格式拒绝同一词典文案）。
@@ -30,7 +30,7 @@ export interface DropzoneProps {
   sizeBytes: number | null
   /** 已选文件的数据行数（预览 counts.total；null = 预览未就绪不展示）。 */
   rowsCount: number | null
-  /** 已选文件第二行元信息（提交周期 / 加班日期范围 / 编码 / 表头行，预览成功后由页面组装）。 */
+  /** 已选文件第二行元信息（提交周期 / 加班日期范围 / 格式 / 表头行，预览成功后由页面组装）。 */
   metaLine: ReactNode | null
   onPick: (result: ImportPick) => void
 }
@@ -38,8 +38,11 @@ export interface DropzoneProps {
 /** data URL 的 base64 前缀（`data:` 类型段 + `;base64,`，正则一并吃掉）。 */
 const DATA_URL_PREFIX = /^data:[^,]*,/u
 
+/** 文件选择器接受的格式（发前校验在 flows 的 checkImportFile，accept 只是引导）。 */
+const ACCEPT = '.csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+
 /**
- * Render the drop zone for one CSV file.
+ * Render the drop zone for one xlsx or CSV file.
  * @param props.t - page translate function.
  * @param props.busy - preview request in flight.
  * @param props.disabled - upper-layer lock.
@@ -104,7 +107,7 @@ export function Dropzone(props: DropzoneProps): ReactNode {
       <input
         className={css.dropInput}
         type='file'
-        accept='.csv,text/csv'
+        accept={ACCEPT}
         disabled={locked}
         onChange={handleChange}
         aria-label={t('import.drop.empty')}

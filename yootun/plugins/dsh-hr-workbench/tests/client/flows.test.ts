@@ -12,7 +12,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HostActionError } from '@yootun/dsh-client-ui-kit/src/host-action.ts'
 import {
-  commitImport, fetchAudit, fetchLedger, fetchSummary, fetchUsage, listBatches, listEmployees,
+  checkImportFile, commitImport, fetchAudit, fetchLedger, fetchSummary, fetchUsage, listBatches, listEmployees,
   previewImport, registerUsage, registerUsageDryRun, revokeUsage, runExport,
 } from '../../src/client/flows.ts'
 
@@ -255,5 +255,24 @@ describe('响应无 data 键（契约）', () => {
     expect(preview.skippedRows).toEqual([])
     expect(preview.anomalyRows).toEqual([])
     expect(preview.warnings).toEqual([])
+  })
+})
+
+describe('checkImportFile 发前校验（扩展名大小写不敏感 .xlsx / .csv，§2.6 同口径）', () => {
+  it.each([
+    ['加班2026.11.01-2026.11.30.xlsx'],
+    ['加班2026.11.01-2026.11.30.XLSX'],
+    ['加班2026.11.01-2026.11.30.csv'],
+    ['加班2026.11.01-2026.11.30.CSV'],
+  ])('%s 放行', fileName => {
+    expect(checkImportFile(fileName, 6891)).toEqual({ kind: 'ok' })
+  })
+
+  it.each([
+    ['加班2026.11.01-2026.11.30.xls'],
+    ['导出记录.txt'],
+    ['无扩展名'],
+  ])('%s 拒绝 IMPORT_FILE_UNSUPPORTED', fileName => {
+    expect(checkImportFile(fileName, 6891)).toEqual({ kind: 'rejected', code: 'IMPORT_FILE_UNSUPPORTED' })
   })
 })

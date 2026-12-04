@@ -1,7 +1,7 @@
 /**
  * 加班导入页测试（hr-comptime-ledger 实施单 §5.1；jsdom，整页底盘同
  * workbench-page.test.tsx，hostAction 以 vi.mock 替换）：六计数 KPI、跳过明细
- * 含审批意见与状态标签、上传非 CSV 的发前拒绝、确认 busy 与成功通知、错误
+ * 含审批意见与状态标签、上传 .xls 的发前拒绝与 .xlsx 放行、确认 busy 与成功通知、错误
  * detail 展示（词典文案为主 / 服务端说明为辅）、导入记录空态 / 错误态与表格
  * 行、确认失败的就地呈现；三卡描述行、截断提示、行级异常原因文案与未登记
  * 码回退、文件行数与周期识别注记（第八批修订键）。载荷按实施单 §2.4 出参
@@ -106,10 +106,14 @@ function mockImportChain(overrides: { preview?: unknown; commit?: unknown; batch
 }
 
 /** 触发 Dropzone 的文件选择（jsdom 经 fireEvent.change 赋 files）；等待落定文本。 */
-async function pickFile(fileName = '加班2026.11.01-2026.11.30.csv', settle?: string): Promise<void> {
+async function pickFile(
+  fileName = '加班2026.11.01-2026.11.30.csv',
+  settle?: string,
+  mimeType = 'text/csv',
+): Promise<void> {
   const input = document.querySelector('input[type="file"]')
   if (input === null) throw new Error('file input 未渲染')
-  const file = new File(['审批编号,申请人\n'], fileName, { type: 'text/csv' })
+  const file = new File(['审批编号,申请人\n'], fileName, { type: mimeType })
   Object.defineProperty(file, 'size', { value: 6891 })
   fireEvent.change(input, { target: { files: [file] } })
   await screen.findByText(settle ?? t('import.step.preview'))
@@ -135,16 +139,31 @@ describe('加班导入页（单元 6a，实施单 §5.1）', () => {
     expect(screen.queryByText(en['import.step.commit'])).toBeNull()
   })
 
-  it('上传非 CSV 被前端拒绝：词典格式文案就地呈现，且未发起 import.preview', async () => {
+  it('上传 .xls 被前端拒绝：词典格式文案就地呈现，且未发起 import.preview', async () => {
     mockImportChain()
     render(<WorkbenchPage {...props} />)
     await screen.findByText(en['import.batches.empty'])
     const input = document.querySelector('input[type="file"]')
     if (input === null) throw new Error('file input 未渲染')
-    const file = new File(['fake'], '加班2026.11.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+    const file = new File(['fake'], '加班2026.11.xls', { type: 'application/vnd.ms-excel' })
     fireEvent.change(input, { target: { files: [file] } })
     expect(await screen.findByText(en['error.IMPORT_FILE_UNSUPPORTED'])).not.toBeNull()
     expect(apiMock.hostAction.mock.calls.filter(([action]) => action === 'import.preview').length).toBe(0)
+  })
+
+  it('上传 .xlsx 放行：import.preview 请求体 fileName 为该文件名，页面出现预览与 XLSX 徽标', async () => {
+    mockImportChain()
+    render(<WorkbenchPage {...props} />)
+    await screen.findByText(en['import.batches.empty'])
+    const fileName = '【审批】加班2026.11.01-2026.11.30.xlsx'
+    await pickFile(fileName, undefined, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    expect(apiMock.hostAction.mock.calls.filter(([action]) => action === 'import.preview').length).toBe(1)
+    const previewCall = apiMock.hostAction.mock.calls.find(([action]) => action === 'import.preview')
+    expect(previewCall?.[1]?.fileName).toBe(fileName)
+    // 预览结果呈现（六计数之一）+ 文件行的扩展名徽标由文件名推导为 XLSX。
+    expect(kpiValue(en['import.kpi.new'])).toBe('11')
+    expect(screen.getByText('XLSX')).not.toBeNull()
+    expect(screen.getByText(fileName)).not.toBeNull()
   })
 
   it('预览六计数、跳过明细含审批意见与状态标签、元信息行与规则行', async () => {

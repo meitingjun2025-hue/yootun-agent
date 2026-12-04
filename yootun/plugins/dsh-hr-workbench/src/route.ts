@@ -15,7 +15,7 @@
  * `previewToken`，键由 Host 自 token 派生（浏览器传 idempotencyKey 属未知字段
  * 拒绝）；`usage.register` / `usage.revoke` 的 `idempotencyKey` 由浏览器生成
  * 并持有（网络重试复用同一个），schema 只做类型与长度校验，模板校验在
- * handler 层。体上限 32MiB：`import.preview` 携带 CSV 的 base64（解码后
+ * handler 层。体上限 32MiB：`import.preview` 携带导入文件（xlsx / CSV）的 base64（解码后
  * ≤16MB，base64 后约 21MB，含 JSON 开销留有余量）。
  * @module
  */
@@ -25,7 +25,7 @@ import { isStableCode, safeCode, HrError, type StableErrorCode } from './errors.
 /** 路由固定路径。 */
 export const ROUTE_PATH = '/api/desktop/yootun/hr-workbench'
 
-/** JSON 请求体上限（bytes；32MiB——import.preview 的 base64 CSV 是最大载荷）。 */
+/** JSON 请求体上限（bytes；32MiB——import.preview 的 base64 文件（xlsx / CSV）是最大载荷）。 */
 export const MAX_BODY_BYTES = 32 * 1024 * 1024
 
 /** 16MB 解码上限对应的最大 base64 字符数（4 * ceil(16777216 / 3)）。 */

@@ -3,8 +3,8 @@
  * schema 投影的薄编排。三步强顺序由 ImportPage 的 reducer + 组件编排承担
  * （§1.4「ImportPage 内 reducer，不抽象」），本模块不持有状态：预览与确认各
  * 一个调用、导入记录一个分页调用；`import.preview` 发起前的前端校验（扩展名
- * 大小写不敏感 `.csv` 与 16MB 文件体上限）也在此（错误码复用服务端稳定码，
- * 词典文案同一出处）。hostAction 返回 kit 响应信封（`status` 在顶层，业务
+ * 大小写不敏感 `.xlsx` / `.csv` 与 16MB 文件体上限）也在此（错误码复用服务端
+ * 稳定码，词典文案同一出处）。hostAction 返回 kit 响应信封（`status` 在顶层，业务
  * 载荷在 `data` 键下），本模块先经 {@linkcode payloadOf} 解包再把载荷交给
  * schema 读取器。失败以 {@linkcode HostActionError} 抛出（`code` 稳定、
  * `detail` 受控说明），页面就地呈现。
@@ -30,14 +30,15 @@ export type ImportFileCheck =
   | { kind: 'rejected'; code: 'IMPORT_FILE_UNSUPPORTED' | 'PAYLOAD_TOO_LARGE' }
 
 /**
- * `import.preview` 发前校验：扩展名必须为 `.csv`（大小写不敏感，§2.6 步骤 1
- * 同口径），文件体不得超过 {@linkcode MAX_IMPORT_FILE_BYTES}。
+ * `import.preview` 发前校验：扩展名必须为 `.xlsx` 或 `.csv`（大小写不敏感，
+ * §2.6 步骤 1 同口径），文件体不得超过 {@linkcode MAX_IMPORT_FILE_BYTES}。
  * @param fileName - 浏览器提供的文件名。
  * @param sizeBytes - 文件字节数。
  * @returns ok 或拒绝码（词典 `error.*` 同码文案）。
  */
 export function checkImportFile(fileName: string, sizeBytes: number): ImportFileCheck {
-  if (!fileName.toLowerCase().endsWith('.csv')) return { kind: 'rejected', code: 'IMPORT_FILE_UNSUPPORTED' }
+  const lowerName = fileName.toLowerCase()
+  if (!lowerName.endsWith('.csv') && !lowerName.endsWith('.xlsx')) return { kind: 'rejected', code: 'IMPORT_FILE_UNSUPPORTED' }
   if (!Number.isFinite(sizeBytes) || sizeBytes < 0 || sizeBytes > MAX_IMPORT_FILE_BYTES) {
     return { kind: 'rejected', code: 'PAYLOAD_TOO_LARGE' }
   }
