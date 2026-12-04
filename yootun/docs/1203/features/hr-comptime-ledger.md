@@ -431,6 +431,8 @@ tools 契约文档对齐：`docs/1116/yootun-mcp.md` §Workbench 工具清单（
 | `tests/yootun/test_provider_isolation.py` 第 74 行 | `toolCount == 164` | 176 |
 | `tests/yootun/test_catalog_face.py` 第 79 行 | `payload["total"] == 164` | 176 |
 | `tests/yootun/test_catalog_face.py` 第 124 行 | `payload["toolCount"] == 164` | 176 |
+| `tests/yootun/test_catalog_face.py` 第 135 行 | `all_search["total"] == 164` | 176 |
+| `tests/yootun/test_catalog_face.py` 第 152 行 | `by_domain["total"] == 121`（入参 `domain=yootun-workbench`） | 133 |
 | `tests/yootun/test_schema_parity.py` | 逐项比较 Workbench 与源能力 | HR 12 工具无源能力：按该测试既有方式登记为「无源」排除，断言其不在源映射中 |
 | `tests/yootun/test_workbench_coverage.py` | `cases` 矩阵 | 追加 12 工具空库用例（读工具稳定成功、写工具 `confirm=false` → `CONFIRMATION_REQUIRED`、审计 domain=`yootun-workbench`） |
 | `tests/yootun/test_dev_baseline_parity.py` | legacy 基线 | 不改（本单不触碰 legacy 五域） |
