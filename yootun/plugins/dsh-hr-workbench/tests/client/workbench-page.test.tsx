@@ -16,15 +16,17 @@ import { en, zh, type HrLocaleKey } from '../../src/client/locales.ts'
 
 const apiMock = vi.hoisted(() => ({ hostAction: vi.fn() }))
 
-vi.mock('../../src/client/api.ts', () => apiMock)
+vi.mock('../../src/client/api.ts', () => ({
+  hostAction: async (action: string, args?: Record<string, unknown>) => ({ status: 'ready', data: await apiMock.hostAction(action, args) }),
+}))
 
 /** 台账三类请求的空数据形态（挂载即拉三类；逐用例按需覆盖）。 */
 function ledgerEmptyPayloads(): Record<string, unknown> {
   return {
-    'summary.list': { status: 'ready', items: [], kpi: { availableHours: 0, expiring30dHours: 0, expiredUnusedHours: 0, monthNewHours: 0, monthNewCredits: 0, registeredHours: 0, registeredCount: 0, revokedCount: 0 }, asOf: '2026-12-04', expiryRules: { transitionCutoff: '2026-11-30', transitionFixedDate: '2026-12-31', rollingMonths: 3, expiringWindowDays: 30 } },
-    'ledger.list': { status: 'ready', items: [], total: 0, page: 1, pageSize: 50, asOf: '2026-12-04' },
-    'usage.list': { status: 'ready', items: [], total: 0, page: 1, pageSize: 50 },
-    'employee.list': { status: 'ready', items: [] },
+    'summary.list': { items: [], kpi: { availableHours: 0, expiring30dHours: 0, expiredUnusedHours: 0, monthNewHours: 0, monthNewCredits: 0, registeredHours: 0, registeredCount: 0, revokedCount: 0 }, asOf: '2026-12-04', expiryRules: { transitionCutoff: '2026-11-30', transitionFixedDate: '2026-12-31', rollingMonths: 3, expiringWindowDays: 30 } },
+    'ledger.list': { items: [], total: 0, page: 1, pageSize: 50, asOf: '2026-12-04' },
+    'usage.list': { items: [], total: 0, page: 1, pageSize: 50 },
+    'employee.list': { items: [] },
   }
 }
 
@@ -35,7 +37,7 @@ beforeEach(() => {
   const ledgerEmpty = ledgerEmptyPayloads()
   apiMock.hostAction.mockImplementation(async (action: string) => {
     if (action in ledgerEmpty) return ledgerEmpty[action]
-    return { status: 'ready', items: [], total: 0, page: 1, pageSize: 20 }
+    return { items: [], total: 0, page: 1, pageSize: 20 }
   })
 })
 
@@ -143,7 +145,7 @@ describe('header 刷新与状态行（实施单 §1.5 头部；词典 header.sta
     committedAt: '2026-12-04T02:20:00Z',
   })
 
-  const batchesPage = (items: unknown[]): Record<string, unknown> => ({ status: 'ready', items, total: items.length, page: 1, pageSize: 20 })
+  const batchesPage = (items: unknown[]): Record<string, unknown> => ({ items, total: items.length, page: 1, pageSize: 20 })
 
   it('既无批次也未刷新过时不渲染状态行', async () => {
     render(<WorkbenchPage {...props} />)
@@ -226,9 +228,9 @@ describe('台账页签的 header 动作（6b：导出菜单 / 登记入口 / 三
     const downloads = stubDownloads(createObjectURL, revokeObjectURL)
     apiMock.hostAction.mockImplementation(async (action: string) => {
       if (action === 'export') {
-        return { status: 'ready', fileName: '调休余额表_2026-12-04.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', blobBase64: btoa('PK'), rowCount: 8 }
+        return { fileName: '调休余额表_2026-12-04.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', blobBase64: btoa('PK'), rowCount: 8 }
       }
-      return ledgerEmptyPayloads()[action] ?? { status: 'ready', items: [], total: 0, page: 1, pageSize: 20 }
+      return ledgerEmptyPayloads()[action] ?? { items: [], total: 0, page: 1, pageSize: 20 }
     })
     await openLedger()
     fireEvent.click(screen.getByRole('button', { name: t('action.export') }))
@@ -249,7 +251,7 @@ describe('台账页签的 header 动作（6b：导出菜单 / 登记入口 / 三
     const downloads = stubDownloads(createObjectURL, vi.fn())
     apiMock.hostAction.mockImplementation(async (action: string) => {
       if (action === 'export') throw new HostActionError('EXPORT_TOO_LARGE', '行数 6200 超过上限 5000')
-      return ledgerEmptyPayloads()[action] ?? { status: 'ready', items: [], total: 0, page: 1, pageSize: 20 }
+      return ledgerEmptyPayloads()[action] ?? { items: [], total: 0, page: 1, pageSize: 20 }
     })
     await openLedger()
     fireEvent.click(screen.getByRole('button', { name: t('action.export') }))

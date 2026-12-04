@@ -4,11 +4,13 @@
  * （§1.4「ImportPage 内 reducer，不抽象」），本模块不持有状态：预览与确认各
  * 一个调用、导入记录一个分页调用；`import.preview` 发起前的前端校验（扩展名
  * 大小写不敏感 `.csv` 与 16MB 文件体上限）也在此（错误码复用服务端稳定码，
- * 词典文案同一出处）。失败以 {@linkcode HostActionError} 抛出（`code` 稳定、
+ * 词典文案同一出处）。hostAction 返回 kit 响应信封（`status` 在顶层，业务
+ * 载荷在 `data` 键下），本模块先经 {@linkcode payloadOf} 解包再把载荷交给
+ * schema 读取器。失败以 {@linkcode HostActionError} 抛出（`code` 稳定、
  * `detail` 受控说明），页面就地呈现。
  * @module
  */
-import { hostAction } from './api.ts'
+import { hostAction, type HostResponse } from './api.ts'
 import type { HostActionError } from '@yootun/dsh-client-ui-kit'
 import {
   importPreviewDataOf, readAuditData, readBatchesPage, readEmployeeRows, readExportData,
@@ -42,6 +44,19 @@ export function checkImportFile(fileName: string, sizeBytes: number): ImportFile
   return { kind: 'ok' }
 }
 
+/**
+ * kit 响应信封 → 载荷 Record：hostAction 返回 kit 的 `HostResponse` 信封，
+ * 业务载荷在 `data` 键下，而 schema 读取器按载荷字段在顶层读取，先在此解包。
+ * `data` 缺失或非对象时落空对象，由读取器按既有「缺失为 null / 空集合」口径
+ * 收敛，不抛错。
+ * @param response - hostAction 返回的信封。
+ * @returns the payload record.
+ */
+function payloadOf(response: HostResponse): Record<string, unknown> {
+  const data: unknown = response.data
+  return data !== null && typeof data === 'object' && !Array.isArray(data) ? data as Record<string, unknown> : {}
+}
+
 /** HostActionError 的落态（code + 可选受控说明）。 */
 export interface FlowFailure {
   code: string
@@ -72,7 +87,7 @@ export function failureOf(error: unknown): FlowFailure {
 export async function previewImport(file: ImportFileInput): Promise<ImportPreviewData> {
   const payload: Record<string, unknown> = { fileBase64: file.fileBase64, fileName: file.fileName }
   if (file.periodLabel !== null) payload.periodLabel = file.periodLabel
-  return importPreviewDataOf(await hostAction('import.preview', payload))
+  return importPreviewDataOf(payloadOf(await hostAction('import.preview', payload)))
 }
 
 /**
@@ -82,7 +97,7 @@ export async function previewImport(file: ImportFileInput): Promise<ImportPrevie
  * @throws {HostActionError} 稳定 reason + 受控说明。
  */
 export async function commitImport(previewToken: string): Promise<ImportCommitData> {
-  return readImportCommit(await hostAction('import.commit', { previewToken }))
+  return readImportCommit(payloadOf(await hostAction('import.commit', { previewToken })))
 }
 
 /**
@@ -92,7 +107,7 @@ export async function commitImport(previewToken: string): Promise<ImportCommitDa
  * @throws {HostActionError} 稳定 reason。
  */
 export async function listBatches(page: number): Promise<BatchesPage> {
-  return readBatchesPage(await hostAction('import.batches.list', { page, pageSize: 20 }))
+  return readBatchesPage(payloadOf(await hostAction('import.batches.list', { page, pageSize: 20 })))
 }
 
 // ---- 台账页（单元 6b）----
@@ -104,7 +119,7 @@ export async function listBatches(page: number): Promise<BatchesPage> {
  * @throws {HostActionError} 稳定 reason。
  */
 export async function listEmployees(search: string | null): Promise<EmployeeRow[]> {
-  return readEmployeeRows(await hostAction('employee.list', search === null ? {} : { search }))
+  return readEmployeeRows(payloadOf(await hostAction('employee.list', search === null ? {} : { search })))
 }
 
 /** summary.list 请求参数（workbench-ui summaryQuery 投影的输出）。 */
@@ -117,7 +132,7 @@ export interface SummaryQueryArgs { search?: string; sortBy: SummarySortBy; sort
  * @throws {HostActionError} 稳定 reason。
  */
 export async function fetchSummary(query: SummaryQueryArgs): Promise<SummaryData> {
-  return readSummaryData(await hostAction('summary.list', { ...query }))
+  return readSummaryData(payloadOf(await hostAction('summary.list', { ...query })))
 }
 
 /** ledger.list 请求参数（workbench-ui ledgerQuery 投影的输出；page 1 起）。 */
@@ -139,7 +154,7 @@ export const LEDGER_PAGE_SIZE = 50
  * @throws {HostActionError} 稳定 reason。
  */
 export async function fetchLedger(query: LedgerQueryArgs): Promise<LedgerData> {
-  return readLedgerData(await hostAction('ledger.list', { ...query, pageSize: LEDGER_PAGE_SIZE }))
+  return readLedgerData(payloadOf(await hostAction('ledger.list', { ...query, pageSize: LEDGER_PAGE_SIZE })))
 }
 
 /** usage.list 请求参数（workbench-ui usageQuery 投影的输出）。 */
@@ -155,7 +170,7 @@ export const USAGE_PAGE_SIZE = 50
  * @throws {HostActionError} 稳定 reason。
  */
 export async function fetchUsage(query: UsageQueryArgs): Promise<UsageData> {
-  return readUsageData(await hostAction('usage.list', { ...query, pageSize: USAGE_PAGE_SIZE }))
+  return readUsageData(payloadOf(await hostAction('usage.list', { ...query, pageSize: USAGE_PAGE_SIZE })))
 }
 
 /** 登记表单的服务端载荷（dryRun 与正式提交共用；hours 为校验后的数值）。 */
@@ -177,7 +192,7 @@ export interface RegisterUsageInput {
 export async function registerUsageDryRun(input: RegisterUsageInput): Promise<RegisterResultData> {
   const payload: Record<string, unknown> = { employeeId: input.employeeId, usageDate: input.usageDate, hours: input.hours, dryRun: true }
   if (input.note !== null) payload.note = input.note
-  return readRegisterResult(await hostAction('usage.register', payload))
+  return readRegisterResult(payloadOf(await hostAction('usage.register', payload)))
 }
 
 /**
@@ -191,7 +206,7 @@ export async function registerUsageDryRun(input: RegisterUsageInput): Promise<Re
 export async function registerUsage(input: RegisterUsageInput, idempotencyKey: string): Promise<RegisterResultData> {
   const payload: Record<string, unknown> = { employeeId: input.employeeId, usageDate: input.usageDate, hours: input.hours, idempotencyKey }
   if (input.note !== null) payload.note = input.note
-  return readRegisterResult(await hostAction('usage.register', payload))
+  return readRegisterResult(payloadOf(await hostAction('usage.register', payload)))
 }
 
 /**
@@ -204,7 +219,7 @@ export async function registerUsage(input: RegisterUsageInput, idempotencyKey: s
  * @throws {HostActionError} 稳定 reason。
  */
 export async function revokeUsage(usageId: string, reason: string, idempotencyKey: string): Promise<RevokeResultData> {
-  return readRevokeResult(await hostAction('usage.revoke', { usageId, reason, idempotencyKey }))
+  return readRevokeResult(payloadOf(await hostAction('usage.revoke', { usageId, reason, idempotencyKey })))
 }
 
 /** export 请求参数（§2.12：余额表只带 search，台账带 search / 状态 / 到期区间）。 */
@@ -223,7 +238,7 @@ export interface ExportArgs {
  * @throws {HostActionError} 稳定 reason。
  */
 export async function runExport(args: ExportArgs): Promise<ExportData> {
-  return readExportData(await hostAction('export', { ...args }))
+  return readExportData(payloadOf(await hostAction('export', { ...args })))
 }
 
 /**
@@ -258,5 +273,5 @@ export const AUDIT_PAGE_SIZE = 20
  * @throws {HostActionError} 稳定 reason。
  */
 export async function fetchAudit(page: number): Promise<AuditData> {
-  return readAuditData(await hostAction('audit.list', { page, pageSize: AUDIT_PAGE_SIZE }))
+  return readAuditData(payloadOf(await hostAction('audit.list', { page, pageSize: AUDIT_PAGE_SIZE })))
 }

@@ -15,7 +15,9 @@ import { en } from '../../src/client/locales.ts'
 
 const apiMock = vi.hoisted(() => ({ hostAction: vi.fn() }))
 
-vi.mock('../../src/client/api.ts', () => apiMock)
+vi.mock('../../src/client/api.ts', () => ({
+  hostAction: async (action: string, args?: Record<string, unknown>) => ({ status: 'ready', data: await apiMock.hostAction(action, args) }),
+}))
 
 afterEach(() => {
   cleanup()
@@ -58,15 +60,14 @@ const usageRow = (overrides: Record<string, unknown> = {}): Record<string, unkno
 /** 台账底盘 + 指定使用记录行；revoke 逐用例覆盖。 */
 function mockChain(overrides: { usage?: unknown[]; revoke?: () => Promise<Record<string, unknown>> | Record<string, unknown> } = {}): void {
   const base: Record<string, unknown> = {
-    'summary.list': { status: 'ready', items: [], kpi: { availableHours: 33.5, expiring30dHours: 33.5, expiredUnusedHours: 0, monthNewHours: 0, monthNewCredits: 0, registeredHours: 4, registeredCount: 1, revokedCount: 0 }, asOf: '2026-12-04', expiryRules: { transitionCutoff: '2026-11-30', transitionFixedDate: '2026-12-31', rollingMonths: 3, expiringWindowDays: 30 } },
-    'ledger.list': { status: 'ready', items: [], total: 0, page: 1, pageSize: 50, asOf: '2026-12-04' },
+    'summary.list': { items: [], kpi: { availableHours: 33.5, expiring30dHours: 33.5, expiredUnusedHours: 0, monthNewHours: 0, monthNewCredits: 0, registeredHours: 4, registeredCount: 1, revokedCount: 0 }, asOf: '2026-12-04', expiryRules: { transitionCutoff: '2026-11-30', transitionFixedDate: '2026-12-31', rollingMonths: 3, expiringWindowDays: 30 } },
+    'ledger.list': { items: [], total: 0, page: 1, pageSize: 50, asOf: '2026-12-04' },
   }
   apiMock.hostAction.mockImplementation(async (action: string) => {
     if (action === 'usage.list') return usagePayload(overrides.usage ?? [usageRow()])
     if (action === 'usage.revoke') {
       if (overrides.revoke === undefined) {
         return {
-          status: 'ready',
           usageId: 'u1',
           restored: [{ creditId: 'c1', approvalNo: '202611020113', hours: 4, remainingAfter: 16.5, skipped: false, reason: null }],
           balanceAfter: 37.5,
@@ -81,7 +82,7 @@ function mockChain(overrides: { usage?: unknown[]; revoke?: () => Promise<Record
 }
 
 const usagePayload = (items: unknown[], overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
-  status: 'ready', items, total: items.length, page: 1, pageSize: 50, ...overrides,
+  items, total: items.length, page: 1, pageSize: 50, ...overrides,
 })
 
 /** 打开台账页签 → 等使用记录行 → 点行内「撤销」。 */
@@ -143,7 +144,6 @@ describe('撤销弹窗（单元 6b，实施单 §5.1 / §2.2）', () => {
       revokeCalls += 1
       if (revokeCalls <= 2) throw new HostActionError('CONCURRENT_MODIFICATION')
       return {
-        status: 'ready',
         usageId: 'u1',
         restored: [{ creditId: 'c1', approvalNo: '202611020113', hours: 4, remainingAfter: 16.5, skipped: false, reason: null }],
         balanceAfter: 37.5,
@@ -197,8 +197,8 @@ describe('撤销弹窗（单元 6b，实施单 §5.1 / §2.2）', () => {
     // 已撤销行：状态标签 outline「Revoked」、行内无撤销按钮。
     apiMock.hostAction.mockImplementation(async (action: string) => {
       if (action === 'usage.list') return usagePayload([usageRow({ status: 'revoked', revokedAt: '2026-12-04T03:00:00Z' })])
-      if (action === 'summary.list') return { status: 'ready', items: [], kpi: { availableHours: 37.5, expiring30dHours: 37.5, expiredUnusedHours: 0, monthNewHours: 0, monthNewCredits: 0, registeredHours: 0, registeredCount: 0, revokedCount: 1 }, asOf: '2026-12-04', expiryRules: { transitionCutoff: '2026-11-30', transitionFixedDate: '2026-12-31', rollingMonths: 3, expiringWindowDays: 30 } }
-      if (action === 'ledger.list') return { status: 'ready', items: [], total: 0, page: 1, pageSize: 50, asOf: '2026-12-04' }
+      if (action === 'summary.list') return { items: [], kpi: { availableHours: 37.5, expiring30dHours: 37.5, expiredUnusedHours: 0, monthNewHours: 0, monthNewCredits: 0, registeredHours: 0, registeredCount: 0, revokedCount: 1 }, asOf: '2026-12-04', expiryRules: { transitionCutoff: '2026-11-30', transitionFixedDate: '2026-12-31', rollingMonths: 3, expiringWindowDays: 30 } }
+      if (action === 'ledger.list') return { items: [], total: 0, page: 1, pageSize: 50, asOf: '2026-12-04' }
       throw new Error(`unexpected action ${action}`)
     })
     fireEvent.change(screen.getByPlaceholderText(en['filter.search']), { target: { value: '周' } })

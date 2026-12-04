@@ -15,7 +15,9 @@ import { en } from '../../src/client/locales.ts'
 
 const apiMock = vi.hoisted(() => ({ hostAction: vi.fn() }))
 
-vi.mock('../../src/client/api.ts', () => apiMock)
+vi.mock('../../src/client/api.ts', () => ({
+  hostAction: async (action: string, args?: Record<string, unknown>) => ({ status: 'ready', data: await apiMock.hostAction(action, args) }),
+}))
 
 afterEach(() => {
   cleanup()
@@ -57,15 +59,15 @@ const usageRow = (overrides: Record<string, unknown> = {}): Record<string, unkno
 })
 
 const usagePayload = (items: unknown[], overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
-  status: 'ready', items, total: items.length, page: 1, pageSize: 50, ...overrides,
+  items, total: items.length, page: 1, pageSize: 50, ...overrides,
 })
 
 /** mock 台账三类；usage 可覆盖。 */
 function mockChain(usage: unknown[] = [usageRow()], usageOverrides: Record<string, unknown> = {}): void {
   apiMock.hostAction.mockImplementation(async (action: string) => {
     if (action === 'usage.list') return usagePayload(usage, usageOverrides)
-    if (action === 'summary.list') return { status: 'ready', items: [], kpi: { availableHours: 0, expiring30dHours: 0, expiredUnusedHours: 0, monthNewHours: 0, monthNewCredits: 0, registeredHours: 4, registeredCount: 1, revokedCount: 0 }, asOf: '2026-12-04', expiryRules: { transitionCutoff: '2026-11-30', transitionFixedDate: '2026-12-31', rollingMonths: 3, expiringWindowDays: 30 } }
-    if (action === 'ledger.list') return { status: 'ready', items: [], total: 0, page: 1, pageSize: 50, asOf: '2026-12-04' }
+    if (action === 'summary.list') return { items: [], kpi: { availableHours: 0, expiring30dHours: 0, expiredUnusedHours: 0, monthNewHours: 0, monthNewCredits: 0, registeredHours: 4, registeredCount: 1, revokedCount: 0 }, asOf: '2026-12-04', expiryRules: { transitionCutoff: '2026-11-30', transitionFixedDate: '2026-12-31', rollingMonths: 3, expiringWindowDays: 30 } }
+    if (action === 'ledger.list') return { items: [], total: 0, page: 1, pageSize: 50, asOf: '2026-12-04' }
     throw new Error(`unexpected action ${action}`)
   })
 }
@@ -124,10 +126,10 @@ describe('使用记录卡（单元 6b，实施单 §5.1）', () => {
     expect(table.textContent).toContain('—')
     // 撤销成功 → reloadAll → 行 status=revoked（mock 翻转）。
     apiMock.hostAction.mockImplementation(async (action: string) => {
-      if (action === 'usage.revoke') return { status: 'ready', usageId: 'u1', restored: [], balanceAfter: 37.5, idempotentReplay: false }
+      if (action === 'usage.revoke') return { usageId: 'u1', restored: [], balanceAfter: 37.5, idempotentReplay: false }
       if (action === 'usage.list') return usagePayload([usageRow({ status: 'revoked', revokedAt: '2026-12-04T03:00:00Z' })])
-      if (action === 'summary.list') return { status: 'ready', items: [], kpi: { availableHours: 0, expiring30dHours: 0, expiredUnusedHours: 0, monthNewHours: 0, monthNewCredits: 0, registeredHours: 0, registeredCount: 0, revokedCount: 1 }, asOf: '2026-12-04', expiryRules: { transitionCutoff: '2026-11-30', transitionFixedDate: '2026-12-31', rollingMonths: 3, expiringWindowDays: 30 } }
-      if (action === 'ledger.list') return { status: 'ready', items: [], total: 0, page: 1, pageSize: 50, asOf: '2026-12-04' }
+      if (action === 'summary.list') return { items: [], kpi: { availableHours: 0, expiring30dHours: 0, expiredUnusedHours: 0, monthNewHours: 0, monthNewCredits: 0, registeredHours: 0, registeredCount: 0, revokedCount: 1 }, asOf: '2026-12-04', expiryRules: { transitionCutoff: '2026-11-30', transitionFixedDate: '2026-12-31', rollingMonths: 3, expiringWindowDays: 30 } }
+      if (action === 'ledger.list') return { items: [], total: 0, page: 1, pageSize: 50, asOf: '2026-12-04' }
       throw new Error(`unexpected action ${action}`)
     })
     fireEvent.click(screen.getByRole('button', { name: en['action.revoke'] }))

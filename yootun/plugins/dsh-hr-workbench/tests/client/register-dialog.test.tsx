@@ -17,7 +17,9 @@ import { en } from '../../src/client/locales.ts'
 
 const apiMock = vi.hoisted(() => ({ hostAction: vi.fn() }))
 
-vi.mock('../../src/client/api.ts', () => apiMock)
+vi.mock('../../src/client/api.ts', () => ({
+  hostAction: async (action: string, args?: Record<string, unknown>) => ({ status: 'ready', data: await apiMock.hostAction(action, args) }),
+}))
 
 afterEach(() => {
   cleanup()
@@ -45,7 +47,6 @@ const props: WorkbenchPageProps = { t, locale }
 
 /** 员工目录（周明 · E004 · 市场部，可用 37.5h）。 */
 const employeesPayload = (): Record<string, unknown> => ({
-  status: 'ready',
   items: [
     { employeeId: 'e4', account: 'E004', displayName: '周明', realName: null, department: '市场部', availableHours: 37.5 },
     { employeeId: 'e2', account: 'E002', displayName: '李强', realName: null, department: '客户服务部', availableHours: 19 },
@@ -54,7 +55,6 @@ const employeesPayload = (): Record<string, unknown> => ({
 
 /** dryRun / 提交的登记结果（§2.4 usage_register 出参，含第十批的加班日）。 */
 const registerPayload = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
-  status: 'ready',
   usageId: 'u-new',
   dryRun: true,
   allocations: [
@@ -68,9 +68,9 @@ const registerPayload = (overrides: Record<string, unknown> = {}): Record<string
 /** 台账三类空载荷（弹窗打开前的页面底盘）。 */
 function chainBase(): Record<string, unknown> {
   return {
-    'summary.list': { status: 'ready', items: [], kpi: { availableHours: 37.5, expiring30dHours: 37.5, expiredUnusedHours: 0, monthNewHours: 0, monthNewCredits: 0, registeredHours: 0, registeredCount: 0, revokedCount: 0 }, asOf: '2026-12-04', expiryRules: { transitionCutoff: '2026-11-30', transitionFixedDate: '2026-12-31', rollingMonths: 3, expiringWindowDays: 30 } },
-    'ledger.list': { status: 'ready', items: [], total: 0, page: 1, pageSize: 50, asOf: '2026-12-04' },
-    'usage.list': { status: 'ready', items: [], total: 0, page: 1, pageSize: 50 },
+    'summary.list': { items: [], kpi: { availableHours: 37.5, expiring30dHours: 37.5, expiredUnusedHours: 0, monthNewHours: 0, monthNewCredits: 0, registeredHours: 0, registeredCount: 0, revokedCount: 0 }, asOf: '2026-12-04', expiryRules: { transitionCutoff: '2026-11-30', transitionFixedDate: '2026-12-31', rollingMonths: 3, expiringWindowDays: 30 } },
+    'ledger.list': { items: [], total: 0, page: 1, pageSize: 50, asOf: '2026-12-04' },
+    'usage.list': { items: [], total: 0, page: 1, pageSize: 50 },
   }
 }
 

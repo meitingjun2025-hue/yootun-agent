@@ -15,7 +15,9 @@ import { en } from '../../src/client/locales.ts'
 
 const apiMock = vi.hoisted(() => ({ hostAction: vi.fn() }))
 
-vi.mock('../../src/client/api.ts', () => apiMock)
+vi.mock('../../src/client/api.ts', () => ({
+  hostAction: async (action: string, args?: Record<string, unknown>) => ({ status: 'ready', data: await apiMock.hostAction(action, args) }),
+}))
 
 afterEach(() => {
   cleanup()
@@ -54,15 +56,15 @@ const auditRow = (overrides: Record<string, unknown> = {}): Record<string, unkno
   ...overrides,
 })
 
-const auditPayload = (items: unknown[]): Record<string, unknown> => ({ status: 'ready', items, total: items.length })
+const auditPayload = (items: unknown[]): Record<string, unknown> => ({ items, total: items.length })
 
 /** mock 台账三类空载荷 + audit 可覆盖。 */
 function mockChain(audit: unknown[] = []): void {
   apiMock.hostAction.mockImplementation(async (action: string) => {
     if (action === 'audit.list') return auditPayload(audit)
-    if (action === 'summary.list') return { status: 'ready', items: [], kpi: { availableHours: 0, expiring30dHours: 0, expiredUnusedHours: 0, monthNewHours: 0, monthNewCredits: 0, registeredHours: 0, registeredCount: 0, revokedCount: 0 }, asOf: '2026-12-04', expiryRules: { transitionCutoff: '2026-11-30', transitionFixedDate: '2026-12-31', rollingMonths: 3, expiringWindowDays: 30 } }
-    if (action === 'ledger.list') return { status: 'ready', items: [], total: 0, page: 1, pageSize: 50, asOf: '2026-12-04' }
-    if (action === 'usage.list') return { status: 'ready', items: [], total: 0, page: 1, pageSize: 50 }
+    if (action === 'summary.list') return { items: [], kpi: { availableHours: 0, expiring30dHours: 0, expiredUnusedHours: 0, monthNewHours: 0, monthNewCredits: 0, registeredHours: 0, registeredCount: 0, revokedCount: 0 }, asOf: '2026-12-04', expiryRules: { transitionCutoff: '2026-11-30', transitionFixedDate: '2026-12-31', rollingMonths: 3, expiringWindowDays: 30 } }
+    if (action === 'ledger.list') return { items: [], total: 0, page: 1, pageSize: 50, asOf: '2026-12-04' }
+    if (action === 'usage.list') return { items: [], total: 0, page: 1, pageSize: 50 }
     throw new Error(`unexpected action ${action}`)
   })
 }

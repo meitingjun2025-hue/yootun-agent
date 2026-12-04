@@ -5,7 +5,7 @@
  * detail 展示（词典文案为主 / 服务端说明为辅）、导入记录空态 / 错误态与表格
  * 行、确认失败的就地呈现；三卡描述行、截断提示、行级异常原因文案与未登记
  * 码回退、文件行数与周期识别注记（第八批修订键）。载荷按实施单 §2.4 出参
- * 形态构造（hostAction 平铺 `data`）。
+ * 形态构造；hostAction 返回 kit 响应信封，mock 工厂把裸载荷统一包进 `data`。
  * 运行：`pnpm --filter @yootun/dsh-hr-workbench test`（vitest 段）。
  */
 // @vitest-environment jsdom
@@ -17,7 +17,9 @@ import { en } from '../../src/client/locales.ts'
 
 const apiMock = vi.hoisted(() => ({ hostAction: vi.fn() }))
 
-vi.mock('../../src/client/api.ts', () => apiMock)
+vi.mock('../../src/client/api.ts', () => ({
+  hostAction: async (action: string, args?: Record<string, unknown>) => ({ status: 'ready', data: await apiMock.hostAction(action, args) }),
+}))
 
 afterEach(() => {
   cleanup()
@@ -43,9 +45,8 @@ const locale = {
 
 const props: WorkbenchPageProps = { t, locale }
 
-/** 预览载荷（§2.4 出参形态；数值取实施单 §1.2 脱敏样本口径；可按键覆盖）。 */
+/** 预览载荷（§2.4 出参形态的 `data` 载荷；数值取实施单 §1.2 脱敏样本口径；可按键覆盖）。 */
 const previewPayload = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
-  status: 'ready',
   previewToken: 'tok-1',
   format: { encoding: 'utf-8', delimiter: ',', headerRow: 1 },
   periodLabel: '2026-11-01 ~ 2026-11-30',
@@ -67,18 +68,16 @@ const previewPayload = (overrides: Record<string, unknown> = {}): Record<string,
   ...overrides,
 })
 
-/** commit 载荷（§2.4 import_commit 出参）。 */
+/** commit 载荷（§2.4 import_commit 出参的 `data` 载荷）。 */
 const commitPayload = (): Record<string, unknown> => ({
-  status: 'ready',
   batchId: 'batch-1',
   committed: { creditsCreated: 11, creditsUpdated: 0, creditsVoided: 0, employeesCreated: 8, employeesRenamed: 0 },
   conflicts: [],
   idempotentReplay: false,
 })
 
-/** 导入记录载荷（空态或单行）。 */
+/** 导入记录载荷（空态或单行；`data` 载荷）。 */
 const batchesPayload = (items: unknown[] = []): Record<string, unknown> => ({
-  status: 'ready',
   items,
   total: items.length,
   page: 1,

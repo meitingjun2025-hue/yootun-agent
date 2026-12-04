@@ -16,7 +16,9 @@ import { en } from '../../src/client/locales.ts'
 
 const apiMock = vi.hoisted(() => ({ hostAction: vi.fn() }))
 
-vi.mock('../../src/client/api.ts', () => apiMock)
+vi.mock('../../src/client/api.ts', () => ({
+  hostAction: async (action: string, args?: Record<string, unknown>) => ({ status: 'ready', data: await apiMock.hostAction(action, args) }),
+}))
 
 afterEach(() => {
   cleanup()
@@ -44,7 +46,6 @@ const props: WorkbenchPageProps = { t, locale }
 
 /** summary.list 载荷（两行余额概览 + kpi 与 items 合计同口径，§2.4 形态）。 */
 const summaryPayload = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
-  status: 'ready',
   items: [
     { employee: { employeeId: 'e4', account: 'E004', displayName: '周明', realName: null, department: '市场部' }, availableHours: 37.5, expiring30dHours: 37.5, expiredUnusedHours: 0, nearestExpiry: '2026-12-31', nearestDays: 27 },
     { employee: { employeeId: 'e2', account: 'E002', displayName: '李强', realName: null, department: '客户服务部' }, availableHours: 19, expiring30dHours: 19, expiredUnusedHours: 0, nearestExpiry: '2026-12-31', nearestDays: 27 },
@@ -77,7 +78,6 @@ const ledgerRow = (overrides: Record<string, unknown> = {}): Record<string, unkn
 })
 
 const ledgerPayload = (items: unknown[] = [], overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
-  status: 'ready',
   items,
   total: items.length,
   page: 1,
@@ -87,7 +87,6 @@ const ledgerPayload = (items: unknown[] = [], overrides: Record<string, unknown>
 })
 
 const usagePayload = (items: unknown[] = [], overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
-  status: 'ready',
   items,
   total: items.length,
   page: 1,
@@ -115,8 +114,8 @@ function mockLedgerChain(overrides: { summary?: unknown; ledger?: unknown; usage
     if (action === 'summary.list') return overrides.summary ?? summaryPayload()
     if (action === 'ledger.list') return overrides.ledger ?? ledgerPayload()
     if (action === 'usage.list') return overrides.usage ?? usagePayload()
-    if (action === 'employee.list') return overrides.employees ?? { status: 'ready', items: [] }
-    if (action === 'export') return overrides.export ?? { status: 'ready', fileName: 'f.xlsx', mimeType: 'application/octet-stream', blobBase64: btoa('PK'), rowCount: 1 }
+    if (action === 'employee.list') return overrides.employees ?? { items: [] }
+    if (action === 'export') return overrides.export ?? { fileName: 'f.xlsx', mimeType: 'application/octet-stream', blobBase64: btoa('PK'), rowCount: 1 }
     throw new Error(`unexpected action ${action}`)
   })
 }
@@ -161,7 +160,7 @@ describe('调休台账页（单元 6b，实施单 §5.1）', () => {
   })
 
   it('余额概览合计 = KPI（合计行数值与 KPI 卡同值），行内「登记」预置该员工', async () => {
-    mockLedgerChain({ employees: { status: 'ready', items: [{ employeeId: 'e4', account: 'E004', displayName: '周明', realName: null, department: '市场部', availableHours: 37.5 }] } })
+    mockLedgerChain({ employees: { items: [{ employeeId: 'e4', account: 'E004', displayName: '周明', realName: null, department: '市场部', availableHours: 37.5 }] } })
     await openLedger()
     const table = screen.getAllByRole('region', { name: en['ledger.summary.title'] })[0]!
     expect(table.textContent).toContain('56.5')
