@@ -2,15 +2,21 @@
  * Host 基础测试（hr-comptime-ledger 实施单 §5.1 yootun-agent 段，骨架单元）：
  * action allowlist 与 schema 校验（12 action 放行、未知 action / 未知字段 /
  * 缺必填 / 封闭枚举 / 日期与数值边界拒绝）、ACTION_TOOL_MAP 与工具名前缀对账、
- * 32MiB 体上限、写 action 幂等键模板（§2.2）、MCP 错误信封收敛为 reason 白名单。
+ * 32MiB 体上限、写 action 幂等键分工（§2.2：import.commit 由 Host 自
+ * previewToken 派生；usage.register / usage.revoke 由浏览器传入、Host 按模板
+ * 校验后透传）、MCP 错误信封收敛为 reason 白名单。
  * 运行：`node --test tests/host.test.ts`。
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { ACTION_SCHEMAS, ACTION_TOOL_MAP, MAX_BODY_BYTES, createRouteHandler, validateActionArgs, type RouteRequest, type RouteResponse } from '../src/route.ts'
 import { LOCAL_ERROR_CODES, SERVER_ERROR_CODES, STABLE_ERROR_CODES, HrError, safeCode } from '../src/errors.ts'
-import { buildRouteHandlers, createHrHostDeps, importCommitIdempotencyKey, usageRegisterIdempotencyKey, usageRevokeIdempotencyKey } from '../src/handlers.ts'
+import { buildRouteHandlers, createHrHostDeps, importCommitIdempotencyKey } from '../src/handlers.ts'
 import type { HrWorkbenchFace } from '../src/workbench.ts'
+
+/** 固定的合法 attemptUuid（32 位小写 hex；测试内联，不依赖生成函数）。 */
+const ATTEMPT_A = 'a'.repeat(32)
+const ATTEMPT_B = 'b'.repeat(32)
 
 /** 应答型假 Workbench face：记录调用、按脚本应答或抛 WorkbenchMcpError 形态。 */
 function fakeFace(script: Array<{
@@ -84,7 +90,7 @@ const VALID_ARGS: Readonly<Record<string, Record<string, unknown>>> = {
   'summary.list': { sortBy: 'nearest_expiry', sortOrder: 'asc', asOf: '2026-12-04' },
   'ledger.list': { employeeId: 'e1', status: 'expiring', expiryFrom: '2026-12-01', expiryTo: '2026-12-31', page: 2, pageSize: 50, asOf: '2026-12-04' },
   'usage.register': { employeeId: 'e1', usageDate: '2026-12-10', hours: 4, note: '备注', dryRun: true },
-  'usage.revoke': { usageId: 'u1', reason: '误登记' },
+  'usage.revoke': { usageId: 'u1', reason: '误登记', idempotencyKey: `hr:comptime:revoke:u1:${ATTEMPT_A}` },
   'usage.list': { dateFrom: '2026-12-01', dateTo: '2026-12-31', page: 1, pageSize: 50 },
   'export': { kind: 'ledger', status: 'expired' },
   'audit.list': { entityType: 'credit', page: 1 },
@@ -134,7 +140,7 @@ test('缺必填拒绝（HR_ROUTE_INVALID_REQUEST）；string 必填 trim 空串�
     ['import.commit', ['previewToken']],
     ['import.batch.get', ['batchId']],
     ['usage.register', ['employeeId', 'usageDate', 'hours']],
-    ['usage.revoke', ['usageId', 'reason']],
+    ['usage.revoke', ['usageId', 'reason', 'idempotencyKey']],
     ['export', ['kind']],
   ] as const) {
     for (const field of required) {
@@ -179,11 +185,12 @@ test('分页与 hours 边界：page/pageSize 按工具契约（§2.3），hours 
   assert.equal(max.hours, 1000)
 })
 
-test('字符串超限确定拒绝（不截断）：fileName 255、reason 512、note 512', () => {
+test('字符串超限确定拒绝（不截断）：fileName 255、reason 512、note 512、idempotencyKey 128', () => {
   assert.throws(() => validateActionArgs('import.preview', { fileBase64: 'aG8=', fileName: `${'长'.repeat(256)}.csv` }), (error: unknown) => error instanceof HrError)
-  assert.throws(() => validateActionArgs('usage.revoke', { usageId: 'u1', reason: '由'.repeat(513) }), (error: unknown) => error instanceof HrError)
-  const ok = validateActionArgs('usage.revoke', { usageId: 'u1', reason: '由'.repeat(512) })
+  assert.throws(() => validateActionArgs('usage.revoke', { usageId: 'u1', reason: '由'.repeat(513), idempotencyKey: `hr:comptime:revoke:u1:${ATTEMPT_A}` }), (error: unknown) => error instanceof HrError)
+  const ok = validateActionArgs('usage.revoke', { usageId: 'u1', reason: '由'.repeat(512), idempotencyKey: `hr:comptime:revoke:u1:${ATTEMPT_A}` })
   assert.equal(ok.reason, '由'.repeat(512))
+  assert.throws(() => validateActionArgs('usage.revoke', { usageId: 'u1', reason: '误登记', idempotencyKey: `hr:comptime:revoke:u1:${'a'.repeat(129)}` }), (error: unknown) => error instanceof HrError, 'idempotencyKey 超 128')
 })
 
 test('ACTION_TOOL_MAP：12 action 一一对应 workbench_hr_* 工具，工具无重复', () => {
@@ -276,49 +283,102 @@ test('import.commit：幂等键由 previewToken 派生（hr:comptime:import:{pre
   assert.deepEqual(call.args, { previewToken, idempotencyKey: `hr:comptime:import:${previewToken}`, confirm: true })
   // 模板函数与 handler 组装同源。
   assert.equal(importCommitIdempotencyKey(previewToken), `hr:comptime:import:${previewToken}`)
+  // 浏览器传 idempotencyKey 属未知字段：route schema 照旧拒绝（键由 Host 派生）。
+  assert.throws(() => validateActionArgs('import.commit', { previewToken, idempotencyKey: `hr:comptime:import:${previewToken}` }), (error: unknown) =>
+    error instanceof HrError && error.code === 'HR_ROUTE_INVALID_REQUEST', 'import.commit 不接受浏览器传入的幂等键')
 })
 
-test('usage.register：dryRun=true 走只读路径（不带 confirm 与幂等键）；正式提交补键与 confirm', async () => {
+test('usage.register：dryRun=true 带幂等键被拒且不调工具；正式提交缺键被拒且不调工具', async () => {
   const { face, calls } = fakeFace()
   const handlers = buildRouteHandlers(createHrHostDeps({ face }))
-  // dryRun：浏览器不传 idempotencyKey（route schema 也不收该字段）。
-  const dryArgs = validateActionArgs('usage.register', { employeeId: 'e1', usageDate: '2026-12-10', hours: 4, dryRun: true })
-  await handlers['usage.register']!(dryArgs)
-  const dryCall = calls[0]
-  assert.ok(dryCall !== undefined)
-  assert.deepEqual(dryCall.args, { employeeId: 'e1', usageDate: '2026-12-10', hours: 4, dryRun: true })
-  // 正式提交：键模板 hr:comptime:usage:{employeeId}:{attemptUuid}，attempt 32 位小写 hex。
-  const commitArgs = validateActionArgs('usage.register', { employeeId: 'e1', usageDate: '2026-12-10', hours: 4, note: '备注' })
-  await handlers['usage.register']!(commitArgs)
-  const commitCall = calls[1]
-  assert.ok(commitCall !== undefined)
-  const key = String(commitCall.args.idempotencyKey)
-  assert.match(key, /^hr:comptime:usage:e1:[0-9a-f]{32}$/u, `实际键 ${key}`)
-  assert.equal(commitCall.args.confirm, true)
-  assert.equal('dryRun' in commitCall.args, false)
-  assert.equal(commitCall.args.note, '备注')
-  // 每次用户提交新生成 attempt：两次提交键不同。
-  await handlers['usage.register']!(commitArgs)
-  const secondKey = String(calls[2]?.args.idempotencyKey)
-  assert.notEqual(secondKey, key)
-  assert.match(secondKey, /^hr:comptime:usage:e1:[0-9a-f]{32}$/u)
-  // 模板函数与 handler 组装同源。
-  assert.equal(usageRegisterIdempotencyKey('e1', 'abc'), 'hr:comptime:usage:e1:abc')
+  // dryRun=true + idempotencyKey：route schema 收该字段，handler 拒绝且不调工具。
+  await assert.rejects(
+    handlers['usage.register']!(validateActionArgs('usage.register', { employeeId: 'e1', usageDate: '2026-12-10', hours: 4, dryRun: true, idempotencyKey: `hr:comptime:usage:e1:${ATTEMPT_A}` })),
+    (error: unknown) => error instanceof HrError && error.code === 'HR_ROUTE_INVALID_REQUEST',
+    'dryRun=true 不接受幂等键',
+  )
+  // 正式提交（无 dryRun）缺键：idempotencyKey 必填，handler 拒绝且不调工具。
+  await assert.rejects(
+    handlers['usage.register']!(validateActionArgs('usage.register', { employeeId: 'e1', usageDate: '2026-12-10', hours: 4 })),
+    (error: unknown) => error instanceof HrError && error.code === 'HR_ROUTE_INVALID_REQUEST',
+    '正式提交必填幂等键',
+  )
+  assert.equal(calls.length, 0, '两种拒绝均不调用工具')
+  // dryRun=true 不带键：只读路径放行，工具收到 dryRun 且无 confirm / idempotencyKey。
+  await handlers['usage.register']!(validateActionArgs('usage.register', { employeeId: 'e1', usageDate: '2026-12-10', hours: 4, dryRun: true }))
+  assert.deepEqual(calls[0]?.args, { employeeId: 'e1', usageDate: '2026-12-10', hours: 4, dryRun: true })
 })
 
-test('usage.revoke：幂等键模板 hr:comptime:revoke:{usageId}:{attemptUuid}，confirm 由 Host 补 true', async () => {
+test('usage.register：键模板不符三类拒绝（前缀 / 员工标识 / attempt 形态），均不调工具', async () => {
   const { face, calls } = fakeFace()
   const handlers = buildRouteHandlers(createHrHostDeps({ face }))
-  const args = validateActionArgs('usage.revoke', validArgs('usage.revoke'))
-  await handlers['usage.revoke']!(args)
-  const call = calls[0]
-  assert.ok(call !== undefined)
-  assert.equal(call.name, 'workbench_hr_comptime_usage_revoke')
-  const key = String(call.args.idempotencyKey)
-  assert.match(key, /^hr:comptime:revoke:u1:[0-9a-f]{32}$/u, `实际键 ${key}`)
-  assert.equal(call.args.confirm, true)
-  assert.equal(call.args.reason, '误登记')
-  assert.equal(usageRevokeIdempotencyKey('u1', 'abc'), 'hr:comptime:revoke:u1:abc')
+  const base = { employeeId: 'e1', usageDate: '2026-12-10', hours: 4 }
+  const badKeys = [
+    `hr:comptime:revoke:e1:${ATTEMPT_A}`, // 前缀错（revoke 前缀用于 register）
+    `hr:comptime:usage:e2:${ATTEMPT_A}`, // 员工标识与入参不一致
+    `hr:comptime:usage:e1:${'A'.repeat(32)}`, // attempt 大写
+    `hr:comptime:usage:e1:${'a'.repeat(31)}`, // attempt 少一位
+    'hr:comptime:usage:e1:zzz', // attempt 非 hex
+    'hr:comptime:usage:e1', // 缺 attempt 段
+  ]
+  for (const key of badKeys) {
+    await assert.rejects(
+      handlers['usage.register']!(validateActionArgs('usage.register', { ...base, idempotencyKey: key })),
+      (error: unknown) => error instanceof HrError && error.code === 'HR_ROUTE_INVALID_REQUEST',
+      `非法键 ${key}`,
+    )
+  }
+  assert.equal(calls.length, 0, '模板不符均不调用工具')
+})
+
+test('usage.register：合法键原样透传、confirm 由 Host 补 true；两次不同 attempt 的合法键都放行', async () => {
+  const { face, calls } = fakeFace()
+  const handlers = buildRouteHandlers(createHrHostDeps({ face }))
+  for (const attempt of [ATTEMPT_A, ATTEMPT_B]) {
+    const args = validateActionArgs('usage.register', { employeeId: 'e1', usageDate: '2026-12-10', hours: 4, note: '备注', idempotencyKey: `hr:comptime:usage:e1:${attempt}` })
+    const payload = await handlers['usage.register']!(args)
+    assert.equal(payload.status, 'ready')
+    const call = calls.at(-1)
+    assert.ok(call !== undefined)
+    assert.equal(call.name, 'workbench_hr_comptime_usage_register')
+    // 键逐字透传（浏览器持有的 attempt 原样到达工具），confirm 由 Host 补。
+    assert.deepEqual(call.args, {
+      employeeId: 'e1', usageDate: '2026-12-10', hours: 4, note: '备注',
+      idempotencyKey: `hr:comptime:usage:e1:${attempt}`, confirm: true,
+    })
+    assert.equal('dryRun' in call.args, false)
+  }
+})
+
+test('usage.revoke：合法键原样透传、confirm 由 Host 补 true；不同 attempt 都放行；模板不符拒绝且不调工具', async () => {
+  const { face, calls } = fakeFace()
+  const handlers = buildRouteHandlers(createHrHostDeps({ face }))
+  for (const attempt of [ATTEMPT_A, ATTEMPT_B]) {
+    const args = validateActionArgs('usage.revoke', { usageId: 'u1', reason: '误登记', idempotencyKey: `hr:comptime:revoke:u1:${attempt}` })
+    const payload = await handlers['usage.revoke']!(args)
+    assert.equal(payload.status, 'ready')
+    const call = calls.at(-1)
+    assert.ok(call !== undefined)
+    assert.equal(call.name, 'workbench_hr_comptime_usage_revoke')
+    assert.deepEqual(call.args, { usageId: 'u1', reason: '误登记', idempotencyKey: `hr:comptime:revoke:u1:${attempt}`, confirm: true })
+  }
+  const base = { usageId: 'u1', reason: '误登记' }
+  const badKeys = [
+    `hr:comptime:usage:u1:${ATTEMPT_A}`, // 前缀错（usage 前缀用于 revoke）
+    `hr:comptime:revoke:u2:${ATTEMPT_A}`, // usageId 与入参不一致
+    `hr:comptime:revoke:u1:${'A'.repeat(32)}`, // attempt 大写
+    `hr:comptime:revoke:u1:${'a'.repeat(33)}`, // attempt 多一位
+    'hr:comptime:revoke:u1:nothex', // attempt 非 hex
+    'hr:comptime:revoke:u1', // 缺 attempt 段
+  ]
+  for (const key of badKeys) {
+    await assert.rejects(
+      handlers['usage.revoke']!(validateActionArgs('usage.revoke', { ...base, idempotencyKey: key })),
+      (error: unknown) => error instanceof HrError && error.code === 'HR_ROUTE_INVALID_REQUEST',
+      `非法键 ${key}`,
+    )
+  }
+  assert.equal(calls.length, 2, '模板不符不产生新工具调用')
 })
 
 // --- 错误收敛 ---
@@ -356,8 +416,9 @@ test('MCP 响应体信封形态：error.code 白名单内原样投影，白名�
   ])
   const handlers = buildRouteHandlers(createHrHostDeps({ face }))
   const handler = createRouteHandler(() => 'http://127.0.0.1:1', handlers)
+  const registerKey = `hr:comptime:usage:e1:${ATTEMPT_A}`
   for (const action of ['usage.register', 'usage.register', 'usage.register']) {
-    await handler(fakeReq({ action, employeeId: 'e1', usageDate: '2026-12-10', hours: 4 }), fakeRes(responded))
+    await handler(fakeReq({ action, employeeId: 'e1', usageDate: '2026-12-10', hours: 4, idempotencyKey: registerKey }), fakeRes(responded))
   }
   assert.equal(responded[0]?.payload.reason, 'INSUFFICIENT_BALANCE')
   // 白名单码的信封 message 经受控通道进 detail（路径 A 面向用户文案，含数值
@@ -382,7 +443,7 @@ test('受控说明通道：白名单服务端码的信封 message 进 detail（5
   ])
   const handlers = buildRouteHandlers(createHrHostDeps({ face }))
   const handler = createRouteHandler(() => 'http://127.0.0.1:1', handlers)
-  const registerArgs = { employeeId: 'e1', usageDate: '2026-12-10', hours: 4 }
+  const registerArgs = { employeeId: 'e1', usageDate: '2026-12-10', hours: 4, idempotencyKey: `hr:comptime:usage:e1:${ATTEMPT_A}` }
   await handler(fakeReq({ action: 'usage.register', ...registerArgs }), fakeRes(responded))
   assert.equal(responded[0]?.payload.reason, 'INSUFFICIENT_BALANCE')
   assert.equal(responded[0]?.payload.detail, '可用 37.5 小时，请求 40 小时')

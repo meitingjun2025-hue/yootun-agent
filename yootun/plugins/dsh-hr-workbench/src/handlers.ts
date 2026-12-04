@@ -1,11 +1,13 @@
 /**
  * Host action 实现（实施单 §3.4 冻结的 12 项，与 route.ts allowlist 同数）：
  * 参数校验（route 层）→ Workbench caller → MCP 错误信封收敛为 reason 白名单。
- * 写 action 的 `confirm` 由 Host 固定补 `true`（不暴露给浏览器），`idempotencyKey`
- * 按 §2.2 模板在此生成：`import.commit` 键由 `previewToken` 派生（每次预览一个
- * 键），`usage.register` / `usage.revoke` 的 attemptUuid 每次用户提交新生成；
- * `usage.register` 的 `dryRun=true` 走只读路径（不补 confirm 与幂等键）。全部
- * action 为一 action 一门面工具的纯转发，本插件不持有业务状态。
+ * 写 action 的 `confirm` 由 Host 固定补 `true`（不暴露给浏览器）。幂等键分工
+ * （§2.2）：`import.commit` 的键由 Host 自 `previewToken` 派生（每次预览一个
+ * 键）；`usage.register` / `usage.revoke` 的键由浏览器在每次用户提交时生成并
+ * 随请求传入（网络重试复用同一个），Host 按模板校验（前缀逐字、目标标识与
+ * 入参逐字一致、attemptUuid 为 32 位小写 hex）后原样透传，服务端再校验；
+ * `usage.register` 的 `dryRun=true` 走只读路径（不接受幂等键、不补 confirm）。
+ * 全部 action 为一 action 一门面工具的纯转发，本插件不持有业务状态。
  * @module
  */
 import { randomBytes } from 'node:crypto'
@@ -28,7 +30,7 @@ export function createHrHostDeps(options: { face: HrWorkbenchFace }): HrHandlerD
   return { callTool: createWorkbenchCaller(options.face) }
 }
 
-/** 生成 32 位小写 hex 的 attemptUuid（§2.2 幂等键模板的尾段）。 */
+/** 生成 32 位小写 hex 的 attemptUuid（§2.2 幂等键模板的尾段形态；attempt 的生成方是浏览器，Host 主路径不逐请求生成）。 */
 export function attemptUuid(): string {
   return randomBytes(16).toString('hex')
 }
@@ -38,14 +40,34 @@ export function importCommitIdempotencyKey(previewToken: string): string {
   return `hr:comptime:import:${previewToken}`
 }
 
-/** usage.register 幂等键：attemptUuid 每次用户提交新生成（网络重试复用同一个）。 */
+/** usage.register 幂等键模板（生成方是浏览器；Host 只按 {@linkcode idempotencyKeyMatches} 校验后透传）。 */
 export function usageRegisterIdempotencyKey(employeeId: string, attempt: string): string {
   return `hr:comptime:usage:${employeeId}:${attempt}`
 }
 
-/** usage.revoke 幂等键：attemptUuid 每次用户提交新生成。 */
+/** usage.revoke 幂等键模板（生成方是浏览器；Host 只按 {@linkcode idempotencyKeyMatches} 校验后透传）。 */
 export function usageRevokeIdempotencyKey(usageId: string, attempt: string): string {
   return `hr:comptime:revoke:${usageId}:${attempt}`
+}
+
+/** usage.register / usage.revoke 幂等键前缀（§2.2 模板，逐字匹配）。 */
+const USAGE_KEY_PREFIX = 'hr:comptime:usage:'
+const REVOKE_KEY_PREFIX = 'hr:comptime:revoke:'
+
+/** attemptUuid 段形态：32 位小写 hex。 */
+const ATTEMPT_PATTERN = /^[0-9a-f]{32}$/u
+
+/**
+ * 幂等键模板校验（实施单 §2.2）：前缀逐字匹配；键按前缀截取后以最后一个
+ * `:` 切分，目标段与入参标识逐字相等、attempt 段为 32 位小写 hex。按段比较
+ * 而非拼接动态正则，目标标识含正则元字符时行为不变。
+ */
+function idempotencyKeyMatches(key: string, prefix: string, targetId: string): boolean {
+  if (!key.startsWith(prefix)) return false
+  const rest = key.slice(prefix.length)
+  const split = rest.lastIndexOf(':')
+  if (split === -1) return false
+  return rest.slice(0, split) === targetId && ATTEMPT_PATTERN.test(rest.slice(split + 1))
 }
 
 /** string 参数读取（route 层校验后为 trim 过的 string 或 undefined）。 */
@@ -134,7 +156,7 @@ function toolArgs(args: ActionArgs): Record<string, unknown> {
   return out
 }
 
-/** 全量 action 处理器表（12 项；写 action 在此补 confirm 与幂等键）。 */
+/** 全量 action 处理器表（12 项；写 action 在此补 confirm，幂等键按 §2.2 分工派生或校验透传）。 */
 export function buildRouteHandlers(deps: HrHandlerDeps): Record<string, ActionHandler> {
   const handlers: Record<string, ActionHandler> = {
     'import.preview': async args => passthrough(deps, 'import.preview', toolArgs(args)),
@@ -161,21 +183,33 @@ export function buildRouteHandlers(deps: HrHandlerDeps): Record<string, ActionHa
       }
       const note = args.note
       if (typeof note === 'string' && note !== '') toolPayload.note = note
+      const idempotencyKey = asString(args, 'idempotencyKey')
       if (args.dryRun === true) {
-        // 只读路径：不补 confirm 与幂等键（实施单 §2.3）。
+        // 只读路径：不接受幂等键、不补 confirm（实施单 §2.2/§2.3）。
+        if (idempotencyKey !== '') {
+          throw new HrError('HR_ROUTE_INVALID_REQUEST', 'usage.register with dryRun=true must not carry idempotencyKey')
+        }
         toolPayload.dryRun = true
       } else {
-        toolPayload.idempotencyKey = usageRegisterIdempotencyKey(employeeId, attemptUuid())
+        // 正式提交：键由浏览器生成传入（网络重试复用同一个），Host 校验模板后透传。
+        if (!idempotencyKeyMatches(idempotencyKey, USAGE_KEY_PREFIX, employeeId)) {
+          throw new HrError('HR_ROUTE_INVALID_REQUEST', `usage.register idempotencyKey must equal ${USAGE_KEY_PREFIX}{employeeId}:{attemptUuid}`)
+        }
+        toolPayload.idempotencyKey = idempotencyKey
         toolPayload.confirm = true
       }
       return passthrough(deps, 'usage.register', toolPayload)
     },
     'usage.revoke': async args => {
       const usageId = asString(args, 'usageId')
+      const idempotencyKey = asString(args, 'idempotencyKey')
+      if (!idempotencyKeyMatches(idempotencyKey, REVOKE_KEY_PREFIX, usageId)) {
+        throw new HrError('HR_ROUTE_INVALID_REQUEST', `usage.revoke idempotencyKey must equal ${REVOKE_KEY_PREFIX}{usageId}:{attemptUuid}`)
+      }
       return passthrough(deps, 'usage.revoke', {
         usageId,
         reason: asString(args, 'reason'),
-        idempotencyKey: usageRevokeIdempotencyKey(usageId, attemptUuid()),
+        idempotencyKey,
         confirm: true,
       })
     },

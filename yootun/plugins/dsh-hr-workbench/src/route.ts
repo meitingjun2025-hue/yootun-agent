@@ -10,10 +10,13 @@
  * 只保留 HR 的 action 契约、校验器与稳定码实例化。
  *
  * action 契约 = 实施单 hr-comptime-ledger §3.4 冻结的 12 项（与 Workbench
- * 工具 1:1，{@linkcode ACTION_TOOL_MAP}）；写 action（import.commit /
- * usage.register / usage.revoke）的 `confirm` 与 `idempotencyKey` 由 Host 在
- * handler 层补齐，不经浏览器传入。体上限 32MiB：`import.preview` 携带 CSV 的
- * base64（解码后 ≤16MB，base64 后约 21MB，含 JSON 开销留有余量）。
+ * 工具 1:1，{@linkcode ACTION_TOOL_MAP}）；写 action 的 `confirm` 由 Host 在
+ * handler 层补齐，不经浏览器传入。幂等键分工（§2.2）：`import.commit` 只收
+ * `previewToken`，键由 Host 自 token 派生（浏览器传 idempotencyKey 属未知字段
+ * 拒绝）；`usage.register` / `usage.revoke` 的 `idempotencyKey` 由浏览器生成
+ * 并持有（网络重试复用同一个），schema 只做类型与长度校验，模板校验在
+ * handler 层。体上限 32MiB：`import.preview` 携带 CSV 的 base64（解码后
+ * ≤16MB，base64 后约 21MB，含 JSON 开销留有余量）。
  * @module
  */
 import { createActionRoute, type ActionHandler as KitActionHandler, type HandlerPayload as KitHandlerPayload, type RouteRequest, type RouteResponse } from '@yootun/dsh-workbench-host-kit'
@@ -78,16 +81,18 @@ export const ACTION_SCHEMAS: Readonly<Record<string, ActionSchema>> = Object.fre
   },
   'usage.register': {
     required: ['employeeId', 'usageDate', 'hours'],
-    fields: { employeeId: 'string', usageDate: 'date', hours: 'number', note: 'string', dryRun: 'boolean' },
-    limits: { employeeId: 64, note: 512 },
+    fields: { employeeId: 'string', usageDate: 'date', hours: 'number', note: 'string', dryRun: 'boolean', idempotencyKey: 'string' },
+    limits: { employeeId: 64, note: 512, idempotencyKey: 128 },
     // 服务端 hours 合法域 = 0.5 的倍数 ∈ (0, 1000]；Host 下限取最小合法值 0.5
     // 闭区间（0.25 等非 0.5 倍数由服务端按精度拒绝），上限与工具契约一致。
+    // idempotencyKey 由浏览器生成并持有（dryRun=true 不传）；模板（前缀 /
+    // 目标标识 / attemptUuid 形态）在 handler 层校验（§2.2）。
     ranges: { hours: { min: 0.5, max: 1000 } },
   },
   'usage.revoke': {
-    required: ['usageId', 'reason'],
-    fields: { usageId: 'string', reason: 'string' },
-    limits: { usageId: 64, reason: 512 },
+    required: ['usageId', 'reason', 'idempotencyKey'],
+    fields: { usageId: 'string', reason: 'string', idempotencyKey: 'string' },
+    limits: { usageId: 64, reason: 512, idempotencyKey: 128 },
   },
   'usage.list': {
     fields: { search: 'string', employeeId: 'string', dateFrom: 'date', dateTo: 'date', page: 'integer', pageSize: 'integer' },
