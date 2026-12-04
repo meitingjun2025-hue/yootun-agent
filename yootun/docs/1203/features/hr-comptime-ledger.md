@@ -1,6 +1,6 @@
 # hr-workbench-调休管理 实施单
 
-状态：草案 ｜ 创建：2026-12-03 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+状态：实施中（2026-12-04 需求方放行动代码，tools 与 yootun-agent 两条特性分支并行开发） ｜ 创建：2026-12-03 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
 
 ## 1. 范围
 
@@ -396,7 +396,7 @@ tools 契约文档对齐：`docs/1116/yootun-mcp.md` §Workbench 工具清单（
 | tools.dofe.ai | `mcp/core/gateway_identity.py`；`services/douyin_operation/ownership.py` | 上移 `current_actor_id()`，抖音改转导出 | 是 | 第二个消费者触发抽取，行为不变 |
 | tools.dofe.ai | `docs/1116/yootun-mcp.md`、`docs/superpowers/catalogs/yootun-service-catalog-snapshot.json` | 增 HR 域章节；快照再生成 | 是 | 工具清单唯一来源；快照由 registry 生成 |
 | tools.dofe.ai | `tests/hr_comp_time/**`、`tests/yootun/test_workbench_hr_comptime*.py`、既有契约测试（§3.3） | 新增与更新 | 是 | 行为覆盖与计数锁定 |
-| docker-helm.dofe.ai | `runtime/mcp-gateway/route-registry.yml` / `nginx/` / `docker-compose.yml` | 不改 | 否 | 无新路由 / 队列 / env；两层 nginx `client_max_body_size 25m` 与 MCP `proxy_read_timeout 3600s` 已核实 |
+| docker-helm.dofe.ai | `runtime/mcp-gateway/route-registry.yml` / `nginx/` / `docker-compose.yml` | 不改 | 否 | 网关路由按面注册，HR 工具走既有 `/mcp/tools/yootun/v1/workbench`，无新路由 / 队列 / env；两层 nginx `client_max_body_size 25m` 与 MCP `proxy_read_timeout 3600s` 已核实（2026-12-04）；`config/` 由 tools 仓检出只读挂载进 `tools-api` / `tools-worker`，`tools-api` 启动即执行 `alembic upgrade head`，新 TOML 与迁移 0097 随部署生效 |
 | yootun-agent | `yootun/plugins/dsh-hr-workbench/` | 新插件（§3.4） | 是 | 消费面 |
 | yootun-agent | `yootun/plugins/dsh-workbench-mcp/src/whitelist.ts` | 新域 `hr` 四处 | 是 | 域级放行 |
 | yootun-agent | `yootun/packages/dsh-bundle-yootun/cordis.patch.yml` | 登记 `yootun-hr-workbench` | 是 | 进 desktop profile |
@@ -500,10 +500,12 @@ Host action（12，与工具 1:1）：`import.preview{fileBase64, fileName, peri
 | 2 | 同上 | parser / expiry / employees 与单元测试（脱敏 fixture 由原始样本本机生成） | 1 |
 | 3 | 同上 | import_service / ledger / usage_service / export / audit + 服务层测试 | 2 |
 | 4 | 同上 | 12 个工具 + registry / policies / taxonomy / server 注册 + 快照再生成 + 契约测试更新 + `docs/1116` 章节 + `current_actor_id` 上移 | 3 |
-| 5 | yootun-agent `feat/hr-comptime-ledger`（自 `main`） | whitelist 四处 + 插件骨架（Host 路由 / handlers / client 壳）+ 测试 | 4 本地联调通过 |
+| 5 | yootun-agent `feat/hr-comptime-ledger`（自 `main`） | whitelist 四处 + 插件骨架（Host 路由 / handlers / client 壳）+ 测试 | 契约（§2）冻结；本地联调通过为验收收尾，依赖 4 |
 | 6 | 同上 | ImportPage / LedgerPage（含使用记录）/ RegisterDialog / RevokeDialog + 词典 + 截图矩阵 | 5 |
 | 7 | docker-helm `master` | 不改配置；部署 tools 到测试环境并 `curl tools/list`（需推送与 Jenkins，另行确认） | 4 合入 `dev` |
 | 8 | 三仓 | 发版：先 tools 后桌面；§4 回填 | 5–7 |
+
+yootun-agent 单元 5–6 与 tools 单元 1–4 并行开发（分属两仓，写集不相交）：插件按 §2 契约编码并以 mock 验收，不依赖 tools 代码；本地联调在 4 与 6 均完成后进行（[cross-repo-sync.md](../../cross-repo-sync.md) 第五节：`../tools.dofe.ai` 与其 `.env` 指向的数据库）。tools 实施中契约如需调整，先修订本单 §2，再同步插件。
 
 每个代码提交单元：review 子代理一轮 → 修复 → 本地提交；推送与合入另行确认。
 
@@ -511,7 +513,7 @@ Host action（12，与工具 1:1）：`import.preview{fileBase64, fileName, peri
 
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
-| 文档（本文） | 2026-12-03 | `main` | 建单；2026-12-04 细化为可实施版并配 UI 原型与脱敏样本；2026-12-04 按文档审查意见修订（契约缺口 5 项、契约细节 8 项、原型 6 项、样本进一步泛化）；2026-12-04 需求方确认审查遗留的三项口径：样本按进一步泛化方案入库、实施单保留工具计数（带日期的快照，工具清单与计数的唯一来源仍是 tools 契约文档）、已冲销审批单再次通过按异常处理且驳回意见保留审批人名；2026-12-04 样本加班事由补齐泛化（对照原件逐格比对：姓名、账号、部门、审批流程均已泛化；事由 1 行逐字相同、5 行近似，已全部改为通用描述并重渲染台账原型）；草案待需求方放行后动代码 |
+| 文档（本文） | 2026-12-03 | `main` | 建单；2026-12-04 细化为可实施版并配 UI 原型与脱敏样本；2026-12-04 按文档审查意见修订（契约缺口 5 项、契约细节 8 项、原型 6 项、样本进一步泛化）；2026-12-04 需求方确认审查遗留的三项口径：样本按进一步泛化方案入库、实施单保留工具计数（带日期的快照，工具清单与计数的唯一来源仍是 tools 契约文档）、已冲销审批单再次通过按异常处理且驳回意见保留审批人名；2026-12-04 样本加班事由补齐泛化（对照原件逐格比对：姓名、账号、部门、审批流程均已泛化；事由 1 行逐字相同、5 行近似，已全部改为通用描述并重渲染台账原型）；草案待需求方放行后动代码；2026-12-04 需求方放行，tools 与 yootun-agent 两条特性分支并行开发 |
 | tools 合入 `dev` | | `feat/hr-comptime-ledger` | |
 | docker-helm 部署测试环境 | | `master` | 不改配置；部署 tools 后 `curl tools/list` 核对新工具已广播 |
 | yootun-agent 合入 `main` | | `feat/hr-comptime-ledger` | |
@@ -570,6 +572,8 @@ tools（命令在 `tools.dofe.ai` 根目录执行）：
 - [ ] `PYTHONPATH=src .venv/bin/python scripts/export_service_catalog_snapshot.py --scope yootun --check`；`uv run ruff check src tests`。
 
 yootun-agent：
+
+前置：先执行 `pnpm --filter @yootun/dsh-client-ui-kit build`（client 测试从 kit 构建产物解析，产物过期会假失败）。
 
 - [ ] `pnpm --filter @yootun/dsh-hr-workbench test`：`tests/host.test.ts`（12 action 全部放行、未知 action 拒绝、未知字段 / 缺必填拒绝、`ACTION_TOOL_MAP` 与工具名前缀 `workbench_hr_` 对账、32MiB 体上限、写 action 的幂等键模板与 §2.2 一致）、`tests/workbench-ui.test.ts`（`search` 同时进入 summary / ledger / usage 请求；状态 / 到期 chip 只进入 ledger 请求；筛选变化重置对应分页；切页签保留筛选与导入草稿；三步互斥）、`tests/client/workbench-page.test.tsx`（页签与筛选保留）、`tests/client/import-page.test.tsx`（六计数、跳过明细含审批意见、确认 busy、通知）、`tests/client/ledger-page.test.tsx`（KPI 五项取自 `kpi`、余额概览合计 = KPI、逐笔明细含规则列、使用记录空态与行内「撤销」）、`tests/client/register-dialog.test.tsx`（三态：precision / insufficient / ready；`dryRun` 请求不带 `idempotencyKey`）、`tests/client/revoke-dialog.test.tsx`（原因为空禁用确认；成功后通知与列表刷新）、`tests/client/locales.test.ts`（zh / en 键集一致、占位符一致、键集与 §3.4 清单一致）、`tests/client/hr-bundle.test.ts`（kit-styles import 集合 ↔ 实际消费一致）。
 - [ ] `pnpm --filter @yootun/dsh-workbench-mcp test`（whitelist：`'hr-workbench'` 放行 `workbench_hr_*`、拒绝 `workbench_xhs_*`；其余 caller 拒绝 `workbench_hr_*`）。
