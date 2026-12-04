@@ -72,6 +72,7 @@ createActionRoute<S extends string, C extends string, A extends ActionArgs = Act
   codes: { invalidRequest: C; payloadTooLarge: C; routeCodePrefix: string }
   safeCode: (error: unknown) => string
   isStableCode: (code: string) => boolean
+  safeMessage?: (error: unknown) => string | undefined
   maxBodyBytes: number
 }): (req: RouteRequest, res: RouteResponse) => Promise<void>
 
@@ -94,6 +95,8 @@ codes.invalidRequest（规则同现状）」要求 kit 知道各插件的稳定�
 | 白名单外的原始错误 | 200 / 400 | 收敛为 `codes.invalidRequest`（规则同现状） |
 
 与现状的差异只有一处：405 的 reason 三插件统一为 `method_not_allowed`。
+
+`safeMessage` 是可选的受控说明通道（2026-12-04 起，HR 工作台首个消费者）：调用方把抛出的错误投影为面向用户、不含敏感信息的说明文字，kit 仅当注入了它、且原始投影命中 `isStableCode` 白名单、返回文本 trim 后非空时，才把该文本放进错误响应的 `detail` 字段（超长截断由调用方投影承担）；未注入时错误响应仍只含 `status` 与 `reason`（逐键一致，不出现 `detail` 键），白名单外兜底 `codes.invalidRequest` 与上表 kit 自身拒绝行一律不带 `detail`，原始错误依旧不透传。
 
 ### 2.3 `HandlerPayload<S, C>`
 

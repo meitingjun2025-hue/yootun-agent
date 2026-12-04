@@ -215,3 +215,76 @@ test('sendJson 写稳定安全头', async () => {
   assert.equal(responded[0]?.headers['x-content-type-options'], 'nosniff')
   assert.equal(responded[0]?.headers['cache-control'], 'no-store')
 })
+
+/** 带受控说明文字的抛出错误（`detail` 属性由调用方投影函数读取）。 */
+function throwingWithDetail(code: string, detail?: string): ActionHandler<'ready', TestCode> {
+  return async () => {
+    throw Object.assign(new Error('thrown'), detail !== undefined ? { code, detail } : { code })
+  }
+}
+
+test('未注入 safeMessage：每类错误路径的响应对象逐键等于 {status, reason}，无 detail 键', async () => {
+  const responded: RecordedResponse[] = []
+  const throwing = throwingWithDetail('T_ROUTE_REFUSED', '余额不足，可用 37.5 小时')
+  const outsidePrefix = throwingWithDetail('CONFIRMATION_REQUIRED', '确认缺失说明')
+  const fallback: ActionHandler<'ready', TestCode> = async () => { throw new Error('secret internal detail') }
+  // 业务错误三类：前缀内稳定码（400）、前缀外稳定码（200）、白名单外兜底（400）。
+  await buildRoute({ handlers: { 'probe.get': throwing } })(fakeReq({ action: 'probe.get' }), fakeRes(responded))
+  await buildRoute({ handlers: { 'probe.get': outsidePrefix } })(fakeReq({ action: 'probe.get' }), fakeRes(responded))
+  await buildRoute({ handlers: { 'probe.get': fallback } })(fakeReq({ action: 'probe.get' }), fakeRes(responded))
+  // kit 自身拒绝四类：405 / 403 / unknown_action / 体超限。
+  const refusal = buildRoute()
+  await refusal({ ...fakeReq({}), method: 'GET' }, fakeRes(responded))
+  await refusal(fakeReq({ action: 'probe.get' }, {}, '10.0.0.8'), fakeRes(responded))
+  await refusal(fakeReq({ action: 'nope.get' }), fakeRes(responded))
+  await buildRoute({ maxBodyBytes: 10 })(fakeReq({ action: 'probe.get', pad: 'x'.repeat(64) }), fakeRes(responded))
+  assert.deepEqual(responded.map(entry => entry.payload), [
+    { status: 'error', reason: 'T_ROUTE_REFUSED' },
+    { status: 'error', reason: 'CONFIRMATION_REQUIRED' },
+    { status: 'error', reason: 'T_ROUTE_INVALID_REQUEST' },
+    { status: 'error', reason: 'method_not_allowed' },
+    { status: 'error', reason: 'forbidden' },
+    { status: 'error', reason: 'unknown_action' },
+    { status: 'error', reason: 'T_ROUTE_PAYLOAD_TOO_LARGE' },
+  ])
+  for (const entry of responded) assert.equal('detail' in entry.payload, false)
+})
+
+test('注入 safeMessage：白名单码且投影非空带 detail；空串/undefined/白名单外兜底/kit 自身拒绝不带', async () => {
+  const responded: RecordedResponse[] = []
+  // 插件投影函数口径示例：仅取错误上的 detail 属性（trim 由 kit 承担）。
+  const safeMessage = (error: unknown): string | undefined => {
+    const detail = error instanceof Error ? (error as Error & { detail?: unknown }).detail : undefined
+    return typeof detail === 'string' ? detail : undefined
+  }
+  const routeFor = (handler: ActionHandler<'ready', TestCode>): ReturnType<typeof buildRoute> =>
+    buildRoute({ handlers: { 'probe.get': handler }, safeMessage })
+  const detail = '余额不足，可用 37.5 小时'
+  await routeFor(throwingWithDetail('T_ROUTE_REFUSED', detail))(fakeReq({ action: 'probe.get' }), fakeRes(responded))
+  assert.equal(responded[0]?.status, 400, 'HTTP 状态不因 detail 变化')
+  assert.deepEqual(responded[0]?.payload, { status: 'error', reason: 'T_ROUTE_REFUSED', detail })
+  // 投影文本带首尾空白 → kit trim 后进 detail。
+  await routeFor(throwingWithDetail('T_ROUTE_REFUSED', '  余额不足，可用 37.5 小时  '))(fakeReq({ action: 'probe.get' }), fakeRes(responded))
+  assert.deepEqual(responded[1]?.payload, { status: 'error', reason: 'T_ROUTE_REFUSED', detail: '余额不足，可用 37.5 小时' })
+  // 投影 trim 后为空串 → 不带 detail。
+  await routeFor(throwingWithDetail('T_ROUTE_REFUSED', '   '))(fakeReq({ action: 'probe.get' }), fakeRes(responded))
+  assert.deepEqual(responded[2]?.payload, { status: 'error', reason: 'T_ROUTE_REFUSED' })
+  // 投影返回 undefined（错误无 detail 属性）→ 不带。
+  await routeFor(throwingWithDetail('CONFIRMATION_REQUIRED'))(fakeReq({ action: 'probe.get' }), fakeRes(responded))
+  assert.deepEqual(responded[3]?.payload, { status: 'error', reason: 'CONFIRMATION_REQUIRED' })
+  // 白名单外原始错误落 invalidRequest 兜底 → 即使注入也不带。
+  await routeFor(async () => { throw new Error('secret internal detail') })(fakeReq({ action: 'probe.get' }), fakeRes(responded))
+  assert.deepEqual(responded[4]?.payload, { status: 'error', reason: 'T_ROUTE_INVALID_REQUEST' })
+  // kit 自身拒绝四类：safeMessage 已注入仍不带 detail。
+  const refusal = routeFor(throwingWithDetail('T_ROUTE_REFUSED', detail))
+  await refusal({ ...fakeReq({}), method: 'GET' }, fakeRes(responded))
+  await refusal(fakeReq({ action: 'probe.get' }, {}, '10.0.0.8'), fakeRes(responded))
+  await refusal(fakeReq({ action: 'nope.get' }), fakeRes(responded))
+  await buildRoute({ handlers: { 'probe.get': throwingWithDetail('T_ROUTE_REFUSED', detail) }, safeMessage, maxBodyBytes: 10 })(fakeReq({ action: 'probe.get', pad: 'x'.repeat(64) }), fakeRes(responded))
+  assert.deepEqual(responded.slice(5).map(entry => entry.payload), [
+    { status: 'error', reason: 'method_not_allowed' },
+    { status: 'error', reason: 'forbidden' },
+    { status: 'error', reason: 'unknown_action' },
+    { status: 'error', reason: 'T_ROUTE_PAYLOAD_TOO_LARGE' },
+  ])
+})

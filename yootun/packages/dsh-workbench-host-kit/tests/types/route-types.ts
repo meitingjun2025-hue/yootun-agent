@@ -11,8 +11,14 @@ type Success = 'ready' | 'started'
 
 const goodPayload: HandlerPayload<Success, Code> = { status: 'ready', value: 1 }
 const goodError: HandlerPayload<Success, Code> = { status: 'error', reason: 'A_ROUTE_REFUSED' }
+// detail 可选：省略（向后兼容）与非空 string 均合法；非 string 编译报错。
+const errorWithDetail: HandlerPayload<Success, Code> = { status: 'error', reason: 'A_ROUTE_REFUSED', detail: '缺失列：申请人账号' }
+// @ts-expect-error -- detail 必须是 string（H4 类型层断言）。
+const badDetail: HandlerPayload<Success, Code> = { status: 'error', reason: 'A_ROUTE_REFUSED', detail: 3 }
 void goodPayload
 void goodError
+void errorWithDetail
+void badDetail
 
 // 未登记的 reason 码（不在 Code 白名单）必须编译报错。
 const badHandler: ActionHandler<Success, Code> = async () =>

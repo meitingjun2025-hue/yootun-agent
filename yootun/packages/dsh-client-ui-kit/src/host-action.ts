@@ -1,9 +1,11 @@
 /**
- * 本地同源 Host action 客户端（纯 client 库，无 Host 侧依赖）：三个工作台
+ * 本地同源 Host action 客户端（纯 client 库，无 Host 侧依赖）：各工作台
  * client 共用的一份 `fetch` 封装。只发 POST JSON 到给定同源路径；响应必须是
  * JSON 对象且 `status` 为字符串，`status === 'error'` 时以稳定 `reason` 抛
- * {@linkcode HostActionError}；超时、网络失败与非 JSON 响应一律收敛为
- * `host_unreachable`，原始报文不透传。
+ * {@linkcode HostActionError}（响应 `detail` 为 trim 后非空的字符串时错误对象
+ * 带该受控
+ * 说明字段）；超时、网络失败与非 JSON 响应一律收敛为 `host_unreachable`，
+ * 原始报文不透传。
  * @module
  */
 
@@ -11,14 +13,24 @@
 export class HostActionError extends Error {
   /** Stable reason code the page localizes from; identical to {@link Error.message}. */
   readonly code: string
+  /**
+   * 受控说明通道：Host 路由注入 `safeMessage` 时错误响应可携带的面向用户说明
+   * 文字；响应 `detail` 为 trim 后非空的字符串时才存在该属性（缺失、空串与
+   * 纯空白均键不存在），无值时页面只按 `code` 走词典文案。`declare` 声明：
+   * es2024 的类字段 define 语义会让普通声明把属性定义为 `undefined`，键集合
+   * 因此与现状不一致。
+   */
+  declare readonly detail?: string
 
   /**
    * @param code - stable reason code（Host error envelope 的 reason，或传输收敛码）。
+   * @param detail - server-provided user-facing text（仅 trim 后非空时传入）。
    */
-  constructor(code: string) {
+  constructor(code: string, detail?: string) {
     super(code)
     this.name = 'HostActionError'
     this.code = code
+    if (detail !== undefined) this.detail = detail
   }
 }
 
@@ -90,7 +102,12 @@ export function createHostAction(
     if (typeof record.status !== 'string') throw new HostActionError(HOST_UNREACHABLE)
     const reason = typeof record.reason === 'string' ? record.reason : undefined
     const validated: HostResponse = { ...record, status: record.status, ...(reason !== undefined ? { reason } : {}) }
-    if (validated.status === 'error') throw new HostActionError(reasonOf(validated))
+    if (validated.status === 'error') {
+      // 受控说明通道：响应 detail 为 trim 后非空的字符串才带上（纯空白视为
+      // 没有），其余情况属性不存在；响应里的其它未知字段不进错误对象。
+      const detail = typeof record.detail === 'string' && record.detail.trim() !== '' ? record.detail : undefined
+      throw new HostActionError(reasonOf(validated), detail)
+    }
     return validated
   }
 }

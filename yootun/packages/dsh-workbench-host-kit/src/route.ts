@@ -4,7 +4,9 @@
  * 信任判定（显式 Origin 精确匹配、显式跨站拒绝；Desktop `forwardWebRequest`
  * 转发剥离两枚标记时放行，语义对齐官方 connection fence）、请求体上限、显式
  * action allowlist、每 action 输入 schema（由调用方经 `validate` 注入）、稳定
- * 错误码（不透传内部异常）。本模块不持有业务状态，schema 校验器留在各插件。
+ * 错误码（不透传内部异常；调用方可选注入 `safeMessage` 投影面向用户的说明
+ * 文字进错误响应 `detail`，见 {@linkcode ActionRouteOptions}）。本模块不持有
+ * 业务状态，schema 校验器留在各插件。
  * @module
  */
 
@@ -120,7 +122,7 @@ export type ActionArgs = Record<string, unknown>
  */
 export type HandlerPayload<S extends string, C extends string> =
   | ({ status: S } & Record<string, unknown>)
-  | ({ status: 'error'; reason: C } & Record<string, unknown>)
+  | ({ status: 'error'; reason: C; detail?: string } & Record<string, unknown>)
 
 /** One action's business handler: receives validated args and the request-level
  * abort signal（当前分发不传 signal，预留形参保持各插件既有签名）, returns the JSON payload. */
@@ -152,6 +154,13 @@ export interface ActionRouteOptions<S extends string, C extends string, A extend
   safeCode: (error: unknown) => string
   /** 调用方稳定码白名单判定（投影不在白名单时收敛为 `codes.invalidRequest`）。 */
   isStableCode: (code: string) => boolean
+  /**
+   * 可选的受控说明通道：把抛出的错误投影为面向用户、不含敏感信息的说明文字。
+   * kit 不做任何默认透传——未注入时错误响应与现状完全一致；注入后仅当原始
+   * 投影命中 `isStableCode` 白名单、且返回文本 trim 后非空时，才进入错误响应
+   * 的 `detail` 字段（kit 自身拒绝不带 `detail`）。
+   */
+  safeMessage?: (error: unknown) => string | undefined
   /** 请求体字节上限。 */
   maxBodyBytes: number
 }
@@ -161,7 +170,10 @@ export interface ActionRouteOptions<S extends string, C extends string, A extend
  * 405 `method_not_allowed`；信任判定不通过 403 `forbidden`；action 不在
  * allowlist 或无 handler 400 `unknown_action`；体超限 413 `payloadTooLarge`；
  * 抛出码命中 `routeCodePrefix` 400，其余稳定码 200，白名单外收敛为
- * `invalidRequest`（HTTP 状态随现状口径）；handler 正常返回 200。
+ * `invalidRequest`（HTTP 状态随现状口径）；handler 正常返回 200。注入
+ * `safeMessage` 时，原始投影命中白名单的业务错误响应可携带 `detail`（受控
+ * 说明通道，见 {@linkcode ActionRouteOptions.safeMessage}）；未注入时错误
+ * 响应只含 `status` 与 `reason`。
  * @param options - 注入面（见 {@linkcode ActionRouteOptions}）。
  * @returns the webServer route handler.
  */
@@ -196,9 +208,16 @@ export function createActionRoute<S extends string, C extends string, A extends 
       // safeCode 决定（各插件 fallback 收敛口径同现状），白名单外兜底为
       // codes.invalidRequest。
       const projected = options.safeCode(error)
-      const reason = options.isStableCode(projected) ? projected : options.codes.invalidRequest
+      const stable = options.isStableCode(projected)
+      const reason = stable ? projected : options.codes.invalidRequest
       const status = projected === options.codes.payloadTooLarge ? 413 : reason.startsWith(options.codes.routeCodePrefix) ? 400 : 200
-      sendJson(res, status, { status: 'error', reason })
+      // 受控说明通道：仅当注入 safeMessage 且原始投影命中白名单时取投影文本，
+      // trim 后非空才进 detail；未注入（stable 为 false 或投影为空）时响应
+      // 对象与无此通道时逐键一致，不出现 detail 键。kit 自身拒绝在上方各
+      // 分支提前返回，同样不带 detail。
+      const message = options.safeMessage !== undefined && stable ? options.safeMessage(error) : undefined
+      const detail = typeof message === 'string' ? message.trim() : ''
+      sendJson(res, status, detail === '' ? { status: 'error', reason } : { status: 'error', reason, detail })
     }
   }
 }

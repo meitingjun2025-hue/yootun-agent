@@ -565,6 +565,41 @@ describe('createHostAction', () => {
     expect((error as HostActionError).code).toBe('X')
   })
 
+  it('T2a: 响应 detail 为非空字符串时错误对象带 detail，code 与 message 不变', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ status: 'error', reason: 'X', detail: '缺失列：申请人账号、加班时长' }), { status: 200 })))
+    const call = createHostAction('/api/test')
+    const error = await call('x.get').catch((e: unknown) => e as HostActionError)
+    expect(error).toBeInstanceOf(HostActionError)
+    expect(error.code).toBe('X')
+    expect(error.message).toBe('X')
+    expect(error.detail).toBe('缺失列：申请人账号、加班时长')
+  })
+
+  it('T2b: 无 detail / 空串 / 非字符串 detail 均不产生 detail 属性；响应未知字段不影响现有行为', async () => {
+    const call = createHostAction('/api/test')
+    // 无 detail 键：错误对象上不存在 detail 属性。
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ status: 'error', reason: 'X' }), { status: 200 })))
+    const noDetail = await call('x.get').catch((e: unknown) => e as HostActionError)
+    expect('detail' in noDetail).toBe(false)
+    // 空串、纯空白与非字符串 detail：同样不赋值。
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ status: 'error', reason: 'X', detail: '' }), { status: 200 })))
+    const emptyDetail = await call('x.get').catch((e: unknown) => e as HostActionError)
+    expect('detail' in emptyDetail).toBe(false)
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ status: 'error', reason: 'X', detail: '   ' }), { status: 200 })))
+    const blankDetail = await call('x.get').catch((e: unknown) => e as HostActionError)
+    expect('detail' in blankDetail).toBe(false)
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ status: 'error', reason: 'X', detail: 3 }), { status: 200 })))
+    const nonStringDetail = await call('x.get').catch((e: unknown) => e as HostActionError)
+    expect('detail' in nonStringDetail).toBe(false)
+    // 响应多出的其它未知字段不进错误对象，现有键不受影响（成功路径透传不变）。
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ status: 'error', reason: 'X', traceId: 't-1' }), { status: 200 })))
+    const extraFields = await call('x.get').catch((e: unknown) => e as HostActionError)
+    expect(extraFields.code).toBe('X')
+    expect('traceId' in extraFields).toBe(false)
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ status: 'ok', data: { a: 1 }, traceId: 't-2' }), { status: 200 })))
+    await expect(call('x.get')).resolves.toEqual({ status: 'ok', data: { a: 1 }, traceId: 't-2' })
+  })
+
   it('T3: 非 JSON / 空体 / status 非字符串收敛 host_unreachable', async () => {
     const call = createHostAction('/api/test')
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{not json', { status: 200 })))
