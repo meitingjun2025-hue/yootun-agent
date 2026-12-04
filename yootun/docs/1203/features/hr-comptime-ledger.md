@@ -86,6 +86,7 @@
 | 头部 | kit `PluginHeader` + 官方 `StateDot` | 标题 16/500；副标题 12 tertiary；主操作每页唯一（导入页在步骤③、台账页在 header） |
 | 页签 | 官方 `SegmentedTabs` md | `fit-content`；选中 layer-3 + 0.5px 内描边 |
 | 规则说明 / 导入前提醒 | 页面局部 quiet 行 / `bg-module-platform` 块 | 12px secondary |
+| 错误呈现 | 页面局部 | 词典文案为主（`error.*`）；服务端说明文字（`HostActionError.detail`）为辅，secondary 色、可换行，有则单独一行显示 |
 | 卡片 | kit `DataCard` | R20、`bg-layer-2`、16px padding、标题 13/500 + 描述 12 tertiary |
 | 指标 | kit `KpiCard`（导入 6 / 台账 5） | 台账五项 = 可用余额合计 / 30 天内到期 / 已过期未用 / 本月新增额度 / 累计已登记使用，全部取自 `summary_list.kpi`；22/500 tabular-nums；即将到期值用 `warn-label` 色，footnote 同时说明 |
 | 筛选 | kit `FilterBar` + `SegmentedTabs sm` | 页级 FilterBar 只有搜索与排序（搜索匹配花名 / 账号，同时作用于 KPI、余额概览、逐笔明细、使用记录与导出）；状态与到期区间 chip 放在「逐笔明细」卡内，只筛该表与其导出；搜索 220px；chip 28px 带计数；「清除全部」 |
@@ -218,7 +219,7 @@ class HrAuditListInput(BaseModel):
 
 信封统一为 `{"error": {"code", "message", "retryable", "requestId"}}`，由 `with_db` 收敛；`BusinessError.details` 不进信封。抛出方式分两条路径，实现时不得混用：
 
-- 路径 A，直抛 `BusinessError(message, error_code=…)`：读路径、入参预检（在进入 `execute_idempotent_mutation` 之前）与 `dryRun=true`。`message` 可携带结构化数据（缺失列名、行号、实际大小），不含敏感信息。
+- 路径 A，直抛 `BusinessError(message, error_code=…)`：读路径、入参预检（在进入 `execute_idempotent_mutation` 之前）与 `dryRun=true`。`message` 可携带结构化数据（缺失列名、行号、实际大小），不含敏感信息；面向用户，以中文书写，经 Host 受控透传到页面（§3.4 的 `safeMessage`）。
 - 路径 B，幂等 `execute` 内的零副作用拒绝：`raise ValueError("<CODE>")`，并同时满足两个条件——该码登记在 `mcp/domains/common.py::_VALUE_ERROR_ENVELOPE`（未登记的 `ValueError` 会被降级为 `VALIDATION_ERROR`），且登记在该工具调用的 `retriable_rejections`（未登记的异常会把收据置为 `indeterminate`，同键重试得到 `IDEMPOTENCY_OUTCOME_UNKNOWN`）。`message` 取哨兵表的静态安全文案，不携带动态数值；前端需要的数值取自 `dryRun` 响应或列表数据。
 
 除标注外 `retryable=false`。
@@ -275,7 +276,7 @@ class HrAuditListInput(BaseModel):
 确认写入（`commit`，在 `execute_idempotent_mutation` 的 `execute` 内，单事务；`request={"previewToken"}`，`retriable_rejections={PREVIEW_NOT_FOUND, PREVIEW_EXPIRED}`）：
 
 1. 锁 batch 行（`with_for_update`）；不存在或 `status != 'preview'` → `PREVIEW_NOT_FOUND`；`expires_at < now()` → `PREVIEW_EXPIRED`。
-2. 员工：按 §2.11 对 `new / updated` 行的账号 upsert。
+2. 员工：按 §2.11 对 `new / updated` 行的账号 upsert（花名原文与部门原文取暂存行的 `applicant_name_raw` / `applicant_department_raw`）。
 3. 逐行写入：`new` → 插入 credit（`status='active'`，`rule_code` / `expiry_date` 在此按 §2.8 固化）并审计 `credit.created`；`updated` → 更新 credit 的 `hours_granted / reason / overtime_type / start_at / end_at / overtime_date / expiry_date / rule_code / content_hash / applicant_name_snapshot`（`expiry_date` 与 `rule_code` 随加班日按当前规则重算，保证到期日与加班日一致；不动 `hours_used`、`hours_voided`、`created_at`，既有 allocation 不重算）并审计 `credit.updated`；`reversed` → credit `status='voided'`、`hours_voided = hours_granted − hours_used`、`void_reason='approval_revoked'`、`voided_at=now()`、`had_usage = hours_used > 0`，其 allocation 标 `orphaned=true`，审计 `credit.voided`；`skipped / duplicate / anomaly` 不写。
 4. 回填 `hr_comp_time_import_row.employee_id`（`new / updated / reversed` 行）。
 5. batch `status='committed'`、`committed_at=now()`，审计 `batch.committed`（after: `committed` 计数与 `periodLabel`）。
@@ -354,7 +355,7 @@ openpyxl 内存工作簿 → `BytesIO` → base64。余额表列：`账号 / 花
 |---|---|---|
 | `hr_employee` | `employee_id String(64) PK`（uuid4）、`account String(128) NOT NULL`、`display_name String(128) NOT NULL`、`real_name String(128)`、`department String(128)`、`department_path String(256)`、`first_seen_at timestamptz NOT NULL`、`last_seen_at timestamptz NOT NULL`、`version Integer NOT NULL DEFAULT 0` | `UNIQUE(account)` |
 | `hr_comp_time_import_batch` | `batch_id String(64) PK`、`file_name String(255) NOT NULL`、`file_sha256 String(64) NOT NULL`、`file_size Integer NOT NULL`、`encoding String(16) NOT NULL`、`delimiter String(1) NOT NULL`、`header_row Integer NOT NULL`、`period_label String(64)`、`overtime_date_min Date`、`overtime_date_max Date`、`status String(16) NOT NULL CHECK IN ('preview','committed')`（过期由 `expires_at` 判定，不是状态）、`preview_token String(64) NOT NULL`、`counts JSONB NOT NULL`、`rule_hits JSONB NOT NULL`、`actor_id String(128) NOT NULL`、`expires_at timestamptz NOT NULL`、`committed_at timestamptz`、`created_at timestamptz NOT NULL DEFAULT now()` | `UNIQUE(preview_token)`、`(status, expires_at)` |
-| `hr_comp_time_import_row` | `row_id BigInt PK`、`batch_id FK→batch NOT NULL ON DELETE CASCADE`、`row_no Integer NOT NULL`、`approval_no String(64)`、`applicant_account String(128)`、`applicant_name_raw String(128)`、`reason String(512)`、`overtime_type String(64)`、`start_at timestamptz`、`end_at timestamptz`、`overtime_date Date`、`hours_raw String(64)`、`hours_parsed Numeric(6,1)`、`status_raw String(32)`、`detail_raw Text`、`content_hash String(64)`、`classification String(16) NOT NULL CHECK IN ('new','updated','reversed','skipped','duplicate','anomaly')`、`reason_code String(64)`、`employee_id FK→employee` | `(batch_id, classification)` |
+| `hr_comp_time_import_row` | `row_id BigInt PK`、`batch_id FK→batch NOT NULL ON DELETE CASCADE`、`row_no Integer NOT NULL`、`approval_no String(64)`、`applicant_account String(128)`、`applicant_name_raw String(128)`、`applicant_department_raw String(256)`、`reason String(512)`、`overtime_type String(64)`、`start_at timestamptz`、`end_at timestamptz`、`overtime_date Date`、`hours_raw String(64)`、`hours_parsed Numeric(6,1)`、`status_raw String(32)`、`detail_raw Text`、`content_hash String(64)`、`classification String(16) NOT NULL CHECK IN ('new','updated','reversed','skipped','duplicate','anomaly')`、`reason_code String(64)`、`employee_id FK→employee` | `(batch_id, classification)` |
 | `hr_comp_time_credit` | `credit_id String(64) PK`、`employee_id FK→employee NOT NULL`、`approval_no String(64) NOT NULL`、`batch_id FK→batch NOT NULL`、`applicant_name_snapshot String(128) NOT NULL`、`reason String(512)`、`overtime_type String(64)`、`overtime_date Date NOT NULL`、`hours_granted Numeric(6,1) NOT NULL CHECK (> 0)`、`hours_used Numeric(6,1) NOT NULL DEFAULT 0 CHECK (>= 0)`、`hours_voided Numeric(6,1) NOT NULL DEFAULT 0 CHECK (>= 0)`、`expiry_date Date NOT NULL`、`rule_code String(32) NOT NULL`、`status String(16) NOT NULL CHECK IN ('active','voided')`、`void_reason String(64)`、`voided_at timestamptz`、`had_usage Boolean NOT NULL DEFAULT false`、`content_hash String(64) NOT NULL`、`version Integer NOT NULL DEFAULT 0`、`created_at / updated_at timestamptz NOT NULL DEFAULT now()`；表级 `CHECK (hours_used + hours_voided <= hours_granted)` | `UNIQUE(approval_no)`、`(employee_id, expiry_date)` |
 | `hr_comp_time_usage` | `usage_id String(64) PK`、`employee_id FK→employee NOT NULL`、`usage_date Date NOT NULL`、`hours Numeric(6,1) NOT NULL CHECK (> 0)`、`note String(512)`、`status String(16) NOT NULL CHECK IN ('active','revoked')`、`revoked_at timestamptz`、`revoke_reason String(512)`、`actor_id String(128) NOT NULL`、`created_at timestamptz NOT NULL DEFAULT now()` | `(employee_id, usage_date)`（原始幂等键不落业务表：去重由 `execute_idempotent_mutation` 的收据表承担，同核心「只存摘要」约定） |
 | `hr_comp_time_allocation` | `allocation_id BigInt PK`、`usage_id FK→usage NOT NULL ON DELETE CASCADE`、`credit_id FK→credit NOT NULL`、`hours Numeric(6,1) NOT NULL`、`orphaned Boolean NOT NULL DEFAULT false` | `(credit_id)` |
@@ -401,6 +402,8 @@ tools 契约文档对齐：`docs/1116/yootun-mcp.md` §Workbench 工具清单（
 | docker-helm.dofe.ai | `runtime/mcp-gateway/route-registry.yml`（workbench 路由的 `notes`） | `notes` 补记 hr 域一句；`nginx/` 与 `docker-compose.yml` 不改 | 是（仅 notes） | 网关路由按面注册，HR 工具走既有 `/mcp/tools/yootun/v1/workbench`，无新路由 / 队列 / env，`notes` 逐域记录面的组成（wx 域先例），hr 域同批补记；两层 nginx `client_max_body_size 25m` 与 MCP `proxy_read_timeout 3600s` 已核实（2026-12-04）；`config/` 由 tools 仓检出只读挂载进 `tools-api` / `tools-worker`，`tools-api` 启动即执行 `alembic upgrade head`，新 TOML 与迁移 0097 随部署生效 |
 | yootun-agent | `yootun/plugins/dsh-hr-workbench/` | 新插件（§3.4） | 是 | 消费面 |
 | yootun-agent | `yootun/plugins/dsh-workbench-mcp/src/whitelist.ts` | 新域 `hr` 四处 | 是 | 域级放行 |
+| yootun-agent | `yootun/packages/dsh-workbench-host-kit/src/route.ts` | `createActionRoute` 增加可选注入 `safeMessage`：把抛出的错误投影为可展示的说明文字，错误响应随之带可选字段 `detail`；未注入时响应与现状一致 | 是 | §5.2 步骤 4 / 7 的结构化说明（缺失列名、可用余额）只存在于服务端 message，而 Host 错误响应默认只带稳定码 |
+| yootun-agent | `yootun/packages/dsh-client-ui-kit/src/host-action.ts` | `HostActionError` 增加可选字段 `detail`（响应 `detail` 为非空字符串时才有） | 是 | 页面展示说明文字 |
 | yootun-agent | `yootun/packages/dsh-bundle-yootun/cordis.patch.yml` | 登记 `yootun-hr-workbench` | 是 | 进 desktop profile |
 | yootun-agent | `yootun/docs/1203/00-overview.md`、`yootun/OVERVIEW.md` | 索引行；`docs/` 目录表补资产规则 | 是 | 建单规则；首批配图 |
 | yootun-agent | `yootun/docs/1110/<分册>.md` / inline-changes 登记簿 | 不改 | 否 | 全部为新增文件，workspace glob 已覆盖 |
@@ -450,10 +453,10 @@ yootun/plugins/dsh-hr-workbench/
 │                          # test = node --test tests/host.test.ts && node --test tests/workbench-ui.test.ts && vitest run（逐文件显式列举，不用 glob；新增 node --test 文件必须同步此脚本）
 ├─ vitest.config.ts        # 同 dsh-xhs-workbench：jsdom；include = ['tests/client/**/*.test.{ts,tsx}']；primitives 别名指向 tests/primitives-shim.ts
 ├─ src/index.ts            # Host 半入口：注册同源路由（POST）与 action allowlist
-├─ src/route.ts            # ROUTE_PATH='/api/desktop/yootun/hr-workbench'（client 侧 api.ts 的 HOST_PATH 取同值，分工同 xhs / douyin）；MAX_BODY_BYTES=32MiB（import.preview 携带 base64 CSV）；ACTION_SCHEMAS 12 项（显式字段、必填、封闭枚举）；ACTION_TOOL_MAP 冻结 action→tool；未知 action → HR_ROUTE_UNKNOWN_ACTION，未知字段 / 缺必填 → HR_ROUTE_INVALID_REQUEST
-├─ src/handlers.ts         # 12 个 action 处理器：参数校验 → workbench caller → MCP 错误信封收敛为 reason 白名单；写 action 的 idempotencyKey 在此按 §2.2 模板生成
+├─ src/route.ts            # ROUTE_PATH='/api/desktop/yootun/hr-workbench'（client 侧 api.ts 的 HOST_PATH 取同值，分工同 xhs / douyin）；MAX_BODY_BYTES=32MiB（import.preview 携带 base64 CSV）；ACTION_SCHEMAS 12 项（显式字段、必填、封闭枚举）；ACTION_TOOL_MAP 冻结 action→tool；未知 action → HR_ROUTE_UNKNOWN_ACTION，未知字段 / 缺必填 → HR_ROUTE_INVALID_REQUEST；safeMessage 注入仅取 HrError.detail（截断至 512 字符），其余错误不带说明文字
+├─ src/handlers.ts         # 12 个 action 处理器：参数校验 → workbench caller → MCP 错误信封收敛为 reason 白名单，信封的 message 作为 HrError.detail（稳定码命中白名单才带）；写 action 的 idempotencyKey 在此按 §2.2 模板生成
 ├─ src/workbench.ts        # createWorkbenchCaller(face)：caller 'hr-workbench'、domain 'hr'、前缀校验 workbench_hr_，投 ctx.yootunWorkbench.callTool
-├─ src/errors.ts           # HrError + STABLE_ERROR_CODES（reason 白名单 = §2.5 全部错误码 ∪ {VALIDATION_ERROR, INTERNAL_ERROR, TIMEOUT, NETWORK} ∪ 设备端本地码 {HR_ROUTE_UNKNOWN_ACTION, HR_ROUTE_INVALID_REQUEST, HR_ROUTE_PAYLOAD_TOO_LARGE, HR_ROUTE_REFUSED, HR_TOOL_UNAVAILABLE, host_unreachable}）
+├─ src/errors.ts           # HrError（带可选 detail）+ STABLE_ERROR_CODES（reason 白名单 = §2.5 全部错误码 ∪ {VALIDATION_ERROR, INTERNAL_ERROR, TIMEOUT, NETWORK} ∪ 设备端本地码 {HR_ROUTE_UNKNOWN_ACTION, HR_ROUTE_INVALID_REQUEST, HR_ROUTE_PAYLOAD_TOO_LARGE, HR_ROUTE_REFUSED, HR_TOOL_UNAVAILABLE, host_unreachable}）
 ├─ src/client/index.ts     # NS='yootun.hrWorkbench'；PANEL_ID='hr-workbench' as MainPanelId；PANEL_ORDER=53；inject=['slots','locale']；
 │                          # apply(ctx)：ctx.locale.register(NS,{zh,en})；slots main(key=PANEL_ID) + sidebar.panellist(id, order, label)
 ├─ src/client/WorkbenchPage.tsx   # PluginPageShell + PluginHeader + SegmentedTabs（加班导入 / 调休台账）+ useReducer(workbenchReducer)
@@ -463,7 +466,7 @@ yootun/plugins/dsh-hr-workbench/
 ├─ src/client/RevokeDialog.tsx   # 官方 Modal + 原因 Input（必填 1–512 字）+「确认撤销」
 ├─ src/client/Dropzone.tsx / AllocationPlan.tsx   # 场景层（§1.4）
 ├─ src/client/workbench-ui.ts     # reducer：tab / import{file, preview, committing, notice} / search / summarySort{sortBy,sortOrder} / detailFilters{status,expiryFrom,expiryTo,page} / usageFilters{page} / register{open, form, plan, error} / revoke{open, usageId, reason, busy, error}
-├─ src/client/flows.ts / schema.ts / format.ts   # Host 调用与响应读取器、locale 格式化
+├─ src/client/flows.ts / schema.ts / format.ts   # Host 调用与响应读取器（含 HostActionError.detail 的读取）、locale 格式化
 ├─ src/client/locales.ts          # zh 为键集事实源，en 全量同步（键清单见下）
 ├─ src/client/kit-styles.ts       # 装载 page-shell / plugin-header / filter-bar / filter-menu / data-card / data-state / kpi-card / pager 样式表
 ├─ src/client/api.ts              # hostAction = createHostAction(HOST_PATH, { actionTimeouts: { 'import.preview': 90_000, 'export': 90_000 } })
@@ -515,7 +518,7 @@ yootun-agent 单元 5–6 与 tools 单元 1–4 并行开发（分属两仓，�
 
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
-| 文档（本文） | 2026-12-03 | `main` | 建单；2026-12-04 细化为可实施版并配 UI 原型与脱敏样本；2026-12-04 按文档审查意见修订（契约缺口 5 项、契约细节 8 项、原型 6 项、样本进一步泛化）；2026-12-04 需求方确认审查遗留的三项口径：样本按进一步泛化方案入库、实施单保留工具计数（带日期的快照，工具清单与计数的唯一来源仍是 tools 契约文档）、已冲销审批单再次通过按异常处理且驳回意见保留审批人名；2026-12-04 样本加班事由补齐泛化（对照原件逐格比对：姓名、账号、部门、审批流程均已泛化；事由 1 行逐字相同、5 行近似，已全部改为通用描述并重渲染台账原型）；草案待需求方放行后动代码；2026-12-04 需求方放行，tools 与 yootun-agent 两条特性分支并行开发；2026-12-04 首轮开发与独立 review 后修订（§2.7 落库字段写全、§2.13 补 19 列 NOT NULL、§3.4 常量名与设备端错误码的词典键、§5.1 迁移测试与 ruff 口径、docker-helm 路由 notes 补记） |
+| 文档（本文） | 2026-12-03 | `main` | 建单；2026-12-04 细化为可实施版并配 UI 原型与脱敏样本；2026-12-04 按文档审查意见修订（契约缺口 5 项、契约细节 8 项、原型 6 项、样本进一步泛化）；2026-12-04 需求方确认审查遗留的三项口径：样本按进一步泛化方案入库、实施单保留工具计数（带日期的快照，工具清单与计数的唯一来源仍是 tools 契约文档）、已冲销审批单再次通过按异常处理且驳回意见保留审批人名；2026-12-04 样本加班事由补齐泛化（对照原件逐格比对：姓名、账号、部门、审批流程均已泛化；事由 1 行逐字相同、5 行近似，已全部改为通用描述并重渲染台账原型）；草案待需求方放行后动代码；2026-12-04 需求方放行，tools 与 yootun-agent 两条特性分支并行开发；2026-12-04 首轮开发与独立 review 后修订（§2.7 落库字段写全、§2.13 补 19 列 NOT NULL、§3.4 常量名与设备端错误码的词典键、§5.1 迁移测试与 ruff 口径、docker-helm 路由 notes 补记；暂存行补部门原文列；kit 增加受控的错误说明通道，需求方确认向后兼容、不影响既有工作台） |
 | tools 合入 `dev` | | `feat/hr-comptime-ledger` | |
 | docker-helm 部署测试环境 | | `feat/hr-comptime-ledger` → `master` | workbench 路由 `notes` 补记 hr 域已本地提交，nginx / compose 不改；部署 tools 后 `curl tools/list` 核对新工具已广播 |
 | yootun-agent 合入 `main` | | `feat/hr-comptime-ledger` | |
@@ -531,7 +534,7 @@ tools（命令在 `tools.dofe.ai` 根目录执行）：
 
 | 文件 | 用例 | 断言要点 |
 |---|---|---|
-| `test_config.py` | 合法配置加载；非法 TOML 拒绝 | 四个分区的字段值与 §2.8 一致；非法日期、`rolling_months=0`、未知字段、文件缺失在加载期抛异常 |
+| `test_config.py` | 合法配置加载；`test_invalid_config_fails_loud`（非法 TOML 拒绝） | 四个分区的字段值与 §2.8 一致；非法日期、`rolling_months=0`、未知字段、文件缺失在加载期抛异常 |
 | `test_fixtures.py` | fixture 自检 | 四份变体（utf-8 / BOM / gb18030 / `;`）解码后逐格一致，13 数据行 / 16 列，账号为 `E001`–`E008` |
 | `test_migration_0097_hr_comp_time.py` | 6 例 | 真实 PostgreSQL 独立临时库（同既有迁移测试族，运行账号需可建库；账号无此权限时以 `DATABASE_URL` 环境变量指向一次性临时实例，环境变量优先于 `.env`）：0096 → 0097 新增恰 7 张表、列集合与 ORM 一致、表级余额 CHECK 等约束落库（断言取 PostgreSQL 实际还原的约束文本，不凭预期书写）、0097 → 0096 表集合还原、再次 upgrade 幂等 |
 | `test_parser.py` | `test_utf8_bom_gbk_and_semicolon_variants_parse_identically` | 四份 fixture（utf-8 / BOM / gb18030 / `;`）归一化行与 `rowNo` 完全一致 |
@@ -546,7 +549,7 @@ tools（命令在 `tools.dofe.ai` 根目录执行）：
 | | `test_empty_and_header_only_files` | `IMPORT_EMPTY` |
 | | `test_reject_opinion_extraction` | 半角 `|` 与全角 `｜` 均提取末个 `已驳回` 段；多个驳回段取最后一个；无驳回段 → null |
 | `test_expiry.py` | `test_expiry_boundaries` | 11-30→12-31；12-01→03-01；12-05→03-05；01-31→04-30；2027-11-30→2028-02-29；`rule_code` 对应 |
-| | `test_invalid_config_fails_loud` | 非法 TOML → 启动期异常 |
+| `test_employees.py` | 花名 / 真名 / 部门 / 账号解析；sqlite 内存库 upsert | 「花名（真名）」「花名(真名)」取括号内文本，无括号 / 未闭合 / 空括号 → null；部门按 `/` 取末段并保留原文；账号 NFKC + strip；upsert 的建档与更新审计、`last_seen_at` 刷新、无变化不动行 |
 | `test_import_classification.py` | `test_sample_file_yields_eleven_new_two_skipped` | 脱敏样本：`new=11`、`skipped=2`、`newHoursTotal=120.5`、`employees.toCreate=8`、`ruleHits.TRANSITION_2026=11` |
 | | `test_skipped_rows_carry_status_reason_and_opinion` | 两条已驳回 `reason_code="status_rejected"`，`opinion` 为「审批人B信息有误，请修改」 |
 | | `test_reimport_marks_all_duplicate_and_balance_unchanged` | 二次预览（新 token）`duplicate=11, new=0`；commit 后余额不变 |
@@ -583,6 +586,7 @@ yootun-agent：
 - [ ] `pnpm --filter @yootun/dsh-hr-workbench test`：`tests/host.test.ts`（12 action 全部放行、未知 action 拒绝、未知字段 / 缺必填拒绝、`ACTION_TOOL_MAP` 与工具名前缀 `workbench_hr_` 对账、32MiB 体上限、写 action 的幂等键模板与 §2.2 一致）、`tests/workbench-ui.test.ts`（`search` 同时进入 summary / ledger / usage 请求；状态 / 到期 chip 只进入 ledger 请求；筛选变化重置对应分页；切页签保留筛选与导入草稿；三步互斥）、`tests/client/workbench-page.test.tsx`（页签与筛选保留）、`tests/client/import-page.test.tsx`（六计数、跳过明细含审批意见、确认 busy、通知）、`tests/client/ledger-page.test.tsx`（KPI 五项取自 `kpi`、余额概览合计 = KPI、逐笔明细含规则列、使用记录空态与行内「撤销」）、`tests/client/register-dialog.test.tsx`（三态：precision / insufficient / ready；`dryRun` 请求不带 `idempotencyKey`）、`tests/client/revoke-dialog.test.tsx`（原因为空禁用确认；成功后通知与列表刷新）、`tests/client/locales.test.ts`（zh / en 键集一致、占位符一致、键集与 §3.4 清单一致）、`tests/client/hr-bundle.test.ts`（kit-styles import 集合 ↔ 实际消费一致）。
 - [ ] `pnpm --filter @yootun/dsh-workbench-mcp test`（whitelist：`'hr-workbench'` 放行 `workbench_hr_*`、拒绝 `workbench_xhs_*`；其余 caller 拒绝 `workbench_hr_*`）。
 - [ ] `pnpm --filter @yootun/dsh-hr-workbench build`；`node yootun/scripts/typecheck-tests.mjs --package dsh-hr-workbench`；`pnpm run lint`；`git diff --check`。
+- [ ] kit 错误说明通道（向后兼容）：`pnpm --filter @yootun/dsh-workbench-host-kit test`（未注入 `safeMessage` 时错误响应只含 `status` 与 `reason`；注入后仅白名单稳定码带 `detail`，超长截断）、`pnpm --filter @yootun/dsh-client-ui-kit test`（`HostActionError.detail` 有则带、无则 `undefined`）；既有工作台 `@yootun/dsh-wx-channels-workbench`、`@yootun/dsh-xhs-workbench`、`@yootun/dsh-douyin-workbench`、`@yootun/dsh-media-upload` 的 `test` 与 `build` 全过（响应形态不变）。
 - [ ] docker-helm：不改，不适用。
 
 ### 5.2 真机验收（用户执行，使用本机 `.env` 指向的数据库）
