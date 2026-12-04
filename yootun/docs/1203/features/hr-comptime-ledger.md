@@ -529,6 +529,7 @@ yootun-agent 单元 5–6 与 tools 单元 1–4 并行开发（分属两仓，�
 | docker-helm 部署测试环境 | | `feat/hr-comptime-ledger` → `master` | workbench 路由 `notes` 补记 hr 域已本地提交，nginx / compose 不改；部署 tools 后 `curl tools/list` 核对新工具已广播 |
 | yootun-agent 合入 `main` | 2026-12-04 本地提交，未推送 | `feat/hr-comptime-ledger`（自 `main`） | 开发完成，8 个本地提交（kit 错误说明通道、域门与插件骨架、错误说明接入、幂等 attempt 改由浏览器持有、导入页、台账页、页面按 kit 响应信封解包载荷、bundle 登记 HR 插件依赖），每单元经独立 review 通过；本机联调与 5.2 由开发方在本机代跑通过（见 §5）；推送与合入另行确认 |
 | 发版 | | — | 先部署 tools，再发桌面 |
+| ruff 基线清理 | 待 HR 功能全部合入后 | tools.dofe.ai 另开分支（未建） | 2026-12-04 需求方决定：不在 HR 分支修，HR 功能全部合入后另开分支处理并提醒需求方；范围是 `uv run ruff check src tests` 的 29 个既有错误（行超长 16、import 不在文件顶部 7、import 排序 4、未用导入 2；分布在 viral_video 系列、`src/tools_dofe/cli.py`、`tests/mcp/test_mcp_observability.py`；6 项可 `ruff --fix`） |
 
 ## 5. 验收
 
@@ -588,7 +589,7 @@ tools（命令在 `tools.dofe.ai` 根目录执行）：
 
 - [x] `uv run pytest tests/yootun tests/mcp/test_service_catalog_snapshot.py tests/mcp/test_yootun_sdk_probe.py tests/mcp/test_douyin_publish_schedule_tools.py`（含新增 `test_workbench_hr_comptime_import.py` / `…_ledger_usage.py`：经 `yootun_client` 真实 JSON-RPC 调 12 工具，`_assert_audit(yootun_audit, <tool>)` 为 `yootun-workbench`；写工具 `confirm=false` → `CONFIRMATION_REQUIRED`；`confirm=true` 全链路 preview→commit→register→revoke→export；`import_preview` 与 `summary_list` 的 `expiryRules` 与 TOML 一致；§2.5 路径 B 的 6 个码逐一触发并断言信封 `error.code` 等于该码，防漏登记哨兵表被降级为 `VALIDATION_ERROR`）。
 - [x] 抖音域既有测试全过（`current_actor_id` 转导出后行为不变）：`uv run pytest tests/douyin_operation tests/yootun/test_workbench_douyin_publish_schedule.py`。
-- [x] `PYTHONPATH=src .venv/bin/python scripts/export_service_catalog_snapshot.py --scope yootun --check`；`uv run ruff check src tests`。ruff 口径为不新增：`dev` 基线在 `src tests` 全量下有既有错误（2026-12-04 核实为 29 个，位于 viral_video 系列、`tests/mcp/test_mcp_observability.py`、`src/tools_dofe/cli.py`，均在本单写集之外），本单要求写集文件全过且全量报错文件集合与本单写集交集为空；基线是否清理不在本单范围。
+- [x] `PYTHONPATH=src .venv/bin/python scripts/export_service_catalog_snapshot.py --scope yootun --check`；`uv run ruff check src tests`。ruff 口径为不新增：`dev` 基线在 `src tests` 全量下有既有错误（2026-12-04 核实为 29 个，位于 viral_video 系列、`tests/mcp/test_mcp_observability.py`、`src/tools_dofe/cli.py`，均在本单写集之外），本单要求写集文件全过且全量报错文件集合与本单写集交集为空；基线清理不在本单范围，处理安排见 §4。
 
 yootun-agent：
 
