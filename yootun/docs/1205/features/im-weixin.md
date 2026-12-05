@@ -1,0 +1,134 @@
+# 微信 ClawBot 通用接入 实施单
+
+状态：复审通过，开发中（2026-12-05）｜ 创建：2026-12-05 ｜ 分支：`feat/yootun-im-weixin`（基于 `main`）｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) 第四节
+
+来源：2026-12-04 至 2026-12-05 用户决定把微信 ClawBot 接入 yootun-agent：先按飞书、企业微信的通用方式接入（本期），图片 / 视频 MCP 契约到位后再做「视频创作身份」（逐 bot 工具白名单、预设、文字确认等，另立实施单）。接入前由业务人员填写「客户名称」作为机器人显示名（用户 2026-12-05 决定）。设计规格见 [im-weixin-design.md](im-weixin-design.md)，阶段工单见 [im-weixin-work-orders.md](im-weixin-work-orders.md)，UI demo 见设计规格第 9 节。实施由 Claude Code 智能体（模型 Opus，推理强度 high）按工单执行，每阶段由验收人核对完成定义并安排一轮独立 review，验收意见回到同一智能体修复；通过后更新文档并提交到特性分支（不推送），再进入下一阶段（用户 2026-12-05 定案）。
+
+## 1. 范围
+
+做：
+
+- 新写微信适配器 `@yootun/cordis-plugin-im-adapter-weixin`：iLink HTTPS 长轮询、入站解码、出站文本 / 图片 / 文件、媒体加解密与三步上传、输入状态（typing）、纯文本模式、运行态文件（游标 / 去重 / 上下文凭证）。
+- 新写扫码接入插件 `@yootun/dsh-im-weixin-setup`：状态机、四条同源路由（`/api/desktop/yootun/im/weixin/setup*`）、落盘回调（客户名称、独立工作目录、接入点、绑定人）。
+- 新写文本输出渲染器 `@yootun/dsh-im-output-text`（id `yootun-text`）。
+- 既有包增量：`dsh-im-kit`（微信键方案、目录投影类型）；`dsh-im-router`（规则级审批策略）；`dsh-im-bots`（目录条目的规则 / 扫码 / 手动绑定声明、记录两个可选字段 `endpoint` / `ownerId`、upsert 缺省保留语义、服务增加 `workspaceDir()` 与 `list()`）；`dsh-client-ui-im`（微信平台入口、客户名称表单、扫码面板按平台取词、配对码输入、按平台的失败文案）；`dsh-im-reactions`（输入状态能力探测）；`dsh-bundle-yootun`（patch 两行与依赖三项）。
+- 设置页：微信 bot 卡片显示客户名称；接入前必填客户名称。
+
+不做：
+
+- 视频创作预设、逐 bot 工具白名单、文字确认、失败中文映射、余额查询（下一阶段，衔接点见设计规格第 15 节）。
+- 微信群聊；「手动接入」表单；设置页启停开关与机器人改名；被另一部署接管的检测；语音发送与出站原生视频消息（视频以文件发送）；服务端 headless 常驻部署。
+- 不采用 `@xmanrui/dsh-im` 作运行时依赖；不改 `vendor/**` 与任何官方目录；本期没有需要登记 [inline-changes.md](../../inline-changes.md) 的改动。
+
+## 2. 契约增量
+
+MCP 工具、tools.dofe.ai 契约：无变化。本单新增与改动的是 yootun 自有面：
+
+| 面 | 名称 | 内容 |
+|---|---|---|
+| Host 路由 | `GET /api/desktop/yootun/im/weixin/setup`、`POST …/weixin/setup/start`、`POST …/weixin/setup/input`、`POST …/weixin/setup/cancel` | 同源；能力表与状态机快照、开始接入（请求体带 `label`）、提交配对码、取消；响应永不携带凭据。请求 / 响应字段以设计规格 7.5.3 为准 |
+| Host 路由 | `GET /api/desktop/yootun/im/status`（既有，增量） | `platforms[]` 增加 `setup?`、`manual`；`bots[]` 增加 `endpoint?`。字段以 `@yootun/dsh-im-kit` 的 `status.ts` 与 `@yootun/dsh-im-bots` README 为准 |
+| Host 路由 | `POST /api/desktop/yootun/im/bots`（既有，增量） | upsert 请求体增加可选 `endpoint`、`ownerId`；更新时缺省保留既有值 |
+| 服务 | `yootunImBots`（既有，增量） | 增加 `workspaceDir(): string` 与 `list(): readonly { platform, secretRef }[]` |
+| 配置 | `@yootun/cordis-plugin-im-adapter-weixin` Config | 设计规格 5.2 |
+| 配置 | `@yootun/dsh-im-weixin-setup` Config | 设计规格 7.5（`qrTtlMs` / `requestTimeoutMs` / `pollTimeoutMs` / `maxPollFailures` / `pollRetryDelaysMs`） |
+| 配置 | `@yootun/dsh-im-output-text` Config | 设计规格 7.2（`locale` / `showTools`） |
+| 配置 | `@yootun/dsh-im-router` Config（既有，增量） | 静态规则 `approval` 字段（`inherit` 默认 / `ask` / `never`） |
+| 配置 | `@yootun/dsh-im-reactions` Config（既有，增量） | `typing`（默认 `true`） |
+| 持久化 | `$DSH_HOME/yootun/im/bots.json`（既有，增量） | 记录增加可选 `endpoint`、`ownerId`；`schemaVersion` 保持 1 |
+| 持久化 | `$DSH_HOME/yootun/im/weixin/<digest>.json`（新增） | 每 bot 一个运行态文件：游标、去重列表、上下文凭证、凭据摘要；设计规格 5.5 |
+| 组合 | `@yootun/dsh-bundle-yootun` 的 `cordis.patch.yml` | 增 `yootun-im-output-text`、`yootun-im-weixin-setup` 两行；`dependencies` 增三个包 |
+
+外部可感知的破坏性变化：无。既有路由与配置只增加可选字段，缺省行为与现状一致（回归用例见工单 M0、M3）。
+
+## 3. 影响面
+
+三仓速查表的相关行（[cross-repo-sync.md](../../cross-repo-sync.md#三速查表改-x-要动哪几个仓)「纯 UI / 本地设备能力」与「不新增工具」口径）：
+
+| 仓 | 位置 | 改动 | 必改 | 依据 |
+|---|---|---|---|---|
+| tools.dofe.ai | `src/tools_dofe/mcp/domains/yootun/…`、`docs/1116/yootun-mcp.md` | 不改 | 否 | 本单不新增、不修改任何 MCP 工具 |
+| docker-helm.dofe.ai | `runtime/mcp-gateway/route-registry.yml`、`nginx/`、`docker-compose.yml` | 不改 | 否 | 无新路由、队列、env、URL 前缀；微信连接由桌面端进程直接发起 |
+| yootun-agent | `yootun/packages/dsh-im-adapter-weixin/`（新增包） | 新增 | 是 | 微信适配器 |
+| yootun-agent | `yootun/plugins/dsh-im-weixin-setup/`（新增包） | 新增 | 是 | 扫码接入 |
+| yootun-agent | `yootun/plugins/dsh-im-output-text/`（新增包） | 新增 | 是 | 文本渲染器 |
+| yootun-agent | `yootun/packages/dsh-im-kit/src/{keys,status}.ts` | 改 | 是 | 键方案与目录投影类型 |
+| yootun-agent | `yootun/plugins/dsh-im-router/src/index.ts` | 改 | 是 | 规则级审批策略 |
+| yootun-agent | `yootun/plugins/dsh-im-bots/src/{catalog,registry,routes,index}.ts` | 改 | 是 | 目录条目、记录字段、upsert、服务方法、规则投影 |
+| yootun-agent | `yootun/plugins/dsh-client-ui-im/src/client/{platform-art,locales,routes,status,section,index}.tsx` / `.ts` | 改 | 是 | 微信入口、客户名称、配对码、按平台取词 |
+| yootun-agent | `yootun/plugins/dsh-im-reactions/src/index.ts` | 改 | 是 | 输入状态能力探测 |
+| yootun-agent | `yootun/packages/dsh-bundle-yootun/{package.json,cordis.patch.yml}` | 改 | 是 | 组合接线 |
+| yootun-agent | `yootun/packages/dsh-im-adapter-wecom/tests/platform-neutral.test.ts` | 改 | 是 | 扫描正则与目录加入 `weixin` 与新业务插件 |
+| yootun-agent | `yootun/packages/dsh-im-approval`、`yootun/plugins/dsh-im-feishu-setup`、`yootun/plugins/dsh-im-output-card` | 不改 | 否 | 审批卡桥接只服务有按钮卡的平台；飞书 setup 路径与行为不变；卡片渲染器仍供飞书、企微使用 |
+| yootun-agent | `yootun/docs/upstream-sync.md` | 改 | 是 | IM 附录增加微信协议跟随一节，适用范围声明改为三平台（工单 M4） |
+| yootun-agent | `yootun/OVERVIEW.md`、`yootun/docs/cross-repo-sync.md` | 改 | 是 | 日期目录清单登记 `1205`（随本次建单登记，已改） |
+| yootun-agent | 官方目录（`packages/`、`vendor/`、`apps/`、`docs/`、`scripts/` 等） | 不改 | 否 | 全部改动落在 `yootun/` 分区；对账命令须为空 |
+
+## 4. 状态回填
+
+| 节点 | 日期 | 分支 | 备注 |
+|---|---|---|---|
+| 文档（本文、设计规格、工单、UI demo） | 2026-12-05 | `main` | 复审通过后提交并推送；UI demo 资产只含 PNG |
+| M0 脚手架与门禁基线 | | `feat/yootun-im-weixin` | |
+| M1 适配器最小闭环 | | `feat/yootun-im-weixin` | |
+| M2 媒体与输入状态 | | `feat/yootun-im-weixin` | |
+| M3 扫码接入与设置页 | | `feat/yootun-im-weixin` | |
+| M4 加固、统一测试与文档收尾 | | `feat/yootun-im-weixin` | |
+| yootun-agent 合入 `main` | | | 真机验收通过、用户确认后 |
+| 发版 | | | |
+
+## 5. 验收
+
+### 5.1 自动验收（验收人执行；每阶段按工单「完成定义」核对，本节是 M4 的统一清单）
+
+- [ ] 受影响包逐个 `pnpm --filter <pkg> build` 与 `pnpm --filter <pkg> test`：`@yootun/cordis-plugin-im-adapter-weixin`、`@yootun/dsh-im-weixin-setup`、`@yootun/dsh-im-output-text`、`@yootun/dsh-im-kit`、`@yootun/dsh-im-router`、`@yootun/dsh-im-bots`、`@yootun/dsh-client-ui-im`、`@yootun/dsh-im-reactions`、`@yootun/dsh-im-approval`、`@yootun/dsh-im-feishu-setup`、`@yootun/dsh-bundle-yootun`；
+- [ ] `pnpm --filter @yootun/dsh-bundle-yootun test` 连跑 3 次全过；
+- [ ] `pnpm run build:artifacts` 后 `pnpm run build:check`；
+- [ ] `node yootun/scripts/typecheck-tests.mjs` 全量零错误；
+- [ ] `pnpm run lint`、`pnpm run typecheck`、`pnpm run constraints`、`pnpm run verify-cordis-config`、`pnpm run verify-translation-pairing`、`pnpm run verify-export-jsdoc`、`pnpm run verify-no-unknown-casts`（基线只减不增）、`pnpm run verify-cordis-root`、`pnpm run verify-client-packages`、`pnpm run verify-repository-references`、`pnpm run verify-client-ui-i18n`、`pnpm run test:docs`、`git diff --check`；
+- [ ] 回归：飞书、企微既有用例不改断言全过；`dsh-im-feishu-setup` 源码零改动；`dsh-im-bots` 对飞书、企微派生规则的逐字段回归用例全过；
+- [ ] 适配器：`conformance.test.ts` 全绿且 skip 清单逐条注明原因；`poll` 停止竞态用例连跑 10 次全过；
+- [ ] 规模与长稳：50 实例压测与 30 分钟长稳的数据写进交付报告与适配器 README；
+- [ ] 对账：`git diff main --stat -- packages vendor apps docs scripts .github native benchmarks website python ':(exclude).github/workflows/yootun-*.yml'` 输出为空；`find` 无调试脚本残留；
+- [ ] 实施单第 4 节回填完整、[当日索引](../00-overview.md)状态行更新；
+- [ ] `.github/workflows/yootun-desktop-package.yml` 双平台通过（推送由用户确认后执行，未推送时保持未勾选并注明）。
+
+### 5.2 真机验收（用户执行；每项写明前置、步骤、预期）
+
+通用前置：已构建并启动产品；设置页「消息渠道」可见「微信」平台；手边有至少两个可扫码的微信号（一个作绑定人，一个作非绑定用户）。
+
+| 编号 | 场景 | 前置 | 步骤 | 预期 |
+|---|---|---|---|---|
+| R1 | 首次接入 | 微信 tab 下没有机器人 | 点击「扫码接入机器人」→ 填「测试客户 A」→「生成二维码」→ 用微信号甲扫码并在手机上确认 | 二维码面板显示客户名称与倒计时；约数秒后面板收起，状态行「接入成功，机器人已绑定」；列表出现「测试客户 A」，状态「在线」（或短暂「连接中」后转在线）；工作区行显示 `<工作区>/weixin_<主键>` |
+| R2 | 客户名称校验 | 微信 tab 空态 | 点击「扫码接入机器人」，不填名称 | 「生成二维码」禁用；只输入空格同样禁用 |
+| R3 | 二维码过期 | 已生成二维码 | 不扫码，等待至倒计时结束 | 面板收起，状态行「二维码已过期，请重新开始」；再次点击可重新生成 |
+| R4 | 取消扫码 | 已生成二维码 | 点击「取消」 | 面板收起，状态行「已取消」；之后可重新开始 |
+| R5 | 配对码（微信触发时） | 已生成二维码 | 扫码后若微信提示需要验证 | 面板出现「配对码」输入框；输入手机显示的配对码并提交后继续；输错可重输；多次错误提示重新生成二维码 |
+| R6 | 重复接入同一微信号 | R1 已完成 | 用微信号甲再扫一次 | 提示「该微信账号已接入…」；列表不出现重复机器人；原有机器人仍在线 |
+| R7 | 文本对话 | R1 已完成 | 微信号甲给机器人发「你好」→ 等回复 → 再发「刚才我说了什么」 | 收到回复；第二轮能引用第一轮内容（会话内多轮）；发 `/new` 后再问「刚才我说了什么」，回答不记得此前内容 |
+| R8 | 发图给机器人 | R1 已完成 | 微信号甲发送一张图片并说「图里是什么」 | 模型能描述图片内容 |
+| R9 | 机器人回图 | R1 已完成 | 让机器人「发一张图片」（或调用能产出图片的能力） | 图片在微信里内嵌显示 |
+| R10 | 机器人发文件 / 视频 | R1 已完成 | 让机器人把工作区里的一个 PDF 与一个 mp4 发出来（`im_send_file`） | 微信里收到两个文件，可点开；mp4 以文件形式呈现 |
+| R11 | 输入状态 | R1 已完成 | 发一条需要较长处理的问题 | 处理期间微信顶部显示「对方正在输入…」，回复到达后消失 |
+| R12 | 需审批的操作 | 验收人确认至少两个会触发审批的工具，来源不同（内置工具一个、MCP 工具一个） | 逐个让机器人调用 | 每次都不卡死：机器人说明该操作在微信里无法审批；会话可继续对话 |
+| R13 | 非绑定用户 | R1 已完成 | 微信号乙给同一机器人发消息（若微信允许） | 机器人不回复；设置页状态不变；日志有丢弃计数 |
+| R14 | 多 bot 并存 | 已有 1 个微信机器人 | 再接入 4 个（不同微信号，各填客户名称） | 5 个机器人各自在线；给其中一个发消息只有它回复；设置页计数「n / 5 在线」 |
+| R15 | 长回复分段 | R1 已完成 | 让机器人输出超过 1800 字的长文 | 收到多条消息，内容连贯、无乱序、无重复 |
+| R16 | 解绑 | 有微信机器人 | 点击「解绑」并确认 | 列表中消失；该微信号再发消息无回复 |
+| R17 | 重启恢复 | R1 已完成且有过对话 | 退出并重新启动产品 | 机器人自动恢复在线；重启期间发送的消息在恢复后得到处理，且不重复处理此前的消息 |
+| R18 | 凭据失效 | R1 已完成 | 在微信侧解除与机器人的绑定（或等待凭据失效） | 设置页该机器人显示「连接失败」，原因行「微信登录凭据已失效，请解绑后重新扫码接入。」；解绑后重新扫码可恢复（结论回填设计规格 T11） |
+| R19 | 飞书 / 企微回归 | 已有飞书、企微机器人 | 切到两个平台 tab；触发一次需审批的操作；扫码接入一个飞书机器人 | 列表、状态、配置编辑与改动前一致；审批卡正常弹出并可点击；飞书扫码流程不变 |
+| R20 | 界面 | 设置页 | 明暗主题各看一遍；窗口宽度 640 / 880 / 1120 各看一遍；只用键盘走完「切到微信 tab → 打开接入表单 → 填名称 → 生成二维码 → 取消」 | 布局与 demo 一致、无溢出；焦点顺序合理、可见焦点环；无横向滚动条 |
+| R21 | 待核实事项 | 真机环境 | 按设计规格第 12 节逐项核实 T1–T17（能核实的） | 结论回填设计规格第 12 节与本单 5.3；结论与「核实前的实现」不同的，开修复轮次 |
+
+### 5.3 验收记录
+
+| 阶段 | 日期 | 自动验收（命令与结果摘要） | 复核结论 | 遗留 |
+|---|---|---|---|---|
+| 文档复审 | 2026-12-05 | 外部审查意见 22 项（必须修订 4、应修订 8、建议 10），逐条对回源码后采纳 20 项、部分采纳 2 项；`pnpm run test:docs` 21 项通过 | 通过（用户 2026-12-05 确认，进入实施） | 17 项待核实的平台事实（设计规格第 12 节），按工单在 M1 / M3 / M4 的真机环节核实 |
+| M0 | | | | |
+| M1 | | | | |
+| M2 | | | | |
+| M3 | | | | |
+| M4 | | | | |
+| 真机验收 | | | | |
