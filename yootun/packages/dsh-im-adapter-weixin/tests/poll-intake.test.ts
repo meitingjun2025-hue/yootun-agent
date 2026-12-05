@@ -266,16 +266,19 @@ test('a stop during the intake leaves the cursor unadvanced', async () => {
     await waitFor(() => booted.bot.status === Status.ONLINE, 'bot online')
     // receive 门挂起批处理；stop() 中止信号让批处理在消息边界退出，游标不推进。
     const receive = booted.bot.receive.bind(booted.bot)
+    let receiveEntered = false
     let releaseReceive: () => void = () => {}
     const receiveGate = new Promise<void>(resolve => { releaseReceive = resolve })
     booted.bot.receive = async (session: Session): Promise<void> => {
+      receiveEntered = true
       await receiveGate
       await receive(session)
     }
     booted.platform.push(textMessage('msg_mid_stop'))
     await waitFor(() => booted.platform.batches.some(entry => entry.messageIds.includes('msg_mid_stop')),
       'the batch arrived')
-    await new Promise(resolve => setTimeout(resolve, 120))
+    // 等 intake 真正停驻在 receive 门（确定性信号），不靠固定 sleep。
+    await waitFor(() => receiveEntered, 'the intake is parked at the receive gate')
     const stopping = client.stop()
     releaseReceive()
     await stopping

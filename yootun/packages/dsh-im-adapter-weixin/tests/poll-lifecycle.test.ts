@@ -310,9 +310,11 @@ test('a start() during an in-flight stop() mounts the next generation after the 
     await waitFor(() => booted.bot.status === Status.ONLINE, 'bot online')
     // receive 门挂起批处理：stop() 停在等待在途 intake。
     const receive = booted.bot.receive.bind(booted.bot)
+    let receiveEntered = false
     let releaseReceive: () => void = () => {}
     const receiveGate = new Promise<void>(resolve => { releaseReceive = resolve })
     booted.bot.receive = async (session: Session): Promise<void> => {
+      receiveEntered = true
       await receiveGate
       await receive(session)
     }
@@ -320,9 +322,8 @@ test('a start() during an in-flight stop() mounts the next generation after the 
       message_id: 'msg_stop_start', from_user_id: 'user_u1', message_type: 1,
       item_list: [{ type: 1, text_item: { text: '门上' } }], seq: '30',
     })
-    await waitFor(() => booted.platform.batches.some(entry => entry.messageIds.includes('msg_stop_start')),
-      'the batch arrived')
-    await new Promise(resolve => setTimeout(resolve, 120))
+    // 等 intake 真正停驻在 receive 门（确定性信号），不靠固定 sleep。
+    await waitFor(() => receiveEntered, 'the intake is parked at the receive gate')
     const stopping = client.stop()
     // stop 未完成即 start：start 等待 stop 收尾后挂新一代。
     const starting = client.start()
@@ -367,18 +368,23 @@ test('stop() waits for the first batch intake: a message decoded at start time i
       message_id: 'msg_startup_window', from_user_id: 'user_u1', message_type: 1,
       item_list: [{ type: 1, text_item: { text: '首批' } }], seq: '1', context_token: 'ctx-window',
     })
+    let decodeEntered = false
     let releaseDecode: () => void = () => {}
     const decodeGate = new Promise<void>(resolve => { releaseDecode = resolve })
     booted.bot.decodeEvent = async (message, now) => {
       const sessions = await decodeEvent(message, now)
-      if (message.message_id === 'msg_startup_window') await decodeGate
+      if (message.message_id === 'msg_startup_window') {
+        decodeEntered = true
+        await decodeGate
+      }
       return sessions
     }
     const starting = client.start()
     await waitFor(() => booted.platform.batches.some(entry => entry.messageIds.includes('msg_startup_window')),
       'the first batch carrying the message')
-    // 等 intake 停驻在 decode 门：收到门后的 receive 才产生宿主事件。
-    await new Promise(resolve => setTimeout(resolve, 150))
+    // 等 intake 停驻在 decode 门（确定性信号：门前置标志），不靠固定 sleep。
+    // 收到门后的 receive 才产生宿主事件。
+    await waitFor(() => decodeEntered, 'the intake is parked at the decode gate')
     assert.deepEqual(received, [], 'the intake is parked at the decode gate')
 
     // stop() 等待在途 intake：门未放开时 stop 不落定。

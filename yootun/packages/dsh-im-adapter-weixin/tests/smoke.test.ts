@@ -159,12 +159,13 @@ test('the adapter handshakes, receives a text message, replies through the platf
       contextToken: 'ctx-token-1',
     })
     // 游标推进的精确断言：携带该消息的批次返回确定游标，其后必有一个 getupdates
-    // 请求以该游标发起（整批 intake 完成才确认）。
+    // 请求以该游标发起（整批 intake 完成才确认）。receive 事件之后适配器还要
+    // markSeen / 记上下文凭证 / 两次原子落盘才推进游标并发起下一轮同步——等
+    // 待确认信号出现，不与落盘竞争。
     const batch = booted.platform.batches.find(entry => entry.messageIds.includes('msg_1'))
     assert.ok(batch !== undefined, 'the message was delivered in a batch')
-    const ack = booted.platform.requests.find(request => request.path === '/ilink/bot/getupdates'
-      && request.body?.get_updates_buf === batch.cursor)
-    assert.ok(ack !== undefined, 'a later sync carries the cursor of the batch that delivered the message')
+    await waitFor(() => booted.platform.requests.some(request => request.path === '/ilink/bot/getupdates'
+      && request.body?.get_updates_buf === batch.cursor), 'a later sync carries the cursor of the batch that delivered the message')
 
     // 回复经适配器发送：referrer 带回 context_token，payload 落到 sendmessage。
     const target: Target = { chat: { id: 'user:user_u1', type: 'direct' }, referrer }
