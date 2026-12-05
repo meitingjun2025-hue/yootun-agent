@@ -109,6 +109,14 @@ test('long text hard-cuts at the limit when the last break is too early', async 
   assert.equal(parts[1]?.length, 701)
 })
 
+test('splitWeixinText protects against degenerate maxChars values', () => {
+  // 下限保护：maxChars 0（或负值）不产生死循环——按 1 处理，有限返回。
+  assert.deepEqual(splitWeixinText('abc', 0), ['a', 'b', 'c'])
+  assert.deepEqual(splitWeixinText('abc', -5), ['a', 'b', 'c'])
+  // 以换行开头、窗口为 1：换行被剥、内容有限推进。
+  assert.deepEqual(splitWeixinText('\nab', 1), ['a', 'b'])
+})
+
 test('splitWeixinText never splits a surrogate pair', () => {
   // 1799 个 ASCII + 一个代理对（emoji）：硬切点 1800 落在代理对中间，回退一位。
   const text = `${'a'.repeat(1799)}😀${'b'.repeat(50)}`

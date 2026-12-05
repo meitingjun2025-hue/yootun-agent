@@ -100,7 +100,7 @@ test('a damaged file, an unknown schemaVersion or a foreign botIdDigest starts e
   }
 })
 
-test('a rotated token clears the cursor and the context tokens and keeps the seen list', async () => {
+test('a rotated token clears the cursor and the context tokens, keeps the seen list and writes the new digest back', async () => {
   const root = await tempRoot()
   const first = await WeixinState.open(optionsOf(root))
   first.markCursor('cursor-old')
@@ -113,7 +113,34 @@ test('a rotated token clears the cursor and the context tokens and keeps the see
   assert.equal(second.contextTokenFor('user_u1'), undefined)
   assert.equal(second.hasSeen('m1'), true)
   assert.equal(second.hasSeen('m2'), true)
-  assert.ok((await WeixinState.open(optionsOf(root, { token: 'token-2' }))) !== undefined)
+  // 新摘要在下一次 flush 写回文件（设计规格 5.5）。
+  await second.flush()
+  const document = JSON.parse(await readFile(fileOf(root), 'utf8')) as { tokenDigest: string }
+  assert.equal(document.tokenDigest, createHash('sha256').update('token-2').digest('hex').slice(0, 12))
+})
+
+test('stored context-token entries with malformed seq or time values are dropped at load, not thrown at', async () => {
+  const root = await tempRoot()
+  const first = await WeixinState.open(optionsOf(root))
+  first.rememberContextToken('u_ok', 't_ok', '100', 1000)
+  await first.flush()
+  // 手工改写文件：注入不可信条目（数字 seq、非十进制字符串 seq、负时间）。
+  const file = fileOf(root)
+  const document = JSON.parse(await readFile(file, 'utf8')) as { contextTokens: Record<string, unknown> }
+  document.contextTokens.u_num = { token: 't_num', seq: 123, messageTimeMs: 1000 }
+  document.contextTokens.u_dirty = { token: 't_dirty', seq: 'abc-1', messageTimeMs: 1000 }
+  document.contextTokens.u_neg = { token: 't_neg', seq: null, messageTimeMs: -5 }
+  document.contextTokens.u_missing = { token: 't_missing' }
+  await writeFile(file, `${JSON.stringify(document, null, 2)}\n`, 'utf8')
+  const second = await WeixinState.open(optionsOf(root))
+  assert.equal(second.contextTokenFor('u_ok'), 't_ok', 'the well-formed entry survives')
+  assert.equal(second.contextTokenFor('u_num'), undefined, 'a numeric seq drops the entry')
+  assert.equal(second.contextTokenFor('u_dirty'), undefined, 'a non-decimal seq drops the entry')
+  assert.equal(second.contextTokenFor('u_neg'), undefined, 'a negative time drops the entry')
+  assert.equal(second.contextTokenFor('u_missing'), undefined, 'an entry without a time value drops')
+  // 后续 BigInt 单调比较不会因脏条目抛错：更大的 seq 正常覆盖。
+  second.rememberContextToken('u_ok', 't_newer', '9007199254740993', 2000)
+  assert.equal(second.contextTokenFor('u_ok'), 't_newer')
 })
 
 test('the seen list and the context tokens are trimmed to their limits', async () => {

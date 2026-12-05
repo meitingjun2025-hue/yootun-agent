@@ -78,6 +78,20 @@ test('transport failures classify retryable with unknown publication', () => {
   assert.equal(classify(new Error('socket hang up')).kind, 'retryable')
 })
 
+test('a coded WeixinApiError keeps its taxonomy even when its cause is an abort', () => {
+  // 传输层可能把定时器中止包成带 AbortError cause 的错误：错误码优先，分类不漂移。
+  const timeoutWithAbortCause = new WeixinApiError('timeout', 'weixin: e timed out', {
+    cause: new DOMException('the request was aborted', 'AbortError'),
+  })
+  const classified = classify(timeoutWithAbortCause)
+  assert.equal(classified.kind, 'retryable', 'timeout stays retryable')
+  assert.equal(classified.published, 'unknown')
+  const networkWithAbortCause = classify(new WeixinApiError('network-error', 'weixin: e failed', {
+    cause: new DOMException('aborted', 'AbortError'),
+  }))
+  assert.equal(networkWithAbortCause.kind, 'retryable')
+})
+
 test('a cancellation classifies fatal with unknown publication', () => {
   const abort = new DOMException('the request was aborted', 'AbortError')
   const classified = classify(abort)

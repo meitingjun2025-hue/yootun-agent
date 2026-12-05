@@ -18,9 +18,10 @@ import Http from '@deepseek-ai/cordis-plugin-http'
 import { PlatformError, Satori, type SendContext, type Target } from '@deepseek-ai/cordis-plugin-im-core'
 import WeixinBot from '../src/index.ts'
 import { Config, WEIXIN_DEFAULT_BASE_URL, type WeixinConfig } from '../src/config.ts'
+import { WeixinApi } from '../src/api.ts'
 import { SendGate, type WeixinTypingSeam } from '../src/send.ts'
 import type { WeixinReferrer } from '../src/decode.ts'
-import { WeixinApiError } from '../src/errors.ts'
+import { WeixinApiError, WEIXIN_STALE_TOKEN_MESSAGE } from '../src/errors.ts'
 import { FakeWeixinPlatform } from './support/fake-weixin-platform.ts'
 
 /** Full adapter configuration with fast timings; the caller overrides the fields a scenario needs. */
@@ -171,6 +172,74 @@ test('a network-error retries with the same client_id and exhausts into the plat
   } finally {
     await shutdown(booted)
   }
+})
+
+test('an HTTP-200 business rejection refuses the send and classifies permission with the platform sentence', async () => {
+  const booted = await boot()
+  try {
+    // 平台以 HTTP 200 + ret: -2 拒绝（额度用尽的典型形态，设计规格 4.7）：消息
+    // 未送达，core 必须看到投递失败而不是静默吞掉。
+    booted.platform.failNext({ endpoint: 'sendmessage', kind: 'business', code: -2, message: 'prepare failed' })
+    let refused: unknown
+    try {
+      await booted.bot.sendPayload({ kind: 'text', text: '额度外' }, targetOf('user_u1'), sendContext())
+    } catch (error: unknown) {
+      refused = error
+    }
+    assert.ok(refused !== undefined, 'the send was refused')
+    const classified = booted.bot.classify(refused)
+    assert.equal(classified.kind, 'permission')
+    assert.equal(classified.published, 'no')
+    assert.match(classified.message, /weixin ilink\/bot\/sendmessage answered -2: prepare failed/u,
+      'the platform sentence is preserved')
+    assert.ok(booted.platform.sends.length === 0, 'nothing counted as delivered')
+  } finally {
+    await shutdown(booted)
+  }
+})
+
+test('an HTTP-200 stale-token rejection classifies the fixed fatal sentence', async () => {
+  const booted = await boot()
+  try {
+    booted.platform.failNext({ endpoint: 'sendmessage', kind: 'business', code: -14, field: 'errcode' })
+    let refused: unknown
+    try {
+      await booted.bot.sendPayload({ kind: 'text', text: '凭据外' }, targetOf('user_u1'), sendContext())
+    } catch (error: unknown) {
+      refused = error
+    }
+    assert.ok(refused !== undefined)
+    const classified = booted.bot.classify(refused)
+    assert.equal(classified.kind, 'fatal')
+    assert.equal(classified.message, WEIXIN_STALE_TOKEN_MESSAGE)
+    assert.equal(classified.code, -14)
+  } finally {
+    await shutdown(booted)
+  }
+})
+
+test('the configured long-poll timeout bounds a hanging getUpdates instead of the 35 s default', async () => {
+  // 直接构造 API 实例：transport 挂到被中止为止（request() 自己的定时器触发），
+  // `pollTimeoutMs` 60 ms 生效——超时归一为空批，绝不等 35 秒默认档。
+  const api = new WeixinApi(async (_url, init) => {
+    await new Promise<void>((_resolve, reject) => {
+      const signal = init.signal
+      const onAbort = (): void => {
+        signal?.removeEventListener('abort', onAbort)
+        reject(signal?.reason ?? new DOMException('aborted', 'AbortError'))
+      }
+      if (signal?.aborted) return onAbort()
+      signal?.addEventListener('abort', onAbort, { once: true })
+    })
+    return new Response('{}')
+  }, {
+    baseUrl: WEIXIN_DEFAULT_BASE_URL, token: 't', botAgent: 'a', pollTimeoutMs: 60,
+  })
+  const started = Date.now()
+  const updates = await api.getUpdates('cursor-pending')
+  const elapsed = Date.now() - started
+  assert.deepEqual(updates, { msgs: [], cursor: 'cursor-pending' }, 'the timeout normalized to an empty batch')
+  assert.ok(elapsed < 5_000, `returned near the configured timeout, not after 35 s (${elapsed} ms)`)
 })
 
 test('a timeout is not retried', async () => {

@@ -111,6 +111,27 @@ test('the batch sorts by seq before intake, ascending as exact decimals', async 
   }
 })
 
+test('a batch without seq values sorts by create_time_ms; with neither key it keeps the server order', async () => {
+  const booted = await boot()
+  const { received } = collectReceived(booted)
+  try {
+    await waitFor(() => booted.bot.status === Status.ONLINE, 'bot online')
+    // 全部缺 seq：按 create_time_ms 升序。
+    booted.platform.push(textMessage('msg_time_c', { seq: undefined, create_time_ms: 3000 }))
+    booted.platform.push(textMessage('msg_time_a', { seq: undefined, create_time_ms: 1000 }))
+    booted.platform.push(textMessage('msg_time_b', { seq: undefined, create_time_ms: 2000 }))
+    await waitFor(() => received.length === 3, 'all three time-keyed messages received')
+    assert.deepEqual(received, ['msg_time_a', 'msg_time_b', 'msg_time_c'], 'sorted by create_time_ms ascending')
+    // 两者皆缺：保持服务端顺序（不入排序）。
+    booted.platform.push(textMessage('msg_plain_2'))
+    booted.platform.push(textMessage('msg_plain_1'))
+    await waitFor(() => received.length === 5, 'both unkeyed messages received')
+    assert.deepEqual(received.slice(3), ['msg_plain_2', 'msg_plain_1'], 'the server order is preserved')
+  } finally {
+    await shutdown(booted)
+  }
+})
+
 test('a failed intake does not advance the cursor: the same batch replays and the message lands once', async () => {
   const booted = await boot()
   const { received } = collectReceived(booted)

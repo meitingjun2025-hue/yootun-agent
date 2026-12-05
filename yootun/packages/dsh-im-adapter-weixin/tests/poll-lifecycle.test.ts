@@ -227,6 +227,131 @@ test('a restart after the stop is clean: no interference from the old loop and n
   }
 })
 
+test('a restart on the same state dir resumes from the persisted cursor; a token rotation starts empty', async () => {
+  const platformA = new FakeWeixinPlatform()
+  const rootA = await mkdtemp(join(tmpdir(), 'yootun-weixin-resume-'))
+  const botId = 'ilink_bot_resume'
+  try {
+    // 实例 A：处理一批带游标的同步后停止（游标随批收尾落盘）。
+    {
+      const ctx = new Context()
+      await ctx.plugin(Http)
+      await ctx.plugin(Satori)
+      platformA.install(ctx)
+      await ctx.plugin(WeixinBot, testConfig({
+        botId, state: { dir: rootA, seenLimit: 1000, contextLimit: 100 },
+      }))
+      const bot = ctx.bots.find((candidate): candidate is WeixinBot => candidate instanceof WeixinBot)
+      if (bot === undefined) throw new Error('the weixin bot did not mount')
+      await waitFor(() => bot.status === Status.ONLINE, 'A online')
+      platformA.push({
+        message_id: 'msg_gen_a', from_user_id: 'user_u1', message_type: 1,
+        item_list: [{ type: 1, text_item: { text: 'A 轮' } }], seq: '5',
+      })
+      await waitFor(() => platformA.batches.some(entry => entry.messageIds.includes('msg_gen_a')), 'A took the batch')
+      const batch = platformA.batches.find(entry => entry.messageIds.includes('msg_gen_a'))
+      assert.ok(batch !== undefined)
+      await waitFor(() => platformA.requests.some(request => request.path === '/ilink/bot/getupdates'
+        && request.body?.get_updates_buf === batch.cursor), 'A acknowledged the batch cursor')
+      await bot.stop()
+      await ctx.fiber.dispose()
+    }
+    // 实例 B：同 botId / token / state.dir 重启——首个同步携带 A 落盘的游标。
+    {
+      const platformB = new FakeWeixinPlatform()
+      const ctx = new Context()
+      await ctx.plugin(Http)
+      await ctx.plugin(Satori)
+      platformB.install(ctx)
+      await ctx.plugin(WeixinBot, testConfig({
+        botId, state: { dir: rootA, seenLimit: 1000, contextLimit: 100 },
+      }))
+      const bot = ctx.bots.find((candidate): candidate is WeixinBot => candidate instanceof WeixinBot)
+      if (bot === undefined) throw new Error('the weixin bot did not mount')
+      await waitFor(() => platformB.requests.some(request => request.path === '/ilink/bot/getupdates'),
+        'B sent its first sync')
+      const firstSync = platformB.requests.find(request => request.path === '/ilink/bot/getupdates')
+      assert.ok(firstSync !== undefined)
+      const persisted = platformA.batches.at(-1)?.cursor
+      assert.ok(persisted !== undefined && persisted !== '')
+      assert.equal(firstSync.body?.get_updates_buf, persisted, 'the first sync carries the persisted cursor')
+      await bot.stop()
+      await ctx.fiber.dispose()
+    }
+    // 实例 C：token 轮换（tokenDigest 变化清游标）——首个同步带空游标。
+    {
+      const platformC = new FakeWeixinPlatform()
+      const ctx = new Context()
+      await ctx.plugin(Http)
+      await ctx.plugin(Satori)
+      platformC.install(ctx)
+      await ctx.plugin(WeixinBot, testConfig({
+        botId, token: 'rotated-token', state: { dir: rootA, seenLimit: 1000, contextLimit: 100 },
+      }))
+      const bot = ctx.bots.find((candidate): candidate is WeixinBot => candidate instanceof WeixinBot)
+      if (bot === undefined) throw new Error('the weixin bot did not mount')
+      await waitFor(() => platformC.requests.some(request => request.path === '/ilink/bot/getupdates'),
+        'C sent its first sync')
+      const firstSync = platformC.requests.find(request => request.path === '/ilink/bot/getupdates')
+      assert.ok(firstSync !== undefined)
+      assert.equal(firstSync.body?.get_updates_buf, '', 'the rotated token cleared the persisted cursor')
+      await bot.stop()
+      await ctx.fiber.dispose()
+    }
+  } finally {
+    await rm(rootA, { recursive: true, force: true })
+  }
+})
+
+test('a start() during an in-flight stop() mounts the next generation after the stop settles, and it stops cleanly again', async () => {
+  const booted = await boot()
+  try {
+    const client = clientOf(booted.bot)
+    await waitFor(() => booted.bot.status === Status.ONLINE, 'bot online')
+    // receive 门挂起批处理：stop() 停在等待在途 intake。
+    const receive = booted.bot.receive.bind(booted.bot)
+    let releaseReceive: () => void = () => {}
+    const receiveGate = new Promise<void>(resolve => { releaseReceive = resolve })
+    booted.bot.receive = async (session: Session): Promise<void> => {
+      await receiveGate
+      await receive(session)
+    }
+    booted.platform.push({
+      message_id: 'msg_stop_start', from_user_id: 'user_u1', message_type: 1,
+      item_list: [{ type: 1, text_item: { text: '门上' } }], seq: '30',
+    })
+    await waitFor(() => booted.platform.batches.some(entry => entry.messageIds.includes('msg_stop_start')),
+      'the batch arrived')
+    await new Promise(resolve => setTimeout(resolve, 120))
+    const stopping = client.stop()
+    // stop 未完成即 start：start 等待 stop 收尾后挂新一代。
+    const starting = client.start()
+    releaseReceive()
+    await stopping
+    await starting
+    assert.equal(client.running, true, 'the next generation is running')
+    assert.equal(booted.bot.status, Status.ONLINE, 'the next generation is online')
+    // 新一代正常同步：push 的消息进入宿主。
+    const received: string[] = []
+    booted.ctx.on('message', (session: Session) => {
+      const id = session.event.message?.id
+      if (id !== undefined) received.push(id)
+    })
+    booted.platform.push({
+      message_id: 'msg_next_gen', from_user_id: 'user_u1', message_type: 1,
+      item_list: [{ type: 1, text_item: { text: '新代' } }], seq: '31',
+    })
+    await waitFor(() => received.includes('msg_next_gen'), 'the next generation kept syncing')
+    // 新一代可被再次 stop：通知发出、running 落回 false。
+    await client.stop()
+    assert.equal(booted.platform.notices.notifyStop >= 2, true, 'the second stop sent its notice')
+    assert.equal(client.running, false)
+    booted.bot.receive = receive
+  } finally {
+    await shutdown(booted)
+  }
+})
+
 test('stop() waits for the first batch intake: a message decoded at start time is settled before the notice', async () => {
   const booted = await boot()
   const received: string[] = []

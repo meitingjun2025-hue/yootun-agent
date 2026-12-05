@@ -66,6 +66,24 @@ test('a baseUrl outside the trust rules fails the load', () => {
   assert.throws(() => Config({ ...minimalInput(), baseUrl: 'not-a-url' }), /valid URL/u)
 })
 
+test('numeric fields reject out-of-range values at load time and accept the exact bounds', () => {
+  // 越界拒绝（各 min / max 约束至少一例）。
+  assert.throws(() => Config({ ...minimalInput(), poll: { requestTimeoutMs: 0 } }), /requestTimeoutMs/u)
+  assert.throws(() => Config({ ...minimalInput(), poll: { maxIntakeRetries: 101 } }), /maxIntakeRetries/u)
+  assert.throws(() => Config({ ...minimalInput(), send: { rate: { perMinute: 0 } } }), /perMinute/u)
+  assert.throws(() => Config({ ...minimalInput(), state: { seenLimit: 0 } }), /seenLimit/u)
+  // 合法边界（上界闭区间与下界 1）。
+  assert.equal(Config({ ...minimalInput(), poll: { maxIntakeRetries: 100 } }).poll.maxIntakeRetries, 100)
+  assert.equal(Config({ ...minimalInput(), send: { rate: { perMinute: 1 } } }).send.rate.perMinute, 1)
+})
+
+test('botId and token are trimmed at load time and a blank value still fails', () => {
+  const config = Config({ botId: '  ilink_bot_demo  ', token: '\ttoken-1\n' })
+  assert.equal(config.botId, 'ilink_bot_demo')
+  assert.equal(config.token, 'token-1')
+  assert.throws(() => Config({ ...minimalInput(), token: '   ' }), /token/u)
+})
+
 test('every wechat.com and weixin.qq.com host variant is accepted', () => {
   assert.equal(normalizeWeixinBaseUrl('https://ilinkai.weixin.qq.com'), 'https://ilinkai.weixin.qq.com/')
   assert.equal(normalizeWeixinBaseUrl('https://novac2c.cdn.weixin.qq.com/c2c/'), 'https://novac2c.cdn.weixin.qq.com/c2c/')
