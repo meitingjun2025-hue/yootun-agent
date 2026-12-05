@@ -91,7 +91,7 @@
 | 接入点校验 | `https`，host 为 `weixin.qq.com`、`*.weixin.qq.com`、`wechat.com`、`*.wechat.com` 之一，端口空或 443，无用户名密码，无 query 与 hash，路径以 `/` 结尾（缺尾斜杠时加载期补齐，注册表 `endpoint` 有无尾斜杠都可）；不满足即抛错，不降级到 http |
 | 请求头 | `iLink-App-Id: bot`；`iLink-App-ClientVersion: <(2<<16)\|(4<<8)\|6 的十进制>`；鉴权请求另有 `content-type: application/json`、`AuthorizationType: ilink_bot_token`、`Authorization: Bearer <bot_token>`、`X-WECHAT-UIN: <每次请求随机生成一个 4 字节无符号整数，取其十进制文本再 base64>` |
 | 请求体公共字段 | `base_info: { channel_version: '2.4.6', bot_agent: '<产品名>/<版本>' }` |
-| 超时 | 普通请求 15 秒；长轮询（二维码状态、消息同步）35 秒；二维码申请、`getconfig`、`sendtyping`、`notifystart`、`notifystop` 10 秒 |
+| 超时 | 普通请求 15 秒（`sendmessage`、`getuploadurl` 等非长轮询、非短档请求；发送与取上传地址同一档）；长轮询（二维码状态、消息同步）35 秒；二维码申请、`getconfig`、`sendtyping`、`notifystart`、`notifystop` 10 秒 |
 | 业务错误 | 响应体 `ret` 或 `errcode` 非 `0` / `'0'` 即拒绝；已知码：`-14` 凭据失效（`stale-token`），`-2` 消息被拒（`prepare failed`，常见于无上下文的主动发送或额度用尽）。其余码按错误消息语义分类（5.11） |
 | 传输错误 | `http-error`（带 HTTP 状态）、`network-error`（没有任何响应）、`timeout`、`invalid-response`（响应体不是 JSON） |
 
@@ -147,17 +147,17 @@
 
 外层体：`{ msg: { from_user_id: '', to_user_id, client_id, message_type: 2, message_state: 2, item_list, context_token?, run_id? }, base_info }`。`client_id` 形如 `yootun-weixin-<uuid 或确定性摘要>`；iLink 不按 `client_id` 去重。
 
-文本发送只对 `network-error` 重试（间隔 400 毫秒、1200 毫秒，同一 `client_id`）：`timeout`、`http-error`、业务拒绝都可能已经送达。媒体发送不重试最终那一步（结果不确定时按 `artifact-delivery-uncertain` 报告）。残余风险：`network-error` 也可能是请求已到达、只是响应没回来，而 iLink 不按 `client_id` 去重，重试会造成极少数重复发送；适配器 README 写明这一点，不做额外去重。
+文本发送只对 `network-error` 重试（间隔 400 毫秒、1200 毫秒，同一 `client_id`）：`timeout`、`http-error`、业务拒绝都可能已经送达。媒体发送不重试最终那一步：结果不确定的失败（`timeout`、`http-error`、传输失败）由 `classify()` 归为 `published: 'unknown'`，宿主输出登记处据此记 `uncertain` 回执（dsh-im 参考实现称 `artifact-delivery-uncertain`）；`published: 'no'` 的失败记 `failed`。残余风险：`network-error` 也可能是请求已到达、只是响应没回来，而 iLink 不按 `client_id` 去重，重试会造成极少数重复发送；适配器 README 写明这一点，不做额外去重。
 
 ### 4.5 媒体
 
 出站三步（每个文件独立）：
 
 1. `POST ilink/bot/getuploadurl`，体 `{ filekey: <16 字节随机 hex>, media_type, to_user_id, rawsize, rawfilemd5, filesize: <AES 填充后大小>, no_need_thumb: true, aeskey: <16 字节随机 key 的 hex>, base_info }` → `{ upload_full_url | upload_param }`。
-2. 向 CDN `https://novac2c.cdn.weixin.qq.com/c2c/upload` 以 `application/octet-stream` 流式上传密文：AES-128-ECB、PKCS#7、分片 64 KiB 逐片加密；`content-length` = 填充后大小；`redirect: 'error'`；空闲 60 秒无进展即中止；仅对 5xx 与网络错误重试，最多 3 次；响应头 `x-encrypted-param` 是下载参数。
+2. 向 CDN `https://novac2c.cdn.weixin.qq.com/c2c/upload` 以 `application/octet-stream` 流式上传密文：AES-128-ECB、PKCS#7、分片 64 KiB 逐片加密；`content-length` = 填充后大小；`redirect: 'error'`；空闲 60 秒无进展即中止（每加密一片重置计时，中止的是停止进展的上传而不是慢而稳定的传输）；空闲超时、5xx 与传输失败进入下一次尝试，总共最多尝试 `media.uploadRetries`（默认 3）次，4xx 与缺少 `x-encrypted-param` 响应头是确定性拒绝、不重试；响应头 `x-encrypted-param` 是下载参数。
 3. 发送消息，`media: { encrypt_query_param: <下载参数>, aes_key: <key 的 hex 再 base64>, encrypt_type: 1 }`。
 
-出站地址校验：`upload_full_url` 必须是 `https://novac2c.cdn.weixin.qq.com/c2c/upload`，无端口、无用户名密码；`upload_param` 形态时自行拼该地址并带 `encrypted_query_param` 与 `filekey`。
+出站地址校验：`upload_full_url` 必须是 `https://novac2c.cdn.weixin.qq.com/c2c/upload`，无端口、无用户名密码；地址携带的 fragment 在使用前清除；校验不过抛 `invalid-response`，不换用其他地址。`upload_param` 形态时自行拼该地址并带 `encrypted_query_param` 与 `filekey`。两个形态都没有 → `invalid-response`。
 
 入站图片 / 文件 / 视频都带 `media` 与密钥：下载地址是 `https://novac2c.cdn.weixin.qq.com/c2c/download?encrypted_query_param=...`（或 `media.full_url`，必须是同一 host 且路径以 `/c2c/` 开头）；密钥取 `aeskey`（32 位 hex）或 `media.aes_key`（base64，解码后 16 字节，或 32 字节 hex 的 ascii）；解密 AES-128-ECB。下载跟随重定向禁止，host 固定，响应体有大小上限（Config `media.maxInboundBytes`）。
 
@@ -497,7 +497,8 @@ bot.stopTyping(target): Promise<void>       // 幂等；失败只记 warn
 ### 5.9 `prepare.ts`
 
 - `upload(ref, scope, ctx)`：类型映射 `image` → `media_type: 1`、`video` / `file` / `audio` → `media_type: 3`（`audio` 按文件发送）；大小校验（`media.maxUploadBytes`）；文件名取 `ref.meta.name`，没有则 `image` 用 `image.png`、`video` 用 `video.mp4`、其余 `file`；`ctx.fetch(ref.src, signal)` 取字节 → `rawfilemd5` → 三步上传（4.5）→ `ResolvedResource { key: JSON.stringify({ encryptQueryParam, aesKey }), extra: { midSize } }`。不设 `expiresAt`（下载参数有效期未核实，第 12 节 T9；同一轮内使用足够）。
-- 内部路由 `/messages/:msgid/resources/:index`：`index` 非非负整数 → 404；登记不存在或超 `inboundTtlMs` → 404；否则 `downloadMedia` → AES-128-ECB 解密 → `new Response(bytes, { headers: { 'content-type': <按文件名或类型推导> } })`。解密失败 → 500 并 warn。`Content-Type` 表沿用企微 `prepare.ts` 的 `contentTypeOf`（同构复制）。
+- 内部路由 `/messages/:msgid/resources/:index`：`index` 不是纯十进制数字串（正则 `/^\d+$/`；`Number()` 会放过 `1e3`、`0x10` 与带空白的写法）→ 404；登记不存在或超 `inboundTtlMs` → 404；下载失败（传输失败、host 校验拒绝）或响应体超过 `media.maxInboundBytes` → 404 并 warn；否则 AES-128-ECB 解密 → `new Response(bytes, { headers: { 'content-type': <按文件名或类型推导> } })`。解密失败 → 500 并 warn。`Content-Type` 表沿用企微 `prepare.ts` 的 `contentTypeOf`（同构复制）。
+- 入站登记表（`bot.media`，内存态，不进运行态文件）：解码时按 `msgid` 登记该消息的资产数组，下标即媒体项在该消息媒体项中的序号；同一 `msgid` 重放解码时先清旧登记再登记。每次登记后摊还清扫：登记表达到 256 条消息，或距上次清扫已满一个 `inboundTtlMs`，删除所有资产都已过期的消息；清扫以最近一次登记时刻为时钟（与 `expiresAt` 的计算同源，注入时钟与真实时钟不会不一致）。清扫只提前释放内存，读取路径无论如何按 `expiresAt` 判 404。
 - 内部 URL：`bot.getInternalUrl('/messages/<encodeURIComponent(msgid)>/resources/<index>')`，前缀 `satori:weixin/<botId>/…`。
 
 ### 5.10 文本模式 `modes/text.ts`
@@ -514,7 +515,7 @@ bot.stopTyping(target): Promise<void>       // 幂等；失败只记 warn
 | `pre` | 代码原文；不带围栏与语言标注 |
 | `a` | 有文字且文字不等于地址 → `文字（地址）`；否则只输出地址 |
 | `h1`–`h6` | 标题文字单独一行，后空一行；不加 `#` |
-| `ul` / `ol` / `li` | 每项一行，无序用 `- ` 前缀，有序用 `1. ` 递增；嵌套列表缩进两个空格 |
+| `ul` / `ol` / `li` | marker 按 `li` 元素分配：无序用 `- `，有序从 `start`（默认 1）起每个 `li` 递增一次；内容为空或仅有媒体的 `li` 也占一个序号，`li` 之间的空白文本节点不占号。项内的其余行与嵌套列表用与 marker 等宽的缩进续行（`- ` 为 2 个空格，`1. ` 为 3 个） |
 | `blockquote` | 引用内容前后各空一行，不加前缀标记（纯文本里 `>` 只是噪音） |
 | `hr` | 一行 `——————`（8 个全角破折号） |
 | `table` / `tr` / `th` / `td` | 每行一条记录，单元格以 ` ｜ ` 连接；首行是表头时表头行后空一行，不画分隔线 |
@@ -525,7 +526,7 @@ bot.stopTyping(target): Promise<void>       // 幂等；失败只记 warn
 | `at` | 平台无 @ 语法，输出 `@名字` |
 | 未注册元素 | 子元素文本 |
 
-`assemble`：把根元素的子节点按顺序累积成文本块；块内累积文本超过 `WEIXIN_MAX_TEXT_CHARS` 时在最近的换行处切分（切点早于上限的 60% 则在上限处硬切，且不切开代理对），每块一个 draft；`img` / `file` 部件各自独立成 draft，前后文本各自成块；draft 数超过 `limit.message.parts`（默认 8）时截断并产生降级报告（`实际条数超出平台上限`）。空块丢弃；整条消息没有任何可发送内容时产生一个 draft「[空消息]」。
+`assemble`：把根元素的子节点按顺序累积成文本块；块内累积文本超过 `WEIXIN_MAX_TEXT_CHARS` 时在最近的换行处切分（切点早于上限的 60% 则在上限处硬切，且不切开代理对），每块一个 draft；`img` / `file` 部件各自独立成 draft，前后文本各自成块，块级容器（列表项、引用、标题、表格单元格）内的媒体同样保持部件语义——列表项被媒体断开后，媒体之后的文字属于同一项并用续行缩进；表格被断开后的续块不重复表头后的空行；放不进部件流的行内位置（链接文字、按钮标签、行内标记、下拉选项）以降级报告（`dropped`）说明该媒体未发送，不静默丢弃；draft 数超过 `limit.message.parts`（默认 8）时截断并产生降级报告（`实际条数超出平台上限`）。空块丢弃；整条消息没有任何可发送内容时产生一个 draft「[空消息]」。
 
 `limits`：`{ 'limit.text.chars': 1800, 'limit.message.parts': 8 }`。`check`：按 JS 字符串长度校验单个 draft。8 不高于一次真机观测到的主动消息额度（4.7）：单轮回复的条数预算由文本分段与 `im_send_file` 发出的文件消息共同占用，超出的分段在本轮本地截断并报告，不发给服务端。
 
@@ -551,14 +552,14 @@ bot.stopTyping(target): Promise<void>       // 幂等；失败只记 warn
 | 文件 | 覆盖 |
 |---|---|
 | `config.test.ts` | 默认值；越界拒绝；`baseUrl` 非法 host / 非 https / 带端口时加载失败；`botId`、`token` 空串拒绝 |
-| `decode.test.ts` | 5.6 表每行至少一例（文本、语音转写、图片、文件、视频、引用、未知类型、空消息、缺 id 丢弃）；goldens 放 `tests/goldens/decode/*.json`，消息放 `tests/fixtures/messages/*.json` |
-| `text-mode.test.ts` | 5.10 表每行一例；长文本分段（换行切、硬切、代理对不拆开、`limit.message.parts` 截断与降级报告）；goldens 放 `tests/goldens/text/*.json` |
+| `decode.test.ts` | 5.6 表每行至少一例（文本、语音转写、图片、文件、视频、引用、未知类型、空消息、缺 id 丢弃）；媒体项渲染内部 URL 并登记资产、媒体序号按媒体项顺序计数、重放解码替换登记；`message_id` 缺失回退 `client_id`；时间戳 id 高位回退与窗口外拒绝；content 永不为空；goldens 放 `tests/goldens/decode/*.json`，消息放 `tests/fixtures/messages/*.json` |
+| `text-mode.test.ts` | 5.10 表每行一例；长文本分段（换行切、硬切、代理对不拆开）；媒体部件独立成 draft 并与文本分段共用 `limit.message.parts` 预算；块级容器内的媒体保持部件语义、行内位置出降级报告；列表 marker 按 `li` 分配（媒体断开列表后序号不跳、空项占号、媒体在项首、`li` 间空白节点不占号、媒体后的文字用续行缩进）；goldens 放 `tests/goldens/text/*.json` |
 | `errors.test.ts` | 5.11 表每行 + 平台原句保留 |
-| `send.test.ts` | 文本 / 图片 / 文件 payload；`contextToken` 取 referrer 与回退；每用户串行；令牌桶（第 21 次排队、超时 `rate-limit`）；gate 回收；`network-error` 重试两次后抛出、`timeout` 不重试；HTTP 200 且回包业务码非 0 在真实发送路径被识别（`-2` → permission、`-14` → fatal）；非 direct 聊天拒绝；发送前后输入状态暂停与恢复 |
-| `prepare.test.ts` | 大小校验；三步上传请求序列（`getuploadurl` 体字段、分片密文长度与 `content-length`、`x-encrypted-param`）；上传地址校验拒绝；解密（三种密钥编码）；TTL 过期 404；越界 index 404；下载 host 校验 |
+| `send.test.ts` | 文本 / 图片 / 文件 payload；`contextToken` 取 referrer 与回退；每用户串行；令牌桶（第 21 次排队、超时 `rate-limit`）；gate 回收；`network-error` 重试两次后抛出、`timeout` 不重试；HTTP 200 且回包业务码非 0 在真实发送路径被识别（`-2` → permission、`-14` → fatal）；图片 payload 带 `mid_size`、文件 payload 带 `file_name` 与原始字节数 `len`；媒体最终发送一步不重试、结果不确定的失败报告为 `published: 'unknown'`；非 direct 聊天与畸形态媒体 payload 在触达平台前拒绝；`SendGate` 的排队上限、空闲回收与入队时的等待上限；发送前后输入状态暂停与恢复 |
+| `prepare.test.ts` | 大小校验；三步上传请求序列（`getuploadurl` 体字段、分片密文长度与 `content-length`、`x-encrypted-param`；图片 `media_type: 1`、视频按文件 `3`）；`upload_param` 形态拼地址；上传地址校验拒绝且不触达 CDN；CDN 上传重试（空闲超时与 5xx 在预算内进入下一次尝试、4xx 立即拒绝）；取上传地址被业务码拒绝时按分类抛出；非 direct 目标在取字节前拒绝；解密（三种密钥编码）；内部路由 404 的四种来源（index 非十进制、越界、未知消息、登记过期）；入站体超过 `maxInboundBytes` → 404；下载 host 校验；登记表摊还清扫；带媒体的连接周期保持在线 |
 | `poll-lifecycle.test.ts` | 握手成功；握手可重试错误按延迟重试后成功；`-14` → `fatal` 且不进入循环；重试耗尽 → `retryable`；循环内失败置 `RECONNECT` 并退避、恢复后 `online`；`stop()` 中止在途长轮询并发 `notifystop`；`stop()` 后再 `start()` 不受旧循环干扰且无遗留定时器；循环内状态派发的监听器抛错不终止循环且无未处理拒绝；重启后首个同步携带持久化游标、凭据轮换后带空游标 |
 | `poll-intake.test.ts` | 批内排序；游标推进时机（完成后推进、未完成不推进且按退避重拉）；`seen` 去重；准入外发送者丢弃且不 `receive`；`message_type === 2` 跳过；毒消息达到上限后丢弃并推进；处理中 `stop()` 不推进游标 |
-| `typing.test.ts` | 取票据与刷新节奏（假时钟）；失败后 `retryDelayMs` 内不再请求；`stopTyping` 发 `status: 2`；`disconnect` 清理；毫秒内启停的调用顺序 |
+| `typing.test.ts` | 取票据与刷新节奏（假时钟，带该用户最近的上下文凭证）；取票据失败后 `retryDelayMs` 内不再请求、续期帧被拒即停刷新并进入退避；`stopTyping` 发 `status: 2` 且幂等、被拒只告警；发送前暂停、发送后在用户仍在输入时恢复续期；`stopAll` 停止全部并清定时器；毫秒内启停的帧顺序；禁用时返回 false 且零请求；非 direct 聊天拒绝；`disconnect` 清理；经真实 typing 服务的发送暂停与恢复 |
 | `state.test.ts` | 缺文件、损坏文件、摘要不一致时的空状态启动；`tokenDigest` 变化清游标与上下文；`seenLimit`、`contextLimit` 裁剪；`seq` 单调保护（含超出安全整数的值）；原子写后文件可读 |
 | `conformance.test.ts` | `runConformance` + `renderCorpus` 全绿（入口 `@deepseek-ai/cordis-plugin-im-core/testing`）；不跑流式脚本；skip 清单写死在测试文件并逐条注明原因 |
 
@@ -966,8 +967,8 @@ demo 的样式来源是仓库 CSS 源文件的原样内联：`packages/client/ui
 | T5 | 同凭据多客户端并存的行为 | 未核实 | 两个进程用同一 token 启动长轮询，记录错误码与互踢表现 | 不检测 displaced | `errors.ts` 映射 + displaced 退避 |
 | T6 | 二维码：服务端实际有效期；`qrcode_img_content` 是否总返回、是扫码地址还是图片；`confirmed` 是否总返回 `baseurl` | dsh-im 客户端 5 分钟兜底 | 真机观察从申请到 `expired` 的时间；抓包看响应 | 5 分钟兜底；缺字段报 `invalid_response` | `qrTtlMs` 默认值；前端渲染方式（地址 → `QRCodeSVG`；图片 → 直接展示） |
 | T7 | typing：票据有效期、发送频率上限、长轮询期间持续 typing 的表现 | dsh-im 5 秒刷新、失败 60 秒退避 | 真机观察输入态持续时长与被拒情况 | 沿用 dsh-im 节奏 | `typing.keepaliveMs` / `retryDelayMs` 默认值 |
-| T8 | 发送频控：每用户每分钟 / 小时上限；额度规则 | dsh-im 真机记录约 10 条后拒发 | 真机连续发送并记录首次被拒的条数与错误码 | `rate` 默认 20 / 200 | `rate` 默认值与 `errors.ts` 的频控码 |
-| T9 | 媒体：出站大小上限、支持的文件类型、下载参数与入站下载地址的有效期 | dsh-im 未显式限制大小 | 真机发送 1 / 10 / 20 / 50 MB 文件与常见类型；延迟 10 分钟后重试同一下载参数 | `maxUploadBytes` 20 MiB、`maxInboundBytes` 50 MiB、`inboundTtlMs` 10 分钟 | 默认值与类型白名单 |
+| T8 | 发送频控：每用户每分钟 / 小时上限；额度规则 | dsh-im 真机记录约 10 条后拒发 | 真机连续发送并记录首次被拒的条数与错误码 | `rate` 默认 8 / 100 | `rate` 默认值与 `errors.ts` 的频控码 |
+| T9 | 媒体：出站大小上限、支持的文件类型、下载参数与入站下载地址的有效期 | dsh-im 未显式限制大小 | 真机发送 1 / 10 / 20 / 50 MB 文件与常见类型；延迟 10 分钟后重试同一下载参数 | `maxUploadBytes` 20 MiB、`maxInboundBytes` 50 MiB、`inboundTtlMs` 30 分钟 | 默认值与类型白名单 |
 | T10 | `bot_agent` 是否被校验；`X-WECHAT-UIN` 是否必需 | dsh-im 每次请求都带 | 去掉任一头各发一次请求 | 沿用 dsh-im 的值与行为 | `api.ts` 请求头构造 |
 | T11 | 凭据失效后解绑再扫码能否拿到新 token（恢复路径） | dsh-im 文案指引「移除后重新扫码」 | 真机让 token 失效（或在微信侧解除绑定）后重新扫码 | 文案指引「解绑后重新扫码」 | 是否需要「重新接入」入口 |
 | T12 | 已绑定账号再次扫码的行为（`binded_redirect` 还是 `confirmed` + 新 token）；`local_token_list` 是否必需 | dsh-im 两种状态都处理 | 用已绑定的微信号再扫一次 | 两种状态都处理；传已知 token | 状态机与文案 |
