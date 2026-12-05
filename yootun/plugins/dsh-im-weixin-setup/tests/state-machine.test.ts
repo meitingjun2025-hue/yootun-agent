@@ -176,7 +176,9 @@ function machineDeps(overrides: {
   localTokens?: LocalTokensFace
   onCredentials?: CredentialsCallback
   onError?: (error: unknown, phase: 'qr' | 'poll' | 'callback') => void
+  locale?: 'zh' | 'en'
   qrTtlMs?: number
+  pollTimeoutMs?: number
   maxPollFailures?: number
   pollRetryDelaysMs?: readonly number[]
 }): WeixinSetupMachineDeps {
@@ -184,11 +186,12 @@ function machineDeps(overrides: {
     http: overrides.fake.callable,
     qrTtlMs: overrides.qrTtlMs ?? 300_000,
     requestTimeoutMs: 10_000,
-    pollTimeoutMs: 35_000,
+    pollTimeoutMs: overrides.pollTimeoutMs ?? 35_000,
     maxPollFailures: overrides.maxPollFailures ?? 3,
     pollRetryDelaysMs: overrides.pollRetryDelaysMs ?? [1_000, 2_000, 4_000],
     localTokens: overrides.localTokens ?? noTokens,
     onCredentials: overrides.onCredentials ?? recordingCallback(),
+    locale: overrides.locale ?? 'zh',
     ...(overrides.onError !== undefined ? { onError: overrides.onError } : {}),
     ...(overrides.clock !== undefined ? { clock: overrides.clock } : {}),
   }
@@ -625,15 +628,20 @@ test('an HTTP 503 poll answer retries within the budget and recovers on success'
 test('a poll timeout reads as one empty answer and keeps polling', async () => {
   const http = new FakeHttp()
   const clock = new FakeClock()
-  const machine = new WeixinSetupMachine(machineDeps({ fake: http, clock }))
+  // 真实超时路径：挂起应答 + 40 ms 的自管轮询超时（deadline 不交给宿主）。
+  const machine = new WeixinSetupMachine(machineDeps({ fake: http, clock, pollTimeoutMs: 40 }))
   http.push({ body: { qrcode: 'qr-1', qrcode_img_content: QR_URL } })
-  http.push({ throws: Object.assign(new Error('request timeout'), { name: 'TimeoutError' }) })
+  http.pushHanging()
   http.push({ body: { status: 'scaned' } })
   machine.start({ label: 'L' })
   await new Promise(resolve => setTimeout(resolve, 0))
   clock.advance(0)
   await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(machine.status()?.state, 'polling', 'still polling while the long poll hangs')
+  // 40 ms 自管超时到点：一次空答复，不记失败，继续轮询。
+  await new Promise(resolve => setTimeout(resolve, 120))
   assert.equal(machine.status()?.state, 'polling', 'the timeout kept polling')
+  assert.equal(machine.status()?.error, undefined)
   clock.advance(0)
   await new Promise(resolve => setTimeout(resolve, 0))
   assert.equal(machine.status()?.detail, 'scanned')
@@ -715,4 +723,53 @@ test('dispose aborts the in-flight poll, clears the timers and rejects further s
   await new Promise(resolve => setTimeout(resolve, 0))
   assert.equal(clock.armed, false)
   assert.throws(() => machine.start({ label: 'L2' }), /disposed/u)
+})
+
+test('an awaiting_input attempt still expires when the local deadline fires first', async () => {
+  const http = new FakeHttp()
+  const clock = new FakeClock()
+  const machine = new WeixinSetupMachine(machineDeps({ fake: http, clock, qrTtlMs: 4_000 }))
+  http.push({ body: { qrcode: 'qr-1', qrcode_img_content: QR_URL } })
+  http.push({ body: { status: 'need_verifycode' } })
+  machine.start({ label: 'L' })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  clock.advance(0)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(machine.status()?.state, 'awaiting_input')
+  // awaiting_input 不解除到期定时器：本地兜底先到仍落 expired。
+  clock.advance(4_000)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(machine.status()?.state, 'expired')
+  machine.dispose()
+})
+
+test('a throwing onError observer cannot strand the attempt', async () => {
+  const http = new FakeHttp()
+  const clock = new FakeClock()
+  const machine = new WeixinSetupMachine(machineDeps({
+    fake: http,
+    clock,
+    onError: () => { throw new Error('observer exploded') },
+  }))
+  http.push({ body: { errcode: -1 } })
+  machine.start({ label: 'L' })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  // 观察者抛错被收容：尝试照常收敛到固定终态，无未处理拒绝。
+  assert.equal(machine.status()?.state, 'error')
+  assert.equal(machine.status()?.error?.code, 'qr_request_rejected')
+  machine.dispose()
+})
+
+test('the fixed error copy follows the configured locale on the real settle path', async () => {
+  for (const [locale, fragment] of [['zh', '微信拒绝了二维码申请'], ['en', 'WeChat rejected the QR-code request']] as const) {
+    const http = new FakeHttp()
+    const clock = new FakeClock()
+    const machine = new WeixinSetupMachine(machineDeps({ fake: http, clock, locale }))
+    http.push({ body: { errcode: -1 } })
+    machine.start({ label: 'L' })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    assert.equal(machine.status()?.error?.code, 'qr_request_rejected')
+    assert.match(machine.status()?.error?.message ?? '', new RegExp(fragment, 'u'), `locale ${locale}`)
+    machine.dispose()
+  }
 })

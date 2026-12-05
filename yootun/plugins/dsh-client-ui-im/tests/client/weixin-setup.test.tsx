@@ -14,7 +14,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { ImSection, type ImSectionProps } from '../../src/client/section.tsx'
 import { botStatusPresentation, setupStatePresentation } from '../../src/client/status.ts'
 
-import { parseImSetup, type ImSetupView, type ImStatusView } from '../../src/client/routes.ts'
+import { parseImSetup, parseImStatus, type ImSetupView, type ImStatusView, type SetupSubmitOutcome } from '../../src/client/routes.ts'
 import type { ImLocaleKey } from '../../src/client/locales.ts'
 import type { ImSetupPoller, ImStatusPoller } from '../../src/client/status.ts'
 
@@ -130,7 +130,7 @@ describe('微信接入', () => {
       unbind: vi.fn(async () => true),
       startSetup: vi.fn(async () => true),
       cancelSetup: vi.fn(async () => true),
-      submitSetupCode: vi.fn(async () => true),
+      submitSetupCode: vi.fn(async (): Promise<SetupSubmitOutcome> => 'ok'),
       verify: vi.fn(async () => ({ valid: true })),
       saveConfig: vi.fn(async () => true),
       modelCatalog: vi.fn(async () => undefined),
@@ -203,6 +203,13 @@ describe('微信接入', () => {
     expect(reopened?.disabled).toBe(true)
     await act(async () => { typeInto(container.querySelector<HTMLInputElement>('[id$="-setup-label"]')!, '坏\u0007名') })
     expect(reopened?.disabled).toBe(true)
+    // 64 个代理对字符与 33 个 emoji（码点数合法、UTF-16 单元超 64）：可用。
+    // 重渲染替换 DOM 节点：每次键入前重新查询输入。
+    const generateOf = (): HTMLButtonElement | undefined => [...container.querySelectorAll('button')].find(node => node.textContent === 'setupGenerateQr')
+    await act(async () => { typeInto(container.querySelector<HTMLInputElement>('[id$="-setup-label"]')!, '𝄞'.repeat(64)) })
+    expect(generateOf()?.disabled).toBe(false)
+    await act(async () => { typeInto(container.querySelector<HTMLInputElement>('[id$="-setup-label"]')!, '🤖'.repeat(33)) })
+    expect(generateOf()?.disabled).toBe(false)
   })
 
   it('扫码面板按平台取词、标题带客户名称；scanned 追加已扫码行', () => {
@@ -229,7 +236,7 @@ describe('微信接入', () => {
   })
 
   it('awaiting_input 渲染配对码输入；非法码就地报错，合法码提交 input 路由', async () => {
-    const submitSetupCode = vi.fn(async () => true)
+    const submitSetupCode = vi.fn(async (): Promise<SetupSubmitOutcome> => 'ok')
     const setup = setupPollerOf({
       ...SETUP_VIEW,
       attempt: attemptOf({ state: 'awaiting_input', label: 'L', qrUrl: 'https://x', remainingSeconds: 30 }),
@@ -248,13 +255,41 @@ describe('微信接入', () => {
     await act(async () => { typeInto(container.querySelector<HTMLInputElement>('[id$="-verify-code"]')!, '  4821  ') })
     await clickButton('setupVerifyCodeSubmit')
     expect(submitSetupCode).toHaveBeenCalledWith(WEIXIN_SETUP_ROUTE, { platform: 'weixin', code: '4821' })
-    // 提交失败（false）：错误就地显示。
-    const failing = vi.fn(async () => false)
-    act(() => { root.render(<ImSection key="failing" {...sectionProps({ createSetup: () => setup, submitSetupCode: failing })} />) })
+    // 服务端 400（invalid）：格式错误文案。
+    const rejecting = vi.fn(async (): Promise<SetupSubmitOutcome> => 'invalid')
+    act(() => { root.render(<ImSection key="invalid" {...sectionProps({ createSetup: () => setup, submitSetupCode: rejecting })} />) })
     await openWeixinTab()
     await act(async () => { typeInto(container.querySelector<HTMLInputElement>('[id$="-verify-code"]')!, '4821') })
     await clickButton('setupVerifyCodeSubmit')
     expect(container.textContent).toContain('setupVerifyCodeInvalid')
+
+    // 409（conflict，状态已变）与传输失败（unreachable）：通用失败文案。
+    for (const outcome of ['conflict', 'unreachable'] as const) {
+      const other = vi.fn(async (): Promise<SetupSubmitOutcome> => outcome)
+      act(() => { root.render(<ImSection key={outcome} {...sectionProps({ createSetup: () => setup, submitSetupCode: other })} />) })
+      await openWeixinTab()
+      await act(async () => { typeInto(container.querySelector<HTMLInputElement>('[id$="-verify-code"]')!, '4821') })
+      await clickButton('setupVerifyCodeSubmit')
+      expect(container.textContent).toContain('setupFailed')
+      expect(container.textContent).not.toContain('setupVerifyCodeInvalid')
+    }
+  })
+
+  it('attempt 进行中时空态卡与第二个扫码按钮不再渲染（9.2 场景③）', () => {
+    const setup = setupPollerOf({
+      ...SETUP_VIEW,
+      attempt: attemptOf({ state: 'qr_ready', label: '客户 A', qrUrl: 'https://x', remainingSeconds: 30 }),
+    })
+    act(() => { root.render(<ImSection {...sectionProps({ createSetup: () => setup })} />) })
+    expect(container.textContent).toContain('noBots')
+    expect([...container.querySelectorAll('button')].filter(node => node.textContent === 'setupScanCreate')).toHaveLength(2)
+    act(() => {
+      const tab = [...container.querySelectorAll('[role="tab"]')].find(node => node.textContent?.includes('name:weixin'))
+      tab?.dispatchEvent(new Event('click', { bubbles: true }))
+    })
+    expect(container.textContent).toContain('setupQrHeadingWithLabel')
+    expect(container.textContent).not.toContain('noBots')
+    expect([...container.querySelectorAll('button')].filter(node => node.textContent === 'setupScanCreate')).toHaveLength(0)
   })
 
   it('fatal 文案按平台取词（weixin 专属词条经渲染路径生效）', () => {
@@ -299,6 +334,20 @@ describe('微信接入', () => {
     await openWeixinTab()
     expect(container.textContent).toContain('setupQrHeadingWithLabel')
     expect(container.textContent).not.toContain('setupFailed')
+  })
+
+  it('status 负载的 setup 存在但畸形时整体拒绝（与 manual 同口径响亮失败）', () => {
+    const base = { schemaVersion: 1, fields: [{ key: 'botId', secret: false }], manual: false }
+    expect(parseImStatus({ schemaVersion: 1, platforms: [{ id: 'weixin', ...base, setup: { route: '/x', modes: ['create'], label: 'required' } }], bots: [] })).toBeDefined()
+    for (const bad of [
+      { route: 42, modes: ['create'], label: 'required' },
+      { route: '/x', modes: ['create', 'nope'], label: 'required' },
+      { route: '/x', modes: ['create'], label: 'sometimes' },
+      { modes: ['create'], label: 'required' },
+      'garbage',
+    ]) {
+      expect(parseImStatus({ schemaVersion: 1, platforms: [{ id: 'weixin', ...base, setup: bad }], bots: [] })).toBeUndefined()
+    }
   })
 
   it('词典 zh / en 键集一致，微信词条中英成对', async () => {

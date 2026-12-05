@@ -303,7 +303,7 @@ export interface SetupHandles {
   script: {
     begins: { status: number; body: object }[]
     polls: { status: number; body: object }[]
-    weixin?: { qr: { body: object; status?: number }[]; statuses: { body: object; status?: number }[] }
+    weixin?: { qr: { body: object; status?: number }[]; statuses: { body: object; status?: number; hangMs?: number }[] }
   }
 }
 
@@ -362,8 +362,14 @@ export interface SetupBoot {
   weixin?: {
     /** The `get_bot_qrcode` answers, consumed in order. */
     qr: { body: object; status?: number }[]
-    /** The `get_qrcode_status` answers, consumed in order. */
-    statuses: { body: object; status?: number }[]
+    /**
+     * The `get_qrcode_status` answers, consumed in order; `hangMs` holds the
+     * answer back for that long (longer than a small `pollTimeoutMs` scripts
+     * a real long-poll deadline against the real HTTP service).
+     */
+    statuses: { body: object; status?: number; hangMs?: number }[]
+    /** Overrides of the setup plugin's timing config (e.g. a small `pollTimeoutMs`). */
+    config?: { pollTimeoutMs?: number; pollRetryDelaysMs?: number[]; maxPollFailures?: number }
   }
 }
 
@@ -817,7 +823,24 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
               }
               if (script?.weixin !== undefined && url.pathname.endsWith('get_qrcode_status')) {
                 const answer = script.weixin.statuses.shift()
-                if (answer !== undefined) return jsonResponse(answer.status ?? 200, answer.body)
+                if (answer !== undefined) {
+                  if (answer.hangMs !== undefined) {
+                    // 挂起应答感知客户端中止：到点的超时中止信号让钩子以中止原因
+                    // 拒绝（与真实网络栈的挂起请求被中止同形），而不是照常返回
+                    // 迟到的应答——修复前后的超时分类才在这条链路上有区分度。
+                    const hangSignal = (init as { signal?: AbortSignal }).signal
+                    await new Promise<void>((resolve, reject) => {
+                      const timer = setTimeout(() => resolve(), answer.hangMs)
+                      const onAbort = (): void => {
+                        clearTimeout(timer)
+                        reject(hangSignal?.reason ?? new Error('boot composition: the hanging answer was aborted'))
+                      }
+                      if (hangSignal?.aborted === true) return onAbort()
+                      hangSignal?.addEventListener('abort', onAbort, { once: true })
+                    })
+                  }
+                  return jsonResponse(answer.status ?? 200, answer.body)
+                }
               }
               if (script !== undefined && url.pathname === '/open-apis/auth/v3/tenant_access_token/internal') {
                 return jsonResponse(200, { code: 0, tenant_access_token: 't-scan', expire: 7200 })
@@ -850,7 +873,10 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
         modules.set('@yootun/dsh-im-output-text', OutputText)
       }
       if (row.id === 'yootun-im-weixin-setup' && options?.weixinSetup === true) {
-        // 微信扫码接入组合：该行真实挂载（其余 boot 保持惰性 stub）。
+        // 微信扫码接入组合：该行真实挂载（其余 boot 保持惰性 stub）；
+        // setup.weixin.config 覆盖时序字段（如真实超时用例的小 pollTimeoutMs）。
+        const wxSetupConfig = setup?.weixin?.config
+        if (wxSetupConfig !== undefined) row.config = { ...row.config, ...wxSetupConfig }
         modules.set('@yootun/dsh-im-weixin-setup', WeixinSetupPlugin)
       }
       if (row.id === 'im-wecom') {

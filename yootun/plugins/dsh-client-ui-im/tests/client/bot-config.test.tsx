@@ -13,7 +13,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { ImSection, type ImSectionProps } from '../../src/client/section.tsx'
 import type { ImSetupPoller, ImStatusPoller } from '../../src/client/status.ts'
-import type { ImSetupView, ImStatusView } from '../../src/client/routes.ts'
+import type { ImSetupView, ImStatusView, SetupSubmitOutcome } from '../../src/client/routes.ts'
 import type { ImLocaleKey } from '../../src/client/locales.ts'
 
 /** 只服务于渲染断言的词典替身：键名原样返回。 */
@@ -104,7 +104,7 @@ function sectionProps(overrides: Partial<ImSectionProps> = {}): ImSectionProps {
     unbind: vi.fn(async () => true),
     startSetup: vi.fn(async () => true),
     cancelSetup: vi.fn(async () => true),
-    submitSetupCode: vi.fn(async () => true),
+    submitSetupCode: vi.fn(async (): Promise<SetupSubmitOutcome> => 'ok'),
     verify: vi.fn(async () => ({ valid: true })),
     saveConfig: vi.fn(async () => true),
     modelCatalog: vi.fn(async () => CATALOG),

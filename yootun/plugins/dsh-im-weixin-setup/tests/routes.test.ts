@@ -103,6 +103,7 @@ function liveMachine(http: SetupHttp): WeixinSetupMachine {
     pollRetryDelaysMs: [1_000],
     localTokens: async () => [],
     onCredentials: async () => {},
+    locale: 'zh',
   }
   return new WeixinSetupMachine(deps)
 }
@@ -287,5 +288,53 @@ test('a body beyond the 64 KiB cap answers 400 (the read converges to an empty o
   const big = { platform: 'weixin', mode: 'create', label: 'L', filler: 'x'.repeat(64 * 1024 + 1) }
   const res = await callRoute(route.start, 'POST', big)
   assert.equal(res.statusCode, 400)
+  machine.dispose()
+})
+
+test('the label length counts Unicode code points, not UTF-16 units', async () => {
+  const http = fakeHttp()
+  const machine = liveMachine(http)
+  const route = handlers(machine)
+  // 65 个 ASCII 码点：拒绝。
+  const tooLong = await callRoute(route.start, 'POST', { platform: 'weixin', mode: 'create', label: 'a'.repeat(65) })
+  assert.equal(tooLong.statusCode, 400)
+  // 64 个 ASCII 码点：接受（压入 QR 应答，start 快照 200 即可）。
+  http.push({ body: { qrcode: 'qr-cp', qrcode_img_content: 'https://login.weixin.qq.com/qr?token=abc' } })
+  const okAscii = await callRoute(route.start, 'POST', { platform: 'weixin', mode: 'create', label: 'a'.repeat(64) })
+  assert.equal(okAscii.statusCode, 200)
+  // 64 个代理对字符（128 UTF-16 单元）：按码点计通过。
+  const surrogateLabel = '𝄞'.repeat(64)
+  assert.equal([...surrogateLabel].length, 64)
+  assert.equal(surrogateLabel.length, 128)
+  http.push({ body: { qrcode: 'qr-cp2', qrcode_img_content: 'https://login.weixin.qq.com/qr?token=abc' } })
+  const okSurrogate = await callRoute(route.start, 'POST', { platform: 'weixin', mode: 'create', label: surrogateLabel })
+  assert.equal(okSurrogate.statusCode, 200)
+  // 33 个 emoji（66 UTF-16 单元）：按码点计通过、按 UTF-16 计会误拒。
+  const emojiLabel = '🤖'.repeat(33)
+  assert.equal([...emojiLabel].length, 33)
+  assert.equal(emojiLabel.length, 66)
+  http.push({ body: { qrcode: 'qr-cp3', qrcode_img_content: 'https://login.weixin.qq.com/qr?token=abc' } })
+  const okEmoji = await callRoute(route.start, 'POST', { platform: 'weixin', mode: 'create', label: emojiLabel })
+  assert.equal(okEmoji.statusCode, 200)
+  machine.dispose()
+})
+
+test('the snapshot error copy follows the configured locale through the real route', async () => {
+  const http = fakeHttp()
+  const machine = liveMachine(http)
+  const route = handlers(machine)
+  http.push({ body: { errcode: -1 } })
+  await callRoute(route.start, 'POST', { platform: 'weixin', mode: 'create', label: 'L' })
+  // 等状态机收敛到 error（真实时钟，等待确定性状态信号）。
+  type AttemptView = { state: string; error?: { code: string; message: string } }
+  let settled: AttemptView | undefined
+  for (let i = 0; i < 100 && settled === undefined; i += 1) {
+    await new Promise(resolve => setTimeout(resolve, 10))
+    const view = JSON.parse((await callRoute(route.get, 'GET')).body) as { attempt: AttemptView | null }
+    if (view.attempt?.state === 'error') settled = view.attempt
+  }
+  assert.equal(settled?.error?.code, 'qr_request_rejected')
+  // zh 默认（liveMachine 固定 zh；en 的读取路径由 state-machine.test 的 locale 用例覆盖）。
+  assert.match(settled?.error?.message ?? '', /微信拒绝了二维码申请/u)
   machine.dispose()
 })

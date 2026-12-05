@@ -768,19 +768,30 @@ test('a weixin scan binds through the setup route, mounts the adapter online, an
     assert.equal(record.ownerId, WEIXIN_SCAN_OWNER)
     assert.ok(!readFileSync(registryPath, 'utf8').includes('wx-scan-secret'), 'the registry file never carries the secret')
 
-    // 注册表挂载真实 WeixinBot（boot 完成后的异步 effect 链），假平台握手后在线。
-    const bot = await waitFor(() => {
+    // 注册表挂载真实 WeixinBot（boot 完成后的异步 effect 链）：适配器实例的出现
+    // 是挂载信号；「在线」以状态路由为准——投影经 login-updated 回调延迟一个微
+    // 任务写入，适配器实例的 status 与路由投影不是同一时刻，不能互为信号。
+    await waitFor(() => {
       const candidate = ctx.bots.find(entry => entry.id === `weixin:${WEIXIN_SCAN_BOT_ID}`)
       return candidate instanceof WeixinBot ? candidate : undefined
     }, 15_000)
-    await waitFor(() => bot.status === Status.ONLINE ? true : undefined, 15_000)
-
-    // 状态路由出现该 bot 且在线（目录投影声明 setup 能力与 manual: false）。
-    const status = await callRoute(setup, '/api/desktop/yootun/im/status', 'GET')
-    assert.equal(status.code, 200)
-    const statusView = JSON.parse(status.body) as {
+    // 状态路由出现该 bot 且在线（轮询到用户可见的 online 为止；目录投影声明
+    // setup 能力与 manual: false）。
+    const deadline = Date.now() + 15_000
+    let statusView: {
       platforms: { id: string; setup?: { route: string; modes: string[]; label: string }; manual: boolean }[]
       bots: { platform: string; principal: string; label: string; state: string }[]
+    } | undefined
+    for (;;) {
+      const status = await callRoute(setup, '/api/desktop/yootun/im/status', 'GET')
+      assert.equal(status.code, 200)
+      const view = JSON.parse(status.body) as NonNullable<typeof statusView>
+      const weixinRow = view.bots.find(botRow => botRow.platform === 'weixin')
+      if (weixinRow?.state === 'online') { statusView = view; break }
+      if (Date.now() > deadline) {
+        assert.fail(`the status route never reported online: ${status.body.slice(0, 300)}`)
+      }
+      await new Promise(resolve => setTimeout(resolve, 25))
     }
     const weixinPlatform = statusView.platforms.find(entry => entry.id === 'weixin')
     assert.ok(weixinPlatform !== undefined)
@@ -790,7 +801,6 @@ test('a weixin scan binds through the setup route, mounts the adapter online, an
     assert.ok(weixinRow !== undefined)
     assert.equal(weixinRow.principal, WEIXIN_SCAN_BOT_ID)
     assert.equal(weixinRow.label, '扫码客户甲')
-    assert.equal(weixinRow.state, 'online')
   } finally {
     await composition.close()
   }
@@ -823,6 +833,8 @@ test('the real yootun-text renderer publishes the model reply onto the fake weix
       const candidate = ctx.bots.find(entry => entry.id === `weixin:${WEIXIN_SCAN_BOT_ID}`)
       return candidate instanceof WeixinBot ? candidate : undefined
     }, 15_000)
+    // 这里的 ONLINE 等待是消息链路信号（适配器已在轮询假平台，可收发），不承担
+    // 状态路由投影的断言——本用例不断言路由，投影与收发互不为信号。
     await waitFor(() => bot.status === Status.ONLINE ? true : undefined, 15_000)
 
     // 绑定人推一条私聊文本（经假平台的 getupdates 批次）：准入放行（ownerId 即
@@ -851,6 +863,53 @@ test('the real yootun-text renderer publishes the model reply onto the fake weix
     assert.match(items[0]?.text_item?.text ?? '', /ack/u)
     assert.match(items[0]?.text_item?.text ?? '', /## 小标题/u)
     assert.equal(send.contextToken, 'ctx-scan-1')
+  } finally {
+    await composition.close()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// 真实 HTTP 超时（验收修复轮 1，必修项 1 的回归 b）：轮询超时由插件自管
+// （私有 AbortController + 定时器，deadline 不交给 ctx.http），长轮询到点是
+// 一次空答复——不消耗失败预算。用例跑在真实 `cordis-plugin-http` 服务上
+// （im-http 行 + http/fetch 钩子），假平台把 get_qrcode_status 挂起到超过
+// 50 ms 的 pollTimeoutMs；修复前超时被误判为网络失败，5 次预算耗尽落
+// poll_failed，本用例断言 succeeded，因此修复前必败。
+
+test('a real long-poll deadline reads as one empty answer and the attempt still confirms', { timeout: 30_000 }, async () => {
+  const platform = new FakeWeixinPlatform()
+  const composition = await bootComposition(undefined, {}, {
+    weixin: {
+      qr: [{ body: { qrcode: 'qr-t1', qrcode_img_content: 'https://login.weixin.qq.com/qr?token=abc' } }],
+      statuses: [
+        { body: { status: 'wait' }, hangMs: 80 },
+        { body: { status: 'wait' }, hangMs: 80 },
+        { body: { status: 'wait' }, hangMs: 80 },
+        { body: { status: 'wait' }, hangMs: 80 },
+        { body: { status: 'wait' }, hangMs: 80 },
+        { body: { status: 'confirmed', bot_token: 'wx-timeout-secret', ilink_bot_id: WEIXIN_SCAN_BOT_ID, ilink_user_id: WEIXIN_SCAN_OWNER, baseurl: 'https://ilinkai.weixin.qq.com' } },
+      ],
+      config: { pollTimeoutMs: 50, pollRetryDelaysMs: [10], maxPollFailures: 5 },
+    },
+  }, { weixinSetup: true, weixinSetupPlatform: platform })
+  const { ctx, setup } = composition
+  assert.ok(setup)
+  try {
+    const settled = await runWeixinScan(setup, '超时客户')
+    assert.equal(settled.state, 'succeeded', `the long-poll deadline must not fail the attempt: ${JSON.stringify(settled)}`)
+    // 落盘完成 → 适配器挂载并在线（轮询状态路由到用户可见信号）。
+    await waitFor(() => {
+      const candidate = ctx.bots.find(entry => entry.id === `weixin:${WEIXIN_SCAN_BOT_ID}`)
+      return candidate instanceof WeixinBot ? candidate : undefined
+    }, 15_000)
+    const deadline = Date.now() + 15_000
+    for (;;) {
+      const status = await callRoute(setup, '/api/desktop/yootun/im/status', 'GET')
+      const view = JSON.parse(status.body) as { bots: { platform: string; state: string }[] }
+      if (view.bots.find(botRow => botRow.platform === 'weixin')?.state === 'online') break
+      if (Date.now() > deadline) assert.fail(`never online: ${status.body.slice(0, 200)}`)
+      await new Promise(resolve => setTimeout(resolve, 25))
+    }
   } finally {
     await composition.close()
   }
