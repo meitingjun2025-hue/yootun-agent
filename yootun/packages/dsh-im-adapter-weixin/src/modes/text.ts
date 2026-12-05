@@ -121,11 +121,6 @@ function firstRowIsHeader(el: Element<'table'>): boolean {
 
 /**
  * One list block: items prefixed `- ` / `N. `; the nesting indent comes from
- * the `li` handler. A media placeholder in an item splits the list — the text
- * up to it becomes its own block and the placeholder stays in flow.
- */
-/**
- * One list block: items prefixed `- ` / `N. `; the nesting indent comes from
  * the `li` handler. The marker is allocated **per `li`** — a number advances
  * exactly once per item — and an item whose content a media placeholder
  * splits keeps one marker for its first line and marker-width continuation
