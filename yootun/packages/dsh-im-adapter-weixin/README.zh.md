@@ -1,5 +1,5 @@
 ---
-description: "微信 ClawBot（iLink 协议）Satori 适配器：HTTPS 长轮询消息同步、扫码绑定身份、纯文本模式与运行态文件，供配置机器人的部署者与维护扩展的维护者阅读。"
+description: "微信 ClawBot（iLink 协议）Satori 适配器：HTTPS 长轮询消息同步、私聊文本闭环、按用户发送门控、运行态文件与错误分类，供配置机器人的部署者与维护扩展的维护者阅读。"
 kind: "package-reference"
 ---
 
@@ -9,11 +9,40 @@ kind: "package-reference"
 
 ## 概述
 
-每个配置的机器人一个实例，把微信 ClawBot 的 iLink 服务变成一个 Satori bot：bot id 为 `weixin:<ilink_bot_id>`，`selfId` 等于平台 `ilink_bot_id`。长连接是 HTTPS 长轮询（`notifystart` 握手、`getupdates` 批同步、停止时 `notifystop`）；一批消息只有在全部解码并接收完成后才推进游标（确认），intake 失败让整批保持未确认、下轮重拉，由宿主按消息幂等去重。适配器只声明一个 `text` 模式；聊天只有私聊（`user:<ilink_user_id>`），每个会话携带带版本号的适配器私有 referrer（`v: 1, kind: 'message'`）。
+每个配置的机器人一个实例，把微信 ClawBot 的 iLink 服务变成一个 Satori bot：bot id 为 `weixin:<ilink_bot_id>`，`selfId` 等于平台 `ilink_bot_id`。长连接是 HTTPS 长轮询（`notifystart` 握手带重试、`getupdates` 批同步、停止时 `notifystop`）；一批消息只有在全部解码并接收完成后才推进游标（确认），intake 失败让整批保持未确认，平台对旧游标重放同批——运行态 `seen` 列表与宿主按消息 id 的幂等共同吸收重放。聊天只有私聊（`user:<ilink_user_id>`）；每个会话携带带版本号的适配器私有 referrer（`v: 1, kind: 'message'`），其中的 `contextToken` 随每条回复带回。准入默认只接纳绑定人与显式 `allowFrom` 清单；其余发送者在解码前丢弃并计数。
 
-## 当前阶段
+## 职责
 
-工单 M0（脚手架）：包可构建，并在进程内假平台（`tests/support/fake-weixin-platform.ts`）上完成握手、首批同步、一条文本消息接收与带停止通知的干净停止。`Config` 全字段、接入点校验、重试与退避、毒消息、媒体上传下载、输入状态与运行态文件随工单 M1 / M2 落地（设计规格 §5）。
+- **轮询生命周期**（`src/poll.ts`）：握手对可重试传输失败按 `poll.startRetryDelaysMs` 重试；业务码 `-14` 是固定的凭据失效 fatal（bot 下线，设置页原样显示固定文案）。后台循环对失败同步置 `RECONNECT` 并指数退避（有上限），恢复后回到在线；同一条消息连续 intake 失败达 `poll.maxIntakeRetries` 后丢弃。状态变更收容抛错的 `login-*` 监听器——循环照常继续，绝无未处理拒绝。`stop()` 递增队列代数（epoch）、中止在途请求、等待在途 intake（含首批）并发出停止通知。
+- **运行态文件**（`src/state.ts`）：每 bot 一个 `<sha256(botId) 前 16 位 hex>.json`，位于 `state.dir`（默认 `$DSH_HOME/yootun/im/weixin`），经 `atomicWriteJson` 原子写（0600）。承载游标、去重列表与每用户的回复上下文凭证。损坏文件、外来 `schemaVersion` 或外来 `botIdDigest` 记 error 并以空状态启动；`tokenDigest` 变化清空游标与上下文凭证、保留去重列表。文件永不含 token 明文、消息正文与下载参数。
+- **解码**（`src/decode.ts`）：一条线上消息至多产出一个会话。文本与语音转写进正文；媒体项与未知类型输出占位（媒体登记与解密随工单 M2 落地）；带 `ref_msg` 的项产出消息引用。时间戳回退到消息 id 高位内嵌时间（`BigInt(id) >> 22n`，落在可接受窗口外则弃用）。
+- **发送**（`src/send.ts`）：只接受私聊；上下文凭证取 referrer，缺省回退运行态文件。每个请求经该用户一把串行队列 + 分钟 / 小时两个令牌桶；预计等待超过 `send.rate.queueTimeoutMs`（或队列达到 `send.rate.maxQueued`）按 `rate-limit` 拒绝交由 core 降级。仅 `network-error` 重试（`send.networkRetryDelaysMs`，同一 `client_id`）；`timeout`、HTTP 错误与业务拒绝可能已经送达，不重试。
+- **文本模式**（`src/modes/text.ts`）：所有元素按可读性降级为纯文本；`assemble` 把全文切成至多 1800 字符的平台消息（换行处优先、早于窗口 60% 时硬切、不拆代理对），超过 `limit.message.parts`（默认 8）本地截断并产生降级报告。图片 / 文件 / 视频 / 音频部件随工单 M2 落地。
+- **错误**（`src/errors.ts`）：平台应答映射到 core 分类——`-14` fatal、`-2` 与 401/403 permission、413 limit、429 rate-limit、传输失败 retryable（发布结果未知）、其余 invalid 并保留平台原句。
+
+## 配置
+
+所有可部署变化的量都是 `Config` 字段（设计规格 §5.2）；协议常量（`channel_version`、客户端版本头、超时档位、1800 字上限、64 KiB 上传分片）是源码常量。`baseUrl` 在加载期校验：https、`weixin.qq.com` / `wechat.com` 域名、无非 443 端口、无用户名密码、无 query 与 hash；缺尾斜杠自动补齐，注册表 `endpoint` 有无尾斜杠都能通过。`botId` 与 `token` 必须非空；违规在加载期失败。
+
+| 节 | 字段（默认值） | 用途 |
+|---|---|---|
+| — | `botId`、`token`（secret）、`baseUrl`、`ownerId`、`botAgent` | 身份与凭据；`ownerId` 是准入门控期望的绑定人 |
+| `admit` | `ownerOnly`（true）、`allowFrom`（[]） | 发送者准入 |
+| `poll` | `requestTimeoutMs`（35000）、`startRetryDelaysMs`（[250, 1000, 3000]）、`failureBackoffBaseMs`（2000）、`failureBackoffMaxMs`（300000）、`maxIntakeRetries`（5） | 长轮询超时、握手重试、循环退避、毒消息预算 |
+| `send` | `requestTimeoutMs`（15000）、`rate.perMinute`（8）、`rate.perHour`（100）、`rate.maxQueued`（16）、`rate.queueTimeoutMs`（60000）、`networkRetryDelaysMs`（[400, 1200]） | 出站超时、按用户限速、排队上限、network-error 重试 |
+| `media` | `maxUploadBytes`、`maxInboundBytes`、`uploadIdleTimeoutMs`、`uploadRetries`、`inboundTtlMs` | 媒体上限（工单 M2 消费） |
+| `typing` | `enabled`、`keepaliveMs`、`retryDelayMs` | 输入状态服务（工单 M2） |
+| `state` | `dir`、`seenLimit`（1000）、`contextLimit`（100） | 运行态文件位置与保留量 |
+
+## 状态与失败
+
+握手完成且首次同步成功后 bot 在线；循环内失败置 `RECONNECT`（设置页显示「连接中」）；`-14` 让 bot 下线并显示固定文案「微信登录凭据已失效，请解绑后重新扫码接入。」——解绑后重新扫码恢复。停止通知尽力而为：被拒不阻断（只告警），平台在没有通知时照常投递。
+
+**重复发送的残余风险。** `network-error` 重试以同一 `client_id` 重发请求，因为一个 HTTP 响应都没收到；平台不按 `client_id` 去重，所以一个在连接断开前已到达服务的请求仍可能送达两次，用户可能看到同样的文本两遍。这是设计规格 §4.4 接受的取舍：重试让回复不因连接断开而丢失。
+
+## 协议依据
+
+iLink 协议跟随 `dsh-im`（`@xmanrui/dsh-im` 的 `src/channels/weixin/*.mjs`，只读参考实现）实现，后者出自腾讯开源 `Tencent/openclaw-weixin` 的协议文档。字段名、端点、请求头、超时档位与错误码逐项对照过该来源（设计规格 §4）。部分平台事实（发送额度、业务错误码全集、游标是否重放）尚未真机核实，作为 T 项跟踪在设计规格 §12；核实前实现按「核实前的实现」执行。
 
 ## 命令
 
@@ -22,6 +51,8 @@ pnpm --filter @yootun/cordis-plugin-im-adapter-weixin build   # tsc -p tsconfig.
 pnpm --filter @yootun/cordis-plugin-im-adapter-weixin test    # node --test tests/*.test.ts
 ```
 
+测试套件在进程内假平台（`tests/support/fake-weixin-platform.ts`）上运行——它挂在 `http/fetch` 瀑布钩子上，不发生网络访问。解码与文本模式的 goldens 在 `tests/goldens/` 下，`IM_GOLDENS=update pnpm --filter @yootun/cordis-plugin-im-adapter-weixin test` 重录。
+
 ## 所属工单
 
-微信 ClawBot 特性（实施单 `docs/1205/features/im-weixin.md`，设计规格 `docs/1205/features/im-weixin-design.md`）。本阶段是 M0；适配器其余面在 M1（文本收发闭环：config、轮询生命周期、intake、解码、发送、文本模式、错误分类、运行态文件）与 M2（媒体与输入状态、conformance）交付。
+微信 ClawBot 特性（实施单 `docs/1205/features/im-weixin.md`，设计规格 `docs/1205/features/im-weixin-design.md`）。本阶段是 M1（文本收发闭环：config 校验、轮询生命周期、intake、解码、发送、文本模式、错误分类、运行态文件、组合契约测试）；M2 交付媒体上传下载、输入状态与 conformance 套件。

@@ -49,7 +49,7 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增与改动的是 yoot
 |---|---|---|---|---|
 | tools.dofe.ai | `src/tools_dofe/mcp/domains/yootun/…`、`docs/1116/yootun-mcp.md` | 不改 | 否 | 本单不新增、不修改任何 MCP 工具 |
 | docker-helm.dofe.ai | `runtime/mcp-gateway/route-registry.yml`、`nginx/`、`docker-compose.yml` | 不改 | 否 | 无新路由、队列、env、URL 前缀；微信连接由桌面端进程直接发起 |
-| yootun-agent | `yootun/packages/dsh-im-adapter-weixin/`（新增包） | 新增 | 是 | 微信适配器。M0 已落地：`package.json` / `tsconfig.json` / `tsdown.config.ts`、`src/{index,config,errors,api,decode,poll,bot,modes/text,modes/index}.ts`、`tests/smoke.test.ts`、`tests/{config,decode,text-mode,errors,send,poll-lifecycle,poll-intake,state}.test.ts`（skip M1）、`tests/{prepare,typing,conformance}.test.ts`（skip M2）、`tests/support/{fake-weixin-platform,weixin-crypto}.ts`、README 三件套 |
+| yootun-agent | `yootun/packages/dsh-im-adapter-weixin/`（新增包） | 新增 | 是 | 微信适配器。M0 已落地：`package.json` / `tsconfig.json` / `tsdown.config.ts`、`src/{index,config,errors,api,decode,poll,bot,modes/text,modes/index}.ts`、`tests/smoke.test.ts`、`tests/{config,decode,text-mode,errors,send,poll-lifecycle,poll-intake,state}.test.ts`（skip M1）、`tests/{prepare,typing,conformance}.test.ts`（skip M2）、`tests/support/{fake-weixin-platform,weixin-crypto}.ts`、README 三件套。M1 已落地（待验收）：`src/state.ts`、`src/send.ts`、八个 M1 测试文件全部去 skip 落地、`tests/fixtures/messages/*.json`、`tests/goldens/decode/*.json`、`tests/goldens/text/*.json`、`package.json` 增 `@deepseek-ai/dsh-home-paths` / `@yootun/dsh-workbench-host-kit` 依赖、README 三件套补齐 |
 | yootun-agent | `yootun/plugins/dsh-im-weixin-setup/`（新增包） | 新增 | 是 | 扫码接入。M0 已落地：三件套、`src/index.ts`（name / inject / Config schema / 最小 apply）、`tests/smoke.test.ts`、README 三件套；协议 / 状态机 / 路由 / 落盘随 M3 |
 | yootun-agent | `yootun/plugins/dsh-im-output-text/`（新增包） | 新增 | 是 | 文本渲染器。M0 已落地：三件套、`src/index.ts`（name / inject / Config schema / 最小 apply）、`tests/smoke.test.ts`、README 三件套；渲染器本体随 M3 |
 | yootun-agent | `yootun/packages/dsh-im-kit/src/{keys,status,index}.ts`、`tests/{keys,smoke}.test.ts` | 改 | 是 | 键方案（`weixinKeyScheme`）与目录投影类型（`ImPlatformSetup` / `setup?` / `manual` / `endpoint?`），M0 已落地 |
@@ -70,7 +70,7 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增与改动的是 yoot
 |---|---|---|---|
 | 文档（本文、设计规格、工单、UI demo） | 2026-12-05 | `main` | 复审通过后提交并推送；UI demo 资产只含 PNG |
 | M0 脚手架与门禁基线 | 2026-12-05 | `feat/yootun-im-weixin` | 验收通过（独立 review 的 P1 3 项与 11 项小修经一轮修复后复验） |
-| M1 适配器最小闭环 | | `feat/yootun-im-weixin` | |
+| M1 适配器最小闭环 | | `feat/yootun-im-weixin` | 实施完成，待验收 |
 | M2 媒体与输入状态 | | `feat/yootun-im-weixin` | |
 | M3 扫码接入与设置页 | | `feat/yootun-im-weixin` | |
 | M4 加固、统一测试与文档收尾 | | `feat/yootun-im-weixin` | |
