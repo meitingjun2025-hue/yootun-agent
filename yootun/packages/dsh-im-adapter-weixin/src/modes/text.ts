@@ -124,6 +124,15 @@ function firstRowIsHeader(el: Element<'table'>): boolean {
  * the `li` handler. A media placeholder in an item splits the list — the text
  * up to it becomes its own block and the placeholder stays in flow.
  */
+/**
+ * One list block: items prefixed `- ` / `N. `; the nesting indent comes from
+ * the `li` handler. The marker is allocated **per `li`** — a number advances
+ * exactly once per item — and an item whose content a media placeholder
+ * splits keeps one marker for its first line and marker-width continuation
+ * indent for the lines after the part (design spec §5.10: media inside an
+ * item is its own draft; the item's numbering stays trustworthy). Without a
+ * media placeholder the whole list is one block, exactly as before.
+ */
 function listBlock(el: Element<'ul' | 'ol'>, ctx: RenderContext<WeixinTextTypes>, ordered: boolean): WeixinTextNode[] {
   const start = ordered ? (el as Element<'ol'>).attrs.start : undefined
   let number = typeof start === 'number' ? start : 1
@@ -134,15 +143,23 @@ function listBlock(el: Element<'ul' | 'ol'>, ctx: RenderContext<WeixinTextTypes>
     out.push(blockOf(lines.join('\n')))
     lines = []
   }
-  for (const node of ctx.render(el.children)) {
-    if (node.kind === 'resource') {
-      flush()
-      out.push(node)
-      continue
+  for (const item of el.children) {
+    const marker = ordered ? `${number++}. ` : '- '
+    const continuation = ' '.repeat(marker.length)
+    let beforeMedia = true
+    for (const node of ctx.render([item])) {
+      if (node.kind === 'resource') {
+        // 媒体把列表断开:已积累的行落为一个块,媒体自成部件,之后的行
+        // 属于同一项——不再带 marker,改用与 marker 等宽的缩进。
+        flush()
+        out.push(node)
+        beforeMedia = false
+        continue
+      }
+      const text = node.text
+      if (text === '') continue
+      lines.push(beforeMedia ? prefixLines(text, marker) : prefixLines(text, continuation))
     }
-    const text = textOf(node)
-    if (text === '') continue
-    lines.push(prefixLines(text, ordered ? `${number++}. ` : '- '))
   }
   flush()
   return out

@@ -160,6 +160,26 @@ test('empty blocks are dropped and a message with nothing sendable renders one [
   assert.deepEqual(texts(mixed.payloads), ['正文'])
 })
 
+test('a media split keeps one marker per list item and the numbering stays trustworthy', async () => {
+  const bot = await mount()
+  // 有序:同一项内「前文 + 图片 + 后文」只占一个序号,第二项是 2. 而不是 3.。
+  const ordered = await bot.render(target, h('message',
+    h('ol', h('li', h('p', '前文'), h('p', h('img', { src: 'https://example.com/o.png' })), h('p', '后文')), h('li', '第二项'))))
+  assert.deepEqual(ordered.payloads.map(payload => (payload as { kind: string }).kind), ['text', 'image', 'text'])
+  assert.deepEqual(ordered.payloads.map(payload => (payload as { kind: string; text?: string }).text),
+    ['1. 前文', undefined, '   后文\n2. 第二项'])
+  // 无序:同一项不得出现两个 `- `。
+  const unordered = await bot.render(target, h('message',
+    h('ul', h('li', h('p', '前文'), h('p', h('img', { src: 'https://example.com/u.png' })), h('p', '后文')), h('li', '第二项'))))
+  assert.deepEqual(unordered.payloads.map(payload => (payload as { kind: string }).kind), ['text', 'image', 'text'])
+  assert.deepEqual(unordered.payloads.map(payload => (payload as { kind: string; text?: string }).text),
+    ['- 前文', undefined, '  后文\n- 第二项'])
+  // 对照:同样内容不含图片时是一个文本 draft,序号连续(既有 golden 形态不变)。
+  const plain = await bot.render(target, h('message',
+    h('ol', h('li', '前文 后文'), h('li', '第二项'))))
+  assert.deepEqual(plain.payloads.map(payload => (payload as { text?: string }).text), ['1. 前文 后文\n2. 第二项'])
+})
+
 test('media inside block containers keeps its part semantics instead of vanishing', async () => {
   const bot = await mount()
   // 列表项内图片:图片部件产出,列表文字保留(`- ![x](url)` 经 normalize 是
@@ -167,8 +187,9 @@ test('media inside block containers keeps its part semantics instead of vanishin
   const inList = await bot.render(target, h('message',
     h('ul', h('li', h('p', '说明文字'), h('p', h('img', { src: 'https://example.com/in-list.png' })), h('p', '列表后续')))))
   assert.deepEqual(inList.payloads.map(payload => (payload as { kind: string }).kind), ['text', 'image', 'text'])
-  assert.match(String((inList.payloads[0] as { text?: string }).text), /- 说明文字/u)
-  assert.match(String((inList.payloads[2] as { text?: string }).text), /列表后续/u)
+  // 同一项只出现一个 marker:首段带 `- `,媒体之后的段用等宽缩进(无第二个 `- `)。
+  assert.equal((inList.payloads[0] as { text?: string }).text, '- 说明文字')
+  assert.equal((inList.payloads[2] as { text?: string }).text, '  列表后续')
   // 引用块内文件:file 部件产出,引用文字保留。
   const inQuote = await bot.render(target, h('message',
     h('blockquote', h('p', '引用开头'), h('file', { src: 'https://example.com/in-quote.pdf', name: 'in-quote.pdf' }), h('p', '引用结尾'))))

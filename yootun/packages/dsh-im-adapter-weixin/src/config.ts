@@ -23,7 +23,7 @@ export const WEIXIN_CLIENT_VERSION = (2 << 16) | (4 << 8) | 6
 /** 短请求超时（二维码申请、getconfig、sendtyping、notifystart、notifystop）。 */
 export const WEIXIN_SHORT_TIMEOUT_MS = 10_000
 
-/** 普通请求超时（getuploadurl、sendmessage 等非长轮询、非短档请求）。 */
+/** 普通请求超时（sendmessage、getuploadurl 等非长轮询、非短档请求；发送与取地址同一档）。 */
 export const WEIXIN_ORDINARY_TIMEOUT_MS = 15_000
 
 /** 消息同步长轮询单次超时。 */
@@ -232,7 +232,7 @@ export const Config = z.object({
     maxIntakeRetries: z.natural().min(1).max(100).default(5).description('同一条消息连续 intake 失败多少次后丢弃（毒消息）。'),
   }).description('长轮询设置'),
   send: z.object({
-    requestTimeoutMs: z.natural().min(1).role('ms').default(15_000).description('出站请求超时。'),
+    requestTimeoutMs: z.natural().min(1).role('ms').default(WEIXIN_ORDINARY_TIMEOUT_MS).description('出站请求超时。'),
     rate: z.object({
       perMinute: z.natural().min(1).default(8).description('每用户每分钟发送上限（保守估计，随真机核实调整）。'),
       perHour: z.natural().min(1).default(100).description('每用户每小时发送上限。'),

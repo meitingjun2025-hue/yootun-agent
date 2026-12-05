@@ -138,9 +138,6 @@ const ENDPOINTS = {
   sendTyping: 'ilink/bot/sendtyping',
 } as const
 
-/** Default timeout of an outbound `sendmessage` request (design spec §4.1: ordinary requests). */
-const SEND_TIMEOUT_MS = 15_000
-
 /**
  * The `upload_full_url` / `upload_param` address the platform hands out must
  * point at the fixed CDN upload endpoint (design spec §4.5): https, the CDN
@@ -185,7 +182,7 @@ export class WeixinApi {
       token: options.token,
       botAgent: options.botAgent,
       pollTimeoutMs: options.pollTimeoutMs ?? WEIXIN_LONG_POLL_TIMEOUT_MS,
-      sendTimeoutMs: options.sendTimeoutMs ?? SEND_TIMEOUT_MS,
+      sendTimeoutMs: options.sendTimeoutMs ?? WEIXIN_ORDINARY_TIMEOUT_MS,
       networkRetryDelaysMs: options.networkRetryDelaysMs ?? [],
     }
   }

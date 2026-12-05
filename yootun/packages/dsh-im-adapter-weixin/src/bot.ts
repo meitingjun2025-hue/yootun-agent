@@ -36,6 +36,14 @@ class MediaRegistry {
   private readonly entries = new Map<string, WeixinMediaAsset[]>()
   /** The epoch ms of the last expired-entry sweep. */
   private lastSweepAt = 0
+  /**
+   * The registration moment the current sweep judges against. Sweeping and
+   * expiry share one clock: the caller's decode time (`decodeEvent`'s
+   * injectable `now`, `Date.now()` in production) is the same value
+   * `expiresAt` was computed from, so a sweep can never mistake a live
+   * registration for an expired one because the two clocks disagree.
+   */
+  private lastRegisterAt = 0
   /** The registration TTL this registry sweeps by (the adapter's `media.inboundTtlMs`). */
   private readonly ttlMs: number
 
@@ -43,8 +51,14 @@ class MediaRegistry {
     this.ttlMs = ttlMs
   }
 
-  /** Put one asset at its item index (or replace it on a replayed decode); amortizes an expiry sweep. */
-  register(msgid: string, index: number, asset: WeixinMediaAsset): void {
+  /**
+   * Put one asset at its item index (or replace it on a replayed decode) and
+   * amortize an expiry sweep. `registeredAt` is the decode time the asset's
+   * `expiresAt` was derived from — the sweep judges expiry against it, so
+   * caller and registry cannot disagree about what "now" means.
+   */
+  register(msgid: string, index: number, asset: WeixinMediaAsset, registeredAt: number = Date.now()): void {
+    this.lastRegisterAt = registeredAt
     const assets = this.entries.get(msgid) ?? []
     assets[index] = asset
     this.entries.set(msgid, assets)
@@ -62,14 +76,16 @@ class MediaRegistry {
   }
 
   /**
-   * Amortized sweep of fully expired registrations (design spec §5.9): runs on
-   * the caller's clock at every registration, but no more often than one TTL
-   * has passed since the previous sweep (or whenever the table grew past
-   * 256 messages). Reading is unaffected — `serveMediaResource` answers 404
-   * for an expired asset either way, so a sweep only releases memory earlier.
+   * Amortized sweep of fully expired registrations (design spec §5.9): runs at
+   * every registration, but no more often than one TTL has passed since the
+   * previous sweep (or whenever the table grew past 256 messages). Expiry is
+   * judged on the latest registration moment (`lastRegisterAt`) — the same
+   * clock `expiresAt` was computed from — never on a second wall clock.
+   * Reading is unaffected — `serveMediaResource` answers 404 for an expired
+   * asset either way, so a sweep only releases memory earlier.
    */
   private sweepExpired(): void {
-    const now = Date.now()
+    const now = this.lastRegisterAt
     if (this.entries.size < 256 && now - this.lastSweepAt < this.ttlMs) return
     this.lastSweepAt = now
     for (const [msgid, assets] of this.entries) {

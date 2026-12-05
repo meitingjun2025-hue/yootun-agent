@@ -116,23 +116,24 @@ function mediaItemOf(item: Dict): { section: Dict; kind: ResourceKind } | undefi
  * @param item - the `item_list` entry.
  * @param msgid - the message id the registration is keyed by.
  * @param mediaIndex - the registration index this item occupies.
- * @param expiresAt - registration expiry (ms epoch).
+ * @param now - the decode time (ms epoch): the one clock the expiry and the
+ *   registry's sweep share.
  * @returns the element of this item, or `undefined` when it contributes nothing.
  */
-function mediaElement(bot: WeixinBot, item: Dict, msgid: string, mediaIndex: number, expiresAt: number): Element | undefined {
+function mediaElement(bot: WeixinBot, item: Dict, msgid: string, mediaIndex: number, now: number): Element | undefined {
   const media = mediaItemOf(item)
   if (media === undefined) return h.text(`[不支持的消息类型 ${String(item.type)}]`)
   const name = media.kind === 'file' && typeof media.section.file_name === 'string' && media.section.file_name.trim() !== ''
     ? media.section.file_name
     : undefined
-  const resolved = resolveInboundMedia(media.section, media.kind, name, expiresAt)
+  const resolved = resolveInboundMedia(media.section, media.kind, name, now + bot.config.media.inboundTtlMs)
   if ('failure' in resolved) {
     const reason: Record<InboundMediaFailure, string> = { key: 'the media key did not parse', url: 'the media download address is untrusted' }
     bot.ctx.logger.warn('weixin dropped the media item %d of message %s: %s', mediaIndex, msgid, reason[resolved.failure])
     return h.text('[媒体解密失败]')
   }
   const asset = resolved.asset
-  bot.media.register(msgid, mediaIndex, asset)
+  bot.media.register(msgid, mediaIndex, asset, now)
   const url = bot.mediaUrl(msgid, mediaIndex)
   if (media.kind === 'image') return h('img', { src: url })
   if (media.kind === 'video') return h('video', { src: url })
@@ -140,7 +141,7 @@ function mediaElement(bot: WeixinBot, item: Dict, msgid: string, mediaIndex: num
 }
 
 /** One rendered content item, or `undefined` when the item contributes nothing. */
-function itemElement(bot: WeixinBot, item: Dict, msgid: string, mediaIndex: number, expiresAt: number): Element | undefined {
+function itemElement(bot: WeixinBot, item: Dict, msgid: string, mediaIndex: number, now: number): Element | undefined {
   const type = item.type
   if (type === 1) {
     const text = dictOf(item.text_item).text
@@ -152,7 +153,7 @@ function itemElement(bot: WeixinBot, item: Dict, msgid: string, mediaIndex: numb
     if (typeof text !== 'string' || text.trim() === '') return undefined
     return h.text(`[语音] ${text}`)
   }
-  return mediaElement(bot, item, msgid, mediaIndex, expiresAt)
+  return mediaElement(bot, item, msgid, mediaIndex, now)
 }
 
 /**
@@ -160,11 +161,11 @@ function itemElement(bot: WeixinBot, item: Dict, msgid: string, mediaIndex: numb
  * placeholder. `mediaIndex` numbers the media registrations in item order —
  * the internal route resolves it against the same order.
  */
-function contentOf(bot: WeixinBot, message: Dict, msgid: string, expiresAt: number): Element[] {
+function contentOf(bot: WeixinBot, message: Dict, msgid: string, now: number): Element[] {
   const elements: Element[] = []
   let mediaIndex = 0
   for (const entry of arrayOf(message.item_list)) {
-    const element = itemElement(bot, dictOf(entry), msgid, mediaIndex, expiresAt)
+    const element = itemElement(bot, dictOf(entry), msgid, mediaIndex, now)
     if (dictOf(entry).type === 2 || dictOf(entry).type === 4 || dictOf(entry).type === 5) mediaIndex += 1
     if (element !== undefined) elements.push(element)
   }
@@ -206,7 +207,7 @@ export async function decodeEvent(bot: WeixinBot, message: Dict, now = Date.now(
   const chat = { id: `user:${userId}`, type: 'direct' as const }
   // 同一 msgid 重放时覆盖旧登记（bot.media.register 按 index 就位）。
   bot.media.forget(messageId)
-  const content = h('message', ...contentOf(bot, message, messageId, now + bot.config.media.inboundTtlMs))
+  const content = h('message', ...contentOf(bot, message, messageId, now))
   const inbound: InboundMessage = {
     id: messageId,
     chat,
