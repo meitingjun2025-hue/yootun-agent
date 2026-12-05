@@ -37,6 +37,7 @@ M1（路由）与 M3（`yootunImRules` 提供者接入点）：路由行为由 `
 | `rules[].composition.model` | 必填 | 模型 id。 |
 | `rules[].composition.cwd` | 必填 | 托管会话的绝对工作目录。 |
 | `rules[].output` | `yootun-card` | 会话的输出渲染器 id。 |
+| `rules[].approval` | `inherit` | 本规则创建的托管会话的规则级审批策略（`inherit`、`ask`、`never`；见下方「托管会话审批策略」）。缺省值必须是 `inherit`：schemastery 会把缺省填成具体值，只有显式成员才能区分「未声明」与「显式 never」。 |
 | `rules[].delivery` | `steer` | 被路由消息进入会话 agent 的方式（`steer`、`followup`、`inject`）。 |
 | `rules[].sessionKey` | `conversation` | 每聊天一个会话（`conversation:<chatKey>`），或每消息一次性会话（`oneshot:<messageKey>`，首次空闲后销毁）。 |
 
@@ -51,7 +52,7 @@ M1（路由）与 M3（`yootunImRules` 提供者接入点）：路由行为由 `
 
 ### 托管会话审批策略
 
-在 `agent/created` 上（新建与恢复同样适用），路由把自身 `approval` 策略钉到 im 宿主名下的每个会话，会话的 override 已是该策略时不再追加；会话日志里陈旧的策略（如早期部署写入的 `never`）在 resume 时被覆盖，桥接挂载后无需重建会话。追加落在官方 `permission-presets` 的初始钉之后——后者在同一事件上以 `{ prepend: true }` 注册——因此路由的 override 是最后一个 `approval/policy` 事件，即生效策略。默认 `never` 对需审批的工具调用确定性拒绝：IM 聊天里没有审批人，没有应答者时 `ask` 下这类调用会把轮次一直挂在占位卡上，直到 `/stop` 或进程重启。产品 patch 把 `ask` 与审批卡桥接（`@yootun/dsh-im-approval`）成对使用，由桥接在聊天里应答托管会话的请求；撤除桥接时必须改回 `never`。托管会话之外的 agent、没有桥接的 `approval: ask` 与没有 approval 服务的宿主零动作。
+在 `agent/created` 上（新建与恢复同样适用），路由把一个审批策略钉到 im 宿主名下的每个会话，会话的 override 已是该策略时不再追加。策略按规则优先：会话记录的 `meta.ruleId` 指回创建它的规则，在与消息路由同一读取顺序的规则集里查找（提供者规则在前、静态规则在后）；显式钉 `ask` / `never` 的规则覆盖全局配置，`inherit`（schema 缺省）、成员缺席、`meta.ruleId` 缺失与规则已不存在（已删除规则的旧会话记录）都沿用全局 `approval` 配置值。会话日志里陈旧的策略（早期部署或旧规则集写入的值）在 resume 时被覆盖，桥接挂载或修改规则的钉定值后无需重建会话。追加落在官方 `permission-presets` 的初始钉之后——后者在同一事件上以 `{ prepend: true }` 注册——因此路由的 override 是最后一个 `approval/policy` 事件，即生效策略。默认 `never` 对需审批的工具调用确定性拒绝：IM 聊天里没有审批人，没有应答者时 `ask` 下这类调用会把轮次一直挂在占位卡上，直到 `/stop` 或进程重启。产品 patch 把 `ask` 与审批卡桥接（`@yootun/dsh-im-approval`）成对使用，由桥接在聊天里应答托管会话的请求；撤除桥接时必须改回 `never`。托管会话之外的 agent、没有桥接的 `approval: ask` 与没有 approval 服务的宿主零动作。
 
 ## 命令
 
@@ -62,4 +63,4 @@ pnpm --filter @yootun/dsh-im-router test
 
 ## 所属工单
 
-由[飞书 + 企业微信接入阶段工单](../../docs/1130/features/im-feishu-wecom-work-orders.md)跟踪。
+由[飞书 + 企业微信接入阶段工单](../../docs/1130/features/im-feishu-wecom-work-orders.md)跟踪；规则级审批策略由[微信 ClawBot 阶段工单](../../docs/1205/features/im-weixin-work-orders.md)跟踪。

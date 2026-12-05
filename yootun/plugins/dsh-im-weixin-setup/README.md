@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The settings page binds a WeChat bot by scanning a QR code: the plugin opens one binding attempt at a time (request the QR code, long-poll its status, submit the pairing code when the platform asks for one), converges every failure to a fixed error code, and on `confirmed` persists the credentials through the `yootunImBots` service — bot token into the credential store, the record with its customer label, per-bot working directory, endpoint and owner id into the registry. Every platform request rides the injected `http` (the IM-isolated instance per the patch row). Credentials never appear in any route response.
+This package is the WeChat half of the settings page's scan-to-bind flow (the platform-specific sibling of `@yootun/dsh-im-feishu-setup`): the design (design spec 7.5) opens one binding attempt at a time, long-polls the QR status, submits the pairing code when the platform asks for one, converges every failure to a fixed error code, and on `confirmed` persists the credentials through the `yootunImBots` service — bot token into the credential store, the record with its customer label, per-bot working directory, endpoint and owner id into the registry. Every platform request rides the injected `http` (the IM-isolated instance per the patch row), and credentials never appear in any route response. This stage mounts the plugin identity and its `Config` schema only; the protocol, state machine, routes and persistence callback are future work (see Status).
 
 ## Status
 

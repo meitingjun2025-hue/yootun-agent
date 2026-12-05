@@ -31,7 +31,9 @@ M3（M4 增补进程内服务与 `principal` 投影；2026-12-01 增补跟随 DS
       "label": "Demo",
       "enabled": true,
       "createdAt": "2026-11-30T00:00:00.000Z",
-      "composition": { "agentPreset": "standard", "provider": "yootun", "model": "deepseek-v4-flash", "cwd": "$DSH_HOME/yootun/im/workspace" }
+      "composition": { "agentPreset": "standard", "provider": "yootun", "model": "deepseek-v4-flash", "cwd": "$DSH_HOME/yootun/im/workspace" },
+      "endpoint": "https://ilinkai.weixin.qq.com/",
+      "ownerId": "user_u1"
     }
   ]
 }
@@ -43,6 +45,8 @@ M3（M4 增补进程内服务与 `principal` 投影；2026-12-01 增补跟随 DS
 | `appId` / `botId` | 平台主键——飞书带 `appId`，企微带 `botId`（按目录条目的 `fields`）。 |
 | `secretRef` | `credentialRef('YOOTUN_IM_SECRET_' + platform.toUpperCase() + '_' + sha256(主键).hex 前 12 位)`。secret 本体只存凭据库。 |
 | `composition` | 覆盖插件配置（见「配置」节）给出的可部署默认值；每个字段都可覆盖，缺省字段保持配置的默认值——无 `model` 覆写的记录其模型读 DSH 默认模型选择（见「规则提供者」节）。 |
+| `endpoint` | 可选；平台在绑定时返回的接入点（https URL，仅部分平台有——微信扫码响应的 `baseurl`）。由目录条目的 `config` 映射注入适配器配置；更新缺省保留既有值。 |
+| `ownerId` | 可选；绑定人的平台用户 id（准入用，本期仅微信）。注入方式同上；更新缺省保留既有值。任一字段出现必须是非空字符串（`endpoint` ≤ 2048 字符、`ownerId` ≤ 256）；违约即整个文件按损坏处理、插件加载失败。 |
 
 `$DSH_HOME/yootun/im/state.json`（同目录、同写队列）按 bot id 落盘告警：
 
@@ -58,25 +62,34 @@ bot 进入 displaced / fatal 时写入，离开时移除（恢复、禁用、删
 
 | 路由 | 方法 | 请求 | 响应 |
 |---|---|---|---|
-| `/api/desktop/yootun/im/status` | GET | 空体 | `{ schemaVersion: 1, revision?, workspaceDir?, platforms: [{ id, fields: [{ key, secret }] }], bots: [{ id, platform, label, principal, enabled, state, reason?, lastErrorAt?, composition? }] }`——`platforms` 是目录的 UI 投影；`principal` 是绑定的平台主键（`appId` / `botId`，缺主键的记录回落记录 id），设置页据此构造补权限扫码目标；`state ∈ online | connecting | offline | displaced | fatal`；`revision` 是注册表提交的进程内单调计数（只用于断言新鲜度，不落盘）；`workspaceDir` 是部署生效的默认工作目录（客户端无从得知 `$DSH_HOME`）；`composition` 是记录覆写的原样回传，无覆写省略。 |
-| `/api/desktop/yootun/im/bots` | POST | `{ id?, platform, appId \| botId, secret?, label?, enabled?, composition? }` | 200 `{ status: 'ok', bot: { id } }`；400 `invalid_request`；500 `internal_error` |
+| `/api/desktop/yootun/im/status` | GET | 空体 | `{ schemaVersion: 1, revision?, workspaceDir?, platforms: [{ id, fields: [{ key, secret }], setup?, manual }], bots: [{ id, platform, label, principal, enabled, state, reason?, lastErrorAt?, composition?, endpoint? }] }`——`platforms` 是目录的 UI 投影；`principal` 是绑定的平台主键（`appId` / `botId`，缺主键的记录回落记录 id），设置页据此构造补权限扫码目标；`state ∈ online | connecting | offline | displaced | fatal`；`revision` 是注册表提交的进程内单调计数（只用于断言新鲜度，不落盘）；`workspaceDir` 是部署生效的默认工作目录（客户端无从得知 `$DSH_HOME`）；`composition` 是记录覆写的原样回传，无覆写省略；`endpoint` 是记录绑定时间的接入点原样透传（便于排障；`ownerId` 不透传）；`setup` 是目录条目的扫码能力（`{ route, modes, label }`，无扫码流程的平台省略），`manual` 表示平台是否提供手动绑定表单——设置页据它们判定扫码入口。 |
+| `/api/desktop/yootun/im/bots` | POST | `{ id?, platform, appId \| botId, secret?, label?, enabled?, composition?, endpoint?, ownerId? }` | 200 `{ status: 'ok', bot: { id } }`；400 `invalid_request`；500 `internal_error` |
 | `/api/desktop/yootun/im/bots/delete` | POST | `{ id }` | 200 `{ status: 'ok' }`（id 不存在按幂等成功） |
 
-upsert 语义：带 `id` 按 id 匹配，否则按平台 + 主键（重绑同一应用就地更新）。校验要求平台主键字段为非空字符串，拒绝未知平台，拒绝主键已绑定到其他 id 的请求，拒绝不带新 secret 的换主键更新（提交会落一个永不解析的 `secretRef`）。secret 创建必填、更新可选（缺省保留已存凭据）。`composition` 只收四个已知键、每键非空字符串，且更新不需要 secret：只改组合的更新（常用配置保存）省略 `secret`、保留已存凭据；携带的 `composition` 整体替换已存覆写集——`{}` 清空全部覆写，常用配置保存必须回传该行当前 `label` 与 `enabled`（缺省分别落主键值与 `true`）。`label` 缺省取主键值，`enabled` 缺省 `true`。「预检 → 凭据 → 注册表提交 → 换引用解绑」整段持一条写串行链——同一主键的并发 upsert 不可能都过预检或互相覆盖凭据——注册表草稿内的主键唯一不变量把绕过预检到达提交的写入收敛为显式拒绝。写序：先凭据、注册表提交其次（注册表写失败回滚刚写的凭据——新引用 unset、更新写回旧值），挂载重载最后、在出链之后。主键变更在提交成功后解绑旧引用。upsert / delete 的内部故障记日志（bot id、平台、主键）；凭据服务的错误只记错误名，错误原文不入日志。删除先解绑凭据（失败保留记录并回 500），再提交注册表移除、卸载并清除告警落盘。
+upsert 语义：带 `id` 按 id 匹配，否则按平台 + 主键（重绑同一应用就地更新）。校验要求平台主键字段为非空字符串，拒绝未知平台，拒绝主键已绑定到其他 id 的请求，拒绝不带新 secret 的换主键更新（提交会落一个永不解析的 `secretRef`）。secret 创建必填、更新可选（缺省保留已存凭据）。`composition` 只收四个已知键、每键非空字符串，且更新不需要 secret：只改组合的更新（常用配置保存）省略 `secret`、保留已存凭据；携带的 `composition` 整体替换已存覆写集——`{}` 清空全部覆写，常用配置保存必须回传该行当前 `label` 与 `enabled`（缺省分别落主键值与 `true`）。`endpoint` 必须是可解析的 `https:` URL 且 ≤ 2048 字符，`ownerId` 必须是非空字符串且 ≤ 256；更新时体缺省任一字段保留既有值（常用配置保存不必回传这两个字段，也不会把它们清空），新建按体写入。`label` 缺省取主键值，`enabled` 缺省 `true`。「预检 → 凭据 → 注册表提交 → 换引用解绑」整段持一条写串行链——同一主键的并发 upsert 不可能都过预检或互相覆盖凭据——注册表草稿内的主键唯一不变量把绕过预检到达提交的写入收敛为显式拒绝。写序：先凭据、注册表提交其次（注册表写失败回滚刚写的凭据——新引用 unset、更新写回旧值），挂载重载最后、在出链之后。主键变更在提交成功后解绑旧引用。upsert / delete 的内部故障记日志（bot id、平台、主键）；凭据服务的错误只记错误名，错误原文不入日志。删除先解绑凭据（失败保留记录并回 500），再提交注册表移除、卸载并清除告警落盘。
 
 ## 进程内服务
 
-路由之外插件提供 `yootunImBots`（`{ upsert(request): Promise<{ id }>, remove(id): Promise<void> }`，经 `declare module` 声明为 cordis `Context` 的可选成员）。它与 upsert / delete 路由 action 是同一实现——同一条写序、凭据回滚与挂载重载，不复制——进程内消费方直接拿到校验与内部错误原文（路由会把它们收敛为 HTTP 错误码）。请求类型 `UpsertRequest` 从包入口再导出。
+路由之外插件提供 `yootunImBots`（`{ upsert(request): Promise<{ id }>, remove(id): Promise<void>, workspaceDir(): string, list(): readonly { platform, secretRef }[] }`，经 `declare module` 声明为 cordis `Context` 的可选成员）。它与 upsert / delete 路由 action 是同一实现——同一条写序、凭据回滚与挂载重载，不复制——进程内消费方直接拿到校验与内部错误原文（路由会把它们收敛为 HTTP 错误码）。`workspaceDir()` 返回部署生效的默认工作目录（`defaultCwd` 或 IM 工作区目录），供消费方在其上拼接新 bot 的独立目录；`list()` 返回注册表当前记录的平台 id 与凭据引用（绝不含凭据明文），按注册表顺序、含禁用记录——微信扫码的二维码申请用它组装 `local_token_list`。请求类型 `UpsertRequest` 从包入口再导出。
 
 ## 规则提供者
 
 插件提供 `yootunImRules`（`{ list(): RouterRule[] }`，`RouterRule` 来自 `@yootun/dsh-im-router`）。每个启用 bot 一条：
 
 ```text
-id: 'bot:<principal>', sources: ['*'], bots: ['<catalog bot id>'], chats: [], users: [], scope: 'both',
+id: 'bot:<principal>', sources: ['*'], bots: ['<catalog bot id>'], chats: [], users: [],
+scope / output / approval: <the catalog entry's rule values, table below>,
 groupPolicy: 'mention', composition: <registry overrides over the deployable defaults>,
-output: 'yootun-card', delivery: 'steer', sessionKey: 'conversation'
+delivery: 'steer', sessionKey: 'conversation'
 ```
+
+`scope`、`output` 与 `approval` 是目录条目的数据成员（平台相关的规则取值住在目录表，不写在本插件里）：
+
+| 平台 | `rule.scope` | `rule.output` | `rule.approval` |
+|---|---|---|---|
+| 飞书（`lark`） | `both` | `yootun-card` | `inherit`（沿用路由的全局 `approval` 配置） |
+| 企微（`wecom`） | `both` | `yootun-card` | `inherit` |
+| 微信（`weixin`） | `p2p`（本期无群聊） | `yootun-text` | `never`（聊天里没有按钮卡应答审批请求，`ask` 会把轮次挂在占位卡） |
 
 规则按 bot 匹配、不依赖准入来源 id：`sources: ['*']` 表示任意已准入来源（准入本身仍由 im 宿主的 sources 规则把关），`bots` 携带目录条目从主键派生的平台 bot id——飞书为 `lark:<appId>`（adapter-lark 注册的 id），企微为 `wecom:<botId>`（`wecomKeyScheme.bot`）。路由按完整 id 或平台主键（末个冒号后的远端 id）比对，替换适配器（同主键、不同 id 方案）零改动迁移。目录缺条目的记录不出规则：其挂载本就以 fatal 收场，空 `bots` 等于任意 bot，会让这条死记录的规则抢走别的 bot 的消息。提供者首次读取时对 im 宿主的准入来源探测一次，没有名为 `yootun-all` 的来源即记一条警告——把该来源改名的 profile 在旧的按来源 id 匹配下会静默丢弃每条消息；现行规则不再依赖来源 id，警告提示运维检查 `im` 行 sources 是否准入该 bot。
 
@@ -107,4 +120,4 @@ pnpm --filter @yootun/dsh-im-bots test
 
 ## 所属工单
 
-由[飞书 + 企业微信接入阶段工单](../../docs/1130/features/im-feishu-wecom-work-orders.md)与 [2026-12-01 设置页实施单](../../docs/1201/features/im-settings-ui.md)跟踪。
+由[飞书 + 企业微信接入阶段工单](../../docs/1130/features/im-feishu-wecom-work-orders.md)、[2026-12-01 设置页实施单](../../docs/1201/features/im-settings-ui.md)与[微信 ClawBot 阶段工单](../../docs/1205/features/im-weixin-work-orders.md)跟踪（目录条目的 `rule` / `setup` / `manual` 成员、微信条目、记录的 `endpoint` / `ownerId` 字段与服务的 `workspaceDir()` / `list()`）。

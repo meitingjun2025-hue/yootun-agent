@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-One hosted turn renders as one plain-text message sent at the turn's terminal state — no intermediate streaming. `done` sends the generated text (nothing when the turn produced no text); `error` and `cancelled` prefix a fixed status line. WeChat bounds proactive messages with a server-side quota, so the renderer sends once instead of refreshing; the per-platform choice is data — the adapter catalog's `output` field names this renderer (`yootun-text`) for the platforms that want it, and the card renderer keeps serving the others.
+This package is the plain-text output renderer slot (id `yootun-text`) of the yootun IM output seam: the per-platform choice is data — the adapter catalog's `output` field names this renderer for the platforms that want it, and the card renderer keeps serving the others. The design (design spec 7.2) renders one hosted turn as one plain-text message at the turn's terminal state — no intermediate streaming, because WeChat bounds proactive messages with a server-side quota — with `done` sending the generated text and `error` / `cancelled` prefixing a fixed status line. This stage mounts the plugin identity and its `Config` schema only; the renderer body is future work (see Status).
 
 ## Status
 

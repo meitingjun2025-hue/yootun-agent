@@ -37,6 +37,7 @@ Milestone M1 (routing) and M3 (the `yootunImRules` provider hook): the routing b
 | `rules[].composition.model` | required | Model id. |
 | `rules[].composition.cwd` | required | Absolute working directory of the hosted session. |
 | `rules[].output` | `yootun-card` | Output renderer id of the session. |
+| `rules[].approval` | `inherit` | Rule-level approval policy for the hosted sessions this rule creates (`inherit`, `ask`, `never`; see the hosted-session approval policy below). The default must stay `inherit`: schemastery fills the configured default into every rule, so only an explicit member distinguishes "not declared" from "pinned `never`". |
 | `rules[].delivery` | `steer` | How a routed message reaches the session agent (`steer`, `followup`, `inject`). |
 | `rules[].sessionKey` | `conversation` | One conversation session per chat (`conversation:<chatKey>`), or a one-shot session per message (`oneshot:<messageKey>`, disposed after its first idle). |
 
@@ -51,7 +52,7 @@ Milestone M1 (routing) and M3 (the `yootunImRules` provider hook): the routing b
 
 ### Hosted-session approval policy
 
-On `agent/created` (fresh creation and resume alike) the router pins its `approval` policy onto every session the im host hosts, unless the session's override is already that policy; a stale policy in the session log (a `never` written by an earlier deployment) is overridden on resume, so mounting the bridge needs no fresh session. The append lands after the official `permission-presets` initial pin — that listener registers with `{ prepend: true }` on the same event — so the router's override is the last `approval/policy` event and the effective one. The default `never` rejects approval-needing tool calls deterministically: an IM chat has no approval answerer, and under `ask` without an answerer such a call holds its turn open with the chat showing only the placeholder card until `/stop` or the process restart. The product patch pairs `ask` with the approval-card bridge (`@yootun/dsh-im-approval`), which answers hosted requests from the chat; removing the bridge must restore `never`. Agents outside the hosted sessions, `approval: ask` without the bridge, and hosts without the approval service are untouched.
+On `agent/created` (fresh creation and resume alike) the router pins an approval policy onto every session the im host hosts, unless the session's override is already that policy. The policy is rule-level first: the session record's `meta.ruleId` names the rule that created it, looked up within the same rule set the message routing reads (the provider's rules ahead of the static rules); a rule that explicitly pins `ask` / `never` wins over the global config, while `inherit` (the schema default), an absent member, a missing `meta.ruleId` and a rule that is gone (a stale record of a deleted rule) all keep the global `approval` config value. a stale policy in the session log (a value written by an earlier deployment or rule set) is overridden on resume, so mounting the bridge or changing a rule's pin needs no fresh session. The append lands after the official `permission-presets` initial pin — that listener registers with `{ prepend: true }` on the same event — so the router's override is the last `approval/policy` event and the effective one. The default `never` rejects approval-needing tool calls deterministically: an IM chat has no approval answerer, and under `ask` without an answerer such a call holds its turn open with the chat showing only the placeholder card until `/stop` or the process restart. The product patch pairs `ask` with the approval-card bridge (`@yootun/dsh-im-approval`), which answers hosted requests from the chat; removing the bridge must restore `never`. Agents outside the hosted sessions, `approval: ask` without the bridge, and hosts without the approval service are untouched.
 
 ## Commands
 
@@ -62,4 +63,4 @@ pnpm --filter @yootun/dsh-im-router test
 
 ## Work order
 
-Tracked by the [Feishu + WeCom integration work orders](../../docs/1130/features/im-feishu-wecom-work-orders.md).
+Tracked by the [Feishu + WeCom integration work orders](../../docs/1130/features/im-feishu-wecom-work-orders.md); the rule-level approval policy is tracked by the [WeChat ClawBot work orders](../../docs/1205/features/im-weixin-work-orders.md).
