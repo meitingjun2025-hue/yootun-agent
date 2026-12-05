@@ -739,11 +739,11 @@ td.accountMono {
   overflow-y: auto;
 }
 
-/* 操作记录表列宽模型：时间 / 操作人 / 操作 / 展开四列表头 width: 1% 且
+/* 操作记录表列宽模型：时间 / 操作 / 展开三列表头 width: 1% 且
    单元格均不换行，列宽收到各自内容宽；对象列不设宽，占据表格剩余宽度。
    对象列格 max-width: 0 使标识的完整宽度不参与列最小宽，空间不足时标识
    在列内省略号截断、完整值在 title（§1.5）；没有 max-width 时标识完整
-   宽度抬高对象列最小宽，English 文案下五列最小宽合计超出表格容器，表格
+   宽度抬高对象列最小宽，English 文案下四列最小宽合计超出表格容器，表格
    在 .tableWrap 内横滚、行末展开按钮被裁。 */
 .auditTable th:not(.auditObjectCol) {
   width: 1%;
@@ -754,9 +754,9 @@ td.accountMono {
   overflow: hidden;
 }
 
-/* 时间 / 操作人列沿用 td.accountMono 的不换行；操作列文案不折行；四列
-   （时间 / 操作人 / 操作 / 展开）内容宽之和超出表格容器时才由 .tableWrap
-   横滚（§1.5 均不换行）。 */
+/* 时间列沿用 td.accountMono 的不换行；操作列文案不折行；三列（时间 /
+   操作 / 展开）内容宽之和超出表格容器时才由 .tableWrap 横滚（§1.5 均不
+   换行）。 */
 .auditActionCell {
   white-space: nowrap;
 }

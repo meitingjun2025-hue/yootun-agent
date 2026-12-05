@@ -49,7 +49,7 @@ export {
   type SummaryKpi, type UsageAllocRow, type UsageData, type UsageRow,
 } from './schema.ts'
 export {
-  actorText, anomalyReasonKey, auditActionKey, auditEntityKey, auditJsonText, availableHoursFromDetail,
+  anomalyReasonKey, auditActionKey, auditEntityKey, auditJsonText, availableHoursFromDetail,
   dateDayText, dateRangeText, detailText, encodingText, errorKey, errorText, formatBytes,
   formatStamp, hoursText, isUsageDate, percentText, periodText, registerHoursOf, ruleFull,
   ruleNoteLines, ruleShort, ruleSummaryText, skippedFootCounts, todayText, ledgerTagKey,

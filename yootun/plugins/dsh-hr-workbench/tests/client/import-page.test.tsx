@@ -260,21 +260,30 @@ describe('加班导入页（单元 6a，实施单 §5.1）', () => {
     expect(screen.getByText(en['import.step.commit'])).not.toBeNull()
   })
 
-  it('导入记录表：时间 / 文件 / 提交周期 / 范围 / 读取 / 写入 / 跳过 / 异常 / 操作人', async () => {
+  it('导入记录表：时间 / 文件 / 提交周期 / 范围 / 读取 / 写入 / 跳过 / 异常；操作人列不显示', async () => {
     mockImportChain({ batches: batchesPayload([batchRow()]) })
     render(<WorkbenchPage {...props} />)
     expect(await screen.findByText('【审批】加班2026.11.01-2026.11.30.desensitized.csv')).not.toBeNull()
     // committedAt 2026-12-04T02:20:00Z → 上海时区 12-04 10:20。
     expect(screen.getByText('12-04 10:20')).not.toBeNull()
     expect(screen.getByText('2026-10-06 ~ 2026-11-29')).not.toBeNull()
-    // 写入列 = new + updated = 11；读取 13；跳过 2；异常 0；unknown 操作人呈「—」。
+    // 表头恰为 8 列（fixture 的 actorId 仍返回，但操作人不在界面显示）。
     const table = screen.getAllByRole('table').find(element => element.textContent.includes(en['column.batchRead']))
     expect(table).not.toBeNull()
+    const headers = [...table!.querySelectorAll('thead th')].map(cell => cell.textContent ?? '')
+    expect(headers).toEqual([
+      en['column.batchTime'], en['column.batchFile'], en['column.batchPeriod'], en['column.batchRange'],
+      en['column.batchRead'], en['column.batchWritten'], en['column.batchSkipped'], en['import.kpi.anomaly'],
+    ])
+    expect(headers).not.toContain('Actor')
+    expect(headers).not.toContain('操作人')
+    // 行内格数与表头一致（8 格）。
+    expect(table!.querySelectorAll('tbody tr:first-child td')).toHaveLength(8)
+    // 写入列 = new + updated = 11；读取 13；跳过 2；异常 0。
     expect(table?.textContent).toContain('13')
     expect(table?.textContent).toContain('11')
     expect(table?.textContent).toContain('2')
     expect(table?.textContent).toContain('0')
-    expect(table?.textContent).toContain('—')
   })
 
   it('错误态：导入记录加载失败呈 DataState 错误态与重试，重试成功恢复', async () => {

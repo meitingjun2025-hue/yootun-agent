@@ -16,7 +16,7 @@ import { DataCard, DataState, KpiCard, Pager } from '@yootun/dsh-client-ui-kit'
 import { Dropzone, type ImportPick } from './Dropzone.tsx'
 import { checkImportFile, commitImport, failureOf, listBatches, previewImport, type FlowFailure } from './flows.ts'
 import {
-  actorText, anomalyReasonKey, dateRangeText, detailText, encodingText, errorText, formatStamp,
+  anomalyReasonKey, dateRangeText, detailText, encodingText, errorText, formatStamp,
   hoursText, periodText, ruleNoteLines, ruleSummaryText, skippedFootCounts,
 } from './format.ts'
 import type { Translate } from './locales.ts'
@@ -433,7 +433,7 @@ export function ImportPage(props: ImportPageProps): ReactNode {
                       <th scope='col' className={css.numCol}>{t('column.batchWritten')}</th>
                       <th scope='col' className={css.numCol}>{t('column.batchSkipped')}</th>
                       <th scope='col' className={css.numCol}>{t('import.kpi.anomaly')}</th>
-                      <th scope='col'>{t('column.actor')}</th>
+                      {/* 操作人（actorId）不在界面显示；import.batches.list 出参仍返回该字段。 */}
                     </tr>
                   </thead>
                   <tbody>
@@ -447,7 +447,6 @@ export function ImportPage(props: ImportPageProps): ReactNode {
                         <td className={css.numCol}>{countText(batch.counts.new + batch.counts.updated, localeTag)}</td>
                         <td className={css.numCol}>{countText(batch.counts.skipped, localeTag)}</td>
                         <td className={css.numCol}>{countText(batch.counts.anomaly, localeTag)}</td>
-                        <td className={css.accountMono}>{actorText(batch.actorId)}</td>
                       </tr>
                     ))}
                   </tbody>

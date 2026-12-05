@@ -71,12 +71,12 @@ const LEDGER_PAGE_KEYS = [
   'ledger.auditNote', 'ledger.footerNote', 'ledger.totalRow', 'ledger.nearestDays', 'ledger.detail.days',
 ] as const
 
-/** 列名组（§3.4 列名清单 27 键逐字）。 */
+/** 列名组（§3.4 列名清单去掉操作人列后的 26 键逐字）。 */
 const COLUMN_KEYS = [
   'column.employee', 'column.department', 'column.approvalNo', 'column.overtimeDate', 'column.reason',
   'column.overtimeType', 'column.granted', 'column.used', 'column.remaining', 'column.expiryDate',
   'column.rule', 'column.status', 'column.usageDate', 'column.hours', 'column.note',
-  'column.actor', 'column.action', 'column.opinion', 'column.total', 'column.batchTime',
+  'column.action', 'column.opinion', 'column.total', 'column.batchTime',
   'column.batchFile', 'column.batchPeriod', 'column.batchRange', 'column.batchRead', 'column.batchWritten',
   'column.batchSkipped', 'column.registeredAt',
 ] as const

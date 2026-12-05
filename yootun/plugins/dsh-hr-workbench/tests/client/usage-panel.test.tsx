@@ -94,14 +94,16 @@ describe('使用记录卡（单元 6b，实施单 §5.1）', () => {
     expect(table.textContent).toContain('E004')
     expect(table.textContent).toContain('2026-12-10')
     expect(table.textContent).toContain('下午调休')
-    // 操作人（actorId）列不在界面显示：表头恰为 7 列且不含 column.actor，
-    // 行内也不出现 member-001；登记时间列（createdAt → 上海时区 12-10 11:20）。
+    // 操作人（actorId）列不在界面显示：表头恰为 7 列且不含操作人（en「Actor」
+    // 与 zh「操作人」都不出现），行内也不出现 member-001；
+    // 登记时间列（createdAt → 上海时区 12-10 11:20）。
     const headers = [...table.querySelectorAll('thead th')].map(cell => cell.textContent ?? '')
     expect(headers).toEqual([
       en['column.employee'], en['column.usageDate'], en['column.hours'], en['column.note'],
       en['column.registeredAt'], en['column.status'], '',
     ])
-    expect(headers).not.toContain(en['column.actor'])
+    expect(headers).not.toContain('Actor')
+    expect(headers).not.toContain('操作人')
     expect(table.textContent).not.toContain('member-001')
     expect(table.textContent).toContain('12-10 11:20')
     // 状态标签 + 行内撤销。

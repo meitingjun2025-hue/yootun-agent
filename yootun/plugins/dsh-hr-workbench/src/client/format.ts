@@ -105,16 +105,6 @@ export function periodText(label: string | null): string {
   return label ?? EMPTY
 }
 
-/**
- * 操作人展示：`actorId` 为 unknown / 空时显示「—」，其余原值（mono 呈现）。
- * @param actorId - 操作者 id 或 null。
- * @returns the display text.
- */
-export function actorText(actorId: string | null): string {
-  if (actorId === null || actorId === '' || actorId === 'unknown') return EMPTY
-  return actorId
-}
-
 /** 编码名展示（服务端嗅探值 `utf-8` → `UTF-8`）；缺失为「—」。 */
 export function encodingText(encoding: string | null): string {
   return encoding === null ? EMPTY : encoding.toUpperCase()

@@ -1,8 +1,8 @@
 /**
  * 操作记录弹窗（hr-comptime-ledger 实施单 §1.5 / §2.4）：官方 Modal +
- * `audit.list`（分页 20）表格：时间 / 操作人 / 操作（登记 action 出词典文案，
- * 未登记显示原文）/ 对象（实体类型词典文案 + 标识 mono 截断）。列宽模型：
- * 时间 / 操作人 / 操作 / 展开四列表头收到各自内容宽，对象列占据剩余宽度，
+ * `audit.list`（分页 20）表格：时间 / 操作 / 对象（登记 action 出词典文案，
+ * 未登记显示原文；实体类型词典文案 + 标识 mono 截断）。列宽模型：
+ * 时间 / 操作 / 展开三列表头收到各自内容宽，对象列占据剩余宽度，
  * 空间不足时标识在列内省略号截断、完整值在 title。行展开显示
  * 变更前 / 变更后（审计 JSON 键值原样，mono 次级色；before 为 null 显示「—」，
  * `credit.created` 等建档动作的常态）。分页与展开态在组件内承载（reducer
@@ -13,7 +13,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { DataCard, DataState, Pager } from '@yootun/dsh-client-ui-kit'
 import { fetchAudit, AUDIT_PAGE_SIZE } from './flows.ts'
-import { actorText, auditActionKey, auditEntityKey, auditJsonText, formatStamp } from './format.ts'
+import { auditActionKey, auditEntityKey, auditJsonText, formatStamp } from './format.ts'
 import type { Translate } from './locales.ts'
 import type { AuditData } from './schema.ts'
 import css from './workbench.module.css'
@@ -101,7 +101,7 @@ export function AuditDialog(props: AuditDialogProps): ReactNode {
                   <thead>
                     <tr>
                       <th scope='col'>{t('column.batchTime')}</th>
-                      <th scope='col'>{t('column.actor')}</th>
+                      {/* 操作人（actorId）不在界面显示；audit.list 出参仍返回该字段。 */}
                       <th scope='col'>{t('column.action')}</th>
                       <th scope='col' className={css.auditObjectCol}>{t('audit.object')}</th>
                       <th scope='col' className={css.auditExpandCol} aria-label={t('audit.before')} />
@@ -119,7 +119,6 @@ export function AuditDialog(props: AuditDialogProps): ReactNode {
                         <Fragment key={key}>
                           <tr>
                             <td className={css.accountMono}>{formatStamp(row.createdAt)}</td>
-                            <td className={css.accountMono}>{actorText(row.actorId)}</td>
                             <td className={css.auditActionCell}>{actionKey !== null ? t(actionKey) : (row.action ?? '—')}</td>
                             <td className={css.auditObjectCol}>
                               <div className={css.auditObjectCell}>
@@ -141,7 +140,7 @@ export function AuditDialog(props: AuditDialogProps): ReactNode {
                           </tr>
                           {open && (
                             <tr className={css.auditDetailRow}>
-                              <td colSpan={5}>
+                              <td colSpan={4}>
                                 <div className={css.auditDetail}>
                                   <span className={css.auditDetailLabel}>{t('audit.before')}</span>
                                   <pre className={css.auditJson}>{before ?? '—'}</pre>

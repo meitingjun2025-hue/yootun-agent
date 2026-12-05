@@ -1,7 +1,7 @@
 /**
  * 操作记录弹窗测试（hr-comptime-ledger 实施单 §5.1；jsdom，整页底盘同
  * workbench-page.test.tsx，hostAction 以 vi.mock 替换）：列取自 `audit.list`
- * （时间 / 操作人 / 操作 / 对象）、登记 action 与实体类型的词典文案、未登记
+ * （时间 / 操作 / 对象）、登记 action 与实体类型的词典文案、未登记
  * action 显示原文、空态、行展开显示变更前 / 变更后（JSON 原样）。载荷按
  * 实施单 §2.4 audit_list 出参形态构造。
  * 运行：`pnpm --filter @yootun/dsh-hr-workbench test`（vitest 段）。
@@ -89,7 +89,7 @@ describe('操作记录弹窗（单元 6b，实施单 §5.1 / §2.13）', () => {
     expect(screen.getByText(en['audit.empty'])).not.toBeNull()
   })
 
-  it('列取自数据：时间 / 操作人 / 操作（登记 action 出词典文案、未登记显示原文）/ 对象', async () => {
+  it('列取自数据：时间 / 操作（登记 action 出词典文案、未登记显示原文）/ 对象；操作人列不显示', async () => {
     mockChain([
       auditRow(),
       auditRow({ action: 'brand_new.action', entityType: 'export', entityId: 'export-f.xlsx' }),
@@ -98,7 +98,8 @@ describe('操作记录弹窗（单元 6b，实施单 §5.1 / §2.13）', () => {
     const table = await screen.findByRole('region', { name: en['audit.title'] })
     // createdAt 2026-12-04T02:20:00Z → 上海时区 12-04 10:20。
     expect(table.textContent).toContain('12-04 10:20')
-    expect(table.textContent).toContain('member-001')
+    // 操作人（actorId）不在界面显示：fixture 载荷仍带 actorId: 'member-001'。
+    expect(table.textContent).not.toContain('member-001')
     // 登记动作：audit.action.credit.voided → 词典文案；对象：实体类型 + 标识。
     expect(table.textContent).toContain(en['audit.action.credit.voided'])
     expect(table.textContent).toContain(en['audit.entity.credit'])
@@ -108,7 +109,7 @@ describe('操作记录弹窗（单元 6b，实施单 §5.1 / §2.13）', () => {
     expect(table.textContent).toContain(en['audit.entity.export'])
   })
 
-  it('弹窗限高自滚类挂官方 Modal；时间 / 操作人 / 操作列不换行；标识 title 为完整 ID（§1.5 第十八批）', async () => {
+  it('弹窗限高自滚类挂官方 Modal；时间 / 操作列不换行；标识 title 为完整 ID（§1.5 第十八批）', async () => {
     // 36 字符标识（真实审计 ID 量级）：完整值只出现在 title 上。
     const longId = 'credit-9f2a8b3c4d5e6f708192a3b4c5d6e'
     expect(longId.length).toBe(36)
@@ -121,29 +122,28 @@ describe('操作记录弹窗（单元 6b，实施单 §5.1 / §2.13）', () => {
     expect(dialog!.className).toContain(css.auditDialog)
     const content = [...dialog!.children].find(el => el.className.includes(css.auditDialogContent as string))
     expect(content).not.toBeNull()
-    // 表格挂列宽模型类：四列表头（除对象列）收到内容宽、对象列占据剩余宽，
+    // 表格挂列宽模型类：三列表头（除对象列）收到内容宽、对象列占据剩余宽，
     // 对象列表头与对象列格均带 auditObjectCol。
     const table = dialog!.querySelector('table')
     expect(table).not.toBeNull()
     expect(table!.className).toContain(css.auditTable)
-    expect(table!.querySelectorAll('thead th')[3]!.className).toContain(css.auditObjectCol)
-    // 首行五格：时间 / 操作人沿用 td.accountMono 的不换行，操作列带不换行类，
-    // 对象列为实体类型（不换行）+ 标识（mono，title 为完整 ID）。
+    expect(table!.querySelectorAll('thead th')[2]!.className).toContain(css.auditObjectCol)
+    // 首行四格（时间 / 操作 / 对象 / 展开）：时间沿用 td.accountMono 的不换行，
+    // 操作列带不换行类，对象列为实体类型（不换行）+ 标识（mono，title 为完整 ID）。
     const cells = dialog!.querySelectorAll('tbody tr:first-child td')
-    expect(cells.length).toBe(5)
+    expect(cells.length).toBe(4)
     expect(cells[0]!.className).toContain(css.accountMono)
     expect(cells[0]!.textContent).toBe('12-04 10:20')
-    expect(cells[1]!.className).toContain(css.accountMono)
-    expect(cells[2]!.className).toContain(css.auditActionCell)
-    expect(cells[2]!.textContent).toBe(en['audit.action.credit.voided'])
+    expect(cells[1]!.className).toContain(css.auditActionCell)
+    expect(cells[1]!.textContent).toBe(en['audit.action.credit.voided'])
     // 对象列 td 自身不带 flex 类（td 保持 table-cell），flex 容器在内层 div 上。
-    expect(cells[3]!.className).not.toContain(css.auditObjectCell)
-    expect(cells[3]!.className).toContain(css.auditObjectCol)
-    const objectInner = [...cells[3]!.children].find(el => el.className.includes(css.auditObjectCell as string))
+    expect(cells[2]!.className).not.toContain(css.auditObjectCell)
+    expect(cells[2]!.className).toContain(css.auditObjectCol)
+    const objectInner = [...cells[2]!.children].find(el => el.className.includes(css.auditObjectCell as string))
     expect(objectInner).not.toBeNull()
-    const typeSpan = [...cells[3]!.querySelectorAll('span')].find(span => span.className.includes(css.auditEntityName as string))
+    const typeSpan = [...cells[2]!.querySelectorAll('span')].find(span => span.className.includes(css.auditEntityName as string))
     expect(typeSpan?.textContent).toBe(en['audit.entity.credit'])
-    const idSpan = [...cells[3]!.querySelectorAll('span')].find(span => span.getAttribute('title') === longId)
+    const idSpan = [...cells[2]!.querySelectorAll('span')].find(span => span.getAttribute('title') === longId)
     expect(idSpan).not.toBeNull()
     expect(idSpan!.className).toContain(css.accountMono)
     expect(idSpan!.textContent).toBe(longId)
