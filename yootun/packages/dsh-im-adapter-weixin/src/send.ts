@@ -8,7 +8,7 @@
  * uncertain` 口径，core 既有约定），不盲目重发。预计等待超过 `queueTimeoutMs`
  * 或排队超过 `maxQueued` 按 `rate-limit` 拒绝，交由 core 降级；队列空且两桶回
  * 满的 gate 在下一次新建 gate 时回收，gate 数不随用户总数增长。发送前后经
- * `typing` 挂点暂停与恢复输入状态（真实实现随工单 M2 落地）。与企微适配器的
+ * `typing` 挂点暂停与恢复输入状态（真实实现见 `src/typing.ts`）。与企微适配器的
  * `SendGate` 同构（适配器之间不互相 import；第三个适配器需要时下沉到
  * `dsh-im-kit`）。
  * @module @yootun/cordis-plugin-im-adapter-weixin/send

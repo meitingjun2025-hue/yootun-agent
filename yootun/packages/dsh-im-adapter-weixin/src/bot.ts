@@ -34,12 +34,21 @@ import { WeixinTyping } from './typing.ts'
  */
 class MediaRegistry {
   private readonly entries = new Map<string, WeixinMediaAsset[]>()
+  /** The epoch ms of the last expired-entry sweep. */
+  private lastSweepAt = 0
+  /** The registration TTL this registry sweeps by (the adapter's `media.inboundTtlMs`). */
+  private readonly ttlMs: number
 
-  /** Put one asset at its item index (or replace it on a replayed decode). */
+  constructor(ttlMs: number) {
+    this.ttlMs = ttlMs
+  }
+
+  /** Put one asset at its item index (or replace it on a replayed decode); amortizes an expiry sweep. */
   register(msgid: string, index: number, asset: WeixinMediaAsset): void {
     const assets = this.entries.get(msgid) ?? []
     assets[index] = asset
     this.entries.set(msgid, assets)
+    this.sweepExpired()
   }
 
   /** The assets of one message, in registration order; unknown messages answer empty. */
@@ -50,6 +59,22 @@ class MediaRegistry {
   /** Forget one message's registration (a re-decode of the same id starts clean). */
   forget(msgid: string): void {
     this.entries.delete(msgid)
+  }
+
+  /**
+   * Amortized sweep of fully expired registrations (design spec §5.9): runs on
+   * the caller's clock at every registration, but no more often than one TTL
+   * has passed since the previous sweep (or whenever the table grew past
+   * 256 messages). Reading is unaffected — `serveMediaResource` answers 404
+   * for an expired asset either way, so a sweep only releases memory earlier.
+   */
+  private sweepExpired(): void {
+    const now = Date.now()
+    if (this.entries.size < 256 && now - this.lastSweepAt < this.ttlMs) return
+    this.lastSweepAt = now
+    for (const [msgid, assets] of this.entries) {
+      if (assets.every(asset => asset === undefined || asset.expiresAt <= now)) this.entries.delete(msgid)
+    }
   }
 }
 
@@ -79,7 +104,7 @@ export class WeixinBot extends Adapter<WeixinConfig, WeixinModes> {
   typing: WeixinTypingSeam
 
   /** Inbound media registrations the `satori:` media route serves (TTL `media.inboundTtlMs`). */
-  readonly media = new MediaRegistry()
+  readonly media = new MediaRegistry(this.config.media.inboundTtlMs)
 
   /** The input-status service (`typing.ts`): tickets, keepalive, back-off. */
   readonly typingService: WeixinTyping
@@ -154,7 +179,7 @@ export class WeixinBot extends Adapter<WeixinConfig, WeixinModes> {
 
   /**
    * The outbound send path (`send.ts`): text payloads through the per-user
-   * queue and token buckets; image / file payloads refuse until work order M2.
+   * queue and token buckets; a media payload goes out once and never retries.
    * @param payload - the mode's payload.
    * @param target - target chat with its optional referrer.
    * @param ctx - part index and options.

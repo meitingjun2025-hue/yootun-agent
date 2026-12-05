@@ -102,6 +102,11 @@ function prepareContext(bytes: Uint8Array, target: Target): PrepareContext {
 }
 
 const directTarget: Target = { chat: { id: 'user:user_u1', type: 'direct' } }
+
+/** The registered assets of one message (the registry lives on the bot). */
+function mediaAssetsOf(_bot: WeixinBot, msgid: string): unknown[] {
+  return _bot.media.assetsOf(msgid)
+}
 const ref = (kind: ResourceRef['kind'], src = 'https://example.com/a.bin', name?: string): ResourceRef =>
   new ResourceRef(kind, src, name === undefined ? {} : { name })
 
@@ -312,6 +317,28 @@ test('the internal route serves decrypted bytes with the content type of the nam
   }
 })
 
+test('the media registry sweeps fully expired registrations and keeps live ones readable', async () => {
+  const booted = await boot({ media: { maxUploadBytes: 1024, maxInboundBytes: 1024, uploadIdleTimeoutMs: 60_000, uploadRetries: 3, inboundTtlMs: 1 } })
+  try {
+    const key = randomAesKey()
+    const downloadUrl = `${WEIXIN_CDN_BASE_URL}/download?encrypted_query_param=q-sweep`
+    // ttl 1 ms:几乎每次登记都触发清扫。先登记两条,一条已过期、一条寿命 2 ms。
+    booted.bot.media.register('msg_dead', 0, { downloadUrl, aesKey: key, kind: 'file', name: 'dead.bin', expiresAt: Date.now() - 1 })
+    booted.bot.media.register('msg_dying', 0, { downloadUrl, aesKey: key, kind: 'file', name: 'dying.bin', expiresAt: Date.now() + 2 })
+    assert.equal(mediaAssetsOf(booted.bot, 'msg_dead').length, 0,
+      'a registration already past its expiry is swept by its own register call')
+    assert.ok(mediaAssetsOf(booted.bot, 'msg_dying').length === 1)
+    // 等 msg_dying 过期后,下一次登记触发清扫并回收它;msg_life 未过期不受影响。
+    await new Promise(resolve => setTimeout(resolve, 5))
+    booted.bot.media.register('msg_life', 0, { downloadUrl, aesKey: key, kind: 'file', name: 'life.bin', expiresAt: Date.now() + 60_000 })
+    assert.equal(mediaAssetsOf(booted.bot, 'msg_dying').length, 0, 'the expired registration is reclaimed')
+    assert.ok(mediaAssetsOf(booted.bot, 'msg_life').length === 1, 'a live registration survives the sweep')
+    // 读取行为不变:登记被回收后读取仍 404(与未登记不可区分,正是回收的目标)。
+  } finally {
+    await shutdown(booted)
+  }
+})
+
 test('the internal route answers 404 for a malformed index, an out-of-range index, an unknown message and an expired registration', async () => {
   const booted = await boot()
   try {
@@ -333,6 +360,10 @@ test('the internal route answers 404 for a malformed index, an out-of-range inde
     assert.equal((await serveIndex('-1')).status, 404)
     assert.equal((await serveIndex('x')).status, 404)
     assert.equal((await serveIndex('1.5')).status, 404)
+    // Number() 会接受的形态(1e3 / 0x10 / 带空白)同样 404:只收纯十进制数字。
+    assert.equal((await serveIndex('1e3')).status, 404)
+    assert.equal((await serveIndex('0x10')).status, 404)
+    assert.equal((await serveIndex(' 5 ')).status, 404)
     assert.equal((await serveIndex('1')).status, 404, 'an out-of-range index misses the registry')
     assert.equal((await serveMediaResource(booted.bot, 'msg_unknown', 0)).status, 404)
     // TTL 过期：登记过期时间在过去。
@@ -407,6 +438,30 @@ test('a stalled CDN upload aborts on the idle budget', async () => {
     )
     assert.equal(booted.platform.requests.filter(request => request.path === '/c2c/upload').length, 1,
       'an idle timeout exhausts the one-attempt budget without a retry')
+  } finally {
+    await shutdown(booted)
+  }
+})
+
+test('an idle timeout retries within the upload budget like a network error', async () => {
+  const booted = await boot({ media: { maxUploadBytes: 1024, maxInboundBytes: 1024, uploadIdleTimeoutMs: 60, uploadRetries: 3, inboundTtlMs: 60_000 } })
+  try {
+    // 一次空闲超时后成功:两次 CDN 请求(空闲超时是网络错误,计入重试预算)。
+    booted.platform.failNext({ endpoint: '/c2c/upload', kind: 'timeout' })
+    const resolved = await booted.bot.upload(ref('file', 'https://example.com/a.bin', 'a.bin'), 'ilink_bot_media', prepareContext(new Uint8Array(64), directTarget))
+    assert.equal(booted.platform.requests.filter(request => request.path === '/c2c/upload').length, 2,
+      'the idle timeout spent one retry and the retry succeeded')
+    assert.ok(typeof resolved.key === 'string')
+    // 连续空闲超时:3 次尝试后抛 timeout(预算耗尽,错误原样上抛)。
+    booted.platform.failNext({ endpoint: '/c2c/upload', kind: 'timeout' })
+    booted.platform.failNext({ endpoint: '/c2c/upload', kind: 'timeout' })
+    booted.platform.failNext({ endpoint: '/c2c/upload', kind: 'timeout' })
+    await assert.rejects(
+      () => booted.bot.upload(ref('file', 'https://example.com/b.bin', 'b.bin'), 'ilink_bot_media', prepareContext(new Uint8Array(64), directTarget)),
+      (error: unknown): boolean => error instanceof WeixinApiError && error.code === 'timeout',
+    )
+    assert.equal(booted.platform.requests.filter(request => request.path === '/c2c/upload').length, 5,
+      'three more attempts for the second upload, then the budget ran out')
   } finally {
     await shutdown(booted)
   }

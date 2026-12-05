@@ -160,6 +160,48 @@ test('empty blocks are dropped and a message with nothing sendable renders one [
   assert.deepEqual(texts(mixed.payloads), ['正文'])
 })
 
+test('media inside block containers keeps its part semantics instead of vanishing', async () => {
+  const bot = await mount()
+  // 列表项内图片:图片部件产出,列表文字保留(`- ![x](url)` 经 normalize 是
+  // <li><p><img></p></li>,设计规格 5.10 的「img → 独立 image 部件」不限容器)。
+  const inList = await bot.render(target, h('message',
+    h('ul', h('li', h('p', '说明文字'), h('p', h('img', { src: 'https://example.com/in-list.png' })), h('p', '列表后续')))))
+  assert.deepEqual(inList.payloads.map(payload => (payload as { kind: string }).kind), ['text', 'image', 'text'])
+  assert.match(String((inList.payloads[0] as { text?: string }).text), /- 说明文字/u)
+  assert.match(String((inList.payloads[2] as { text?: string }).text), /列表后续/u)
+  // 引用块内文件:file 部件产出,引用文字保留。
+  const inQuote = await bot.render(target, h('message',
+    h('blockquote', h('p', '引用开头'), h('file', { src: 'https://example.com/in-quote.pdf', name: 'in-quote.pdf' }), h('p', '引用结尾'))))
+  assert.deepEqual(inQuote.payloads.map(payload => (payload as { kind: string }).kind), ['text', 'file', 'text'])
+  assert.equal((inQuote.payloads[0] as { text?: string }).text, '引用开头')
+  assert.equal((inQuote.payloads[2] as { text?: string }).text, '引用结尾')
+  // 标题与表格单元格内媒体同样提升为部件。
+  const inHeading = await bot.render(target, h('message', h('h2', '标题', h('img', { src: 'https://example.com/h.png' }))))
+  assert.deepEqual(inHeading.payloads.map(payload => (payload as { kind: string }).kind), ['text', 'image'])
+  assert.equal((inHeading.payloads[0] as { text?: string }).text, '标题')
+  const inCell = await bot.render(target, h('message', h('table', h('tr', h('th', '列头'), h('td', '数据', h('img', { src: 'https://example.com/cell.png' })), h('td', '末列')))))
+  assert.deepEqual(inCell.payloads.map(payload => (payload as { kind: string }).kind), ['text', 'image', 'text'])
+  // 表头行后的空行(既有语义)在第一个块尾部;断流后的续块不再重复表头空行。
+  assert.equal((inCell.payloads[0] as { text?: string }).text, '列头 ｜ 数据\n')
+  assert.equal((inCell.payloads[2] as { text?: string }).text, '末列')
+})
+
+test('media that cannot ride an inline run is reported as dropped instead of vanishing', async () => {
+  const bot = await mount()
+  // a 的链接文字、按钮标签里的媒体:不产部件(位置放不进部件流),但必须
+  // 有降级报告——不得静默丢弃。
+  const inLink = await bot.render(target, h('message', h('p', h('a', { href: 'https://example.com' }, h('img', { src: 'https://example.com/link.png' }), '链接'))))
+  assert.deepEqual(inLink.payloads.map(payload => (payload as { kind: string }).kind), ['text'])
+  assert.ok(inLink.report.dropped.some(entry => entry.what.includes('<a>')), JSON.stringify(inLink.report.dropped))
+  const inButton = await bot.render(target, h('message', h('button', { type: 'action', id: 'b' }, h('img', { src: 'https://example.com/btn.png' }), '按钮')))
+  assert.deepEqual(inButton.payloads.map(payload => (payload as { kind: string }).kind), ['text'])
+  assert.ok(inButton.report.dropped.some(entry => entry.what.includes('<button>')), JSON.stringify(inButton.report.dropped))
+  const inMark = await bot.render(target, h('message', h('p', '前', h('b', h('img', { src: 'https://example.com/bold.png' })), '后')))
+  assert.deepEqual(inMark.payloads.map(payload => (payload as { kind: string }).kind), ['text'])
+  assert.ok(inMark.report.dropped.some(entry => entry.what.includes('<b>')), JSON.stringify(inMark.report.dropped))
+  assert.equal((inMark.payloads[0] as { text?: string }).text, '前后')
+})
+
 test('media parts become their own drafts and the text around them splits into its own blocks', async () => {
   const bot = await mount()
   // 图片是独立 draft,前后文本各自成块。

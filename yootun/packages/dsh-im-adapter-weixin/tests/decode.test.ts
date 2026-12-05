@@ -36,6 +36,13 @@ function testConfig(): WeixinConfig {
     token: 'token-1',
     baseUrl: WEIXIN_DEFAULT_BASE_URL,
     ownerId: 'user_u1',
+    // 登记用例注入固定的过去时间戳(goldens 依赖它稳定),而登记表的摊还清扫
+    // 按真实时钟判定 expiresAt——十年有效期让这些样本不会在用例运行期间被判
+    // 过期回收;过期回收与 TTL 的行为由 prepare.test.ts 的清扫用例覆盖。
+    media: {
+      maxUploadBytes: 20 * 1024 * 1024, maxInboundBytes: 50 * 1024 * 1024,
+      uploadIdleTimeoutMs: 60_000, uploadRetries: 3, inboundTtlMs: 315_360_000_000,
+    },
   })
 }
 

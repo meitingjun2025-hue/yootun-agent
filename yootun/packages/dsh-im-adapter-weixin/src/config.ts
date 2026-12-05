@@ -23,6 +23,9 @@ export const WEIXIN_CLIENT_VERSION = (2 << 16) | (4 << 8) | 6
 /** 短请求超时（二维码申请、getconfig、sendtyping、notifystart、notifystop）。 */
 export const WEIXIN_SHORT_TIMEOUT_MS = 10_000
 
+/** 普通请求超时（getuploadurl、sendmessage 等非长轮询、非短档请求）。 */
+export const WEIXIN_ORDINARY_TIMEOUT_MS = 15_000
+
 /** 消息同步长轮询单次超时。 */
 export const WEIXIN_LONG_POLL_TIMEOUT_MS = 35_000
 
@@ -170,7 +173,7 @@ export interface WeixinConfig {
     /** 文本发送仅对 network-error 重试的间隔。默认 [400, 1200]。 */
     networkRetryDelaysMs: number[]
   }
-  /** 媒体设置（上传与下载随工单 M2 接入）。 */
+  /** 媒体设置。 */
   media: {
     /** 单个出站文件上限（字节）。默认 20 MiB。 */
     maxUploadBytes: number
@@ -183,7 +186,7 @@ export interface WeixinConfig {
     /** 入站媒体登记有效期，过期后内部路由回 404。默认 1800000。 */
     inboundTtlMs: number
   }
-  /** 输入状态设置（随工单 M2 接入）。 */
+  /** 输入状态设置。 */
   typing: {
     /** 是否响应进度指示插件的输入状态请求。默认 true。 */
     enabled: boolean

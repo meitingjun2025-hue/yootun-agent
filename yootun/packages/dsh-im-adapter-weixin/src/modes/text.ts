@@ -15,6 +15,7 @@ import {
   type RenderContext, type ResourceRef, type SerializeContext,
 } from '@deepseek-ai/cordis-plugin-im-core'
 import { WEIXIN_MAX_TEXT_CHARS } from '../config.ts'
+import { WEIXIN_DEFAULT_FILE_NAMES } from '../prepare.ts'
 
 /** A rendered node: an inline run of the current block, or one whole block. */
 export type WeixinTextNode =
@@ -59,9 +60,50 @@ function textOf(node: WeixinTextNode): string {
   return node.kind === 'resource' ? '' : node.text
 }
 
-/** The concatenated inline text of an element's children. */
-function inlineText(ctx: RenderContext<WeixinTextTypes>, el: Element): string {
-  return ctx.render(el.children).map(textOf).join('')
+/**
+ * The children of one block container as flow nodes (design spec §5.10: a
+ * media part is its own draft wherever it appears): without a media
+ * placeholder the children fold into one block; with one, the text splits at
+ * each placeholder and the placeholder stays in flow for `assemble` to hoist.
+ * @param ctx - the render context.
+ * @param el - the block container element.
+ * @returns the flow nodes in child order.
+ */
+function flowOf(ctx: RenderContext<WeixinTextTypes>, el: Element): WeixinTextNode[] {
+  const nodes = ctx.render(el.children)
+  if (!nodes.some(node => node.kind === 'resource')) return [blockOf(nodes.map(textOf).join(''))]
+  const out: WeixinTextNode[] = []
+  let current = ''
+  for (const node of nodes) {
+    if (node.kind === 'resource') {
+      if (current.trim() !== '') out.push(blockOf(current))
+      current = ''
+      out.push(node)
+      continue
+    }
+    current += node.text
+  }
+  if (current.trim() !== '') out.push(blockOf(current))
+  return out
+}
+
+/**
+ * The concatenated inline text of an element's children. A media placeholder
+ * cannot ride an inline run (the run is the element's own label or marked
+ * text), so one is reported as dropped instead of vanishing silently.
+ * @param ctx - the render context (its report collects the drop).
+ * @param el - the inline element.
+ * @param container - the element tag, for the drop entry.
+ * @returns the concatenated text.
+ */
+function inlineText(ctx: RenderContext<WeixinTextTypes>, el: Element, container: string): string {
+  const nodes = ctx.render(el.children)
+  for (const node of nodes) {
+    if (node.kind === 'resource') {
+      ctx.report.dropped.push({ what: `media in <${container}>`, reason: '行内元素不承载媒体部件，该媒体未发送' })
+    }
+  }
+  return nodes.map(textOf).join('')
 }
 
 /** Prefix every non-empty line of a text block with `marker`; continuation lines get the marker's width in spaces. */
@@ -77,29 +119,64 @@ function firstRowIsHeader(el: Element<'table'>): boolean {
   return row !== undefined && row.children.some(child => child.type === 'th')
 }
 
-/** One list block: items prefixed `- ` / `N. `; the nesting indent comes from the `li` handler. */
-function listBlock(el: Element<'ul' | 'ol'>, ctx: RenderContext<WeixinTextTypes>, ordered: boolean): WeixinTextNode {
+/**
+ * One list block: items prefixed `- ` / `N. `; the nesting indent comes from
+ * the `li` handler. A media placeholder in an item splits the list — the text
+ * up to it becomes its own block and the placeholder stays in flow.
+ */
+function listBlock(el: Element<'ul' | 'ol'>, ctx: RenderContext<WeixinTextTypes>, ordered: boolean): WeixinTextNode[] {
   const start = ordered ? (el as Element<'ol'>).attrs.start : undefined
   let number = typeof start === 'number' ? start : 1
-  const lines: string[] = []
+  const out: WeixinTextNode[] = []
+  let lines: string[] = []
+  const flush = (): void => {
+    if (lines.length === 0) return
+    out.push(blockOf(lines.join('\n')))
+    lines = []
+  }
   for (const node of ctx.render(el.children)) {
+    if (node.kind === 'resource') {
+      flush()
+      out.push(node)
+      continue
+    }
     const text = textOf(node)
     if (text === '') continue
     lines.push(prefixLines(text, ordered ? `${number++}. ` : '- '))
   }
-  return blockOf(lines.join('\n'))
+  flush()
+  return out
 }
 
-/** A table block: one record per row, cells joined with ` ｜ `, a blank line after the header row. */
-function tableBlock(el: Element<'table'>, ctx: RenderContext<WeixinTextTypes>): WeixinTextNode {
-  const rows = ctx.render(el.children)
-    .map(textOf)
-    .filter(text => text !== '')
+/**
+ * A table block: one record per row, cells joined with ` ｜ `, a blank line
+ * after the header row. A media placeholder in a cell splits the table; the
+ * header spacing applies to the first block only.
+ */
+function tableBlock(el: Element<'table'>, ctx: RenderContext<WeixinTextTypes>): WeixinTextNode[] {
   const header = firstRowIsHeader(el)
-  const body = rows.length > 0
-    ? (header ? [rows[0] ?? '', '', ...rows.slice(1)] : rows).join('\n')
-    : ''
-  return blockOf(body)
+  const out: WeixinTextNode[] = []
+  let rows: string[] = []
+  // 表头行后的空行只对第一个块生效;媒体断流后的续块不再重复。
+  let headerPending = header
+  const flush = (): void => {
+    if (rows.length === 0) return
+    const body = headerPending ? [rows[0] ?? '', '', ...rows.slice(1)] : rows
+    headerPending = false
+    out.push(blockOf(body.join('\n')))
+    rows = []
+  }
+  for (const node of ctx.render(el.children)) {
+    if (node.kind === 'resource') {
+      flush()
+      out.push(node)
+      continue
+    }
+    const text = textOf(node)
+    if (text !== '') rows.push(text)
+  }
+  flush()
+  return out
 }
 
 /**
@@ -143,75 +220,102 @@ export function createWeixinTextMode(): Mode<WeixinTextTypes> {
   const elements = new ElementRegistry<WeixinTextTypes>()
     .register('text', el => inlineOf(typeof el.attrs.content === 'string' ? el.attrs.content : ''))
     .register('br', () => inlineOf('\n'))
-    .register('p', (el, ctx) => {
-      const nodes = ctx.render(el.children)
-      if (!nodes.some(node => node.kind === 'resource')) return blockOf(nodes.map(textOf).join(''))
-      // 行内媒体把段落断开:到当前文本为止落为块,媒体自己成为部件(由
-      // assemble 提升为独立 draft)。
-      const out: WeixinTextNode[] = []
-      let current = ''
-      for (const node of nodes) {
-        if (node.kind === 'resource') {
-          if (current.trim() !== '') out.push(blockOf(current))
-          current = ''
-          out.push(node)
-          continue
-        }
-        current += node.text
-      }
-      if (current.trim() !== '') out.push(blockOf(current))
-      return out
-    })
-    // b / i / s / u / code：只保留子元素文本，无标记（微信不渲染 markdown）。
-    .register('b', (el, ctx) => inlineOf(inlineText(ctx, el)))
-    .register('i', (el, ctx) => inlineOf(inlineText(ctx, el)))
-    .register('s', (el, ctx) => inlineOf(inlineText(ctx, el)))
-    .register('u', (el, ctx) => inlineOf(inlineText(ctx, el)))
-    .register('code', (el, ctx) => inlineOf(inlineText(ctx, el)))
+    .register('p', (el, ctx) => flowOf(ctx, el))
+    // b / i / s / u / code：只保留子元素文本，无标记（微信不渲染 markdown）；
+    // 行内标记不承载媒体部件——夹带的媒体报告 dropped（5.10）。
+    .register('b', (el, ctx) => inlineOf(inlineText(ctx, el, 'b')))
+    .register('i', (el, ctx) => inlineOf(inlineText(ctx, el, 'i')))
+    .register('s', (el, ctx) => inlineOf(inlineText(ctx, el, 's')))
+    .register('u', (el, ctx) => inlineOf(inlineText(ctx, el, 'u')))
+    .register('code', (el, ctx) => inlineOf(inlineText(ctx, el, 'code')))
     // pre：代码原文，不带围栏与语言标注（lang 变体只是提示，纯文本忽略）。
     .register('pre', (el, ctx) => blockOf(ctx.text(el.children)), { variants: ['lang'] })
     .register('a', (el, ctx) => {
       const href = el.attrs.href?.trim()
-      const label = inlineText(ctx, el)
+      const label = inlineText(ctx, el, 'a')
       if (href === undefined || href === '' || label === '' || label === href) return inlineOf(href ?? '')
       return inlineOf(`${label}（${href}）`)
     })
-    // h1–h6：标题文字单独一行（块间空行由 assemble 保证），不加 #。
-    .register('h1', (el, ctx) => blockOf(inlineText(ctx, el)))
-    .register('h2', (el, ctx) => blockOf(inlineText(ctx, el)))
-    .register('h3', (el, ctx) => blockOf(inlineText(ctx, el)))
-    .register('h4', (el, ctx) => blockOf(inlineText(ctx, el)))
-    .register('h5', (el, ctx) => blockOf(inlineText(ctx, el)))
-    .register('h6', (el, ctx) => blockOf(inlineText(ctx, el)))
+    // h1–h6：标题文字单独一行（块间空行由 assemble 保证），不加 #；夹带的媒体
+    // 保持部件语义（flowOf 断流）。
+    .register('h1', (el, ctx) => flowOf(ctx, el))
+    .register('h2', (el, ctx) => flowOf(ctx, el))
+    .register('h3', (el, ctx) => flowOf(ctx, el))
+    .register('h4', (el, ctx) => flowOf(ctx, el))
+    .register('h5', (el, ctx) => flowOf(ctx, el))
+    .register('h6', (el, ctx) => flowOf(ctx, el))
     .register('ul', (el, ctx) => listBlock(el, ctx, false))
     .register('ol', (el, ctx) => listBlock(el, ctx, true))
     // li：自身内容为行首项（裸字符串经 normalize 是 <p>，一律不缩进）；嵌套列表
     // 块原样拼接——外层 marker 的 continuation 缩进（`prefixLines`）已提供两格。
+    // 项内媒体把列表断开：文字行先行落块，媒体部件保持独立（设计规格 5.10）。
     .register('li', (el, ctx) => {
-      const parts: string[] = []
+      const out: WeixinTextNode[] = []
+      let parts: string[] = []
+      const flush = (): void => {
+        const text = parts.filter(line => line.trim() !== '').join('\n')
+        if (text !== '') out.push(blockOf(text))
+        parts = []
+      }
       for (const child of el.children) {
         for (const node of ctx.render([child])) {
-          const text = textOf(node)
-          if (text !== '') parts.push(text)
+          if (node.kind === 'resource') {
+            flush()
+            out.push(node)
+            continue
+          }
+          if (node.text !== '') parts.push(node.text)
         }
       }
-      return blockOf(parts.join('\n'))
+      flush()
+      return out
     }, { variants: ['checked', 'nested'] })
-    // blockquote：引用内容成一个块（前后空行由 assemble 保证），不加前缀标记。
-    .register('blockquote', (el, ctx) => blockOf(inlineText(ctx, el)))
+    // blockquote：引用内容成一个块（前后空行由 assemble 保证），不加前缀标记；
+    // 引用内媒体提升为部件（flowOf 断流）。
+    .register('blockquote', (el, ctx) => flowOf(ctx, el))
     // hr：一行全角破折号。
     .register('hr', () => blockOf('——————'))
     .register('table', (el, ctx) => tableBlock(el, ctx), { variants: ['align'] })
+    // tr：单元格以 ` ｜ ` 连接；夹带媒体的单元格把表格行断开，媒体保持部件。
     .register('tr', (el, ctx) => {
-      const cells = ctx.render(el.children).map(node => textOf(node).trim())
-      return blockOf(cells.join(' ｜ '))
+      const cells = ctx.render(el.children)
+      if (!cells.some(node => node.kind === 'resource')) {
+        return blockOf(cells.map(node => textOf(node).trim()).join(' ｜ '))
+      }
+      const out: WeixinTextNode[] = []
+      let collected: string[] = []
+      const flush = (): void => {
+        const text = collected.map(cell => cell.trim()).filter(cell => cell !== '').join(' ｜ ')
+        if (text !== '') out.push(blockOf(text))
+        collected = []
+      }
+      for (const node of cells) {
+        if (node.kind === 'resource') {
+          flush()
+          out.push(node)
+          continue
+        }
+        collected.push(textOf(node))
+      }
+      flush()
+      return out
     })
-    .register('th', (el, ctx) => inlineOf(inlineText(ctx, el)))
-    .register('td', (el, ctx) => inlineOf(inlineText(ctx, el)), { variants: ['block'] })
-    // 交互元素：文本降级，逐行输出；按钮不可点（微信无交互回调）。
-    .register('button', (el, ctx) => blockOf(inlineText(ctx, el)), { variants: ['action', 'link', 'input', 'submit', 'theme', 'inline'] })
-    .register('select', (el, ctx) => blockOf(ctx.render(el.children).map(node => textOf(node).trim()).filter(text => text !== '').join('\n')), { variants: ['multiple'] })
-    .register('option', (el, ctx) => inlineOf(inlineText(ctx, el)))
+    // th / td：子内容按流输出（inline 文本或媒体占位），由 tr 的连接与断流消费。
+    .register('th', (el, ctx) => flowOf(ctx, el))
+    .register('td', (el, ctx) => flowOf(ctx, el), { variants: ['block'] })
+    // 交互元素：文本降级，逐行输出；按钮不可点（微信无交互回调）；按钮文字里
+    // 夹带的媒体无法成为部件，报告 dropped（5.10）。
+    .register('button', (el, ctx) => blockOf(inlineText(ctx, el, 'button')), { variants: ['action', 'link', 'input', 'submit', 'theme', 'inline'] })
+    .register('select', (el, ctx) => {
+      const nodes = ctx.render(el.children)
+      for (const node of nodes) {
+        if (node.kind === 'resource') {
+          ctx.report.dropped.push({ what: 'media in <select>', reason: '下拉选项不承载媒体部件，该媒体未发送' })
+        }
+      }
+      return blockOf(nodes.map(node => textOf(node).trim()).filter(text => text !== '').join('\n'))
+    }, { variants: ['multiple'] })
+    .register('option', (el, ctx) => inlineOf(inlineText(ctx, el, 'option')))
     // input[type=checkbox]：可见文字在 attrs.label（元素不收 children）。
     .register('input', el => inlineOf(typeof el.attrs.label === 'string' ? el.attrs.label : ''), { variants: ['checkbox'] })
     // at：平台无 @ 语法；全体 / 在线成员按固定文案，其余输出 @名字。
@@ -292,7 +396,7 @@ export function createWeixinTextMode(): Mode<WeixinTextTypes> {
       return {
         kind: 'file',
         media: resolved.key,
-        name: extra.name ?? DEFAULT_FILE_NAMES[msg.draft.ref.kind]!,
+        name: extra.name ?? WEIXIN_DEFAULT_FILE_NAMES[msg.draft.ref.kind]!,
         size: typeof extra.rawSize === 'number' ? extra.rawSize : 0,
       }
     },
@@ -304,12 +408,6 @@ export function createWeixinTextMode(): Mode<WeixinTextTypes> {
     },
   })
 }
-
-/** Default file names per resource kind (the same table the upload uses). */
-const DEFAULT_FILE_NAMES: Readonly<Record<ResourceRef['kind'], string>> = Object.assign(
-  Object.create(null) as Record<ResourceRef['kind'], string>,
-  { image: 'image.png', video: 'video.mp4', audio: 'file', file: 'file' },
-)
 
 /**
  * One media placeholder node (design spec §5.10): the element's `src` names

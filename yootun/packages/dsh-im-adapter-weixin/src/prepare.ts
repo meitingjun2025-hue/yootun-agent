@@ -47,8 +47,12 @@ export function mediaTypeOf(kind: ResourceKind): 1 | 3 {
   return kind === 'image' ? 1 : 3
 }
 
-/** Default file names per kind, used when neither the element nor the fetch named one (design spec §5.9). */
-const DEFAULT_NAMES: Readonly<Record<ResourceKind, string>> = Object.assign(
+/**
+ * Default file names per kind, used when neither the element nor the fetch
+ * named one (design spec §5.9); the text mode's serialize reuses the same
+ * table for a dry-run payload.
+ */
+export const WEIXIN_DEFAULT_FILE_NAMES: Readonly<Record<ResourceKind, string>> = Object.assign(
   Object.create(null) as Record<ResourceKind, string>,
   { image: 'image.png', video: 'video.mp4', audio: 'file', file: 'file' },
 )
@@ -60,7 +64,7 @@ const DEFAULT_NAMES: Readonly<Record<ResourceKind, string>> = Object.assign(
  * @returns the trimmed name, or the kind's default.
  */
 function fileNameOf(ref: ResourceRef, fetchedName: string | undefined): string {
-  const hint = ref.meta.name?.trim() || fetchedName?.trim() || DEFAULT_NAMES[ref.kind]!
+  const hint = ref.meta.name?.trim() || fetchedName?.trim() || WEIXIN_DEFAULT_FILE_NAMES[ref.kind]!
   return hint
 }
 
@@ -330,8 +334,9 @@ export async function serveMediaResource(bot: WeixinBot, msgid: string, index: n
 }
 
 /**
- * The internal-route entry: the index path parameter must be a non-negative
- * integer before it reaches the registry (design spec §5.9).
+ * The internal-route entry: the index path parameter must be plain decimal
+ * digits (design spec §5.9: a non-negative integer, or 404) — `Number()`
+ * alone would accept `1e3`, `0x10` or ` 5 `.
  * @param bot - the adapter.
  * @param msgid - the message id path parameter.
  * @param indexRaw - the index path parameter as the URL carried it.
@@ -339,9 +344,8 @@ export async function serveMediaResource(bot: WeixinBot, msgid: string, index: n
  * @returns the resource response, or a 404 for a malformed index.
  */
 export async function serveMediaRoute(bot: WeixinBot, msgid: string, indexRaw: string, signal?: AbortSignal): Promise<Response> {
-  const index = Number(indexRaw)
-  if (!Number.isInteger(index) || index < 0) return new Response('weixin media index invalid', { status: 404 })
-  return await serveMediaResource(bot, msgid, index, signal)
+  if (!/^\d+$/u.test(indexRaw)) return new Response('weixin media index invalid', { status: 404 })
+  return await serveMediaResource(bot, msgid, Number(indexRaw), signal)
 }
 
 /**

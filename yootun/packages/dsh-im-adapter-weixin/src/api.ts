@@ -25,8 +25,8 @@ import { Readable } from 'node:stream'
 import { PlatformError } from '@deepseek-ai/cordis-plugin-im-core'
 import {
   aesEcbPaddedSize, normalizeWeixinBaseUrl,
-  WEIXIN_CDN_BASE_URL, WEIXIN_CDN_HOST, WEIXIN_CLIENT_VERSION, WEIXIN_LONG_POLL_TIMEOUT_MS, WEIXIN_PROTOCOL_VERSION,
-  WEIXIN_SHORT_TIMEOUT_MS, WEIXIN_UPLOAD_CHUNK_BYTES,
+  WEIXIN_CDN_BASE_URL, WEIXIN_CDN_HOST, WEIXIN_CLIENT_VERSION, WEIXIN_LONG_POLL_TIMEOUT_MS,
+  WEIXIN_ORDINARY_TIMEOUT_MS, WEIXIN_PROTOCOL_VERSION, WEIXIN_SHORT_TIMEOUT_MS, WEIXIN_UPLOAD_CHUNK_BYTES,
 } from './config.ts'
 import { WeixinApiError } from './errors.ts'
 
@@ -144,10 +144,11 @@ const SEND_TIMEOUT_MS = 15_000
 /**
  * The `upload_full_url` / `upload_param` address the platform hands out must
  * point at the fixed CDN upload endpoint (design spec §4.5): https, the CDN
- * host, no port other than 443, no user credentials, no fragment, and exactly
- * the `/c2c/upload` path. A refusal never falls back to another address.
+ * host, no port other than 443, no user credentials, and exactly the
+ * `/c2c/upload` path. A refusal never falls back to another address; a
+ * fragment is cleared (dsh-im practice) so the POST target stays clean.
  * @param value - the address to inspect.
- * @returns the URL object of the trusted address.
+ * @returns the URL object of the trusted address, fragment removed.
  * @throws WeixinApiError `invalid-response` when the address violates a rule.
  */
 function trustedCdnUploadUrl(value: string): URL {
@@ -162,6 +163,7 @@ function trustedCdnUploadUrl(value: string): URL {
     || url.username !== '' || url.password !== '') {
     throw new WeixinApiError('invalid-response', `weixin getuploadurl answered an untrusted upload address: ${value}`)
   }
+  url.hash = ''
   return url
 }
 
@@ -420,7 +422,8 @@ export class WeixinApi {
         aeskey: options.aesKeyHex,
         base_info: baseInfo(this.options.botAgent),
       },
-      WEIXIN_SHORT_TIMEOUT_MS,
+      // 普通请求档（15 秒）：设计规格 4.1 的 10 秒短档清单不含 getuploadurl。
+      WEIXIN_ORDINARY_TIMEOUT_MS,
       signal,
     )
     const fullUrl = typeof body.upload_full_url === 'string' && body.upload_full_url !== '' ? body.upload_full_url : undefined
@@ -590,8 +593,11 @@ export class WeixinApi {
       } catch (error: unknown) {
         if (signal?.aborted) throw signal.reason
         if (idle.signal.aborted) error = idle.signal.reason
-        // 4xx 是确定性拒绝、缺头部是确定性失败：不重试。5xx 与传输失败进入下一轮。
+        // 4xx 是确定性拒绝、缺头部是确定性失败：不重试。空闲超时（无状态码的
+        // `timeout`）、5xx 与传输失败进入下一轮——重传 CDN 是幂等的覆盖写，不是
+        // 消息投递（设计规格 4.5 的网络错误含空闲超时；dsh-im 参考实现同口径）。
         const retryable = !(error instanceof WeixinApiError)
+          || error.code === 'timeout'
           || (error.code === 'http-error' && (error.status ?? 0) >= 500)
         if (!retryable) throw error
         lastError = error
