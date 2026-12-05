@@ -35,7 +35,7 @@
 
 - 三个新包 `pnpm --filter <pkg> build` 与 `test` 通过；`pnpm --filter @yootun/dsh-bundle-yootun test` 通过（现有测试没有 patch 行与 `dependencies` 一致性的自动断言：新增行的包名与 `package.json` 的 `dependencies` 逐项对照，结果写进交付报告）。
 - 改动的五个既有包（kit、router、bots、bundle、adapter-wecom）`build` 与 `test` 通过；既有用例除平台中立扫描清单的扩展外不改断言。
-- `pnpm run build:artifacts` 后 `pnpm run typecheck`；对改动包运行 `node yootun/scripts/typecheck-tests.mjs --package <包目录名>` 零错误。
+- `pnpm run build:artifacts` 后 `pnpm run typecheck`；`node yootun/scripts/typecheck-tests.mjs` 全量零错误；对改动包运行 `--package <包目录名>` 零新增（`dsh-im-bots` 3 条、`dsh-bundle-yootun` 4 条 TS6307 是 `main` 既有的跨包 `tests/support` 导入问题，随 M4 核对）。
 - 对账命令输出为空；`git status` 干净；交付报告四段齐全。
 
 ## M1 适配器最小闭环：文本收发与会话
@@ -53,6 +53,7 @@
 - `errors.ts` 全表（5.11）。
 - `bot.ts` 成员表（5.3；`upload` 与内部路由留给 M2，`upload` 先抛 `PlatformError('invalid', …)`）。
 - 测试：`config` / `decode` / `text-mode` / `errors` / `send` / `poll-lifecycle` / `poll-intake` / `state` 八个文件全部落地（5.12）。
+- M0 转入：`stop()` 对首批 intake 的覆盖（首批同步带回的消息在 `start()` 返回前 intake，`stop()` 须能等待或中止它）；`baseUrl` 与注册表 `endpoint` 的尾斜杠归一；`Config` 加载期拒绝空 `botId` / `token`；新增 import 时同步声明包清单依赖；`bot.ts` 的 JSDoc 与包内注释语言统一。
 - 适配器 README 补齐：职责、Config、协议依据、状态与错误、运行与测试命令。
 - 真机可核实项优先核实并把结论写进交付报告（回填设计规格第 12 节）：T2（非绑定用户能否私聊）、T8（发送额度）、T13（业务错误码）、T15（`context_token` 是否必须）、T17（游标不推进是否重放）。
 
@@ -126,5 +127,6 @@
 - `pnpm run build:artifacts` 后 `pnpm run build:check`；仓库级门禁：`pnpm run lint`、`pnpm run typecheck`、`pnpm run verify-cordis-config`、`pnpm run test:docs`、`node yootun/scripts/typecheck-tests.mjs` 全量、`git diff --check`。
 - 对账命令输出为空；`find` 无调试脚本残留；`git status` 干净。
 - 实施单 5.2 真机清单交用户执行；交付报告附统一测试输出摘要、压测与长稳数据、待核实事项结论表。
+- Web 截图验证（验收人执行）：真实 Web 实例的设置页「消息渠道」微信 tab，浅色 / 深色 × 640 / 880 / 1120 三档宽度，覆盖空态、填客户名称、扫码面板、连接失败卡片；PNG 存入 `docs/1205/features/assets/im-weixin/`（`web-<主题>-<宽度>-<场景>.png`），与设计规格第 9 节 demo 对照；「在线」态卡片需真实扫码，截图随真机验收补齐。
 
 平台矩阵：运行时代码平台无关（纯 TypeScript，HTTP 经 `ctx.http`，加解密用 `node:crypto`，运行态文件原子写），不分 Windows / macOS 两套实现。桌面打包的双平台验证由 `.github/workflows/yootun-desktop-package.yml` 承担，推送由用户确认后执行。

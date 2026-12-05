@@ -92,7 +92,7 @@
 | 请求头 | `iLink-App-Id: bot`；`iLink-App-ClientVersion: <(2<<16)\|(4<<8)\|6 的十进制>`；鉴权请求另有 `content-type: application/json`、`AuthorizationType: ilink_bot_token`、`Authorization: Bearer <bot_token>`、`X-WECHAT-UIN: <每次请求随机 4 字节的 base64>` |
 | 请求体公共字段 | `base_info: { channel_version: '2.4.6', bot_agent: '<产品名>/<版本>' }` |
 | 超时 | 普通请求 15 秒；长轮询（二维码状态、消息同步）35 秒；二维码申请、`getconfig`、`sendtyping`、`notifystart`、`notifystop` 10 秒 |
-| 业务错误 | 响应体 `ret` 或 `errcode` 非 `0` / `'0'` 即拒绝；已知码：`-14` 凭据失效（`stale-token`），`-2` 消息被拒（`prepare failed`，常见于无上下文的主动发送或额度用尽）。其余码按错误消息语义分类（5.9） |
+| 业务错误 | 响应体 `ret` 或 `errcode` 非 `0` / `'0'` 即拒绝；已知码：`-14` 凭据失效（`stale-token`），`-2` 消息被拒（`prepare failed`，常见于无上下文的主动发送或额度用尽）。其余码按错误消息语义分类（5.11） |
 | 传输错误 | `http-error`（带 HTTP 状态）、`network-error`（没有任何响应）、`timeout`、`invalid-response`（响应体不是 JSON） |
 
 协议常量（`channel_version`、客户端版本编码、`bot_type`）是源码常量，不做 Config；升级跟随方式见第 13 节。`bot_agent` 是 Config 字段（部署可改产品名），默认值形态沿用 dsh-im 已验证可用的 `DeepSeekHarness/1.1.0` —— 服务端是否校验该字段未核实（第 12 节 T10）。
@@ -339,9 +339,9 @@ export class WeixinPollClient {
 `start()`：
 
 1. `running` 为真直接返回；否则 `epoch += 1`，新建 `AbortController`，`running = true`。
-2. 握手：`notifystart`。可重试错误（`network-error`、`timeout`、HTTP 408 / 425 / 429 / 5xx）按 `startRetryDelaysMs` 重试；业务码 `-14` → 抛 `PlatformError('fatal', 'weixin: the bot token is no longer valid; unbind and scan again', { code: -14 })`；重试耗尽或其余错误 → 抛 `PlatformError('retryable', ...)`。两种抛出都先把 `running` 置回 false；core 的 `start()` 捕获后调用 `bot.offline(error)`，状态投影得到 `fatal` 或 `offline`。
+2. 握手：`notifystart`。可重试错误（`network-error`、`timeout`、HTTP 408 / 425 / 429 / 5xx）按 `startRetryDelaysMs` 重试；业务码 `-14` → 抛 `PlatformError('fatal', '微信登录凭据已失效，请解绑后重新扫码接入。', { code: -14 })`（固定文案，与 5.11 一致）；重试耗尽或其余错误 → 抛 `PlatformError('retryable', ...)`。两种抛出都先把 `running` 置回 false；core 的 `start()` 捕获后调用 `bot.offline(error)`，状态投影得到 `fatal` 或 `offline`。
 3. 首次 `getupdates(cursor)` 成功（含空批）→ `bot.online()`。
-4. 进入后台循环（不 await；循环内捕获全部异常，绝不让未处理拒绝逃到事件循环）。
+4. 进入后台循环（不 await；循环内捕获全部异常，绝不让未处理拒绝逃到事件循环）。`bot.status` 赋值与 `bot.online()` / `bot.offline()` 会同步派发 `login-*` 事件，任一监听器抛错同样不得终止循环：状态变更处局部捕获并记 warn，循环照常继续；循环 promise 另挂兜底 `.catch` 记 error（M0 验收实测：监听器抛错会让循环从状态赋值语句拒绝）。
 
 循环（每轮）：
 
@@ -350,7 +350,7 @@ export class WeixinPollClient {
 try
   response = getupdates(state.cursor)
   业务码检查：-14 → bot.offline(fatal) 并退出循环；其他非 0 → 抛 retryable
-  按批处理（下文）；处理中途 signal 中止 → 不推进游标，退出
+  按批处理（下文）；处理中途 signal 中止 → 不推进游标，退出；批处理返回「未完成」→ 不推进游标，consecutiveFailures += 1，走 catch 分支同样的退避后重拉（连接正常，不置 RECONNECT）
   response.get_updates_buf 是非空字符串 → state.setCursor(...) 并落盘
   consecutiveFailures = 0；bot.status 不是 ONLINE → bot.online()
 catch error
@@ -384,7 +384,7 @@ msgs 按 seq 升序（全部消息都有数值或数值字符串 seq 时），�
 返回「完成」
 ```
 
-「未完成」时本轮不推进游标：下一轮用旧游标重拉，服务端重放这批消息，已接收的由 `state.seen` 与宿主的 `<bot>|<msgid>` 幂等共同去重，失败的那条重试。这是与 dsh-im 的刻意差异：dsh-im 把消息处理做成 fire-and-forget 后立即推进游标，进程崩溃会丢消息。
+「未完成」时本轮不推进游标：按循环的失败退避等待后，下一轮用旧游标重拉，服务端重放这批消息，已接收的由 `state.seen` 与宿主的 `<bot>|<msgid>` 幂等共同去重，失败的那条重试。这是与 dsh-im 的刻意差异：dsh-im 把消息处理做成 fire-and-forget 后立即推进游标，进程崩溃会丢消息。
 
 `stop()`：`epoch += 1` → 中止在途请求 → 等待在途批处理结束（批处理每条消息前检查 signal，最多等待一条消息的 intake）→ `notifystop`（10 秒超时，失败只警告）→ `running = false`。`stop()` 之后再 `start()` 必须拿到新 controller；过期循环在每次队列变更与定时器武装前校验 `epoch`（对照企微 `ws.ts` 的 epoch 约定与 `ws-stop-race.test.ts` 的用例形态）。
 
@@ -461,7 +461,7 @@ bot.session({
 
 | 方法 | 端点 | 备注 |
 |---|---|---|
-| `notifyStart()` / `notifyStop()` | `ilink/bot/msg/notifystart`、`…/notifystop` | `-14` 归 `stale-token` |
+| `notifyStart()` / `notifyStop()` | `ilink/bot/msg/notifystart`、`…/notifystop` | `notifyStart`：`-14` 归 `stale-token`；`notifyStop`：任何业务拒绝（含 `-14`）归 `rejected`，调用方只告警 |
 | `getUpdates(cursor)` | `ilink/bot/getupdates` | `timeout` 归一为 `{ ret: 0, msgs: [], get_updates_buf: cursor }` |
 | `sendText({ toUserId, text, contextToken, clientId })` | `ilink/bot/sendmessage` | 仅 `network-error` 按 `networkRetryDelaysMs` 重试，`clientId` 不变 |
 | `getUploadUrl({...})` | `ilink/bot/getuploadurl` | 校验响应地址（4.5） |
@@ -532,7 +532,7 @@ bot.stopTyping(target): Promise<void>       // 幂等；失败只记 warn
 
 | 条件 | `PlatformErrorKind` | `code` / 备注 |
 |---|---|---|
-| 业务码 `-14`（任意鉴权请求） | `fatal` | `code: -14`；固定文案「微信登录凭据已失效，请解绑后重新扫码接入。」（设置页原样显示） |
+| 业务码 `-14`（任意鉴权请求；`notifystop` 除外，停止通知的失败只告警） | `fatal` | `code: -14`；固定文案「微信登录凭据已失效，请解绑后重新扫码接入。」（设置页原样显示） |
 | 文本超过 1800（本地校验，分段后不应出现） | `limit` | `published: 'no'` |
 | 出站文件超过 `maxUploadBytes` | `limit` | `published: 'no'` |
 | HTTP 413 或平台消息含「too large / size limit / 超出」 | `limit` | |
@@ -555,8 +555,8 @@ bot.stopTyping(target): Promise<void>       // 幂等；失败只记 warn
 | `errors.test.ts` | 5.11 表每行 + 平台原句保留 |
 | `send.test.ts` | 文本 / 图片 / 文件 payload；`contextToken` 取 referrer 与回退；每用户串行；令牌桶（第 21 次排队、超时 `rate-limit`）；gate 回收；`network-error` 重试两次后抛出、`timeout` 不重试；非 direct 聊天拒绝；发送前后输入状态暂停与恢复 |
 | `prepare.test.ts` | 大小校验；三步上传请求序列（`getuploadurl` 体字段、分片密文长度与 `content-length`、`x-encrypted-param`）；上传地址校验拒绝；解密（三种密钥编码）；TTL 过期 404；越界 index 404；下载 host 校验 |
-| `poll-lifecycle.test.ts` | 握手成功；握手可重试错误按延迟重试后成功；`-14` → `fatal` 且不进入循环；重试耗尽 → `retryable`；循环内失败置 `RECONNECT` 并退避、恢复后 `online`；`stop()` 中止在途长轮询并发 `notifystop`；`stop()` 后再 `start()` 不受旧循环干扰且无遗留定时器 |
-| `poll-intake.test.ts` | 批内排序；游标推进时机（完成后推进、未完成不推进）；`seen` 去重；准入外发送者丢弃且不 `receive`；`message_type === 2` 跳过；毒消息达到上限后丢弃并推进；处理中 `stop()` 不推进游标 |
+| `poll-lifecycle.test.ts` | 握手成功；握手可重试错误按延迟重试后成功；`-14` → `fatal` 且不进入循环；重试耗尽 → `retryable`；循环内失败置 `RECONNECT` 并退避、恢复后 `online`；`stop()` 中止在途长轮询并发 `notifystop`；`stop()` 后再 `start()` 不受旧循环干扰且无遗留定时器；循环内状态派发的监听器抛错不终止循环且无未处理拒绝 |
+| `poll-intake.test.ts` | 批内排序；游标推进时机（完成后推进、未完成不推进且按退避重拉）；`seen` 去重；准入外发送者丢弃且不 `receive`；`message_type === 2` 跳过；毒消息达到上限后丢弃并推进；处理中 `stop()` 不推进游标 |
 | `typing.test.ts` | 取票据与刷新节奏（假时钟）；失败后 `retryDelayMs` 内不再请求；`stopTyping` 发 `status: 2`；`disconnect` 清理；毫秒内启停的调用顺序 |
 | `state.test.ts` | 缺文件、损坏文件、摘要不一致时的空状态启动；`tokenDigest` 变化清游标与上下文；`seenLimit`、`contextLimit` 裁剪；`seq` 单调保护（含超出安全整数的值）；原子写后文件可读 |
 | `conformance.test.ts` | `runConformance` + `renderCorpus` 全绿（入口 `@deepseek-ai/cordis-plugin-im-core/testing`）；不跑流式脚本；skip 清单写死在测试文件并逐条注明原因 |

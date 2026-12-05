@@ -69,7 +69,7 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增与改动的是 yoot
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文、设计规格、工单、UI demo） | 2026-12-05 | `main` | 复审通过后提交并推送；UI demo 资产只含 PNG |
-| M0 脚手架与门禁基线 | 2026-12-05 | `feat/yootun-im-weixin` | 实施完成，待验收 |
+| M0 脚手架与门禁基线 | 2026-12-05 | `feat/yootun-im-weixin` | 验收通过（独立 review 的 P1 3 项与 11 项小修经一轮修复后复验） |
 | M1 适配器最小闭环 | | `feat/yootun-im-weixin` | |
 | M2 媒体与输入状态 | | `feat/yootun-im-weixin` | |
 | M3 扫码接入与设置页 | | `feat/yootun-im-weixin` | |
@@ -90,6 +90,7 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增与改动的是 yoot
 - [ ] 适配器：`conformance.test.ts` 全绿且 skip 清单逐条注明原因；`poll` 停止竞态用例连跑 10 次全过；
 - [ ] 规模与长稳：50 实例压测与 30 分钟长稳的数据写进交付报告与适配器 README；
 - [ ] 对账：`git diff main --stat -- packages vendor apps docs scripts .github native benchmarks website python ':(exclude).github/workflows/yootun-*.yml'` 输出为空；`find` 无调试脚本残留；
+- [ ] Web 截图验证（验收人执行）：真实 Web 实例设置页「消息渠道」微信 tab，浅色 / 深色 × 640 / 880 / 1120 三档宽度，PNG 存入 `features/assets/im-weixin/`，与设计规格第 9 节 demo 对照（「在线」态卡片随真机验收补齐）；
 - [ ] 实施单第 4 节回填完整、[当日索引](../00-overview.md)状态行更新；
 - [ ] `.github/workflows/yootun-desktop-package.yml` 双平台通过（推送由用户确认后执行，未推送时保持未勾选并注明）。
 
@@ -126,7 +127,7 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增与改动的是 yoot
 | 阶段 | 日期 | 自动验收（命令与结果摘要） | 复核结论 | 遗留 |
 |---|---|---|---|---|
 | 文档复审 | 2026-12-05 | 外部审查意见 22 项（必须修订 4、应修订 8、建议 10），逐条对回源码后采纳 20 项、部分采纳 2 项；`pnpm run test:docs` 21 项通过 | 通过（用户 2026-12-05 确认，进入实施） | 17 项待核实的平台事实（设计规格第 12 节），按工单在 M1 / M3 / M4 的真机环节核实 |
-| M0 | | | | |
+| M0 | 2026-12-05 | 三个新包 `build` 与 `test` 通过（适配器 14 例：3 过 11 跳，另两包各 2 例）；kit 26、router 29、bots 47、adapter-wecom 97、bundle 16 全过；`build:artifacts`、`typecheck`、`typecheck-tests` 全量（200 文件零错误）、`lint`、`verify-translation-pairing`（1510 对）、`verify-no-unknown-casts`（1207）、`verify-cordis-root`（40）、自检脚本 26 例全过；官方目录对账为空 | 通过。独立 review 无 P0，P1 3 项（三包 README 未随契约更新、长轮询后台循环缺拒绝兜底、冒烟游标断言过弱）与 11 项小修一轮修复后复验通过。设计修订：5.4 循环补「未完成」分支与监听器异常不终止循环、`-14` 文案统一为中文；5.7 `notifystop` 的 `-14` 归 `rejected`；4.1 错节引用 | 单包门禁 `dsh-im-bots`（3 条）/ `dsh-bundle-yootun`（4 条）TS6307 为 `main` 既有；首批 intake 的停止窗口、接入点校验、Config 空值校验、`errors.classify` 全表转 M1；bots README 规则代码块的英文占位随 M4 README 复核处理 |
 | M1 | | | | |
 | M2 | | | | |
 | M3 | | | | |
