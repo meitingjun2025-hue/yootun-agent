@@ -10,7 +10,7 @@ import type { Plugin } from '@deepseek-ai/cordis'
 import LarkBot from '@deepseek-ai/cordis-plugin-im-adapter-lark'
 import { WecomBot } from '@yootun/cordis-plugin-im-adapter-wecom'
 import { WeixinBot } from '@yootun/cordis-plugin-im-adapter-weixin'
-import { wecomKeyScheme, weixinKeyScheme, type ImPlatformCatalogEntry } from '@yootun/dsh-im-kit'
+import { wecomKeyScheme, weixinKeyScheme, type ImPlatformCatalogEntry, type ImPlatformSetup } from '@yootun/dsh-im-kit'
 import { principalOf, type BotRecord } from './registry.ts'
 
 /** The approval policy and renderer a platform's hosted-session rules carry. */
@@ -21,16 +21,6 @@ export interface CatalogRule {
   output: string
   /** Approval policy the derived rule pins. */
   approval: 'inherit' | 'ask' | 'never'
-}
-
-/** The QR-setup capability a platform's catalog entry may declare. */
-export interface CatalogSetup {
-  /** Setup route prefix under the desktop webServer. */
-  route: string
-  /** Setup modes the platform supports. */
-  modes: readonly ('create' | 'repair')[]
-  /** Whether a display label must be filled before the setup starts. */
-  label: 'required' | 'optional'
 }
 
 /** One catalog entry: the adapter to mount, its config mapping, and the binding and rule projections. */
@@ -54,8 +44,8 @@ export interface CatalogEntry {
   fields: ImPlatformCatalogEntry['fields']
   /** The hosted-session rule values this platform's derived rules carry. */
   rule: CatalogRule
-  /** QR-setup capability; absent where the platform has no scan-to-bind flow. */
-  setup?: CatalogSetup
+  /** QR-setup capability; absent where the platform has no scan-to-bind flow. The shape is the kit's wire type. */
+  setup?: ImPlatformSetup
   /** Whether the platform offers a manual binding form. */
   manual: boolean
   /**

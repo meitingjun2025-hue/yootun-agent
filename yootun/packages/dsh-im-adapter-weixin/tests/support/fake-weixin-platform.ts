@@ -37,6 +37,9 @@ export class FakeWeixinPlatform {
   /** Every request the adapter sent, in order. */
   readonly requests: FakeWeixinRequest[] = []
 
+  /** Every `getupdates` answer the fake produced, with its cursor and message ids (test observability). */
+  readonly batches: { cursor: string; messageIds: string[] }[] = []
+
   /** Messages waiting for the next `getupdates` batch. */
   private readonly queue: Record<string, unknown>[] = []
 
@@ -57,7 +60,7 @@ export class FakeWeixinPlatform {
   install(ctx: Context): void {
     ctx.on('http/fetch', async (url, init, _config, next) => {
       if (url.origin !== new URL(WEIXIN_DEFAULT_BASE_URL).origin) return await next()
-      return await this.dispatch(url, init.method, init.headers, init.body)
+      return await this.dispatch(url, init.method, init.headers, init.body, init.signal ?? undefined)
     })
   }
 
@@ -96,14 +99,17 @@ export class FakeWeixinPlatform {
   /**
    * Dispatch one request by endpoint path. An empty `getupdates` hangs for the
    * poll budget first (the platform's long poll), so the adapter's loop paces
-   * itself the way it does against the real service.
+   * itself the way it does against the real service; aborting the request's
+   * signal ends the hang immediately.
    * @param url - the request URL.
    * @param method - the request method.
    * @param headersInit - the request headers (whatever the transport init carried).
    * @param bodyInit - the request body (a JSON string, or another body form the fake does not read).
+   * @param signal - the request's cancellation signal.
    * @returns the answer.
+   * @throws the signal's abort reason when the request is aborted mid-hang.
    */
-  private async dispatch(url: URL, method: string | undefined, headersInit: unknown, bodyInit: unknown): Promise<Response> {
+  private async dispatch(url: URL, method: string | undefined, headersInit: unknown, bodyInit: unknown, signal: AbortSignal | undefined): Promise<Response> {
     const headers: Record<string, string> = {}
     for (const [name, value] of new Headers(headersInit as HeadersInit).entries()) headers[name] = value
     const body = jsonBodyOf(bodyInit)
@@ -115,8 +121,11 @@ export class FakeWeixinPlatform {
         return this.json({ errcode: 0 })
       case '/ilink/bot/getupdates': {
         if (this.tokenExpired) return this.json({ ret: -14, msgs: [], get_updates_buf: '' })
-        if (this.queue.length === 0) await this.hang()
-        return this.json({ ret: 0, msgs: [...this.queue.splice(0)], get_updates_buf: `cursor-${this.requests.length}` })
+        if (this.queue.length === 0) await this.hang(signal)
+        const msgs = this.queue.splice(0)
+        const cursor = `cursor-${this.requests.length}`
+        this.batches.push({ cursor, messageIds: msgs.map(message => messageIdOf(message)) })
+        return this.json({ ret: 0, msgs, get_updates_buf: cursor })
       }
       default:
         return this.json({ errcode: -1, errmsg: `fake platform has no handler for ${url.pathname}` }, 404)
@@ -125,17 +134,27 @@ export class FakeWeixinPlatform {
 
   /**
    * Wait until a message is pushed or the hang budget runs out, then answer
-   * with whatever the queue holds (possibly empty).
+   * with whatever the queue holds (possibly empty). An aborted signal ends the
+   * wait immediately with the abort reason.
+   * @param signal - the request's cancellation signal.
    */
-  private hang(): Promise<void> {
+  private hang(signal: AbortSignal | undefined): Promise<void> {
     if (this.queue.length > 0) return Promise.resolve()
-    return new Promise<void>(resolve => {
+    return new Promise<void>((resolve, reject) => {
       const release = (): void => {
         clearTimeout(timer)
+        signal?.removeEventListener('abort', onAbort)
         this.waiters.delete(release)
         resolve()
       }
+      const onAbort = (): void => {
+        clearTimeout(timer)
+        this.waiters.delete(release)
+        reject(signal?.reason ?? new DOMException('the long poll was aborted', 'AbortError'))
+      }
       const timer = setTimeout(release, this.pollHangMs)
+      if (signal?.aborted) return onAbort()
+      signal?.addEventListener('abort', onAbort, { once: true })
       this.waiters.add(release)
     })
   }
@@ -144,6 +163,13 @@ export class FakeWeixinPlatform {
   private json(payload: Record<string, unknown>, status = 200): Response {
     return new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } })
   }
+}
+
+/** The message id a batch entry answers with (`message_id`, else `client_id`, else empty). */
+function messageIdOf(message: Record<string, unknown>): string {
+  const id = typeof message.message_id === 'string' && message.message_id !== '' ? message.message_id
+    : typeof message.client_id === 'string' ? message.client_id : ''
+  return id
 }
 
 /** Parse one request body as a JSON object; absent or malformed bodies answer `undefined`. */

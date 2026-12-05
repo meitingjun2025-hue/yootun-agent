@@ -132,9 +132,10 @@ export function principalOf(record: BotRecord): string {
 /** The composition keys a record may carry (unknown keys are dropped at the wire boundary). */
 const COMPOSITION_KEYS = ['agentPreset', 'provider', 'model', 'cwd'] as const
 
-/** Length bounds of the optional binding-time fields (the wire boundary rejects longer values). */
-const ENDPOINT_MAX_LENGTH = 2048
-const OWNER_ID_MAX_LENGTH = 256
+/** Length bound of a record's optional `endpoint` (the wire boundary rejects longer values). */
+export const ENDPOINT_MAX_LENGTH = 2048
+/** Length bound of a record's optional `ownerId` (the wire boundary rejects longer values). */
+export const OWNER_ID_MAX_LENGTH = 256
 
 /**
  * Narrow one parsed composition override to the known keys.

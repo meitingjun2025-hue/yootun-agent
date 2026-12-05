@@ -1,11 +1,11 @@
 /**
  * `@yootun/dsh-im-kit` — yootun IM 业务插件的共用门面库：`ctx.im` 能力探测
  * （`probeIm`）、编码错误（`ImCompatError` / `RemapError`）、六方法薄转发
- * （`imKit`）、企微聊天键方案（`wecomKeyScheme`）、`im_sessions` 键迁移
- * （`remapChatKeys`）、被接管的结构化错误标记（`IM_DISPLACED_ERROR_CODE` /
- * `isDisplacedError`）与工作表情回应目录（`WORKING_REACTIONS` /
- * `reactionsOf` / `messageIdOf`）。业务插件只经本库消费 `@deepseek-ai/dsh-im`；
- * 适配器与平台细节不入本库（平台身份约定除外）。
+ * （`imKit`）、企微与微信聊天键方案（`wecomKeyScheme` / `weixinKeyScheme`）、
+ * `im_sessions` 键迁移（`remapChatKeys`）、被接管的结构化错误标记
+ * （`IM_DISPLACED_ERROR_CODE` / `isDisplacedError`）与工作表情回应目录
+ * （`WORKING_REACTIONS` / `reactionsOf` / `messageIdOf`）。业务插件只经本库
+ * 消费 `@deepseek-ai/dsh-im`；适配器与平台细节不入本库（平台身份约定除外）。
  * @module @yootun/dsh-im-kit
  */
 export { ImCompatError, RemapError } from './error.ts'

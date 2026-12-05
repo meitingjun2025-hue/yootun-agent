@@ -91,7 +91,13 @@ export class WeixinPollClient {
       this.controller = undefined
       throw error
     }
-    this.loop = this.run(epoch, controller)
+    // 循环的拒绝兜底（设计规格 5.4）：status setter 同步派发 login-* 事件，任一
+    // 监听器抛错都会让 run() 从状态变更语句拒绝；这里收容并记 error，绝不让未
+    // 处理拒绝逃到事件循环（重连由宿主重新挂载，core 的 start 只调用一次 connect）。
+    this.loop = this.run(epoch, controller).catch((error: unknown) => {
+      this.bot.ctx.logger.error('weixin: the long-poll loop ended on an error: %s',
+        error instanceof Error ? error.message : String(error))
+    })
   }
 
   /**
@@ -105,7 +111,15 @@ export class WeixinPollClient {
     this.controller?.abort()
     const loop = this.loop
     this.loop = undefined
-    if (loop !== undefined) await loop.catch(() => undefined)
+    if (loop !== undefined) {
+      try {
+        await loop
+      } catch (error: unknown) {
+        // loop 在 start() 处已被收容，此分支不应到达；防御未来的改动让循环拒绝外泄。
+        this.bot.ctx.logger.warn('weixin: the stopped long-poll loop rejected: %s',
+          error instanceof Error ? error.message : String(error))
+      }
+    }
     try {
       await this.bot.api.notifyStop()
     } catch (error: unknown) {
@@ -145,7 +159,17 @@ export class WeixinPollClient {
       }
       const complete = await this.intake(updates, signal)
       if (signal.aborted || epoch !== this.epoch) return
-      if (complete && updates.cursor !== '') this.cursor = updates.cursor
+      if (!complete) {
+        // 未完成的批次不推进游标，下轮以旧游标重拉；重拉前退避（可被中止打断），
+        // 避免对同一批持续性失败热循环（设计规格 5.4 的指数退避随工单 M1 落地）。
+        try {
+          await delay(RETRY_DELAY_MS, signal)
+        } catch {
+          return
+        }
+        continue
+      }
+      if (updates.cursor !== '') this.cursor = updates.cursor
       this.failures = 0
       if (this.bot.status !== Status.ONLINE) this.bot.online()
     }

@@ -13,16 +13,15 @@ import { WeixinApiError } from './errors.ts'
 
 /**
  * The transport the API talks through: `ctx.http`'s callable form. It answers
- * the raw `Response` (no status validation), and the `timeout` config aborts
- * with the host's own timeout error — this module keeps its own timer, so the
- * transport timeout only rides along.
+ * the raw `Response` without status validation; this module owns the request
+ * timeout (its own abort timer), so the transport only needs method, headers,
+ * body and cancellation.
  */
 export interface WeixinHttp {
   (url: string, config: {
     method?: string
     headers?: Record<string, string>
     data?: string
-    timeout?: number
     signal?: AbortSignal
   }): Promise<Response>
 }
@@ -219,7 +218,9 @@ export class WeixinApi {
         ? new WeixinApiError('stale-token', `weixin: ${ENDPOINTS.getUpdates} answered -14`, { providerCode: code })
         : new WeixinApiError('rejected', `weixin: ${ENDPOINTS.getUpdates} answered ${code}`, { providerCode: code })
     }
-    const msgs = Array.isArray(body.msgs) ? body.msgs.filter((entry): entry is WeixinBody => typeof entry === 'object' && entry !== null) : []
+    const msgs = Array.isArray(body.msgs)
+      ? body.msgs.filter((entry): entry is WeixinBody => typeof entry === 'object' && entry !== null && !Array.isArray(entry))
+      : []
     return { msgs, cursor: typeof body.get_updates_buf === 'string' ? body.get_updates_buf : cursor }
   }
 }

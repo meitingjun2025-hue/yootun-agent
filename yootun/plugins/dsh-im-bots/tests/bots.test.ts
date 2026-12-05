@@ -605,6 +605,26 @@ test('the lark catalog entry mounts the adapter for feishu bindings', async () =
       assert.deepEqual(provider.list().map(rule => rule.id), ['bot:cli_demo'])
       // 规则的 bot id 来自目录表派生（`lark:<appId>`），与挂载替身自己的 id 无关。
       assert.deepEqual(provider.list()[0]?.bots, ['lark:cli_demo'])
+      // 飞书派生规则逐字段回归（微信接入 M0：scope / output / approval 改读目录
+      // 条目；composition 由部署默认填充，单独断言）。与改动前的规则逐字段一致。
+      const rule = provider.list()[0]
+      assert.ok(rule !== undefined)
+      const { composition, ...rest } = rule
+      assert.deepEqual(rest, {
+        id: 'bot:cli_demo',
+        sources: ['*'],
+        bots: ['lark:cli_demo'],
+        chats: [],
+        users: [],
+        scope: 'both',
+        groupPolicy: 'mention',
+        output: 'yootun-card',
+        approval: 'inherit',
+        delivery: 'steer',
+        sessionKey: 'conversation',
+      })
+      assert.equal(composition.agentPreset, 'standard')
+      assert.equal(composition.cwd, join(harness.root, 'yootun', 'im', 'workspace'))
       // 挂载 id（替身 `fake:bot`）与目录派生值漂移时有显式告警——规则的 bots 过滤
       // 按目录 id 登记，漂移会让消息静默不路由。
       const logged = harness.warns.map(args => args.map(String).join(' '))
@@ -847,24 +867,28 @@ test('a weixin bot mounts via the catalog entry and derives its rule from it', a
       return { ...mountedConfig, modes: { text: createTextMode() } }
     },
   }
-  const harness = await boot({
-    records: [{
-      id: 'bot-x1',
-      platform: 'weixin',
-      botId: 'ilink_bot_1',
-      secretRef: secretRefOf('weixin', 'ilink_bot_1'),
-      label: 'Customer A',
-      composition: undefined,
-      endpoint: 'https://ilinkai.weixin.qq.com/',
-      ownerId: 'user_u1',
-    }],
-    secrets: { [weixinRef]: 'token-1' },
-  })
+  // boot 也在 try 内：装配抛错同样要恢复目录条目，不污染后续用例。
+  let harness: Awaited<ReturnType<typeof boot>> | undefined
   try {
+    harness = await boot({
+      records: [{
+        id: 'bot-x1',
+        platform: 'weixin',
+        botId: 'ilink_bot_1',
+        secretRef: secretRefOf('weixin', 'ilink_bot_1'),
+        label: 'Customer A',
+        composition: undefined,
+        endpoint: 'https://ilinkai.weixin.qq.com/',
+        ownerId: 'user_u1',
+      }],
+      secrets: { [weixinRef]: 'token-1' },
+    })
+    const booted = harness
+    assert.ok(booted !== undefined)
     // 动态挂载：替身 bot 上线（替身 connect 即 online，不依赖平台传输）；config
     // 映射把记录的 endpoint / ownerId 与解析出的凭据注入适配器配置（适配器协议
     // 行为在适配器包用例覆盖）。
-    const bot = await waitFor(() => harness.ctx.bots.find(candidate => candidate instanceof FakeAdapter))
+    const bot = await waitFor(() => booted.ctx.bots.find(candidate => candidate instanceof FakeAdapter))
     await waitFor(() => bot.status === Status.ONLINE)
     assert.deepEqual(mountedConfig, {
       botId: 'ilink_bot_1',
@@ -883,12 +907,12 @@ test('a weixin bot mounts via the catalog entry and derives its rule from it', a
     assert.equal(rule.output, 'yootun-text')
     assert.equal(rule.approval, 'never')
     // 状态行透传 endpoint（排障用）；ownerId 不透传；响应不含凭据。
-    const row = await statusRow(harness, 'bot-x1')
+    const row = await statusRow(booted, 'bot-x1')
     assert.equal(row.endpoint, 'https://ilinkai.weixin.qq.com/')
     assert.equal('ownerId' in row, false)
-    assert.ok(!(await statusBody(harness)).includes('token-1'), 'the status route never echoes the secret')
+    assert.ok(!(await statusBody(booted)).includes('token-1'), 'the status route never echoes the secret')
   } finally {
-    await harness.close()
+    if (harness !== undefined) await harness.close()
     catalog.weixin = original
   }
 })

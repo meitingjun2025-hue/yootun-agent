@@ -10,7 +10,7 @@
  */
 import type { ImStatusResponse } from '@yootun/dsh-im-kit'
 import { permitted } from '@yootun/dsh-workbench-host-kit'
-import type { BotComposition } from './registry.ts'
+import { ENDPOINT_MAX_LENGTH, OWNER_ID_MAX_LENGTH, type BotComposition } from './registry.ts'
 
 /** 请求体上限（bytes；与 managed-mcp 状态路由同口径）。 */
 export const MAX_BODY_BYTES = 64 * 1024
@@ -174,10 +174,6 @@ export class InvalidRequestError extends Error {
     this.name = 'InvalidRequestError'
   }
 }
-
-/** Length bounds and shape rules of the optional binding-time fields (the registry file's bounds mirrored). */
-const ENDPOINT_MAX_LENGTH = 2048
-const OWNER_ID_MAX_LENGTH = 256
 
 /**
  * Read one optional binding-time string field off an upsert body: present must

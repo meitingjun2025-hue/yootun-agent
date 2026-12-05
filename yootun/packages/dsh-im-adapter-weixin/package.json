@@ -1,6 +1,6 @@
 {
   "name": "@yootun/cordis-plugin-im-adapter-weixin",
-  "description": "微信 ClawBot（iLink 协议）Satori IM 适配器：HTTPS 长轮询、文本收发（媒体与输入状态随工单 M2 落地）",
+  "description": "微信 ClawBot（iLink 协议）Satori IM 适配器：HTTPS 长轮询与入站文本接收（出站发送、媒体与输入状态随工单 M1 / M2 落地）",
   "version": "0.2.2-rc.5",
   "type": "module",
   "main": "lib/index.js",
