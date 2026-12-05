@@ -16,7 +16,10 @@ import {
   botStatusPresentation, maskPrincipal, remainingCopy, setupStatePresentation,
   type ImSetupPoller, type ImStatusPoller,
 } from './status.ts'
-import { IM_SETUP_ROUTE_PATH, ACTIVE_SETUP_STATES, type ImPlatformSetupView } from './routes.ts'
+import {
+  IM_SETUP_ROUTE_PATH, ACTIVE_SETUP_STATES,
+  type ImPlatformSetupView, type SetupSubmitOutcome,
+} from './routes.ts'
 import { platformGlyph } from './platform-art.tsx'
 import { PlatformTabs } from './platform-tabs.tsx'
 import type {
@@ -35,13 +38,15 @@ const VERIFY_CODE_PATTERN = /^[0-9A-Za-z]{1,16}$/u
 
 /**
  * Validate one customer label draft the way the server will: trimmed length
- * 1–64 code points, no control characters.
+ * 1–64 Unicode code points (`[...label].length`, not UTF-16 units), no
+ * control characters.
  * @param value - the raw draft.
  * @returns the trimmed label, or `undefined` when the draft is unusable.
  */
 function validateSetupLabel(value: string): string | undefined {
   const label = value.trim()
-  if (label.length === 0 || label.length > LABEL_MAX_CODEPOINTS || CONTROL_CHARS.test(label)) return undefined
+  const codePoints = [...label].length
+  if (codePoints === 0 || codePoints > LABEL_MAX_CODEPOINTS || CONTROL_CHARS.test(label)) return undefined
   return label
 }
 
@@ -92,8 +97,8 @@ export interface ImSectionProps {
   startSetup(route: string, input: SetupStartInput): Promise<boolean>
   /** 取消扫码 attempt（平台的 cancel 路由）；false 表示失败。 */
   cancelSetup(route: string): Promise<boolean>
-  /** 提交配对码（平台的 input 路由）；false 表示失败（含 409 状态不符）。 */
-  submitSetupCode(route: string, input: { platform: string; code: string }): Promise<boolean>
+  /** 提交配对码（平台的 input 路由）；返回值区分格式拒绝、状态漂移与传输失败。 */
+  submitSetupCode(route: string, input: { platform: string; code: string }): Promise<SetupSubmitOutcome>
   /** 手动绑定前的凭据校验（verify 路由，不落盘）。 */
   verify(input: { platform: string; appId: string; secret: string }): Promise<VerifyAnswerView>
   /** 保存机器人常用配置（upsert 更新，不需 secret）；false 表示失败。 */
@@ -186,14 +191,13 @@ export function ImSection(props: ImSectionProps): ReactNode {
   const [values, setValues] = useState<Record<string, string>>({})
   const [setupBusy, setSetupBusy] = useState(false)
   const [setupError, setSetupError] = useState(false)
-  // 接入表单（要求接入名的平台）：客户名称草稿与就地错误；配对码输入的草稿、
-  // 提交中与就地错误。
+  // 接入表单（要求接入名的平台）：客户名称草稿（非法草稿由「生成二维码」的
+  // 禁用态拦截，服务端校验兜底）；配对码输入的草稿、提交中与就地错误。
   const [setupFormOpen, setSetupFormOpen] = useState(false)
   const [labelDraft, setLabelDraft] = useState('')
-  const [labelError, setLabelError] = useState(false)
   const [codeDraft, setCodeDraft] = useState('')
   const [codeBusy, setCodeBusy] = useState(false)
-  const [codeError, setCodeError] = useState(false)
+  const [codeError, setCodeError] = useState<'format' | 'failed' | false>(false)
   // 解绑成功后的乐观移除：行先消失，refresh 落地的新快照不再携带该 id 时自然收敛。
   const [removed, setRemoved] = useState<ReadonlySet<string>>(() => new Set())
   // 常用配置：一次只有一个展开的编辑器（卡 id + 字段）；工作区与模型选择为
@@ -262,7 +266,6 @@ export function ImSection(props: ImSectionProps): ReactNode {
     setManualOpen(false)
     setSetupFormOpen(false)
     setLabelDraft('')
-    setLabelError(false)
     setValues({})
     setError('')
   }
@@ -442,7 +445,6 @@ export function ImSection(props: ImSectionProps): ReactNode {
   const beginScan = (): void => {
     if (labelRequired) {
       setSetupFormOpen(true)
-      setLabelError(false)
       return
     }
     void startScan()
@@ -453,12 +455,8 @@ export function ImSection(props: ImSectionProps): ReactNode {
     setSetupBusy(true)
     setSetupError(false)
     try {
-      // 要求接入名的平台在这里提交客户名称（表单预检已通过）。
+      // 要求接入名的平台在这里提交客户名称（非法草稿已被按钮禁用态拦截）。
       const label = labelRequired ? validateSetupLabel(labelDraft) : undefined
-      if (labelRequired && label === undefined) {
-        setLabelError(true)
-        return
-      }
       const input: SetupStartInput = label === undefined
         ? { platform: active, mode: 'create' }
         : { platform: active, mode: 'create', label }
@@ -505,21 +503,24 @@ export function ImSection(props: ImSectionProps): ReactNode {
     setup.refresh()
   }
 
-  /** Submit the pairing code of an awaiting attempt; validation errors show inline. */
+  /** Submit the pairing code of an awaiting attempt; the copy follows the outcome. */
   const submitCode = async (): Promise<void> => {
     if (codeBusy) return
     const code = validateVerifyCodeDraft(codeDraft)
     if (code === undefined) {
-      setCodeError(true)
+      setCodeError('format')
       return
     }
     setCodeBusy(true)
     setCodeError(false)
     try {
-      if (!await props.submitSetupCode(setupRoute, { platform: active, code })) setCodeError(true)
-      else setCodeDraft('')
+      const outcome = await props.submitSetupCode(setupRoute, { platform: active, code })
+      // 400 = 服务端格式拒绝（同规则预检的兜底提示）；409 / 不可达 = 状态已变
+      // 或路由不可用，通用失败文案（轮询会刷新出真实状态）。
+      setCodeError(outcome === 'ok' ? false : outcome === 'invalid' ? 'format' : 'failed')
+      if (outcome === 'ok') setCodeDraft('')
     } catch {
-      setCodeError(true)
+      setCodeError('failed')
     } finally {
       setCodeBusy(false)
     }
@@ -747,18 +748,16 @@ export function ImSection(props: ImSectionProps): ReactNode {
                 // 先取值再入 state：React 对 reducer 做急切求值，事件对象此后即失效。
                 const entered = event.currentTarget.value
                 setLabelDraft(entered)
-                setLabelError(false)
               }}
             />
           </div>
           <p className={css.hint}>{t('setupLabelHint')}</p>
-          {labelError ? <p className={css.notice} role="alert">{t('setupLabelRequired')}</p> : null}
           <div className={css.formButtons}>
             <Button
               size="md"
               variant="ghost"
               disabled={setupBusy}
-              onClick={() => { setSetupFormOpen(false); setLabelDraft(''); setLabelError(false) }}
+              onClick={() => { setSetupFormOpen(false); setLabelDraft('') }}
             >
               {t('setupCancel')}
             </Button>
@@ -822,13 +821,14 @@ export function ImSection(props: ImSectionProps): ReactNode {
                         />
                       </div>
                       <p className={css.hint}>{t('setupVerifyCodeHint')}</p>
-                      {codeError ? <p className={css.notice} role="alert">{t('setupVerifyCodeInvalid')}</p> : null}
+                      {codeError === 'format' ? <p className={css.notice} role="alert">{t('setupVerifyCodeInvalid')}</p> : null}
+                      {codeError === 'failed' ? <p className={css.notice} role="alert">{t('setupFailed')}</p> : null}
                       <div className={css.formButtons}>
                         <Button size="md" variant="ghost" disabled={setupBusy} onClick={() => { void cancelScan() }}>
                           {setupBusy ? t('setupCancelling') : t('setupCancel')}
                         </Button>
                         <Button size="md" variant="primary" disabled={codeBusy} onClick={() => { void submitCode() }}>
-                          {codeBusy ? t('setupScanStarting') : t('setupVerifyCodeSubmit')}
+                          {codeBusy ? t('setupVerifyCodeSubmitting') : t('setupVerifyCodeSubmit')}
                         </Button>
                       </div>
                     </div>
@@ -874,7 +874,7 @@ export function ImSection(props: ImSectionProps): ReactNode {
         </div>
       )
 
-  const emptyCard = manualOpen || setupFormOpen
+  const emptyCard = manualOpen || setupFormOpen || attemptInView
     ? null
     : (
         <div className={css.empty}>

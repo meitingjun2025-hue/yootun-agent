@@ -1,8 +1,9 @@
 /**
- * 服务端固定文案（设计规格 §10：setup 插件的服务端错误消息中英文成对，zh 为
- * 产品环境口径，en 跟随）。快照的 `error.message` 只从这两张表取词——响应原
- * 文、底层错误与凭据永不进入错误消息；设置页按 `error.code` 显示自己的本地化
- * 文案（`dsh-client-ui-im` 词条），这里的 message 只是读不到词典时的兜底。
+ * 服务端固定文案（设计规格 §10：setup 插件的服务端错误消息中英文成对，语言
+ * 跟随插件的 Config `locale`，默认 `zh`——与 `dsh-im-output-text` 的
+ * `locale` 字段同口径）。快照的 `error.message` 只从这两张表取词——响应原
+ * 文、底层错误与凭据永不进入错误消息；设置页按 `error.code` 显示自己的本地
+ * 化文案（`dsh-client-ui-im` 词条），这里的 message 只是读不到词典时的兜底。
  * @module
  */
 
@@ -38,20 +39,18 @@ const EN: Record<WeixinSetupErrorCode, string> = {
   credentials_callback_failed: 'Storing the credentials failed; scan again.',
 }
 
-/** 产品环境的服务端文案语言（用户可见的兜底句；zh 为产品口径）。 */
+/** 服务端固定文案的语言（部署可配，默认 zh）。 */
 export type SetupCopyLocale = 'zh' | 'en'
 
-/** 产品环境的文案语言；en 表供英文部署沿用同一结构。 */
+/** 每种语言的固定文案表。 */
 const TABLE: Record<SetupCopyLocale, Record<WeixinSetupErrorCode, string>> = { zh: ZH, en: EN }
 
-/** 服务端文案的语言（产品环境中文；无常量字段，切换点收口在此）。 */
-const ACTIVE_LOCALE: SetupCopyLocale = 'zh'
-
 /**
- * The fixed copy of one public error code.
+ * The fixed copy of one public error code in the configured language.
+ * @param locale - the configured copy language.
  * @param code - the public error code.
  * @returns the fixed sentence (never an underlying error's text).
  */
-export function setupCopy(code: WeixinSetupErrorCode): string {
-  return TABLE[ACTIVE_LOCALE][code]
+export function setupCopy(locale: SetupCopyLocale, code: WeixinSetupErrorCode): string {
+  return TABLE[locale][code]
 }

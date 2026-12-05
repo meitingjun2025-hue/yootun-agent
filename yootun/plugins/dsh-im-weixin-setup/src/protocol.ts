@@ -4,9 +4,12 @@
  * 默认接入点（请求体携带本机凭据，只能发往默认接入点，不随 `scaned_but_redirect`
  * 改写）；状态轮询按本次尝试的当前接入点。两个端点都不鉴权（扫码前没有
  * token）。所有请求走 `ctx.http` 可调用形态（返回原始 `Response`、不做状态
- * 校验）：超时与传输错误在本模块归类，响应体做 JSON 与字段校验——未知字段
- * 忽略，缺字段或非法地址抛 {@link SetupProtocolError}，响应原文与凭据不进
- * 任何错误消息。
+ * 校验）：超时由本模块自管——私有 `AbortController` 加定时器、与调用方的中止
+ * 信号合并，超时的 abort reason 是本模块自己的 `TimeoutError`，`timeout` 配置
+ * 不交给宿主（宿主的超时错误形态是宿主内部约定，不作为本模块的分类依据；与
+ * 适配器 M1 的请求管线同构）。传输错误在本模块归类，响应体做 JSON 与字段校
+ * 验——未知字段忽略，缺字段或非法地址抛 {@link SetupProtocolError}，响应原
+ * 文与凭据不进任何错误消息。
  * @module
  */
 import { isWeixinHost, normalizeWeixinBaseUrl, WEIXIN_BOT_TYPE, WEIXIN_CLIENT_VERSION } from './protocol-constants.ts'
@@ -30,10 +33,10 @@ export const LOGIN_STATUSES: readonly string[] = [
 export interface SetupHttp {
   /**
    * One request; the caller reads `status` and decodes the body itself. The
-   * `timeout` config rides `ctx.http` (milliseconds; the host aborts with
-   * `Http.Error('request timeout', 'TIMEOUT')`).
+   * request timeout does not ride `ctx.http` — this module owns it with its
+   * own abort controller and hands the merged signal in via `signal`.
    */
-  (url: string, config: { method: string; headers?: Record<string, string>; data?: string; timeout?: number; signal?: AbortSignal }): Promise<Response>
+  (url: string, config: { method: string; headers?: Record<string, string>; data?: string; signal?: AbortSignal }): Promise<Response>
 }
 
 /** A transport-level classification of one failed protocol request. */
@@ -42,7 +45,7 @@ export type SetupTransportFailure =
   | { kind: 'network' }
   /** The host answered a non-2xx status. */
   | { kind: 'http'; status: number }
-  /** The request timed out (`ctx.http` timeout or the caller's abort deadline). */
+  /** The request timed out under this module's own deadline. */
   | { kind: 'timeout' }
 
 /**
@@ -115,22 +118,53 @@ async function decodeJson(response: Response, endpoint: string): Promise<Protoco
 }
 
 /**
- * Wrap one transport attempt: an abort reads as the caller's cancellation (the
- * reason passes through), `ctx.http`'s own timeout converges to `timeout`, and
- * every other throw is a network failure.
- * @param run - the request attempt.
+ * Run one request through the shared transport pipeline: this module's own
+ * abort controller plus deadline timer, merged with the caller's signal (the
+ * adapter's M1 request pipeline shape). The self-managed timeout aborts with
+ * this module's own `TimeoutError` reason — the host never learns a `timeout`
+ * config, so the host's timeout-error shape is irrelevant to the
+ * classification. A caller abort passes through as the caller's reason; a
+ * settled deadline reads as `timeout`; every other throw is `network`.
+ * @param http - the `ctx.http` callable form.
+ * @param options - the absolute URL, method, optional JSON body string, the
+ *   deadline and the caller's abort signal.
  * @returns the answered `Response`.
- * @throws the abort reason when the handed-in signal aborted; `SetupProtocolError` otherwise.
+ * @throws the caller's abort reason when the handed-in signal aborted;
+ *   `SetupProtocolError` `timeout` / `network` otherwise.
  */
-async function transport(run: () => Promise<Response>): Promise<Response> {
+async function request(http: SetupHttp, options: {
+  url: string
+  method: 'GET' | 'POST'
+  data?: string
+  timeoutMs: number
+  signal?: AbortSignal
+}): Promise<Response> {
+  options.signal?.throwIfAborted()
+  const controller = new AbortController()
+  const onOuterAbort = (): void => { controller.abort(options.signal?.reason) }
+  options.signal?.addEventListener('abort', onOuterAbort, { once: true })
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort(new DOMException(`yootun-im-weixin-setup: the request timed out after ${options.timeoutMs} ms`, 'TimeoutError'))
+  }, options.timeoutMs)
   try {
-    return await run()
+    return await http(options.url, {
+      method: options.method,
+      headers: { ...commonHeaders(), ...(options.data !== undefined ? { 'content-type': 'application/json' } : {}) },
+      ...(options.data !== undefined ? { data: options.data } : {}),
+      signal: controller.signal,
+    })
   } catch (error: unknown) {
-    if (error instanceof Error && error.name === 'AbortError') throw error
-    if (error instanceof Error && error.name === 'TimeoutError') {
-      throw new SetupProtocolError('timeout', 'the request timed out')
+    if (options.signal?.aborted) throw options.signal.reason
+    if (timedOut) {
+      throw new SetupProtocolError('timeout', `the request timed out after ${options.timeoutMs} ms`)
     }
+    if (error instanceof SetupProtocolError) throw error
     throw new SetupProtocolError('network', `the request failed (${error instanceof Error ? error.name : typeof error})`)
+  } finally {
+    clearTimeout(timer)
+    options.signal?.removeEventListener('abort', onOuterAbort)
   }
 }
 
@@ -205,20 +239,13 @@ export async function requestQrCode(
   http: SetupHttp,
   options: { localTokens: readonly string[]; timeoutMs: number; signal?: AbortSignal },
 ): Promise<QrRequestAnswer> {
-  options.signal?.throwIfAborted()
-  let response: Response
-  try {
-    response = await transport(() => http(`${WEIXIN_QR_BASE_URL}${QR_REQUEST_ENDPOINT}`, {
-      method: 'POST',
-      headers: { ...commonHeaders(), 'content-type': 'application/json' },
-      data: JSON.stringify({ local_token_list: [...options.localTokens] }),
-      timeout: options.timeoutMs,
-      ...(options.signal !== undefined ? { signal: options.signal } : {}),
-    }))
-  } catch (error: unknown) {
-    if (error instanceof SetupProtocolError) throw error
-    throw new SetupProtocolError('network', 'the QR-code request failed')
-  }
+  const response = await request(http, {
+    url: `${WEIXIN_QR_BASE_URL}${QR_REQUEST_ENDPOINT}`,
+    method: 'POST',
+    data: JSON.stringify({ local_token_list: [...options.localTokens] }),
+    timeoutMs: options.timeoutMs,
+    ...(options.signal !== undefined ? { signal: options.signal } : {}),
+  })
   const body = await decodeJson(response, 'get_bot_qrcode')
   const rejection = rejectedCode(body)
   if (rejection !== undefined) {
@@ -263,8 +290,9 @@ function optionalString(body: ProtocolBody, key: string): string | undefined {
 /**
  * `GET ilink/bot/get_qrcode_status?qrcode=…[&verify_code=…]`: one long poll of
  * the binding attempt, on the attempt's current endpoint. The 35-second long
- * poll runs out as a `timeout` transport failure — the state machine reads
- * that as one empty answer and keeps polling.
+ * poll runs out under this module's own deadline as a `timeout` transport
+ * failure — the state machine reads that as one empty answer and keeps
+ * polling.
  * @param http - the `ctx.http` callable form.
  * @param options - the attempt's current endpoint (normalized, trailing
  *   slash), the QR token, the pairing code once the platform asked for one,
@@ -277,21 +305,14 @@ export async function pollQrStatus(
   http: SetupHttp,
   options: { baseUrl: string; qrcode: string; verifyCode?: string; timeoutMs: number; signal?: AbortSignal },
 ): Promise<QrStatusAnswer> {
-  options.signal?.throwIfAborted()
   let endpoint = `${QR_STATUS_ENDPOINT}?qrcode=${encodeURIComponent(options.qrcode)}`
   if (options.verifyCode !== undefined) endpoint += `&verify_code=${encodeURIComponent(options.verifyCode)}`
-  let response: Response
-  try {
-    response = await transport(() => http(`${options.baseUrl}${endpoint}`, {
-      method: 'GET',
-      headers: commonHeaders(),
-      timeout: options.timeoutMs,
-      ...(options.signal !== undefined ? { signal: options.signal } : {}),
-    }))
-  } catch (error: unknown) {
-    if (error instanceof SetupProtocolError) throw error
-    throw new SetupProtocolError('network', 'the QR-status poll failed')
-  }
+  const response = await request(http, {
+    url: `${options.baseUrl}${endpoint}`,
+    method: 'GET',
+    timeoutMs: options.timeoutMs,
+    ...(options.signal !== undefined ? { signal: options.signal } : {}),
+  })
   const body = await decodeJson(response, 'get_qrcode_status')
   const status = body.status
   if (typeof status !== 'string' || !LOGIN_STATUSES.includes(status)) {

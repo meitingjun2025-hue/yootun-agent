@@ -12,7 +12,7 @@
  * @module
  */
 import {
-  normalizeEndpointFromServer, pollQrStatus, requestQrCode, SetupProtocolError,
+  normalizeEndpointFromServer, pollQrStatus, requestQrCode, SetupProtocolError, WEIXIN_QR_BASE_URL,
   type QrStatusAnswer, type SetupHttp,
 } from './protocol.ts'
 import { setupCopy, type WeixinSetupErrorCode } from './locales.ts'
@@ -62,9 +62,6 @@ export interface WeixinSetupSnapshot {
 
 /** The states that carry a QR link (cleared before `saving` and every terminal state). */
 const QR_STATES: readonly WeixinSetupState[] = ['qr_ready', 'polling', 'awaiting_input']
-
-/** The default endpoint the QR request always targets and every attempt starts on (design spec 4.2). */
-const QR_BASE_URL = 'https://ilinkai.weixin.qq.com/'
 
 /** Injectable clock: monotonic wall time plus timer handles with an optional `unref`. */
 export interface MachineClock {
@@ -130,12 +127,16 @@ export interface WeixinSetupMachineDeps {
   localTokens: LocalTokensFace
   /** Persist one successful attempt; throwing settles the callback-failure states. */
   onCredentials: CredentialsCallback
+  /** Copy language of the snapshot's fixed error messages (design spec §10; default `zh`). */
+  locale: 'zh' | 'en'
   /**
    * Observe one failure the machine converged to a fixed code (QR request,
    * poll transport, protocol violation, callback failure). Expected terminal
    * states (`expired` / `cancelled` / `already_bound` / `verify_code_blocked`)
    * never reach it. The error's message names the violation without response
-   * bodies or credentials.
+   * bodies or credentials. Must not throw — the machine shields itself (see
+   * `#observe`); throwing inside would be swallowed and the attempt still
+   * settles.
    */
   onError?(error: unknown, phase: 'qr' | 'poll' | 'callback'): void
   /** Clock injection (tests); defaults to the real clock. */
@@ -223,7 +224,7 @@ export class WeixinSetupMachine {
       id: ++this.#attemptSeq,
       controller: new AbortController(),
       label: request.label,
-      baseUrl: QR_BASE_URL,
+      baseUrl: WEIXIN_QR_BASE_URL,
       scanned: false,
       pollFailures: 0,
     }
@@ -340,6 +341,27 @@ export class WeixinSetupMachine {
     return this.#active === attempt && !this.#disposed
   }
 
+  /** The fixed copy of one public error code in the configured language. */
+  #copy(code: WeixinSetupErrorCode): string {
+    return setupCopy(this.#deps.locale, code)
+  }
+
+  /**
+   * Observe one failure. The observer is shielded: a throwing implementation
+   * (or a throwing logger behind it) must not strand the attempt mid-state or
+   * escape as an unhandled rejection — the caller settles right after, and
+   * this call's own failure is dropped.
+   * @param error - the observed failure.
+   * @param phase - the protocol phase the failure belongs to.
+   */
+  #observe(error: unknown, phase: 'qr' | 'poll' | 'callback'): void {
+    try {
+      this.#deps.onError?.(error, phase)
+    } catch (_observerThrew) {
+      // 观察者不得影响状态机收敛：吞掉自身异常，随后的 #settle 照常落终态。
+    }
+  }
+
   /** Arm one poll timer for the attempt after `delayMs` (0 = immediately). */
   #armPoll(attempt: Attempt, delayMs: number): void {
     if (!this.#isCurrent(attempt)) return
@@ -375,10 +397,10 @@ export class WeixinSetupMachine {
     try {
       localTokens = await this.#deps.localTokens()
     } catch (error: unknown) {
-      // 本机凭据清单读取失败不阻断接入：按空清单申请（dsh-im 同口径——清单是
-      // 识别已绑定账号的辅助面，不是申请的前提）。
+      // registry.list() 是同步内存读，抛错属异常组合：按空清单继续申请（清单
+      // 只是识别已绑定账号的辅助面，不是申请的前提），失败经 onError 记日志。
       if (!this.#isCurrent(attempt)) return
-      this.#deps.onError?.(error, 'qr')
+      this.#observe(error, 'qr')
       localTokens = []
     }
     if (!this.#isCurrent(attempt)) return
@@ -398,10 +420,10 @@ export class WeixinSetupMachine {
       // 输失败收敛 qr_request_rejected（设计规格 7.5.1「申请被拒 / 传输失败」）；
       // 响应形态违约（缺字段、扫码地址不过校验、非 JSON）收敛 invalid_response。
       if (!this.#isCurrent(attempt)) return
-      this.#deps.onError?.(error, 'qr')
+      this.#observe(error, 'qr')
       const malformed = error instanceof SetupProtocolError && error.kind === 'invalid' && !error.rejected
       const code: WeixinSetupErrorCode = malformed ? 'invalid_response' : 'qr_request_rejected'
-      this.#settle(attempt, 'error', { code, message: setupCopy(code) })
+      this.#settle(attempt, 'error', { code, message: this.#copy(code) })
       return
     }
     if (!this.#isCurrent(attempt)) return
@@ -437,14 +459,14 @@ export class WeixinSetupMachine {
     } catch (error: unknown) {
       if (!this.#isCurrent(attempt)) return
       if (!(error instanceof SetupProtocolError)) {
-        this.#deps.onError?.(error, 'poll')
-        this.#settle(attempt, 'error', { code: 'poll_failed', message: setupCopy('poll_failed') })
+        this.#observe(error, 'poll')
+        this.#settle(attempt, 'error', { code: 'poll_failed', message: this.#copy('poll_failed') })
         return
       }
       // 协议违约（未知 status、非 JSON 体、换用的端点不可信）：立即 invalid_response。
       if (error.kind === 'invalid') {
-        this.#deps.onError?.(error, 'poll')
-        this.#settle(attempt, 'error', { code: 'invalid_response', message: setupCopy('invalid_response') })
+        this.#observe(error, 'poll')
+        this.#settle(attempt, 'error', { code: 'invalid_response', message: this.#copy('invalid_response') })
         return
       }
       // 长轮询到点（timeout）是一次空答复：按 `wait` 继续轮询，不计失败；
@@ -460,14 +482,14 @@ export class WeixinSetupMachine {
         || (status === 408 || status === 429 || status >= 500)
       if (!retryable) {
         // HTTP 4xx：确定性拒绝，立即失败（设计规格 7.5.1）。
-        this.#deps.onError?.(error, 'poll')
-        this.#settle(attempt, 'error', { code: 'poll_failed', message: setupCopy('poll_failed') })
+        this.#observe(error, 'poll')
+        this.#settle(attempt, 'error', { code: 'poll_failed', message: this.#copy('poll_failed') })
         return
       }
       attempt.pollFailures += 1
       if (attempt.pollFailures >= this.#deps.maxPollFailures) {
-        this.#deps.onError?.(error, 'poll')
-        this.#settle(attempt, 'error', { code: 'poll_failed', message: setupCopy('poll_failed') })
+        this.#observe(error, 'poll')
+        this.#settle(attempt, 'error', { code: 'poll_failed', message: this.#copy('poll_failed') })
         return
       }
       const delayMs = this.#retryDelayMs(attempt)
@@ -503,7 +525,7 @@ export class WeixinSetupMachine {
         this.#snapshot = this.#makeSnapshot(attempt, 'awaiting_input')
         return
       case 'verify_code_blocked':
-        this.#settle(attempt, 'error', { code: 'verify_code_blocked', message: setupCopy('verify_code_blocked') })
+        this.#settle(attempt, 'error', { code: 'verify_code_blocked', message: this.#copy('verify_code_blocked') })
         attempt.controller.abort()
         return
       case 'expired':
@@ -516,8 +538,8 @@ export class WeixinSetupMachine {
         try {
           attempt.baseUrl = normalizeEndpointFromServer(host)
         } catch (error: unknown) {
-          this.#deps.onError?.(error, 'poll')
-          this.#settle(attempt, 'error', { code: 'invalid_response', message: setupCopy('invalid_response') })
+          this.#observe(error, 'poll')
+          this.#settle(attempt, 'error', { code: 'invalid_response', message: this.#copy('invalid_response') })
           return
         }
         attempt.pendingCode = undefined
@@ -528,7 +550,7 @@ export class WeixinSetupMachine {
       }
       case 'binded_redirect':
         // 该状态不返回主键、本机无从判定对应哪条记录：文案不区分本机是否已有记录。
-        this.#settle(attempt, 'error', { code: 'already_bound', message: setupCopy('already_bound') })
+        this.#settle(attempt, 'error', { code: 'already_bound', message: this.#copy('already_bound') })
         attempt.controller.abort()
         return
       case 'confirmed': {
@@ -536,7 +558,7 @@ export class WeixinSetupMachine {
         // 缺失沿用本次尝试的当前接入点，存在时按接入点校验（不带 scheme 先补）。
         const { botToken, botId, ownerUserId, baseUrl } = answer
         if (botToken === undefined || botId === undefined || ownerUserId === undefined) {
-          this.#settle(attempt, 'error', { code: 'credentials_incomplete', message: setupCopy('credentials_incomplete') })
+          this.#settle(attempt, 'error', { code: 'credentials_incomplete', message: this.#copy('credentials_incomplete') })
           return
         }
         let endpoint = attempt.baseUrl
@@ -544,8 +566,8 @@ export class WeixinSetupMachine {
           try {
             endpoint = normalizeEndpointFromServer(baseUrl)
           } catch (error: unknown) {
-            this.#deps.onError?.(error, 'poll')
-            this.#settle(attempt, 'error', { code: 'invalid_response', message: setupCopy('invalid_response') })
+            this.#observe(error, 'poll')
+            this.#settle(attempt, 'error', { code: 'invalid_response', message: this.#copy('invalid_response') })
             return
           }
         }
@@ -558,9 +580,9 @@ export class WeixinSetupMachine {
           await this.#deps.onCredentials({ botToken, botId, ownerUserId, baseUrl: endpoint, label: attempt.label })
         } catch (error: unknown) {
           if (!this.#isCurrent(attempt)) return
-          this.#deps.onError?.(error, 'callback')
+          this.#observe(error, 'callback')
           const code = error instanceof CredentialsIncompleteError ? 'credentials_incomplete' : 'credentials_callback_failed'
-          this.#settle(attempt, 'error', { code, message: setupCopy(code) })
+          this.#settle(attempt, 'error', { code, message: this.#copy(code) })
           return
         }
         if (!this.#isCurrent(attempt)) return

@@ -149,8 +149,9 @@ function setupBody(source: SetupSnapshotSource): object {
 
 /**
  * Validate one customer label (design spec 7.4, server side): trimmed length
- * 1–64 Unicode code points, no control characters (U+0000–U+001F,
- * U+007F–U+009F); uniqueness is not enforced.
+ * 1–64 Unicode code points (counted per code point — `[...label].length`, not
+ * UTF-16 units), no control characters (U+0000–U+001F, U+007F–U+009F);
+ * uniqueness is not enforced.
  * @param value - the raw body value.
  * @returns the trimmed label.
  * @throws {InvalidRequestError} on any violation.
@@ -158,8 +159,9 @@ function setupBody(source: SetupSnapshotSource): object {
 export function validateLabel(value: unknown): string {
   if (typeof value !== 'string') throw new InvalidRequestError('the start body names no label')
   const label = value.trim()
-  if (label.length === 0 || label.length > LABEL_MAX_CODEPOINTS) {
-    throw new InvalidRequestError('the label must be 1–64 characters after trimming')
+  const codePoints = [...label].length
+  if (codePoints === 0 || codePoints > LABEL_MAX_CODEPOINTS) {
+    throw new InvalidRequestError('the label must be 1–64 code points after trimming')
   }
   if (CONTROL_CHARS.test(label)) throw new InvalidRequestError('the label must not carry control characters')
   return label

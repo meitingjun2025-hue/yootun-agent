@@ -112,7 +112,10 @@ export function parseImStatus(value: unknown): ImStatusView | undefined {
       if (typeof shape.key !== 'string' || typeof shape.secret !== 'boolean') return undefined
       fields.push({ key: shape.key, secret: shape.secret })
     }
-    const setup = parsePlatformSetup(platform.setup)
+    // setup 与 manual 同口径：存在即必须合法，形态畸形让整个负载被拒绝
+    // （静默降级会让扫码入口消失且无从排查）。
+    const setup = platform.setup === undefined ? undefined : parsePlatformSetup(platform.setup)
+    if (platform.setup !== undefined && setup === undefined) return undefined
     const manual = platform.manual === true || platform.manual === false ? platform.manual : undefined
     if (manual === undefined) return undefined
     platforms.push({ id: platform.id, fields, ...(setup !== undefined ? { setup } : {}), manual })
@@ -518,26 +521,49 @@ export async function cancelImSetup(route: string): Promise<boolean> {
   return (await response.json() as { attempt?: unknown }).attempt !== undefined
 }
 
+/** One pairing-code submission's outcome: `ok`, or which side rejected it. */
+export type SetupSubmitOutcome =
+  /** The route answered 200 with a snapshot. */
+  | 'ok'
+  /** The route answered 400 — the server rejected the body (the same-rules format check). */
+  | 'invalid'
+  /** The route answered 409 or an unusable body — the attempt's state moved (the poll cycle refreshes it). */
+  | 'conflict'
+  /** A transport failure or a non-OK status outside the matrix — the route may be down. */
+  | 'unreachable'
+
 /**
  * Submit the pairing code of an `awaiting_input` attempt through one
  * platform's input route.
  * @param route - the platform's setup route prefix.
  * @param input - the platform and the pairing code (trimmed by the caller; the
  *   server re-validates).
- * @returns whether the route answered ok; `false` covers both a rejected body
- *   (400) and a state mismatch (409).
+ * @returns which side rejected the submission, so the form can show the
+ *   format copy only for a server-side format rejection.
  */
-export async function submitImSetupCode(route: string, input: { platform: string; code: string }): Promise<boolean> {
-  const response = await fetch(`${route}/input`, {
-    method: 'POST',
-    credentials: 'same-origin',
-    redirect: 'error',
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify(input),
-  })
-  if (!response.ok) return false
-  return (await response.json() as { attempt?: unknown }).attempt !== undefined
+export async function submitImSetupCode(route: string, input: { platform: string; code: string }): Promise<SetupSubmitOutcome> {
+  let response: Response
+  try {
+    response = await fetch(`${route}/input`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      redirect: 'error',
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(input),
+    })
+  } catch {
+    return 'unreachable'
+  }
+  if (response.status === 400) return 'invalid'
+  if (response.status !== 200) return 'conflict'
+  let value: { attempt?: unknown } | undefined
+  try {
+    value = await response.json() as { attempt?: unknown }
+  } catch {
+    return 'conflict'
+  }
+  return value.attempt !== undefined ? 'ok' : 'conflict'
 }
 
 /** verify 路由支持的固定失败原因（与宿主词表同集）。 */

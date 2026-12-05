@@ -22,7 +22,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import { ImSection, type ModelCatalogFace } from './section.tsx'
 import {
   bindBot, cancelImSetup, fetchImSetup, saveBotConfig, startImSetup, submitImSetupCode, unbindBot, verifyBinding,
-  type BindingInput, type BotConfigInput, type SetupStartInput, type VerifyAnswerView,
+  type BindingInput, type BotConfigInput, type SetupStartInput, type SetupSubmitOutcome, type VerifyAnswerView,
 } from './routes.ts'
 import { createImSetupPoller, createImStatusPoller, documentVisibility } from './status.ts'
 import { NS, en, zh } from './locales.ts'
@@ -109,7 +109,7 @@ export function apply(ctx: ClientContext): void {
         unbind: async (id: string): Promise<boolean> => await unbindBot(id).catch(() => false),
         startSetup: async (route: string, input: SetupStartInput): Promise<boolean> => await startImSetup(route, input).catch(() => false),
         cancelSetup: async (route: string): Promise<boolean> => await cancelImSetup(route).catch(() => false),
-        submitSetupCode: async (route: string, input: { platform: string; code: string }): Promise<boolean> => await submitImSetupCode(route, input).catch(() => false),
+        submitSetupCode: async (route: string, input: { platform: string; code: string }): Promise<SetupSubmitOutcome> => await submitImSetupCode(route, input).catch(() => 'unreachable'),
         verify: async (input): Promise<VerifyAnswerView> => await verifyBinding(input),
         // 常用配置（工作区 / 模型）：保存走 upsert 更新（不需 secret）；目录
         // 选择器服务缺席为 undefined。
