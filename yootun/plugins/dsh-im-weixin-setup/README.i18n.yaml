@@ -9,14 +9,20 @@
   en: 93d82baee7bf52f4
   zh: e8203a709208b81a
 /yootun-dsh-im-weixin-setup/summary:
-  en: 8febe94da204ac16
-  zh: 1b2286603de1068e
-/yootun-dsh-im-weixin-setup/status:
-  en: 07eb74c347ae1dc5
-  zh: 246971fb0dbcb7bc
+  en: 51b5a5ff208b6430
+  zh: a3cc133d887704bf
+/yootun-dsh-im-weixin-setup/routes:
+  en: db735d14dd92ea45
+  zh: 85dd4d47814c92b6
+/yootun-dsh-im-weixin-setup/config:
+  en: 167a1f2b58923c89
+  zh: 29a5620a19245101
+/yootun-dsh-im-weixin-setup/states-and-error-codes:
+  en: 85f73f69c09ea63c
+  zh: 970c5d095a4ec462
 /yootun-dsh-im-weixin-setup/commands:
   en: 36cd3f2bb454f575
   zh: a7897921911d1d21
 /yootun-dsh-im-weixin-setup/work-order:
-  en: c8a351aa47209c3d
-  zh: 7462b9f7785b329c
+  en: 803d29cbd784e10e
+  zh: b7f0133dd8551508
