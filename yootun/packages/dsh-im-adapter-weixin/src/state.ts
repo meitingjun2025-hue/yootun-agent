@@ -88,11 +88,25 @@ function readSeenIds(value: unknown): string[] {
   return value.filter((entry): entry is string => typeof entry === 'string')
 }
 
-/** Whether a stored context-token entry carries the required fields. */
+/**
+ * Whether a stored context-token entry carries the required fields. The file is
+ * untrusted input: a `seq` that is not `null` or a decimal string (a number, a
+ * prefixed string) would throw later at the `BigInt` comparison, and a
+ * non-finite or negative message time would corrupt the monotonic guard — such
+ * entries are dropped at load.
+ * @param entry - whatever the document carried for one user.
+ * @returns whether the entry is usable.
+ */
 function isValidEntry(entry: unknown): entry is StoredContextToken {
   if (typeof entry !== 'object' || entry === null) return false
   const candidate = entry as Partial<StoredContextToken>
-  return typeof candidate.token === 'string' && candidate.token !== ''
+  if (typeof candidate.token !== 'string' || candidate.token === '') return false
+  if (candidate.seq !== null && (typeof candidate.seq !== 'string' || !/^\d+$/.test(candidate.seq))) return false
+  if (candidate.messageTimeMs !== null
+    && (typeof candidate.messageTimeMs !== 'number' || !Number.isFinite(candidate.messageTimeMs) || candidate.messageTimeMs < 0)) {
+    return false
+  }
+  return true
 }
 
 /**
@@ -187,6 +201,8 @@ export class WeixinState {
       // 凭据可能已轮换：旧游标与旧上下文不可信，去重列表保留（宿主幂等兜底重复提醒）。
       options.logger.warn('weixin: the token of this bot changed since the last run; the persisted cursor and context tokens are discarded')
       for (const id of readSeenIds(document.seenMessageIds)) state.seen.add(id)
+      // 写回新摘要（设计规格 5.5）：置脏后随下一次 flush 落盘。
+      state.dirty = true
     } else {
       state.cursorValue = typeof document.cursor === 'string' ? document.cursor : ''
       for (const id of readSeenIds(document.seenMessageIds)) state.seen.add(id)

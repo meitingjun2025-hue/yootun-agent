@@ -20,7 +20,6 @@ export type WeixinApiErrorCode =
 /** `-14` 的固定原因文案（设置页原样显示；设计规格 5.11）。 */
 export const WEIXIN_STALE_TOKEN_MESSAGE = '微信登录凭据已失效，请解绑后重新扫码接入。'
 
-
 /**
  * One transport- or business-level failure of an iLink request. The endpoint
  * name, code and platform sentence travel on the error (classification and
@@ -117,18 +116,21 @@ function kindOfApiError(error: WeixinApiError): { kind: PlatformErrorKind; publi
  */
 export function classify(error: unknown): PlatformError {
   if (PlatformError.is(error)) return error
-  if (isAbort(error) || isAbort(causeOf(error))) {
-    return new PlatformError('fatal', error instanceof Error ? error.message : 'weixin: the request was cancelled', {
-      published: 'unknown',
-      cause: error,
-    })
-  }
+  // 错误码优先：`WeixinApiError` 的分类不因 cause 里带 AbortError 而漂移——
+  // 例如 `timeout`（定时器 abort 的 reason 是 TimeoutError，但传输层可能包一层
+  // 带 AbortError cause 的错误）。中止启发式只用于非 `WeixinApiError` 的抛出。
   if (error instanceof WeixinApiError) {
     const { kind, published } = kindOfApiError(error)
     if (error.code === 'stale-token') {
       return new PlatformError('fatal', WEIXIN_STALE_TOKEN_MESSAGE, { code: -14, published, cause: error })
     }
     return new PlatformError(kind, error.message, { published, cause: error })
+  }
+  if (isAbort(error) || isAbort(causeOf(error))) {
+    return new PlatformError('fatal', error instanceof Error ? error.message : 'weixin: the request was cancelled', {
+      published: 'unknown',
+      cause: error,
+    })
   }
   const message = error instanceof Error && error.message !== '' ? error.message : 'weixin: the request failed'
   return new PlatformError('retryable', message, { cause: error, published: 'unknown' })
