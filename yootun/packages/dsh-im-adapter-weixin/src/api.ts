@@ -1,14 +1,20 @@
 /**
- * iLink 端点封装（设计规格 4.1 / 5.7）。所有请求统一经私有 `request()`：拼接
- * 端点 → 请求头（公共头 + 鉴权头）→ 超时 → 响应 JSON 解析 → 传输错误归类 →
- * 业务错误识别（`ret` / `errcode` 非 `0` / `'0'` 即拒绝）。HTTP 面由构造注入
- * （生产是 `ctx.http` 的可调用形态，返回原始 `Response`、不做状态校验；测试注
- * 入假平台）。本文件是工单 M0 的最小集（连接启动三个端点）；发送、上传、
- * typing 与地址校验随工单 M1 / M2 落地。
+ * iLink 端点封装（设计规格 4.1 / 5.7）。所有请求统一经私有 `request()`：请求头
+ * （公共头 + 鉴权头）→ 超时 → 响应 JSON 解析 → 传输错误归类（`http-error` /
+ * `network-error` / `timeout` / `invalid-response`）→ 业务错误识别（`ret` /
+ * `errcode` 非 `0` / `'0'` 即拒绝，平台原句保留在错误消息里）。接入点在构造时
+ * 校验并归一（`normalizeWeixinBaseUrl`，Config 加载期已校验过一次）。HTTP 面由
+ * 构造注入（生产是 `ctx.http` 的可调用形态，返回原始 `Response`、不做状态校
+ * 验；测试注入假平台）。`getUpdates` 的超时归一为空批（长轮询到点无消息）；
+ * `sendText` 仅对 `network-error` 按间隔重试且 `clientId` 不变（`timeout` /
+ * `http-error` / 业务拒绝可能已送达，不重试）。
  * @module @yootun/cordis-plugin-im-adapter-weixin/api
  */
 import { randomBytes } from 'node:crypto'
-import { WEIXIN_CLIENT_VERSION, WEIXIN_LONG_POLL_TIMEOUT_MS, WEIXIN_PROTOCOL_VERSION, WEIXIN_SHORT_TIMEOUT_MS } from './config.ts'
+import {
+  normalizeWeixinBaseUrl,
+  WEIXIN_CLIENT_VERSION, WEIXIN_LONG_POLL_TIMEOUT_MS, WEIXIN_PROTOCOL_VERSION, WEIXIN_SHORT_TIMEOUT_MS,
+} from './config.ts'
 import { WeixinApiError } from './errors.ts'
 
 /**
@@ -37,6 +43,20 @@ export interface WeixinUpdates {
   cursor: string
 }
 
+/** The options one {@link WeixinApi} is built with. */
+export interface WeixinApiOptions {
+  /** iLink base URL (normalized to a trailing slash by the constructor). */
+  baseUrl: string
+  /** bot_token of the binding. */
+  token: string
+  /** `base_info.bot_agent` value. */
+  botAgent: string
+  /** Timeout of an outbound `sendmessage` request (design spec §5.2 `send.requestTimeoutMs`). */
+  sendTimeoutMs?: number
+  /** Retry delays of `sendText` on a `network-error` only (design spec §5.2 `send.networkRetryDelaysMs`). */
+  networkRetryDelaysMs?: readonly number[]
+}
+
 /** Headers every iLink request carries. */
 function commonHeaders(): Record<string, string> {
   return {
@@ -45,7 +65,7 @@ function commonHeaders(): Record<string, string> {
   }
 }
 
-/** Headers of an authenticated request; `X-WECHAT-UIN` is a fresh random value per request (dsh-im 口径）. */
+/** Headers of an authenticated request; `X-WECHAT-UIN` is a fresh random value per request (dsh-im practice). */
 function authenticatedHeaders(token: string): Record<string, string> {
   return {
     ...commonHeaders(),
@@ -61,7 +81,12 @@ function baseInfo(botAgent: string): WeixinBody {
   return { channel_version: WEIXIN_PROTOCOL_VERSION, bot_agent: botAgent }
 }
 
-/** The platform's business code of an answer, or `undefined` when it accepted (`0` / `'0'` count as accepted). */
+/**
+ * The platform's business code of an answer, or `undefined` when it accepted (`0` / `'0'` count as accepted).
+ * @param body - the decoded answer.
+ * @param fields - the fields to inspect (`ret`, `errcode`).
+ * @returns the code as a string, or `undefined`.
+ */
 function rejectedCode(body: WeixinBody, fields: readonly string[]): string | undefined {
   for (const field of fields) {
     const code = body[field]
@@ -70,12 +95,30 @@ function rejectedCode(body: WeixinBody, fields: readonly string[]): string | und
   return undefined
 }
 
-/** The iLink endpoints this stage of the adapter talks to. */
+/**
+ * The platform's own sentence of a rejection (`errmsg` / `message` / `msg`),
+ * kept verbatim in the error face (design spec §5.11).
+ * @param body - the decoded answer.
+ * @returns the sentence, or an empty string.
+ */
+function providerMessageOf(body: WeixinBody): string {
+  for (const field of ['errmsg', 'message', 'msg']) {
+    const value = body[field]
+    if (typeof value === 'string' && value !== '') return value
+  }
+  return ''
+}
+
+/** The iLink endpoints this adapter talks to (media and typing endpoints land with工单 M2). */
 const ENDPOINTS = {
   notifyStart: 'ilink/bot/msg/notifystart',
   notifyStop: 'ilink/bot/msg/notifystop',
   getUpdates: 'ilink/bot/getupdates',
+  sendMessage: 'ilink/bot/sendmessage',
 } as const
+
+/** Default timeout of an outbound `sendmessage` request (design spec §4.1: ordinary requests). */
+const SEND_TIMEOUT_MS = 15_000
 
 /**
  * The iLink request face of one bot: endpoint methods over one injected
@@ -84,36 +127,31 @@ const ENDPOINTS = {
  */
 export class WeixinApi {
   private readonly http: WeixinHttp
-  private readonly options: {
-    /** iLink base URL (trailing slash). */
-    baseUrl: string
-    /** bot_token of the binding. */
-    token: string
-    /** `base_info.bot_agent` value. */
-    botAgent: string
+  private readonly options: Required<Pick<WeixinApiOptions, 'baseUrl' | 'token' | 'botAgent' | 'sendTimeoutMs'>> & {
+    networkRetryDelaysMs: readonly number[]
   }
 
-  constructor(http: WeixinHttp, options: {
-    /** iLink base URL (trailing slash). */
-    baseUrl: string
-    /** bot_token of the binding. */
-    token: string
-    /** `base_info.bot_agent` value. */
-    botAgent: string
-  }) {
+  constructor(http: WeixinHttp, options: WeixinApiOptions) {
     this.http = http
-    this.options = options
+    this.options = {
+      baseUrl: normalizeWeixinBaseUrl(options.baseUrl),
+      token: options.token,
+      botAgent: options.botAgent,
+      sendTimeoutMs: options.sendTimeoutMs ?? SEND_TIMEOUT_MS,
+      networkRetryDelaysMs: options.networkRetryDelaysMs ?? [],
+    }
   }
 
   /**
    * Run one request through the shared pipeline: timeout, headers, JSON
-   * decoding, transport classification and business-code rejection.
+   * decoding, transport classification and business-code rejection. The
+   * platform sentence of a rejection stays in the error message.
    * @param endpoint - the endpoint path relative to the base URL.
    * @param body - the JSON body; absent sends no body.
    * @param timeoutMs - the request timeout (this module's own timer).
    * @param signal - cancellation handed in by the caller.
    * @returns the decoded answer body.
-   * @throws {WeixinApiError} `timeout`, `network-error`, `http-error`, `invalid-response` or `rejected`.
+   * @throws {WeixinApiError} `timeout`, `network-error`, `http-error`, `invalid-response` or `rejected` / `stale-token`.
    * @throws the caller's abort reason when the handed-in signal aborted.
    */
   private async request(endpoint: string, body: WeixinBody | undefined, timeoutMs: number, signal?: AbortSignal): Promise<WeixinBody> {
@@ -135,16 +173,16 @@ export class WeixinApi {
         signal: controller.signal,
       })
       if (!response.ok) {
-        throw new WeixinApiError('http-error', `weixin: ${endpoint} answered HTTP ${response.status}`, { status: response.status })
+        throw new WeixinApiError('http-error', `weixin ${endpoint} answered HTTP ${response.status}`, { status: response.status })
       }
       let parsed: unknown
       try {
         parsed = JSON.parse(await response.text())
       } catch (cause: unknown) {
-        throw new WeixinApiError('invalid-response', `weixin: ${endpoint} answered a non-JSON body`, { cause })
+        throw new WeixinApiError('invalid-response', `weixin ${endpoint} answered a non-JSON body`, { cause })
       }
       if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-        throw new WeixinApiError('invalid-response', `weixin: ${endpoint} answered a non-object body`)
+        throw new WeixinApiError('invalid-response', `weixin ${endpoint} answered a non-object body`)
       }
       return parsed as WeixinBody
     } catch (error: unknown) {
@@ -162,30 +200,49 @@ export class WeixinApi {
   }
 
   /**
+   * The business rejection of one answer, or `undefined` when it accepted.
+   * `-14` is the coded stale credential; every other code keeps the platform
+   * sentence (`weixin <endpoint> answered <code>: <message>`).
+   * @param endpoint - the endpoint the answer came from.
+   * @param body - the decoded answer.
+   * @returns the error to throw, or `undefined`.
+   */
+  private rejectionOf(endpoint: string, body: WeixinBody): WeixinApiError | undefined {
+    const code = rejectedCode(body, ['ret', 'errcode'])
+    if (code === undefined) return undefined
+    const sentence = providerMessageOf(body)
+    const message = sentence === ''
+      ? `weixin ${endpoint} answered ${code}`
+      : `weixin ${endpoint} answered ${code}: ${sentence}`
+    return code === '-14'
+      ? new WeixinApiError('stale-token', message, { providerCode: code })
+      : new WeixinApiError('rejected', message, { providerCode: code })
+  }
+
+  /**
    * `POST ilink/bot/msg/notifystart`: the startup notice. `-14` classifies as `stale-token`.
    * @param signal - cancellation.
    * @throws {WeixinApiError} `stale-token` on `-14`, `rejected` on any other business code.
    */
   async notifyStart(signal?: AbortSignal): Promise<void> {
     const body = await this.request(ENDPOINTS.notifyStart, { base_info: baseInfo(this.options.botAgent) }, WEIXIN_SHORT_TIMEOUT_MS, signal)
-    const code = rejectedCode(body, ['errcode', 'ret'])
-    if (code === undefined) return
-    throw code === '-14'
-      ? new WeixinApiError('stale-token', `weixin: ${ENDPOINTS.notifyStart} answered -14`, { providerCode: code })
-      : new WeixinApiError('rejected', `weixin: ${ENDPOINTS.notifyStart} answered ${code}`, { providerCode: code })
+    const rejection = this.rejectionOf(ENDPOINTS.notifyStart, body)
+    if (rejection !== undefined) throw rejection
   }
 
   /**
    * `POST ilink/bot/msg/notifystop`: the shutdown notice. A failure is the
-   * caller's warning only — the platform resumes delivering without it.
+   * caller's warning only — the platform resumes delivering without it — and
+   * every business rejection (including `-14`) is an ordinary `rejected`, never
+   * the fatal credential error (design spec §5.7).
    * @param signal - cancellation.
    * @throws {WeixinApiError} on any transport or business failure.
    */
   async notifyStop(signal?: AbortSignal): Promise<void> {
     const body = await this.request(ENDPOINTS.notifyStop, { base_info: baseInfo(this.options.botAgent) }, WEIXIN_SHORT_TIMEOUT_MS, signal)
-    const code = rejectedCode(body, ['errcode', 'ret'])
+    const code = rejectedCode(body, ['ret', 'errcode'])
     if (code === undefined) return
-    throw new WeixinApiError('rejected', `weixin: ${ENDPOINTS.notifyStop} answered ${code}`, { providerCode: code })
+    throw new WeixinApiError('rejected', `weixin ${ENDPOINTS.notifyStop} answered ${code}`, { providerCode: code })
   }
 
   /**
@@ -212,15 +269,63 @@ export class WeixinApi {
       }
       throw error
     }
-    const code = rejectedCode(body, ['ret'])
-    if (code !== undefined) {
-      throw code === '-14'
-        ? new WeixinApiError('stale-token', `weixin: ${ENDPOINTS.getUpdates} answered -14`, { providerCode: code })
-        : new WeixinApiError('rejected', `weixin: ${ENDPOINTS.getUpdates} answered ${code}`, { providerCode: code })
-    }
+    const rejection = this.rejectionOf(ENDPOINTS.getUpdates, body)
+    if (rejection !== undefined) throw rejection
     const msgs = Array.isArray(body.msgs)
       ? body.msgs.filter((entry): entry is WeixinBody => typeof entry === 'object' && entry !== null && !Array.isArray(entry))
       : []
     return { msgs, cursor: typeof body.get_updates_buf === 'string' ? body.get_updates_buf : cursor }
+  }
+
+  /**
+   * `POST ilink/bot/sendmessage`: one text message. Only a `network-error` is
+   * retried (no HTTP response arrived at all); `timeout`, `http-error` and
+   * business rejections may already have delivered the message. Every attempt
+   * carries the same `clientId` — iLink does not deduplicate by it, so the
+   * caller accepts that a request which reached the service just before the
+   * connection died can arrive twice (README documents the residual risk).
+   * @param options - the recipient, the text, the reply-context token and the client id.
+   * @param signal - cancellation.
+   * @returns the decoded answer body.
+   * @throws {WeixinApiError} after the retries of a `network-error` are exhausted, or immediately otherwise.
+   */
+  async sendText(options: { toUserId: string; text: string; contextToken?: string; clientId: string }, signal?: AbortSignal): Promise<WeixinBody> {
+    const build = (): { endpoint: string; body: WeixinBody } => ({
+      endpoint: ENDPOINTS.sendMessage,
+      body: {
+        msg: {
+          from_user_id: '',
+          to_user_id: options.toUserId,
+          client_id: options.clientId,
+          message_type: 2,
+          message_state: 2,
+          item_list: [{ type: 1, text_item: { text: options.text } }],
+          ...(options.contextToken === undefined ? {} : { context_token: options.contextToken }),
+        },
+        base_info: baseInfo(this.options.botAgent),
+      },
+    })
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        const { endpoint, body } = build()
+        return await this.request(endpoint, body, this.options.sendTimeoutMs, signal)
+      } catch (error: unknown) {
+        const delayMs = this.options.networkRetryDelaysMs[attempt]
+        if (delayMs === undefined || signal?.aborted
+          || !(error instanceof WeixinApiError && error.code === 'network-error')) throw error
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(() => {
+            signal?.removeEventListener('abort', onAbort)
+            resolve()
+          }, delayMs)
+          const onAbort = (): void => {
+            clearTimeout(timer)
+            reject(signal?.reason ?? new DOMException("weixin: the send retry was aborted", "AbortError"))
+          }
+          if (signal?.aborted) return onAbort()
+          signal?.addEventListener('abort', onAbort, { once: true })
+        })
+      }
+    }
   }
 }

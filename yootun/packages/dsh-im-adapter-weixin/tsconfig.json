@@ -9,6 +9,9 @@
   ],
   "references": [
     {
+      "path": "../../../packages/util/home-paths"
+    },
+    {
       "path": "../../../vendor/cordis"
     },
     {
@@ -22,6 +25,9 @@
     },
     {
       "path": "../../../vendor/im/element"
+    },
+    {
+      "path": "../../packages/dsh-workbench-host-kit"
     }
   ]
 }

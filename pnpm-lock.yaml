@@ -22951,9 +22951,15 @@ importers:
 
   yootun/packages/dsh-im-adapter-weixin:
     dependencies:
+      '@deepseek-ai/dsh-home-paths':
+        specifier: workspace:~
+        version: link:../../../packages/util/home-paths
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
+      '@yootun/dsh-workbench-host-kit':
+        specifier: workspace:*
+        version: link:../dsh-workbench-host-kit
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
