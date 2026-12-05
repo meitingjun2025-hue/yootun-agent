@@ -130,6 +130,9 @@ export class FakeWeixinPlatform {
   /** The `getuploadurl` body of the most recent address request (the CDN upload verifies against it). */
   private lastUploadAddress: Record<string, unknown> | undefined = undefined
 
+  /** The address answer the next `getuploadurl` gets; tests override it to exercise the trust rules. */
+  uploadAnswer: Record<string, unknown> = { ret: 0, upload_full_url: 'https://novac2c.cdn.weixin.qq.com/c2c/upload' }
+
   /** The download parameters the fake signed, with the ciphertext each maps to. */
   private readonly downloads = new Map<string, Uint8Array>()
 
@@ -270,7 +273,7 @@ export class FakeWeixinPlatform {
       }
       case '/ilink/bot/getuploadurl': {
         this.lastUploadAddress = body ?? undefined
-        return this.json({ ret: 0, upload_full_url: 'https://novac2c.cdn.weixin.qq.com/c2c/upload' })
+        return this.json(this.uploadAnswer)
       }
       case '/ilink/bot/getconfig':
         return this.json({ ret: 0, typing_ticket: `ticket-${this.requests.filter(request => request.path === '/ilink/bot/getconfig').length}` })

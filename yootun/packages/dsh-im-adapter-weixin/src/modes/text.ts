@@ -168,8 +168,8 @@ export function createWeixinTextMode(): Mode<WeixinTextTypes> {
     .register('s', (el, ctx) => inlineOf(inlineText(ctx, el)))
     .register('u', (el, ctx) => inlineOf(inlineText(ctx, el)))
     .register('code', (el, ctx) => inlineOf(inlineText(ctx, el)))
-    // pre：代码原文，不带围栏与语言标注。
-    .register('pre', (el, ctx) => blockOf(ctx.text(el.children)))
+    // pre：代码原文，不带围栏与语言标注（lang 变体只是提示，纯文本忽略）。
+    .register('pre', (el, ctx) => blockOf(ctx.text(el.children)), { variants: ['lang'] })
     .register('a', (el, ctx) => {
       const href = el.attrs.href?.trim()
       const label = inlineText(ctx, el)
@@ -222,7 +222,7 @@ export function createWeixinTextMode(): Mode<WeixinTextTypes> {
       return inlineOf(`@${typeof name === 'string' && name !== '' ? name : String(id ?? '')}`)
     }, { variants: ['user', 'all', 'here', 'role'] })
     // 媒体部件（设计规格 5.10）：各自独立成 draft；视频 / 音频以文件上传发送。
-    .register('img', (el, ctx) => resourceNode(ctx, 'image', el.attrs))
+    .register('img', (el, ctx) => resourceNode(ctx, 'image', el.attrs), { variants: ['inline'] })
     .register('file', (el, ctx) => resourceNode(ctx, 'file', el.attrs))
     .register('video', (el, ctx) => resourceNode(ctx, 'video', el.attrs))
     .register('audio', (el, ctx) => resourceNode(ctx, 'audio', el.attrs))

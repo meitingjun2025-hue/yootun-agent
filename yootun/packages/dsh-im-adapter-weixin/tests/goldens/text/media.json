@@ -1,0 +1,17 @@
+[
+  {
+    "kind": "text",
+    "text": "附件如下"
+  },
+  {
+    "kind": "image",
+    "media": "dryrun:image:https://example.com/pic.png",
+    "midSize": 0
+  },
+  {
+    "kind": "file",
+    "media": "dryrun:file:https://example.com/a.pdf",
+    "name": "file",
+    "size": 0
+  }
+]

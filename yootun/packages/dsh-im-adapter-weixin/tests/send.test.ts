@@ -1,12 +1,16 @@
 /**
- * send 用例（设计规格 5.7 / 5.11）：文本 payload 落到 sendmessage（`to_user_id`
+ * send 用例（设计规格 5.7 / 5.11 / 4.4）：文本 payload 落到 sendmessage（`to_user_id`
  * / `client_id` / `item_list`）；`contextToken` 取 referrer（`v === 1` 且
- * `kind === 'message'`）、回退运行态文件、两者皆无不携带；非 direct 聊天拒绝；
- * 图片 / 文件 payload 在本工单拒绝（M2 落地）；`network-error` 按间隔重试且
- * `clientId` 不变、重试耗尽抛出；`timeout` 不重试；发送前后输入状态挂点被调
- * 用。`SendGate` 单元（注入时钟，确定性）：按用户串行、分钟桶第 N 次排队、预
- * 计等待超 `queueTimeoutMs` 拒 rate-limit、`maxQueued` 超限拒绝、空闲 gate 回
- * 收。运行：`pnpm --filter @yootun/cordis-plugin-im-adapter-weixin test`。
+ * `kind === 'message'`）、回退运行态文件、两者皆无不携带；非 direct 聊天与畸
+ * 形媒体 payload 拒绝；图片 / 文件 payload 的请求体（`item_list` 的 `type: 2`
+ * `image_item.media` 三字段与 `mid_size`、`type: 4` `file_item` 的 `file_name`
+ * 与 `len`）；文本 `network-error` 按间隔重试且 `clientId` 不变、重试耗尽抛
+ * 出、`timeout` 不重试；媒体最终发送步骤不重试且不确定结果以
+ * `published: 'unknown'` 报告；HTTP 200 + 业务码在真实发送路径被识别
+ * （`-2` → permission、`-14` → fatal）；发送前后输入状态挂点被调用。`SendGate`
+ * 单元（注入时钟，确定性）：按用户串行、分钟桶第 N 次排队、预计等待超
+ * `queueTimeoutMs` 拒 rate-limit、`maxQueued` 超限拒绝、空闲 gate 回收。运行：
+ * `pnpm --filter @yootun/cordis-plugin-im-adapter-weixin test`。
  */
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -126,22 +130,150 @@ test('the context token falls back to the runtime state and is omitted when neit
   }
 })
 
-test('a non-direct chat and a media payload are refused without touching the platform', async () => {
+test('a non-direct chat and a malformed media payload are refused without touching the platform', async () => {
   const booted = await boot()
   try {
     await assert.rejects(
       booted.bot.sendPayload({ kind: 'text', text: 'x' }, { chat: { id: 'group:g1', type: 'group' } }, sendContext()),
       (error: unknown): boolean => PlatformError.is(error) && error.kind === 'invalid',
     )
+    // media JSON 缺密钥对的图片 payload 无法成形,拒绝且不触网。
     await assert.rejects(
       booted.bot.sendPayload({ kind: 'image', media: '{}', midSize: 1 }, targetOf('user_u1'), sendContext()),
       (error: unknown): boolean => PlatformError.is(error) && error.kind === 'invalid',
     )
     await assert.rejects(
-      booted.bot.sendPayload({ kind: 'file', media: '{}', name: 'a', size: 1 }, targetOf('user_u1'), sendContext()),
+      booted.bot.sendPayload({ kind: 'file', media: 'not-json', name: 'a', size: 1 }, targetOf('user_u1'), sendContext()),
       (error: unknown): boolean => PlatformError.is(error) && error.kind === 'invalid',
     )
     assert.equal(booted.platform.requests.filter(request => request.path === '/ilink/bot/sendmessage').length, 0)
+  } finally {
+    await shutdown(booted)
+  }
+})
+
+test('an image payload sends the media object from the upload with mid_size', async () => {
+  const booted = await boot()
+  try {
+    // 媒体对象形态与三步上传产出一致(encryptQueryParam + 32 位 hex 的 aesKey)。
+    const media = JSON.stringify({ encryptQueryParam: 'param-out', aesKey: 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6' })
+    const part = await booted.bot.sendPayload({ kind: 'image', media, midSize: 4112 }, targetOf('user_u1'), sendContext())
+    assert.equal(part.kind, 'image')
+    const send = booted.platform.sends[0]
+    assert.ok(send !== undefined)
+    assert.deepEqual(send.itemList, [{
+      type: 2,
+      image_item: {
+        media: { encrypt_query_param: 'param-out', aes_key: 'obLD1OX2p7jJ0OHyo7TF1g==', encrypt_type: 1 },
+        mid_size: 4112,
+      },
+    }])
+    assert.equal(send.contextToken, undefined)
+    // 回执 referrer 带回发送身份。
+    assert.equal((part.referrer as WeixinReferrer).messageId, part.id)
+  } finally {
+    await shutdown(booted)
+  }
+})
+
+test('a file payload sends file_name and the raw byte count as len', async () => {
+  const booted = await boot()
+  try {
+    const media = JSON.stringify({ encryptQueryParam: 'param-file', aesKey: 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6' })
+    const part = await booted.bot.sendPayload({ kind: 'file', media, name: 'clip.mp4', size: 98_304 }, targetOf('user_u1'), sendContext())
+    assert.equal(part.kind, 'file')
+    const send = booted.platform.sends[0]
+    assert.ok(send !== undefined)
+    assert.deepEqual(send.itemList, [{
+      type: 4,
+      file_item: {
+        media: { encrypt_query_param: 'param-file', aes_key: 'obLD1OX2p7jJ0OHyo7TF1g==', encrypt_type: 1 },
+        file_name: 'clip.mp4',
+        len: '98304',
+      },
+    }])
+  } finally {
+    await shutdown(booted)
+  }
+})
+
+test('a media send carries the referrer context token through the gate', async () => {
+  const booted = await boot()
+  try {
+    const state = await booted.bot.ensureState()
+    state.rememberContextToken('user_u1', 'ctx-media', '30', 3000)
+    const media = JSON.stringify({ encryptQueryParam: 'p', aesKey: 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6' })
+    await booted.bot.sendPayload({ kind: 'file', media, name: 'a.pdf', size: 8 }, targetOf('user_u1'), sendContext())
+    assert.equal(booted.platform.sends[0]?.contextToken, 'ctx-media')
+  } finally {
+    await shutdown(booted)
+  }
+})
+
+test('the final media send step never retries and reports uncertain outcomes', async () => {
+  const booted = await boot()
+  try {
+    const media = JSON.stringify({ encryptQueryParam: 'p', aesKey: 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6' })
+    const payload = { kind: 'image' as const, media, midSize: 16 }
+    // network-error:文本可重试,媒体的最终一步一次发出。
+    booted.platform.failNext({ endpoint: 'sendmessage', kind: 'network-error' })
+    await assert.rejects(
+      booted.bot.sendPayload(payload, targetOf('user_u1'), sendContext()),
+      (error: unknown): boolean => error instanceof WeixinApiError && error.code === 'network-error',
+    )
+    assert.equal(booted.platform.requests.filter(request => request.path === '/ilink/bot/sendmessage').length, 1)
+    // 不确定的结果经 classify 报告:published 'unknown'(artifact-delivery-uncertain 口径)。
+    const networkClassified = booted.bot.classify(new WeixinApiError('network-error', 'weixin ilink/bot/sendmessage request failed'))
+    assert.equal(networkClassified.kind, 'retryable')
+    assert.equal(networkClassified.published, 'unknown')
+    // timeout 同样不确定:一次请求、published 'unknown'。
+    booted.platform.failNext({ endpoint: 'sendmessage', kind: 'timeout' })
+    await assert.rejects(
+      booted.bot.sendPayload(payload, targetOf('user_u1'), sendContext()),
+      (error: unknown): boolean => error instanceof WeixinApiError && error.code === 'timeout',
+    )
+    assert.equal(booted.platform.requests.filter(request => request.path === '/ilink/bot/sendmessage').length, 2)
+    const timeoutClassified = booted.bot.classify(new WeixinApiError('timeout', 'weixin ilink/bot/sendmessage timed out after 5000 ms'))
+    assert.equal(timeoutClassified.published, 'unknown')
+    // 5xx 发生在发送步骤:同样不重试、结果不确定。
+    booted.platform.failNext({ endpoint: 'sendmessage', kind: 'http', status: 502 })
+    await assert.rejects(
+      booted.bot.sendPayload(payload, targetOf('user_u1'), sendContext()),
+      (error: unknown): boolean => error instanceof WeixinApiError && error.code === 'http-error' && error.status === 502,
+    )
+    assert.equal(booted.platform.requests.filter(request => request.path === '/ilink/bot/sendmessage').length, 3)
+    const serverClassified = booted.bot.classify(new WeixinApiError('http-error', 'weixin ilink/bot/sendmessage answered HTTP 502', { status: 502 }))
+    assert.equal(serverClassified.kind, 'retryable')
+    assert.equal(serverClassified.published, 'unknown')
+  } finally {
+    await shutdown(booted)
+  }
+})
+
+test('a media send refused on the real path classifies the business code', async () => {
+  const booted = await boot()
+  try {
+    const media = JSON.stringify({ encryptQueryParam: 'p', aesKey: 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6' })
+    // HTTP 200 + ret -2(额度用尽的典型形态)在真实发送路径被识别,消息不计为送达。
+    booted.platform.failNext({ endpoint: 'sendmessage', kind: 'business', code: -2, message: 'prepare failed' })
+    let refused: unknown
+    try {
+      await booted.bot.sendPayload({ kind: 'file', media, name: 'a.pdf', size: 8 }, targetOf('user_u1'), sendContext())
+    } catch (error: unknown) {
+      refused = error
+    }
+    assert.ok(refused !== undefined, 'the media send was refused')
+    const classified = booted.bot.classify(refused)
+    assert.equal(classified.kind, 'permission')
+    assert.equal(classified.published, 'no')
+    assert.match(classified.message, /weixin ilink\/bot\/sendmessage answered -2: prepare failed/u)
+    // 发送成功但回复业务码 -14:固定 fatal 文案。
+    booted.platform.failNext({ endpoint: 'sendmessage', kind: 'business', code: -14, field: 'errcode' })
+    await assert.rejects(
+      booted.bot.sendPayload({ kind: 'file', media, name: 'a.pdf', size: 8 }, targetOf('user_u1'), sendContext()),
+      (error: unknown): boolean => error instanceof WeixinApiError,
+    )
+    assert.equal(booted.platform.requests.filter(request => request.path === '/ilink/bot/sendmessage').length, 2)
   } finally {
     await shutdown(booted)
   }

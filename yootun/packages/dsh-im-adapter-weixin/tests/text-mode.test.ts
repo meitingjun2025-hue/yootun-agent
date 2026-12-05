@@ -1,11 +1,12 @@
 /**
- * text 模式用例（设计规格 5.10）：元素规则表逐行（text / br / p / b / i / s /
- * u / code / pre / a / h1–h6 / ul / ol / li / blockquote / hr / table / 交互元
- * 素 / at / 未注册元素）、`assemble` 分段（换行处切、切点早于上限 60% 硬切、
- * 代理对不拆开、`limit.message.parts` 截断并产生降级报告、空块丢弃、整条无可
- * 发送内容时一个 `[空消息]` draft）、`limits` 与 `check`。语料 goldens 住
- * `tests/goldens/text/*.json`（`IM_GOLDENS=update` 重录）。`img` / `file` /
- * `video` / `audio` 部件随工单 M2 注册。运行：
+ * text 模式用例（设计规格 5.10 / 4.7）：元素规则表逐行（text / br / p / b / i /
+ * s / u / code / pre / a / h1–h6 / ul / ol / li / blockquote / hr / table / 交
+ * 互元素 / at / 未注册元素 / img / file / video / audio）、`assemble` 分段（换
+ * 行处切、切点早于上限 60% 硬切、代理对不拆开、`limit.message.parts` 截断并
+ * 产生降级报告、空块丢弃、整条无可发送内容时一个 `[空消息]` draft）、媒体部件
+ * 独立成 draft 且与文本分段共同占用条数预算、`serialize` 的媒体 payload、
+ * `limits` 与 `check`。语料 goldens 住 `tests/goldens/text/*.json`
+ * （`IM_GOLDENS=update` 重录）。运行：
  * `pnpm --filter @yootun/cordis-plugin-im-adapter-weixin test`。
  */
 import assert from 'node:assert/strict'
@@ -159,6 +160,49 @@ test('empty blocks are dropped and a message with nothing sendable renders one [
   assert.deepEqual(texts(mixed.payloads), ['正文'])
 })
 
+test('media parts become their own drafts and the text around them splits into its own blocks', async () => {
+  const bot = await mount()
+  // 图片是独立 draft,前后文本各自成块。
+  const withImage = await bot.render(target, h('message', h('p', '看这张图'), h('img', { src: 'https://example.com/pic.png' }), h('p', '第二段')))
+  assert.deepEqual(withImage.payloads.map(payload => (payload as { kind: string }).kind), ['text', 'image', 'text'])
+  assert.deepEqual(withImage.payloads.map(payload => (payload as { kind: string; text?: string }).text), ['看这张图', undefined, '第二段'])
+  // file / video / audio 都是 file draft;video 以文件发送(设计规格 1.3)。
+  const media = await bot.render(target, h('message',
+    h('file', { src: 'https://example.com/a.pdf', name: 'a.pdf' }),
+    h('video', { src: 'https://example.com/clip.mp4', name: 'clip.mp4' }),
+    h('audio', { src: 'https://example.com/voice.opus', name: 'voice.opus' })))
+  assert.deepEqual(media.payloads.map(payload => (payload as { kind: string }).kind), ['file', 'file', 'file'])
+  const kinds = media.payloads.map(payload => (payload as { media?: string }).media)
+  assert.ok(kinds.every(key => key !== undefined && key !== ''), 'every media draft resolved a key')
+  // 行内图片把段落断开:文本落为独立块,图片部件在中间。
+  const inline = await bot.render(target, h('message', h('p', '前', h('img', { src: 'https://example.com/i.png' }), '后')))
+  assert.deepEqual(inline.payloads.map(payload => (payload as { kind: string }).kind), ['text', 'image', 'text'])
+  assert.deepEqual(inline.payloads.map(payload => (payload as { kind: string; text?: string }).text), ['前', undefined, '后'])
+  // 连续文本仍合并为一个 draft(块间空行),只有超长或媒体才分。
+  const merged = await bot.render(target, h('message', h('p', '甲'), h('p', '乙')))
+  assert.deepEqual(texts(merged.payloads), ['甲\n\n乙'])
+})
+
+test('media drafts and text segments share the message-parts budget', async () => {
+  const bot = await mount()
+  // 连续超限段落(6604 字分 4 条)+ 5 个媒体 = 9 条 > 8:截断为 8 并报告,
+  // 顺序保持(文本段在前,媒体殿后,超出的媒体被截)。
+  const paragraphs = [h('p', '0'.repeat(2200)), h('p', '1'.repeat(2200)), h('p', '2'.repeat(2200))]
+  const media = [
+    h('img', { src: 'https://example.com/1.png' }),
+    h('file', { src: 'https://example.com/2.pdf', name: '2.pdf' }),
+    h('video', { src: 'https://example.com/3.mp4', name: '3.mp4' }),
+    h('audio', { src: 'https://example.com/4.opus', name: '4.opus' }),
+    h('img', { src: 'https://example.com/5.png' }),
+  ]
+  const { payloads, report } = await bot.render(target, h('message', ...paragraphs, ...media))
+  assert.equal(payloads.length, 8, 'truncated to the shared budget of 8')
+  assert.ok(report.dropped.some(entry => entry.reason.includes('实际条数超出平台上限')), JSON.stringify(report.dropped))
+  const kinds = payloads.map(payload => (payload as { kind: string }).kind)
+  assert.deepEqual(kinds.slice(0, 4), ['text', 'text', 'text', 'text'], 'the text segments keep their order')
+  assert.deepEqual(kinds.slice(4), ['image', 'file', 'file', 'file'], 'the media drafts fill the budget the text left')
+})
+
 test('the corpus records payload goldens', async () => {
   const bot = await mount()
   const cases: [string, ReturnType<typeof h>][] = [
@@ -170,6 +214,8 @@ test('the corpus records payload goldens', async () => {
     ['link', h('message', h('a', { href: 'https://example.com/x' }, '文档'))],
     ['split', h('message', h('p', `${'a'.repeat(600)}\n${'a'.repeat(600)}\n${'a'.repeat(600)}`))],
     ['empty', h('message', h('p', '  '))],
+    // 媒体案:dry-run 键是确定的(dryrun:<kind>:<src>),payload 形态完整。
+    ['media', h('message', h('p', '附件如下'), h('img', { src: 'https://example.com/pic.png' }), h('file', { src: 'https://example.com/a.pdf', name: 'a.pdf' }))],
   ]
   for (const [name, content] of cases) {
     const { payloads } = await bot.render(target, content)
