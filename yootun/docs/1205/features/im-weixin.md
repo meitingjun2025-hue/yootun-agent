@@ -49,16 +49,16 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增与改动的是 yoot
 |---|---|---|---|---|
 | tools.dofe.ai | `src/tools_dofe/mcp/domains/yootun/…`、`docs/1116/yootun-mcp.md` | 不改 | 否 | 本单不新增、不修改任何 MCP 工具 |
 | docker-helm.dofe.ai | `runtime/mcp-gateway/route-registry.yml`、`nginx/`、`docker-compose.yml` | 不改 | 否 | 无新路由、队列、env、URL 前缀；微信连接由桌面端进程直接发起 |
-| yootun-agent | `yootun/packages/dsh-im-adapter-weixin/`（新增包） | 新增 | 是 | 微信适配器 |
-| yootun-agent | `yootun/plugins/dsh-im-weixin-setup/`（新增包） | 新增 | 是 | 扫码接入 |
-| yootun-agent | `yootun/plugins/dsh-im-output-text/`（新增包） | 新增 | 是 | 文本渲染器 |
-| yootun-agent | `yootun/packages/dsh-im-kit/src/{keys,status}.ts` | 改 | 是 | 键方案与目录投影类型 |
-| yootun-agent | `yootun/plugins/dsh-im-router/src/index.ts` | 改 | 是 | 规则级审批策略 |
-| yootun-agent | `yootun/plugins/dsh-im-bots/src/{catalog,registry,routes,index}.ts` | 改 | 是 | 目录条目、记录字段、upsert、服务方法、规则投影 |
-| yootun-agent | `yootun/plugins/dsh-client-ui-im/src/client/{platform-art,locales,routes,status,section,index}.tsx` / `.ts` | 改 | 是 | 微信入口、客户名称、配对码、按平台取词 |
-| yootun-agent | `yootun/plugins/dsh-im-reactions/src/index.ts` | 改 | 是 | 输入状态能力探测 |
-| yootun-agent | `yootun/packages/dsh-bundle-yootun/{package.json,cordis.patch.yml}` | 改 | 是 | 组合接线 |
-| yootun-agent | `yootun/packages/dsh-im-adapter-wecom/tests/platform-neutral.test.ts` | 改 | 是 | 扫描正则与目录加入 `weixin` 与新业务插件 |
+| yootun-agent | `yootun/packages/dsh-im-adapter-weixin/`（新增包） | 新增 | 是 | 微信适配器。M0 已落地：`package.json` / `tsconfig.json` / `tsdown.config.ts`、`src/{index,config,errors,api,decode,poll,bot,modes/text,modes/index}.ts`、`tests/smoke.test.ts`、`tests/{config,decode,text-mode,errors,send,poll-lifecycle,poll-intake,state}.test.ts`（skip M1）、`tests/{prepare,typing,conformance}.test.ts`（skip M2）、`tests/support/{fake-weixin-platform,weixin-crypto}.ts`、README 三件套 |
+| yootun-agent | `yootun/plugins/dsh-im-weixin-setup/`（新增包） | 新增 | 是 | 扫码接入。M0 已落地：三件套、`src/index.ts`（name / inject / Config schema / 最小 apply）、`tests/smoke.test.ts`、README 三件套；协议 / 状态机 / 路由 / 落盘随 M3 |
+| yootun-agent | `yootun/plugins/dsh-im-output-text/`（新增包） | 新增 | 是 | 文本渲染器。M0 已落地：三件套、`src/index.ts`（name / inject / Config schema / 最小 apply）、`tests/smoke.test.ts`、README 三件套；渲染器本体随 M3 |
+| yootun-agent | `yootun/packages/dsh-im-kit/src/{keys,status,index}.ts`、`tests/{keys,smoke}.test.ts` | 改 | 是 | 键方案（`weixinKeyScheme`）与目录投影类型（`ImPlatformSetup` / `setup?` / `manual` / `endpoint?`），M0 已落地 |
+| yootun-agent | `yootun/plugins/dsh-im-router/src/index.ts`、`tests/router.test.ts` | 改 | 是 | 规则级审批策略（`RouterRule.approval` 与 schema 默认 `inherit`、`agent/created` 按规则钉定），M0 已落地 |
+| yootun-agent | `yootun/plugins/dsh-im-bots/{package.json,tsconfig.json}`、`src/{catalog,registry,routes,index}.ts`、`tests/{bots,registry}.test.ts` | 改 | 是 | 目录条目 `rule` / `setup` / `manual` 与投影、微信条目、记录 `endpoint` / `ownerId`、upsert 校验与缺省保留、`workspaceDir()` / `list()`、状态行 `endpoint`、规则投影改读目录，M0 已落地 |
+| yootun-agent | `yootun/plugins/dsh-client-ui-im/src/client/{platform-art,locales,routes,status,section,index}.tsx` / `.ts` | 改 | 是 | 微信入口、客户名称、配对码、按平台取词（工单 M3，未动工） |
+| yootun-agent | `yootun/plugins/dsh-im-reactions/src/index.ts` | 改 | 是 | 输入状态能力探测（工单 M3，未动工） |
+| yootun-agent | `yootun/packages/dsh-bundle-yootun/{package.json,cordis.patch.yml}`、仓库根 `pnpm-lock.yaml` | 改 | 是 | 组合接线（`dependencies` 三包与 patch 两行）及 lockfile 同步，M0 已落地 |
+| yootun-agent | `yootun/packages/dsh-im-adapter-wecom/tests/platform-neutral.test.ts` | 改 | 是 | 扫描正则与目录加入 `weixin` 与 `plugins/dsh-im-output-text`，M0 已落地 |
 | yootun-agent | `yootun/packages/dsh-im-approval`、`yootun/plugins/dsh-im-feishu-setup`、`yootun/plugins/dsh-im-output-card` | 不改 | 否 | 审批卡桥接只服务有按钮卡的平台；飞书 setup 路径与行为不变；卡片渲染器仍供飞书、企微使用 |
 | yootun-agent | `yootun/docs/upstream-sync.md` | 改 | 是 | IM 附录增加微信协议跟随一节，适用范围声明改为三平台（工单 M4） |
 | yootun-agent | `yootun/OVERVIEW.md`、`yootun/docs/cross-repo-sync.md` | 改 | 是 | 日期目录清单登记 `1205`（随本次建单登记，已改） |
@@ -69,7 +69,7 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增与改动的是 yoot
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文、设计规格、工单、UI demo） | 2026-12-05 | `main` | 复审通过后提交并推送；UI demo 资产只含 PNG |
-| M0 脚手架与门禁基线 | | `feat/yootun-im-weixin` | |
+| M0 脚手架与门禁基线 | 2026-12-05 | `feat/yootun-im-weixin` | 实施完成，待验收 |
 | M1 适配器最小闭环 | | `feat/yootun-im-weixin` | |
 | M2 媒体与输入状态 | | `feat/yootun-im-weixin` | |
 | M3 扫码接入与设置页 | | `feat/yootun-im-weixin` | |

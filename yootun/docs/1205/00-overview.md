@@ -14,7 +14,7 @@
 
 | 实施单 | 一句话 | 状态 |
 |---|---|---|
-| [im-weixin.md](features/im-weixin.md) | 微信 ClawBot 通用接入：新写微信适配器（长轮询、媒体加解密、输入状态、纯文本模式、运行态文件）、扫码接入插件（客户名称、配对码、独立工作目录、落盘）与文本渲染器；既有包增量（目录条目的规则 / 扫码声明、记录 `endpoint` / `ownerId`、规则级审批策略、设置页微信入口）；配套 [设计规格](features/im-weixin-design.md)、[阶段工单 M0–M4](features/im-weixin-work-orders.md) 与 [UI demo](features/assets/im-weixin/ui-demo-light.png) | 复审通过，开发中（2026-12-05）；分支 `feat/yootun-im-weixin`；M0–M4 按阶段推进，代码只提交不推送 |
+| [im-weixin.md](features/im-weixin.md) | 微信 ClawBot 通用接入：新写微信适配器（长轮询、媒体加解密、输入状态、纯文本模式、运行态文件）、扫码接入插件（客户名称、配对码、独立工作目录、落盘）与文本渲染器；既有包增量（目录条目的规则 / 扫码声明、记录 `endpoint` / `ownerId`、规则级审批策略、设置页微信入口）；配套 [设计规格](features/im-weixin-design.md)、[阶段工单 M0–M4](features/im-weixin-work-orders.md) 与 [UI demo](features/assets/im-weixin/ui-demo-light.png) | 复审通过，开发中（2026-12-05）；分支 `feat/yootun-im-weixin`；M0 实施完成，待验收（M1–M4 按阶段推进，代码只提交不推送） |
 
 ## 跨单约束（用户 2026-12-05 定案）
 
