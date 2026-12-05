@@ -208,7 +208,7 @@ export const Config = z.object({
     allowFrom: z.array(z.string()).default([]).description('额外接纳的发送者 id。'),
   }).description('准入设置'),
   poll: z.object({
-    requestTimeoutMs: z.natural().min(1).role('ms').default(35_000).description('消息同步长轮询的单次超时。'),
+    requestTimeoutMs: z.natural().min(1).role('ms').default(WEIXIN_LONG_POLL_TIMEOUT_MS).description('消息同步长轮询的单次超时。'),
     startRetryDelaysMs: z.array(z.natural().min(0)).default([250, 1000, 3000]).description('启动通知可重试错误的重试间隔。'),
     failureBackoffBaseMs: z.natural().min(1).role('ms').default(2000).description('循环内失败退避的基数；第 n 次失败等待 base × 2^(n-1)。'),
     failureBackoffMaxMs: z.natural().min(1).role('ms').default(300_000).description('循环内失败退避上限。'),

@@ -15,7 +15,7 @@
 import { randomBytes } from 'node:crypto'
 import {
   normalizeWeixinBaseUrl,
-  WEIXIN_CLIENT_VERSION, WEIXIN_PROTOCOL_VERSION, WEIXIN_SHORT_TIMEOUT_MS,
+  WEIXIN_CLIENT_VERSION, WEIXIN_LONG_POLL_TIMEOUT_MS, WEIXIN_PROTOCOL_VERSION, WEIXIN_SHORT_TIMEOUT_MS,
 } from './config.ts'
 import { WeixinApiError } from './errors.ts'
 
@@ -121,9 +121,6 @@ const ENDPOINTS = {
   sendMessage: 'ilink/bot/sendmessage',
 } as const
 
-/** Default timeout of one `getupdates` long poll (design spec §4.1). */
-const POLL_TIMEOUT_MS = 35_000
-
 /** Default timeout of an outbound `sendmessage` request (design spec §4.1: ordinary requests). */
 const SEND_TIMEOUT_MS = 15_000
 
@@ -144,7 +141,7 @@ export class WeixinApi {
       baseUrl: normalizeWeixinBaseUrl(options.baseUrl),
       token: options.token,
       botAgent: options.botAgent,
-      pollTimeoutMs: options.pollTimeoutMs ?? POLL_TIMEOUT_MS,
+      pollTimeoutMs: options.pollTimeoutMs ?? WEIXIN_LONG_POLL_TIMEOUT_MS,
       sendTimeoutMs: options.sendTimeoutMs ?? SEND_TIMEOUT_MS,
       networkRetryDelaysMs: options.networkRetryDelaysMs ?? [],
     }
