@@ -31,7 +31,9 @@ import { h, Status, type Element } from '@deepseek-ai/cordis-plugin-im-core'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ImMessageKey } from '@deepseek-ai/dsh-im'
 import { WecomBot } from '@yootun/cordis-plugin-im-adapter-wecom'
+import { WeixinBot } from '@yootun/cordis-plugin-im-adapter-weixin'
 import { FakeWecomPlatform } from '../../dsh-im-adapter-wecom/tests/support/fake-wecom-platform.ts'
+import { FakeWeixinPlatform } from '../../dsh-im-adapter-weixin/tests/support/fake-weixin-platform.ts'
 import { bootComposition, waitFor, ReactingFakeAdapter, SEND_FILE_PATH, type Composition, type SetupHandles } from './support/boot-composition.ts'
 
 test('a group mention routes into a per-chat conversation session with a streamed card', async () => {
@@ -370,6 +372,102 @@ test('a wecom single-chat image decrypts into the delivery pipeline', { timeout:
     // dispose 才不会把在途帧变成未处理的回执超时。
     await waitFor(() => wecomStreamFrames(wecom.platform).some(frame => frame.reqId === 'evt-wecom-img' && frame.stream.finish === true), 15_000)
     assert.ok(wecomStreamFrames(wecom.platform).every(frame => frame.reqId === 'evt-wecom-img'))
+  } finally {
+    await composition.close()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// 微信组合（微信接入工单 M1）：注册表写入一条微信记录 → 动态挂载真实
+// WeixinBot → 假平台推一条文本 → 路由进托管会话（mock 模型）→ 测试内最小脚本
+// 渲染器（id yootun-text，只在轮次终态发送文本，工单 M3 才有产品渲染器）经宿
+// 主输出登记处把回复以微信文本模式发回假平台。
+
+/** The weixin bot identity the seeded registry record carries. */
+const WEIXIN_BOT_ID = 'ilink_bot_wx'
+/** The binding user (the admission owner) of the weixin scenario. */
+const WEIXIN_OWNER_ID = 'user_wx_owner'
+/** The credential reference of the weixin record. */
+const WEIXIN_CREDENTIAL = 'YOOTUN_IM_SECRET_WEIXIN_000000000000'
+
+/**
+ * Boot the composition with a weixin registry record mounted on the fake iLink
+ * platform. The dynamic mount is an async effect chain that finishes after the
+ * boot resolves, so the caller waits for the bot through `ctx.bots`; the fake
+ * platform is returned directly (the `weixin` face of a composition only
+ * appears once the adapter mounted).
+ */
+async function bootWeixin(): Promise<Composition & { weixinPlatform: FakeWeixinPlatform }> {
+  const platform = new FakeWeixinPlatform()
+  const composition = await bootComposition(undefined, {
+    weixin: {
+      platform,
+      botId: WEIXIN_BOT_ID,
+      credential: WEIXIN_CREDENTIAL,
+      secret: 'wx-secret-1',
+      ownerId: WEIXIN_OWNER_ID,
+    },
+    sourceId: 'yootun-all',
+  })
+  return Object.assign(composition, { weixinPlatform: platform })
+}
+
+test('a weixin registry record mounts the real adapter and routes a text message end to end', { timeout: 30_000 }, async () => {
+  const composition = await bootWeixin()
+  const { ctx, model, weixinPlatform } = composition
+  try {
+    // 注册表里的微信 bot 被动态挂载（boot 完成后的异步 effect 链）：目录派生
+    // id `weixin:<botId>`，握手后在线。
+    const bot = await waitFor(() => {
+      const candidate = ctx.bots.find(entry => entry.id === `weixin:${WEIXIN_BOT_ID}`)
+      return candidate instanceof WeixinBot ? candidate : undefined
+    }, 15_000)
+    await waitFor(() => bot.status === Status.ONLINE ? true : undefined, 15_000)
+    assert.equal(bot.selfId, WEIXIN_BOT_ID)
+    // 注册表 endpoint 无尾斜杠：接入点归一后首个请求仍落在微信域（不产生 // 或粘连）。
+    const firstEndpoint = weixinPlatform.requests[0]
+    assert.ok(firstEndpoint !== undefined && firstEndpoint.path === '/ilink/bot/msg/notifystart')
+
+    // 派生规则读目录条目：p2p scope、yootun-text 渲染器、never 审批（微信无按钮卡）。
+    const provider = ctx.get('yootunImRules')
+    assert.ok(provider !== undefined)
+    const rule = provider.list().find(candidate => candidate.id === `bot:${WEIXIN_BOT_ID}`)
+    assert.ok(rule !== undefined)
+    assert.equal(rule.scope, 'p2p')
+    assert.equal(rule.output, 'yootun-text')
+    assert.equal(rule.approval, 'never')
+
+    // 绑定人发一条私聊文本：准入放行 → 路由建每聊天会话（ruleId 是提供者规则 id）。
+    weixinPlatform.push({
+      message_id: 'msg_wx_1',
+      from_user_id: WEIXIN_OWNER_ID,
+      message_type: 1,
+      item_list: [{ type: 1, text_item: { text: '你好' } }],
+      context_token: 'ctx-wx-1',
+      seq: '10',
+    })
+    const record = await waitFor(() => ctx.im.sessions.get(`conversation:weixin:${WEIXIN_BOT_ID}|user:${WEIXIN_OWNER_ID}`), 15_000)
+    assert.equal(record.owner, 'yootun-im-router')
+    assert.equal(record.meta?.ruleId, `bot:${WEIXIN_BOT_ID}`)
+    assert.equal(record.output, 'yootun-text')
+
+    // 模型收到带微信聊天头的用户消息（direct、通配来源 yootun-all）。
+    const header = new RegExp(`<im-chat key="weixin:${WEIXIN_BOT_ID}\|user:${WEIXIN_OWNER_ID}" source="yootun-all" type="direct" user="${WEIXIN_OWNER_ID}" \\/>`, 'u')
+    await waitFor(() => model.requests.some((_, index) => header.test(model.promptText(index))), 15_000)
+
+    // 回复经 yootun-text 渲染器在轮次终态发出：微信文本模式保持纯文本（不解析
+    // markdown，`## ` 记号原样）——与飞书 / 企微的 yootun-card 流式路径不同。
+    await waitFor(() => weixinPlatform.sends.length > 0, 15_000)
+    const send = weixinPlatform.sends[0]
+    assert.ok(send !== undefined)
+    assert.equal(send.toUserId, WEIXIN_OWNER_ID)
+    const items = send.itemList as { type: number; text_item?: { text?: string } }[] | undefined
+    assert.ok(Array.isArray(items) && items.length > 0)
+    assert.equal(items[0]?.type, 1)
+    assert.match(items[0]?.text_item?.text ?? '', /ack/u)
+    assert.match(items[0]?.text_item?.text ?? '', /## 小标题/u)
+    // 回复带回了入站的 context_token（referrer 链路）。
+    assert.equal(send.contextToken, 'ctx-wx-1')
   } finally {
     await composition.close()
   }
