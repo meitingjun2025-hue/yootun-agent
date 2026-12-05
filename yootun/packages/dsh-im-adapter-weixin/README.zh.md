@@ -1,5 +1,5 @@
 ---
-description: "微信 ClawBot（iLink 协议）Satori 适配器：HTTPS 长轮询消息同步、私聊文本闭环、按用户发送门控、运行态文件与错误分类，供配置机器人的部署者与扩展维护本包的维护者阅读。"
+description: "微信 ClawBot（iLink 协议）Satori 适配器：HTTPS 长轮询消息同步、私聊文本与媒体闭环、三步媒体上传与入站解密、输入状态、按用户发送门控、运行态文件与错误分类，供配置机器人的部署者与扩展维护本包的维护者阅读。"
 kind: "package-reference"
 ---
 
@@ -9,16 +9,28 @@ kind: "package-reference"
 
 ## 概述
 
-每个配置的机器人一个实例，把微信 ClawBot 的 iLink 服务变成一个 Satori bot：bot id 为 `weixin:<ilink_bot_id>`，`selfId` 等于平台 `ilink_bot_id`。长连接是 HTTPS 长轮询（`notifystart` 握手带重试、`getupdates` 批同步、停止时 `notifystop`）；一批消息只有在全部解码并接收完成后才推进游标（确认），intake 失败让整批保持未确认，平台对旧游标重放同批——运行态 `seen` 列表与宿主按消息 id 的幂等共同吸收重放。聊天只有私聊（`user:<ilink_user_id>`）；每个会话携带带版本号的适配器私有 referrer（`v: 1, kind: 'message'`），其中的 `contextToken` 随每条回复带回。准入默认只接纳绑定人与显式 `allowFrom` 清单；其余发送者在解码前丢弃并计数。
+每个配置的机器人一个实例，把微信 ClawBot 的 iLink 服务变成一个 Satori bot：bot id 为 `weixin:<ilink_bot_id>`，`selfId` 等于平台 `ilink_bot_id`。长连接是 HTTPS 长轮询（`notifystart` 握手带重试、`getupdates` 批同步、停止时 `notifystop`）；一批消息只有在全部解码并接收完成后才推进游标（确认），intake 失败让整批保持未确认，平台对旧游标重放同批——运行态 `seen` 列表与宿主按消息 id 的幂等共同吸收重放。聊天只有私聊（`user:<ilink_user_id>`）；每个会话携带带版本号的适配器私有 referrer（`v: 1, kind: 'message'`），其中的 `contextToken` 随每条回复带回。准入默认只接纳绑定人与显式 `allowFrom` 清单；其余发送者在解码前丢弃并计数。媒体在两个方向都闭环：出站经三步上传（取地址 → CDN 分片加密上传 → 携媒体对象发送），入站经解码登记与 `satori:` 内部路由下载解密；输入状态（typing）按用户维持「对方正在输入」。
 
 ## 职责
 
 - **轮询生命周期**（`src/poll.ts`）：握手对可重试传输失败按 `poll.startRetryDelaysMs` 重试；业务码 `-14` 是固定的凭据失效 fatal（bot 下线，设置页原样显示固定文案）。后台循环对失败同步置 `RECONNECT` 并指数退避（有上限），恢复后回到在线；同一条消息连续 intake 失败达 `poll.maxIntakeRetries` 后丢弃。状态变更收容抛错的 `login-*` 监听器——循环照常继续，绝无未处理拒绝。`stop()` 递增队列代数（epoch）、中止在途请求、等待在途 intake（含首批）并发出停止通知。
 - **运行态文件**（`src/state.ts`）：每 bot 一个 `<sha256(botId) 前 16 位 hex>.json`，位于 `state.dir`（默认 `$DSH_HOME/yootun/im/weixin`），经 `atomicWriteJson` 原子写（0600）。承载游标、去重列表与每用户的回复上下文凭证。损坏文件、外来 `schemaVersion` 或外来 `botIdDigest` 记 error 并以空状态启动；`tokenDigest` 变化清空游标与上下文凭证、保留去重列表。文件永不含 token 明文、消息正文与下载参数。
-- **解码**（`src/decode.ts`）：一条线上消息至多产出一个会话。文本与语音转写进正文；媒体项与未知类型输出占位（媒体登记与解密随工单 M2 落地）；带 `ref_msg` 的项产出消息引用。时间戳回退到消息 id 高位内嵌时间（`BigInt(id) >> 22n`，落在可接受窗口外则弃用）。
-- **发送**（`src/send.ts`）：只接受私聊；上下文凭证取 referrer，缺省回退运行态文件。每个请求经该用户一把串行队列 + 分钟 / 小时两个令牌桶；预计等待超过 `send.rate.queueTimeoutMs`（或队列达到 `send.rate.maxQueued`）按 `rate-limit` 拒绝交由 core 降级。仅 `network-error` 重试（`send.networkRetryDelaysMs`，同一 `client_id`）；`timeout`、HTTP 错误与业务拒绝可能已经送达，不重试。
-- **文本模式**（`src/modes/text.ts`）：所有元素按可读性降级为纯文本；`assemble` 把全文切成至多 1800 字符的平台消息（换行处优先、早于窗口 60% 时硬切、不拆代理对），超过 `limit.message.parts`（默认 8）本地截断并产生降级报告。图片 / 文件 / 视频 / 音频部件随工单 M2 落地。
+- **解码**（`src/decode.ts`）：一条线上消息至多产出一个会话。文本与语音转写进正文；图片 / 文件 / 视频项解析密钥（三种编码）与下载地址后登记到媒体表并以 `satori:` 内部 URL 进正文，解析失败的项替换为 `[媒体解密失败]` 占位、不中断整条消息；未知类型输出占位；带 `ref_msg` 的项产出消息引用。时间戳回退到消息 id 高位内嵌时间（`BigInt(id) >> 22n`，落在可接受窗口外则弃用）。
+- **发送**（`src/send.ts`）：只接受私聊；上下文凭证取 referrer，缺省回退运行态文件。每个请求经该用户一把串行队列 + 分钟 / 小时两个令牌桶；预计等待超过 `send.rate.queueTimeoutMs`（或队列达到 `send.rate.maxQueued`）按 `rate-limit` 拒绝交由 core 降级。文本仅 `network-error` 重试（`send.networkRetryDelaysMs`，同一 `client_id`）；`timeout`、HTTP 错误与业务拒绝可能已经送达，不重试。图片与文件的最终发送步骤一次发出、从不重试，不确定的结果以 `published: 'unknown'` 报告。发送前后暂停与恢复该用户的输入状态。
+- **文本模式**（`src/modes/text.ts`）：所有元素按可读性降级为纯文本；`assemble` 把连续文本切成至多 1800 字符的平台消息（换行处优先、早于窗口 60% 时硬切、不拆代理对）；`img` / `file` / `video` / `audio` 各自独立成 draft，前后的文本各自成块；文本分段与媒体部件共同占用 `limit.message.parts`（默认 8）的条数预算，超出时本地截断并产生降级报告（微信的主动消息额度按条计，设计规格 §4.7）。
 - **错误**（`src/errors.ts`）：平台应答映射到 core 分类——`-14` fatal、`-2` 与 401/403 permission、413 limit、429 rate-limit、传输失败 retryable（发布结果未知）、其余 invalid 并保留平台原句。
+
+## 媒体
+
+出站（`src/prepare.ts`）三步上传：`getuploadurl` 请求体带 16 字节随机 `filekey` 与 `aeskey`（hex）、`media_type`（图片 1，其余 3）、原始大小与 MD5、AES 填充后大小、`no_need_thumb: true`；响应的 `upload_full_url` 必须是固定 CDN 上传端点（`upload_param` 形态自拼同一地址并带 `encrypted_query_param` 与 `filekey`），不受信地址一律拒绝、不降级；随后以 `application/octet-stream` 把密文按 64 KiB 分片流式上传到 CDN（AES-128-ECB、PKCS#7，`content-length` 等于填充后大小，禁止重定向），空闲超过 `media.uploadIdleTimeoutMs` 即中止，仅对 5xx 与网络错误按 `media.uploadRetries` 有限重试，响应头 `x-encrypted-param` 是下载参数。类型映射：图片走 `image` 消息（`mid_size` 是填充后大小）；视频与音频按文件发送（iLink 出站没有原生视频与语音消息类型，视频保留 `.mp4` 名）。超过 `media.maxUploadBytes` 的文件在抓取字节后按 `limit` 拒绝。
+
+入站媒体在解码时登记（`msgid → 下载地址 + 密钥`，内存表），密钥支持三种编码（条目级 32 位 hex `aeskey`；`media.aes_key` base64 解出 16 字节；或解出 32 字节且 ASCII 是 32 位 hex）。内部路由 `/messages/:msgid/resources/:index` 在登记的有效期（`media.inboundTtlMs`，默认 30 分钟；平台下载参数的实际有效期未核实，T9）内下载密文并解密交付：登记缺失或过期 404，下载按 `media.maxInboundBytes` 上限流式读取、超限中止，解密失败 500 并告警。下载地址只接受 `https://novac2c.cdn.weixin.qq.com/c2c/…`（host 固定、禁止重定向）。上传的媒体对象不设过期时间——同一轮内使用是唯一承诺的窗口。
+
+**媒体发送的残余风险。** 出站上传对 5xx 与网络错误有限重试（上传幂等：每次重试写同一 CDN 对象）；但最终那一步 `sendmessage` 从不重试——`timeout` / `network-error` / 5xx 都可能已经送达，iLink 不按 `client_id` 去重，盲目重发会造成重复消息。失败的投递结果由错误分类以 `published: 'unknown'`（结果不确定）报告，交由 core 记录，不静默吞掉。
+
+## 输入状态
+
+`bot.startTyping(target)` / `bot.stopTyping(target)`（`src/typing.ts`）供进度指示插件调用；`userId` 由适配器从 `target.chat` 解析（非 `direct` 聊天直接拒绝）。票据按用户缓存，缺失时经 `getconfig` 重新获取（带该用户最近一次回复上下文凭证）；任一步失败清票据并退避 `typing.retryDelayMs`（期间不再发请求）。启动成功后以 `typing.keepaliveMs` 周期重复 `status: 1`（定时器 `unref()`）；`stopTyping` 清定时器并发一次 `status: 2`（幂等，失败只告警）。每个用户的全部操作在一条 promise 链上串行——毫秒内结束的轮次里停止不会跑到启动之前。所有调用 fire-and-forget：失败只记一条告警，不抛给调用方、不阻塞轮次。`typing.enabled` 为 false 时全部静默拒绝；`disconnect()` 停止所有进行中的指示并清定时器。发送路径在请求前后暂停与恢复指示（`suspend` 发 `status: 2`，结束后该用户仍在输入才恢复 `status: 1`）。`getconfig` 与 `sendtyping` 用 10 秒短超时档。
 
 ## 配置
 
@@ -30,8 +42,8 @@ kind: "package-reference"
 | `admit` | `ownerOnly`（true）、`allowFrom`（[]） | 发送者准入 |
 | `poll` | `requestTimeoutMs`（35000）、`startRetryDelaysMs`（[250, 1000, 3000]）、`failureBackoffBaseMs`（2000）、`failureBackoffMaxMs`（300000）、`maxIntakeRetries`（5） | 长轮询超时、握手重试、循环退避、毒消息预算 |
 | `send` | `requestTimeoutMs`（15000）、`rate.perMinute`（8）、`rate.perHour`（100）、`rate.maxQueued`（16）、`rate.queueTimeoutMs`（60000）、`networkRetryDelaysMs`（[400, 1200]） | 出站超时、按用户限速、排队上限、network-error 重试 |
-| `media` | `maxUploadBytes`、`maxInboundBytes`、`uploadIdleTimeoutMs`、`uploadRetries`、`inboundTtlMs` | 媒体上限（工单 M2 消费） |
-| `typing` | `enabled`、`keepaliveMs`、`retryDelayMs` | 输入状态服务（工单 M2） |
+| `media` | `maxUploadBytes`（20 MiB）、`maxInboundBytes`（50 MiB）、`uploadIdleTimeoutMs`（60000）、`uploadRetries`（3）、`inboundTtlMs`（1800000） | 出站上传上限、入站下载上限、上传空闲超时、上传重试预算、入站登记有效期 |
+| `typing` | `enabled`（true）、`keepaliveMs`（5000）、`retryDelayMs`（60000） | 输入状态开关、刷新周期、失败退避 |
 | `state` | `dir`、`seenLimit`（1000）、`contextLimit`（100） | 运行态文件位置与保留量 |
 
 ## 状态与失败
@@ -55,4 +67,4 @@ pnpm --filter @yootun/cordis-plugin-im-adapter-weixin test    # node --test test
 
 ## 所属工单
 
-微信 ClawBot 特性（实施单 [im-weixin.md](../../docs/1205/features/im-weixin.md)，设计规格 [im-weixin-design.md](../../docs/1205/features/im-weixin-design.md)）。本阶段是 M1（文本收发闭环：config 校验、轮询生命周期、intake、解码、发送、文本模式、错误分类、运行态文件、组合契约测试）；M2 交付媒体上传下载、输入状态与 conformance 套件。
+微信 ClawBot 特性（实施单 [im-weixin.md](../../docs/1205/features/im-weixin.md)，设计规格 [im-weixin-design.md](../../docs/1205/features/im-weixin-design.md)）。M1（文本收发闭环）与 M2（媒体与输入状态：三步上传、入站解密与内部路由、输入状态服务、conformance 套件）均已实施；M3 交付扫码接入与设置页，M4 交付规模压测与文档收尾。

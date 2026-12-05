@@ -299,10 +299,12 @@ test('the internal route serves decrypted bytes with the content type of the nam
     assert.equal(ok.headers.get('content-type'), 'image/png')
     assert.deepEqual(Buffer.from(await ok.arrayBuffer()), plaintext)
     // 无扩展名的图片按 kind 推导 content-type；无名字的文件按 octet-stream。
-    booted.bot.media.register('msg_route', 1, { ...asset, name: undefined, kind: 'file' })
+    const unnamedOf = (kind: WeixinMediaAsset['kind']): WeixinMediaAsset =>
+      ({ downloadUrl: asset.downloadUrl, aesKey: asset.aesKey, kind, expiresAt: asset.expiresAt })
+    booted.bot.media.register('msg_route', 1, unnamedOf('file'))
     const raw = await serveMediaResource(booted.bot, 'msg_route', 1)
     assert.equal(raw.headers.get('content-type'), 'application/octet-stream')
-    booted.bot.media.register('msg_route', 2, { ...asset, name: undefined, kind: 'image' })
+    booted.bot.media.register('msg_route', 2, unnamedOf('image'))
     const inferred = await serveMediaResource(booted.bot, 'msg_route', 2)
     assert.equal(inferred.headers.get('content-type'), 'image/png')
   } finally {

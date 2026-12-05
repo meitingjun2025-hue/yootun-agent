@@ -258,7 +258,7 @@ test('suspend sends status 2 and resume restarts the keepalive only while the us
   // 未启动时 suspend / resume 零请求。
   typing.suspend('user_ctx')
   typing.resume('user_ctx')
-  assert.deepEqual(faces.frames, [])
+  assert.equal(faces.frames.length, 0)
   assert.equal(await typing.startTyping('user_ctx'), true)
   faces.frames.length = 0
   // 发送窗口：suspend 发 2；resume 发 1 并重启 keepalive。
@@ -279,7 +279,7 @@ test('suspend sends status 2 and resume restarts the keepalive only while the us
   typing.suspend('user_ctx')
   typing.resume('user_ctx')
   await new Promise<void>(resolve => setImmediate(resolve))
-  assert.deepEqual(faces.frames, [])
+  assert.equal(faces.frames.length, 0)
   // 不重复 suspend：第二次 suspend 不再发 2。
   await typing.startTyping('user_ctx')
   faces.frames.length = 0

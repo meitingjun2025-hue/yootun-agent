@@ -3,20 +3,26 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write yootun/packages/dsh-im-adapter-weixin/README.md
 /:
-  en: c27e5d9664877fa2
-  zh: 8f926b10e2262515
+  en: b368fc42731fc622
+  zh: 129d013376e53813
 /yootun-cordis-plugin-im-adapter-weixin:
   en: 0d01fa49a9938758
   zh: 5df8acf4f5d10c98
 /yootun-cordis-plugin-im-adapter-weixin/summary:
-  en: ea3357c32b915f6b
-  zh: 59910b8d82971546
+  en: 9edb591ecb399732
+  zh: 0787e785269acc1e
 /yootun-cordis-plugin-im-adapter-weixin/responsibilities:
-  en: 6dbef915da2267b9
-  zh: 2acb5449b87d59d8
+  en: d84efd3490670878
+  zh: 202228c5c28eca9a
+/yootun-cordis-plugin-im-adapter-weixin/media:
+  en: f6175da75859c15a
+  zh: 373a358db2380440
+/yootun-cordis-plugin-im-adapter-weixin/input-status:
+  en: 6eed1e55c08dfacd
+  zh: 609e30877ac57617
 /yootun-cordis-plugin-im-adapter-weixin/configuration:
-  en: 4a6f9ff99d4490f7
-  zh: 2e503f54ee510295
+  en: d6ac01a0d3630e2f
+  zh: ca36c01c4d10c11a
 /yootun-cordis-plugin-im-adapter-weixin/status-and-failures:
   en: 207339c79f3ccd57
   zh: 5483c80a966f9d8c
@@ -27,5 +33,5 @@
   en: a4c07d2e0574f461
   zh: 36b13e0db1062b93
 /yootun-cordis-plugin-im-adapter-weixin/work-order:
-  en: 6cec0cccdbb637af
-  zh: fcc8ba851514c42d
+  en: 836fd317571a26fe
+  zh: a95df1d8ecc8bdf0
