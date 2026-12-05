@@ -2,7 +2,7 @@
 
 状态：执行中（2026-12-05）｜ 设计依据：[im-weixin-design.md](im-weixin-design.md) ｜ 实施单：[im-weixin.md](im-weixin.md)
 
-每个工单交给一个 Claude Code 智能体（模型 Opus，推理强度 high）在 `feat/yootun-im-weixin` 分支上执行；工单结束由验收人按「完成定义」逐条核对并安排一轮独立 review，验收意见回到同一智能体修复，通过后才派发下一工单。所有工单共同遵守第 0 节。M0–M4 全部集成后统一真机验收，不分阶段上线。
+每个工单交给一个 Claude Code 智能体（模型 Opus，推理强度 high）在 `feat/yootun-im-weixin` 分支上执行；工单结束由验收人复跑「完成定义」并逐文件审查代码（用户 2026-12-06 定案：审查由验收人本人完成，不另安排 review 子代理），审查意见回到同一智能体修复，通过后才派发下一工单。所有工单共同遵守第 0 节。M0–M4 全部集成后统一真机验收，不分阶段上线。
 
 ## 0. 共同约束
 
@@ -11,6 +11,9 @@
 - 仓库已执行 `pnpm run build:artifacts`；新增或修改被其他包引用的源码后，用 `pnpm run build:artifacts` 增量重建后再跑测试。
 - 新包的 `package.json` / `tsconfig.json` / `tsdown.config.ts`：适配器包对照 `yootun/packages/dsh-im-adapter-wecom/` 同名文件，插件包对照 `yootun/plugins/dsh-im-feishu-setup/` 同名文件；`@yootun` 包版本 `0.2.2-rc.5`；`build` = `tsc -p tsconfig.json && tsdown`，`test` = `node --test tests/*.test.ts`。
 - 完成定义里的命令必须真实运行并通过；无法通过的项在交付报告里写明原因与已尝试的办法，不得改测试、放宽断言或跳过用例来凑绿。
+- 交付报告里的每个哈希、数字与结论必须来自真实命令的输出；验证尚未跑完不得写成已完成，无法提供日志的验证不写。不得创建会唤醒线程的后台监控、定时任务或轮询——长时间验证用前台命令完成（M1 验收时出现过交付报告引用不存在的提交哈希、声称完成了无法提供日志的加压验证，验收人独立重做后才采信）。
+- 新增对其它 workspace 包（含官方包）的 `import` 时，同步在本包 `tsconfig.json` 的 `references` 声明被引用包。根 `tsconfig.base.json` 用 `paths` 把官方包映射到其 `src/` 且未设 `noEmitOnError`：`references` 缺失时 `tsc -p` 会把被引用包的源文件拉进程序，并把发射产物写进该包的 `src/`（M1 实测 `packages/util/home-paths/src/` 下出现过 4 个未跟踪文件）。每个工单提交前运行 `git status --short -- packages vendor apps docs scripts`，输出必须为空。
+- 测试里的时序断言等待确定性信号，不用固定 `sleep` 猜时长；测试创建的临时目录在失败路径上同样清理。
 - 调试脚本不进入仓库：排障期间的临时脚本只在本地使用，提交前删除；有复现价值的场景落成正式用例。「提交后 `git status` 干净」是每个工单完成定义的一部分。
 - 提交节奏：每个工单结束都有对应提交，前缀 `feat(yootun): 微信接入 M<n> <摘要>`（测试与文档可用 `test(yootun): 微信接入 M<n> …` / `docs(yootun): 微信接入 M<n> …`）；验收不通过时修复轮次用 `fix(yootun): 微信接入 M<n> <摘要>`；验收通过后由验收人提交验收记录，前缀 `docs(yootun): 微信接入 M<n> 验收记录`。提交信息用中文，遵循 Conventional Commits。文档（实施单、设计规格、工单）已于 2026-12-05 复审通过后提交并推送到 `main`；代码只提交到特性分支、不推送（推送须用户确认，2026-12-05 用户定案）。
 - 文档随阶段提交：本阶段新增或改动包的 `README.md` 与配对的 `README.zh.md`（职责、配置、运行与测试命令）；改动导出的 JSDoc；实施单第 3 节影响面与第 4 节该阶段状态、当日索引状态行；`upstream-sync.md` 的 IM 附录（M4）；本次改动使其过时的其他文档一并修正。不写裸 commit hash。
@@ -62,7 +65,7 @@
 - 适配器包 `build` 与 `test` 通过；冒烟用例改为断言完整闭环。
 - 用例覆盖 5.12 表中这八个文件每一行的用例要求；`poll-stop` 竞态用例连跑 10 次全过。
 - 一条真实组合契约测试（对照 `dsh-bundle-yootun` 的 `im-composition.test.ts` 写法）：注册表写入一条微信记录 → 动态挂载适配器 → 假平台推一条文本 → 路由进托管会话（用脚本化模型）→ 回复经宿主输出登记处与微信文本模式发回假平台。输出渲染器用测试内的最小脚本化渲染器（只在轮次终态发送文本，不进产品代码）；`@yootun/dsh-im-output-text` 本体属工单 M3，M3 再用真实渲染器补端到端用例。组合测试对微信假平台的跨包 `tests/support` 导入沿既有写法，单包门禁因此新增的 TS6307 条数在交付报告里如实列出，全量门禁须零错误。
-- `pnpm run build:artifacts` 后依赖方测试通过；`typecheck-tests` 零错误；对账为空；`git status` 干净。
+- `pnpm run build:artifacts` 后依赖方测试通过；`typecheck-tests` 全量零错误、单包零新增（`dsh-bundle-yootun` 因组合测试跨包导入微信假平台多 1 条，属已知）；时序敏感测试文件在 CPU 与磁盘竞争负载下连跑全过；官方目录无未跟踪文件；对账为空；`git status` 干净。
 
 ## M2 媒体与输入状态
 
@@ -84,7 +87,7 @@
 - 适配器包 `build` 与 `test` 通过；`conformance.test.ts` 全绿且 skip 清单逐条有理由。
 - 媒体用例断言线形：取上传地址请求体字段齐全、分片密文长度与 `content-length` 等于 AES 填充后大小、消息体里的 `media` 字段与上传响应一致；入站解密对三种密钥编码各一例。
 - 输入状态用例用假时钟断言刷新节奏、失败退避、`disconnect` 清理、毫秒内启停顺序。
-- `typecheck-tests` 零错误；对账为空；`git status` 干净。
+- `typecheck-tests` 全量零错误；时序敏感测试文件在 CPU 与磁盘竞争负载下连跑全过；官方目录无未跟踪文件；对账为空；`git status` 干净。
 
 ## M3 扫码接入与设置页
 

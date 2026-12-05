@@ -2,7 +2,7 @@
 
 状态：复审通过，开发中（2026-12-05）｜ 创建：2026-12-05 ｜ 分支：`feat/yootun-im-weixin`（基于 `main`）｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) 第四节
 
-来源：2026-12-04 至 2026-12-05 用户决定把微信 ClawBot 接入 yootun-agent：先按飞书、企业微信的通用方式接入（本期），图片 / 视频 MCP 契约到位后再做「视频创作身份」（逐 bot 工具白名单、预设、文字确认等，另立实施单）。接入前由业务人员填写「客户名称」作为机器人显示名（用户 2026-12-05 决定）。设计规格见 [im-weixin-design.md](im-weixin-design.md)，阶段工单见 [im-weixin-work-orders.md](im-weixin-work-orders.md)，UI demo 见设计规格第 9 节。实施由 Claude Code 智能体（模型 Opus，推理强度 high）按工单执行，每阶段由验收人核对完成定义并安排一轮独立 review，验收意见回到同一智能体修复；通过后更新文档并提交到特性分支（不推送），再进入下一阶段（用户 2026-12-05 定案）。
+来源：2026-12-04 至 2026-12-05 用户决定把微信 ClawBot 接入 yootun-agent：先按飞书、企业微信的通用方式接入（本期），图片 / 视频 MCP 契约到位后再做「视频创作身份」（逐 bot 工具白名单、预设、文字确认等，另立实施单）。接入前由业务人员填写「客户名称」作为机器人显示名（用户 2026-12-05 决定）。设计规格见 [im-weixin-design.md](im-weixin-design.md)，阶段工单见 [im-weixin-work-orders.md](im-weixin-work-orders.md)，UI demo 见设计规格第 9 节。实施由 Claude Code 智能体（模型 Opus，推理强度 high）按工单执行，每阶段由验收人复跑完成定义并逐文件审查代码（审查由验收人本人完成，不另安排 review 子代理——用户 2026-12-06 定案），审查意见回到同一智能体修复；通过后更新文档并提交到特性分支（不推送），再进入下一阶段（用户 2026-12-05 定案）。
 
 ## 1. 范围
 
@@ -49,7 +49,7 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增与改动的是 yoot
 |---|---|---|---|---|
 | tools.dofe.ai | `src/tools_dofe/mcp/domains/yootun/…`、`docs/1116/yootun-mcp.md` | 不改 | 否 | 本单不新增、不修改任何 MCP 工具 |
 | docker-helm.dofe.ai | `runtime/mcp-gateway/route-registry.yml`、`nginx/`、`docker-compose.yml` | 不改 | 否 | 无新路由、队列、env、URL 前缀；微信连接由桌面端进程直接发起 |
-| yootun-agent | `yootun/packages/dsh-im-adapter-weixin/`（新增包） | 新增 | 是 | 微信适配器。M0 已落地：`package.json` / `tsconfig.json` / `tsdown.config.ts`、`src/{index,config,errors,api,decode,poll,bot,modes/text,modes/index}.ts`、`tests/smoke.test.ts`、`tests/{config,decode,text-mode,errors,send,poll-lifecycle,poll-intake,state}.test.ts`（skip M1）、`tests/{prepare,typing,conformance}.test.ts`（skip M2）、`tests/support/{fake-weixin-platform,weixin-crypto}.ts`、README 三件套。M1 已落地（待验收）：`src/state.ts`、`src/send.ts`、八个 M1 测试文件全部去 skip 落地、`tests/fixtures/messages/*.json`、`tests/goldens/decode/*.json`、`tests/goldens/text/*.json`、`package.json` 增 `@deepseek-ai/dsh-home-paths` / `@yootun/dsh-workbench-host-kit` 依赖、README 三件套补齐 |
+| yootun-agent | `yootun/packages/dsh-im-adapter-weixin/`（新增包） | 新增 | 是 | 微信适配器。M0 已落地：`package.json` / `tsconfig.json` / `tsdown.config.ts`、`src/{index,config,errors,api,decode,poll,bot,modes/text,modes/index}.ts`、`tests/smoke.test.ts`、`tests/{config,decode,text-mode,errors,send,poll-lifecycle,poll-intake,state}.test.ts`、`tests/{prepare,typing,conformance}.test.ts`（skip M2）、`tests/support/{fake-weixin-platform,weixin-crypto}.ts`、README 三件套。M1 已落地：`src/state.ts`、`src/send.ts`、八个 M1 测试文件全部去 skip 落地、`tests/fixtures/messages/*.json`、`tests/goldens/decode/*.json`、`tests/goldens/text/*.json`、`package.json` 增 `@deepseek-ai/dsh-home-paths` / `@yootun/dsh-workbench-host-kit` 依赖、README 三件套补齐 |
 | yootun-agent | `yootun/plugins/dsh-im-weixin-setup/`（新增包） | 新增 | 是 | 扫码接入。M0 已落地：三件套、`src/index.ts`（name / inject / Config schema / 最小 apply）、`tests/smoke.test.ts`、README 三件套；协议 / 状态机 / 路由 / 落盘随 M3 |
 | yootun-agent | `yootun/plugins/dsh-im-output-text/`（新增包） | 新增 | 是 | 文本渲染器。M0 已落地：三件套、`src/index.ts`（name / inject / Config schema / 最小 apply）、`tests/smoke.test.ts`、README 三件套；渲染器本体随 M3 |
 | yootun-agent | `yootun/packages/dsh-im-kit/src/{keys,status,index}.ts`、`tests/{keys,smoke}.test.ts` | 改 | 是 | 键方案（`weixinKeyScheme`）与目录投影类型（`ImPlatformSetup` / `setup?` / `manual` / `endpoint?`），M0 已落地 |
@@ -70,7 +70,7 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增与改动的是 yoot
 |---|---|---|---|
 | 文档（本文、设计规格、工单、UI demo） | 2026-12-05 | `main` | 复审通过后提交并推送；UI demo 资产只含 PNG |
 | M0 脚手架与门禁基线 | 2026-12-05 | `feat/yootun-im-weixin` | 验收通过（独立 review 的 P1 3 项与 11 项小修经一轮修复后复验） |
-| M1 适配器最小闭环 | | `feat/yootun-im-weixin` | 实施完成，待验收 |
+| M1 适配器最小闭环 | 2026-12-06 | `feat/yootun-im-weixin` | 验收通过（两轮修复后复验：3 处功能缺陷、8 项健壮性加固、1 条不稳定用例） |
 | M2 媒体与输入状态 | | `feat/yootun-im-weixin` | |
 | M3 扫码接入与设置页 | | `feat/yootun-im-weixin` | |
 | M4 加固、统一测试与文档收尾 | | `feat/yootun-im-weixin` | |
@@ -87,7 +87,7 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增与改动的是 yoot
 - [ ] `node yootun/scripts/typecheck-tests.mjs` 全量零错误；
 - [ ] `pnpm run lint`、`pnpm run typecheck`、`pnpm run constraints`、`pnpm run verify-cordis-config`、`pnpm run verify-translation-pairing`、`pnpm run verify-export-jsdoc`、`pnpm run verify-no-unknown-casts`（基线只减不增）、`pnpm run verify-cordis-root`、`pnpm run verify-client-packages`、`pnpm run verify-repository-references`、`pnpm run verify-client-ui-i18n`、`pnpm run test:docs`、`git diff --check`；
 - [ ] 回归：飞书、企微既有用例不改断言全过；`dsh-im-feishu-setup` 源码零改动；`dsh-im-bots` 对飞书、企微派生规则的逐字段回归用例全过；
-- [ ] 适配器：`conformance.test.ts` 全绿且 skip 清单逐条注明原因；`poll` 停止竞态用例连跑 10 次全过；
+- [ ] 适配器：`conformance.test.ts` 全绿且 skip 清单逐条注明原因；`poll` 停止竞态用例连跑 10 次全过；时序敏感测试文件在 CPU 与磁盘竞争负载下多路并行连跑全过，并以模拟慢落盘的对照确认时序断言不依赖落盘速度（验收人执行）；
 - [ ] 规模与长稳：50 实例压测与 30 分钟长稳的数据写进交付报告与适配器 README；
 - [ ] 对账：`git diff main --stat -- packages vendor apps docs scripts .github native benchmarks website python ':(exclude).github/workflows/yootun-*.yml'` 输出为空；`find` 无调试脚本残留；
 - [ ] Web 截图验证（验收人执行）：真实 Web 实例设置页「消息渠道」微信 tab，浅色 / 深色 × 640 / 880 / 1120 三档宽度，PNG 存入 `features/assets/im-weixin/`，与设计规格第 9 节 demo 对照（「在线」态卡片随真机验收补齐）；
@@ -128,7 +128,7 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增与改动的是 yoot
 |---|---|---|---|---|
 | 文档复审 | 2026-12-05 | 外部审查意见 22 项（必须修订 4、应修订 8、建议 10），逐条对回源码后采纳 20 项、部分采纳 2 项；`pnpm run test:docs` 21 项通过 | 通过（用户 2026-12-05 确认，进入实施） | 17 项待核实的平台事实（设计规格第 12 节），按工单在 M1 / M3 / M4 的真机环节核实 |
 | M0 | 2026-12-05 | 三个新包 `build` 与 `test` 通过（适配器 14 例：3 过 11 跳，另两包各 2 例）；kit 26、router 29、bots 47、adapter-wecom 97、bundle 16 全过；`build:artifacts`、`typecheck`、`typecheck-tests` 全量（200 文件零错误）、`lint`、`verify-translation-pairing`（1510 对）、`verify-no-unknown-casts`（1207）、`verify-cordis-root`（40）、自检脚本 26 例全过；官方目录对账为空 | 通过。独立 review 无 P0，P1 3 项（三包 README 未随契约更新、长轮询后台循环缺拒绝兜底、冒烟游标断言过弱）与 11 项小修一轮修复后复验通过。设计修订：5.4 循环补「未完成」分支与监听器异常不终止循环、`-14` 文案统一为中文；5.7 `notifystop` 的 `-14` 归 `rejected`；4.1 错节引用 | 单包门禁 `dsh-im-bots`（3 条）/ `dsh-bundle-yootun`（4 条）TS6307 为 `main` 既有；首批 intake 的停止窗口、接入点校验、Config 空值校验、`errors.classify` 全表转 M1；bots README 规则代码块的英文占位随 M4 README 复核处理 |
-| M1 | | | | |
+| M1 | 2026-12-06 | 适配器 `build` 与 `test` 通过（81 例：78 过 3 跳，跳的是 M2 骨架）；bundle 17 例连跑 3 次；kit 26、router 29、bots 47、adapter-wecom 97、feishu-setup 39、approval 28、output-card 15 全过；`build:artifacts`、`typecheck`、`typecheck-tests` 全量零错误、`lint`、翻译配对 1510 对、`verify-no-unknown-casts` 1207、`verify-cordis-root` 40、自检 26 例全过；验收人稳定性验证两种：重负载（4 路磁盘写含同步落盘 + 6 路 CPU 忙循环，时序敏感文件 4 路并行 30 轮共 120 次）全过；模拟慢落盘（运行态落盘临时加 8 毫秒延迟的对照补丁，不入库）下修复前断言 8 次全败、修复后 14 次全过 | 通过。首轮审查发现 3 处功能缺陷（发送成功路径不检查业务码、首次同步写死空游标、`poll.requestTimeoutMs` 不生效）与 8 项健壮性问题，一轮修复后复验；复验中发现冒烟用例与适配器落盘竞争的不稳定断言，二轮修复为等待确定性信号并替换三处固定 `sleep`。设计修订：4.1 请求头表述与接入点校验、5.2 加载期校验、5.4 持久化游标与 `stop()` 并发语义、5.5 条目校验、5.7 业务码统一识别、5.12 时序断言要求 | 单包门禁 `dsh-im-bots` 3 条 / `dsh-bundle-yootun` 5 条 TS6307 为既有；适配器 `sendPayload` 的图片 / 文件路径、`upload` 与 typing 随 M2；交付报告出现过引用不存在的提交哈希与无法提供日志的加压声明，已写入工单共同约束；重负载本身不能复现该不稳定断言（触发条件是落盘延迟尖峰），稳定性验证以模拟慢落盘的对照为准 |
 | M2 | | | | |
 | M3 | | | | |
 | M4 | | | | |
