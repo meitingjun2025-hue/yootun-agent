@@ -1,10 +1,12 @@
 /**
- * 平台中立红线用例：`dsh-im-router`、`dsh-im-output-card`、`dsh-im-bots`、
- * `dsh-client-ui-im`、`dsh-im-reactions`、`dsh-im-approval` 的 `src/**` 不得含
- * `wecom` / `lark` / `feishu` 字面量（大小写不敏感；配置与测试夹具不在扫描
- * 范围）。业务插件只经 `@yootun/dsh-im-kit` 消费 IM 宿主，平台细节只属于适
- * 配器包（设计规格第 9 节）；工作表情回应插件的表情 key 表同样住门面库（真
- * 机联调修复轮 3）。
+ * 平台中立红线用例：`dsh-im-router`、`dsh-im-output-card`、`dsh-im-output-text`、
+ * `dsh-im-bots`、`dsh-client-ui-im`、`dsh-im-reactions`、`dsh-im-approval` 的
+ * `src/**` 不得含 `wecom` / `lark` / `feishu` / `weixin` 字面量（大小写不敏感；
+ * 配置与测试夹具不在扫描范围）。业务插件只经 `@yootun/dsh-im-kit` 消费 IM 宿
+ * 主，平台细节只属于适配器与平台专属包（微信接入设计规格第 10 节）；工作表
+ * 情回应插件的表情 key 表同样住门面库（真机联调修复轮 3）。企微适配器是
+ * bundle 的必改依赖，本用例在此包运行——微信适配器包内不重复放一份，避免两
+ * 份清单漂移。
  * 三处精确豁免：`dsh-im-bots/src/catalog.ts`（适配器目录表——用例另行断言其
  * 不含 `if (` / `switch (`）、`dsh-client-ui-im/src/client/locales.ts`（文案
  * 词典）与 `dsh-client-ui-im/src/client/platform-art.tsx`（平台显示资产，同
@@ -23,6 +25,7 @@ const yootunRoot = fileURLToPath(new URL('../../../', import.meta.url))
 const NEUTRAL_DIRS = [
   'plugins/dsh-im-router',
   'plugins/dsh-im-output-card',
+  'plugins/dsh-im-output-text',
   'plugins/dsh-im-bots',
   'plugins/dsh-client-ui-im',
   'plugins/dsh-im-reactions',
@@ -37,7 +40,7 @@ const EXEMPT_FILES = [
 ] as const
 
 /** Platform literals that must never surface in a business plugin's sources. */
-const PLATFORM_PATTERN = /wecom|lark|feishu/i
+const PLATFORM_PATTERN = /wecom|lark|feishu|weixin/i
 
 /**
  * List the source files of one plugin package.

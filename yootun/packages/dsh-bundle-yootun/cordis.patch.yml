@@ -101,6 +101,10 @@
     # 挂起占位卡。
     - { id: yootun-im-approval, name: '@yootun/dsh-im-approval', inject: [im] }
     - { id: yootun-im-output, name: '@yootun/dsh-im-output-card', inject: [im] }
+    # 文本输出渲染器（微信接入工单 M3，设计规格 7.2）：id yootun-text，轮次终态
+    # 一次发送。微信目录条目的 output 取它；飞书、企微仍用 yootun-card，本渲染
+    # 器对任何平台可选用。
+    - { id: yootun-im-output-text, name: '@yootun/dsh-im-output-text', inject: [im] }
     # 工作表情回应（真机联调修复轮 3，2026-12-01）：托管轮次在触发消息上以平台
     # 表情回应表达处理中 / 已完成 / 出错；能力或表情表缺席（企微）时零动作。
     - { id: yootun-im-reactions, name: '@yootun/dsh-im-reactions', inject: [im] }
@@ -109,6 +113,10 @@
     # 其它 IM 行同口径取 im 隔离实例（产品 profile 的根上没有 http 服务；平台
     # 请求经 ctx.http 可测的口径不变）；落盘经 yootunImBots 服务复用注册表写序。
     - { id: yootun-im-feishu-setup, name: '@yootun/dsh-im-feishu-setup', isolate: { http: im } }
+    # 微信扫码接入（微信接入工单 M3，设计规格 7.5）：状态机 + 四条同源 setup 路
+    # 由；http 与其它 IM 行同口径取 im 隔离实例；落盘经 yootunImBots 服务复用
+    # 注册表写序。
+    - { id: yootun-im-weixin-setup, name: '@yootun/dsh-im-weixin-setup', isolate: { http: im } }
     - { id: yootun-ui-im, name: '@yootun/dsh-client-ui-im' }
     # 企微长连接适配器（工单 M2，设计规格第 8 节）：无 DSH_WECOM_BOT_ID 时整行
     # 停用；botId / secret 由环境注入（生产由 yootun-im-bots 从 credentials 注
