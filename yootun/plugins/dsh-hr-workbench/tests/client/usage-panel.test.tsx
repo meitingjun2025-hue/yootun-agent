@@ -1,9 +1,9 @@
 /**
  * 使用记录卡测试（hr-comptime-ledger 实施单 §5.1；jsdom，整页底盘同
  * workbench-page.test.tsx，hostAction 以 vi.mock 替换）：使用记录行的列呈现
- * （员工 / 使用日 / 时长 / 备注 / 登记人 / 状态）、分页（pageSize 50 与
- * Pager 翻页、search 重置回第 1 页）。载荷按实施单 §2.4 usage_list 出参
- * 形态构造。
+ * （员工 / 使用日 / 时长 / 备注 / 状态；操作人 actorId 列不在界面显示，
+ * 载荷仍带该字段）、分页（pageSize 50 与 Pager 翻页、search 重置回第 1 页）。
+ * 载荷按实施单 §2.4 usage_list 出参形态构造。
  * 运行：`pnpm --filter @yootun/dsh-hr-workbench test`（vitest 段）。
  */
 // @vitest-environment jsdom
@@ -87,15 +87,22 @@ function lastUsageArgs(): Record<string, unknown> {
 }
 
 describe('使用记录卡（单元 6b，实施单 §5.1）', () => {
-  it('行呈现：员工（花名 + mono 账号）/ 使用日 / 时长 / 备注 / 登记人 / 状态与撤销入口', async () => {
+  it('行呈现：员工（花名 + mono 账号）/ 使用日 / 时长 / 备注 / 状态与撤销入口；操作人列不显示', async () => {
     mockChain()
     const table = await openLedger()
     expect(table.textContent).toContain('周明')
     expect(table.textContent).toContain('E004')
     expect(table.textContent).toContain('2026-12-10')
     expect(table.textContent).toContain('下午调休')
-    // 登记人 member-001 原值（mono）；登记时间列（createdAt → 上海时区 12-10 11:20）。
-    expect(table.textContent).toContain('member-001')
+    // 操作人（actorId）列不在界面显示：表头恰为 7 列且不含 column.actor，
+    // 行内也不出现 member-001；登记时间列（createdAt → 上海时区 12-10 11:20）。
+    const headers = [...table.querySelectorAll('thead th')].map(cell => cell.textContent ?? '')
+    expect(headers).toEqual([
+      en['column.employee'], en['column.usageDate'], en['column.hours'], en['column.note'],
+      en['column.registeredAt'], en['column.status'], '',
+    ])
+    expect(headers).not.toContain(en['column.actor'])
+    expect(table.textContent).not.toContain('member-001')
     expect(table.textContent).toContain('12-10 11:20')
     // 状态标签 + 行内撤销。
     expect(screen.getByText(en['tag.usageActive'])).not.toBeNull()

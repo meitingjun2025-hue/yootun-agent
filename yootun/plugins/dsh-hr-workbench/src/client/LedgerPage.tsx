@@ -552,7 +552,7 @@ export function LedgerPage(props: LedgerPageProps): ReactNode {
                       <th scope='col' aria-sort='none'>{t('column.usageDate')}</th>
                       <th scope='col' aria-sort='none' className={css.numCol}>{t('column.hours')}</th>
                       <th scope='col' aria-sort='none'>{t('column.note')}</th>
-                      <th scope='col' aria-sort='none'>{t('column.actor')}</th>
+                      {/* 操作人（actorId）不在界面显示；usage_list 出参仍返回该字段。 */}
                       <th scope='col' aria-sort='none'>{t('column.registeredAt')}</th>
                       <th scope='col' aria-sort='none'>{t('column.status')}</th>
                       <th scope='col' aria-sort='none' />
@@ -570,7 +570,6 @@ export function LedgerPage(props: LedgerPageProps): ReactNode {
                           <td>{row.usageDate ?? '—'}</td>
                           <td className={css.numCol}>{hoursText(row.hours, localeTag)}</td>
                           <td className={css.reasonCell} title={row.note ?? undefined}>{row.note ?? '—'}</td>
-                          <td className={css.accountMono}>{row.actorId ?? '—'}</td>
                           <td className={css.accountMono}>{formatStamp(row.createdAt)}</td>
                           <td>
                             {tagKey !== null
