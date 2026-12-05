@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-本包是设置页扫码绑定流程的微信半边（`@yootun/dsh-im-feishu-setup` 的平台专属同类包）：同一时间只跑一次接入尝试（`start` 取代上一次），35 秒长轮询二维码状态，平台要求时提交配对码，把每种失败收敛到固定错误码与固定文案（响应原文与凭据永不进快照）。二维码申请固定发往源码常量默认接入点；平台下发的接入点（`scaned_but_redirect` 的 redirect host、`confirmed` 的 `baseurl`）必须先通过 https + 微信域名的完整信任校验才被使用。`confirmed` 后落盘回调把客户名称、按摘要命名的每 bot 独立工作目录、接入点与绑定人并成一次 `yootunImBots.upsert`（bot_token 进凭据存储，注册表只存引用）。所有平台请求经注入的 `http`（patch 行的 im 隔离实例）发出，任何路由响应永不携带凭据。
+本包是设置页扫码绑定流程的微信半边（`@yootun/dsh-im-feishu-setup` 的平台专属同类包）：同一时间只跑一次接入尝试（`start` 取代上一次），35 秒长轮询二维码状态，平台要求时提交配对码，把每种失败收敛到固定错误码与固定文案（响应原文与凭据永不进快照）。二维码申请固定发往源码常量默认接入点；平台下发的接入点（`scaned_but_redirect` 的 redirect host、`confirmed` 的 `baseurl`）必须先通过 https + 微信域名的完整信任校验才被使用。`confirmed` 后落盘回调把客户名称、按摘要命名的每 bot 独立工作目录、接入点与绑定人并成一次 `yootunImBots.upsert`（bot_token 进凭据存储，注册表只存引用）。所有平台请求经注入的 `http`（patch 行的 im 隔离实例）发出；请求超时由本模块自管（私有 AbortController 与定时器、与尝试的中止信号合并——`timeout` 不交给宿主），宿主的超时错误形态不参与分类。任何路由响应永不携带凭据。
 
 ## 路由
 
@@ -22,7 +22,7 @@ kind: "package-reference"
 | `POST …/setup/input` | `{ platform: 'weixin', code: string }` | 同上；非 `awaiting_input` 状态 409 |
 | `POST …/setup/cancel` | `{}` | 同上 |
 
-服务端校验（设置页同规则预检）：客户名称去首尾空白后 1–64 个 Unicode 码点、不含控制字符（U+0000–U+001F、U+007F–U+009F）；配对码去首尾空白后 1–16 位数字或英文字母。
+服务端校验（设置页同规则预检）：客户名称去首尾空白后 1–64 个 Unicode 码点（按码点计，不是 UTF-16 代码单元）、不含控制字符（U+0000–U+001F、U+007F–U+009F）；配对码去首尾空白后 1–16 位数字或英文字母。
 
 ## Config
 
@@ -33,6 +33,7 @@ kind: "package-reference"
 | `pollTimeoutMs` | 35000 | 状态长轮询超时。 |
 | `maxPollFailures` | 5 | 轮询阶段连续传输失败多少次后判失败。 |
 | `pollRetryDelaysMs` | [1000, 2000, 4000, 8000, 16000] | 轮询失败后的等待；超出按下标取最后一项。 |
+| `locale` | `zh` | 快照固定错误文案的语言（设计规格 §10）。设置页按错误码本地化，此处文案是兜底。 |
 
 凭据不进配置——扫码成功经 `yootunImBots` 写入注册表与凭据存储。
 

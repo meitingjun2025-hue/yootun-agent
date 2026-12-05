@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This package is the WeChat half of the settings page's scan-to-bind flow (the platform-specific sibling of `@yootun/dsh-im-feishu-setup`): one binding attempt at a time — `start` supersedes the previous one — long-polls the QR status (35 s), submits the pairing code when the platform asks for one, and converges every failure to a fixed error code with fixed copy (response bodies and credentials never enter a snapshot). The QR request always targets the source-constant default endpoint; the endpoint the platform hands back (`scaned_but_redirect`'s redirect host, `confirmed`'s `baseurl`) must pass the full https + weixin-host trust rules before it is used. On `confirmed` the persistence callback joins the customer label, a digest-named per-bot working directory, the endpoint and the owner id into one `yootunImBots.upsert` (bot token into the credential store, reference only into the registry). Every platform request rides the injected `http` (the IM-isolated instance per the patch row), and credentials never appear in any route response.
+This package is the WeChat half of the settings page's scan-to-bind flow (the platform-specific sibling of `@yootun/dsh-im-feishu-setup`): one binding attempt at a time — `start` supersedes the previous one — long-polls the QR status (35 s), submits the pairing code when the platform asks for one, and converges every failure to a fixed error code with fixed copy (response bodies and credentials never enter a snapshot). The QR request always targets the source-constant default endpoint; the endpoint the platform hands back (`scaned_but_redirect`'s redirect host, `confirmed`'s `baseurl`) must pass the full https + weixin-host trust rules before it is used. On `confirmed` the persistence callback joins the customer label, a digest-named per-bot working directory, the endpoint and the owner id into one `yootunImBots.upsert` (bot token into the credential store, reference only into the registry). Every platform request rides the injected `http` (the IM-isolated instance per the patch row); the request deadline is owned by this module (its own abort controller and timer merged with the attempt's signal — the `timeout` config never reaches the host), so the host's timeout-error shape is irrelevant to the classification. Credentials never appear in any route response.
 
 ## Routes
 
@@ -22,7 +22,7 @@ All four mount under `/api/desktop/yootun/im/weixin/setup` whenever the webServe
 | `POST …/setup/input` | `{ platform: 'weixin', code: string }` | the GET body; 409 outside `awaiting_input` |
 | `POST …/setup/cancel` | `{}` | the GET body |
 
-Server-side validation (the settings page prechecks with the same rules): the customer label trims to 1–64 Unicode code points with no control characters (U+0000–U+001F, U+007F–U+009F); the pairing code trims to 1–16 ASCII digits or letters.
+Server-side validation (the settings page prechecks with the same rules): the customer label trims to 1–64 Unicode code points (counted per code point, not UTF-16 units) with no control characters (U+0000–U+001F, U+007F–U+009F); the pairing code trims to 1–16 ASCII digits or letters.
 
 ## Config
 
@@ -33,6 +33,7 @@ Server-side validation (the settings page prechecks with the same rules): the cu
 | `pollTimeoutMs` | 35000 | Long-poll timeout of the status polling. |
 | `maxPollFailures` | 5 | Consecutive transport failures of the polling phase before the attempt fails. |
 | `pollRetryDelaysMs` | [1000, 2000, 4000, 8000, 16000] | Waits after a poll failure; beyond the last entry the last value applies. |
+| `locale` | `zh` | Copy language of the snapshot's fixed error messages (design spec §10). The settings page localizes by error code; this copy is the fallback. |
 
 Credentials never ride the config — a successful scan writes them through `yootunImBots` (registry + credential store).
 
