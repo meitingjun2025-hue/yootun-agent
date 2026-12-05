@@ -8,7 +8,10 @@
  * `td.X { display: table-cell }` 规则恢复表格单元。不变量二：操作记录表的
  * 列宽模型按声明锁定——四列表头 `width: 1%` 收内容宽、对象列格
  * `max-width: 0` 使标识完整宽度不参与列最小宽、标识 span 携带 ellipsis
- * 截断声明。
+ * 截断声明。不变量三：逐笔明细表的列宽模型按声明锁定——除事由列外十一列
+ * 表头 `width: 1%` 收内容宽、单元格左右内边距 8px、事由格 `max-width: 0`
+ * 使事由全文不参与列最小宽、员工花名 / 规则 Tag 外包 / 不换行格
+ * `white-space: nowrap`。
  * @module
  */
 // @vitest-environment node
@@ -99,7 +102,7 @@ function tdClasses(): Set<string> {
 
 const rules = parseRules(readFileSync(stylesheetPath, 'utf8'))
 
-describe('表格单元 display 不变量与操作记录表列宽模型（workbench.module.css × client 用法）', () => {
+describe('表格单元 display 不变量与操作记录表 / 逐笔明细表列宽模型（workbench.module.css × client 用法）', () => {
   it('td.accountMono 规则声明 display: table-cell（块级 .accountMono 是花名下方账号段的样式，落到 td 上须保持表格单元）', () => {
     const rule = rules.find(rule => rule.selector === 'td.accountMono')
     expect(rule, 'workbench.module.css 缺少 td.accountMono 规则').toBeDefined()
@@ -140,5 +143,21 @@ describe('表格单元 display 不变量与操作记录表列宽模型（workben
     expect(monoRule, 'workbench.module.css 缺少 .auditObjectCell .accountMono 规则').toBeDefined()
     expect(monoRule?.declarations.get('text-overflow')).toBe('ellipsis')
     expect(monoRule?.declarations.get('white-space')).toBe('nowrap')
+  })
+
+  it('逐笔明细表列宽模型声明：除事由列外十一列表头 width: 1%；单元格左右内边距 8px；事由格 max-width: 0；员工花名 / 规则 Tag 外包 / 不换行格 white-space: nowrap', () => {
+    const headerRule = rules.find(rule => rule.selector === '.ledgerTable th:not(.reasonCol)')
+    expect(headerRule, 'workbench.module.css 缺少 .ledgerTable th:not(.reasonCol) 规则').toBeDefined()
+    expect(headerRule?.declarations.get('width')).toBe('1%')
+    const paddingRule = rules.find(rule => rule.selector === '.ledgerTable th, .ledgerTable td')
+    expect(paddingRule, 'workbench.module.css 缺少 .ledgerTable th, .ledgerTable td 规则').toBeDefined()
+    expect(paddingRule?.declarations.get('padding-left')).toBe('8px')
+    expect(paddingRule?.declarations.get('padding-right')).toBe('8px')
+    const reasonColRule = rules.find(rule => rule.selector === '.ledgerTable td.reasonCol')
+    expect(reasonColRule, 'workbench.module.css 缺少 .ledgerTable td.reasonCol 规则').toBeDefined()
+    expect(reasonColRule?.declarations.get('max-width')).toBe('0')
+    const nowrapRule = rules.find(rule => rule.selector === '.ledgerTable .employeeName, .ledgerTable .ruleTagWrap, .ledgerTable .nowrapCell')
+    expect(nowrapRule, 'workbench.module.css 缺少 .ledgerTable .employeeName, .ledgerTable .ruleTagWrap, .ledgerTable .nowrapCell 规则').toBeDefined()
+    expect(nowrapRule?.declarations.get('white-space')).toBe('nowrap')
   })
 })

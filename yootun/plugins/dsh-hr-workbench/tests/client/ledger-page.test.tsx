@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorkbenchPage } from '../../src/client/WorkbenchPage.tsx'
 import type { WorkbenchPageProps } from '../../src/client/WorkbenchPage.tsx'
 import { en } from '../../src/client/locales.ts'
+import css from '../../src/client/workbench.module.css'
 
 const apiMock = vi.hoisted(() => ({ hostAction: vi.fn() }))
 
@@ -189,6 +190,23 @@ describe('调休台账页（单元 6b，实施单 §5.1）', () => {
     expect(screen.getByText(en['ledger.auditNote'])).not.toBeNull()
     const headerCells = table.querySelectorAll('th[aria-sort="none"]')
     expect(headerCells.length).toBe(table.querySelectorAll('th').length)
+    // 逐笔明细表列宽模型类：表格挂 ledgerTable；事由列表头与事由格带
+    // reasonCol（事由列占据剩余宽度、格内省略号截断）。
+    const detailTable = table.querySelector('table')
+    expect(detailTable).not.toBeNull()
+    expect(detailTable!.className).toContain(css.ledgerTable)
+    const detailHeaders = [...detailTable!.querySelectorAll('thead th')]
+    expect(detailHeaders[3]!.className).toContain(css.reasonCol)
+    // 首行格按列序：员工 / 审批编号 / 加班日 / 事由 / 类型 / 获得 / 已用 /
+    // 剩余 / 失效日 / 规则 / 天数 / 状态；加班日 / 类型 / 失效日 / 状态四格
+    // 带不换行类（nowrapCell），事由格叠加 reasonCol。
+    const detailCells = detailTable!.querySelectorAll('tbody tr:first-child td')
+    expect(detailCells.length).toBe(12)
+    expect(detailCells[2]!.className).toContain(css.nowrapCell)
+    expect(detailCells[3]!.className).toContain(css.reasonCol)
+    expect(detailCells[4]!.className).toContain(css.nowrapCell)
+    expect(detailCells[8]!.className).toContain(css.nowrapCell)
+    expect(detailCells[11]!.className).toContain(css.nowrapCell)
   })
 
   it('使用记录：空态文案；有行时呈状态标签与行内「撤销」', async () => {

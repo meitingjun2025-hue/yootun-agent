@@ -471,6 +471,34 @@ td.accountMono {
   white-space: nowrap;
 }
 
+/* 逐笔明细表列宽模型：除事由列外的十一列表头 width: 1%，且这些列的单元格
+   内容都不换行（员工花名、规则与状态标签、日期与类型文案），列宽收到各自
+   内容宽；事由列不设宽，占据表格剩余宽度。单元格左右内边距 8px（十二列，
+   沿用 10px 时 English 文案下事由列可用宽不足 50px）。事由格 max-width: 0
+   使事由全文不参与列最小宽，空间不足时在列内省略号截断、title 为全文；事由
+   表头不带 max-width，其内容宽即列下限。十二列内容宽之和都放不下的窄窗口
+   才由 .tableWrap 横滚。本区块必须排在 .dataTable th / .dataTable td 之后
+   （padding 声明特异性相同，靠源序覆盖）。 */
+.ledgerTable th:not(.reasonCol) {
+  width: 1%;
+}
+
+.ledgerTable th,
+.ledgerTable td {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+.ledgerTable td.reasonCol {
+  max-width: 0;
+}
+
+.ledgerTable .employeeName,
+.ledgerTable .ruleTagWrap,
+.ledgerTable .nowrapCell {
+  white-space: nowrap;
+}
+
 /* 规则 Tag 外包（title 全文提示挂在无样式 span 上）。 */
 .ruleTagWrap {
   display: inline-flex;

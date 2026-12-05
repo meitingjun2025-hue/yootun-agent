@@ -469,13 +469,13 @@ export function LedgerPage(props: LedgerPageProps): ReactNode {
           {ledger.data !== null && (
             <div className={css.batchesBody}>
               <div className={css.tableWrap} role='region' aria-label={t('ledger.detail.title')} tabIndex={0}>
-                <table className={css.dataTable} aria-busy={ledgerBusy || undefined}>
+                <table className={`${css.dataTable} ${css.ledgerTable}`} aria-busy={ledgerBusy || undefined}>
                   <thead>
                     <tr>
                       <th scope='col' aria-sort='none'>{t('column.employee')}</th>
                       <th scope='col' aria-sort='none'>{t('column.approvalNo')}</th>
                       <th scope='col' aria-sort='none'>{t('column.overtimeDate')}</th>
-                      <th scope='col' aria-sort='none'>{t('column.reason')}</th>
+                      <th scope='col' aria-sort='none' className={css.reasonCol}>{t('column.reason')}</th>
                       <th scope='col' aria-sort='none'>{t('column.overtimeType')}</th>
                       <th scope='col' aria-sort='none' className={css.numCol}>{t('column.granted')}</th>
                       <th scope='col' aria-sort='none' className={css.numCol}>{t('column.used')}</th>
@@ -496,13 +496,13 @@ export function LedgerPage(props: LedgerPageProps): ReactNode {
                             <span className={css.accountMono}>{row.employee.account ?? '—'}</span>
                           </td>
                           <td className={css.accountMono}>{row.approvalNo ?? '—'}</td>
-                          <td>{row.overtimeDate ?? '—'}</td>
-                          <td className={css.reasonCell} title={row.reason ?? undefined}>{row.reason ?? '—'}</td>
-                          <td>{row.overtimeType ?? '—'}</td>
+                          <td className={css.nowrapCell}>{row.overtimeDate ?? '—'}</td>
+                          <td className={`${css.reasonCell} ${css.reasonCol}`} title={row.reason ?? undefined}>{row.reason ?? '—'}</td>
+                          <td className={css.nowrapCell}>{row.overtimeType ?? '—'}</td>
                           <td className={css.numCol}>{hoursText(row.hoursGranted, localeTag)}</td>
                           <td className={css.numCol}>{hoursText(row.hoursUsed, localeTag)}</td>
                           <td className={css.numCol}>{hoursText(row.hoursRemaining, localeTag)}</td>
-                          <td>{row.expiryDate ?? '—'}</td>
+                          <td className={css.nowrapCell}>{row.expiryDate ?? '—'}</td>
                           <td>
                             {row.ruleCode !== null && (
                               <span className={css.ruleTagWrap} title={ruleFull(row.ruleCode, expiryRules, t)}>
@@ -511,7 +511,7 @@ export function LedgerPage(props: LedgerPageProps): ReactNode {
                             )}
                           </td>
                           <td className={css.numCol}>{row.daysRemaining === null ? '—' : String(row.daysRemaining)}</td>
-                          <td>
+                          <td className={css.nowrapCell}>
                             {tagKey !== null && row.status !== null
                               ? <Tag tone={ledgerTagTone(row.status, row.conflict)}>{t(tagKey)}</Tag>
                               : (row.status ?? '—')}
