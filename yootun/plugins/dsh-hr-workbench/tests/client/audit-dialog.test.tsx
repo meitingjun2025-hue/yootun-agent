@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorkbenchPage } from '../../src/client/WorkbenchPage.tsx'
 import type { WorkbenchPageProps } from '../../src/client/WorkbenchPage.tsx'
 import { en } from '../../src/client/locales.ts'
+import css from '../../src/client/workbench.module.css'
 
 const apiMock = vi.hoisted(() => ({ hostAction: vi.fn() }))
 
@@ -105,6 +106,47 @@ describe('操作记录弹窗（单元 6b，实施单 §5.1 / §2.13）', () => {
     // 未登记 action 显示原文；实体类型 export 出词典文案。
     expect(table.textContent).toContain('brand_new.action')
     expect(table.textContent).toContain(en['audit.entity.export'])
+  })
+
+  it('弹窗限高自滚类挂官方 Modal；时间 / 操作人 / 操作列不换行；标识 title 为完整 ID（§1.5 第十八批）', async () => {
+    // 36 字符标识（真实审计 ID 量级）：完整值只出现在 title 上。
+    const longId = 'credit-9f2a8b3c4d5e6f708192a3b4c5d6e'
+    expect(longId.length).toBe(36)
+    mockChain([auditRow({ entityId: longId })])
+    await openAudit()
+    const dialog = document.querySelector('[role="dialog"]')
+    expect(dialog).not.toBeNull()
+    // 弹窗类（720 宽 + max-height 100%）与内容区类（自滚）经 Modal 的
+    // className / contentClassName 分别落到对话框元素与内容列。
+    expect(dialog!.className).toContain(css.auditDialog)
+    const content = [...dialog!.children].find(el => el.className.includes(css.auditDialogContent as string))
+    expect(content).not.toBeNull()
+    // 表格挂列宽模型类：四列表头（除对象列）收到内容宽、对象列占据剩余宽，
+    // 对象列表头与对象列格均带 auditObjectCol。
+    const table = dialog!.querySelector('table')
+    expect(table).not.toBeNull()
+    expect(table!.className).toContain(css.auditTable)
+    expect(table!.querySelectorAll('thead th')[3]!.className).toContain(css.auditObjectCol)
+    // 首行五格：时间 / 操作人沿用 td.accountMono 的不换行，操作列带不换行类，
+    // 对象列为实体类型（不换行）+ 标识（mono，title 为完整 ID）。
+    const cells = dialog!.querySelectorAll('tbody tr:first-child td')
+    expect(cells.length).toBe(5)
+    expect(cells[0]!.className).toContain(css.accountMono)
+    expect(cells[0]!.textContent).toBe('12-04 10:20')
+    expect(cells[1]!.className).toContain(css.accountMono)
+    expect(cells[2]!.className).toContain(css.auditActionCell)
+    expect(cells[2]!.textContent).toBe(en['audit.action.credit.voided'])
+    // 对象列 td 自身不带 flex 类（td 保持 table-cell），flex 容器在内层 div 上。
+    expect(cells[3]!.className).not.toContain(css.auditObjectCell)
+    expect(cells[3]!.className).toContain(css.auditObjectCol)
+    const objectInner = [...cells[3]!.children].find(el => el.className.includes(css.auditObjectCell as string))
+    expect(objectInner).not.toBeNull()
+    const typeSpan = [...cells[3]!.querySelectorAll('span')].find(span => span.className.includes(css.auditEntityName as string))
+    expect(typeSpan?.textContent).toBe(en['audit.entity.credit'])
+    const idSpan = [...cells[3]!.querySelectorAll('span')].find(span => span.getAttribute('title') === longId)
+    expect(idSpan).not.toBeNull()
+    expect(idSpan!.className).toContain(css.accountMono)
+    expect(idSpan!.textContent).toBe(longId)
   })
 
   it('行展开显示变更前 / 变更后（JSON 原样）；before 为 null 显示「—」；再次点击收起', async () => {

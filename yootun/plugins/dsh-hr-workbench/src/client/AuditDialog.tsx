@@ -1,7 +1,9 @@
 /**
  * 操作记录弹窗（hr-comptime-ledger 实施单 §1.5 / §2.4）：官方 Modal +
  * `audit.list`（分页 20）表格：时间 / 操作人 / 操作（登记 action 出词典文案，
- * 未登记显示原文）/ 对象（实体类型词典文案 + 标识 mono 截断）；行展开显示
+ * 未登记显示原文）/ 对象（实体类型词典文案 + 标识 mono 截断）。列宽模型：
+ * 时间 / 操作人 / 操作 / 展开四列表头收到各自内容宽，对象列占据剩余宽度，
+ * 空间不足时标识在列内省略号截断、完整值在 title。行展开显示
  * 变更前 / 变更后（审计 JSON 键值原样，mono 次级色；before 为 null 显示「—」，
  * `credit.created` 等建档动作的常态）。分页与展开态在组件内承载（reducer
  * §3.4 冻结字段不含弹窗内分页）；挂载拉首页，切页保留展开行随数据重挂。
@@ -81,6 +83,8 @@ export function AuditDialog(props: AuditDialogProps): ReactNode {
       onClose={props.onClose}
       title={t('audit.title')}
       closeLabel={t('action.close')}
+      className={css.auditDialog as string}
+      contentClassName={css.auditDialogContent as string}
     >
       <DataCard title={t('audit.title')}>
         <DataState
@@ -93,13 +97,13 @@ export function AuditDialog(props: AuditDialogProps): ReactNode {
           {data !== null && (
             <div className={css.batchesBody}>
               <div className={css.tableWrap} role='region' aria-label={t('audit.title')} tabIndex={0}>
-                <table className={css.dataTable} aria-busy={busy || undefined}>
+                <table className={`${css.dataTable} ${css.auditTable}`} aria-busy={busy || undefined}>
                   <thead>
                     <tr>
                       <th scope='col'>{t('column.batchTime')}</th>
                       <th scope='col'>{t('column.actor')}</th>
                       <th scope='col'>{t('column.action')}</th>
-                      <th scope='col'>{t('audit.object')}</th>
+                      <th scope='col' className={css.auditObjectCol}>{t('audit.object')}</th>
                       <th scope='col' className={css.auditExpandCol} aria-label={t('audit.before')} />
                     </tr>
                   </thead>
@@ -116,10 +120,12 @@ export function AuditDialog(props: AuditDialogProps): ReactNode {
                           <tr>
                             <td className={css.accountMono}>{formatStamp(row.createdAt)}</td>
                             <td className={css.accountMono}>{actorText(row.actorId)}</td>
-                            <td>{actionKey !== null ? t(actionKey) : (row.action ?? '—')}</td>
-                            <td className={css.auditObjectCell}>
-                              <span>{entityKey !== null ? t(entityKey) : (row.entityType ?? '—')}</span>
-                              <span className={css.accountMono} title={row.entityId ?? undefined}>{row.entityId ?? '—'}</span>
+                            <td className={css.auditActionCell}>{actionKey !== null ? t(actionKey) : (row.action ?? '—')}</td>
+                            <td className={css.auditObjectCol}>
+                              <div className={css.auditObjectCell}>
+                                <span className={css.auditEntityName}>{entityKey !== null ? t(entityKey) : (row.entityType ?? '—')}</span>
+                                <span className={css.accountMono} title={row.entityId ?? undefined}>{row.entityId ?? '—'}</span>
+                              </div>
                             </td>
                             <td className={css.auditExpandCol}>
                               <Button

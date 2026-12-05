@@ -288,7 +288,11 @@
   color: var(--dsw-alias-label-secondary);
 }
 
+/* .accountMono 的块级显示是给花名下方的账号段用的；用在 td 上必须保持
+   table-cell，否则该 td 被包进匿名单元格，相邻的同类 td 被并入同一格、
+   行内格数少于表头。 */
 td.accountMono {
+  display: table-cell;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -719,8 +723,50 @@ td.accountMono {
   color: var(--dsw-alias-label-primary);
 }
 
-/* ---- 操作记录弹窗：对象列 + 行展开变更前后 ---- */
+/* ---- 操作记录弹窗：720 宽弹窗、限高自滚、列不换行、行展开变更前后 ---- */
 
+/* 官方 Modal 不自带限高：增高由使用方以 max-height: 100% 对 root 的 padding
+   box 收缩（官方 Modal.module.css 头注释禁止使用方自行按视口计算），滚动由
+   contentClassName 承担——min-height: 0 允许内容列收缩，否则 flex 子项按内容
+   增高、超出被 dialog 的 overflow: hidden 裁切，标题与关闭按钮随之不可见。 */
+.auditDialog {
+  width: min(720px, 100%);
+  max-height: 100%;
+}
+
+.auditDialogContent {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* 操作记录表列宽模型：时间 / 操作人 / 操作 / 展开四列表头 width: 1% 且
+   单元格均不换行，列宽收到各自内容宽；对象列不设宽，占据表格剩余宽度。
+   对象列格 max-width: 0 使标识的完整宽度不参与列最小宽，空间不足时标识
+   在列内省略号截断、完整值在 title（§1.5）；没有 max-width 时标识完整
+   宽度抬高对象列最小宽，English 文案下五列最小宽合计超出表格容器，表格
+   在 .tableWrap 内横滚、行末展开按钮被裁。 */
+.auditTable th:not(.auditObjectCol) {
+  width: 1%;
+}
+
+.auditObjectCol {
+  max-width: 0;
+  overflow: hidden;
+}
+
+/* 时间 / 操作人列沿用 td.accountMono 的不换行；操作列文案不折行；四列
+   （时间 / 操作人 / 操作 / 展开）内容宽之和超出表格容器时才由 .tableWrap
+   横滚（§1.5 均不换行）。 */
+.auditActionCell {
+  white-space: nowrap;
+}
+
+.auditEntityName {
+  white-space: nowrap;
+}
+
+/* flex 容器挂在对象列 td 的内层 div 上，td 自身保持 table-cell（与
+   td.accountMono 同一不变量：flex 直接落在 td 上会把它推出表格单元）。 */
 .auditObjectCell {
   display: flex;
   align-items: center;
@@ -730,14 +776,16 @@ td.accountMono {
 
 .auditObjectCell .accountMono {
   display: inline;
-  max-width: 160px;
+  /* 36 字符标识的完整宽度约 259px（12px 等宽约 7.2px/字符），270px 上限
+     防更长标识；对象列占据表格剩余宽度，列内可用宽不足 259px 时标识省略号
+     截断，完整值在 title。 */
+  max-width: 270px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .auditExpandCol {
-  width: 48px;
   text-align: right;
 }
 
