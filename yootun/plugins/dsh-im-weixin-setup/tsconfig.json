@@ -12,7 +12,22 @@
       "path": "../../../vendor/cordis"
     },
     {
+      "path": "../../../vendor/http"
+    },
+    {
       "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../../../packages/credentials/credentials"
+    },
+    {
+      "path": "../../../packages/host/webserver"
+    },
+    {
+      "path": "../../packages/dsh-workbench-host-kit"
+    },
+    {
+      "path": "../dsh-im-bots"
     }
   ]
 }

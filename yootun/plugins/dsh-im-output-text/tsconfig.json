@@ -13,6 +13,15 @@
     },
     {
       "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../../../vendor/im/core"
+    },
+    {
+      "path": "../../../packages/experimental/im"
+    },
+    {
+      "path": "../../packages/dsh-im-kit"
     }
   ]
 }

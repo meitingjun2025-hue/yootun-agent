@@ -1,6 +1,6 @@
 {
   "name": "@yootun/dsh-im-weixin-setup",
-  "description": "yootun 微信扫码接入：状态机 + 四条同源 setup 路由 + 落盘回调（设计规格 7.5；本体随工单 M3 落地）",
+  "description": "yootun 微信扫码接入：状态机 + 四条同源 setup 路由 + 落盘回调（设计规格 7.5）",
   "version": "0.2.2-rc.5",
   "type": "module",
   "main": "lib/index.js",
@@ -26,13 +26,29 @@
   },
   "license": "MIT",
   "peerDependencies": {
-    "@deepseek-ai/cordis": "workspace:~"
+    "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/cordis-plugin-http": "workspace:~",
+    "@yootun/dsh-im-bots": "workspace:*"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/cordis-plugin-http": {
+      "optional": true
+    },
+    "@yootun/dsh-im-bots": {
+      "optional": true
+    }
   },
   "dependencies": {
-    "@deepseek-ai/schemastery": "workspace:~"
+    "@deepseek-ai/dsh-credentials": "workspace:*",
+    "@deepseek-ai/schemastery": "workspace:~",
+    "@yootun/dsh-workbench-host-kit": "workspace:*"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/cordis-plugin-http": "workspace:~",
+    "@deepseek-ai/dsh-credentials": "workspace:*",
+    "@deepseek-ai/dsh-host-webserver": "workspace:*",
+    "@yootun/dsh-im-bots": "workspace:*",
     "tsdown": "^0.22.2",
     "typescript": "^5.9.3"
   }

@@ -1,9 +1,12 @@
 /**
- * 设置页「消息渠道」区块：平台 tab（飞书 / 企业微信）+ 按平台的接入动作 +
- * 机器人设置卡（logo 头像、脱敏 principal、状态灯、原因行、补权限 / 解绑）+
- * 平台空态。手动接入表单内联展开（字段按状态路由 `platforms` 投影，支持
- * verify 的平台提交前先校验）；扫码面板在 attempt 活动期间内联替换动作条，
- * `succeeded` 后收起并刷新列表。当前平台之外的机器人不显示。
+ * 设置页「消息渠道」区块：平台 tab（飞书 / 企业微信 / 微信）+ 按平台的接入
+ * 动作 + 机器人设置卡（logo 头像、脱敏 principal、状态灯、原因行、补权限 /
+ * 解绑）+ 平台空态。手动接入表单内联展开（字段按状态路由 `platforms` 投影，
+ * 支持 verify 的平台提交前先校验）；要求接入名的平台先展开接入表单填客户名
+ * 称再生成二维码；扫码面板在 attempt 活动期间内联替换动作条——poller 按当前
+ * 平台的 `setup.route` 创建（`awaiting_input` 渲染配对码输入，`succeeded` 后
+ * 收起并刷新列表），切换平台时释放旧 poller 再建新的。当前平台之外的机器人
+ * 不显示。
  */
 import { useId, useSyncExternalStore, useEffect, useRef, useState, type ReactNode } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
@@ -13,12 +16,45 @@ import {
   botStatusPresentation, maskPrincipal, remainingCopy, setupStatePresentation,
   type ImSetupPoller, type ImStatusPoller,
 } from './status.ts'
+import { IM_SETUP_ROUTE_PATH, ACTIVE_SETUP_STATES, type ImPlatformSetupView } from './routes.ts'
 import { platformGlyph } from './platform-art.tsx'
 import { PlatformTabs } from './platform-tabs.tsx'
 import type {
   BindingInput, BotCompositionOverridesView, BotConfigInput, SetupStartInput, VerifyAnswerView, VerifyReasonView,
 } from './routes.ts'
 import css from './im.module.css'
+
+/** 客户名称的去首尾空白后长度上限（Unicode 码点计；与服务端同规则预检）。 */
+const LABEL_MAX_CODEPOINTS = 64
+
+/** 客户名称的控制字符（U+0000–U+001F、U+007F–U+009F；与服务端同规则预检）。 */
+const CONTROL_CHARS = /[\u0000-\u001F\u007F-\u009F]/u
+
+/** 配对码的形态：去首尾空白后 1–16 位数字或英文字母（与服务端同规则预检）。 */
+const VERIFY_CODE_PATTERN = /^[0-9A-Za-z]{1,16}$/u
+
+/**
+ * Validate one customer label draft the way the server will: trimmed length
+ * 1–64 code points, no control characters.
+ * @param value - the raw draft.
+ * @returns the trimmed label, or `undefined` when the draft is unusable.
+ */
+function validateSetupLabel(value: string): string | undefined {
+  const label = value.trim()
+  if (label.length === 0 || label.length > LABEL_MAX_CODEPOINTS || CONTROL_CHARS.test(label)) return undefined
+  return label
+}
+
+/**
+ * Validate one pairing-code draft the way the server will: trimmed 1–16 ASCII
+ * digits or letters.
+ * @param value - the raw draft.
+ * @returns the trimmed code, or `undefined` when the draft is unusable.
+ */
+function validateVerifyCodeDraft(value: string): string | undefined {
+  const code = value.trim()
+  return VERIFY_CODE_PATTERN.test(code) ? code : undefined
+}
 
 /** 一次模型目录读取的投影（模型行展开的数据源；由注入面从 Host 目录推导）。 */
 export interface ModelCatalogFace {
@@ -40,20 +76,24 @@ export interface ImSectionProps {
   manualTitle(id: string): string
   /** 手动接入按钮文案（`manualButton.<id>` 词条；目录外平台回落通用词条）。 */
   manualButton(id: string): string
+  /** 平台专属词条（`prefix.<id>` 词条；未收录该平台时回落通用词条 `prefix`）。 */
+  setupWord(id: string, prefix: 'setupQrHeading' | 'setupStep1' | 'setupStep2' | 'setupStep3' | 'stateFatal'): string
   /** 绑定表单主键字段标签（`field.<key>` 词条；目录外键回落原始键）。 */
   fieldLabel(key: string): string
   /** 状态轮询器工厂：随区块挂载创建、卸载释放（每次打开设置页立即拉取）。 */
   createStatus(): ImStatusPoller
-  /** 扫码轮询器工厂：随区块挂载创建、卸载释放。 */
-  createSetup(): ImSetupPoller
+  /** 扫码轮询器工厂：按平台的 setup 路由前缀创建（`platforms[].setup.route`）。 */
+  createSetup(route: string): ImSetupPoller
   /** 提交绑定（写路由）；false 表示失败。 */
   bind(input: BindingInput): Promise<boolean>
   /** 解绑（写路由）；false 表示失败。 */
   unbind(id: string): Promise<boolean>
-  /** 开启扫码 attempt（start 路由）；false 表示失败。 */
-  startSetup(input: SetupStartInput): Promise<boolean>
-  /** 取消扫码 attempt（cancel 路由）；false 表示失败。 */
-  cancelSetup(): Promise<boolean>
+  /** 开启扫码 attempt（平台的 start 路由）；false 表示失败。 */
+  startSetup(route: string, input: SetupStartInput): Promise<boolean>
+  /** 取消扫码 attempt（平台的 cancel 路由）；false 表示失败。 */
+  cancelSetup(route: string): Promise<boolean>
+  /** 提交配对码（平台的 input 路由）；false 表示失败（含 409 状态不符）。 */
+  submitSetupCode(route: string, input: { platform: string; code: string }): Promise<boolean>
   /** 手动绑定前的凭据校验（verify 路由，不落盘）。 */
   verify(input: { platform: string; appId: string; secret: string }): Promise<VerifyAnswerView>
   /** 保存机器人常用配置（upsert 更新，不需 secret）；false 表示失败。 */
@@ -137,11 +177,8 @@ export function ImSection(props: ImSectionProps): ReactNode {
   // 提供，测试可注入受控替身。注册期共享实例会在区块关闭后被 dispose（轮询器
   // 定时停摆、可见性退订），再次打开设置页将永不再拉取——真机列表不刷新的根因。
   const [status] = useState(props.createStatus)
-  const [setup] = useState(props.createSetup)
   const snapshot = useSyncExternalStore(status.subscribe, status.getSnapshot, status.getSnapshot)
-  const setupSnapshot = useSyncExternalStore(setup.subscribe, setup.getSnapshot, setup.getSnapshot)
   useEffect(() => () => { status.dispose() }, [status])
-  useEffect(() => () => { setup.dispose() }, [setup])
   const [activePlatform, setActivePlatform] = useState('')
   const [manualOpen, setManualOpen] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -149,6 +186,14 @@ export function ImSection(props: ImSectionProps): ReactNode {
   const [values, setValues] = useState<Record<string, string>>({})
   const [setupBusy, setSetupBusy] = useState(false)
   const [setupError, setSetupError] = useState(false)
+  // 接入表单（要求接入名的平台）：客户名称草稿与就地错误；配对码输入的草稿、
+  // 提交中与就地错误。
+  const [setupFormOpen, setSetupFormOpen] = useState(false)
+  const [labelDraft, setLabelDraft] = useState('')
+  const [labelError, setLabelError] = useState(false)
+  const [codeDraft, setCodeDraft] = useState('')
+  const [codeBusy, setCodeBusy] = useState(false)
+  const [codeError, setCodeError] = useState(false)
   // 解绑成功后的乐观移除：行先消失，refresh 落地的新快照不再携带该 id 时自然收敛。
   const [removed, setRemoved] = useState<ReadonlySet<string>>(() => new Set())
   // 常用配置：一次只有一个展开的编辑器（卡 id + 字段）；工作区与模型选择为
@@ -165,30 +210,45 @@ export function ImSection(props: ImSectionProps): ReactNode {
   const platforms = snapshot.ready && snapshot.view !== undefined ? snapshot.view.platforms : []
   const allBots = snapshot.ready && snapshot.view !== undefined ? snapshot.view.bots : []
   const bots = allBots.filter(bot => !removed.has(bot.id))
-  const setupView = setupSnapshot.ready ? setupSnapshot.view : undefined
-  const setupPlatforms = setupView?.platforms ?? []
-  const attempt = setupView?.attempt ?? null
-  const attemptActive = attempt !== null && (attempt.state === 'starting' || attempt.state === 'qr_ready'
-    || attempt.state === 'polling' || attempt.state === 'saving')
 
-  // 平台 tab 的取值域：状态目录 ∪ setup 能力表（保持状态目录在前、表序优先）。
-  const platformIds: string[] = []
-  for (const id of [...platforms.map(entry => entry.id), ...setupPlatforms.map(entry => entry.id)]) {
-    if (!platformIds.includes(id)) platformIds.push(id)
-  }
+  // 平台 tab 的取值域：状态目录（目录序即平台序，含 setup 能力与 manual 声明）。
+  const platformIds = platforms.map(entry => entry.id)
   const active = platformIds.includes(activePlatform) ? activePlatform : platformIds[0] ?? ''
   const platformBots = bots.filter(bot => bot.platform === active)
   const onlineCount = platformBots.filter(bot => bot.state === 'online').length
 
+  /** 当前平台的目录条目（能力与绑定字段的数据源）。 */
+  const activeEntry = platforms.find(entry => entry.id === active)
   /** 平台的绑定字段投影（状态目录缺席的平台不可手动绑定）。 */
-  const manualFields = platforms.find(entry => entry.id === active)?.fields
-  /** 平台支持扫码创建（setup 能力表带 create）。 */
-  const scanSupported = setupPlatforms.some(entry => entry.id === active && entry.modes.includes('create'))
-  // 平台支持 setup（出现在能力表）即支持手动绑定前的 verify 校验。
+  const manualFields = activeEntry?.fields
+  /** 当前平台的扫码接入能力（状态路由 `platforms[].setup`；缺席无扫码）。 */
+  const activeSetup: ImPlatformSetupView | undefined = activeEntry?.setup
+  /** 扫码轮询器按平台路由创建：飞书路由为默认（挂载即可用），平台切换时重建。 */
+  const desiredSetupRoute = activeSetup?.route ?? IM_SETUP_ROUTE_PATH
+  const [setupState, setSetupState] = useState<{ route: string; poller: ImSetupPoller }>(() => ({ route: IM_SETUP_ROUTE_PATH, poller: props.createSetup(IM_SETUP_ROUTE_PATH) }))
+  const setup = setupState.poller
+  const setupSnapshot = useSyncExternalStore(setup.subscribe, setup.getSnapshot, setup.getSnapshot)
+  useEffect(() => () => { setup.dispose() }, [setup])
+  useEffect(() => {
+    if (desiredSetupRoute === setupState.route) return
+    setSetupState({ route: desiredSetupRoute, poller: props.createSetup(desiredSetupRoute) })
+  }, [desiredSetupRoute, setupState.route, props.createSetup])
+
+  const setupView = setupSnapshot.ready ? setupSnapshot.view : undefined
+  const attempt = setupView?.attempt ?? null
+  const attemptActive = attempt !== null && ACTIVE_SETUP_STATES.includes(attempt.state)
+
+  /** 平台支持扫码创建（setup 能力带 create）。 */
+  const scanSupported = activeSetup !== undefined && activeSetup.modes.includes('create')
+  /** 接入前是否必须填显示名（要求接入名的平台先展开接入表单）。 */
+  const labelRequired = activeSetup?.label === 'required'
+  // 平台支持 setup（出现在状态目录的 setup 字段）即支持手动绑定前的 verify 校验。
   const verifySupported = (platformId: string): boolean =>
-    setupPlatforms.some(entry => entry.id === platformId)
+    platforms.some(entry => entry.id === platformId && entry.setup !== undefined)
   const repairSupported = (platformId: string): boolean =>
-    (setupPlatforms.find(entry => entry.id === platformId)?.modes ?? []).includes('repair')
+    (platforms.find(entry => entry.id === platformId)?.setup?.modes ?? []).includes('repair')
+  /** 平台是否提供手动绑定表单（状态目录 `manual`）。 */
+  const manualSupported = activeEntry?.manual === true && manualFields !== undefined
 
   const activeAttempt = attempt !== null && attempt.platform === active ? attempt : null
   const attemptInView = activeAttempt !== null && attemptActive
@@ -196,10 +256,13 @@ export function ImSection(props: ImSectionProps): ReactNode {
     ? remainingCopy(activeAttempt.remainingSeconds)
     : undefined
 
-  /** Switch the platform tab: the manual form and its draft reset with it. */
+  /** Switch the platform tab: the manual form, the setup form and their drafts reset with it. */
   const switchPlatform = (next: string): void => {
     setActivePlatform(next)
     setManualOpen(false)
+    setSetupFormOpen(false)
+    setLabelDraft('')
+    setLabelError(false)
     setValues({})
     setError('')
   }
@@ -369,12 +432,41 @@ export function ImSection(props: ImSectionProps): ReactNode {
     }
   }
 
+  /** 平台的 setup 路由前缀（动作与 poller 共用；目录缺席时动作不可达）。 */
+  const setupRoute = activeSetup?.route ?? IM_SETUP_ROUTE_PATH
+
+  /**
+   * Begin a create attempt. Platforms that require a display name open the
+   * inline form instead of starting (the label rides the start call).
+   */
+  const beginScan = (): void => {
+    if (labelRequired) {
+      setSetupFormOpen(true)
+      setLabelError(false)
+      return
+    }
+    void startScan()
+  }
+
   const startScan = async (): Promise<void> => {
     if (setupBusy) return
     setSetupBusy(true)
     setSetupError(false)
     try {
-      if (!await props.startSetup({ platform: active, mode: 'create' })) setSetupError(true)
+      // 要求接入名的平台在这里提交客户名称（表单预检已通过）。
+      const label = labelRequired ? validateSetupLabel(labelDraft) : undefined
+      if (labelRequired && label === undefined) {
+        setLabelError(true)
+        return
+      }
+      const input: SetupStartInput = label === undefined
+        ? { platform: active, mode: 'create' }
+        : { platform: active, mode: 'create', label }
+      if (!await props.startSetup(setupRoute, input)) setSetupError(true)
+      else {
+        setSetupFormOpen(false)
+        setLabelDraft('')
+      }
     } catch {
       setSetupError(true)
     } finally {
@@ -385,10 +477,12 @@ export function ImSection(props: ImSectionProps): ReactNode {
 
   const startRepair = async (bot: { platform: string; principal: string }): Promise<void> => {
     if (setupBusy) return
+    const route = platforms.find(entry => entry.id === bot.platform)?.setup?.route
+    if (route === undefined) return
     setSetupBusy(true)
     setSetupError(false)
     try {
-      if (!await props.startSetup({ platform: bot.platform, mode: 'repair', appId: bot.principal })) setSetupError(true)
+      if (!await props.startSetup(route, { platform: bot.platform, mode: 'repair', appId: bot.principal })) setSetupError(true)
     } catch {
       setSetupError(true)
     } finally {
@@ -402,11 +496,32 @@ export function ImSection(props: ImSectionProps): ReactNode {
     setSetupBusy(true)
     setSetupError(false)
     try {
-      if (!await props.cancelSetup()) setSetupError(true)
+      if (!await props.cancelSetup(setupRoute)) setSetupError(true)
     } catch {
       setSetupError(true)
     } finally {
       setSetupBusy(false)
+    }
+    setup.refresh()
+  }
+
+  /** Submit the pairing code of an awaiting attempt; validation errors show inline. */
+  const submitCode = async (): Promise<void> => {
+    if (codeBusy) return
+    const code = validateVerifyCodeDraft(codeDraft)
+    if (code === undefined) {
+      setCodeError(true)
+      return
+    }
+    setCodeBusy(true)
+    setCodeError(false)
+    try {
+      if (!await props.submitSetupCode(setupRoute, { platform: active, code })) setCodeError(true)
+      else setCodeDraft('')
+    } catch {
+      setCodeError(true)
+    } finally {
+      setCodeBusy(false)
     }
     setup.refresh()
   }
@@ -611,6 +726,55 @@ export function ImSection(props: ImSectionProps): ReactNode {
       )
     : null
 
+  // 接入表单（要求接入名的平台）：填客户名称后生成二维码；名称非法时按钮
+  // 禁用（非法内容带控制字符 / 超长时输入照常，提交前校验就地报错）。
+  const setupForm = setupFormOpen && labelRequired
+    ? (
+        <div className={css.form}>
+          <div className={css.formLabel}>{t('setupFormTitle')}</div>
+          <p className={css.hint}>{props.platformHint(active)}</p>
+          <div className={css.field}>
+            <label htmlFor={`${formId}-setup-label`}>{t('setupLabel')}</label>
+            <Input
+              id={`${formId}-setup-label`}
+              className={css.fieldInput ?? ''}
+              type="text"
+              autoComplete="off"
+              value={labelDraft}
+              disabled={setupBusy}
+              placeholder={t('setupLabelPlaceholder')}
+              onChange={(event) => {
+                // 先取值再入 state：React 对 reducer 做急切求值，事件对象此后即失效。
+                const entered = event.currentTarget.value
+                setLabelDraft(entered)
+                setLabelError(false)
+              }}
+            />
+          </div>
+          <p className={css.hint}>{t('setupLabelHint')}</p>
+          {labelError ? <p className={css.notice} role="alert">{t('setupLabelRequired')}</p> : null}
+          <div className={css.formButtons}>
+            <Button
+              size="md"
+              variant="ghost"
+              disabled={setupBusy}
+              onClick={() => { setSetupFormOpen(false); setLabelDraft(''); setLabelError(false) }}
+            >
+              {t('setupCancel')}
+            </Button>
+            <Button
+              size="md"
+              variant="primary"
+              disabled={setupBusy || validateSetupLabel(labelDraft) === undefined}
+              onClick={() => { void startScan() }}
+            >
+              {setupBusy ? t('setupScanStarting') : t('setupGenerateQr')}
+            </Button>
+          </div>
+        </div>
+      )
+    : null
+
   const scanPanel = attemptInView && activeAttempt !== null
     ? (
         <div className={css.form}>
@@ -623,21 +787,62 @@ export function ImSection(props: ImSectionProps): ReactNode {
                 )
               : null}
             <div>
-              <p className={css.qrHeading}>{t('setupQrHeading')}</p>
+              <p className={css.qrHeading}>
+                {activeAttempt.label !== undefined && activeAttempt.label.length > 0
+                  ? t('setupQrHeadingWithLabel', { label: activeAttempt.label })
+                  : props.setupWord(active, 'setupQrHeading')}
+              </p>
               <ol className={css.steps}>
-                <li>{t('setupStep1')}</li>
-                <li>{t('setupStep2')}</li>
-                <li>{t('setupStep3')}</li>
+                <li>{props.setupWord(active, 'setupStep1')}</li>
+                <li>{props.setupWord(active, 'setupStep2')}</li>
+                <li>{props.setupWord(active, 'setupStep3')}</li>
               </ol>
               {remaining !== undefined ? <div className={css.qrRemaining}>{t(remaining.key, remaining.params)}</div> : null}
-              <div className={css.actions}>
-                <Button size="md" variant="ghost" disabled={setupBusy} onClick={() => { void cancelScan() }}>
-                  {setupBusy ? t('setupCancelling') : t('setupCancel')}
-                </Button>
-                {activeAttempt.qrUrl !== undefined
-                  ? <a className={css.qrLink} href={activeAttempt.qrUrl} target="_blank" rel="noreferrer">{t('setupQrOpen')}</a>
-                  : <Button size="md" variant="ghost" disabled>{t('setupQrOpen')}</Button>}
-              </div>
+              {activeAttempt.detail === 'scanned' ? <div className={css.qrRemaining} role="status">{t('setupStateScanned')}</div> : null}
+              {activeAttempt.state === 'awaiting_input'
+                ? (
+                    <div>
+                      <div className={css.field}>
+                        <label htmlFor={`${formId}-verify-code`}>{t('setupVerifyCodeLabel')}</label>
+                        <Input
+                          id={`${formId}-verify-code`}
+                          className={css.fieldInput ?? ''}
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="off"
+                          value={codeDraft}
+                          disabled={codeBusy}
+                          placeholder={t('setupVerifyCodePlaceholder')}
+                          onChange={(event) => {
+                            // 先取值再入 state：React 对 reducer 做急切求值，事件对象此后即失效。
+                            const entered = event.currentTarget.value
+                            setCodeDraft(entered)
+                            setCodeError(false)
+                          }}
+                        />
+                      </div>
+                      <p className={css.hint}>{t('setupVerifyCodeHint')}</p>
+                      {codeError ? <p className={css.notice} role="alert">{t('setupVerifyCodeInvalid')}</p> : null}
+                      <div className={css.formButtons}>
+                        <Button size="md" variant="ghost" disabled={setupBusy} onClick={() => { void cancelScan() }}>
+                          {setupBusy ? t('setupCancelling') : t('setupCancel')}
+                        </Button>
+                        <Button size="md" variant="primary" disabled={codeBusy} onClick={() => { void submitCode() }}>
+                          {codeBusy ? t('setupScanStarting') : t('setupVerifyCodeSubmit')}
+                        </Button>
+                      </div>
+                    </div>
+                  )
+                : (
+                    <div className={css.actions}>
+                      <Button size="md" variant="ghost" disabled={setupBusy} onClick={() => { void cancelScan() }}>
+                        {setupBusy ? t('setupCancelling') : t('setupCancel')}
+                      </Button>
+                      {activeAttempt.qrUrl !== undefined
+                        ? <a className={css.qrLink} href={activeAttempt.qrUrl} target="_blank" rel="noreferrer">{t('setupQrOpen')}</a>
+                        : <Button size="md" variant="ghost" disabled>{t('setupQrOpen')}</Button>}
+                    </div>
+                  )}
             </div>
           </div>
         </div>
@@ -654,12 +859,12 @@ export function ImSection(props: ImSectionProps): ReactNode {
         <div className={css.actions}>
           {scanSupported
             ? (
-                <Button size="md" variant="primary" disabled={setupBusy} onClick={() => { void startScan() }}>
+                <Button size="md" variant="primary" disabled={setupBusy} onClick={beginScan}>
                   {setupBusy ? t('setupScanStarting') : t('setupScanCreate')}
                 </Button>
               )
             : null}
-          {manualFields !== undefined
+          {manualSupported
             ? (
                 <Button size="md" variant="outline" disabled={setupBusy} onClick={() => { setManualOpen(true); setError('') }}>
                   {props.manualButton(active)}
@@ -669,7 +874,7 @@ export function ImSection(props: ImSectionProps): ReactNode {
         </div>
       )
 
-  const emptyCard = manualOpen
+  const emptyCard = manualOpen || setupFormOpen
     ? null
     : (
         <div className={css.empty}>
@@ -681,12 +886,12 @@ export function ImSection(props: ImSectionProps): ReactNode {
           <div className={css.actions}>
             {scanSupported
               ? (
-                  <Button size="sm" variant="primary" disabled={setupBusy} onClick={() => { void startScan() }}>
+                  <Button size="sm" variant="primary" disabled={setupBusy} onClick={beginScan}>
                     {setupBusy ? t('setupScanStarting') : t('setupScanCreate')}
                   </Button>
                 )
               : null}
-            {manualFields !== undefined
+            {manualSupported
               ? (
                   <Button size="sm" variant="outline" disabled={setupBusy} onClick={() => { setManualOpen(true); setError('') }}>
                     {props.manualButton(active)}
@@ -723,6 +928,7 @@ export function ImSection(props: ImSectionProps): ReactNode {
         : null}
 
       {actionRow}
+      {setupForm}
       {manualForm}
       {scanPanel}
       {terminalState}
@@ -765,7 +971,9 @@ export function ImSection(props: ImSectionProps): ReactNode {
                                 <div className={css.cardHeadline}>
                                   <span className={css.cardState}>
                                     <StateDot state={presentation.dot} />
-                                    {t(presentation.key)}
+                                    {presentation.key === 'stateFatal'
+                                      ? props.setupWord(bot.platform, 'stateFatal')
+                                      : t(presentation.key)}
                                   </span>
                                 </div>
                               </div>

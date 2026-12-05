@@ -182,7 +182,7 @@
 
 .field {
   display: grid;
-  grid-template-columns: max-content 1fr;
+  grid-template-columns: max-content minmax(0, 1fr);
   align-items: center;
   gap: 12px;
 }
@@ -215,6 +215,11 @@
   grid-template-columns: 176px 1fr;
   gap: 20px;
   align-items: start;
+}
+
+/* 右栏网格子项允许收缩（配对码字段内嵌时 Input 的固有宽度不再撑破面板）。 */
+.qr > div {
+  min-width: 0;
 }
 
 .qrBox {
