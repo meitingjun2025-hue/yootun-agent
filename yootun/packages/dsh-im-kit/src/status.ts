@@ -17,12 +17,26 @@ export interface ImPlatformField {
   secret: boolean
 }
 
+/** The QR-setup capability a platform's catalog entry may declare. */
+export interface ImPlatformSetup {
+  /** Setup route prefix under the desktop webServer (per-platform). */
+  route: string
+  /** Setup modes the platform supports. */
+  modes: readonly ('create' | 'repair')[]
+  /** Whether a display label must be filled before the setup starts. */
+  label: 'required' | 'optional'
+}
+
 /** One platform's UI projection in the status response. */
 export interface ImPlatformCatalogEntry {
   /** Platform id (`catalog.ts` 的表键). */
   id: ImPlatform
   /** Form fields the binding form renders, in order. */
   fields: ImPlatformField[]
+  /** QR-setup capability; absent on a platform without one (the settings page judges by it). */
+  setup?: ImPlatformSetup
+  /** Whether the platform offers a manual binding form. */
+  manual: boolean
 }
 
 /** Connection state of one registered bot. */
@@ -64,6 +78,8 @@ export interface ImBotStatus {
   lastErrorAt?: string
   /** The record's composition overrides verbatim; absent when the record carries none. */
   composition?: ImBotCompositionOverrides
+  /** The endpoint the platform returned at binding time (https URL); absent where the platform has none. */
+  endpoint?: string
 }
 
 /** The status route's response body. */

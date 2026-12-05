@@ -42,6 +42,9 @@
       "path": "../../packages/dsh-im-adapter-wecom"
     },
     {
+      "path": "../../packages/dsh-im-adapter-weixin"
+    },
+    {
       "path": "../dsh-im-router"
     }
   ]

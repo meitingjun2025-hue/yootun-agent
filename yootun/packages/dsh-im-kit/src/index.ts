@@ -14,12 +14,13 @@ export { probeIm } from './probe.ts'
 export type { ImKit } from './facade.ts'
 export { imKit } from './facade.ts'
 export type { KeyScheme } from './keys.ts'
-export { wecomKeyScheme } from './keys.ts'
+export { wecomKeyScheme, weixinKeyScheme } from './keys.ts'
 export { IM_DISPLACED_ERROR_CODE, isDisplacedError } from './displaced.ts'
 export type { RemapManualSource, RemapOptions, RemapReport } from './remap.ts'
 export { remapChatKeys } from './remap.ts'
 export type {
-  ImBotCompositionOverrides, ImBotState, ImBotStatus, ImPlatform, ImPlatformCatalogEntry, ImPlatformField, ImStatusResponse,
+  ImBotCompositionOverrides, ImBotState, ImBotStatus, ImPlatform, ImPlatformCatalogEntry, ImPlatformField,
+  ImPlatformSetup, ImStatusResponse,
 } from './status.ts'
 export type { WorkingReactionSet } from './reactions.ts'
 export { WORKING_REACTIONS, messageIdOf, reactionsOf } from './reactions.ts'

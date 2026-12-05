@@ -464,3 +464,95 @@ test('a hosted session pinned never by an earlier deployment regains ask on resu
     await rm(root, { recursive: true, force: true })
   }
 })
+
+// ---------------------------------------------------------------------------------------------------------------
+// 规则级审批策略（微信接入工单 M0）：RouterRule.approval 显式 ask / never 覆盖
+// 全局配置，inherit（与缺省）沿用全局；规则按会话记录的 meta.ruleId 指回，在
+// 与消息路由同一读取顺序的规则集里查找；规则已删除的旧会话按全局配置。
+
+test('the static rule schema defaults approval to inherit', () => {
+  const validated = Config({ rules: [rule()] })
+  assert.equal(validated.rules[0]?.approval, 'inherit')
+  assert.equal(Config({ rules: [rule({ approval: 'never' })] }).rules[0]?.approval, 'never')
+})
+
+test('a rule pinning never overrides a global ask', async () => {
+  const harness = await boot({ rules: [rule({ id: 'bot:x', approval: 'never' })], approval: 'ask' })
+  try {
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: ' 你好', self: true })
+    const record = await waitFor(() => harness.ctx.im.sessions.get(conversationKey('chat-1')))
+    const agent = await waitFor(() => harness.ctx.agents.get(record.sessionId))
+    assert.equal(record.meta?.ruleId, 'bot:x')
+    assert.deepEqual(approvalPolicies(agent.session), ['ask', 'never'])
+    assert.equal(harness.ctx.approval.overrideOf(agent.session), 'never')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a rule pinning ask overrides a global never', async () => {
+  const harness = await boot({ rules: [rule({ id: 'bot:x', approval: 'ask' })] })
+  try {
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: ' 你好', self: true })
+    const record = await waitFor(() => harness.ctx.im.sessions.get(conversationKey('chat-1')))
+    const agent = await waitFor(() => harness.ctx.agents.get(record.sessionId))
+    assert.deepEqual(approvalPolicies(agent.session), ['ask'])
+    assert.equal(harness.ctx.approval.overrideOf(agent.session), 'ask')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a rule marked inherit keeps the global policy', async () => {
+  const harness = await boot({ rules: [rule({ id: 'bot:x', approval: 'inherit' })], approval: 'ask' })
+  try {
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: ' 你好', self: true })
+    const record = await waitFor(() => harness.ctx.im.sessions.get(conversationKey('chat-1')))
+    const agent = await waitFor(() => harness.ctx.agents.get(record.sessionId))
+    assert.deepEqual(approvalPolicies(agent.session), ['ask'])
+    assert.equal(harness.ctx.approval.overrideOf(agent.session), 'ask')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a session whose rule is gone falls back to the global policy on resume', { timeout: 30_000 }, async () => {
+  // 共享存储 facility 与持久化根：跨 boot 复演「规则已删除后的 resume」（同一
+  // boot 内 agent 已存在，resume 不重新发 agent/created）。
+  const root = await mkdtemp(join(tmpdir(), 'yootun-im-router-rule-gone-'))
+  const backend = new MemoryStorageBackend()
+  const storageCtx = new Context()
+  await storageCtx.plugin(Storage)
+  storageCtx.storage.backend.register('memory', backend)
+  const facility = new DomainFacility(storageCtx, { backend: 'memory', routes: {} })
+  storageCtx.provide('storageDomain', facility)
+  try {
+    // Boot 1：规则 temp 显式钉 ask，会话创建时钉 ask。
+    const first = await boot({ rules: [], root, storage: facility })
+    first.ctx.provide('yootunImRules', { list: () => [rule({ id: 'temp', sources: ['team'], approval: 'ask' })] })
+    await deliver(first, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: ' 你好', self: true })
+    const record = await waitFor(() => first.ctx.im.sessions.get(conversationKey('chat-1')))
+    const agent = await waitFor(() => first.ctx.agents.get(record.sessionId))
+    await agent.whenIdle()
+    assert.equal(record.meta?.ruleId, 'temp')
+    assert.deepEqual(approvalPolicies(agent.session), ['ask'])
+    await first.close()
+
+    // Boot 2：规则 temp 被删除（现规则集只有 bot:other，无 approval 成员）。同
+    // 聊天第二条消息恢复同一会话，meta.ruleId 指回的规则不在集内 → 按全局（schema
+    // 缺省 never）补钉。
+    const second = await boot({ rules: [], root, storage: facility })
+    second.ctx.provide('yootunImRules', { list: () => [rule({ id: 'bot:other', sources: ['team'] })] })
+    await deliver(second, { eventId: 'evt-2', messageId: 'm-2', chatId: 'chat-1', chatType: 'group', text: ' 在吗', self: true })
+    const resumed = await waitFor(() => {
+      const handle = second.ctx.agents.get(record.sessionId)
+      if (handle === undefined) return undefined
+      return approvalPolicies(handle.session).length === 2 ? handle : undefined
+    })
+    assert.equal(second.ctx.approval.overrideOf(resumed.session), 'never')
+    await second.close()
+  } finally {
+    await storageCtx.fiber.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+})

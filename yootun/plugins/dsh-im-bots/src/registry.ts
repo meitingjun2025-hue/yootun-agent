@@ -43,6 +43,10 @@ export interface BotRecord {
   createdAt: string
   /** Hosted-session composition overrides; the reader fills deployable defaults for absent fields. */
   composition?: Partial<BotComposition> | undefined
+  /** The endpoint the platform returned at binding time (https URL); only some platforms have one. */
+  endpoint?: string | undefined
+  /** The binding user's platform id (admission use); only some platforms have one. */
+  ownerId?: string | undefined
 }
 
 /** The `bots.json` document. */
@@ -127,6 +131,10 @@ export function principalOf(record: BotRecord): string {
 
 /** The composition keys a record may carry (unknown keys are dropped at the wire boundary). */
 const COMPOSITION_KEYS = ['agentPreset', 'provider', 'model', 'cwd'] as const
+
+/** Length bounds of the optional binding-time fields (the wire boundary rejects longer values). */
+const ENDPOINT_MAX_LENGTH = 2048
+const OWNER_ID_MAX_LENGTH = 256
 
 /**
  * Narrow one parsed composition override to the known keys.
@@ -253,7 +261,10 @@ function assertDocument(value: unknown, label: string, version: number): Record<
 /**
  * Parse one registry document (wire boundary). Unknown platforms and records
  * with no principal are kept — the route projects them and the mount skips
- * them, so a hand-edited file never fails the whole plugin.
+ * them, so a hand-edited file never fails the whole plugin. A malformed
+ * optional binding-time field (`endpoint` / `ownerId`) corrupts the whole
+ * file: these fields drive adapter configuration, so a silently dropped value
+ * would change a live bot's behavior.
  * @param raw - the file content.
  * @returns the parsed registry.
  * @throws when the document structure or a record shape is invalid.
@@ -289,6 +300,8 @@ export function parseRegistry(raw: string): RegistryFile {
       enabled: value.enabled,
       createdAt: typeof value.createdAt === 'string' ? value.createdAt : '',
       composition: isComposition(value.composition) ? pickComposition(value.composition) : undefined,
+      endpoint: optionalField(value.endpoint, 'endpoint', ENDPOINT_MAX_LENGTH, value.id),
+      ownerId: optionalField(value.ownerId, 'ownerId', OWNER_ID_MAX_LENGTH, value.id),
     })
   }
   return { schemaVersion: REGISTRY_VERSION, bots }
@@ -303,6 +316,29 @@ export function parseRegistry(raw: string): RegistryFile {
 function isComposition(value: unknown): value is Partial<BotComposition> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
   return Object.values(value).every(entry => typeof entry === 'string' && entry.length > 0)
+}
+
+/**
+ * Read one optional binding-time string field off a record (wire boundary):
+ * present must be a non-empty string within the field's length bound; a
+ * violation corrupts the whole file (the caller throws — misconfiguration
+ * fails loud).
+ * @param value - the raw field value.
+ * @param field - the field name for the error message.
+ * @param maxLength - the length bound.
+ * @param id - the record id for the error message.
+ * @returns the string value, or `undefined` when absent.
+ * @throws when the present value is not a non-empty string within the bound.
+ */
+function optionalField(value: unknown, field: string, maxLength: number, id: string): string | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new Error(`yootun-im-bots: the bots.json record ${id} carries a malformed ${field}`)
+  }
+  if (value.length > maxLength) {
+    throw new Error(`yootun-im-bots: the bots.json record ${id} carries a ${field} beyond ${String(maxLength)} characters`)
+  }
+  return value
 }
 
 /**

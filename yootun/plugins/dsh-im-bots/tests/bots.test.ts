@@ -11,7 +11,8 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { Status } from '@deepseek-ai/cordis-plugin-im-core'
 import { FakeAdapter, createTextMode } from '@deepseek-ai/cordis-plugin-im-core/testing'
-import { catalog } from '../src/catalog.ts'
+import { catalog, catalogPlatforms } from '../src/catalog.ts'
+import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { registryPath, readState, secretRefOf } from '../src/registry.ts'
 import { IM_BOTS_DELETE_PATH, IM_BOTS_PATH, IM_STATUS_PATH } from '../src/routes.ts'
 import {
@@ -86,6 +87,7 @@ test('an enabled wecom bot mounts on boot, reports online and the provider emits
       groupPolicy: 'mention',
       composition: { agentPreset: 'standard', provider: 'yootun', model: 'deepseek-v4-flash', cwd: join(harness.root, 'yootun', 'im', 'workspace'), restrict: { deny: ['ask_user_question'] } },
       output: 'yootun-card',
+      approval: 'inherit',
       delivery: 'steer',
       sessionKey: 'conversation',
     }])
@@ -585,7 +587,7 @@ test('the lark catalog entry mounts the adapter for feishu bindings', async () =
   const larkRef = secretRefOf('lark', 'cli_demo')
   const original = catalog.lark
   if (original === undefined) throw new Error('the lark catalog entry is missing')
-  catalog.lark = { impl: FakeAdapter, config: () => ({ modes: { text: createTextMode() } }), botId: original.botId, fields: original.fields }
+  catalog.lark = { impl: FakeAdapter, config: () => ({ modes: { text: createTextMode() } }), botId: original.botId, fields: original.fields, rule: original.rule, ...(original.setup !== undefined ? { setup: original.setup } : {}), manual: original.manual }
   try {
     const harness = await boot({
       records: [{ id: 'bot-f1', platform: 'lark', appId: 'cli_demo', secretRef: secretRefOf('lark', 'cli_demo'), label: 'Feishu', composition: undefined }],
@@ -787,6 +789,200 @@ test('a record whose platform is missing from the catalog mounts fatal and contr
     const provider = harness.ctx.get('yootunImRules')
     assert.ok(provider !== undefined)
     assert.deepEqual(provider.list().map(rule => rule.id), ['bot:aibot_demo'])
+  } finally {
+    await harness.close()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// 微信接入（工单 M0）：目录条目的 rule / setup / manual 三成员、catalogPlatforms
+// 投影、weixin 派生规则读目录条目、upsert 的绑定时间可选字段（endpoint / ownerId）
+// 与缺省保留语义、服务的 workspaceDir / list 只读投影。
+
+test('the catalog declares rule, setup and manual for every platform and projects them in table order', () => {
+  // 规则取值：飞书、企微与改动前逐字段一致（both / yootun-card / inherit）；微信
+  // p2p（本期无群聊）/ 文本渲染器 / never（微信没有按钮卡，ask 会挂死轮次）。
+  assert.deepEqual(catalog.lark?.rule, { scope: 'both', output: 'yootun-card', approval: 'inherit' })
+  assert.deepEqual(catalog.wecom?.rule, { scope: 'both', output: 'yootun-card', approval: 'inherit' })
+  assert.deepEqual(catalog.weixin?.rule, { scope: 'p2p', output: 'yootun-text', approval: 'never' })
+  // 扫码能力与手动表单旗标：微信只有扫码（create、label 必填）、无手动表单。
+  assert.deepEqual(catalog.lark?.setup, { route: '/api/desktop/yootun/im/setup', modes: ['create', 'repair'], label: 'optional' })
+  assert.equal(catalog.wecom?.setup, undefined)
+  assert.deepEqual(catalog.weixin?.setup, { route: '/api/desktop/yootun/im/weixin/setup', modes: ['create'], label: 'required' })
+  assert.equal(catalog.lark?.manual, true)
+  assert.equal(catalog.wecom?.manual, true)
+  assert.equal(catalog.weixin?.manual, false)
+  // UI 投影：表键序；setup 缺席的平台省略键；fields 原样（微信只列主键字段）。
+  assert.deepEqual(catalogPlatforms(), [
+    {
+      id: 'lark',
+      fields: [{ key: 'appId', secret: false }, { key: 'secret', secret: true }],
+      setup: { route: '/api/desktop/yootun/im/setup', modes: ['create', 'repair'], label: 'optional' },
+      manual: true,
+    },
+    { id: 'wecom', fields: [{ key: 'botId', secret: false }, { key: 'secret', secret: true }], manual: true },
+    {
+      id: 'weixin',
+      fields: [{ key: 'botId', secret: false }],
+      setup: { route: '/api/desktop/yootun/im/weixin/setup', modes: ['create'], label: 'required' },
+      manual: false,
+    },
+  ])
+})
+
+test('a weixin bot mounts via the catalog entry and derives its rule from it', async () => {
+  const weixinRef = String(secretRefOf('weixin', 'ilink_bot_1'))
+  const original = catalog.weixin
+  if (original === undefined) throw new Error('the weixin catalog entry is missing')
+  // 挂载替身：适配器的协议行为（握手 / 长轮询 / 假平台）归适配器包的冒烟用例；
+  // 本包断言目录条目驱动的挂载、config 映射、规则投影与状态行。config 映射保留
+  // 真实实现，替身挂载时捕获注入值。
+  let mountedConfig: Record<string, unknown> | undefined
+  catalog.weixin = {
+    ...original,
+    impl: FakeAdapter,
+    config: (bot, secret) => {
+      mountedConfig = original.config(bot, secret)
+      // 替身需要 modes 才能构造；注入它不影响捕获的真实映射断言。
+      return { ...mountedConfig, modes: { text: createTextMode() } }
+    },
+  }
+  const harness = await boot({
+    records: [{
+      id: 'bot-x1',
+      platform: 'weixin',
+      botId: 'ilink_bot_1',
+      secretRef: secretRefOf('weixin', 'ilink_bot_1'),
+      label: 'Customer A',
+      composition: undefined,
+      endpoint: 'https://ilinkai.weixin.qq.com/',
+      ownerId: 'user_u1',
+    }],
+    secrets: { [weixinRef]: 'token-1' },
+  })
+  try {
+    // 动态挂载：替身 bot 上线（替身 connect 即 online，不依赖平台传输）；config
+    // 映射把记录的 endpoint / ownerId 与解析出的凭据注入适配器配置（适配器协议
+    // 行为在适配器包用例覆盖）。
+    const bot = await waitFor(() => harness.ctx.bots.find(candidate => candidate instanceof FakeAdapter))
+    await waitFor(() => bot.status === Status.ONLINE)
+    assert.deepEqual(mountedConfig, {
+      botId: 'ilink_bot_1',
+      token: 'token-1',
+      baseUrl: 'https://ilinkai.weixin.qq.com/',
+      ownerId: 'user_u1',
+    })
+    // 派生规则逐字段：scope / output / approval 来自目录条目，bots 用键方案派生。
+    const provider = harness.ctx.get('yootunImRules')
+    assert.ok(provider !== undefined)
+    const rule = provider.list()[0]
+    assert.ok(rule !== undefined)
+    assert.equal(rule.id, 'bot:ilink_bot_1')
+    assert.deepEqual(rule.bots, ['weixin:ilink_bot_1'])
+    assert.equal(rule.scope, 'p2p')
+    assert.equal(rule.output, 'yootun-text')
+    assert.equal(rule.approval, 'never')
+    // 状态行透传 endpoint（排障用）；ownerId 不透传；响应不含凭据。
+    const row = await statusRow(harness, 'bot-x1')
+    assert.equal(row.endpoint, 'https://ilinkai.weixin.qq.com/')
+    assert.equal('ownerId' in row, false)
+    assert.ok(!(await statusBody(harness)).includes('token-1'), 'the status route never echoes the secret')
+  } finally {
+    await harness.close()
+    catalog.weixin = original
+  }
+})
+
+test('the weixin catalog entry maps a record onto the adapter config', () => {
+  const entry = catalog.weixin
+  assert.ok(entry !== undefined)
+  const record = {
+    id: 'bot-m1',
+    platform: 'weixin',
+    botId: 'ilink_bot_2',
+    secretRef: credentialRef('YOOTUN_IM_SECRET_WEIXIN_000000000000'),
+    label: 'L',
+    enabled: true,
+    createdAt: '2026-12-05T00:00:00.000Z',
+    endpoint: 'https://ilinkai.weixin.qq.com/',
+    ownerId: 'user_u2',
+  }
+  assert.deepEqual(entry.config(record, 'tok'), {
+    botId: 'ilink_bot_2',
+    token: 'tok',
+    baseUrl: 'https://ilinkai.weixin.qq.com/',
+    ownerId: 'user_u2',
+  })
+  // 缺省 endpoint / ownerId 映射为 undefined：适配器回落默认接入点、准入不收紧。
+  const bare = { ...record, endpoint: undefined, ownerId: undefined }
+  assert.deepEqual(entry.config(bare, 'tok'), {
+    botId: 'ilink_bot_2',
+    token: 'tok',
+    baseUrl: undefined,
+    ownerId: undefined,
+  })
+  // bot id 用键方案派生（目录条目与路由规则同一口径）。
+  assert.equal(entry.botId('ilink_bot_2'), 'weixin:ilink_bot_2')
+})
+
+test('the upsert route validates the binding-time fields and keeps absent ones on update', async () => {
+  const weixinRef = String(secretRefOf('weixin', 'ilink_p1'))
+  const harness = await boot({ records: [], secrets: { [weixinRef]: 'token-1' } })
+  try {
+    // 校验拒绝：endpoint 不可解析、非 https、ownerId 空串、超长。
+    for (const body of [
+      { platform: 'weixin', botId: 'ilink_p1', secret: 's', endpoint: 'not-a-url' },
+      { platform: 'weixin', botId: 'ilink_p1', secret: 's', endpoint: 'http://ilinkai.weixin.qq.com/' },
+      { platform: 'weixin', botId: 'ilink_p1', secret: 's', ownerId: '' },
+      { platform: 'weixin', botId: 'ilink_p1', secret: 's', ownerId: 'x'.repeat(257) },
+    ]) {
+      const verdict = await callRoute(harness, IM_BOTS_PATH, body)
+      assert.equal(verdict.code, 400, `body ${JSON.stringify(body)} should be rejected`)
+    }
+    // 新建携带两个字段：记录与状态行都带上。
+    const created = await callRoute(harness, IM_BOTS_PATH, {
+      platform: 'weixin', botId: 'ilink_p1', secret: 'token-1', label: 'Customer A', enabled: true,
+      endpoint: 'https://ilinkai.weixin.qq.com/', ownerId: 'user_u1',
+    })
+    assert.equal(created.code, 200)
+    const id = (JSON.parse(created.body) as { bot: { id: string } }).bot.id
+    const row = await statusRow(harness, id)
+    assert.equal(row.endpoint, 'https://ilinkai.weixin.qq.com/')
+    // 更新缺省两个字段（设置页保存工作目录的形态）：既有值保留，不被清空。
+    const updated = await callRoute(harness, IM_BOTS_PATH, {
+      id, platform: 'weixin', botId: 'ilink_p1', secret: 'token-1', label: 'Customer A', enabled: true,
+    })
+    assert.equal(updated.code, 200)
+    const after = await statusRow(harness, id)
+    assert.equal(after.endpoint, 'https://ilinkai.weixin.qq.com/')
+    // 注册表文件里两个字段落盘（endpoint / ownerId 原样）。
+    const file = JSON.parse(await readFile(registryPath(harness.home), 'utf8')) as { bots: { endpoint?: string; ownerId?: string }[] }
+    assert.equal(file.bots[0]?.endpoint, 'https://ilinkai.weixin.qq.com/')
+    assert.equal(file.bots[0]?.ownerId, 'user_u1')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('the registry service projects workspaceDir and the platform/secretRef list', async () => {
+  const weixinRef = String(secretRefOf('weixin', 'ilink_off'))
+  const harness = await boot({
+    records: [
+      { botId: 'aibot_demo' },
+      { id: 'bot-x9', platform: 'weixin', botId: 'ilink_off', secretRef: secretRefOf('weixin', 'ilink_off'), label: 'Off', enabled: false, composition: undefined },
+    ],
+    secrets: { [REF]: 'wecom-secret-1', [weixinRef]: 'token-off' },
+  })
+  try {
+    const registry = harness.ctx.yootunImBots
+    assert.ok(registry !== undefined)
+    // workspaceDir 是部署生效的默认工作目录（未配 defaultCwd → IM 工作区目录）。
+    assert.equal(registry.workspaceDir(), join(harness.root, 'yootun', 'im', 'workspace'))
+    // list 含禁用记录（注册表当前记录），只给平台与凭据引用，绝不含凭据明文。
+    assert.deepEqual(registry.list(), [
+      { platform: 'wecom', secretRef: REF },
+      { platform: 'weixin', secretRef: weixinRef },
+    ])
   } finally {
     await harness.close()
   }

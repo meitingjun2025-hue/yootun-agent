@@ -56,6 +56,18 @@ export interface ImBotsRegistry {
   upsert(request: UpsertRequest): Promise<{ id: string }>
   /** Remove one record: credential unset, registry commit, unmount. */
   remove(id: string): Promise<void>
+  /**
+   * The deployment's effective default working directory of hosted sessions
+   * (`defaultCwd` or the IM workspace directory); the scan-to-bind callbacks
+   * join a new bot's per-bot directory onto it.
+   */
+  workspaceDir(): string
+  /**
+   * The registry's current records as their platform id and credential
+   * reference (never the secret itself), in registry order; the scan-to-bind
+   * QR request assembles its `local_token_list` from them.
+   */
+  list(): readonly { platform: string; secretRef: string }[]
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -343,8 +355,10 @@ export function apply(ctx: Context, config: Config): void {
   // 规则按 bot 匹配、不依赖准入来源 id（sources '*' 只表达「任意已准入来源」，
   // 准入仍由 im 宿主的 sources 规则把关）：bots 登记目录表派生的平台 bot id，
   // 路由按完整 id 或平台主键比对——替换适配器（同主键、不同 id 方案，如官方
-  // 企微适配器上线）零改动迁移。目录缺条目的记录挂载必败（fatal），不出规则：
-  // 空 bots 等于任意 bot，会让这条死记录的规则抢走别的 bot 的消息。
+  // 企微适配器上线）零改动迁移。scope / output / approval 改读目录条目（微信
+  // 接入工单 M0）：平台相关取值是目录表的数据成员，派生规则不写死。目录缺条
+  // 目的记录挂载必败（fatal），不出规则：空 bots 等于任意 bot，会让这条死记
+  // 录的规则抢走别的 bot 的消息。
   const ruleOf = (record: BotRecord): RouterRule | undefined => {
     const entry = catalog[record.platform]
     if (entry === undefined) return undefined
@@ -354,10 +368,11 @@ export function apply(ctx: Context, config: Config): void {
       bots: [entry.botId(principalOf(record))],
       chats: [],
       users: [],
-      scope: 'both',
+      scope: entry.rule.scope,
       groupPolicy: 'mention',
       composition: compositionOf(record, defaults, ctx.get('agentDefaultModel')?.currentSelection()),
-      output: 'yootun-card',
+      output: entry.rule.output,
+      approval: entry.rule.approval,
       delivery: 'steer',
       sessionKey: 'conversation',
     }
@@ -408,8 +423,9 @@ export function apply(ctx: Context, config: Config): void {
   // 状态路由只读快照：目录投影 + 注册表全部 bot 的当前状态，永不携带 secret。
   // principal（工单 M4）：主键值随行下发，设置页据此构造 repair 扫码链接的
   // 目标应用；记录缺主键时按 principalOf 以记录 id 兜底。composition 是记录
-  // 覆写的原样回传（空覆写省略），workspaceDir 是部署生效的默认工作目录（覆写
-  // 缺席时设置页工作区行的显示值；客户端无从得知 $DSH_HOME）。
+  // 覆写的原样回传（空覆写省略），endpoint 原样透传便于排障（ownerId 不透传），
+  // workspaceDir 是部署生效的默认工作目录（覆写缺席时设置页工作区行的显示值；
+  // 客户端无从得知 $DSH_HOME）。
   const snapshot = (): ImStatusResponse => ({
     schemaVersion: 1,
     revision,
@@ -427,6 +443,7 @@ export function apply(ctx: Context, config: Config): void {
         ...(runtime.reason !== undefined ? { reason: runtime.reason } : {}),
         ...(runtime.lastErrorAt !== undefined ? { lastErrorAt: runtime.lastErrorAt } : {}),
         ...(overrides !== undefined ? { composition: overrides } : {}),
+        ...(runtime.record.endpoint !== undefined ? { endpoint: runtime.record.endpoint } : {}),
       }
     }),
   })
@@ -500,6 +517,8 @@ export function apply(ctx: Context, config: Config): void {
               enabled: request.enabled,
               createdAt: new Date().toISOString(),
               composition: request.composition,
+              endpoint: request.endpoint,
+              ownerId: request.ownerId,
             }
             draft.bots.push(record)
             committedId = record.id
@@ -516,6 +535,10 @@ export function apply(ctx: Context, config: Config): void {
           target.enabled = request.enabled
           // 体缺省 composition 时保留既有覆写（设置页的启用开关不擦绑定配置）。
           target.composition = request.composition ?? target.composition
+          // 绑定时间的可选字段同口径：缺省保留既有值（设置页保存工作目录或模型
+          // 时不必带回这两个字段，也不把它们清空）。
+          target.endpoint = request.endpoint ?? target.endpoint
+          target.ownerId = request.ownerId ?? target.ownerId
           committedId = target.id
         }))
         revision += 1
@@ -580,8 +603,14 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   // 进程内写面（工单 M4）：upsert / remove 与路由 action 是同一函数（不复制
-  // 写序），路由按 HTTP 收敛错误码，服务方直接拿到抛出的原始错误。
-  ctx.provide('yootunImBots', { upsert, remove } satisfies ImBotsRegistry)
+  // 写序），路由按 HTTP 收敛错误码，服务方直接拿到抛出的原始错误；workspaceDir
+  // 与 list 是只读投影（扫码接入插件的目录拼装与 local_token_list 来源）。
+  ctx.provide('yootunImBots', {
+    upsert,
+    remove,
+    workspaceDir: () => defaults.cwd ?? defaultWorkspaceDir(),
+    list: () => [...runtimes.values()].map(runtime => ({ platform: runtime.record.platform, secretRef: String(runtime.record.secretRef) })),
+  } satisfies ImBotsRegistry)
 
   // 卸载旗标最后注册 → 最先执行：dispose 期间到达的路由请求得到 503，挂载不再启动。
   ctx.effect(() => async () => {
