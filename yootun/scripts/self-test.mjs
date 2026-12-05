@@ -432,16 +432,20 @@ test('门禁文本检查的基线计数按语法节点统计', () => {
 
 test('门禁文本检查对真实文件 route-types.ts 的指令判定覆盖嵌套位置', () => {
   const source = readFileSync(join(repositoryRoot, 'yootun', 'packages', 'dsh-workbench-host-kit', 'tests', 'types', 'route-types.ts'), 'utf8')
-  // 两处 @ts-expect-error 分别在箭头函数体与对象字面量内（嵌套位置，历史上漏判）。
+  // 三处 @ts-expect-error 分别在顶层 const、箭头函数体与对象字面量内（后两处
+  // 为嵌套位置，历史上漏判）；期望个数由下方正则统计的指令行数推导。
+  const directiveLine = /^ *\/\/ @ts-expect-error -- .*$/gmu
+  const directiveCount = source.match(directiveLine)?.length ?? 0
+  assert.ok(directiveCount >= 2)
   const outside = reviewFileText('tests/x.ts', source)
-  assert.equal(outside.violations.length, 2)
+  assert.equal(outside.violations.length, directiveCount)
   assert.ok(outside.violations.every(line => line.includes('@ts-expect-error')))
-  // 去掉两处 -- 原因后，按 tests/types/ 判定报「-- 之后必须写明原因」。
-  const stripped = source.replace(/^ *\/\/ @ts-expect-error -- .*$/gmu, '  // @ts-expect-error')
+  // 去掉全部 -- 原因后，按 tests/types/ 判定每处报「-- 之后必须写明原因」。
+  const stripped = source.replace(directiveLine, '  // @ts-expect-error')
   const missingReason = reviewFileText('tests/types/route-types.ts', stripped)
-  assert.equal(missingReason.violations.length, 2)
+  assert.equal(missingReason.violations.length, directiveCount)
   assert.ok(missingReason.violations.every(line => line.includes('-- 之后必须写明原因')))
-  // 原样按 tests/types/ 判定合规（两处指令都在 tests/types/ 内且带原因）。
+  // 原样按 tests/types/ 判定合规（每处指令都在 tests/types/ 内且带原因）。
   const allowed = reviewFileText('tests/types/route-types.ts', source)
   assert.deepEqual(allowed.violations, [])
 })
