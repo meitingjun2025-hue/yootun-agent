@@ -59,8 +59,10 @@ import * as ApprovalBridge from '@yootun/dsh-im-approval'
 import * as Reactions from '@yootun/dsh-im-reactions'
 import * as Router from '@yootun/dsh-im-router'
 import * as OutputCard from '@yootun/dsh-im-output-card'
+import * as OutputText from '@yootun/dsh-im-output-text'
 import * as BotsPlugin from '@yootun/dsh-im-bots'
 import * as SetupPlugin from '@yootun/dsh-im-feishu-setup'
+import * as WeixinSetupPlugin from '@yootun/dsh-im-weixin-setup'
 import WecomAdapter, { WecomBot } from '@yootun/cordis-plugin-im-adapter-wecom'
 import WeixinAdapter, { WeixinBot } from '@yootun/cordis-plugin-im-adapter-weixin'
 // 假企微 / 假微信平台是适配器包的测试支撑（未发布面），经仓内相对路径复用一份事实。
@@ -295,10 +297,14 @@ export type CompositionRouteHandler = (req: {
 export interface SetupHandles {
   /** Registered same-origin route handlers, keyed by path. */
   routes: Map<string, CompositionRouteHandler>
-  /** The fake credential store the registry wrote into (resolve misses on purpose). */
+  /** The fake credential store the registry wrote into (resolve misses for a Feishu script on purpose). */
   credentials: Map<string, string>
   /** The scripted protocol answers still queued, keyed by endpoint role. */
-  script: { begins: { status: number; body: object }[]; polls: { status: number; body: object }[] }
+  script: {
+    begins: { status: number; body: object }[]
+    polls: { status: number; body: object }[]
+    weixin?: { qr: { body: object; status?: number }[]; statuses: { body: object; status?: number }[] }
+  }
 }
 
 /** One image the `attachments.saveImages` stand-in recorded. */
@@ -348,10 +354,17 @@ export interface BotsBoot {
 
 /** The setup boot options: the scripted protocol answers plus the fake webServer. */
 export interface SetupBoot {
-  /** The `begin` answers, consumed in order. */
-  begins: { status: number; body: object }[]
-  /** The `poll` answers, consumed in order. */
-  polls: { status: number; body: object }[]
+  /** The `begin` answers, consumed in order (the Feishu device-authorization flow). */
+  begins?: { status: number; body: object }[]
+  /** The `poll` answers, consumed in order (the Feishu device-authorization flow). */
+  polls?: { status: number; body: object }[]
+  /** The iLink QR answers, consumed in order (the WeChat scan-to-bind flow). */
+  weixin?: {
+    /** The `get_bot_qrcode` answers, consumed in order. */
+    qr: { body: object; status?: number }[]
+    /** The `get_qrcode_status` answers, consumed in order. */
+    statuses: { body: object; status?: number }[]
+  }
 }
 
 /** Composition-wide assembly options beyond the three per-row boots. */
@@ -378,6 +391,23 @@ export interface BootOptions {
    * 执行体经 fs 替身走宿主内文件路径发布。Default false.
    */
   sendFile?: boolean
+  /**
+   * Mount the real `yootun-im-output-text` renderer (the weixin catalog's output id) instead
+   * of the inert stub（微信接入工单 M3 的真实渲染器端到端用例）。Default false.
+   */
+  realOutputText?: boolean
+  /**
+   * Mount the real `yootun-im-weixin-setup` plugin (its routes and the scan-to-bind
+   * persistence callback) instead of the inert stub. Requires `setup.weixin` script data and
+   * the bots boot (the registry plugin writes the binding). Default false.
+   */
+  weixinSetup?: boolean
+  /**
+   * The fake iLink platform the mounted weixin adapter talks to once the scan
+   * landed（与 `weixinSetup` 同用；扫码 boot 不经 `bots.weixin` 种子注册表，
+   * 平台经此独立注入）。`install` rides the `im`-isolated HTTP instance.
+   */
+  weixinSetupPlatform?: FakeWeixinPlatform
 }
 
 /** The renderer id the weixin catalog entries name (the hosted session's spec.output). */
@@ -514,7 +544,7 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
   const setupHandles: SetupHandles | undefined = setup === undefined ? undefined : (() => {
     const routes = new Map<string, CompositionRouteHandler>()
     const credentials = new Map<string, string>()
-    // 假 webServer：登记同源路由（status / bots / setup 四条），测试直接调 handler。
+    // 假 webServer：登记同源路由（status / bots / 两台 setup 的路由），测试直接调 handler。
     installStandIn(ctx, 'webServer', {
       getOrigin: () => 'http://127.0.0.1:3210',
       register: (route: { path: string; handler: CompositionRouteHandler }) => {
@@ -522,15 +552,25 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
         return () => { routes.delete(route.path) }
       },
     })
-    // 假 credentials 服务：set / unset 记入内存；resolve 恒缺——飞书适配器的真实
-    // 挂载不可测（工单 M4：断言到注册表与规则即可），挂载在解析凭据一步记录 fatal。
+    // 假 credentials 服务：飞书脚本沿用「resolve 恒缺」（飞书适配器的真实挂载不
+    // 可测，工单 M4 断言到注册表与规则即可，挂载在解析凭据一步记录 fatal）；微信
+    // 脚本可写可读——扫码落盘的凭据要能被注册表解析，真实 WeixinBot 才挂得上。
+    const resolvable = setup.weixin !== undefined
     installStandIn(ctx, 'credentials', {
-      resolve: async () => undefined,
+      resolve: async (ref: string) => resolvable && credentials.has(ref) ? { value: credentials.get(ref)!, source: 'store' } : undefined,
       describe: async (ref: string) => ({ configured: credentials.has(ref), writable: true }),
       set: async (ref: string, value: string) => { credentials.set(ref, value) },
       unset: async (ref: string) => { credentials.delete(ref) },
     })
-    return { routes, credentials, script: { begins: setup.begins, polls: setup.polls } }
+    return {
+      routes,
+      credentials,
+      script: {
+        begins: setup.begins ?? [],
+        polls: setup.polls ?? [],
+        ...(setup.weixin !== undefined ? { weixin: setup.weixin } : {}),
+      },
+    }
   })()
   const botsCredential = bots?.weixin?.credential ?? bots?.credential
   if (botsCredential !== undefined) {
@@ -680,7 +720,7 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
     ['@yootun/dsh-im-approval', ApprovalBridge],
     ['@yootun/dsh-im-output-card', OutputCard],
     ...(bots ? [['@yootun/dsh-im-bots', BotsPlugin] as const] : []),
-    ...(bots?.weixin !== undefined ? [['@yootun/cordis-plugin-im-adapter-weixin', WeixinAdapter] as const] : []),
+    ['@yootun/cordis-plugin-im-adapter-weixin', WeixinAdapter],
   ])
 
   const list = bundlePatches()
@@ -743,7 +783,7 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
         // 收集监听器，根上下文的钩子收不到隔离实例的事件。官方 im-http 行被替换为
         // 先注册钩子、再按原配置挂载 Http 的 fixture。
         const hookPlatform = wecom?.platform ?? bots?.platform
-        const weixinPlatform = bots?.weixin?.platform
+        const weixinPlatform = bots?.weixin?.platform ?? options?.weixinSetupPlatform
         const script = setupHandles?.script
         row.name = 'fixture:wecom-http'
         const httpConfig = row.config
@@ -758,13 +798,10 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
                 return hookPlatform
               })
             }
-            if (weixinPlatform !== undefined) {
-              // 微信走 HTTPS 长轮询：假平台经 http/fetch 钩子接管 iLink 请求。
-              weixinPlatform.install(child)
-            }
             child.on('http/fetch', (async (url: URL, init: { method?: string; body?: unknown }, _config: unknown, next: () => Promise<Response>) => {
-              // 扫码协议脚本（工单 M4）：begin / poll 按队列应答，手动校验两个公开
-              // API 按固定答复；其余 URL（`satori:` 内部路由）交还给瀑布流。
+              // 扫码协议脚本（工单 M4 / 微信接入工单 M3）：飞书 begin / poll 与微信
+              // get_bot_qrcode / get_qrcode_status 按队列应答；其余 URL（`satori:`
+              // 内部路由）交还给瀑布流。
               const form = String(init.body ?? '')
               if (script !== undefined && url.host === 'accounts.feishu.cn' && form.includes('action=begin')) {
                 const answer = script.begins.shift()
@@ -773,6 +810,14 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
               if (script !== undefined && url.host === 'accounts.feishu.cn' && form.includes('action=poll')) {
                 const answer = script.polls.shift()
                 if (answer !== undefined) return jsonResponse(answer.status, answer.body)
+              }
+              if (script?.weixin !== undefined && url.pathname.endsWith('get_bot_qrcode')) {
+                const answer = script.weixin.qr.shift()
+                if (answer !== undefined) return jsonResponse(answer.status ?? 200, answer.body)
+              }
+              if (script?.weixin !== undefined && url.pathname.endsWith('get_qrcode_status')) {
+                const answer = script.weixin.statuses.shift()
+                if (answer !== undefined) return jsonResponse(answer.status ?? 200, answer.body)
               }
               if (script !== undefined && url.pathname === '/open-apis/auth/v3/tenant_access_token/internal') {
                 return jsonResponse(200, { code: 0, tenant_access_token: 't-scan', expire: 7200 })
@@ -783,14 +828,30 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
               if (hookPlatform !== undefined && hookPlatform.ciphertexts.has(url.href)) return hookPlatform.respondFetch(url.href)
               return await next()
             }))
+            if (weixinPlatform !== undefined) {
+              // 微信走 HTTPS 长轮询：假平台经 http/fetch 钩子接管挂载适配器的 iLink
+              // 请求。注册在协议脚本钩子之后——脚本钩子先应答扫码端点（fake 平台的
+              // dispatch 对 ilink origin 一律拦截、不调 next），不认识的端点经 next()
+              // 落到假平台。
+              weixinPlatform.install(child)
+            }
             await child.plugin(Http, httpConfig)
           },
         })
       }
       if (row.id === 'yootun-im-output-text' && bots?.weixin !== undefined) {
-        // 微信组合：该行挂测试内的最小脚本化渲染器（只在轮次终态发送文本，
-        // 工单 M3 的产品渲染器不提前实现）。其余 boot 保持惰性 stub。
+        // 微信组合（微信接入工单 M1）：该行挂测试内的最小脚本化渲染器（只在轮次
+        // 终态发送文本）。工单 M3 起产品渲染器已落地，真实插件的端到端用例经
+        // `realOutputText` 选项走下面的分支；其余 boot 保持惰性 stub。
         modules.set('@yootun/dsh-im-output-text', outputTextFixture)
+      }
+      if (row.id === 'yootun-im-output-text' && options?.realOutputText === true) {
+        // 微信扫码接入组合（微信接入工单 M3）：挂产品渲染器本体。
+        modules.set('@yootun/dsh-im-output-text', OutputText)
+      }
+      if (row.id === 'yootun-im-weixin-setup' && options?.weixinSetup === true) {
+        // 微信扫码接入组合：该行真实挂载（其余 boot 保持惰性 stub）。
+        modules.set('@yootun/dsh-im-weixin-setup', WeixinSetupPlugin)
       }
       if (row.id === 'im-wecom') {
         if (wecom) {
@@ -819,6 +880,11 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
       // yootun rows outside this work order mount as inert stubs; they contribute no module import.
       if (row.name !== undefined && !modules.has(row.name)) {
         modules.set(row.name, { name: row.id, apply: () => {} })
+      }
+      if (row.id === 'yootun-im-bots') {
+        // 组合的模型目录只有 mock：注册表记录未覆写模型时（扫码落盘的记录只带
+        // cwd），托管会话的默认路由必须落回 mock，轮次才能跑完。
+        row.config = { ...(row.config ?? {}), defaultProvider: 'mock', defaultModel: 'mock' }
       }
     }
   }

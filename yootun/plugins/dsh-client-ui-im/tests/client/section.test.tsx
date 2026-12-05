@@ -77,8 +77,13 @@ function setupPollerOf(view: ImSetupView | undefined, ready = true): TestSetupPo
 const STATUS_VIEW: ImStatusView = {
   schemaVersion: 1,
   platforms: [
-    { id: 'lark', fields: [{ key: 'appId', secret: false }, { key: 'secret', secret: true }] },
-    { id: 'wecom', fields: [{ key: 'botId', secret: false }, { key: 'secret', secret: true }] },
+    {
+      id: 'lark',
+      fields: [{ key: 'appId', secret: false }, { key: 'secret', secret: true }],
+      setup: { route: '/api/desktop/yootun/im/setup', modes: ['create', 'repair'], label: 'optional' },
+      manual: true,
+    },
+    { id: 'wecom', fields: [{ key: 'botId', secret: false }, { key: 'secret', secret: true }], manual: true },
   ],
   bots: [
     { id: 'bot-1', platform: 'lark', label: 'Feishu App', principal: 'cli_ab86dc14a1f0', enabled: true, state: 'online' },
@@ -105,19 +110,28 @@ function sectionProps(overrides: Partial<ImSectionProps> = {}): ImSectionProps {
     platformHint: id => `hint:${id}`,
     manualTitle: id => `manualTitle:${id}`,
     manualButton: id => `manualButton:${id}`,
+    setupWord: (id, prefix) => `${prefix}:${id}`,
     fieldLabel: key => `label:${key}`,
     createStatus: () => pollerOf(STATUS_VIEW),
-    createSetup: () => setupPollerOf(SETUP_VIEW),
+    createSetup: (route: string) => {
+      const poller = setupPollerOf(SETUP_VIEW)
+      pollersByRoute.set(route, poller)
+      return poller
+    },
     bind: vi.fn(async () => true),
     unbind: vi.fn(async () => true),
     startSetup: vi.fn(async () => true),
     cancelSetup: vi.fn(async () => true),
+    submitSetupCode: vi.fn(async () => true),
     verify: vi.fn(async () => ({ valid: true })),
     saveConfig: vi.fn(async () => true),
     modelCatalog: vi.fn(async () => undefined),
     ...overrides,
   }
 }
+
+/** createSetup 工厂创建的受控 poller 按路由登记（断言 poller 随平台路由切换）。 */
+const pollersByRoute = new Map<string, TestSetupPoller>()
 
 /** React 受控输入的写入通道：走原型 setter 绕过 React 的值追踪去重（jsdom 惯例）。 */
 function typeInto(input: HTMLInputElement, value: string): void {
@@ -209,19 +223,24 @@ describe('平台 tab 与机器人卡', () => {
     const view: ImStatusView = {
       schemaVersion: 1,
       platforms: [
-        { id: 'alpha', fields: [{ key: 'token', secret: false }, { key: 'secret', secret: true }] },
-        { id: 'beta', fields: [{ key: 'token', secret: false }, { key: 'secret', secret: true }] },
+        {
+          id: 'alpha',
+          fields: [{ key: 'token', secret: false }, { key: 'secret', secret: true }],
+          setup: { route: '/api/desktop/yootun/im/alpha/setup', modes: ['create'], label: 'optional' },
+          manual: true,
+        },
+        { id: 'beta', fields: [{ key: 'token', secret: false }, { key: 'secret', secret: true }], manual: true },
       ],
       bots: [{ id: 'bot-x', platform: 'beta', label: 'Beta Bot', principal: 'tok_demo', enabled: true, state: 'online' }],
     }
     const setup: ImSetupView = { schemaVersion: 1, platforms: [{ id: 'alpha', modes: ['create'] }], attempt: null }
     act(() => { root.render(<ImSection {...sectionProps({ createStatus: () => pollerOf(view), createSetup: () => setupPollerOf(setup) })} />) })
-    // 默认 tab（alpha）：动作行有扫码（能力表带 create）与手动按钮；列表空态。
+    // 默认 tab（alpha）：动作行有扫码（能力带 create）与手动按钮；列表空态。
     expect([...container.querySelectorAll('button')].some(node => node.textContent === 'setupScanCreate')).toBe(true)
     expect(container.textContent).toContain('manualButton:alpha')
     expect(container.textContent).toContain('noBots')
     expect(container.textContent).toContain('hint:alpha')
-    // beta tab：无扫码按钮（能力表无 create），机器人卡显示（logo 回落文字占位）。
+    // beta tab：无扫码按钮（能力缺席），机器人卡显示（logo 回落文字占位）。
     const betaTab = [...container.querySelectorAll('[role="tab"]')].find(node => node.textContent?.includes('name:beta'))
     act(() => { betaTab?.dispatchEvent(new Event('click', { bubbles: true })) })
     expect([...container.querySelectorAll('button')].some(node => node.textContent === 'setupScanCreate')).toBe(false)
@@ -262,22 +281,22 @@ describe('接入动作与手动表单', () => {
     const refresh = vi.spyOn(setup, 'refresh')
     act(() => { root.render(<ImSection {...sectionProps({ createSetup: () => setup, startSetup, cancelSetup })} />) })
     await clickButton(container, 'setupScanCreate')
-    expect(startSetup).toHaveBeenCalledWith({ platform: 'lark', mode: 'create' })
+    expect(startSetup).toHaveBeenCalledWith('/api/desktop/yootun/im/setup', { platform: 'lark', mode: 'create' })
     expect(refresh).toHaveBeenCalled()
 
     // attempt 进入 qr_ready：动作条消失，扫码面板出现（二维码 + 步骤 + 倒计时）。
     act(() => { setup.publish({ ...SETUP_VIEW, attempt: attemptOf({ state: 'qr_ready', qrUrl: 'https://open.feishu.cn/page/launcher?tp=sdk&addons=abc', remainingSeconds: 42 }) }) })
     expect([...container.querySelectorAll('button')].some(node => node.textContent === 'setupScanCreate')).toBe(false)
     expect(container.querySelector('svg')).not.toBeNull()
-    expect(container.textContent).toContain('setupQrHeading')
-    expect(container.textContent).toContain('setupStep1')
-    expect(container.textContent).toContain('setupStep3')
+    expect(container.textContent).toContain('setupQrHeading:lark')
+    expect(container.textContent).toContain('setupStep1:lark')
+    expect(container.textContent).toContain('setupStep3:lark')
     expect(container.textContent).toContain('setupRemainingSeconds')
     // 打开链接入口 + 取消。
     const link = container.querySelector('a')
     expect(link?.getAttribute('href')).toBe('https://open.feishu.cn/page/launcher?tp=sdk&addons=abc')
     await clickButton(container, 'setupCancel')
-    expect(cancelSetup).toHaveBeenCalled()
+    expect(cancelSetup).toHaveBeenCalledWith('/api/desktop/yootun/im/setup')
   })
 
   it('attempt 只在所属平台 tab 显示；终态面板收起并显示状态文案', () => {
@@ -419,12 +438,12 @@ describe('接入动作与手动表单', () => {
 
   it('补权限按钮只对支持 repair 的平台的机器人卡出现，并携带主键；点击后面板按该平台显示', async () => {
     const startSetup = vi.fn(async () => true)
-    const setup = setupPollerOf({ ...SETUP_VIEW, platforms: [{ id: 'lark', modes: ['create', 'repair'] }, { id: 'wecom', modes: [] }] })
+    const setup = setupPollerOf({ ...SETUP_VIEW, platforms: [{ id: 'lark', modes: ['create', 'repair'] }] })
     act(() => { root.render(<ImSection {...sectionProps({ createSetup: () => setup, startSetup })} />) })
     const repairButtons = [...container.querySelectorAll('button')].filter(node => node.textContent === 'setupRepair')
     expect(repairButtons).toHaveLength(1)
     await act(async () => { repairButtons[0]?.dispatchEvent(new Event('click', { bubbles: true })) })
-    expect(startSetup).toHaveBeenCalledWith({ platform: 'lark', mode: 'repair', appId: 'cli_ab86dc14a1f0' })
+    expect(startSetup).toHaveBeenCalledWith('/api/desktop/yootun/im/setup', { platform: 'lark', mode: 'repair', appId: 'cli_ab86dc14a1f0' })
   })
 
   it('空态卡：虚线卡 + logo + 尚未绑定 + 平台指引 + 该平台的接入按钮；手动表单打开时空态隐藏', async () => {

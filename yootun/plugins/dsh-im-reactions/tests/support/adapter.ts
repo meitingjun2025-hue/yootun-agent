@@ -25,6 +25,13 @@ export interface RecordedReaction {
   emoji: string
 }
 
+/** One recorded input-status call (`start` = 开始输入，`stop` = 停止). */
+export interface RecordedTyping {
+  op: 'start' | 'stop'
+  /** Platform chat id the status targeted. */
+  chat: string
+}
+
 /** Fake platform with the two reaction methods; `failAll` scripts every call to reject once armed. */
 export class ReactingFakeAdapter extends FakeAdapter {
   /** Reaction calls in platform order. */
@@ -43,6 +50,30 @@ export class ReactingFakeAdapter extends FakeAdapter {
   }
 }
 
+/**
+ * Fake platform with only the input-status method pair (the shape the weixin
+ * adapter carries): `startTyping` / `stopTyping` take `{ chat }` and record
+ * their calls; `failTyping` scripts every call to reject once armed.
+ */
+export class TypingFakeAdapter extends FakeAdapter {
+  /** Input-status calls in platform order. */
+  readonly typings: RecordedTyping[] = []
+  /** When set, every typing call rejects instead of recording (scripted platform refusal). */
+  failTyping = false
+
+  startTyping(target: { chat: ChatRef }): Promise<boolean> {
+    if (this.failTyping) return Promise.reject(new Error('scripted typing refusal'))
+    this.typings.push({ op: 'start', chat: target.chat.id })
+    return Promise.resolve(true)
+  }
+
+  stopTyping(target: { chat: ChatRef }): Promise<void> {
+    if (this.failTyping) return Promise.reject(new Error('scripted typing refusal'))
+    this.typings.push({ op: 'stop', chat: target.chat.id })
+    return Promise.resolve()
+  }
+}
+
 /** One booted reactions harness. */
 export interface Harness {
   ctx: Context
@@ -50,6 +81,8 @@ export interface Harness {
   fake: FakeAdapter
   /** Reaction records, in platform order; empty for a non-reacting adapter. */
   reactions: RecordedReaction[]
+  /** Input-status records, in platform order; empty for a non-typing adapter. */
+  typings: RecordedTyping[]
   /** Captured warn log lines (printf args joined). */
   warns: string[]
   close(): Promise<void>
@@ -59,11 +92,13 @@ export interface Harness {
  * Boot the minimal host: Satori (the `ctx.bots` table), an `im` service stand-in
  * (the plugin only declares the injection), the fake platform and the plugin under
  * test. `reacting: false` mounts the plain `FakeAdapter` — a bot with no reaction
- * methods, the capability-absent path.
- * @param options - adapter platform, whether the adapter carries reaction methods.
+ * methods, the capability-absent path. `typing` mounts the typing-only adapter
+ * (mutually exclusive with `reacting: false`); `typingDisabled` passes
+ * `typing: false` to the plugin config.
+ * @param options - adapter platform, capability mix, and the typing switch.
  * @returns the harness, whose `close` disposes the context.
  */
-export async function boot(options: { platform?: string; reacting?: boolean } = {}): Promise<Harness> {
+export async function boot(options: { platform?: string; reacting?: boolean; typing?: boolean; typingDisabled?: boolean } = {}): Promise<Harness> {
   const ctx = new Context()
   const warns: string[] = []
   ctx.logger.exporter({
@@ -74,17 +109,21 @@ export async function boot(options: { platform?: string; reacting?: boolean } = 
   ctx.provide('im', {})
   await ctx.plugin(Satori)
   const reacting = options.reacting ?? true
-  await ctx.plugin(reacting ? ReactingFakeAdapter : FakeAdapter, {
+  const adapterClass = options.typing === true
+    ? TypingFakeAdapter
+    : reacting ? ReactingFakeAdapter : FakeAdapter
+  await ctx.plugin(adapterClass, {
     platform: options.platform ?? 'feishu',
     modes: { text: createTextMode() },
   })
-  await ctx.plugin(Reactions, { enabled: true } satisfies Config)
+  await ctx.plugin(Reactions, { enabled: true, typing: !options.typingDisabled } satisfies Config)
   const fake = ctx.bots.find((candidate): candidate is FakeAdapter => candidate instanceof FakeAdapter)
   if (fake === undefined) throw new Error('reactions harness: the fake adapter is not mounted')
   return {
     ctx,
     fake,
     reactions: fake instanceof ReactingFakeAdapter ? fake.reactions : [],
+    typings: fake instanceof TypingFakeAdapter ? fake.typings : [],
     warns,
     async close(): Promise<void> {
       await ctx.fiber.dispose()

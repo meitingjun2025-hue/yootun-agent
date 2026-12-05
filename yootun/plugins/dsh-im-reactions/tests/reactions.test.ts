@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ReactingFakeAdapter, activity, boot, emit, sequence, waitFor } from './support/adapter.ts'
+import { ReactingFakeAdapter, TypingFakeAdapter, activity, boot, emit, sequence, waitFor } from './support/adapter.ts'
 
 test('turn start adds the running emoji on the trigger message', async () => {
   const harness = await boot()
@@ -128,6 +128,100 @@ test('a failing reaction call degrades: the chain continues with exactly one war
     assert.equal(harness.warns.length, 1, `exactly one warn per turn, got: ${JSON.stringify(harness.warns)}`)
     assert.match(harness.warns[0] ?? '', /yootun-im-reactions/u)
     assert.match(harness.warns[0] ?? '', /fake:bot\|m-8/u)
+  } finally {
+    await harness.close()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// 输入状态（微信接入工单 M3，设计规格 7.6）：bot 同时实现 startTyping /
+// stopTyping 才发布——start 开启、end 停止，与表情同一 promise 链与 fire-and-forget
+// 口径；typing: false 关闭输入状态（表情不受影响）。
+
+test('a typing-capable bot starts the input status on turn start and stops it on end', async () => {
+  const harness = await boot({ typing: true })
+  try {
+    emit(harness, activity({ status: 'running', messageId: 'm-t1', turn: 1 }), 'start')
+    emit(harness, activity({ status: 'done', messageId: 'm-t1', turn: 1 }), 'end')
+    const typings = await waitFor(() => harness.typings.length >= 2 ? harness.typings : undefined)
+    assert.deepEqual(typings, [
+      { op: 'start', chat: 'chat-1' },
+      { op: 'stop', chat: 'chat-1' },
+    ])
+    // 输入状态与表情是独立能力：本适配器只有 typing 对，零表情调用。
+    assert.deepEqual(harness.reactions, [])
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a cancelled turn stops the input status without a terminal mark', async () => {
+  const harness = await boot({ typing: true })
+  try {
+    emit(harness, activity({ status: 'running', messageId: 'm-t2', turn: 1 }), 'start')
+    emit(harness, activity({ status: 'cancelled', messageId: 'm-t2', turn: 1 }), 'end')
+    const typings = await waitFor(() => harness.typings.length >= 2 ? harness.typings : undefined)
+    assert.deepEqual(typings, [
+      { op: 'start', chat: 'chat-1' },
+      { op: 'stop', chat: 'chat-1' },
+    ])
+  } finally {
+    await harness.close()
+  }
+})
+
+test('typing: false disables the input-status face while the reactions stay on', async () => {
+  const harness = await boot({ typing: true, typingDisabled: true })
+  try {
+    emit(harness, activity({ status: 'running', messageId: 'm-t3', turn: 1 }), 'start')
+    emit(harness, activity({ status: 'done', messageId: 'm-t3', turn: 1 }), 'end')
+    await new Promise(resolve => setTimeout(resolve, 50))
+    assert.deepEqual(harness.typings, [])
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a bot with only startTyping is treated as incapable (the stop would never come)', async () => {
+  const harness = await boot({ typing: true })
+  const fake = harness.fake
+  if (!(fake instanceof TypingFakeAdapter)) throw new Error('reactions test: the typing adapter is not mounted')
+  Object.defineProperty(fake, 'stopTyping', { value: undefined })
+  try {
+    emit(harness, activity({ status: 'running', messageId: 'm-t4', turn: 1 }), 'start')
+    emit(harness, activity({ status: 'done', messageId: 'm-t4', turn: 1 }), 'end')
+    await new Promise(resolve => setTimeout(resolve, 50))
+    assert.deepEqual(harness.typings, [])
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a failing typing call degrades like a reaction call: one warn, the chain continues', async () => {
+  const harness = await boot({ typing: true })
+  const fake = harness.fake
+  if (!(fake instanceof TypingFakeAdapter)) throw new Error('reactions test: the typing adapter is not mounted')
+  fake.failTyping = true
+  try {
+    emit(harness, activity({ status: 'running', messageId: 'm-t5', turn: 1 }), 'start')
+    emit(harness, activity({ status: 'done', messageId: 'm-t5', turn: 1 }), 'end')
+    await new Promise(resolve => setTimeout(resolve, 100))
+    assert.deepEqual(harness.typings, [])
+    assert.equal(harness.warns.length, 1, `exactly one warn per turn, got: ${JSON.stringify(harness.warns)}`)
+    assert.match(harness.warns[0] ?? '', /fake:bot\|m-t5/u)
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a bot without any capability face produces no typing calls either', async () => {
+  const harness = await boot({ reacting: false })
+  try {
+    emit(harness, activity({ status: 'running', messageId: 'm-t6', turn: 1 }), 'start')
+    emit(harness, activity({ status: 'done', messageId: 'm-t6', turn: 1 }), 'end')
+    await new Promise(resolve => setTimeout(resolve, 50))
+    assert.deepEqual(harness.typings, [])
+    assert.deepEqual(harness.reactions, [])
   } finally {
     await harness.close()
   }

@@ -698,6 +698,165 @@ test('the feishu setup scan persists the binding through yootunImBots and the pr
 })
 
 // ---------------------------------------------------------------------------------------------------------------
+// 微信扫码接入组合（微信接入工单 M3）：设置页动作（start 路由体）→ 微信 setup
+// 路由 → 状态机（假 iLink 平台脚本）→ yootunImBots.upsert 落盘 → 注册表挂载
+// 真实 WeixinBot（假平台）→ 状态路由出现该 bot 且在线。
+
+/** The `ilink_bot_id` the scripted weixin scan confirms. */
+const WEIXIN_SCAN_BOT_ID = 'ilink_bot_scan'
+/** The binding user the scripted weixin scan confirms. */
+const WEIXIN_SCAN_OWNER = 'ilink_user_scan'
+
+/**
+ * Call the weixin setup start route and wait for the attempt to settle by
+ * polling the GET route (the state machine's poll timers run on the real
+ * clock; the scripted platform answers within a few macro tasks).
+ * @param setup - the setup boot handles.
+ * @param label - the customer label of the start body.
+ * @returns the settled attempt snapshot.
+ */
+async function runWeixinScan(setup: SetupHandles, label: string): Promise<{ state: string; error?: { code: string } }> {
+  const started = await callRoute(setup, '/api/desktop/yootun/im/weixin/setup/start', 'POST', { platform: 'weixin', mode: 'create', label })
+  assert.equal(started.code, 200)
+  const deadline = Date.now() + 15_000
+  for (;;) {
+    const snapshot = JSON.parse(started.body) as { attempt: { state: string; error?: { code: string } } | null }
+    if (snapshot.attempt !== null && ['succeeded', 'error'].includes(snapshot.attempt.state)) return snapshot.attempt
+    if (Date.now() > deadline) throw new Error(`weixin composition: the attempt never settled (${started.body})`)
+    await new Promise(resolve => setTimeout(resolve, 10))
+    const fresh = await callRoute(setup, '/api/desktop/yootun/im/weixin/setup', 'GET')
+    const view = JSON.parse(fresh.body) as { attempt: { state: string; error?: { code: string } } | null }
+    if (view.attempt !== null && ['succeeded', 'error'].includes(view.attempt.state)) return view.attempt
+  }
+}
+
+test('a weixin scan binds through the setup route, mounts the adapter online, and the status route lists it', { timeout: 30_000 }, async () => {
+  const platform = new FakeWeixinPlatform()
+  const composition = await bootComposition(undefined, {}, {
+    weixin: {
+      qr: [{ body: { qrcode: 'qr-c1', qrcode_img_content: 'https://login.weixin.qq.com/qr?token=abc' } }],
+      statuses: [
+        { body: { status: 'wait' } },
+        { body: { status: 'scaned' } },
+        { body: { status: 'confirmed', bot_token: 'wx-scan-secret', ilink_bot_id: WEIXIN_SCAN_BOT_ID, ilink_user_id: WEIXIN_SCAN_OWNER, baseurl: 'https://ilinkai.weixin.qq.com' } },
+      ],
+    },
+  }, { weixinSetup: true, weixinSetupPlatform: platform })
+  const { ctx, setup, root } = composition
+  assert.ok(setup)
+  try {
+    // 扫码链路：start →（假平台 wait / scaned / confirmed）→ succeeded。
+    const settled = await runWeixinScan(setup, '扫码客户甲')
+    assert.equal(settled.state, 'succeeded')
+
+    // 落盘：注册表出现微信记录（主键、endpoint、ownerId、独立工作目录），凭据
+    // 按引用落在假 store，secret 不进注册表文件。
+    const registryPath = join(root, 'yootun', 'im', 'bots.json')
+    await waitFor(() => {
+      try {
+        const registry = JSON.parse(readFileSync(registryPath, 'utf8')) as { bots: { platform: string; botId?: string; endpoint?: string; ownerId?: string }[] }
+        return registry.bots.some(bot => bot.platform === 'weixin' && bot.botId === WEIXIN_SCAN_BOT_ID) ? true : undefined
+      } catch {
+        return undefined
+      }
+    }, 20_000)
+    const registry = JSON.parse(readFileSync(registryPath, 'utf8')) as { bots: { platform: string; botId?: string; endpoint?: string; ownerId?: string; label: string }[] }
+    const record = registry.bots.find(bot => bot.platform === 'weixin')
+    assert.ok(record !== undefined)
+    assert.equal(record.label, '扫码客户甲')
+    assert.equal(record.endpoint, 'https://ilinkai.weixin.qq.com/')
+    assert.equal(record.ownerId, WEIXIN_SCAN_OWNER)
+    assert.ok(!readFileSync(registryPath, 'utf8').includes('wx-scan-secret'), 'the registry file never carries the secret')
+
+    // 注册表挂载真实 WeixinBot（boot 完成后的异步 effect 链），假平台握手后在线。
+    const bot = await waitFor(() => {
+      const candidate = ctx.bots.find(entry => entry.id === `weixin:${WEIXIN_SCAN_BOT_ID}`)
+      return candidate instanceof WeixinBot ? candidate : undefined
+    }, 15_000)
+    await waitFor(() => bot.status === Status.ONLINE ? true : undefined, 15_000)
+
+    // 状态路由出现该 bot 且在线（目录投影声明 setup 能力与 manual: false）。
+    const status = await callRoute(setup, '/api/desktop/yootun/im/status', 'GET')
+    assert.equal(status.code, 200)
+    const statusView = JSON.parse(status.body) as {
+      platforms: { id: string; setup?: { route: string; modes: string[]; label: string }; manual: boolean }[]
+      bots: { platform: string; principal: string; label: string; state: string }[]
+    }
+    const weixinPlatform = statusView.platforms.find(entry => entry.id === 'weixin')
+    assert.ok(weixinPlatform !== undefined)
+    assert.deepEqual(weixinPlatform.setup, { route: '/api/desktop/yootun/im/weixin/setup', modes: ['create'], label: 'required' })
+    assert.equal(weixinPlatform.manual, false)
+    const weixinRow = statusView.bots.find(botRow => botRow.platform === 'weixin')
+    assert.ok(weixinRow !== undefined)
+    assert.equal(weixinRow.principal, WEIXIN_SCAN_BOT_ID)
+    assert.equal(weixinRow.label, '扫码客户甲')
+    assert.equal(weixinRow.state, 'online')
+  } finally {
+    await composition.close()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// 真实渲染器（yootun-text）端到端（微信接入工单 M3）：扫码落盘挂载后，绑定人
+// 的私聊文本经托管会话到模型回复，轮次终态由产品渲染器（M1 用例的测试内最小
+// 渲染器的对照）以微信纯文本模式发回假平台。
+
+test('the real yootun-text renderer publishes the model reply onto the fake weixin platform', { timeout: 30_000 }, async () => {
+  const platform = new FakeWeixinPlatform()
+  const composition = await bootComposition(undefined, {}, {
+    weixin: {
+      qr: [{ body: { qrcode: 'qr-c2', qrcode_img_content: 'https://login.weixin.qq.com/qr?token=abc' } }],
+      statuses: [
+        { body: { status: 'wait' } },
+        { body: { status: 'scaned' } },
+        { body: { status: 'confirmed', bot_token: 'wx-scan-secret', ilink_bot_id: WEIXIN_SCAN_BOT_ID, ilink_user_id: WEIXIN_SCAN_OWNER, baseurl: 'https://ilinkai.weixin.qq.com' } },
+      ],
+    },
+  }, { weixinSetup: true, realOutputText: true, weixinSetupPlatform: platform })
+  const { ctx, model, setup } = composition
+  assert.ok(setup)
+  try {
+    // 先走一遍扫码链路落盘（注册表出现记录是动态挂载的触发源）。
+    const settled = await runWeixinScan(setup, '扫码客户乙')
+    assert.equal(settled.state, 'succeeded')
+    const bot = await waitFor(() => {
+      const candidate = ctx.bots.find(entry => entry.id === `weixin:${WEIXIN_SCAN_BOT_ID}`)
+      return candidate instanceof WeixinBot ? candidate : undefined
+    }, 15_000)
+    await waitFor(() => bot.status === Status.ONLINE ? true : undefined, 15_000)
+
+    // 绑定人推一条私聊文本（经假平台的 getupdates 批次）：准入放行（ownerId 即
+    // 绑定人）→ 路由建每聊天会话。
+    platform.push({
+      message_id: 'msg-wx-scan-1',
+      from_user_id: WEIXIN_SCAN_OWNER,
+      message_type: 1,
+      item_list: [{ type: 1, text_item: { text: '你好' } }],
+      context_token: 'ctx-scan-1',
+      seq: '10',
+    })
+    const record = await waitFor(() => ctx.im.sessions.get(`conversation:weixin:${WEIXIN_SCAN_BOT_ID}|user:${WEIXIN_SCAN_OWNER}`), 15_000)
+    assert.equal(record.owner, 'yootun-im-router')
+    assert.equal(record.output, 'yootun-text')
+
+    // 模型收到消息；回复经产品渲染器在轮次终态发出：纯文本模式不解析 markdown
+    // （`## ` 记号原样）、带回入站 context_token，与 M1 用例的最小渲染器同一
+    // 发送路径。
+    await waitFor(() => model.requests.length > 0, 15_000)
+    const send = await waitFor(() => platform.sends[0], 15_000)
+    assert.equal(send.toUserId, WEIXIN_SCAN_OWNER)
+    const items = send.itemList as { type: number; text_item?: { text?: string } }[] | undefined
+    assert.ok(Array.isArray(items) && items.length > 0)
+    assert.equal(items[0]?.type, 1)
+    assert.match(items[0]?.text_item?.text ?? '', /ack/u)
+    assert.match(items[0]?.text_item?.text ?? '', /## 小标题/u)
+    assert.equal(send.contextToken, 'ctx-scan-1')
+  } finally {
+    await composition.close()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------
 // 审批卡桥接（真机联调修复轮 5）：探针工具的审批请求经桥接在会话的可写主绑定
 // 聊天里出卡（两个按钮带同一 id 与 data），点击经假平台真实 core 派发
 // （interaction/button → im 宿主重发 im/button → 桥接收场）：放行则探针工具

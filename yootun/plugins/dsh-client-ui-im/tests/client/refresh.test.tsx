@@ -18,7 +18,14 @@ import type { ImLocaleKey } from '../../src/client/locales.ts'
 
 const STATUS_VIEW: ImStatusView = {
   schemaVersion: 1,
-  platforms: [{ id: 'lark', fields: [{ key: 'appId', secret: false }, { key: 'secret', secret: true }] }],
+  platforms: [
+    {
+      id: 'lark',
+      fields: [{ key: 'appId', secret: false }, { key: 'secret', secret: true }],
+      setup: { route: '/api/desktop/yootun/im/setup', modes: ['create', 'repair'], label: 'optional' },
+      manual: true,
+    },
+  ],
   bots: [
     { id: 'bot-1', platform: 'lark', label: 'kevin', principal: 'cli_demo', enabled: true, state: 'online' },
   ],
@@ -59,6 +66,7 @@ function propsOf(overrides: Partial<ImSectionProps> = {}): ImSectionProps {
     platformHint: () => '',
     manualTitle: id => `manualTitle:${id}`,
     manualButton: id => `manualButton:${id}`,
+    setupWord: (id, prefix) => `${prefix}:${id}`,
     fieldLabel: key => `label:${key}`,
     createStatus: () => {
       const snapshot: ImStatusPollerSnapshot = { ready: true, view: STATUS_VIEW }
@@ -69,7 +77,7 @@ function propsOf(overrides: Partial<ImSectionProps> = {}): ImSectionProps {
         dispose: () => {},
       }
     },
-    createSetup: () => {
+    createSetup: (_route: string) => {
       const snapshot: ImSetupPollerSnapshot = { ready: true, view: SETUP_VIEW }
       return {
         subscribe: () => () => {},
@@ -82,6 +90,7 @@ function propsOf(overrides: Partial<ImSectionProps> = {}): ImSectionProps {
     unbind: vi.fn(async () => true),
     startSetup: vi.fn(async () => true),
     cancelSetup: vi.fn(async () => true),
+    submitSetupCode: vi.fn(async () => true),
     verify: vi.fn(async () => ({ valid: true })),
     saveConfig: vi.fn(async () => true),
     modelCatalog: vi.fn(async () => undefined),
@@ -299,7 +308,7 @@ describe('同源 GET 禁用缓存', () => {
     try {
       const statusView = await fetchImStatus(new AbortController().signal)
       expect(statusView?.schemaVersion).toBe(1)
-      await fetchImSetup(new AbortController().signal)
+      await fetchImSetup(new AbortController().signal, '/api/desktop/yootun/im/setup')
       expect(calls).toHaveLength(2)
       for (const call of calls) {
         expect(call.init.method).toBe('GET')
