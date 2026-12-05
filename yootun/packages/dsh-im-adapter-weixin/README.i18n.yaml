@@ -4,7 +4,7 @@
 #   pnpm run verify-translation-pairing --write yootun/packages/dsh-im-adapter-weixin/README.md
 /:
   en: c27e5d9664877fa2
-  zh: 9902624f35edc4c4
+  zh: 8f926b10e2262515
 /yootun-cordis-plugin-im-adapter-weixin:
   en: 0d01fa49a9938758
   zh: 5df8acf4f5d10c98
@@ -27,5 +27,5 @@
   en: a4c07d2e0574f461
   zh: 36b13e0db1062b93
 /yootun-cordis-plugin-im-adapter-weixin/work-order:
-  en: 62b2245874eb4e69
-  zh: a7866a648f52ee81
+  en: 6cec0cccdbb637af
+  zh: fcc8ba851514c42d

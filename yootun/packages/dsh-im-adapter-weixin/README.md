@@ -55,4 +55,4 @@ The test suite runs against the in-process fake platform (`tests/support/fake-we
 
 ## Work order
 
-Owned by the WeChat ClawBot feature (implementation ticket `docs/1205/features/im-weixin.md`, design spec `docs/1205/features/im-weixin-design.md`). This stage is M1 (text loop closed: config validation, poll lifecycle, intake, decode, send, text mode, errors, run-state file, composition contract test); M2 ships media upload/download, typing and the conformance suite.
+Owned by the WeChat ClawBot feature (implementation ticket [im-weixin.md](../../docs/1205/features/im-weixin.md), design spec [im-weixin-design.md](../../docs/1205/features/im-weixin-design.md)). This stage is M1 (text loop closed: config validation, poll lifecycle, intake, decode, send, text mode, errors, run-state file, composition contract test); M2 ships media upload/download, typing and the conformance suite.

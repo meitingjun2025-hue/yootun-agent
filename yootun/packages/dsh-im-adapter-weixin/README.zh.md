@@ -1,5 +1,5 @@
 ---
-description: "微信 ClawBot（iLink 协议）Satori 适配器：HTTPS 长轮询消息同步、私聊文本闭环、按用户发送门控、运行态文件与错误分类，供配置机器人的部署者与维护扩展的维护者阅读。"
+description: "微信 ClawBot（iLink 协议）Satori 适配器：HTTPS 长轮询消息同步、私聊文本闭环、按用户发送门控、运行态文件与错误分类，供配置机器人的部署者与扩展维护本包的维护者阅读。"
 kind: "package-reference"
 ---
 
@@ -55,4 +55,4 @@ pnpm --filter @yootun/cordis-plugin-im-adapter-weixin test    # node --test test
 
 ## 所属工单
 
-微信 ClawBot 特性（实施单 `docs/1205/features/im-weixin.md`，设计规格 `docs/1205/features/im-weixin-design.md`）。本阶段是 M1（文本收发闭环：config 校验、轮询生命周期、intake、解码、发送、文本模式、错误分类、运行态文件、组合契约测试）；M2 交付媒体上传下载、输入状态与 conformance 套件。
+微信 ClawBot 特性（实施单 [im-weixin.md](../../docs/1205/features/im-weixin.md)，设计规格 [im-weixin-design.md](../../docs/1205/features/im-weixin-design.md)）。本阶段是 M1（文本收发闭环：config 校验、轮询生命周期、intake、解码、发送、文本模式、错误分类、运行态文件、组合契约测试）；M2 交付媒体上传下载、输入状态与 conformance 套件。
