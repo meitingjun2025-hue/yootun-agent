@@ -1,0 +1,10 @@
+{
+  "from_user_id": "user_u1",
+  "message_type": 1,
+  "item_list": [
+    { "type": 1, "text_item": { "text": "只有 id 高位可解码时间" } }
+  ],
+  "context_token": "ctx-idtime",
+  "message_id": "70368744177664",
+  "seq": "110"
+}

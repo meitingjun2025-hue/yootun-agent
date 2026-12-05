@@ -1,0 +1,15 @@
+{
+  "message_id": "msg_quote_2",
+  "from_user_id": "user_u1",
+  "message_type": 1,
+  "item_list": [
+    {
+      "type": 1,
+      "text_item": { "text": "收到" },
+      "ref_msg": { "title": "只有标题的引用" }
+    }
+  ],
+  "context_token": "ctx-quote2",
+  "create_time_ms": 1765000000003,
+  "seq": "103"
+}

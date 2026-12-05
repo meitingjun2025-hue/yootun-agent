@@ -1,0 +1,11 @@
+{
+  "from_user_id": "user_u1",
+  "message_type": 1,
+  "item_list": [
+    { "type": 1, "text_item": { "text": "回退到 client_id" } }
+  ],
+  "context_token": "ctx-clientid",
+  "client_id": "client_fallback_1",
+  "create_time_ms": 1765000000012,
+  "seq": "113"
+}

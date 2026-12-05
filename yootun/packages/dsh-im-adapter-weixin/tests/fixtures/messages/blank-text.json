@@ -1,0 +1,12 @@
+{
+  "message_id": "msg_blank_1",
+  "from_user_id": "user_u1",
+  "message_type": 1,
+  "item_list": [
+    { "type": 1, "text_item": { "text": "   " } },
+    { "type": 3, "voice_item": { "text": "" } }
+  ],
+  "context_token": "ctx-blank",
+  "create_time_ms": 1765000000009,
+  "seq": "109"
+}

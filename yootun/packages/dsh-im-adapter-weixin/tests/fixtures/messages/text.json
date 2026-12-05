@@ -1,0 +1,12 @@
+{
+  "message_id": "msg_text_1",
+  "from_user_id": "user_u1",
+  "message_type": 1,
+  "item_list": [
+    { "type": 1, "text_item": { "text": "你好，助手" } },
+    { "type": 1, "text_item": { "text": "第二段文本" } }
+  ],
+  "context_token": "ctx-text",
+  "create_time_ms": 1765000000000,
+  "seq": "100"
+}

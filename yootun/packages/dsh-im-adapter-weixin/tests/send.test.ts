@@ -1,10 +1,280 @@
 /**
- * 出站发送测试骨架（工单 M1 落地文本；图片 / 文件 payload 随工单 M2 补齐）：
- * payload 形态、`contextToken` 取 referrer 与回退、每用户串行、令牌桶（排队
- * 上限与超时 `rate-limit`）、gate 回收、`network-error` 重试两次后抛出、
- * `timeout` 不重试、非 direct 聊天拒绝、发送前后输入状态暂停与恢复。
- * 运行：`pnpm --filter @yootun/cordis-plugin-im-adapter-weixin test`。
+ * send 用例（设计规格 5.7 / 5.11）：文本 payload 落到 sendmessage（`to_user_id`
+ * / `client_id` / `item_list`）；`contextToken` 取 referrer（`v === 1` 且
+ * `kind === 'message'`）、回退运行态文件、两者皆无不携带；非 direct 聊天拒绝；
+ * 图片 / 文件 payload 在本工单拒绝（M2 落地）；`network-error` 按间隔重试且
+ * `clientId` 不变、重试耗尽抛出；`timeout` 不重试；发送前后输入状态挂点被调
+ * 用。`SendGate` 单元（注入时钟，确定性）：按用户串行、分钟桶第 N 次排队、预
+ * 计等待超 `queueTimeoutMs` 拒 rate-limit、`maxQueued` 超限拒绝、空闲 gate 回
+ * 收。运行：`pnpm --filter @yootun/cordis-plugin-im-adapter-weixin test`。
  */
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
+import { Context } from '@deepseek-ai/cordis'
+import Http from '@deepseek-ai/cordis-plugin-http'
+import { PlatformError, Satori, type SendContext, type Target } from '@deepseek-ai/cordis-plugin-im-core'
+import WeixinBot from '../src/index.ts'
+import { Config, WEIXIN_DEFAULT_BASE_URL, type WeixinConfig } from '../src/config.ts'
+import { SendGate, type WeixinTypingSeam } from '../src/send.ts'
+import type { WeixinReferrer } from '../src/decode.ts'
+import { WeixinApiError } from '../src/errors.ts'
+import { FakeWeixinPlatform } from './support/fake-weixin-platform.ts'
 
-test('sends serialize, queue and rate-limit per chat per the contract', { skip: '工单 M1 落地' }, () => {})
+/** Full adapter configuration with fast timings; the caller overrides the fields a scenario needs. */
+function testConfig(overrides: Partial<WeixinConfig> = {}): WeixinConfig {
+  return Config({
+    botId: 'ilink_bot_send',
+    token: 'token-1',
+    baseUrl: WEIXIN_DEFAULT_BASE_URL,
+    ownerId: 'user_u1',
+    send: {
+      requestTimeoutMs: 80,
+      rate: { perMinute: 8, perHour: 100, maxQueued: 16, queueTimeoutMs: 60_000 },
+      networkRetryDelaysMs: [10, 20],
+    },
+    ...overrides,
+  })
+}
+
+/** The send context one direct call carries. */
+function sendContext(signal?: AbortSignal): SendContext {
+  return { index: 0, options: signal === undefined ? {} : { signal }, previous: [] }
+}
+
+/** The direct-chat target of one user. */
+function targetOf(userId: string, referrer?: WeixinReferrer): Target {
+  return { chat: { id: `user:${userId}`, type: 'direct' }, ...(referrer !== undefined ? { referrer } : {}) }
+}
+
+interface Booted {
+  ctx: Context
+  bot: WeixinBot
+  platform: FakeWeixinPlatform
+  root: string
+}
+
+/**
+ * Boot a mounted (not connected) bot on the fake platform: sendPayload needs no
+ * connection, and the auto-started poll rides the fake transport.
+ * @returns the context, the bot, its platform and the temp state root.
+ */
+async function boot(overrides: Partial<WeixinConfig> = {}): Promise<Booted> {
+  const platform = new FakeWeixinPlatform()
+  const root = await mkdtemp(join(tmpdir(), 'yootun-weixin-send-'))
+  const ctx = new Context()
+  await ctx.plugin(Http)
+  await ctx.plugin(Satori)
+  platform.install(ctx)
+  await ctx.plugin(WeixinBot, testConfig({ state: { dir: root, seenLimit: 1000, contextLimit: 100 }, ...overrides }))
+  const bot = ctx.bots.find((candidate): candidate is WeixinBot => candidate instanceof WeixinBot)
+  if (bot === undefined) throw new Error('the weixin bot did not mount')
+  return { ctx, bot, platform, root }
+}
+
+/** Tear one boot down. */
+async function shutdown(booted: Booted): Promise<void> {
+  await booted.ctx.fiber.dispose()
+  await rm(booted.root, { recursive: true, force: true })
+}
+
+test('a text payload reaches the platform with the referrer context token', async () => {
+  const booted = await boot()
+  try {
+    const referrer: WeixinReferrer = { v: 1, kind: 'message', messageId: 'msg_in', userId: 'user_u1', contextToken: 'ctx-ref' }
+    const part = await booted.bot.sendPayload({ kind: 'text', text: '回复正文' }, targetOf('user_u1', referrer), sendContext())
+    assert.match(part.id, /^yootun-weixin-/u)
+    assert.equal(part.kind, 'text')
+    const send = booted.platform.sends[0]
+    assert.ok(send !== undefined)
+    assert.equal(send.toUserId, 'user_u1')
+    assert.equal(send.clientId, part.id)
+    assert.deepEqual(send.itemList, [{ type: 1, text_item: { text: '回复正文' } }])
+    assert.equal(send.contextToken, 'ctx-ref')
+    // 回执 referrer 带回同一上下文凭证。
+    const partReferrer = part.referrer as WeixinReferrer
+    assert.equal(partReferrer.v, 1)
+    assert.equal(partReferrer.kind, 'message')
+    assert.equal(partReferrer.contextToken, 'ctx-ref')
+    assert.equal(partReferrer.userId, 'user_u1')
+  } finally {
+    await shutdown(booted)
+  }
+})
+
+test('the context token falls back to the runtime state and is omitted when neither has one', async () => {
+  const booted = await boot()
+  try {
+    // 运行态文件回退：该用户最近一次入站的 context_token。
+    const state = await booted.bot.ensureState()
+    state.rememberContextToken('user_state', 'ctx-state', '10', 1000)
+    await booted.bot.sendPayload({ kind: 'text', text: '有状态' }, targetOf('user_state'), sendContext())
+    assert.equal(booted.platform.sends[0]?.contextToken, 'ctx-state')
+    // 两者皆无：请求不带 context_token。
+    await booted.bot.sendPayload({ kind: 'text', text: '无上下文' }, targetOf('user_bare'), sendContext())
+    assert.equal(booted.platform.sends[1]?.contextToken, undefined)
+    // referrer 优先于运行态文件。
+    state.rememberContextToken('user_both', 'ctx-state-newer', '20', 2000)
+    const referrer: WeixinReferrer = { v: 1, kind: 'message', messageId: 'm', userId: 'user_both', contextToken: 'ctx-ref' }
+    await booted.bot.sendPayload({ kind: 'text', text: '都有' }, targetOf('user_both', referrer), sendContext())
+    assert.equal(booted.platform.sends[2]?.contextToken, 'ctx-ref')
+  } finally {
+    await shutdown(booted)
+  }
+})
+
+test('a non-direct chat and a media payload are refused without touching the platform', async () => {
+  const booted = await boot()
+  try {
+    await assert.rejects(
+      booted.bot.sendPayload({ kind: 'text', text: 'x' }, { chat: { id: 'group:g1', type: 'group' } }, sendContext()),
+      (error: unknown): boolean => PlatformError.is(error) && error.kind === 'invalid',
+    )
+    await assert.rejects(
+      booted.bot.sendPayload({ kind: 'image', media: '{}', midSize: 1 }, targetOf('user_u1'), sendContext()),
+      (error: unknown): boolean => PlatformError.is(error) && error.kind === 'invalid',
+    )
+    await assert.rejects(
+      booted.bot.sendPayload({ kind: 'file', media: '{}', name: 'a', size: 1 }, targetOf('user_u1'), sendContext()),
+      (error: unknown): boolean => PlatformError.is(error) && error.kind === 'invalid',
+    )
+    assert.equal(booted.platform.requests.filter(request => request.path === '/ilink/bot/sendmessage').length, 0)
+  } finally {
+    await shutdown(booted)
+  }
+})
+
+test('a network-error retries with the same client_id and exhausts into the platform error', async () => {
+  const booted = await boot()
+  try {
+    // 两次 network-error（间隔 [10, 20]）后第三次成功：同一 clientId。
+    booted.platform.failNext({ endpoint: 'sendmessage', kind: 'network-error' })
+    booted.platform.failNext({ endpoint: 'sendmessage', kind: 'network-error' })
+    const part = await booted.bot.sendPayload({ kind: 'text', text: '重试' }, targetOf('user_u1'), sendContext())
+    const sends = booted.platform.requests.filter(request => request.path === '/ilink/bot/sendmessage')
+    assert.equal(sends.length, 3)
+    const clientIds = sends.map(request => (request.body?.msg as { client_id?: string } | undefined)?.client_id)
+    assert.ok(clientIds.every(id => id === part.id), `every retry carries the same client_id: ${JSON.stringify(clientIds)}`)
+    // 三次失败（间隔耗尽）：平台错误原样上抛。
+    booted.platform.failNext({ endpoint: 'sendmessage', kind: 'network-error' })
+    booted.platform.failNext({ endpoint: 'sendmessage', kind: 'network-error' })
+    booted.platform.failNext({ endpoint: 'sendmessage', kind: 'network-error' })
+    // 直接调用 sendPayload（不经 core pipeline 的 classify）时，间隔耗尽后原始
+    // WeixinApiError 冒出；core 的管线会把它分类为 retryable。
+    await assert.rejects(
+      booted.bot.sendPayload({ kind: 'text', text: '耗尽' }, targetOf('user_u1'), sendContext()),
+      (error: unknown): boolean => error instanceof WeixinApiError && error.code === 'network-error',
+    )
+    assert.equal(booted.platform.requests.filter(request => request.path === '/ilink/bot/sendmessage').length, 6)
+  } finally {
+    await shutdown(booted)
+  }
+})
+
+test('a timeout is not retried', async () => {
+  const booted = await boot()
+  try {
+    // send.requestTimeoutMs 80ms：假平台挂起直到适配器超时中止。
+    booted.platform.failNext({ endpoint: 'sendmessage', kind: 'timeout' })
+    await assert.rejects(
+      booted.bot.sendPayload({ kind: 'text', text: '超时' }, targetOf('user_u1'), sendContext()),
+      (error: unknown): boolean => error instanceof WeixinApiError && error.code === 'timeout',
+    )
+    assert.equal(booted.platform.requests.filter(request => request.path === '/ilink/bot/sendmessage').length, 1,
+      'a timeout never retries (the request may have landed)')
+  } finally {
+    await shutdown(booted)
+  }
+})
+
+test('the typing seam is suspended before and resumed after the send', async () => {
+  const booted = await boot()
+  try {
+    const calls: string[] = []
+    const seam: WeixinTypingSeam = {
+      suspend: userId => { calls.push(`suspend:${userId}`) },
+      resume: userId => { calls.push(`resume:${userId}`) },
+    }
+    booted.bot.typing = seam
+    await booted.bot.sendPayload({ kind: 'text', text: '挂点' }, targetOf('user_u1'), sendContext())
+    assert.deepEqual(calls, ['suspend:user_u1', 'resume:user_u1'])
+    // 发送失败同样恢复（finally）。
+    booted.platform.failNext({ endpoint: 'sendmessage', kind: 'timeout' })
+    await assert.rejects(booted.bot.sendPayload({ kind: 'text', text: '失败' }, targetOf('user_u1'), sendContext()))
+    assert.deepEqual(calls, ['suspend:user_u1', 'resume:user_u1', 'suspend:user_u1', 'resume:user_u1'])
+  } finally {
+    await shutdown(booted)
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// SendGate 单元（注入时钟，确定性）
+
+/** A mutable millisecond clock: every read advances 50 ms. */
+function fakeClock(): { now(): number } {
+  const state = { value: 1_000_000 }
+  return { now: (): number => {
+    state.value += 50
+    return state.value
+  } }
+}
+
+test('SendGate serializes the sends of one user and predicts the minute-bucket wait', async () => {
+  const clock = fakeClock()
+  const gate = new SendGate({ perMinute: 20, perHour: 1000, maxQueued: 64, queueTimeoutMs: 500 }, clock.now)
+  const order: string[] = []
+  const slow = gate.run('u1', async () => {
+    await new Promise(resolve => setTimeout(resolve, 30))
+    order.push('slow')
+    return 'slow'
+  })
+  const fast = gate.run('u1', async () => {
+    order.push('fast')
+    return 'fast'
+  })
+  assert.equal(await slow, 'slow')
+  assert.equal(await fast, 'fast')
+  assert.deepEqual(order, ['slow', 'fast'], 'one user sends strictly one at a time')
+  // 分钟桶耗尽：perMinute 2 的同一用户第三次预计等待 60s / 2 = 30000 ms > cap 500 → rate-limit。
+  const tight = new SendGate({ perMinute: 2, perHour: 1000, maxQueued: 8, queueTimeoutMs: 500 }, clock.now)
+  assert.equal(await tight.run('u1', async () => 'a'), 'a')
+  assert.equal(await tight.run('u1', async () => 'b'), 'b')
+  await assert.rejects(tight.run('u1', async () => 'c'),
+    (error: unknown): boolean => PlatformError.is(error) && error.kind === 'rate-limit')
+  // 新用户桶满：第一次不受其他用户的桶影响。
+  assert.equal(await tight.run('u2', async () => 'fresh'), 'fresh')
+})
+
+test('SendGate rejects past maxQueued and reclaims idle gates', async () => {
+  const clock = fakeClock()
+  const gate = new SendGate({ perMinute: 1000, perHour: 1000, maxQueued: 3, queueTimeoutMs: 60_000 }, clock.now)
+  let release: () => void = () => {}
+  const barrier = new Promise<void>(resolve => { release = resolve })
+  const hold = gate.run('u1', () => barrier.then(() => 'held'))
+  gate.run('u1', async () => 'q2')
+  gate.run('u1', async () => 'q3')
+  // 第 4 次排队超限。
+  await assert.rejects(gate.run('u1', async () => 'q4'),
+    (error: unknown): boolean => PlatformError.is(error) && error.kind === 'rate-limit')
+  release()
+  assert.equal(await hold, 'held')
+  // 队列空、令牌回满的 gate 在下一次新建 gate 时回收：gate 数不随用户总数增长。
+  await new Promise(resolve => setTimeout(resolve, 5))
+  assert.equal(gate.gateCount, 1, 'u1 keeps its gate until a new gate is created')
+  for (let index = 0; index < 30; index += 1) {
+    await gate.run(`u-bulk-${index}`, async () => 'x')
+  }
+  assert.ok(gate.gateCount < 30, `idle gates are reclaimed on creation: ${gate.gateCount}`)
+})
+
+test('SendGate bounds the real wait by the enqueue-time timeout', async () => {
+  const clock = fakeClock()
+  const gate = new SendGate({ perMinute: 1, perHour: 1, maxQueued: 8, queueTimeoutMs: 120 }, clock.now)
+  const first = gate.run('u1', async () => 'first')
+  assert.equal(await first, 'first')
+  // 第二次要等一整分钟（或超时）：queueTimeoutMs 120（注入时钟每 tick 50ms，真实等待由时钟判定）。
+  await assert.rejects(gate.run('u1', async () => 'second'),
+    (error: unknown): boolean => PlatformError.is(error) && error.kind === 'rate-limit')
+})

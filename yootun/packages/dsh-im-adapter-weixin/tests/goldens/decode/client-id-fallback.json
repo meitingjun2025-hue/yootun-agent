@@ -1,0 +1,20 @@
+{
+  "sessions": 1,
+  "id": "client_fallback_1",
+  "chat": {
+    "id": "user:user_u1",
+    "type": "direct"
+  },
+  "sender": {
+    "id": "user_u1"
+  },
+  "content": "{\"type\":\"message\",\"attrs\":{},\"children\":[{\"type\":\"text\",\"attrs\":{\"content\":\"回退到 client_id\"},\"children\":[]}]}",
+  "time": 1765000000012,
+  "referrer": {
+    "v": 1,
+    "kind": "message",
+    "messageId": "client_fallback_1",
+    "userId": "user_u1",
+    "contextToken": "ctx-clientid"
+  }
+}

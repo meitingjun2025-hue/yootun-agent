@@ -1,19 +1,24 @@
 /**
  * 微信适配器冒烟测试（node --test，真实 Context + cordis-plugin-http + 假平台，
- * 设计规格 5.12）：notifystart 握手（鉴权头齐全、首个同步空游标）→ 首批空同步
- * 后 bot ONLINE → push 一条文本消息被 decode 并 receive（聊天键、referrer、
- * 正文与时间正确）→ 游标以「携带该消息的批次所返回的确定值」推进 → `bot.stop()`
- * 中止在途长轮询并发出 notifystop。另覆盖：机器人自发消息（`message_type === 2`）
- * 跳过、循环内 status 派发的监听器异常被收容（不产生未处理拒绝）。
- * 运行：`pnpm --filter @yootun/cordis-plugin-im-adapter-weixin test`。
+ * 设计规格 5.12）：断言完整闭环——notifystart 握手（鉴权头齐全、首个同步空游
+ * 标）→ 首批空同步后 bot ONLINE → push 一条文本消息被 decode 并 receive（聊天
+ * 键、referrer、正文与时间正确）→ 游标以「携带该消息的批次所返回的确定值」推
+ * 进 → `bot.sendPayload` 把文本回复发回假平台（`msg.to_user_id` / `client_id` /
+ * `item_list` / `context_token` 齐全）→ `bot.stop()` 中止在途长轮询并发出
+ * notifystop。另覆盖：机器人自发消息（`message_type === 2`）跳过；准入外的发
+ * 送者不进宿主；循环内 status 派发的监听器异常被收容——无未处理拒绝、循环继续
+ * 同步、恢复后仍在线。运行：`pnpm --filter @yootun/cordis-plugin-im-adapter-weixin test`。
  */
 import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import Http from '@deepseek-ai/cordis-plugin-http'
-import { Satori, Status, type Session } from '@deepseek-ai/cordis-plugin-im-core'
+import { Satori, Status, type Session, type Target } from '@deepseek-ai/cordis-plugin-im-core'
 import WeixinBot from '../src/index.ts'
-import { WEIXIN_CLIENT_VERSION, type WeixinConfig } from '../src/config.ts'
+import { Config, WEIXIN_CLIENT_VERSION, WEIXIN_DEFAULT_BASE_URL, type WeixinConfig } from '../src/config.ts'
 import type { WeixinReferrer } from '../src/decode.ts'
 import { FakeWeixinPlatform } from './support/fake-weixin-platform.ts'
 
@@ -26,14 +31,28 @@ async function waitFor(check: () => boolean, what: string, timeoutMs = 5_000): P
   }
 }
 
-/** The M0 adapter configuration (the minimal schema the build stage ships). */
-function testConfig(): WeixinConfig {
-  return {
+/** Full adapter configuration with fast timings; the caller overrides the fields a scenario needs. */
+function testConfig(overrides: Partial<WeixinConfig> = {}): WeixinConfig {
+  const base: WeixinConfig = {
     botId: 'ilink_bot_demo',
     token: 'token-1',
-    baseUrl: 'https://ilinkai.weixin.qq.com/',
+    baseUrl: WEIXIN_DEFAULT_BASE_URL,
+    ownerId: 'user_u1',
     botAgent: 'DeepSeekHarness/1.1.0',
+    admit: { ownerOnly: true, allowFrom: [] },
+    poll: {
+      requestTimeoutMs: 35_000, startRetryDelaysMs: [10, 20], failureBackoffBaseMs: 20, failureBackoffMaxMs: 200,
+      maxIntakeRetries: 5,
+    },
+    send: {
+      requestTimeoutMs: 5_000, rate: { perMinute: 8, perHour: 100, maxQueued: 16, queueTimeoutMs: 60_000 },
+      networkRetryDelaysMs: [10, 20],
+    },
+    media: { maxUploadBytes: 20 * 1024 * 1024, maxInboundBytes: 50 * 1024 * 1024, uploadIdleTimeoutMs: 60_000, uploadRetries: 3, inboundTtlMs: 1_800_000 },
+    typing: { enabled: true, keepaliveMs: 5000, retryDelayMs: 60_000 },
+    state: { seenLimit: 1000, contextLimit: 100 },
   }
+  return Config({ ...base, ...overrides })
 }
 
 /** One inbound text message shaped as the iLink wire carries it. */
@@ -54,28 +73,32 @@ interface Booted {
   ctx: Context
   bot: WeixinBot
   platform: FakeWeixinPlatform
+  root: string
 }
 
 /**
  * Boot a real composition: HTTP transport with the fake platform behind the
- * `http/fetch` hook, the Satori core, and the WeixinBot.
- * @returns the context, the mounted bot and its platform.
+ * `http/fetch` hook, the Satori core, and the WeixinBot. The runtime state file
+ * lands in a temporary directory, so no test touches the real `$DSH_HOME`.
+ * @returns the context, the mounted bot, its platform and the temp root.
  */
-async function boot(): Promise<Booted> {
+async function boot(overrides: Partial<WeixinConfig> = {}): Promise<Booted> {
   const platform = new FakeWeixinPlatform()
+  const root = await mkdtemp(join(tmpdir(), 'yootun-weixin-smoke-'))
   const ctx = new Context()
   await ctx.plugin(Http)
   await ctx.plugin(Satori)
   platform.install(ctx)
-  await ctx.plugin(WeixinBot, testConfig())
+  await ctx.plugin(WeixinBot, testConfig({ state: { dir: root, seenLimit: 1000, contextLimit: 100 }, ...overrides }))
   const bot = ctx.bots.find((candidate): candidate is WeixinBot => candidate instanceof WeixinBot)
   if (bot === undefined) throw new Error('the weixin bot did not mount')
-  return { ctx, bot, platform }
+  return { ctx, bot, platform, root }
 }
 
-/** Tear one boot down: the fiber disposal stops the bot. */
+/** Tear one boot down: the fiber disposal stops the bot, the temp state goes away. */
 async function shutdown(booted: Booted): Promise<void> {
   await booted.ctx.fiber.dispose()
+  await rm(booted.root, { recursive: true, force: true })
 }
 
 /** The first recorded request of one endpoint. */
@@ -83,7 +106,7 @@ function requestOf(platform: FakeWeixinPlatform, path: string): FakeWeixinPlatfo
   return platform.requests.find(request => request.path === path)
 }
 
-test('the adapter handshakes, syncs, receives a text message and stops cleanly', async () => {
+test('the adapter handshakes, receives a text message, replies through the platform and stops cleanly', async () => {
   const booted = await boot()
   const received: Session[] = []
   booted.ctx.on('message', (session: Session) => { received.push(session) })
@@ -143,6 +166,22 @@ test('the adapter handshakes, syncs, receives a text message and stops cleanly',
       && request.body?.get_updates_buf === batch.cursor)
     assert.ok(ack !== undefined, 'a later sync carries the cursor of the batch that delivered the message')
 
+    // 回复经适配器发送：referrer 带回 context_token，payload 落到 sendmessage。
+    const target: Target = { chat: { id: 'user:user_u1', type: 'direct' }, referrer }
+    const part = await booted.bot.sendPayload({ kind: 'text', text: '你好，我是助手' }, target, {
+      index: 0, options: {}, previous: [],
+    })
+    assert.match(part.id, /^yootun-weixin-/u)
+    assert.equal(part.kind, 'text')
+    await waitFor(() => booted.platform.sends.length === 1, 'the reply reached the platform')
+    const send = booted.platform.sends[0]
+    assert.ok(send !== undefined)
+    assert.equal(send.toUserId, 'user_u1')
+    assert.equal(send.clientId, part.id)
+    assert.deepEqual(send.itemList, [{ type: 1, text_item: { text: '你好，我是助手' } }])
+    assert.equal(send.contextToken, 'ctx-token-1')
+    assert.equal(part.referrer !== undefined && (part.referrer as WeixinReferrer).contextToken, 'ctx-token-1')
+
     // stop()：中止在途长轮询、发出 notifystop、bot 落回 OFFLINE。
     await booted.bot.stop()
     await waitFor(() => booted.platform.notices.notifyStop === 1, 'notifyStop sent')
@@ -182,7 +221,28 @@ test('a bot-owned message (message_type 2) is skipped and never received', async
   }
 })
 
-test('a throwing login listener is contained by the loop, never as an unhandled rejection', async () => {
+test('a sender outside the admission gate is dropped before the host and counted', async () => {
+  const booted = await boot()
+  const received: Session[] = []
+  booted.ctx.on('message', (session: Session) => { received.push(session) })
+  try {
+    await waitFor(() => booted.bot.status === Status.ONLINE, 'bot online')
+    // 非绑定人（ownerId 是 user_u1）也不在 allowFrom：解码前丢弃、计数可观测。
+    booted.platform.push(textMessage({ message_id: 'msg_stranger', from_user_id: 'user_stranger' }))
+    await waitFor(() => booted.platform.batches.some(entry => entry.messageIds.includes('msg_stranger')),
+      'the batch carrying the stranger message')
+    const batch = booted.platform.batches.find(entry => entry.messageIds.includes('msg_stranger'))
+    assert.ok(batch !== undefined)
+    await waitFor(() => booted.bot.ignoredSenders === 1, 'the ignored-sender counter')
+    await waitFor(() => booted.platform.requests.some(request => request.path === '/ilink/bot/getupdates'
+      && request.body?.get_updates_buf === batch.cursor), 'the sync after the stranger batch')
+    assert.equal(received.length, 0, 'the stranger message never reaches the host')
+  } finally {
+    await shutdown(booted)
+  }
+})
+
+test('a throwing login listener is contained by the loop, which keeps syncing and recovers online', async () => {
   const booted = await boot()
   const rejections: unknown[] = []
   const onRejection = (reason: unknown): void => { rejections.push(reason) }
@@ -190,21 +250,25 @@ test('a throwing login listener is contained by the loop, never as an unhandled 
   try {
     await waitFor(() => booted.bot.status === Status.ONLINE, 'bot online')
     // 循环内的 status 变更（失败置 RECONNECT、恢复置 ONLINE）同步派发
-    // login-updated；抛错的监听器让 run() 从状态赋值语句拒绝——设计规格 5.4
-    // 要求循环收容全部异常。凭据失效让下一轮同步返回 -14，走到 RECONNECT 赋值。
+    // login-* 事件；抛错的监听器不得终止循环——设计规格 5.4：状态变更处局部
+    // 捕获并记 warn，循环照常继续。
     const removeListener = booted.ctx.on('login-updated', () => {
       throw new Error('listener boom')
     })
-    booted.platform.expireToken()
-    await waitFor(() => booted.bot.status === Status.RECONNECT, 'the loop set RECONNECT on the rejected sync')
-    // 收容后循环已结束：不再发起新同步，且窗口内没有任何未处理拒绝。
-    const syncCount = booted.platform.requests.filter(request => request.path === '/ilink/bot/getupdates').length
-    await new Promise(resolve => setTimeout(resolve, 250))
-    assert.equal(booted.platform.requests.filter(request => request.path === '/ilink/bot/getupdates').length, syncCount,
-      'the loop ended after the contained crash')
+    // 一次传输失败让循环走到 RECONNECT 赋值（被收容），退避后重拉成功回到 ONLINE。
+    booted.platform.failNext({ endpoint: 'getupdates', kind: 'network-error' })
+    await waitFor(() => booted.bot.status === Status.RECONNECT, 'the loop set RECONNECT (listener exception contained)')
+    await waitFor(() => booted.bot.status === Status.ONLINE, 'the loop recovered online')
+    // 循环继续同步：之后 push 的消息照常进入宿主。
+    booted.platform.push(textMessage({ message_id: 'msg_after_boom', item_list: [{ type: 1, text_item: { text: '还在吗' } }] }))
+    const received: Session[] = []
+    booted.ctx.on('message', (session: Session) => { received.push(session) })
+    await waitFor(() => received.length === 1, 'the loop kept syncing after the contained crash')
+    // 窗口内没有任何未处理拒绝。
+    await new Promise(resolve => setTimeout(resolve, 200))
     assert.deepEqual(rejections, [])
     // 先撤监听器再走停止路径（stop / dispose 的 status 变更不再触发抛错）；
-    // stop() 对已结束的循环仍发 notifystop，bot 落回 OFFLINE。
+    // stop() 对仍在运行的循环发 notifystop，bot 落回 OFFLINE。
     removeListener()
     await booted.bot.stop()
     await waitFor(() => booted.platform.notices.notifyStop === 1, 'notifyStop sent')

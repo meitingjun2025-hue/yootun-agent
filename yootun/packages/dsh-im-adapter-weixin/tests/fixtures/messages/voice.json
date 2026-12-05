@@ -1,0 +1,11 @@
+{
+  "message_id": "msg_voice_1",
+  "from_user_id": "user_u1",
+  "message_type": 1,
+  "item_list": [
+    { "type": 3, "voice_item": { "text": "帮我看一下明天的日程" } }
+  ],
+  "context_token": "ctx-voice",
+  "create_time_ms": 1765000000001,
+  "seq": "101"
+}

@@ -1,0 +1,9 @@
+{
+  "message_id": "msg_empty_1",
+  "from_user_id": "user_u1",
+  "message_type": 1,
+  "item_list": [],
+  "context_token": "ctx-empty",
+  "create_time_ms": 1765000000008,
+  "seq": "108"
+}
