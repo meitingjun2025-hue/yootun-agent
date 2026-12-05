@@ -51,6 +51,8 @@ export class WeixinBot extends Adapter<WeixinConfig, WeixinModes> {
   ignoredSenders = 0
 
   private stateInstance: WeixinState | undefined
+  /** The in-flight load of {@linkcode ensureState}; concurrent callers share it. */
+  private statePromise: Promise<WeixinState> | undefined
 
   private readonly modesTable: WeixinModes
 
@@ -60,6 +62,7 @@ export class WeixinBot extends Adapter<WeixinConfig, WeixinModes> {
       baseUrl: config.baseUrl,
       token: config.token,
       botAgent: config.botAgent,
+      pollTimeoutMs: config.poll.requestTimeoutMs,
       sendTimeoutMs: config.send.requestTimeoutMs,
       networkRetryDelaysMs: config.send.networkRetryDelaysMs,
     })
@@ -157,17 +160,20 @@ export class WeixinBot extends Adapter<WeixinConfig, WeixinModes> {
    * @returns the state instance.
    */
   async ensureState(): Promise<WeixinState> {
-    if (this.stateInstance !== undefined) return this.stateInstance
-    const state = await WeixinState.open({
+    // 缓存进行中的加载：并发调用共享同一 promise，不会各建一个实例互相覆盖
+    // （open 不抛错，promise 不会拒绝）。
+    this.statePromise ??= WeixinState.open({
       botId: this.config.botId,
       token: this.config.token,
       dir: this.config.state.dir,
       seenLimit: this.config.state.seenLimit,
       contextLimit: this.config.state.contextLimit,
       logger: this.ctx.logger,
+    }).then(state => {
+      this.stateInstance = state
+      return state
     })
-    this.stateInstance = state
-    return state
+    return await this.statePromise
   }
 
   /**

@@ -42,7 +42,7 @@ function blockOf(text: string): WeixinTextNode {
 
 /** The concatenated inline text of an element's children. */
 function inlineText(ctx: RenderContext<WeixinTextTypes>, el: Element): string {
-  return ctx.render(el.children).map(node => node.kind === 'inline' ? node.text : node.text).join('')
+  return ctx.render(el.children).map(node => node.text).join('')
 }
 
 /** Prefix every non-empty line of a text block with `marker`; continuation lines get the marker's width in spaces. */
@@ -92,19 +92,22 @@ function tableBlock(el: Element<'table'>, ctx: RenderContext<WeixinTextTypes>): 
  * @returns the chunks, each within the cap.
  */
 export function splitWeixinText(text: string, maxChars = WEIXIN_MAX_TEXT_CHARS): string[] {
-  if (text.length <= maxChars) return text === '' ? [] : [text]
+  // 下限保护：maxChars 低于 1 时 slice(0, 0) 永不推进（无换行的文本死循环）。
+  const limit = Math.max(1, maxChars)
+  if (text.length <= limit) return text === '' ? [] : [text]
   const chunks: string[] = []
   let remaining = text
-  while (remaining.length > maxChars) {
-    let splitAt = remaining.lastIndexOf('\n', maxChars)
-    if (splitAt < Math.floor(maxChars * 0.6)) splitAt = maxChars
+  while (remaining.length > limit) {
+    let splitAt = remaining.lastIndexOf('\n', limit)
+    if (splitAt < Math.floor(limit * 0.6)) splitAt = limit
     // 不切开代理对：切点落在高代理与低代理之间时回退一位。
     if (splitAt > 0 && splitAt < remaining.length
       && remaining.charCodeAt(splitAt - 1) >= 0xD800 && remaining.charCodeAt(splitAt - 1) <= 0xDBFF
       && remaining.charCodeAt(splitAt) >= 0xDC00 && remaining.charCodeAt(splitAt) <= 0xDFFF) {
       splitAt -= 1
     }
-    chunks.push(remaining.slice(0, splitAt))
+    const chunk = remaining.slice(0, splitAt)
+    if (chunk !== '') chunks.push(chunk)
     remaining = remaining.slice(splitAt).replace(/^\n+/, '')
   }
   if (remaining !== '') chunks.push(remaining)

@@ -91,10 +91,19 @@ export function normalizeWeixinBaseUrl(value: string): string {
   return url.toString()
 }
 
-/** Reject an empty (or blank) required string field at load time. */
+/**
+ * Normalize one required string field at load time: surrounding whitespace is
+ * trimmed away (the platform token is compared trimmed, dsh-im practice) and a
+ * blank value fails the load.
+ * @param field - the field name for the error message.
+ * @param value - the configured value.
+ * @returns the trimmed value.
+ * @throws Error when the value is blank.
+ */
 function assertFilled(field: string, value: string): string {
-  if (value.trim() === '') throw new Error(`weixin: ${field} must be a non-empty string`)
-  return value
+  const trimmed = value.trim()
+  if (trimmed === '') throw new Error(`weixin: ${field} must be a non-empty string`)
+  return trimmed
 }
 
 /** 适配器配置。 */

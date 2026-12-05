@@ -54,6 +54,8 @@ export class WeixinPollClient {
   private loop: Promise<void> | undefined = undefined
   /** The handshake-plus-first-sync promise (including the first intake); `stop()` awaits it too, so the stop covers the first batch. */
   private startup: Promise<void> | undefined = undefined
+  /** The in-flight stop settling; concurrent stops share it, and `start()` waits for it before mounting a new generation. */
+  private stopPromise: Promise<void> | undefined = undefined
   private failures = 0
   /** Last loop-failure warning time (throttle). */
   private lastWarnAt = 0
@@ -90,6 +92,9 @@ export class WeixinPollClient {
    * @throws PlatformError `fatal` on `-14`, `retryable` otherwise.
    */
   async start(): Promise<void> {
+    // stop() 在途时先等它收尾（含复位），再启动新一代——旧 stop 的复位与本
+    // start 的装配不会交错改写同一批标志。
+    if (this.stopPromise !== undefined) await this.stopPromise
     if (this.active) return
     const epoch = ++this.epoch
     const controller = new AbortController()
@@ -122,33 +127,47 @@ export class WeixinPollClient {
    * without it). Idempotent; a client that never started is a no-op.
    */
   async stop(): Promise<void> {
-    if (!this.active) return
-    this.epoch += 1
+    if (!this.active && this.stopPromise === undefined) return
+    if (this.stopPromise !== undefined) return await this.stopPromise
+    const epoch = ++this.epoch
     this.controller?.abort()
-    for (const pending of [this.startup, this.loop]) {
-      if (pending === undefined) continue
-      try {
-        await pending
-      } catch (error: unknown) {
-        // 本 stop 的中止让在途的 startup 以 abort reason 拒绝（start() 会把它上抛
-        // 给调用者），loop 的拒绝已被兜底收容——都是预期路径，静默；其余拒绝记
-        // warn，防御未来的改动让在途 promise 意外拒绝外泄。
-        if (error instanceof Error && error.name === 'AbortError') continue
-        this.bot.ctx.logger.warn('weixin: a pending poll promise rejected during the stop: %s',
-          error instanceof Error ? error.message : String(error))
+    const settling = (async (): Promise<void> => {
+      for (const pending of [this.startup, this.loop]) {
+        if (pending === undefined) continue
+        try {
+          await pending
+        } catch (error: unknown) {
+          // 本 stop 的中止让在途的 startup 以 abort reason 拒绝（start() 会把它上抛
+          // 给调用者），loop 的拒绝已被兜底收容——都是预期路径，静默；其余拒绝记
+          // warn，防御未来的改动让在途 promise 意外拒绝外泄。
+          if (error instanceof Error && error.name === 'AbortError') continue
+          this.bot.ctx.logger.warn('weixin: a pending poll promise rejected during the stop: %s',
+            error instanceof Error ? error.message : String(error))
+        }
       }
-    }
-    this.startup = undefined
-    this.loop = undefined
-    this.poison.clear()
+      this.startup = undefined
+      this.loop = undefined
+      this.poison.clear()
+      try {
+        await this.bot.api.notifyStop()
+      } catch (error: unknown) {
+        this.bot.ctx.logger.warn('weixin: the stop notice was not confirmed: %s', error instanceof Error ? error.message : String(error))
+      }
+      // epoch 守卫：本 stop 在途期间若新一代已启动（start() 会递增 epoch），不复
+      // 位新代的标志——否则新循环仍在跑而 running 为 false，且之后的 stop 会提前
+      // 返回，循环无法停止。
+      if (epoch !== this.epoch) return
+      this.active = false
+      this.controller = undefined
+      this.failures = 0
+    })()
+    // 合并并发 stop：后来的调用者 await 同一个收尾 promise；全部收容后清引用。
+    this.stopPromise = settling
     try {
-      await this.bot.api.notifyStop()
-    } catch (error: unknown) {
-      this.bot.ctx.logger.warn('weixin: the stop notice was not confirmed: %s', error instanceof Error ? error.message : String(error))
+      await settling
+    } finally {
+      if (this.stopPromise === settling) this.stopPromise = undefined
     }
-    this.active = false
-    this.controller = undefined
-    this.failures = 0
   }
 
   /**
@@ -162,16 +181,21 @@ export class WeixinPollClient {
     const signal = controller.signal
     await this.handshake(signal)
     if (epoch !== this.epoch) return
-    const first = await this.bot.api.getUpdates('', signal)
+    // 运行态文件先于首次同步加载：首个 getupdates 携带持久化游标——进程重启后
+    // 以落盘游标续拉，服务端不因空游标把重启期间的消息跳过（设计规格 5.4）。
+    const state = await this.bot.ensureState()
+    if (epoch !== this.epoch) return
+    const first = await this.bot.api.getUpdates(state.cursor, signal)
     if (epoch !== this.epoch) return
     this.bot.selfId = this.bot.config.botId
     this.safeOnline()
-    const state = await this.bot.ensureState()
     const complete = await this.intake(first, signal)
     await state.flush()
     if (epoch !== this.epoch) return
     if (complete) {
       if (first.cursor !== '') state.markCursor(first.cursor)
+      // 与循环分支对称：游标变更随批收尾落盘，首批游标不等下一批。
+      await state.flush()
       this.failures = 0
       return
     }
