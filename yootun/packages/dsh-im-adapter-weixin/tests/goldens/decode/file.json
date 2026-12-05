@@ -8,7 +8,7 @@
   "sender": {
     "id": "user_u1"
   },
-  "content": "{\"type\":\"message\",\"attrs\":{},\"children\":[{\"type\":\"text\",\"attrs\":{\"content\":\"[不支持的消息类型 4]\"},\"children\":[]}]}",
+  "content": "{\"type\":\"message\",\"attrs\":{},\"children\":[{\"type\":\"file\",\"attrs\":{\"src\":\"satori:weixin/ilink_bot_decode/messages/msg_file_1/resources/0\",\"name\":\"report.pdf\"},\"children\":[]}]}",
   "time": 1765000000005,
   "referrer": {
     "v": 1,

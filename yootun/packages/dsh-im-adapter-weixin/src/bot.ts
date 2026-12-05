@@ -1,8 +1,10 @@
 /**
- * 微信适配器外壳（设计规格 5.3）：bot 身份（`weixin:<botId>`）、模式表、长轮询
- * 安装、出站发送门（串行队列与令牌桶）、运行态文件挂载与错误分类。`upload` 与
- * 内部媒体路由（三步上传、下载解密）随工单 M2 落地——本阶段出站上传以 `invalid`
- * 拒绝；typing 成员同样随工单 M2 接入，本阶段挂点为空实现。
+ * 微信适配器外壳（设计规格 5.3）：bot 身份（`weixin:<botId>`）、模式表、长轮
+ * 询安装、`satori:` 媒体路由与入站媒体登记、出站发送门（串行队列与令牌桶）、
+ * 三步上传、输入状态服务、运行态文件挂载与错误分类。平台操作是对各自模块的
+ * 一行委托——upload / sendPayload 归 prepare.ts 与 send.ts，decodeEvent 归
+ * decode.ts，classify 归 errors.ts，输入状态归 typing.ts。平台没有编辑与撤
+ * 回命令：`editPayload` / `deletePart` 不声明，core 按不支持处理。
  * @module @yootun/cordis-plugin-im-adapter-weixin/bot
  */
 import type { Context } from '@deepseek-ai/cordis'
@@ -19,8 +21,37 @@ import { decodeEvent as decodeWeixinEvent } from './decode.ts'
 import { classify } from './errors.ts'
 import { createWeixinModes, type WeixinModes } from './modes/index.ts'
 import { WeixinPollClient } from './poll.ts'
-import { noopTypingSeam, SendGate, sendPayload, type WeixinTypingSeam } from './send.ts'
+import { mediaUrlOf, serveMediaRoute, uploadResource, type WeixinMediaAsset } from './prepare.ts'
+import { SendGate, sendPayload, type WeixinTypingSeam } from './send.ts'
 import { WeixinState } from './state.ts'
+import { WeixinTyping } from './typing.ts'
+
+/**
+ * The inbound media registry (design spec §5.9): the decoder registers each
+ * message's assets keyed by their item order; the internal route serves them
+ * until the TTL passes. Registrations are memory only — the runtime file
+ * never carries download parameters (design spec §5.5).
+ */
+class MediaRegistry {
+  private readonly entries = new Map<string, WeixinMediaAsset[]>()
+
+  /** Put one asset at its item index (or replace it on a replayed decode). */
+  register(msgid: string, index: number, asset: WeixinMediaAsset): void {
+    const assets = this.entries.get(msgid) ?? []
+    assets[index] = asset
+    this.entries.set(msgid, assets)
+  }
+
+  /** The assets of one message, in registration order; unknown messages answer empty. */
+  assetsOf(msgid: string): (WeixinMediaAsset | undefined)[] {
+    return this.entries.get(msgid) ?? []
+  }
+
+  /** Forget one message's registration (a re-decode of the same id starts clean). */
+  forget(msgid: string): void {
+    this.entries.delete(msgid)
+  }
+}
 
 /**
  * WeChat ClawBot adapter.
@@ -44,8 +75,14 @@ export class WeixinBot extends Adapter<WeixinConfig, WeixinModes> {
   /** Per-user serial queue and token buckets of the outbound sends. */
   readonly sendGate: SendGate
 
-  /** Input-status seam around a send; a no-op until work order M2 wires the real typing service (tests swap in a recorder). */
-  typing: WeixinTypingSeam = noopTypingSeam
+  /** Input-status seam around a send; the real typing service mounts in the constructor (tests swap in a recorder). */
+  typing: WeixinTypingSeam
+
+  /** Inbound media registrations the `satori:` media route serves (TTL `media.inboundTtlMs`). */
+  readonly media = new MediaRegistry()
+
+  /** The input-status service (`typing.ts`): tickets, keepalive, back-off. */
+  readonly typingService: WeixinTyping
 
   /** Senders dropped by the admission gate (test observability; design spec §3). */
   ignoredSenders = 0
@@ -67,8 +104,20 @@ export class WeixinBot extends Adapter<WeixinConfig, WeixinModes> {
       networkRetryDelaysMs: config.send.networkRetryDelaysMs,
     })
     this.sendGate = new SendGate(config.send.rate)
+    this.typingService = new WeixinTyping({
+      api: this.api,
+      config: config.typing,
+      logger: ctx.logger,
+      contextTokenFor: userId => this.stateInstance?.contextTokenFor(userId),
+    })
+    // 发送路径经 seam 暂停与恢复输入状态：接口与真实服务一致。
+    this.typing = this.typingService
     this.modesTable = createWeixinModes()
     ctx.plugin(WeixinPollClient, this)
+    // 入站媒体经内部路由交付：解码登记下载地址与密钥，读取时下载密文并解密。
+    this.defineInternalRoute('/messages/:msgid/resources/:index', async (request) => {
+      return await serveMediaRoute(this, request.params.msgid, request.params.index, request.signal)
+    })
   }
 
   /** The single `text` mode. */
@@ -95,11 +144,12 @@ export class WeixinBot extends Adapter<WeixinConfig, WeixinModes> {
   }
 
   /**
-   * The three-step media upload (work order M2); this build stage refuses uploads.
-   * @returns never; the refusal is an `invalid` platform error.
+   * The three-step media upload (`prepare.ts`): size and type checks, the
+   * upload address, the chunked encrypted CDN POST, the media object the send
+   * step embeds.
    */
-  override async upload(_ref: ResourceRef, _scope: string, _ctx: PrepareContext): Promise<ResolvedResource> {
-    throw new PlatformError('invalid', 'weixin: media upload is not part of this build stage', { published: 'no' })
+  override async upload(ref: ResourceRef, scope: string, ctx: PrepareContext): Promise<ResolvedResource> {
+    return await uploadResource(this, ref, scope, ctx)
   }
 
   /**
@@ -177,13 +227,47 @@ export class WeixinBot extends Adapter<WeixinConfig, WeixinModes> {
   }
 
   /**
-   * The internal `satori:` URL of one registered media resource (work order M2).
-   * @param _msgid - the message id.
-   * @param _index - the resource index.
-   * @returns never in this build stage; the route is not defined yet.
+   * The internal `satori:` URL of one registered media resource.
+   * @param msgid - the message id the registration is keyed by.
+   * @param index - the resource index within the message.
+   * @returns the internal URL the internal route serves.
    */
-  mediaUrl(_msgid: string, _index: number): string {
-    throw new PlatformError('invalid', 'weixin: internal media routes are not part of this build stage', { published: 'no' })
+  mediaUrl(msgid: string, index: number): string {
+    return mediaUrlOf(this, msgid, index)
+  }
+
+  /**
+   * Start the input-status indicator of one chat (design spec §5.8): direct
+   * chats only — the caller (`dsh-im-reactions`) passes the trigger's chat
+   * ref and knows nothing of the adapter's prefixes. Reuses a running
+   * indicator; failures answer `false` and never throw.
+   * @param target - the chat to indicate typing in.
+   * @returns whether the indicator is now (or already) running.
+   */
+  async startTyping(target: { chat: ChatRef }): Promise<boolean> {
+    const userId = typingUserIdOf(target.chat)
+    if (userId === undefined) return false
+    return await this.typingService.startTyping(userId)
+  }
+
+  /**
+   * Stop the input-status indicator of one chat (design spec §5.8). Idempotent;
+   * a refused stop frame is a warning only.
+   * @param target - the chat to stop the indicator in.
+   */
+  async stopTyping(target: { chat: ChatRef }): Promise<void> {
+    const userId = typingUserIdOf(target.chat)
+    if (userId === undefined) return
+    await this.typingService.stopTyping(userId)
+  }
+
+  /**
+   * Whether one user's indicator is currently running (test observability).
+   * @param userId - the platform `ilink_user_id`.
+   * @returns whether the indicator is running.
+   */
+  typingActive(userId: string): boolean {
+    return this.typingService.typingActive(userId)
   }
 
   override async connect(): Promise<void> {
@@ -193,5 +277,18 @@ export class WeixinBot extends Adapter<WeixinConfig, WeixinModes> {
 
   override async disconnect(): Promise<void> {
     await this.pollClient?.stop()
+    // 断开时停止所有进行中的输入状态并清定时器（设计规格 5.8）。
+    await this.typingService.stopAll()
   }
+}
+
+/**
+ * The platform user id of a typing target: direct chats with the `user:`
+ * prefix only (design spec §5.8 — the caller is platform-neutral).
+ * @param chat - the chat ref.
+ * @returns the user id, or `undefined` for anything else.
+ */
+function typingUserIdOf(chat: ChatRef): string | undefined {
+  if (chat.type !== 'direct' || !chat.id.startsWith('user:')) return undefined
+  return chat.id.slice('user:'.length)
 }

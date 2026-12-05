@@ -1,17 +1,18 @@
 /**
- * 纯文本模式（设计规格 5.10）：平台只收纯文本，所有元素按「可读性优先」降级，
- * 不用 markdown 标记。块级元素（p / 标题 / 列表 / 引用 / 表格 / 分割线 / 交互
- * 元素）各自成一个块，块间空行；行内元素拼接。`assemble` 把全文按 1800 字分
- * 段（换行处优先切分，切点早于上限 60% 时在上限处硬切，不切开代理对），每段
- * 一个 draft（一条平台消息）；段数超过 `limit.message.parts`（默认 8）时本地
- * 截断并产生降级报告，不发给服务端。`img` / `file` / `video` / `audio` 部件随
- * 工单 M2 注册（未注册元素走 core fallback 输出子元素文本）。
+ * 纯文本模式（设计规格 5.10 / 4.7）：平台只收纯文本，所有元素按「可读性优先」
+ * 降级，不用 markdown 标记。块级元素（p / 标题 / 列表 / 引用 / 表格 / 分割线
+ * / 交互元素）各自成一个块，块间空行；行内元素拼接。`assemble` 把连续文本按
+ * 1800 字分段（换行处优先切分，切点早于上限 60% 时在上限处硬切，不切开代理
+ * 对）；`img` / `file` / `video` / `audio` 是独立部件 draft（图片走 `image`
+ * 消息，视频 / 音频按文件发送），部件前后的文本各自成块；文本分段与部件
+ * draft 共同占用 `limit.message.parts`（默认 8）的条数预算——超出时本地截断
+ * 并产生降级报告，不发给服务端（微信主动消息有平台额度，4.7）。
  * @module @yootun/cordis-plugin-im-adapter-weixin/modes/text
  */
 import type { Element } from '@deepseek-ai/satori-element'
 import {
-  defineMode, ElementRegistry, type LimitViolation, type Mode, type ModeTypes, type Prepared,
-  type RenderContext, type SerializeContext,
+  defineMode, ElementRegistry, type LimitViolation, type Mode, type ModeTypes, type Prepared, PlatformError,
+  type RenderContext, type ResourceRef, type SerializeContext,
 } from '@deepseek-ai/cordis-plugin-im-core'
 import { WEIXIN_MAX_TEXT_CHARS } from '../config.ts'
 
@@ -19,15 +20,28 @@ import { WEIXIN_MAX_TEXT_CHARS } from '../config.ts'
 export type WeixinTextNode =
   | { kind: 'inline'; text: string }
   | { kind: 'block'; text: string }
+  | { kind: 'resource'; ref: ResourceRef }
 
-/** One message is one text body; the send stage wraps the payload with the recipient fields. */
+/** One platform message before resource resolution: a text body or one media part. */
+export type WeixinTextDraft =
+  | string
+  | { kind: 'image'; ref: ResourceRef }
+  | { kind: 'file'; ref: ResourceRef }
+
+/** The exact request payload of one platform message. */
+export type WeixinTextPayload =
+  | { kind: 'text'; text: string }
+  | { kind: 'image'; media: string; midSize: number }
+  | { kind: 'file'; media: string; name: string; size: number }
+
+/** The mode types: `node` is what handlers return, `draft` one platform message, `payload` its request body. */
 export interface WeixinTextTypes extends ModeTypes {
-  /** A rendered run or block of plain text. */
+  /** A rendered run or block of plain text, or one media placeholder. */
   node: WeixinTextNode
   /** One platform message before resource resolution. */
-  draft: string
+  draft: WeixinTextDraft
   /** The exact request payload of one platform message. */
-  payload: { kind: 'text'; text: string }
+  payload: WeixinTextPayload
 }
 
 /** The inline run of an element's children. */
@@ -40,9 +54,14 @@ function blockOf(text: string): WeixinTextNode {
   return { kind: 'block', text }
 }
 
+/** The text of one rendered node; a media placeholder contributes none (its own draft carries it). */
+function textOf(node: WeixinTextNode): string {
+  return node.kind === 'resource' ? '' : node.text
+}
+
 /** The concatenated inline text of an element's children. */
 function inlineText(ctx: RenderContext<WeixinTextTypes>, el: Element): string {
-  return ctx.render(el.children).map(node => node.text).join('')
+  return ctx.render(el.children).map(textOf).join('')
 }
 
 /** Prefix every non-empty line of a text block with `marker`; continuation lines get the marker's width in spaces. */
@@ -64,8 +83,9 @@ function listBlock(el: Element<'ul' | 'ol'>, ctx: RenderContext<WeixinTextTypes>
   let number = typeof start === 'number' ? start : 1
   const lines: string[] = []
   for (const node of ctx.render(el.children)) {
-    if (node.text === '') continue
-    lines.push(prefixLines(node.text, ordered ? `${number++}. ` : '- '))
+    const text = textOf(node)
+    if (text === '') continue
+    lines.push(prefixLines(text, ordered ? `${number++}. ` : '- '))
   }
   return blockOf(lines.join('\n'))
 }
@@ -73,7 +93,7 @@ function listBlock(el: Element<'ul' | 'ol'>, ctx: RenderContext<WeixinTextTypes>
 /** A table block: one record per row, cells joined with ` ｜ `, a blank line after the header row. */
 function tableBlock(el: Element<'table'>, ctx: RenderContext<WeixinTextTypes>): WeixinTextNode {
   const rows = ctx.render(el.children)
-    .map(node => node.text)
+    .map(textOf)
     .filter(text => text !== '')
   const header = firstRowIsHeader(el)
   const body = rows.length > 0
@@ -123,7 +143,25 @@ export function createWeixinTextMode(): Mode<WeixinTextTypes> {
   const elements = new ElementRegistry<WeixinTextTypes>()
     .register('text', el => inlineOf(typeof el.attrs.content === 'string' ? el.attrs.content : ''))
     .register('br', () => inlineOf('\n'))
-    .register('p', (el, ctx) => blockOf(inlineText(ctx, el)))
+    .register('p', (el, ctx) => {
+      const nodes = ctx.render(el.children)
+      if (!nodes.some(node => node.kind === 'resource')) return blockOf(nodes.map(textOf).join(''))
+      // 行内媒体把段落断开:到当前文本为止落为块,媒体自己成为部件(由
+      // assemble 提升为独立 draft)。
+      const out: WeixinTextNode[] = []
+      let current = ''
+      for (const node of nodes) {
+        if (node.kind === 'resource') {
+          if (current.trim() !== '') out.push(blockOf(current))
+          current = ''
+          out.push(node)
+          continue
+        }
+        current += node.text
+      }
+      if (current.trim() !== '') out.push(blockOf(current))
+      return out
+    })
     // b / i / s / u / code：只保留子元素文本，无标记（微信不渲染 markdown）。
     .register('b', (el, ctx) => inlineOf(inlineText(ctx, el)))
     .register('i', (el, ctx) => inlineOf(inlineText(ctx, el)))
@@ -153,7 +191,8 @@ export function createWeixinTextMode(): Mode<WeixinTextTypes> {
       const parts: string[] = []
       for (const child of el.children) {
         for (const node of ctx.render([child])) {
-          if (node.text !== '') parts.push(node.text)
+          const text = textOf(node)
+          if (text !== '') parts.push(text)
         }
       }
       return blockOf(parts.join('\n'))
@@ -164,14 +203,14 @@ export function createWeixinTextMode(): Mode<WeixinTextTypes> {
     .register('hr', () => blockOf('——————'))
     .register('table', (el, ctx) => tableBlock(el, ctx), { variants: ['align'] })
     .register('tr', (el, ctx) => {
-      const cells = ctx.render(el.children).map(node => node.text.trim())
+      const cells = ctx.render(el.children).map(node => textOf(node).trim())
       return blockOf(cells.join(' ｜ '))
     })
     .register('th', (el, ctx) => inlineOf(inlineText(ctx, el)))
     .register('td', (el, ctx) => inlineOf(inlineText(ctx, el)), { variants: ['block'] })
     // 交互元素：文本降级，逐行输出；按钮不可点（微信无交互回调）。
     .register('button', (el, ctx) => blockOf(inlineText(ctx, el)), { variants: ['action', 'link', 'input', 'submit', 'theme', 'inline'] })
-    .register('select', (el, ctx) => blockOf(ctx.render(el.children).map(node => node.text.trim()).filter(text => text !== '').join('\n')), { variants: ['multiple'] })
+    .register('select', (el, ctx) => blockOf(ctx.render(el.children).map(node => textOf(node).trim()).filter(text => text !== '').join('\n')), { variants: ['multiple'] })
     .register('option', (el, ctx) => inlineOf(inlineText(ctx, el)))
     // input[type=checkbox]：可见文字在 attrs.label（元素不收 children）。
     .register('input', el => inlineOf(typeof el.attrs.label === 'string' ? el.attrs.label : ''), { variants: ['checkbox'] })
@@ -182,45 +221,111 @@ export function createWeixinTextMode(): Mode<WeixinTextTypes> {
       if (type === 'here') return inlineOf('@在线成员')
       return inlineOf(`@${typeof name === 'string' && name !== '' ? name : String(id ?? '')}`)
     }, { variants: ['user', 'all', 'here', 'role'] })
+    // 媒体部件（设计规格 5.10）：各自独立成 draft；视频 / 音频以文件上传发送。
+    .register('img', (el, ctx) => resourceNode(ctx, 'image', el.attrs))
+    .register('file', (el, ctx) => resourceNode(ctx, 'file', el.attrs))
+    .register('video', (el, ctx) => resourceNode(ctx, 'video', el.attrs))
+    .register('audio', (el, ctx) => resourceNode(ctx, 'audio', el.attrs))
 
   return defineMode<WeixinTextTypes>()({
     id: 'text',
     elements,
     limits: { 'limit.text.chars': WEIXIN_MAX_TEXT_CHARS, 'limit.message.parts': 8 },
-    assemble(nodes: WeixinTextNode[], _envelope, ctx: RenderContext<WeixinTextTypes>): string[] {
-      // 行内片段累积进当前块；块级节点自成一块，块间空行。
+    assemble(nodes: WeixinTextNode[], _envelope, ctx: RenderContext<WeixinTextTypes>): WeixinTextDraft[] {
+      // 顶层 inline 累积进当前块；块级节点自成一块；块间空行在 join 时统一
+      // 插入。媒体部件把文本流断开——部件独立成 draft，前后文本各自成块；
+      // join 后按 1800 分段（分段后的每段一条平台消息）。
+      const drafts: WeixinTextDraft[] = []
       const blocks: string[] = []
       let current = ''
-      const flush = (): void => {
-        if (current.trim() === '') return
-        blocks.push(current)
+      const flushCurrent = (): void => {
+        if (current.trim() !== '') blocks.push(current)
         current = ''
       }
+      const flushBlocks = (): void => {
+        flushCurrent()
+        if (blocks.length > 0) {
+          for (const chunk of splitWeixinText(blocks.join('\n\n'))) drafts.push(chunk)
+          blocks.length = 0
+        }
+      }
       for (const node of nodes) {
+        if (node.kind === 'resource') {
+          flushBlocks()
+          drafts.push(node.ref.kind === 'image' ? { kind: 'image', ref: node.ref } : { kind: 'file', ref: node.ref })
+          continue
+        }
         if (node.kind === 'inline') {
           current += node.text
           continue
         }
-        flush()
+        flushCurrent()
         if (node.text.trim() !== '') blocks.push(node.text)
       }
-      flush()
-      const parts = splitWeixinText(blocks.join('\n\n'))
+      flushBlocks()
+      // 文本分段与部件 draft 共同占用条数预算（设计规格 4.7：每个文件消息同样
+      // 占用主动消息额度）；超出时本地截断并报告，不发给服务端。
       const max = ctx.limit('limit.message.parts') ?? 8
-      if (parts.length > max) {
-        ctx.report.dropped.push({ what: `${parts.length - max} more message part(s)`, reason: '实际条数超出平台上限' })
-        return parts.slice(0, max)
+      if (drafts.length > max) {
+        ctx.report.dropped.push({ what: `${drafts.length - max} more message part(s)`, reason: '实际条数超出平台上限' })
+        return drafts.slice(0, max)
       }
-      if (parts.length === 0) return ['[空消息]']
-      return parts
+      if (drafts.length === 0) return ['[空消息]']
+      return drafts
     },
-    serialize(msg: Prepared<string>, _ctx: SerializeContext): { kind: 'text'; text: string } {
-      return { kind: 'text', text: msg.draft }
+    serialize(msg: Prepared<WeixinTextDraft>, _ctx: SerializeContext): WeixinTextPayload {
+      if (typeof msg.draft === 'string') return { kind: 'text', text: msg.draft }
+      const resolved = msg.resolved.get(msg.draft.ref)
+      if (resolved === undefined) {
+        throw new PlatformError('invalid', 'weixin: the media part of this message was not resolved by the prepare stage', {
+          published: 'no',
+        })
+      }
+      // extra 由本适配器的 upload 填（dry run / conformance 的替代实现没有）：
+      // 缺席时用确定值，payload 仍完整成形。
+      const extra = typeof resolved.extra === 'object' && resolved.extra !== null
+        ? resolved.extra as { midSize?: number; rawSize?: number; name?: string }
+        : {}
+      if (msg.draft.kind === 'image') {
+        return { kind: 'image', media: resolved.key, midSize: typeof extra.midSize === 'number' ? extra.midSize : 0 }
+      }
+      return {
+        kind: 'file',
+        media: resolved.key,
+        name: extra.name ?? DEFAULT_FILE_NAMES[msg.draft.ref.kind]!,
+        size: typeof extra.rawSize === 'number' ? extra.rawSize : 0,
+      }
     },
-    check(msg: string): LimitViolation[] {
+    check(msg: WeixinTextDraft): LimitViolation[] {
+      if (typeof msg !== 'string') return []
       return msg.length > WEIXIN_MAX_TEXT_CHARS
         ? [{ kind: 'size', key: 'limit.text.chars', limit: WEIXIN_MAX_TEXT_CHARS, actual: msg.length, message: 'the text exceeds the platform limit of 1800 characters' }]
         : []
     },
   })
+}
+
+/** Default file names per resource kind (the same table the upload uses). */
+const DEFAULT_FILE_NAMES: Readonly<Record<ResourceRef['kind'], string>> = Object.assign(
+  Object.create(null) as Record<ResourceRef['kind'], string>,
+  { image: 'image.png', video: 'video.mp4', audio: 'file', file: 'file' },
+)
+
+/**
+ * One media placeholder node (design spec §5.10): the element's `src` names
+ * the resource, an element `name` travels into the upload metadata so a file
+ * keeps its name through the three-step upload.
+ * @param ctx - the render context (`ctx.resource` allocates the placeholder).
+ * @param kind - the resource kind the element maps to.
+ * @param attrs - the element attributes (`src`, `name`).
+ * @returns the placeholder node `assemble` turns into its own draft.
+ */
+function resourceNode(
+  ctx: RenderContext<WeixinTextTypes>,
+  kind: ResourceRef['kind'],
+  attrs: { src?: unknown; name?: unknown },
+): WeixinTextNode {
+  const src = typeof attrs.src === 'string' ? attrs.src : ''
+  const name = typeof attrs.name === 'string' && attrs.name.trim() !== '' ? attrs.name : undefined
+  return { kind: 'resource', ref: ctx.resource(kind, src, ...(name === undefined ? [] : [{ name }])) }
 }

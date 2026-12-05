@@ -32,6 +32,20 @@ export const WEIXIN_MAX_TEXT_CHARS = 1800
 /** CDN 出站上传分片大小（AES-128-ECB 逐片加密）。 */
 export const WEIXIN_UPLOAD_CHUNK_BYTES = 64 * 1024
 
+/** AES 块长（字节）；媒体加密是 AES-128-ECB + PKCS#7 填充。 */
+const AES_BLOCK_BYTES = 16
+
+/**
+ * 一份 `size` 字节明文在 PKCS#7 下的密文长度（至少一个填充字节，空输入填满一
+ * 块）。既是 CDN 上传的 `content-length`，也是图片消息携带的 `mid_size`
+ * （设计规格 4.5；dsh-im 同款实现）。
+ * @param size - 明文字节数。
+ * @returns 填充后密文字节数。
+ */
+export function aesEcbPaddedSize(size: number): number {
+  return Math.ceil((size + 1) / AES_BLOCK_BYTES) * AES_BLOCK_BYTES
+}
+
 /** 媒体 CDN 主机（上传与下载都固定在此 host）。 */
 export const WEIXIN_CDN_HOST = 'novac2c.cdn.weixin.qq.com'
 

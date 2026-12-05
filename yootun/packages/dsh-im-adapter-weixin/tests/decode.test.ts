@@ -1,11 +1,12 @@
 /**
- * decode 用例（设计规格 5.6，媒体项除外）：5.6 表每行至少一例——文本、语音转
- * 写、引用（预览取 `text_item.text`，没有则 `ref.title`）、图片 / 文件 / 视频
- * 项的占位（媒体登记随工单 M2）、未知类型占位、空消息占位、缺 id 与缺发送者
- * 丢弃、`client_id` 回退、时间戳回退（id 高位解码，越界弃用）、`referrer` 构
- * 造。消息样本住 `tests/fixtures/messages/*.json`，解码投影的 goldens 住
- * `tests/goldens/decode/*.json`（`IM_GOLDENS=update` 重录）。运行：
- * `pnpm --filter @yootun/cordis-plugin-im-adapter-weixin test`。
+ * decode 用例（设计规格 5.6）：5.6 表每行至少一例——文本、语音转写、引用（预
+ * 览取 `text_item.text`，没有则 `ref.title`）、图片 / 文件 / 视频项（三种密钥
+ * 编码各一例，登记到 bot 的媒体表并以 `satori:` 内部 URL 进正文）、密钥或地
+ * 址解析失败的占位（`[媒体解密失败]`，不中断整条消息）、未知类型占位、空消息
+ * 占位、缺 id 与缺发送者丢弃、`client_id` 回退、时间戳回退（id 高位解码，越
+ * 界弃用）、`referrer` 构造。消息样本住 `tests/fixtures/messages/*.json`，解
+ * 码投影的 goldens 住 `tests/goldens/decode/*.json`（`IM_GOLDENS=update` 重
+ * 录）。运行：`pnpm --filter @yootun/cordis-plugin-im-adapter-weixin test`。
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -56,6 +57,9 @@ async function mount(): Promise<Mounted> {
   await ctx.plugin(WeixinBot, testConfig())
   const bot = ctx.bots.find((candidate): candidate is WeixinBot => candidate instanceof WeixinBot)
   if (bot === undefined) throw new Error('the weixin bot did not mount')
+  // 订阅成功后 poll.ts 才设置 selfId；解码用例直接调用 decodeEvent，按同一事实补齐，
+  // 媒体内部 URL 的 satori: 前缀因此确定。
+  bot.selfId = 'ilink_bot_decode'
   return { bot, dispose: () => ctx.fiber.dispose() }
 }
 
@@ -93,6 +97,8 @@ test('every fixture records a decode golden', async () => {
       ['image', 'image'],
       ['file', 'file'],
       ['video', 'video'],
+      ['media-bad-key', 'media-bad-key'],
+      ['media-bad-url', 'media-bad-url'],
       ['unknown-type', 'unknown-type'],
       ['empty-items', 'empty-items'],
       ['blank-text', 'blank-text'],
@@ -156,25 +162,105 @@ test('a voice transcript carries the 语音 prefix and a quote carries the platf
   }
 })
 
-test('media items render the placeholder text in this build stage and an empty message is never blank', async () => {
+test('media items render internal URLs, register their assets, and an empty message is never blank', async () => {
   const mounted = await mount()
   try {
-    for (const [name, type] of [['image', 2], ['file', 4], ['video', 5]] as const) {
+    // 图片（aeskey 32 位 hex）：img 元素 + 登记。
+    const [image] = await mounted.bot.decodeEvent(messageOf('image'), NOW)
+    const imageMessage = image?.event.message
+    assert.ok(imageMessage !== undefined)
+    const img = imageMessage.content.children.find(child => child.type === 'img')
+    assert.ok(img !== undefined, 'the image item renders an img element')
+    assert.equal(img.attrs.src, 'satori:weixin/ilink_bot_decode/messages/msg_image_1/resources/0')
+    const imageAsset = mounted.bot.media.assetsOf('msg_image_1')[0]
+    assert.ok(imageAsset !== undefined)
+    assert.equal(imageAsset.kind, 'image')
+    assert.deepEqual(imageAsset.aesKey, Buffer.from('a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6', 'hex'))
+    assert.equal(imageAsset.downloadUrl, 'https://novac2c.cdn.weixin.qq.com/c2c/download?encrypted_query_param=q-image')
+    assert.equal(imageAsset.expiresAt, NOW + mounted.bot.config.media.inboundTtlMs)
+    // 文件（media.aes_key base64 解出 16 字节）：file 元素带平台名 + 登记。
+    const [file] = await mounted.bot.decodeEvent(messageOf('file'), NOW)
+    const fileMessage = file?.event.message
+    assert.ok(fileMessage !== undefined)
+    const fileEl = fileMessage.content.children.find(child => child.type === 'file')
+    assert.ok(fileEl !== undefined, 'the file item renders a file element')
+    assert.equal(fileEl.attrs.name, 'report.pdf')
+    const fileAsset = mounted.bot.media.assetsOf('msg_file_1')[0]
+    assert.ok(fileAsset !== undefined)
+    assert.deepEqual(fileAsset.aesKey, Buffer.from('0123456789abcdef', 'utf8'))
+    assert.equal(fileAsset.name, 'report.pdf')
+    // 视频（media.aes_key base64 解出 32 字节 hex 的 ascii）：video 元素 + 登记。
+    const [video] = await mounted.bot.decodeEvent(messageOf('video'), NOW)
+    const videoMessage = video?.event.message
+    assert.ok(videoMessage !== undefined)
+    const videoEl = videoMessage.content.children.find(child => child.type === 'video')
+    assert.ok(videoEl !== undefined, 'the video item renders a video element')
+    const videoAsset = mounted.bot.media.assetsOf('msg_video_1')[0]
+    assert.ok(videoAsset !== undefined)
+    assert.deepEqual(videoAsset.aesKey, Buffer.from('0123456789abcdef0123456789abcdef', 'hex'))
+    // 密钥或地址解析失败：该媒体项替换为占位文本，不登记、不中断整条消息。
+    for (const name of ['media-bad-key', 'media-bad-url']) {
       const [session] = await mounted.bot.decodeEvent(messageOf(name), NOW)
       const message = session?.event.message
       assert.ok(message !== undefined, name)
-      assert.match(JSON.stringify(message.content), new RegExp(`\\[不支持的消息类型 ${type}\\]`, 'u'), name)
+      assert.match(JSON.stringify(message.content), /\[媒体解密失败\]/u, name)
     }
-    const [unknown] = await mounted.bot.decodeEvent(messageOf('unknown-type'), NOW)
-    const unknownMessage = unknown?.event.message
-    assert.ok(unknownMessage !== undefined)
-    assert.match(JSON.stringify(unknownMessage.content), /\[不支持的消息类型 99\]/u)
+    assert.equal(mounted.bot.media.assetsOf('msg_bad_key').length, 0, 'a failed key registers nothing')
+    assert.equal(mounted.bot.media.assetsOf('msg_bad_url').length, 0, 'an untrusted address registers nothing')
     for (const name of ['empty-items', 'blank-text']) {
       const [session] = await mounted.bot.decodeEvent(messageOf(name), NOW)
       const message = session?.event.message
       assert.ok(message !== undefined, name)
       assert.match(JSON.stringify(message.content), /\[空消息\]/u, name)
     }
+  } finally {
+    await mounted.dispose()
+  }
+})
+
+test('media indexes count media items in order and a re-decode replaces the registration', async () => {
+  const mounted = await mount()
+  try {
+    // 同一条消息里图片与文件按出现顺序占 0、1 号登记；文本项不占号。
+    const [mixed] = await mounted.bot.decodeEvent({
+      message_id: 'msg_mixed_media',
+      from_user_id: 'user_u1',
+      message_type: 1,
+      item_list: [
+        { type: 1, text_item: { text: '看这两份' } },
+        { type: 2, image_item: { media: { 'encrypt_query_param': 'q1' }, 'aeskey': 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6', mid_size: 16 } },
+        { type: 4, file_item: { file_name: 'a.pdf', len: '8', media: { 'encrypt_query_param': 'q2', 'aes_key': 'MDEyMzQ1Njc4OWFiY2RlZg==' } } },
+      ],
+      seq: '200',
+    }, NOW)
+    const mixedMessage = mixed?.event.message
+    assert.ok(mixedMessage !== undefined)
+    assert.deepEqual(mixedMessage.content.children.map(child => child.type), ['text', 'img', 'file'])
+    const img = mixedMessage.content.children[1] as { type: string; attrs: { src: string } }
+    const fileEl = mixedMessage.content.children[2] as { type: string; attrs: { src: string } }
+    assert.equal(img.attrs.src, 'satori:weixin/ilink_bot_decode/messages/msg_mixed_media/resources/0')
+    assert.equal(fileEl.attrs.src, 'satori:weixin/ilink_bot_decode/messages/msg_mixed_media/resources/1')
+    const assets = mounted.bot.media.assetsOf('msg_mixed_media')
+    assert.equal(assets[0]?.kind, 'image')
+    assert.equal(assets[1]?.kind, 'file')
+    // 重放同一条消息：登记整体替换（不叠加）。
+    await mounted.bot.decodeEvent({
+      message_id: 'msg_mixed_media',
+      from_user_id: 'user_u1',
+      message_type: 1,
+      item_list: [
+        { type: 2, image_item: { media: { 'encrypt_query_param': 'q-only' }, 'aeskey': 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6', mid_size: 16 } },
+      ],
+      seq: '201',
+    }, NOW)
+    const replaced = mounted.bot.media.assetsOf('msg_mixed_media')
+    assert.equal(replaced.length, 1)
+    assert.equal(replaced[0]?.downloadUrl.endsWith('q-only'), true)
+    // 未知类型占位不受媒体编号影响。
+    const [unknown] = await mounted.bot.decodeEvent(messageOf('unknown-type'), NOW)
+    const unknownMessage = unknown?.event.message
+    assert.ok(unknownMessage !== undefined)
+    assert.match(JSON.stringify(unknownMessage.content), /\[不支持的消息类型 99\]/u)
   } finally {
     await mounted.dispose()
   }

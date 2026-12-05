@@ -1,28 +1,33 @@
 /**
- * 出站发送层（设计规格 5.7）：`sendPayload` 只接受私聊目标，从 referrer 或运
- * 行态文件取回复上下文凭证，经每用户一把串行队列 + 分钟 / 小时两个令牌桶限速
- * 后调用 `api.sendText`。预计等待超过 `queueTimeoutMs` 或排队超过 `maxQueued`
- * 按 `rate-limit` 拒绝，交由 core 降级；队列空且两桶回满的 gate 在下一次新建
- * gate 时回收，gate 数不随用户总数增长。发送前后经 `typing` 挂点暂停与恢复输
- * 入状态（工单 M1 为空实现，M2 接真实实现）。图片 / 文件 payload 随工单 M2 落
- * 地。与企微适配器的 `SendGate` 同构（适配器之间不互相 import；第三个适配器
- * 需要时下沉到 `dsh-im-kit`）。
+ * 出站发送层（设计规格 5.7 / 4.4）：`sendPayload` 只接受私聊目标，从 referrer
+ * 或运行态文件取回复上下文凭证，经每用户一把串行队列 + 分钟 / 小时两个令牌桶
+ * 限速后调用 api。文本走 `api.sendText`（仅对 `network-error` 重试）；图片与
+ * 文件走 `api.sendMessageWithMedia`——媒体上传已由 prepare 阶段完成，这里的
+ * 最终发送步骤不重试：`timeout` / `network-error` / 5xx 都可能已送达，失败的
+ * 投递结果由 `classify()` 以 `published: 'unknown'` 报告（`artifact-delivery-
+ * uncertain` 口径，core 既有约定），不盲目重发。预计等待超过 `queueTimeoutMs`
+ * 或排队超过 `maxQueued` 按 `rate-limit` 拒绝，交由 core 降级；队列空且两桶回
+ * 满的 gate 在下一次新建 gate 时回收，gate 数不随用户总数增长。发送前后经
+ * `typing` 挂点暂停与恢复输入状态（真实实现随工单 M2 落地）。与企微适配器的
+ * `SendGate` 同构（适配器之间不互相 import；第三个适配器需要时下沉到
+ * `dsh-im-kit`）。
  * @module @yootun/cordis-plugin-im-adapter-weixin/send
  */
 import { randomUUID } from 'node:crypto'
 import {
   PlatformError, type SendContext, type SentPart, type Target,
 } from '@deepseek-ai/cordis-plugin-im-core'
+import { mediaObjectOf, type WeixinSendMedia } from './prepare.ts'
 import type { WeixinBot } from './bot.ts'
 import { type WeixinReferrer } from './decode.ts'
 
-/** One serialized platform message as this stage sends it. Image / file payloads land with work order M2. */
+/** One serialized platform message as this stage sends it. */
 export type WeixinPayload =
   | { kind: 'text'; text: string }
   | { kind: 'image'; media: string; midSize: number }
   | { kind: 'file'; media: string; name: string; size: number }
 
-/** The input-status seam a send is bracketed with (a no-op until work order M2 wires the real typing service). */
+/** The input-status seam a send is bracketed with (the real typing service implements it). */
 export interface WeixinTypingSeam {
   /** Stop the "typing" indicator of one user before the send request goes out. */
   suspend(userId: string): void
@@ -30,7 +35,7 @@ export interface WeixinTypingSeam {
   resume(userId: string): void
 }
 
-/** The typing seam that does nothing (work order M1). */
+/** The typing seam that does nothing (tests swap in a recorder around the real service). */
 export const noopTypingSeam: WeixinTypingSeam = {
   suspend: () => {},
   resume: () => {},
@@ -57,26 +62,52 @@ export function readWeixinReferrer(value: unknown): WeixinReferrer | undefined {
 }
 
 /**
- * Narrow a mode payload to the text body this stage sends; image / file
- * payloads are refused until work order M2 implements their upload-and-send path.
+ * Narrow a mode payload to one body this stage can send (design spec §5.7).
+ * A media payload's `media` string is the JSON `upload()` resolved; it is
+ * parsed here so a corrupted key fails loudly instead of corrupting the
+ * platform message.
  * @param payload - whatever the mode serialized.
- * @returns the text payload.
- * @throws PlatformError `invalid` for a payload this build stage cannot send.
+ * @returns the payload, narrowed field by field.
+ * @throws PlatformError `invalid` for a payload the send stage cannot use.
  */
-export function asPayload(payload: unknown): WeixinPayload & { kind: 'text' } {
+export function asPayload(payload: unknown): WeixinPayload {
   if (typeof payload !== 'object' || payload === null) {
     throw new PlatformError('invalid', 'weixin: sendPayload expects one { kind, … } payload object', { published: 'no' })
   }
   const candidate = payload as Partial<WeixinPayload>
-  if (candidate.kind !== 'text') {
-    throw new PlatformError('invalid', `weixin: the ${String(candidate.kind)} payload needs the media upload path (media upload lands with work order M2)`, {
-      published: 'no',
-    })
+  if (candidate.kind === 'text') {
+    if (typeof candidate.text !== 'string') {
+      throw new PlatformError('invalid', 'weixin: the text payload carries no usable text', { published: 'no' })
+    }
+    return { kind: 'text', text: candidate.text }
   }
-  if (typeof candidate.text !== 'string') {
-    throw new PlatformError('invalid', 'weixin: the text payload carries no usable text', { published: 'no' })
+  if (candidate.kind === 'image') {
+    if (typeof candidate.media !== 'string' || candidate.media === '' || typeof candidate.midSize !== 'number'
+      || !Number.isSafeInteger(candidate.midSize) || candidate.midSize < 0) {
+      throw new PlatformError('invalid', 'weixin: the image payload carries no usable media object or mid_size', { published: 'no' })
+    }
+    return { kind: 'image', media: candidate.media, midSize: candidate.midSize }
   }
-  return { kind: 'text', text: candidate.text }
+  if (candidate.kind === 'file') {
+    if (typeof candidate.media !== 'string' || candidate.media === '' || typeof candidate.name !== 'string'
+      || candidate.name === '' || typeof candidate.size !== 'number' || !Number.isSafeInteger(candidate.size)
+      || candidate.size < 0) {
+      throw new PlatformError('invalid', 'weixin: the file payload carries no usable media object, name or size', { published: 'no' })
+    }
+    return { kind: 'file', media: candidate.media, name: candidate.name, size: candidate.size }
+  }
+  throw new PlatformError('invalid', `weixin: the ${String(candidate.kind)} payload is not one this stage sends`, { published: 'no' })
+}
+
+/** The `item_list` entry of one media payload (design spec §4.4). */
+function itemListOf(body: WeixinPayload, media: WeixinSendMedia): Record<string, unknown>[] {
+  if (body.kind === 'image') {
+    return [{ type: 2, image_item: { media, mid_size: body.midSize } }]
+  }
+  if (body.kind === 'file') {
+    return [{ type: 4, file_item: { media, file_name: body.name, len: String(body.size) } }]
+  }
+  return [{ type: 1, text_item: { text: body.text } }]
 }
 
 /** Strip the chat-key prefix and read the platform user id of a direct chat. */
@@ -97,8 +128,10 @@ function clientIdOf(): string {
  * Publish one serialized payload (design spec §5.7): direct chats only, the
  * context token from the referrer or the runtime state, every platform call
  * through the per-user serial queue and token buckets, the typing indicator
- * suspended around the request. The part id is the `client_id` the request
- * carried.
+ * suspended around the request. Text is retried on a `network-error` only
+ * (the platform may have received it); a media send is never retried — its
+ * uncertain outcomes report through `classify()` as `published: 'unknown'`.
+ * The part id is the `client_id` the request carried.
  * @param bot - the adapter (its API, gate, state and typing seam).
  * @param payload - the mode's payload.
  * @param target - target chat with its optional referrer.
@@ -118,19 +151,31 @@ export async function sendPayload(bot: WeixinBot, payload: unknown, target: Targ
   const clientId = clientIdOf()
   bot.typing.suspend(userId)
   try {
-    await bot.sendGate.run(`user:${userId}`, async () =>
-      await bot.api.sendText({
+    await bot.sendGate.run(`user:${userId}`, async () => {
+      // 最终发送步骤不重试（设计规格 4.4 / 5.7）：文本的重试在 api.sendText 内
+      // （仅 network-error）；媒体的 sendMessageWithMedia 一次发出。
+      if (body.kind === 'text') {
+        return await bot.api.sendText({
+          toUserId: userId,
+          text: body.text,
+          ...(contextToken !== undefined ? { contextToken } : {}),
+          clientId,
+        }, ctx.options.signal)
+      }
+      const media = mediaObjectOf(body.media)
+      return await bot.api.sendMessageWithMedia({
         toUserId: userId,
-        text: body.text,
-        ...(contextToken !== undefined ? { contextToken } : {}),
         clientId,
-      }, ctx.options.signal))
+        itemList: itemListOf(body, media),
+        ...(contextToken !== undefined ? { contextToken } : {}),
+      }, ctx.options.signal)
+    })
   } finally {
     bot.typing.resume(userId)
   }
   return {
     id: clientId,
-    kind: 'text',
+    kind: body.kind,
     time: Date.now(),
     referrer: {
       v: 1,

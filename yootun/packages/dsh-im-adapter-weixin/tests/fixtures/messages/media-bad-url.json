@@ -1,0 +1,21 @@
+{
+  "message_id": "msg_bad_url",
+  "from_user_id": "user_u1",
+  "message_type": 1,
+  "item_list": [
+    {
+      "type": 4,
+      "file_item": {
+        "file_name": "evil.pdf",
+        "len": "8",
+        "media": {
+          "full_url": "https://evil.example.com/c2c/download?x=1",
+          "aes_key": "MDEyMzQ1Njc4OWFiY2RlZg=="
+        }
+      }
+    }
+  ],
+  "context_token": "ctx-bad-url",
+  "create_time_ms": 1765000000008,
+  "seq": "108"
+}

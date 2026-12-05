@@ -3,7 +3,15 @@
   "from_user_id": "user_u1",
   "message_type": 1,
   "item_list": [
-    { "type": 5, "video_item": { "media": { "encrypt_query_param": "q" } } }
+    {
+      "type": 5,
+      "video_item": {
+        "media": {
+          "encrypt_query_param": "q-video",
+          "aes_key": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+        }
+      }
+    }
   ],
   "context_token": "ctx-video",
   "create_time_ms": 1765000000006,

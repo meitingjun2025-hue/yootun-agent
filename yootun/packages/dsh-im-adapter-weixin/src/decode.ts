@@ -1,16 +1,20 @@
 /**
  * 入站解码（设计规格 5.6）：一条 iLink 消息 → 0 或 1 个 `Session`。聊天只有
  * 私聊一种（`user:<ilink_user_id>`）；`referrer` 是适配器私有 JSON，带版本号
- * `{ v: 1, kind: 'message', … }`。文本与语音转写项进正文；图片 / 文件 / 视频项
- * 与未知类型输出占位文本（媒体登记与解密随工单 M2 落地）；带 `ref_msg` 的项产
- * 出 `message.quote`（预览取 `message_item.text_item.text`，没有则 `ref.title`）。
- * 没有任何可发送项的消息以 `<text>[空消息]</text>` 占位，content 永不为空。
- * 时间戳回退：`create_time_ms` 缺失时从 16–20 位数字消息 id 的高位解码
- * （`BigInt(id) >> 22n`，落在 `[2020-01-01, now + 24h]` 之外则弃用）。
+ * `{ v: 1, kind: 'message', … }`。文本与语音转写项进正文；图片 / 文件 / 视频
+ * 项解析密钥（三种编码）与下载地址后登记到 bot 的媒体登记表（TTL
+ * `media.inboundTtlMs`）并以 `satori:` 内部 URL 进正文——密钥或地址解析失败
+ * 时该项替换为 `[媒体解密失败]` 占位并告警，不中断整条消息；带 `ref_msg` 的
+ * 项产出 `message.quote`（预览取 `message_item.text_item.text`，没有则
+ * `ref.title`）。没有任何可发送项的消息以 `<text>[空消息]</text>` 占位，
+ * content 永不为空。时间戳回退：`create_time_ms` 缺失时从 16–20 位数字消息
+ * id 的高位解码（`BigInt(id) >> 22n`，落在 `[2020-01-01, now + 24h]` 之外则
+ * 弃用）。
  * @module @yootun/cordis-plugin-im-adapter-weixin/decode
  */
 import { h, type Element } from '@deepseek-ai/satori-element'
-import type { InboundMessage, Session } from '@deepseek-ai/cordis-plugin-im-core'
+import type { InboundMessage, Session, ResourceKind } from '@deepseek-ai/cordis-plugin-im-core'
+import { resolveInboundMedia, type InboundMediaFailure } from './prepare.ts'
 import type { WeixinBot } from './bot.ts'
 
 /** A decoded JSON object of one wire message. */
@@ -87,8 +91,56 @@ function quoteOf(message: Dict): { id: string; content: Element<'message'> } | u
   return undefined
 }
 
+/** The section of one media item (`image_item` / `file_item` / `video_item`). */
+function mediaItemOf(item: Dict): { section: Dict; kind: ResourceKind } | undefined {
+  if (item.type === 2) {
+    const section = dictOf(item.image_item)
+    return typeof section.media === 'object' && section.media !== null ? { section, kind: 'image' } : undefined
+  }
+  if (item.type === 4) {
+    const section = dictOf(item.file_item)
+    return typeof section.media === 'object' && section.media !== null ? { section, kind: 'file' } : undefined
+  }
+  if (item.type === 5) {
+    const section = dictOf(item.video_item)
+    return typeof section.media === 'object' && section.media !== null ? { section, kind: 'video' } : undefined
+  }
+  return undefined
+}
+
+/**
+ * One media item as an element plus its registration, or the placeholder when
+ * the key or the download address failed to parse (design spec §5.6: the
+ * item degrades on its own; the rest of the message is untouched).
+ * @param bot - the receiving bot (its logger, media TTL and internal URLs).
+ * @param item - the `item_list` entry.
+ * @param msgid - the message id the registration is keyed by.
+ * @param mediaIndex - the registration index this item occupies.
+ * @param expiresAt - registration expiry (ms epoch).
+ * @returns the element of this item, or `undefined` when it contributes nothing.
+ */
+function mediaElement(bot: WeixinBot, item: Dict, msgid: string, mediaIndex: number, expiresAt: number): Element | undefined {
+  const media = mediaItemOf(item)
+  if (media === undefined) return h.text(`[不支持的消息类型 ${String(item.type)}]`)
+  const name = media.kind === 'file' && typeof media.section.file_name === 'string' && media.section.file_name.trim() !== ''
+    ? media.section.file_name
+    : undefined
+  const resolved = resolveInboundMedia(media.section, media.kind, name, expiresAt)
+  if ('failure' in resolved) {
+    const reason: Record<InboundMediaFailure, string> = { key: 'the media key did not parse', url: 'the media download address is untrusted' }
+    bot.ctx.logger.warn('weixin dropped the media item %d of message %s: %s', mediaIndex, msgid, reason[resolved.failure])
+    return h.text('[媒体解密失败]')
+  }
+  const asset = resolved.asset
+  bot.media.register(msgid, mediaIndex, asset)
+  const url = bot.mediaUrl(msgid, mediaIndex)
+  if (media.kind === 'image') return h('img', { src: url })
+  if (media.kind === 'video') return h('video', { src: url })
+  return h('file', { src: url, ...(asset.name !== undefined ? { name: asset.name } : {}) })
+}
+
 /** One rendered content item, or `undefined` when the item contributes nothing. */
-function itemElement(item: Dict): Element | undefined {
+function itemElement(bot: WeixinBot, item: Dict, msgid: string, mediaIndex: number, expiresAt: number): Element | undefined {
   const type = item.type
   if (type === 1) {
     const text = dictOf(item.text_item).text
@@ -100,15 +152,20 @@ function itemElement(item: Dict): Element | undefined {
     if (typeof text !== 'string' || text.trim() === '') return undefined
     return h.text(`[语音] ${text}`)
   }
-  // 图片 / 文件 / 视频项本阶段只输出占位；媒体登记、下载解密与内部路由随工单 M2 落地。
-  return h.text(`[不支持的消息类型 ${String(type)}]`)
+  return mediaElement(bot, item, msgid, mediaIndex, expiresAt)
 }
 
-/** The element content of one message; empty input renders the `[空消息]` placeholder. */
-function contentOf(message: Dict): Element[] {
+/**
+ * The element content of one message; empty input renders the `[空消息]`
+ * placeholder. `mediaIndex` numbers the media registrations in item order —
+ * the internal route resolves it against the same order.
+ */
+function contentOf(bot: WeixinBot, message: Dict, msgid: string, expiresAt: number): Element[] {
   const elements: Element[] = []
+  let mediaIndex = 0
   for (const entry of arrayOf(message.item_list)) {
-    const element = itemElement(dictOf(entry))
+    const element = itemElement(bot, dictOf(entry), msgid, mediaIndex, expiresAt)
+    if (dictOf(entry).type === 2 || dictOf(entry).type === 4 || dictOf(entry).type === 5) mediaIndex += 1
     if (element !== undefined) elements.push(element)
   }
   if (elements.length === 0) elements.push(h.text('[空消息]'))
@@ -147,7 +204,9 @@ export async function decodeEvent(bot: WeixinBot, message: Dict, now = Date.now(
   }
   const quote = quoteOf(message)
   const chat = { id: `user:${userId}`, type: 'direct' as const }
-  const content = h('message', ...contentOf(message))
+  // 同一 msgid 重放时覆盖旧登记（bot.media.register 按 index 就位）。
+  bot.media.forget(messageId)
+  const content = h('message', ...contentOf(bot, message, messageId, now + bot.config.media.inboundTtlMs))
   const inbound: InboundMessage = {
     id: messageId,
     chat,
