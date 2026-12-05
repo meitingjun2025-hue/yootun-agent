@@ -160,6 +160,45 @@ test('empty blocks are dropped and a message with nothing sendable renders one [
   assert.deepEqual(texts(mixed.payloads), ['正文'])
 })
 
+test('an empty li takes its number slot', async () => {
+  const bot = await mount()
+  // 空 li 占用一个序号(有意变化:按 HTML 语义第二项本来就是第 2 项)。
+  const emptyItem = await bot.render(target, h('message', h('ol', h('li'), h('li', 'b'))))
+  assert.deepEqual(emptyItem.payloads.map(payload => (payload as { kind: string }).kind), ['text'])
+  assert.deepEqual(emptyItem.payloads.map(payload => (payload as { kind: string; text?: string }).text), ['2. b'])
+})
+
+test('leading media occupies the slot without showing a marker', async () => {
+  const bot = await mount()
+  // 媒体在项首:序号被占用但不显示为文本,第二项仍是 2.。
+  const leading = await bot.render(target, h('message', h('ol',
+    h('li', h('p', h('img', { src: 'https://example.com/first.png' })), h('p', '后')), h('li', 'b'))))
+  assert.deepEqual(leading.payloads.map(payload => (payload as { kind: string }).kind), ['image', 'text'])
+  assert.deepEqual(leading.payloads.map(payload => (payload as { kind: string; text?: string }).text),
+    [undefined, '   后\n2. b'])
+})
+
+test('whitespace text nodes between list children take no number slot', async () => {
+  const bot = await mount()
+  // 列表子元素之间的空白文本节点不消耗序号(marker 在子元素级分配)。
+  const blanksOrdered = await bot.render(target, h('message', h('ol', h('li', 'a'), '\n  ', h('li', 'b'))))
+  assert.deepEqual(blanksOrdered.payloads.map(payload => (payload as { text?: string }).text), ['1. a\n2. b'])
+  const blanksUnordered = await bot.render(target, h('message', h('ul', h('li', 'a'), '\n  ', h('li', 'b'))))
+  assert.deepEqual(blanksUnordered.payloads.map(payload => (payload as { text?: string }).text), ['- a\n- b'])
+})
+
+test('text after each media part of one item keeps the continuation indent', async () => {
+  const bot = await mount()
+  // 同一项内两个媒体夹文字:媒体之后的文字都用续行缩进(缩进只切换一次,不恢复 marker)。
+  const doubleMedia = await bot.render(target, h('message', h('ol',
+    h('li', h('p', '前'), h('p', h('img', { src: 'https://example.com/1.png' })), h('p', '中'),
+      h('p', h('img', { src: 'https://example.com/2.png' })), h('p', '后')), h('li', 'b'))))
+  assert.deepEqual(doubleMedia.payloads.map(payload => (payload as { kind: string }).kind),
+    ['text', 'image', 'text', 'image', 'text'])
+  assert.deepEqual(doubleMedia.payloads.map(payload => (payload as { kind: string; text?: string }).text),
+    ['1. 前', undefined, '   中', undefined, '   后\n2. b'])
+})
+
 test('a media split keeps one marker per list item and the numbering stays trustworthy', async () => {
   const bot = await mount()
   // 有序:同一项内「前文 + 图片 + 后文」只占一个序号,第二项是 2. 而不是 3.。
