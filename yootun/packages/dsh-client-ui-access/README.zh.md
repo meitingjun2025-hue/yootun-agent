@@ -7,7 +7,7 @@ kind: "package-reference"
 
 [English](README.md) | 中文
 
-## Summary
+## 概述
 
 yootun 企业接入层是双半插件（`yootun-ui-access`）：host 半持有 `yootun-access` 设置 namespace、同源激活路由与启动模型路由对账；client 半渲染全屏激活门禁与设置页区块并驱动激活写入序列。bundle patch 以 `yootun-access` 行挂载本插件；托管网关路由本身在 `@yootun/dsh-bundle-yootun` 的 `llm-pi-ai` 行（`providers.yootun`，OpenAI Responses 协议对接 `ixicai.cn`，密钥每请求经 `MODELS_API_KEY` credential 解析）。
 
@@ -27,11 +27,11 @@ yootun 企业接入层是双半插件（`yootun-ui-access`）：host 半持有 `
 
 client 半（`src/client/`）把整个 UI 挡在激活状态之后（`gate.tsx`），渲染调用同源路由的激活表单（`form.tsx`），并挂设置页区块。激活写入序列先提交托管密钥、再提交合并后的模型目录、最后提交授权事实，部分写入永远不可能在无可用密钥时解锁门禁。
 
-## Configuration
+## 配置
 
 `yootun-access` section 即激活写入面（上述字段）；没有部署可调字段。路由声明（`providers.yootun`，含 `defaultInput`）属于 bundle patch，不是本插件的配置。
 
-## Commands
+## 命令
 
 ```
 pnpm --filter @yootun/dsh-client-ui-access build
@@ -40,6 +40,6 @@ pnpm --filter @yootun/dsh-client-ui-access test
 
 node --test 段覆盖路由失败原因分类、门禁三态、激活写入序列、对账计划器，以及一条用真实 profile 目录 + 真实 ConfigEditor + 真实 patch 文件的集成用例（`llm-pi-ai` 行用 Config 宽松的探针替身承载；真实插件需要完整 llm 服务栈）。vitest 段在 jsdom 下覆盖 client 组件。
 
-## Work order
+## 所属工单
 
 归属启动对账实施单 [provider-route-sync.md](../../docs/1206/features/provider-route-sync.md)；接入层本身由迁移总纲批次 4 确立（实施单在 `docs/1110/` 目录）。

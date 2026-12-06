@@ -1,6 +1,6 @@
 # infra-provider-route-sync 实施单
 
-状态：已实现（待验收）｜ 创建：2026-12-06 ｜ 流程依据：[cross-repo-sync.md](cross-repo-sync.md)
+状态：已验收（待用户自动升级实测）｜ 创建：2026-12-06 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
 
 ## 1. 范围
 
@@ -58,3 +58,10 @@ tools 契约文档对齐：无工具增量，无需同步。
 - [x] 必败对照：去掉对账调用后集成用例失败，还原后通过。
 - [x] 门禁：包 build / test、`build:artifacts` → `build:check` → `typecheck`、`typecheck-tests.mjs`、`lint`、`verify-translation-pairing`、`verify-no-unknown-casts`、`verify-cordis-root`、`self-test.mjs`、`git diff --check`。
 - [ ] 实施单第 4 节回填完整（合入与发版节点随分支流程）。
+
+验收记录（验收人，2026-12-06）：
+
+- 复跑：本包 `test` 31 例（node --test）与 5 例（vitest）全过；`pnpm run test:docs` 21 项全过；本包 oxlint 通过；`verify-translation-pairing` 1511 对一致。
+- 真实装配实测（独立 `DSH_HOME` 的临时实例，预置「升级前激活」的旧快照，不触碰真机验收实例）：对账插件停用时启动后旧快照原样保留；启用后启动就绪 0.5 秒内用户 patch 的 `providers.yootun` 补上 `defaultInput: [text, image]`，用户 `models` 与其余行不变，日志零 error / warn；再次启动 patch 文件逐字节不变。
+- 审查修订：模块头去掉讨论期的方案编号、`apply` 的 JSDoc 改为纯英文、中文 README 的小节标题改为中文、本单流程依据的相对链接修正。
+- 未覆盖：真实 `llm-pi-ai` 路由的模型 `input` 未在实例上直接读取——写入成功要求该行重载后仍活跃，且对齐后的配置内容与 bundle 配置一致；以用户自动升级后的实际识图结果为准。

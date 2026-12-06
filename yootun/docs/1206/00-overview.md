@@ -8,4 +8,4 @@
 
 | 实施单 | 一句话 | 状态 |
 |---|---|---|
-| [provider-route-sync.md](features/provider-route-sync.md) | yootun 接入层 host 半启动对账：装配完成后把用户 profile patch 里 `llm-pi-ai` 行 `providers` 中 bundle 声明条目的非 models 字段对齐到 bundle 层组合值（修复升级前激活安装的整行快照漂移），有差异才写回，无差异零写入 | 已实现（待验收）；分支 `feat/yootun-im-weixin` |
+| [provider-route-sync.md](features/provider-route-sync.md) | yootun 接入层 host 半启动对账：装配完成后把用户 profile patch 里 `llm-pi-ai` 行 `providers` 中 bundle 声明条目的非 models 字段对齐到 bundle 层组合值（修复升级前激活安装的整行快照漂移），有差异才写回，无差异零写入 | 已验收（待用户自动升级实测）；分支 `feat/yootun-im-weixin` |

@@ -1,5 +1,5 @@
 /**
- * 用户层模型路由与 bundle 层的对账计划（C 方案，实施单
+ * 用户层模型路由与 bundle 层的对账计划（实施单
  * docs/1206/features/provider-route-sync.md）。
  *
  * 动机：激活流程与模型设置页保存经 settings mutate 把 `llm-pi-ai` 行的整行

@@ -72,9 +72,9 @@ async function reconcileProviderRoute(ctx: Context): Promise<void> {
  * request can reach a handler. The reconciliation waits for the Loader tree
  * to settle (the initial assembly included) before reading and writing, so it
  * neither blocks nor slows startup; it rides an optional `configEditor`
- * injection — without the editor service（无 base bundle 的裸 profile）the
- * plugin still starts. Any failure is one logged error: `installFailLoud`
- * treats unhandled rejections as fatal.
+ * injection, so a bare profile that mounts no base bundle still starts the
+ * plugin. Any failure is one logged error: `installFailLoud` treats
+ * unhandled rejections as fatal.
  * @param ctx - host plugin context.
  */
 export function apply(ctx: Context): void {
