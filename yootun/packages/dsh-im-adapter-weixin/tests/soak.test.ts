@@ -8,7 +8,9 @@
  * （`WX_SOAK_MS=1800000`）的观测值进交付报告与 README「规模」一节。默认短跑
  * 数秒，与放大运行覆盖同一组断言。
  * 运行：`pnpm --filter @yootun/cordis-plugin-im-adapter-weixin test`；
- * 放大运行：`WX_SOAK_MS=1800000 WX_SOAK_MAX_MESSAGES=2000 node --test tests/soak.test.ts`。
+ * 放大运行：`WX_SOAK_MS=1800000 WX_SOAK_MAX_MESSAGES=2000 WX_SOAK_INJECT_EVERY_MS=2000 node --test tests/soak.test.ts`
+ * （纯注入阶段每 2 秒注入一次，贴近真实平台的偶发故障形态；该间隔也是每轮
+ * 的真实任务让出，见 `WX_SOAK_INJECT_EVERY_MS` 的注释）。
  */
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -27,6 +29,19 @@ const soakMs = positiveIntEnv('WX_SOAK_MS', 5_000)
 
 /** Cap on pushed messages (`WX_SOAK_MAX_MESSAGES`); after the cap, the run only injects failures. */
 const maxMessages = positiveIntEnv('WX_SOAK_MAX_MESSAGES', 60)
+
+/**
+ * Injection interval of the inject-only phase (`WX_SOAK_INJECT_EVERY_MS`), in
+ * milliseconds. The default 100 keeps the default short run at roughly the
+ * same round count as before (~50 rounds in 5 s). A scaled run should raise it
+ * (e.g. 2000): a real platform's transport failures are occasional, and each
+ * interval is also the loop's real task yield — without it, the two `waitFor`
+ * checks are both already satisfied in this phase, the loop never waits on a
+ * timer, the event loop starves, the adapter's requests never get to run, and
+ * every round still enqueues one more unconsumed scripted failure until
+ * {@linkcode FakeWeixinPlatform.failNext} throws at its cap.
+ */
+const injectEveryMs = positiveIntEnv('WX_SOAK_INJECT_EVERY_MS', 100)
 
 /** The failure shapes the soak rotates through (network error, adapter-timeout hang, business refusal). */
 const failureKinds = [
@@ -134,7 +149,10 @@ test('one bot survives a rotating failure soak: recovers online, the cursor only
     let pushed = 0
     let injections = 0
     let recoveries = 0
-    // 主循环：注入 → 推送 → 等恢复在线 → 等消息到达。等待确定性信号，不猜时长。
+    // 主循环：注入 → 推送（或纯注入间隔）→ 等恢复在线 → 等消息到达。等待确
+    // 定性信号，不猜时长。推送阶段每轮有真实的接收确认等待（宏任务让出）；
+    // 纯注入阶段的让出是下面这个固定间隔——两个 waitFor 此时都已满足，没有
+    // 真实等待时事件循环会被紧密循环饿死（见 WX_SOAK_INJECT_EVERY_MS 的注释）。
     while (Date.now() < deadline) {
       const failure = failureKinds[injections % failureKinds.length]
       if (failure !== undefined) platform.failNext({ ...failure })
@@ -142,6 +160,8 @@ test('one bot survives a rotating failure soak: recovers online, the cursor only
       if (pushed < maxMessages) {
         pushed += 1
         platform.push(soakMessage(pushed), 'token-soak')
+      } else {
+        await new Promise(resolve => setTimeout(resolve, injectEveryMs))
       }
       // 注入把循环打进 RECONNECT（或超时归空批不置 RECONNECT）；恢复在线是
       // 每轮的确定性收尾信号。
@@ -193,6 +213,7 @@ test('one bot survives a rotating failure soak: recovers online, the cursor only
     const memAfter = process.memoryUsage()
     const observation = {
       soakMs: Date.now() - startedAt,
+      injectEveryMs,
       injections,
       recoveries,
       pushedMessages: pushed,

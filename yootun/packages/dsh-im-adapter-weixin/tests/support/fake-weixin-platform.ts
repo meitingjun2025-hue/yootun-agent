@@ -91,6 +91,9 @@ export type FakeWeixinFailure =
  * lands here instead of the network.
  */
 export class FakeWeixinPlatform {
+  /** Cap on unconsumed scripted failures (see {@linkcode failNext}). */
+  static readonly MAX_PENDING_FAILURES = 8
+
   /** Every request the adapter sent, in order. */
   readonly requests: FakeWeixinRequest[] = []
 
@@ -211,10 +214,20 @@ export class FakeWeixinPlatform {
    * Script one failure for the next matching request (endpoint prefix match;
    * absent matches any). A `timeout` hangs until the adapter's own timeout
    * aborts the request signal, which is how the adapter's timeout tier is
-   * exercised without waiting the real 10 s / 35 s.
+   * exercised without waiting the real 10 s / 35 s. Unconsumed entries are
+   * capped: a caller that spins without a real task yield starves the event
+   * loop, so the adapter can never consume them and the queue grows without
+   * bound — failing loudly here turns that spin into an immediate, readable
+   * test failure instead of an out-of-memory crash minutes later.
    * @param failure - the failure to answer the next matching request with.
+   * @throws when the unconsumed queue is already at the cap.
    */
   failNext(failure: FakeWeixinFailure): void {
+    if (this.failures.length >= FakeWeixinPlatform.MAX_PENDING_FAILURES) {
+      throw new Error(`fake platform: ${this.failures.length} injected failures are still unconsumed; `
+        + 'the caller is looping without a task yield for the adapter to consume them — '
+        + 'yield to a real timer between injections (see soak.test.ts)')
+    }
     this.failures.push(failure)
   }
 
