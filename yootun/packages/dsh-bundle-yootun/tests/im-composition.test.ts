@@ -916,6 +916,31 @@ test('a real long-poll deadline reads as one empty answer and the attempt still 
 })
 
 // ---------------------------------------------------------------------------------------------------------------
+// 真实 HTTP 读体超时（验收修复轮 2，A 项回归 d）：超时窗口覆盖「请求 + 读体」
+// ——假平台的二维码应答头立即到达、体永不结束，requestTimeoutMs 到点后尝试
+// 收敛到 error(qr_request_rejected)（用户可见的终态，可重新生成），而不是永
+// 久停在 starting（修复前申请阶段没有兜底定时器，取消也不会中止这次读体）。
+
+test('a QR answer whose body never ends converges to qr_request_rejected through the real HTTP service', { timeout: 30_000 }, async () => {
+  const composition = await bootComposition(undefined, {}, {
+    weixin: {
+      qr: [{ bodyHangs: true }],
+      statuses: [],
+      config: { requestTimeoutMs: 60 },
+    },
+  }, { weixinSetup: true })
+  const { setup } = composition
+  assert.ok(setup)
+  try {
+    const settled = await runWeixinScan(setup, '读体客户')
+    assert.equal(settled.state, 'error', `the body-read deadline must converge the attempt: ${JSON.stringify(settled)}`)
+    assert.equal(settled.error?.code, 'qr_request_rejected')
+  } finally {
+    await composition.close()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------
 // 审批卡桥接（真机联调修复轮 5）：探针工具的审批请求经桥接在会话的可写主绑定
 // 聊天里出卡（两个按钮带同一 id 与 data），点击经假平台真实 core 派发
 // （interaction/button → im 宿主重发 im/button → 桥接收场）：放行则探针工具

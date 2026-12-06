@@ -275,6 +275,30 @@ describe('微信接入', () => {
     }
   })
 
+  it('扫码面板与接入表单打开时，孤立的「已接入的机器人」标题不渲染（9.2 场景②③）', async () => {
+    // 扫码面板场景：标题随空态卡一起隐藏。
+    const setup = setupPollerOf({
+      ...SETUP_VIEW,
+      attempt: attemptOf({ state: 'qr_ready', label: '客户 A', qrUrl: 'https://x', remainingSeconds: 30 }),
+    })
+    act(() => { root.render(<ImSection {...sectionProps({ createSetup: () => setup })} />) })
+    expect(container.textContent).toContain('listTitle')
+    act(() => {
+      const tab = [...container.querySelectorAll('[role="tab"]')].find(node => node.textContent?.includes('name:weixin'))
+      tab?.dispatchEvent(new Event('click', { bubbles: true }))
+    })
+    expect(container.textContent).not.toContain('listTitle')
+    expect(container.textContent).toContain('setupQrHeadingWithLabel')
+    // 接入表单场景：标题同样隐藏（表单打开时空态卡不渲染）。
+    const setup2 = setupPollerOf(SETUP_VIEW)
+    act(() => { root.render(<ImSection key="form" {...sectionProps({ createSetup: () => setup2 })} />) })
+    await openWeixinTab()
+    expect(container.textContent).toContain('listTitle')
+    await clickButton('setupScanCreate')
+    expect(container.textContent).toContain('setupFormTitle')
+    expect(container.textContent).not.toContain('listTitle')
+  })
+
   it('attempt 进行中时空态卡与第二个扫码按钮不再渲染（9.2 场景③）', () => {
     const setup = setupPollerOf({
       ...SETUP_VIEW,

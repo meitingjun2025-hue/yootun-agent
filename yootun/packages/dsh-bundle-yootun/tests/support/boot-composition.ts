@@ -303,7 +303,7 @@ export interface SetupHandles {
   script: {
     begins: { status: number; body: object }[]
     polls: { status: number; body: object }[]
-    weixin?: { qr: { body: object; status?: number }[]; statuses: { body: object; status?: number; hangMs?: number }[] }
+    weixin?: { qr: { body?: object; status?: number; bodyHangs?: boolean }[]; statuses: { body: object; status?: number; hangMs?: number }[] }
   }
 }
 
@@ -360,8 +360,8 @@ export interface SetupBoot {
   polls?: { status: number; body: object }[]
   /** The iLink QR answers, consumed in order (the WeChat scan-to-bind flow). */
   weixin?: {
-    /** The `get_bot_qrcode` answers, consumed in order. */
-    qr: { body: object; status?: number }[]
+    /** The `get_bot_qrcode` answers, consumed in order; `bodyHangs` returns a head-only response whose body never ends. */
+    qr: { body?: object; status?: number; bodyHangs?: boolean }[]
     /**
      * The `get_qrcode_status` answers, consumed in order; `hangMs` holds the
      * answer back for that long (longer than a small `pollTimeoutMs` scripts
@@ -369,7 +369,7 @@ export interface SetupBoot {
      */
     statuses: { body: object; status?: number; hangMs?: number }[]
     /** Overrides of the setup plugin's timing config (e.g. a small `pollTimeoutMs`). */
-    config?: { pollTimeoutMs?: number; pollRetryDelaysMs?: number[]; maxPollFailures?: number }
+    config?: { requestTimeoutMs?: number; pollTimeoutMs?: number; pollRetryDelaysMs?: number[]; maxPollFailures?: number }
   }
 }
 
@@ -819,7 +819,16 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
               }
               if (script?.weixin !== undefined && url.pathname.endsWith('get_bot_qrcode')) {
                 const answer = script.weixin.qr.shift()
-                if (answer !== undefined) return jsonResponse(answer.status ?? 200, answer.body)
+                if (answer !== undefined) {
+                  if (answer.bodyHangs === true) {
+                    // 头立即到达、体永不结束：读体的超时保护（与请求头同一窗口）
+                    // 由插件自管，宿主的 timeout 配置不参与。
+                    return new Response(new ReadableStream<Uint8Array>({
+                      start() { /* never enqueue, never close */ },
+                    }), { status: 200, headers: { 'content-type': 'application/json' } })
+                  }
+                  return jsonResponse(answer.status ?? 200, answer.body ?? {})
+                }
               }
               if (script?.weixin !== undefined && url.pathname.endsWith('get_qrcode_status')) {
                 const answer = script.weixin.statuses.shift()

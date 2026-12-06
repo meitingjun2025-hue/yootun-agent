@@ -773,3 +773,27 @@ test('the fixed error copy follows the configured locale on the real settle path
     machine.dispose()
   }
 })
+
+test('a QR answer whose body never ends settles qr_request_rejected instead of hanging on starting', async () => {
+  // 假 http 返回头立即到达、体永不结束的应答：申请二维码阶段的读体超时由
+  // requestTimeoutMs 收敛（本用例 40 ms），尝试落到 error 而不是停在 starting。
+  // 泄漏的可观察面：收敛即证明 gate 打断了读体且尝试照常落终态——挂起的
+  // text() 被吞与引用不可达（无 unhandled rejection，node:test 会报）由本用例
+  // 不挂死、不报错共同证明；真实 fetch 产物的体流另随中止信号由宿主回收。
+  const hangingHttp: SetupHttp = async () => new Response(new ReadableStream<Uint8Array>({
+    start() {
+      // 永不 enqueue、永不 close：读体挂起。
+    },
+  }), { status: 200, headers: { 'content-type': 'application/json' } })
+  const clock = new FakeClock()
+  const machine = new WeixinSetupMachine({
+    ...machineDeps({ fake: new FakeHttp(), clock }),
+    http: hangingHttp,
+    requestTimeoutMs: 40,
+  })
+  machine.start({ label: 'L' })
+  await new Promise(resolve => setTimeout(resolve, 200))
+  assert.equal(machine.status()?.state, 'error')
+  assert.equal(machine.status()?.error?.code, 'qr_request_rejected')
+  machine.dispose()
+})
