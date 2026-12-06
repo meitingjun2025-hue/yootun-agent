@@ -27,15 +27,19 @@ import { FakeWeixinPlatform, type FakeWeixinRequest } from './support/fake-weixi
 /** Soak duration in milliseconds (`WX_SOAK_MS`); the default short run is 5 s. */
 const soakMs = positiveIntEnv('WX_SOAK_MS', 5_000)
 
-/** Cap on pushed messages (`WX_SOAK_MAX_MESSAGES`); after the cap, the run only injects failures. */
-const maxMessages = positiveIntEnv('WX_SOAK_MAX_MESSAGES', 60)
+/**
+ * Cap on pushed messages (`WX_SOAK_MAX_MESSAGES`); after the cap, the run only
+ * injects failures. The default 20 is below what the 5 s default run pushes
+ * (about 40), so the default run always reaches the inject-only phase.
+ */
+const maxMessages = positiveIntEnv('WX_SOAK_MAX_MESSAGES', 20)
 
 /**
  * Injection interval of the inject-only phase (`WX_SOAK_INJECT_EVERY_MS`), in
- * milliseconds. The default 100 keeps the default short run at roughly the
- * same round count as before (~50 rounds in 5 s). A scaled run should raise it
- * (e.g. 2000): a real platform's transport failures are occasional, and each
- * interval is also the loop's real task yield — without it, the two `waitFor`
+ * milliseconds; the default short run injects about 15 times in this phase. A
+ * scaled run should raise it (e.g. 2000): a real platform's transport failures
+ * are occasional, and each interval is also the loop's real task yield —
+ * without it, the two `waitFor`
  * checks are both already satisfied in this phase, the loop never waits on a
  * timer, the event loop starves, the adapter's requests never get to run, and
  * every round still enqueues one more unconsumed scripted failure until
