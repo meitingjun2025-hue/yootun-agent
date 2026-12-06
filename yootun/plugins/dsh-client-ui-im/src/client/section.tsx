@@ -937,10 +937,16 @@ export function ImSection(props: ImSectionProps): ReactNode {
           表单内已有同一 error 的渲染）。 */}
       {error.length > 0 && !manualOpen ? <p className={css.notice} role="alert">{error}</p> : null}
 
-      <div className={css.listLabel}>
-        {t('listTitle')}
-        <span className={css.listHelp} role="img" aria-label={t('listHelp')} title={t('listHelp')}>?</span>
-      </div>
+      {/* 标题与它下方的内容一致：平台没有机器人且空态卡被隐藏（接入表单打开
+          或 attempt 进行中）时不渲染孤立的标题；未就绪、加载失败、有机器人时照常。 */}
+      {!(snapshot.ready && snapshot.view !== undefined && platformBots.length === 0 && (manualOpen || setupFormOpen || attemptInView))
+        ? (
+            <div className={css.listLabel}>
+              {t('listTitle')}
+              <span className={css.listHelp} role="img" aria-label={t('listHelp')} title={t('listHelp')}>?</span>
+            </div>
+          )
+        : null}
       {!snapshot.ready
         ? null
         : snapshot.view === undefined

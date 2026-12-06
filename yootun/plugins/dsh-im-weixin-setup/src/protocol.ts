@@ -6,10 +6,12 @@
  * token）。所有请求走 `ctx.http` 可调用形态（返回原始 `Response`、不做状态
  * 校验）：超时由本模块自管——私有 `AbortController` 加定时器、与调用方的中止
  * 信号合并，超时的 abort reason 是本模块自己的 `TimeoutError`，`timeout` 配置
- * 不交给宿主（宿主的超时错误形态是宿主内部约定，不作为本模块的分类依据；与
- * 适配器 M1 的请求管线同构）。传输错误在本模块归类，响应体做 JSON 与字段校
- * 验——未知字段忽略，缺字段或非法地址抛 {@link SetupProtocolError}，响应原
- * 文与凭据不进任何错误消息。
+ * 不交给宿主（宿主的超时错误形态是宿主内部约定，不作为本模块的分类依据）。保
+ * 护覆盖「请求 + 读体」全过程（与适配器 M1 的请求管线同构）：响应头到达后读
+ * 体仍在同一个超时窗口与中止保护之内，挂起的体到点按 `timeout` 收敛、被中止
+ * 按调用方原因透传，不泄漏挂起的读体。传输错误在本模块归类，响应体做 JSON 与
+ * 字段校验——未知字段忽略，缺字段或非法地址抛 {@link SetupProtocolError}，
+ * 响应原文与凭据不进任何错误消息。
  * @module
  */
 import { isWeixinHost, normalizeWeixinBaseUrl, WEIXIN_BOT_TYPE, WEIXIN_CLIENT_VERSION } from './protocol-constants.ts'
@@ -93,21 +95,18 @@ function commonHeaders(): Record<string, string> {
 type ProtocolBody = Record<string, unknown>
 
 /**
- * Decode one response body as JSON. A non-2xx status is an HTTP transport
- * failure; a non-JSON or non-object body is a protocol violation.
- * @param response - the answered `Response`.
+ * Decode one protocol answer's body text as JSON (the text was read inside the
+ * request's timeout window). A non-JSON or non-object body is a protocol
+ * violation.
+ * @param text - the body text the request read.
  * @param endpoint - the endpoint name for the error message.
  * @returns the parsed body.
- * @throws {SetupProtocolError} on a non-2xx status or an unusable body.
+ * @throws {SetupProtocolError} on an unusable body.
  */
-async function decodeJson(response: Response, endpoint: string): Promise<ProtocolBody> {
-  if (!response.ok) {
-    void response.body?.cancel().catch((_cancelFailed: unknown) => {})
-    throw new SetupProtocolError('http', `${endpoint} answered HTTP ${response.status}`, { status: response.status })
-  }
+function decodeJson(text: string, endpoint: string): ProtocolBody {
   let parsed: unknown
   try {
-    parsed = JSON.parse(await response.text())
+    parsed = JSON.parse(text || '{}')
   } catch {
     throw new SetupProtocolError('invalid', `${endpoint} answered a non-JSON body`)
   }
@@ -120,17 +119,20 @@ async function decodeJson(response: Response, endpoint: string): Promise<Protoco
 /**
  * Run one request through the shared transport pipeline: this module's own
  * abort controller plus deadline timer, merged with the caller's signal (the
- * adapter's M1 request pipeline shape). The self-managed timeout aborts with
- * this module's own `TimeoutError` reason — the host never learns a `timeout`
- * config, so the host's timeout-error shape is irrelevant to the
- * classification. A caller abort passes through as the caller's reason; a
- * settled deadline reads as `timeout`; every other throw is `network`.
+ * adapter's M1 request pipeline shape). The window covers the request *and*
+ * the response-body read — a head that arrives while the body never ends is
+ * cut off by the same deadline, and a caller abort during the read passes the
+ * caller's reason through, so no pending read outlives the attempt. The
+ * self-managed timeout aborts with this module's own `TimeoutError` reason —
+ * the host never learns a `timeout` config, so the host's timeout-error shape
+ * is irrelevant to the classification. A settled deadline reads as `timeout`;
+ * every other transport throw is `network`.
  * @param http - the `ctx.http` callable form.
  * @param options - the absolute URL, method, optional JSON body string, the
  *   deadline and the caller's abort signal.
- * @returns the answered `Response`.
+ * @returns the answered body text; a non-2xx status rejects before the read.
  * @throws the caller's abort reason when the handed-in signal aborted;
- *   `SetupProtocolError` `timeout` / `network` otherwise.
+ *   `SetupProtocolError` `http` / `timeout` / `network` otherwise.
  */
 async function request(http: SetupHttp, options: {
   url: string
@@ -138,23 +140,42 @@ async function request(http: SetupHttp, options: {
   data?: string
   timeoutMs: number
   signal?: AbortSignal
-}): Promise<Response> {
+}): Promise<string> {
   options.signal?.throwIfAborted()
   const controller = new AbortController()
   const onOuterAbort = (): void => { controller.abort(options.signal?.reason) }
   options.signal?.addEventListener('abort', onOuterAbort, { once: true })
   let timedOut = false
+  // 读体的保护栅栏：`Response.text()` 不感知中止信号（尤其非 fetch 产物的
+  // Response），定时器与外部中止通过这个 gate 打断读体——race 输掉的一侧
+  // cancel 掉体流，挂起的读体不泄漏出本函数。
+  let rejectGate: ((reason: unknown) => void) | undefined = undefined
+  const gate = new Promise<never>((_, reject) => { rejectGate = reject })
+  // gate 的拒绝只承担打断读体一个职责：race 已由读体裁决后到达的拒绝（如
+  // 尝试被取消/到期时的 attempt.abort）没有等待方，就地吞掉，不成未处理拒绝。
+  gate.catch((_gateLost: unknown) => { })
+  let response: Response | undefined = undefined
+  let bodyRead: Promise<string> | undefined = undefined
   const timer = setTimeout(() => {
     timedOut = true
     controller.abort(new DOMException(`yootun-im-weixin-setup: the request timed out after ${options.timeoutMs} ms`, 'TimeoutError'))
+    rejectGate?.(new SetupProtocolError('timeout', `the request timed out after ${options.timeoutMs} ms`))
   }, options.timeoutMs)
+  const onOuterAbortGate = (): void => { rejectGate?.(options.signal?.reason) }
+  options.signal?.addEventListener('abort', onOuterAbortGate, { once: true })
   try {
-    return await http(options.url, {
+    response = await http(options.url, {
       method: options.method,
       headers: { ...commonHeaders(), ...(options.data !== undefined ? { 'content-type': 'application/json' } : {}) },
       ...(options.data !== undefined ? { data: options.data } : {}),
       signal: controller.signal,
     })
+    if (!response.ok) {
+      void response.body?.cancel().catch((_cancelFailed: unknown) => {})
+      throw new SetupProtocolError('http', `${options.method} ${new URL(options.url).pathname} answered HTTP ${response.status}`, { status: response.status })
+    }
+    bodyRead = response.text()
+    return await Promise.race([bodyRead, gate])
   } catch (error: unknown) {
     if (options.signal?.aborted) throw options.signal.reason
     if (timedOut) {
@@ -165,6 +186,13 @@ async function request(http: SetupHttp, options: {
   } finally {
     clearTimeout(timer)
     options.signal?.removeEventListener('abort', onOuterAbort)
+    options.signal?.removeEventListener('abort', onOuterAbortGate)
+    // race 输掉（gate 的超时/中止打断读体）时取消体流：挂起的 text() 随之
+    // rejected（上方吞掉），不泄漏；已读完的体 cancel 是无害 no-op。
+    if (bodyRead !== undefined) {
+      void bodyRead.catch((_readLost: unknown) => { })
+      void response?.body?.cancel().catch((_cancelFailed: unknown) => { })
+    }
   }
 }
 
@@ -239,14 +267,13 @@ export async function requestQrCode(
   http: SetupHttp,
   options: { localTokens: readonly string[]; timeoutMs: number; signal?: AbortSignal },
 ): Promise<QrRequestAnswer> {
-  const response = await request(http, {
+  const body = decodeJson(await request(http, {
     url: `${WEIXIN_QR_BASE_URL}${QR_REQUEST_ENDPOINT}`,
     method: 'POST',
     data: JSON.stringify({ local_token_list: [...options.localTokens] }),
     timeoutMs: options.timeoutMs,
     ...(options.signal !== undefined ? { signal: options.signal } : {}),
-  })
-  const body = await decodeJson(response, 'get_bot_qrcode')
+  }), 'get_bot_qrcode')
   const rejection = rejectedCode(body)
   if (rejection !== undefined) {
     throw new SetupProtocolError('invalid', `get_bot_qrcode answered the business code ${rejection}`, { rejected: true })
@@ -307,13 +334,12 @@ export async function pollQrStatus(
 ): Promise<QrStatusAnswer> {
   let endpoint = `${QR_STATUS_ENDPOINT}?qrcode=${encodeURIComponent(options.qrcode)}`
   if (options.verifyCode !== undefined) endpoint += `&verify_code=${encodeURIComponent(options.verifyCode)}`
-  const response = await request(http, {
+  const body = decodeJson(await request(http, {
     url: `${options.baseUrl}${endpoint}`,
     method: 'GET',
     timeoutMs: options.timeoutMs,
     ...(options.signal !== undefined ? { signal: options.signal } : {}),
-  })
-  const body = await decodeJson(response, 'get_qrcode_status')
+  }), 'get_qrcode_status')
   const status = body.status
   if (typeof status !== 'string' || !LOGIN_STATUSES.includes(status)) {
     throw new SetupProtocolError('invalid', 'get_qrcode_status answered an unknown status')
