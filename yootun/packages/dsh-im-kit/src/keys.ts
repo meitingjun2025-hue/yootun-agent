@@ -1,9 +1,9 @@
 /**
  * 聊天键方案：bot id 与聊天 id 的构造与解析。迁移（`remapChatKeys`）需要反向
  * 解析才能判定一条既有绑定属于哪个方案，因此 `KeyScheme` 在设计规格第 6 节的
- * 构造器之外还声明两个可选解析器；`wecomKeyScheme` 按设计规格第 3 节实现
- * （`wecom:<botId>`、`group:<chatid>`、`user:<userid>`，与官方 adapter-qq 的
- * `group:`/`user:` 前缀同构）。
+ * 构造器之外还声明两个可选解析器；`wecomKeyScheme` 与 `weixinKeyScheme` 按设
+ * 计规格第 3 节实现（`wecom:<botId>` / `weixin:<ilink_bot_id>`、`group:<chatid>`、
+ * `user:<userid>`，与官方 adapter-qq 的 `group:`/`user:` 前缀同构）。
  * @module @yootun/dsh-im-kit/src/keys
  */
 
@@ -44,6 +44,31 @@ export const wecomKeyScheme: KeyScheme = {
     direct: (id) => `${USER_PREFIX}${id}`,
   },
   parseBot: (bot) => bot.startsWith(WECOM_BOT_PREFIX) ? bot.slice(WECOM_BOT_PREFIX.length) : undefined,
+  parseChat: (chat) => {
+    if (chat.startsWith(GROUP_PREFIX)) return { kind: 'group', id: chat.slice(GROUP_PREFIX.length) }
+    if (chat.startsWith(USER_PREFIX)) return { kind: 'direct', id: chat.slice(USER_PREFIX.length) }
+    return undefined
+  },
+}
+
+/** Prefix all weixin bot ids carry. */
+const WEIXIN_BOT_PREFIX = 'weixin:'
+
+/**
+ * Key scheme of the yootun weixin adapter (design spec §3): `weixin:<ilink_bot_id>|user:<ilink_user_id>`.
+ * 本期没有群聊（设计规格 12 节 T4 未核实）：`chat.group` 构造即抛错；`parseChat`
+ * 对 `group:` 前缀照常解析——迁移工具需要反向判定一条既有绑定属于哪个方案，
+ * 解析器不因平台不支持该聊天形态而拒绝报告。
+ */
+export const weixinKeyScheme: KeyScheme = {
+  bot: (remoteId) => `${WEIXIN_BOT_PREFIX}${remoteId}`,
+  chat: {
+    group: (id) => {
+      throw new Error(`weixin: the platform has no group chats (asked to build ${JSON.stringify(id)})`)
+    },
+    direct: (id) => `${USER_PREFIX}${id}`,
+  },
+  parseBot: (bot) => bot.startsWith(WEIXIN_BOT_PREFIX) ? bot.slice(WEIXIN_BOT_PREFIX.length) : undefined,
   parseChat: (chat) => {
     if (chat.startsWith(GROUP_PREFIX)) return { kind: 'group', id: chat.slice(GROUP_PREFIX.length) }
     if (chat.startsWith(USER_PREFIX)) return { kind: 'direct', id: chat.slice(USER_PREFIX.length) }

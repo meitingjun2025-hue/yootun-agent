@@ -1,6 +1,6 @@
 {
   "name": "@yootun/dsh-im-bots",
-  "description": "yootun IM 机器人注册表：凭据解析、动态挂载飞书/企微适配器、状态路由（设计规格 7.3，M3 实现）",
+  "description": "yootun IM 机器人注册表：凭据解析、动态挂载飞书/企微/微信适配器、状态路由（设计规格 7.3，M3 实现）",
   "version": "0.2.2-rc.5",
   "type": "module",
   "main": "lib/index.js",
@@ -35,6 +35,7 @@
     "@deepseek-ai/dsh-home-paths": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",
     "@yootun/cordis-plugin-im-adapter-wecom": "workspace:*",
+    "@yootun/cordis-plugin-im-adapter-weixin": "workspace:*",
     "@yootun/dsh-im-kit": "workspace:*",
     "@yootun/dsh-im-router": "workspace:*",
     "@yootun/dsh-workbench-host-kit": "workspace:*"

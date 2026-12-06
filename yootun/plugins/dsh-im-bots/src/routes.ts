@@ -10,7 +10,7 @@
  */
 import type { ImStatusResponse } from '@yootun/dsh-im-kit'
 import { permitted } from '@yootun/dsh-workbench-host-kit'
-import type { BotComposition } from './registry.ts'
+import { ENDPOINT_MAX_LENGTH, OWNER_ID_MAX_LENGTH, type BotComposition } from './registry.ts'
 
 /** 请求体上限（bytes；与 managed-mcp 状态路由同口径）。 */
 export const MAX_BODY_BYTES = 64 * 1024
@@ -155,6 +155,10 @@ export interface UpsertRequest {
   enabled: boolean
   /** Composition overrides merged over the deployable defaults. */
   composition?: Partial<BotComposition>
+  /** Binding-time endpoint the platform returned; absent on update keeps the stored one. */
+  endpoint?: string
+  /** Binding user's platform id; absent on update keeps the stored one. */
+  ownerId?: string
 }
 
 /** One validated delete request. */
@@ -169,6 +173,27 @@ export class InvalidRequestError extends Error {
     super(`yootun-im-bots: ${reason}`)
     this.name = 'InvalidRequestError'
   }
+}
+
+/**
+ * Read one optional binding-time string field off an upsert body: present must
+ * be a non-empty string within the bound.
+ * @param body - the parsed request body.
+ * @param key - the body field name.
+ * @param maxLength - the length bound.
+ * @returns the string value, or `undefined` when absent.
+ * @throws {InvalidRequestError} on any violation.
+ */
+function optionalBodyField(body: Record<string, unknown>, key: 'endpoint' | 'ownerId', maxLength: number): string | undefined {
+  const value = body[key]
+  if (value === undefined) return undefined
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new InvalidRequestError(`${key} must be a non-empty string`)
+  }
+  if (value.length > maxLength) {
+    throw new InvalidRequestError(`${key} must be at most ${String(maxLength)} characters`)
+  }
+  return value
 }
 
 /**
@@ -217,6 +242,19 @@ export function validateUpsert(body: Record<string, unknown>, platforms: { id: s
     }
     overrides = picked
   }
+  // 绑定时间的可选字段：endpoint 必须是可解析的 https URL（平台在绑定时返回
+  // 的接入点）；ownerId 只要求非空与长度上限（ilink id 的字符形态不做假设）。
+  const endpoint = optionalBodyField(body, 'endpoint', ENDPOINT_MAX_LENGTH)
+  if (endpoint !== undefined) {
+    let parsed: URL
+    try {
+      parsed = new URL(endpoint)
+    } catch {
+      throw new InvalidRequestError('endpoint must be a parseable URL')
+    }
+    if (parsed.protocol !== 'https:') throw new InvalidRequestError('endpoint must be an https URL')
+  }
+  const ownerId = optionalBodyField(body, 'ownerId', OWNER_ID_MAX_LENGTH)
   return {
     ...(typeof id === 'string' ? { id } : {}),
     platform: body.platform,
@@ -225,6 +263,8 @@ export function validateUpsert(body: Record<string, unknown>, platforms: { id: s
     label: typeof label === 'string' ? label : principalValue,
     enabled: enabled ?? true,
     ...(overrides !== undefined ? { composition: overrides } : {}),
+    ...(endpoint !== undefined ? { endpoint } : {}),
+    ...(ownerId !== undefined ? { ownerId } : {}),
   }
 }
 

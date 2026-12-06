@@ -14,7 +14,7 @@
 
 | 实施单 | 一句话 | 状态 |
 |---|---|---|
-| [im-weixin.md](features/im-weixin.md) | 微信 ClawBot 通用接入：新写微信适配器（长轮询、媒体加解密、输入状态、纯文本模式、运行态文件）、扫码接入插件（客户名称、配对码、独立工作目录、落盘）与文本渲染器；既有包增量（目录条目的规则 / 扫码声明、记录 `endpoint` / `ownerId`、规则级审批策略、设置页微信入口）；配套 [设计规格](features/im-weixin-design.md)、[阶段工单 M0–M4](features/im-weixin-work-orders.md) 与 [UI demo](features/assets/im-weixin/ui-demo-light.png) | 复审通过，开发中（2026-12-05）；分支 `feat/yootun-im-weixin`；M0–M4 按阶段推进，代码只提交不推送 |
+| [im-weixin.md](features/im-weixin.md) | 微信 ClawBot 通用接入：新写微信适配器（长轮询、媒体加解密、输入状态、纯文本模式、运行态文件）、扫码接入插件（客户名称、配对码、独立工作目录、落盘）与文本渲染器；既有包增量（目录条目的规则 / 扫码声明、记录 `endpoint` / `ownerId`、规则级审批策略、设置页微信入口）；配套 [设计规格](features/im-weixin-design.md)、[阶段工单 M0–M4](features/im-weixin-work-orders.md) 与 [UI demo](features/assets/im-weixin/ui-demo-light.png) | 复审通过（2026-12-05）；分支 `feat/yootun-im-weixin`；M0–M4 验收通过（2026-12-05、2026-12-06），待真机验收（代码只提交不推送） |
 
 ## 跨单约束（用户 2026-12-05 定案）
 
@@ -24,7 +24,7 @@
 | 客户名称 | 接入前必填，作为机器人列表的显示名；只用于显示，不进入模型上下文、不参与路由与目录命名 |
 | 独立工作目录 | 每个微信 bot 一个工作目录 `<IM 工作区>/weixin_<主键>`，接入时创建 |
 | 图片 / 视频 MCP | 图片与视频都是「提交任务 + 轮询查询」；MCP 契约到位后给到，再做工具限制名单（下一阶段） |
-| 代码交付 | 文档提交并推送到 `main`；代码在 `feat/yootun-im-weixin` 上按阶段提交、不推送；每阶段由 Claude Code（Opus，推理强度 high）开发与测试，主智能体验收并安排独立 review，通过后更新文档再进入下一阶段；全部阶段完成后出最终验收报告 |
+| 代码交付 | 文档提交并推送到 `main`；代码在 `feat/yootun-im-weixin` 上按阶段提交、不推送；每阶段由 Claude Code（Opus，推理强度 high）开发与测试，主智能体（验收人）复跑完成定义并审查代码，通过后更新文档再进入下一阶段；全部阶段完成后出最终验收报告 |
 | UI | 复用本仓库 UI 规范与设置页既有样式类、官方原子控件；微信 logo 取自 dsh-im 的 `WeixinLogoGlyph`（图形是腾讯商标，仅用于标识平台）；demo 资产只入库 PNG（分区规则：`assets/` 不放 HTML） |
 
 ## 验收分工

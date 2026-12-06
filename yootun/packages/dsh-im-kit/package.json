@@ -1,6 +1,6 @@
 {
   "name": "@yootun/dsh-im-kit",
-  "description": "yootun IM 业务插件共用门面：ctx.im 能力探测、能力缺失错误码、会话与发送薄转发、企微聊天键方案与 im_sessions 键迁移",
+  "description": "yootun IM 业务插件共用门面：ctx.im 能力探测、能力缺失错误码、会话与发送薄转发、企微与微信聊天键方案与 im_sessions 键迁移",
   "version": "0.2.2-rc.5",
   "type": "module",
   "main": "lib/index.js",

@@ -18,8 +18,8 @@ test('plugin identity: name, inject and the config schema', () => {
 })
 
 test('config defaults to enabled', () => {
-  assert.deepEqual(Reactions.Config({}), { enabled: true })
-  assert.deepEqual(Reactions.Config({ enabled: false }), { enabled: false })
+  assert.deepEqual(Reactions.Config({}), { enabled: true, typing: true })
+  assert.deepEqual(Reactions.Config({ enabled: false }), { enabled: false, typing: true })
 })
 
 test('enabled: false subscribes nothing', async () => {

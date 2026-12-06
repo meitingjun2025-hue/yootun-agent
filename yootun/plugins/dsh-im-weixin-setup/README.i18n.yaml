@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write yootun/plugins/dsh-im-weixin-setup/README.md
+/:
+  en: f8e9ae5617b664a9
+  zh: 08c8c83f4c303cf8
+/yootun-dsh-im-weixin-setup:
+  en: 93d82baee7bf52f4
+  zh: e8203a709208b81a
+/yootun-dsh-im-weixin-setup/summary:
+  en: b55e708bedb0a03a
+  zh: 47cdb346fe5116de
+/yootun-dsh-im-weixin-setup/routes:
+  en: e4ff8079fed04067
+  zh: 4df6489083edf8cb
+/yootun-dsh-im-weixin-setup/config:
+  en: f6e227f06738acdf
+  zh: 6cf7078bdb856500
+/yootun-dsh-im-weixin-setup/states-and-error-codes:
+  en: 85f73f69c09ea63c
+  zh: 970c5d095a4ec462
+/yootun-dsh-im-weixin-setup/commands:
+  en: 36cd3f2bb454f575
+  zh: a7897921911d1d21
+/yootun-dsh-im-weixin-setup/work-order:
+  en: 803d29cbd784e10e
+  zh: b7f0133dd8551508

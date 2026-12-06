@@ -1,0 +1,20 @@
+{
+  "message_id": "msg_image_1",
+  "from_user_id": "user_u1",
+  "message_type": 1,
+  "item_list": [
+    {
+      "type": 2,
+      "image_item": {
+        "media": {
+          "encrypt_query_param": "q-image"
+        },
+        "aeskey": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+        "mid_size": 2048
+      }
+    }
+  ],
+  "context_token": "ctx-image",
+  "create_time_ms": 1765000000004,
+  "seq": "104"
+}

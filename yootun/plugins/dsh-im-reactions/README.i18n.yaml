@@ -3,26 +3,26 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write yootun/plugins/dsh-im-reactions/README.md
 /:
-  en: f5533421026b6e4c
-  zh: 09ab6bd4204ca581
+  en: 0cc8b6ef0d3b6361
+  zh: 37dad41e2b9ebea7
 /yootun-dsh-im-reactions:
   en: 8f20e255794ffe61
   zh: a82fc23d983ef361
 /yootun-dsh-im-reactions/summary:
-  en: d5c9404fc1c5010e
-  zh: 371657d26e0b325a
+  en: b05689b20d47698b
+  zh: dd721a1751e57e28
 /yootun-dsh-im-reactions/status:
-  en: 001c80a8bf68c86b
-  zh: 4f94acb221b870e6
+  en: e033fceb1983c502
+  zh: 042300bce57cb1a8
 /yootun-dsh-im-reactions/configuration:
-  en: 2943d681adba692f
-  zh: 152187c2c63d393e
+  en: d77f6d6b55835533
+  zh: 6981e1b2bb340f3b
 /yootun-dsh-im-reactions/behavior:
-  en: 7dc7b8e59b1228d7
-  zh: bf477fd10d2a27aa
+  en: 3713e672ed1ca1b4
+  zh: c854f38d3405c871
 /yootun-dsh-im-reactions/commands:
   en: 36cd3f2bb454f575
   zh: a7897921911d1d21
 /yootun-dsh-im-reactions/work-order:
   en: 868252a1dd1c8739
-  zh: 698f4d5fb612987c
+  zh: 3086ccdca2dfdd8b

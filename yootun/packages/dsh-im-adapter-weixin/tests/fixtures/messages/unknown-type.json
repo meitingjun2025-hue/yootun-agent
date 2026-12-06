@@ -1,0 +1,11 @@
+{
+  "message_id": "msg_unknown_1",
+  "from_user_id": "user_u1",
+  "message_type": 1,
+  "item_list": [
+    { "type": 99, "text_item": { "text": "形态未知的内容" } }
+  ],
+  "context_token": "ctx-unknown",
+  "create_time_ms": 1765000000007,
+  "seq": "107"
+}

@@ -1,0 +1,10 @@
+{
+  "message_id": "msg_nosender_1",
+  "message_type": 1,
+  "item_list": [
+    { "type": 1, "text_item": { "text": "没有发送者的消息" } }
+  ],
+  "context_token": "ctx-nosender",
+  "create_time_ms": 1765000000011,
+  "seq": "112"
+}

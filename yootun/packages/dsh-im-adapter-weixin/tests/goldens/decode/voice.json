@@ -1,0 +1,20 @@
+{
+  "sessions": 1,
+  "id": "msg_voice_1",
+  "chat": {
+    "id": "user:user_u1",
+    "type": "direct"
+  },
+  "sender": {
+    "id": "user_u1"
+  },
+  "content": "{\"type\":\"message\",\"attrs\":{},\"children\":[{\"type\":\"text\",\"attrs\":{\"content\":\"[语音] 帮我看一下明天的日程\"},\"children\":[]}]}",
+  "time": 1765000000001,
+  "referrer": {
+    "v": 1,
+    "kind": "message",
+    "messageId": "msg_voice_1",
+    "userId": "user_u1",
+    "contextToken": "ctx-voice"
+  }
+}

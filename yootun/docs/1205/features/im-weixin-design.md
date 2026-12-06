@@ -88,11 +88,11 @@
 | 项 | 值 |
 |---|---|
 | 协议 | HTTPS + JSON；每个 bot 一个接入点 `baseUrl`，默认 `https://ilinkai.weixin.qq.com/`，扫码成功响应的 `baseurl` 可能给出其他 host |
-| 接入点校验 | `https`，host 为 `weixin.qq.com`、`*.weixin.qq.com`、`wechat.com`、`*.wechat.com` 之一，端口空或 443，无用户名密码，路径以 `/` 结尾；不满足即抛错，不降级到 http |
-| 请求头 | `iLink-App-Id: bot`；`iLink-App-ClientVersion: <(2<<16)\|(4<<8)\|6 的十进制>`；鉴权请求另有 `content-type: application/json`、`AuthorizationType: ilink_bot_token`、`Authorization: Bearer <bot_token>`、`X-WECHAT-UIN: <每次请求随机 4 字节的 base64>` |
+| 接入点校验 | `https`，host 为 `weixin.qq.com`、`*.weixin.qq.com`、`wechat.com`、`*.wechat.com` 之一，端口空或 443，无用户名密码，无 query 与 hash，路径以 `/` 结尾（缺尾斜杠时加载期补齐，注册表 `endpoint` 有无尾斜杠都可）；不满足即抛错，不降级到 http |
+| 请求头 | `iLink-App-Id: bot`；`iLink-App-ClientVersion: <(2<<16)\|(4<<8)\|6 的十进制>`；鉴权请求另有 `content-type: application/json`、`AuthorizationType: ilink_bot_token`、`Authorization: Bearer <bot_token>`、`X-WECHAT-UIN: <每次请求随机生成一个 4 字节无符号整数，取其十进制文本再 base64>` |
 | 请求体公共字段 | `base_info: { channel_version: '2.4.6', bot_agent: '<产品名>/<版本>' }` |
-| 超时 | 普通请求 15 秒；长轮询（二维码状态、消息同步）35 秒；二维码申请、`getconfig`、`sendtyping`、`notifystart`、`notifystop` 10 秒 |
-| 业务错误 | 响应体 `ret` 或 `errcode` 非 `0` / `'0'` 即拒绝；已知码：`-14` 凭据失效（`stale-token`），`-2` 消息被拒（`prepare failed`，常见于无上下文的主动发送或额度用尽）。其余码按错误消息语义分类（5.9） |
+| 超时 | 普通请求 15 秒（`sendmessage`、`getuploadurl` 等非长轮询、非短档请求；发送与取上传地址同一档）；长轮询（二维码状态、消息同步）35 秒；二维码申请、`getconfig`、`sendtyping`、`notifystart`、`notifystop` 10 秒 |
+| 业务错误 | 响应体 `ret` 或 `errcode` 非 `0` / `'0'` 即拒绝；已知码：`-14` 凭据失效（`stale-token`），`-2` 消息被拒（`prepare failed`，常见于无上下文的主动发送或额度用尽）。其余码按错误消息语义分类（5.11） |
 | 传输错误 | `http-error`（带 HTTP 状态）、`network-error`（没有任何响应）、`timeout`、`invalid-response`（响应体不是 JSON） |
 
 协议常量（`channel_version`、客户端版本编码、`bot_type`）是源码常量，不做 Config；升级跟随方式见第 13 节。`bot_agent` 是 Config 字段（部署可改产品名），默认值形态沿用 dsh-im 已验证可用的 `DeepSeekHarness/1.1.0` —— 服务端是否校验该字段未核实（第 12 节 T10）。
@@ -147,17 +147,17 @@
 
 外层体：`{ msg: { from_user_id: '', to_user_id, client_id, message_type: 2, message_state: 2, item_list, context_token?, run_id? }, base_info }`。`client_id` 形如 `yootun-weixin-<uuid 或确定性摘要>`；iLink 不按 `client_id` 去重。
 
-文本发送只对 `network-error` 重试（间隔 400 毫秒、1200 毫秒，同一 `client_id`）：`timeout`、`http-error`、业务拒绝都可能已经送达。媒体发送不重试最终那一步（结果不确定时按 `artifact-delivery-uncertain` 报告）。残余风险：`network-error` 也可能是请求已到达、只是响应没回来，而 iLink 不按 `client_id` 去重，重试会造成极少数重复发送；适配器 README 写明这一点，不做额外去重。
+文本发送只对 `network-error` 重试（间隔 400 毫秒、1200 毫秒，同一 `client_id`）：`timeout`、`http-error`、业务拒绝都可能已经送达。媒体发送不重试最终那一步：结果不确定的失败（`timeout`、`http-error`、传输失败）由 `classify()` 归为 `published: 'unknown'`，宿主输出登记处据此记 `uncertain` 回执（dsh-im 参考实现称 `artifact-delivery-uncertain`）；`published: 'no'` 的失败记 `failed`。残余风险：`network-error` 也可能是请求已到达、只是响应没回来，而 iLink 不按 `client_id` 去重，重试会造成极少数重复发送；适配器 README 写明这一点，不做额外去重。
 
 ### 4.5 媒体
 
 出站三步（每个文件独立）：
 
 1. `POST ilink/bot/getuploadurl`，体 `{ filekey: <16 字节随机 hex>, media_type, to_user_id, rawsize, rawfilemd5, filesize: <AES 填充后大小>, no_need_thumb: true, aeskey: <16 字节随机 key 的 hex>, base_info }` → `{ upload_full_url | upload_param }`。
-2. 向 CDN `https://novac2c.cdn.weixin.qq.com/c2c/upload` 以 `application/octet-stream` 流式上传密文：AES-128-ECB、PKCS#7、分片 64 KiB 逐片加密；`content-length` = 填充后大小；`redirect: 'error'`；空闲 60 秒无进展即中止；仅对 5xx 与网络错误重试，最多 3 次；响应头 `x-encrypted-param` 是下载参数。
+2. 向 CDN `https://novac2c.cdn.weixin.qq.com/c2c/upload` 以 `application/octet-stream` 流式上传密文：AES-128-ECB、PKCS#7、分片 64 KiB 逐片加密；`content-length` = 填充后大小；`redirect: 'error'`；空闲 60 秒无进展即中止（每加密一片重置计时，中止的是停止进展的上传而不是慢而稳定的传输）；空闲超时、5xx 与传输失败进入下一次尝试，总共最多尝试 `media.uploadRetries`（默认 3）次，4xx 与缺少 `x-encrypted-param` 响应头是确定性拒绝、不重试；响应头 `x-encrypted-param` 是下载参数。
 3. 发送消息，`media: { encrypt_query_param: <下载参数>, aes_key: <key 的 hex 再 base64>, encrypt_type: 1 }`。
 
-出站地址校验：`upload_full_url` 必须是 `https://novac2c.cdn.weixin.qq.com/c2c/upload`，无端口、无用户名密码；`upload_param` 形态时自行拼该地址并带 `encrypted_query_param` 与 `filekey`。
+出站地址校验：`upload_full_url` 必须是 `https://novac2c.cdn.weixin.qq.com/c2c/upload`，无端口、无用户名密码；地址携带的 fragment 在使用前清除；校验不过抛 `invalid-response`，不换用其他地址。`upload_param` 形态时自行拼该地址并带 `encrypted_query_param` 与 `filekey`。两个形态都没有 → `invalid-response`。
 
 入站图片 / 文件 / 视频都带 `media` 与密钥：下载地址是 `https://novac2c.cdn.weixin.qq.com/c2c/download?encrypted_query_param=...`（或 `media.full_url`，必须是同一 host 且路径以 `/c2c/` 开头）；密钥取 `aeskey`（32 位 hex）或 `media.aes_key`（base64，解码后 16 字节，或 32 字节 hex 的 ascii）；解密 AES-128-ECB。下载跟随重定向禁止，host 固定，响应体有大小上限（Config `media.maxInboundBytes`）。
 
@@ -293,7 +293,7 @@ export interface WeixinConfig {
 
 源码常量（协议规定，不进 Config）：`WEIXIN_DEFAULT_BASE_URL = 'https://ilinkai.weixin.qq.com/'`、`WEIXIN_CDN_HOST = 'novac2c.cdn.weixin.qq.com'`、`WEIXIN_CDN_BASE_URL = 'https://novac2c.cdn.weixin.qq.com/c2c'`、`WEIXIN_PROTOCOL_VERSION = '2.4.6'`、`WEIXIN_BOT_TYPE = '3'`、`WEIXIN_CLIENT_VERSION = (2 << 16) | (4 << 8) | 6`、`WEIXIN_MAX_TEXT_CHARS = 1800`、`WEIXIN_UPLOAD_CHUNK_BYTES = 64 * 1024`、`WEIXIN_QR_TTL_MS = 5 * 60_000`（扫码插件用）、`WEIXIN_SHORT_TIMEOUT_MS = 10_000`。所有 Config 字段都是可部署变化的量；`rate` 的默认值是保守估计（平台频控上限未核实，第 12 节 T8），部署可调。
 
-`baseUrl`、`ownerId`、`admit.*`、`rate.*` 在 Config 加载期校验：`baseUrl` 不满足 4.1 的接入点校验即加载失败（misconfiguration fails loud）；`botId`、`token` 非空字符串。
+`baseUrl`、`ownerId`、`admit.*`、`rate.*` 在 Config 加载期校验：`baseUrl` 不满足 4.1 的接入点校验即加载失败（misconfiguration fails loud）；`botId`、`token` 为非空字符串（空白值拒绝，首尾空白在加载期去除）；带 `min` / `max` 约束的数值字段越界即加载失败。
 
 ### 5.3 `bot.ts`：`WeixinBot extends Adapter<WeixinConfig, WeixinModes>`
 
@@ -339,9 +339,9 @@ export class WeixinPollClient {
 `start()`：
 
 1. `running` 为真直接返回；否则 `epoch += 1`，新建 `AbortController`，`running = true`。
-2. 握手：`notifystart`。可重试错误（`network-error`、`timeout`、HTTP 408 / 425 / 429 / 5xx）按 `startRetryDelaysMs` 重试；业务码 `-14` → 抛 `PlatformError('fatal', 'weixin: the bot token is no longer valid; unbind and scan again', { code: -14 })`；重试耗尽或其余错误 → 抛 `PlatformError('retryable', ...)`。两种抛出都先把 `running` 置回 false；core 的 `start()` 捕获后调用 `bot.offline(error)`，状态投影得到 `fatal` 或 `offline`。
-3. 首次 `getupdates(cursor)` 成功（含空批）→ `bot.online()`。
-4. 进入后台循环（不 await；循环内捕获全部异常，绝不让未处理拒绝逃到事件循环）。
+2. 握手：`notifystart`。可重试错误（`network-error`、`timeout`、HTTP 408 / 425 / 429 / 5xx）按 `startRetryDelaysMs` 重试；业务码 `-14` → 抛 `PlatformError('fatal', '微信登录凭据已失效，请解绑后重新扫码接入。', { code: -14 })`（固定文案，与 5.11 一致）；重试耗尽或其余错误 → 抛 `PlatformError('retryable', ...)`。两种抛出都先把 `running` 置回 false；core 的 `start()` 捕获后调用 `bot.offline(error)`，状态投影得到 `fatal` 或 `offline`。
+3. 首次 `getupdates(state.cursor)` 成功（含空批）→ `bot.online()`。首次同步带运行态文件里的持久化游标（全新接入或凭据轮换后为空串），进程重启后以落盘游标续拉；首批带回的消息在 `start()` 返回前 intake，游标随批收尾落盘（M1 验收修订）。
+4. 进入后台循环（不 await；循环内捕获全部异常，绝不让未处理拒绝逃到事件循环）。`bot.status` 赋值与 `bot.online()` / `bot.offline()` 会同步派发 `login-*` 事件，任一监听器抛错同样不得终止循环：状态变更处局部捕获并记 warn，循环照常继续；循环 promise 另挂兜底 `.catch` 记 error（M0 验收实测：监听器抛错会让循环从状态赋值语句拒绝）。
 
 循环（每轮）：
 
@@ -350,7 +350,7 @@ export class WeixinPollClient {
 try
   response = getupdates(state.cursor)
   业务码检查：-14 → bot.offline(fatal) 并退出循环；其他非 0 → 抛 retryable
-  按批处理（下文）；处理中途 signal 中止 → 不推进游标，退出
+  按批处理（下文）；处理中途 signal 中止 → 不推进游标，退出；批处理返回「未完成」→ 不推进游标，consecutiveFailures += 1，走 catch 分支同样的退避后重拉（连接正常，不置 RECONNECT）
   response.get_updates_buf 是非空字符串 → state.setCursor(...) 并落盘
   consecutiveFailures = 0；bot.status 不是 ONLINE → bot.online()
 catch error
@@ -384,9 +384,9 @@ msgs 按 seq 升序（全部消息都有数值或数值字符串 seq 时），�
 返回「完成」
 ```
 
-「未完成」时本轮不推进游标：下一轮用旧游标重拉，服务端重放这批消息，已接收的由 `state.seen` 与宿主的 `<bot>|<msgid>` 幂等共同去重，失败的那条重试。这是与 dsh-im 的刻意差异：dsh-im 把消息处理做成 fire-and-forget 后立即推进游标，进程崩溃会丢消息。
+「未完成」时本轮不推进游标：按循环的失败退避等待后，下一轮用旧游标重拉，服务端重放这批消息，已接收的由 `state.seen` 与宿主的 `<bot>|<msgid>` 幂等共同去重，失败的那条重试。这是与 dsh-im 的刻意差异：dsh-im 把消息处理做成 fire-and-forget 后立即推进游标，进程崩溃会丢消息。
 
-`stop()`：`epoch += 1` → 中止在途请求 → 等待在途批处理结束（批处理每条消息前检查 signal，最多等待一条消息的 intake）→ `notifystop`（10 秒超时，失败只警告）→ `running = false`。`stop()` 之后再 `start()` 必须拿到新 controller；过期循环在每次队列变更与定时器武装前校验 `epoch`（对照企微 `ws.ts` 的 epoch 约定与 `ws-stop-race.test.ts` 的用例形态）。
+`stop()`：`epoch += 1` → 中止在途请求 → 等待在途批处理结束（批处理每条消息前检查 signal，最多等待一条消息的 intake）→ `notifystop`（10 秒超时，失败只警告）→ `running = false`。`stop()` 在途时再次调用 `stop()` 共享同一收尾；在途时调用 `start()` 先等收尾完成再挂新一代；收尾末尾仅当 epoch 未再变化才复位运行标志（M1 验收修订）。`stop()` 之后再 `start()` 必须拿到新 controller；过期循环在每次队列变更与定时器武装前校验 `epoch`（对照企微 `ws.ts` 的 epoch 约定与 `ws-stop-race.test.ts` 的用例形态）。
 
 ### 5.5 `state.ts`：运行态文件
 
@@ -408,7 +408,8 @@ msgs 按 seq 升序（全部消息都有数值或数值字符串 seq 时），�
 规则：
 
 - 启动时读文件：不存在 → 空状态；JSON 损坏、`schemaVersion` 不是 1、`botIdDigest` 不一致 → 记 error 并以空状态启动（不中断连接；丢失的只是游标与去重列表，宿主幂等兜底）。
-- `tokenDigest` 与当前 token 不一致 → 清空 `cursor` 与 `contextTokens`（凭据可能已轮换，旧游标与旧上下文不可信），保留 `seenMessageIds`，写回新摘要。
+- `tokenDigest` 与当前 token 不一致 → 清空 `cursor` 与 `contextTokens`（凭据可能已轮换，旧游标与旧上下文不可信），保留 `seenMessageIds`，并把新摘要标记为待写（随下一次写入落盘）。
+- `contextTokens` 的条目在加载时逐项校验（`token` 非空；`seq` 为空或十进制字符串；`messageTimeMs` 为空或非负有限数），不合格条目丢弃——文件内容是不可信输入，脏条目不得进入 `seq` 的 `BigInt` 比较（M1 验收修订）。
 - `seq` 单调保护：同一 userId 的新 context_token 只有在 `seq` 更大（无 `seq` 时 `messageTimeMs` 更大或相等）时才覆盖；重复或更旧的 seq 忽略。`seq` 可能超出安全整数范围，按 dsh-im 的做法用精确整数比较（字符串形态先转 `BigInt`，失败则忽略更新）。
 - 启动时确保目录存在：`mkdir(state.dir, { recursive: true, mode: 0o700 })`（`atomicWriteJson` 要求所在目录已存在）；失败记 error 并以无持久化状态运行，连接不中断。
 - 解绑（注册表删除记录）不清理运行态文件：文件小、不含消息正文；同一微信账号重新接入时复用（凭据摘要变化会清空游标与上下文凭证）。
@@ -457,13 +458,13 @@ bot.session({
 
 ### 5.7 `api.ts` 与 `send.ts`
 
-`api.ts` 导出 `WeixinApi` 类，构造注入 `fetch` 形态的 HTTP 面（生产是 `ctx.http` 的请求形态，测试注入假平台）。每个端点一个方法，统一经私有 `request()`：接入点校验 → 拼接端点 → 请求头 → 超时 → 响应 JSON 解析 → 传输错误归类（4.1）→ 业务错误识别（`ret` / `errcode`）。
+`api.ts` 导出 `WeixinApi` 类，构造注入 `fetch` 形态的 HTTP 面（生产是 `ctx.http` 的请求形态，测试注入假平台）。每个端点一个方法，统一经私有 `request()`：接入点校验 → 拼接端点 → 请求头 → 超时 → 响应 JSON 解析 → 传输错误归类（4.1）→ 业务错误识别（`ret` / `errcode`）。业务错误识别在 `request()` 内统一执行，任何端点都不会漏检；长轮询超时取 `poll.requestTimeoutMs`（M1 验收修订）。
 
 | 方法 | 端点 | 备注 |
 |---|---|---|
-| `notifyStart()` / `notifyStop()` | `ilink/bot/msg/notifystart`、`…/notifystop` | `-14` 归 `stale-token` |
+| `notifyStart()` / `notifyStop()` | `ilink/bot/msg/notifystart`、`…/notifystop` | `notifyStart`：`-14` 归 `stale-token`；`notifyStop`：任何业务拒绝（含 `-14`）归 `rejected`，调用方只告警 |
 | `getUpdates(cursor)` | `ilink/bot/getupdates` | `timeout` 归一为 `{ ret: 0, msgs: [], get_updates_buf: cursor }` |
-| `sendText({ toUserId, text, contextToken, clientId })` | `ilink/bot/sendmessage` | 仅 `network-error` 按 `networkRetryDelaysMs` 重试，`clientId` 不变 |
+| `sendText({ toUserId, text, contextToken, clientId })` | `ilink/bot/sendmessage` | 仅 `network-error` 按 `networkRetryDelaysMs` 重试，`clientId` 不变；HTTP 200 且回包 `ret` / `errcode` 非 0 同样是拒绝 |
 | `getUploadUrl({...})` | `ilink/bot/getuploadurl` | 校验响应地址（4.5） |
 | `uploadCdn(url, bytes, aesKey, signal)` | CDN `/c2c/upload` | 流式分片加密、空闲超时、有限重试（4.5） |
 | `sendMessageWithMedia({...})` | `ilink/bot/sendmessage` | 图片 / 文件；最终一步不重试，结果不确定单独报告 |
@@ -496,7 +497,8 @@ bot.stopTyping(target): Promise<void>       // 幂等；失败只记 warn
 ### 5.9 `prepare.ts`
 
 - `upload(ref, scope, ctx)`：类型映射 `image` → `media_type: 1`、`video` / `file` / `audio` → `media_type: 3`（`audio` 按文件发送）；大小校验（`media.maxUploadBytes`）；文件名取 `ref.meta.name`，没有则 `image` 用 `image.png`、`video` 用 `video.mp4`、其余 `file`；`ctx.fetch(ref.src, signal)` 取字节 → `rawfilemd5` → 三步上传（4.5）→ `ResolvedResource { key: JSON.stringify({ encryptQueryParam, aesKey }), extra: { midSize } }`。不设 `expiresAt`（下载参数有效期未核实，第 12 节 T9；同一轮内使用足够）。
-- 内部路由 `/messages/:msgid/resources/:index`：`index` 非非负整数 → 404；登记不存在或超 `inboundTtlMs` → 404；否则 `downloadMedia` → AES-128-ECB 解密 → `new Response(bytes, { headers: { 'content-type': <按文件名或类型推导> } })`。解密失败 → 500 并 warn。`Content-Type` 表沿用企微 `prepare.ts` 的 `contentTypeOf`（同构复制）。
+- 内部路由 `/messages/:msgid/resources/:index`：`index` 不是纯十进制数字串（正则 `/^\d+$/`；`Number()` 会放过 `1e3`、`0x10` 与带空白的写法）→ 404；登记不存在或超 `inboundTtlMs` → 404；下载失败（传输失败、host 校验拒绝）或响应体超过 `media.maxInboundBytes` → 404 并 warn；否则 AES-128-ECB 解密 → `new Response(bytes, { headers: { 'content-type': <按文件名或类型推导> } })`。解密失败 → 500 并 warn。`Content-Type` 表沿用企微 `prepare.ts` 的 `contentTypeOf`（同构复制）。
+- 入站登记表（`bot.media`，内存态，不进运行态文件）：解码时按 `msgid` 登记该消息的资产数组，下标即媒体项在该消息媒体项中的序号；同一 `msgid` 重放解码时先清旧登记再登记。每次登记后摊还清扫：登记表达到 256 条消息，或距上次清扫已满一个 `inboundTtlMs`，删除所有资产都已过期的消息；清扫以最近一次登记时刻为时钟（与 `expiresAt` 的计算同源，注入时钟与真实时钟不会不一致）。清扫只提前释放内存，读取路径无论如何按 `expiresAt` 判 404。
 - 内部 URL：`bot.getInternalUrl('/messages/<encodeURIComponent(msgid)>/resources/<index>')`，前缀 `satori:weixin/<botId>/…`。
 
 ### 5.10 文本模式 `modes/text.ts`
@@ -513,7 +515,7 @@ bot.stopTyping(target): Promise<void>       // 幂等；失败只记 warn
 | `pre` | 代码原文；不带围栏与语言标注 |
 | `a` | 有文字且文字不等于地址 → `文字（地址）`；否则只输出地址 |
 | `h1`–`h6` | 标题文字单独一行，后空一行；不加 `#` |
-| `ul` / `ol` / `li` | 每项一行，无序用 `- ` 前缀，有序用 `1. ` 递增；嵌套列表缩进两个空格 |
+| `ul` / `ol` / `li` | marker 按 `li` 元素分配：无序用 `- `，有序从 `start`（默认 1）起每个 `li` 递增一次；内容为空或仅有媒体的 `li` 也占一个序号，`li` 之间的空白文本节点不占号。项内的其余行与嵌套列表用与 marker 等宽的缩进续行（`- ` 为 2 个空格，`1. ` 为 3 个） |
 | `blockquote` | 引用内容前后各空一行，不加前缀标记（纯文本里 `>` 只是噪音） |
 | `hr` | 一行 `——————`（8 个全角破折号） |
 | `table` / `tr` / `th` / `td` | 每行一条记录，单元格以 ` ｜ ` 连接；首行是表头时表头行后空一行，不画分隔线 |
@@ -524,7 +526,7 @@ bot.stopTyping(target): Promise<void>       // 幂等；失败只记 warn
 | `at` | 平台无 @ 语法，输出 `@名字` |
 | 未注册元素 | 子元素文本 |
 
-`assemble`：把根元素的子节点按顺序累积成文本块；块内累积文本超过 `WEIXIN_MAX_TEXT_CHARS` 时在最近的换行处切分（切点早于上限的 60% 则在上限处硬切，且不切开代理对），每块一个 draft；`img` / `file` 部件各自独立成 draft，前后文本各自成块；draft 数超过 `limit.message.parts`（默认 8）时截断并产生降级报告（`实际条数超出平台上限`）。空块丢弃；整条消息没有任何可发送内容时产生一个 draft「[空消息]」。
+`assemble`：把根元素的子节点按顺序累积成文本块；块内累积文本超过 `WEIXIN_MAX_TEXT_CHARS` 时在最近的换行处切分（切点早于上限的 60% 则在上限处硬切，且不切开代理对），每块一个 draft；`img` / `file` 部件各自独立成 draft，前后文本各自成块，块级容器（列表项、引用、标题、表格单元格）内的媒体同样保持部件语义——列表项被媒体断开后，媒体之后的文字属于同一项并用续行缩进；表格被断开后的续块不重复表头后的空行；放不进部件流的行内位置（链接文字、按钮标签、行内标记、下拉选项）以降级报告（`dropped`）说明该媒体未发送，不静默丢弃；draft 数超过 `limit.message.parts`（默认 8）时截断并产生降级报告（`实际条数超出平台上限`）。空块丢弃；整条消息没有任何可发送内容时产生一个 draft「[空消息]」。
 
 `limits`：`{ 'limit.text.chars': 1800, 'limit.message.parts': 8 }`。`check`：按 JS 字符串长度校验单个 draft。8 不高于一次真机观测到的主动消息额度（4.7）：单轮回复的条数预算由文本分段与 `im_send_file` 发出的文件消息共同占用，超出的分段在本轮本地截断并报告，不发给服务端。
 
@@ -532,7 +534,7 @@ bot.stopTyping(target): Promise<void>       // 幂等；失败只记 warn
 
 | 条件 | `PlatformErrorKind` | `code` / 备注 |
 |---|---|---|
-| 业务码 `-14`（任意鉴权请求） | `fatal` | `code: -14`；固定文案「微信登录凭据已失效，请解绑后重新扫码接入。」（设置页原样显示） |
+| 业务码 `-14`（任意鉴权请求；`notifystop` 除外，停止通知的失败只告警） | `fatal` | `code: -14`；固定文案「微信登录凭据已失效，请解绑后重新扫码接入。」（设置页原样显示） |
 | 文本超过 1800（本地校验，分段后不应出现） | `limit` | `published: 'no'` |
 | 出站文件超过 `maxUploadBytes` | `limit` | `published: 'no'` |
 | HTTP 413 或平台消息含「too large / size limit / 超出」 | `limit` | |
@@ -550,16 +552,18 @@ bot.stopTyping(target): Promise<void>       // 幂等；失败只记 warn
 | 文件 | 覆盖 |
 |---|---|
 | `config.test.ts` | 默认值；越界拒绝；`baseUrl` 非法 host / 非 https / 带端口时加载失败；`botId`、`token` 空串拒绝 |
-| `decode.test.ts` | 5.6 表每行至少一例（文本、语音转写、图片、文件、视频、引用、未知类型、空消息、缺 id 丢弃）；goldens 放 `tests/goldens/decode/*.json`，消息放 `tests/fixtures/messages/*.json` |
-| `text-mode.test.ts` | 5.10 表每行一例；长文本分段（换行切、硬切、代理对不拆开、`limit.message.parts` 截断与降级报告）；goldens 放 `tests/goldens/text/*.json` |
+| `decode.test.ts` | 5.6 表每行至少一例（文本、语音转写、图片、文件、视频、引用、未知类型、空消息、缺 id 丢弃）；媒体项渲染内部 URL 并登记资产、媒体序号按媒体项顺序计数、重放解码替换登记；`message_id` 缺失回退 `client_id`；时间戳 id 高位回退与窗口外拒绝；content 永不为空；goldens 放 `tests/goldens/decode/*.json`，消息放 `tests/fixtures/messages/*.json` |
+| `text-mode.test.ts` | 5.10 表每行一例；长文本分段（换行切、硬切、代理对不拆开）；媒体部件独立成 draft 并与文本分段共用 `limit.message.parts` 预算；块级容器内的媒体保持部件语义、行内位置出降级报告；列表 marker 按 `li` 分配（媒体断开列表后序号不跳、空项占号、媒体在项首、`li` 间空白节点不占号、媒体后的文字用续行缩进）；goldens 放 `tests/goldens/text/*.json` |
 | `errors.test.ts` | 5.11 表每行 + 平台原句保留 |
-| `send.test.ts` | 文本 / 图片 / 文件 payload；`contextToken` 取 referrer 与回退；每用户串行；令牌桶（第 21 次排队、超时 `rate-limit`）；gate 回收；`network-error` 重试两次后抛出、`timeout` 不重试；非 direct 聊天拒绝；发送前后输入状态暂停与恢复 |
-| `prepare.test.ts` | 大小校验；三步上传请求序列（`getuploadurl` 体字段、分片密文长度与 `content-length`、`x-encrypted-param`）；上传地址校验拒绝；解密（三种密钥编码）；TTL 过期 404；越界 index 404；下载 host 校验 |
-| `poll-lifecycle.test.ts` | 握手成功；握手可重试错误按延迟重试后成功；`-14` → `fatal` 且不进入循环；重试耗尽 → `retryable`；循环内失败置 `RECONNECT` 并退避、恢复后 `online`；`stop()` 中止在途长轮询并发 `notifystop`；`stop()` 后再 `start()` 不受旧循环干扰且无遗留定时器 |
-| `poll-intake.test.ts` | 批内排序；游标推进时机（完成后推进、未完成不推进）；`seen` 去重；准入外发送者丢弃且不 `receive`；`message_type === 2` 跳过；毒消息达到上限后丢弃并推进；处理中 `stop()` 不推进游标 |
-| `typing.test.ts` | 取票据与刷新节奏（假时钟）；失败后 `retryDelayMs` 内不再请求；`stopTyping` 发 `status: 2`；`disconnect` 清理；毫秒内启停的调用顺序 |
+| `send.test.ts` | 文本 / 图片 / 文件 payload；`contextToken` 取 referrer 与回退；每用户串行；令牌桶（第 21 次排队、超时 `rate-limit`）；gate 回收；`network-error` 重试两次后抛出、`timeout` 不重试；HTTP 200 且回包业务码非 0 在真实发送路径被识别（`-2` → permission、`-14` → fatal）；图片 payload 带 `mid_size`、文件 payload 带 `file_name` 与原始字节数 `len`；媒体最终发送一步不重试、结果不确定的失败报告为 `published: 'unknown'`；非 direct 聊天与畸形态媒体 payload 在触达平台前拒绝；`SendGate` 的排队上限、空闲回收与入队时的等待上限；发送前后输入状态暂停与恢复 |
+| `prepare.test.ts` | 大小校验；三步上传请求序列（`getuploadurl` 体字段、分片密文长度与 `content-length`、`x-encrypted-param`；图片 `media_type: 1`、视频按文件 `3`）；`upload_param` 形态拼地址；上传地址校验拒绝且不触达 CDN；CDN 上传重试（空闲超时与 5xx 在预算内进入下一次尝试、4xx 立即拒绝）；取上传地址被业务码拒绝时按分类抛出；非 direct 目标在取字节前拒绝；解密（三种密钥编码）；内部路由 404 的四种来源（index 非十进制、越界、未知消息、登记过期）；入站体超过 `maxInboundBytes` → 404；下载 host 校验；登记表摊还清扫；带媒体的连接周期保持在线 |
+| `poll-lifecycle.test.ts` | 握手成功；握手可重试错误按延迟重试后成功；`-14` → `fatal` 且不进入循环；重试耗尽 → `retryable`；循环内失败置 `RECONNECT` 并退避、恢复后 `online`；`stop()` 中止在途长轮询并发 `notifystop`；`stop()` 后再 `start()` 不受旧循环干扰且无遗留定时器；循环内状态派发的监听器抛错不终止循环且无未处理拒绝；重启后首个同步携带持久化游标、凭据轮换后带空游标 |
+| `poll-intake.test.ts` | 批内排序；游标推进时机（完成后推进、未完成不推进且按退避重拉）；`seen` 去重；准入外发送者丢弃且不 `receive`；`message_type === 2` 跳过；毒消息达到上限后丢弃并推进；处理中 `stop()` 不推进游标 |
+| `typing.test.ts` | 取票据与刷新节奏（假时钟，带该用户最近的上下文凭证）；取票据失败后 `retryDelayMs` 内不再请求、续期帧被拒即停刷新并进入退避；`stopTyping` 发 `status: 2` 且幂等、被拒只告警；发送前暂停、发送后在用户仍在输入时恢复续期；`stopAll` 停止全部并清定时器；毫秒内启停的帧顺序；禁用时返回 false 且零请求；非 direct 聊天拒绝；`disconnect` 清理；经真实 typing 服务的发送暂停与恢复 |
 | `state.test.ts` | 缺文件、损坏文件、摘要不一致时的空状态启动；`tokenDigest` 变化清游标与上下文；`seenLimit`、`contextLimit` 裁剪；`seq` 单调保护（含超出安全整数的值）；原子写后文件可读 |
 | `conformance.test.ts` | `runConformance` + `renderCorpus` 全绿（入口 `@deepseek-ai/cordis-plugin-im-core/testing`）；不跑流式脚本；skip 清单写死在测试文件并逐条注明原因 |
+
+时序敏感用例一律等待确定性信号（事件已派发、请求已发出、标志位已置位），不使用固定 `sleep` 猜时长：`receive` 事件派发之后适配器还要落盘才发起下一轮同步，不加等待的同步断言能否通过取决于落盘耗时与轮询相位的重叠，在落盘延迟出现尖峰的机器上间歇失败（M1 验收修订）。时序敏感文件在 CPU 与磁盘竞争负载下连跑全过是工单完成定义的一部分；验收人另以模拟慢落盘的对照确认这类断言不依赖落盘速度。
 
 平台中立红线用例住企微适配器包（`yootun/packages/dsh-im-adapter-wecom/tests/platform-neutral.test.ts`，扫描正则加 `weixin`、扫描目录加 `plugins/dsh-im-output-text`）；微信适配器包内不重复放一份，避免两份清单漂移（企微适配器是 bundle 的必改依赖，该用例总会运行）。
 
@@ -688,8 +692,8 @@ UI 规格见第 9 节（demo 截图与场景表）。本节是代码契约。
 |---|---|
 | `client/platform-art.tsx` | `GLYPHS.weixin`：`<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#07C160" d="<dsh-im `WeixinLogoGlyph` 的 path>"/></svg>`；白底托品牌绿，与飞书条目同口径；模块注释里「glyph 来源」的说明同步补微信条目的出处 |
 | `client/locales.ts` | 新词条见下表；`sectionIntro` 改为覆盖三平台；`en` 成对 |
-| `client/routes.ts` | 平台视图增加 `setup?`、`manual?`，机器人行增加 `endpoint?`；setup 读取器与动作按平台的 `setup.route` 取路径（`startImSetup` 现在写死飞书路径，需改为入参带路径前缀）。**wire 词表同步**，漏掉任何一项 `parseImSetup` 对微信快照就返回 `undefined`，整个扫码区块显示「未加载」：`SetupStateView` 与 `SETUP_STATES` 增加 `awaiting_input`，`ACTIVE_SETUP_STATES` 加入它（轮询器据此继续拉取）；`SetupErrorCodeView` 与 `SETUP_ERROR_CODES` 增加 `qr_request_rejected`、`poll_failed`、`invalid_response`、`already_bound`、`verify_code_blocked`、`credentials_incomplete`；本文件内联的 `ImSetupView['attempt']` 增加可选 `label?`、`detail?: 'scanned'`，`parseImSetup` 同步投影这两个字段；`SetupStartInput` 的 `create` 成员增加**可选** `label?: string`（飞书调用点只传 `platform` 与 `mode`，不改）；新增 `submitImSetupCode(route: string, input: { platform: string; code: string }): Promise<boolean>` |
-| `client/status.ts` | `setupStatePresentation` 覆盖 `awaiting_input` 与 `detail: 'scanned'`；`botStatusPresentation` 增加 `platform` 入参，`fatal` 文案按平台取词 |
+| `client/routes.ts` | 平台视图增加 `setup?`、`manual?`，机器人行增加 `endpoint?`；setup 读取器与动作按平台的 `setup.route` 取路径（`startImSetup` 现在写死飞书路径，需改为入参带路径前缀）。**wire 词表同步**，漏掉任何一项 `parseImSetup` 对微信快照就返回 `undefined`，整个扫码区块显示「未加载」：`SetupStateView` 与 `SETUP_STATES` 增加 `awaiting_input`，`ACTIVE_SETUP_STATES` 加入它（轮询器据此继续拉取）；`SetupErrorCodeView` 与 `SETUP_ERROR_CODES` 增加 `qr_request_rejected`、`poll_failed`、`invalid_response`、`already_bound`、`verify_code_blocked`、`credentials_incomplete`；本文件内联的 `ImSetupView['attempt']` 增加可选 `label?`、`detail?: 'scanned'`，`parseImSetup` 同步投影这两个字段；`SetupStartInput` 的 `create` 成员增加**可选** `label?: string`（飞书调用点只传 `platform` 与 `mode`，不改）；新增 `submitImSetupCode(route: string, input: { platform: string; code: string }): Promise<SetupSubmitOutcome>`，结果四态：`ok`（200 且带快照）、`invalid`（400，服务端格式拒绝）、`conflict`（409 或应答不可解析）、`unreachable`（传输失败或其余非 200）；提交按钮只在 `invalid` 时显示格式错误文案，其余失败显示通用失败提示 |
+| `client/status.ts` | `setupStatePresentation` 覆盖 `awaiting_input` 与 `detail: 'scanned'`；`botStatusPresentation` 保持平台无关，`fatal` 的平台词条由 `section.tsx` 的平台词缝（`setupWord(platform, 'stateFatal')`）在渲染层取——`status.ts` 在平台中立扫描范围内，不写平台分支 |
 | `client/section.tsx` | 接入表单（`label: 'required'` 的平台）；扫码面板标题带客户名称、文案按平台取词；`awaiting_input` 时渲染配对码输入；`manual` 为假的平台不渲染手动接入按钮；判定「尝试进行中」的状态集合加入 `awaiting_input`（否则配对码面板不渲染） |
 | `client/index.ts` | 注入 `submitSetupCode` 动作 |
 | `tests/*.test.ts` | 见工单 M3 |
@@ -707,7 +711,6 @@ UI 规格见第 9 节（demo 截图与场景表）。本节是代码契约。
 | `setupLabel` | 客户名称 |
 | `setupLabelPlaceholder` | 例如：星辰传媒 · 张三 |
 | `setupLabelHint` | 用于在机器人列表中区分客户，仅作显示，不会出现在对话里。 |
-| `setupLabelRequired` | 请填写客户名称 |
 | `setupGenerateQr` | 生成二维码 |
 | `setupQrHeading.weixin` | 使用微信扫码接入机器人 |
 | `setupQrHeadingWithLabel` | 使用微信扫码接入机器人（{label}） |
@@ -720,6 +723,7 @@ UI 规格见第 9 节（demo 截图与场景表）。本节是代码契约。
 | `setupVerifyCodePlaceholder` | 输入微信页面显示的配对码 |
 | `setupVerifyCodeHint` | 微信提示需要验证时，请输入手机上显示的配对码。 |
 | `setupVerifyCodeSubmit` | 提交配对码 |
+| `setupVerifyCodeSubmitting` | 正在提交… |
 | `setupVerifyCodeInvalid` | 配对码格式不正确，请重新输入 |
 | `setupError.already_bound` | 该微信账号已接入，无需重复接入；凭据失效请先解绑再重新扫码 |
 | `setupError.verify_code_blocked` | 配对码多次错误，请重新生成二维码 |
@@ -730,7 +734,7 @@ UI 规格见第 9 节（demo 截图与场景表）。本节是代码契约。
 | `setupError.credentials_callback_failed`（复用） | 凭据保存失败，请重新扫码 |
 | `stateFatal.weixin` | 连接失败，请解绑后重新扫码接入 |
 
-客户名称校验（服务端为准，前端同规则预检）：去首尾空白后长度 1–64（按 Unicode 码点计），不含控制字符（U+0000–U+001F、U+007F–U+009F）；不通过 → 400 `invalid_request`，前端就地显示 `setupLabelRequired`。不强制唯一。
+客户名称校验（服务端为准，前端同规则预检）：去首尾空白后长度 1–64（按 Unicode 码点计），不含控制字符（U+0000–U+001F、U+007F–U+009F）；前端预检不通过时「生成二维码」按钮禁用；服务端不通过 → 400 `invalid_request`，前端显示通用失败提示。长度按 Unicode 码点计（`[...label].length`），前后端同一规则。不强制唯一。
 
 ### 7.5 `@yootun/dsh-im-weixin-setup`（新增）
 
@@ -738,6 +742,8 @@ UI 规格见第 9 节（demo 截图与场景表）。本节是代码契约。
 
 ```ts
 Config {
+  /** 快照固定错误文案的语言（设计规格第 10 节的中英成对；与 `dsh-im-output-text` 同口径）。默认 zh。 */
+  locale: 'zh' | 'en'
   /** 二维码有效期兜底（毫秒）。默认 300000。 */
   qrTtlMs: number
   /** 申请二维码、校验接入点的单次请求超时。默认 10000。 */
@@ -776,6 +782,7 @@ qr_ready / polling / awaiting_input：到期定时器先到 → expired；cancel
 - 一次只跑一个尝试；`start` 先中止上一次再开新的，不阻塞。`settled` 守卫：终态之后到达的在途响应不推进状态、不再武装定时器（对照飞书状态机的同名约定）。
 - 申请二维码：`local_token_list` = 本机注册表里微信 bot 的凭据 —— 经 `yootunImBots.list()`（7.3.3）取记录的平台与凭据引用，只保留 `platform === 'weixin'` 的，逐个 `ctx.credentials.resolve`，解析失败的跳过，去重后取最后 10 个。
 - `qrcode_img_content` 经接入点同款校验（https、微信域名）后作为 `qrUrl`；校验不过 → `error(invalid_response)`。
+- 超时保护：申请二维码与状态轮询的超时都由插件自管（私有的 `AbortController` 加定时器，不把超时交给宿主 `http`），覆盖请求与读响应体全过程——响应头已到而响应体不结束时同样在超时处归 `timeout`，读体阶段的调用方中止原样透传，不留下挂起的读体。
 - 轮询：35 秒长轮询。`timeout` 按一次空答复继续；`network-error` 与 HTTP 408 / 429 / 5xx 按 `pollRetryDelaysMs` 退避，连续失败达 `maxPollFailures` → `error(poll_failed)`；HTTP 4xx → 立即 `error(poll_failed)`；未识别的 `status` → `error(invalid_response)`。
 - `scaned_but_redirect`：`redirect_host` 经接入点校验后替换本次尝试的 `baseUrl`（仍要求 https 与微信域名；地址不带 scheme 时补 `https://`；不要求等于默认接入点），状态置 `polling` 且 `detail: 'scanned'`；校验不过 → `error(invalid_response)`。
 - `confirmed`：先清二维码再进 `saving`；`bot_token`、`ilink_bot_id`、`ilink_user_id` 任一缺失 → `error(credentials_incomplete)`，不落盘。`baseurl` 是可选项：缺失时沿用本次尝试的当前接入点（默认接入点，或 `scaned_but_redirect` 切换后的 host）；存在时按接入点校验（不带 scheme 的先补 `https://`），校验不过 → `error(invalid_response)`。
@@ -874,6 +881,7 @@ type WeixinSetupErrorCode =
 | [ui-demo-light.png](assets/im-weixin/ui-demo-light.png) | 浅色主题全页：五个场景 |
 | [ui-demo-dark-setup.png](assets/im-weixin/ui-demo-dark-setup.png) | 深色主题：扫码中 |
 | [ui-demo-dark-list.png](assets/im-weixin/ui-demo-dark-list.png) | 深色主题：已接入列表 |
+| [web-light-1120-empty.png](assets/im-weixin/web-light-1120-empty.png) 等 30 张 `web-<主题>-<宽度>-<场景>.png` | 真实 Web 实例设置页「消息渠道」微信 tab 的截图（2026-12-06）：浅色 / 深色 × 640 / 880 / 1120 × 空态、填客户名称、扫码面板、配对码、连接失败；「在线」态卡片需真实扫码，随真机验收补齐 |
 
 demo 的样式来源是仓库 CSS 源文件的原样内联：`packages/client/ui-theme/src/styles/base.css` 与 `design-platform.css`（主题 token）、`yootun/plugins/dsh-client-ui-im/src/client/im.module.css`（本分区既有样式）、`packages/client/ui-primitives/src/client/{Button,Input,StateDot}.module.css`（官方原子控件）。微信 logo 的 path 取自 dsh-im `plugin-src/client/channel-logos.js` 的 `WeixinLogoGlyph`，填色 `#07C160`（与 dsh-im `.dim-logoWeixin` 的品牌绿一致），在 `platform-art.tsx` 的白底托彩色 glyph 容器内显示。demo 里的二维码是占位图案，真实实现用 `qrcode.react` 的 `QRCodeSVG` 本地渲染，禁止把扫码地址发给第三方二维码服务。交互版 HTML 不入库：分区规则（[yootun/OVERVIEW.md](../../../OVERVIEW.md) 的目录表）规定 `features/assets/` 只放 PNG 与脱敏样本；需要交互预览时，按本段的样式来源与 9.2 的场景表用仓库 CSS 源文件重建。微信图形是腾讯的商标，只用于在平台选择处标识微信，不作产品标识。
 
@@ -882,8 +890,8 @@ demo 的样式来源是仓库 CSS 源文件的原样内联：`packages/client/ui
 | 场景 | 触发 | 界面 | 复用的样式类 |
 |---|---|---|---|
 | ① 空态 | 微信 tab 下没有机器人 | 动作行「扫码接入机器人」+ 空态卡（logo、`noBots`、`platform.weixin.hint`、同款按钮） | `.actions` `.empty` `.emptyTitle` `.emptyHint` `.logo` `.logoLg` |
-| ② 填客户名称 | 点击「扫码接入机器人」 | 内联展开的嵌套组：标题 `setupFormTitle`、字段「客户名称」（`Input`）、`setupLabelHint`、右对齐「取消」「生成二维码」（名称为空时禁用）；表单打开时空态卡不显示 | `.form` `.formLabel` `.field` `.fieldLabel` `.fieldInput` `.hint` `.formButtons` |
-| ③ 扫码中 | 二维码已生成 | 二维码框 + 标题 `setupQrHeadingWithLabel` + 三步 + 倒计时行（`detail: 'scanned'` 时追加「已扫码，等待确认」）+「取消」+「无法扫码？在浏览器打开链接」 | `.qr` `.qrBox` `.qrHeading` `.steps` `.qrRemaining` `.qrLink` |
+| ② 填客户名称 | 点击「扫码接入机器人」 | 内联展开的嵌套组：标题 `setupFormTitle`、字段「客户名称」（`Input`）、`setupLabelHint`、右对齐「取消」「生成二维码」（名称为空时禁用）；表单打开时空态卡与「已接入的机器人」小节标题都不显示 | `.form` `.formLabel` `.field` `.fieldLabel` `.fieldInput` `.hint` `.formButtons` |
+| ③ 扫码中 | 二维码已生成 | 二维码框 + 标题 `setupQrHeadingWithLabel` + 三步 + 倒计时行（`detail: 'scanned'` 时追加「已扫码，等待确认」）+「取消」+「无法扫码？在浏览器打开链接」；扫码面板占位期间空态卡与「已接入的机器人」小节标题都不显示（接入成功后面板收起，列表与标题照常） | `.qr` `.qrBox` `.qrHeading` `.steps` `.qrRemaining` `.qrLink` |
 | ④ 配对码 | 快照 `state === 'awaiting_input'` | 扫码面板右栏在倒计时行下增加字段「配对码」（`Input`，`inputmode="numeric"`）+ `setupVerifyCodeHint` + 「取消」「提交配对码」；提交中禁用，失败就地 `role="alert"` | 同 ③ + `.field` |
 | ⑤ 已接入列表 | 有微信机器人 | 机器人卡：头像、`label`（客户名称）、脱敏主键、状态灯（在线 / 连接中 / 连接失败）、原因行、常用配置（工作区、模型）、「解绑」；无「手动接入」「补权限」 | `.list` `.card` `.cardIdentity` `.cardName` `.cardPrincipal` `.cardState` `.reason` `.config*` `.cardTools` |
 
@@ -956,15 +964,15 @@ demo 的样式来源是仓库 CSS 源文件的原样内联：`packages/client/ui
 
 | 编号 | 事项 | 当前依据 | 核实方法 | 核实前的实现 | 核实后的调整点 |
 |---|---|---|---|---|---|
-| T1 | 配对码（`need_verifycode`）的形态与长度 | dsh-im 只做非空字符串透传 | 真机触发一次配对码流程，记录微信页面显示的形态 | 校验 1–16 位字母数字 | 服务端与前端校验规则 |
+| T1 | 配对码（`need_verifycode`）的形态与长度 | dsh-im 接口层只做非空字符串透传，提交入口校验 4–8 位数字 | 真机触发一次配对码流程，记录微信页面显示的形态 | 校验 1–16 位字母数字 | 服务端与前端校验规则 |
 | T2 | 非绑定用户能否给 bot 发私聊 | 平台机制未核实；dsh-im 默认只允许绑定人 | 用另一个微信号给已接入的 bot 发消息 | 只接纳绑定人与 `allowFrom` | 是否需要更细的白名单 UI |
 | T3 | 文本消息是否渲染 markdown；1800 按字符还是字节 | dsh-im 发纯文本，按 JS `.length` 计 | 发含 `**粗体**`、表格、超长中英文混排的消息各一条 | 纯文本降级；按 UTF-16 长度 | 文本模式的元素规则与 `WEIXIN_MAX_TEXT_CHARS` |
 | T4 | 群聊支持与群消息字段 | dsh-im 微信实现只有私聊 | 官方协议文档 + 真机拉 bot 进群 | 不接群聊（`scope: 'p2p'`） | 目录条目 `rule.scope`、`weixinKeyScheme.chat.group`、decode 的群消息分支 |
 | T5 | 同凭据多客户端并存的行为 | 未核实 | 两个进程用同一 token 启动长轮询，记录错误码与互踢表现 | 不检测 displaced | `errors.ts` 映射 + displaced 退避 |
 | T6 | 二维码：服务端实际有效期；`qrcode_img_content` 是否总返回、是扫码地址还是图片；`confirmed` 是否总返回 `baseurl` | dsh-im 客户端 5 分钟兜底 | 真机观察从申请到 `expired` 的时间；抓包看响应 | 5 分钟兜底；缺字段报 `invalid_response` | `qrTtlMs` 默认值；前端渲染方式（地址 → `QRCodeSVG`；图片 → 直接展示） |
 | T7 | typing：票据有效期、发送频率上限、长轮询期间持续 typing 的表现 | dsh-im 5 秒刷新、失败 60 秒退避 | 真机观察输入态持续时长与被拒情况 | 沿用 dsh-im 节奏 | `typing.keepaliveMs` / `retryDelayMs` 默认值 |
-| T8 | 发送频控：每用户每分钟 / 小时上限；额度规则 | dsh-im 真机记录约 10 条后拒发 | 真机连续发送并记录首次被拒的条数与错误码 | `rate` 默认 20 / 200 | `rate` 默认值与 `errors.ts` 的频控码 |
-| T9 | 媒体：出站大小上限、支持的文件类型、下载参数与入站下载地址的有效期 | dsh-im 未显式限制大小 | 真机发送 1 / 10 / 20 / 50 MB 文件与常见类型；延迟 10 分钟后重试同一下载参数 | `maxUploadBytes` 20 MiB、`maxInboundBytes` 50 MiB、`inboundTtlMs` 10 分钟 | 默认值与类型白名单 |
+| T8 | 发送频控：每用户每分钟 / 小时上限；额度规则 | dsh-im 真机记录约 10 条后拒发 | 真机连续发送并记录首次被拒的条数与错误码 | `rate` 默认 8 / 100 | `rate` 默认值与 `errors.ts` 的频控码 |
+| T9 | 媒体：出站大小上限、支持的文件类型、下载参数与入站下载地址的有效期 | dsh-im 未显式限制大小 | 真机发送 1 / 10 / 20 / 50 MB 文件与常见类型；延迟 10 分钟后重试同一下载参数 | `maxUploadBytes` 20 MiB、`maxInboundBytes` 50 MiB、`inboundTtlMs` 30 分钟 | 默认值与类型白名单 |
 | T10 | `bot_agent` 是否被校验；`X-WECHAT-UIN` 是否必需 | dsh-im 每次请求都带 | 去掉任一头各发一次请求 | 沿用 dsh-im 的值与行为 | `api.ts` 请求头构造 |
 | T11 | 凭据失效后解绑再扫码能否拿到新 token（恢复路径） | dsh-im 文案指引「移除后重新扫码」 | 真机让 token 失效（或在微信侧解除绑定）后重新扫码 | 文案指引「解绑后重新扫码」 | 是否需要「重新接入」入口 |
 | T12 | 已绑定账号再次扫码的行为（`binded_redirect` 还是 `confirmed` + 新 token）；`local_token_list` 是否必需 | dsh-im 两种状态都处理 | 用已绑定的微信号再扫一次 | 两种状态都处理；传已知 token | 状态机与文案 |
@@ -973,10 +981,11 @@ demo 的样式来源是仓库 CSS 源文件的原样内联：`packages/client/ui
 | T15 | `context_token` 的有效期与是否必须 | dsh-im Issue-151：有上下文才能稳定发送 | 真机：不带上下文发送、用过期上下文发送 | 总是带最近一次上下文；持久化 | 是否需要过期清理策略 |
 | T16 | token 轮换后旧游标是否仍有效 | 未核实 | 重新接入后观察首批消息 | token 摘要变化即清游标 | 是否保留游标 |
 | T17 | 游标未推进时服务端是否重放消息 | 未核实（dsh-im 假设推进即消费） | 不推进游标连续拉取两次，对比消息 | 按「会重放」设计，`seen` 去重兜底 | 若不重放，改为「处理前先落盘待处理列表」 |
+| T18 | 二维码状态串是否只有精确的 `need_verifycode`，还是会出现带前缀的变体 | 官方客户端按「包含 `need_verifycode`」匹配（含 `confirmed_but_need_verifycode`）；dsh-im 与本仓状态机的封闭清单都是精确匹配 | 真机触发一次配对码流程，记录 `get_qrcode_status` 返回的 `status` 原值 | 精确匹配；未识别的状态归未知状态 | 状态机的状态清单、协议常量与前端词条 |
 
 ## 13. 协议跟随、内核升级与官方适配器切换
 
-- 协议出处与跟随：腾讯官方开源仓库 `Tencent/openclaw-weixin`（npm `@tencent-weixin/openclaw-weixin`）附带的微信后端 API 协议文档；dsh-im 的 `weixin-api.mjs` 是一份可运行的参考实现。每次上游同步（流程见 [upstream-sync.md](../../upstream-sync.md)）时核对第 4 节六张表与 5.2 的源码常量，差异记入 `upstream-sync.md` 的 IM 附录。官方仓库的核对状态（2026-12-05）：只确认了 `Tencent/openclaw-weixin` 的存在与 MIT 许可，未逐项对照其协议文档；协议字段以 dsh-im 实现为准，M4 时对照官方协议文档核对一次并记录差异。
+- 协议出处与跟随：腾讯官方开源仓库 `Tencent/openclaw-weixin`（npm `@tencent-weixin/openclaw-weixin`）附带的微信后端 API 协议文档；dsh-im 的 `weixin-api.mjs` 是一份可运行的参考实现。每次上游同步（流程见 [upstream-sync.md](../../upstream-sync.md)）时核对第 4 节六张表与 5.2 的源码常量，差异记入 `upstream-sync.md` 的 IM 附录。官方仓库的核对状态（2026-12-06）：已对照其协议文档与设计规格第 4 节一次，12 项差异与验收裁决记入 `upstream-sync.md` 的 IM 附录 B.4；协议字段仍以 dsh-im 实现与真机记录为准。
 - 升级核对点：`channel_version`、客户端版本编码、`bot_type`、端点名、请求头名、`item_list` 的 `type` 取值、错误码。任一变化先在假平台的 fixtures 里落一份新样本，再改实现与 goldens。
 - IM 宿主升级：业务插件只经 `dsh-im-kit` 门面消费 `ctx.im`；能力缺失时明确降级（现状不变）。本特性依赖的宿主面：`im/message`、`im/activity`、`ctx.im.sessions.ensure / get`、`ImOutputRenderer`。
 - 官方微信适配器出现时的切换：目录条目 `weixin` 换 `impl` 与 `config` 映射，`rule` / `setup` / `manual` 按官方能力重填；bot id 方案若不同，用 `remapChatKeys` 从 `weixinKeyScheme` 迁移（演练方式见飞书 + 企微设计规格第 11 节）。

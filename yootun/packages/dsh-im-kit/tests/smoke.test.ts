@@ -168,14 +168,18 @@ test('the status wire types expose the revision, workspaceDir and composition-ov
     schemaVersion: 1,
     revision: 3,
     workspaceDir: '/home/u/.dsh/yootun/im/workspace',
-    platforms: [{ id: 'p', fields: [{ key: 'appId', secret: false }] }],
-    bots: [{ id: 'b', platform: 'p', label: 'L', principal: 'a', enabled: true, state: 'online', composition: overrides }],
+    platforms: [{ id: 'p', fields: [{ key: 'appId', secret: false }], manual: true, setup: { route: '/setup', modes: ['create'], label: 'optional' } }],
+    bots: [{ id: 'b', platform: 'p', label: 'L', principal: 'a', enabled: true, state: 'online', composition: overrides, endpoint: 'https://im.example.com/' }],
   }
   assert.equal(response.bots[0]?.composition?.model, 'gpt-x')
   assert.equal(response.revision, 3)
+  assert.equal(response.platforms[0]?.manual, true)
+  assert.equal(response.bots[0]?.endpoint, 'https://im.example.com/')
   // 可选字段缺席的旧形态同样合法（schemaVersion 不变，读者不猜）。
-  const legacy: ImKit.ImStatusResponse = { schemaVersion: 1, platforms: [], bots: [{ id: 'b', platform: 'p', label: 'L', principal: 'a', enabled: true, state: 'offline' }] }
+  const legacy: ImKit.ImStatusResponse = { schemaVersion: 1, platforms: [{ id: 'p', fields: [], manual: false }], bots: [{ id: 'b', platform: 'p', label: 'L', principal: 'a', enabled: true, state: 'offline' }] }
   assert.equal(legacy.revision, undefined)
   assert.equal(legacy.workspaceDir, undefined)
   assert.equal(legacy.bots[0]?.composition, undefined)
+  assert.equal(legacy.bots[0]?.endpoint, undefined)
+  assert.equal(legacy.platforms[0]?.setup, undefined)
 })

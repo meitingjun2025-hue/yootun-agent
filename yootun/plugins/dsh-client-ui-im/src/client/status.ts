@@ -6,7 +6,7 @@
  * @module
  */
 import type { StateDotState } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { ACTIVE_SETUP_STATES, fetchImSetup, fetchImStatus, type ImBotStateView, type ImSetupView, type ImStatusView } from './routes.ts'
+import { ACTIVE_SETUP_STATES, fetchImSetup, fetchImStatus, IM_SETUP_ROUTE_PATH, type ImBotStateView, type ImSetupView, type ImStatusView } from './routes.ts'
 import type { ImLocaleKey } from './locales.ts'
 
 /** 轮询器的 useSyncExternalStore 快照（引用稳定）。 */
@@ -159,7 +159,10 @@ export interface BotStatusPresentation {
 
 /**
  * Project one bot row onto its dot and copy. A disabled bot reads idle with
- * the disabled copy regardless of its stale connection state.
+ * the disabled copy regardless of its stale connection state. A fatal state
+ * reads the generic `stateFatal` key; the caller takes the platform's own
+ * `stateFatal.<platform>` entry when the dictionary carries one (the
+ * platform-word seam renders it).
  * @param bot - the bot row of a status view.
  * @returns the presentation.
  */
@@ -184,7 +187,7 @@ export interface ImSetupSnapshot {
 
 /** setup 轮询器的依赖注入面。 */
 export interface ImSetupPollerDeps {
-  /** 拉取一次快照；返回 undefined 表示路由缺失或拉取失败。 */
+  /** 拉取一次快照；默认读飞书 setup 路由（平台专属路由由注入面传入）。 */
   fetch?: (signal: AbortSignal) => Promise<ImSetupView | undefined>
   /** 页面可见性（隐藏即停）。 */
   visibility: ImStatusVisibility
@@ -221,7 +224,7 @@ export const IM_SETUP_POLL_INTERVAL_MS = 1_000
  * @returns the poller.
  */
 export function createImSetupPoller(deps: ImSetupPollerDeps): ImSetupPoller {
-  const fetch = deps.fetch ?? fetchImSetup
+  const fetch = deps.fetch ?? ((signal: AbortSignal) => fetchImSetup(signal, IM_SETUP_ROUTE_PATH))
   const every = deps.every ?? intervalEvery
   const intervalMs = deps.intervalMs ?? IM_SETUP_POLL_INTERVAL_MS
   let snapshot: ImSetupSnapshot = { ready: false, view: undefined }
@@ -317,6 +320,7 @@ export function setupStatePresentation(attempt: NonNullable<ImSetupView['attempt
     case 'starting': return 'setupStateStarting'
     case 'qr_ready': return 'setupStateQrReady'
     case 'polling': return 'setupStatePolling'
+    case 'awaiting_input': return 'setupStateAwaitingInput'
     case 'saving': return 'setupStateSaving'
     case 'succeeded': return 'setupStateSucceeded'
     case 'expired': return 'setupStateExpired'

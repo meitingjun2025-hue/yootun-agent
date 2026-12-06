@@ -1,0 +1,20 @@
+{
+  "message_id": "msg_bad_key",
+  "from_user_id": "user_u1",
+  "message_type": 1,
+  "item_list": [
+    {
+      "type": 2,
+      "image_item": {
+        "media": {
+          "encrypt_query_param": "q"
+        },
+        "aeskey": "zz-not-hex",
+        "mid_size": 2048
+      }
+    }
+  ],
+  "context_token": "ctx-bad-key",
+  "create_time_ms": 1765000000007,
+  "seq": "107"
+}

@@ -1,0 +1,24 @@
+{
+  "sessions": 1,
+  "id": "msg_quote_1",
+  "chat": {
+    "id": "user:user_u1",
+    "type": "direct"
+  },
+  "sender": {
+    "id": "user_u1"
+  },
+  "content": "{\"type\":\"message\",\"attrs\":{},\"children\":[{\"type\":\"text\",\"attrs\":{\"content\":\"就按这个来\"},\"children\":[]}]}",
+  "quote": {
+    "id": "msg_orig_1",
+    "content": "{\"type\":\"message\",\"attrs\":{},\"children\":[{\"type\":\"text\",\"attrs\":{\"content\":\"方案 A：先发预览\"},\"children\":[]}]}"
+  },
+  "time": 1765000000002,
+  "referrer": {
+    "v": 1,
+    "kind": "message",
+    "messageId": "msg_quote_1",
+    "userId": "user_u1",
+    "contextToken": "ctx-quote"
+  }
+}

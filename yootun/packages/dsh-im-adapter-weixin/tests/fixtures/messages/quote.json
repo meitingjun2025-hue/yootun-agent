@@ -1,0 +1,18 @@
+{
+  "message_id": "msg_quote_1",
+  "from_user_id": "user_u1",
+  "message_type": 1,
+  "item_list": [
+    {
+      "type": 1,
+      "text_item": { "text": "就按这个来" },
+      "ref_msg": {
+        "title": "引用的消息",
+        "message_item": { "msg_id": "msg_orig_1", "text_item": { "text": "方案 A：先发预览" } }
+      }
+    }
+  ],
+  "context_token": "ctx-quote",
+  "create_time_ms": 1765000000002,
+  "seq": "102"
+}

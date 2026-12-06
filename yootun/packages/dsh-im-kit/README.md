@@ -1,5 +1,5 @@
 ---
-description: "The shared facade of the yootun IM business plugins: capability probe, coded errors, thin forwarding into the mounted IM host, the wecom chat key scheme, im_sessions key migration, and the working-reaction emoji table."
+description: "The shared facade of the yootun IM business plugins: capability probe, coded errors, thin forwarding into the mounted IM host, the WeCom and WeChat chat key schemes, im_sessions key migration, the status wire types and the working-reaction emoji table."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-im-kit` is the only way yootun IM business plugins consume the mounted `@deepseek-ai/dsh-im` host. `probeIm` answers, without throwing, which host abilities are present; `ImCompatError` and `RemapError` carry stable codes the callers route on; `imKit` forwards six operations (ensure conversation, deliver, send, stream, message listener, output renderer) into the host without reshaping arguments or swallowing errors; `wecomKeyScheme` builds and parses the `wecom:<botId>|group:<chatid>` / `user:<userid>` chat keys; `remapChatKeys` rewrites stored `bindings[].chat` and matching meta strings when a deployment switches chat key schemes; `IM_DISPLACED_ERROR_CODE` and `isDisplacedError` are the structured take-over marker adapters leave on `bot.error` and hosts project into the displaced state (a private host–adapter convention, not a platform error code); `WORKING_REACTIONS` / `reactionsOf` name each platform's working-reaction emoji keys and `messageIdOf` recovers the platform message id inside a key. Adapters and platform details stay out of this library (platform identity conventions excepted).
+`dsh-im-kit` is the only way yootun IM business plugins consume the mounted `@deepseek-ai/dsh-im` host. `probeIm` answers, without throwing, which host abilities are present; `ImCompatError` and `RemapError` carry stable codes the callers route on; `imKit` forwards six operations (ensure conversation, deliver, send, stream, message listener, output renderer) into the host without reshaping arguments or swallowing errors; `wecomKeyScheme` builds and parses the `wecom:<botId>|group:<chatid>` / `user:<userid>` chat keys and `weixinKeyScheme` the WeChat pair (`weixin:<ilink_botId>|user:<ilink_user_id>`; the platform has no group chats this release, so its `chat.group` constructor throws while `parseChat` still classifies a `group:` prefix for migration); `remapChatKeys` rewrites stored `bindings[].chat` and matching meta strings when a deployment switches chat key schemes; `IM_DISPLACED_ERROR_CODE` and `isDisplacedError` are the structured take-over marker adapters leave on `bot.error` and hosts project into the displaced state (a private host–adapter convention, not a platform error code); `WORKING_REACTIONS` / `reactionsOf` name each platform's working-reaction emoji keys and `messageIdOf` recovers the platform message id inside a key. The status wire types (`ImStatusResponse` and friends) are declared here too, including the catalog projection's `setup?` (the `ImPlatformSetup` shape: route, modes, label requirement) and `manual` fields and the per-bot `endpoint?`. Adapters and platform details stay out of this library (platform identity conventions excepted).
 
 ## Working reactions
 
@@ -32,4 +32,4 @@ pnpm --filter @yootun/dsh-im-kit test
 
 ## Work order
 
-Tracked by the [Feishu + WeCom integration work orders](../../docs/1130/features/im-feishu-wecom-work-orders.md).
+Tracked by the [Feishu + WeCom integration work orders](../../docs/1130/features/im-feishu-wecom-work-orders.md); the WeChat additions (`weixinKeyScheme`, the status wire types `setup?` / `manual` / `endpoint?`) landed with M0 of the [WeChat ClawBot work orders](../../docs/1205/features/im-weixin-work-orders.md).

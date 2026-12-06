@@ -50,6 +50,14 @@ export interface RouterComposition {
   restrict?: { readonly allow?: readonly string[]; readonly deny?: readonly string[] }
 }
 
+/**
+ * Rule-level approval policy: the value pinned onto the hosted sessions this rule creates, overriding the global
+ * `approval` config. `'inherit'`（schema 缺省值）keeps the global config; `'ask'` / `'never'` pin their own value.
+ * The default must stay `'inherit'` and not `'never'`: schemastery fills the configured default into every rule, so
+ * only an explicit member distinguishes "not declared" from "pinned `never`".
+ */
+export type RouterRuleApproval = 'inherit' | 'ask' | 'never'
+
 /** One ordered routing rule: the first match routes, the rest see nothing. */
 export interface RouterRule {
   /** Stable rule id; duplicate ids are rejected at load. */
@@ -79,6 +87,8 @@ export interface RouterRule {
   composition: RouterComposition
   /** Output renderer id of the session. */
   output: string
+  /** Approval policy pinned onto the sessions this rule creates; `'inherit'`（缺省）keeps the global config. */
+  approval?: RouterRuleApproval
   /** Delivery mode into the session. */
   delivery: RouterDelivery
   /** Conversation session per chat, or a one-shot session per message. */
@@ -133,6 +143,7 @@ export const Config = z.object({
       cwd: z.string().required().description('托管会话的绝对工作目录。'),
     }).description('托管会话组合。'),
     output: z.string().default('yootun-card').description('会话输出渲染器 id。'),
+    approval: z.union(['inherit', 'ask', 'never'] as const).default('inherit').description('本规则创建的托管会话钉定的审批策略：inherit 沿用全局 approval 配置（缺省）；ask / never 覆盖全局值。缺省值必须是 inherit——schemastery 会把缺省填成具体值，路由要区分「未声明」与「显式 never」。'),
     delivery: z.union(['steer', 'followup', 'inject'] as const).default('steer').description('消息进入会话的方式。'),
     sessionKey: z.union(['conversation', 'oneshot'] as const).default('conversation').description('会话键：每聊天一个会话，或每消息一次性会话。'),
   })).default([]).description('有序路由规则；第一条命中即路由。'),
@@ -266,6 +277,30 @@ async function route(ctx: Context, rule: RouterRule, event: ImMessageEvent, loca
 }
 
 /**
+ * The approval policy one hosted session pins: the rule that created it wins
+ * over the global config when that rule explicitly pins a value. The rule is
+ * looked up by the `meta.ruleId` the router wrote onto the session record,
+ * within the same rule set the message routing reads (the provider's rules
+ * first, the static rules after). A rule that is gone (a stale record of a
+ * deleted rule), a missing `meta.ruleId`, and the `'inherit'` (or absent)
+ * member all keep the global config value.
+ * @param ctx - host plugin context.
+ * @param config - the router configuration (global approval and static rules).
+ * @param meta - the hosted session record's owner data.
+ * @returns the effective approval policy.
+ */
+function effectiveApprovalOf(ctx: Context, config: Config, meta: Record<string, unknown> | undefined): ApprovalPolicy {
+  const ruleId = meta?.ruleId
+  if (typeof ruleId === 'string') {
+    const provider = ctx.get('yootunImRules')
+    const rules = provider === undefined ? config.rules : [...provider.list(), ...config.rules]
+    const rule = rules.find(candidate => candidate.id === ruleId)
+    if (rule?.approval !== undefined && rule.approval !== 'inherit') return rule.approval
+  }
+  return config.approval
+}
+
+/**
  * Register the `im/message` routing listener. A matched message is delivered into its rule's hosted
  * session. An unmatched message settles per `fallback`: `ignore` short-circuits as
  * `{ kind: 'ignored', reason: 'yootun-im-router: no rule matched' }` — neither the host's default
@@ -276,15 +311,17 @@ async function route(ctx: Context, rule: RouterRule, event: ImMessageEvent, loca
  * rules come first, the static `rules` follow, so a registry change reaches the next message
  * without a reload; with the provider absent only the static rules apply.
  *
- * Every hosted session of the im host is also pinned to the configured approval policy on
- * `agent/created` (create and resume alike): an IM chat has no approval answerer, so under
+ * Every hosted session of the im host is also pinned to an approval policy on
+ * `agent/created` (create and resume alike): the creating rule's `approval`
+ * member when it explicitly pins one (`ask` / `never`), the global `approval`
+ * config otherwise. An IM chat has no approval answerer, so under
  * `ask` a tool call that needs approval parks its turn on the placeholder card until `/stop`
  * or restart, while `never` (the default) rejects such calls deterministically. The listener
  * runs after the official `permission-presets` initial pin — that one registers with
  * `{ prepend: true }` on the same event — so this override is the last `approval/policy`
- * event and therefore the effective one. The configured value is pinned on create and resume
- * alike, so a session whose log still carries an earlier deployment's `never` regains `ask`
- * once the approval bridge is mounted. Agents outside this host's hosted sessions and hosts
+ * event and therefore the effective one. The policy is pinned on create and resume
+ * alike, so a session whose log still carries an earlier deployment's value regains the
+ * current one once the rules change. Agents outside this host's hosted sessions and hosts
  * without an approval service are zero-action.
  * @param ctx - host plugin context.
  * @param config - loader-provided config.
@@ -296,11 +333,14 @@ export function apply(ctx: Context, config: Config): void {
     // 测试装配没有审批缝——零动作）。
     const approval: ApprovalService | undefined = ctx.get('approval')
     if (approval === undefined) return
-    if (ctx.im.sessions.get(agent.id) === undefined) return
-    // 创建与恢复都钉配置值：会话日志里陈旧的策略（如早期部署写入的 never）在
-    // resume 时被覆盖，当前策略已等于配置值时不追加事件。
-    if (approval.overrideOf(agent.session) === config.approval) return
-    setApprovalPolicy(agent.session, config.approval)
+    const record = ctx.im.sessions.get(agent.id)
+    if (record === undefined) return
+    // 创建与恢复都钉：规则显式声明的策略优先，否则全局配置值；会话日志里陈旧
+    // 的策略（如早期部署写入的 never）在 resume 时被覆盖，当前策略已等于生效
+    // 值时不追加事件。
+    const effective = effectiveApprovalOf(ctx, config, record.meta)
+    if (approval.overrideOf(agent.session) === effective) return
+    setApprovalPolicy(agent.session, effective)
     return undefined
   })
   imKit.onMessage(ctx, async (event, next) => {

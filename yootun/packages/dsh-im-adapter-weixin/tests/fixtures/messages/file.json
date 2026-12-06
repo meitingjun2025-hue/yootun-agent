@@ -1,0 +1,21 @@
+{
+  "message_id": "msg_file_1",
+  "from_user_id": "user_u1",
+  "message_type": 1,
+  "item_list": [
+    {
+      "type": 4,
+      "file_item": {
+        "file_name": "report.pdf",
+        "len": "1024",
+        "media": {
+          "encrypt_query_param": "q-file",
+          "aes_key": "MDEyMzQ1Njc4OWFiY2RlZg=="
+        }
+      }
+    }
+  ],
+  "context_token": "ctx-file",
+  "create_time_ms": 1765000000005,
+  "seq": "105"
+}

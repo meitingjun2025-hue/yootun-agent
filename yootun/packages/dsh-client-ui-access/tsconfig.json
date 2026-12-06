@@ -19,6 +19,9 @@
       "path": "../../../packages/api/remotes/tsconfig.client.json"
     },
     {
+      "path": "../../../packages/boot/config-editor"
+    },
+    {
       "path": "../../../packages/client/locale/tsconfig.client.json"
     },
     {

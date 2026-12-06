@@ -158,3 +158,24 @@ test('compositionOf follows the DSH default model only for records without a mod
   // 服务缺席（defaultModel undefined）：全部回落部署 Config。
   assert.deepEqual(compositionOf(record(), defaults), { agentPreset: 'standard', provider: 'config-provider', model: 'config-model', cwd: '/w' })
 })
+
+test('the optional endpoint and ownerId fields parse with bounds and a violation corrupts the file', () => {
+  const base = {
+    id: 'b1', platform: 'weixin', botId: 'p1', secretRef: 'YOOTUN_IM_SECRET_WEIXIN_000000000000',
+    label: 'L', enabled: true, createdAt: '2026-12-05T00:00:00.000Z',
+  }
+  const parseOne = (record: Record<string, unknown>): unknown => parseRegistry(JSON.stringify({ schemaVersion: 1, bots: [record] })).bots[0]
+  // 旧文件兼容：两个字段缺席时保持 undefined（REGISTRY_VERSION 保持 1）。
+  const legacy = parseOne(base) as { endpoint?: string; ownerId?: string }
+  assert.equal(legacy.endpoint, undefined)
+  assert.equal(legacy.ownerId, undefined)
+  // 合法值原样读回。
+  const full = parseOne({ ...base, endpoint: 'https://ilinkai.weixin.qq.com/', ownerId: 'user_u1' }) as { endpoint: string; ownerId: string }
+  assert.equal(full.endpoint, 'https://ilinkai.weixin.qq.com/')
+  assert.equal(full.ownerId, 'user_u1')
+  // 违约（空串、非字符串、超长）→ 整个文件按损坏处理（加载失败，fails loud）。
+  assert.throws(() => parseOne({ ...base, endpoint: '' }), /malformed endpoint/u)
+  assert.throws(() => parseOne({ ...base, ownerId: 42 }), /malformed ownerId/u)
+  assert.throws(() => parseOne({ ...base, endpoint: 'x'.repeat(2049) }), /endpoint beyond 2048/u)
+  assert.throws(() => parseOne({ ...base, ownerId: 'x'.repeat(257) }), /ownerId beyond 256/u)
+})

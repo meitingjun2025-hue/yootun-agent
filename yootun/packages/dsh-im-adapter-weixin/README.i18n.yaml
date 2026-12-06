@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write yootun/packages/dsh-im-adapter-weixin/README.md
+/:
+  en: b368fc42731fc622
+  zh: 129d013376e53813
+/yootun-cordis-plugin-im-adapter-weixin:
+  en: 0d01fa49a9938758
+  zh: 5df8acf4f5d10c98
+/yootun-cordis-plugin-im-adapter-weixin/summary:
+  en: 9edb591ecb399732
+  zh: 0787e785269acc1e
+/yootun-cordis-plugin-im-adapter-weixin/responsibilities:
+  en: ad9bb156d7f4d09c
+  zh: f5c47296930371ae
+/yootun-cordis-plugin-im-adapter-weixin/media:
+  en: 1704a2af804e1c1c
+  zh: 9e38567727fa7c84
+/yootun-cordis-plugin-im-adapter-weixin/input-status:
+  en: 6eed1e55c08dfacd
+  zh: 609e30877ac57617
+/yootun-cordis-plugin-im-adapter-weixin/scale:
+  en: bd35fedee5da0735
+  zh: 0d41e9f51351b179
+/yootun-cordis-plugin-im-adapter-weixin/configuration:
+  en: 504d77061d382c1d
+  zh: f32ac014ff747943
+/yootun-cordis-plugin-im-adapter-weixin/status-and-failures:
+  en: 207339c79f3ccd57
+  zh: 5483c80a966f9d8c
+/yootun-cordis-plugin-im-adapter-weixin/protocol-basis:
+  en: 97875e5ee41ddea6
+  zh: d572939ef318df20
+/yootun-cordis-plugin-im-adapter-weixin/commands:
+  en: a4c07d2e0574f461
+  zh: 36b13e0db1062b93
+/yootun-cordis-plugin-im-adapter-weixin/work-order:
+  en: 836fd317571a26fe
+  zh: a95df1d8ecc8bdf0

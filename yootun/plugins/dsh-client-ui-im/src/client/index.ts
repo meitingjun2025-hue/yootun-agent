@@ -1,12 +1,13 @@
 /**
  * `@yootun/dsh-client-ui-im` 浏览器半：设置页「消息渠道」分区。机器人列表与
- * 状态灯（5 秒可见性驱动轮询同源状态路由）、扫码接入区块（1 秒轮询同源 setup
- * 路由，attempt 终态即停）——两组轮询器随分区挂载创建、卸载释放（挂载即拉取；
- * 解绑 / 绑定成功与扫码 succeeded 时主动刷新）、按平台的接入动作与机器人设置
- * 卡（常用配置：工作区 / 模型覆写经 upsert 保存）、数据驱动的手动绑定表单
- * （字段来自 `platforms` 投影，secret 字段密码框，提交前经 verify 校验）、解
- * 绑；固定文案走类型化词典与 `t`，平台相关词按平台 id 从词典推导（design
- * spec 7.4）。
+ * 状态灯（5 秒可见性驱动轮询同源状态路由）、扫码接入区块（1 秒轮询按平台的
+ * setup 路由，attempt 终态即停；要求接入名的平台先展开接入表单填客户名称、
+ * `awaiting_input` 渲染配对码输入）——两组轮询器随分区挂载创建、卸载释放，
+ * setup 轮询器随平台 tab 切换重建（挂载即拉取；解绑 / 绑定成功与扫码
+ * succeeded 时主动刷新）、按平台的接入动作与机器人设置卡（常用配置：工作区 /
+ * 模型覆写经 upsert 保存）、数据驱动的手动绑定表单（字段来自 `platforms`
+ * 投影，secret 字段密码框，提交前经 verify 校验）、解绑；固定文案走类型化词
+ * 典与 `t`，平台相关词按平台 id 从词典推导（design spec 7.4）。
  * @module @yootun/dsh-client-ui-im/client
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
@@ -20,8 +21,8 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import { ImSection, type ModelCatalogFace } from './section.tsx'
 import {
-  bindBot, cancelImSetup, saveBotConfig, startImSetup, unbindBot, verifyBinding,
-  type BindingInput, type BotConfigInput, type SetupStartInput, type VerifyAnswerView,
+  bindBot, cancelImSetup, fetchImSetup, saveBotConfig, startImSetup, submitImSetupCode, unbindBot, verifyBinding,
+  type BindingInput, type BotConfigInput, type SetupStartInput, type SetupSubmitOutcome, type VerifyAnswerView,
 } from './routes.ts'
 import { createImSetupPoller, createImStatusPoller, documentVisibility } from './status.ts'
 import { NS, en, zh } from './locales.ts'
@@ -55,6 +56,12 @@ export function apply(ctx: ClientContext): void {
   }
   const manualTitle = (id: string): string => platformWord(id, 'manualTitle')
   const manualButton = (id: string): string => platformWord(id, 'manualButton')
+  // 平台专属词条按 `prefix.<id>` 推导（扫码标题、三步指引、fatal 原因行）；
+  // 词典未收录该平台时回落通用词条（同上判别）。
+  const setupWord = (id: string, prefix: 'setupQrHeading' | 'setupStep1' | 'setupStep2' | 'setupStep3' | 'stateFatal'): string => {
+    const specific = raw(`${prefix}.${id}`)
+    return specific === `${prefix}.${id}` ? raw(prefix) : specific
+  }
   // 绑定表单的主键字段标签按 `field.<key>` 词条取词；目录外键回落原始键。
   const fieldLabel = (key: string): string => raw(`field.${key}`)
   // Host 原生目录选择器：uiWorkspace 可能晚于本插件就绪，apply 期读一次会永远拿到
@@ -88,15 +95,21 @@ export function apply(ctx: ClientContext): void {
         platformHint,
         manualTitle,
         manualButton,
+        setupWord,
         fieldLabel,
         // 轮询器由区块组件在挂载时经工厂创建、卸载时释放：注册期共享实例会在
         // 区块关闭后被 dispose，再次打开设置页将永不再拉取（真机列表不刷新根因）。
+        // setup 轮询器按平台路由创建（平台的 setup.route 前缀），fetch 绑定该路由。
         createStatus: () => createImStatusPoller({ visibility: documentVisibility() }),
-        createSetup: () => createImSetupPoller({ visibility: documentVisibility() }),
+        createSetup: (route: string) => createImSetupPoller({
+          visibility: documentVisibility(),
+          fetch: (signal: AbortSignal) => fetchImSetup(signal, route),
+        }),
         bind: async (input: BindingInput): Promise<boolean> => await bindBot(input).catch(() => false),
         unbind: async (id: string): Promise<boolean> => await unbindBot(id).catch(() => false),
-        startSetup: async (input: SetupStartInput): Promise<boolean> => await startImSetup(input).catch(() => false),
-        cancelSetup: async (): Promise<boolean> => await cancelImSetup().catch(() => false),
+        startSetup: async (route: string, input: SetupStartInput): Promise<boolean> => await startImSetup(route, input).catch(() => false),
+        cancelSetup: async (route: string): Promise<boolean> => await cancelImSetup(route).catch(() => false),
+        submitSetupCode: async (route: string, input: { platform: string; code: string }): Promise<SetupSubmitOutcome> => await submitImSetupCode(route, input).catch(() => 'unreachable'),
         verify: async (input): Promise<VerifyAnswerView> => await verifyBinding(input),
         // 常用配置（工作区 / 模型）：保存走 upsert 更新（不需 secret）；目录
         // 选择器服务缺席为 undefined。

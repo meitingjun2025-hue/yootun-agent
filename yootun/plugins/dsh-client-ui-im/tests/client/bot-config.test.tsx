@@ -13,7 +13,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { ImSection, type ImSectionProps } from '../../src/client/section.tsx'
 import type { ImSetupPoller, ImStatusPoller } from '../../src/client/status.ts'
-import type { ImSetupView, ImStatusView } from '../../src/client/routes.ts'
+import type { ImSetupView, ImStatusView, SetupSubmitOutcome } from '../../src/client/routes.ts'
 import type { ImLocaleKey } from '../../src/client/locales.ts'
 
 /** 只服务于渲染断言的词典替身：键名原样返回。 */
@@ -24,7 +24,7 @@ function translate(key: ImLocaleKey | (string & {})): string {
 const STATUS_VIEW: ImStatusView = {
   schemaVersion: 1,
   workspaceDir: '/home/u/.dsh/yootun/im/workspace',
-  platforms: [{ id: 'lark', fields: [{ key: 'appId', secret: false }, { key: 'secret', secret: true }] }],
+  platforms: [{ id: 'lark', fields: [{ key: 'appId', secret: false }, { key: 'secret', secret: true }], manual: true }],
   bots: [
     {
       id: 'bot-1',
@@ -96,13 +96,15 @@ function sectionProps(overrides: Partial<ImSectionProps> = {}): ImSectionProps {
     platformHint: () => '',
     manualTitle: id => `manualTitle:${id}`,
     manualButton: id => `manualButton:${id}`,
+    setupWord: (id, prefix) => `${prefix}:${id}`,
     fieldLabel: key => `label:${key}`,
     createStatus: () => pollerOf(STATUS_VIEW),
-    createSetup: () => setupPollerOf(SETUP_VIEW),
+    createSetup: (_route: string) => setupPollerOf(SETUP_VIEW),
     bind: vi.fn(async () => true),
     unbind: vi.fn(async () => true),
     startSetup: vi.fn(async () => true),
     cancelSetup: vi.fn(async () => true),
+    submitSetupCode: vi.fn(async (): Promise<SetupSubmitOutcome> => 'ok'),
     verify: vi.fn(async () => ({ valid: true })),
     saveConfig: vi.fn(async () => true),
     modelCatalog: vi.fn(async () => CATALOG),
@@ -361,7 +363,7 @@ describe('模型选择与保存', () => {
   it('无 principal 字段投影的平台不渲染常用配置块', async () => {
     const view: ImStatusView = {
       schemaVersion: 1,
-      platforms: [{ id: 'mystery', fields: [] }],
+      platforms: [{ id: 'mystery', fields: [], manual: true }],
       bots: [{ id: 'bot-x', platform: 'mystery', label: 'Mystery', principal: 'm-1', enabled: true, state: 'online' }],
     }
     act(() => { root.render(<ImSection {...sectionProps({ createStatus: () => pollerOf(view) })} />) })

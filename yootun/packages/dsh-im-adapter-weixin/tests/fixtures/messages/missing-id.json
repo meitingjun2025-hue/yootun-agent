@@ -1,0 +1,10 @@
+{
+  "from_user_id": "user_u1",
+  "message_type": 1,
+  "item_list": [
+    { "type": 1, "text_item": { "text": "没有 id 的消息" } }
+  ],
+  "context_token": "ctx-missing-id",
+  "create_time_ms": 1765000000010,
+  "seq": "111"
+}
