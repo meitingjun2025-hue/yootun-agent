@@ -23,6 +23,9 @@
         apiKeyEnv: MODELS_API_KEY
         api: openai-responses
         baseURL: https://ixicai.cn/api/v1
+        # 自定义网关路由不继承内置目录，未声明 input 的模型缺省只收文本（带图片的
+        # 请求会被模型层拒绝）；网关上的模型都支持图片输入，在提供方上声明一次。
+        defaultInput: [text, image]
         models:
           - { id: minimax-m2 }
           - { id: minimax-m2.1-highspeed }
