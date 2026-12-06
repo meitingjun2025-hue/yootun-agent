@@ -12,6 +12,9 @@ import { Context } from '@deepseek-ai/cordis'
 import { VALIDATION_VERSION } from '@yootun/dsh-client-ui-access/src/access-constants.ts'
 import WorkbenchMcp, { WorkbenchMcpError, classifyTransportError, serverErrorCodeOf, CALLER_DOMAINS, CATALOG_TOOL_NAMES, domainOf, isAllowedFor, WORKBENCH_TOOL_PREFIX, type WorkbenchCaller, type WorkbenchDomain } from '../src/index.ts'
 import { ACCESS_CREDENTIAL_REF } from '../src/constants.ts'
+import { describeTransportError } from '../src/errors.ts'
+import { listToolNames, refreshToolNames } from '../src/client.ts'
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { startWorkbenchFixture, type WorkbenchFixture } from './fixture-workbench-server.ts'
 
 const ACTIVATED_SNAPSHOT = { setupComplete: true, validationVersion: Number(VALIDATION_VERSION) }
@@ -766,4 +769,234 @@ test('K11：刷新在途时卸载 / 凭证更新，本次调用作废', async ()
     const growth = fixture.authorization.length - requestsBefore
     assert.ok(growth >= 2, `失效后重连应重新握手（实际新增 ${String(growth)} 个请求）`)
   }
+})
+
+test('错误分类：SDK 结果校验失败 → workbench_protocol_error；诊断文本只含错误码与白名单 issue 路径', () => {
+  // 2026-12-06 事故形态：SDK 把 zod issues 内嵌在 SdkError(INVALID_RESULT) 的 message 里。
+  const invalidResult = Object.assign(
+    new Error('Invalid result for tools/list: [{"code":"invalid_value","values":["object"],"path":["tools",133,"outputSchema","type"],"message":"Invalid input: expected \\"object\\""},{"code":"invalid_value","values":["object"],"path":["tools",134,"outputSchema","type"],"message":"Invalid input: expected \\"object\\""}]'),
+    { name: 'SdkError', code: 'INVALID_RESULT' },
+  )
+  assert.equal(classifyTransportError(invalidResult), 'workbench_protocol_error', '结果校验失败不再是 network_error')
+  const described = describeTransportError(invalidResult)
+  assert.ok(described.includes('SdkError[INVALID_RESULT]'), `诊断文本含错误名与码：${described}`)
+  assert.ok(described.includes('tools.133.outputSchema.type'), `诊断文本含 issue 路径：${described}`)
+  assert.ok(described.includes('tools.134.outputSchema.type'), `诊断文本含全部 issue 路径：${described}`)
+  // 绝不进入诊断文本：issue 的值与消息（更不会有响应体/头部）。
+  assert.equal(described.includes('values'), false, 'issue 值不进入诊断文本')
+  assert.equal(described.includes('Invalid input'), false, 'issue 消息不进入诊断文本')
+  // 安全边界：非 INVALID_RESULT 的错误绝不解析 message——SdkHttpError 的 message 含上游响应体。
+  const httpWithBody = Object.assign(
+    new Error('Error POSTing to endpoint: {"path":["secret-token-from-upstream-body"]}'),
+    { name: 'SdkHttpError', status: 502 },
+  )
+  assert.equal(classifyTransportError(httpWithBody), 'workbench_server_error')
+  assert.equal(describeTransportError(httpWithBody).includes('secret-token'), false, '上游响应体不进入诊断文本')
+  // 安全边界：路径段是服务端可控文本——换行/空白/冒号/超长段整条丢弃，防止日志伪造与泄漏。
+  const forged = Object.assign(
+    new Error('Invalid result for tools/list: [{"path":["a\\nFORGED LOG LINE"]},{"path":["Authorization: Bearer abc"]},{"path":["' + 'x'.repeat(200) + '"]},{"path":[]},{"path":["tools",7,"outputSchema","type"]}]'),
+    { name: 'SdkError', code: 'INVALID_RESULT' },
+  )
+  const forgedDescribed = describeTransportError(forged)
+  assert.equal(forgedDescribed.includes('\n'), false, '换行不进入诊断文本')
+  assert.equal(forgedDescribed.includes('FORGED'), false, '含换行的路径段被丢弃')
+  assert.equal(forgedDescribed.includes('Authorization'), false, '含空格/冒号的路径段被丢弃')
+  assert.equal(forgedDescribed.includes('xxxx'), false, '超长路径段被丢弃')
+  assert.equal(forgedDescribed.endsWith('at '), false, '空路径不产生悬挂的 at')
+  assert.ok(forgedDescribed.includes('tools.7.outputSchema.type'), `合规路径仍保留：${forgedDescribed}`)
+  // 全部路径都被总长上限丢弃时不产生悬挂的 "at "。
+  const tooLong = Object.assign(
+    new Error('Invalid result for tools/list: [{"path":["' + 'a'.repeat(200) + '"]}'),
+    { name: 'SdkError', code: 'INVALID_RESULT' },
+  )
+  assert.equal(describeTransportError(tooLong), 'SdkError[INVALID_RESULT]')
+  // 纵深防御：name / code 也只放行标识符样 token。
+  assert.equal(describeTransportError(Object.assign(new Error('x'), { name: 'Bad\nName', code: 'ok' })), 'Error[ok]')
+  assert.equal(describeTransportError(Object.assign(new Error('x'), { name: 'SdkError', code: 'INVALID RESULT' })), 'SdkError')
+  // 直接挂 issues 数组的形态同样清洗。
+  const withIssues = Object.assign(new Error('x'), {
+    name: 'SdkError',
+    code: 'INVALID_RESULT',
+    issues: [{ path: ['tools', 1, 'ok'] }, { path: ['bad segment'] }, { path: 'not-an-array' }],
+  })
+  const issuesDescribed = describeTransportError(withIssues)
+  assert.ok(issuesDescribed.includes('tools.1.ok'), issuesDescribed)
+  assert.equal(issuesDescribed.includes('bad'), false, issuesDescribed)
+  // SDK 其它码：请求超时 → 调用超时；连接/发送类 → 仍是网络错误；协议错误 → 协议错误。
+  assert.equal(classifyTransportError(Object.assign(new Error('t'), { name: 'SdkError', code: 'REQUEST_TIMEOUT' })), 'workbench_call_timeout')
+  assert.equal(classifyTransportError(Object.assign(new Error('c'), { name: 'SdkError', code: 'CONNECTION_CLOSED' })), 'workbench_network_error')
+  assert.equal(classifyTransportError(Object.assign(new Error('s'), { name: 'SdkError', code: 'SEND_FAILED' })), 'workbench_network_error')
+  assert.equal(classifyTransportError(Object.assign(new Error('p'), { name: 'ProtocolError' })), 'workbench_protocol_error')
+  assert.equal(describeTransportError(Object.assign(new Error('p'), { name: 'ProtocolError', code: -32601 })), 'ProtocolError[-32601]', '数字 JSON-RPC 码不敏感，一并输出便于排查')
+  // 带 HTTP status 的 SdkError 先按 status 投影（防御 SDK 未来把 SdkHttpError 的 name 改掉）。
+  assert.equal(classifyTransportError(Object.assign(new Error('h'), { name: 'SdkError', code: 'CLIENT_HTTP_NOT_IMPLEMENTED', status: 401 })), 'workbench_unauthorized')
+  // 未带码的普通异常沿用网络错误投影；非 Error 值有稳定描述。
+  assert.equal(classifyTransportError(new Error('boom')), 'workbench_network_error')
+  assert.equal(describeTransportError(new Error('plain')), 'Error')
+  assert.equal(describeTransportError('oops'), 'non-error string')
+  assert.equal(describeTransportError(Object.assign(new Error('x'), { name: 'SdkError' })), 'SdkError', '无码时只保留错误名')
+})
+
+/** A fake SDK client: strict listTools rejects with the given code; request() serves scripted pages keyed by cursor (`''` = first page). */
+function fakeListClient(options: { strictCode?: string; pages: Record<string, { tools?: unknown; nextCursor?: unknown }> }): {
+  client: Pick<Client, 'listTools' | 'request'>
+  seenCursors: Array<string | undefined>
+} {
+  const seenCursors: Array<string | undefined> = []
+  const client = {
+    async listTools(): Promise<{ tools: Array<{ name: string }> }> {
+      throw Object.assign(new Error('Invalid result for tools/list'), { name: 'SdkError', code: options.strictCode ?? 'INVALID_RESULT' })
+    },
+    async request(request: { params?: { cursor?: string } }, schema: { parse(value: unknown): unknown }): Promise<unknown> {
+      const cursor = request.params?.cursor
+      seenCursors.push(cursor)
+      const page = options.pages[cursor ?? '']
+      if (page === undefined) throw new Error(`unexpected cursor ${String(cursor)}`)
+      return schema.parse(page)
+    },
+  }
+  return { client: client as unknown as Pick<Client, 'listTools' | 'request'>, seenCursors }
+}
+
+test('listToolNames：严格 listTools 通过时原样使用；INVALID_RESULT 才回退宽松取名（翻页/畸形条目/上限）', async () => {
+  // 合规服务端：严格路径成功，不发 request()。
+  const compliant = {
+    async listTools() { return { tools: [{ name: 'a' }, { name: 'b' }] } },
+    async request() { assert.fail('合规服务端不应走宽松路径') },
+  } as unknown as Pick<Client, 'listTools' | 'request'>
+  assert.deepEqual([...await listToolNames(compliant, {})], ['a', 'b'])
+  // 非 INVALID_RESULT 的失败原样抛出，不回退（网络/超时由调用方按既定规则投影）。
+  const timeout = fakeListClient({ strictCode: 'REQUEST_TIMEOUT', pages: { '': { tools: [{ name: 'x' }] } } })
+  await assert.rejects(
+    () => listToolNames(timeout.client, {}),
+    (error: unknown) => (error as { code?: unknown }).code === 'REQUEST_TIMEOUT',
+  )
+  // 回退路径：两页聚合、null / 无 name / 非对象 / undefined / 空 name 条目逐条跳过、tools 为 null 不致命。
+  const paged = fakeListClient({
+    pages: {
+      '': { tools: [{ name: 'a' }, null, { description: 'no name' }, 'not-an-object', undefined, { name: '' }, { name: 'b' }], nextCursor: 'p2' },
+      p2: { tools: null, nextCursor: null },
+    },
+  })
+  assert.deepEqual([...await listToolNames(paged.client, {})], ['a', 'b'])
+  assert.deepEqual(paged.seenCursors, [undefined, 'p2'])
+  // 游标不前进（服务端反复返回同一游标）→ 终止，不死循环。
+  const stuck = fakeListClient({ pages: { '': { tools: [{ name: 'a' }], nextCursor: 'same' }, same: { tools: [{ name: 'b' }], nextCursor: 'same' } } })
+  assert.deepEqual([...await listToolNames(stuck.client, {})], ['a', 'b'])
+  assert.equal(stuck.seenCursors.length, 2)
+  // 翻页到顶（100 页）仍有时继续给游标 → 协议错误，而不是静默把后续工具判成未广播。
+  const endlessPages: Record<string, { tools?: unknown; nextCursor?: unknown }> = {}
+  for (let index = 0; index < 100; index += 1) {
+    endlessPages[index === 0 ? '' : `c${String(index)}`] = { tools: [{ name: `t${String(index)}` }], nextCursor: `c${String(index + 1)}` }
+  }
+  const endless = fakeListClient({ pages: endlessPages })
+  await assert.rejects(
+    () => listToolNames(endless.client, {}),
+    (error: unknown) => (error as { code?: unknown }).code === 'workbench_protocol_error',
+    '翻页到顶仍有时继续给游标应以协议错误结束',
+  )
+  assert.equal(endless.seenCursors.length, 100, '到顶前恰好请求了 100 页')
+})
+
+test('refreshToolNames 集成路径：宽松取名翻页到顶的 workbench_protocol_error 不被重新投影为 network_error', async () => {
+  const endlessPages: Record<string, { tools?: unknown; nextCursor?: unknown }> = {}
+  for (let index = 0; index < 100; index += 1) {
+    endlessPages[index === 0 ? '' : `c${String(index)}`] = { tools: [{ name: `t${String(index)}` }], nextCursor: `c${String(index + 1)}` }
+  }
+  const { client } = fakeListClient({ pages: endlessPages })
+  const connection = { client, toolNames: new Set<string>(), refreshedAt: 0 }
+  await assert.rejects(
+    () => refreshToolNames(connection as unknown as Parameters<typeof refreshToolNames>[0], 5_000, undefined),
+    (error: unknown) => error instanceof WorkbenchMcpError && error.code === 'workbench_protocol_error',
+    '翻页到顶的错误经集成路径必须保持 workbench_protocol_error',
+  )
+})
+
+test('K12：tools/list 含不合规 outputSchema 工具与畸形条目 → 严格路径被拒后回退宽松取名，连接与其它工具照常可用', async () => {
+  const malformedTool = 'workbench_wx_malformed_output'
+  const fixture = await startWorkbenchFixture({
+    malformedOutputSchemaTool: malformedTool,
+    malformedEntries: [null, { description: 'fixture: entry without a name' }],
+  })
+  // 前置：SDK 自带的严格 client.listTools() 以 INVALID_RESULT 拒绝这张列表，且 issue
+  // 路径明确指向 outputSchema.type——证明夹具复现了线上形态（顶层缺 type:"object"）。
+  {
+    const strict = new Client({ name: 'strict-probe', version: '1.0.0' })
+    await strict.connect(new StreamableHTTPClientTransport(new URL(fixture.url)))
+    let observed: unknown
+    try {
+      await strict.listTools()
+      assert.fail('严格 listTools 必须拒绝含不合规工具的列表')
+    } catch (error) {
+      observed = error
+    }
+    assert.equal((observed as { code?: unknown }).code, 'INVALID_RESULT')
+    assert.ok(describeTransportError(observed).includes('outputSchema.type'), `issue 路径指向 outputSchema.type：${describeTransportError(observed)}`)
+    await strict.close().catch(() => undefined)
+  }
+  const booted = await boot({ fixture })
+  const before = fixture.authorization.length
+  // 修复前：connect 阶段的 listTools 整表校验失败 → workbench_network_error，连接断开。
+  // 修复后：严格路径被拒 → 回退宽松取名（多一次 tools/list），连接保持，好工具照常调用。
+  const outcome = await booted.service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+  assert.deepEqual(outcome.structuredContent, { ok: true, tool: 'workbench_wx_account_list' })
+  assert.deepEqual(fixture.toolCalls, ['workbench_wx_account_list'], '好工具的 tools/call 到达服务端')
+  const growthWithFallback = fixture.authorization.length - before
+  // 对照：合规服务端走严格路径，比回退路径恰好少一次 tools/list。
+  const compliantFixture = await startWorkbenchFixture()
+  const compliant = await boot({ fixture: compliantFixture })
+  const compliantBefore = compliantFixture.authorization.length
+  await compliant.service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+  const growthStrict = compliantFixture.authorization.length - compliantBefore
+  assert.equal(growthWithFallback, growthStrict + 1, `回退路径应恰好多一次 tools/list（严格 ${String(growthStrict)} vs 回退 ${String(growthWithFallback)}）`)
+  // 不合规工具也在广播集合里：按广播判定可用（不是 tool_unavailable），调用以服务端
+  // 对未知工具的业务/协议错误收尾——绝不是"连接阶段网络错误"。
+  let observed: WorkbenchMcpError | undefined
+  try {
+    await booted.service.callTool('wx-workbench', 'wx', malformedTool, {})
+    assert.fail('合成工具不存在于服务端，调用应当失败')
+  } catch (error) {
+    assert.ok(error instanceof WorkbenchMcpError, `expected WorkbenchMcpError, got ${String(error)}`)
+    observed = error
+  }
+  assert.notEqual(observed?.code, 'workbench_tool_unavailable', '不合规工具已广播，不得判为未广播')
+  assert.notEqual(observed?.code, 'workbench_network_error', '不得投影为网络错误')
+})
+
+test('K13：open 失败后冷却期内复用稳定投影不重连，到期再试且退避翻倍；凭证更新清零冷却', async () => {
+  const fixture = await startWorkbenchFixture()
+  fixture.setFault(503)
+  const booted = await boot({ fixture, clock: true })
+  const call = (): Promise<unknown> => booted.service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+  // 第 1 次失败：发起一次握手（attemptCost = 这次握手产生的请求数），记录冷却 1000ms。
+  const first = await assertRejects(call, 'workbench_server_error', '首次 open 失败')
+  const attemptCost = fixture.authorization.length
+  assert.ok(attemptCost >= 1, '首次失败至少发出 1 个请求')
+  const afterFirst = fixture.authorization.length
+  // 冷却期内：复用同一个稳定投影实例，零新请求（修复前每次调用都重新握手）。
+  const cachedA = await assertRejects(call, 'workbench_server_error', '冷却期内复用投影')
+  const cachedB = await assertRejects(call, 'workbench_server_error', '冷却期内复用投影（第二次）')
+  assert.strictEqual(cachedA, first, '冷却期内复用同一个错误实例')
+  assert.strictEqual(cachedB, first, '冷却期内复用同一个错误实例')
+  assert.equal(fixture.authorization.length, afterFirst, '冷却期内零新请求')
+  // 冷却到期（1000ms）：放行一次新尝试（成本与首次相同），再失败 → 冷却翻倍到 2000ms。
+  clockMs += 1_000
+  await assertRejects(call, 'workbench_server_error', '冷却到期重试')
+  assert.equal(fixture.authorization.length, afterFirst + attemptCost, '冷却到期恰好发起一次新握手')
+  // 翻倍后的 2000ms 冷却未满：仍复用投影；满 2000ms 才再试（第三次冷却 4000ms）。
+  clockMs += 1_500
+  await assertRejects(call, 'workbench_server_error', '2000ms 冷却未满：复用投影')
+  assert.equal(fixture.authorization.length, afterFirst + attemptCost, '2000ms 冷却未满：零新请求')
+  clockMs += 500
+  await assertRejects(call, 'workbench_server_error', '第二次冷却到期重试')
+  assert.equal(fixture.authorization.length, afterFirst + 2 * attemptCost, '第二次冷却到期恰好发起一次新握手')
+  // 凭证更新 → 连接失效并清零冷却：不等冷却到期，下一次调用立即重新握手。
+  booted.emitCredentialUpdate()
+  await assertRejects(call, 'workbench_server_error', '凭证更新后立即重试')
+  assert.equal(fixture.authorization.length, afterFirst + 3 * attemptCost, '凭证更新清零冷却：立即发起新握手')
+  // 服务恢复且冷却到期：重连成功，退避清零。
+  fixture.setFault(null)
+  clockMs += 1_000
+  const outcome = await booted.service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+  assert.deepEqual(outcome.structuredContent, { ok: true, tool: 'workbench_wx_account_list' })
 })

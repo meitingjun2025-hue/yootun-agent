@@ -42,7 +42,8 @@
     "@deepseek-ai/dsh-timeout": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",
     "@modelcontextprotocol/client": "2.2.0",
-    "@yootun/dsh-client-ui-access": "workspace:*"
+    "@yootun/dsh-client-ui-access": "workspace:*",
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
@@ -52,7 +53,6 @@
     "@modelcontextprotocol/node": "2.0.0",
     "@modelcontextprotocol/server": "2.2.0",
     "tsdown": "^0.22.2",
-    "typescript": "^5.9.3",
-    "zod": "4.6.6"
+    "typescript": "^5.9.3"
   }
 }

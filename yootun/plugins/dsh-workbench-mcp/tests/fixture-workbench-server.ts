@@ -17,6 +17,19 @@ export interface WorkbenchFixtureOptions {
   serverName?: string
   /** 多广播形态注入：额外广播的服务端先行工具名（缺省不广播）。 */
   extraTool?: string
+  /**
+   * 不合规广播形态注入：在 tools/list 响应里追加一个 outputSchema 顶层**没有**
+   * `type: "object"` 的合成工具（缺省不注入）。SDK 自带的 McpServer 会把对象形态的
+   * outputSchema 自动补成 type:"object"，所以这里改写响应而不是注册工具——复现
+   * 2026-12-06 线上事故里 Python FastMCP 广播的 `{$defs, anyOf}` 形态。该工具只存在于
+   * 广播，调用会得到服务端的 unknown-tool 错误。
+   */
+  malformedOutputSchemaTool?: string
+  /**
+   * 畸形条目注入：原样追加到 tools/list 的 `tools[]`（如 `null`、无 name 的对象），
+   * 覆盖宽松取名的"逐条跳过、不致命"路径。缺省不注入。
+   */
+  malformedEntries?: readonly unknown[]
 }
 
 export interface WorkbenchFixture {
@@ -53,6 +66,104 @@ const FIXTURE_TOOLS: Readonly<Record<WorkbenchDomain, readonly string[]>> = Obje
 })
 
 /**
+ * Rewrite one tools/list response (SSE frame or plain JSON) so it also
+ * advertises a tool whose outputSchema lacks a root `type`. Any other body is
+ * passed through untouched.
+ * 仅适用于本夹具的文本（JSON / SSE）响应；二进制响应不在夹具范围内。
+ * @param body - the buffered response body.
+ * @param extras - the raw entries to append (malformed tool and/or arbitrary entries).
+ * @returns the rewritten body, or `undefined` when the body is not a tools/list result.
+ */
+function appendMalformedTools(body: string, extras: readonly unknown[]): string | undefined {
+  const isSse = body.startsWith('event:') || body.startsWith('data:')
+  const dataLine = isSse ? body.split('\n').find(line => line.startsWith('data: ')) : undefined
+  const jsonText = isSse ? (dataLine === undefined ? '' : dataLine.slice('data: '.length)) : body
+  let parsed: unknown
+  try { parsed = JSON.parse(jsonText) } catch { return undefined }
+  const tools = (parsed as { result?: { tools?: unknown } } | null)?.result?.tools
+  if (!Array.isArray(tools)) return undefined
+  tools.push(...extras)
+  const serialized = JSON.stringify(parsed)
+  return isSse ? `event: message\ndata: ${serialized}\n\n` : serialized
+}
+
+/**
+ * Drop `content-length` from writeHead headers (object or flat array form):
+ * the rewritten body has a different length, and once `writeHead` runs the
+ * header string is frozen (removeHeader would throw ERR_HTTP_HEADERS_SENT).
+ */
+function withoutContentLength(headers: Record<string, string> | string[]): Record<string, string> | string[] {
+  if (Array.isArray(headers)) {
+    const kept: string[] = []
+    for (let index = 0; index < headers.length; index += 2) {
+      if (String(headers[index]).toLowerCase() !== 'content-length') kept.push(String(headers[index]), String(headers[index + 1]))
+    }
+    return kept
+  }
+  const kept: Record<string, string> = {}
+  for (const [name, value] of Object.entries(headers)) {
+    if (name.toLowerCase() !== 'content-length') kept[name] = String(value)
+  }
+  return kept
+}
+
+/**
+ * Normalize one response chunk (Buffer, Uint8Array, or string) to a Buffer
+ * without stringifying byte arrays.
+ */
+function toBufferChunk(chunk: unknown): Buffer {
+  if (Buffer.isBuffer(chunk)) return chunk
+  if (chunk instanceof Uint8Array) return Buffer.from(chunk)
+  return Buffer.from(String(chunk))
+}
+
+/**
+ * Buffer a response and, if it turns out to be a tools/list result, append the
+ * synthetic malformed tool before the body is flushed. `writeHead` generates
+ * the header string immediately, so content-length must be kept out of the
+ * headers from the start (the response goes out chunked).
+ * @param response - the Node response to rewrite.
+ * @param extras - the raw entries to append to every tools/list result.
+ */
+function rewriteToolListResponse(response: ServerResponse, extras: readonly unknown[]): void {
+  const chunks: Buffer[] = []
+  const originalEnd = response.end.bind(response)
+  const originalWriteHead = response.writeHead.bind(response)
+  const originalSetHeader = response.setHeader.bind(response)
+  response.writeHead = ((status: number, ...rest: unknown[]) => {
+    const [reasonOrHeaders, maybeHeaders] = rest
+    if (typeof reasonOrHeaders === 'object' && reasonOrHeaders !== null) {
+      return originalWriteHead(status, withoutContentLength(reasonOrHeaders as Record<string, string> | string[]))
+    }
+    if (maybeHeaders !== undefined && typeof maybeHeaders === 'object' && maybeHeaders !== null) {
+      return originalWriteHead(status, reasonOrHeaders as string, withoutContentLength(maybeHeaders as Record<string, string> | string[]))
+    }
+    return originalWriteHead(status, ...(rest as [] | [string]))
+  }) as typeof response.writeHead
+  response.setHeader = ((name: string, value: string | string[]) => {
+    if (name.toLowerCase() === 'content-length') return response
+    return originalSetHeader(name, value)
+  }) as typeof response.setHeader
+  response.write = ((chunk: unknown) => {
+    chunks.push(toBufferChunk(chunk))
+    return true
+  }) as typeof response.write
+  response.end = ((...args: unknown[]) => {
+    const trailing = args[0]
+    if (typeof trailing === 'string' || trailing instanceof Uint8Array) {
+      chunks.push(toBufferChunk(trailing))
+    }
+    const body = Buffer.concat(chunks).toString('utf8')
+    const rewritten = appendMalformedTools(body, extras)
+    if (rewritten === undefined) {
+      originalEnd(body)
+      return
+    }
+    originalEnd(rewritten)
+  }) as typeof response.end
+}
+
+/**
  * Start the fake Workbench-face MCP server.
  * @param options - identity and extra-advertisement injection.
  * @returns the running fixture.
@@ -64,6 +175,17 @@ export async function startWorkbenchFixture(options: WorkbenchFixtureOptions = {
   let faultStatus: number | null = null
   let requestDelayMs: number | null = null
   const serverName = options.serverName ?? 'yootun-workbench'
+  const malformedTool = options.malformedOutputSchemaTool
+  const listExtras: unknown[] = []
+  if (malformedTool !== undefined) {
+    listExtras.push({
+      name: malformedTool,
+      description: 'fixture: outputSchema without a root type (non-compliant broadcast)',
+      inputSchema: { type: 'object', properties: {}, required: [] },
+      outputSchema: { $defs: { A: { type: 'object' } }, anyOf: [{ $ref: '#/$defs/A' }] },
+    })
+  }
+  if (options.malformedEntries !== undefined) listExtras.push(...options.malformedEntries)
   const handler = createMcpHandler(() => {
     const mcp = new McpServer(
       { name: serverName, version: '1.0.0' },
@@ -94,6 +216,7 @@ export async function startWorkbenchFixture(options: WorkbenchFixtureOptions = {
   const handle = toNodeHandler(handler)
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
     authorization.push(request.headers.authorization)
+    if (listExtras.length > 0) rewriteToolListResponse(response, listExtras)
     const dispatch = (): void => {
       if (faultStatus !== null) {
         // 网关形态故障：不带 MCP 语义的原始状态响应（含上游形态的响应体）。

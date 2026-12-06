@@ -23767,6 +23767,9 @@ importers:
       '@yootun/dsh-client-ui-access':
         specifier: workspace:*
         version: link:../../packages/dsh-client-ui-access
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
@@ -23789,9 +23792,6 @@ importers:
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
-      zod:
-        specifier: 4.6.6
-        version: 4.6.6
 
   yootun/plugins/dsh-wx-channels-workbench:
     dependencies:

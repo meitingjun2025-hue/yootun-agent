@@ -44,6 +44,25 @@ export interface WorkbenchConfig {
  */
 const TOOL_LIST_REFRESH_INTERVAL_MS = 60_000
 
+/**
+ * open 失败后的冷却（2026-12-06 事故）：connect 失败（含 tools/list 结果校验失败）此前
+ * 没有任何冷却，每次调用都重新握手并拉取整张 tools/list（线上 175KB），形成每秒数次的
+ * 重连风暴。首次失败冷却 base，连续失败逐次翻倍、封顶 max；冷却期内的调用直接复用上
+ * 一次的稳定投影，不再建连。成功握手或连接失效（凭据更新、已缓存连接上的 401/404
+ * 失效、卸载）后清零。open 阶段的 401/404 属于握手失败，照常进入冷却——坏 key 不应
+ * 每次调用都重新握手；凭据更新时由 invalidate 清零。
+ */
+const OPEN_FAILURE_BACKOFF_BASE_MS = 1_000
+const OPEN_FAILURE_BACKOFF_MAX_MS = 30_000
+
+/** One recorded open failure: when it happened, the streak, the cooldown, and its stable projection. */
+interface OpenFailure {
+  at: number
+  count: number
+  cooldownMs: number
+  error: WorkbenchMcpError
+}
+
 /** One caller-supplied signal wrapped with the call budget, plus its settle handle. */
 interface InFlight {
   controller: AbortController
@@ -65,6 +84,8 @@ export default class YootunWorkbenchMcp extends Service {
 
   private connection: WorkbenchConnection | undefined
   private connecting: Promise<WorkbenchConnection> | undefined
+  /** 最近一次 open 失败的冷却记录；冷却期内 ensureConnection 直接复用其稳定投影。 */
+  private openFailure: OpenFailure | undefined
   /** 世代号：每次 invalidate/teardown 递增，open 产物据此自检。 */
   private generation = 0
   private readonly inFlight = new Set<InFlight>()
@@ -199,6 +220,8 @@ export default class YootunWorkbenchMcp extends Service {
     const opening = this.connecting
     this.connection = undefined
     this.connecting = undefined
+    // 失效（凭据更新 / 401、404 失效 / 卸载）意味着"下一次调用应立即重连"：冷却一并清零。
+    this.openFailure = undefined
     // 先中止已接调用并等它们稳定 settle，再关闭底层连接。
     for (const entry of [...this.inFlight]) entry.controller.abort()
     await Promise.allSettled([...this.inFlight].map(entry => entry.done))
@@ -212,10 +235,17 @@ export default class YootunWorkbenchMcp extends Service {
     }
   }
 
-  /** Reuse the cached connection or build one; a failed attempt leaves nothing cached. */
+  /**
+   * Reuse the cached connection or build one; a failed attempt leaves nothing
+   * cached but records a cooldown, inside which callers get the same stable
+   * projection without a new handshake.
+   */
   private async ensureConnection(): Promise<WorkbenchConnection> {
     const existing = this.connection
     if (existing !== undefined) return existing
+    // 冷却期内直接复用上一次 open 失败的稳定投影：不再建连、不再拉取 tools/list。
+    const failure = this.openFailure
+    if (failure !== undefined && this.now() - failure.at < failure.cooldownMs) throw failure.error
     if (this.connecting === undefined) {
       this.connecting = this.open().finally(() => {
         this.connecting = undefined
@@ -238,7 +268,17 @@ export default class YootunWorkbenchMcp extends Service {
       throw new WorkbenchMcpError('workbench_credential_unavailable', 'the credential provider failed to resolve MODELS_API_KEY')
     }
     if (resolved === undefined || resolved.value === '') throw new WorkbenchMcpError('workbench_not_activated', 'MODELS_API_KEY is not configured')
-    const connection = await connectWorkbench(resolved.value, { timeoutMs: this.config.callTimeoutMs })
+    let connection: WorkbenchConnection
+    try {
+      connection = await connectWorkbench(resolved.value, { timeoutMs: this.config.callTimeoutMs })
+    } catch (error) {
+      // 只有真正发起过握手的失败才计入冷却（见 recordOpenFailure），且只认当前世代：
+      // 失效/卸载后在途的旧 open 不得污染新一代的冷却状态。
+      if (generation === this.generation && !this.stopped) this.recordOpenFailure(error)
+      throw error
+    }
+    // 握手成功：退避清零（哪怕本次产物随后因失效被关闭）；旧世代的产物不改当前状态。
+    if (generation === this.generation) this.openFailure = undefined
     if (this.stopped || generation !== this.generation) {
       await closeWorkbench(connection).catch(() => undefined)
       throw new WorkbenchMcpError('workbench_unavailable', 'connection invalidated during open')
@@ -247,5 +287,24 @@ export default class YootunWorkbenchMcp extends Service {
     connection.refreshedAt = this.now()
     this.connection = connection
     return connection
+  }
+
+  /**
+   * Record one open failure for the cooldown in {@linkcode ensureConnection}.
+   * Only failures raised by the handshake itself count: the gate failures that
+   * never reach the network (not activated, credential provider, disposed
+   * mid-open) are instant, carry no storm risk, and a dispose must not leave a
+   * stale cooldown behind.
+   * @param error - the failure `connectWorkbench` threw (always a stable projection).
+   */
+  private recordOpenFailure(error: unknown): void {
+    if (!(error instanceof WorkbenchMcpError)) return
+    const count = (this.openFailure?.count ?? 0) + 1
+    this.openFailure = {
+      at: this.now(),
+      count,
+      cooldownMs: Math.min(OPEN_FAILURE_BACKOFF_BASE_MS * 2 ** (count - 1), OPEN_FAILURE_BACKOFF_MAX_MS),
+      error,
+    }
   }
 }
