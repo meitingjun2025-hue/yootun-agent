@@ -63,4 +63,4 @@ pnpm --filter @yootun/dsh-im-router test
 
 ## Work order
 
-Tracked by the [Feishu + WeCom integration work orders](../../docs/1130/features/im-feishu-wecom-work-orders.md); the rule-level approval policy is tracked by the [WeChat ClawBot work orders](../../docs/1205/features/im-weixin-work-orders.md).
+Tracked by the [Feishu + WeCom integration work orders](../../docs/1130/features/im-feishu-wecom-work-orders.md); the rule-level approval policy landed with M0 of the [WeChat ClawBot work orders](../../docs/1205/features/im-weixin-work-orders.md) (default `inherit`, explicit `ask` / `never`).

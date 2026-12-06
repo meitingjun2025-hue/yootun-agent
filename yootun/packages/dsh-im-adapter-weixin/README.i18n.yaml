@@ -20,9 +20,12 @@
 /yootun-cordis-plugin-im-adapter-weixin/input-status:
   en: 6eed1e55c08dfacd
   zh: 609e30877ac57617
+/yootun-cordis-plugin-im-adapter-weixin/scale:
+  en: f41072ed3e754670
+  zh: 74467730cfeec4a1
 /yootun-cordis-plugin-im-adapter-weixin/configuration:
-  en: d6ac01a0d3630e2f
-  zh: ca36c01c4d10c11a
+  en: 504d77061d382c1d
+  zh: f32ac014ff747943
 /yootun-cordis-plugin-im-adapter-weixin/status-and-failures:
   en: 207339c79f3ccd57
   zh: 5483c80a966f9d8c

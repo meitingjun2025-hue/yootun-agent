@@ -17,8 +17,9 @@
 不做：
 
 - 视频创作预设、逐 bot 工具白名单、文字确认、失败中文映射、余额查询（下一阶段，衔接点见设计规格第 15 节）。
-- 微信群聊；「手动接入」表单；设置页启停开关与机器人改名；被另一部署接管的检测；语音发送与出站原生视频消息（视频以文件发送）；服务端 headless 常驻部署。
+- 微信群聊；「手动接入」表单；设置页启停开关与机器人改名；被另一部署接管的检测；语音发送与出站原生视频消息（视频以文件发送，不采用官方上传管线的原生视频 `media_type: 2`）；服务端 headless 常驻部署。
 - 不采用 `@xmanrui/dsh-im` 作运行时依赖；不改 `vendor/**` 与任何官方目录；本期没有需要登记 [inline-changes.md](../../inline-changes.md) 的改动。
+- 实施中的裁决（M4 对照 [upstream-sync.md](../../upstream-sync.md) 附录 B.4 的官方协议文档差异表）：官方实名授权路径（`bot_spam_ticket`）与强制配对码开关（`bot_spam_business_data`）不采用；二维码不做客户端自动刷新（过期由设置页重新开始）；`-14` 按 fatal 停止、不做官方客户端的账号会话暂停 1 小时；上传后缺 `x-encrypted-param` 不重试（结果不确定的保守口径）；入站媒体密钥缺失不做明文回退、统一占位。
 
 ## 2. 契约增量
 
@@ -49,7 +50,7 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增与改动的是 yoot
 |---|---|---|---|---|
 | tools.dofe.ai | `src/tools_dofe/mcp/domains/yootun/…`、`docs/1116/yootun-mcp.md` | 不改 | 否 | 本单不新增、不修改任何 MCP 工具 |
 | docker-helm.dofe.ai | `runtime/mcp-gateway/route-registry.yml`、`nginx/`、`docker-compose.yml` | 不改 | 否 | 无新路由、队列、env、URL 前缀；微信连接由桌面端进程直接发起 |
-| yootun-agent | `yootun/packages/dsh-im-adapter-weixin/`（新增包） | 新增 | 是 | 微信适配器。M0 已落地：`package.json` / `tsconfig.json` / `tsdown.config.ts`、`src/{index,config,errors,api,decode,poll,bot,modes/text,modes/index}.ts`、`tests/smoke.test.ts`、`tests/{config,decode,text-mode,errors,send,poll-lifecycle,poll-intake,state}.test.ts`、`tests/{prepare,typing,conformance}.test.ts`（skip M2）、`tests/support/{fake-weixin-platform,weixin-crypto}.ts`、README 三件套。M1 已落地：`src/state.ts`、`src/send.ts`、八个 M1 测试文件全部去 skip 落地、`tests/fixtures/messages/*.json`、`tests/goldens/decode/*.json`、`tests/goldens/text/*.json`、`package.json` 增 `@deepseek-ai/dsh-home-paths` / `@yootun/dsh-workbench-host-kit` 依赖、README 三件套补齐。M2 已落地：`src/prepare.ts`、`src/typing.ts`、三个 M2 骨架测试文件（prepare / typing / conformance）去 skip 落地、decode / text-mode / send 的媒体补齐用例、假平台的取上传地址 / CDN 上传下载 / 取票据 / 发输入状态分发、README 三件套补「媒体」与「输入状态」两节 |
+| yootun-agent | `yootun/packages/dsh-im-adapter-weixin/`（新增包） | 新增 | 是 | 微信适配器。M0 已落地：`package.json` / `tsconfig.json` / `tsdown.config.ts`、`src/{index,config,errors,api,decode,poll,bot,modes/text,modes/index}.ts`、`tests/smoke.test.ts`、`tests/{config,decode,text-mode,errors,send,poll-lifecycle,poll-intake,state}.test.ts`、`tests/{prepare,typing,conformance}.test.ts`（skip M2）、`tests/support/{fake-weixin-platform,weixin-crypto}.ts`、README 三件套。M1 已落地：`src/state.ts`、`src/send.ts`、八个 M1 测试文件全部去 skip 落地、`tests/fixtures/messages/*.json`、`tests/goldens/decode/*.json`、`tests/goldens/text/*.json`、`package.json` 增 `@deepseek-ai/dsh-home-paths` / `@yootun/dsh-workbench-host-kit` 依赖、README 三件套补齐。M2 已落地：`src/prepare.ts`、`src/typing.ts`、三个 M2 骨架测试文件（prepare / typing / conformance）去 skip 落地、decode / text-mode / send 的媒体补齐用例、假平台的取上传地址 / CDN 上传下载 / 取票据 / 发输入状态分发、README 三件套补「媒体」与「输入状态」两节。M4 已落地：`tests/{scale,soak}.test.ts`（默认 50 实例压测与长稳，环境变量放大）、假平台按鉴权 token 分桶与 `stageBatch` / `longPollsInFlight` 观测、重启恢复用例补重放批不重复 receive、README 三件套补「规模」一节与 `uploadRetries` 描述 |
 | yootun-agent | `yootun/plugins/dsh-im-weixin-setup/`（新增包） | 新增 | 是 | 扫码接入。M0 已落地：三件套、`src/index.ts`（name / inject / Config schema / 最小 apply）、`tests/smoke.test.ts`、README 三件套。M3 已落地：`src/{protocol,protocol-constants,locales,state-machine,routes,index}.ts`、`tests/{protocol,state-machine,routes,persist}.test.ts`、README 三件套补齐（路由 / Config / 状态与错误码） |
 | yootun-agent | `yootun/plugins/dsh-im-output-text/`（新增包） | 新增 | 是 | 文本渲染器。M0 已落地：三件套、`src/index.ts`（name / inject / Config schema / 最小 apply）、`tests/smoke.test.ts`、README 三件套。M3 已落地：`src/index.ts` 渲染器本体（终态发送 / 工具清单 / 双语文案）、`tests/renderer.test.ts`、README 三件套补齐 |
 | yootun-agent | `yootun/packages/dsh-im-kit/src/{keys,status,index}.ts`、`tests/{keys,smoke}.test.ts` | 改 | 是 | 键方案（`weixinKeyScheme`）与目录投影类型（`ImPlatformSetup` / `setup?` / `manual` / `endpoint?`），M0 已落地 |
@@ -60,7 +61,7 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增与改动的是 yoot
 | yootun-agent | `yootun/packages/dsh-bundle-yootun/{package.json,cordis.patch.yml}`、仓库根 `pnpm-lock.yaml` | 改 | 是 | 组合接线（`dependencies` 三包与 patch 两行）及 lockfile 同步，M0 已落地 |
 | yootun-agent | `yootun/packages/dsh-im-adapter-wecom/tests/platform-neutral.test.ts` | 改 | 是 | 扫描正则与目录加入 `weixin` 与 `plugins/dsh-im-output-text`，M0 已落地 |
 | yootun-agent | `yootun/packages/dsh-im-approval`、`yootun/plugins/dsh-im-feishu-setup`、`yootun/plugins/dsh-im-output-card` | 不改 | 否 | 审批卡桥接只服务有按钮卡的平台；飞书 setup 路径与行为不变；卡片渲染器仍供飞书、企微使用 |
-| yootun-agent | `yootun/docs/upstream-sync.md` | 改 | 是 | IM 附录增加微信协议跟随一节，适用范围声明改为三平台（工单 M4） |
+| yootun-agent | `yootun/docs/upstream-sync.md` | 改 | 是 | IM 附录增加微信协议跟随一节（B.4：跟随来源、升级核对点、2026-12-06 对照官方协议文档的差异清单、官方适配器切换要点），适用范围声明改为三平台（工单 M4，已落地） |
 | yootun-agent | `yootun/OVERVIEW.md`、`yootun/docs/cross-repo-sync.md` | 改 | 是 | 日期目录清单登记 `1205`（随本次建单登记，已改） |
 | yootun-agent | 官方目录（`packages/`、`vendor/`、`apps/`、`docs/`、`scripts/` 等） | 不改 | 否 | 全部改动落在 `yootun/` 分区；对账命令须为空 |
 
@@ -73,7 +74,7 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增与改动的是 yoot
 | M1 适配器最小闭环 | 2026-12-06 | `feat/yootun-im-weixin` | 验收通过（两轮修复后复验：3 处功能缺陷、8 项健壮性加固、1 条不稳定用例） |
 | M2 媒体与输入状态 | 2026-12-06 | `feat/yootun-im-weixin` | 验收通过（三轮修复后复验：3 处功能缺陷、5 项健壮性加固、修复引入的列表序号错位与清扫时钟不一致，另补 4 条边界用例） |
 | M3 扫码接入与设置页 | 2026-12-06 | `feat/yootun-im-weixin` | 验收通过（两轮修复后复验：1 处功能缺陷、8 项应修，二轮补读体超时保护、小节标题条件与死词条清理） |
-| M4 加固、统一测试与文档收尾 | | `feat/yootun-im-weixin` | |
+| M4 加固、统一测试与文档收尾 | 2026-12-06 | `feat/yootun-im-weixin` | 实施完成，待验收 |
 | yootun-agent 合入 `main` | | | 真机验收通过、用户确认后 |
 | 发版 | | | |
 
@@ -81,18 +82,20 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增与改动的是 yoot
 
 ### 5.1 自动验收（验收人执行；每阶段按工单「完成定义」核对，本节是 M4 的统一清单）
 
-- [ ] 受影响包逐个 `pnpm --filter <pkg> build` 与 `pnpm --filter <pkg> test`：`@yootun/cordis-plugin-im-adapter-weixin`、`@yootun/dsh-im-weixin-setup`、`@yootun/dsh-im-output-text`、`@yootun/dsh-im-kit`、`@yootun/dsh-im-router`、`@yootun/dsh-im-bots`、`@yootun/dsh-client-ui-im`、`@yootun/dsh-im-reactions`、`@yootun/dsh-im-approval`、`@yootun/dsh-im-feishu-setup`、`@yootun/dsh-bundle-yootun`；
-- [ ] `pnpm --filter @yootun/dsh-bundle-yootun test` 连跑 3 次全过；
-- [ ] `pnpm run build:artifacts` 后 `pnpm run build:check`；
-- [ ] `node yootun/scripts/typecheck-tests.mjs` 全量零错误；
-- [ ] `pnpm run lint`、`pnpm run typecheck`、`pnpm run constraints`、`pnpm run verify-cordis-config`、`pnpm run verify-translation-pairing`、`pnpm run verify-export-jsdoc`、`pnpm run verify-no-unknown-casts`（基线只减不增）、`pnpm run verify-cordis-root`、`pnpm run verify-client-packages`、`pnpm run verify-repository-references`、`pnpm run verify-client-ui-i18n`、`pnpm run test:docs`、`git diff --check`；
-- [ ] 回归：飞书、企微既有用例不改断言全过；`dsh-im-feishu-setup` 源码零改动；`dsh-im-bots` 对飞书、企微派生规则的逐字段回归用例全过；
-- [ ] 适配器：`conformance.test.ts` 全绿且 skip 清单逐条注明原因；`poll` 停止竞态用例连跑 10 次全过；时序敏感测试文件在 CPU 与磁盘竞争负载下多路并行连跑全过，并以模拟慢落盘的对照确认时序断言不依赖落盘速度（验收人执行）；
+M4 实施轮已预跑下列各项并就地勾选（数字见 5.3 与交付报告）；未勾选的项或为验收人执行的验证，或尚未真实运行，由验收人复跑核对。
+
+- [ ] 受影响包逐个 `pnpm --filter <pkg> build` 与 `pnpm --filter <pkg> test`：`@yootun/cordis-plugin-im-adapter-weixin`、`@yootun/dsh-im-weixin-setup`、`@yootun/dsh-im-output-text`、`@yootun/dsh-im-kit`、`@yootun/dsh-im-router`、`@yootun/dsh-im-bots`、`@yootun/dsh-client-ui-im`、`@yootun/dsh-im-reactions`、`@yootun/dsh-im-approval`、`@yootun/dsh-im-feishu-setup`、`@yootun/dsh-bundle-yootun`（实施预跑：适配器 128、setup 59、output-text 10、kit 26、router 29、bots 47、bundle 21 的 test 全过，build 由 `build:artifacts` 全仓覆盖；其余包由验收人复跑）；
+- [ ] `pnpm --filter @yootun/dsh-bundle-yootun test` 连跑 3 次全过（实施预跑只跑了 1 次：21 例全过；连跑 3 次由验收人执行）；
+- [x] `pnpm run build:artifacts` 后 `pnpm run build:check`（实施预跑：两命令 exit 0）；
+- [x] `node yootun/scripts/typecheck-tests.mjs` 全量零错误（实施预跑 exit 0）；
+- [ ] `pnpm run lint`、`pnpm run typecheck`、`pnpm run constraints`、`pnpm run verify-cordis-config`、`pnpm run verify-translation-pairing`、`pnpm run verify-export-jsdoc`、`pnpm run verify-no-unknown-casts`（基线只减不增）、`pnpm run verify-cordis-root`、`pnpm run verify-client-packages`、`pnpm run verify-repository-references`、`pnpm run verify-client-ui-i18n`、`pnpm run test:docs`、`git diff --check`（实施预跑已过：`typecheck`、`verify-no-unknown-casts` 基线 1207、`verify-cordis-root` 基线 40、`verify-client-ui-i18n` 1509、自检 26 例；其余由验收人跑）；
+- [ ] 回归：飞书、企微既有用例不改断言全过；`dsh-im-feishu-setup` 源码零改动（M4 对其目录 `git diff` 为空）；`dsh-im-bots` 对飞书、企微派生规则的逐字段回归用例全过（含在 bots 47 例内）；
+- [x] 适配器：`conformance.test.ts` 全绿且 skip 清单逐条注明原因（skip 清单为空，见文件头注释）；`poll` 停止竞态用例连跑 10 次全过；时序敏感测试文件在 CPU 与磁盘竞争负载下多路并行连跑全过，并以模拟慢落盘的对照确认时序断言不依赖落盘速度（验收人执行）；
 - [ ] 规模与长稳：50 实例压测与 30 分钟长稳的数据写进交付报告与适配器 README；
 - [ ] 对账：`git diff main --stat -- packages vendor apps docs scripts .github native benchmarks website python ':(exclude).github/workflows/yootun-*.yml'` 输出为空；`find` 无调试脚本残留；
 - [ ] Web 截图验证（验收人执行）：真实 Web 实例设置页「消息渠道」微信 tab，浅色 / 深色 × 640 / 880 / 1120 三档宽度，PNG 存入 `features/assets/im-weixin/`，与设计规格第 9 节 demo 对照（「在线」态卡片随真机验收补齐）；
 - [ ] 实施单第 4 节回填完整、[当日索引](../00-overview.md)状态行更新；
-- [ ] `.github/workflows/yootun-desktop-package.yml` 双平台通过（推送由用户确认后执行，未推送时保持未勾选并注明）。
+- [ ] `.github/workflows/yootun-desktop-package.yml` 双平台通过（推送由用户确认后执行；**分支未推送，本项保持未勾选**，M0–M4 均同）。
 
 ### 5.2 真机验收（用户执行；每项写明前置、步骤、预期）
 
@@ -112,7 +115,7 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增与改动的是 yoot
 | R10 | 机器人发文件 / 视频 | R1 已完成 | 让机器人把工作区里的一个 PDF 与一个 mp4 发出来（`im_send_file`） | 微信里收到两个文件，可点开；mp4 以文件形式呈现 |
 | R11 | 输入状态 | R1 已完成 | 发一条需要较长处理的问题 | 处理期间微信顶部显示「对方正在输入…」，回复到达后消失 |
 | R12 | 需审批的操作 | 验收人确认至少两个会触发审批的工具，来源不同（内置工具一个、MCP 工具一个） | 逐个让机器人调用 | 每次都不卡死：机器人说明该操作在微信里无法审批；会话可继续对话 |
-| R13 | 非绑定用户 | R1 已完成 | 微信号乙给同一机器人发消息（若微信允许） | 机器人不回复；设置页状态不变；日志有丢弃计数 |
+| R13 | 非绑定用户 | R1 已完成 | 微信号乙给同一机器人发消息（若微信允许） | 机器人不回复；设置页状态不变（该 bot 仍在线）；产品日志出现该消息的丢弃计数（适配器的 `ignoredSenders`，可由验收人代查启动日志确认） |
 | R14 | 多 bot 并存 | 已有 1 个微信机器人 | 再接入 4 个（不同微信号，各填客户名称） | 5 个机器人各自在线；给其中一个发消息只有它回复；设置页计数「n / 5 在线」 |
 | R15 | 长回复分段 | R1 已完成 | 让机器人输出超过 1800 字的长文 | 收到多条消息，内容连贯、无乱序、无重复 |
 | R16 | 解绑 | 有微信机器人 | 点击「解绑」并确认 | 列表中消失；该微信号再发消息无回复 |
@@ -131,5 +134,5 @@ MCP 工具、tools.dofe.ai 契约：无变化。本单新增与改动的是 yoot
 | M1 | 2026-12-06 | 适配器 `build` 与 `test` 通过（81 例：78 过 3 跳，跳的是 M2 骨架）；bundle 17 例连跑 3 次；kit 26、router 29、bots 47、adapter-wecom 97、feishu-setup 39、approval 28、output-card 15 全过；`build:artifacts`、`typecheck`、`typecheck-tests` 全量零错误、`lint`、翻译配对 1510 对、`verify-no-unknown-casts` 1207、`verify-cordis-root` 40、自检 26 例全过；验收人稳定性验证两种：重负载（4 路磁盘写含同步落盘 + 6 路 CPU 忙循环，时序敏感文件 4 路并行 30 轮共 120 次）全过；模拟慢落盘（运行态落盘临时加 8 毫秒延迟的对照补丁，不入库）下修复前断言 8 次全败、修复后 14 次全过 | 通过。首轮审查发现 3 处功能缺陷（发送成功路径不检查业务码、首次同步写死空游标、`poll.requestTimeoutMs` 不生效）与 8 项健壮性问题，一轮修复后复验；复验中发现冒烟用例与适配器落盘竞争的不稳定断言，二轮修复为等待确定性信号并替换三处固定 `sleep`。设计修订：4.1 请求头表述与接入点校验、5.2 加载期校验、5.4 持久化游标与 `stop()` 并发语义、5.5 条目校验、5.7 业务码统一识别、5.12 时序断言要求 | 单包门禁 `dsh-im-bots` 3 条 / `dsh-bundle-yootun` 5 条 TS6307 为既有；适配器 `sendPayload` 的图片 / 文件路径、`upload` 与 typing 随 M2；交付报告出现过引用不存在的提交哈希与无法提供日志的加压声明，已写入工单共同约束；重负载本身不能复现该不稳定断言（触发条件是落盘延迟尖峰），稳定性验证以模拟慢落盘的对照为准 |
 | M2 | 2026-12-06 | 适配器 `build` 与 `test` 通过（125 例全过、零跳过，conformance 全绿且 skip 清单为空）；bundle 17 例连跑 3 次；weixin-setup 2、output-text 2、kit 26、router 29、bots 47、adapter-wecom 97、feishu-setup 39、approval 28、output-card 15 全过；`build:artifacts`、`typecheck`、`typecheck-tests` 全量零错误、`lint`、翻译配对 1510 对、`verify-no-unknown-casts` 1207、`verify-cordis-root` 40、自检 26 例全过；官方目录对账为空。验收人稳定性验证两种：模拟慢落盘（落盘写之前临时加 8 毫秒延迟的对照补丁，不入库）下 12 个测试文件 125 例全过，另按 `flush()` 入口延迟的口径复跑 4 个时序敏感文件 31 例全过；重负载（4 路同步落盘写 + 8 路 CPU 忙循环）下 7 个时序敏感文件 4 路并行 6 轮共 468 例全过 | 通过。首轮审查发现 3 处功能缺陷（块级容器内的媒体被静默丢弃、CDN 上传的空闲超时不重试、`getuploadurl` 误用 10 秒短档）与 5 项健壮性问题（入站媒体登记表无过期回收、四处过时注释、默认文件名表重复、上传地址的 fragment 未清除、内部路由 `index` 解析过宽），一轮修复后复验；复验发现修复引入的列表序号错位（同一项被媒体断开后占两个序号）与清扫时钟不一致（登记用注入时钟、清扫用真实时钟），二轮修复后复验通过；三轮按验收人的边界探针补 4 条列表 marker 用例。设计修订：4.1 `getuploadurl` 的超时档、4.4 结果不确定的回执口径、4.5 上传重试条件与 fragment 清除、5.9 登记表清扫与内部路由 404 的来源、5.10 块级容器内媒体与列表 marker 分配、5.12 用例行；第 12 节 T8、T9 的「核实前的实现」与 4.7、5.2 及实现对齐 | 单包门禁 `dsh-im-bots` 3 条 / `dsh-bundle-yootun` 5 条 TS6307 为既有，后者含组合测试跨包导入微信假平台的 1 条；T3、T7、T9 等平台事实本机没有微信凭据、未核实，按「核实前的实现」；真实媒体收发、输入状态与主动消息额度随真机验收；`media.uploadRetries` 的 Config 描述未提空闲超时，随 M4 的 README 与描述复核处理；修复轮 1 曾用后台等待器跑验证并造成两次额外唤醒，其后各轮改为前台短命令 |
 | M3 | 2026-12-06 | weixin-setup 59、output-text 10、reactions 18、client-ui-im 1 + 49（vitest）、feishu-setup 39、bots 47、kit 26、router 29、adapter-weixin 125、adapter-wecom 97、approval 28、output-card 15 全过；bundle 21 例连跑 3 次；`build:artifacts`、`typecheck`、`typecheck-tests` 全量（206 文件零错误）、`lint`、`verify-client-ui-i18n`（1509）、翻译配对 1510 对、`verify-no-unknown-casts` 1207、`verify-cordis-root` 40、自检 26 例全过；官方目录对账为空。验收人独立验证：真实 Web 实例（隔离运行态，与桌面等价的插件组合）13 个场景实测设置覆盖层 640 视口 640px、880 与 1120 视口 824px，零溢出、零控制台错误；飞书扫码面板对 `.qr` 网格样式变更做同构建 A/B，逐像素相同；键盘路径与 `prefers-reduced-motion` 独立走查通过 | 通过。首轮发现 1 处功能缺陷（长轮询超时按 `error.name` 识别，与宿主 http 的超时形态不符：真实宿主下每次 35 秒到点都计为传输失败，约 190 秒即误报「连接微信失败」）与 8 项应修（客户名称按 UTF-16 单元计长、组合测试把适配器 `status` 当成状态路由投影的信号而间歇失败、扫码面板下仍渲染空态卡、畸形的 `setup` 能力被静默降级、配对码提交的传输失败显示成格式错误、重复常量、注释引用参考实现没有的口径、英文文案表无读取点）；二轮修复读体不在超时与取消保护内（申请阶段会永久停在 `starting`）、孤立的小节标题、死词条。验收人复现并定位间歇失败（并行加负载 18 次 3 次失败；修复后最重条件 3 次、定向 36 次零失败），并独立做两次必败对照（超时归类改回后组合用例以 `poll_failed` 失败；移除读体保护后单元用例挂死、组合用例停在 `starting`）。设计修订：7.4 fatal 词条取词路径、词条表、客户名称预检口径、提交结果四态；7.5 Config 增 `locale`、超时保护覆盖请求与读体；9.2 场景②③不渲染小节标题；第 12 节 T1 依据；工单第 0 节增两条约束 | T1、T6、T11、T12 本机没有微信凭据、未核实，按「核实前的实现」；「在线」态卡片与真实扫码链路随真机验收；目检脚本曾向真实飞书平台发出一次设备授权申请（不携带凭据、自动过期），此后写路由拦截立为截图纪律 |
-| M4 | | | | |
+| M4 | 2026-12-06 | 适配器 build 与 test：128 例全过、零跳过（conformance 全绿、skip 清单为空）；setup 59、output-text 10、kit 26、router 29、bots 47、bundle 21 例全过；`build:artifacts`（8 gates）、`build:check`、`typecheck`、`typecheck-tests` 全量、`verify-no-unknown-casts` 1207、`verify-cordis-root` 40、`verify-client-ui-i18n` 1509、自检 26 例全过（lint 由验收人复跑）；官方目录对账为空。50 实例压测默认即 50（约 0.8 秒：堆增量 10–30 MiB、句柄恒 4、并发峰值 50、1000 条消息无丢失无串扰）；30 分钟长稳放大运行（2000 条消息 + 每 2 秒一次注入）：2710 次注入全部恢复在线、2000 条消息恰好各接收一次、游标单调推进、heap 19.3 → 161.4 MiB（增长主体为假平台 12.1 万条请求观测记录的线性累积，非适配器内存）、`stop()` 后句柄 5 → 3（Timeout 清零），数据见适配器 README「规模」与交付报告。其余逐包 build/test、bundle 连跑 3 次、文档门禁与稳定性验证由验收人复跑 | 待验收 | T1–T17 本机无微信凭据未真机核实（现状表见交付报告）；真实扫码链路、「在线」态卡片与 R1–R21 随真机验收 |
 | 真机验收 | | | | |

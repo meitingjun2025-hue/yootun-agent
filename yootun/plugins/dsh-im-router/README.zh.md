@@ -63,4 +63,4 @@ pnpm --filter @yootun/dsh-im-router test
 
 ## 所属工单
 
-由[飞书 + 企业微信接入阶段工单](../../docs/1130/features/im-feishu-wecom-work-orders.md)跟踪；规则级审批策略由[微信 ClawBot 阶段工单](../../docs/1205/features/im-weixin-work-orders.md)跟踪。
+由[飞书 + 企业微信接入阶段工单](../../docs/1130/features/im-feishu-wecom-work-orders.md)跟踪；规则级审批策略随[微信 ClawBot 阶段工单](../../docs/1205/features/im-weixin-work-orders.md)的 M0 落地（缺省 `inherit`、显式 `ask` / `never`）。

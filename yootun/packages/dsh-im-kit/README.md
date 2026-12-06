@@ -32,4 +32,4 @@ pnpm --filter @yootun/dsh-im-kit test
 
 ## Work order
 
-Tracked by the [Feishu + WeCom integration work orders](../../docs/1130/features/im-feishu-wecom-work-orders.md); the WeChat additions (`weixinKeyScheme`, the status wire types' `setup?` / `manual` / `endpoint?`) are tracked by the [WeChat ClawBot work orders](../../docs/1205/features/im-weixin-work-orders.md).
+Tracked by the [Feishu + WeCom integration work orders](../../docs/1130/features/im-feishu-wecom-work-orders.md); the WeChat additions (`weixinKeyScheme`, the status wire types `setup?` / `manual` / `endpoint?`) landed with M0 of the [WeChat ClawBot work orders](../../docs/1205/features/im-weixin-work-orders.md).

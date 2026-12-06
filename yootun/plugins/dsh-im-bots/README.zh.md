@@ -25,9 +25,9 @@ M3（M4 增补进程内服务与 `principal` 投影；2026-12-01 增补跟随 DS
   "bots": [
     {
       "id": "bot-<uuid>",
-      "platform": "wecom",
-      "botId": "aibot_demo",
-      "secretRef": "YOOTUN_IM_SECRET_WECOM_<sha256 of the principal, first 12 hex>",
+      "platform": "weixin",
+      "botId": "ilink_bot_demo",
+      "secretRef": "YOOTUN_IM_SECRET_WEIXIN_<主键 sha256 前 12 位 hex>",
       "label": "Demo",
       "enabled": true,
       "createdAt": "2026-11-30T00:00:00.000Z",
@@ -42,7 +42,7 @@ M3（M4 增补进程内服务与 `principal` 投影；2026-12-01 增补跟随 DS
 | 字段 | 说明 |
 |---|---|
 | `platform` | 适配器目录表（`src/catalog.ts`）的键——该文件是业务插件里唯一出现适配器与平台名的地方。 |
-| `appId` / `botId` | 平台主键——飞书带 `appId`，企微带 `botId`（按目录条目的 `fields`）。 |
+| `appId` / `botId` | 平台主键——飞书带 `appId`，企微、微信带 `botId`（按目录条目的 `fields`）。 |
 | `secretRef` | `credentialRef('YOOTUN_IM_SECRET_' + platform.toUpperCase() + '_' + sha256(主键).hex 前 12 位)`。secret 本体只存凭据库。 |
 | `composition` | 覆盖插件配置（见「配置」节）给出的可部署默认值；每个字段都可覆盖，缺省字段保持配置的默认值——无 `model` 覆写的记录其模型读 DSH 默认模型选择（见「规则提供者」节）。 |
 | `endpoint` | 可选；平台在绑定时返回的接入点（https URL，仅部分平台有——微信扫码响应的 `baseurl`）。由目录条目的 `config` 映射注入适配器配置；更新缺省保留既有值。 |

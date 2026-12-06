@@ -73,7 +73,7 @@
 
 ## 附录 B：IM 附录
 
-适用范围：`feat/yootun-im-feishu-wecom` 接入的飞书 + 企业微信 IM 面（实施单 [1130/features/im-feishu-wecom.md](1130/features/im-feishu-wecom.md)，设计规格与阶段工单同目录）。官方 `im` 内核（`vendor/im/**`、`packages/experimental/im*`）升级时，同步 SOP 第 5 步在本面的展开是 B.1 的十一步；官方企微适配器出现时按 B.2 评估切换；B.3 记录已知加固项与边界。
+适用范围：`feat/yootun-im-feishu-wecom` 接入的飞书 + 企业微信 IM 面与 `feat/yootun-im-weixin` 接入的微信 IM 面（实施单 [1130/features/im-feishu-wecom.md](1130/features/im-feishu-wecom.md) 与 [1205/features/im-weixin.md](1205/features/im-weixin.md)，设计规格与阶段工单同目录）。官方 `im` 内核（`vendor/im/**`、`packages/experimental/im*`）升级时，同步 SOP 第 5 步在本面的展开是 B.1 的十一步；官方企微适配器出现时按 B.2 评估切换；官方微信适配器出现时按 B.4 评估切换；B.3 记录已知加固项与边界。
 
 ### B.1 IM 专项升级清单
 
@@ -113,3 +113,48 @@
 
 - `WecomWsClient.drain()` / `stop()` 的生命周期竞态已在 M5 落地：`stop()` 递增队列代数（epoch），drain 循环与 `admit()` 的每次队列变更前校验代数，过期轮次直接退出且不武装重试定时器；`drain()` 经 core `WsClientBase.track()` 登记，`stop()` 等待在途 admission。用例见 `yootun/packages/dsh-im-adapter-wecom/tests/ws-stop-race.test.ts`。
 - 桌面双平台（`windows-latest` / `macos-latest`）构建与测试类型门禁由 `.github/workflows/yootun-desktop-package.yml` 矩阵承担，分支推送后由用户确认执行；本机仅 Linux。
+
+### B.4 微信协议跟随与官方适配器切换
+
+适配器 `@yootun/cordis-plugin-im-adapter-weixin` 的协议依据是 [1205/features/im-weixin-design.md](1205/features/im-weixin-design.md) 第 4 节；本节是它的升级核对点、跟随来源与切换要点（设计规格第 13 节的落地）。
+
+跟随来源（两份，先后顺序即权威顺序）：
+
+1. **dsh-im 参考实现**（本机检出，只读）：`/home/ubuntu/personal/projects/dsh-im/src/channels/weixin/*.mjs`（2026-12-04 检出 v5.11.0 之后 10 个提交的 main）。协议字段以它的实现与真机记录为准；主动消息额度等平台事实见其 `docs/方案/Issue-151-微信主动投递复现与修复记录.md`。
+2. **官方开源仓库** `Tencent/openclaw-weixin`（MIT）：协议文档 `docs/protocol.md`（中文版 `protocol_zh_CN.md`），源码 `src/api/api.ts`、`src/api/types.ts`、`src/auth/login-qr.ts`、`src/cdn/*`。取数记录：2026-12-06 `git clone --depth 1`，HEAD 为 2026-11-20 的 `3.0.0-beta-0` 合入提交（版本 3.0.0-beta-0）。
+
+升级核对点（任一变化先在适配器假平台的 fixtures 里落一份新样本，再改实现与 goldens）：
+
+- `base_info.channel_version` 与 `iLink-App-ClientVersion` 的取值（见下文差异第 1 条）；
+- 端点名与路径（`getupdates` / `sendmessage` / `getuploadurl` / `getconfig` / `sendtyping` / `msg/notifystart` / `msg/notifystop` / `get_bot_qrcode` / `get_qrcode_status`）；
+- 请求头（`iLink-App-Id`、`iLink-App-ClientVersion`、`AuthorizationType`、`X-WECHAT-UIN` 的生成算法——官方为随机 uint32 → 十进制文本 → base64）；
+- `item_list` 的 `type` 取值（1 文本 / 2 图片 / 3 语音 / 4 文件 / 5 视频；官方类型面另有 11、12 的工具调用项）；
+- 错误码（已知 `-14` 凭据失效、`-2` 消息被拒）；
+- CDN 地址（上传 `https://novac2c.cdn.weixin.qq.com/c2c/upload`、下载 `…/c2c/download?encrypted_query_param=…`）与 `x-encrypted-param` 响应头。
+
+2026-12-06 对照官方协议文档与设计规格第 4 节的差异清单（逐项核对结果；**实现均未改动**，裁决与处置由验收人定）：
+
+| # | 项 | 设计规格 / 本仓实现 | 官方文档 / 源码 | 影响 |
+|---|---|---|---|---|
+| 1 | `channel_version` 与 `iLink-App-ClientVersion` 的取值来源 | 固定 `'2.4.6'` / `(2<<16)\|(4<<8)\|6`（dsh-im 自身版本，真机可用） | 官方发送插件自身包版本（当前 3.0.0-beta-0 → `3<<16\|…`）；文档写明服务端识别插件版本、有最低版本语义（不可识别存 `0.0.0`、低于下限按不支持） | 编码算法一致（`major<<16\|minor<<8\|patch`）；取值来源不同。若服务端抬高插件版本下限，本仓固定 2.4.6 可能被判不支持——列入真机核实（与 T10 同批），必要时把两者改为 Config 字段 |
+| 2 | 配对码状态匹配 | 精确匹配 `'need_verifycode'`（setup 状态机与协议常量封闭清单） | 「any status containing `need_verifycode`」，含 `confirmed_but_need_verifycode` | 服务端若返回带前缀的变体，本仓按未识别状态报 `invalid_response`。是否放宽为包含匹配由真机核实（与 T1 同批）裁决 |
+| 3 | `-14` 的处置 | `fatal`：停止长轮询，提示解绑重扫 | 官方客户端对 `getupdates` 的 `-14` 暂停账号会话 1 小时（可恢复） | 产品决策差异：本仓更保守（不自动恢复）。官方行为说明服务端可能预期临时暂停；保留现状，真机核实 T13 时复核 |
+| 4 | 上传后缺 `x-encrypted-param` | 确定性拒绝、不重试 | 官方与 5xx、传输失败同列，最多 3 次尝试 | 本仓更保守：200 但缺头意味着上传可能已成功，重试可能重复上传。保留现状 |
+| 5 | 入站媒体密钥缺失 | 统一替换 `[媒体解密失败]` 占位 | 图片无密钥按明文回退；语音 / 文件 / 视频无 `media.aes_key` 跳过 | 产品决策差异：本仓不猜测明文、不静默丢项。保留现状 |
+| 6 | 视频发送 | 以文件发送（`media_type: 3`，保留 `.mp4` 文件名） | 官方上传管线支持原生视频（`media_type: 2`） | 本仓沿用 dsh-im 的做法；原生视频上传不在本期范围 |
+| 7 | `getupdates` 响应可选 `longpolling_timeout_ms` | 不读取 | 服务端建议的长轮询超时（毫秒） | 可选字段，忽略无影响；未来可作超时自适应的输入 |
+| 8 | `MessageItem` type 11 / 12 | 未知类型 → `[不支持的消息类型 <type>]` 占位 | `tool_call_start_item` / `tool_call_result_item`（工具调用流式项，客户端类型面） | 已被未知类型占位兜住，无影响 |
+| 9 | `message_id` 的类型面 | 64 位整数的字符串形式（dsh-im 实测） | 官方 TS 类型为 `number`（文档声明类型面不等于服务端契约） | 字段形态以 dsh-im 实测为准（与 T14 同批真机核实） |
+| 10 | 实名授权与 verify PIN 可选路径 | 未采用（`get_bot_qrcode` 只带 `local_token_list`） | `bot_spam_ticket`（其他绑定人需实名 CGI）、`bot_spam_business_data`（强制配对码开关）、刷新计数 > 3 停止 | 官方可选路径；本期绑定流程不需要。`local_token_list` 官方确认「最多 10 个最近 token，可为空数组」 |
+| 11 | 二维码刷新策略 | 客户端 5 分钟兜底（`WEIXIN_QR_TTL_MS`），过期由用户重新开始 | 官方自动刷新二维码，刷新计数 > 3 停止 | 产品决策差异：本仓设置页由用户重新生成。保留现状 |
+| 12 | `notifystart` 失败 | 可重试错误重试、耗尽 → `retryable`（拒绝启动） | 官方只记 warning、不阻塞启动 | 产品决策差异：本仓让启动失败可见（设置页「离线」+ 原因）。保留现状 |
+
+一致项（逐项核对过，无需动作）：默认接入点与 CDN 基址、超时三档（35s / 15s / 10s，官方 `api.ts` 常量逐字吻合）、请求头全集与 `X-WECHAT-UIN` 算法、二维码轮询不鉴权而申请请求带部分鉴权头、`base_info` 结构与 `bot_agent` 格式、`get_bot_qrcode?bot_type=3` 固定默认接入点、状态表（`wait` / `scaned` / `confirmed` / `expired` / `verify_code_blocked` / `scaned_but_redirect` + `redirect_host` / `binded_redirect`）、`confirmed` 响应四字段、`getupdates` 请求响应字段（`get_updates_buf` 游标语义）、出站消息体外层与三种 `item_list` 项（含 `file_item.len` 为十进制字符串）、`getuploadurl` 体字段、CDN 上传三步与下载地址构造、三种密钥编码、typing 两端点与 `status` 1/2、刷新节奏（官方 `keepaliveIntervalMs: 5000` 与本仓 `typing.keepaliveMs` 5000 一致）。
+
+官方微信适配器出现时的切换要点：
+
+1. 目录条目（`yootun/plugins/dsh-im-bots/src/catalog.ts`）`weixin` 项换官方 `impl` 与 `config` 映射；`rule` / `setup` / `manual` 按官方能力重填（官方适配器是否有扫码 setup 面、`startTyping` 能力对决定 `dsh-im-reactions` 是否生效）。
+2. bot id 方案若不同，用 `remapChatKeys({ from: weixinKeyScheme, to: <官方 KeyScheme> })` 迁移（前置事实与维护模式同 B.2：迁移必须在 IM 宿主打开 `im_sessions` 域之前运行；官方 KeyScheme 必须带 `parseBot` / `parseChat`）。
+3. 运行态文件（`$DSH_HOME/yootun/im/weixin/<digest>.json`）是本仓适配器私有格式：切换后官方适配器不读它，首启按全新接入处理（服务端重放未确认窗口内的消息，宿主 `<bot>|<msgid>` 幂等吸收重复）；`tokenDigest` 变化即清游标的语义与官方无交互。
+4. `dsh-im-output-text` 渲染器、`dsh-im-weixin-setup` 扫码插件与官方适配器是否兼容取决于官方 Config 面与状态投影；切换评估时按 B.1 第 2 步的能力探测清单跑 bundle 组合测试。
+5. 每次上游同步核对本文的差异清单：官方仓库出现新提交时，重新对照设计规格第 4 节六张表并把增量记入本节（不写裸 commit hash，用日期与版本号）。

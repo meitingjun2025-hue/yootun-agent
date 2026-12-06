@@ -25,9 +25,9 @@ Milestone M3, extended by the DSH default-model follow-up and the 2026-12-01 set
   "bots": [
     {
       "id": "bot-<uuid>",
-      "platform": "wecom",
-      "botId": "aibot_demo",
-      "secretRef": "YOOTUN_IM_SECRET_WECOM_<sha256 of the principal, first 12 hex>",
+      "platform": "weixin",
+      "botId": "ilink_bot_demo",
+      "secretRef": "YOOTUN_IM_SECRET_WEIXIN_<主键 sha256 前 12 位 hex>",
       "label": "Demo",
       "enabled": true,
       "createdAt": "2026-11-30T00:00:00.000Z",
@@ -42,7 +42,7 @@ Milestone M3, extended by the DSH default-model follow-up and the 2026-12-01 set
 | Field | Notes |
 |---|---|
 | `platform` | A key of the adapter catalog (`src/catalog.ts`), the only file that names adapters and platforms. |
-| `appId` / `botId` | The platform principal — Feishu carries `appId`, WeCom carries `botId` (per the catalog entry's `fields`). |
+| `appId` / `botId` | The platform principal — Feishu carries `appId`, WeCom and Weixin carry `botId` (per the catalog entry's `fields`). |
 | `secretRef` | `credentialRef('YOOTUN_IM_SECRET_' + platform.toUpperCase() + '_' + sha256(principal).hex.slice(0, 12))`. The secret itself lives only in the credential store. |
 | `composition` | Overrides merged over the deployable defaults from the plugin config (see Configuration); every field may be overridden, absent fields keep the configured default — and a record without a `model` override reads its model from the DSH default-model selection (see Rule provider). |
 | `endpoint` | Optional; the https endpoint the platform returned at binding time (only some platforms have one — WeChat's scan response carries a `baseurl`). Injected into the adapter config by the catalog entry's `config` mapping; absent on update keeps the stored value. |

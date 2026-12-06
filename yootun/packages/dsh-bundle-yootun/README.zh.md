@@ -13,7 +13,7 @@ kind: "package-reference"
 
 ## IM 行
 
-桌面 profile 把 `@deepseek-ai/dsh-im-bundle` 排在本 bundle 之前组装，生效的 IM 面是下列官方行加 yootun 行。各行由[飞书 + 企业微信接入阶段工单](../../docs/1130/features/im-feishu-wecom-work-orders.md)推进（M5 收尾兼容门禁；扫码接入行 M4 落地）。
+桌面 profile 把 `@deepseek-ai/dsh-im-bundle` 排在本 bundle 之前组装，生效的 IM 面是下列官方行加 yootun 行。各行由[飞书 + 企业微信接入阶段工单](../../docs/1130/features/im-feishu-wecom-work-orders.md)推进（M5 收尾兼容门禁；扫码接入行 M4 落地），微信接入的两行与文本渲染器行由[微信 ClawBot 阶段工单](../../docs/1205/features/im-weixin-work-orders.md)推进。
 
 官方 `@deepseek-ai/dsh-im-bundle` 行（原样挂载，除非是被覆盖行）：
 
@@ -37,11 +37,13 @@ yootun 行：
 | `yootun-im-router` | 插入 + 覆盖 | 消息路由（`@yootun/dsh-im-router`）：有序规则把 `im/message` 投递进托管会话。覆盖行把托管会话的审批策略钉成 `ask`——与下一行审批卡桥接成对：桥接只在 `ask` 下收得到请求；撤除桥接时必须在同一次改动里把路由默认改回 `never`。`inject [im]`。 |
 | `yootun-im-approval` | 插入 | 审批卡桥接（`@yootun/dsh-im-approval`）：托管会话里需审批的工具调用在聊天里出「批准 / 拒绝」卡片，点按钮即决定（超时按拒绝、请求撤回按取消、非托管会话委托官方应答者）。`inject [im]`。 |
 | `yootun-im-output` | 插入 | `yootun-card` 流式输出渲染器。 |
-| `yootun-im-reactions` | 插入 | 工作表情回应发布器（`@yootun/dsh-im-reactions`）：在每个托管轮次的触发消息上以平台工作表情回应（开始加 running；结束撤掉并按终局加 done / error；cancelled 只撤不加）。无表情能力的 bot（企微智能机器人）零调用，调用失败只记一条 warn、不触碰轮次本身。`inject [im]`。 |
+| `yootun-im-reactions` | 插入 | 轮次进度指示（`@yootun/dsh-im-reactions`）：在每个托管轮次的触发消息上以平台工作表情回应（开始加 running；结束撤掉并按终局加 done / error；cancelled 只撤不加），并对具备输入状态能力的 bot 维持「对方正在输入」（微信）。无相应能力的 bot 零调用，调用失败只记一条 warn、不触碰轮次本身。`inject [im]`。 |
 | `yootun-im-bots` | 插入 | 机器人注册表（`@yootun/dsh-im-bots`）：从 credentials 解析每个注册表 bot 的 secret，按目录表动态挂载对应适配器，为每个启用 bot 派生一条路由规则（来源 `yootun-all`、composition 来自注册表、`output: yootun-card`），并承载三条同源状态/绑定路由。`inject [im]`、`isolate: { http: im }`。 |
 | `yootun-im-feishu-setup` | 插入 | 飞书扫码接入（`@yootun/dsh-im-feishu-setup`）：RFC 8628 注册状态机、四条同源 setup 路由，凭据落盘经 `yootunImBots` 服务复用注册表写序。`isolate: { http: im }`——与其余 IM 行同口径取 im 隔离 `http` 实例（产品 profile 的根上没有 `http` 服务），平台请求与适配器走同一传输钩子。 |
 | `yootun-ui-im` | 插入 | 设置页「消息渠道」分区（`@yootun/dsh-client-ui-im`）；浏览器半轮询状态路由，渲染扫码区块与补权限按钮，驱动绑定、解绑与 setup 路由。 |
 | `im-wecom` | 插入 | 企微智能机器人长连接适配器（`@yootun/cordis-plugin-im-adapter-wecom`）；未设 `DSH_WECOM_BOT_ID` 时整行停用（`!!js "!process.env.DSH_WECOM_BOT_ID"`），`botId` / `secret` 在开发与服务器部署从环境读取（生产由 `yootun-im-bots` 从 credentials 注入）。`inject [im]` 与独立的 `isolate: { http: im }` 隔离，与官方飞书行同口径。 |
+| `yootun-im-output-text` | 插入 | 纯文本输出渲染器（`@yootun/dsh-im-output-text`，id `yootun-text`）：轮次终态一次发送，无按钮卡平台的会话用它（目录条目按平台选 `yootun-card` / `yootun-text`；微信 bot 即用本行）。`inject [im]`。 |
+| `yootun-im-weixin-setup` | 插入 | 微信扫码接入（`@yootun/dsh-im-weixin-setup`）：申请二维码与状态轮询状态机、四条同源 setup 路由，凭据落盘经 `yootunImBots` 服务。微信适配器没有静态行——凭据只来自扫码，机器人由注册表动态挂载。`isolate: { http: im }`。 |
 
 ## 配置样例
 

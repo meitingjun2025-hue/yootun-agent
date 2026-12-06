@@ -32,6 +32,14 @@ kind: "package-reference"
 
 `bot.startTyping(target)` / `bot.stopTyping(target)`（`src/typing.ts`）供进度指示插件调用；`userId` 由适配器从 `target.chat` 解析（非 `direct` 聊天直接拒绝）。票据按用户缓存，缺失时经 `getconfig` 重新获取（带该用户最近一次回复上下文凭证）；任一步失败清票据并退避 `typing.retryDelayMs`（期间不再发请求）。启动成功后以 `typing.keepaliveMs` 周期重复 `status: 1`（定时器 `unref()`）；`stopTyping` 清定时器并发一次 `status: 2`（幂等，失败只告警）。每个用户的全部操作在一条 promise 链上串行——毫秒内结束的轮次里停止不会跑到启动之前。所有调用 fire-and-forget：失败只记一条告警，不抛给调用方、不阻塞轮次。`typing.enabled` 为 false 时全部静默拒绝；`disconnect()` 停止所有进行中的指示并清定时器。发送路径在请求前后暂停与恢复指示（`suspend` 发 `status: 2`，结束后该用户仍在输入才恢复 `status: 1`）。`getconfig` 与 `sendtyping` 用 10 秒短超时档。
 
+## 规模
+
+多 bot 规模下的资源与稳定性有实测数据（`tests/scale.test.ts` 与 `tests/soak.test.ts`；默认规模秒级完成，与放大运行覆盖同一组断言，放大由环境变量产出数据）。
+
+**50 实例压测**（默认即 50；`WX_SCALE_BOTS` / `WX_SCALE_MSGS` 可改）：一个进程内 Context 挂载 50 个 bot（贴近注册表动态挂载的真实形态），每个推送 20 条文本。2026-12-06 本机实测（Node 26）：总耗时约 0.8 秒；堆内存增量 10–30 MiB（GC 时机波动）；活跃句柄保持 4 个，不随 bot 数增长；长轮询并发峰值恰为 50（每 bot 一个在途同步，无共享瓶颈）；断言 1000 条消息无丢失、无跨 bot 串扰、收消息不建发送 gate、每 bot 一次回复后 gate 数为 1（每用户一个）。`SendGate` 的空闲回收另有假时钟确定性用例：200 个用户并发发送后 gate 数为 200，令牌回满后下一次新建 gate 全部回收——gate 数不随历史用户总数增长。
+
+**单 bot 长稳**（默认 5 秒短跑；`WX_SOAK_MS=1800000` 放大 30 分钟，`WX_SOAK_MAX_MESSAGES` 限制推送条数，`WX_SOAK_INJECT_EVERY_MS` 是纯注入阶段的注入间隔——也是每轮的真实任务让出，放大运行建议 2000，见测试文件注释）：假平台轮换注入网络错误、超时与业务拒绝，断言每轮注入后恢复在线、游标序号单调不回退、注入不丢消息且各接收恰好一次、全程无未处理拒绝；`stop()` 以「在途长轮询归零」的确定性信号前后对比活跃句柄（`Timeout` 计数 2 → 0）。2026-12-06 的 30 分钟放大运行（2000 条消息 + 每 2 秒一次注入，2710 次）：2710 次注入全部恢复在线、2000 条消息恰好各接收一次、游标单调推进；heap 起点 19.3 MiB、终点 161.4 MiB——增长主体是假平台的请求与批次观测记录（12.1 万 + 11.8 万条）的线性累积，属测试观测面而非适配器内存；`stop()` 后句柄由 5（3 管道 + 2 定时器）回落到 3，与默认运行一致。
+
 ## 配置
 
 所有可部署变化的量都是 `Config` 字段（设计规格 §5.2）；协议常量（`channel_version`、客户端版本头、超时档位、1800 字上限、64 KiB 上传分片）是源码常量。`baseUrl` 在加载期校验：https、`weixin.qq.com` / `wechat.com` 域名、无非 443 端口、无用户名密码、无 query 与 hash；缺尾斜杠自动补齐，注册表 `endpoint` 有无尾斜杠都能通过。`botId` 与 `token` 必须非空；违规在加载期失败。
@@ -42,7 +50,7 @@ kind: "package-reference"
 | `admit` | `ownerOnly`（true）、`allowFrom`（[]） | 发送者准入 |
 | `poll` | `requestTimeoutMs`（35000）、`startRetryDelaysMs`（[250, 1000, 3000]）、`failureBackoffBaseMs`（2000）、`failureBackoffMaxMs`（300000）、`maxIntakeRetries`（5） | 长轮询超时、握手重试、循环退避、毒消息预算 |
 | `send` | `requestTimeoutMs`（15000）、`rate.perMinute`（8）、`rate.perHour`（100）、`rate.maxQueued`（16）、`rate.queueTimeoutMs`（60000）、`networkRetryDelaysMs`（[400, 1200]） | 出站超时、按用户限速、排队上限、network-error 重试 |
-| `media` | `maxUploadBytes`（20 MiB）、`maxInboundBytes`（50 MiB）、`uploadIdleTimeoutMs`（60000）、`uploadRetries`（3）、`inboundTtlMs`（1800000） | 出站上传上限、入站下载上限、上传空闲超时、上传重试预算、入站登记有效期 |
+| `media` | `maxUploadBytes`（20 MiB）、`maxInboundBytes`（50 MiB）、`uploadIdleTimeoutMs`（60000）、`uploadRetries`（3）、`inboundTtlMs`（1800000） | 出站上传上限、入站下载上限、上传空闲超时、上传重试预算（5xx、网络错误与空闲超时同计）、入站登记有效期 |
 | `typing` | `enabled`（true）、`keepaliveMs`（5000）、`retryDelayMs`（60000） | 输入状态开关、刷新周期、失败退避 |
 | `state` | `dir`、`seenLimit`（1000）、`contextLimit`（100） | 运行态文件位置与保留量 |
 

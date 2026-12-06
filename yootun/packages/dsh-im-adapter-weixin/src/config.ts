@@ -245,7 +245,7 @@ export const Config = z.object({
     maxUploadBytes: z.natural().min(1).default(20 * 1024 * 1024).description('单个出站文件上限（字节）。'),
     maxInboundBytes: z.natural().min(1).default(50 * 1024 * 1024).description('单个入站媒体下载上限（字节）。'),
     uploadIdleTimeoutMs: z.natural().min(1).role('ms').default(60_000).description('出站上传空闲超时。'),
-    uploadRetries: z.natural().min(1).default(3).description('出站上传对 5xx 与网络错误的最大尝试次数。'),
+    uploadRetries: z.natural().min(1).default(3).description('出站上传对 5xx、网络错误与空闲超时的最大尝试次数。'),
     inboundTtlMs: z.natural().min(1).role('ms').default(1_800_000).description('入站媒体登记有效期；过期后内部路由回 404。'),
   }).description('媒体设置'),
   typing: z.object({

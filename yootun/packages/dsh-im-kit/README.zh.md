@@ -32,4 +32,4 @@ pnpm --filter @yootun/dsh-im-kit test
 
 ## 所属工单
 
-由[飞书 + 企业微信接入阶段工单](../../docs/1130/features/im-feishu-wecom-work-orders.md)跟踪；微信增量（`weixinKeyScheme`、状态 wire 类型的 `setup?` / `manual` / `endpoint?`）由[微信 ClawBot 阶段工单](../../docs/1205/features/im-weixin-work-orders.md)跟踪。
+由[飞书 + 企业微信接入阶段工单](../../docs/1130/features/im-feishu-wecom-work-orders.md)跟踪；微信增量（`weixinKeyScheme`、状态 wire 类型的 `setup?` / `manual` / `endpoint?`）随[微信 ClawBot 阶段工单](../../docs/1205/features/im-weixin-work-orders.md)的 M0 落地。
