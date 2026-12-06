@@ -9,7 +9,10 @@
  * （getconfig）与发输入状态（sendtyping）。`failNext` 让下一次请求按指定形
  * 态失败（`network-error` / `timeout`（挂起到适配器自己的超时中止）/ HTTP 状
  * 态 / 业务码，可指定端点）；`expireToken` 让后续鉴权请求统一返回 `-14`；
- * `close` 模拟断网。游标语义确定：每个非空批得到一个新游标，以旧游标（非最
+ * `close` 模拟断网。多 bot 用例共用一个实例：`getupdates` 与消息队列按鉴权
+ * token 分桶（`push` 可带 token 指定 bot；不带 token 进共享默认桶，bot 取完
+ * 自己桶后接续取它——单 bot 用例不受影响），`stageBatch` 为重启恢复用例预置
+ * 某游标的重放批。游标语义确定：每个非空批得到一个新游标，以旧游标（非最
  * 新）重拉时重放同一批——「未完成不推进游标 → 重拉重放」的确定重放，供游标
  * 推进与毒消息用例使用。
  * @module
@@ -103,8 +106,8 @@ export class FakeWeixinPlatform {
   /** Every input-status frame the adapter sent, in order. */
   readonly typingFrames: FakeWeixinTypingFrame[] = []
 
-  /** Messages waiting for the next `getupdates` batch. */
-  private readonly queue: Record<string, unknown>[] = []
+  /** Messages waiting for the next `getupdates` batch, per bot (bucketed by the bearer token; `push` without a token queues to the shared default bucket every bot drains after its own). */
+  private readonly queues = new Map<string, Record<string, unknown>[]>()
 
   /** Scripted failures, consumed in order (a failure whose endpoint does not match stays queued). */
   private readonly failures: FakeWeixinFailure[] = []
@@ -112,17 +115,28 @@ export class FakeWeixinPlatform {
   /** Set by `expireToken`: every authenticated request answers `-14`. */
   private tokenExpired = false
 
-  /** Resolvers of in-flight long polls; `push` releases them. */
-  private readonly waiters = new Set<() => void>()
+  /** Resolvers of in-flight long polls per bot bucket; `push` releases its bucket (the default bucket wakes everyone). */
+  private readonly waiters = new Map<string, Set<() => void>>()
 
   /** How long an empty long poll hangs before answering an empty batch (a stand-in for the platform's 35 s). */
   pollHangMs = 250
 
-  /** The cursor of the newest batch the fake handed out. */
-  private latestCursor = ''
+  /** The cursor of the newest batch the fake handed out, per bot bucket. */
+  private readonly latestCursors = new Map<string, string>()
 
-  /** The batch each cursor maps to; a re-pull with a stale cursor replays it. */
-  private lastBatch: { fromCursor: string; msgs: Record<string, unknown>[]; toCursor: string } | undefined = undefined
+  /** The batch each cursor maps to, per bot bucket; a re-pull with a stale cursor replays it. */
+  private readonly lastBatches = new Map<string, { fromCursor: string; msgs: Record<string, unknown>[]; toCursor: string }>()
+
+  /** Long polls currently in flight (entered `getupdates`, answer not yet returned; test observability). */
+  private longPollsNow = 0
+
+  /** The long polls currently in flight (test observability). */
+  get longPollsInFlight(): number {
+    return this.longPollsNow
+  }
+
+  /** The highest in-flight long-poll count this fake has seen (test observability). */
+  maxLongPollsInFlight = 0
 
   /** Monotonic cursor counter. */
   private cursorSeq = 0
@@ -175,13 +189,22 @@ export class FakeWeixinPlatform {
   /**
    * Queue one inbound message for the next `getupdates` batch; an in-flight
    * long poll answers immediately (the platform pushes as soon as a message
-   * arrives).
+   * arrives). Multi-bot tests pass the bot's token to keep the queue private
+   * to that bot; single-bot tests omit it and the shared default bucket
+   * serves any bot.
    * @param message - one iLink message object, shaped as the wire carries it.
+   * @param token - the bot token the queue buckets by; omit for the default bucket.
    */
-  push(message: Record<string, unknown>): void {
-    this.queue.push(message)
-    for (const release of [...this.waiters]) release()
-    this.waiters.clear()
+  push(message: Record<string, unknown>, token?: string): void {
+    this.queueOf(token ?? '').push(message)
+    if (token === undefined) {
+      // 默认桶的消息任何 bot 都可能取走：唤醒全部在途长轮询。
+      for (const set of this.waiters.values()) for (const release of [...set]) release()
+      this.waiters.clear()
+    } else {
+      for (const release of [...this.waitersOf(token)]) release()
+      this.waiters.delete(token)
+    }
   }
 
   /**
@@ -202,8 +225,8 @@ export class FakeWeixinPlatform {
 
   /** Drop the queued messages and release the in-flight long polls (a network-loss stand-in). */
   close(): void {
-    this.queue.length = 0
-    for (const release of [...this.waiters]) release()
+    this.queues.clear()
+    for (const bucket of this.waiters.values()) for (const release of bucket) release()
     this.waiters.clear()
   }
 
@@ -242,23 +265,13 @@ export class FakeWeixinPlatform {
       case '/ilink/bot/msg/notifystop':
         return this.json({ errcode: 0 })
       case '/ilink/bot/getupdates': {
-        if (this.tokenExpired) return this.json({ ret: -14, msgs: [], get_updates_buf: '' })
-        // 游标重放：适配器以非最新游标重拉（「未完成不推进游标」的重拉路径），
-        // 确定地重放该游标产生的同一批消息。
-        if (cursorOf(body) !== this.latestCursor && this.lastBatch !== undefined && this.lastBatch.fromCursor === cursorOf(body)) {
-          const replayed = this.lastBatch.msgs
-          const cursor = this.nextCursor()
-          this.batches.push({ cursor, messageIds: replayed.map(message => messageIdOf(message)) })
-          return this.json({ ret: 0, msgs: replayed, get_updates_buf: cursor })
+        this.longPollsNow += 1
+        this.maxLongPollsInFlight = Math.max(this.maxLongPollsInFlight, this.longPollsNow)
+        try {
+          return await this.answerGetUpdates(headers, body, signal)
+        } finally {
+          this.longPollsNow -= 1
         }
-        if (this.queue.length === 0) await this.hang(signal)
-        const msgs = this.queue.splice(0)
-        const fromCursor = cursorOf(body)
-        const cursor = this.nextCursor()
-        this.lastBatch = { fromCursor, msgs, toCursor: cursor }
-        this.latestCursor = cursor
-        this.batches.push({ cursor, messageIds: msgs.map(message => messageIdOf(message)) })
-        return this.json({ ret: 0, msgs, get_updates_buf: cursor })
       }
       case '/ilink/bot/sendmessage': {
         const msg = typeof body?.msg === 'object' && body.msg !== null ? body.msg as Record<string, unknown> : {}
@@ -288,6 +301,55 @@ export class FakeWeixinPlatform {
       default:
         return this.json({ errcode: -1, errmsg: `fake platform has no handler for ${url.pathname}` }, 404)
     }
+  }
+
+  /**
+   * Answer one `getupdates`: a `-14` token expiry, a replay of the batch a
+   * stale cursor produced (or one staged for it), or a long poll over the
+   * queued messages. The bot bucket is the bearer token; after its own bucket
+   * drains, a bot also drains the shared default bucket (which only single-bot
+   * tests fill).
+   * @param headers - the request headers (lowercased names).
+   * @param body - the parsed request body.
+   * @param signal - the request's cancellation signal.
+   * @returns the answer.
+   */
+  private async answerGetUpdates(headers: Record<string, string>, body: Record<string, unknown> | undefined, signal: AbortSignal | undefined): Promise<Response> {
+    if (this.tokenExpired) return this.json({ ret: -14, msgs: [], get_updates_buf: '' })
+    const bucket = bearerTokenOf(headers)
+    const cursor = cursorOf(body)
+    // 游标重放：适配器以非最新游标重拉（「未完成不推进游标」的重拉路径，或重
+    // 启实例以持久化游标续拉），确定地重放该游标产生的同一批消息。
+    const lastBatch = this.lastBatches.get(bucket)
+    if (cursor !== (this.latestCursors.get(bucket) ?? '') && lastBatch !== undefined && lastBatch.fromCursor === cursor) {
+      const replayed = lastBatch.msgs
+      const next = this.nextCursor()
+      this.batches.push({ cursor: next, messageIds: replayed.map(message => messageIdOf(message)) })
+      return this.json({ ret: 0, msgs: replayed, get_updates_buf: next })
+    }
+    const own = this.queueOf(bucket)
+    if (own.length === 0 && this.queueOf('').length === 0) await this.hang(bucket, signal)
+    const msgs = [...own.splice(0), ...this.queueOf('').splice(0)]
+    const next = this.nextCursor()
+    this.lastBatches.set(bucket, { fromCursor: cursor, msgs, toCursor: next })
+    this.latestCursors.set(bucket, next)
+    this.batches.push({ cursor: next, messageIds: msgs.map(message => messageIdOf(message)) })
+    return this.json({ ret: 0, msgs, get_updates_buf: next })
+  }
+
+  /**
+   * Stage the batch a given cursor produced on this fake, so a restart instance
+   * that resumes from a persisted cursor gets the platform's replay of that
+   * batch (the restart-recovery scenario: the previous instance advanced the
+   * cursor on this batch, the platform replays it to the new one anyway).
+   * The next `getupdates` carrying exactly that cursor answers the staged
+   * messages and hands out a fresh cursor.
+   * @param fromCursor - the persisted cursor the restarted instance resumes from.
+   * @param msgs - the messages the platform replays for that cursor.
+   * @param token - the bot token the batch buckets by; omit for the default bucket.
+   */
+  stageBatch(fromCursor: string, msgs: Record<string, unknown>[], token?: string): void {
+    this.lastBatches.set(token ?? '', { fromCursor, msgs, toCursor: '' })
   }
 
   /**
@@ -425,30 +487,51 @@ export class FakeWeixinPlatform {
   }
 
   /**
-   * Wait until a message is pushed or the hang budget runs out, then answer
-   * with whatever the queue holds (possibly empty). An aborted signal ends the
-   * wait immediately with the abort reason.
+   * Wait until a message is pushed to the bot's bucket (or the shared default
+   * one) or the hang budget runs out, then answer with whatever the queue
+   * holds (possibly empty). An aborted signal ends the wait immediately with
+   * the abort reason.
+   * @param bucket - the bot bucket the poll belongs to.
    * @param signal - the request's cancellation signal.
    */
-  private hang(signal: AbortSignal | undefined): Promise<void> {
-    if (this.queue.length > 0) return Promise.resolve()
+  private hang(bucket: string, signal: AbortSignal | undefined): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       const release = (): void => {
         clearTimeout(timer)
         signal?.removeEventListener('abort', onAbort)
-        this.waiters.delete(release)
+        this.waitersOf(bucket).delete(release)
         resolve()
       }
       const onAbort = (): void => {
         clearTimeout(timer)
-        this.waiters.delete(release)
+        this.waitersOf(bucket).delete(release)
         reject(signal?.reason ?? new DOMException('the long poll was aborted', 'AbortError'))
       }
       const timer = setTimeout(release, this.pollHangMs)
       if (signal?.aborted) return onAbort()
       signal?.addEventListener('abort', onAbort, { once: true })
-      this.waiters.add(release)
+      this.waitersOf(bucket).add(release)
     })
+  }
+
+  /** The message queue of one bot bucket (created on first use). */
+  private queueOf(bucket: string): Record<string, unknown>[] {
+    let queue = this.queues.get(bucket)
+    if (queue === undefined) {
+      queue = []
+      this.queues.set(bucket, queue)
+    }
+    return queue
+  }
+
+  /** The in-flight poll waiters of one bot bucket (created on first use). */
+  private waitersOf(bucket: string): Set<() => void> {
+    let set = this.waiters.get(bucket)
+    if (set === undefined) {
+      set = new Set()
+      this.waiters.set(bucket, set)
+    }
+    return set
   }
 
   /** One JSON answer of the fake platform. */
@@ -460,6 +543,12 @@ export class FakeWeixinPlatform {
 /** The `get_updates_buf` cursor of a recorded `getupdates` body. */
 function cursorOf(body: Record<string, unknown> | undefined): string {
   return typeof body?.get_updates_buf === 'string' ? body.get_updates_buf : ''
+}
+
+/** The bot bucket key of one request: its bearer token, or the default bucket for an unauthenticated call. */
+function bearerTokenOf(headers: Record<string, string>): string {
+  const authorization = headers.authorization ?? ''
+  return authorization.startsWith('Bearer ') ? authorization.slice('Bearer '.length) : ''
 }
 
 /** The message id a batch entry answers with (`message_id`, else `client_id`, else empty). */

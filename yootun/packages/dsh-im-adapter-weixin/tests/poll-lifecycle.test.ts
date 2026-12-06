@@ -231,6 +231,9 @@ test('a restart on the same state dir resumes from the persisted cursor; a token
   const platformA = new FakeWeixinPlatform()
   const rootA = await mkdtemp(join(tmpdir(), 'yootun-weixin-resume-'))
   const botId = 'ilink_bot_resume'
+  // 每个实例挂载后立即登记清理：任一段的断言失败，finally 仍停掉全部实例并
+  // 删除临时目录（长轮询的等待定时器挂在活的 ctx 上，泄漏会让进程挂死）。
+  const teardowns: (() => Promise<void>)[] = []
   try {
     // 实例 A：处理一批带游标的同步后停止（游标随批收尾落盘）。
     {
@@ -243,6 +246,10 @@ test('a restart on the same state dir resumes from the persisted cursor; a token
       }))
       const bot = ctx.bots.find((candidate): candidate is WeixinBot => candidate instanceof WeixinBot)
       if (bot === undefined) throw new Error('the weixin bot did not mount')
+      teardowns.push(async () => {
+        await bot.stop()
+        await ctx.fiber.dispose()
+      })
       await waitFor(() => bot.status === Status.ONLINE, 'A online')
       platformA.push({
         message_id: 'msg_gen_a', from_user_id: 'user_u1', message_type: 1,
@@ -253,30 +260,56 @@ test('a restart on the same state dir resumes from the persisted cursor; a token
       assert.ok(batch !== undefined)
       await waitFor(() => platformA.requests.some(request => request.path === '/ilink/bot/getupdates'
         && request.body?.get_updates_buf === batch.cursor), 'A acknowledged the batch cursor')
-      await bot.stop()
-      await ctx.fiber.dispose()
     }
-    // 实例 B：同 botId / token / state.dir 重启——首个同步携带 A 落盘的游标。
+    // 实例 B：同 botId / token / state.dir 重启——首个同步携带 A 落盘的游标；
+    // 假平台按旧游标重放该批消息时，以持久化游标继续、不重复 receive（seen
+    // 去重），新消息照常接收恰好一次。
     {
       const platformB = new FakeWeixinPlatform()
       const ctx = new Context()
       await ctx.plugin(Http)
       await ctx.plugin(Satori)
       platformB.install(ctx)
+      const persisted = platformA.batches.at(-1)?.cursor
+      assert.ok(persisted !== undefined && persisted !== '')
+      // 平台侧在 B 的桶上预置「该游标产生的批」的重放（进程重启后服务端仍会
+      // 重放未确认窗口内的消息）。
+      platformB.stageBatch(persisted, [{
+        message_id: 'msg_gen_a', from_user_id: 'user_u1', message_type: 1,
+        item_list: [{ type: 1, text_item: { text: 'A 轮' } }], seq: '5',
+      }], 'token-1')
+      const receivedB: string[] = []
+      ctx.on('message', (session: Session) => {
+        const id = session.event.message?.id
+        if (id !== undefined) receivedB.push(id)
+      })
       await ctx.plugin(WeixinBot, testConfig({
         botId, state: { dir: rootA, seenLimit: 1000, contextLimit: 100 },
       }))
       const bot = ctx.bots.find((candidate): candidate is WeixinBot => candidate instanceof WeixinBot)
       if (bot === undefined) throw new Error('the weixin bot did not mount')
+      teardowns.push(async () => {
+        await bot.stop()
+        await ctx.fiber.dispose()
+      })
       await waitFor(() => platformB.requests.some(request => request.path === '/ilink/bot/getupdates'),
         'B sent its first sync')
       const firstSync = platformB.requests.find(request => request.path === '/ilink/bot/getupdates')
       assert.ok(firstSync !== undefined)
-      const persisted = platformA.batches.at(-1)?.cursor
-      assert.ok(persisted !== undefined && persisted !== '')
       assert.equal(firstSync.body?.get_updates_buf, persisted, 'the first sync carries the persisted cursor')
-      await bot.stop()
-      await ctx.fiber.dispose()
+      // 首批同步拿到重放批：seen 去重后不重复 receive；游标推进到重放批返回
+      // 的新值（以持久化游标继续）。
+      await waitFor(() => platformB.requests.some(request => request.path === '/ilink/bot/getupdates'
+        && request.body?.get_updates_buf !== persisted), 'the sync after the replayed batch (cursor advanced)')
+      assert.equal(receivedB.length, 0, 'the replayed message was not received again')
+      // 新消息照常接收恰好一次。
+      platformB.push({
+        message_id: 'msg_gen_b', from_user_id: 'user_u1', message_type: 1,
+        item_list: [{ type: 1, text_item: { text: 'B 轮新消息' } }], seq: '6',
+      }, 'token-1')
+      await waitFor(() => receivedB.includes('msg_gen_b'), 'the new message was received after the restart')
+      await new Promise(resolve => setTimeout(resolve, 100))
+      assert.deepEqual(receivedB, ['msg_gen_b'], 'exactly the new message, exactly once')
     }
     // 实例 C：token 轮换（tokenDigest 变化清游标）——首个同步带空游标。
     {
@@ -290,15 +323,18 @@ test('a restart on the same state dir resumes from the persisted cursor; a token
       }))
       const bot = ctx.bots.find((candidate): candidate is WeixinBot => candidate instanceof WeixinBot)
       if (bot === undefined) throw new Error('the weixin bot did not mount')
+      teardowns.push(async () => {
+        await bot.stop()
+        await ctx.fiber.dispose()
+      })
       await waitFor(() => platformC.requests.some(request => request.path === '/ilink/bot/getupdates'),
         'C sent its first sync')
       const firstSync = platformC.requests.find(request => request.path === '/ilink/bot/getupdates')
       assert.ok(firstSync !== undefined)
       assert.equal(firstSync.body?.get_updates_buf, '', 'the rotated token cleared the persisted cursor')
-      await bot.stop()
-      await ctx.fiber.dispose()
     }
   } finally {
+    for (const teardown of teardowns.reverse()) await teardown()
     await rm(rootA, { recursive: true, force: true })
   }
 })
