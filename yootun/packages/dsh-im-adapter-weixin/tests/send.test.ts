@@ -164,7 +164,7 @@ test('an image payload sends the media object from the upload with mid_size', as
     assert.deepEqual(send.itemList, [{
       type: 2,
       image_item: {
-        media: { encrypt_query_param: 'param-out', aes_key: 'obLD1OX2p7jJ0OHyo7TF1g==', encrypt_type: 1 },
+        media: { encrypt_query_param: 'param-out', aes_key: 'YTFiMmMzZDRlNWY2YTdiOGM5ZDBlMWYyYTNiNGM1ZDY=', encrypt_type: 1 },
         mid_size: 4112,
       },
     }])
@@ -187,7 +187,7 @@ test('a file payload sends file_name and the raw byte count as len', async () =>
     assert.deepEqual(send.itemList, [{
       type: 4,
       file_item: {
-        media: { encrypt_query_param: 'param-file', aes_key: 'obLD1OX2p7jJ0OHyo7TF1g==', encrypt_type: 1 },
+        media: { encrypt_query_param: 'param-file', aes_key: 'YTFiMmMzZDRlNWY2YTdiOGM5ZDBlMWYyYTNiNGM1ZDY=', encrypt_type: 1 },
         file_name: 'clip.mp4',
         len: '98304',
       },

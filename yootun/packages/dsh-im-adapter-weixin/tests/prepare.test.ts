@@ -23,7 +23,7 @@ import {
 import WeixinBot from '../src/index.ts'
 import { aesEcbPaddedSize, Config, WEIXIN_CDN_BASE_URL, WEIXIN_DEFAULT_BASE_URL, WEIXIN_UPLOAD_CHUNK_BYTES, type WeixinConfig } from '../src/config.ts'
 import { WeixinApiError } from '../src/errors.ts'
-import { decryptWeixinMedia, serveMediaResource, type WeixinMediaAsset } from '../src/prepare.ts'
+import { decryptWeixinMedia, mediaObjectOf, serveMediaResource, type WeixinMediaAsset } from '../src/prepare.ts'
 import { encryptWeixinUploadChunks } from '../src/api.ts'
 import { encryptAesEcb, randomAesKey } from './support/weixin-crypto.ts'
 import { FakeWeixinPlatform } from './support/fake-weixin-platform.ts'
@@ -164,6 +164,12 @@ test('a three-step upload sends the full address body, the padded ciphertext and
     const media = JSON.parse(resolved.key) as { encryptQueryParam: string; aesKey: string }
     assert.equal(media.encryptQueryParam, upload.downloadParam, 'the media object carries the download parameter')
     assert.equal(media.aesKey, aesKeyHex, 'the media object carries the upload AES key as hex')
+    // 出站 media.aes_key 是 32 位 hex 密钥文本的 base64（44 字符，与平台入站消息同一形态），
+    // 不是 16 字节原始密钥的 base64。
+    const outbound = mediaObjectOf(resolved.key)
+    assert.equal(outbound.aes_key, Buffer.from(aesKeyHex, 'utf8').toString('base64'))
+    assert.equal(outbound.aes_key.length, 44)
+    assert.equal(Buffer.from(outbound.aes_key, 'base64').toString('utf8'), aesKeyHex)
     const extra = resolved.extra as { midSize: number; rawSize: number; name: string }
     assert.equal(extra.midSize, aesEcbPaddedSize(bytes.byteLength))
     assert.equal(extra.rawSize, bytes.byteLength)

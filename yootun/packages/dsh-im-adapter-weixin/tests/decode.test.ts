@@ -17,8 +17,9 @@ import Http from '@deepseek-ai/cordis-plugin-http'
 import { Satori } from '@deepseek-ai/cordis-plugin-im-core'
 import { h } from '@deepseek-ai/satori-element'
 import WeixinBot from '../src/index.ts'
-import { Config, WEIXIN_DEFAULT_BASE_URL, type WeixinConfig } from '../src/config.ts'
+import { Config, WEIXIN_CDN_BASE_URL, WEIXIN_DEFAULT_BASE_URL, type WeixinConfig } from '../src/config.ts'
 import { FakeWeixinPlatform } from './support/fake-weixin-platform.ts'
+import { encryptAesEcb } from './support/weixin-crypto.ts'
 import { expectGolden } from '@deepseek-ai/cordis-plugin-im-core/testing'
 
 /** The fixtures directory of this package. */
@@ -41,6 +42,8 @@ function testConfig(): WeixinConfig {
 
 interface Mounted {
   bot: WeixinBot
+  ctx: Context
+  platform: FakeWeixinPlatform
   dispose(): Promise<void>
 }
 
@@ -53,14 +56,15 @@ async function mount(): Promise<Mounted> {
   const ctx = new Context()
   await ctx.plugin(Http)
   await ctx.plugin(Satori)
-  new FakeWeixinPlatform().install(ctx)
+  const platform = new FakeWeixinPlatform()
+  platform.install(ctx)
   await ctx.plugin(WeixinBot, testConfig())
   const bot = ctx.bots.find((candidate): candidate is WeixinBot => candidate instanceof WeixinBot)
   if (bot === undefined) throw new Error('the weixin bot did not mount')
   // 订阅成功后 poll.ts 才设置 selfId；解码用例直接调用 decodeEvent，按同一事实补齐，
   // 媒体内部 URL 的 satori: 前缀因此确定。
   bot.selfId = 'ilink_bot_decode'
-  return { bot, dispose: () => ctx.fiber.dispose() }
+  return { bot, ctx, platform, dispose: () => ctx.fiber.dispose() }
 }
 
 /** The projection of one decoded session the goldens store. */
@@ -338,6 +342,95 @@ test('decode never emits an empty content element', async () => {
     assert.ok(Array.isArray(content.children) && content.children.length > 0)
     // 占位文本是一个 text 元素。
     assert.deepEqual(content.children[0], h.text('[空消息]'))
+  } finally {
+    await mounted.dispose()
+  }
+})
+
+test('an inbound image whose message id contains @ is served through the internal route', async () => {
+  const mounted = await mount()
+  try {
+    // 登记的有效期以解码时刻起算，而内部路由取用真实时钟：解码时刻取当前时间。
+    const now = Date.now()
+    // 真机形态：message_id 含 @；media 同时带 encrypt_query_param、aes_key 与 full_url（full_url
+    // 除 encrypted_query_param 外还带 taskid）；image_item 带 aeskey 与缩略图尺寸。
+    const msgid = '1234567890123456789@weclaw_19_1796530567'
+    const aeskey = '5f1c9e7a3b2d4e6f8a0b1c2d3e4f5061'
+    const key = Buffer.from(aeskey, 'hex')
+    const plaintext = Buffer.from('REALFORM-image-bytes')
+    const fullUrl = 'https://novac2c.cdn.weixin.qq.com/c2c/download?encrypted_query_param=q-real-full&taskid=t-19'
+    mounted.platform.serveDownload(encryptAesEcb(plaintext, key), 'q-real-full')
+    const [session] = await mounted.bot.decodeEvent({
+      message_id: msgid,
+      from_user_id: 'user_u1',
+      message_type: 1,
+      item_list: [{
+        type: 2,
+        image_item: {
+          media: {
+            encrypt_query_param: 'q-self-assembled',
+            aes_key: Buffer.from(aeskey, 'utf8').toString('base64'),
+            full_url: fullUrl,
+          },
+          aeskey,
+          mid_size: 32,
+          thumb_size: 1152,
+          thumb_height: 210,
+          thumb_width: 118,
+          hd_size: 0,
+        },
+      }],
+      context_token: 'ctx-real-form',
+      create_time_ms: 1_765_000_000_010,
+      seq: '210',
+    }, now)
+    const img = session?.event.message?.content.children.find(child => child.type === 'img')
+    assert.ok(img !== undefined, 'the image item renders an img element')
+    // 内部 URL 对消息 id 做百分号编码。
+    assert.equal(img.attrs.src, `satori:weixin/ilink_bot_decode/messages/${encodeURIComponent(msgid)}/resources/0`)
+    // 登记以解码后的消息 id 为键，下载地址用平台给的 full_url（带 taskid），密钥取 image_item.aeskey。
+    const asset = mounted.bot.media.assetsOf(msgid)[0]
+    assert.ok(asset !== undefined)
+    assert.equal(asset.downloadUrl, fullUrl)
+    assert.deepEqual(asset.aesKey, key)
+    // 经内核内部路由取回：路径段带 %40，适配器解码后查到登记并下载解密。
+    const response = await mounted.ctx.satori.handleInternalRoute(new Request(img.attrs.src as string))
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('content-type'), 'image/png')
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), plaintext)
+    // 登记表里没有以未解码的 id 为键的条目：解码是查到的唯一原因。
+    assert.equal(mounted.bot.media.assetsOf(encodeURIComponent(msgid)).length, 0)
+  } finally {
+    await mounted.dispose()
+  }
+})
+
+test('the inbound download address prefers a trusted full_url and falls back to the self-assembled one', async () => {
+  const mounted = await mount()
+  try {
+    const item = (media: Record<string, unknown>): Record<string, unknown> =>
+      ({ type: 4, file_item: { file_name: 'a.pdf', len: '8', media: { aes_key: 'MDEyMzQ1Njc4OWFiY2RlZg==', ...media } } })
+    const downloadUrlOf = async (media: Record<string, unknown>, msgid: string): Promise<string | undefined> => {
+      await mounted.bot.decodeEvent({
+        message_id: msgid, from_user_id: 'user_u1', message_type: 1, item_list: [item(media)], seq: '211',
+      }, NOW)
+      return mounted.bot.media.assetsOf(msgid)[0]?.downloadUrl
+    }
+    const assembled = `${WEIXIN_CDN_BASE_URL}/download?encrypted_query_param=q-fallback`
+    // full_url 与 encrypt_query_param 同时存在：用 full_url（含 taskid）。
+    const full = 'https://novac2c.cdn.weixin.qq.com/c2c/download?encrypted_query_param=q-full&taskid=t-1'
+    assert.equal(await downloadUrlOf({ encrypt_query_param: 'q-fallback', full_url: full }, 'msg_pref_full'), full)
+    // full_url 不在 CDN 主机：忽略它，用 encrypt_query_param 自拼固定 CDN 地址。
+    assert.equal(await downloadUrlOf(
+      { encrypt_query_param: 'q-fallback', full_url: 'https://evil.example.com/c2c/download?x=1' }, 'msg_pref_evil'), assembled)
+    // 没有 full_url：自拼。
+    assert.equal(await downloadUrlOf({ encrypt_query_param: 'q-fallback' }, 'msg_pref_none'), assembled)
+    // 两者都没有：占位、不登记。
+    const [session] = await mounted.bot.decodeEvent({
+      message_id: 'msg_pref_missing', from_user_id: 'user_u1', message_type: 1, item_list: [item({})], seq: '212',
+    }, NOW)
+    assert.match(JSON.stringify(session?.event.message?.content), /\[媒体解密失败\]/u)
+    assert.equal(mounted.bot.media.assetsOf('msg_pref_missing').length, 0)
   } finally {
     await mounted.dispose()
   }

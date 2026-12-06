@@ -96,20 +96,38 @@ export function parseInboundAesKey(item: Record<string, unknown>): Buffer | unde
 
 /**
  * The CDN download address of one inbound media item (design spec §4.5 /
- * §5.6): a non-empty `encrypt_query_param` is self-assembled onto the fixed
- * CDN download endpoint; a `full_url` is accepted only on the same host with
- * its path under `/c2c/`. Anything else is refused — the decoder renders the
- * placeholder instead of downloading from an untrusted address.
+ * §5.6). A `full_url` on the CDN host with its path under `/c2c/` is used as
+ * the platform wrote it: real inbound messages carry a `taskid` beside
+ * `encrypted_query_param`, and the self-assembled address has no `taskid`
+ * (the CDN answers it HTTP 400). Any other `full_url` is ignored, and a
+ * non-empty `encrypt_query_param` is then self-assembled onto the fixed CDN
+ * download endpoint. When neither yields an address the item is refused — the
+ * decoder renders the placeholder instead of downloading from an untrusted
+ * address.
  * @param media - the `media` section of the item.
  * @returns the trusted download address, or `undefined`.
  */
 export function resolveInboundDownloadUrl(media: Record<string, unknown>): string | undefined {
+  const fullUrl = typeof media.full_url === 'string' ? media.full_url.trim() : ''
+  if (fullUrl !== '') {
+    const trusted = trustedInboundDownloadUrl(fullUrl)
+    if (trusted !== undefined) return trusted
+  }
   const query = typeof media.encrypt_query_param === 'string' ? media.encrypt_query_param.trim() : ''
   if (query !== '') {
     return `${WEIXIN_CDN_BASE}/download?encrypted_query_param=${encodeURIComponent(query)}`
   }
-  const fullUrl = typeof media.full_url === 'string' ? media.full_url.trim() : ''
-  if (fullUrl === '') return undefined
+  return undefined
+}
+
+/**
+ * The trust check of an inbound `full_url`: https, the CDN host, port 443 or
+ * none, no user credentials, and a path under `/c2c/`.
+ * @param fullUrl - the `full_url` of the `media` section, trimmed.
+ * @returns the address as the platform wrote it, or `undefined` when it is
+ *   not the CDN's.
+ */
+function trustedInboundDownloadUrl(fullUrl: string): string | undefined {
   let url: URL
   try {
     url = new URL(fullUrl)
@@ -228,7 +246,7 @@ export async function uploadResource(bot: WeixinBot, ref: ResourceRef, _scope: s
 export interface WeixinSendMedia {
   /** The CDN download parameter the upload answered. */
   encrypt_query_param: string
-  /** The AES key as base64 of the hex form (dsh-im practice). */
+  /** The AES key: the 32-char hex key text, base64-encoded — the form the platform's own inbound messages carry. */
   aes_key: string
   /** The platform's cipher selector. */
   encrypt_type: 1
@@ -261,7 +279,7 @@ export function mediaObjectOf(key: string): WeixinSendMedia {
   }
   return {
     encrypt_query_param: candidate.encryptQueryParam,
-    aes_key: Buffer.from(candidate.aesKey, 'hex').toString('base64'),
+    aes_key: Buffer.from(candidate.aesKey, 'utf8').toString('base64'),
     encrypt_type: 1,
   }
 }
@@ -334,9 +352,11 @@ export async function serveMediaResource(bot: WeixinBot, msgid: string, index: n
 }
 
 /**
- * The internal-route entry: the index path parameter must be plain decimal
- * digits (design spec §5.9: a non-negative integer, or 404) — `Number()`
- * alone would accept `1e3`, `0x10` or ` 5 `.
+ * The internal-route entry. The message id path parameter is decoded first:
+ * `mediaUrlOf` writes it percent-encoded, and the core's internal router
+ * hands path segments over as the URL carries them. The index path parameter
+ * must be plain decimal digits (design spec §5.9: a non-negative integer, or
+ * 404) — `Number()` alone would accept `1e3`, `0x10` or ` 5 `.
  * @param bot - the adapter.
  * @param msgid - the message id path parameter.
  * @param indexRaw - the index path parameter as the URL carried it.
@@ -345,7 +365,23 @@ export async function serveMediaResource(bot: WeixinBot, msgid: string, index: n
  */
 export async function serveMediaRoute(bot: WeixinBot, msgid: string, indexRaw: string, signal?: AbortSignal): Promise<Response> {
   if (!/^\d+$/u.test(indexRaw)) return new Response('weixin media index invalid', { status: 404 })
-  return await serveMediaResource(bot, msgid, Number(indexRaw), signal)
+  return await serveMediaResource(bot, decodeRouteSegment(msgid), Number(indexRaw), signal)
+}
+
+/**
+ * Decode one path parameter of the internal route. A platform message id
+ * contains `@` (`<digits>@weclaw_<n>_<ms>`), which `mediaUrlOf` writes as
+ * `%40`; the media registration is keyed by the decoded id.
+ * @param segment - the path parameter as the internal route received it.
+ * @returns the decoded segment, or the segment as received when it is not
+ *   valid percent-encoding.
+ */
+function decodeRouteSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return segment
+  }
 }
 
 /**
