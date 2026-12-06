@@ -151,6 +151,8 @@
 
 一致项（逐项核对过，无需动作）：默认接入点与 CDN 基址、超时三档（35s / 15s / 10s，官方 `api.ts` 常量逐字吻合）、请求头全集与 `X-WECHAT-UIN` 算法、二维码轮询不鉴权而申请请求带部分鉴权头、`base_info` 结构与 `bot_agent` 格式、`get_bot_qrcode?bot_type=3` 固定默认接入点、状态表（`wait` / `scaned` / `confirmed` / `expired` / `verify_code_blocked` / `scaned_but_redirect` + `redirect_host` / `binded_redirect`）、`confirmed` 响应四字段、`getupdates` 请求响应字段（`get_updates_buf` 游标语义）、出站消息体外层与三种 `item_list` 项（含 `file_item.len` 为十进制字符串）、`getuploadurl` 体字段、CDN 上传三步与下载地址构造、三种密钥编码、typing 两端点与 `status` 1/2、刷新节奏（官方 `keepaliveIntervalMs: 5000` 与本仓 `typing.keepaliveMs` 5000 一致）。
 
+
+验收裁决（2026-12-06）：12 项差异全部保留本仓现状，实现未改。第 2 项（`need_verifycode` 的匹配语义）：dsh-im 参考实现同为精确匹配（`weixin-controller.mjs`），本仓与其一致；带前缀的状态变体是否会在服务端出现未核实，列入设计规格第 12 节 T18 随真机验收确认。第 1、3、4、5、6、10、11、12 项是产品决策差异（不自动恢复、不重试结果不确定的上传、不猜测明文、不做客户端自动刷新等），第 7、8、9 项无影响或已被现有占位兜住。
 官方微信适配器出现时的切换要点：
 
 1. 目录条目（`yootun/plugins/dsh-im-bots/src/catalog.ts`）`weixin` 项换官方 `impl` 与 `config` 映射；`rule` / `setup` / `manual` 按官方能力重填（官方适配器是否有扫码 setup 面、`startTyping` 能力对决定 `dsh-im-reactions` 是否生效）。

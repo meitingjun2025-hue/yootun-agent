@@ -881,6 +881,7 @@ type WeixinSetupErrorCode =
 | [ui-demo-light.png](assets/im-weixin/ui-demo-light.png) | 浅色主题全页：五个场景 |
 | [ui-demo-dark-setup.png](assets/im-weixin/ui-demo-dark-setup.png) | 深色主题：扫码中 |
 | [ui-demo-dark-list.png](assets/im-weixin/ui-demo-dark-list.png) | 深色主题：已接入列表 |
+| [web-light-1120-empty.png](assets/im-weixin/web-light-1120-empty.png) 等 30 张 `web-<主题>-<宽度>-<场景>.png` | 真实 Web 实例设置页「消息渠道」微信 tab 的截图（2026-12-06）：浅色 / 深色 × 640 / 880 / 1120 × 空态、填客户名称、扫码面板、配对码、连接失败；「在线」态卡片需真实扫码，随真机验收补齐 |
 
 demo 的样式来源是仓库 CSS 源文件的原样内联：`packages/client/ui-theme/src/styles/base.css` 与 `design-platform.css`（主题 token）、`yootun/plugins/dsh-client-ui-im/src/client/im.module.css`（本分区既有样式）、`packages/client/ui-primitives/src/client/{Button,Input,StateDot}.module.css`（官方原子控件）。微信 logo 的 path 取自 dsh-im `plugin-src/client/channel-logos.js` 的 `WeixinLogoGlyph`，填色 `#07C160`（与 dsh-im `.dim-logoWeixin` 的品牌绿一致），在 `platform-art.tsx` 的白底托彩色 glyph 容器内显示。demo 里的二维码是占位图案，真实实现用 `qrcode.react` 的 `QRCodeSVG` 本地渲染，禁止把扫码地址发给第三方二维码服务。交互版 HTML 不入库：分区规则（[yootun/OVERVIEW.md](../../../OVERVIEW.md) 的目录表）规定 `features/assets/` 只放 PNG 与脱敏样本；需要交互预览时，按本段的样式来源与 9.2 的场景表用仓库 CSS 源文件重建。微信图形是腾讯的商标，只用于在平台选择处标识微信，不作产品标识。
 
@@ -980,10 +981,11 @@ demo 的样式来源是仓库 CSS 源文件的原样内联：`packages/client/ui
 | T15 | `context_token` 的有效期与是否必须 | dsh-im Issue-151：有上下文才能稳定发送 | 真机：不带上下文发送、用过期上下文发送 | 总是带最近一次上下文；持久化 | 是否需要过期清理策略 |
 | T16 | token 轮换后旧游标是否仍有效 | 未核实 | 重新接入后观察首批消息 | token 摘要变化即清游标 | 是否保留游标 |
 | T17 | 游标未推进时服务端是否重放消息 | 未核实（dsh-im 假设推进即消费） | 不推进游标连续拉取两次，对比消息 | 按「会重放」设计，`seen` 去重兜底 | 若不重放，改为「处理前先落盘待处理列表」 |
+| T18 | 二维码状态串是否只有精确的 `need_verifycode`，还是会出现带前缀的变体 | 官方客户端按「包含 `need_verifycode`」匹配（含 `confirmed_but_need_verifycode`）；dsh-im 与本仓状态机的封闭清单都是精确匹配 | 真机触发一次配对码流程，记录 `get_qrcode_status` 返回的 `status` 原值 | 精确匹配；未识别的状态归未知状态 | 状态机的状态清单、协议常量与前端词条 |
 
 ## 13. 协议跟随、内核升级与官方适配器切换
 
-- 协议出处与跟随：腾讯官方开源仓库 `Tencent/openclaw-weixin`（npm `@tencent-weixin/openclaw-weixin`）附带的微信后端 API 协议文档；dsh-im 的 `weixin-api.mjs` 是一份可运行的参考实现。每次上游同步（流程见 [upstream-sync.md](../../upstream-sync.md)）时核对第 4 节六张表与 5.2 的源码常量，差异记入 `upstream-sync.md` 的 IM 附录。官方仓库的核对状态（2026-12-05）：只确认了 `Tencent/openclaw-weixin` 的存在与 MIT 许可，未逐项对照其协议文档；协议字段以 dsh-im 实现为准，M4 时对照官方协议文档核对一次并记录差异。
+- 协议出处与跟随：腾讯官方开源仓库 `Tencent/openclaw-weixin`（npm `@tencent-weixin/openclaw-weixin`）附带的微信后端 API 协议文档；dsh-im 的 `weixin-api.mjs` 是一份可运行的参考实现。每次上游同步（流程见 [upstream-sync.md](../../upstream-sync.md)）时核对第 4 节六张表与 5.2 的源码常量，差异记入 `upstream-sync.md` 的 IM 附录。官方仓库的核对状态（2026-12-06）：已对照其协议文档与设计规格第 4 节一次，12 项差异与验收裁决记入 `upstream-sync.md` 的 IM 附录 B.4；协议字段仍以 dsh-im 实现与真机记录为准。
 - 升级核对点：`channel_version`、客户端版本编码、`bot_type`、端点名、请求头名、`item_list` 的 `type` 取值、错误码。任一变化先在假平台的 fixtures 里落一份新样本，再改实现与 goldens。
 - IM 宿主升级：业务插件只经 `dsh-im-kit` 门面消费 `ctx.im`；能力缺失时明确降级（现状不变）。本特性依赖的宿主面：`im/message`、`im/activity`、`ctx.im.sessions.ensure / get`、`ImOutputRenderer`。
 - 官方微信适配器出现时的切换：目录条目 `weixin` 换 `impl` 与 `config` 映射，`rule` / `setup` / `manual` 按官方能力重填；bot id 方案若不同，用 `remapChatKeys` 从 `weixinKeyScheme` 迁移（演练方式见飞书 + 企微设计规格第 11 节）。
