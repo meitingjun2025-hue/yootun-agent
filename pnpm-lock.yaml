@@ -22952,7 +22952,7 @@ importers:
   yootun/packages/dsh-im-adapter-weixin:
     dependencies:
       '@deepseek-ai/dsh-home-paths':
-        specifier: workspace:~
+        specifier: workspace:*
         version: link:../../../packages/util/home-paths
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery

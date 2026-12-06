@@ -32,7 +32,7 @@
     "@deepseek-ai/satori-element": "workspace:~"
   },
   "dependencies": {
-    "@deepseek-ai/dsh-home-paths": "workspace:~",
+    "@deepseek-ai/dsh-home-paths": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",
     "@yootun/dsh-workbench-host-kit": "workspace:*"
   },
