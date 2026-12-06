@@ -692,8 +692,8 @@ UI 规格见第 9 节（demo 截图与场景表）。本节是代码契约。
 |---|---|
 | `client/platform-art.tsx` | `GLYPHS.weixin`：`<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#07C160" d="<dsh-im `WeixinLogoGlyph` 的 path>"/></svg>`；白底托品牌绿，与飞书条目同口径；模块注释里「glyph 来源」的说明同步补微信条目的出处 |
 | `client/locales.ts` | 新词条见下表；`sectionIntro` 改为覆盖三平台；`en` 成对 |
-| `client/routes.ts` | 平台视图增加 `setup?`、`manual?`，机器人行增加 `endpoint?`；setup 读取器与动作按平台的 `setup.route` 取路径（`startImSetup` 现在写死飞书路径，需改为入参带路径前缀）。**wire 词表同步**，漏掉任何一项 `parseImSetup` 对微信快照就返回 `undefined`，整个扫码区块显示「未加载」：`SetupStateView` 与 `SETUP_STATES` 增加 `awaiting_input`，`ACTIVE_SETUP_STATES` 加入它（轮询器据此继续拉取）；`SetupErrorCodeView` 与 `SETUP_ERROR_CODES` 增加 `qr_request_rejected`、`poll_failed`、`invalid_response`、`already_bound`、`verify_code_blocked`、`credentials_incomplete`；本文件内联的 `ImSetupView['attempt']` 增加可选 `label?`、`detail?: 'scanned'`，`parseImSetup` 同步投影这两个字段；`SetupStartInput` 的 `create` 成员增加**可选** `label?: string`（飞书调用点只传 `platform` 与 `mode`，不改）；新增 `submitImSetupCode(route: string, input: { platform: string; code: string }): Promise<boolean>` |
-| `client/status.ts` | `setupStatePresentation` 覆盖 `awaiting_input` 与 `detail: 'scanned'`；`botStatusPresentation` 增加 `platform` 入参，`fatal` 文案按平台取词 |
+| `client/routes.ts` | 平台视图增加 `setup?`、`manual?`，机器人行增加 `endpoint?`；setup 读取器与动作按平台的 `setup.route` 取路径（`startImSetup` 现在写死飞书路径，需改为入参带路径前缀）。**wire 词表同步**，漏掉任何一项 `parseImSetup` 对微信快照就返回 `undefined`，整个扫码区块显示「未加载」：`SetupStateView` 与 `SETUP_STATES` 增加 `awaiting_input`，`ACTIVE_SETUP_STATES` 加入它（轮询器据此继续拉取）；`SetupErrorCodeView` 与 `SETUP_ERROR_CODES` 增加 `qr_request_rejected`、`poll_failed`、`invalid_response`、`already_bound`、`verify_code_blocked`、`credentials_incomplete`；本文件内联的 `ImSetupView['attempt']` 增加可选 `label?`、`detail?: 'scanned'`，`parseImSetup` 同步投影这两个字段；`SetupStartInput` 的 `create` 成员增加**可选** `label?: string`（飞书调用点只传 `platform` 与 `mode`，不改）；新增 `submitImSetupCode(route: string, input: { platform: string; code: string }): Promise<SetupSubmitOutcome>`，结果四态：`ok`（200 且带快照）、`invalid`（400，服务端格式拒绝）、`conflict`（409 或应答不可解析）、`unreachable`（传输失败或其余非 200）；提交按钮只在 `invalid` 时显示格式错误文案，其余失败显示通用失败提示 |
+| `client/status.ts` | `setupStatePresentation` 覆盖 `awaiting_input` 与 `detail: 'scanned'`；`botStatusPresentation` 保持平台无关，`fatal` 的平台词条由 `section.tsx` 的平台词缝（`setupWord(platform, 'stateFatal')`）在渲染层取——`status.ts` 在平台中立扫描范围内，不写平台分支 |
 | `client/section.tsx` | 接入表单（`label: 'required'` 的平台）；扫码面板标题带客户名称、文案按平台取词；`awaiting_input` 时渲染配对码输入；`manual` 为假的平台不渲染手动接入按钮；判定「尝试进行中」的状态集合加入 `awaiting_input`（否则配对码面板不渲染） |
 | `client/index.ts` | 注入 `submitSetupCode` 动作 |
 | `tests/*.test.ts` | 见工单 M3 |
@@ -711,7 +711,6 @@ UI 规格见第 9 节（demo 截图与场景表）。本节是代码契约。
 | `setupLabel` | 客户名称 |
 | `setupLabelPlaceholder` | 例如：星辰传媒 · 张三 |
 | `setupLabelHint` | 用于在机器人列表中区分客户，仅作显示，不会出现在对话里。 |
-| `setupLabelRequired` | 请填写客户名称 |
 | `setupGenerateQr` | 生成二维码 |
 | `setupQrHeading.weixin` | 使用微信扫码接入机器人 |
 | `setupQrHeadingWithLabel` | 使用微信扫码接入机器人（{label}） |
@@ -724,6 +723,7 @@ UI 规格见第 9 节（demo 截图与场景表）。本节是代码契约。
 | `setupVerifyCodePlaceholder` | 输入微信页面显示的配对码 |
 | `setupVerifyCodeHint` | 微信提示需要验证时，请输入手机上显示的配对码。 |
 | `setupVerifyCodeSubmit` | 提交配对码 |
+| `setupVerifyCodeSubmitting` | 正在提交… |
 | `setupVerifyCodeInvalid` | 配对码格式不正确，请重新输入 |
 | `setupError.already_bound` | 该微信账号已接入，无需重复接入；凭据失效请先解绑再重新扫码 |
 | `setupError.verify_code_blocked` | 配对码多次错误，请重新生成二维码 |
@@ -734,7 +734,7 @@ UI 规格见第 9 节（demo 截图与场景表）。本节是代码契约。
 | `setupError.credentials_callback_failed`（复用） | 凭据保存失败，请重新扫码 |
 | `stateFatal.weixin` | 连接失败，请解绑后重新扫码接入 |
 
-客户名称校验（服务端为准，前端同规则预检）：去首尾空白后长度 1–64（按 Unicode 码点计），不含控制字符（U+0000–U+001F、U+007F–U+009F）；不通过 → 400 `invalid_request`，前端就地显示 `setupLabelRequired`。不强制唯一。
+客户名称校验（服务端为准，前端同规则预检）：去首尾空白后长度 1–64（按 Unicode 码点计），不含控制字符（U+0000–U+001F、U+007F–U+009F）；前端预检不通过时「生成二维码」按钮禁用；服务端不通过 → 400 `invalid_request`，前端显示通用失败提示。长度按 Unicode 码点计（`[...label].length`），前后端同一规则。不强制唯一。
 
 ### 7.5 `@yootun/dsh-im-weixin-setup`（新增）
 
@@ -742,6 +742,8 @@ UI 规格见第 9 节（demo 截图与场景表）。本节是代码契约。
 
 ```ts
 Config {
+  /** 快照固定错误文案的语言（设计规格第 10 节的中英成对；与 `dsh-im-output-text` 同口径）。默认 zh。 */
+  locale: 'zh' | 'en'
   /** 二维码有效期兜底（毫秒）。默认 300000。 */
   qrTtlMs: number
   /** 申请二维码、校验接入点的单次请求超时。默认 10000。 */
@@ -780,6 +782,7 @@ qr_ready / polling / awaiting_input：到期定时器先到 → expired；cancel
 - 一次只跑一个尝试；`start` 先中止上一次再开新的，不阻塞。`settled` 守卫：终态之后到达的在途响应不推进状态、不再武装定时器（对照飞书状态机的同名约定）。
 - 申请二维码：`local_token_list` = 本机注册表里微信 bot 的凭据 —— 经 `yootunImBots.list()`（7.3.3）取记录的平台与凭据引用，只保留 `platform === 'weixin'` 的，逐个 `ctx.credentials.resolve`，解析失败的跳过，去重后取最后 10 个。
 - `qrcode_img_content` 经接入点同款校验（https、微信域名）后作为 `qrUrl`；校验不过 → `error(invalid_response)`。
+- 超时保护：申请二维码与状态轮询的超时都由插件自管（私有的 `AbortController` 加定时器，不把超时交给宿主 `http`），覆盖请求与读响应体全过程——响应头已到而响应体不结束时同样在超时处归 `timeout`，读体阶段的调用方中止原样透传，不留下挂起的读体。
 - 轮询：35 秒长轮询。`timeout` 按一次空答复继续；`network-error` 与 HTTP 408 / 429 / 5xx 按 `pollRetryDelaysMs` 退避，连续失败达 `maxPollFailures` → `error(poll_failed)`；HTTP 4xx → 立即 `error(poll_failed)`；未识别的 `status` → `error(invalid_response)`。
 - `scaned_but_redirect`：`redirect_host` 经接入点校验后替换本次尝试的 `baseUrl`（仍要求 https 与微信域名；地址不带 scheme 时补 `https://`；不要求等于默认接入点），状态置 `polling` 且 `detail: 'scanned'`；校验不过 → `error(invalid_response)`。
 - `confirmed`：先清二维码再进 `saving`；`bot_token`、`ilink_bot_id`、`ilink_user_id` 任一缺失 → `error(credentials_incomplete)`，不落盘。`baseurl` 是可选项：缺失时沿用本次尝试的当前接入点（默认接入点，或 `scaned_but_redirect` 切换后的 host）；存在时按接入点校验（不带 scheme 的先补 `https://`），校验不过 → `error(invalid_response)`。
@@ -886,8 +889,8 @@ demo 的样式来源是仓库 CSS 源文件的原样内联：`packages/client/ui
 | 场景 | 触发 | 界面 | 复用的样式类 |
 |---|---|---|---|
 | ① 空态 | 微信 tab 下没有机器人 | 动作行「扫码接入机器人」+ 空态卡（logo、`noBots`、`platform.weixin.hint`、同款按钮） | `.actions` `.empty` `.emptyTitle` `.emptyHint` `.logo` `.logoLg` |
-| ② 填客户名称 | 点击「扫码接入机器人」 | 内联展开的嵌套组：标题 `setupFormTitle`、字段「客户名称」（`Input`）、`setupLabelHint`、右对齐「取消」「生成二维码」（名称为空时禁用）；表单打开时空态卡不显示 | `.form` `.formLabel` `.field` `.fieldLabel` `.fieldInput` `.hint` `.formButtons` |
-| ③ 扫码中 | 二维码已生成 | 二维码框 + 标题 `setupQrHeadingWithLabel` + 三步 + 倒计时行（`detail: 'scanned'` 时追加「已扫码，等待确认」）+「取消」+「无法扫码？在浏览器打开链接」 | `.qr` `.qrBox` `.qrHeading` `.steps` `.qrRemaining` `.qrLink` |
+| ② 填客户名称 | 点击「扫码接入机器人」 | 内联展开的嵌套组：标题 `setupFormTitle`、字段「客户名称」（`Input`）、`setupLabelHint`、右对齐「取消」「生成二维码」（名称为空时禁用）；表单打开时空态卡与「已接入的机器人」小节标题都不显示 | `.form` `.formLabel` `.field` `.fieldLabel` `.fieldInput` `.hint` `.formButtons` |
+| ③ 扫码中 | 二维码已生成 | 二维码框 + 标题 `setupQrHeadingWithLabel` + 三步 + 倒计时行（`detail: 'scanned'` 时追加「已扫码，等待确认」）+「取消」+「无法扫码？在浏览器打开链接」；扫码面板占位期间空态卡与「已接入的机器人」小节标题都不显示（接入成功后面板收起，列表与标题照常） | `.qr` `.qrBox` `.qrHeading` `.steps` `.qrRemaining` `.qrLink` |
 | ④ 配对码 | 快照 `state === 'awaiting_input'` | 扫码面板右栏在倒计时行下增加字段「配对码」（`Input`，`inputmode="numeric"`）+ `setupVerifyCodeHint` + 「取消」「提交配对码」；提交中禁用，失败就地 `role="alert"` | 同 ③ + `.field` |
 | ⑤ 已接入列表 | 有微信机器人 | 机器人卡：头像、`label`（客户名称）、脱敏主键、状态灯（在线 / 连接中 / 连接失败）、原因行、常用配置（工作区、模型）、「解绑」；无「手动接入」「补权限」 | `.list` `.card` `.cardIdentity` `.cardName` `.cardPrincipal` `.cardState` `.reason` `.config*` `.cardTools` |
 
@@ -960,7 +963,7 @@ demo 的样式来源是仓库 CSS 源文件的原样内联：`packages/client/ui
 
 | 编号 | 事项 | 当前依据 | 核实方法 | 核实前的实现 | 核实后的调整点 |
 |---|---|---|---|---|---|
-| T1 | 配对码（`need_verifycode`）的形态与长度 | dsh-im 只做非空字符串透传 | 真机触发一次配对码流程，记录微信页面显示的形态 | 校验 1–16 位字母数字 | 服务端与前端校验规则 |
+| T1 | 配对码（`need_verifycode`）的形态与长度 | dsh-im 接口层只做非空字符串透传，提交入口校验 4–8 位数字 | 真机触发一次配对码流程，记录微信页面显示的形态 | 校验 1–16 位字母数字 | 服务端与前端校验规则 |
 | T2 | 非绑定用户能否给 bot 发私聊 | 平台机制未核实；dsh-im 默认只允许绑定人 | 用另一个微信号给已接入的 bot 发消息 | 只接纳绑定人与 `allowFrom` | 是否需要更细的白名单 UI |
 | T3 | 文本消息是否渲染 markdown；1800 按字符还是字节 | dsh-im 发纯文本，按 JS `.length` 计 | 发含 `**粗体**`、表格、超长中英文混排的消息各一条 | 纯文本降级；按 UTF-16 长度 | 文本模式的元素规则与 `WEIXIN_MAX_TEXT_CHARS` |
 | T4 | 群聊支持与群消息字段 | dsh-im 微信实现只有私聊 | 官方协议文档 + 真机拉 bot 进群 | 不接群聊（`scope: 'p2p'`） | 目录条目 `rule.scope`、`weixinKeyScheme.chat.group`、decode 的群消息分支 |
