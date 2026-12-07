@@ -332,6 +332,7 @@ tools 侧实施先读该仓 `AGENTS.md`；提交规范与本仓一致（中文 C
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文） | 2026-12-07 | `main` | 已确认，随文档提交 `main` |
+| B1（tools 服务端）开发侧验收 | 2026-12-08 | `feat/1207-im-bot-binding` | 通过：新测试 26 例、登记相关组合 243 例、全量 6080 例通过（18 例跳过）；ruff、alembic head 为 0099、diff-check 通过。验收决策两条：其一，请求携带未声明字段（含密钥类字段）时沿用 MCP 入口既有的未知参数守卫，在进入工具前以 JSON-RPC `-32602` 拒绝且不写库，不为这两个工具突破该全局口径；进入工具后的入参校验失败仍是 `VALIDATION_ERROR`。其二，`appId` 的 128 上限按原始字符串校验（列宽 128、原样存储），去首尾空白只用于判定非空 |
 | tools 合入 | | `yootun` | 开发分支 `feat/1207-im-bot-binding` |
 | docker-helm 部署测试环境 | | — | 无路由、队列或环境变量增量；部署 tools 新版并核对 `tools/list`（等维护者通知） |
 | yootun-agent 合入 `main` | | | 开发分支 `feat/1207-im-bot-binding-aggregation` |
