@@ -52,7 +52,8 @@ const IMPORT_PAGE_KEYS = [
   'import.anomaly.reason.HOURS_REDUCED_BELOW_USED',
   'import.anomaly.reason.APPROVAL_NO_REVIVED',
   'import.anomaly.empty', 'import.anomaly.emptyHint',
-  'import.commit.note', 'action.confirmImport',
+  'import.rounded.title', 'import.rounded.note', 'import.rounded.hours', 'import.rounded.truncated',
+  'import.commit.note', 'import.commit.rounded', 'action.confirmImport',
   'import.batches.title', 'import.batches.desc', 'import.batches.empty',
 ] as const
 
@@ -165,7 +166,9 @@ const PLACEHOLDER_EXPECTATIONS: Readonly<Record<string, readonly string[]>> = Ob
   'import.kpi.skipped.foot': ['cancelled', 'pending', 'rejected'],
   'import.skipped.truncated': ['count'],
   'import.anomaly.truncated': ['count'],
+  'import.rounded.truncated': ['count'],
   'import.commit.note': ['count', 'created', 'renamed', 'rule'],
+  'import.commit.rounded': ['count'],
   'action.confirmImport': ['count'],
   'kpi.available.foot': ['asOf', 'headcount'],
   'kpi.expiring.foot': ['ratio'],

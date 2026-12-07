@@ -339,6 +339,43 @@ export function ImportPage(props: ImportPageProps): ReactNode {
               {preview.skippedTruncated && (
                 <p className={css.truncatedNote}>{t('import.skipped.truncated', { count: preview.skippedRows.length })}</p>
               )}
+              {preview.roundedRows.length > 0 && (
+                <div className={css.tableWrap} role='region' aria-label={t('import.rounded.title')} tabIndex={0}>
+                  <div className={css.tableTitle}>{t('import.rounded.title')}</div>
+                  <p className={css.truncatedNote}>{t('import.rounded.note')}</p>
+                  <table className={css.dataTable} aria-label={t('import.rounded.title')}>
+                    <thead>
+                      <tr>
+                        <th scope='col'>{t('column.employee')}</th>
+                        <th scope='col'>{t('column.approvalNo')}</th>
+                        <th scope='col'>{t('column.overtimeDate')}</th>
+                        <th scope='col' className={css.numCol}>{t('import.rounded.hours')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {preview.roundedRows.map(row => (
+                        <tr key={row.rowNo === null ? `${row.approvalNo ?? ''}-${row.applicantAccount ?? ''}` : String(row.rowNo)}>
+                          <td>
+                            <span className={css.employeeName}>{row.applicantName ?? '—'}</span>
+                            <span className={css.accountMono}>{row.applicantAccount ?? '—'}</span>
+                          </td>
+                          <td className={css.accountMono}>{row.approvalNo ?? '—'}</td>
+                          <td>{row.overtimeDate ?? '—'}</td>
+                          <td className={css.numCol}>
+                            {/* 原时长以 mono 次级呈现，与导入值（主色 tabular）区分。 */}
+                            <span className={css.roundedHoursOriginal}>{hoursText(row.hoursOriginal, localeTag)}</span>
+                            {' → '}
+                            {hoursText(row.hours, localeTag)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              {preview.roundedTruncated && (
+                <p className={css.truncatedNote}>{t('import.rounded.truncated', { count: preview.roundedRows.length })}</p>
+              )}
               <div className={css.anomalyBlock}>
                 <div className={css.tableTitle}>{t('import.anomaly.title')}</div>
                 {preview.anomalyRows.length === 0 ? (
@@ -392,6 +429,9 @@ export function ImportPage(props: ImportPageProps): ReactNode {
                   created: preview.employees.toCreate,
                   renamed: preview.employees.toRename,
                 })}
+                {preview.counts.rounded > 0 && (
+                  <span>{t('import.commit.rounded', { count: preview.counts.rounded })}</span>
+                )}
               </span>
               <div className={css.commitActions}>
                 {errorLine(commitError, 'commit')}

@@ -4,7 +4,8 @@
  * 含审批意见与状态标签、上传 .xls 的发前拒绝与 .xlsx 放行、确认 busy 与成功通知、错误
  * detail 展示（词典文案为主 / 服务端说明为辅）、导入记录空态 / 错误态与表格
  * 行、确认失败的就地呈现；三卡描述行、截断提示、行级异常原因文案与未登记
- * 码回退、文件行数与周期识别注记（第八批修订键）。载荷按实施单 §2.4 出参
+ * 码回退、文件行数与周期识别注记（第八批修订键）、取整行表与确认区取整追加
+ * 句（旧版出参缺取整字段时区块不渲染）。载荷按实施单 §2.4 出参
  * 形态构造；hostAction 返回 kit 响应信封，mock 工厂把裸载荷统一包进 `data`。
  * 运行：`pnpm --filter @yootun/dsh-hr-workbench test`（vitest 段）。
  */
@@ -358,5 +359,69 @@ describe('加班导入页（单元 6a，实施单 §5.1）', () => {
     // detail（英文诊断短句）不在页面渲染。
     expect(screen.queryByText('hours 7.3 is not a multiple of 0.5')).toBeNull()
     expect(screen.queryByText('unregistered diagnostic')).toBeNull()
+  })
+
+  it('取整行表：逐行显示员工 / 审批编号 / 加班日 / 原值 → 导入值；确认区追加取整说明', async () => {
+    mockImportChain({ preview: previewPayload({
+      counts: { total: 13, new: 10, updated: 1, reversed: 0, skipped: 2, duplicate: 0, anomaly: 0, rounded: 2 },
+      roundedRows: [
+        { rowNo: 2, approvalNo: '202611050101', applicantAccount: 'E002', applicantName: '王芳', overtimeDate: '2026-11-08', hoursOriginal: 1.6, hours: 1.5, classification: 'new' },
+        { rowNo: 7, approvalNo: '202611180104', applicantAccount: 'E005', applicantName: '刘洋', overtimeDate: '2026-11-19', hoursOriginal: 0.6, hours: 0.5, classification: 'updated' },
+      ],
+    }) })
+    render(<WorkbenchPage {...props} />)
+    await screen.findByText(en['import.batches.empty'])
+    await pickFile()
+    // 区块标题与说明行常驻（仅当有取整行时整块渲染）。
+    expect(screen.getByText(en['import.rounded.title'])).not.toBeNull()
+    expect(screen.getByText(en['import.rounded.note'])).not.toBeNull()
+    // 表头四列，时长列为「原时长 → 导入时长」。
+    const table = screen.getAllByRole('table').find(element => element.textContent.includes(en['import.rounded.hours']))
+    if (table === undefined) throw new Error('取整行表未渲染')
+    const headers = [...table.querySelectorAll('thead th')].map(cell => cell.textContent ?? '')
+    expect(headers).toEqual([en['column.employee'], en['column.approvalNo'], en['column.overtimeDate'], en['import.rounded.hours']])
+    // 两行：员工（花名 + 账号）、审批编号、加班日、时长格整体为「原值 → 导入值」。
+    const rows = table.querySelectorAll('tbody tr')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]?.textContent).toContain('王芳')
+    expect(rows[0]?.textContent).toContain('E002')
+    expect(rows[0]?.textContent).toContain('202611050101')
+    expect(rows[0]?.textContent).toContain('2026-11-08')
+    const cells = rows[0]?.querySelectorAll('td')
+    expect(cells).toHaveLength(4)
+    expect(cells?.[3]?.textContent).toBe('1.6 → 1.5')
+    expect(cells?.[3]?.querySelector('span')).not.toBeNull()
+    expect(rows[1]?.textContent).toContain('0.6 → 0.5')
+    // 确认说明追加句单独成元素（rounded > 0 时出现）。
+    expect(screen.getByText(t('import.commit.rounded', { count: 2 }))).not.toBeNull()
+  })
+
+  it('旧版出参无取整字段：不渲染取整区块、确认区无追加句（缺省 rounded = 0 兼容）', async () => {
+    mockImportChain()
+    render(<WorkbenchPage {...props} />)
+    await screen.findByText(en['import.batches.empty'])
+    await pickFile()
+    expect(screen.queryByText(en['import.rounded.title'])).toBeNull()
+    expect(screen.queryByText(en['import.rounded.note'])).toBeNull()
+    expect(screen.queryByText(t('import.rounded.truncated', { count: 0 }))).toBeNull()
+    expect(screen.queryByText(t('import.commit.rounded', { count: 0 }))).toBeNull()
+    // 确认说明仍是主句单独呈现，确认按钮笔数不受取整字段缺失影响。
+    expect(screen.getByText(t('import.commit.note', { count: 11, rule: 'Rule A', created: 8, renamed: 0 }))).not.toBeNull()
+    expect(screen.getByRole('button', { name: t('action.confirmImport', { count: 11 }) })).not.toBeNull()
+  })
+
+  it('取整行截断提示：roundedTruncated 为 true 时显示，count 取返回列表长度', async () => {
+    mockImportChain({ preview: previewPayload({
+      counts: { total: 13, new: 11, updated: 0, reversed: 0, skipped: 2, duplicate: 0, anomaly: 0, rounded: 9 },
+      roundedRows: [
+        { rowNo: 2, approvalNo: '202611050101', applicantAccount: 'E002', applicantName: '王芳', overtimeDate: '2026-11-08', hoursOriginal: 1.6, hours: 1.5, classification: 'new' },
+      ],
+      roundedTruncated: true,
+    }) })
+    render(<WorkbenchPage {...props} />)
+    await screen.findByText(en['import.batches.empty'])
+    await pickFile()
+    expect(screen.getByText(en['import.rounded.title'])).not.toBeNull()
+    expect(screen.getByText(t('import.rounded.truncated', { count: 1 }))).not.toBeNull()
   })
 })

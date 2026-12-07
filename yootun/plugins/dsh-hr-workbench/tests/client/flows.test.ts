@@ -62,16 +62,23 @@ describe('12 个 flow 读取信封 data 载荷（契约）', () => {
       previewToken: 'tok-9',
       format: { encoding: 'utf-8', delimiter: ',', headerRow: 1 },
       periodLabel: '2026-11-01 ~ 2026-11-30',
-      counts: { total: 13, new: 11, updated: 0, reversed: 0, skipped: 2, duplicate: 0, anomaly: 0 },
+      counts: { total: 13, new: 11, updated: 0, reversed: 0, skipped: 2, duplicate: 0, anomaly: 0, rounded: 1 },
       newHoursTotal: 120.5,
       skippedRows: [{ rowNo: 13, approvalNo: '202611210108', applicantName: '刘洋', opinion: '审批人B信息有误，请修改' }],
+      roundedRows: [{ rowNo: 7, approvalNo: '202611180104', applicantAccount: 'E005', applicantName: '刘洋', overtimeDate: '2026-11-19', hoursOriginal: 0.6, hours: 0.5, classification: 'new' }],
+      roundedTruncated: true,
       warnings: [],
     } }
     const preview = await previewImport({ fileName: '加班2026.11.csv', fileBase64: 'Q1NW', periodLabel: null })
     expect(preview.previewToken).toBe('tok-9')
-    expect(preview.counts).toEqual({ total: 13, new: 11, updated: 0, reversed: 0, skipped: 2, duplicate: 0, anomaly: 0 })
+    expect(preview.counts).toEqual({ total: 13, new: 11, updated: 0, reversed: 0, skipped: 2, duplicate: 0, anomaly: 0, rounded: 1 })
     expect(preview.periodLabel).toBe('2026-11-01 ~ 2026-11-30')
     expect(preview.skippedRows[0]?.approvalNo).toBe('202611210108')
+    // 取整行投影：原值 / 导入值逐字段收敛，classification 保留枚举值。
+    expect(preview.roundedRows).toEqual([
+      { rowNo: 7, approvalNo: '202611180104', applicantAccount: 'E005', applicantName: '刘洋', overtimeDate: '2026-11-19', hoursOriginal: 0.6, hours: 0.5, classification: 'new' },
+    ])
+    expect(preview.roundedTruncated).toBe(true)
     // 请求契约：同源路径 + action 名 + 载荷在请求体顶层（periodLabel null 不传）。
     expect(fetchMock).toHaveBeenCalledOnce()
     const first = fetchMock.mock.calls[0]
@@ -251,9 +258,11 @@ describe('响应无 data 键（契约）', () => {
     const preview = await previewImport({ fileName: 'a.csv', fileBase64: 'Q1NW', periodLabel: null })
     expect(preview.previewToken).toBeNull()
     expect(preview.periodLabel).toBeNull()
-    expect(preview.counts).toEqual({ total: 0, new: 0, updated: 0, reversed: 0, skipped: 0, duplicate: 0, anomaly: 0 })
+    expect(preview.counts).toEqual({ total: 0, new: 0, updated: 0, reversed: 0, skipped: 0, duplicate: 0, anomaly: 0, rounded: 0 })
     expect(preview.skippedRows).toEqual([])
     expect(preview.anomalyRows).toEqual([])
+    expect(preview.roundedRows).toEqual([])
+    expect(preview.roundedTruncated).toBe(false)
     expect(preview.warnings).toEqual([])
   })
 })

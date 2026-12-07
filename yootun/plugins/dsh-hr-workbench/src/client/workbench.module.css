@@ -369,6 +369,15 @@ td.accountMono {
   white-space: nowrap;
 }
 
+/* 取整行的原时长：mono 次级呈现，与主色的导入值区分；独立于 .anomalyCode
+   （异常行的原码），异常码样式调整不波及取整行。 */
+.roundedHoursOriginal {
+  font-family: var(--ds-font-family-code);
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+  white-space: nowrap;
+}
+
 /* 行尾组：登记码主文案 + mono 原码并排（次级呈现）。 */
 .anomalyReasonSide {
   display: inline-flex;

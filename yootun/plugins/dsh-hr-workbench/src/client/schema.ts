@@ -47,7 +47,7 @@ function countOf(value: unknown): number {
 
 // ---- import.preview（§2.4）----
 
-/** 六分类计数（skipped = 非「已通过」不入额度；duplicate = 内容一致重导）。 */
+/** 六分类计数（skipped = 非「已通过」不入额度；duplicate = 内容一致重导）；rounded 为向下取整后写入的行数，旧信封缺键按 0。 */
 export interface ImportCounts {
   total: number
   new: number
@@ -56,6 +56,7 @@ export interface ImportCounts {
   skipped: number
   duplicate: number
   anomaly: number
+  rounded: number
 }
 
 /** 跳过行（非「已通过」或额度已冲销；opinion 为末个驳回节点的意见原文）。 */
@@ -79,6 +80,18 @@ export interface ImportAnomalyRow {
   hoursRaw: string | null
   statusRaw: string | null
   detail: string | null
+}
+
+/** 取整行（时长 ≥ 0.5 小时且非 0.5 整数倍，向下取整到 0.5 刻度后写入；hoursOriginal 为取整前原值）。 */
+export interface ImportRoundedRow {
+  rowNo: number | null
+  approvalNo: string | null
+  applicantAccount: string | null
+  applicantName: string | null
+  overtimeDate: string | null
+  hoursOriginal: number | null
+  hours: number | null
+  classification: 'new' | 'updated' | null
 }
 
 /** CSV 解码元信息（encoding / delimiter 为服务端嗅探结果，headerRow 1 起）。 */
@@ -126,8 +139,10 @@ export type ImportPreviewData = {
   expiryRules: ExpiryRulesView | null
   skippedRows: ImportSkippedRow[]
   anomalyRows: ImportAnomalyRow[]
+  roundedRows: ImportRoundedRow[]
   skippedTruncated: boolean
   anomalyTruncated: boolean
+  roundedTruncated: boolean
   warnings: ImportWarning[]
 }
 
@@ -162,6 +177,23 @@ function anomalyRowOf(entry: unknown): ImportAnomalyRow | null {
   }
 }
 
+/** 取整行投影（classification 非 new / updated 收敛为 null）。 */
+function roundedRowOf(entry: unknown): ImportRoundedRow | null {
+  const record = recordOf(entry)
+  if (record === undefined) return null
+  const classification = textOf(record.classification)
+  return {
+    rowNo: numberOf(record.rowNo),
+    approvalNo: textOf(record.approvalNo),
+    applicantAccount: textOf(record.applicantAccount),
+    applicantName: textOf(record.applicantName),
+    overtimeDate: textOf(record.overtimeDate),
+    hoursOriginal: numberOf(record.hoursOriginal),
+    hours: numberOf(record.hours),
+    classification: classification === 'new' || classification === 'updated' ? classification : null,
+  }
+}
+
 /** 行列表投影（非对象行丢弃）。 */
 function rowsOf<T>(value: unknown, project: (entry: unknown) => T | null): T[] {
   const rows: T[] = []
@@ -172,7 +204,7 @@ function rowsOf<T>(value: unknown, project: (entry: unknown) => T | null): T[] {
   return rows
 }
 
-/** 六分类计数投影。 */
+/** 六分类计数投影（rounded 键旧信封缺省 0）。 */
 function countsOf(record: Record<string, unknown> | undefined): ImportCounts {
   const field = (key: keyof ImportCounts): number => countOf(record?.[key])
   return {
@@ -183,6 +215,7 @@ function countsOf(record: Record<string, unknown> | undefined): ImportCounts {
     skipped: field('skipped'),
     duplicate: field('duplicate'),
     anomaly: field('anomaly'),
+    rounded: field('rounded'),
   }
 }
 
@@ -233,8 +266,10 @@ export function importPreviewDataOf(record: Record<string, unknown>): ImportPrev
     expiryRules: expiryRulesOf(recordOf(record.expiryRules)),
     skippedRows: rowsOf(record.skippedRows, skippedRowOf),
     anomalyRows: rowsOf(record.anomalyRows, anomalyRowOf),
+    roundedRows: rowsOf(record.roundedRows, roundedRowOf),
     skippedTruncated: booleanOf(record.skippedTruncated),
     anomalyTruncated: booleanOf(record.anomalyTruncated),
+    roundedTruncated: booleanOf(record.roundedTruncated),
     warnings: rowsOf(record.warnings, entry => {
       const warning = recordOf(entry)
       return warning === undefined ? null : { rowNo: numberOf(warning.rowNo), detailSum: numberOf(warning.detailSum), hours: numberOf(warning.hours) }
