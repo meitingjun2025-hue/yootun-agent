@@ -1,6 +1,6 @@
 # xhs-小红书创作者中心接口探测与 fixture 实施单
 
-状态：开发完成，fixture 已落盘（2026-11-30），已合入 `main`（本地提交，未 push） ｜ 创建：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+状态：已合入 `main` 并推送；fixture 已落盘（2026-11-30）；不发版（测试资产） ｜ 创建：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
 
 ## 0. 背景与目标
 
@@ -191,21 +191,21 @@ node yootun/scripts/probe-xhs-creator-api.mjs --explore [--fresh] [--out <dir>] 
 | docker-helm 部署测试环境 | — | — | 不涉及 |
 | 开发完成（自动验收通过） | 2026-11-30 | `feat/xhs-creator-api-probe` | 5.1 全部通过；review 一轮（3 P0 / 13 P1 / 9 P2），P0 全修、安全相关 P1 已修，详见 5.3；按用户指示不再等二次 review 进入探测 |
 | 探测执行（fixture 落盘） | 2026-11-30 | — | 用户扫码一次；交互探索产出：账号概览 / 内容分析 / 粉丝数据 / 笔记详情（新标签页）/ 笔记管理 五个页面，业务接口 17 个、样本 23 个（7 个目录），噪声接口样本 122 个落盘后删除不入库，截图 10 张；脱敏复核通过（`phone` 2 处、`xsec_token` 12 处均占位；URL 无签名值；11 位数字唯一命中为 `redId` 小红书号）；`OVERVIEW.md` 已产出 |
-| yootun-agent 合入 `main` | | `main` | 待用户确认后合入并推送 |
+| yootun-agent 合入 `main` | 2026-12-01 | `main` | 随 1130 七单分支栈快进合入并推送 |
 | 发版 | | | 不涉及（测试资产不发版） |
 
 ## 5. 验收
 
 ### 5.1 自动验收（开发侧执行）
 
-- [ ] 本地运行核对（不落测试代码，逐条记录到 5.3）：
+- [x] 本地运行核对（不落测试代码，逐条记录到 5.3）：
   - `--help` 输出用法且退出码 0；`--bogus` 输出错误与用法且退出码 1；
   - Linux 下清空 `DISPLAY` / `WAYLAND_DISPLAY` 运行：提示设置 `DISPLAY` 且退出码 1，未启动浏览器；
   - `--profile ~/.dofe/dsh-yootun-xhs-operation`（生产目录）运行：拒绝且退出码 1；
   - 附录 B 列出的纯函数行为以临时 `node --input-type=module -e` 断言核对，全部通过后不保留任何核对代码；
-- [ ] `pnpm run lint` 通过（oxlint 全仓扫描本分区）；
-- [ ] `node yootun/scripts/typecheck-tests.mjs` 通过（fixture 目录下无 `.ts` 测试文件，门禁应零新增）；
-- [ ] `node yootun/scripts/self-test.mjs` 通过（CI 步骤与护栏文档清单不受影响）。
+- [x] `pnpm run lint` 通过（oxlint 全仓扫描本分区）；
+- [x] `node yootun/scripts/typecheck-tests.mjs` 通过（fixture 目录下无 `.ts` 测试文件，门禁应零新增）；
+- [x] `node yootun/scripts/self-test.mjs` 通过（CI 步骤与护栏文档清单不受影响）。
 
 ### 5.2 探测验收（开发侧执行，用户在场扫码）
 

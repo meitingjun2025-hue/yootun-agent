@@ -1,7 +1,7 @@
 
 # 飞书 + 企业微信接入 阶段工单
 
-状态：执行中（2026-11-30）｜ 设计依据：[im-feishu-wecom-design.md](im-feishu-wecom-design.md) ｜ 实施单：[im-feishu-wecom.md](im-feishu-wecom.md)
+状态：执行完毕（M0–M5 验收通过，已合入 `main` 并发版 `0.2.3-alpha.3.4`，真机验收通过）｜ 设计依据：[im-feishu-wecom-design.md](im-feishu-wecom-design.md) ｜ 实施单：[im-feishu-wecom.md](im-feishu-wecom.md)
 
 每个工单交给一个实施智能体在 `feat/yootun-im-feishu-wecom` 分支上执行；工单结束由验收人按「完成定义」逐条核对，通过后才派发下一工单。所有工单共同遵守第 0 节。
 

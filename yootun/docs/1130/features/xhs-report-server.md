@@ -1,6 +1,6 @@
 # xhs-AI 报表服务端实施单（报表内核接入、xhs_operation_report 表、Celery 三任务、8 个工具、部署）
 
-状态：开发完成，独立 review 通过，已合入（2026-12-01，本地提交未 push），本地联调通过 ｜ 创建：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 前置：[xhs-collect-ingest.md](xhs-collect-ingest.md)（日度表与作品表）、[xhs-accounts-overview.md](xhs-accounts-overview.md)（`account_metric_rows` / `account_fans_rows` / `count_works_in_window` 公开别名）
+状态：已发版（`0.2.3-alpha.3.4`），真机验收通过 ｜ 创建：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 前置：[xhs-collect-ingest.md](xhs-collect-ingest.md)（日度表与作品表）、[xhs-accounts-overview.md](xhs-accounts-overview.md)（`account_metric_rows` / `account_fans_rows` / `count_works_in_window` 公开别名）
 
 ## 0. 背景与目标
 
@@ -210,10 +210,11 @@ report 投影字段 = 视频号 `report_payload`（`report_id` / `report_type` /
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文 + 1130 索引） | 2026-11-30 | `main` | 首版建单 |
-| tools 合入 `dev` | 2026-12-01 | `feat/xhs-report-server` → `dev`（基于第 4 单分支） | 开发完成（2026-11-30 主体；2026-12-01 提示词按调研定稿重写、作品行补评论 / 涨粉增量与最近快照比率、`result_json.data` 对齐共享报表包读取契约）；独立 review 0 P0 / 0 P1 / 3 P2（`build_profiles` 逐账号查询可延后；`publishes` 双口径为设计如此；索引描述笔误已回填本文）；2026-12-01 快进合入 `dev`（本地提交，未 push），本地联调通过，见 [验收记录](../01-local-acceptance-20261201.md) |
-| docker-helm 部署测试环境 | | `master` | worker 块已本地提交（2026-11-30），静态解析通过；`docker compose config -q`、`docker ps` 核对 worker、worker 日志确认消费 `tools.xhs_operation_report` 队列、`curl tools/list` 核对 8 个工具，均待部署测试环境后复验；2026-12-01 本机静态核对队列名与 tools 常量一致，见 [验收记录](../01-local-acceptance-20261201.md) |
+| tools 合入 `dev` | 2026-12-01 | `feat/xhs-report-server` → `dev`（基于第 4 单分支） | 开发完成（2026-11-30 主体；2026-12-01 提示词按调研定稿重写、作品行补评论 / 涨粉增量与最近快照比率、`result_json.data` 对齐共享报表包读取契约）；独立 review 0 P0 / 0 P1 / 3 P2（`build_profiles` 逐账号查询可延后；`publishes` 双口径为设计如此；索引描述笔误已回填本文）；2026-12-01 快进合入 `dev`，其后已推送，本地联调通过，见 [验收记录](../01-local-acceptance-20261201.md) |
+| docker-helm 部署测试环境 | 2026-12-07 确认 | `master` | worker 块已合入 `master` 并推送，已通过 CI 部署（需求方确认）；部署后 `docker compose config -q`、`docker ps` 核对 worker、worker 日志确认消费 `tools.xhs_operation_report` 队列、`curl tools/list` 核对 8 个工具，四项核对未单独执行；2026-12-01 本机静态核对队列名与 tools 常量一致，见 [验收记录](../01-local-acceptance-20261201.md) |
 | yootun-agent 合入 `main` | | — | 不涉及（第 6 单） |
-| 发版 | | | 与第 2–4 单一起 |
+| 真机验收 | 2026-12-07 | — | 通过（版本 `0.2.3-alpha.3.4`），记录见 5.2 |
+| 发版 | 2026-12-07 | — | 版本 `0.2.3-alpha.3.4`，feed stable 通道（win-x64、mac-arm64 清单均为该版本） |
 
 ## 5. 验收
 
@@ -221,12 +222,14 @@ report 投影字段 = 视频号 `report_payload`（`report_id` / `report_type` /
 
 - [x] tools：`uv run pytest tests/xhs_operation/ tests/yootun/ tests/mcp/ -q` 全绿（117 / 160 / 44 / Agent 43）；`ruff src tests` 与基线一致；真实 FastMCP `tools/list` 核对 8 个新工具 `inputSchema`。
 - [x] 迁移：`alembic upgrade head` 建表 + 两个索引；`downgrade -1` 删表（临时库或开发库往返后回到 0093）。
-- [x] Celery（任务注册、队列、软硬时限、beat 三条目经 `celery_app.tasks` 注册表离线核对；`inspect registered` 需运行中的 broker，待部署环境）：`celery -A tools_dofe.tasks.celery_app.celery_app inspect registered` 含三任务；beat 配置加载无错（`enabled=false` 时 schedule no-op 有用例）。
+- [x] Celery（任务注册、队列、软硬时限、beat 三条目经 `celery_app.tasks` 注册表离线核对；`inspect registered` 需运行中的 broker，待部署环境）：`celery -A tools_dofe.tasks.celery_app.celery_app inspect registered` 含三任务；beat 配置加载无错（`enabled=false` 时 schedule no-op 有用例）。2026-12-07 已通过 CI 部署（需求方确认）；`inspect registered` 在部署环境未单独执行。
 - [x] 内核零改动：`git diff` 不触碰 `services/reporting/`。
-- [ ] docker-helm：`docker compose config` 语法通过；测试环境部署后 `docker ps | grep xhs-operation-report` 存在；worker 日志显示消费 `tools.xhs_operation_report` 队列。
-- [ ] 端到端（测试环境，需 Models 网关）：手动 `regenerate` 一个日报 → 轮询到 `succeeded`，`result_json` 通过内核 schema 校验；`enabled=false` 时 beat tick 不建行。
+- [ ] docker-helm：`docker compose config` 语法通过；测试环境部署后 `docker ps | grep xhs-operation-report` 存在；worker 日志显示消费 `tools.xhs_operation_report` 队列。2026-12-07 已通过 CI 部署（需求方确认）；部署后三项核对未单独执行。
+- [ ] 端到端（测试环境，需 Models 网关）：手动 `regenerate` 一个日报 → 轮询到 `succeeded`，`result_json` 通过内核 schema 校验；`enabled=false` 时 beat tick 不建行。2026-12-07 真机验收通过（见 5.2）；测试环境的 `result_json` schema 校验与 `enabled=false` 时 beat tick 不建行两项核对未单独执行。
 
 ### 5.2 真机验收（用户执行，第 6 单接入页面后）
+
+验收记录：2026-12-07 用户确认真机验证通过（版本 `0.2.3-alpha.3.4`）。
 
 | # | 步骤 | 预期 |
 |---|---|---|
@@ -238,8 +241,8 @@ report 投影字段 = 视频号 `report_payload`（`report_id` / `report_type` /
 ### 5.3 本地联调记录
 
 - 开发侧自动验收（2026-12-01）：`pytest tests/xhs_operation/ tests/yootun/ tests/mcp/` 全绿；`ruff check src tests` 与分支基线一致（受审文件 0 错误）；临时库迁移往返两次通过（`0093` → `0094` → 删表 → 再升，索引、CHECK、部分唯一索引逐项核对），`.env` 指向的开发库未做迁移；真实 FastMCP `tools/list` 为 `xhs_operation` 44、Workbench 117、Agent 43，8 个新工具 inputSchema 逐字段核对；Celery 三任务与 beat 三条目核对；两份 service catalog snapshot 锁定校验通过；`services/reporting/` 零改动；提示词 `xhs-report-v1` 加载通过，引用的输入键与 `build_ai_input` 输出逐键一致。
-- 端到端（测试环境，需 Models 网关）与部署核对：待用户安排真实数据 e2e 时回填。
-- 本地联调（2026-12-01）：模拟 beat 触发调度建行，真实模型生成成功，「重新生成」新版本成功并切换为当前版本，幂等重放返回同一报表；页面侧 R1–R3 经 Playwright 截图验收通过。同周期已有 pending 或 running 时服务端直接返回该运行，重复点击不产生第二个版本；防重复由确认弹层与服务端承担，按钮不禁用（与抖音、视频号一致）。部署环境三项仍待验证，详见 [验收记录](../01-local-acceptance-20261201.md)。
+- 端到端（测试环境，需 Models 网关）与部署核对：本地真实数据 e2e 见下条；2026-12-07 已通过 CI 部署（需求方确认），测试环境的部署核对未单独执行。
+- 本地联调（2026-12-01）：模拟 beat 触发调度建行，真实模型生成成功，「重新生成」新版本成功并切换为当前版本，幂等重放返回同一报表；页面侧 R1–R3 经 Playwright 截图验收通过。同周期已有 pending 或 running 时服务端直接返回该运行，重复点击不产生第二个版本；防重复由确认弹层与服务端承担，按钮不禁用（与抖音、视频号一致）。部署环境三项在部署环境未单独核对，详见 [验收记录](../01-local-acceptance-20261201.md)。
 
 ## 附录 A：逐文件规格
 

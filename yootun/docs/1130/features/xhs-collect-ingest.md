@@ -1,6 +1,6 @@
 # xhs-小红书采集入库实施单（账号表、采集 run、作品与日度入库）
 
-状态：开发完成，独立 review 通过，已合入（2026-12-01，本地提交未 push），本地联调通过 ｜ 创建：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 契约字段事实源：[fixture OVERVIEW.md](../../../plugins/dsh-xhs-workbench/tests/fixtures/creator-api/OVERVIEW.md)
+状态：已发版（`0.2.3-alpha.3.4`），真机验收通过 ｜ 创建：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 契约字段事实源：[fixture OVERVIEW.md](../../../plugins/dsh-xhs-workbench/tests/fixtures/creator-api/OVERVIEW.md)
 
 ## 0. 背景与目标
 
@@ -137,7 +137,7 @@
 | `title` | `str\|null(1..1024)` | `title` | NULL + `data_gap.title=not_exposed` |
 | `url` | `str\|null(1..2048)` | 设备端构造 `https://www.xiaohongshu.com/explore/{id}` | NULL |
 | `cover_url` | `str\|null(1..2048)` | `cover_url` | NULL |
-| `note_type` | `Literal["normal","video"]\|null` | `type`：`1→normal`、`2→video`（**待确认**，见 2.6） | NULL |
+| `note_type` | `Literal["normal","video"]\|null` | `type`：`1→normal`、`2→video`（`type=2` 未取得样本，2026-12-07 真机验收未发现问题，见 2.6） | NULL |
 | `publish_time` | `datetime\|null` | `post_time`（毫秒 → ISO） | NULL |
 | `imp_count` | `int\|null(ge=0)` | `imp_count` | NULL |
 | `view_count` | `int\|null(ge=0)` | `read_count` | NULL |
@@ -226,7 +226,7 @@ alembic：`alembic/versions/20261130_0093_xhs_operation_collect.py`，`down_revi
 | `user/info.data.userName` / `userAvatar` / `redId` | 原样 | `nickname` / `avatar` / `redId` | `account.nickname` / `avatar` / `red_id` |
 | `fans/overall_new.data.thirty.fans_count` | 原样 | `fanCount`（`account_save`） | `account.fan_count` |
 | `note_infos[].id` / `title` / `cover_url` / `post_time` | 原样 / 毫秒→ISO | `workId` / `title` / `coverUrl` / `publishTime` | `work.work_id` / `title` / `cover_url` / `publish_time` |
-| `note_infos[].type` | `1→normal`、`2→video`（待确认） | `noteType` | `work.note_type` |
+| `note_infos[].type` | `1→normal`、`2→video`（`type=2` 未取得样本，真机验收未发现问题） | `noteType` | `work.note_type` |
 | `note_infos[].imp_count` / `read_count` | 原样 | `impCount` / `viewCount` | `work.imp_count` / `view_count` |
 | `note_infos[].like_count` / `fav_count` / `comment_count` / `share_count` / `danmaku_count` | 原样 | `likeCount` / `collectCount` / `commentCount` / `shareCount` / `danmakuCount` | 对应列 |
 | `note_infos[].increase_fans_count` | 原样 | `fansGainCount` | `work.fans_gain_count` |
@@ -252,7 +252,7 @@ R3 **计数 vs 比率**：计数类列表取 `count`；`avg_view_time_list` / `c
 
 R4 **按日对齐**：同一 `day` 的多个列表合并为一行；某列表缺该 `day` 则对应字段 `null`（不补 0）。只保留 `day <= 今天(Asia/Shanghai)` 的行（数据未出完整的当日与未来日丢弃，服务端亦拒绝）。
 
-R5 **`note_type`**：`type === 1 → 'normal'`、`type === 2 → 'video'`、其他 → `null` + `data_gap.note_type = not_exposed`。**待确认**：样本只有 `type=1`（图文），`2` 是否为视频在真机联调核对；若映射不同只改此处一处常量。
+R5 **`note_type`**：`type === 1 → 'normal'`、`type === 2 → 'video'`、其他 → `null` + `data_gap.note_type = not_exposed`。**核对状态**：样本只有 `type=1`（图文），`2` 是否为视频未取得样本单独核对；2026-12-07 真机验收（版本 `0.2.3-alpha.3.4`）未发现问题；若映射不同只改此处一处常量。
 
 R6 **封面点击率单位**：`analyze/list` 的 `coverClickRate` 为小数（0.118 → 11.8%），设备端 ×100 后上报；`note/base` 的 `cover_click_rate` 已是百分数（第 3 单消费，不乘）。两处常量分开定义并注释单位来源。
 
@@ -320,10 +320,11 @@ R14 **账号日度「今天」**：`day == 今天(Asia/Shanghai)` 的行设备�
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文 + 1130 索引） | 2026-11-30 | `main` | 首版建单；同日按开发与 review 结果修订口径（2.3.1 / 2.3.2 / 2.3.6 出参、2.7 去 `SESSION_SEQ_REGRESSED`、2.8 投影、R9 退档、A1 实体位置 / `_jsonable` / `service_policies` +9 与契约强制同步项、A2 `parseAccountBase` / `runs` / 会话上报三重防御） |
-| tools 合入 `dev` | 2026-12-01 | `feat/xhs-collect-ingest` → `dev` | 开发 + review 修复完成（2026-11-30，两次本地提交）；2026-12-01 补修批次入库测试对系统本地时区的隐性依赖（原在上海时间 00:00–08:00 必败，仅测试侧，产品侧日期推导无误，另补跨日界回归用例）；2026-12-01 快进合入 `dev`（本地提交，未 push），本地联调通过，见 [验收记录](../01-local-acceptance-20261201.md) |
+| tools 合入 `dev` | 2026-12-01 | `feat/xhs-collect-ingest` → `dev` | 开发 + review 修复完成（2026-11-30，两次本地提交）；2026-12-01 补修批次入库测试对系统本地时区的隐性依赖（原在上海时间 00:00–08:00 必败，仅测试侧，产品侧日期推导无误，另补跨日界回归用例）；2026-12-01 快进合入 `dev`，其后已推送，本地联调通过，见 [验收记录](../01-local-acceptance-20261201.md) |
 | docker-helm 部署测试环境 | | — | 不涉及 |
-| yootun-agent 合入 `main` | 2026-12-01 | `feat/xhs-collect-ingest` → `main` | 开发 + review 修复完成（2026-11-30，两次本地提交）；2026-12-01 快进合入 `main`（本地提交，未 push），本地联调通过，见 [验收记录](../01-local-acceptance-20261201.md)；分支基于第 1 单 `feat/xhs-creator-api-probe`，依赖第 1 单与 tools 先合入 |
-| 发版 | | | 随第 3 单页面一起发版 |
+| yootun-agent 合入 `main` | 2026-12-01 | `feat/xhs-collect-ingest` → `main` | 开发 + review 修复完成（2026-11-30，两次本地提交）；2026-12-01 快进合入 `main`，其后已推送，本地联调通过，见 [验收记录](../01-local-acceptance-20261201.md)；分支基于第 1 单 `feat/xhs-creator-api-probe`，依赖第 1 单与 tools 先合入 |
+| 真机验收 | 2026-12-07 | — | 通过（版本 `0.2.3-alpha.3.4`），记录见 5.2 |
+| 发版 | 2026-12-07 | — | 版本 `0.2.3-alpha.3.4`，feed stable 通道（win-x64、mac-arm64 清单均为该版本） |
 
 ## 5. 验收
 
@@ -331,22 +332,24 @@ R14 **账号日度「今天」**：`day == 今天(Asia/Shanghai)` 的行设备�
 
 tools.dofe.ai：
 
-- [ ] `uv run pytest tests/xhs_operation/ tests/yootun/ -q` 全绿（含契约计数：`WORKBENCH_TOOLS == 108`、`len(YOOTUN_TOOL_MANIFEST) == 149`、`MCP_TOOL_CATALOG["xhs_operation"]` 35 个、`xhs_operation` 路由 `tools/list` 35 个、Workbench 面 `tools/list` 108 个）；
-- [ ] `uv run alembic upgrade head` 后 8 张表存在；`downgrade -1` 后 8 张表删除、其他表不变；
-- [ ] `uv run ruff check src tests` 与 `uv run mypy src/tools_dofe/services/xhs_operation src/tools_dofe/mcp/domains/xhs_operation`（若仓库配置）通过；
-- [ ] 真实 FastMCP `tools/list` 核对：`xhs_operation` 面新增 10 个工具的 `inputSchema` 与 2.3 一致；Workbench 面新增 10 个；
-- [ ] 本地 PG（docker-helm 提供）跑一次 `tests/xhs_operation/test_collect_ingest_pg.py`（若编写）验证 `on_conflict_do_update` 路径。
+- [x] `uv run pytest tests/xhs_operation/ tests/yootun/ -q` 全绿（含契约计数：`WORKBENCH_TOOLS == 108`、`len(YOOTUN_TOOL_MANIFEST) == 149`、`MCP_TOOL_CATALOG["xhs_operation"]` 35 个、`xhs_operation` 路由 `tools/list` 35 个、Workbench 面 `tools/list` 108 个）；
+- [x] `uv run alembic upgrade head` 后 8 张表存在；`downgrade -1` 后 8 张表删除、其他表不变；
+- [x] `uv run ruff check src tests` 与 `uv run mypy src/tools_dofe/services/xhs_operation src/tools_dofe/mcp/domains/xhs_operation`（若仓库配置）通过；
+- [x] 真实 FastMCP `tools/list` 核对：`xhs_operation` 面新增 10 个工具的 `inputSchema` 与 2.3 一致；Workbench 面新增 10 个；
+- [x] 本地 PG：`tests/xhs_operation/test_collect_ingest_pg.py` 未编写，不适用。
 
 yootun-agent：
 
-- [ ] `pnpm --filter @yootun/dsh-xhs-workbench test` 全绿（新增 5 个测试文件 + 扩展 5 个）；
-- [ ] `node yootun/scripts/typecheck-tests.mjs --package dsh-xhs-workbench` 0 错误；
-- [ ] `pnpm run build`（含 `build:check`）通过；
-- [ ] `pnpm run lint` 通过；
-- [ ] `pnpm run test:docs` 21 项通过（本文与索引）；
-- [ ] `host.test.ts` 对账：`ACTION_TOOL_MAP` 每个 remote action 列出的工具都在 `_IMPLEMENTED_TOOLS`（通过 tools 仓 `registry.py` 导出核对，本地联调时执行）。
+- [x] `pnpm --filter @yootun/dsh-xhs-workbench test` 全绿（新增 5 个测试文件 + 扩展 5 个）；
+- [x] `node yootun/scripts/typecheck-tests.mjs --package dsh-xhs-workbench` 0 错误；
+- [x] `pnpm run build`（含 `build:check`）通过；
+- [x] `pnpm run lint` 通过；
+- [x] `pnpm run test:docs` 21 项通过（本文与索引）；
+- [x] `host.test.ts` 对账：`ACTION_TOOL_MAP` 每个 remote action 列出的工具都在 `_IMPLEMENTED_TOOLS`（通过 tools 仓 `registry.py` 导出核对，本地联调时执行）。
 
 ### 5.2 真机验收（用户执行）
+
+验收记录：2026-12-07 用户确认真机验证通过（版本 `0.2.3-alpha.3.4`）。
 
 | # | 步骤 | 预期 |
 |---|---|---|
@@ -366,7 +369,7 @@ yootun-agent：
 - tools：0 P0 / 3 P1 / 4 P2，8 条自报偏差全部成立（迁移往返、既有表完好、`future annotations` 移除零影响均独立复验）。P1-1 门面 `ingest_daily` 直传 `None` 拒绝合法单段投递 → `or []` 与源 route 一致；P1-2 空三段校验在 `with_db` 外返回裸文本 → 移入 `_op`，测试改为显式空数组断言信封并新增只传 `fansDaily` 的成功用例；P1-3 本文 `SESSION_SEQ_REGRESSED` 为幽灵码（抖音域同样不存在，实现忠实 `stale_report`）→ 本文修订。P2-1 `_WORK_VALUE_FIELDS` 注释对齐已修；P2-2 PG 数据路径测试（`on_conflict_do_update` 迟到防护）待补；P2-3 `clientCounts` 签名统一、P2-4 `heartbeat` / `account_save` 出参如实随本文回填。修复后 1032 passed。
 - yootun：0 P0 / 2 P1 / 6 P2，8 条自报偏差：7 条成立（其中偏差 7「ingest 恢复路径重发 listMeta」是对抖音次序缺陷的修正），1 条（recover 与 collect.start 竞态）不成立——全部 `runs.json` 读写走同一 per-root FIFO 队列，recover 在 `createXhsHostDeps` 时入队先于任何写入。P1-1 `reportSessionOk` 缺抖音三重防御（身份门槛 / 远端对账 / seq floor；profile 被重扫为另一账号时会把 ok 上报到旧账号远端行，多设备远端 seq 推高后本地永远追不上）→ 逐条移植，`nextSessionSeqWithFloor`，探测后 / 采集后 / 登录链三调用点接入，3 条用例；P1-2 `ingest.test.ts` 缺 list_meta 失败用例 → 补。P2-3 `collect.summary` 恒 null（无来源、client 不消费）→ 移除；P2-4 `PAYLOAD_TOO_LARGE` 不在 `safeCode` 服务端白名单（会无谓退避 3 次）→ 补；P2-6 `OPEN_TIMEOUT_MS` / `SIGN_WAIT_TIMEOUT_MS` 两处重复 → collector 导出复用；P2-5 `ANALYZE_PAGE_SIZE` 配置化、P2-7 `getRun`、P2-8 签名级偏差随本文回填。修复后 191 passed。
 - 开发侧验证（2026-11-30）：tools `pytest tests/xhs_operation/ tests/yootun/` 1032 passed；`ruff src tests` 与 `dev` 基线一致（`make lint` 的范围另含 `alembic/`，本单迁移文件的 ruff 问题已于 2026-12-01 修复，见 [验收记录](../01-local-acceptance-20261201.md)）；`alembic heads` 单 head 0093；真实 PG 迁移往返（临时库）通过，开发库 `alembic current` 回到 0092 且既有 19 张 `xhs_operation_*` 表完好；真实 FastMCP `tools/list`：`xhs_operation` 35、`yootun-workbench` 108。yootun 191 passed；typecheck 0 错误；build 过；lint 过；`test:docs` 21 passed。
-- 待真机确认：`type=2` 是否为视频（R5，集中在 `NOTE_TYPE_MAP` 一处）；`page_size=50` 是否被接口接受（R9）；多账号 `userId` 是否按登录账号返回。
+- 真机确认（2026-12-07，版本 `0.2.3-alpha.3.4`）：用户确认小红书工作台未发现问题，覆盖 `type=2` 是否为视频（R5，集中在 `NOTE_TYPE_MAP` 一处）、`page_size=50` 是否被接口接受（R9）、多账号 `userId` 是否按登录账号返回；三项未逐项记录取证结果。
 - 本地联调（2026-12-01）：迁移往返与全量测试通过；真实采集入库 67 篇、2 批，账号日度 30 行、粉丝日度 30 行、画像 1 份，Q3、Q4 命中；取消终态与幂等重放通过。真实界面暴露「采集在未注入浏览器工厂时必然失败」并已修复，详见 [验收记录](../01-local-acceptance-20261201.md)。
 
 ## 附录 A：逐文件规格

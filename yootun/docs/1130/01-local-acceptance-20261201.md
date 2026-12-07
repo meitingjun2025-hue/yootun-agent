@@ -1,6 +1,6 @@
 # 1130 七单本地联调与验收记录（2026-12-01）
 
-状态：**真实数据链路 e2e 与本地 UI 截图验收通过**；三仓已合入（本地提交，未 push）；部署环境验证与 Windows 真机验收待执行。
+状态：**真实数据链路 e2e 与本地 UI 截图验收通过**；三仓已合入并推送；2026-12-07 用户确认 Windows 真机验收通过（版本 `0.2.3-alpha.3.4`），部署经 CI 完成
 
 本记录是本目录七张实施单 §5.3「本地联调记录」的唯一出处，各单只链接到这里。环境是 WSL 本机：tools.dofe.ai 的 `.env` 指向本机 PostgreSQL、Redis、RabbitMQ，经本地 MCP 挂载面直连，不经部署网关。记录不含账号身份、Cookie、storage_state、二维码、key 或业务数据；证据文件在 `.ui-review/`（被 `.gitignore` 忽略）下，不入仓库。
 
@@ -12,7 +12,7 @@
 | tools.dofe.ai | `dev` | 七单分支栈快进合入（2026-12-01），随后一个 lint 修复提交（见第 2 节） |
 | docker-helm.dofe.ai | `master` | 报表 worker 提交原本即在 `master` |
 
-三仓均为本地提交，未 push。
+三仓合入时（2026-12-01）均为本地提交，其后已推送。
 
 ## 2. 迁移
 
@@ -108,14 +108,14 @@ e2e 的采集注入了测试工厂，绕开了生产接线，所以没有发现�
 
 ## 6. 部署侧静态核对
 
-docker-helm 的 `tools-worker-xhs-operation-report` 继承 `tools-worker`，消费队列名与 tools 常量一致，并发缺省 2，`stop_grace_period` 12 分钟，继承 Models 网关配置；beat 的调度与对账条目走通用 worker 消费的队列。本机没有 docker，`docker compose config`、worker 实际消费与网关下 `tools/list` 仍需在部署环境验证。
+docker-helm 的 `tools-worker-xhs-operation-report` 继承 `tools-worker`，消费队列名与 tools 常量一致，并发缺省 2，`stop_grace_period` 12 分钟，继承 Models 网关配置；beat 的调度与对账条目走通用 worker 消费的队列。本机没有 docker，`docker compose config`、worker 实际消费与网关下 `tools/list` 仍需在部署环境验证。2026-12-07 需求方确认已通过 CI 部署；这三项在部署环境未单独核对。
 
 ## 7. 遗留
 
 | 类别 | 内容 |
 |---|---|
-| 部署环境 | 上节三项 |
-| 待真机（Windows） | 采集前使会话失效（`session_required`）、采集期间验证码（`CAPTCHA_DETECTED`）、多账号下会话过期的账号被跳过、发布页人工发布 |
+| 部署环境 | 上节三项在部署环境未单独核对（已通过 CI 部署，需求方 2026-12-07 确认） |
+| 真机（Windows） | 用户 2026-12-07 确认真机验收通过（版本 `0.2.3-alpha.3.4`）；下列四项未逐项记录结果：采集前使会话失效（`session_required`）、采集期间验证码（`CAPTCHA_DETECTED`）、多账号下会话过期的账号被跳过、发布页人工发布 |
 | 待用户决定 | 行业绝对阈值是否写入生产提示词；批量「取消」是否加确认弹窗；实施单模板是否加「与既有同构 action 逐字段对齐」自检项 |
 | 既有问题（非本批） | `make lint` 41 条基线；热榜多线程用例偶发；视频号 `readAccountsOverview` 从 `summary.availability` 读取而服务端在响应顶层；抖音包与小红书 `.worksLayout` 各有一条与现状不符的注释；视频号与抖音详情弹层的窄屏降档用了容器查询，而官方 Modal 经 portal 挂载，这些规则从未生效 |
 | 界面口径（留待统一优化） | 报表「重新生成」的防重复由确认弹层与服务端承担、按钮不禁用；确认弹层复选框标签与正文重复；批量取消汇总把已取消账号计入「失败」；小红书作品页在矮视口（约 830px 以下）下面板内容溢出到页面滚动，视频号为纯自然高度 |

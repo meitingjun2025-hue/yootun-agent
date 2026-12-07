@@ -1,6 +1,6 @@
 # xhs-采集全部实施单（受控并发批量采集：worker 队列、错峰、批内熔断、collectAll 三 action）
 
-状态：开发完成，独立 review 通过，已合入（2026-12-01，本地提交未 push），本地联调通过 ｜ 创建：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 前置：[xhs-collect-ingest.md](xhs-collect-ingest.md)（单账号采集编排）、[xhs-work-list.md](xhs-work-list.md)（左栏「采集全部」占位按钮、`lastCollect` 终态投影）
+状态：已发版（`0.2.3-alpha.3.4`），真机验收通过 ｜ 创建：2026-11-30 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 前置：[xhs-collect-ingest.md](xhs-collect-ingest.md)（单账号采集编排）、[xhs-work-list.md](xhs-work-list.md)（左栏「采集全部」占位按钮、`lastCollect` 终态投影）
 
 ## 0. 背景与目标
 
@@ -150,18 +150,22 @@ BatchItem   = { accountId, status: 'queued' | 'probing' | 'ready' | 'running' | 
 | 文档（本文） | 2026-11-30 | `main` | 建单 |
 | yootun-agent 开发 | 2026-12-01 | `feat/xhs-collect-all`（基于 `feat/xhs-report-client`） | worktree 并行开发；Host 层批量控制器与三 action、client 层左栏接入 / 批量面板 / 挂载恢复轮询 |
 | yootun-agent review 通过 | 2026-12-01 | | 独立 review 0 P0 / 0 P1 / 2 P2：空投影轮询停表已修，kit `restoreInitiated` 守卫缺 kit 级用例延后（kit 既有）；整合复核 0 P0 / 0 P1 / 3 P2，`startCollectFlow` 同步分支的 `cancelled` 分流与 12 册导航图已对齐；偏差（批量 run 上 `collect.cancel` 返回 `collect_busy`）经独立判定采纳；rebase 到第 6 单分支头的整合经独立复核 |
-| yootun-agent 合入 `main` | 2026-12-01 | | 2026-12-01 快进合入 `main`（本地提交，未 push），本地联调通过，见 [验收记录](../01-local-acceptance-20261201.md) |
+| yootun-agent 合入 `main` | 2026-12-01 | | 2026-12-01 快进合入 `main`，其后已推送，本地联调通过，见 [验收记录](../01-local-acceptance-20261201.md) |
+| 真机验收 | 2026-12-07 | — | 通过（版本 `0.2.3-alpha.3.4`），记录见 5.2 |
+| 发版 | 2026-12-07 | — | 版本 `0.2.3-alpha.3.4`，feed stable 通道（win-x64、mac-arm64 清单均为该版本） |
 
 ## 5. 验收
 
 ### 5.1 本地
 
-- [ ] `pnpm --filter @yootun/dsh-xhs-workbench test` 全绿；`node yootun/scripts/typecheck-tests.mjs --package dsh-xhs-workbench` 通过；`pnpm --filter @yootun/dsh-xhs-workbench build` 通过（含两个 verify 脚本）。
-- [ ] `pnpm run lint`、`pnpm run duplication`、`git diff --check` 通过。
-- [ ] 第 2、3 单既有测试的断言零改动（单账号行为不变的可运行证据）。
+- [x] `pnpm --filter @yootun/dsh-xhs-workbench test` 全绿；`node yootun/scripts/typecheck-tests.mjs --package dsh-xhs-workbench` 通过；`pnpm --filter @yootun/dsh-xhs-workbench build` 通过（含两个 verify 脚本）。
+- [x] `pnpm run lint`、`pnpm run duplication`、`git diff --check` 通过。
+- [x] 第 2、3 单既有测试的断言零改动（单账号行为不变的可运行证据）。
 - [ ] 红线：无 `as unknown`；空 catch 命名错误；文件末尾单换行；无 README；无裸 hash。
 
 ### 5.2 真机验收（用户执行）
+
+验收记录：2026-12-07 用户确认真机验证通过（版本 `0.2.3-alpha.3.4`）。
 
 | # | 步骤 | 预期 |
 |---|---|---|
@@ -175,8 +179,8 @@ BatchItem   = { accountId, status: 'queued' | 'probing' | 'ready' | 'running' | 
 ### 5.3 本地联调记录
 
 - 开发侧自动验收（2026-12-01）：小红书测试与构建全绿（node:test 与 vitest，fake timers）；`typecheck-tests` 0 错误；lint、duplication（0 clones）、`git diff --check` 通过；第 2、3 单关于单账号行为的测试断言零改动。
-- 待用户确认的产品选择：批量「取消」按钮目前直接取消（与单账号采集取消同口径）；整批取消影响面更大，若需要确认弹窗请在真机验收 R4 前提出。
-- 本地联调（2026-12-01）：真实界面两个账号「采集全部」批量完成（成功 2、失败 0，16 秒），并发度显示「最多同时采集 2 个账号」，批次运行中账号卡入口禁用、切页后面板恢复，R1、R2、R5、R6 命中；R4 点「取消批量采集」后运行中采集走取消终态、账号卡标「已取消」、入口恢复。汇总行把已取消账号计入「失败」（与抖音同构）。R3 需要会话过期的账号，待真机执行。详见 [验收记录](../01-local-acceptance-20261201.md)。
+- 产品选择：批量「取消」按钮目前直接取消（与单账号采集取消同口径），是否加确认弹窗仍待用户决定（[验收记录](../01-local-acceptance-20261201.md)第 7 节）；现有行为随 2026-12-07 真机验收通过。
+- 本地联调（2026-12-01）：真实界面两个账号「采集全部」批量完成（成功 2、失败 0，16 秒），并发度显示「最多同时采集 2 个账号」，批次运行中账号卡入口禁用、切页后面板恢复，R1、R2、R5、R6 命中；R4 点「取消批量采集」后运行中采集走取消终态、账号卡标「已取消」、入口恢复。汇总行把已取消账号计入「失败」（与抖音同构）。R3 需要会话过期的账号，随 2026-12-07 真机验收（未逐项记录）。详见 [验收记录](../01-local-acceptance-20261201.md)。
 
 ## 附录 A：逐文件规格
 
