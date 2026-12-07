@@ -420,6 +420,67 @@
   border-top: 0.5px solid var(--dsw-alias-border-l2);
 }
 
+/* 解绑确认：正文可收缩，路径按任意字符换行且保持可选中复制。 */
+.dialogActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dialogDescription {
+  margin: 0;
+  font-size: 13px;
+  line-height: 22px;
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+
+.dialogPath {
+  display: grid;
+  gap: 4px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-module-platform);
+  min-width: 0;
+}
+
+.dialogPathLabel {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.dialogPathValue {
+  font-family: var(--ds-font-family-code);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  min-width: 0;
+  user-select: text;
+}
+
+.dangerConfirm {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+@media (hover: hover) {
+  .dangerConfirm:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover-danger);
+    color: var(--dsw-alias-state-error-primary);
+  }
+}
+
+.dangerConfirm:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-error-primary);
+  outline-offset: 1px;
+}
+
 /* 常用配置：行列表 + 行内嵌套组编辑器（原型 ③④）。 */
 .config {
   display: grid;
@@ -475,12 +536,11 @@
   font-size: 14px;
   line-height: 22px;
   color: var(--dsw-alias-label-primary);
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+  display: block;
   min-width: 0;
-  flex-wrap: wrap;
-  justify-content: flex-end;
+  max-width: 100%;
+  flex: 1 1 auto;
+  text-align: right;
 }
 
 .configValueMuted {
@@ -490,9 +550,11 @@
 }
 
 .configValuePath {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: inline;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  user-select: text;
   min-width: 0;
 }
 
@@ -501,6 +563,8 @@
   height: 16px;
   color: var(--dsw-alias-label-tertiary);
   flex: none;
+  vertical-align: middle;
+  margin-left: 4px;
 }
 
 .configEditor {
@@ -639,6 +703,19 @@
   .configValue {
     margin-left: 0;
     flex: 1 1 auto;
+    text-align: left;
+  }
+
+  .dialogPath {
+    margin-top: 10px;
+  }
+
+  .dialogActions {
+    width: 100%;
+  }
+
+  .dialogActions button {
+    flex: 1 1 0;
   }
 }
 

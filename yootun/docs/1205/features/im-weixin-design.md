@@ -832,6 +832,8 @@ type WeixinSetupErrorCode =
    })；失败 → 抛 credentials_callback_failed（注册表已完成凭据回滚）
 ```
 
+> 2026-12-07 更新：第 2、3 步由 `im-bot-workspace-layout` 实施单取代。落盘回调不再拼接摘要目录、不再执行 `mkdir`、不再写 `composition.cwd`；注册表按 `<根>/<平台>/<应用 id 安全化>` 派生目录，并在 upsert 提交后创建。
+
 同主键再次扫码（重新接入同一微信账号）：`upsert` 就地更新凭据、`endpoint`、`ownerId`、`label`；`cwd` 幂等；挂载重载后旧适配器实例销毁、新实例启动。
 
 #### 7.5.3 路由（`src/routes.ts`）
