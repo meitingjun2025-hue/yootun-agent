@@ -561,7 +561,7 @@ test('媒体生成：创建工具 ask 复用任务写文案且审批前不达假
     const batch = await booted.ctx.tools.execute({
       signal: AbortSignal.timeout(10_000),
       calls: [
-        { type: 'tool-call' as const, id: brandString<ToolCallId>('media-get-1'), name: 'mcp__yootun-agent__yootun_media_task_get', arguments: '{"taskId":"ark_image_deadbeef"}' },
+        { type: 'tool-call' as const, id: brandString<ToolCallId>('media-get-1'), name: 'mcp__yootun-agent__yootun_media_task_get', arguments: '{"id":"ark_image_deadbeef"}' },
       ],
     })
     assert.equal(batch.results.length, 1)
