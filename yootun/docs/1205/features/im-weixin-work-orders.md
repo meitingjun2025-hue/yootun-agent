@@ -1,6 +1,6 @@
 # 微信 ClawBot 通用接入 阶段工单
 
-状态：执行中（2026-12-05）｜ 设计依据：[im-weixin-design.md](im-weixin-design.md) ｜ 实施单：[im-weixin.md](im-weixin.md)
+状态：执行完毕（M0–M4 验收通过，已合入 `main` 并发版 `0.2.3-alpha.3.4`，真机验收通过）｜ 设计依据：[im-weixin-design.md](im-weixin-design.md) ｜ 实施单：[im-weixin.md](im-weixin.md)
 
 每个工单交给一个 Claude Code 智能体（模型 Opus，推理强度 high）在 `feat/yootun-im-weixin` 分支上执行；工单结束由验收人复跑「完成定义」并逐文件审查代码（用户 2026-12-06 定案：审查由验收人本人完成，不另安排 review 子代理），审查意见回到同一智能体修复，通过后才派发下一工单。所有工单共同遵守第 0 节。M0–M4 全部集成后统一真机验收，不分阶段上线。
 

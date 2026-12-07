@@ -1,6 +1,6 @@
 # infra-provider-route-sync 实施单
 
-状态：已验收（待用户自动升级实测）｜ 创建：2026-12-06 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+状态：已发版（`0.2.3-alpha.3.4`），真机验收通过（自动升级实测通过）｜ 创建：2026-12-06 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
 
 ## 1. 范围
 
@@ -48,8 +48,9 @@ tools 契约文档对齐：无工具增量，无需同步。
 | 文档（本文） | 2026-12-06 | `feat/yootun-im-weixin` | |
 | tools 合入 `dev` | — | — | 无增量 |
 | docker-helm 部署测试环境 | — | — | 无增量 |
-| yootun-agent 合入 `main` | 待定 | `feat/yootun-im-weixin` | 随分支既定流程 |
-| 发版 | 待定 | | |
+| yootun-agent 合入 `main` | 2026-12-06 | `feat/yootun-im-weixin` → `main` | 随微信接入分支的合并提交「微信 ClawBot 接入（M0–M4、真机验收修复与模型路由启动对账）合入 main」并入 `main`，已推送 |
+| 真机验收 | 2026-12-07 | — | 通过（版本 `0.2.3-alpha.3.4`）：用户确认自动升级后模型路由实测无问题，记录见第 5 节 |
+| 发版 | 2026-12-07 | — | 版本 `0.2.3-alpha.3.4`，feed stable 通道（win-x64、mac-arm64 清单均为该版本） |
 
 ## 5. 验收
 
@@ -57,11 +58,11 @@ tools 契约文档对齐：无工具增量，无需同步。
 - [x] 集成用例（真实 config-editor + 真实 patch 文件）：旧快照（缺 `defaultInput`、models 不同、多余字段、用户自建提供方）装配后对齐；运行中行吃到对齐后配置；重复装配零写入。
 - [x] 必败对照：去掉对账调用后集成用例失败，还原后通过。
 - [x] 门禁：包 build / test、`build:artifacts` → `build:check` → `typecheck`、`typecheck-tests.mjs`、`lint`、`verify-translation-pairing`、`verify-no-unknown-casts`、`verify-cordis-root`、`self-test.mjs`、`git diff --check`。
-- [ ] 实施单第 4 节回填完整（合入与发版节点随分支流程）。
+- [x] 实施单第 4 节回填完整。
 
 验收记录（验收人，2026-12-06）：
 
 - 复跑：本包 `test` 31 例（node --test）与 5 例（vitest）全过；`pnpm run test:docs` 21 项全过；本包 oxlint 通过；`verify-translation-pairing` 1511 对一致。
 - 真实装配实测（独立 `DSH_HOME` 的临时实例，预置「升级前激活」的旧快照，不触碰真机验收实例）：对账插件停用时启动后旧快照原样保留；启用后启动就绪 0.5 秒内用户 patch 的 `providers.yootun` 补上 `defaultInput: [text, image]`，用户 `models` 与其余行不变，日志零 error / warn；再次启动 patch 文件逐字节不变。
 - 审查修订：模块头去掉讨论期的方案编号、`apply` 的 JSDoc 改为纯英文、中文 README 的小节标题改为中文、本单流程依据的相对链接修正。
-- 未覆盖：真实 `llm-pi-ai` 路由的模型 `input` 未在实例上直接读取——写入成功要求该行重载后仍活跃，且对齐后的配置内容与 bundle 配置一致；以用户自动升级后的实际识图结果为准。
+- 未覆盖：真实 `llm-pi-ai` 路由的模型 `input` 未在实例上直接读取——写入成功要求该行重载后仍活跃，且对齐后的配置内容与 bundle 配置一致；以用户自动升级后的实际识图结果为准。2026-12-07 用户确认自动升级后模型路由实测无问题（版本 `0.2.3-alpha.3.4`）。
