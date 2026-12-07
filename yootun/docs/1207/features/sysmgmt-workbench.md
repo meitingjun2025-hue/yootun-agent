@@ -1792,6 +1792,8 @@ export { WORKBENCH_IDS } from '../types.ts'
 | `src/css-modules.d.ts` | 照抄 HR |
 | `tests/client/verify-bundle-stylesheets.mjs` | 照抄 HR（包名改为本包） |
 
+W6 实施修订（Host-only 中间形态）：W6 只落地 Host 半，`tsconfig.json` 继承 `tsconfig.base.json`（references 仅 cordis / schemastery / host-webserver），`tsdown.config.ts` 为单入口 `src/index.ts` 的 node ESM bundle（与 `dsh-workbench-mcp` 同构），`package.json` 不声明 `./client` 导出、`dsh.client`、vitest 与 `@yootun/dsh-workbench-access`，`scripts.test` 只有 `node --test tests/host.test.ts`；W7 再切换为本表的双半形态。
+
 ### 9.2 `src/errors.ts`（全文；码表 = §6.8 服务端码 + 本地码）
 
 ```ts
@@ -2506,7 +2508,7 @@ function KeyCell({ row, t }: { row: EmployeeRow; t: Translate }): ReactNode {
 
 ### 9.13 测试清单
 
-`tests/host.test.ts`（`node --test`，照抄 HR 的 `fakeFace` / `fakeRes` 底盘）：8 action 放行；未知 action / 未知字段 / 缺必填拒绝；`stringList`：非数组拒绝、元素枚举外拒绝、去重、超 5 项拒绝、空串元素跳过；`code` 正则拒绝；`expectedVersion` 负数拒绝；`ACTION_TOOL_MAP` 与 `ACTION_SCHEMAS` 键集相等且工具名前缀 `workbench_hr_`；幂等键模板三类拒绝（前缀 / 目标标识 / attempt 形态）且不调工具；5 个写 action 透传体含 `confirm: true`；`llmKey` + `clearLlmKey` 同给时透传（服务端拒绝，Host 不拦）；MCP 信封收敛：`EMPLOYEE_ACCOUNT_CONFLICT` 原样 + detail 透传、白名单外 → `INTERNAL_ERROR` 且无 detail、`workbench_call_timeout` → `TIMEOUT`；64KB 体上限 → `SYSMGMT_ROUTE_PAYLOAD_TOO_LARGE`；非 loopback → `forbidden`。
+`tests/host.test.ts`（`node --test`，照抄 HR 的 `fakeFace` / `fakeRes` 底盘）：8 action 放行；未知 action / 未知字段 / 缺必填拒绝；`stringList`：非数组拒绝、非字符串元素拒绝、元素枚举外拒绝、去重、trim 后空串元素跳过（`workbenches` 是 5 值封闭枚举，校验顺序为先枚举后计数，`ranges.workbenches.max = 5` 是防御性校验，合法输入无法触发；测试锁定 6 项含重复收敛为 5 项）；`code` 正则拒绝；`expectedVersion` 负数拒绝、0 放行；`ACTION_TOOL_MAP` 与 `ACTION_SCHEMAS` 键集相等且工具名前缀 `workbench_hr_`、8 个工具名唯一；幂等键模板三类拒绝（前缀 / 目标标识 / attempt 形态）且不调工具；5 个写 action 透传体含 `confirm: true`；`llmKey` + `clearLlmKey` 同给时透传（服务端拒绝，Host 不拦）；MCP 信封收敛：`EMPLOYEE_ACCOUNT_CONFLICT` 原样 + detail 透传、白名单外 → `INTERNAL_ERROR` 且无 detail、`workbench_call_timeout` → `TIMEOUT`；64KB 体上限 → `SYSMGMT_ROUTE_PAYLOAD_TOO_LARGE`；非 loopback → `forbidden`。
 
 `tests/client/flows.test.ts`：`saveEmployee` create / update 的请求体逐键（省略空串、`roleId: null` 取消分配、`clearLlmKey` 时省略 `llmKey`）；`failureOf` 收敛。
 
@@ -2689,9 +2691,9 @@ demo 的样式来源是仓库 CSS 源文件的原样内联：`packages/client/ui
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文） | 2026-12-07 | `main` | 已确认并提交（W0 完成） |
-| tools 合入 `yootun` | | `feat/hr-admin` | 分支已建（基于 `yootun` @ 2026-12-07），代码未动 |
+| tools 合入 `yootun` | | `feat/hr-admin` | 分支基于 `yootun` @ 2026-12-07；W1 已验收提交，W2–W4 进行中；不合入、不推送，等维护者通知 |
 | docker-helm 部署测试环境 | | — | 无改动；随 tools 常规部署 |
-| yootun-agent 合入 `main` | | `feat/sysmgmt-workbench` | 待建（W5 前） |
+| yootun-agent 合入 `main` | | `feat/sysmgmt-workbench` | 分支从 `main` 切出；W5、W6 已验收提交，W7–W8 进行中；不合入、不推送，等维护者通知 |
 | 发版 | | | |
 
 ## 17. 实施记录（每阶段验收通过后回填；分支栏写特性分支，提交主题用中文 Conventional Commits）
@@ -2701,3 +2703,4 @@ demo 的样式来源是仓库 CSS 源文件的原样内联：`packages/client/ui
 | W0 | 2026-12-07 | yootun-agent `main` | `docs(yootun): 系统管理工作台实施单与 UI demo（W0）` | 无 |
 | W1 | 2026-12-07 | tools `feat/hr-admin` | `feat(hr): 迁移 0100 新增 hr_role 与员工角色 / Key 列（W1）` | 0097 迁移测试一处修订、0100 fixture 清理加重试（§4.4）；`entities.py` 既有 ruff format 差异未动 |
 | W5 | 2026-12-07 | yootun-agent `feat/sysmgmt-workbench` | `feat(yootun): 新增 dsh-workbench-access 可见性基础设施并接入白名单与 bundle（W5）` | 实施单 §8.1 tsdown 版本笔误、§8.3 空 catch、§8.4 / §8.7 导出位置已按实现回填；§10.1 既有键序断言同步 |
+| W6 | 2026-12-07 | yootun-agent `feat/sysmgmt-workbench` | `feat(yootun): 新增 dsh-sysmgmt-workbench Host 半（路由 / 8 action / 错误收敛）（W6）` | 5 个源文件与 §9.2–§9.6 逐字一致；包以 Host-only 中间形态落地（§9.1 实施修订）；§9.13「超 5 项拒绝」对 5 值封闭枚举不可构造，改记为去重收敛 |

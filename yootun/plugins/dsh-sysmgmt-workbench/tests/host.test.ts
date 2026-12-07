@@ -1,0 +1,361 @@
+/**
+ * Host 基础测试：8 action allowlist、字段与 stringList 校验、工具映射对账、
+ * 幂等键模板、写 action confirm 透传、LLM Key 同给透传、MCP 错误收敛、
+ * 64KB 体上限与同源信任判定。
+ * 运行：`node --test tests/host.test.ts`。
+ */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { ACTION_SCHEMAS, ACTION_TOOL_MAP, MAX_BODY_BYTES, createRouteHandler, validateActionArgs, type ActionHandler, type RouteRequest, type RouteResponse } from '../src/route.ts'
+import { SysmgmtError, safeCode } from '../src/errors.ts'
+import { buildRouteHandlers, createSysmgmtHostDeps } from '../src/handlers.ts'
+import type { SysmgmtWorkbenchFace } from '../src/workbench.ts'
+
+const ATTEMPT_A = 'a'.repeat(32)
+
+interface FaceStep {
+  structuredContent?: unknown
+  throwCode?: string
+  payloadCode?: string
+  payloadMessage?: string
+  payload?: unknown
+}
+
+function fakeFace(script: FaceStep[] = []) {
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = []
+  const face: SysmgmtWorkbenchFace = {
+    async callTool(_caller, _domain, name, args) {
+      calls.push({ name, args: args as Record<string, unknown> })
+      const step = script.shift()
+      if (step?.throwCode !== undefined) {
+        const error = new Error(`fake ${step.throwCode}`)
+        error.name = 'WorkbenchMcpError'
+        const coded = error as Error & { code?: string }
+        coded.code = step.throwCode
+        if (step.payload !== undefined) {
+          const withPayload = error as Error & { payload?: unknown }
+          withPayload.payload = step.payload
+        } else if (step.payloadCode !== undefined) {
+          const withPayload = error as Error & { payload?: unknown }
+          withPayload.payload = {
+            error: {
+              code: step.payloadCode,
+              ...(step.payloadMessage !== undefined ? { message: step.payloadMessage } : {}),
+              retryable: false,
+              requestId: null,
+            },
+          }
+        }
+        throw error
+      }
+      return { structuredContent: step?.structuredContent ?? { ok: true, tool: name }, content: null }
+    },
+  }
+  return { face, calls }
+}
+
+function fakeRes(responded: Array<{ status: number; payload: Record<string, unknown> }>): RouteResponse {
+  let statusCode = 0
+  return {
+    get statusCode() { return statusCode },
+    set statusCode(value: number) { statusCode = value },
+    setHeader() {},
+    end(payload: string) {
+      responded.push({ status: statusCode, payload: JSON.parse(payload) as Record<string, unknown> })
+    },
+  }
+}
+
+function fakeReq(body: unknown, headers: Record<string, unknown> = {}, remote = '127.0.0.1'): RouteRequest {
+  return {
+    method: 'POST',
+    socket: { remoteAddress: remote },
+    headers: {
+      origin: 'http://127.0.0.1:1',
+      'sec-fetch-site': 'same-origin',
+      'content-type': 'application/json',
+      ...headers,
+    },
+    async *[Symbol.asyncIterator]() {
+      yield Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))
+    },
+  }
+}
+
+const VALID_ARGS: Readonly<Record<string, Record<string, unknown>>> = {
+  'employee.list': { search: '周明' },
+  'employee.get': { employeeId: 'employee-1' },
+  'employee.create': {
+    account: 'zhou.ming',
+    displayName: '周明',
+    realName: '周明',
+    department: '平台组',
+    departmentPath: '研发/平台组',
+    roleId: 'role-1',
+    llmKey: 'sk-test',
+    idempotencyKey: `hr:admin:employee-create:${ATTEMPT_A}`,
+  },
+  'employee.update': {
+    employeeId: 'employee-1',
+    expectedVersion: 0,
+    displayName: '周明明',
+    realName: '周明',
+    department: '平台组',
+    departmentPath: '研发/平台组',
+    roleId: 'role-1',
+    llmKey: 'sk-test',
+    clearLlmKey: false,
+    idempotencyKey: `hr:admin:employee:employee-1:${ATTEMPT_A}`,
+  },
+  'role.list': {},
+  'role.create': {
+    code: 'ops_admin',
+    name: '运营管理员',
+    workbenches: ['wx', 'hr'],
+    description: '运营域管理员',
+    idempotencyKey: `hr:admin:role-create:${ATTEMPT_A}`,
+  },
+  'role.update': {
+    roleId: 'role-1',
+    expectedVersion: 0,
+    name: '平台管理员',
+    workbenches: ['hr', 'sysmgmt'],
+    description: '平台域管理员',
+    idempotencyKey: `hr:admin:role:role-1:${ATTEMPT_A}`,
+  },
+  'role.delete': {
+    roleId: 'role-1',
+    expectedVersion: 0,
+    idempotencyKey: `hr:admin:role:role-1:${ATTEMPT_A}`,
+  },
+}
+
+const ALL_ACTIONS = Object.keys(ACTION_SCHEMAS)
+
+function validArgs(action: string): Record<string, unknown> {
+  const args = VALID_ARGS[action]
+  if (args === undefined) throw new Error(`测试前置失败：${action} 缺合法参数`)
+  return args
+}
+
+function handlerOf(handlers: Record<string, ActionHandler>, action: string): ActionHandler {
+  const handler = handlers[action]
+  if (handler === undefined) throw new Error(`测试前置失败：${action} 缺 handler`)
+  return handler
+}
+
+function sysmgmtFailure(error: unknown, code: string): boolean {
+  return error instanceof SysmgmtError && error.code === code
+}
+
+test('8 个 action 全部放行：合法入参逐个通过校验', () => {
+  assert.deepEqual([...ALL_ACTIONS].sort(), [
+    'employee.create', 'employee.get', 'employee.list', 'employee.update',
+    'role.create', 'role.delete', 'role.list', 'role.update',
+  ])
+  for (const action of ALL_ACTIONS) {
+    const args = validateActionArgs(action, { action, ...validArgs(action) })
+    assert.equal(args.action, undefined, action)
+  }
+})
+
+test('未知 action、未知字段、缺必填均被路由校验拒绝', () => {
+  assert.throws(() => validateActionArgs('nonexistent', {}), (error: unknown) =>
+    sysmgmtFailure(error, 'SYSMGMT_ROUTE_UNKNOWN_ACTION'))
+  for (const action of ALL_ACTIONS) {
+    assert.throws(() => validateActionArgs(action, { theme: 'x' }), (error: unknown) =>
+      sysmgmtFailure(error, 'SYSMGMT_ROUTE_INVALID_REQUEST'), action)
+  }
+  const requiredCases: Array<[string, string]> = [
+    ['employee.get', 'employeeId'],
+    ['employee.create', 'account'],
+    ['employee.create', 'displayName'],
+    ['employee.create', 'idempotencyKey'],
+    ['employee.update', 'employeeId'],
+    ['employee.update', 'expectedVersion'],
+    ['employee.update', 'displayName'],
+    ['employee.update', 'idempotencyKey'],
+    ['role.create', 'code'],
+    ['role.create', 'name'],
+    ['role.create', 'workbenches'],
+    ['role.create', 'idempotencyKey'],
+    ['role.update', 'roleId'],
+    ['role.update', 'expectedVersion'],
+    ['role.update', 'name'],
+    ['role.update', 'workbenches'],
+    ['role.update', 'idempotencyKey'],
+    ['role.delete', 'roleId'],
+    ['role.delete', 'expectedVersion'],
+    ['role.delete', 'idempotencyKey'],
+  ]
+  for (const [action, field] of requiredCases) {
+    const body = { ...validArgs(action) }
+    delete body[field]
+    assert.throws(() => validateActionArgs(action, body), (error: unknown) =>
+      sysmgmtFailure(error, 'SYSMGMT_ROUTE_INVALID_REQUEST'), `${action} 缺 ${field}`)
+  }
+  assert.throws(() => validateActionArgs('employee.create', { ...validArgs('employee.create'), displayName: '  ' }), (error: unknown) =>
+    sysmgmtFailure(error, 'SYSMGMT_ROUTE_INVALID_REQUEST'), 'string 必填 trim 空串拒绝')
+})
+
+test('stringList：非数组与枚举外拒绝；去重、trim 空串跳过', () => {
+  assert.throws(() => validateActionArgs('role.create', { ...validArgs('role.create'), workbenches: 'wx' }), (error: unknown) =>
+    sysmgmtFailure(error, 'SYSMGMT_ROUTE_INVALID_REQUEST'), '非数组拒绝')
+  assert.throws(() => validateActionArgs('role.create', { ...validArgs('role.create'), workbenches: ['wx', 'crm'] }), (error: unknown) =>
+    sysmgmtFailure(error, 'SYSMGMT_ROUTE_INVALID_REQUEST'), '枚举外拒绝')
+  assert.throws(() => validateActionArgs('role.create', { ...validArgs('role.create'), workbenches: [42] }), (error: unknown) =>
+    sysmgmtFailure(error, 'SYSMGMT_ROUTE_INVALID_REQUEST'), '非字符串元素拒绝')
+  const deduped = validateActionArgs('role.create', {
+    ...validArgs('role.create'),
+    workbenches: [' wx ', '', 'wx', 'hr', '  ', 'hr'],
+  })
+  assert.deepEqual(deduped.workbenches, ['wx', 'hr'])
+  // 5 值封闭枚举在“先去重后计数”下无法构造去重后超过 5 项的输入；
+  // 此处锁定重复项收敛后的稳定结果。
+  const repeated = validateActionArgs('role.create', {
+    ...validArgs('role.create'),
+    workbenches: ['wx', 'xhs', 'douyin', 'hr', 'sysmgmt', 'wx'],
+  })
+  assert.deepEqual(repeated.workbenches, ['wx', 'xhs', 'douyin', 'hr', 'sysmgmt'])
+})
+
+test('code 正则校验：合法 snake_case 放行，非法形态与超长拒绝', () => {
+  const maxCode = `a${'0'.repeat(63)}`
+  const ok = validateActionArgs('role.create', { ...validArgs('role.create'), code: maxCode })
+  assert.equal(ok.code, maxCode)
+  for (const code of ['OpsAdmin', '1ops', 'ops-admin', `${'a'.repeat(65)}`]) {
+    assert.throws(() => validateActionArgs('role.create', { ...validArgs('role.create'), code }), (error: unknown) =>
+      sysmgmtFailure(error, 'SYSMGMT_ROUTE_INVALID_REQUEST'), code)
+  }
+})
+
+test('expectedVersion：负数拒绝，0 允许', () => {
+  assert.throws(() => validateActionArgs('employee.update', { ...validArgs('employee.update'), expectedVersion: -1 }), (error: unknown) =>
+    sysmgmtFailure(error, 'SYSMGMT_ROUTE_INVALID_REQUEST'))
+  assert.throws(() => validateActionArgs('role.delete', { ...validArgs('role.delete'), expectedVersion: -1 }), (error: unknown) =>
+    sysmgmtFailure(error, 'SYSMGMT_ROUTE_INVALID_REQUEST'))
+  assert.equal(validateActionArgs('employee.update', validArgs('employee.update')).expectedVersion, 0)
+})
+
+test('ACTION_TOOL_MAP 与 ACTION_SCHEMAS 键集相等，8 个工具均带 hr 前缀且唯一', () => {
+  assert.deepEqual(Object.keys(ACTION_TOOL_MAP).sort(), [...ALL_ACTIONS].sort())
+  const tools: string[] = []
+  for (const action of ALL_ACTIONS) {
+    const binding = ACTION_TOOL_MAP[action]
+    assert.ok(binding !== undefined && binding.kind === 'remote' && binding.domain === 'hr', action)
+    if (binding === undefined) continue
+    assert.equal(binding.tools.length, 1, `${action} 一 action 一门面工具`)
+    const tool = binding.tools[0]
+    assert.match(tool, /^workbench_hr_/u)
+    tools.push(tool)
+  }
+  assert.equal(new Set(tools).size, tools.length)
+  assert.deepEqual([...tools].sort(), [
+    'workbench_hr_employee_create',
+    'workbench_hr_employee_get',
+    'workbench_hr_employee_list',
+    'workbench_hr_employee_update',
+    'workbench_hr_role_create',
+    'workbench_hr_role_delete',
+    'workbench_hr_role_list',
+    'workbench_hr_role_update',
+  ])
+})
+
+test('幂等键模板：前缀、目标标识、attempt 形态不符均拒绝且不调工具', async () => {
+  const { face, calls } = fakeFace()
+  const handlers = buildRouteHandlers(createSysmgmtHostDeps({ face }))
+  const badCases: Array<[string, Record<string, unknown>]> = [
+    ['employee.create', { ...validArgs('employee.create'), idempotencyKey: `hr:admin:employee:employee-1:${ATTEMPT_A}` }],
+    ['employee.update', { ...validArgs('employee.update'), idempotencyKey: `hr:admin:employee:employee-2:${ATTEMPT_A}` }],
+    ['employee.update', { ...validArgs('employee.update'), idempotencyKey: `hr:admin:employee:employee-1:${'A'.repeat(32)}` }],
+    ['employee.update', { ...validArgs('employee.update'), idempotencyKey: `hr:admin:employee:employee-1:${'a'.repeat(31)}` }],
+    ['role.create', { ...validArgs('role.create'), idempotencyKey: `hr:admin:role:role-1:${ATTEMPT_A}` }],
+    ['role.update', { ...validArgs('role.update'), idempotencyKey: `hr:admin:role:role-2:${ATTEMPT_A}` }],
+    ['role.update', { ...validArgs('role.update'), idempotencyKey: `hr:admin:role:role-1:zzz` }],
+    ['role.delete', { ...validArgs('role.delete'), idempotencyKey: `hr:admin:role:role-1:${'g'.repeat(32)}` }],
+  ]
+  for (const [action, body] of badCases) {
+    await assert.rejects(
+      handlerOf(handlers, action)(validateActionArgs(action, body)),
+      (error: unknown) => sysmgmtFailure(error, 'SYSMGMT_ROUTE_INVALID_REQUEST'),
+      `${action}: ${String(body.idempotencyKey)}`,
+    )
+  }
+  assert.equal(calls.length, 0)
+})
+
+test('5 个写 action：confirm=true 由 Host 补齐，合法幂等键与业务参数透传', async () => {
+  const { face, calls } = fakeFace()
+  const handlers = buildRouteHandlers(createSysmgmtHostDeps({ face }))
+  const writeActions = ALL_ACTIONS.filter(action => action.includes('create') || action.includes('update') || action === 'role.delete')
+  assert.equal(writeActions.length, 5)
+  for (const action of writeActions) {
+    const payload = await handlerOf(handlers, action)(validateActionArgs(action, validArgs(action)))
+    assert.equal(payload.status, 'ready', action)
+    const call = calls.at(-1)
+    assert.ok(call !== undefined, action)
+    assert.equal(call.name, ACTION_TOOL_MAP[action]?.tools[0], action)
+    assert.equal(call.args.confirm, true, action)
+    assert.equal(call.args.idempotencyKey, validArgs(action).idempotencyKey, action)
+  }
+})
+
+test('employee.update：llmKey 与 clearLlmKey 同给时由 Host 透传', async () => {
+  const { face, calls } = fakeFace()
+  const handlers = buildRouteHandlers(createSysmgmtHostDeps({ face }))
+  const body = { ...validArgs('employee.update'), llmKey: 'sk-new-key', clearLlmKey: true }
+  await handlerOf(handlers, 'employee.update')(validateActionArgs('employee.update', body))
+  const call = calls.at(-1)
+  assert.ok(call !== undefined)
+  assert.equal(call.name, 'workbench_hr_employee_update')
+  assert.equal(call.args.llmKey, 'sk-new-key')
+  assert.equal(call.args.clearLlmKey, true)
+  assert.equal(call.args.confirm, true)
+})
+
+test('MCP 信封收敛：白名单码带 detail，白名单外收敛 INTERNAL_ERROR，超时收敛 TIMEOUT', async () => {
+  const responded: Array<{ status: number; payload: Record<string, unknown> }> = []
+  const { face } = fakeFace([
+    { throwCode: 'workbench_call_failed', payloadCode: 'EMPLOYEE_ACCOUNT_CONFLICT', payloadMessage: '账号已被占用' },
+    { throwCode: 'workbench_call_failed', payloadCode: 'TOTALLY_NEW_CODE', payloadMessage: 'internal server text' },
+    { throwCode: 'workbench_call_timeout' },
+  ])
+  const handler = createRouteHandler(() => 'http://127.0.0.1:1', buildRouteHandlers(createSysmgmtHostDeps({ face })))
+  await handler(fakeReq({ action: 'employee.list', search: '周明' }), fakeRes(responded))
+  assert.equal(responded[0]?.payload.reason, 'EMPLOYEE_ACCOUNT_CONFLICT')
+  assert.equal(responded[0]?.payload.detail, '账号已被占用')
+  await handler(fakeReq({ action: 'employee.list', search: '周明' }), fakeRes(responded))
+  assert.equal(responded[1]?.payload.reason, 'INTERNAL_ERROR')
+  assert.equal('detail' in (responded[1]?.payload ?? {}), false)
+  assert.equal(JSON.stringify(responded[1]?.payload).includes('internal server text'), false)
+  await handler(fakeReq({ action: 'employee.list', search: '周明' }), fakeRes(responded))
+  assert.equal(responded[2]?.payload.reason, 'TIMEOUT')
+  assert.equal('detail' in (responded[2]?.payload ?? {}), false)
+  assert.equal(safeCode(new Error('ordinary failure')), 'INTERNAL_ERROR')
+})
+
+test('请求体超过 64KB 返回 SYSMGMT_ROUTE_PAYLOAD_TOO_LARGE', async () => {
+  const responded: Array<{ status: number; payload: Record<string, unknown> }> = []
+  const handler = createRouteHandler(() => 'http://127.0.0.1:1', {})
+  assert.equal(MAX_BODY_BYTES, 64 * 1024)
+  const req: RouteRequest = {
+    method: 'POST',
+    socket: { remoteAddress: '127.0.0.1' },
+    headers: { origin: 'http://127.0.0.1:1', 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' },
+    async *[Symbol.asyncIterator]() {
+      yield Buffer.alloc(MAX_BODY_BYTES + 1, 0x61)
+    },
+  }
+  await handler(req, fakeRes(responded))
+  assert.equal(responded[0]?.status, 413)
+  assert.equal(responded[0]?.payload.reason, 'SYSMGMT_ROUTE_PAYLOAD_TOO_LARGE')
+})
+
+test('非 loopback 请求返回 forbidden', async () => {
+  const responded: Array<{ status: number; payload: Record<string, unknown> }> = []
+  const handler = createRouteHandler(() => 'http://127.0.0.1:1', {})
+  await handler(fakeReq({ action: 'employee.list' }, {}, '192.168.1.2'), fakeRes(responded))
+  assert.equal(responded[0]?.status, 403)
+  assert.equal(responded[0]?.payload.reason, 'forbidden')
+})
