@@ -15,6 +15,8 @@ import {
   checkImportFile, commitImport, fetchAudit, fetchLedger, fetchSummary, fetchUsage, listBatches, listEmployees,
   previewImport, registerUsage, registerUsageDryRun, revokeUsage, runExport,
 } from '../../src/client/flows.ts'
+import { auditEntityKey } from '../../src/client/format.ts'
+import { en, zh } from '../../src/client/locales.ts'
 
 /** 下一响应体（逐用例设置；信封形态）。 */
 let nextBody: Record<string, unknown>
@@ -224,6 +226,18 @@ describe('12 个 flow 读取信封 data 载荷（契约）', () => {
     expect(audit.items[0]?.entityType).toBe('credit')
     expect(audit.items[0]?.action).toBe('credit.voided')
     expect(lastRequest().body.action).toBe('audit.list')
+  })
+
+  it('fetchAudit 保留 role 实体，词典键与 zh / en 文案在位', async () => {
+    nextBody = { status: 'ready', data: {
+      items: [{ entityType: 'role', entityId: 'role-1', action: 'role.created', actorId: 'member-001', before: null, after: { code: 'admin' }, createdAt: '2026-12-07T10:00:00Z', batchId: null }],
+      total: 1,
+    } }
+    const audit = await fetchAudit(1)
+    expect(audit.items[0]?.entityType).toBe('role')
+    expect(auditEntityKey('role')).toBe('audit.entity.role')
+    expect(zh['audit.entity.role']).toBe('角色')
+    expect(en['audit.entity.role']).toBe('Role')
   })
 })
 

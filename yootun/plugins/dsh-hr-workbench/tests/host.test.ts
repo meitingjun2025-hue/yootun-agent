@@ -165,6 +165,18 @@ test('封闭枚举拒绝：status / entityType / kind / sortBy / sortOrder 非�
   assert.equal(ok.status, 'used_up')
 })
 
+test('audit.list：entityType=role 放行并透传 Workbench 工具', async () => {
+  assert.deepEqual(ACTION_SCHEMAS['audit.list']?.enums?.entityType, ['employee', 'credit', 'role', 'usage', 'batch', 'export'])
+  const { face, calls } = fakeFace([{ structuredContent: { ok: true } }])
+  const handlers = buildRouteHandlers(createHrHostDeps({ face }))
+  const args = validateActionArgs('audit.list', { entityType: 'role', page: 1 })
+  await handlers['audit.list']!(args)
+  const call = calls[0]
+  assert.ok(call !== undefined)
+  assert.equal(call.name, 'workbench_hr_comptime_audit_list')
+  assert.deepEqual(call.args, { entityType: 'role', page: 1 })
+})
+
 test('date 档：非法日历日期拒绝（含按月天数与闰年），合法放行', () => {
   assert.throws(() => validateActionArgs('ledger.list', { expiryFrom: '2026-13-01' }), (error: unknown) => error instanceof HrError)
   assert.throws(() => validateActionArgs('ledger.list', { expiryFrom: '2026-02-30' }), (error: unknown) => error instanceof HrError)

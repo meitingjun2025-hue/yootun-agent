@@ -790,7 +790,7 @@ export function readExportData(payload: Record<string, unknown>): ExportData {
 
 /** 审计行（before / after 为审计 JSON 原值，页面原样展示不翻译键名）。 */
 export interface AuditRow {
-  entityType: 'employee' | 'credit' | 'usage' | 'batch' | 'export' | null
+  entityType: 'employee' | 'credit' | 'role' | 'usage' | 'batch' | 'export' | null
   entityId: string | null
   action: string | null
   actorId: string | null
@@ -812,7 +812,7 @@ function auditRowOf(entry: unknown): AuditRow | null {
   if (record === undefined) return null
   const entityType = textOf(record.entityType)
   return {
-    entityType: entityType === 'employee' || entityType === 'credit' || entityType === 'usage' || entityType === 'batch' || entityType === 'export' ? entityType : null,
+    entityType: entityType === 'employee' || entityType === 'credit' || entityType === 'role' || entityType === 'usage' || entityType === 'batch' || entityType === 'export' ? entityType : null,
     entityId: textOf(record.entityId),
     action: textOf(record.action),
     actorId: textOf(record.actorId),

@@ -4,9 +4,11 @@
  * wx/xhs/douyin 工作台面板相邻位）。词典 zh 为键集事实源；页面组件经
  * ctx.effect 注册并在卸载时释放。页面内容随下一提交单元接入，本骨架单元已
  * 固定 NS / PANEL_ID / PANEL_ORDER / inject 与词典、样式装载契约。
+ * 面板注册寿命绑定 `ctx.yootunWorkbenchAccess.whileAllowed(WORKBENCH_ID, …)`：授权撤回时注销面板与侧栏入口，恢复后重新注册。
  * @module
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
+import type {} from '@yootun/dsh-workbench-access'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
@@ -71,13 +73,15 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   }
 }
 
+/** 本工作台在可见性枚举中的 id（与 PANEL_ID 去掉 `-workbench` 后缀一致）。 */
+export const WORKBENCH_ID = 'hr' as const
 /** 中央面板 id（branded）。 */
 export const PANEL_ID = 'hr-workbench' as MainPanelId
 /** sidebar 入口 order（与 wx/xhs/douyin 工作台并列的自有面板位）。 */
 export const PANEL_ORDER = 53
 
 /** Required client services (cordis fiber inject). */
-export const inject = ['slots', 'locale']
+export const inject = ['slots', 'locale', 'yootunWorkbenchAccess']
 
 /**
  * WorkbenchPage 的 locale 座位工厂：箭头包装 face 的 subscribe/getSnapshot
@@ -116,7 +120,7 @@ export function apply(ctx: ClientContext): void {
     },
   })
 
-  ctx.effect(() => {
+  const registerPanels = (): (() => void) => {
     const withdrawMain = ctx.slots.inject('main', () => ctx.slots.register({
       name: 'main',
       key: PANEL_ID,
@@ -134,5 +138,6 @@ export function apply(ctx: ClientContext): void {
       withdrawEntry()
       withdrawMain()
     }
-  }, 'yootun-hr-workbench: main + panellist')
+  }
+  ctx.effect(() => ctx.yootunWorkbenchAccess.whileAllowed(WORKBENCH_ID, registerPanels), 'yootun-hr-workbench: main + panellist')
 }

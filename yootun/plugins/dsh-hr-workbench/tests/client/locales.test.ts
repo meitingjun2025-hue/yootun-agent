@@ -111,7 +111,7 @@ const NOTICE_KEYS = [
 /** 操作记录组（实体类型 5 + §2.13 的 9 个 action 逐字为键 + 列与展开文案）。 */
 const AUDIT_KEYS = [
   'audit.title',
-  'audit.entity.employee', 'audit.entity.credit', 'audit.entity.usage', 'audit.entity.batch', 'audit.entity.export',
+  'audit.entity.employee', 'audit.entity.credit', 'audit.entity.role', 'audit.entity.usage', 'audit.entity.batch', 'audit.entity.export',
   'audit.action.batch.committed',
   'audit.action.credit.created',
   'audit.action.credit.updated',

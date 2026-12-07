@@ -318,6 +318,9 @@ describe('locale 座位工厂（P2/F：生产接线守卫）', () => {
         },
       },
       effect: (fn: () => unknown) => fn(),
+      yootunWorkbenchAccess: {
+        whileAllowed: (_id: string, register: () => () => void) => register(),
+      },
     })
     const mainSpec = registered.find(entry => entry.name === 'main')
     expect(mainSpec).toBeDefined()

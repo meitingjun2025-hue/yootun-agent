@@ -108,7 +108,7 @@ export const ACTION_SCHEMAS: Readonly<Record<string, ActionSchema>> = Object.fre
   'audit.list': {
     fields: { employeeId: 'string', entityType: 'string', page: 'integer', pageSize: 'integer' },
     limits: { employeeId: 64 },
-    enums: { entityType: ['employee', 'credit', 'usage', 'batch', 'export'] },
+    enums: { entityType: ['employee', 'credit', 'role', 'usage', 'batch', 'export'] },
     ranges: { page: { min: 1, max: 10000 }, pageSize: { min: 1, max: 200 } },
   },
 })
