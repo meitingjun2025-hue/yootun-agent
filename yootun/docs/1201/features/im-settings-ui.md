@@ -1,6 +1,6 @@
 # IM 消息渠道设置页——列表不刷新修复 + 按平台重构 + 常用配置 实施单
 
-状态：已验收（2026-12-01；待 Windows 真机复测解绑 / 扫码后列表刷新与「选择目录」） ｜ 创建：2026-12-01 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+状态：已发版（`0.2.3-alpha.3.4`），真机验收通过 ｜ 创建：2026-12-01 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
 实施记录：阶段 0–2 与响应式修复、README 双语、独立 review（只读审查，结论「通过可交付」，三项注释/风格级保留已修复并复验）均于 2026-12-01 本地完成；浏览器实测在隔离实例（`DSH_HOME=/tmp/dsh-im-ui-verify`，端口 4862）完成并已释放。
 视觉与交互规格：`/home/ubuntu/im-ui-mock-v2.html`（工单下发原型，CSS 变量与 `packages/client/ui-theme` 浅色别名一一对应）；设计规格 `yootun/docs/1130/**` 本轮不动（验收人回写）。
 
@@ -62,5 +62,6 @@
 - **复跑完成定义**：`dsh-im-kit` 22 / `dsh-im-bots` 37 / `dsh-client-ui-im` 1 + vitest 38 全过；`dsh-bundle-yootun` 14 例连跑 3 次全过；`dsh-im-adapter-wecom` 97 例（含 `platform-art.tsx` 豁免）；`lint` / `constraints` / `typecheck`（5 passed）通过；`verify-cordis-config`、`verify-translation-pairing`（1507 对）、`verify-export-jsdoc`、`verify-no-unknown-casts`（1207 不变）、`verify-cordis-root`（40 不变）、`verify-client-packages`、`verify-repository-references`、`verify-client-ui-i18n`（1509 文件）、三道 package-readme 门禁全部 exit 0；`typecheck-tests` 通过；`git diff --check` 干净；临时目录清点为空；官方目录相对上游同步点仍恰为登记 #1–#15 的 47 文件（本轮零官方改动）。隔离实例与 4862 端口已释放。
 - **审读发现并已修（验收人修正提交）**：① 「选择目录」按钮在真实页面从不出现——`uiWorkspace` 在插件 apply 期读一次，服务晚于插件就绪时永远为 `undefined`；改为按调用 / 渲染时刻延迟读取（`canPickDirectory`）。② 英文 locale 下工作区编辑行标签「Workspace」与输入框重叠（表单标签列固定 56px）；改 `max-content`。③ 样式令牌收敛：tab 计数徽标与平台 logo 圆角改 `--dsw-radius-sm`，logo 白底改 `--dsw-static-neutral-bluish-00`。修正后在隔离实例真实页面核验：按钮出现、标签与输入框间距 20px 无重叠（截图 `/tmp/dsh-im-ui-verify/` 目录外另存一份验收截图于本机浏览器产物目录）。
 - **既知偏差裁定**：平台 tab 自绘（官方 `SegmentedControl` 不接受段内 logo）接受；状态响应顶层 `workspaceDir` 接受。
-- **待真机复测**（用户 Windows）：解绑后行立即消失；新账号扫码成功后列表显示新机器人；「选择目录」弹出系统目录对话框；深色主题下设置卡与 logo 底色。
+- **待真机复测项**（用户 Windows）：解绑后行立即消失；新账号扫码成功后列表显示新机器人；「选择目录」弹出系统目录对话框；深色主题下设置卡与 logo 底色。
+- **真机复测**（2026-12-07）：用户 Windows 真机验证通过（版本 `0.2.3-alpha.3.4`），上述四项均通过。
 - **遗留**：模型行的默认模型名依赖客户端 `modelCatalog()` 可读，读不到只显示「跟随 DSH 默认」；组合变更只对新会话生效；企微扫码不在本轮范围。

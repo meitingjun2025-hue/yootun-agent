@@ -14,7 +14,7 @@
 
 - 不改测试内容与被测源码；不把逐文件列举改为通配符（与抖音 / 视频号工作台的既有写法一致，新增文件必须同步脚本）。
 - 不重写既有实施单里的历史用例数（各单第 5 节记录的是当日命令输出）。
-- 不新增「测试文件未接入 test 脚本」的全仓守卫；不处理其他包的同类问题（视频号工作台 `tests/source-conventions.test.ts` 同样未接入，2026-12-04 手动执行 2 例全过，待确认后另单处理）。
+- 不新增「测试文件未接入 test 脚本」的全仓守卫；不处理其他包的同类问题（视频号工作台 `tests/source-conventions.test.ts` 同样未接入，2026-12-04 手动执行 2 例全过，已由同日 [test-wiring-guard.md](test-wiring-guard.md) 接入）。
 
 ## 2. 契约增量
 
@@ -50,7 +50,7 @@
 - [x] 改后：同一命令 → node --test 17 文件 280 例（264 + 6 + 10，其中既有 15 段合计仍为 264）、vitest 15 文件 177 例，0 失败；开发子代理连跑 3 次、review 子代理连跑 2 次，5 次结果一致。
 - [x] 测试类型门禁：`node yootun/scripts/typecheck-tests.mjs --package dsh-xhs-workbench` 0 条（游离的测试文件：无）。
 - [x] `pnpm run lint`、`git diff --check` 干净；改动仅限 `package.json` 的 `test` 脚本一行（新旧值逐字符比对，仅插入两段）。
-- [ ] 构建链未改动，不跑 `build`；真机 / tools / docker-helm：不适用。
+- [x] 构建链未改动，不跑 `build`；真机 / tools / docker-helm：不适用。
 - [x] 实施单第 4 节回填完整。
 
 独立 review（Claude Code 子代理，`glm-5.3-flash`，推理强度 high，只读）：17 段 `node --test` 引用的文件均存在，`tests/` 根目录 18 个 `.test.ts` 中 17 个接入脚本、`collect-default-launcher.test.ts` 由 vitest include 覆盖；`test` 脚本不参与构建、打包、CI 工作流与 lefthook；两测试在并发下无共享资源冲突（临时目录带毫秒时间戳与随机后缀、无端口、无真实计时器）；结论通过，无发现。

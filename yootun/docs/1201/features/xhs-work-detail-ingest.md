@@ -1,6 +1,6 @@
 # xhs-作品详情采集 实施单
 
-状态：草案 ｜ 创建：2026-12-01 ｜ 流程依据：[cross-repo-sync.md](../cross-repo-sync.md)
+状态：已发版（`0.2.3-alpha.3.4`），真机验收通过 ｜ 创建：2026-12-01 ｜ 流程依据：[cross-repo-sync.md](../cross-repo-sync.md)
 
 ## 1. 范围
 
@@ -81,9 +81,10 @@ tools 契约文档对齐：`docs/1116/yootun-mcp.md` §Workbench 工具清单（
 |---|---|---|---|
 | 文档（本文） | 2026-12-01 | `main` | 建单 |
 | tools 合入 `dev` | 2026-12-01 | `dev` | 迁移 0095 四表、三工具与登记；e2e 暴露的 `viewSource[].info` 五键名改为与 KPI 同款约定；`tests/mcp` 三处计数门禁同步。独立 review 可合入（0 P0 / 0 P1），review 建议的「写入中途失败只回滚该篇」用例已补 |
-| docker-helm 部署测试环境 | | — | 随下次 tools 部署 |
+| docker-helm 部署测试环境 | 2026-12-07 确认 | — | 本单不改 docker-helm；tools 已通过 CI 部署（需求方确认） |
 | yootun-agent 合入 `main` | 2026-12-01 | `main` | 详情采集挪到 `run_start` 之前（与抖音 / 视频号一致：run 内只剩背靠背写入，不引入心跳；实测 run 在服务端存活 4 秒，此前详情阶段在 run 内 4 分钟零写入导致租约过期）；载荷对齐（去 `capturedAt`、丢弃 `sourceType` / `valuePct` 为空的行、幂等键 `xhs:detail_ingest:`）；详情阶段停止语义与页面提示。未安排 review（用户要求直接验收），以 e2e 为准 |
-| 发版 | | — | 随单 B 一并真机验证 |
+| 真机验收 | 2026-12-07 | — | 通过（版本 `0.2.3-alpha.3.4`），记录见第 5 节真机项 |
+| 发版 | 2026-12-07 | — | 版本 `0.2.3-alpha.3.4`，feed stable 通道（win-x64、mac-arm64 清单均为该版本） |
 
 e2e（2026-12-01，本地 tools + 真实档案）暴露并修复的缺陷：
 
@@ -94,8 +95,8 @@ e2e（2026-12-01，本地 tools + 真实档案）暴露并修复的缺陷：
 ## 5. 验收
 
 - [x] tools：`pytest tests/xhs_operation` 735 过、`tests/yootun` 391 过、`tests/mcp` 568 过；ruff 全仓 41 与基线持平、改动文件零问题；迁移往返 0094 → 0095 → 0094 表集合一致；本地 `tools/list` 120 个 Workbench 工具含三个新工具。
-- [ ] docker-helm：不改；随下次 tools 部署后 `curl tools/list` 核对三个新工具可达（待部署）。
+- [ ] docker-helm：不改；tools 已通过 CI 部署（需求方 2026-12-07 确认）；部署后 `curl tools/list` 核对三个新工具可达未单独执行。
 - [x] yootun-agent：`pnpm --filter @yootun/dsh-xhs-workbench test`（node --test 234 + vitest 104 全过）、`node yootun/scripts/typecheck-tests.mjs --package dsh-xhs-workbench`（0 条）、`pnpm --filter @yootun/dsh-xhs-workbench build`（两道 bundle 校验过）、`pnpm run lint`、`pnpm run test:docs`；host 测试 action 对账含新 action。
 - [x] e2e（2026-12-01，本地 tools + 真实档案，脚本与结果不入库）：「采集全部」阿睿说 68 篇 + 小包 11 篇均 completed，`work_detail` 与 `work_audience` 当日各 68 / 11 行（等于作品数），`work_view_daily` 924 / 112 行——均从发布日起连续，不足 15 行的篇目对应接口只给 14 天或平台无数据日；11-01 发布的笔记 KPI 曝光 89972 / 点赞 589 与实测样本一致，`work_view_trend(7)` 返回 7 点且末日为 11-15、`(14)` 返回 14 点；新发布笔记详情为空态；取消在详情阶段 → `cancelled` 且不建远端 run；复采两轮幂等（三表行数不变）；未知作品 `WORK_NOT_FOUND`、`days=99` 被 `XHS_ROUTE_INVALID_REQUEST` 拒绝；详情批次账本与作品批次各自从 `batch_no=1` 起编。当日两次未分类失败见第 4 节的残留观察。
-- [ ] 真机：随单 B 一并。
+- [x] 真机：随单 B 一并（2026-12-07 通过，版本 `0.2.3-alpha.3.4`）。
 - [x] 实施单第 4 节回填完整。
