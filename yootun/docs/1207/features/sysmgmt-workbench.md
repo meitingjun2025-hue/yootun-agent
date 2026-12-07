@@ -541,16 +541,18 @@ class HrEmployee(Base):
 | 文件 | 职责 |
 |---|---|
 | `__init__.py` | 包说明（docstring）：HR 域管理子域；与 `comp_time/` 并列、互不调用 |
-| `employees.py` | `normalize_llm_key` / `mask_llm_key`、`get_employee_full`、`create_employee`、`update_employee`、`list_roles_for_filter`（供列表投影的角色名） |
-| `roles.py` | `list_roles`、`create_role`、`update_role`、`delete_role`、`dedupe_workbenches` |
+| `employees.py` | `normalize_llm_key` / `mask_llm_key`、`get_employee_full`、`create_employee`、`update_employee`、`precheck_account_and_key` |
+| `roles.py` | `list_roles`（返回 `list[tuple[HrRole, int]]`）、`employee_count`、`create_role`、`update_role`、`delete_role`、`dedupe_workbenches` |
 | `access.py` | `resolve_my_workbenches`（本期桩；Phase 2 填充） |
+| `integrity.py` | `constraint_violation_code`：按被违反的 DB 约束名把 `IntegrityError` 分类为路径 B 哨兵码（psycopg 走 `diag.constraint_name`，SQLite 走消息里的约束名 / 列路径）；无法识别返回 `None` |
 
-错误约定与 HR 调休一致：进入幂等机制前的预检抛 `BusinessError(message, error_code=…)`（路径 A，不烧键）；`execute` 内的并发 / 唯一冲突抛 `ValueError("<CODE>")` 哨兵（路径 B，零副作用、列入 `retriable_rejections`），由 `execute_idempotent_mutation` 翻译。
+错误约定与 HR 调休一致：进入幂等机制前的预检抛 `BusinessError(message, error_code=…)`（路径 A，不烧键）；`execute` 内的并发 / 唯一冲突抛 `ValueError("<CODE>")` 哨兵（路径 B，零副作用、列入 `retriable_rejections`），由 `execute_idempotent_mutation` 翻译；`IntegrityError` 只在能按约束名归类时转哨兵（`uq_hr_employee_account` → `EMPLOYEE_ACCOUNT_CONFLICT`、`uq_hr_employee_llm_key` → `LLM_KEY_CONFLICT`、`fk_hr_employee_role_id` → `ROLE_NOT_FOUND`、`uq_hr_role_code` → `ROLE_CODE_CONFLICT`），其余原样上抛，不猜测。
 
 ### 5.2 `employees.py`
 
 ```python
-"""HR 员工管理（sysmgmt-workbench 实施单 §5.2）：手工建档、管理页更新、全文读取、Key 归一化与掩码。
+"""HR 员工管理（sysmgmt-workbench 实施单 §5.2）：手工建档、管理页更新、全文读取、
+Key 归一化与掩码。
 
 与 ``comp_time/employees.py``（导入自动建档，只碰展示字段）并列：本模块由管理页
 调用，额外维护 ``role_id`` 与 ``llm_key``；两模块互不调用。``llm_key`` 写入前经
@@ -567,12 +569,26 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from tools_dofe.exceptions import BusinessError
 from tools_dofe.models.entities import HrEmployee, HrRole
+from tools_dofe.services.hr.admin.integrity import (
+    ACCOUNT_UNIQUE,
+    LLM_KEY_UNIQUE,
+    ROLE_FOREIGN_KEY,
+    constraint_violation_code,
+)
 from tools_dofe.services.hr.comp_time.audit import write_audit
 from tools_dofe.services.hr.comp_time.employees import normalize_account
+
+#: 并发下 DB 约束兜底时使用的哨兵码；未知完整性错误原样上抛。
+_EMPLOYEE_CONSTRAINT_CODES = {
+    ACCOUNT_UNIQUE: "EMPLOYEE_ACCOUNT_CONFLICT",
+    LLM_KEY_UNIQUE: "LLM_KEY_CONFLICT",
+    ROLE_FOREIGN_KEY: "ROLE_NOT_FOUND",
+}
 
 
 def normalize_llm_key(raw: str | None) -> str | None:
@@ -597,6 +613,8 @@ def mask_llm_key(key: str | None) -> str | None:
 
 @dataclass(frozen=True)
 class EmployeeCreate:
+    """手工建档入参；``account`` 与 ``llm_key`` 分别在写入时归一化。"""
+
     account: str
     display_name: str
     real_name: str | None = None
@@ -608,7 +626,11 @@ class EmployeeCreate:
 
 @dataclass(frozen=True)
 class EmployeeUpdate:
-    """展示字段全量替换；``role_id=None`` 取消分配；``llm_key`` 省略（None）= 不改，``clear_llm_key`` 显式清除。"""
+    """展示字段全量替换；``role_id=None`` 取消分配。
+
+    ``llm_key`` 省略（None）= 不改，``clear_llm_key`` 显式清除。
+    """
+
     display_name: str
     real_name: str | None
     department: str | None
@@ -628,10 +650,18 @@ def _require_role(db: Session, role_id: str | None) -> HrRole | None:
     return role
 
 
-def precheck_account_and_key(db: Session, *, account: str | None, llm_key: str | None, exclude_employee_id: str | None = None) -> None:
-    """账号 / Key 唯一性预检（路径 A）：冲突分别抛 ``EMPLOYEE_ACCOUNT_CONFLICT`` / ``LLM_KEY_CONFLICT``。"""
+def precheck_account_and_key(
+    db: Session,
+    *,
+    account: str | None,
+    llm_key: str | None,
+    exclude_employee_id: str | None = None,
+) -> None:
+    """账号 / Key 唯一性预检（路径 A）：冲突分别抛对应 ``BusinessError``。"""
     if account is not None:
-        exists = db.execute(select(HrEmployee.employee_id).where(HrEmployee.account == account)).scalar_one_or_none()
+        exists = db.execute(
+            select(HrEmployee.employee_id).where(HrEmployee.account == account)
+        ).scalar_one_or_none()
         if exists is not None:
             raise BusinessError("账号已存在。", error_code="EMPLOYEE_ACCOUNT_CONFLICT")
     if llm_key is not None:
@@ -650,9 +680,17 @@ def get_employee_full(db: Session, *, employee_id: str) -> HrEmployee:
     return employee
 
 
-def create_employee(db: Session, payload: EmployeeCreate, *, actor_id: str) -> HrEmployee:
-    """手工建档（调用方事务内）：``account`` 经 normalize_account；审计 ``employee.created``。
-    唯一冲突由 DB 索引兜底 → ``ValueError`` 哨兵（路径 B）。"""
+def create_employee(
+    db: Session,
+    payload: EmployeeCreate,
+    *,
+    actor_id: str,
+) -> HrEmployee:
+    """手工建档（调用方事务内）：``account`` 经 ``normalize_account``。
+
+    唯一冲突由 DB 索引兜底后转 ``ValueError`` 哨兵（路径 B）。不提交事务。
+    """
+    _require_role(db, payload.role_id)
     now = datetime.now(UTC)
     row = HrEmployee(
         employee_id=str(uuid4()),
@@ -670,18 +708,42 @@ def create_employee(db: Session, payload: EmployeeCreate, *, actor_id: str) -> H
     db.add(row)
     try:
         db.flush()
-    except IntegrityError as error:  # from sqlalchemy.exc import IntegrityError
-        code = "EMPLOYEE_ACCOUNT_CONFLICT" if payload.account is not None else "LLM_KEY_CONFLICT"
+    except IntegrityError as error:
+        code = constraint_violation_code(error, _EMPLOYEE_CONSTRAINT_CODES)
+        if code is None:
+            raise
         raise ValueError(code) from error
-    write_audit(db, entity_type="employee", entity_id=row.employee_id, action="employee.created", actor_id=actor_id,
-                after={"account": row.account, "displayName": row.display_name, "realName": row.real_name,
-                       "department": row.department, "roleId": row.role_id, "llmKeySet": row.llm_key is not None})
+    write_audit(
+        db,
+        entity_type="employee",
+        entity_id=row.employee_id,
+        action="employee.created",
+        actor_id=actor_id,
+        after={
+            "account": row.account,
+            "displayName": row.display_name,
+            "realName": row.real_name,
+            "department": row.department,
+            "roleId": row.role_id,
+            "llmKeySet": row.llm_key is not None,
+        },
+    )
     return row
 
 
-def update_employee(db: Session, *, employee_id: str, expected_version: int, payload: EmployeeUpdate, actor_id: str) -> HrEmployee:
-    """管理页更新（调用方事务内，乐观锁）：``version`` 不符 → ``ValueError("CONCURRENT_MODIFICATION")``；
-    审计 ``employee.updated`` 只含变化字段，Key 只写 ``llmKeyChanged``。返回最新实体。"""
+def update_employee(
+    db: Session,
+    *,
+    employee_id: str,
+    expected_version: int,
+    payload: EmployeeUpdate,
+    actor_id: str,
+) -> HrEmployee:
+    """管理页更新（调用方事务内，乐观锁）。
+
+    ``version`` 不符转 ``ValueError("CONCURRENT_MODIFICATION")``；审计
+    ``employee.updated`` 只含变化字段，Key 只写 ``llmKeyChanged``。无变化时不动行。
+    """
     row = db.execute(
         select(HrEmployee).where(HrEmployee.employee_id == employee_id).with_for_update()
     ).scalar_one_or_none()
@@ -690,8 +752,17 @@ def update_employee(db: Session, *, employee_id: str, expected_version: int, pay
     if row.version != expected_version:
         raise ValueError("CONCURRENT_MODIFICATION")
     _require_role(db, payload.role_id)
-    new_key = None if payload.clear_llm_key else (normalize_llm_key(payload.llm_key) if payload.llm_key is not None else row.llm_key)
-    precheck_account_and_key(db, account=None, llm_key=new_key if new_key != row.llm_key else None, exclude_employee_id=employee_id)
+    new_key = (
+        None
+        if payload.clear_llm_key
+        else (normalize_llm_key(payload.llm_key) if payload.llm_key is not None else row.llm_key)
+    )
+    precheck_account_and_key(
+        db,
+        account=None,
+        llm_key=new_key if new_key != row.llm_key else None,
+        exclude_employee_id=employee_id,
+    )
     before: dict[str, object] = {}
     after: dict[str, object] = {}
     for name, old, new in (
@@ -708,27 +779,44 @@ def update_employee(db: Session, *, employee_id: str, expected_version: int, pay
         before["llmKeyChanged"] = False
         after["llmKeyChanged"] = True
     if not after:
-        return row  # 无变化：不动行、不写审计、不增 version
-    row.display_name, row.real_name, row.department, row.department_path = (
-        payload.display_name, payload.real_name, payload.department, payload.department_path)
-    row.role_id, row.llm_key = payload.role_id, new_key
+        return row
+    row.display_name = payload.display_name
+    row.real_name = payload.real_name
+    row.department = payload.department
+    row.department_path = payload.department_path
+    row.role_id = payload.role_id
+    row.llm_key = new_key
     row.version += 1
     try:
         db.flush()
     except IntegrityError as error:
-        raise ValueError("LLM_KEY_CONFLICT") from error
-    write_audit(db, entity_type="employee", entity_id=row.employee_id, action="employee.updated", actor_id=actor_id, before=before, after=after)
+        code = constraint_violation_code(error, _EMPLOYEE_CONSTRAINT_CODES)
+        if code is None:
+            raise
+        raise ValueError(code) from error
+    write_audit(
+        db,
+        entity_type="employee",
+        entity_id=row.employee_id,
+        action="employee.updated",
+        actor_id=actor_id,
+        before=before,
+        after=after,
+    )
     return row
 ```
 
-注意：`precheck_account_and_key` 的 `IntegrityError` 分支是 DB 索引兜底（并发两请求同时建同账号 / 同 Key）；路径 A 的 `BusinessError` 已覆盖串行场景。
+W2 实施修订（已按实现回填上方全文）：① `create_employee` 在构造行前调用 `_require_role`（路径 A，与 `update_employee` 对称）；② `IntegrityError` 按 `integrity.constraint_violation_code` 归类（原伪码 `payload.account is not None` 恒真，会把并发 Key 冲突误报为账号冲突），无法归类原样上抛；③ `precheck_account_and_key` 的预检覆盖串行场景，DB 唯一索引只兜底并发。
 
 ### 5.3 `roles.py`
 
 ```python
-"""HR 角色 CRUD（sysmgmt-workbench 实施单 §5.3）。``code`` 创建后不可改；``workbenches``
-去重后按枚举顺序写回；删除前在 ``FOR UPDATE`` 锁下计数员工，> 0 → ``ROLE_IN_USE``
-（路径 B 哨兵，可重试、不烧键）；DB 的 FK RESTRICT 是兜底。"""
+"""HR 角色 CRUD（sysmgmt-workbench 实施单 §5.3）。
+
+``code`` 创建后不可改；``workbenches`` 去重后按枚举顺序写回；删除前在
+``FOR UPDATE`` 锁下计数员工，> 0 → ``ROLE_IN_USE``（路径 B 哨兵，可重试、
+不烧键）；DB 的 FK RESTRICT 是兜底。
+"""
 
 from __future__ import annotations
 
@@ -741,7 +829,11 @@ from sqlalchemy.orm import Session
 
 from tools_dofe.exceptions import BusinessError
 from tools_dofe.models.entities import HrEmployee, HrRole
+from tools_dofe.services.hr.admin.integrity import ROLE_CODE_UNIQUE, constraint_violation_code
 from tools_dofe.services.hr.comp_time.audit import write_audit
+
+#: 并发下 DB 唯一索引兜底时使用的哨兵码；未知完整性错误原样上抛。
+_ROLE_CONSTRAINT_CODES = {ROLE_CODE_UNIQUE: "ROLE_CODE_CONFLICT"}
 
 #: 枚举顺序（与侧栏 order 一致）；去重后按此顺序写回，保证 JSONB 数组稳定。
 WORKBENCH_ORDER: tuple[str, ...] = ("wx", "xhs", "douyin", "hr", "sysmgmt")
@@ -755,79 +847,145 @@ def dedupe_workbenches(items: list[str]) -> list[str]:
 
 @dataclass(frozen=True)
 class RoleWrite:
+    """角色新增 / 更新入参；``code`` 只在新增时由调用方提供。"""
+
     name: str
     workbenches: list[str]
     description: str | None
 
 
-def role_view(row: HrRole, *, employee_count: int) -> dict[str, object]:
-    """``HrRole`` 出参投影（camelCase；服务层给出，MCP service.py 直接转 dict）。"""
-    return {
-        "roleId": row.role_id, "code": row.code, "name": row.name, "workbenches": list(row.workbenches),
-        "description": row.description, "employeeCount": employee_count, "version": row.version,
-        "createdAt": row.created_at, "updatedAt": row.updated_at,  # 由 service.py 格式化为 Asia/Shanghai 文本
-    }
+def employee_count(db: Session, role_id: str) -> int:
+    """返回引用指定角色的员工数（``role_update`` 回执使用）。"""
+    return int(
+        db.execute(
+            select(func.count()).select_from(HrEmployee).where(HrEmployee.role_id == role_id)
+        ).scalar_one()
+    )
 
 
-def list_roles(db: Session) -> list[dict[str, object]]:
-    """全部角色（按 ``code`` 升序）+ 每角色员工数（一条 GROUP BY）。"""
-    counts = dict(db.execute(select(HrEmployee.role_id, func.count()).where(HrEmployee.role_id.is_not(None)).group_by(HrEmployee.role_id)).all())
+def list_roles(db: Session) -> list[tuple[HrRole, int]]:
+    """全部角色（按 ``code`` 升序）+ 每角色员工数（一条 ``GROUP BY``）。"""
+    counts = dict(
+        db.execute(
+            select(HrEmployee.role_id, func.count())
+            .where(HrEmployee.role_id.is_not(None))
+            .group_by(HrEmployee.role_id)
+        ).all()
+    )
     rows = db.execute(select(HrRole).order_by(HrRole.code)).scalars().all()
-    return [role_view(row, employee_count=int(counts.get(row.role_id, 0))) for row in rows]
+    return [(row, int(counts.get(row.role_id, 0))) for row in rows]
 
 
 def create_role(db: Session, payload: RoleWrite, *, code: str, actor_id: str) -> HrRole:
-    if db.execute(select(HrRole.role_id).where(HrRole.code == code)).scalar_one_or_none() is not None:
+    """新增角色（调用方事务内）；DB 唯一索引兜底转 ``ValueError`` 哨兵。"""
+    exists = db.execute(select(HrRole.role_id).where(HrRole.code == code)).scalar_one_or_none()
+    if exists is not None:
         raise BusinessError("角色代码已存在。", error_code="ROLE_CODE_CONFLICT")
-    row = HrRole(role_id=str(uuid4()), code=code, name=payload.name, workbenches=dedupe_workbenches(payload.workbenches),
-                 description=payload.description, version=0)
+    row = HrRole(
+        role_id=str(uuid4()),
+        code=code,
+        name=payload.name,
+        workbenches=dedupe_workbenches(payload.workbenches),
+        description=payload.description,
+        version=0,
+    )
     db.add(row)
     try:
         db.flush()
     except IntegrityError as error:
-        raise ValueError("ROLE_CODE_CONFLICT") from error
-    write_audit(db, entity_type="role", entity_id=row.role_id, action="role.created", actor_id=actor_id,
-                after={"code": row.code, "name": row.name, "workbenches": row.workbenches, "description": row.description})
+        code = constraint_violation_code(error, _ROLE_CONSTRAINT_CODES)
+        if code is None:
+            raise
+        raise ValueError(code) from error
+    write_audit(
+        db,
+        entity_type="role",
+        entity_id=row.role_id,
+        action="role.created",
+        actor_id=actor_id,
+        after={
+            "code": row.code,
+            "name": row.name,
+            "workbenches": row.workbenches,
+            "description": row.description,
+        },
+    )
     return row
 
 
-def update_role(db: Session, *, role_id: str, expected_version: int, payload: RoleWrite, actor_id: str) -> HrRole:
-    row = db.execute(select(HrRole).where(HrRole.role_id == role_id).with_for_update()).scalar_one_or_none()
+def update_role(
+    db: Session,
+    *,
+    role_id: str,
+    expected_version: int,
+    payload: RoleWrite,
+    actor_id: str,
+) -> HrRole:
+    """更新角色可变字段（乐观锁）；无变化时不动行、不写审计。"""
+    row = db.execute(
+        select(HrRole).where(HrRole.role_id == role_id).with_for_update()
+    ).scalar_one_or_none()
     if row is None:
         raise BusinessError("角色不存在。", error_code="ROLE_NOT_FOUND")
     if row.version != expected_version:
         raise ValueError("CONCURRENT_MODIFICATION")
     workbenches = dedupe_workbenches(payload.workbenches)
-    before = {k: v for k, v in (("name", row.name), ("workbenches", list(row.workbenches)), ("description", row.description))
-              if v != {"name": payload.name, "workbenches": workbenches, "description": payload.description}[k]}
-    after = {k: v for k, v in (("name", payload.name), ("workbenches", workbenches), ("description", payload.description)) if k in before}
+    changes = {
+        "name": (row.name, payload.name),
+        "workbenches": (list(row.workbenches), workbenches),
+        "description": (row.description, payload.description),
+    }
+    before = {name: old for name, (old, new) in changes.items() if old != new}
+    after = {name: new for name, (old, new) in changes.items() if old != new}
     if not after:
         return row
-    row.name, row.workbenches, row.description = payload.name, workbenches, payload.description
+    row.name = payload.name
+    row.workbenches = workbenches
+    row.description = payload.description
     row.version += 1
     db.flush()
-    write_audit(db, entity_type="role", entity_id=row.role_id, action="role.updated", actor_id=actor_id, before=before, after=after)
+    write_audit(
+        db,
+        entity_type="role",
+        entity_id=row.role_id,
+        action="role.updated",
+        actor_id=actor_id,
+        before=before,
+        after=after,
+    )
     return row
 
 
 def delete_role(db: Session, *, role_id: str, expected_version: int, actor_id: str) -> HrRole:
-    """删除角色：锁行 → 版本 → 计数员工（>0 → ``ValueError("ROLE_IN_USE")``）→ 删除 → 审计 ``role.deleted``。"""
-    row = db.execute(select(HrRole).where(HrRole.role_id == role_id).with_for_update()).scalar_one_or_none()
+    """删除角色：锁行 → 版本 → 计数员工 → 删除 → 审计 ``role.deleted``。"""
+    row = db.execute(
+        select(HrRole).where(HrRole.role_id == role_id).with_for_update()
+    ).scalar_one_or_none()
     if row is None:
         raise BusinessError("角色不存在。", error_code="ROLE_NOT_FOUND")
     if row.version != expected_version:
         raise ValueError("CONCURRENT_MODIFICATION")
-    in_use = int(db.execute(select(func.count()).select_from(HrEmployee).where(HrEmployee.role_id == role_id)).scalar_one())
+    in_use = employee_count(db, role_id)
     if in_use > 0:
         raise ValueError("ROLE_IN_USE")
     snapshot = {"code": row.code, "name": row.name, "workbenches": list(row.workbenches)}
     db.delete(row)
     db.flush()
-    write_audit(db, entity_type="role", entity_id=role_id, action="role.deleted", actor_id=actor_id, before=snapshot, after={"deleted": True})
+    write_audit(
+        db,
+        entity_type="role",
+        entity_id=role_id,
+        action="role.deleted",
+        actor_id=actor_id,
+        before=snapshot,
+        after={"deleted": True},
+    )
     return row
 ```
 
 `role.deleted` 的 `after` 必填（审计表 NOT NULL），写 `{"deleted": true}`；`entity_id` 用删除前的 `role_id`。
+
+W2 实施修订（已按实现回填上方全文）：`list_roles` 返回 `list[tuple[HrRole, int]]`（§6.2.1），不设 `role_view`；`delete_role` 的员工计数复用新增的 `employee_count(db, role_id)`（`role_update` 回执同用）；`create_role` 的 `IntegrityError` 同样按约束名归类（`uq_hr_role_code` → `ROLE_CODE_CONFLICT`），其余原样上抛。
 
 ### 5.4 `access.py`（本期桩 + Phase 2 填充位置）
 
@@ -835,26 +993,21 @@ def delete_role(db: Session, *, role_id: str, expected_version: int, actor_id: s
 """当前调用方可见工作台解析（sysmgmt-workbench 实施单 §2.1）。
 
 本期（W2）恒返回 unrestricted；Phase 2 在 ``resolve_my_workbenches`` 内实现
-「Key → 员工 → 角色」查找（见函数体内的 PHASE 2 注释块），其余文件零改动。
+「Key → 员工 → 角色」查找（见函数 docstring），其余文件零改动。
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from sqlalchemy import func, select
 from sqlalchemy.orm import Session
-
-from tools_dofe.mcp.core.gateway_identity import current_gateway_identity
-from tools_dofe.models.entities import HrEmployee
-from tools_dofe.services.hr.admin.employees import normalize_llm_key
-
-WORKBENCH_IDS: tuple[str, ...] = ("wx", "xhs", "douyin", "hr", "sysmgmt")
 
 
 @dataclass(frozen=True)
 class AccessResolution:
-    mode: str                      # "unrestricted" | "restricted"
+    """可见性解析结果；``workbenches=None`` 表示 unrestricted。"""
+
+    mode: str
     workbenches: tuple[str, ...] | None
     reason: str
     employee: dict[str, str | None] | None = None
@@ -862,7 +1015,7 @@ class AccessResolution:
 
 
 def resolve_my_workbenches(db: Session) -> AccessResolution:
-    """本期桩：恒 unrestricted（reason=not_implemented）。
+    """本期桩：恒 unrestricted（``reason="not_implemented"``），不读库。
 
     PHASE 2（维护者实现，D7 严格 + §2.1.1 bootstrap）：
         identity = current_gateway_identity()
@@ -871,10 +1024,13 @@ def resolve_my_workbenches(db: Session) -> AccessResolution:
             return AccessResolution("restricted", (), "no_identity")
         row = db.execute(select(HrEmployee).where(HrEmployee.llm_key == key)).scalar_one_or_none()
         if row is None:
-            if int(db.execute(select(func.count()).select_from(HrEmployee).where(HrEmployee.llm_key.is_not(None))).scalar_one()) == 0:
+            if int(db.execute(
+                select(func.count()).select_from(HrEmployee).where(HrEmployee.llm_key.is_not(None))
+            ).scalar_one()) == 0:
                 return AccessResolution("unrestricted", None, "provisioning")
             return AccessResolution("restricted", (), "key_not_found")
-        employee = {"employeeId": row.employee_id, "account": row.account, "displayName": row.display_name}
+        employee = {"employeeId": row.employee_id, "account": row.account,
+                    "displayName": row.display_name}
         if row.role_id is None:
             return AccessResolution("restricted", (), "no_role", employee=employee, role=None)
         role = db.get(HrRole, row.role_id)
@@ -885,6 +1041,8 @@ def resolve_my_workbenches(db: Session) -> AccessResolution:
     """
     return AccessResolution("unrestricted", None, "not_implemented")
 ```
+
+W2 实施修订（已按实现回填上方全文）：本期未使用的 import（`func` / `select` / `current_gateway_identity` / `HrEmployee` / `normalize_llm_key`）与常量 `WORKBENCH_IDS` 不落地（ruff F401 / 未使用），Phase 2 伪码完整保留在函数 docstring 内，其中两行按括号续行折到 100 列以内，表达式不变。
 
 ### 5.5 `comp_time/ledger.py` 的 `employee_list` 增键（diff）
 
@@ -904,7 +1062,7 @@ EmployeeBalance(
 )
 ```
 
-`mask_llm_key` 从 `services/hr/admin/employees.py` 导入（`comp_time` 依赖 `admin` 的纯函数，不形成循环：`admin/employees.py` 只导入 `comp_time/employees.py` 与 `audit.py`）。
+`mask_llm_key` 从 `services/hr/admin/employees.py` 导入（`comp_time` 依赖 `admin` 的纯函数，不形成循环：`admin/employees.py` 只导入 `comp_time/employees.py` 与 `audit.py`；`comp_time/__init__.py` 不导入子模块）。`ledger.py` 本就不是 ruff-format 干净的既有文件：只加新行，既有行（含 `available_hours=balance.get(…)` 的换行）一律不动。
 
 ### 5.6 审计写入点
 
@@ -1409,6 +1567,9 @@ def workbench_hr_access_my_workbenches() -> dict[str, object]:
 | `mask_llm_key` 三档 + None | `sk-live-…` 12+ → `sk-••••••••` + 后 4；8–11 → `••••••••` + 后 4；<8 → 8 个 `•`；None → None |
 | `create_employee` 正常 | 行落库、`version=0`、`llm_key` 归一化、审计 `employee.created` 且 `after` 不含 `llmKey` 值（只含 `llmKeySet`） |
 | `create_employee` 账号重复 | `IntegrityError` → `ValueError("EMPLOYEE_ACCOUNT_CONFLICT")` |
+| `create_employee` Key 重复（不经预检，DB 兜底） | `IntegrityError` → `ValueError("LLM_KEY_CONFLICT")`（不得误报为账号冲突） |
+| `create_employee` 角色不存在 | `BusinessError(ROLE_NOT_FOUND)`（预检），`hr_employee` 零新行、零审计行 |
+| `constraint_violation_code` | psycopg 形态（`orig.diag.constraint_name`）命中 Key 唯一约束 → `LLM_KEY_CONFLICT`；SQLite 形态：`hr_employee.account` / `hr_employee.llm_key` / `FOREIGN KEY constraint failed` → 账号冲突 / Key 冲突 / `ROLE_NOT_FOUND`；未知约束（如 NOT NULL）→ `None` |
 | `precheck_account_and_key` | 同账号 → `BusinessError(EMPLOYEE_ACCOUNT_CONFLICT)`；同 Key（排除自身）→ `BusinessError(LLM_KEY_CONFLICT)`；同 Key 但是自身 → 通过 |
 | `update_employee` 字段变化 | 4 个展示字段 + `role_id` 变化写入；`version+1`；审计 before/after 只含变化字段 |
 | `update_employee` Key 变化 | `after.llmKeyChanged=True`、`before.llmKeyChanged=False`，**审计 JSON 中不出现任何 Key 字符串** |
@@ -1428,6 +1589,7 @@ def workbench_hr_access_my_workbenches() -> dict[str, object]:
 | `create_role` 正常 | 行落库、审计 `role.created` |
 | `create_role` code 重复（预检） | `BusinessError(ROLE_CODE_CONFLICT)` |
 | `create_role` code 重复（DB 兜底） | `IntegrityError` → `ValueError("ROLE_CODE_CONFLICT")` |
+| `constraint_violation_code`（角色映射） | 未知约束 → `None`（不降级为业务码） |
 | `update_role` 变化 | 写入 + 审计；无变化 → 不动行 |
 | `update_role` 版本不符 | `ValueError("CONCURRENT_MODIFICATION")` |
 | `delete_role` 无引用 | 删除 + 审计 `role.deleted`（before 快照、after `{deleted: true}`） |
@@ -2702,5 +2864,6 @@ demo 的样式来源是仓库 CSS 源文件的原样内联：`packages/client/ui
 |---|---|---|---|---|
 | W0 | 2026-12-07 | yootun-agent `main` | `docs(yootun): 系统管理工作台实施单与 UI demo（W0）` | 无 |
 | W1 | 2026-12-07 | tools `feat/hr-admin` | `feat(hr): 迁移 0100 新增 hr_role 与员工角色 / Key 列（W1）` | 0097 迁移测试一处修订、0100 fixture 清理加重试（§4.4）；`entities.py` 既有 ruff format 差异未动 |
+| W2 | 2026-12-07 | tools `feat/hr-admin` | `feat(hr): 新增 HR 员工与角色管理服务层并扩展员工目录出参（W2）` | 新增 `admin/integrity.py`：完整性错误按被违反的约束名分类，修正实施单 §5.2 伪码「Key 冲突误报为账号冲突」；`create_employee` 补角色预检；`access.py` 未用 import 不落地、Phase 2 伪码保留并折行；§5.1–§5.5、§7.1、§7.2 已按实现回填 |
 | W5 | 2026-12-07 | yootun-agent `feat/sysmgmt-workbench` | `feat(yootun): 新增 dsh-workbench-access 可见性基础设施并接入白名单与 bundle（W5）` | 实施单 §8.1 tsdown 版本笔误、§8.3 空 catch、§8.4 / §8.7 导出位置已按实现回填；§10.1 既有键序断言同步 |
 | W6 | 2026-12-07 | yootun-agent `feat/sysmgmt-workbench` | `feat(yootun): 新增 dsh-sysmgmt-workbench Host 半（路由 / 8 action / 错误收敛）（W6）` | 5 个源文件与 §9.2–§9.6 逐字一致；包以 Host-only 中间形态落地（§9.1 实施修订）；§9.13「超 5 项拒绝」对 5 值封闭枚举不可构造，改记为去重收敛 |
