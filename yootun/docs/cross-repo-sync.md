@@ -1,12 +1,12 @@
 # 跨仓变更流程：tools / docker-helm / yootun-agent
 
-状态：定案（2026-11-24）。本文是业务特性在三仓之间协同的唯一流程依据。上游同步（官方 → `master` → `main`）是另一条流程，见 [upstream-sync.md](upstream-sync.md)；两条流程正交，关系见第六节。
+状态：定案（2026-11-24；tools 目标分支自 2026-12-07 起为 `yootun`）。本文是业务特性在三仓之间协同的唯一流程依据。上游同步（官方 → `master` → `main`）是另一条流程，见 [upstream-sync.md](upstream-sync.md)；两条流程正交，关系见第六节。
 
 ## 一、三仓分工
 
 | 仓 | 分支 | 职责 | 不做什么 |
 |---|---|---|---|
-| `tools.dofe.ai` | `dev` | MCP 契约与实现的**唯一来源**：工具名、入参、出参、错误码、读写标记、所属面。契约文档 `docs/1116/yootun-mcp.md` | 不管桌面如何消费 |
+| `tools.dofe.ai` | `yootun` | MCP 契约与实现的**唯一来源**：工具名、入参、出参、错误码、读写标记、所属面。契约文档 `docs/1116/yootun-mcp.md` | 不管桌面如何消费 |
 | `docker-helm.dofe.ai` | `master` | 部署面：`runtime/mcp-gateway/route-registry.yml` 路由属性、`nginx/` 入口、`docker-compose.yml` 队列/env/挂载、jenkins | 不维护任何插件代码；`plugins/dsh-yootun-*` 旧插件自 2026-11-24 起不再进入任何特性的影响面 |
 | `yootun-agent` | `main` | 消费面：Workbench 域门、Agent 策略表、工作台 Host/Client、打包发版 | 不定义工具契约；不持有 Workbench 工具名清单 |
 
@@ -81,7 +81,7 @@ export const CALLER_DOMAINS = {
 
 - **契约增量先于代码**：工具名/入参/出参/错误码/读写/所属面，按 tools 的命名规范写；tools 与 yootun-agent 的实现都以该章为准，只在契约冻结处同步一次；
 - **影响面从速查表复制**，逐行填改/不改 + 具体文件路径 + 依据；"不改"也要写，防止遗漏判断；
-- **状态回填四个时间点分开记**：tools 合入 `dev`、docker-helm 部署测试环境、yootun-agent 合入 `main`、发版。tools 合入不等于服务端已上线；
+- **状态回填四个时间点分开记**：tools 合入 `yootun`、docker-helm 部署测试环境、yootun-agent 合入 `main`、发版。tools 合入不等于服务端已上线；
 - 不记裸 commit hash，用日期与版本号。
 - **用例编号不进测试文件名**：章节号、用例编号、轮次与批次号只用于实施单与分册内的引用；写到测试文件时按被测功能命名（[分区约定](../AGENTS.md#构建与测试)）。
 
@@ -89,7 +89,7 @@ export const CALLER_DOMAINS = {
 
 ## 五、顺序与门禁
 
-推荐序：tools 实现并合入 `dev` → docker-helm 部署测试环境并 `curl tools/list` 核对 → yootun-agent 实现 → 本地三仓联调（分册 10 的方式：`../tools.dofe.ai` + `../docker-helm.dofe.ai` 的 PG/Redis/RabbitMQ）→ 真机 → 三仓分别合入。
+推荐序：tools 实现并合入 `yootun` → docker-helm 部署测试环境并 `curl tools/list` 核对 → yootun-agent 实现 → 本地三仓联调（分册 10 的方式：`../tools.dofe.ai` + `../docker-helm.dofe.ai` 的 PG/Redis/RabbitMQ）→ 真机 → 三仓分别合入。
 
 本机联调与真机验收使用的数据库以 `tools.dofe.ai` 的 `.env`（`DATABASE_URL`）指向的数据库为准，不为验收另建数据源；`.env` 不入库，文档不记录其取值。各实施单第 5 节把验收分为两张清单：5.1 开发侧自动验收（测试、构建、静态核对），5.2 真机验收（用户执行，逐步骤写明预期）。
 
@@ -104,7 +104,7 @@ export const CALLER_DOMAINS = {
 | 产物 | 分支 | 时点 |
 |---|---|---|
 | 实施单 | 直接提交在目标分支（本仓 `main`） | 建单即提交，后续修订同在目标分支 |
-| 代码 | 从目标分支切特性分支 `feat/<slug>`（tools 仓基于 `dev`，本仓基于 `main`） | 实施单草案确认后、动代码前 |
+| 代码 | 从目标分支切特性分支 `feat/<slug>`（tools 仓基于 `yootun`，本仓基于 `main`） | 实施单草案确认后、动代码前 |
 | 代码合入 | 验收通过后合入目标分支，实施单第 4 节回填分支名 | 第 5 节验收清单全部通过 |
 
 两个特性并行时各自一条分支，不共享；分支推送需经用户确认，本地分支同样起隔离作用。

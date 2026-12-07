@@ -41,7 +41,7 @@ tools 契约文档对齐：`docs/1116/yootun-mcp.md` §＿（已同步 / 待同�
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文） | | `main` | |
-| tools 合入 `dev` | | | |
+| tools 合入 `yootun` | | | |
 | docker-helm 部署测试环境 | | | |
 | yootun-agent 合入 `main` | | | |
 | 发版 | | | |
