@@ -13,7 +13,7 @@ import { VALIDATION_VERSION } from '@yootun/dsh-client-ui-access/src/access-cons
 import WorkbenchMcp, { WorkbenchMcpError, classifyTransportError, serverErrorCodeOf, CALLER_DOMAINS, CATALOG_TOOL_NAMES, domainOf, isAllowedFor, WORKBENCH_TOOL_PREFIX, type WorkbenchCaller, type WorkbenchDomain } from '../src/index.ts'
 import { ACCESS_CREDENTIAL_REF } from '../src/constants.ts'
 import { describeTransportError } from '../src/errors.ts'
-import { listToolNames, refreshToolNames } from '../src/client.ts'
+import { listToolNames, refreshToolNames, type ToolListingClient, type ToolListHolder } from '../src/client.ts'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { startWorkbenchFixture, type WorkbenchFixture } from './fixture-workbench-server.ts'
 
@@ -837,33 +837,41 @@ test('错误分类：SDK 结果校验失败 → workbench_protocol_error；诊�
   assert.equal(describeTransportError(Object.assign(new Error('x'), { name: 'SdkError' })), 'SdkError', '无码时只保留错误名')
 })
 
-/** A fake SDK client: strict listTools rejects with the given code; request() serves scripted pages keyed by cursor (`''` = first page). */
+/**
+ * A fake SDK client typed by the connector's own `ToolListingClient` port (no casts):
+ * strict `listTools` rejects with the given code; `request` serves scripted pages
+ * keyed by cursor (`''` = first page) and parses them with the caller's schema.
+ */
 function fakeListClient(options: { strictCode?: string; pages: Record<string, { tools?: unknown; nextCursor?: unknown }> }): {
-  client: Pick<Client, 'listTools' | 'request'>
+  client: ToolListingClient
   seenCursors: Array<string | undefined>
 } {
   const seenCursors: Array<string | undefined> = []
-  const client = {
-    async listTools(): Promise<{ tools: Array<{ name: string }> }> {
+  const client: ToolListingClient = {
+    async listTools() {
       throw Object.assign(new Error('Invalid result for tools/list'), { name: 'SdkError', code: options.strictCode ?? 'INVALID_RESULT' })
     },
-    async request(request: { params?: { cursor?: string } }, schema: { parse(value: unknown): unknown }): Promise<unknown> {
-      const cursor = request.params?.cursor
+    async request(request, resultSchema) {
+      // `request` 是 SDK 的 Request 联合类型，各成员 params 形态不同：这里只认 cursor 字符串。
+      const params: unknown = 'params' in request ? request.params : undefined
+      const cursor = typeof params === 'object' && params !== null && 'cursor' in params && typeof params.cursor === 'string'
+        ? params.cursor
+        : undefined
       seenCursors.push(cursor)
       const page = options.pages[cursor ?? '']
       if (page === undefined) throw new Error(`unexpected cursor ${String(cursor)}`)
-      return schema.parse(page)
+      return resultSchema.parse(page)
     },
   }
-  return { client: client as unknown as Pick<Client, 'listTools' | 'request'>, seenCursors }
+  return { client, seenCursors }
 }
 
 test('listToolNames：严格 listTools 通过时原样使用；INVALID_RESULT 才回退宽松取名（翻页/畸形条目/上限）', async () => {
   // 合规服务端：严格路径成功，不发 request()。
-  const compliant = {
+  const compliant: ToolListingClient = {
     async listTools() { return { tools: [{ name: 'a' }, { name: 'b' }] } },
     async request() { assert.fail('合规服务端不应走宽松路径') },
-  } as unknown as Pick<Client, 'listTools' | 'request'>
+  }
   assert.deepEqual([...await listToolNames(compliant, {})], ['a', 'b'])
   // 非 INVALID_RESULT 的失败原样抛出，不回退（网络/超时由调用方按既定规则投影）。
   const timeout = fakeListClient({ strictCode: 'REQUEST_TIMEOUT', pages: { '': { tools: [{ name: 'x' }] } } })
@@ -904,9 +912,9 @@ test('refreshToolNames 集成路径：宽松取名翻页到顶的 workbench_prot
     endlessPages[index === 0 ? '' : `c${String(index)}`] = { tools: [{ name: `t${String(index)}` }], nextCursor: `c${String(index + 1)}` }
   }
   const { client } = fakeListClient({ pages: endlessPages })
-  const connection = { client, toolNames: new Set<string>(), refreshedAt: 0 }
+  const connection: ToolListHolder = { client, toolNames: new Set<string>() }
   await assert.rejects(
-    () => refreshToolNames(connection as unknown as Parameters<typeof refreshToolNames>[0], 5_000, undefined),
+    () => refreshToolNames(connection, 5_000, undefined),
     (error: unknown) => error instanceof WorkbenchMcpError && error.code === 'workbench_protocol_error',
     '翻页到顶的错误经集成路径必须保持 workbench_protocol_error',
   )

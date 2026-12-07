@@ -10,6 +10,7 @@
  * @module
  */
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
+import type { Request, RequestOptions, StandardSchemaV1 } from '@modelcontextprotocol/client'
 import { z } from 'zod'
 import { CLIENT_INFO_NAME, WORKBENCH_SERVER_NAME, workbenchUrl, TENANT_CODE } from './constants.ts'
 import { WorkbenchMcpError, classifyTransportError, describeTransportError, transportCodeOf, transportStatusOf } from './errors.ts'
@@ -36,7 +37,28 @@ import { WorkbenchMcpError, classifyTransportError, describeTransportError, tran
  * 回退路径对畸形形状是"容忍"而不是"修正"：`tools: null` 会得到空集合、非字符串
  * `nextCursor` 只取第一页——这是事故模式下"能用多少算多少"的取舍，不等于服务端正确。
  */
-type ListOptions = Parameters<Client['listTools']>[1]
+/**
+ * 取名所依赖的 SDK client 最小结构面：生产传入真实 `Client`（结构上满足），测试替身
+ * 直接按本接口实现，不需要类型断言。`listTools` 只用到返回的工具名；`request` 只服务
+ * 回退路径的 tools/list，其 schema 既要是 Standard Schema（真实 `Client.request` 的参数
+ * 约束），又要能同步 `parse` 出结果。
+ */
+export interface ToolListingClient {
+  listTools(params?: undefined, options?: RequestOptions): Promise<{ tools: ReadonlyArray<{ name: string }> }>
+  request(
+    request: Request,
+    resultSchema: StandardSchemaV1 & { parse(value: unknown): unknown },
+    options?: RequestOptions,
+  ): Promise<unknown>
+}
+
+/** 刷新路径只需要持有 client 与广播集合的对象；`WorkbenchConnection` 结构上满足。 */
+export interface ToolListHolder {
+  client: ToolListingClient
+  toolNames: ReadonlySet<string>
+}
+
+type ListOptions = RequestOptions
 
 /** 翻页上限：防御服务端游标不前进或循环（每页必须推进到一个新游标）。 */
 const MAX_TOOL_LIST_PAGES = 100
@@ -49,7 +71,7 @@ const MAX_TOOL_LIST_PAGES = 100
  * @param options - request options shared with the call budget (signal / timeout).
  * @returns the advertised tool names.
  */
-export async function listToolNames(client: Pick<Client, 'listTools' | 'request'>, options: ListOptions): Promise<Set<string>> {
+export async function listToolNames(client: ToolListingClient, options: ListOptions): Promise<Set<string>> {
   try {
     const listing = await client.listTools(undefined, options)
     return new Set(listing.tools.map(tool => tool.name))
@@ -77,7 +99,7 @@ const LooseListToolsResultSchema = z.looseObject({
  * @param options - request options shared with the call budget (signal / timeout).
  * @returns the advertised tool names; malformed entries are skipped.
  */
-async function listToolNamesLoosely(client: Pick<Client, 'request'>, options: ListOptions): Promise<Set<string>> {
+async function listToolNamesLoosely(client: ToolListingClient, options: ListOptions): Promise<Set<string>> {
   const names = new Set<string>()
   const seenCursors = new Set<string>()
   let cursor: string | undefined
@@ -174,7 +196,7 @@ export async function connectWorkbench(authorization: string, options: ConnectOp
 }
 
 /** 单飞在途刷新（按连接键控）：并发未广播调用共享同一次 `tools/list`。 */
-const refreshInFlight = new WeakMap<WorkbenchConnection, Promise<void>>()
+const refreshInFlight = new WeakMap<ToolListHolder, Promise<void>>()
 
 /**
  * Take the pending in-flight refresh or start one and register it in the
@@ -185,7 +207,7 @@ const refreshInFlight = new WeakMap<WorkbenchConnection, Promise<void>>()
  * @param signal - cancellation of the caller this refresh is started for.
  * @returns the in-flight refresh when one is pending, else a newly started one.
  */
-function startRefresh(connection: WorkbenchConnection, timeoutMs: number, signal: AbortSignal | undefined): Promise<void> {
+function startRefresh(connection: ToolListHolder, timeoutMs: number, signal: AbortSignal | undefined): Promise<void> {
   const pending = refreshInFlight.get(connection)
   if (pending !== undefined) return pending
   const refresh = refreshToolNamesNow(connection, timeoutMs, signal)
@@ -220,7 +242,7 @@ function startRefresh(connection: WorkbenchConnection, timeoutMs: number, signal
  * @returns resolves once this caller holds a settled refresh of its own (initiated, joined, or retried).
  * @throws {WorkbenchMcpError} timeout / cancellation / transport projections.
  */
-export function refreshToolNames(connection: WorkbenchConnection, timeoutMs: number, signal: AbortSignal | undefined): Promise<void> {
+export function refreshToolNames(connection: ToolListHolder, timeoutMs: number, signal: AbortSignal | undefined): Promise<void> {
   const joinedAt = Date.now()
   const pending = refreshInFlight.get(connection)
   if (pending === undefined) return startRefresh(connection, timeoutMs, signal)
@@ -242,7 +264,7 @@ export function refreshToolNames(connection: WorkbenchConnection, timeoutMs: num
 }
 
 /** One actual `tools/list` round-trip behind the {@linkcode refreshToolNames} single-flight. */
-async function refreshToolNamesNow(connection: WorkbenchConnection, timeoutMs: number, signal: AbortSignal | undefined): Promise<void> {
+async function refreshToolNamesNow(connection: ToolListHolder, timeoutMs: number, signal: AbortSignal | undefined): Promise<void> {
   const timeout = AbortSignal.timeout(timeoutMs)
   const effective = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
   let names: Set<string>
