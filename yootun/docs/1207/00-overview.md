@@ -8,4 +8,4 @@
 
 | 实施单 | 一句话 | 状态 |
 |---|---|---|
-| [infra-agent-media-generation.md](features/infra-agent-media-generation.md) | Agent 面媒体生成三工具审批入表：两个创建工具入 `TASK_WRITE_TOOLS`（复用任务写审批文案），`yootun_media_task_get` 入 `READ_TOOLS` 免审批，模型自主轮询不再弹「尚未归类」审批卡 | 进行中；分支 `feat/agent-media-generation` |
+| [infra-agent-media-generation.md](features/infra-agent-media-generation.md) | Agent 面媒体生成三工具审批入表：两个创建工具入 `TASK_WRITE_TOOLS`（复用任务写审批文案），`yootun_media_task_get` 入 `READ_TOOLS` 免审批，模型自主轮询不再弹「尚未归类」审批卡 | 开发侧验收通过，已合入 `main` 并推送（2026-12-07）；待真机验收与发版 |

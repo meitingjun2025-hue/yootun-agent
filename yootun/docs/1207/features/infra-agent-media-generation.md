@@ -1,6 +1,6 @@
 # infra-agent-media-generation 实施单
 
-状态：草案 ｜ 创建：2026-12-07 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+状态：开发侧验收通过并合入 `main`，待真机验收 ｜ 创建：2026-12-07 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
 
 ## 1. 范围
 
@@ -38,7 +38,7 @@ tools 契约文档对齐：`docs/1116/yootun-mcp.md` 三工具已登记（2026-1
 
 | 仓 | 位置 | 改动 | 必改 | 依据 |
 |---|---|---|---|---|
-| tools.dofe.ai | `src/tools_dofe/mcp/domains/yootun/agent/server.py` | 三工具描述补充（提示创建需审批、查询可自主轮询） | 是（同日另一工单，分支 `feat/1207-agent-media-tool-guidance`，待验收） | 速查表行 |
+| tools.dofe.ai | `src/tools_dofe/mcp/domains/yootun/agent/server.py` | 三工具描述补充（可用 model、轮询指引、终态即停、不重复创建、成功后的展示方式） | 是（同日另一工单，已验收合入 `dev` 并推送） | 速查表行 |
 | tools.dofe.ai | `docs/1116/yootun-mcp.md` | 三工具已登记（2026-12-06）；描述补充同日随上述工单同步 | 是（随上述工单） | 速查表行 |
 | docker-helm.dofe.ai | — | 不改 | 否 | 无新队列 / 路由 / env |
 | yootun-agent | `yootun/plugins/dsh-managed-mcp/src/guard.ts` | 两个创建工具入 `TASK_WRITE_TOOLS`、`yootun_media_task_get` 入 `READ_TOOLS` | 是 | 本单 §1 |
@@ -53,24 +53,26 @@ tools 契约文档对齐：`docs/1116/yootun-mcp.md` 三工具已登记（2026-1
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文） | 2026-12-07 | `main` | |
-| tools 合入 `dev` | — | `feat/1207-agent-media-tool-guidance` | 待验收人验收后按负责人指令；描述增量随该工单 |
+| tools 合入 `dev` | 2026-12-07 | `dev` | 描述补充已验收、快进合入并推送；重新部署由负责人安排 |
 | docker-helm 部署测试环境 | — | — | 无增量 |
-| yootun-agent 合入 `main` | — | `feat/agent-media-generation` | 待验收人验收后按负责人指令 |
-| 发版 | — | — | 待验收人验收后按负责人指令 |
+| yootun-agent 合入 `main` | 2026-12-07 | `main` | 快进合入并推送（开发侧验收通过；本地特性分支已删除） |
+| 发版 | — | — | 待发版（负责人安排） |
 
 ## 5. 验收
 
 ### 5.1 开发侧自动验收清单
 
-- [ ] `pnpm --filter @yootun/dsh-managed-mcp test` 全过（含媒体生成新用例：创建 ask 且审批前假 server 零调用、查询免审批直达）；
-- [ ] `pnpm --filter @yootun/dsh-managed-mcp build` 通过（tsc + tsdown + `verify-plugin-runtime-bundle.mjs`）；
-- [ ] oxlint 对改动目录无新告警；
-- [ ] `node yootun/scripts/typecheck-tests.mjs --package dsh-managed-mcp` 通过；
-- [ ] 代码、注释、测试不出现工具数量字面量（分区红线）。
+- [x] `pnpm --filter @yootun/dsh-managed-mcp test` 全过（验收人复跑 25/25）（含媒体生成新用例：创建 ask 且审批前假 server 零调用、查询免审批直达）；
+- [x] `pnpm --filter @yootun/dsh-managed-mcp build` 通过（合入后复跑）（tsc + tsdown + `verify-plugin-runtime-bundle.mjs`）；
+- [x] oxlint 对改动目录无新告警（退出码 0）；
+- [x] `node yootun/scripts/typecheck-tests.mjs --package dsh-managed-mcp` 通过（合入后复跑）；
+- [x] 代码、注释、测试不出现工具数量字面量（分区红线，验收人核对 diff）。
 
 ### 5.2 真机验收清单（用户执行；计费约 2 张图 + 1 条视频）
 
 前置：设置页「智能体工具」为已连接；CI 的 `tools-worker-media-generation` 在运行（否则任务 600 秒后 `MEDIA_QUEUE_TIMEOUT`，不计费）。
+
+服务端链路已由验收人在本机真实出图验证（2026-12-07，12.3 秒出图，台账与记账逐项核对，见 tools.dofe.ai `docs/1205/media/开发实施方案.md` §20.8）；以下清单验证的是客户端真实对话表现。
 
 1. 「帮我生成一张…的图片」→ 弹审批卡（文案含「可能产生模型费用」）→ 同意 → 模型自动多次查询 → 回复中直接出现图片。
 2. 查询阶段不再弹审批卡。
