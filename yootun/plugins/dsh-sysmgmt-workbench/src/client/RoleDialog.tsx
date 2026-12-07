@@ -25,7 +25,7 @@ export interface RoleDialogProps {
 function Field(props: { label: string; hint?: string | undefined; children: ReactNode }): ReactNode {
   return (
     <div className={css.formField}>
-      <label>
+      <label className={css.fieldLabelBox}>
         <span className={css.formLabel}>{props.label}</span>
         {props.children}
       </label>

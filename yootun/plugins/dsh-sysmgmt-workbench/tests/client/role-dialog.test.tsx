@@ -11,6 +11,7 @@ import { KitLocaleProvider, createKitTranslate } from '@yootun/dsh-client-ui-kit
 import { en as kitEn } from '@yootun/dsh-client-ui-kit'
 import { RoleDialog } from '../../src/client/RoleDialog.tsx'
 import { en } from '../../src/client/locales.ts'
+import css from '../../src/client/workbench.module.css'
 import { initialWorkbenchUi, workbenchReducer, type WorkbenchUiState } from '../../src/client/workbench-ui.ts'
 
 vi.mock('../../src/client/api.ts', () => ({
@@ -57,6 +58,20 @@ describe('RoleDialog', () => {
     expect(screen.getByLabelText('Role name')).not.toBeNull()
     expect(screen.getByLabelText('Role code')).not.toBeNull()
     expect(screen.getByLabelText('Description')).not.toBeNull()
+  })
+
+  it('scopes role field label layout without breaking official checkbox labels', () => {
+    render(<DialogHarness ui={openedUi('create')} />)
+    const fieldLabels = ['Role name', 'Role code', 'Description']
+    for (const label of fieldLabels) {
+      const input = screen.getByLabelText(label)
+      expect(input.closest('label')?.className).toBe(css.fieldLabelBox)
+    }
+    const checkboxLabels = ['Channels', 'Xiaohongshu', 'Douyin', 'HR', 'System management']
+    for (const label of checkboxLabels) {
+      const checkbox = screen.getByRole('checkbox', { name: label })
+      expect(checkbox.closest('label')?.className).not.toBe(css.fieldLabelBox)
+    }
   })
 
   it('opens edit with readonly immutable code', () => {
