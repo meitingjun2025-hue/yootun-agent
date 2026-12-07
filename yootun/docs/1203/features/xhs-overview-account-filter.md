@@ -1,6 +1,6 @@
 # xhs-workbench-账号总览账号筛选下拉 实施单
 
-状态：验收通过（已推送 origin/main） ｜ 创建：2026-12-03 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+状态：已发版（`0.2.3-alpha.3.4`），真机验收通过 ｜ 创建：2026-12-03 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
 
 ## 1. 范围
 
@@ -42,7 +42,8 @@ tools 契约文档对齐：不涉及（无契约变化）。
 |---|---|---|---|
 | 文档（本文） | 2026-12-03 | `main` | 建单；验收结果回填 |
 | yootun-agent | 2026-12-03 | `main` | 开发、测试与验收通过，已推送 origin/main |
-| 发版 | | — | 待发 |
+| 真机验收 | 2026-12-07 | — | 通过（版本 `0.2.3-alpha.3.4`），记录见 5.2 |
+| 发版 | 2026-12-07 | — | 版本 `0.2.3-alpha.3.4`，feed stable 通道（win-x64、mac-arm64 清单均为该版本） |
 
 ## 5. 验收
 
@@ -50,9 +51,10 @@ tools 契约文档对齐：不涉及（无契约变化）。
 - [x] yootun-agent：`pnpm --filter @yootun/dsh-xhs-workbench build`（tsc + tsdown + bundle 校验过）。
 - [x] yootun-agent：`node yootun/scripts/typecheck-tests.mjs --package dsh-xhs-workbench`（0 条）。
 - [x] yootun-agent：`pnpm run lint`、`git diff --check` 过。
-- [ ] docker-helm：不改，不适用。
+- [x] docker-helm：不改，不适用。
 - [x] 真机 web 端（playwright，隔离运行态 + 已登录账号）：明暗主题 × 1333 / 1024 / 768 六组截图无横向溢出、控制台错误 0；筛选条 21 项断言全过——默认态顺序「账号 → 时间窗 → 排序」且账号为「全部账号」、菜单项为「全部账号」+ 账号列表、选中后 `overview.accounts` 请求体带 `accountId` 且出现账号 chip 与表格行选中、切回全部 / 清账号 chip / 清除全部后请求体回缺省、表格行选中后下拉同步显示该账号。
-- [ ] desktop 入口：未单独起（与 web 共用同一 `lib/client.js`）。
+- [x] desktop 入口：自动验收未单独起（与 web 共用同一 `lib/client.js`）；桌面端随 2026-12-07 真机验收通过（版本 `0.2.3-alpha.3.4`）。
+- [x] 真机（Windows 桌面端，2026-12-07）：用户确认真机验收通过（版本 `0.2.3-alpha.3.4`）。
 - [x] 实施单第 4 节回填完整。
 
 验收观察（均非本次改动引入，不在本单范围）：
