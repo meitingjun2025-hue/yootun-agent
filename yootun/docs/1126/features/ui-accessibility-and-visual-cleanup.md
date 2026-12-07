@@ -1,6 +1,6 @@
 # ui-三工作台可达性与视觉基线清理 实施单
 
-状态：已合入 `main`（2026-11-27，自动验收通过），待真机验收 ｜ 创建：2026-11-26 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+状态：已发版（`0.2.3-alpha.3.4`），真机验收通过 ｜ 创建：2026-11-26 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
 
 ## 0. 背景与目标
 
@@ -121,27 +121,30 @@ MCP 工具：无。
 
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
-| 文档（本文 + UI 规范 + 05 册 §3.3 + 1126 索引） | 2026-11-26 | `main` | 草案，待审查 |
+| 文档（本文 + UI 规范 + 05 册 §3.3 + 1126 索引） | 2026-11-26 | `main` | 建单；已提交并推送 `main` |
 | tools 合入 `dev` | — | — | 不涉及 |
 | docker-helm 部署测试环境 | — | — | 不涉及 |
 | 开发完成（自动验收通过） | 2026-11-27 | `feat/ui-accessibility-cleanup` | 已填（见 5.3 与提交记录） |
 | yootun-agent 合入 `main` | 2026-11-27 | `main` | 随 P1 八张批次一并合入（含验收审查修复），真机验收见 5.2 |
-| 发版 | | | 待填 |
+| 真机验收 | 2026-12-07 | — | 通过（版本 `0.2.3-alpha.3.4`），记录见 5.2 |
+| 发版 | 2026-12-07 | — | 版本 `0.2.3-alpha.3.4`，feed stable 通道（win-x64、mac-arm64 清单均为该版本） |
 
 ## 5. 验收
 
 ### 5.1 自动验收（开发侧执行，每次合入前）
 
-- [ ] 三插件与 kit、access `pnpm --filter <pkg> test`、`build` 通过；
-- [ ] `pnpm run lint`、`pnpm run verify-client-ui-i18n`；
-- [ ] 静态核对全部为 0：
+- [x] 三插件与 kit、access `pnpm --filter <pkg> test`、`build` 通过；
+- [x] `pnpm run lint`、`pnpm run verify-client-ui-i18n`；
+- [x] 静态核对全部为 0：
   - `grep -nE "font-weight:\s*(6|7|8|9)[0-9][0-9]"` 于三插件与 kit 的 `*.module.css`；
   - `grep -nE "font-size:\s*(9|10|11)(\.[0-9]+)?px"` 同上；
   - `grep -n "@media (max-width\|@media (min-width" ` 于三插件 `workbench.module.css`；
   - 用 TypeScript AST 统计 DOM 元素与 `Button` 上的 `title` 属性（省略号文本已改为 Tooltip）；
-- [ ] 附录 B 用例全部存在并通过。
+- [x] 附录 B 用例全部存在并通过。
 
 ### 5.2 真机验收（用户执行）
+
+验收记录：2026-12-07 用户确认真机验证通过（版本 `0.2.3-alpha.3.4`）。
 
 | # | 步骤 | 预期 |
 |---|---|---|
@@ -165,7 +168,7 @@ MCP 工具：无。
 
 偏离：`row.openDetailHint` 未单列成键——抖音 `row.detailAria` 值并入完整提示（{title}，双击或按 Enter 查看详情），与视频号既有键同构；`mat.account.resolveFailed` 未新增——复用既有 `mat.seed.resolveFailed`，状态列 Tag 的 Tooltip 缺省回退该键；「采集全部」被锁复用既有 `account.collectAllBlocked` 文案（未造新文案）；ReasonButton 气泡 hover/focus 触发，A7 触屏钉住所需的 Tooltip `openOnClick` 未在 A6 规格内，未启用（见下）。
 
-过程修复：ReasonButton 的 `useId` 曾置于早退分支之后，disabled 翻转改变 hook 数导致 React 卸载子树——抖音批量采集反馈既有用例抓出，已改为无条件前置。A3/A4 截图与明暗主题目检待真机（5.2 A1–A11），其中触屏气泡钉住若需 `openOnClick` 补一行即可。
+过程修复：ReasonButton 的 `useId` 曾置于早退分支之后，disabled 翻转改变 hook 数导致 React 卸载子树——抖音批量采集反馈既有用例抓出，已改为无条件前置。A3/A4 截图与明暗主题目检已随 2026-12-07 真机验收（5.2 A1–A11）；触屏气泡钉住未提出修改。
 
 ## 附录 A：逐文件规格
 

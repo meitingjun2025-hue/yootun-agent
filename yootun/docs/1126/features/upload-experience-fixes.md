@@ -1,6 +1,6 @@
 # media-upload-上传体验与边界修复 实施单
 
-状态：已合入 `main`（2026-11-27，自动验收通过），待真机验收 ｜ 创建：2026-11-26 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+状态：已发版（`0.2.3-alpha.3.4`），真机验收通过 ｜ 创建：2026-11-26 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
 
 前置：P0 的 [media-upload-tool-handoff.md](media-upload-tool-handoff.md) 已合入（media-upload 已有 client 半）。
 
@@ -123,23 +123,26 @@ MCP 工具：无。
 
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
-| 文档（本文 + 08 册 §6 + 1126 索引） | 2026-11-26 | `main` | 草案，待审查 |
+| 文档（本文 + 08 册 §6 + 1126 索引） | 2026-11-26 | `main` | 建单；已提交并推送 `main` |
 | tools 合入 `dev` | — | — | 不涉及 |
 | docker-helm 部署测试环境 | — | — | 不涉及 |
 | 开发完成（自动验收通过） | 2026-11-27 | `feat/upload-experience-fixes`（基于 `feat/mount-restore-login-alignment`） | media-upload / client-ui-kit / xhs 三包 test 与 build、`lint`、`typecheck`、verify 脚本、`test:docs` 全过；附录 B D1/D2、E1/E2、T1–T5、F1–F5、K1 全部落地 |
 | yootun-agent 合入 `main` | 2026-11-27 | `main` | 随 P1 八张批次一并合入（含验收审查修复），真机验收见 5.2 |
-| 发版 | | | 待填 |
+| 真机验收 | 2026-12-07 | — | 通过（版本 `0.2.3-alpha.3.4`），记录见 5.2 |
+| 发版 | 2026-12-07 | — | 版本 `0.2.3-alpha.3.4`，feed stable 通道（win-x64、mac-arm64 清单均为该版本） |
 
 ## 5. 验收
 
 ### 5.1 自动验收（开发侧执行，每次合入前）
 
-- [ ] `pnpm --filter @yootun/dsh-media-upload test`、`build` 通过（含 P0 引入的 client bundle 校验）；
-- [ ] `pnpm --filter @yootun/dsh-client-ui-kit test`、`build`，`pnpm --filter @yootun/dsh-xhs-workbench test`、`build` 通过；
-- [ ] `pnpm run lint`、`pnpm run verify-client-ui-i18n`；
-- [ ] 附录 B 用例全部存在并通过。
+- [x] `pnpm --filter @yootun/dsh-media-upload test`、`build` 通过（含 P0 引入的 client bundle 校验）；
+- [x] `pnpm --filter @yootun/dsh-client-ui-kit test`、`build`，`pnpm --filter @yootun/dsh-xhs-workbench test`、`build` 通过；
+- [x] `pnpm run lint`、`pnpm run verify-client-ui-i18n`；
+- [x] 附录 B 用例全部存在并通过。
 
 ### 5.2 真机验收（用户执行）
+
+验收记录：2026-12-07 用户确认真机验证通过（版本 `0.2.3-alpha.3.4`）。
 
 | # | 步骤 | 预期 |
 |---|---|---|

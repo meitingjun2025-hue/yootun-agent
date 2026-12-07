@@ -1,6 +1,6 @@
 # wx-report-视频号 AI 报表工作台与智能体工具 实施单
 
-状态：已合入 `main`（2026-11-27），待发版 ｜ 创建：2026-11-26 ｜ 最近修订：2026-11-27 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+状态：已发版（`0.2.3-alpha.3.4`），真机验收通过 ｜ 创建：2026-11-26 ｜ 最近修订：2026-11-27 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
 
 ## 0. 背景与目标
 
@@ -282,12 +282,13 @@ Workbench 白名单不改：视频号 caller 的域已含 `wx`，`workbench_wx_r
 |---|---|---|---|
 | 文档（本文、1126 索引） | 2026-11-27 | `main` | 基线核对后修订；等用户通知进入开发 |
 | tools 合入 `dev` | 2026-11-26 | — | 不涉及，契约已在 [wx-report-server.md](wx-report-server.md) 落地 |
-| docker-helm 部署测试环境 | — | — | 部署仓已合入 `master`，测试环境待部署；客户端先发只是报表 Tab 显示暂不可用，旧功能不受影响 |
-| 第 1 步：纯上移，抖音改为消费 | 2026-11-27 | `feat/wx-report-client` | 阶段验收通过，已本地提交，未推送；分支从 `main` 切出并并入 [douyin-report-remove-pdf.md](douyin-report-remove-pdf.md) 与 [douyin-schedule-immediate-save.md](../../1127/features/douyin-schedule-immediate-save.md) 两条分支作为基线；核对记录见 5.3 |
-| 第 2 步：界面整改 | 2026-11-27 | `feat/wx-report-client` | 阶段验收通过，已本地提交，未推送；主控验收修正四处后提交，核对记录见 5.3 |
-| 第 3 步：视频号接入 | 2026-11-27 | `feat/wx-report-client` | 阶段验收通过，已本地提交，未推送；三仓联调 8 项通过（真实报表读取与重新生成）；核对记录见 5.3 |
+| docker-helm 部署测试环境 | 2026-12-07 确认 | — | 部署仓已合入 `master` 并推送，已通过 CI 部署（需求方确认）；客户端先发只是报表 Tab 显示暂不可用，旧功能不受影响 |
+| 第 1 步：纯上移，抖音改为消费 | 2026-11-27 | `feat/wx-report-client` | 阶段验收通过，本地提交随分支一并推送；分支从 `main` 切出并并入 [douyin-report-remove-pdf.md](douyin-report-remove-pdf.md) 与 [douyin-schedule-immediate-save.md](../../1127/features/douyin-schedule-immediate-save.md) 两条分支作为基线；核对记录见 5.3 |
+| 第 2 步：界面整改 | 2026-11-27 | `feat/wx-report-client` | 阶段验收通过，本地提交随分支一并推送；主控验收修正四处后提交，核对记录见 5.3 |
+| 第 3 步：视频号接入 | 2026-11-27 | `feat/wx-report-client` | 阶段验收通过，本地提交随分支一并推送；三仓联调 8 项通过（真实报表读取与重新生成）；核对记录见 5.3 |
 | yootun-agent 合入 `main` | 2026-11-27 | `main` | 三步通过后经 `feat/wx-report-client` 一次合入并推送；推送后的 macOS、Windows 构建 self-test 断言过时，修正后重跑，见 [workbench-host-kit.md](workbench-host-kit.md) 5.3 |
-| 发版 | | | 待填 |
+| 真机验收 | 2026-12-07 | — | 通过（版本 `0.2.3-alpha.3.4`），记录见 5.2 |
+| 发版 | 2026-12-07 | — | 版本 `0.2.3-alpha.3.4`，feed stable 通道（win-x64、mac-arm64 清单均为该版本） |
 
 ## 5. 验收
 
@@ -311,6 +312,8 @@ Workbench 白名单不改：视频号 caller 的域已含 `wx`，`workbench_wx_r
 | 第 3 步：视频号接入 | 附录 B 的 H、W、A 三组用例通过；视频号的三个 action 经本地三仓联调拿到真实报表 |
 
 ### 5.2 真机验收（用户执行）
+
+验收记录：2026-12-07 用户确认真机验证通过（版本 `0.2.3-alpha.3.4`）。
 
 | # | 步骤 | 预期 |
 |---|---|---|
@@ -369,7 +372,7 @@ Workbench 白名单不改：视频号 caller 的域已含 `wx`，`workbench_wx_r
 
 主控验收发现并直接修正的四处，开发的自检均未拦住。其一，样式表里多出一行未闭合的 `.reportBody {`，把它后面的 `.reportBody { gap: 20px }` 与之后所有规则嵌成了后代选择器，分区间距 20px 这条整改实际没有生效，窄屏下列表工具栏的折行规则也一并失效；以文本正则写成的样式用例恰好匹配到被嵌套的那个块，所以通过。已删掉多余的一行，并给样式守护加一条花括号配平与禁嵌套规则的用例，把坏块放回去时该用例失败。其二，详情骨架的标题在周报加载中显示成日报标题，改为按正在打开的报表类型取词条。其三，整改后不再引用的 `report.trend.lineTip` 留在词典里，已删除，抖音用例里引用它的那条「旧气泡不存在」断言一并删除。其四，2.8 表「详情加载态」一行没有用例，补了两条：骨架形状与加载完成后换成正文、周报骨架标题。
 
-未做浏览器目检：明暗主题、两档容器宽度、键盘路径、`prefers-reduced-motion` 的开发侧证据是样式规则对照与 P14 的可执行断言，待真机验收（5.2 的 C1、C8）。
+未做浏览器目检：明暗主题、两档容器宽度、键盘路径、`prefers-reduced-motion` 的开发侧证据是样式规则对照与 P14 的可执行断言，已随 2026-12-07 真机验收（5.2 的 C1、C8）。
 
 第 2 步的已知遗留：日报与周报切换控件的元素 id 仍是 `douyin-report-type`，第 3 步处理；浮层靠边翻转的真实落位由 kit 的 `placeTooltip` 决定，共享包用例只锁定翻转标记的存在。
 
@@ -403,7 +406,7 @@ Workbench 白名单不改：视频号 caller 的域已含 `wx`，`workbench_wx_r
 
 执行失误披露（开发自报并已修复复验）：中途一条命令误带 `git checkout` 把 `wx-page.test.tsx` 回滚到 HEAD，本步改动全量重放后复跑通过；`report.extra.maxLost` 词条初版含多余字面 `%`，已修正。
 
-第 3 步的已知遗留：浏览器目检待真机验收（5.2 的 C1 至 C9）；库内视频号报表的 works 全为空（11-25 周期无发布作品），作品卡扩展区的真实数据目检待真机 C3 用一条含作品行的报表补做，开发侧由 W4 用服务端真实形状的 fixture 覆盖。
+第 3 步的已知遗留：浏览器目检已随 2026-12-07 真机验收（5.2 的 C1 至 C9）；库内视频号报表的 works 全为空（11-25 周期无发布作品），作品卡扩展区的真实数据目检（C3 需一条含作品行的报表）未单独记录，开发侧由 W4 用服务端真实形状的 fixture 覆盖。
 
 真机验收前本地环境复用方式：`tools.dofe.ai` 仓 `uv run alembic upgrade head` 后 `uv run app`（FastAPI，8000）与 `uv run celery -A tools_dofe.tasks.celery_app.celery_app worker -Q tools.wx_channels_operation -n wx-channels-operation@local`；本次联调的进程与日志（`/tmp/tools-app.log`、`/tmp/tools-wx-worker.log`）仍在。
 

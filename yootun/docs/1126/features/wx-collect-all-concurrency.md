@@ -1,6 +1,6 @@
 # wx-workbench-采集全部并发 实施单
 
-状态：已合入 `main`（2026-11-26，自动验收通过），待真机验收 ｜ 创建：2026-11-26 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+状态：已发版（`0.2.3-alpha.3.4`），真机验收通过，发版后风控观察进行中 ｜ 创建：2026-11-26 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
 
 参照实现：抖音「采集全部」并发（[douyin-collect-all-concurrency.md](../../1125/features/douyin-collect-all-concurrency.md)），2026-11-25 合入后运行两天稳定，本单把同一调度模型移植到视频号。
 
@@ -150,25 +150,28 @@ bundle `cordis.patch.yml` 不写该字段，走缺省 3。
 
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
-| 文档（本文 + p2 册 §1 + 11 册 §6 + 1126 索引） | 2026-11-26 | `main` | 草案，待审查 |
+| 文档（本文 + p2 册 §1 + 11 册 §6 + 1126 索引） | 2026-11-26 | `main` | 建单；已提交并推送 `main` |
 | tools 合入 `dev` | — | — | 不涉及 |
 | docker-helm 部署测试环境 | — | — | 不涉及 |
 | 开发完成（自动验收通过） | 2026-11-26 | `feat/wx-collect-all-concurrency`（基于 `feat/connector-status-and-error-copy`） | 包内 `test`（node --test 六文件：host 27、batch-concurrency 20、p0-fixes 6、profile-lock 12、runs 21、dispose 15，共 101 用例；vitest 三文件 103 用例）、`build`、`pnpm run lint`、`typecheck`、三个 verify 脚本与 `test:docs` 通过，验收独立复跑结果一致；真机验收见 5.2 |
 | yootun-agent 合入 `main` | 2026-11-26 | `main` | 随 P0 八张批次一并合入（顶点分支 `feat/activation-gate-and-model-catalog`，合并无冲突），真机验收见 5.2 |
-| 发版 | | | 待填 |
-| 观察结论 | | | 待填：观察窗口与指标见附录 C.4 |
+| 真机验收 | 2026-12-07 | — | 通过（版本 `0.2.3-alpha.3.4`），记录见 5.2 |
+| 发版 | 2026-12-07 | — | 版本 `0.2.3-alpha.3.4`，feed stable 通道（win-x64、mac-arm64 清单均为该版本） |
+| 观察结论 | | | 待填：2026-12-07 发版起观察（至少 3 轮批量、不少于 1 周），窗口与指标见附录 C.4 |
 
 ## 5. 验收
 
 ### 5.1 自动验收（开发侧执行，每次合入前）
 
-- [ ] `pnpm --filter @yootun/dsh-wx-channels-workbench test`、`build` 通过（node --test 与 vitest 两套）；
-- [ ] 附录 B 的 B1–B18 对应用例全部存在并通过；
-- [ ] `pnpm run lint` 对改动文件无新告警。
+- [x] `pnpm --filter @yootun/dsh-wx-channels-workbench test`、`build` 通过（node --test 与 vitest 两套）；
+- [x] 附录 B 的 B1–B18 对应用例全部存在并通过；
+- [x] `pnpm run lint` 对改动文件无新告警。
 
 ### 5.2 真机验收（用户执行）
 
 前置：不少于 6 个会话状态为 ok 的视频号账号；插件 Config 未设置 `batchConcurrency`（走缺省 3）。
+
+验收记录：2026-12-07 用户确认真机验证通过（版本 `0.2.3-alpha.3.4`）。R12 为发版后观察项（附录 C.4），结论回填第 4 节「观察结论」。
 
 | # | 步骤 | 预期 |
 |---|---|---|

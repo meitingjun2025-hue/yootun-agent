@@ -1,6 +1,6 @@
 # wx-report-视频号 AI 报表服务端 实施单
 
-状态：已合入（2026-11-26 自动验收通过；tools 合入 `dev`，docker-helm 合入 `master`，均已推送，特性分支已删除；测试环境待部署） ｜ 创建：2026-11-26 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+状态：已发版（`0.2.3-alpha.3.4`），真机验收通过；已合入（2026-11-26 自动验收通过；tools 合入 `dev`，docker-helm 合入 `master`，均已推送，特性分支已删除；已通过 CI 部署） ｜ 创建：2026-11-26 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
 
 ## 0. 背景与目标
 
@@ -261,9 +261,10 @@ yootun-agent：本单不改桌面端代码；`yootun/docs/1126/00-overview.md` �
 | 文档（本文、1126 索引） | 2026-11-26 | `main` | 已确认 |
 | 开发完成（自动验收通过） | 2026-11-26 | tools 与 docker-helm 各自的 `feat/wx-report-server` | 5.1 通过 |
 | tools 合入 `dev` | 2026-11-26 | `dev` | 与内核单一并合入并推送；本单分支自内核分支切出，合入后两个特性分支都已删除 |
-| docker-helm 改动合入 `master` | 2026-11-26 | `master` | 已推送；测试环境部署后 `tools/list` 核对 8 个新工具名（旧域 3、Agent 2、Workbench 3） |
+| docker-helm 改动合入 `master` | 2026-11-26 | `master` | 已推送；2026-12-07 需求方确认已通过 CI 部署，部署后的 `tools/list` 核对 8 个新工具名（旧域 3、Agent 2、Workbench 3）未单独记录 |
 | yootun-agent 合入 `main` | — | — | 不涉及 |
-| 发版 | | | 随 [wx-report-client.md](wx-report-client.md) 一并发版 |
+| 真机验收 | 2026-12-07 | — | 通过（版本 `0.2.3-alpha.3.4`），记录见 5.2 |
+| 发版 | 2026-12-07 | — | 随 [wx-report-client.md](wx-report-client.md) 一并发版：版本 `0.2.3-alpha.3.4`，feed stable 通道（win-x64、mac-arm64 清单均为该版本） |
 
 ## 5. 验收
 
@@ -273,9 +274,11 @@ yootun-agent：本单不改桌面端代码；`yootun/docs/1126/00-overview.md` �
 - [x] tools：本地启动后核对三个面的 `tools/list`，2.1 的工具都出现，计数等于 2.10；
 - [x] tools：附录 C 的口径对账一致，574 个字段里只有互动总量环比一处差在 131.25 的舍入位（实现与抖音同用 Python `round`）；迁移在一次性测试库上完成升级、回退与再升级，不改动备份库；
 - [x] docker-helm：`bash jenkins/check-service-registry-pipelines.sh`、`bash jenkins/check-remote-deploy-pipeline.sh`、`bash jenkins/check-registry-deploy-pipeline.sh`、`bash jenkins/check-yootun-mcp-routing.sh` 通过；
-- [ ] docker-helm：测试环境 `bash runtime/mcp-gateway/verify-routes.sh` 通过；专属 worker 健康，且只消费 `tools.wx_channels_operation`。
+- [ ] docker-helm：测试环境 `bash runtime/mcp-gateway/verify-routes.sh` 通过；专属 worker 健康，且只消费 `tools.wx_channels_operation`。2026-12-07 已通过 CI 部署（需求方确认）；`verify-routes.sh` 与专属 worker 的队列消费核对未单独执行。
 
 ### 5.2 真机验收（用户执行）
+
+验收记录：2026-12-07 用户确认真机验证通过（版本 `0.2.3-alpha.3.4`）。
 
 | # | 步骤 | 预期 |
 |---|---|---|

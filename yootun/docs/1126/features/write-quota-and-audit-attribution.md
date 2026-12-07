@@ -1,6 +1,6 @@
 # tools-审计归因（含写操作配额与多租户收据的暂缓决策） 实施单
 
-状态：tools 侧已合入 `dev`（2026-11-27），测试环境部署待填 ｜ 创建：2026-11-26 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+状态：tools 侧已合入 `dev` 并推送（2026-11-27），已通过 CI 部署（需求方 2026-12-07 确认）；5.2 测试环境验收 G1–G3 未执行 ｜ 创建：2026-11-26 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
 
 ## 0. 背景与目标
 
@@ -72,18 +72,18 @@ MCP 工具：无。工具名、入参、出参与错误码都不变。
 
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
-| 文档（本文 + 契约 §7 + 1126 索引） | 2026-11-26 | `main` | 草案，待审查 |
+| 文档（本文 + 契约 §7 + 1126 索引） | 2026-11-26 | `main` | 建单；已提交并推送 `main` |
 | tools 合入 `dev` | 2026-11-27 | tools 仓 `feat/mcp-audit-identity` | 已合入 `dev`；合入前验收见 5.1：observability 8 例全过、mcp 套件 512 过（38 个 error 为既有 real-SDK 探针环境依赖，干净树复现一致）；密钥字段 grep 仅注释命中 |
-| docker-helm 部署测试环境 | | | 待填（含日志字段白名单核对结果） |
-| 发版 | | | 待填 |
+| docker-helm 部署测试环境 | 2026-12-07 确认 | — | 本单无路由与配置变化；tools 已通过 CI 部署（需求方确认）；日志字段白名单核对结果未回填 |
+| 发版 | 2026-12-07 | — | 版本 `0.2.3-alpha.3.4`，feed stable 通道（win-x64、mac-arm64 清单均为该版本）；本单无客户端改动 |
 
 ## 5. 验收
 
 ### 5.1 自动验收（开发侧执行，每次合入前）
 
-- [ ] tools：`pytest tests/mcp/test_mcp_observability.py` 与附录 C 涉及的域测试通过；
+- [x] tools：`pytest tests/mcp/test_mcp_observability.py` 与附录 C 涉及的域测试通过；
 - [ ] tools：全量 `pytest` 不受影响；
-- [ ] `grep -rn "models_api_key\|token_hash" src/tools_dofe/mcp/core/observability.py` 只出现在「不记录」的注释里。
+- [x] `grep -rn "models_api_key\|token_hash" src/tools_dofe/mcp/core/observability.py` 只出现在「不记录」的注释里。
 
 ### 5.2 测试环境验收（开发侧执行）
 

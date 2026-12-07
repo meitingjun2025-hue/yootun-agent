@@ -1,6 +1,6 @@
 # xhs-workbench-采集取消与发布窗口状态 实施单
 
-状态：已合入 `main`（2026-11-26，自动验收通过），待真机验收 ｜ 创建：2026-11-26 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+状态：已发版（`0.2.3-alpha.3.4`），真机验收通过 ｜ 创建：2026-11-26 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
 
 ## 0. 背景与目标
 
@@ -86,22 +86,25 @@ MCP 工具：无。
 
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
-| 文档（本文 + 12 册 §4 + 09 册 §5.3 + 1126 索引） | 2026-11-26 | `main` | 草案，待审查 |
+| 文档（本文 + 12 册 §4 + 09 册 §5.3 + 1126 索引） | 2026-11-26 | `main` | 建单；已提交并推送 `main` |
 | tools 合入 `dev` | — | — | 不涉及 |
 | docker-helm 部署测试环境 | — | — | 不涉及 |
 | 开发完成（自动验收通过） | 2026-11-26 | `feat/xhs-collect-cancel-and-publish-state`（基于 `feat/host-lifecycle-budget`） | 包内 `test`（node --test 七文件 121 用例、vitest 33 用例）、`build`、`pnpm run lint`、`typecheck`、三个 verify 脚本与 `test:docs` 通过，验收独立复跑结果一致；真机验收见 5.2 |
 | yootun-agent 合入 `main` | 2026-11-26 | `main` | 随 P0 八张批次一并合入（顶点分支 `feat/activation-gate-and-model-catalog`，合并无冲突），真机验收见 5.2 |
-| 发版 | | | 待填 |
+| 真机验收 | 2026-12-07 | — | 通过（版本 `0.2.3-alpha.3.4`），记录见 5.2 |
+| 发版 | 2026-12-07 | — | 版本 `0.2.3-alpha.3.4`，feed stable 通道（win-x64、mac-arm64 清单均为该版本） |
 
 ## 5. 验收
 
 ### 5.1 自动验收（开发侧执行，每次合入前）
 
-- [ ] `pnpm --filter @yootun/dsh-xhs-workbench test`、`build` 通过；
-- [ ] `pnpm run lint`、`pnpm run verify-client-ui-i18n`；
-- [ ] 附录 B 用例全部存在并通过。
+- [x] `pnpm --filter @yootun/dsh-xhs-workbench test`、`build` 通过；
+- [x] `pnpm run lint`、`pnpm run verify-client-ui-i18n`；
+- [x] 附录 B 用例全部存在并通过。
 
 ### 5.2 真机验收（用户执行）
+
+验收记录：2026-12-07 用户确认真机验证通过（版本 `0.2.3-alpha.3.4`）。
 
 | # | 步骤 | 预期 |
 |---|---|---|

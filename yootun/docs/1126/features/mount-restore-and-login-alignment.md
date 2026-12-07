@@ -1,6 +1,6 @@
 # workbench-挂载恢复、登录终态与中断提示对齐 实施单
 
-状态：已合入 `main`（2026-11-27，自动验收通过），待真机验收 ｜ 创建：2026-11-26 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+状态：已发版（`0.2.3-alpha.3.4`），真机验收通过 ｜ 创建：2026-11-26 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
 
 前置：P0 全部合入（[wx-collect-all-concurrency.md](wx-collect-all-concurrency.md) 给视频号补了挂载恢复，[xhs-collect-cancel-and-publish-state.md](xhs-collect-cancel-and-publish-state.md) 给小红书补了取消）。
 
@@ -130,23 +130,26 @@ Host：
 
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
-| 文档（本文 + 三份基线 + 09 册 + 1126 索引） | 2026-11-26 | `main` | 草案，待审查 |
+| 文档（本文 + 三份基线 + 09 册 + 1126 索引） | 2026-11-26 | `main` | 建单；已提交并推送 `main` |
 | tools 合入 `dev` | — | — | 不涉及 |
 | docker-helm 部署测试环境 | — | — | 不涉及 |
 | 开发完成（自动验收通过） | 2026-11-27 | `feat/mount-restore-login-alignment`（基于 `feat/collect-probe-reuse`） | 三插件 test 与 build、`lint`、`typecheck`、verify 脚本、`test:docs` 全过；附录 B X1–X7、L1–L4、W1、I1–I4 全部落地 |
 | yootun-agent 合入 `main` | 2026-11-27 | `main` | 随 P1 八张批次一并合入（含验收审查修复），真机验收见 5.2 |
-| 发版 | | | 待填 |
+| 真机验收 | 2026-12-07 | — | 通过（版本 `0.2.3-alpha.3.4`），记录见 5.2 |
+| 发版 | 2026-12-07 | — | 版本 `0.2.3-alpha.3.4`，feed stable 通道（win-x64、mac-arm64 清单均为该版本） |
 
 ## 5. 验收
 
 ### 5.1 自动验收（开发侧执行，每次合入前）
 
-- [ ] 三插件 `pnpm --filter <pkg> test`、`build` 通过；
-- [ ] `pnpm run lint`、`pnpm run verify-client-ui-i18n`；
-- [ ] `grep -rn "refreshLoginQr\|login.refreshQr" yootun/plugins/dsh-wx-channels-workbench/src` 结果为空；
-- [ ] 附录 B 用例全部存在并通过。
+- [x] 三插件 `pnpm --filter <pkg> test`、`build` 通过；
+- [x] `pnpm run lint`、`pnpm run verify-client-ui-i18n`；
+- [x] `grep -rn "refreshLoginQr\|login.refreshQr" yootun/plugins/dsh-wx-channels-workbench/src` 结果为空（2026-12-07 在 `main` 复跑，结果不变）；
+- [x] 附录 B 用例全部存在并通过。
 
 ### 5.2 真机验收（用户执行）
+
+验收记录：2026-12-07 用户确认真机验证通过（版本 `0.2.3-alpha.3.4`）。
 
 | # | 步骤 | 预期 |
 |---|---|---|
@@ -171,7 +174,7 @@ Host：
   - 视频号 dispose.test 的挂起登录用例改用 run 对象引用断言 timeout settle；wx host.test / batch-concurrency.test 的 action 清单 23 → 22（W1）；wx lifecycle-budget.test G2 夹具同步；wx client 新增 I3(wx) 挂载恢复横幅用例（含 apiMock 基础接线）；
   - 小红书 client xhs-accounts.test 的共享 collect.status mock 按 collectId 区分（无 collectId 的恢复查询返回 `collect: null`——挂载恢复使未区分 mock 在点击前把页面置为运行态）。
 
-未核对项：真机验收 R1–R8；小红书 client 挂载恢复在真实慢链路上的轮询节奏（自动验收用注入 ports）；wx 侧 I4 的「重新采集」点击路径无独立用例（实现与账号栏同入口、抖音 D4 覆盖点击语义，复验轮 2 记录为残留覆盖缺口）。
+未核对项：真机验收 R1–R8 已于 2026-12-07 通过（见 5.2）；小红书 client 挂载恢复在真实慢链路上的轮询节奏（自动验收用注入 ports）；wx 侧 I4 的「重新采集」点击路径无独立用例（实现与账号栏同入口、抖音 D4 覆盖点击语义，复验轮 2 记录为残留覆盖缺口）。
 
 ## 附录 A：逐文件规格
 

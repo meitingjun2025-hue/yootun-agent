@@ -1,6 +1,6 @@
 # douyin-workbench-顶级导航重组与详情入口 实施单
 
-状态：已合入 `main`（2026-11-27，自动验收通过），待真机验收 ｜ 创建：2026-11-26 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+状态：已发版（`0.2.3-alpha.3.4`），真机验收通过 ｜ 创建：2026-11-26 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
 
 ## 0. 背景与目标
 
@@ -108,23 +108,26 @@ MCP 工具：无。
 
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
-| 文档（本文 + 15 册 §11 + 1126 索引） | 2026-11-26 | `main` | 草案，待审查 |
+| 文档（本文 + 15 册 §11 + 1126 索引） | 2026-11-26 | `main` | 建单；已提交并推送 `main` |
 | tools 合入 `dev` | — | — | 不涉及 |
 | docker-helm 部署测试环境 | — | — | 不涉及 |
 | 开发完成（自动验收通过） | 2026-11-27 | `feat/douyin-tabs-regroup` | 分支基于 client-workbench-hooks 落地提交；抖音包 164 例全绿（新增 N1–N6/D1–D2 + 改 7 Tab 冻结用例），build/lint/verify-client-ui-i18n 过；页面 291 行、hook 1 |
 | yootun-agent 合入 `main` | 2026-11-27 | `main` | 随 P1 八张批次一并合入（含验收审查修复），真机验收见 5.2 |
-| 发版 | | | 待填 |
+| 真机验收 | 2026-12-07 | — | 通过（版本 `0.2.3-alpha.3.4`），记录见 5.2 |
+| 发版 | 2026-12-07 | — | 版本 `0.2.3-alpha.3.4`，feed stable 通道（win-x64、mac-arm64 清单均为该版本） |
 
 ## 5. 验收
 
 ### 5.1 自动验收（开发侧执行，每次合入前）
 
-- [ ] `pnpm --filter @yootun/dsh-douyin-workbench test`、`build` 通过；
-- [ ] `pnpm run lint`、`pnpm run verify-client-ui-i18n`；
-- [ ] 附录 B 用例全部存在并通过；
-- [ ] 15 册 §11 已登记偏离。
+- [x] `pnpm --filter @yootun/dsh-douyin-workbench test`、`build` 通过；
+- [x] `pnpm run lint`、`pnpm run verify-client-ui-i18n`；
+- [x] 附录 B 用例全部存在并通过；
+- [x] 15 册 §11 已登记偏离。
 
 ### 5.2 真机验收（用户执行）
+
+验收记录：2026-12-07 用户确认真机验证通过（版本 `0.2.3-alpha.3.4`）。
 
 | # | 步骤 | 预期 |
 |---|---|---|

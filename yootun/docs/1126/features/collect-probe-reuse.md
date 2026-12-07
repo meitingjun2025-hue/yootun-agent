@@ -1,6 +1,6 @@
 # workbench-采集前会话探测结果复用 实施单
 
-状态：已合入 `main`（2026-11-27，自动验收通过），待真机验收 ｜ 创建：2026-11-26 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+状态：已发版（`0.2.3-alpha.3.4`），真机验收通过 ｜ 创建：2026-11-26 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
 
 前置：P0 的 [wx-collect-all-concurrency.md](wx-collect-all-concurrency.md) 与 [douyin-batch-candidates-live-probe.md](douyin-batch-candidates-live-probe.md) 已合入。
 
@@ -95,22 +95,25 @@ interface ProbedSession<S> {
 
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
-| 文档（本文 + 1126 索引） | 2026-11-26 | `main` | 草案，待审查 |
+| 文档（本文 + 1126 索引） | 2026-11-26 | `main` | 建单；已提交并推送 `main` |
 | tools 合入 `dev` | — | — | 不涉及 |
 | docker-helm 部署测试环境 | — | — | 不涉及 |
 | 开发完成（自动验收通过） | 2026-11-27 | `feat/collect-probe-reuse`（基于 `feat/workbench-host-kit`） | 两包 test 与 build、`lint`、`typecheck`、四个 verify 脚本、`test:docs` 全过；附录 B U1–U9 全部落地 |
 | yootun-agent 合入 `main` | 2026-11-27 | `main` | 随 P1 八张批次一并合入（含验收审查修复），真机验收见 5.2 |
-| 发版 | | | 待填 |
+| 真机验收 | 2026-12-07 | — | 通过（版本 `0.2.3-alpha.3.4`），记录见 5.2 |
+| 发版 | 2026-12-07 | — | 版本 `0.2.3-alpha.3.4`，feed stable 通道（win-x64、mac-arm64 清单均为该版本） |
 
 ## 5. 验收
 
 ### 5.1 自动验收（开发侧执行，每次合入前）
 
-- [ ] 视频号、抖音 `pnpm --filter <pkg> test`、`build` 通过；
-- [ ] `pnpm run lint`；
-- [ ] 附录 B 用例全部存在并通过，其中启动次数用例断言的是注入的假 `chromeFactory` 调用次数。
+- [x] 视频号、抖音 `pnpm --filter <pkg> test`、`build` 通过；
+- [x] `pnpm run lint`；
+- [x] 附录 B 用例全部存在并通过，其中启动次数用例断言的是注入的假 `chromeFactory` 调用次数。
 
 ### 5.2 真机验收（用户执行）
+
+验收记录：2026-12-07 用户确认真机验证通过（版本 `0.2.3-alpha.3.4`）。
 
 | # | 步骤 | 预期 |
 |---|---|---|
@@ -144,7 +147,7 @@ interface ProbedSession<S> {
 - 视频号 runs.test「collect.status 合并内存与持久化」：探测复用后启动节奏加快，probing 进度的 runs.json 落盘改为显式等待后再断言；
 - wireHost（batch-concurrency 测试基建）默认批量探测补传漏掉的 `locks` 位置参数（阶段 1 迁移遗留，默认路径未被既有用例触达）。
 
-未核对项：真机验收 Q1–Q5；5.3 的「改动前后耗时各 3 次」实测（真机执行）。
+未核对项：真机验收 Q1–Q5 已于 2026-12-07 通过（见 5.2）；5.3 的「改动前后耗时各 3 次」实测（真机执行）未记录。
 
 ## 附录 A：逐文件规格
 

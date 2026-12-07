@@ -1,6 +1,6 @@
 # access-激活门禁三态与模型目录对齐 实施单
 
-状态：已合入 `main`（2026-11-26，自动验收通过），待真机验收 ｜ 创建：2026-11-26 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+状态：已发版（`0.2.3-alpha.3.4`），真机验收通过 ｜ 创建：2026-11-26 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
 
 ## 0. 背景与目标
 
@@ -92,22 +92,25 @@ MCP 工具：无。
 
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
-| 文档（本文 + 03 册 §3/§4 + 1126 索引） | 2026-11-26 | `main` | 草案，待审查 |
+| 文档（本文 + 03 册 §3/§4 + 1126 索引） | 2026-11-26 | `main` | 建单；已提交并推送 `main` |
 | tools 合入 `dev` | — | — | 不涉及 |
 | docker-helm 部署测试环境 | — | — | 不涉及 |
 | 开发完成（自动验收通过） | 2026-11-26 | `feat/activation-gate-and-model-catalog`（基于 `feat/agent-face-self-heal`） | `@yootun/dsh-client-ui-access` `test`（node --test 21 用例）、`build`（generate 后生成产物零预期外 diff），`pnpm --filter '@yootun/*' run build`，仓库根 `pnpm run lint`、`typecheck`、三个 verify 脚本与 `test:docs` 通过，验收独立复跑结果一致；目录协议参数未核对（见 5.3）；真机验收见 5.2 |
 | yootun-agent 合入 `main` | 2026-11-26 | `main` | 随 P0 八张批次一并合入（顶点分支 `feat/activation-gate-and-model-catalog`，合并无冲突），真机验收见 5.2 |
-| 发版 | | | 待填 |
+| 真机验收 | 2026-12-07 | — | 通过（版本 `0.2.3-alpha.3.4`），记录见 5.2 |
+| 发版 | 2026-12-07 | — | 版本 `0.2.3-alpha.3.4`，feed stable 通道（win-x64、mac-arm64 清单均为该版本） |
 
 ## 5. 验收
 
 ### 5.1 自动验收（开发侧执行，每次合入前）
 
-- [ ] `pnpm --filter @yootun/dsh-client-ui-access test`、`build` 通过（build 含 `generate`）；
-- [ ] `pnpm run lint`、`pnpm run verify-client-ui-i18n`、`pnpm run verify-export-jsdoc`；
-- [ ] 附录 B 用例全部存在并通过。
+- [x] `pnpm --filter @yootun/dsh-client-ui-access test`、`build` 通过（build 含 `generate`）；
+- [x] `pnpm run lint`、`pnpm run verify-client-ui-i18n`、`pnpm run verify-export-jsdoc`；
+- [x] 附录 B 用例全部存在并通过。
 
 ### 5.2 真机验收（用户执行）
+
+验收记录：2026-12-07 用户确认真机验证通过（版本 `0.2.3-alpha.3.4`）。
 
 | # | 步骤 | 预期 |
 |---|---|---|
@@ -123,7 +126,7 @@ MCP 工具：无。
 
 - 官方设置表单 API 核对（只读源码 `packages/client/ui-settings/src/client/config-form.ts`、`config-form-types.ts`、`packages/settings/settings/src/types.ts`）：`ctx.configForms.get<T>(entryId): ConfigForm<T>` 为同步注册表查找，按 entryId 惰性建 controller，不校验分区在服状态（分区缺位表现为快照 `unavailable`）；`ConfigForm.mutate(ops: readonly SettingsPathOpView[], expectedRevision?): Promise<boolean>`，`SettingsPathOpView = { op: 'set'; path: string[]; value: JsonValue } | { op: 'unset'; path: string[] }`；Host 拒绝写 → `mutate` 返回 false，分区缺位或传输失败 → promise rejection（目录写入以 try/catch 收敛为跳过）。
 - `llm-pi-ai` 设置分区路径核对：cordis.patch.yml entry `llm-pi-ai` 写 `config.providers.yootun`（`apiKeyEnv: MODELS_API_KEY`、`api: openai-responses`、`models` 为 23 项裸 `{ id }`）；llm-pi-ai Config schema（`packages/llm/llm-pi-ai/src/config.ts`）的 `models?: PiAiModelProfile[]` 语义为「显式列表整体替换安装目录、缺省字段按同 id 目录项回填」，写回裸 `{ id }` 并集与 patch 形态一致，网关新增模型走路由缺省（context window 1,000,000 / max tokens 128,000 / input [text]）。
-- `?protocol=` 取值核对：未核对——本机无可用真实 key，未对网关发起请求，`MODEL_CATALOG_URL` 保持原值 `protocol=anthropic` 不动，留待真机验收 V5 / V6 验证。
+- `?protocol=` 取值核对：未核对——本机无可用真实 key，未对网关发起请求，`MODEL_CATALOG_URL` 保持原值 `protocol=anthropic` 不动；真机验收 V5 / V6 于 2026-12-07 通过（版本 `0.2.3-alpha.3.4`），取值未改。
 
 ## 附录 A：逐文件规格
 

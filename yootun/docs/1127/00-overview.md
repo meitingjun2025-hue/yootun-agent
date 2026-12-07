@@ -9,7 +9,7 @@
 | 实施单 | 内容 | 状态 |
 |---|---|---|
 | [douyin-schedule-immediate-save.md](features/douyin-schedule-immediate-save.md) | 抖音发布排期看板的即时保存修复：「是否发布」「拍摄情况」「拍摄日期」「发布日期」与发布平台改动后没有发出保存请求（保存函数读到改动前的旧值，被 no-op 判定拦住）；保存在途时继续输入，返回后被覆盖且不补提交 | 已合入 `main`（2026-11-27），待发版 |
-| [device-review-fixes.md](features/device-review-fixes.md) | 真机验收修复：抖音顶级 Tab 不再横向铺满；抖音账号总览页全宽、账号管理栏只在账号作品页；抖音账号作品页 KPI 行去掉最小行高；视频号第三个 Tab「AI 报表」改为「报表」 | 开发完成（2026-11-27，自动验收通过），待真机验收 |
+| [device-review-fixes.md](features/device-review-fixes.md) | 真机验收修复：抖音顶级 Tab 不再横向铺满；抖音账号总览页全宽、账号管理栏只在账号作品页；抖音账号作品页 KPI 行去掉最小行高；视频号第三个 Tab「AI 报表」改为「报表」 | 已发版（`0.2.3-alpha.3.4`），真机验收通过；开发完成（2026-11-27，自动验收通过） |
 
 ## 对现有功能的影响
 

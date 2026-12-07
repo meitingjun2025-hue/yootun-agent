@@ -1,6 +1,6 @@
 # infra-workbench-Host 共享库 实施单
 
-状态：已合入 `main`（2026-11-27，自动验收通过），待真机验收 ｜ 创建：2026-11-26 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+状态：已发版（`0.2.3-alpha.3.4`），真机验收通过 ｜ 创建：2026-11-26 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
 
 前置：P0 全部合入。本单迁移 [host-lifecycle-budget.md](host-lifecycle-budget.md) 在三插件内落地的 `closeContext` / `launchWithTimeout` 与 `createTaskRegistry`，并承接 [connector-status-and-error-copy.md](connector-status-and-error-copy.md) 明确留给本单的 `permitted()` / 路由合并。
 
@@ -153,24 +153,27 @@ type HandlerPayload<S extends string, C extends string> =
 
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
-| 文档（本文 + OVERVIEW + 08 册 §10.3 + 1126 索引） | 2026-11-26 | `main` | 草案，待审查 |
+| 文档（本文 + OVERVIEW + 08 册 §10.3 + 1126 索引） | 2026-11-26 | `main` | 建单；已提交并推送 `main` |
 | tools 合入 `dev` | — | — | 不涉及 |
 | docker-helm 部署测试环境 | — | — | 不涉及 |
 | 开发完成（自动验收通过） | 2026-11-27 | `feat/workbench-host-kit`（基于 P0 合入后的 `main`） | 两轮独立验收通过：kit 包 test 25 用例与 build（含类型段）、三工作台 / managed-mcp / media-upload / client-ui-access 各包 test 与 build、`lint`、`typecheck`、四个 verify 脚本、`test:docs`、5.1 两条 grep 全过；附录 B 全部 ID 存在且经变异检查证实有效 |
 | yootun-agent 合入 `main` | 2026-11-27 | `main` | 随 P1 八张批次一并合入（含验收审查修复），真机验收见 5.2 |
-| 发版 | | | 待填 |
+| 真机验收 | 2026-12-07 | — | 通过（版本 `0.2.3-alpha.3.4`），记录见 5.2 |
+| 发版 | 2026-12-07 | — | 版本 `0.2.3-alpha.3.4`，feed stable 通道（win-x64、mac-arm64 清单均为该版本） |
 
 ## 5. 验收
 
 ### 5.1 自动验收（开发侧执行，每次合入前）
 
-- [ ] `pnpm --filter @yootun/dsh-workbench-host-kit test`、`build` 通过；
-- [ ] 三插件 `pnpm --filter <pkg> test`、`build` 通过，既有 Host 测试不改断言；
-- [ ] `pnpm run lint`、`pnpm run verify-export-jsdoc`（新包导出 JSDoc）、`pnpm run verify-client-ui-i18n`；
-- [ ] `grep -rn "const locks = new Map" yootun/plugins/*/src` 与 `grep -rn "let batchSeq" yootun/plugins/*/src` 结果为空；
-- [ ] 附录 B 用例全部存在并通过。
+- [x] `pnpm --filter @yootun/dsh-workbench-host-kit test`、`build` 通过；
+- [x] 三插件 `pnpm --filter <pkg> test`、`build` 通过，既有 Host 测试不改断言；
+- [x] `pnpm run lint`、`pnpm run verify-export-jsdoc`（新包导出 JSDoc）、`pnpm run verify-client-ui-i18n`；
+- [x] `grep -rn "const locks = new Map" yootun/plugins/*/src` 与 `grep -rn "let batchSeq" yootun/plugins/*/src` 结果为空（2026-12-07 在 `main` 复跑，结果不变）；
+- [x] 附录 B 用例全部存在并通过。
 
 ### 5.2 真机验收（用户执行）
+
+验收记录：2026-12-07 用户确认真机验证通过（版本 `0.2.3-alpha.3.4`）。
 
 | # | 步骤 | 预期 |
 |---|---|---|
@@ -205,7 +208,7 @@ type HandlerPayload<S extends string, C extends string> =
 - 小红书 host.test「publish.start 锁占用即拒绝」账号名 acc-1 → acc-exp：原断言依赖模块级锁的跨用例残留（本用例发布的账号是 acc-exp），实例化后旧断言恒假，改后断言意图不变且更真实；
 - 访问包新增 vitest / jsdom / react-dom devDeps 与 `tests/client/gate.test.tsx`（R3 需要真实 DOM）、`tests/client/primitives-shim.ts`（受控桶）；验收轮 1 后新增 `gate-double-mount.test.tsx`（F2 回归）。
 
-未核对项：真机验收清单 5.2 K1–K4；kit `resolveSystemChrome` 的真实 PATH 命中路径（测试用注入接缝）。
+未核对项：真机验收清单 5.2 K1–K4 已于 2026-12-07 通过（见 5.2）；kit `resolveSystemChrome` 的真实 PATH 命中路径（测试用注入接缝）。
 
 2026-11-27 合入后：macOS 与 Windows 构建的 `yootun/scripts/self-test.mjs` 断言「内联接入层生成常量」失败。本单给 `dsh-managed-mcp` 的 `alwaysBundle` 追加 host-kit 条目后，该断言仍按「数组只有接入层一条」匹配整段文本；`rc.5.4` 打包早于本单合入，直到下一次推送触发构建才暴露。断言已改为前缀匹配（接入层仍是数组首个条目），修正随视频号 AI 报表客户端合入后的推送进入 `main`。
 

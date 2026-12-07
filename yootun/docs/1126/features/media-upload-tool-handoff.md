@@ -1,6 +1,6 @@
 # media-upload-会话工具承接卡片 实施单
 
-状态：已合入 `main`（2026-11-26，自动验收通过），待真机验收 ｜ 创建：2026-11-26 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+状态：已发版（`0.2.3-alpha.3.4`），真机验收通过 ｜ 创建：2026-11-26 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
 
 ## 0. 背景与目标
 
@@ -123,25 +123,28 @@ MCP 工具：无。均为本地同源路由与插件内部契约。
 
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
-| 文档（本文 + 08 册 §6 + 1126 索引） | 2026-11-26 | `main` | 草案，待审查；审查通过后提交 |
+| 文档（本文 + 08 册 §6 + 1126 索引） | 2026-11-26 | `main` | 建单；已提交并推送 `main` |
 | tools 合入 `dev` | — | — | 不涉及 |
 | docker-helm 部署测试环境 | — | — | 不涉及 |
 | 开发完成（自动验收通过） | 2026-11-26 | `feat/media-upload-tool-handoff`（基于 `feat/xhs-collect-cancel-and-publish-state`） | 包内 `test`（node --test 35 用例、vitest 12 用例）、`build`（含两个 bundle 校验）、小红书包 `test` / `build` 回归、`pnpm --filter '@yootun/*' run build`、仓库根 `pnpm run build`（10 门）、`pnpm run lint`、`typecheck`、三个 verify 脚本与 `test:docs` 通过，验收独立复跑结果一致；真机验收见 5.2 |
 | yootun-agent 合入 `main` | 2026-11-26 | `main` | 随 P0 八张批次一并合入（顶点分支 `feat/activation-gate-and-model-catalog`，合并无冲突），真机验收见 5.2 |
-| 发版 | | | 待填 |
+| 真机验收 | 2026-12-07 | — | 通过（版本 `0.2.3-alpha.3.4`），记录见 5.2 |
+| 发版 | 2026-12-07 | — | 版本 `0.2.3-alpha.3.4`，feed stable 通道（win-x64、mac-arm64 清单均为该版本） |
 
 ## 5. 验收
 
 ### 5.1 自动验收（开发侧执行，每次合入前）
 
-- [ ] `pnpm --filter @yootun/dsh-media-upload test` 通过（node --test：附录 B.1；vitest：附录 B.2）；
-- [ ] `pnpm --filter @yootun/dsh-media-upload build` 通过，含 `verify-plugin-runtime-bundle.mjs` 与 `verify-bundle-stylesheets.mjs`；
-- [ ] `pnpm --filter @yootun/dsh-xhs-workbench test`、`build` 通过（上传机未改，回归确认）；
-- [ ] `pnpm --filter '@yootun/*' run build` 与 `pnpm run build` 通过，安装包内本包带 client 产物；
-- [ ] `pnpm run lint`、`pnpm run verify-client-ui-i18n`、`pnpm run verify-export-jsdoc`、`pnpm run verify-empty-catch` 对改动文件无新告警；
-- [ ] 附录 B 的用例全部存在并通过。
+- [x] `pnpm --filter @yootun/dsh-media-upload test` 通过（node --test：附录 B.1；vitest：附录 B.2）；
+- [x] `pnpm --filter @yootun/dsh-media-upload build` 通过，含 `verify-plugin-runtime-bundle.mjs` 与 `verify-bundle-stylesheets.mjs`；
+- [x] `pnpm --filter @yootun/dsh-xhs-workbench test`、`build` 通过（上传机未改，回归确认）；
+- [x] `pnpm --filter '@yootun/*' run build` 与 `pnpm run build` 通过，安装包内本包带 client 产物；
+- [x] `pnpm run lint`、`pnpm run verify-client-ui-i18n`、`pnpm run verify-export-jsdoc`、`pnpm run verify-empty-catch` 对改动文件无新告警；
+- [x] 附录 B 的用例全部存在并通过。
 
 ### 5.2 真机验收（用户执行）
+
+验收记录：2026-12-07 用户确认真机验证通过（版本 `0.2.3-alpha.3.4`）。H9（GIF 录制）未记录执行结果。
 
 | # | 步骤 | 预期 |
 |---|---|---|
@@ -166,7 +169,7 @@ MCP 工具：无。均为本地同源路由与插件内部契约。
   - `verify-bundle-stylesheets.mjs` 按本包适配：本包不依赖 dsh-client-ui-kit，仅校验自身 `handoff.module.css` 的安装元数据与冻结类名（wx 版的 kit 页壳断言不适用）。
   - A6 的「按 `--dsh-frame-*` 安全区变量留白」：frame 变量只有顶部（`--dsh-frame-top-clearance`/`--dsh-frame-overlay-top`）与前导带（`--dsh-frame-leading-clearance`），右下角无对应变量；卡片以 16px 视口边距对齐 `--dsh-frame-overlay-top` 的 20px 边距量级，宽度按单执行。
   - `tsconfig.json` 由 Host face 切到 client base（`tsconfig.base.client.json` + node/client types），Host 半与 client 半同一程序编译——xhs/wx 双半插件同款；references 增补 locale/ui-primitives/ui-slots/ui-layout/ui-renderer。
-- 留在 5.2 的未覆盖项：H1–H9 全部真机步骤（含 GIF 录制）待用户执行。
+- 留在 5.2 的未覆盖项：H1–H8 真机步骤已于 2026-12-07 验收通过（见 5.2）；H9 的 GIF 录制未记录。
 
 ## 附录 A：逐文件规格
 
