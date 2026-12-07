@@ -534,7 +534,7 @@ yootun-agent 单元 5–6 与 tools 单元 1–4 并行开发（分属两仓，�
 | yootun-agent 合入 `main` | 2026-12-05 已合入 `main` 并推送 | `feat/hr-comptime-ledger`（自 `main`） | 开发完成，14 个功能分支提交（kit 错误说明通道、域门与插件骨架、错误说明接入、幂等 attempt 改由浏览器持有、导入页、台账页、页面按 kit 响应信封解包载荷、bundle 登记 HR 插件依赖、导入页接受 xlsx、操作记录弹窗限宽限高与表格单元格保持 table-cell、使用记录表隐藏操作人列、操作记录弹窗与导入记录表隐藏操作人列、逐笔明细表列宽模型、自检脚本指令计数跟随夹具），每单元经独立 review 通过；本机联调与 5.2 由开发方在本机代跑通过（见 §5）；2026-12-05 连同 `main` 上的实施单与规范提交快进合入并推送，推送前复核：5 个包的 test 与 build、cordis 配置、测试类型门禁、自检、doc-sync、typecheck 全过；2026-12-07 第二十三批另开分支 `feat/hr-hours-rounding` 合入 `main` 并推送，1 个提交（导入页取整行区块、须知文案与本文修订；独立 review 修订后通过，本机真实浏览器联调通过） |
 | 真机验收 | 2026-12-07 | — | 通过（版本 `0.2.3-alpha.3.4`），记录见 5.2 |
 | 发版 | 2026-12-07 | — | 版本 `0.2.3-alpha.3.4`，feed stable 通道（win-x64、mac-arm64 清单均为该版本）；tools 部署见上方两行 |
-| ruff 基线清理 | HR 功能已于 2026-12-05 全部合入并推送，当日已提醒需求方，待排期 | tools.dofe.ai 另开分支（未建） | 2026-12-04 需求方决定：不在 HR 分支修，HR 功能全部合入后另开分支处理并提醒需求方；范围是 `uv run ruff check src tests` 的 29 个既有错误（行超长 16、import 不在文件顶部 7、import 排序 4、未用导入 2；分布在 viral_video 系列、`src/tools_dofe/cli.py`、`tests/mcp/test_mcp_observability.py`；6 项可 `ruff --fix`） |
+| ruff 基线清理 | 2026-12-06 已清理，已合入 `dev` 并推送 | tools.dofe.ai `dev`（未另开分支，随媒体生成功能的提交序列入库） | 2026-12-04 需求方决定：不在 HR 分支修，HR 功能全部合入后另开分支处理并提醒需求方；范围是 `uv run ruff check src tests` 的 29 个既有错误（行超长 16、import 不在文件顶部 7、import 排序 4、未用导入 2；分布在 viral_video 系列、`src/tools_dofe/cli.py`、`tests/mcp/test_mcp_observability.py`；6 项可 `ruff --fix`）；2026-12-06 由提交「chore: 清理全仓既有 ruff 告警（纯 lint，零行为变化）」完成：清除 lint 门禁 `ruff check src/ tests/ alembic` 在 `dev` 上的 40 条既有告警（E501 ×22、I001 ×5、F401 ×3、E402 ×7，含 alembic 0088、0089），11 个文件经 AST 比对确认零行为变化；2026-12-07 在 `dev` 复跑 `ruff check src tests alembic` 为 All checks passed |
 
 ## 5. 验收
 

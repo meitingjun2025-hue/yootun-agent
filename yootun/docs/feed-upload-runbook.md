@@ -89,9 +89,9 @@ curl -fSI "$base/win-x64/Yootun-Agent-<版本>-win-x64.exe" | head -4   # 200 + 
 | 步骤 | 日期 | 结果（版本号/异常/耗时） |
 |---|---|---|
 | 1.1 基线 tag 出包 | 2026-12-03 | 标签 `yootun-v0.2.3-alpha.3` 出包完成（run #50：Windows 19 分钟、macOS 48 分钟，包版本 `0.2.3-alpha.3`）；未上传：作品表封面返工，改由维护者在 Actions 页手动触发出包 |
-| 1.2 抬号 dispatch 出包 | 待执行 | |
-| 二、产物核对 | 待执行 | |
-| 三、上传 | 待执行 | |
-| 四、curl 验证 | 待执行 | |
-| 五、真机更新链 | 待执行 | |
-| 五、基线恢复 | 待执行 | |
+| 1.2 抬号 dispatch 出包 | 2026-12-07 | 未抬号：`main` 上手动 dispatch 两次（run #57、#58），包版本取 workspace 版本 `0.2.3-alpha.3.4`；Windows 约 18 分钟、macOS 26 至 30 分钟；上传的是 run #58 的产物（两份清单的 `releaseDate` 落在该次运行内） |
+| 二、产物核对 | 2026-12-07 | 部分核对：两份清单文件名为 `stable.yml`、`stable-mac.yml`；清单 `files[].url` 指向的 `Yootun-Agent-0.2.3-alpha.3.4-win-x64.exe` 与 `Yootun-Agent-0.2.3-alpha.3.4-mac-arm64.zip` 均可下载，大小与清单一致；`app-update.yml` 抽查未执行 |
+| 三、上传 | 2026-12-07 | 已上传 `0.2.3-alpha.3.4` 的两份清单与安装包（上传人与耗时未记录） |
+| 四、curl 验证 | 2026-12-07 | 通过：`win-x64/stable.yml` 与 `mac-arm64/stable-mac.yml` 均返回 200，`version` 为 `0.2.3-alpha.3.4`；exe 335,318,778 字节、zip 378,654,565 字节 |
+| 五、真机更新链 | 2026-12-07 | 真机在 `0.2.3-alpha.3.4` 上验收通过（各实施单 5.2）；是否经应用内「检查更新」完成安装未记录 |
+| 五、基线恢复 | — | 不适用：本次未抬号，feed 即 workspace 版本 |

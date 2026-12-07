@@ -31,7 +31,7 @@ P3 小红书工作台与 IM 接入合入 main 后的首轮真机验证反馈（W
 | tools.dofe.ai | — | 不改 | — | 三项 UI 修复纯客户端；作品趋势数据在服务端但本轮不改服务端行为 |
 | docker-helm.dofe.ai | — | 不改 | — | 无新路由 / 队列 / env |
 | yootun-agent | `yootun/plugins/dsh-xhs-workbench/src/client/*`（4 文件）+ `tests/client/*`（3 文件） | 三项 UI 修复与测试更新 | 是 | 2026-12-01 提交，随 `main` 推送（见第 4 节） |
-| yootun-agent | `apps/desktop/src/project-manager.ts` + `tests/project-manager.spec.ts` + `docs/inline-changes.md`（#15） | profile bundles 升级传导 | 是 | 官方目录改动，先登记后动工；review 通过后本地提交 |
+| yootun-agent | `apps/desktop/src/project-manager.ts` + `tests/project-manager.spec.ts` + `docs/inline-changes.md`（#15） | profile bundles 升级传导 | 是 | 官方目录改动，先登记后动工；review 通过后提交，随 `main` 推送（内联改动 #15 已落实） |
 
 ## 4. 状态回填
 
@@ -49,7 +49,7 @@ P3 小红书工作台与 IM 接入合入 main 后的首轮真机验证反馈（W
 - [x] `pnpm run lint` exit 0；`git diff --check` 干净
 - [x] desktop 测试 42 过（含新增升级同步三例：插入位置保序 / 幂等字节不变 / 损坏 manifest 不动）；`npx tsc -p apps/desktop/tsconfig.json --noEmit` 过
 - [x] web 实例浏览器实测：Hotboard 四子页顶层 tab 稳定 54px；Works 工具行渲染正确；封面填满单元格无空白
-- [x] review 子代理一轮验证通过（xhs 三项）；桌面传导 review 待回
+- [x] review 子代理一轮验证通过（xhs 三项）；桌面传导（内联改动 #15）另经 review 子代理一轮验证通过，无阻塞与应修项
 - [x] 真机复测：重装含本轮修复的安装包后确认消息渠道可选平台、三项 UI 修复生效（2026-12-07 通过，版本 `0.2.3-alpha.3.4`）
 
 ## 6. 第二轮（2026-12-02 真机反馈）

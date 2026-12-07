@@ -1,6 +1,6 @@
 # infra-yootun-测试类型门禁 实施单
 
-状态：开发完成（2026-11-28，自动验收通过），待合入 ｜ 创建：2026-11-28 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+状态：已合入 `main` 并推送（2026-11-28）；CI 门禁步骤已随打包工作流实跑通过 ｜ 创建：2026-11-28 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
 
 来源：2026-11-28 修复 Agent 面状态路由的注册（[managed-mcp-status-route.md](managed-mcp-status-route.md)）时发现：仓库级 typecheck 的两个聚合程序（`tsconfig.host.json`、`tsconfig.client.json`）不含 `yootun/` 下的测试文件，`yootun` 各包的 tsconfig 只含 `src`，`yootun` 的测试文件从未做过类型检查。方案于 2026-11-28 经用户确认：`yootun` 自建聚合类型检查，存量全部修复，代码在特性分支 `feat/yootun-test-type-gate` 上实施。同日用户追加要求：另立一份长期规范，约束之后的全部新增内容。实施期间用户再追加两项：新增测试文件按被测功能命名、不使用编号文件名；两处涉及 `src` 的判断经用户确认——小红书 `ChromeLaunch.context` 的类型收窄保留（纯类型改动），抖音 `ACTION_SCHEMAS` 不为取键联合而修改源码。
 
@@ -136,8 +136,8 @@ S2、S3、S4 以真实时钟量两段间隔（窗口分别是 850–1800ms、170
 |---|---|---|---|
 | 文档（本文） | 2026-11-28 | `main` | 草案；同日回填验收记录 |
 | 特性分支 | 2026-11-28 | `feat/yootun-test-type-gate` | 开发完成，自动验收通过（5.3）；存量修复与门禁本体分批提交 |
-| 合入 `main` | | | 待用户确认后合入并推送 |
-| 发版 | | | 待填 |
+| 合入 `main` | 2026-11-28 | `feat/yootun-test-type-gate` → `main` | 合并提交「yootun 测试类型门禁（存量 451 条类型修复、规范与命名约定）合入 main」，其后已推送 |
+| 发版 | 2026-12-07 | — | 版本 `0.2.3-alpha.3.4`，feed stable 通道（win-x64、mac-arm64 清单均为该版本）；本单不改界面与运行时行为 |
 
 ## 5. 验收
 
@@ -148,16 +148,16 @@ S2、S3、S4 以真实时钟量两段间隔（窗口分别是 850–1800ms、170
 - [x] `node --test yootun/scripts/self-test.mjs` 通过；
 - [x] 11 个包的 `test` 全部通过，用例数与修复前一致（对照表见 5.3）；
 - [x] 受影响包的 `build` 通过；仓库级 `pnpm run lint`、`pnpm run typecheck`、`git diff --check`；
-- [x] 流程改动的 YAML 可解析，步骤顺序在构建之后（CI 实跑待推送后首次构建）；规范在 `yootun/AGENTS.md` 与 `yootun/OVERVIEW.md` 的登记到位；
+- [x] 流程改动的 YAML 可解析，步骤顺序在构建之后（CI 实跑：2026-12-07 `main` 上两次打包运行的「Run yootun test type gate」步骤均随双平台 job 通过）；规范在 `yootun/AGENTS.md` 与 `yootun/OVERVIEW.md` 的登记到位；
 - [x] 每个代码阶段独立 review 通过，阻断 0 条（阶段 1 的最后一轮增量由主控探针复测）。
 
 ### 5.2 真机验收（用户执行）
 
-本单不改界面与运行时行为，没有真机验收项。发版后抽查三个工作台与会话正常即可。
+本单不改界面与运行时行为，没有真机验收项。发版后抽查三个工作台与会话正常即可。2026-12-07：随版本 `0.2.3-alpha.3.4` 的真机验收，三个工作台与会话正常。
 
 ### 5.3 本地联调记录
 
-2026-11-28 在特性分支 `feat/yootun-test-type-gate` 上完成，自动验收全部通过；合入 `main` 与推送待用户确认。
+2026-11-28 在特性分支 `feat/yootun-test-type-gate` 上完成，自动验收全部通过；同日合入 `main`，其后已推送。
 
 存量修复（类型错误为门禁报出的条数，修复前为建单时；用例数为修复前后一致的 node --test 与 vitest 条数）：
 
@@ -206,5 +206,5 @@ S2、S3、S4 以真实时钟量两段间隔（窗口分别是 850–1800ms、170
 - `@yootun/<包名>/client` 这类子路径导入在门禁程序里解析不了，会显式报错；当前没有测试这样导入。
 - 文本检查不追踪别名与工具类型拼法、经函数封装的转换，由 review 把关。
 - 存量测试文件名里的编号（`d2.test.ts` 等 9 个）保持原名，命名约定只约束新增文件。
-- 流程里的门禁步骤尚未在 CI 上实跑，推送后的首次构建验证。
+- 流程里的门禁步骤已在 CI 实跑通过（2026-12-07 `main` 上两次打包运行）。
 - 批次 B 的 review 提了 3 条可选建议未采纳：一处 import 拆成两行；`pngBytes` 在尺寸小于 12 时抛错，现有调用点都不小于 64；一处 `as readonly string[]` 与生产代码写法一致。
