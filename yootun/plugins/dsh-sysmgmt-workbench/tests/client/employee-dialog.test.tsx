@@ -12,6 +12,7 @@ import { KitLocaleProvider, createKitTranslate } from '@yootun/dsh-client-ui-kit
 import { en as kitEn } from '@yootun/dsh-client-ui-kit'
 import { EmployeeDialog } from '../../src/client/EmployeeDialog.tsx'
 import { en } from '../../src/client/locales.ts'
+import css from '../../src/client/workbench.module.css'
 import { initialWorkbenchUi, workbenchReducer, type WorkbenchUiState } from '../../src/client/workbench-ui.ts'
 
 vi.mock('../../src/client/api.ts', () => ({
@@ -228,5 +229,38 @@ describe('EmployeeDialog validation and mutation', () => {
     expect(hostAction).toHaveBeenCalledWith('employee.update', expect.objectContaining({
       employeeId: 'employee-1', expectedVersion: 9, displayName: 'Server Name',
     }))
+  })
+
+  it('restores and saves the server department path after full load', async () => {
+    hostAction.mockImplementation(async action => {
+      if (action === 'employee.update') return { employee: employeeRows[0] }
+      return {}
+    })
+    const ui = workbenchReducer(openedUi('edit'), { type: 'employeeDialog.reloaded', full: employeeFull })
+    const onSaved = vi.fn()
+    render(<DialogHarness ui={ui} onSaved={onSaved} />)
+    const departmentPath = screen.getByLabelText('Department path') as HTMLInputElement
+    expect(departmentPath.value).toBe('Company/People')
+    fireEvent.click(screen.getByRole('button', { name: en['action.save'] }))
+    await waitFor(() => { expect(onSaved).toHaveBeenCalledTimes(1) })
+    expect(hostAction).toHaveBeenCalledWith('employee.update', expect.objectContaining({
+      departmentPath: 'Company/People',
+    }))
+  })
+
+  it('scopes form label layout without breaking the official checkbox label', () => {
+    const ui = workbenchReducer(openedUi('edit'), { type: 'employeeDialog.reloaded', full: employeeFull })
+    render(<DialogHarness ui={ui} />)
+    const fieldInput = screen.getByLabelText('Department path')
+    expect(fieldInput.closest('label')?.className).toBe(css.fieldLabelBox)
+    const checkbox = screen.getByRole('checkbox', { name: en['field.llmKey.clear'] })
+    expect(checkbox.closest('label')?.className).not.toBe(css.fieldLabelBox)
+  })
+
+  it('expands the key input inside its flex row', () => {
+    const ui = workbenchReducer(openedUi('edit'), { type: 'employeeDialog.reloaded', full: employeeFull })
+    render(<DialogHarness ui={ui} />)
+    const keyInput = screen.getByLabelText('LLM key')
+    expect(keyInput.parentElement?.className).toContain(css.keyInputField)
   })
 })

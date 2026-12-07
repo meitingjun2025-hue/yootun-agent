@@ -16,6 +16,7 @@ import { DeleteRoleDialog } from './DeleteRoleDialog.tsx'
 import { EmployeesPage } from './EmployeesPage.tsx'
 import { RoleDialog } from './RoleDialog.tsx'
 import { RolesPage } from './RolesPage.tsx'
+import { syncedTimeText } from './format.ts'
 import { failureOf, fetchEmployees, fetchRoles } from './flows.ts'
 import type { Translate } from './locales.ts'
 import { initialWorkbenchUi, tabItems, workbenchReducer, type NoticeKind } from './workbench-ui.ts'
@@ -46,14 +47,6 @@ export interface WorkbenchPageProps {
 /** 由官方快照 active id 归一语言标签（未知值落 en）。 */
 function localeTagOf(active: string): 'zh' | 'en' {
   return active.startsWith('zh') ? 'zh' : 'en'
-}
-
-/** ISO 时间 → 当前语言的小时分钟（缺失 / 非法返回 em dash 数据占位）。 */
-function timeText(value: string | null, localeTag: 'zh' | 'en'): string {
-  if (value === null) return '—'
-  const ms = Date.parse(value)
-  if (!Number.isFinite(ms)) return '—'
-  return new Intl.DateTimeFormat(localeTag, { hour: '2-digit', minute: '2-digit' }).format(ms)
 }
 
 /** reducer 通知语义 → 页面文案（Toast 组件需要已完成翻译的字符串）。 */
@@ -145,7 +138,7 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
       : ui.syncedAt === null ? null : (
         <span className={css.headerStatus}>
           <StateDot state='done' />
-          {t('header.status.synced', { time: timeText(ui.syncedAt, localeTag) })}
+          {t('header.status.synced', { time: syncedTimeText(ui.syncedAt) })}
         </span>
       )
 

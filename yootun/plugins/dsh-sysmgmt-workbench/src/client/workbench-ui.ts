@@ -9,6 +9,9 @@
 import type { FlowFailure } from './flows.ts'
 import type { EmployeeFull, EmployeeRow, RoleRow } from './schema.ts'
 
+/** 员工表单预填源：列表行无部门路径，全文补上该可选字段。 */
+type EmployeeFormSource = EmployeeRow & { departmentPath?: string | null }
+
 /** 页面 tab 值。 */
 export type TabValue = 'employees' | 'roles'
 
@@ -148,15 +151,15 @@ export function initialWorkbenchUi(): WorkbenchUiState {
   }
 }
 
-/** 员工编辑弹窗展示字段预填（Key 等详情返回后回填）。 */
-function employeeFormOf(row: EmployeeRow): DialogForm {
+/** 员工编辑弹窗展示字段预填（Key / 部门路径等全文字段在 reloaded 后回填）。 */
+function employeeFormOf(source: EmployeeFormSource): DialogForm {
   return {
-    displayName: row.displayName ?? '',
-    account: row.account ?? '',
-    realName: row.realName ?? '',
-    department: row.department ?? '',
-    departmentPath: '',
-    roleId: row.roleId ?? '',
+    displayName: source.displayName ?? '',
+    account: source.account ?? '',
+    realName: source.realName ?? '',
+    department: source.department ?? '',
+    departmentPath: source.departmentPath ?? '',
+    roleId: source.roleId ?? '',
     llmKey: '',
     clearLlmKey: false,
     showKey: false,

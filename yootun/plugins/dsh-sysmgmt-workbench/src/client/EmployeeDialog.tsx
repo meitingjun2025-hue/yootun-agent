@@ -27,7 +27,7 @@ export interface EmployeeDialogProps {
 function Field(props: { label: string; hint?: string | undefined; children: ReactNode }): ReactNode {
   return (
     <div className={css.formField}>
-      <label>
+      <label className={css.fieldLabelBox}>
         <span className={css.formLabel}>{props.label}</span>
         {props.children}
       </label>
@@ -186,10 +186,11 @@ export function EmployeeDialog(props: EmployeeDialogProps): ReactNode {
           />
         </Field>
         <div className={css.formField}>
-          <label>
+          <label className={css.fieldLabelBox}>
             <span className={css.formLabel}>{t('field.llmKey')}</span>
             <div className={css.keyInput}>
               <Input
+                className={css.keyInputField ?? ''}
                 type={form.showKey ? 'text' : 'password'}
                 value={form.llmKey}
                 placeholder={t('field.llmKey.placeholder')}

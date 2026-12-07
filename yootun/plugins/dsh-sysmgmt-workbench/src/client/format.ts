@@ -55,3 +55,21 @@ export function maskFallback(key: string): string {
   if (key.length >= 8) return `${'•'.repeat(8)}${key.slice(-4)}`
   return '•'.repeat(8)
 }
+
+/**
+ * 同步时间展示：固定 Asia/Shanghai（UTC+8）的 `MM-DD HH:mm`，与 HR 工作台
+ * 状态行同口径；不依赖宿主时区。非法 / 缺失返回 em dash 数据占位。
+ * @param value - ISO 8601 时间或 null。
+ * @returns the display stamp.
+ */
+export function syncedTimeText(value: string | null): string {
+  if (value === null) return '—'
+  const ms = Date.parse(value)
+  if (!Number.isFinite(ms)) return '—'
+  const shifted = new Date(ms + 8 * 60 * 60 * 1000)
+  const month = String(shifted.getUTCMonth() + 1).padStart(2, '0')
+  const day = String(shifted.getUTCDate()).padStart(2, '0')
+  const hour = String(shifted.getUTCHours()).padStart(2, '0')
+  const minute = String(shifted.getUTCMinutes()).padStart(2, '0')
+  return `${month}-${day} ${hour}:${minute}`
+}
