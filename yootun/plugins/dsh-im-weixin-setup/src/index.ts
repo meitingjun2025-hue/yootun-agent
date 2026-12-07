@@ -1,18 +1,14 @@
 /**
  * `@yootun/dsh-im-weixin-setup` — 微信扫码接入插件（设计规格 7.5）：状态机、
  * 四条同源 setup 路由（独立路径前缀 `/api/desktop/yootun/im/weixin/setup*`）
- * 与落盘回调（客户名称、独立工作目录、接入点、绑定人）。所有平台请求经注入
+ * 与落盘回调（客户名称、接入点、绑定人）。所有平台请求经注入
  * 的 `http`（patch 行与其它 IM 行同口径取 im 隔离实例）发出；扫码成功经
- * `yootunImBots` 服务复用注册表的写序落盘（同主键再次扫码就地更新）。落盘回
- * 调的工作目录按主键摘要命名（目录名不含主键原文，摘要避免不同主键同名），
- * `mkdir` 失败或注册表提交失败都不落盘——状态机把它们收敛为各自的固定错误
- * 码。路由随 `webServer` 可用性注册，响应永不携带凭据。本插件是平台专属包
+ * `yootunImBots` 服务复用注册表的写序落盘（同主键再次扫码就地更新）。工作
+ * 目录由注册表按统一布局派生并创建；注册表提交失败不落盘——状态机把它收敛
+ * 为固定错误码。路由随 `webServer` 可用性注册，响应永不携带凭据。本插件是平台专属包
  * （与 `dsh-im-feishu-setup` 同类），不在平台中立扫描范围。
  * @module @yootun/dsh-im-weixin-setup
  */
-import { createHash } from 'node:crypto'
-import { mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type {} from '@deepseek-ai/cordis-plugin-http'
@@ -117,24 +113,12 @@ export function apply(ctx: Context, config: Config): void {
     if (credentials.botToken === '' || credentials.botId === '' || credentials.ownerUserId === '') {
       throw new CredentialsIncompleteError()
     }
-    // 目录名不含主键原文（主键形态未核实，设计规格 T14）：按摘要命名，避免不
-    // 同主键经字符替换后同名、共用目录。
-    const digest = createHash('sha256').update(credentials.botId, 'utf8').digest('hex').slice(0, 16)
-    const cwd = join(registry.workspaceDir(), `weixin_${digest}`)
-    try {
-      await mkdir(cwd, { recursive: true, mode: 0o700 })
-    } catch (error: unknown) {
-      ctx.logger.error('yootun-im-weixin-setup: creating the workspace directory of bot %s failed: %s',
-        credentials.botId, loggable(error))
-      throw error
-    }
     await registry.upsert({
       platform: 'weixin',
       principal: { key: 'botId', value: credentials.botId },
       secret: credentials.botToken,
       label: credentials.label,
       enabled: true,
-      composition: { cwd },
       endpoint: credentials.baseUrl,
       ownerId: credentials.ownerUserId,
     })

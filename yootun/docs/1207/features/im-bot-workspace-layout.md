@@ -231,6 +231,7 @@
 | 文档（本文） | 2026-12-07 | `main` | 已确认，随文档提交 `main` |
 | tools 合入 | — | — | 不涉及 |
 | docker-helm 部署测试环境 | — | — | 不涉及 |
+| A1–A3（工作目录后端）开发侧验收 | 2026-12-07 | `feat/1207-im-bot-workspace-layout` | 通过：5.1 中与 A1–A3 相关的命令全部执行通过（kit、bots、weixin-setup 的 test 与 build，bundle 组合，全量测试类型门禁，self-test，lint，export-jsdoc，no-unknown-casts，cordis-root，diff-check；官方目录对账为空）。单包类型门禁的既有局限见 5.1 说明 |
 | yootun-agent 合入 `main` | | | |
 | 发版 | | | |
 
@@ -262,7 +263,7 @@ pnpm --filter @yootun/dsh-im-weixin-setup test && pnpm --filter @yootun/dsh-im-w
 pnpm --filter @yootun/dsh-client-ui-im test && pnpm --filter @yootun/dsh-client-ui-im build
 pnpm --filter @yootun/dsh-bundle-yootun test
 node yootun/scripts/typecheck-tests.mjs --package dsh-im-kit
-node yootun/scripts/typecheck-tests.mjs --package dsh-im-bots
+node yootun/scripts/typecheck-tests.mjs --package dsh-im-bots --package dsh-im-adapter-wecom --package dsh-im-router
 node yootun/scripts/typecheck-tests.mjs --package dsh-im-weixin-setup
 node yootun/scripts/typecheck-tests.mjs --package dsh-client-ui-im
 node yootun/scripts/self-test.mjs
@@ -277,6 +278,8 @@ pnpm run verify-repository-references
 git diff --check
 git diff main --stat -- packages vendor apps docs scripts .github native benchmarks website python ':(exclude).github/workflows/yootun-*.yml'
 ```
+
+测试类型门禁对 `dsh-im-bots` 使用依赖补齐的命令：该包的 `tests/support/host.ts` 跨包导入 `dsh-im-adapter-wecom` 与 `dsh-im-router` 的测试支撑文件，单包清单不含它们，`--package dsh-im-bots` 单包命令在该包上报既有 TS6307（2026-12-07 核对：门禁脚本与 `host.ts` 本单均未改）。全量命令照常执行。
 
 最后一条对账命令的输出必须为空（本单零官方改动）。每个产生 `lib/` 的改动包在包目录内运行 `node ../../scripts/verify-plugin-runtime-bundle.mjs`。
 

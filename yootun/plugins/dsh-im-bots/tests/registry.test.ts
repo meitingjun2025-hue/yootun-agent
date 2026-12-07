@@ -149,14 +149,14 @@ test('compositionOf follows the DSH default model only for records without a mod
   })
   const dsh = { provider: 'dsh-provider', model: 'dsh-model' }
   // 无 model 覆写：provider/model 都跟随；其余默认字段照常。
-  assert.deepEqual(compositionOf(record(), defaults, dsh), { agentPreset: 'standard', provider: 'dsh-provider', model: 'dsh-model', cwd: '/w' })
+  assert.deepEqual(compositionOf(record(), defaults, dsh), { agentPreset: 'standard', provider: 'dsh-provider', model: 'dsh-model', cwd: '/w/p/bot-1' })
   // 仅 provider 覆写：provider 保留覆写，model 跟随。
   assert.deepEqual(compositionOf(record({ provider: 'own' }), defaults, dsh).model, 'dsh-model')
   assert.equal(compositionOf(record({ provider: 'own' }), defaults, dsh).provider, 'own')
   // 有 model 覆写：维持现状（provider 缺省用部署 Config，model 用覆写）。
-  assert.deepEqual(compositionOf(record({ model: 'own-model' }), defaults, dsh), { agentPreset: 'standard', provider: 'config-provider', model: 'own-model', cwd: '/w' })
+  assert.deepEqual(compositionOf(record({ model: 'own-model' }), defaults, dsh), { agentPreset: 'standard', provider: 'config-provider', model: 'own-model', cwd: '/w/p/bot-1' })
   // 服务缺席（defaultModel undefined）：全部回落部署 Config。
-  assert.deepEqual(compositionOf(record(), defaults), { agentPreset: 'standard', provider: 'config-provider', model: 'config-model', cwd: '/w' })
+  assert.deepEqual(compositionOf(record(), defaults), { agentPreset: 'standard', provider: 'config-provider', model: 'config-model', cwd: '/w/p/bot-1' })
 })
 
 test('the optional endpoint and ownerId fields parse with bounds and a violation corrupts the file', () => {

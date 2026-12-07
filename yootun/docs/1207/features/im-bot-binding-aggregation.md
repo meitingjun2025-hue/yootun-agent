@@ -360,7 +360,7 @@ pnpm --filter @yootun/dsh-workbench-mcp test && pnpm --filter @yootun/dsh-workbe
 pnpm --filter @yootun/dsh-im-bots test && pnpm --filter @yootun/dsh-im-bots build
 pnpm --filter @yootun/dsh-bundle-yootun test
 node yootun/scripts/typecheck-tests.mjs --package dsh-workbench-mcp
-node yootun/scripts/typecheck-tests.mjs --package dsh-im-bots
+node yootun/scripts/typecheck-tests.mjs --package dsh-im-bots --package dsh-im-adapter-wecom --package dsh-im-router
 node yootun/scripts/self-test.mjs
 pnpm install --frozen-lockfile
 pnpm run constraints
@@ -374,6 +374,8 @@ pnpm run verify-repository-references
 git diff --check
 git diff main --stat -- packages vendor apps docs scripts .github native benchmarks website python ':(exclude).github/workflows/yootun-*.yml'
 ```
+
+`dsh-im-bots` 的测试类型门禁使用依赖补齐的命令，原因见前置单 5.1 的说明。
 
 新增依赖后先运行 `pnpm install` 更新 lockfile 并随代码一并提交，再用上面的冻结模式校验一致性。最后一条对账命令的输出必须为空（本单零官方改动；lockfile 的变化来自新增依赖，属预期）。改动包在包目录内运行 `node ../../scripts/verify-plugin-runtime-bundle.mjs`。
 

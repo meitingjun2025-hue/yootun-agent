@@ -1,16 +1,14 @@
 /**
  * 落盘回调用例（node --test，工单 M3）：真实 `apply()` 挂载（假服务替身），
- * 经 start 路由驱动扫码链路到 `confirmed`，断言落盘回调的行为——工作目录按
- * 主键摘要命名（目录名不含主键原文）、`mkdir` 的 recursive 与 0700、upsert
- * 的入参（platform / principal / secret / label / enabled / composition.cwd /
- * endpoint / ownerId）、`local_token_list` 的组装（只取微信记录、解析失败跳
- * 过、去重、最多 10 个、只发默认接入点）、mkdir 或 upsert 失败时不落盘、同主
- * 键再次扫码就地更新。临时目录在失败路径上同样清理。
+ * 经 start 路由驱动扫码链路到 `confirmed`，断言落盘回调的行为——不拼接、创
+ * 建或覆写工作目录，upsert 的入参（platform / principal / secret / label /
+ * enabled / endpoint / ownerId）、`local_token_list` 的组装（只取微信记录、
+ * 解析失败跳过、去重、最多 10 个、只发默认接入点）、upsert 失败时不落盘、
+ * 同主键再次扫码就地更新。临时目录在失败路径上同样清理。
  * 运行：`pnpm --filter @yootun/dsh-im-weixin-setup test`。
  */
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
-import { statSync } from 'node:fs'
+import { readdirSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -237,19 +235,14 @@ async function runScan(harness: PersistHarness, label = '客户甲'): Promise<{ 
   }
 }
 
-test('a confirmed scan persists the binding: digest-named workspace directory, 0700, and the full upsert body', async () => {
+test('a confirmed scan persists the binding without composing or creating a workspace directory', async () => {
   const harness = await boot()
   try {
     const settled = await runScan(harness)
     assert.equal(settled.state, 'succeeded')
-    // 目录名 = weixin_ + sha256(botId) 前 16 位 hex；不含主键原文。
-    const digest = createHash('sha256').update('ilink_bot_wx_1', 'utf8').digest('hex').slice(0, 16)
-    const expectedCwd = join(harness.workspace, `weixin_${digest}`)
-    const stats = statSync(expectedCwd)
-    assert.ok(stats.isDirectory())
-    assert.equal(stats.mode & 0o777, 0o700, 'the per-bot directory is private')
-    assert.ok(!expectedCwd.includes('ilink_bot_wx_1'), 'the directory name never carries the principal')
-    // upsert 入参：主键、凭据、label、enabled、composition.cwd、endpoint、ownerId。
+    // 落盘回调不碰文件系统；目录由注册表在其自己的提交后时机创建。
+    assert.deepEqual(readdirSync(harness.workspace), [])
+    // upsert 入参：主键、凭据、label、enabled、endpoint、ownerId；无 cwd 覆写。
     const upsert = harness.registry.upserts[0]
     assert.ok(upsert !== undefined)
     assert.equal(upsert.platform, 'weixin')
@@ -257,7 +250,8 @@ test('a confirmed scan persists the binding: digest-named workspace directory, 0
     assert.equal(upsert.secret, 'bot-token-1')
     assert.equal(upsert.label, '客户甲')
     assert.equal(upsert.enabled, true)
-    assert.deepEqual(upsert.composition, { cwd: expectedCwd })
+    assert.equal(upsert.composition, undefined)
+    assert.ok(!('cwd' in upsert), 'the upsert request never carries composition.cwd')
     assert.equal(upsert.endpoint, 'https://ilinkai.weixin.qq.com/')
     assert.equal(upsert.ownerId, 'ilink_user_wx_1')
     // 凭据只随 upsert 的 secret 字段交给注册表服务（真实注册表写 credentials 的
@@ -317,17 +311,16 @@ test('a confirmed scan with baseurl lands the platform endpoint (trailing slash 
   }
 })
 
-test('a workspace-directory failure settles credentials_callback_failed and lands no record', async () => {
-  // workspaceDir 指向一个普通文件：mkdir(recursive) 在文件路径下失败。
+test('a workspace path that is not a directory stays untouched by the callback', async () => {
+  // workspaceDir 指向一个普通文件：旧实现会在其下 mkdir；现实现不访问它。
   const workspace = await mkdtemp(join(tmpdir(), 'yootun-weixin-persist-'))
   const blocker = join(workspace, 'not-a-dir')
   await writeFile(blocker, 'x', 'utf8')
   const harness = await boot({ workspaceDir: blocker })
   try {
     const settled = await runScan(harness)
-    assert.equal(settled.state, 'error')
-    assert.equal(settled.error?.code, 'credentials_callback_failed')
-    assert.equal(harness.registry.upserts.length, 0, 'a failed mkdir lands no record')
+    assert.equal(settled.state, 'succeeded')
+    assert.equal(harness.registry.upserts.length, 1, 'the callback reaches the registry without touching the workspace')
   } finally {
     await harness.close()
   }
@@ -345,7 +338,7 @@ test('a registry upsert failure settles credentials_callback_failed', async () =
   }
 })
 
-test('a second scan of the same principal updates in place: same cwd, fresh secret', async () => {
+test('a second scan of the same principal updates in place without a cwd override', async () => {
   const harness = await boot()
   try {
     const first = await runScan(harness)
@@ -354,10 +347,8 @@ test('a second scan of the same principal updates in place: same cwd, fresh secr
     const second = await runScan(harness, '客户乙')
     assert.equal(second.state, 'succeeded')
     assert.equal(harness.registry.upserts.length, 2)
-    const digest = createHash('sha256').update('ilink_bot_wx_1', 'utf8').digest('hex').slice(0, 16)
-    const expectedCwd = join(harness.workspace, `weixin_${digest}`)
-    assert.equal(harness.registry.upserts[0]?.composition?.cwd, expectedCwd)
-    assert.equal(harness.registry.upserts[1]?.composition?.cwd, expectedCwd, 'the cwd is idempotent per principal')
+    assert.equal(harness.registry.upserts[0]?.composition, undefined)
+    assert.equal(harness.registry.upserts[1]?.composition, undefined)
     assert.equal(harness.registry.upserts[1]?.label, '客户乙', 'the fresh label rides the second scan')
     assert.equal(harness.registry.upserts[1]?.principal.value, 'ilink_bot_wx_1')
   } finally {

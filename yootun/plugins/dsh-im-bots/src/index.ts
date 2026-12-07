@@ -11,7 +11,9 @@
  * @module @yootun/dsh-im-bots
  */
 import type { Context } from '@deepseek-ai/cordis'
+import { mkdir, rename, stat } from 'node:fs/promises'
 import { mkdirSync } from 'node:fs'
+import { dirname } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 // Type-only: pulls the `agentDefaultModel` service merge (ctx.get, optional read).
 import type {} from '@deepseek-ai/dsh-agent-default-model'
@@ -25,8 +27,9 @@ import type { ImBotState, ImStatusResponse } from '@yootun/dsh-im-kit'
 import type { ImRuleProvider, RouterRule } from '@yootun/dsh-im-router'
 import { catalog, catalogPlatforms } from './catalog.ts'
 import {
-  clearLatchedState, compositionOf, compositionOverridesOf, defaultWorkspaceDir, imHomeDir, latchState, mutateRegistry, newBotId,
-  principalOf, readRegistry, readRegistrySync, readState, secretRefOf, statePath,
+  botWorkspaceDir, clearLatchedState, compositionOf, compositionOverridesOf, defaultWorkspaceDir, imHomeDir,
+  isLegacyWorkspaceCwd, latchState, mutateRegistry, newBotId, principalOf, readRegistry, readRegistrySync, readState,
+  legacyWorkspaceDir, safeDirName, secretRefOf, statePath,
   type BotRecord, type CompositionDefaults, type LatchedState, type RegistryFile, type StateFile,
 } from './registry.ts'
 import {
@@ -57,9 +60,9 @@ export interface ImBotsRegistry {
   /** Remove one record: credential unset, registry commit, unmount. */
   remove(id: string): Promise<void>
   /**
-   * The deployment's effective default working directory of hosted sessions
-   * (`defaultCwd` or the IM workspace directory); the scan-to-bind callbacks
-   * join a new bot's per-bot directory onto it.
+   * The deployment's workspace root (`defaultCwd` or the IM workspace
+   * directory); per-bot defaults are derived below it and the scan-to-bind
+   * callback leaves directory creation to this registry.
    */
   workspaceDir(): string
   /**
@@ -89,7 +92,7 @@ export interface Config {
   defaultProvider: string
   /** Default model id of a hosted session composition. */
   defaultModel: string
-  /** Default working directory of hosted sessions; absent resolves per call to the IM workspace directory (created at load). */
+  /** Root below which per-bot working directories derive; absent resolves per call to the IM workspace directory (created at load). */
   defaultCwd?: string
   /** Global tools withdrawn from every hosted session (no answerer in a chat); empty leaves the preset's tools. */
   denyTools: string[]
@@ -99,7 +102,7 @@ export const Config = z.object({
   defaultAgentPreset: z.string().default('standard').description('托管会话组合的默认 agent preset（注册表覆写优先）。'),
   defaultProvider: z.string().default('yootun').description('托管会话组合的默认模型提供方（注册表覆写优先）。'),
   defaultModel: z.string().default('deepseek-v4-flash').description('托管会话组合的默认模型 id（注册表覆写优先）。'),
-  defaultCwd: z.string().description('托管会话的默认工作目录；缺省按调用解析为 $DSH_HOME/yootun/im/workspace（加载期自动创建）。配置了本字段的部署自负目录创建。'),
+  defaultCwd: z.string().description('机器人工作区根目录；缺省按调用解析为 $DSH_HOME/yootun/im/workspace（加载期自动创建）。每个机器人的默认目录在其下按平台与主键派生，配置了本字段的部署自负根目录创建。'),
   denyTools: z.array(z.string()).default(['ask_user_question']).description('托管会话不可见的全局工具：聊天里没有应答者的交互式工具（默认 ask_user_question）会让轮次卡住；空 = 保留 preset 的全部工具。'),
 }).description('IM 机器人注册表设置；绑定值在注册表文件里，这里只承载组合默认值。')
 
@@ -195,6 +198,25 @@ export function apply(ctx: Context, config: Config): void {
 
   /** The name of one unknown error value; credential-service error text may quote stored values, so only the name enters the log. */
   const errorNameOf = (error: unknown): string => error instanceof Error ? error.name : typeof error
+
+  /** One error's name and readable message for filesystem failures that must not stop peers. */
+  const loggableError = (error: unknown): string => `${errorNameOf(error)}: ${messageOf(error)}`
+
+  /**
+   * Create one bot's derived workspace directory. Explicit overrides and the
+   * deployment-provided root stay the owner's responsibility.
+   * @param record - the committed registry record.
+   */
+  const ensureWorkspaceDir = async (record: BotRecord): Promise<void> => {
+    if (record.composition?.cwd !== undefined) return
+    await mkdir(botWorkspaceDir(record, defaults), { recursive: true, mode: 0o700 })
+  }
+
+  /** Log one isolated workspace-directory failure with its bot, platform, path and error. */
+  const logWorkspaceDirFailure = (what: string, record: BotRecord, error: unknown): void => {
+    ctx.logger.error('yootun-im-bots: %s for bot %s (platform %s) at %s failed: %s',
+      what, record.id, record.platform, botWorkspaceDir(record, defaults), loggableError(error))
+  }
 
   /**
    * Run one credential-service step for one bot. Its failure is logged with the
@@ -346,6 +368,11 @@ export function apply(ctx: Context, config: Config): void {
       failRuntime(runtime, error)
       return
     }
+    try {
+      await ensureWorkspaceDir(runtime.record)
+    } catch (error: unknown) {
+      logWorkspaceDirFailure('creating the workspace directory before mounting', runtime.record, error)
+    }
     await mountRuntime(runtime, secret)
   }
 
@@ -440,6 +467,7 @@ export function apply(ctx: Context, config: Config): void {
         principal: principalOf(runtime.record),
         enabled: runtime.record.enabled,
         state: runtime.state,
+        defaultCwd: botWorkspaceDir(runtime.record, defaults),
         ...(runtime.reason !== undefined ? { reason: runtime.reason } : {}),
         ...(runtime.lastErrorAt !== undefined ? { lastErrorAt: runtime.lastErrorAt } : {}),
         ...(overrides !== undefined ? { composition: overrides } : {}),
@@ -459,6 +487,113 @@ export function apply(ctx: Context, config: Config): void {
     request.id !== undefined
       ? file.bots.find(record => record.id === request.id)
       : file.bots.find(record => record.platform === request.platform && principalOf(record) === request.principal.value)
+
+  /**
+   * Reject a safe directory-name collision before any credential or registry
+   * write. The record addressed by this request is excluded, so changing its
+   * own principal can never collide with itself.
+   * @param file - the registry read by the precheck.
+   * @param request - the validated request.
+   */
+  const rejectWorkspaceNameCollision = (file: RegistryFile, request: UpsertRequest): void => {
+    const name = safeDirName(request.principal.value)
+    const collides = file.bots.some(record => record.platform === request.platform
+      && record.id !== matchRecord(file, request)?.id
+      && safeDirName(principalOf(record)) === name)
+    if (collides) {
+      throw new InvalidRequestError(`platform ${request.platform} already has a bot whose workspace directory is ${JSON.stringify(name)}; set a custom working directory for one of the bots`)
+    }
+  }
+
+  /** One record whose legacy `cwd` override was removed and whose directory still needs moving. */
+  interface LegacyWorkspaceMigration {
+    /** The registry record id. */
+    id: string
+    /** The legacy per-bot directory. */
+    source: string
+    /** The derived directory the record now addresses. */
+    target: string
+  }
+
+  /** Whether one rejected filesystem lookup means the path is absent. */
+  const isEnoent = (error: unknown): boolean => (error as NodeJS.ErrnoException).code === 'ENOENT'
+
+  /**
+   * Migrate records that still carry their platform's exact legacy workspace
+   * override. Legacy detection and registry write-back stay inside `mutateRegistry` and
+   * the registry write chain; directory moves happen only after that commit.
+   * Every failure is isolated: startup and the other records continue.
+   */
+  const migrateLegacyWorkspaces = async (): Promise<void> => {
+    const migrations: LegacyWorkspaceMigration[] = []
+    try {
+      await enqueueWrite(async () => {
+        await mutateRegistry(dir, (draft) => {
+          for (const record of draft.bots) {
+            const legacyWorkspaceName = catalog[record.platform]?.legacyWorkspaceName
+            if (legacyWorkspaceName === undefined || !isLegacyWorkspaceCwd(record, defaults, legacyWorkspaceName)) continue
+            const source = legacyWorkspaceDir(record, defaults, legacyWorkspaceName)
+            const target = botWorkspaceDir(record, defaults)
+            if (record.composition !== undefined) delete record.composition.cwd
+            migrations.push({ id: record.id, source, target })
+          }
+        })
+        const latest = await readRegistry(dir)
+        const latestById = new Map(latest.bots.map(record => [record.id, record]))
+        for (const migration of migrations) {
+          const runtime = runtimes.get(migration.id)
+          const record = latestById.get(migration.id)
+          if (runtime === undefined || record === undefined) continue
+          runtime.record = record
+        }
+        if (migrations.length > 0) revision += 1
+      })
+    } catch (error: unknown) {
+      for (const migration of migrations) {
+        const record = runtimes.get(migration.id)?.record
+        if (record === undefined) continue
+        ctx.logger.error('yootun-im-bots: migrating the legacy workspace of bot %s (platform %s) from %s to %s failed: %s',
+          record.id, record.platform, migration.source, migration.target, loggableError(error))
+      }
+      return
+    }
+    for (const migration of migrations) {
+      const record = runtimes.get(migration.id)?.record
+      if (record === undefined) continue
+      try {
+        const sourceExists = await stat(migration.source).then(() => true, (error: unknown) => {
+          if (isEnoent(error)) return false
+          throw error
+        })
+        if (!sourceExists) continue
+        const targetExists = await stat(migration.target).then(() => true, (error: unknown) => {
+          if (isEnoent(error)) return false
+          throw error
+        })
+        if (targetExists) {
+          ctx.logger.warn('yootun-im-bots: the workspace target %s of bot %s (platform %s) already exists; the legacy directory %s stays untouched',
+            migration.target, record.id, record.platform, migration.source)
+          continue
+        }
+        await mkdir(dirname(migration.target), { recursive: true, mode: 0o700 })
+        await rename(migration.source, migration.target)
+      } catch (error: unknown) {
+        ctx.logger.error('yootun-im-bots: moving the legacy workspace of bot %s (platform %s) from %s to %s failed: %s',
+          record.id, record.platform, migration.source, migration.target, loggableError(error))
+      }
+    }
+  }
+
+  /** Create every derived workspace once after migration and before the first mounts. */
+  const createBootWorkspaceDirs = async (): Promise<void> => {
+    for (const runtime of runtimes.values()) {
+      try {
+        await ensureWorkspaceDir(runtime.record)
+      } catch (error: unknown) {
+        logWorkspaceDirFailure('creating the workspace directory at boot', runtime.record, error)
+      }
+    }
+  }
 
   /**
    * Apply one upsert. The precheck, the credential writes, the registry commit
@@ -486,6 +621,7 @@ export function apply(ctx: Context, config: Config): void {
         && record.id !== matched?.id)) {
         throw new InvalidRequestError(`platform ${request.platform} already binds principal ${JSON.stringify(request.principal.value)}`)
       }
+      rejectWorkspaceNameCollision(file, request)
       // 凭据先写（契约）：更新同引用并换 secret 时读出旧值备用，注册表写失败写回。
       let previous: string | undefined
       if (matched !== undefined && matched.secretRef === ref && request.secret !== undefined) {
@@ -568,6 +704,11 @@ export function apply(ctx: Context, config: Config): void {
         runtimes.set(record.id, runtime)
       } else {
         runtime.record = record
+      }
+      try {
+        await ensureWorkspaceDir(record)
+      } catch (error: unknown) {
+        logWorkspaceDirFailure('creating the workspace directory after upsert', record, error)
       }
       return runtime
     })
@@ -652,6 +793,8 @@ export function apply(ctx: Context, config: Config): void {
         runtime.lastErrorAt = latched.lastErrorAt
       }
     }
+    await migrateLegacyWorkspaces()
+    await createBootWorkspaceDirs()
     for (const runtime of [...runtimes.values()]) {
       if (!runtime.record.enabled) continue
       void reloadRuntime(runtime).catch((error: unknown) => {

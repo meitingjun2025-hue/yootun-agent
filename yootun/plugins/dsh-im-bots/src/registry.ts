@@ -129,6 +129,37 @@ export function principalOf(record: BotRecord): string {
   return record.appId ?? record.botId ?? record.id
 }
 
+/**
+ * Turn a bot principal into a deterministic directory name that is safe on
+ * Linux, macOS and Windows. Reserved names are escaped after normalization and
+ * truncation, and an input consisting only of separators or control characters
+ * falls back to a digest so the name never becomes empty.
+ * @param principal - the platform principal (`appId` / `botId`).
+ * @returns the non-empty directory name.
+ */
+export function safeDirName(principal: string): string {
+  let allReplaced = principal.length > 0
+  const replaced = [...principal]
+    .map((character) => {
+      const code = character.codePointAt(0)
+      const isControl = code === 0x7f || (code !== undefined && code <= 0x1f)
+      const isSeparator = '/\\:*?"<>|'.includes(character)
+      if (!isControl && !isSeparator) allReplaced = false
+      return isControl || isSeparator ? '_' : character
+    })
+    .join('')
+  let normalized = replaced
+  for (;;) {
+    const trimmed = normalized.replace(/^\s+/u, '').replace(/[\s.]+$/u, '')
+    if (trimmed === normalized) break
+    normalized = trimmed
+  }
+  const truncated = [...normalized].slice(0, 64).join('')
+  const base = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.exec(truncated) !== null ? `_${truncated}` : truncated
+  if (base !== '' && !allReplaced) return base
+  return `bot-${createHash('sha256').update(principal, 'utf8').digest('hex').slice(0, 12)}`
+}
+
 /** The composition keys a record may carry (unknown keys are dropped at the wire boundary). */
 const COMPOSITION_KEYS = ['agentPreset', 'provider', 'model', 'cwd'] as const
 
@@ -183,6 +214,69 @@ export function defaultWorkspaceDir(env: NodeJS.ProcessEnv = process.env): strin
 }
 
 /**
+ * One bot's derived default working directory: its platform directory below the
+ * workspace root, named after the safe principal. This function performs no
+ * filesystem I/O; callers own directory creation.
+ * @param record - the registry record.
+ * @param defaults - the composition defaults whose `cwd` is the workspace root.
+ * @param env - environment mapping (test injection); defaults to `process.env`.
+ * @returns the absolute directory.
+ */
+export function botWorkspaceDir(
+  record: BotRecord,
+  defaults: Pick<CompositionDefaults, 'cwd'>,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  return join(defaults.cwd ?? defaultWorkspaceDir(env), record.platform, safeDirName(principalOf(record)))
+}
+
+/**
+ * One bot's effective working directory: its explicit override wins, otherwise
+ * it uses the derived per-bot directory. This function performs no filesystem
+ * I/O.
+ * @param record - the registry record.
+ * @param defaults - the composition defaults whose `cwd` is the workspace root.
+ * @returns the absolute directory.
+ */
+export function effectiveCwd(record: BotRecord, defaults: Pick<CompositionDefaults, 'cwd'>): string {
+  return record.composition?.cwd ?? botWorkspaceDir(record, defaults)
+}
+
+/**
+ * The legacy path whose exact equality with `composition.cwd` identifies a
+ * migratable record. The caller supplies the platform catalog's legacy-name
+ * projection, keeping registry logic free of platform literals.
+ * @param record - the registry record.
+ * @param defaults - the composition defaults whose `cwd` is the workspace root.
+ * @param legacyWorkspaceName - the catalog's legacy final path segment builder.
+ * @returns the absolute legacy directory.
+ */
+export function legacyWorkspaceDir(
+  record: BotRecord,
+  defaults: Pick<CompositionDefaults, 'cwd'>,
+  legacyWorkspaceName: (principal: string) => string,
+): string {
+  return join(defaults.cwd ?? defaultWorkspaceDir(), legacyWorkspaceName(principalOf(record)))
+}
+
+/**
+ * Whether a record still points exactly at its platform's legacy workspace and
+ * therefore may be migrated. A manually edited `cwd`, an absent override or a
+ * platform without a legacy projection never migrates.
+ * @param record - the registry record.
+ * @param defaults - the composition defaults whose `cwd` is the workspace root.
+ * @param legacyWorkspaceName - the catalog's legacy final path segment builder.
+ * @returns whether the record's exact `cwd` equals the legacy path.
+ */
+export function isLegacyWorkspaceCwd(
+  record: BotRecord,
+  defaults: Pick<CompositionDefaults, 'cwd'>,
+  legacyWorkspaceName: (principal: string) => string,
+): boolean {
+  return record.composition?.cwd === legacyWorkspaceDir(record, defaults, legacyWorkspaceName)
+}
+
+/**
  * The deployable defaults of a hosted-session composition, filled from the
  * deployment's defaults (README 记载）。
  * @param defaults - the composition defaults the deployment configured.
@@ -199,12 +293,13 @@ export function defaultComposition(defaults: CompositionDefaults): BotCompositio
 }
 
 /**
- * One record's composition with the deployment defaults filled for absent
- * fields. When the record carries no `model` override and `defaultModel` is
- * given (the DSH default-model selection), `model` takes that selection and
- * `provider` follows it unless the record overrides `provider` itself; a
- * record that overrides `model` keeps the deployment provider default for its
- * absent `provider` (the previous reading).
+ * One record's composition with deployment defaults and the per-bot derived
+ * working directory filled for absent fields. An explicit record `cwd` wins.
+ * When the record carries no `model` override and `defaultModel` is given (the
+ * DSH default-model selection), `model` takes that selection and `provider`
+ * follows it unless the record overrides `provider` itself; a record that
+ * overrides `model` keeps the deployment provider default for its absent
+ * `provider` (the previous reading).
  * @param record - the registry record.
  * @param defaults - the composition defaults the deployment configured.
  * @param defaultModel - the DSH default-model selection; absent (service not
@@ -212,7 +307,7 @@ export function defaultComposition(defaults: CompositionDefaults): BotCompositio
  * @returns the full composition.
  */
 export function compositionOf(record: BotRecord, defaults: CompositionDefaults, defaultModel?: { provider: string; model: string }): BotComposition {
-  const composition = { ...defaultComposition(defaults), ...record.composition }
+  const composition = { ...defaultComposition(defaults), ...record.composition, cwd: effectiveCwd(record, defaults) }
   if (record.composition?.model !== undefined || defaultModel === undefined) return composition
   return {
     ...composition,
