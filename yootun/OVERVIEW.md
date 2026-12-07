@@ -13,7 +13,7 @@
 | `packages/dsh-client-ui-access/` | 激活前端包 `@yootun/dsh-client-ui-access`：key 激活页 + 门禁 | 批次 4 |
 | `packages/dsh-workbench-host-kit/` | Host 侧共享库 `@yootun/dsh-workbench-host-kit`：同源路由信任判定与 action 分发、任务登记表、profile 锁、状态文件原子写与按 root 写队列、系统 Chrome 探测与浏览器生命周期；三工作台与 managed-mcp / media-upload 消费 | 2026-11-27（workbench-host-kit 单） |
 | `packages/dsh-client-workbench-machines/` | 纯 client 数据流包 `@yootun/dsh-client-workbench-machines`：登录、单账号采集、批量采集、作品查询四个 machine 的状态与竞态守卫（无 React/DOM）；插件以 `flows.ts` 适配层接入各自 Host action 投影，页面经 `useSyncExternalStore` 订阅 | 2026-11-27（client-workbench-hooks 单） |
-| `packages/dsh-client-report/` | 纯 client 报表业务页包 `@yootun/dsh-client-report`：AI 报表页组件（列表/详情双态、详情轮询、重新生成幂等、HTML 导出）、读取器、组合趋势图、词典与样式；请求函数、错误文案与作品卡指标布局由插件注入，抖音消费、视频号待接入 | 2026-11-27（wx-report-client 单第 1 步） |
+| `packages/dsh-client-report/` | 纯 client 报表业务页包 `@yootun/dsh-client-report`：AI 报表页组件（列表/详情双态、详情轮询、重新生成幂等、HTML 导出）、读取器、组合趋势图、词典与样式；请求函数、错误文案与作品卡指标布局由插件注入，抖音、视频号、小红书三个工作台消费 | 2026-11-27（wx-report-client 单第 1 步） |
 | `packages/dsh-bundle-yootun/` | yootun 产品 bundle：自有插件 + 默认配置组层，插进 desktop profile | 批次 3 起逐批充实 |
 | `plugins/` | `@yootun/dsh-*` 插件：managed MCP、Workbench 私有连接器、媒体上传、视频号 / 小红书 / 抖音三个工作台（Host 半 + client 半） | 第三步 P1–P4 |
 | `scripts/` | 自有工具脚本（品牌环境生成、desktop-compat 契约测试、插件 runtime bundle 校验等） | 批次 3 起 |
@@ -37,12 +37,12 @@
 - [docs/plugin-ui-ux-standard.md](docs/plugin-ui-ux-standard.md) — 后续业务插件的统一 UI/UX 规范：官方底盘、yootun 复合组件、插件场景层与助手 Dock / 图表模式。
 - [docs/test-type-safety-standard.md](docs/test-type-safety-standard.md) — 测试类型安全规范：测试的唯一类型检查是分区门禁 `scripts/typecheck-tests.mjs`（官方 typecheck 不含 yootun 测试），测试底盘写法、压制写法的禁用限用与基线、出错处置流程；测试文件须被包 `test` 脚本执行。
 - [docs/1110/](docs/1110/00-overview.md) — 第一步迁移分册（历史记录，按日期冻结）。其中 08 册（MCP 桌面接入契约）与 09 册（工作台迁移计划）的现行条款以 cross-repo-sync.md 为准，冲突处已在分册内标注调整日期。
-- [docs/1124/](docs/1124/00-overview.md)、[docs/1125/](docs/1125/00-overview.md)、[docs/1126/](docs/1126/00-overview.md)、[docs/1127/](docs/1127/00-overview.md)、[docs/1128/](docs/1128/00-overview.md)、[docs/1130/](docs/1130/00-overview.md)、[docs/1201/](docs/1201/00-overview.md)、[docs/1203/](docs/1203/00-overview.md)、[docs/1204/](docs/1204/00-overview.md)、[docs/1205/](docs/1205/00-overview.md) — 按建单日期存放的实施单索引；每天建单各开一个 `docs/<MMDD>/` 目录（规则见 [cross-repo-sync.md](docs/cross-repo-sync.md) 第四节）。
+- [docs/1124/](docs/1124/00-overview.md)、[docs/1125/](docs/1125/00-overview.md)、[docs/1126/](docs/1126/00-overview.md)、[docs/1127/](docs/1127/00-overview.md)、[docs/1128/](docs/1128/00-overview.md)、[docs/1130/](docs/1130/00-overview.md)、[docs/1201/](docs/1201/00-overview.md)、[docs/1203/](docs/1203/00-overview.md)、[docs/1204/](docs/1204/00-overview.md)、[docs/1205/](docs/1205/00-overview.md)、[docs/1206/](docs/1206/00-overview.md)、[docs/1207/](docs/1207/00-overview.md) — 按建单日期存放的实施单索引；每天建单各开一个 `docs/<MMDD>/` 目录（规则见 [cross-repo-sync.md](docs/cross-repo-sync.md) 第四节）。
 
 ## 红线摘要（逐条标注出处，全文见总纲与分册）
 
 - 官方目录零改动，允许项以 [docs/inline-changes.md](docs/inline-changes.md) 登记簿为准（总纲第 3 节三层定制模型）；
 - `tools.dofe.ai` 是 MCP 契约与实现的唯一来源，`docker-helm.dofe.ai` 只做部署（路由 / nginx / compose），两仓的改动按 [docs/cross-repo-sync.md](docs/cross-repo-sync.md) 走实施单；`docker-helm.dofe.ai/plugins/dsh-yootun-*` 旧插件与 `dsh-desktop` 不再维护，只读参照（2026-11-24 定案，替代总纲第 4 节"迁移期只读"）；
 - 分区内禁止 README.md 命名（分区导航用 OVERVIEW.md）；文档禁止裸 commit hash（用版本号/日期标注）（00-overview 第二节，2026-11-13 定案）；
-- Workbench 面按域放行，yootun-agent 不持有工具名清单；Agent 面两张策略表之外的 `yootun_*` 工具 `ask`；工具数量不写进任何仓的代码、注释、测试或部署配置（cross-repo-sync 第二节）；
+- Workbench 面按域放行，yootun-agent 不持有工具名清单；Agent 面三张策略表之外的 `yootun_*` 工具 `ask`；工具数量不写进任何仓的代码、注释、测试或部署配置（cross-repo-sync 第二节）；
 - yootun 分区测试不进官方 vitest scope，各包自带可自跑的 `node --test` 脚本（00-overview 第七节实施流程约定）。
