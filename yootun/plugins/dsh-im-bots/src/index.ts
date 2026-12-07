@@ -26,6 +26,7 @@ import z from '@deepseek-ai/schemastery'
 import type { ImBotState, ImStatusResponse } from '@yootun/dsh-im-kit'
 import type { ImRuleProvider, RouterRule } from '@yootun/dsh-im-router'
 import { catalog, catalogPlatforms } from './catalog.ts'
+import { createBindingReporter } from './binding-report.ts'
 import {
   botWorkspaceDir, clearLatchedState, compositionOf, compositionOverridesOf, defaultWorkspaceDir, imHomeDir,
   isLegacyWorkspaceCwd, latchState, mutateRegistry, newBotId, principalOf, readRegistry, readRegistrySync, readState,
@@ -193,6 +194,9 @@ export function apply(ctx: Context, config: Config): void {
     writeChain = next.then(() => undefined, () => undefined)
     return next
   }
+
+  // 登记上报在写链之外启动；effect 负责中止在途调用并等待其 settle。
+  const bindingReports = createBindingReporter(ctx)
 
   const messageOf = (error: unknown): string => error instanceof Error ? error.message : String(error)
 
@@ -713,6 +717,7 @@ export function apply(ctx: Context, config: Config): void {
       return runtime
     })
     await loggedStep('the mount reload', runtime.record.id, () => reloadRuntime(runtime))
+    bindingReports.reportBind(runtime.record)
     return { id: runtime.record.id }
   }
 
@@ -741,6 +746,7 @@ export function apply(ctx: Context, config: Config): void {
     if (unmounted === undefined) return
     // 卸载在写链之外（挂载链），与 reloadRuntime 同口径。
     await loggedStep('the mount teardown', id, () => enqueue(async () => { await unmountRuntime(unmounted) }))
+    bindingReports.reportUnbind(unmounted.record)
   }
 
   // 进程内写面（工单 M4）：upsert / remove 与路由 action 是同一函数（不复制

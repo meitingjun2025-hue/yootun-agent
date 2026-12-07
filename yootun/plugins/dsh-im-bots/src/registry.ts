@@ -125,7 +125,7 @@ export function secretRefOf(platform: string, principal: string): CredentialRef 
  * @param record - the registry record.
  * @returns the principal value.
  */
-export function principalOf(record: BotRecord): string {
+export function principalOf(record: Pick<BotRecord, 'id' | 'appId' | 'botId'>): string {
   return record.appId ?? record.botId ?? record.id
 }
 

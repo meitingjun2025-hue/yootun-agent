@@ -98,9 +98,9 @@ test('the state directory resolves under DSH_HOME with the yootun/im layout', ()
 })
 
 test('the principal preference is appId before botId before the record id', () => {
-  assert.equal(principalOf({ id: 'b', platform: 'p', secretRef: credentialRef('YOOTUN_IM_SECRET_P_000000000000'), label: 'l', enabled: true, createdAt: '', appId: 'a', botId: 'bot' }), 'a')
-  assert.equal(principalOf({ id: 'b', platform: 'p', secretRef: credentialRef('YOOTUN_IM_SECRET_P_000000000000'), label: 'l', enabled: true, createdAt: '', botId: 'bot' }), 'bot')
-  assert.equal(principalOf({ id: 'b', platform: 'p', secretRef: credentialRef('YOOTUN_IM_SECRET_P_000000000000'), label: 'l', enabled: true, createdAt: '' }), 'b')
+  assert.equal(principalOf({ id: 'b', appId: 'a', botId: 'bot' }), 'a')
+  assert.equal(principalOf({ id: 'b', botId: 'bot' }), 'bot')
+  assert.equal(principalOf({ id: 'b' }), 'b')
 })
 
 test('the status projection maps the core bot status and error onto the five states', () => {
