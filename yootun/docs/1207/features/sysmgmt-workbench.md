@@ -172,7 +172,7 @@ PluginPageShell(label=t('panel'), header=<PluginHeader …/>)      ← kit 壳�
 └─ DataState(state) > div[role=tabpanel]  → ui.tab === 'employees' ? <EmployeesPage/> : <RolesPage/>
 ```
 
-与 `dsh-douyin-workbench/src/client/WorkbenchPage.tsx`、`dsh-xhs-workbench/src/client/WorkbenchPage.tsx` 的差异只有三处：页签 2 项、无二级 `SegmentedControl`、无 `AccountSidebar`。头部状态行沿用 `<span className={css.headerStatus}><StateDot state='done'/>已同步 · {time}</span>`（加载中 `ongoing`、失败 `error`）。
+与 `dsh-douyin-workbench/src/client/WorkbenchPage.tsx`、`dsh-xhs-workbench/src/client/WorkbenchPage.tsx` 的差异只有三处：页签 2 项、无二级 `SegmentedControl`、无 `AccountSidebar`。头部状态行沿用 `<span className={css.headerStatus}><StateDot state='done'/>已同步 · {time}</span>`（加载中 `ongoing`、失败 `error`）；`time` 为固定 Asia/Shanghai 的 `MM-DD HH:mm`（`format.ts` 的 `syncedTimeText`，与 HR 工作台 `formatStamp` 同口径，不依赖宿主时区）。
 
 ### 3.3 员工信息 tab 规格表
 
@@ -2978,6 +2978,8 @@ function KeyCell({ row, t }: { row: EmployeeRow; t: Translate }): ReactNode {
 .selectTrigger { width: 100%; justify-content: space-between; }
 .warnBlock { margin: 0; padding: 6px 10px; border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-state-warn-tertiary); color: var(--dsw-alias-state-warn-label); font-size: 12px; line-height: 18px; }
 .checkboxGroup { display: flex; flex-wrap: wrap; gap: 10px 16px; }
+.fieldLabelBox { display: grid; gap: 6px; min-width: 0; }   /* 只作用于插件自有的字段 label；不得写成 `.formField > label`，否则会覆盖官方 Checkbox 根 label 的 inline-flex */
+.keyInputField { flex: 1 1 auto; min-width: 0; }               /* 官方 Input 的 className 落在根 span，使其在 .keyInput 行内伸展 */
 ```
 
 `<td>` 一律保持 `table-cell`：块级 / flex 类（`.keyCell` 是 inline-flex）只落在 td 内层或本身为 inline 级，`td.accountMono` 规则照抄 HR（[hr-comptime-ledger 实施单](../1203/features/hr-comptime-ledger.md) §1.5 第十九批教训）。
@@ -3062,7 +3064,9 @@ ctx.effect(() => ctx.yootunWorkbenchAccess.whileAllowed(WORKBENCH_ID, () => {
 }), 'yootun-hr-workbench: main + panellist')
 ```
 
-`package.json`：`dependencies` 加 `"@yootun/dsh-workbench-access": "workspace:*"`，`devDependencies` 同步（与既有 `@yootun/dsh-workbench-mcp` 的登记方式一致）。四个包各加一条快照测试（`tests/client/gating.test.tsx` 或并入既有 `workbench-page.test.tsx`）：用假 `yootunWorkbenchAccess`（`whileAllowed` 直接调 `register` 并返回其 disposer）挂载，断言 `ctx.slots.entriesOfSlot('main')` / `('sidebar.panellist')` 的 key / id 集合与改动前相同；假服务把 `isAllowed` 变 false 并触发订阅时，两个注册都被撤回。
+`package.json`：`dependencies` 加 `"@yootun/dsh-workbench-access": "workspace:*"`，`devDependencies` 同步（与既有 `@yootun/dsh-workbench-mcp` 的登记方式一致）。四个包各加一条门禁测试 `tests/client/workbench-gating.test.tsx`：用真实 `new Context()`（`@deepseek-ai/cordis`）+ `ctx.provide('slots' | 'locale' | 'yootunWorkbenchAccess', 替身)` 驱动 `apply`（替身用结构化类型声明，测试里不出现断言压制），断言 `main` 与 `sidebar.panellist` 各恰 1 条注册且 `key` / `id` / `order` / `locale` / `label()` 与改动前相同；假服务变 `restricted` 且不含本工作台并通知订阅时两条注册都被撤回，恢复后重新注册；gating disposer 调用后注册清空且 access 订阅被退订；`WORKBENCH_ID` 与 `PANEL_ID` 去掉 `-workbench` 后缀一致。
+
+W8 实施修订（as-built）：① 两个注册连同清理函数抽成局部函数 `registerPanels`，`ctx.effect(() => ctx.yootunWorkbenchAccess.whileAllowed(WORKBENCH_ID, registerPanels), '<id>: main + panellist')`——**严格访问**，不加「服务缺席则直接注册」的兜底（`inject` 保证 `apply` 只在服务就绪后被调用，该分支生产不可达，只会掩盖接线错误）；② 类型仍走包根 `import type {} from '@yootun/dsh-workbench-access'`（§9.7 修订同因）；③ 「既有测试零改动」放宽为：三个直造 ctx 调用 `apply` 的既有测试（xhs `xhs-page.test.tsx`、wx `wx-data.test.tsx`、douyin `douyin-client.test.tsx`）各补一个放行的 `yootunWorkbenchAccess` 替身（`whileAllowed: (_id, register) => register()`），断言零改动；④ HR 插件 3 个触点外新增测试：Host `audit.list：entityType=role 放行并透传 Workbench 工具`、client `fetchAudit 保留 role 实体，词典键与 zh / en 文案在位`，`locales.test.ts` 的审计键清单补 `audit.entity.role`。
 
 ### 10.3 `yootun/packages/dsh-bundle-yootun/cordis.patch.yml`（insert 块内）
 
@@ -3085,6 +3089,8 @@ ctx.effect(() => ctx.yootunWorkbenchAccess.whileAllowed(WORKBENCH_ID, () => {
 - [ ] 既有测试零改动通过。
 - [ ] 新增快照测试通过。
 - [ ] 手动：`pnpm dsh web` 启动后侧栏入口与改动前一致（本期 access 恒 unrestricted）。
+
+W8 验收记录（2026-12-08，开发侧）：四包 test / build 通过（wx 126、xhs 180、douyin 181、hr 103 用例；sysmgmt 12 + 61），bundle 契约 26 通过，`typecheck-tests` 与 `lint` 通过，五包 `lib/client.js` 均不含 `dsh-workbench-access` 字样（类型导入被擦除）。bundle `im-composition.test.ts` 的 feishu setup 用例在一次运行中出现过一次竞态（`saving` vs `succeeded`），原样重跑通过，不在本次改动面。最后一项手动检查留给 §12.2 真机验收。
 
 ## 11. 影响面（三仓逐文件；"不改"也列出）
 
@@ -3169,6 +3175,37 @@ Phase 2 验收（另列，随 Key 解析实现）：§2.1 四态各一条；D7 �
 
 §12.1 两条命令列全绿 + §12.2 用户逐条通过 + 实施单第 4 节状态回填完整（含分支名与日期）。
 
+### 12.4 开发侧验收记录（W9，2026-12-08；每阶段由开发子智能体自测、主智能体按 §12.1 复跑验收）
+
+tools（`feat/hr-admin`）：
+
+- 全仓 `uv run pytest -q`：6117 passed、17 skipped（W4 终态）。主智能体复跑 `tests/yootun tests/hr_comp_time tests/platform tests/mcp`：1275 passed。
+- `tests/yootun/test_workbench_hr_admin.py`：22 passed；`tests/hr_comp_time/test_hr_admin_employees.py` + `test_hr_admin_roles.py`（服务层）：含 `constraint_violation_code` 的 psycopg / SQLite / 未知约束用例。
+- `uv run python scripts/export_service_catalog_snapshot.py --scope yootun --check`：snapshot ok；legacy 快照零改动（SHA-256 锁未触发）。
+- `ruff check`（mcp / services/hr / 导出脚本 / 本次测试）全绿；新增文件 `ruff format --check` 干净。说明：§12.1 的 `ruff format --check src tests` 全仓在基线上即不干净（`entities.py`、`ledger.py` 等既有文件带历史格式差异），本次只保证新增文件干净、既有文件不整文件重排。
+- 真实 HTTP 冒烟：本机 `uv run uvicorn tools_dofe.main:app` 起服务后 `POST /mcp/yootun-workbench` `tools/list` → 200，Workbench 面 146 个工具，8 个管理工具在列，inputSchema 顶层均为 `object`；`workbench_hr_employee_create` required = `account / displayName / idempotencyKey / confirm`，`workbench_hr_role_update` 无 `code` 属性；Agent 面无 `yootun_hr_*`。
+- 未执行：对 `.env` 指向的本机开发库跑 `alembic upgrade head`（写操作，留给部署 / 用户决定；§12.1 第 1 条的往返在迁移测试的一次性临时库中覆盖，单头 `20261207_0100`）。
+
+yootun-agent（`feat/sysmgmt-workbench`）：
+
+| 检查 | 结果 |
+|---|---|
+| `@yootun/dsh-workbench-access` test / build | 13 passed；runtime bundle 校验通过（W5） |
+| `@yootun/dsh-workbench-mcp` test | 40 passed（W5，白名单 +2 caller） |
+| `@yootun/dsh-sysmgmt-workbench` test / build | host 12 + client 62 passed；样式安装元数据与 runtime bundle 校验通过 |
+| 四个既有工作台 test / build | wx 126、xhs 180、douyin 181、hr 103 passed；四包 build 通过 |
+| `@yootun/dsh-bundle-yootun` test / build | 26 passed；build 通过 |
+| `node yootun/scripts/typecheck-tests.mjs` | 通过（231 个文件，类型错误 0；无游离 / 未接线测试） |
+| `pnpm run lint` | 通过 |
+| `pnpm run hygiene` | 28 passed、1 failed：`vendor rescope`（`rescope-vendor:check`）——基线既有：`apps/web/tests/input-plugin-extensions.e2e.ts` 与 `docs/upgrade-guide/v0.2.3-alpha.2/apply-patch-default-on/guide{,.zh}.md` 带 pre-rescope 名，均为本次未触碰的官方文件；其余含「no new unknown casts」「client packages」「plugin entry exports」等门全部通过 |
+| `node --test yootun/scripts/self-test.mjs` | 26 passed |
+| 五包 `lib/client.js` | 均不含 `dsh-workbench-access` 字样（类型导入被擦除，无跨插件运行时导入） |
+| `pnpm run test:docs` | 21 passed（文档门禁） |
+
+视觉验收（仓库外渲染 harness，不入库）：用真实的 `WorkbenchPage` 等组件源码 + 真实主题 / kit / 官方原子件 CSS（官方原子件走测试受控桶），以 Vite `resolveId` 把 `src/client/api.ts` 替换为内存假数据，无头 Chrome 截图 14 张（浅 / 深色 × 员工列表 / 编辑员工 / 角色列表 / 编辑角色，另含删除角色、新建角色、1024×768、768×1024、英文两页）。结果：控制台 error 与 pageerror 均为 0，各视口页面级横向溢出为 0；程序化几何核对通过——页头「已同步 · 12-07 14:32」、编辑弹窗部门路径回填、字段 label 在控件上方且控件满宽（332px）、「清除 Key」勾选框与文字同行、Key 输入框行满宽且眼睛按钮在最右、删除保护态文案与禁用、新建角色空表单保存禁用。该轮验收发现并修复 5 处问题（§17「W7 视觉返修」两行）。harness 的局限：不包含宿主壳（侧栏、Cordis 装配、真实路由与激活门禁），保存后的 Toast 与列表刷新只在 jsdom 测试覆盖；浅色模式下 kit 卡片与页面同为白色（`design-platform.css` 浅色把 `bg-base` / `bg-layer-2` 都映射为 `neutral-bluish-00`，HR 等兄弟工作台同样如此），设计稿中的卡片描边来自原型样式。
+
+环境既有问题（非本次引入，供参考）：`tests/hr_comp_time/test_migration_0097_hr_comp_time.py` 的 teardown 在本机偶发 `InsufficientPrivilege`（`dofe` 角色无 `pg_signal_backend`，`DROP DATABASE … WITH (FORCE)` 遇他角色后端时；本机 6 次全量运行出现 1 次，单跑 3 次均通过），0100 的 fixture 已带重试；bundle `im-composition.test.ts` 的 feishu setup 用例出现过一次竞态（原样重跑通过）；Node v25.9.0 与 `engines`（`^24.22.3 || >=26.13.1`）不一致只产生 warning。
+
 ## 13. 已知限制与 Phase 2 清单
 
 本期接受：可见性控制是 UI 层（§14）；桩恒 unrestricted；Key 明文落库；解析只在启动与管理员写后触发；管理员可去掉自己角色的 `sysmgmt`（警示 + 种子 admin 兜底）；`employee.list` 不分页（百人以内）；审计 `role` 行在 HR 审计弹窗查看。
@@ -3198,7 +3235,7 @@ demo 的样式来源是仓库 CSS 源文件的原样内联：`packages/client/ui
 | 文档（本文） | 2026-12-07 | `main` | 已确认并提交（W0 完成） |
 | tools 合入 `yootun` | | `feat/hr-admin` | 分支基于 `yootun` @ 2026-12-07；W1–W4 已验收提交（迁移 0100、服务层、8 个 Workbench 工具、registry / 策略 / 目录 / 契约文档 / 计数锁）；不合入、不推送，等维护者通知 |
 | docker-helm 部署测试环境 | | — | 无改动；随 tools 常规部署 |
-| yootun-agent 合入 `main` | | `feat/sysmgmt-workbench` | 分支从 `main` 切出；W5–W7 已验收提交，W8 进行中；不合入、不推送，等维护者通知 |
+| yootun-agent 合入 `main` | | `feat/sysmgmt-workbench` | 分支从 `main` 切出；W5–W8 已验收提交（可见性基础设施、sysmgmt Host / client 半、四个既有工作台接入）；不合入、不推送，等维护者通知 |
 | 发版 | | | |
 
 ## 17. 实施记录（每阶段验收通过后回填；分支栏写特性分支，提交主题用中文 Conventional Commits）
@@ -3212,3 +3249,7 @@ demo 的样式来源是仓库 CSS 源文件的原样内联：`packages/client/ui
 | W6 | 2026-12-07 | yootun-agent `feat/sysmgmt-workbench` | `feat(yootun): 新增 dsh-sysmgmt-workbench Host 半（路由 / 8 action / 错误收敛）（W6）` | 5 个源文件与 §9.2–§9.6 逐字一致；包以 Host-only 中间形态落地（§9.1 实施修订）；§9.13「超 5 项拒绝」对 5 值封闭枚举不可构造，改记为去重收敛 |
 | W3+W4 | 2026-12-08 | tools `feat/hr-admin` | `feat(hr): 新增 HR 员工与角色管理 8 个 Workbench 工具并同步 registry / 策略 / 目录 / 计数锁（W3+W4）` | 两单合并交付（server 模块级断言要求工具与 registry 同步）；修订见 §5.1、§6.3（写回执不含 Key、同键收据守卫、`idempotency_receipt_exists`、路径 B 哨兵统一、入参边界、`versioned`）、§6.4、§6.7（补 `tests/mcp/` 计数锁）、§6.8；验收返修两轮；本机真实 HTTP `tools/list` 冒烟：Workbench 面 146 个、8 个管理工具在列、inputSchema 均 `object`；全仓 6117 passed |
 | W7 | 2026-12-08 | yootun-agent `feat/sysmgmt-workbench` | `feat(yootun): 新增 dsh-sysmgmt-workbench client 半并接入 bundle（W7）` | client 半 + 双半形态 + bundle 接入；验收返修两轮（编辑员工 `roleId` 恒为 null、KeyCell 竞态与 loading、弹窗目标 / 版本固化、全文失败落点、并发重载整体重置、台账载荷键 = 实际请求体）；偏差见 §3.3、§3.8、§9.7、§9.8 实施修订 |
+| W7 视觉返修 | 2026-12-08 | yootun-agent `feat/sysmgmt-workbench` | `fix(yootun): 系统管理工作台视觉验收返修（部门路径回填 / 表单布局 / 同步时间格式）` | 用仓库外渲染 harness（真实组件 + 真实主题 / kit / 原子件 CSS + 模拟 Host API，无头 Chrome）对照设计稿：修复编辑弹窗部门路径丢失（保存会清空库值）、`.formField > label` 破坏官方 Checkbox 布局、Key 输入框不伸展、页头同步时间改为固定 UTC+8 的 `MM-DD HH:mm`；12 张截图控制台 0 错误、页面级横向溢出 0。与设计稿的有意差异：Key 默认密文（§9.8）、角色复选框顺序按 `WORKBENCH_IDS`（§3.7）、角色表不分页（§3.6） |
+| W8 | 2026-12-08 | yootun-agent `feat/sysmgmt-workbench` | `feat(yootun): 四个既有工作台接入可见性并扩展 HR 审计枚举（W8）` | 四个工作台严格接入 `whileAllowed`（不加服务缺席兜底，见 §10.2 实施修订）；三个既有测试只补放行替身；HR 审计枚举 3 触点 + 2 测试 |
+| W7 视觉返修 2 | 2026-12-08 | yootun-agent `feat/sysmgmt-workbench` | `fix(yootun): 角色弹窗字段 label 改用 fieldLabelBox 恢复纵排满宽布局` | 上一条收窄 `.formField > label` 时漏改 `RoleDialog`，harness 第三轮复核发现并修复 |
+| W9 | 2026-12-08 | 三仓 | （文档提交） | 开发侧验收记录见 §12.4；tools 真实 HTTP `tools/list` 冒烟通过；视觉 harness 14 张截图通过；`pnpm run hygiene` 的 `vendor rescope` 为基线既有失败；§12.2 真机 13 步留给用户；两条特性分支未推送、未合入 |
