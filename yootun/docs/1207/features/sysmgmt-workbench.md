@@ -548,7 +548,7 @@ class HrEmployee(Base):
 | `access.py` | `resolve_my_workbenches`（本期桩；Phase 2 填充） |
 | `integrity.py` | `constraint_violation_code`：按被违反的 DB 约束名把 `IntegrityError` 分类为路径 B 哨兵码（psycopg 走 `diag.constraint_name`，SQLite 走消息里的约束名 / 列路径）；无法识别返回 `None` |
 
-错误约定与 HR 调休一致：进入幂等机制前的预检抛 `BusinessError(message, error_code=…)`（路径 A，不烧键）；`execute` 内的并发 / 唯一冲突抛 `ValueError("<CODE>")` 哨兵（路径 B，零副作用、列入 `retriable_rejections`），由 `execute_idempotent_mutation` 翻译；`IntegrityError` 只在能按约束名归类时转哨兵（`uq_hr_employee_account` → `EMPLOYEE_ACCOUNT_CONFLICT`、`uq_hr_employee_llm_key` → `LLM_KEY_CONFLICT`、`fk_hr_employee_role_id` → `ROLE_NOT_FOUND`、`uq_hr_role_code` → `ROLE_CODE_CONFLICT`），其余原样上抛，不猜测。
+错误约定与 HR 调休一致（W3 修订后的完整口径）：**路径 A 预检函数**（`precheck_account_and_key` / `_require_role` / `get_employee_full`）抛 `BusinessError(message, error_code=…)`，在进入幂等机制前调用，不创建收据、不烧键；**在 `execute` 内运行的写函数**（`create_employee` / `update_employee` / `create_role` / `update_role` / `delete_role`）对可预期拒绝只抛 `ValueError("<CODE>")` 哨兵（路径 B，零副作用、列入 `retriable_rejections`），由 `execute_idempotent_mutation` 删除收据后经 `with_db` 的 `_VALUE_ERROR_ENVELOPE` 翻译——在 `execute` 内抛 `BusinessError` 会走通用异常分支把收据置 `indeterminate`（同键重试得到 `IDEMPOTENCY_OUTCOME_UNKNOWN`），所以写函数内部把预检函数的 `BusinessError` 转成同码 `ValueError`；唯一例外是 `update_employee` 的「员工不存在」仍抛 `BusinessError`（员工行不删除，execute 内不可达，留给直接调用方）。`IntegrityError` 只在能按约束名归类时转哨兵（`uq_hr_employee_account` → `EMPLOYEE_ACCOUNT_CONFLICT`、`uq_hr_employee_llm_key` → `LLM_KEY_CONFLICT`、`fk_hr_employee_role_id` → `ROLE_NOT_FOUND`、`uq_hr_role_code` → `ROLE_CODE_CONFLICT`），其余原样上抛，不猜测。
 
 ### 5.2 `employees.py`
 
@@ -692,7 +692,10 @@ def create_employee(
 
     唯一冲突由 DB 索引兜底后转 ``ValueError`` 哨兵（路径 B）。不提交事务。
     """
-    _require_role(db, payload.role_id)
+    try:
+        _require_role(db, payload.role_id)
+    except BusinessError as error:
+        raise ValueError(error.error_code) from error
     now = datetime.now(UTC)
     row = HrEmployee(
         employee_id=str(uuid4()),
@@ -753,18 +756,24 @@ def update_employee(
         raise BusinessError("员工不存在。", error_code="EMPLOYEE_NOT_FOUND")
     if row.version != expected_version:
         raise ValueError("CONCURRENT_MODIFICATION")
-    _require_role(db, payload.role_id)
+    try:
+        _require_role(db, payload.role_id)
+    except BusinessError as error:
+        raise ValueError(error.error_code) from error
     new_key = (
         None
         if payload.clear_llm_key
         else (normalize_llm_key(payload.llm_key) if payload.llm_key is not None else row.llm_key)
     )
-    precheck_account_and_key(
-        db,
-        account=None,
-        llm_key=new_key if new_key != row.llm_key else None,
-        exclude_employee_id=employee_id,
-    )
+    try:
+        precheck_account_and_key(
+            db,
+            account=None,
+            llm_key=new_key if new_key != row.llm_key else None,
+            exclude_employee_id=employee_id,
+        )
+    except BusinessError as error:
+        raise ValueError(error.error_code) from error
     before: dict[str, object] = {}
     after: dict[str, object] = {}
     for name, old, new in (
@@ -808,7 +817,7 @@ def update_employee(
     return row
 ```
 
-W2 实施修订（已按实现回填上方全文）：① `create_employee` 在构造行前调用 `_require_role`（路径 A，与 `update_employee` 对称）；② `IntegrityError` 按 `integrity.constraint_violation_code` 归类（原伪码 `payload.account is not None` 恒真，会把并发 Key 冲突误报为账号冲突），无法归类原样上抛；③ `precheck_account_and_key` 的预检覆盖串行场景，DB 唯一索引只兜底并发。
+实施修订（上方全文为 as-built）：① `create_employee` 在构造行前调用 `_require_role`（与 `update_employee` 对称）；② `IntegrityError` 按 `integrity.constraint_violation_code` 归类（原伪码 `payload.account is not None` 恒真，会把并发 Key 冲突误报为账号冲突），无法归类原样上抛；③ W3 起两个写函数把 `_require_role` / `precheck_account_and_key` 的 `BusinessError` 转为同码 `ValueError`（见 §5.1），串行场景由工具层路径 A 预检拦截，函数内预检只兜并发。
 
 ### 5.3 `roles.py`
 
@@ -829,7 +838,6 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from tools_dofe.exceptions import BusinessError
 from tools_dofe.models.entities import HrEmployee, HrRole
 from tools_dofe.services.hr.admin.integrity import ROLE_CODE_UNIQUE, constraint_violation_code
 from tools_dofe.services.hr.comp_time.audit import write_audit
@@ -882,7 +890,7 @@ def create_role(db: Session, payload: RoleWrite, *, code: str, actor_id: str) ->
     """新增角色（调用方事务内）；DB 唯一索引兜底转 ``ValueError`` 哨兵。"""
     exists = db.execute(select(HrRole.role_id).where(HrRole.code == code)).scalar_one_or_none()
     if exists is not None:
-        raise BusinessError("角色代码已存在。", error_code="ROLE_CODE_CONFLICT")
+        raise ValueError("ROLE_CODE_CONFLICT")
     row = HrRole(
         role_id=str(uuid4()),
         code=code,
@@ -928,7 +936,7 @@ def update_role(
         select(HrRole).where(HrRole.role_id == role_id).with_for_update()
     ).scalar_one_or_none()
     if row is None:
-        raise BusinessError("角色不存在。", error_code="ROLE_NOT_FOUND")
+        raise ValueError("ROLE_NOT_FOUND")
     if row.version != expected_version:
         raise ValueError("CONCURRENT_MODIFICATION")
     workbenches = dedupe_workbenches(payload.workbenches)
@@ -964,7 +972,7 @@ def delete_role(db: Session, *, role_id: str, expected_version: int, actor_id: s
         select(HrRole).where(HrRole.role_id == role_id).with_for_update()
     ).scalar_one_or_none()
     if row is None:
-        raise BusinessError("角色不存在。", error_code="ROLE_NOT_FOUND")
+        raise ValueError("ROLE_NOT_FOUND")
     if row.version != expected_version:
         raise ValueError("CONCURRENT_MODIFICATION")
     in_use = employee_count(db, role_id)
@@ -987,7 +995,7 @@ def delete_role(db: Session, *, role_id: str, expected_version: int, actor_id: s
 
 `role.deleted` 的 `after` 必填（审计表 NOT NULL），写 `{"deleted": true}`；`entity_id` 用删除前的 `role_id`。
 
-W2 实施修订（已按实现回填上方全文）：`list_roles` 返回 `list[tuple[HrRole, int]]`（§6.2.1），不设 `role_view`；`delete_role` 的员工计数复用新增的 `employee_count(db, role_id)`（`role_update` 回执同用）；`create_role` 的 `IntegrityError` 同样按约束名归类（`uq_hr_role_code` → `ROLE_CODE_CONFLICT`），其余原样上抛。
+实施修订（上方全文为 as-built）：`list_roles` 返回 `list[tuple[HrRole, int]]`（§6.2.1），不设 `role_view`；`delete_role` 的员工计数复用新增的 `employee_count(db, role_id)`（`role_update` 回执同用）；`create_role` 的 `IntegrityError` 同样按约束名归类（`uq_hr_role_code` → `ROLE_CODE_CONFLICT`），其余原样上抛；W3 起 `create_role` 的 code 冲突、`update_role` / `delete_role` 的角色不存在改为 `ValueError` 哨兵（见 §5.1）。
 
 ### 5.4 `access.py`（本期桩 + Phase 2 填充位置）
 
@@ -1083,16 +1091,15 @@ EmployeeBalance(
 ### 6.1 `schemas.py` 新增（文件末尾追加；复用既有 `CamelModel` / `HrIdempotencyKey`）
 
 ```python
-# --------------------------------------------------------------------------- #
-# HR 域管理（sysmgmt-workbench 实施单 §6.1）：员工管理 3、角色 4、可见性解析 1。
-# 仅 Workbench 面；所有模型 extra="forbid"（CamelModel 基类已设）。
-# --------------------------------------------------------------------------- #
-
 HrWorkbenchId = Literal["wx", "xhs", "douyin", "hr", "sysmgmt"]
 HrRoleCode = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{1,63}$")]
-HrLlmKey = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512)]
+HrLlmKey = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512)
+]
 HrExpectedVersion = Annotated[int, Field(ge=0)]
-HrShortText = Annotated[str, Field(min_length=1, max_length=128)]
+HrShortText = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)
+]
 HrOptionalText128 = Annotated[str, Field(max_length=128)]
 HrOptionalText256 = Annotated[str, Field(max_length=256)]
 
@@ -1106,7 +1113,9 @@ class HrEmployeeGetInput(CamelModel):
 class HrEmployeeCreateInput(CamelModel):
     """``workbench_hr_employee_create``：手工建档。"""
 
-    account: Annotated[str, Field(min_length=1, max_length=128)]
+    account: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)
+    ]
     display_name: HrShortText
     real_name: HrOptionalText128 | None = None
     department: HrOptionalText128 | None = None
@@ -1118,8 +1127,11 @@ class HrEmployeeCreateInput(CamelModel):
 
 
 class HrEmployeeUpdateInput(CamelModel):
-    """``workbench_hr_employee_update``：展示字段全量替换；``role_id`` None 取消分配；
-    ``llm_key`` 省略不改、``clear_llm_key`` 显式清除（二者互斥由 server 校验）。"""
+    """``workbench_hr_employee_update``：展示字段全量替换，管理 Key 更新语义。
+
+    ``role_id`` 为 None 取消分配；``llm_key`` 省略不改、``clear_llm_key`` 显式
+    清除。二者互斥由 server 校验。
+    """
 
     employee_id: Annotated[str, Field(min_length=1, max_length=64)]
     expected_version: HrExpectedVersion
@@ -1177,13 +1189,18 @@ class HrAccessMyWorkbenchesInput(CamelModel):
 ### 6.2 `service.py` 新增投影（文件末尾追加；复用 `_datetime_text`）
 
 ```python
-def _role_ref(role) -> dict[str, str] | None:
-    return None if role is None else {"roleId": role.role_id, "code": role.code, "name": role.name}
+def _role_ref(role: HrRole | None) -> dict[str, str] | None:
+    """员工全文与写回执共用的角色引用投影。"""
+    if role is None:
+        return None
+    return {"roleId": role.role_id, "code": role.code, "name": role.name}
 
 
-def project_employee_full(employee, role) -> dict[str, object]:
-    """``employee_get`` / ``employee_create`` / ``employee_update`` 出参：全字段 + Key 全文。"""
-    from tools_dofe.services.hr.admin.employees import mask_llm_key
+def project_employee_full(
+    employee: HrEmployee,
+    role: HrRole | None,
+) -> dict[str, object]:
+    """``employee_get`` 出参：全字段 + LLM Key 全文（唯一全文读取工具）。"""
     return {
         "employeeId": employee.employee_id,
         "account": employee.account,
@@ -1202,22 +1219,45 @@ def project_employee_full(employee, role) -> dict[str, object]:
     }
 
 
-def project_role(row, *, employee_count: int) -> dict[str, object]:
-    """``role_list`` / ``role_create`` / ``role_update`` 出参（时间格式化在此，服务层给 datetime）。"""
-    from tools_dofe.services.hr.admin.roles import role_view
-    view = role_view(row, employee_count=employee_count)
-    return {**view, "createdAt": _datetime_text(row.created_at), "updatedAt": _datetime_text(row.updated_at)}
+def project_employee_written(
+    employee: HrEmployee,
+    role: HrRole | None,
+) -> dict[str, object]:
+    """写工具出参（同时是幂等收据）：去掉 ``llmKey``，只留掩码与配置态。"""
+    view = project_employee_full(employee, role)
+    view.pop("llmKey")
+    return view
 
 
-def project_roles_list(rows) -> dict[str, object]:
-    return {"items": [project_role(row, employee_count=row["employeeCount"]) for row in rows]}  # 见 6.2.1
+def project_role(row: HrRole, *, employee_count: int) -> dict[str, object]:
+    """角色出参：服务层实体 + 员工数，时刻统一转 Asia/Shanghai 文本。"""
+    return {
+        "roleId": row.role_id,
+        "code": row.code,
+        "name": row.name,
+        "workbenches": list(row.workbenches),
+        "description": row.description,
+        "employeeCount": employee_count,
+        "version": row.version,
+        "createdAt": _datetime_text(row.created_at),
+        "updatedAt": _datetime_text(row.updated_at),
+    }
 
 
-def project_access(resolution) -> dict[str, object]:
-    """``access_my_workbenches`` 出参：服务端决定模式；客户端只执行（§2.1）。"""
+def project_roles_list(pairs: list[tuple[HrRole, int]]) -> dict[str, object]:
+    """角色列表出参：服务层 ``(角色, 员工数)`` 对直投。"""
+    return {
+        "items": [project_role(row, employee_count=count) for row, count in pairs]
+    }
+
+
+def project_access(resolution: AccessResolution) -> dict[str, object]:
+    """可见性解析出参：服务端决定模式，客户端只执行。"""
     return {
         "mode": resolution.mode,
-        "workbenches": list(resolution.workbenches) if resolution.workbenches is not None else None,
+        "workbenches": list(resolution.workbenches)
+        if resolution.workbenches is not None
+        else None,
         "reason": resolution.reason,
         "employee": resolution.employee,
         "role": resolution.role,
@@ -1234,10 +1274,10 @@ def project_access(resolution) -> dict[str, object]:
 
 ```python
 # ---------------------------------------------------------------------------
-# HR 域管理（sysmgmt-workbench 实施单 §6.3）：员工 3 / 角色 4 / 可见性 1，仅 Workbench 面。
-# 幂等键模板（浏览器生成 attemptUuid、Host 校验后透传、服务端再校验）：
-#   employee-create:{attempt} / employee:{employeeId}:{attempt}
-#   role-create:{attempt} / role:{roleId}:{attempt}
+# HR 域管理（sysmgmt-workbench 实施单 §6.3）：员工 3 / 角色 4 / 可见性 1，
+# 仅 Workbench 面。幂等键模板：employee-create:{attempt} /
+# employee:{employeeId}:{attempt} / role-create:{attempt} /
+# role:{roleId}:{attempt}。
 # ---------------------------------------------------------------------------
 
 _HR_ADMIN_EMPLOYEE_CREATE_KEY = "hr:admin:employee-create:{attemptUuid}"
@@ -1247,24 +1287,44 @@ _HR_ADMIN_ROLE_KEY = "hr:admin:role:{roleId}:{attemptUuid}"
 _HR_ADMIN_ATTEMPT = re.compile(r"^[0-9a-f]{32}$")
 
 
-def _require_hr_admin_create_key(key: str | None, *, prefix: str, template: str) -> str:
+def _hr_admin_receipt_exists(db: Session, operation: str, key: str) -> bool:
+    """判断 HR 管理写工具的同键收据是否已存在（任意状态）。"""
+    return idempotency_receipt_exists(db, operation=operation, idempotency_key=key)
+
+
+def _require_hr_admin_create_key(
+    key: str | None,
+    *,
+    prefix: str,
+    template: str,
+) -> str:
+    """校验新建类幂等键；attempt 由 Host 每次提交新生成、网络重试复用。"""
     key = (key or "").strip()
-    attempt = key[len(prefix):] if key.startswith(prefix) else ""
+    attempt = key[len(prefix) :] if key.startswith(prefix) else ""
     if _HR_ADMIN_ATTEMPT.match(attempt) is None:
         raise _invalid_hr_key(f"幂等键必须符合模板 {template}。")
     return key
 
 
-def _require_hr_admin_target_key(key: str | None, *, prefix: str, target_id: str, template: str) -> str:
+def _require_hr_admin_target_key(
+    key: str | None,
+    *,
+    prefix: str,
+    target_id: str,
+    template: str,
+) -> str:
+    """校验目标绑定幂等键，防止同一 attempt 被误用于另一个员工或角色。"""
     key = (key or "").strip()
     expected = f"{prefix}{target_id}:"
-    attempt = key[len(expected):] if key.startswith(expected) else ""
+    attempt = key[len(expected) :] if key.startswith(expected) else ""
     if _HR_ADMIN_ATTEMPT.match(attempt) is None:
-        raise _invalid_hr_key(f"幂等键必须符合模板 {template}，且目标标识与入参一致。")
+        raise _invalid_hr_key(
+            f"幂等键必须符合模板 {template}，且目标标识与入参一致。"
+        )
     return key
 
 
-def _hr_role_of(db: Session, employee) -> HrRole | None:
+def _hr_role_of(db: Session, employee: HrEmployee) -> HrRole | None:
     return None if employee.role_id is None else db.get(HrRole, employee.role_id)
 
 
@@ -1273,183 +1333,445 @@ def workbench_hr_employee_get(employeeId: str) -> dict[str, object]:
     payload = HrEmployeeGetInput.model_validate({"employeeId": employeeId})
 
     def _op(db: Session) -> dict[str, object]:
-        employee = hr_admin_employees.get_employee_full(db, employee_id=payload.employee_id)
+        employee = hr_admin_employees.get_employee_full(
+            db, employee_id=payload.employee_id
+        )
         return project_employee_full(employee, _hr_role_of(db, employee))
 
-    return with_db(_op, domain=YOOTUN_WORKBENCH_DOMAIN, tool="workbench_hr_employee_get")
+    return with_db(
+        _op,
+        domain=YOOTUN_WORKBENCH_DOMAIN,
+        tool="workbench_hr_employee_get",
+    )
 
 
 def workbench_hr_employee_create(
-    account: str, displayName: str, idempotencyKey: str, confirm: bool,
-    realName: str | None = None, department: str | None = None, departmentPath: str | None = None,
-    roleId: str | None = None, llmKey: str | None = None,
+    account: str,
+    displayName: str,
+    idempotencyKey: HrIdempotencyKey,
+    confirm: bool,
+    realName: str | None = None,
+    department: str | None = None,
+    departmentPath: str | None = None,
+    roleId: str | None = None,
+    llmKey: str | None = None,
 ) -> dict[str, object]:
-    """手工建档（写；confirm + 幂等键必填）。账号 / Key 冲突与角色不存在在进入幂等前预检。"""
-    if confirm is not True:
-        raise ValueError("CONFIRMATION_REQUIRED")
-    key = _require_hr_admin_create_key(idempotencyKey, prefix="hr:admin:employee-create:", template=_HR_ADMIN_EMPLOYEE_CREATE_KEY)
-    payload = HrEmployeeCreateInput.model_validate({
-        "account": account, "displayName": displayName, "realName": realName, "department": department,
-        "departmentPath": departmentPath, "roleId": roleId, "llmKey": llmKey, "idempotencyKey": key, "confirm": True,
-    })
-    write = hr_admin_employees.EmployeeCreate(
-        account=payload.account, display_name=payload.display_name, real_name=payload.real_name,
-        department=payload.department, department_path=payload.department_path, role_id=payload.role_id,
-        llm_key=hr_admin_employees.normalize_llm_key(payload.llm_key),
-    )
-
+    """手工建档（写；confirm + 幂等键必填）。路径 A 冲突不进入幂等机制。"""
     def _op(db: Session) -> dict[str, object]:
-        hr_admin_employees._require_role(db, write.role_id)
-        hr_admin_employees.precheck_account_and_key(db, account=hr_admin_employees.normalize_account(write.account), llm_key=write.llm_key)
+        if confirm is not True:
+            raise ValueError("CONFIRMATION_REQUIRED")
+        key = _require_hr_admin_create_key(
+            idempotencyKey,
+            prefix="hr:admin:employee-create:",
+            template=_HR_ADMIN_EMPLOYEE_CREATE_KEY,
+        )
+        payload = HrEmployeeCreateInput.model_validate(
+            {
+                "account": account,
+                "displayName": displayName,
+                "realName": realName,
+                "department": department,
+                "departmentPath": departmentPath,
+                "roleId": roleId,
+                "llmKey": llmKey,
+                "idempotencyKey": key,
+                "confirm": True,
+            }
+        )
+        write = hr_admin_employees.EmployeeCreate(
+            account=payload.account,
+            display_name=payload.display_name,
+            real_name=payload.real_name,
+            department=payload.department,
+            department_path=payload.department_path,
+            role_id=payload.role_id,
+            llm_key=hr_admin_employees.normalize_llm_key(payload.llm_key),
+        )
+        receipt_exists = _hr_admin_receipt_exists(
+            db,
+            _op_name("workbench_hr_employee_create"),
+            payload.idempotency_key,
+        )
+        # 已有同键收据时跳过会被成功结果推翻的路径 A 预检，交幂等层判定。
+        if not receipt_exists:
+            hr_admin_employees._require_role(db, write.role_id)
+            hr_admin_employees.precheck_account_and_key(
+                db,
+                account=hr_admin_employees.normalize_account(write.account),
+                llm_key=write.llm_key,
+            )
 
         def _execute() -> dict[str, object]:
-            row = hr_admin_employees.create_employee(db, write, actor_id=current_actor_id())
-            return with_replay(project_employee_full(row, _hr_role_of(db, row)), replay=False)
+            row = hr_admin_employees.create_employee(
+                db, write, actor_id=current_actor_id()
+            )
+            view = project_employee_written(row, _hr_role_of(db, row))
+            return with_replay(view, replay=False)
 
         return execute_idempotent_mutation(
-            db, operation=_op_name("workbench_hr_employee_create"), idempotency_key=payload.idempotency_key,
-            request=payload.model_dump(by_alias=True), execute=_execute, replay_transform=_mark_replay,
-            retriable_rejections=frozenset({"EMPLOYEE_ACCOUNT_CONFLICT", "LLM_KEY_CONFLICT"}),
+            db,
+            operation=_op_name("workbench_hr_employee_create"),
+            idempotency_key=payload.idempotency_key,
+            request=payload.model_dump(by_alias=True),
+            execute=_execute,
+            replay_transform=_mark_replay,
+            retriable_rejections=frozenset(
+                {
+                    "EMPLOYEE_ACCOUNT_CONFLICT",
+                    "LLM_KEY_CONFLICT",
+                    "ROLE_NOT_FOUND",
+                }
+            ),
         )
 
-    return with_db(_op, domain=YOOTUN_WORKBENCH_DOMAIN, tool="workbench_hr_employee_create")
+    return with_db(
+        _op,
+        domain=YOOTUN_WORKBENCH_DOMAIN,
+        tool="workbench_hr_employee_create",
+    )
 
 
 def workbench_hr_employee_update(
-    employeeId: str, expectedVersion: int, displayName: str, realName: str | None, department: str | None,
-    departmentPath: str | None, roleId: str | None, idempotencyKey: str, confirm: bool,
-    llmKey: str | None = None, clearLlmKey: bool = False,
+    employeeId: str,
+    expectedVersion: int,
+    displayName: str,
+    realName: str | None,
+    department: str | None,
+    departmentPath: str | None,
+    roleId: str | None,
+    idempotencyKey: HrIdempotencyKey,
+    confirm: bool,
+    llmKey: str | None = None,
+    clearLlmKey: bool = False,
 ) -> dict[str, object]:
-    """管理页更新（写；乐观锁 expectedVersion）。llmKey 与 clearLlmKey 互斥。"""
-    if confirm is not True:
-        raise ValueError("CONFIRMATION_REQUIRED")
-    if llmKey is not None and clearLlmKey:
-        raise BusinessError("llmKey 与 clearLlmKey 不能同时给出。", error_code="VALIDATION_ERROR")
-    key = _require_hr_admin_target_key(idempotencyKey, prefix="hr:admin:employee:", target_id=employeeId, template=_HR_ADMIN_EMPLOYEE_KEY)
-    payload = HrEmployeeUpdateInput.model_validate({
-        "employeeId": employeeId, "expectedVersion": expectedVersion, "displayName": displayName, "realName": realName,
-        "department": department, "departmentPath": departmentPath, "roleId": roleId, "llmKey": llmKey,
-        "clearLlmKey": clearLlmKey, "idempotencyKey": key, "confirm": True,
-    })
-    write = hr_admin_employees.EmployeeUpdate(
-        display_name=payload.display_name, real_name=payload.real_name, department=payload.department,
-        department_path=payload.department_path, role_id=payload.role_id,
-        llm_key=hr_admin_employees.normalize_llm_key(payload.llm_key), clear_llm_key=payload.clear_llm_key,
-    )
-
+    """管理页更新（写；乐观锁）。``llmKey`` 与 ``clearLlmKey`` 互斥。"""
     def _op(db: Session) -> dict[str, object]:
-        existing = hr_admin_employees.get_employee_full(db, employee_id=payload.employee_id)  # 路径 A：不存在不烧键
-        hr_admin_employees._require_role(db, write.role_id)
+        if confirm is not True:
+            raise ValueError("CONFIRMATION_REQUIRED")
+        if llmKey is not None and clearLlmKey:
+            raise BusinessError(
+                "llmKey 与 clearLlmKey 不能同时给出。", error_code="VALIDATION_ERROR"
+            )
+        key = _require_hr_admin_target_key(
+            idempotencyKey,
+            prefix="hr:admin:employee:",
+            target_id=employeeId,
+            template=_HR_ADMIN_EMPLOYEE_KEY,
+        )
+        payload = HrEmployeeUpdateInput.model_validate(
+            {
+                "employeeId": employeeId,
+                "expectedVersion": expectedVersion,
+                "displayName": displayName,
+                "realName": realName,
+                "department": department,
+                "departmentPath": departmentPath,
+                "roleId": roleId,
+                "llmKey": llmKey,
+                "clearLlmKey": clearLlmKey,
+                "idempotencyKey": key,
+                "confirm": True,
+            }
+        )
+        write = hr_admin_employees.EmployeeUpdate(
+            display_name=payload.display_name,
+            real_name=payload.real_name,
+            department=payload.department,
+            department_path=payload.department_path,
+            role_id=payload.role_id,
+            llm_key=hr_admin_employees.normalize_llm_key(payload.llm_key),
+            clear_llm_key=payload.clear_llm_key,
+        )
+        receipt_exists = _hr_admin_receipt_exists(
+            db,
+            _op_name("workbench_hr_employee_update"),
+            payload.idempotency_key,
+        )
+        # 路径 A：员工 / 角色不存在 / 串行 Key 冲突不创建幂等收据、不烧键。
+        if not receipt_exists:
+            current = hr_admin_employees.get_employee_full(
+                db, employee_id=payload.employee_id
+            )
+            hr_admin_employees._require_role(db, write.role_id)
+            if (
+                not write.clear_llm_key
+                and write.llm_key is not None
+                and write.llm_key != current.llm_key
+            ):
+                hr_admin_employees.precheck_account_and_key(
+                    db,
+                    account=None,
+                    llm_key=write.llm_key,
+                    exclude_employee_id=payload.employee_id,
+                )
 
         def _execute() -> dict[str, object]:
             row = hr_admin_employees.update_employee(
-                db, employee_id=payload.employee_id, expected_version=payload.expected_version, payload=write, actor_id=current_actor_id())
-            return with_replay(project_employee_full(row, _hr_role_of(db, row)), replay=False)
+                db,
+                employee_id=payload.employee_id,
+                expected_version=payload.expected_version,
+                payload=write,
+                actor_id=current_actor_id(),
+            )
+            view = project_employee_written(row, _hr_role_of(db, row))
+            return with_replay(view, replay=False)
 
         return execute_idempotent_mutation(
-            db, operation=_op_name("workbench_hr_employee_update"), idempotency_key=payload.idempotency_key,
-            request=payload.model_dump(by_alias=True), execute=_execute, replay_transform=_mark_replay,
-            retriable_rejections=frozenset({"CONCURRENT_MODIFICATION", "LLM_KEY_CONFLICT"}),
+            db,
+            operation=_op_name("workbench_hr_employee_update"),
+            idempotency_key=payload.idempotency_key,
+            request=payload.model_dump(by_alias=True),
+            execute=_execute,
+            replay_transform=_mark_replay,
+            retriable_rejections=frozenset(
+                {
+                    "CONCURRENT_MODIFICATION",
+                    "LLM_KEY_CONFLICT",
+                    "ROLE_NOT_FOUND",
+                }
+            ),
         )
 
-    return with_db(_op, domain=YOOTUN_WORKBENCH_DOMAIN, tool="workbench_hr_employee_update")
+    return with_db(
+        _op,
+        domain=YOOTUN_WORKBENCH_DOMAIN,
+        tool="workbench_hr_employee_update",
+    )
 
 
 def workbench_hr_role_list() -> dict[str, object]:
     """角色列表（读；含员工数）。"""
-    return with_db(lambda db: project_roles_list(hr_admin_roles.list_roles(db)),
-                   domain=YOOTUN_WORKBENCH_DOMAIN, tool="workbench_hr_role_list")
+    return with_db(
+        lambda db: project_roles_list(hr_admin_roles.list_roles(db)),
+        domain=YOOTUN_WORKBENCH_DOMAIN,
+        tool="workbench_hr_role_list",
+    )
 
 
 def workbench_hr_role_create(
-    code: str, name: str, workbenches: list[str], idempotencyKey: str, confirm: bool, description: str | None = None,
+    code: str,
+    name: str,
+    workbenches: list[str],
+    idempotencyKey: HrIdempotencyKey,
+    confirm: bool,
+    description: str | None = None,
 ) -> dict[str, object]:
-    """新建角色（写）。"""
-    if confirm is not True:
-        raise ValueError("CONFIRMATION_REQUIRED")
-    key = _require_hr_admin_create_key(idempotencyKey, prefix="hr:admin:role-create:", template=_HR_ADMIN_ROLE_CREATE_KEY)
-    payload = HrRoleCreateInput.model_validate({
-        "code": code, "name": name, "workbenches": workbenches, "description": description, "idempotencyKey": key, "confirm": True,
-    })
-    write = hr_admin_roles.RoleWrite(name=payload.name, workbenches=list(payload.workbenches), description=payload.description)
-
+    """新建角色（写；``code`` 创建后不可改）。"""
     def _op(db: Session) -> dict[str, object]:
+        if confirm is not True:
+            raise ValueError("CONFIRMATION_REQUIRED")
+        key = _require_hr_admin_create_key(
+            idempotencyKey,
+            prefix="hr:admin:role-create:",
+            template=_HR_ADMIN_ROLE_CREATE_KEY,
+        )
+        payload = HrRoleCreateInput.model_validate(
+            {
+                "code": code,
+                "name": name,
+                "workbenches": workbenches,
+                "description": description,
+                "idempotencyKey": key,
+                "confirm": True,
+            }
+        )
+        write = hr_admin_roles.RoleWrite(
+            name=payload.name,
+            workbenches=list(payload.workbenches),
+            description=payload.description,
+        )
+        receipt_exists = _hr_admin_receipt_exists(
+            db,
+            _op_name("workbench_hr_role_create"),
+            payload.idempotency_key,
+        )
+        # 路径 A：串行 code 冲突不创建幂等收据；并发冲突由 DB 兜底转哨兵。
+        if not receipt_exists and (
+            db.execute(select(HrRole.role_id).where(HrRole.code == payload.code))
+            .scalar_one_or_none()
+            is not None
+        ):
+            raise BusinessError("角色代码已存在。", error_code="ROLE_CODE_CONFLICT")
+
         def _execute() -> dict[str, object]:
-            row = hr_admin_roles.create_role(db, write, code=payload.code, actor_id=current_actor_id())
-            return with_replay(project_role(row, employee_count=0), replay=False)
+            row = hr_admin_roles.create_role(
+                db, write, code=payload.code, actor_id=current_actor_id()
+            )
+            view = project_role(row, employee_count=0)
+            return with_replay(view, replay=False)
 
         return execute_idempotent_mutation(
-            db, operation=_op_name("workbench_hr_role_create"), idempotency_key=payload.idempotency_key,
-            request=payload.model_dump(by_alias=True), execute=_execute, replay_transform=_mark_replay,
+            db,
+            operation=_op_name("workbench_hr_role_create"),
+            idempotency_key=payload.idempotency_key,
+            request=payload.model_dump(by_alias=True),
+            execute=_execute,
+            replay_transform=_mark_replay,
             retriable_rejections=frozenset({"ROLE_CODE_CONFLICT"}),
         )
 
-    return with_db(_op, domain=YOOTUN_WORKBENCH_DOMAIN, tool="workbench_hr_role_create")
+    return with_db(
+        _op,
+        domain=YOOTUN_WORKBENCH_DOMAIN,
+        tool="workbench_hr_role_create",
+    )
 
 
 def workbench_hr_role_update(
-    roleId: str, expectedVersion: int, name: str, workbenches: list[str], description: str | None,
-    idempotencyKey: str, confirm: bool,
+    roleId: str,
+    expectedVersion: int,
+    name: str,
+    workbenches: list[str],
+    description: str | None,
+    idempotencyKey: HrIdempotencyKey,
+    confirm: bool,
 ) -> dict[str, object]:
-    """编辑角色（写；code 不可改）。"""
-    if confirm is not True:
-        raise ValueError("CONFIRMATION_REQUIRED")
-    key = _require_hr_admin_target_key(idempotencyKey, prefix="hr:admin:role:", target_id=roleId, template=_HR_ADMIN_ROLE_KEY)
-    payload = HrRoleUpdateInput.model_validate({
-        "roleId": roleId, "expectedVersion": expectedVersion, "name": name, "workbenches": workbenches,
-        "description": description, "idempotencyKey": key, "confirm": True,
-    })
-    write = hr_admin_roles.RoleWrite(name=payload.name, workbenches=list(payload.workbenches), description=payload.description)
-
+    """编辑角色（写；``code`` 不可改）。"""
     def _op(db: Session) -> dict[str, object]:
-        if db.get(HrRole, payload.role_id) is None:  # 路径 A
+        if confirm is not True:
+            raise ValueError("CONFIRMATION_REQUIRED")
+        key = _require_hr_admin_target_key(
+            idempotencyKey,
+            prefix="hr:admin:role:",
+            target_id=roleId,
+            template=_HR_ADMIN_ROLE_KEY,
+        )
+        payload = HrRoleUpdateInput.model_validate(
+            {
+                "roleId": roleId,
+                "expectedVersion": expectedVersion,
+                "name": name,
+                "workbenches": workbenches,
+                "description": description,
+                "idempotencyKey": key,
+                "confirm": True,
+            }
+        )
+        write = hr_admin_roles.RoleWrite(
+            name=payload.name,
+            workbenches=list(payload.workbenches),
+            description=payload.description,
+        )
+        receipt_exists = _hr_admin_receipt_exists(
+            db,
+            _op_name("workbench_hr_role_update"),
+            payload.idempotency_key,
+        )
+        if not receipt_exists and db.get(HrRole, payload.role_id) is None:
             raise BusinessError("角色不存在。", error_code="ROLE_NOT_FOUND")
 
         def _execute() -> dict[str, object]:
-            row = hr_admin_roles.update_role(db, role_id=payload.role_id, expected_version=payload.expected_version, payload=write, actor_id=current_actor_id())
-            return with_replay(project_role(row, employee_count=hr_admin_roles.employee_count(db, payload.role_id)), replay=False)
+            row = hr_admin_roles.update_role(
+                db,
+                role_id=payload.role_id,
+                expected_version=payload.expected_version,
+                payload=write,
+                actor_id=current_actor_id(),
+            )
+            count = hr_admin_roles.employee_count(db, payload.role_id)
+            view = project_role(row, employee_count=count)
+            return with_replay(view, replay=False)
 
         return execute_idempotent_mutation(
-            db, operation=_op_name("workbench_hr_role_update"), idempotency_key=payload.idempotency_key,
-            request=payload.model_dump(by_alias=True), execute=_execute, replay_transform=_mark_replay,
-            retriable_rejections=frozenset({"CONCURRENT_MODIFICATION"}),
+            db,
+            operation=_op_name("workbench_hr_role_update"),
+            idempotency_key=payload.idempotency_key,
+            request=payload.model_dump(by_alias=True),
+            execute=_execute,
+            replay_transform=_mark_replay,
+            retriable_rejections=frozenset(
+                {"CONCURRENT_MODIFICATION", "ROLE_NOT_FOUND"}
+            ),
         )
 
-    return with_db(_op, domain=YOOTUN_WORKBENCH_DOMAIN, tool="workbench_hr_role_update")
+    return with_db(
+        _op,
+        domain=YOOTUN_WORKBENCH_DOMAIN,
+        tool="workbench_hr_role_update",
+    )
 
 
-def workbench_hr_role_delete(roleId: str, expectedVersion: int, idempotencyKey: str, confirm: bool) -> dict[str, object]:
-    """删除角色（写；仍有员工引用 → ROLE_IN_USE，可重试、不烧键）。"""
-    if confirm is not True:
-        raise ValueError("CONFIRMATION_REQUIRED")
-    key = _require_hr_admin_target_key(idempotencyKey, prefix="hr:admin:role:", target_id=roleId, template=_HR_ADMIN_ROLE_KEY)
-    payload = HrRoleDeleteInput.model_validate({"roleId": roleId, "expectedVersion": expectedVersion, "idempotencyKey": key, "confirm": True})
-
+def workbench_hr_role_delete(
+    roleId: str,
+    expectedVersion: int,
+    idempotencyKey: HrIdempotencyKey,
+    confirm: bool,
+) -> dict[str, object]:
+    """删除角色（写；有员工引用时 ``ROLE_IN_USE``，同键可重试）。"""
     def _op(db: Session) -> dict[str, object]:
-        if db.get(HrRole, payload.role_id) is None:  # 路径 A
+        if confirm is not True:
+            raise ValueError("CONFIRMATION_REQUIRED")
+        key = _require_hr_admin_target_key(
+            idempotencyKey,
+            prefix="hr:admin:role:",
+            target_id=roleId,
+            template=_HR_ADMIN_ROLE_KEY,
+        )
+        payload = HrRoleDeleteInput.model_validate(
+            {
+                "roleId": roleId,
+                "expectedVersion": expectedVersion,
+                "idempotencyKey": key,
+                "confirm": True,
+            }
+        )
+        receipt_exists = _hr_admin_receipt_exists(
+            db,
+            _op_name("workbench_hr_role_delete"),
+            payload.idempotency_key,
+        )
+        if not receipt_exists and db.get(HrRole, payload.role_id) is None:
             raise BusinessError("角色不存在。", error_code="ROLE_NOT_FOUND")
 
         def _execute() -> dict[str, object]:
-            row = hr_admin_roles.delete_role(db, role_id=payload.role_id, expected_version=payload.expected_version, actor_id=current_actor_id())
-            return with_replay({"roleId": row.role_id, "deleted": True}, replay=False)
+            row = hr_admin_roles.delete_role(
+                db,
+                role_id=payload.role_id,
+                expected_version=payload.expected_version,
+                actor_id=current_actor_id(),
+            )
+            view = {"roleId": row.role_id, "deleted": True}
+            return with_replay(view, replay=False)
 
         return execute_idempotent_mutation(
-            db, operation=_op_name("workbench_hr_role_delete"), idempotency_key=payload.idempotency_key,
-            request=payload.model_dump(by_alias=True), execute=_execute, replay_transform=_mark_replay,
-            retriable_rejections=frozenset({"CONCURRENT_MODIFICATION", "ROLE_IN_USE"}),
+            db,
+            operation=_op_name("workbench_hr_role_delete"),
+            idempotency_key=payload.idempotency_key,
+            request=payload.model_dump(by_alias=True),
+            execute=_execute,
+            replay_transform=_mark_replay,
+            retriable_rejections=frozenset(
+                {"CONCURRENT_MODIFICATION", "ROLE_NOT_FOUND", "ROLE_IN_USE"}
+            ),
         )
 
-    return with_db(_op, domain=YOOTUN_WORKBENCH_DOMAIN, tool="workbench_hr_role_delete")
+    return with_db(
+        _op,
+        domain=YOOTUN_WORKBENCH_DOMAIN,
+        tool="workbench_hr_role_delete",
+    )
 
 
 def workbench_hr_access_my_workbenches() -> dict[str, object]:
-    """当前调用方可见工作台（读；本期恒 unrestricted，§2.1）。"""
+    """当前调用方可见工作台（读；本期恒 unrestricted）。"""
     HrAccessMyWorkbenchesInput.model_validate({})
-    return with_db(lambda db: project_access(hr_access.resolve_my_workbenches(db)),
-                   domain=YOOTUN_WORKBENCH_DOMAIN, tool="workbench_hr_access_my_workbenches")
+    return with_db(
+        lambda db: project_access(hr_access.resolve_my_workbenches(db)),
+        domain=YOOTUN_WORKBENCH_DOMAIN,
+        tool="workbench_hr_access_my_workbenches",
+    )
 ```
 
-`ValueError("CONFIRMATION_REQUIRED")` 与 HR 调休同口径（由 `with_db` 的哨兵表翻译为 `BusinessError`）。
+`ValueError("CONFIRMATION_REQUIRED")` 与 HR 调休同口径（由 `with_db` 的哨兵表翻译为稳定信封）。
+
+W3+W4 实施修订（上方全文为 as-built；W3 与 W4 合并交付，因为 `server.py` 模块级断言 `set(_IMPLEMENTED_TOOLS) == set(WORKBENCH_TOOLS)` 要求工具与 registry 同一次落地）：
+
+1. **写工具出参与幂等收据不含 Key 全文**：`employee_create` / `employee_update` 的 `_execute` 用 `project_employee_written`（全文投影去掉 `llmKey`），否则 `execute_idempotent_mutation` 会把 `llmKey` 明文持久化进 `mcp_mutation_records.response_json`，违反 §0.3 不变式 6。`employee_get` 仍是唯一返回全文的工具。
+2. **同键收据存在时跳过路径 A 预检**：`employee_create` 的账号 / Key / 角色预检、`role_create` 的 code 预检、`role_delete` 的存在性预检都会被**同一请求的成功结果**推翻（账号 / code 已存在、目标已被本次删除），成功后的同键重放若仍预检会误报冲突。统一用 `mcp/core/idempotency.py` 新增的公开函数 `idempotency_receipt_exists(db, operation=…, idempotency_key=…)`（内部复用 `_key_digest` / `_find_record`，不在 server 里复制摘要算法）：有收据 → 直接进 `execute_idempotent_mutation`（按请求哈希判定重放 / `IDEMPOTENCY_CONFLICT` / `IDEMPOTENCY_IN_PROGRESS` / `IDEMPOTENCY_OUTCOME_UNKNOWN`）；无收据 → 预检后再进。`employee_update` / `role_update` 的存在性预检放进同一守卫以保持结构一致。
+3. **`employee_update` 补路径 A 的 Key 冲突预检**：`write.llm_key` 非空、未勾选清除且与当前行不同时调 `precheck_account_and_key(exclude_employee_id=…)`，串行冲突不进 execute、不创建收据。
+4. **`retriable_rejections`**：employee create = `{EMPLOYEE_ACCOUNT_CONFLICT, LLM_KEY_CONFLICT, ROLE_NOT_FOUND}`；employee update = `{CONCURRENT_MODIFICATION, LLM_KEY_CONFLICT, ROLE_NOT_FOUND}`；role update / delete 各加 `ROLE_NOT_FOUND`。配套把 5 个路径 B 哨兵码登记进 `mcp/domains/common.py` 的 `_VALUE_ERROR_ENVELOPE`（文案与路径 A 的 `BusinessError` 同文，`retryable=True`）——未登记的 `ValueError` 会被 `with_db` 降级成 `VALIDATION_ERROR`。
+5. **入参边界**：`HrShortText` 与 `account` 改用 `StringConstraints(strip_whitespace=True, min_length=1, max_length=128)`（纯空白账号 / 花名 / 角色名在 `model_validate` 即 `VALIDATION_ERROR`）；5 个写函数的 `idempotencyKey` 形参注解为 `HrIdempotencyKey`——仓库级契约 `tests/mcp/test_idempotency.py::test_every_domain_idempotency_key_param_rejects_whitespace` 要求每个域的幂等键形参都用 strip_whitespace 别名，纯空格键在入参边界被拒。
+6. **`role_update` 携带 `code`**：DTO `extra="forbid"` 抛 `ValidationError`；真实 FastMCP 传输对未声明参数先返回 JSON-RPC `-32602`，到不了 `with_db`。保持现状（不把 `code` 暴露进 inputSchema），Host 路由在上游就以 `SYSMGMT_ROUTE_INVALID_REQUEST` 拒绝未知字段。
 
 注册三处：① `_IMPLEMENTED_TOOLS` 集合加 8 个名字；② `_registered` 字典加 8 行 `"workbench_hr_…": workbench_hr_…`；③ `WORKBENCH_TOOLS`（registry.py，W4）。漂移断言 `set(_registered) == _IMPLEMENTED_TOOLS` 会强制三处同步。`roles.employee_count(db, role_id)` 为新增小函数（`select(func.count())…`）。
 
@@ -1477,14 +1799,16 @@ def workbench_hr_access_my_workbenches() -> dict[str, object]:
 # YOOTUN_TOOL_MANIFEST 元组追加：
     _read('workbench_hr_access_my_workbenches'),
     _read('workbench_hr_employee_get'),
-    _write('workbench_hr_employee_create'),
-    _write('workbench_hr_employee_update'),
+    _write('workbench_hr_employee_create', risk=CapabilityRisk.medium),
+    _write('workbench_hr_employee_update', risk=CapabilityRisk.medium, versioned=True),
     _read('workbench_hr_role_list'),
-    _write('workbench_hr_role_create'),
-    _write('workbench_hr_role_update'),
-    _write('workbench_hr_role_delete'),
+    _write('workbench_hr_role_create', risk=CapabilityRisk.medium),
+    _write('workbench_hr_role_update', risk=CapabilityRisk.medium, versioned=True),
+    _write('workbench_hr_role_delete', risk=CapabilityRisk.medium, versioned=True),
 # 模块 docstring 与两处注释的计数：Agent 面 46 不变；Workbench 面 138 → 146；总 184 → 192。
 ```
+
+`versioned=True`（W4 修订）：`ToolManifestEntry.versioned` 的语义是「是否走乐观并发（expectedVersion）」（`mcp/capabilities.py`），`employee_update` / `role_update` / `role_delete` 带显式 `expectedVersion`，清单标记为 true，Catalog 出参 `versionPrecondition` 随之为 true；由 `test_hr_admin_manifest_version_flags_match_expected_version_input` 锁定「8 个工具的 `versioned` 恰好等于 inputSchema 是否含 `expectedVersion`」。
 
 `_write` 默认 `confirm=True, idempotency_key=True`，与工具契约一致；`WORKBENCH_SOURCELESS_TOOLS` 由源列空串自动派生（17 → 25）。
 
@@ -1531,6 +1855,12 @@ def workbench_hr_access_my_workbenches() -> dict[str, object]:
 | 文件 | 改动 |
 |---|---|
 | `tests/yootun/test_contract.py` | `== 184` → `== 192`（两处）；`len(WORKBENCH_TOOLS) == 138` → `== 146`；`len(names) == 298 + 184 + 5` → `298 + 192 + 5`；docstring 同步；**新增**断言：`AGENT_TOOLS` 与 8 工具集合无交集、`not any(t.startswith("yootun_hr_") for t in YOOTUN_TOOL_MANIFEST)` |
+| `tests/mcp/test_yootun_sdk_probe.py` | W4 实施补充：Catalog `toolCount == 184` → 192、`total == 184` → 192 |
+| `tests/mcp/test_douyin_publish_schedule_tools.py` | W4 实施补充：`test_yootun_isolation_unchanged` 的 Workbench 138 → 146、总数 184 → 192，docstring 追加批次说明 |
+| `tests/mcp/test_media_generation_walkthrough.py` | W4 实施补充：`test_s51_two_faces_tool_inventory_and_server_info` 的 `(WORKBENCH_FACE, 138)` → 146 |
+| `tests/yootun/test_catalog_face.py`、`test_media_generation_workbench.py`、`test_provider_isolation.py`、`test_workbench_wx_tos.py` | W4 实施补充：Catalog / Workbench `tools/list` 数量锁 184 / 138 → 192 / 146；Catalog service id 集合补 `yootun.hr-admin` |
+| `tests/yootun/test_workbench_hr_projection.py` | W4 实施补充：`employee_list` 既有键集锁补 5 个新键 |
+| `tests/mcp/test_idempotency.py`（不改） | 仓库级契约 `test_every_domain_idempotency_key_param_rejects_whitespace`：幂等键形参必须是 strip_whitespace 别名——由 5 个写工具的形参注解 `HrIdempotencyKey` 满足（§6.3 修订 5） |
 | `tests/yootun/test_schema_parity.py` | `len(WORKBENCH_SOURCELESS_TOOLS) == 17` → `== 25` |
 | `tests/mcp/test_service_catalog_snapshot.py` | `len(exported) == 184` → `== 192`；yootun 快照文件按生成脚本重生成（`cross_face_ids == {"yootun.media-generation"}` 不变） |
 | `src/tools_dofe/mcp/domains/yootun/service_catalog.py` | docstring「133 业务工具」等历史计数若有断言依赖，随快照更新 |
@@ -1547,14 +1877,14 @@ def workbench_hr_access_my_workbenches() -> dict[str, object]:
 |---|---|---|---|---|
 | Workbench | `workbench_hr_employee_get` | 读 | — | — |
 | Workbench | `workbench_hr_employee_create` | 写 | 是 | `hr:admin:employee-create:{attemptUuid}` |
-| Workbench | `workbench_hr_employee_update` | 写（乐观锁 `expectedVersion`） | 是 | `hr:admin:employee:{employeeId}:{attemptUuid}` |
+| Workbench | `workbench_hr_employee_update` | 写（乐观锁 `expectedVersion`；清单 `versioned=true`） | 是 | `hr:admin:employee:{employeeId}:{attemptUuid}` |
 | Workbench | `workbench_hr_role_list` | 读 | — | — |
 | Workbench | `workbench_hr_role_create` | 写 | 是 | `hr:admin:role-create:{attemptUuid}` |
-| Workbench | `workbench_hr_role_update` | 写（乐观锁） | 是 | `hr:admin:role:{roleId}:{attemptUuid}` |
-| Workbench | `workbench_hr_role_delete` | 写（乐观锁；有员工引用 → `ROLE_IN_USE`） | 是 | `hr:admin:role:{roleId}:{attemptUuid}` |
+| Workbench | `workbench_hr_role_update` | 写（乐观锁；清单 `versioned=true`） | 是 | `hr:admin:role:{roleId}:{attemptUuid}` |
+| Workbench | `workbench_hr_role_delete` | 写（乐观锁；清单 `versioned=true`；有员工引用 → `ROLE_IN_USE`） | 是 | `hr:admin:role:{roleId}:{attemptUuid}` |
 | Workbench | `workbench_hr_access_my_workbenches` | 读 | — | — |
 
-既有 `workbench_hr_employee_list` 出参增 5 键：`roleId`、`roleCode`、`roleName`、`llmKeySet`、`llmKeyMasked`（只增不改）。`llmKey` 全文只在 `employee_get` / `employee_create` / `employee_update` 返回；列表与审计永不出现 Key 值。`access_my_workbenches` 出参 `{mode, workbenches, reason, employee, role}` 由服务端决定模式、客户端只执行；本期恒 `mode=unrestricted`（`reason=not_implemented`），Phase 2 实现「Key → 员工 → 角色」解析（未命中 = `restricted` 空集）。新增错误码：`EMPLOYEE_ACCOUNT_CONFLICT`、`LLM_KEY_CONFLICT`、`ROLE_NOT_FOUND`、`ROLE_CODE_CONFLICT`、`ROLE_IN_USE`；复用 `EMPLOYEE_NOT_FOUND`、`CONCURRENT_MODIFICATION`、`VALIDATION_ERROR`、`INVALID_IDEMPOTENCY_KEY`、`CONFIRMATION_REQUIRED` 与幂等四码。审计 action：`employee.updated`、`role.created / updated / deleted`（`employee.created` 复用）；`audit_list.entityType` 增 `role`。入参 / 出参 / 迁移（0100）逐字见 1207 实施单 sysmgmt-workbench §4–§6。
+既有 `workbench_hr_employee_list` 出参增 5 键：`roleId`、`roleCode`、`roleName`、`llmKeySet`、`llmKeyMasked`（只增不改）。`llmKey` 全文只由 `workbench_hr_employee_get` 返回；`employee_create` / `employee_update` 的出参与幂等收据不含 `llmKey`（只含 `llmKeyMasked` 与 `llmKeySet`）。列表与审计永不出现 Key 值。同键重放：已有同键收据时，`employee_create` / `role_create` / `role_delete` 跳过会被本次成功结果推翻的路径 A 预检，交幂等层判定重放或同键异参冲突。`access_my_workbenches` 出参 `{mode, workbenches, reason, employee, role}` 由服务端决定模式、客户端只执行；本期恒 `mode=unrestricted`（`reason=not_implemented`），Phase 2 实现「Key → 员工 → 角色」解析（未命中 = `restricted` 空集）。新增错误码：`EMPLOYEE_ACCOUNT_CONFLICT`、`LLM_KEY_CONFLICT`、`ROLE_NOT_FOUND`、`ROLE_CODE_CONFLICT`、`ROLE_IN_USE`；复用 `EMPLOYEE_NOT_FOUND`、`CONCURRENT_MODIFICATION`、`VALIDATION_ERROR`、`INVALID_IDEMPOTENCY_KEY`、`CONFIRMATION_REQUIRED` 与幂等四码。审计 action：`employee.updated`、`role.created / updated / deleted`（`employee.created` 复用）；`audit_list.entityType` 增 `role`。入参 / 出参 / 迁移（0100）逐字见 1207 实施单 sysmgmt-workbench §4–§6。
 ```
 
 ## 7. tools 测试清单（文件 → 用例 → 预期）
@@ -1606,20 +1936,26 @@ def workbench_hr_access_my_workbenches() -> dict[str, object]:
 |---|---|
 | 8 工具 inputSchema / outputSchema | `tools/list` 中 8 工具可见、全部 `domain=yootun-workbench`；inputSchema 顶层 `type=object`（部署闸门口径） |
 | `employee_get` 正常 / 不存在 | 出参键集 = §6.2 固定集合（含 `llmKey` 全文、`role` 对象或 null）；不存在 → envelope `EMPLOYEE_NOT_FOUND` |
-| `employee_create` 正常 | 出参同上；`idempotentReplay=false`；审计行 `employee.created` |
+| `employee_create` 正常 | 出参 = 全文投影**去掉 `llmKey`**（含 `llmKeyMasked`、`llmKeySet`、`role`）；`idempotentReplay=false`；审计行 `employee.created`；`mcp_mutation_records.response_json` 与出参文本均不含入参 Key 串 |
 | `employee_create` 键模板三类拒绝 | 前缀不符 / attempt 非 32 位 hex → `INVALID_IDEMPOTENCY_KEY`，不落库、不烧键 |
 | `employee_create` 缺 confirm | `CONFIRMATION_REQUIRED` |
-| `employee_create` 同键同参重放 | 第二次 `idempotentReplay=true`、库中仍 1 行 |
+| `employee_create` 同键同参重放 | 第二次 `idempotentReplay=true`、库中仍 1 行（已有收据时跳过账号 / Key 路径 A 预检） |
 | `employee_create` 同键异参 | `IDEMPOTENCY_CONFLICT` |
 | `employee_create` 账号冲突后同键重试 | 第一次 `EMPLOYEE_ACCOUNT_CONFLICT`（可重试、收据删除）；改账号后同键成功 |
 | `employee_update` 正常 / 版本不符 / 不存在 | 正常出参；`CONCURRENT_MODIFICATION`；`EMPLOYEE_NOT_FOUND`（预检、不烧键） |
 | `employee_update` `llmKey` + `clearLlmKey` 同给 | `VALIDATION_ERROR` |
+| `employee_update` 串行 Key 冲突（改成他人已持有的 Key） | envelope `LLM_KEY_CONFLICT`，`mcp_mutation_records` 无该键收据（路径 A，不烧键）；同键改参后重试成功 |
 | `role_list` | `items[]` 键集固定；`employeeCount` 正确 |
-| `role_create` / `role_update` / `role_delete` 正常 | 出参键集固定；`code` 在 update 中不可改（入参无 code 字段，`extra="forbid"` 拒绝） |
+| `role_create` / `role_update` / `role_delete` 正常 | 出参键集固定；`code` 在 update 中不可改（DTO `extra="forbid"` 抛 `ValidationError`；真实传输层由 FastMCP 以 `-32602` 拒绝未声明参数） |
+| `role_create` 同键重放 | 同键同参：首次成功后第二次 `idempotentReplay=true`、库中仍 1 行；同键异参 → `IDEMPOTENCY_CONFLICT`（已有收据时跳过 code 路径 A 预检） |
+| `role_delete` 同键重放 | 首次成功后同键再调 → `{deleted: true, idempotentReplay: true}`，不报 `ROLE_NOT_FOUND` |
 | `role_delete` 有引用 | `ROLE_IN_USE`，收据删除、同键可重试 |
 | `access_my_workbenches` | `{mode:"unrestricted", workbenches:null, reason:"not_implemented", employee:null, role:null}` |
 | 审计无 Key | 任意写路径后 `SELECT before, after FROM hr_comp_time_audit_log` 的 JSON 文本 `not contains` 任何入参 Key 串 |
 | `employee_list` 增键 | 既有 6 键 + 5 新键；未配置 Key → `llmKeySet=false, llmKeyMasked=null`；有角色 → `roleCode` / `roleName` 正确 |
+| 空白入参 | `employee_create` 纯空白账号 / 花名、`role_create` 纯空白名称 → `VALIDATION_ERROR`，不落库、无收据；`employee_create` 纯空格 `idempotencyKey` → `VALIDATION_ERROR`（入参边界），不落库、无收据、无业务审计 |
+| 角色不存在（建档） | `employee_create` 的 `roleId` 为随机串 → `ROLE_NOT_FOUND`，不落库、无收据（路径 A） |
+| 清单 `versioned` 标记 | 8 个工具的 `YOOTUN_TOOL_MANIFEST[name].versioned` 恰好等于「inputSchema properties 含 `expectedVersion`」 |
 
 ### 7.4 W4 计数锁（§6.7）与回归
 
@@ -2860,9 +3196,9 @@ demo 的样式来源是仓库 CSS 源文件的原样内联：`packages/client/ui
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文） | 2026-12-07 | `main` | 已确认并提交（W0 完成） |
-| tools 合入 `yootun` | | `feat/hr-admin` | 分支基于 `yootun` @ 2026-12-07；W1 已验收提交，W2–W4 进行中；不合入、不推送，等维护者通知 |
+| tools 合入 `yootun` | | `feat/hr-admin` | 分支基于 `yootun` @ 2026-12-07；W1–W4 已验收提交（迁移 0100、服务层、8 个 Workbench 工具、registry / 策略 / 目录 / 契约文档 / 计数锁）；不合入、不推送，等维护者通知 |
 | docker-helm 部署测试环境 | | — | 无改动；随 tools 常规部署 |
-| yootun-agent 合入 `main` | | `feat/sysmgmt-workbench` | 分支从 `main` 切出；W5、W6 已验收提交，W7–W8 进行中；不合入、不推送，等维护者通知 |
+| yootun-agent 合入 `main` | | `feat/sysmgmt-workbench` | 分支从 `main` 切出；W5–W7 已验收提交，W8 进行中；不合入、不推送，等维护者通知 |
 | 发版 | | | |
 
 ## 17. 实施记录（每阶段验收通过后回填；分支栏写特性分支，提交主题用中文 Conventional Commits）
@@ -2874,4 +3210,5 @@ demo 的样式来源是仓库 CSS 源文件的原样内联：`packages/client/ui
 | W2 | 2026-12-07 | tools `feat/hr-admin` | `feat(hr): 新增 HR 员工与角色管理服务层并扩展员工目录出参（W2）` | 新增 `admin/integrity.py`：完整性错误按被违反的约束名分类，修正实施单 §5.2 伪码「Key 冲突误报为账号冲突」；`create_employee` 补角色预检；`access.py` 未用 import 不落地、Phase 2 伪码保留并折行；§5.1–§5.5、§7.1、§7.2 已按实现回填 |
 | W5 | 2026-12-07 | yootun-agent `feat/sysmgmt-workbench` | `feat(yootun): 新增 dsh-workbench-access 可见性基础设施并接入白名单与 bundle（W5）` | 实施单 §8.1 tsdown 版本笔误、§8.3 空 catch、§8.4 / §8.7 导出位置已按实现回填；§10.1 既有键序断言同步 |
 | W6 | 2026-12-07 | yootun-agent `feat/sysmgmt-workbench` | `feat(yootun): 新增 dsh-sysmgmt-workbench Host 半（路由 / 8 action / 错误收敛）（W6）` | 5 个源文件与 §9.2–§9.6 逐字一致；包以 Host-only 中间形态落地（§9.1 实施修订）；§9.13「超 5 项拒绝」对 5 值封闭枚举不可构造，改记为去重收敛 |
+| W3+W4 | 2026-12-08 | tools `feat/hr-admin` | `feat(hr): 新增 HR 员工与角色管理 8 个 Workbench 工具并同步 registry / 策略 / 目录 / 计数锁（W3+W4）` | 两单合并交付（server 模块级断言要求工具与 registry 同步）；修订见 §5.1、§6.3（写回执不含 Key、同键收据守卫、`idempotency_receipt_exists`、路径 B 哨兵统一、入参边界、`versioned`）、§6.4、§6.7（补 `tests/mcp/` 计数锁）、§6.8；验收返修两轮；本机真实 HTTP `tools/list` 冒烟：Workbench 面 146 个、8 个管理工具在列、inputSchema 均 `object`；全仓 6117 passed |
 | W7 | 2026-12-08 | yootun-agent `feat/sysmgmt-workbench` | `feat(yootun): 新增 dsh-sysmgmt-workbench client 半并接入 bundle（W7）` | client 半 + 双半形态 + bundle 接入；验收返修两轮（编辑员工 `roleId` 恒为 null、KeyCell 竞态与 loading、弹窗目标 / 版本固化、全文失败落点、并发重载整体重置、台账载荷键 = 实际请求体）；偏差见 §3.3、§3.8、§9.7、§9.8 实施修订 |
