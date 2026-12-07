@@ -1,0 +1,381 @@
+/**
+ * 页面纯函数状态机：两 tab、员工 / 角色列表、筛选、client 分页、三个弹窗与
+ * 一次性通知。列表行内显示的 Key 全文不进入本状态（只存活在 KeyCell）；
+ * 编辑弹窗的表单与 full 持有正在编辑的 Key，弹窗关闭即丢弃。弹窗打开态只
+ * 属于当前 tab，切 tab 关闭可避免保存成功后的
+ * access refresh dispose 当前面板时弹窗悬挂。
+ * @module
+ */
+import type { FlowFailure } from './flows.ts'
+import type { EmployeeFull, EmployeeRow, RoleRow } from './schema.ts'
+
+/** 页面 tab 值。 */
+export type TabValue = 'employees' | 'roles'
+
+/** SegmentedTabs 单项（id / panelId 稳定，便于测试与可达性）。 */
+export interface TabItem {
+  value: TabValue
+  label: string
+  id: string
+  panelId: string
+}
+
+/**
+ * 两页签项；`panelId` 共用同一内容区域，切换时更新 aria-labelledby。
+ * @param t - 只接受 tab 键的翻译函数。
+ * @returns the two tab items.
+ */
+export function tabItems(t: (key: 'tab.employees' | 'tab.roles') => string): readonly [TabItem, ...TabItem[]] {
+  return [
+    { value: 'employees', label: t('tab.employees'), id: 'sysmgmt-tab-employees', panelId: 'sysmgmt-panel-body' },
+    { value: 'roles', label: t('tab.roles'), id: 'sysmgmt-tab-roles', panelId: 'sysmgmt-panel-body' },
+  ]
+}
+
+/** 列表加载四态（idle 表示尚未发起首次加载）。 */
+export type LoadState = 'idle' | 'loading' | 'ready' | 'error'
+
+/** 员工弹窗表单（roleId 空串 = 未分配；showKey 仅控制密码框渲染形态）。 */
+export interface DialogForm {
+  displayName: string
+  account: string
+  realName: string
+  department: string
+  departmentPath: string
+  roleId: string
+  llmKey: string
+  clearLlmKey: boolean
+  showKey: boolean
+}
+
+/** 新增员工空表单。 */
+export const emptyForm: DialogForm = {
+  displayName: '', account: '', realName: '', department: '', departmentPath: '', roleId: '', llmKey: '', clearLlmKey: false, showKey: false,
+}
+
+/** 角色弹窗表单。 */
+export interface RoleForm {
+  name: string
+  code: string
+  workbenches: string[]
+  description: string
+}
+
+/** 新增角色空表单。 */
+export const emptyRoleForm: RoleForm = { name: '', code: '', workbenches: [], description: '' }
+
+/** 员工弹窗状态（full 只承载服务端详情与乐观版本，不承载 Key 展示状态）。 */
+export interface EmployeeDialogState {
+  open: boolean
+  mode: 'create' | 'edit'
+  /** 打开编辑弹窗时固化的目标员工；全文拉取、更新与幂等键都只用它。 */
+  employeeId: string | null
+  form: DialogForm
+  full: EmployeeFull | null
+  fullState: LoadState
+  saving: boolean
+  error: FlowFailure | null
+}
+
+/** 角色弹窗状态。 */
+export interface RoleDialogState {
+  open: boolean
+  mode: 'create' | 'edit'
+  /** 打开编辑弹窗时固化的目标角色；列表刷新不改变它。 */
+  roleId: string | null
+  /** 打开编辑弹窗时固化的乐观版本；提交只能使用该版本。 */
+  expectedVersion: number | null
+  form: RoleForm
+  saving: boolean
+  error: FlowFailure | null
+}
+
+/** 删除角色弹窗状态。 */
+export interface DeleteRoleDialogState {
+  role: RoleRow
+  saving: boolean
+  error: FlowFailure | null
+}
+
+/** 一次性通知状态（Toast 淡出后按 seq 清空）。 */
+export type NoticeKind = 'employee.saved' | 'role.saved' | 'role.deleted'
+
+export interface NoticeState {
+  kind: NoticeKind
+  tone: 'success' | 'error'
+  seq: number
+}
+
+/** 整页 reducer 状态。 */
+export interface WorkbenchUiState {
+  tab: TabValue
+  employees: EmployeeRow[]
+  employeesState: LoadState
+  employeesError: FlowFailure | null
+  syncedAt: string | null
+  roles: RoleRow[]
+  rolesState: LoadState
+  rolesError: FlowFailure | null
+  employeeSearch: string
+  employeeRoleFilter: string
+  employeePage: number
+  rolesSearch: string
+  employeeDialog: EmployeeDialogState | null
+  roleDialog: RoleDialogState | null
+  deleteDialog: DeleteRoleDialogState | null
+  notice: NoticeState | null
+}
+
+/** 初始状态：页面挂载后由 EmployeesLoader 发起首次双列表加载。 */
+export function initialWorkbenchUi(): WorkbenchUiState {
+  return {
+    tab: 'employees',
+    employees: [],
+    employeesState: 'idle',
+    employeesError: null,
+    syncedAt: null,
+    roles: [],
+    rolesState: 'idle',
+    rolesError: null,
+    employeeSearch: '',
+    employeeRoleFilter: '',
+    employeePage: 1,
+    rolesSearch: '',
+    employeeDialog: null,
+    roleDialog: null,
+    deleteDialog: null,
+    notice: null,
+  }
+}
+
+/** 员工编辑弹窗展示字段预填（Key 等详情返回后回填）。 */
+function employeeFormOf(row: EmployeeRow): DialogForm {
+  return {
+    displayName: row.displayName ?? '',
+    account: row.account ?? '',
+    realName: row.realName ?? '',
+    department: row.department ?? '',
+    departmentPath: '',
+    roleId: row.roleId ?? '',
+    llmKey: '',
+    clearLlmKey: false,
+    showKey: false,
+  }
+}
+
+/** 角色编辑表单预填；新增表单由调用方传 emptyRoleForm。 */
+function roleFormOf(row: RoleRow): RoleForm {
+  return {
+    name: row.name ?? '',
+    code: row.code ?? '',
+    workbenches: [...row.workbenches],
+    description: row.description ?? '',
+  }
+}
+
+/** 保存成功后的员工列表更新：按 employeeId 替换，找不到则头插。 */
+function upsertEmployee(rows: EmployeeRow[], row: EmployeeRow): EmployeeRow[] {
+  const index = rows.findIndex(item => item.employeeId !== null && item.employeeId === row.employeeId)
+  if (index < 0) return [row, ...rows]
+  return rows.map((item, itemIndex) => itemIndex === index ? row : item)
+}
+
+/** 删除成功后的角色列表更新。 */
+function removeRole(rows: RoleRow[], roleId: string): RoleRow[] {
+  return rows.filter(item => item.roleId !== roleId)
+}
+
+/** 所有 reducer action 的封闭联合。 */
+export type WorkbenchUiAction =
+  | { type: 'tab.switch'; tab: TabValue }
+  | { type: 'employees.load' }
+  | { type: 'employees.loaded'; rows: EmployeeRow[]; at: string }
+  | { type: 'employees.failed'; failure: FlowFailure }
+  | { type: 'employees.search'; value: string }
+  | { type: 'employees.roleFilter'; roleId: string }
+  | { type: 'employees.page'; page: number }
+  | { type: 'roles.load' }
+  | { type: 'roles.loaded'; rows: RoleRow[] }
+  | { type: 'roles.failed'; failure: FlowFailure }
+  | { type: 'roles.search'; value: string }
+  | { type: 'employeeDialog.open'; mode: 'create' | 'edit'; row?: EmployeeRow; roles: RoleRow[] }
+  | { type: 'employeeDialog.fullFailed'; failure: FlowFailure }
+  | { type: 'employeeDialog.fullLoading' }
+  | { type: 'employeeDialog.reloaded'; full: EmployeeFull }
+  | { type: 'employeeDialog.field'; key: keyof DialogForm; value: string | boolean }
+  | { type: 'employeeDialog.saving' }
+  | { type: 'employeeDialog.saved'; row: EmployeeRow }
+  | { type: 'employeeDialog.failed'; failure: FlowFailure }
+  | { type: 'employeeDialog.close' }
+  | { type: 'roleDialog.open'; mode: 'create' | 'edit'; row?: RoleRow }
+  | { type: 'roleDialog.field'; key: keyof RoleForm; value: string | string[] }
+  | { type: 'roleDialog.saving' }
+  | { type: 'roleDialog.saved'; row: RoleRow }
+  | { type: 'roleDialog.failed'; failure: FlowFailure }
+  | { type: 'roleDialog.close' }
+  | { type: 'deleteDialog.open'; role: RoleRow }
+  | { type: 'deleteDialog.saving' }
+  | { type: 'deleteDialog.deleted'; roleId: string }
+  | { type: 'deleteDialog.failed'; failure: FlowFailure }
+  | { type: 'deleteDialog.close' }
+  | { type: 'notice.clear'; seq: number }
+
+/**
+ * 页面状态归约：所有 action 都是纯替换；筛选变化回第 1 页；保存成功只更新
+ * 对应行并置一次性成功通知。失败保留既有列表与弹窗数据。
+ * @param state - current page state.
+ * @param action - a reducer action.
+ * @returns the next page state.
+ */
+export function workbenchReducer(state: WorkbenchUiState, action: WorkbenchUiAction): WorkbenchUiState {
+  switch (action.type) {
+    case 'tab.switch': {
+      if (action.tab === state.tab) return state
+      return {
+        ...state,
+        tab: action.tab,
+        employeeDialog: null,
+        roleDialog: null,
+        deleteDialog: null,
+      }
+    }
+    case 'employees.load':
+      return { ...state, employeesState: 'loading', employeesError: null }
+    case 'employees.loaded':
+      return { ...state, employees: action.rows, employeesState: 'ready', employeesError: null, syncedAt: action.at }
+    case 'employees.failed':
+      return { ...state, employeesState: 'error', employeesError: action.failure }
+    case 'employees.search':
+      return { ...state, employeeSearch: action.value, employeePage: 1 }
+    case 'employees.roleFilter':
+      return { ...state, employeeRoleFilter: action.roleId, employeePage: 1 }
+    case 'employees.page':
+      return { ...state, employeePage: action.page }
+    case 'roles.load':
+      return { ...state, rolesState: 'loading', rolesError: null }
+    case 'roles.loaded':
+      return { ...state, roles: action.rows, rolesState: 'ready', rolesError: null }
+    case 'roles.failed':
+      return { ...state, rolesState: 'error', rolesError: action.failure }
+    case 'roles.search':
+      return { ...state, rolesSearch: action.value }
+    case 'employeeDialog.open': {
+      const row = action.row
+      return {
+        ...state,
+        employeeDialog: {
+          open: true,
+          mode: action.mode,
+          employeeId: action.mode === 'edit' ? row?.employeeId ?? null : null,
+          form: action.mode === 'edit' && row !== undefined ? employeeFormOf(row) : { ...emptyForm },
+          full: null,
+          fullState: action.mode === 'edit' ? 'loading' : 'ready',
+          saving: false,
+          error: null,
+        },
+      }
+    }
+    case 'employeeDialog.fullFailed':
+      return state.employeeDialog === null ? state : {
+        ...state,
+        employeeDialog: { ...state.employeeDialog, fullState: 'error', error: action.failure },
+      }
+    case 'employeeDialog.fullLoading':
+      return state.employeeDialog === null ? state : {
+        ...state,
+        employeeDialog: { ...state.employeeDialog, fullState: 'loading', error: null },
+      }
+    case 'employeeDialog.reloaded': {
+      if (state.employeeDialog === null) return state
+      const form = employeeFormOf(action.full)
+      form.llmKey = action.full.llmKey ?? ''
+      return {
+        ...state,
+        employeeDialog: {
+          ...state.employeeDialog,
+          full: action.full,
+          fullState: 'ready',
+          form,
+          error: null,
+        },
+      }
+    }
+    case 'employeeDialog.field': {
+      if (state.employeeDialog === null) return state
+      const form = { ...state.employeeDialog.form, [action.key]: action.value }
+      if (action.key === 'clearLlmKey' && action.value === true) {
+        form.llmKey = ''
+        form.showKey = false
+      }
+      return { ...state, employeeDialog: { ...state.employeeDialog, form } }
+    }
+    case 'employeeDialog.saving':
+      return state.employeeDialog === null ? state : { ...state, employeeDialog: { ...state.employeeDialog, saving: true, error: null } }
+    case 'employeeDialog.saved':
+      return {
+        ...state,
+        employees: upsertEmployee(state.employees, action.row),
+        syncedAt: new Date().toISOString(),
+        employeeDialog: null,
+        notice: { kind: 'employee.saved', tone: 'success', seq: (state.notice?.seq ?? 0) + 1 },
+      }
+    case 'employeeDialog.failed':
+      return state.employeeDialog === null ? state : { ...state, employeeDialog: { ...state.employeeDialog, saving: false, error: action.failure } }
+    case 'employeeDialog.close':
+      return { ...state, employeeDialog: null }
+    case 'roleDialog.open': {
+      const row = action.row
+      return {
+        ...state,
+        roleDialog: {
+          open: true,
+          mode: action.mode,
+          roleId: action.mode === 'edit' ? row?.roleId ?? null : null,
+          expectedVersion: action.mode === 'edit' ? row?.version ?? null : null,
+          form: action.mode === 'edit' && row !== undefined ? roleFormOf(row) : { ...emptyRoleForm },
+          saving: false,
+          error: null,
+        },
+      }
+    }
+    case 'roleDialog.field': {
+      if (state.roleDialog === null) return state
+      const form = { ...state.roleDialog.form, [action.key]: action.value }
+      return { ...state, roleDialog: { ...state.roleDialog, form } }
+    }
+    case 'roleDialog.saving':
+      return state.roleDialog === null ? state : { ...state, roleDialog: { ...state.roleDialog, saving: true, error: null } }
+    case 'roleDialog.saved': {
+      const index = state.roles.findIndex(item => item.roleId !== null && item.roleId === action.row.roleId)
+      return {
+        ...state,
+        roles: index < 0 ? [...state.roles, action.row] : state.roles.map((item, itemIndex) => itemIndex === index ? action.row : item),
+        roleDialog: null,
+        notice: { kind: 'role.saved', tone: 'success', seq: (state.notice?.seq ?? 0) + 1 },
+      }
+    }
+    case 'roleDialog.failed':
+      return state.roleDialog === null ? state : { ...state, roleDialog: { ...state.roleDialog, saving: false, error: action.failure } }
+    case 'roleDialog.close':
+      return { ...state, roleDialog: null }
+    case 'deleteDialog.open':
+      return { ...state, deleteDialog: { role: action.role, saving: false, error: null } }
+    case 'deleteDialog.saving':
+      return state.deleteDialog === null ? state : { ...state, deleteDialog: { ...state.deleteDialog, saving: true, error: null } }
+    case 'deleteDialog.deleted':
+      return {
+        ...state,
+        roles: removeRole(state.roles, action.roleId),
+        deleteDialog: null,
+        notice: { kind: 'role.deleted', tone: 'success', seq: (state.notice?.seq ?? 0) + 1 },
+      }
+    case 'deleteDialog.failed':
+      return state.deleteDialog === null ? state : { ...state, deleteDialog: { ...state.deleteDialog, saving: false, error: action.failure } }
+    case 'deleteDialog.close':
+      return { ...state, deleteDialog: null }
+    case 'notice.clear':
+      return state.notice?.seq === action.seq ? { ...state, notice: null } : state
+    default:
+      return state
+  }
+}

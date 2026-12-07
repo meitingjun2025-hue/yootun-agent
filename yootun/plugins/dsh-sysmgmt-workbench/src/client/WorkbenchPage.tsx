@@ -1,0 +1,225 @@
+/**
+ * 系统管理工作台中央面板：PluginPageShell + PluginHeader + 两个页签。首次挂载
+ * 并行拉员工与角色；员工失败由外层 DataState 呈现 Retry，角色失败在角色页就地
+ * 呈现。保存 / 删除成功后重拉双列表，并调用 access.refresh() 让角色或系统管理
+ * 授权变化立即反映到侧栏注册寿命。头部状态与一次性通知由 reducer 统一承载。
+ * @module
+ */
+import { useCallback, useEffect, useReducer, useSyncExternalStore, type ReactNode } from 'react'
+import { Button, SegmentedTabs, StateDot, Toast } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { DataState, KitLocaleProvider, PluginHeader, PluginPageShell, createKitTranslate } from '@yootun/dsh-client-ui-kit'
+import { en as kitEn, zh as kitZh } from '@yootun/dsh-client-ui-kit'
+import css from './workbench.module.css'
+import type { WorkbenchAccessService } from '@yootun/dsh-workbench-access'
+import { EmployeeDialog } from './EmployeeDialog.tsx'
+import { DeleteRoleDialog } from './DeleteRoleDialog.tsx'
+import { EmployeesPage } from './EmployeesPage.tsx'
+import { RoleDialog } from './RoleDialog.tsx'
+import { RolesPage } from './RolesPage.tsx'
+import { failureOf, fetchEmployees, fetchRoles } from './flows.ts'
+import type { Translate } from './locales.ts'
+import { initialWorkbenchUi, tabItems, workbenchReducer, type NoticeKind } from './workbench-ui.ts'
+
+export type {
+  DialogForm, EmployeeDialogState, LoadState, NoticeKind, NoticeState, RoleDialogState, RoleForm,
+  TabItem, TabValue, WorkbenchUiAction, WorkbenchUiState,
+} from './workbench-ui.ts'
+
+/** locale 服务的订阅座位（官方 LocaleFace 的 subscribe/getSnapshot 投影）。 */
+export interface WorkbenchLocale {
+  /** 快照变化通知；返回退订函数。 */
+  subscribe(fn: () => void): () => void
+  /** 当前快照（两次变化之间引用稳定）。 */
+  getSnapshot(): { active: string }
+}
+
+/** 实施单 §9.7 对本座位的历史别名；新代码使用 WorkbenchLocale。 */
+export type SysmgmtLocale = WorkbenchLocale
+
+export interface WorkbenchPageProps {
+  t: Translate
+  locale: WorkbenchLocale
+  /** 可见性服务：保存 / 删除可能改变角色集合或当前人是否仍可见本页。 */
+  access: WorkbenchAccessService
+}
+
+/** 由官方快照 active id 归一语言标签（未知值落 en）。 */
+function localeTagOf(active: string): 'zh' | 'en' {
+  return active.startsWith('zh') ? 'zh' : 'en'
+}
+
+/** ISO 时间 → 当前语言的小时分钟（缺失 / 非法返回 em dash 数据占位）。 */
+function timeText(value: string | null, localeTag: 'zh' | 'en'): string {
+  if (value === null) return '—'
+  const ms = Date.parse(value)
+  if (!Number.isFinite(ms)) return '—'
+  return new Intl.DateTimeFormat(localeTag, { hour: '2-digit', minute: '2-digit' }).format(ms)
+}
+
+/** reducer 通知语义 → 页面文案（Toast 组件需要已完成翻译的字符串）。 */
+function noticeText(kind: NoticeKind, t: Translate): string {
+  switch (kind) {
+    case 'employee.saved': return t('dialog.employee.saved')
+    case 'role.saved': return t('dialog.role.saved')
+    case 'role.deleted': return t('dialog.delete.done')
+    default: {
+      const exhaustive: never = kind
+      return exhaustive
+    }
+  }
+}
+
+/** tabpanel 的最近可滚祖先回顶；测试 / 无滚动态下静默不动作。 */
+function scrollAncestorToTop(): void {
+  const panel = document.getElementById('sysmgmt-panel-body')
+  let parent = panel?.parentElement
+  while (parent !== null && parent !== undefined) {
+    if (parent.scrollHeight > parent.clientHeight) {
+      parent.scrollTop = 0
+      return
+    }
+    parent = parent.parentElement
+  }
+}
+
+/** 并行拉取双列表；每条请求独立归约失败，员工错误仍保留已加载角色。 */
+async function reload(dispatch: (action: Parameters<typeof workbenchReducer>[1]) => void): Promise<void> {
+  dispatch({ type: 'employees.load' })
+  dispatch({ type: 'roles.load' })
+  const employees = fetchEmployees().then(
+    data => { dispatch({ type: 'employees.loaded', rows: data.items, at: new Date().toISOString() }) },
+    error => { dispatch({ type: 'employees.failed', failure: failureOf(error) }) },
+  )
+  const roles = fetchRoles().then(
+    data => { dispatch({ type: 'roles.loaded', rows: data.items }) },
+    error => { dispatch({ type: 'roles.failed', failure: failureOf(error) }) },
+  )
+  await Promise.allSettled([employees, roles])
+}
+
+/** 首次挂载加载；StrictMode 双 effect 也不会改变 reducer 的最终 ready 载荷。 */
+function useInitialLoad(dispatch: (action: Parameters<typeof workbenchReducer>[1]) => void): void {
+  useEffect(() => {
+    void reload(dispatch)
+  }, [dispatch])
+}
+
+/**
+ * Render the system-management workbench.
+ * @param props.t - page translate function.
+ * @param props.locale - locale subscription seat.
+ * @param props.access - workbench visibility service.
+ * @returns the page element.
+ */
+export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
+  const { t, locale, access } = props
+  const active = useSyncExternalStore(locale.subscribe, locale.getSnapshot, locale.getSnapshot).active
+  const localeTag = localeTagOf(active)
+  const kitTranslate = localeTag === 'zh' ? createKitTranslate(kitZh) : createKitTranslate(kitEn)
+  const [ui, dispatch] = useReducer(workbenchReducer, undefined, initialWorkbenchUi)
+  const tabs = tabItems(key => t(key))
+  const reloadPage = useCallback(() => { void reload(dispatch) }, [dispatch])
+
+  useInitialLoad(dispatch)
+
+  const openPrimary = (): void => {
+    if (ui.tab === 'employees') dispatch({ type: 'employeeDialog.open', mode: 'create', roles: ui.roles })
+    else dispatch({ type: 'roleDialog.open', mode: 'create' })
+  }
+  const notice = ui.notice
+  const currentTab = tabs.find(item => item.value === ui.tab)
+  const status = ui.employeesState === 'loading'
+    ? (
+      <span className={css.headerStatus}>
+        <StateDot state='ongoing' />
+        {t('header.status.loading')}
+      </span>
+    )
+    : ui.employeesState === 'error'
+      ? (
+        <span className={css.headerStatus}>
+          <StateDot state='error' />
+          {t('header.status.failed')}
+        </span>
+      )
+      : ui.syncedAt === null ? null : (
+        <span className={css.headerStatus}>
+          <StateDot state='done' />
+          {t('header.status.synced', { time: timeText(ui.syncedAt, localeTag) })}
+        </span>
+      )
+
+  return (
+    <KitLocaleProvider value={kitTranslate}>
+      <PluginPageShell
+        label={t('panel')}
+        header={(
+          <PluginHeader
+            title={t('panel')}
+            subtitle={t('panel.subtitle')}
+            status={status ?? undefined}
+            primaryAction={(
+              <Button variant='primary' onClick={() => { openPrimary() }}>
+                {ui.tab === 'employees' ? t('action.addEmployee') : t('action.addRole')}
+              </Button>
+            )}
+          />
+        )}
+      >
+        <div className={css.tabsRow}>
+          <SegmentedTabs
+            items={tabs}
+            value={ui.tab}
+            onChange={tab => {
+              dispatch({ type: 'tab.switch', tab })
+              scrollAncestorToTop()
+            }}
+            label={t('panel')}
+          />
+        </div>
+        <DataState state={ui.employeesState === 'idle' ? 'loading' : ui.employeesState} shape='rows' onRetry={reloadPage}>
+          <div id='sysmgmt-panel-body' role='tabpanel' aria-labelledby={currentTab?.id}>
+            {ui.tab === 'employees'
+              ? <EmployeesPage t={t} ui={ui} dispatch={dispatch} />
+              : <RolesPage t={t} ui={ui} dispatch={dispatch} onReload={reloadPage} />}
+          </div>
+        </DataState>
+        <EmployeeDialog
+          t={t}
+          ui={ui}
+          dispatch={dispatch}
+          onSaved={() => {
+            reloadPage()
+            void access.refresh()
+          }}
+        />
+        <RoleDialog
+          t={t}
+          ui={ui}
+          dispatch={dispatch}
+          onSaved={() => {
+            reloadPage()
+            void access.refresh()
+          }}
+        />
+        <DeleteRoleDialog
+          t={t}
+          ui={ui}
+          dispatch={dispatch}
+          onDeleted={() => {
+            reloadPage()
+            void access.refresh()
+          }}
+        />
+        {notice !== null && (
+          <Toast
+            key={`sysmgmt-${String(notice.seq)}`}
+            {...(notice.tone === 'success' ? { tone: 'success' as const } : {})}
+            text={noticeText(notice.kind, t)}
+            onDone={() => { dispatch({ type: 'notice.clear', seq: notice.seq }) }}
+          />
+        )}
+      </PluginPageShell>
+    </KitLocaleProvider>
+  )
+}

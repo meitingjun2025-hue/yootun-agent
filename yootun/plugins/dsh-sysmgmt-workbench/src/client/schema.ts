@@ -1,0 +1,239 @@
+/**
+ * Host action 载荷 → 页面视图模型的投影层：字段名 camelCase 直通，缺失与类型
+ * 不符收敛为 null / 空集合 / 0，不造业务事实。`employee.list` 本期不分页，
+ * KPI 三值由全量 items 在读取器中统一推导，避免各调用点口径漂移。
+ * @module
+ */
+
+/** record 读取：对象返回原值，否则 undefined。 */
+function recordOf(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined
+}
+
+/** 数值读取：有限数字原样返回，其余 null（缺失不补 0）。 */
+export function numberOf(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value)
+    return Number.isFinite(parsed) ? parsed : null
+  }
+  return null
+}
+
+/** 文本读取：非字符串或 trim 后空串为 null。 */
+export function textOf(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const text = value.trim()
+  return text === '' ? null : text
+}
+
+/** 布尔读取：仅字面 true 为 true，其余 false。 */
+export function booleanOf(value: unknown): boolean {
+  return value === true
+}
+
+/** 数组读取：非数组为空数组。 */
+export function arrayOf(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : []
+}
+
+/** 计数读取：缺失按 0（服务端显式键；0 只兜旧信封）。 */
+function countOf(value: unknown): number {
+  return numberOf(value) ?? 0
+}
+
+/** 员工列表行：列表接口只给掩码，全文只在 `employee.get` 响应中出现。 */
+export interface EmployeeRow {
+  employeeId: string | null
+  account: string | null
+  displayName: string | null
+  realName: string | null
+  department: string | null
+  roleId: string | null
+  roleCode: string | null
+  roleName: string | null
+  llmKeySet: boolean
+  llmKeyMasked: string | null
+}
+
+/** 员工详情：编辑弹窗与行内全文展示的完整投影。 */
+export interface EmployeeFull extends EmployeeRow {
+  departmentPath: string | null
+  role: { roleId: string; code: string | null; name: string | null } | null
+  llmKey: string | null
+  llmKeyMasked: string | null
+  version: number | null
+  firstSeenAt: string | null
+  lastSeenAt: string | null
+}
+
+/** 角色行（workbenches 为服务端返回的可见工作台 id 数组）。 */
+export interface RoleRow {
+  roleId: string | null
+  code: string | null
+  name: string | null
+  workbenches: string[]
+  description: string | null
+  employeeCount: number
+  version: number | null
+  createdAt: string | null
+  updatedAt: string | null
+}
+
+/** employee.list 投影：assigned / unassigned / keySet 由同一 items 推导。 */
+export type EmployeeListData = {
+  items: EmployeeRow[]
+  total: number
+  page: number
+  pageSize: number
+  assignedCount: number
+  unassignedCount: number
+  keySetCount: number
+}
+
+/** role.list 投影。 */
+export type RolesData = { items: RoleRow[] }
+
+/** employee.get 投影。 */
+export type EmployeeFullData = { employee: EmployeeFull | null }
+
+/** 角色 create / update 投影。 */
+export type RoleMutationData = { role: RoleRow | null; idempotentReplay: boolean }
+
+/** role.delete 投影。 */
+export type RoleDeleteData = { roleId: string | null; deleted: boolean; idempotentReplay: boolean }
+
+/** 员工行投影（非对象行丢弃）。 */
+function employeeRowOf(entry: unknown): EmployeeRow | null {
+  const record = recordOf(entry)
+  if (record === undefined) return null
+  return {
+    employeeId: textOf(record.employeeId),
+    account: textOf(record.account),
+    displayName: textOf(record.displayName),
+    realName: textOf(record.realName),
+    department: textOf(record.department),
+    roleId: textOf(record.roleId),
+    roleCode: textOf(record.roleCode),
+    roleName: textOf(record.roleName),
+    llmKeySet: booleanOf(record.llmKeySet),
+    llmKeyMasked: textOf(record.llmKeyMasked),
+  }
+}
+
+/** 对象行列表投影。 */
+function rowsOf<T>(value: unknown, project: (entry: unknown) => T | null): T[] {
+  const rows: T[] = []
+  for (const entry of arrayOf(value)) {
+    const row = project(entry)
+    if (row !== null) rows.push(row)
+  }
+  return rows
+}
+
+/** 员工详情角色投影。 */
+function fullRoleOf(value: unknown): EmployeeFull['role'] {
+  const record = recordOf(value)
+  const roleId = textOf(record?.roleId)
+  if (roleId === null) return null
+  return { roleId, code: textOf(record?.code), name: textOf(record?.name) }
+}
+
+/** 员工详情投影。 */
+function employeeFullOf(entry: unknown): EmployeeFull | null {
+  const record = recordOf(entry)
+  if (record === undefined) return null
+  const row = employeeRowOf(record)
+  if (row === null) return null
+  return {
+    ...row,
+    departmentPath: textOf(record.departmentPath),
+    role: fullRoleOf(record.role),
+    llmKey: textOf(record.llmKey),
+    llmKeyMasked: textOf(record.llmKeyMasked),
+    version: numberOf(record.version),
+    firstSeenAt: textOf(record.firstSeenAt),
+    lastSeenAt: textOf(record.lastSeenAt),
+  }
+}
+
+/** 角色行投影（workbenches 非字符串元素丢弃，不猜测工作台语义）。 */
+function roleRowOf(entry: unknown): RoleRow | null {
+  const record = recordOf(entry)
+  if (record === undefined) return null
+  return {
+    roleId: textOf(record.roleId),
+    code: textOf(record.code),
+    name: textOf(record.name),
+    workbenches: arrayOf(record.workbenches).filter((item): item is string => typeof item === 'string'),
+    description: textOf(record.description),
+    employeeCount: countOf(record.employeeCount),
+    version: numberOf(record.version),
+    createdAt: textOf(record.createdAt),
+    updatedAt: textOf(record.updatedAt),
+  }
+}
+
+/**
+ * employee.list 响应投影。
+ * @param payload - Host 响应业务载荷。
+ * @returns the employee list projection.
+ */
+export function readEmployeeList(payload: Record<string, unknown>): EmployeeListData {
+  const items = rowsOf(payload.items, employeeRowOf)
+  const assignedCount = items.filter(item => item.roleId !== null).length
+  return {
+    items,
+    total: countOf(payload.total),
+    page: countOf(payload.page),
+    pageSize: countOf(payload.pageSize),
+    assignedCount,
+    unassignedCount: items.length - assignedCount,
+    keySetCount: items.filter(item => item.llmKeySet).length,
+  }
+}
+
+/**
+ * employee.get 响应投影。
+ * @param payload - Host 响应业务载荷。
+ * @returns the employee full projection.
+ */
+export function readEmployeeFull(payload: Record<string, unknown>): EmployeeFullData {
+  return { employee: employeeFullOf(payload.employee) }
+}
+
+/**
+ * role.list 响应投影。
+ * @param payload - Host 响应业务载荷。
+ * @returns the roles projection.
+ */
+export function readRoles(payload: Record<string, unknown>): RolesData {
+  return { items: rowsOf(payload.items, roleRowOf) }
+}
+
+/**
+ * role.create / role.update 响应投影。
+ * @param payload - Host 响应业务载荷。
+ * @returns the role mutation projection.
+ */
+export function readRoleMutation(payload: Record<string, unknown>): RoleMutationData {
+  return {
+    role: roleRowOf(payload.role),
+    idempotentReplay: booleanOf(payload.idempotentReplay),
+  }
+}
+
+/**
+ * role.delete 响应投影。
+ * @param payload - Host 响应业务载荷。
+ * @returns the role delete projection.
+ */
+export function readRoleDelete(payload: Record<string, unknown>): RoleDeleteData {
+  return {
+    roleId: textOf(payload.roleId),
+    deleted: booleanOf(payload.deleted),
+    idempotentReplay: booleanOf(payload.idempotentReplay),
+  }
+}

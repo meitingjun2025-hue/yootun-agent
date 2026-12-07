@@ -180,7 +180,7 @@ PluginPageShell(label=t('panel'), header=<PluginHeader …/>)      ← kit 壳�
 |---|---|---|
 | KPI 三卡 | kit `KpiCard` ×3，`div.css.kpiGrid`（`repeat(3, minmax(0,1fr))`，gap 10px） | 员工总数（footnote「共 {count} 人」）/ 已分配角色（footnote「{unassigned} 人未分配，登录后不显示任何工作台」）/ 已配置 Key（footnote「{missing} 人未配置」）；数值 22/500 tabular-nums |
 | 列表卡 | kit `DataCard(title='员工信息', description=…)` | 无卡级操作 |
-| 筛选 | kit `FilterBar(search={value, onChange, placeholder, onClear}, children=<角色下拉 + 计数>)` | 搜索 220px、防抖 300ms，client 侧匹配花名 / 账号（`employee.list` 不分页、一次拉全量，与 HR 员工目录同口径）；角色下拉用官方 `Menu`（与 HR 台账的状态筛选同构），选项 = `role.list` 的 `name`，值 `roleId`，含「全部」；两者都是 client 过滤 |
+| 筛选 | kit `FilterBar(search={value, onChange, placeholder}, children=<角色下拉 + 计数>)`（kit 的 search 无 `onClear`，自带清空按钮触发 `onChange('')`） | 搜索 220px、防抖 300ms，client 侧匹配花名 / 账号（`employee.list` 不分页、一次拉全量，与 HR 员工目录同口径）；角色下拉用官方 `Menu`（与 HR 台账的状态筛选同构），选项 = `role.list` 的 `name`，值 `roleId`，含「全部」；两者都是 client 过滤 |
 | 表格 | 页面局部 `.tableWrap > table.dataTable` | 表头 32 / 12-500；行 36 / 13；横滚只在表内；列：员工（花名块 + mono 账号块）/ 真名 / 部门 / 角色 / LLM Key / 操作（右对齐） |
 | 角色 Tag | 官方 `Tag tone='neutral'` | 未分配 → `<span class="quiet">未分配</span>` |
 | Key 列 | 页面局部 `.keyCell` | §3.4 |
@@ -354,6 +354,8 @@ PluginPageShell(label=t('panel'), header=<PluginHeader …/>)      ← kit 壳�
 | `error.NETWORK` | 网络不可用，请检查连接 | Network unavailable |
 | `error.host_unreachable` | 本地服务不可达 | Local service unreachable |
 | `error.SYSMGMT_ROUTE_INVALID_REQUEST` | 请求参数不合法 | Invalid request |
+| `error.SYSMGMT_ROUTE_UNKNOWN_ACTION` | 未知操作 | Unknown action |
+| `error.SYSMGMT_ROUTE_PAYLOAD_TOO_LARGE` | 请求体过大 | Request body too large |
 | `error.SYSMGMT_ROUTE_REFUSED` | 请求被拒绝 | Request refused |
 | `error.SYSMGMT_TOOL_UNAVAILABLE` | 功能尚未部署 | Feature not deployed yet |
 
@@ -2354,7 +2356,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
-import type {} from '@yootun/dsh-workbench-access/client'   // 仅类型：Context.yootunWorkbenchAccess 增强
+import type {} from '@yootun/dsh-workbench-access'   // 仅类型：Context.yootunWorkbenchAccess 增强（W7 修订：包根导入，见本节末）
 import { zh, en, NS, type SysmgmtLocaleKey } from './locales.ts'
 import './kit-styles.ts'
 import { WorkbenchIcon } from './WorkbenchIcon.tsx'
@@ -2395,6 +2397,8 @@ export function apply(ctx: ClientContext): void {
 ```
 
 `WorkbenchPageProps` 比 HR 多一个 `access: WorkbenchAccessService`（保存成功后调 `refresh()`；`access` 来自 service 注入，不经 slot `inject` 之外的路径）。
+
+W7 实施修订（as-built）：`import type {} from '@yootun/dsh-workbench-access'` 走**包根**而不是 `/client` 子路径——`yootun/scripts/typecheck-tests.mjs` 只为 `@yootun/<包名>` 生成 paths 映射，子路径导入在测试类型门禁报 TS2307；access 包根入口 re-export 了 `WorkbenchAccessService` 类型与 `Context` 增强，仍是纯类型导入，构建产物 `lib/client.js` 不出现该包名。locale 座位类型命名为 `WorkbenchLocale`（`SysmgmtLocale` 为别名）。
 
 ### 9.8 `api.ts` / `schema.ts` / `flows.ts` / `workbench-ui.ts` / `idempotency.ts` / `format.ts`
 
@@ -2454,7 +2458,8 @@ export type WorkbenchUiAction =
   | { type: 'roles.load' } | { type: 'roles.loaded'; rows: RoleRow[] } | { type: 'roles.failed'; failure: FlowFailure }
   | { type: 'roles.search'; value: string }
   | { type: 'employeeDialog.open'; mode: 'create' | 'edit'; row?: EmployeeRow; roles: RoleRow[] }
-  | { type: 'employeeDialog.fullLoaded'; full: EmployeeFull } | { type: 'employeeDialog.field'; key: keyof DialogForm; value: string | boolean }
+  | { type: 'employeeDialog.fullLoading' } | { type: 'employeeDialog.fullFailed'; failure: FlowFailure } | { type: 'employeeDialog.reloaded'; full: EmployeeFull }
+  | { type: 'employeeDialog.field'; key: keyof DialogForm; value: string | boolean }
   | { type: 'employeeDialog.saving' } | { type: 'employeeDialog.saved'; row: EmployeeRow } | { type: 'employeeDialog.failed'; failure: FlowFailure } | { type: 'employeeDialog.close' }
   | { type: 'roleDialog.open'; mode: 'create' | 'edit'; row?: RoleRow } | { type: 'roleDialog.field'; key: keyof RoleForm; value: string | string[] }
   | { type: 'roleDialog.saving' } | { type: 'roleDialog.saved'; row: RoleRow } | { type: 'roleDialog.failed'; failure: FlowFailure } | { type: 'roleDialog.close' }
@@ -2484,6 +2489,8 @@ export function failureOf(error: unknown): FlowFailure   // 照抄 HR
 空串字段：Host 路由对 string 字段 trim 后空串「按缺失跳过」（不传），服务端 `None` = 清空，与 `employee_update` 的「展示字段全量替换」语义一致。
 
 `format.ts`：`errorKey(code): SysmgmtLocaleKey | null`（映射到 `error.<CODE>`，无词条 → `error.INTERNAL_ERROR`）、`workbenchLabel(t, id)`（`t(`workbench.${id}`)`）、`roleCodeValid(code)`、`maskFallback(key)`（服务端未给掩码时的本地兜底，与 `mask_llm_key` 同规则）。
+
+W7 实施修订（as-built，以实现为准）：① 员工弹窗状态固化 `employeeId`（open 时取自 `row.employeeId`），全文拉取、更新请求、幂等键只用固化值；action 集合为 `open / fullLoading / fullFailed / reloaded / field / saving / saved / failed / close`，`fullState: 'loading' | 'ready' | 'error'`——全文拉取失败进入 `error` 并提供「重新加载」，`reloaded` 用服务端全文**整体重置表单**（并发冲突后重新加载不得只换版本号，否则会用旧字段覆盖他人写入）；② 角色弹窗状态在 open 时固化 `roleId` 与 `expectedVersion`；③ `NoticeState` 持有封闭联合 `kind: 'employee.saved' | 'role.saved' | 'role.deleted'`，页面 `switch` 穷举映射词典；④ `flows.ts` 导出 `employeeSavePayloadOf` / `roleSavePayloadOf`（不含幂等键的请求体单一事实源），`saveEmployee` / `saveRole` 在其上追加 `idempotencyKey`，弹窗台账的载荷键取 `JSON.stringify(…PayloadOf(request))`——`showKey` 等纯 UI 字段不参与，提交超时后切换显隐再保存仍复用同一 attempt；⑤ `KeyCell` 含 `loading`（按钮 `disabled` + `aria-busy`）与请求序号，行对象被列表重拉替换时作废在途响应并回到掩码，全文返回 `employee === null` 或 `llmKey === null` 按失败处理；⑥ tools 写工具出参不含 `llmKey`（§6.3 R-d），`EmployeeFull.llmKey` 仅 `employee.get` 有值；⑦ `saveEmployee` 的 update 分支在 `form.roleId !== ''` 时发送 `roleId`，空串才发 `null`（取消分配）。
 
 ### 9.9 页面组件（关键 JSX；样式类名见 §9.11）
 
@@ -2706,7 +2713,7 @@ export type WorkbenchCaller = 'wx-workbench' | 'xhs-workbench' | 'douyin-workben
 
 ```ts
 // src/client/index.ts
-import type {} from '@yootun/dsh-workbench-access/client'          // 新增：仅类型
+import type {} from '@yootun/dsh-workbench-access'          // 新增：仅类型（包根导入，与 §9.7 修订同因）
 export const WORKBENCH_ID = 'hr' as const                            // 新增：wx / xhs / douyin / hr 各自的字面量
 export const inject = ['slots', 'locale', 'yootunWorkbenchAccess']  // 改：+ 'yootunWorkbenchAccess'
 // 原：
@@ -2738,7 +2745,7 @@ ctx.effect(() => ctx.yootunWorkbenchAccess.whileAllowed(WORKBENCH_ID, () => {
 
 ### 10.4 客户端接入的自检清单（W8 每个包）
 
-- [ ] `pnpm --filter <pkg> build` 通过（纯度门：`import type {} from '@yootun/dsh-workbench-access/client'` 被擦除，不产生运行时导入）。
+- [ ] `pnpm --filter <pkg> build` 通过（纯度门：`import type {} from '@yootun/dsh-workbench-access'` 被擦除，`lib/client.js` 中不出现该包名）。
 - [ ] 既有测试零改动通过。
 - [ ] 新增快照测试通过。
 - [ ] 手动：`pnpm dsh web` 启动后侧栏入口与改动前一致（本期 access 恒 unrestricted）。
@@ -2867,3 +2874,4 @@ demo 的样式来源是仓库 CSS 源文件的原样内联：`packages/client/ui
 | W2 | 2026-12-07 | tools `feat/hr-admin` | `feat(hr): 新增 HR 员工与角色管理服务层并扩展员工目录出参（W2）` | 新增 `admin/integrity.py`：完整性错误按被违反的约束名分类，修正实施单 §5.2 伪码「Key 冲突误报为账号冲突」；`create_employee` 补角色预检；`access.py` 未用 import 不落地、Phase 2 伪码保留并折行；§5.1–§5.5、§7.1、§7.2 已按实现回填 |
 | W5 | 2026-12-07 | yootun-agent `feat/sysmgmt-workbench` | `feat(yootun): 新增 dsh-workbench-access 可见性基础设施并接入白名单与 bundle（W5）` | 实施单 §8.1 tsdown 版本笔误、§8.3 空 catch、§8.4 / §8.7 导出位置已按实现回填；§10.1 既有键序断言同步 |
 | W6 | 2026-12-07 | yootun-agent `feat/sysmgmt-workbench` | `feat(yootun): 新增 dsh-sysmgmt-workbench Host 半（路由 / 8 action / 错误收敛）（W6）` | 5 个源文件与 §9.2–§9.6 逐字一致；包以 Host-only 中间形态落地（§9.1 实施修订）；§9.13「超 5 项拒绝」对 5 值封闭枚举不可构造，改记为去重收敛 |
+| W7 | 2026-12-08 | yootun-agent `feat/sysmgmt-workbench` | `feat(yootun): 新增 dsh-sysmgmt-workbench client 半并接入 bundle（W7）` | client 半 + 双半形态 + bundle 接入；验收返修两轮（编辑员工 `roleId` 恒为 null、KeyCell 竞态与 loading、弹窗目标 / 版本固化、全文失败落点、并发重载整体重置、台账载荷键 = 实际请求体）；偏差见 §3.3、§3.8、§9.7、§9.8 实施修订 |

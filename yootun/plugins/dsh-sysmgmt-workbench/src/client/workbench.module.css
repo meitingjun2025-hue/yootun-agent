@@ -1,0 +1,292 @@
+/* 系统管理工作台页面局部样式（sysmgmt-workbench 实施单 §9.11；视觉全部官方
+   token，容器名 yootun-kit-page 与 kit 页面壳共享）。基础表格、页签、状态、
+   KPI、表单与页脚类沿用 HR 已验收值；本页只新增筛选计数、Key、标签组与
+   警示块等局部消费类。 */
+
+.tabsRow {
+  padding-top: 12px;
+  margin-bottom: 12px;
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+
+/* 官方 SegmentedTabs 等分容器宽；两项短标签不超宽，内容宽下限仍保留以防
+   英文长标签折行。 */
+.tabsRow [role='tablist'] {
+  min-width: max-content;
+}
+
+.tabsRow [role='tab'] {
+  white-space: nowrap;
+}
+
+/* header 状态行（StateDot + 文案；加载中 / 失败 / 已同步共用同一位置）。 */
+.headerStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* 两页共用根网格：卡间距 16px；壳层 content 的 20px gap 作用于页签行与
+   tabpanel 之间，页面内部由本根网格承担。 */
+.page {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  min-width: 0;
+  padding-top: 8px;
+}
+
+/* KPI 三卡（实施单 §9.11：HR 原六列值改为 3 列）。 */
+.kpiGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+/* 横滚只在表内；容器圆角与卡片内缘协调。 */
+.tableWrap {
+  overflow: auto;
+  border-radius: var(--dsw-radius-r8, 8px);
+  min-width: 0;
+}
+
+/* 表头 32 / 12-500；行 36 / 13（§3.3 表格规格），数字右对齐 tabular。 */
+.dataTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.dataTable th {
+  height: 32px;
+  padding: 0 10px;
+  text-align: left;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+}
+
+.dataTable td {
+  height: 36px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--dsw-alias-border-l1);
+  color: var(--dsw-alias-label-primary);
+  vertical-align: middle;
+}
+
+.dataTable tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.dataTable .numCol {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 员工列「花名 + mono 账号」：两段块级，花名主色、账号 mono 次色。td 保持
+   table-cell，块级类只落在 td 内层。 */
+.employeeName {
+  display: block;
+  color: var(--dsw-alias-label-primary);
+}
+
+.accountMono {
+  display: block;
+  font-family: var(--ds-font-family-code);
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* 行内动作列（编辑 / 删除）右对齐窄列。 */
+.rowActionCol {
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* 不换行事实列（真名、部门、代码等），长值由单元格内层文本自然撑宽表格后
+   在 .tableWrap 内横滚。 */
+.nowrapCell {
+  white-space: nowrap;
+}
+
+/* ---- 页面底部说明：单行 span 可在窄容器换行，不挤压表格 ---- */
+
+.footerNote {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 4px 2px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--dsw-alias-label-secondary);
+  min-width: 0;
+}
+
+.footerNote span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ---- 员工筛选计数与 Key 列（§3.3 / §3.4）---- */
+
+.countText {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.monoSecondary {
+  font-family: var(--ds-font-family-code);
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+  white-space: nowrap;
+}
+
+.monoKey {
+  font-family: var(--ds-font-family-code);
+  font-size: 12px;
+  color: var(--dsw-alias-label-primary);
+  padding: 1px 6px;
+  border-radius: var(--dsw-radius-xs);
+  background: var(--dsw-alias-bg-module-platform);
+  white-space: nowrap;
+}
+
+.keyCell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.cellError {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.quiet {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+/* ---- 角色可见工作台 Tag 组 ---- */
+
+.tagGroup {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* ---- 弹窗表单、Key 输入、下拉触发器、只读账号与角色警示 ---- */
+
+.formBody {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.formField {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.formField > label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.formLabel {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.dialogFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+
+.hintBlock {
+  display: grid;
+  gap: 6px;
+  padding: 10px 14px;
+  border-radius: var(--dsw-radius-r8, 8px);
+  background: var(--dsw-alias-bg-module-platform);
+}
+
+.hintText {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.actionError {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.keyInput {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.formInputReadonly {
+  display: flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-module-platform);
+}
+
+.selectTrigger {
+  width: 100%;
+  justify-content: space-between;
+}
+
+.warnBlock {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-state-warn-tertiary);
+  color: var(--dsw-alias-state-warn-label);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.checkboxGroup {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+
+/* 容器断点（容器名与 kit 页面壳共享）：639px KPI 三列转两列、表单字段单列。 */
+@container yootun-kit-page (max-width: 639px) {
+  .kpiGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .formBody {
+    grid-template-columns: 1fr;
+  }
+}
