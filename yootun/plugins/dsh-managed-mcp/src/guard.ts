@@ -16,6 +16,9 @@ const TASK_WRITE_TOOLS: ReadonlySet<string> = new Set([
   'yootun_xhs_creative_task_start',
   'yootun_xhs_creative_task_retry',
   'yootun_xhs_creative_task_cancel',
+  // 媒体生成
+  'yootun_image_task_create',
+  'yootun_video_task_create',
 ])
 
 /** Synchronous idempotent writes of douyin publish schedule records: always `ask` in sessions (分册 08 §4.3). */
@@ -68,6 +71,8 @@ const READ_TOOLS: ReadonlySet<string> = new Set([
   'yootun_viral_knowledge_get',
   'yootun_viral_knowledge_list',
   'yootun_viral_material_board_get',
+  // 媒体生成
+  'yootun_media_task_get',
 ])
 
 /**

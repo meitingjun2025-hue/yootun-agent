@@ -305,6 +305,10 @@ test('已分类 Agent 工具无重复、全有归类，Catalog 与 Workbench 名
   assert.equal(classifyAgentTool('yootun_douyin_publish_schedule_row_update'), 'schedule-write')
   // row_delete 按产品决策仅进 Workbench 面，会话中未分类 → ask（经确认后可用）。
   assert.equal(classifyAgentTool('yootun_douyin_publish_schedule_row_delete'), 'unknown')
+  // 媒体生成：创建受理即可能产生模型费用 → 任务型写（每次创建都确认），查询是纯读库轮询 → 只读免审批。
+  assert.equal(classifyAgentTool('yootun_image_task_create'), 'task-write')
+  assert.equal(classifyAgentTool('yootun_video_task_create'), 'task-write')
+  assert.equal(classifyAgentTool('yootun_media_task_get'), 'read')
 })
 
 test('A1/A2 视频号 AI 报表：两个只读工具免审批放行，三张策略表无「重新生成」', async () => {
@@ -524,6 +528,45 @@ test('guard 决策：三类 ask 的 reason 与中英文卡片文案，Workbench/
     assert.deepEqual(foreignMcp, { kind: 'allow' }, '非 yootun MCP 工具透传 next')
     const nativeName = await booted.ctx.waterfall('tools/pre-execute', exec('native_echo'), next)
     assert.deepEqual(nativeName, { kind: 'allow' }, '原生工具名透传 next')
+  } finally {
+    await shutdown(booted)
+  }
+})
+
+test('媒体生成：创建工具 ask 复用任务写文案且审批前不达假 server，查询工具免审批直达', async () => {
+  const booted = await boot()
+  try {
+    await waitFor(() => booted.registeredNames().filter(name => name.startsWith('mcp__yootun-agent__')).length === AGENT_TOOL_NAMES.length, 'initial mount')
+    const exec = (name: string): ToolExecution => ({
+      callId: brandString<ToolCallId>('media-guard-probe'),
+      rootCallId: brandString<ToolCallId>('media-guard-probe'),
+      token: Symbol('media-guard-probe') as ToolExecutionToken,
+      name,
+      arguments: {},
+      signal: new AbortController().signal,
+    })
+    const next = async (): Promise<PreToolDecision> => ({ kind: 'allow' })
+
+    // 两个创建工具按任务型写 ask：reason 为英文（模型可见），卡片文案中英成对且复用任务写模板。
+    for (const toolName of ['yootun_image_task_create', 'yootun_video_task_create']) {
+      const decision = await booted.ctx.waterfall('tools/pre-execute', exec(`mcp__yootun-agent__${toolName}`), next)
+      assert.ok(decision.kind === 'ask', `${toolName} 应 ask`)
+      assert.equal(decision.reason, `yootun tool "${toolName}" starts or changes a remote task and may incur model fees`)
+      assert.equal(decision.displayReason?.en, decision.reason)
+      assert.equal(decision.displayReason?.zh, `yootun 工具「${toolName}」会启动或变更远端任务，可能产生模型费用`)
+    }
+    assert.equal(booted.fixture.toolCalls.length, 0, '审批前创建调用不得到达假 server')
+
+    // 查询工具按只读免审批：tools/call 直达假 server（模型自主轮询不被审批卡打断）。
+    const batch = await booted.ctx.tools.execute({
+      signal: AbortSignal.timeout(10_000),
+      calls: [
+        { type: 'tool-call' as const, id: brandString<ToolCallId>('media-get-1'), name: 'mcp__yootun-agent__yootun_media_task_get', arguments: '{"taskId":"ark_image_deadbeef"}' },
+      ],
+    })
+    assert.equal(batch.results.length, 1)
+    assert.equal(batch.results[0]?.result.isError, false)
+    assert.ok(booted.fixture.toolCalls.includes('yootun_media_task_get'), '查询调用到达假 server')
   } finally {
     await shutdown(booted)
   }
