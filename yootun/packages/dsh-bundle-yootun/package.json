@@ -43,6 +43,7 @@
     "@yootun/dsh-im-weixin-setup": "workspace:*",
     "@yootun/dsh-managed-mcp": "workspace:*",
     "@yootun/dsh-media-upload": "workspace:*",
+    "@yootun/dsh-workbench-access": "workspace:*",
     "@yootun/dsh-workbench-mcp": "workspace:*",
     "@yootun/dsh-wx-channels-workbench": "workspace:*",
     "@yootun/dsh-xhs-workbench": "workspace:*"

@@ -1,0 +1,36 @@
+{
+  "name": "@yootun/dsh-workbench-access",
+  "description": "yootun 工作台可见性基础设施：Host 同源路由解析当前 Key 可见的工作台集合，client 以 ctx.yootunWorkbenchAccess 服务把各工作台的注册寿命绑定到该集合（fail-open）",
+  "version": "0.2.2-rc.5",
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": { "types": "./lib/types/index.d.ts", "default": "./lib/index.js" },
+    "./client": { "types": "./lib/types/client/index.d.ts", "default": "./lib/client.js" },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "files": ["lib/index.js", "lib/client.js", "lib/types/**/*.d.ts", "lib/types/**/*.d.ts.map", "lib/**/*.js.map", "src"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsdown && node ../../scripts/verify-plugin-runtime-bundle.mjs",
+    "test": "node --test tests/route.test.ts tests/service.test.ts"
+  },
+  "license": "MIT",
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "workspace:~",
+    "@yootun/dsh-workbench-host-kit": "workspace:*",
+    "@yootun/dsh-workbench-mcp": "workspace:*"
+  },
+  "dependencies": { "@yootun/dsh-client-ui-kit": "workspace:*" },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-host-webserver": "workspace:*",
+    "@yootun/dsh-client-ui-kit": "workspace:*",
+    "@yootun/dsh-workbench-host-kit": "workspace:*",
+    "@yootun/dsh-workbench-mcp": "workspace:*",
+    "tsdown": "^0.22.2",
+    "typescript": "^5.9.3"
+  },
+  "dsh": { "client": { "inject": [], "platform": "web" } }
+}

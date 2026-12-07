@@ -521,6 +521,8 @@ class HrEmployee(Base):
 
 ### 4.4 迁移测试 `tests/hr_comp_time/test_migration_0100_hr_admin.py`（写法对照 `test_migration_0097_hr_comp_time.py`）
 
+**W1 实施修订（2026-12-07）**：① 既有 `test_migration_0097_hr_comp_time.py::test_columns_match_orm_models` 以「当前 ORM 全列」比对「0097 时点库列」，0100 给 `HrEmployee` 加两列后必然失败；已做一处最小修订——`hr_employee` 的期望列集合排除 `role_id` / `llm_key` 并注明（其它表、其它断言不动）。下文 §7.4 / §12.1 的「既有测试零改动」据此读作「除该一处外零改动」。② 迁移测试 fixture 的临时库清理 `DROP DATABASE … WITH (FORCE)` 在本机 `dofe` 角色无 `pg_signal_backend` 时偶发 `InsufficientPrivilege`（临时库上挂着别的角色后端，典型 autovacuum worker），是 0097 既有 fixture 模式的环境性 flake；0100 测试抽了 `_drop_temp_database`（对该错误重试 5 次 × 0.4s，仍失败 `warnings.warn` 不抛，不让 teardown 把已通过的用例标红），0097 既有 fixture 保持原样、不在本单范围。
+
 | 用例 | 预期 |
 |---|---|
 | `upgrade 0098 → 0100` | 新增表恰为 `{"hr_role"}`；`hr_employee` 列集合 = 0098 的 9 列 + `role_id` + `llm_key` |
@@ -1457,7 +1459,7 @@ def workbench_hr_access_my_workbenches() -> dict[str, object]:
 
 ### 7.4 W4 计数锁（§6.7）与回归
 
-`test_contract.py` / `test_schema_parity.py` / `test_service_catalog_snapshot.py` 更新后全绿；`tests/hr_comp_time/` 既有测试零改动通过（证明 `upsert_employees` 与 `employee_list` 既有键未变）。
+`test_contract.py` / `test_schema_parity.py` / `test_service_catalog_snapshot.py` 更新后全绿；`tests/hr_comp_time/` 既有测试通过（0097 一处修订见 §4.4；证明 `upsert_employees` 与 `employee_list` 既有键未变）。
 
 ## 8. yootun-agent：`@yootun/dsh-workbench-access`（W5）
 
@@ -1497,7 +1499,7 @@ def workbench_hr_access_my_workbenches() -> dict[str, object]:
     "@yootun/dsh-client-ui-kit": "workspace:*",
     "@yootun/dsh-workbench-host-kit": "workspace:*",
     "@yootun/dsh-workbench-mcp": "workspace:*",
-    "tsdown": "^0.2.22",
+    "tsdown": "^0.22.2",
     "typescript": "^5.9.3"
   },
   "dsh": { "client": { "inject": [], "platform": "web" } }
@@ -1581,23 +1583,22 @@ export function createAccessRouteHandler(origin: () => string, face: AccessFace)
   return async (req, res) => {
     if (req.method !== 'POST') { sendJson(res, 405, { status: 'error', reason: 'method_not_allowed' }); return }
     if (!permitted(req, origin())) { sendJson(res, 403, { status: 'error', reason: 'forbidden' }); return }
+    const body = await readJsonBody(req, { maxBytes: MAX_BODY_BYTES }).catch(() => null)
+    if (body === null) { sendJson(res, 400, { status: 'error', reason: 'bad_request' }); return }
+    if (body.action !== ACTION) { sendJson(res, 400, { status: 'error', reason: 'unknown_action' }); return }
+    let resolution: AccessResolution
     try {
-      const body = await readJsonBody(req, { maxBytes: MAX_BODY_BYTES })
-      if (body.action !== ACTION) { sendJson(res, 400, { status: 'error', reason: 'unknown_action' }); return }
-      let resolution: AccessResolution
-      try {
-        const outcome = await face.callTool('workbench-access', 'hr', TOOL, {})
-        resolution = readResolution(outcome.structuredContent)
-      } catch (error: unknown) {
-        resolution = resolutionOfError((error as { code?: unknown }).code)
-      }
-      sendJson(res, 200, { status: 'ready', data: resolution })
-    } catch {
-      sendJson(res, 400, { status: 'error', reason: 'bad_request' })
+      const outcome = await face.callTool('workbench-access', 'hr', TOOL, {})
+      resolution = readResolution(outcome.structuredContent)
+    } catch (error: unknown) {
+      resolution = resolutionOfError((error as { code?: unknown }).code)
     }
+    sendJson(res, 200, { status: 'ready', data: resolution })
   }
 }
 ```
+
+W5 实施修订：`readJsonBody` 用 `.catch(() => null)` 收敛而不是空 `catch`（仓库空 catch 门禁）；`readResolution` 对 `workbenches` 按 `WORKBENCH_IDS` 过滤，保证集合元素属于封闭枚举。
 
 ### 8.4 `src/index.ts`（Host 插件入口；与 HR `index.ts` 同构）
 
@@ -1635,7 +1636,8 @@ export function apply(ctx: AccessHostContext): void {
 }
 
 export { ACTION, ROUTE_PATH, TOOL, createAccessRouteHandler, type AccessFace, type AccessResolution } from './route.ts'
-export type { WorkbenchAccessState, WorkbenchAccessService, WorkbenchId } from './types.ts'
+export type { WorkbenchAccessState, WorkbenchId } from './types.ts'
+export type { WorkbenchAccessService } from './client/service.ts'
 ```
 
 ### 8.5 `src/client/api.ts`
@@ -1763,7 +1765,8 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.reflect.provide('yootunWorkbenchAccess', service), 'yootun-workbench-access: service')
   void service.refresh()
 }
-export type { AccessResolution, WorkbenchAccessState, WorkbenchAccessService, WorkbenchId } from '../types.ts'
+export type { AccessResolution, WorkbenchAccessState, WorkbenchId } from '../types.ts'
+export type { WorkbenchAccessService } from './service.ts'
 export { WORKBENCH_IDS } from '../types.ts'
 ```
 
@@ -2533,7 +2536,7 @@ export type WorkbenchCaller = 'wx-workbench' | 'xhs-workbench' | 'douyin-workben
   'workbench-access': ['hr'],
 ```
 
-`tests/workbench-mcp.test.ts` 补两条域门用例：`isAllowedFor('sysmgmt-workbench', 'workbench_hr_role_list') === true`、`isAllowedFor('workbench-access', 'workbench_hr_comptime_summary_list') === true`、`isAllowedFor('workbench-access', 'workbench_douyin_accounts_list') === false`；既有「未知 caller 拒绝」用例不变。
+`tests/workbench-mcp.test.ts` 既有的 `CALLER_DOMAINS` 键序精确断言需同步追加两项（预期内），再补两条域门用例：`isAllowedFor('sysmgmt-workbench', 'workbench_hr_role_list') === true`、`isAllowedFor('workbench-access', 'workbench_hr_comptime_summary_list') === true`、`isAllowedFor('workbench-access', 'workbench_douyin_accounts_list') === false`；既有「未知 caller 拒绝」用例不变。
 
 ### 10.2 四个既有工作台 client 半（每个插件 3 处）
 
@@ -2617,7 +2620,7 @@ tools（`feat/hr-admin`，工作目录 `tools.dofe.ai`）：
 | `uv run pytest tests/hr_comp_time/test_hr_admin_employees.py tests/hr_comp_time/test_hr_admin_roles.py -q` | §7.1 / §7.2 全部通过 |
 | `uv run pytest tests/yootun/test_workbench_hr_admin.py -q` | §7.3 全部通过 |
 | `uv run pytest tests/yootun/test_contract.py tests/yootun/test_schema_parity.py tests/mcp/test_service_catalog_snapshot.py -q` | 计数锁 192 / 146 / 46 / 25 通过；Agent 面排除断言通过 |
-| `uv run pytest tests/hr_comp_time -q` | 既有 HR 测试零改动通过 |
+| `uv run pytest tests/hr_comp_time -q` | 既有 HR 测试通过（0097 一处修订见 §4.4） |
 | `uv run ruff check src tests && uv run ruff format --check src tests` | 通过（按仓库既有 ruff 配置） |
 | 本地起 services 后 `tools/list`（curl 或既有脚本） | 8 个新工具可见、全部在 `yootun-workbench` 面、`yootun-agent` 面工具数不变 |
 
@@ -2696,3 +2699,5 @@ demo 的样式来源是仓库 CSS 源文件的原样内联：`packages/client/ui
 | 阶段 | 日期 | 仓 / 分支 | 提交主题 | 偏差与说明 |
 |---|---|---|---|---|
 | W0 | 2026-12-07 | yootun-agent `main` | `docs(yootun): 系统管理工作台实施单与 UI demo（W0）` | 无 |
+| W1 | 2026-12-07 | tools `feat/hr-admin` | `feat(hr): 迁移 0100 新增 hr_role 与员工角色 / Key 列（W1）` | 0097 迁移测试一处修订、0100 fixture 清理加重试（§4.4）；`entities.py` 既有 ruff format 差异未动 |
+| W5 | 2026-12-07 | yootun-agent `feat/sysmgmt-workbench` | `feat(yootun): 新增 dsh-workbench-access 可见性基础设施并接入白名单与 bundle（W5）` | 实施单 §8.1 tsdown 版本笔误、§8.3 空 catch、§8.4 / §8.7 导出位置已按实现回填；§10.1 既有键序断言同步 |

@@ -78,6 +78,10 @@
       name: '@yootun/dsh-workbench-mcp'
     - id: yootun-media-upload
       name: '@yootun/dsh-media-upload'
+    # 工作台可见性基础设施（sysmgmt-workbench 实施单 §8）：Host 路由 + client 服务
+    # ctx.yootunWorkbenchAccess；必须排在全部工作台之前（各工作台 inject 它）。
+    - id: yootun-workbench-access
+      name: '@yootun/dsh-workbench-access'
     # P2 视频号工作台（分册 09 §4）：内置启用，不恢复激活页勾选。
     - id: yootun-wx-workbench
       name: '@yootun/dsh-wx-channels-workbench'
