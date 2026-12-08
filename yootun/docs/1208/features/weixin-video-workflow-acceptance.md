@@ -168,8 +168,8 @@
 
 | 项 | 日期 | 执行人 | 结果 | 证据/备注 |
 |---|---|---|---|---|
-| A1–A13 | 2026-12-08（W1–W3 阶段） | 统筹验收 | A1（W1–W3 子集）、A2、A3、A4、A5、A6、A7、A11、A13 通过；A8–A10、A12 待 W4 | 新包 test 50/50、build 通过；`dsh-im-bots` test 80/80、build 通过；`dsh-workbench-mcp` test 41/41、build 通过；`typecheck-tests --package dsh-im-weixin-video` 0 错误；oxlint 改动目录无告警；策略缺席基线 `policy-absence.test.ts` 通过；W2 审查修复：授权响应 content-block 回退解析、失败响应体不读入内存、inject 依赖声明对齐、卸载 disposer 对齐仓库惯例；W3 审查修复：展示名清洗保留 Unicode 与视频扩展名、`send.timeoutMs` 覆盖下载与发送总预算 |
-| I1–I12 | | | | |
+| A1–A13 | 2026-12-08（W1–W4 全量） | 统筹验收 | A1–A13 全部通过 | 新包 test 55/55、build 通过；`dsh-im-bots` test 81/81、build 通过；`dsh-workbench-mcp` test 41/41、build 通过；`typecheck-tests` 0 错误；`build:artifacts` 8/8、`build:check` 2/2、全仓 lint 退出 0；A11 策略缺席基线（wecom + weixin 两个 platform）；A12 卸载回归：策略缺席时 approval 回落 catalog（weixin 为 never）；A13 扫描无 Workbench 工具数量字面量。审查修复累计：W2 授权 content-block 回退解析、失败响应体不读内存、inject 对齐、disposer 对齐；W3 展示名保留 Unicode 与扩展名、发送总预算；W4 C2 补最终文本断言（实测 loop 在工具批次后消费最终文本，11 次模型调用） |
+| I1–I12 | 2026-12-08（W4 自动化） | 统筹验收 | I3、I5、I9、I10、I12 通过；I1、I4 工具链/机制通过；I2、I6、I7、I8、I11 留真机 | C2 e2e（真实 Agent loop + 真实 user-approval + scripted LLM）覆盖 I3 全链路（upload → prompt → create → wait/get × 3 → send → 最终文本含链接）、I5 审计（approval/asked + approval/decided=allowed-once）、I12 提示词逐字相等；C1 集成覆盖 I9（skipped → media_expired）、I10（15 MB → video_too_large 且 im.send 未调用）；I1 工具链（stage × 5 未触发 upload/create）与 I4 轮询机制（3 次 × 1 秒，Config 可配）通过；I1 的逐步回复、I2 汇总确认、I4 的真实 10 秒 × 24–30 次节奏、I6 取消、I7 重发、I8 一次多张、I11 参数修改属模型引导行为，留 W5 真机 |
 | T1–T12 | | | | |
 | P1–P4 | | | | |
 | E1–E10 | | | | |

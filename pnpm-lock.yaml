@@ -22678,6 +22678,9 @@ importers:
       '@yootun/dsh-im-weixin-setup':
         specifier: workspace:*
         version: link:../../plugins/dsh-im-weixin-setup
+      '@yootun/dsh-im-weixin-video':
+        specifier: workspace:*
+        version: link:../../plugins/dsh-im-weixin-video
       '@yootun/dsh-managed-mcp':
         specifier: workspace:*
         version: link:../../plugins/dsh-managed-mcp
@@ -22775,6 +22778,9 @@ importers:
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
+      yaml:
+        specifier: ^2.9.0
+        version: 2.9.0
 
   yootun/packages/dsh-client-report:
     devDependencies:
@@ -23661,6 +23667,12 @@ importers:
       '@deepseek-ai/dsh-agent':
         specifier: workspace:*
         version: link:../../../packages/core/agent
+      '@deepseek-ai/dsh-agent-loop':
+        specifier: workspace:*
+        version: link:../../../packages/core/agent-loop
+      '@deepseek-ai/dsh-agent-loop-testkit':
+        specifier: workspace:*
+        version: link:../../../packages/test-support/agent-loop-testkit
       '@deepseek-ai/dsh-brand':
         specifier: workspace:*
         version: link:../../../packages/util/brand
@@ -23670,6 +23682,21 @@ importers:
       '@deepseek-ai/dsh-im':
         specifier: workspace:*
         version: link:../../../packages/experimental/im
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:*
+        version: link:../../../packages/llm/llm
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:*
+        version: link:../../../packages/core/session
+      '@deepseek-ai/dsh-session-projection':
+        specifier: workspace:*
+        version: link:../../../packages/session/session-projection
+      '@deepseek-ai/dsh-system-prompt':
+        specifier: workspace:*
+        version: link:../../../packages/core/system-prompt
+      '@deepseek-ai/dsh-tool-testkit':
+        specifier: workspace:*
+        version: link:../../../packages/test-support/tool-testkit
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../../packages/core/tools

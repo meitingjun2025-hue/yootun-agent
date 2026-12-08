@@ -1,0 +1,366 @@
+/**
+ * 工具链集成：真实 tools registry 顺序驱动暂存/上传/发送，并验证专用 preset
+ * 自动批准只收窄命中路径。外部 IM、Workbench、MCP 与下载传输均为结构化假件。
+ * 运行：`pnpm --filter @yootun/dsh-im-weixin-video test`。
+ */
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { Context } from '@deepseek-ai/cordis'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import type { ImChatKey, ImMediaFileItem, ImSendResult } from '@deepseek-ai/dsh-im'
+import { createUserMessage, type ToolCallId } from '@deepseek-ai/dsh-llm'
+import SessionStore from '@deepseek-ai/dsh-session'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import ToolRuntime from '@deepseek-ai/dsh-tools'
+import type { ToolExecutionResult } from '@deepseek-ai/dsh-tools'
+import * as NativeToolRegistry from '../../../../packages/core/tool-registry-native/src/index.ts'
+import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
+import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import ApprovalService from '@deepseek-ai/dsh-user-approval'
+import { FsTargetKey, FsVersion } from '@deepseek-ai/dsh-fs'
+import { registerAutoApproval } from '../src/approval.ts'
+import { validConfig } from './support/config.ts'
+import { registerWorkflowTools, type MediaToolHost } from '../src/tools.ts'
+import type { TosPutOptions } from '../src/tos-shared.ts'
+
+const chat = brandString<ImChatKey>('bot:chat|c')
+const createToolName = 'mcp__yootun-agent__yootun_video_task_create'
+const getToolName = 'mcp__yootun-agent__yootun_media_task_get'
+
+/** One recorded Workbench authorize call. */
+interface AuthorizeCall {
+  name: string
+  args: Record<string, unknown>
+}
+
+/** Recorded MCP call. */
+interface McpCall {
+  name: string
+  args: unknown
+}
+
+/** Programmable W4 integration host. */
+class IntegrationHost {
+  readonly stagingDir: string
+  readonly authorizeCalls: AuthorizeCall[] = []
+  readonly putCalls: Array<{ url: string; size: number }> = []
+  readonly mcpCalls: McpCall[] = []
+  readonly sent: Array<{ content: unknown; options: unknown }> = []
+  mediaOutcome: ImMediaFileItem | { error: unknown } = image()
+  uploadFetch: typeof fetch = async (): Promise<Response> => new Response(null, { status: 201 })
+  sendResult: ImSendResult = { status: 'confirmed' }
+  send = {
+    maxBytes: 10 * 1024 * 1024,
+    timeoutMs: 1000,
+    fetch: async (): Promise<Response> => new Response(new Uint8Array(8), { headers: { 'content-type': 'video/mp4' } }),
+  }
+
+  constructor(stagingDir: string) {
+    this.stagingDir = stagingDir
+  }
+
+  /**
+   * Build the host passed into the workflow tools.
+   * @returns the structural fake host.
+   */
+  host(): MediaToolHost {
+    const host = this
+    const upload: TosPutOptions = {
+      retryDelayMs: 0,
+      fetch: async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+        const body = init?.body
+        assert.ok(body instanceof Blob)
+        host.putCalls.push({ url: String(url), size: body.size })
+        return host.uploadFetch(url, init)
+      },
+    }
+    return {
+      im: {
+        send: async (_chat, content, options) => {
+          host.sent.push({ content, options })
+          return host.sendResult
+        },
+        sessions: { of: () => sessionRecord() },
+        media: {
+          readFile: async () => {
+            if ('error' in host.mediaOutcome) throw host.mediaOutcome.error
+            return host.mediaOutcome
+          },
+        },
+      },
+      workbench: {
+        callTool: async (_caller, _domain, name, args) => {
+          host.authorizeCalls.push({ name, args: args as Record<string, unknown> })
+          return {
+            structuredContent: {
+              method: 'PUT',
+              url: 'https://tos.example.test/presigned-put?signature=secret',
+              headers: { 'content-type': String(host.authorizeCalls.at(-1)?.args.contentType ?? 'image/png') },
+              publicUrl: `https://public.example.test/image-${String(host.authorizeCalls.length)}.png`,
+              expiresAt: new Date(Date.now() + 60_000).toISOString(),
+              maxBytes: 1024 * 1024,
+            },
+            content: [],
+          }
+        },
+      },
+      upload,
+      fs: {
+        resolve: async path => ({ targetKey: FsTargetKey(path), displayPath: `/workspace${path.startsWith('/') ? '' : '/'}${path}` }),
+        writeBytes: async (_target, data) => {
+          if (data.byteLength > 25 * 1024 * 1024) throw new Error('weixin media is over the upload cap')
+          return { operation: 'create', version: FsVersion('v1') }
+        },
+        fileUrl: target => `file://workspace${target.displayPath}`,
+      },
+      workspaceDirectory: async () => '/workspace/session-1',
+      staging: { dir: host.stagingDir, maxBytes: 10 * 1024 * 1024, ttlMs: 1000 },
+      wait: { minSeconds: 1, maxSeconds: 30 },
+      send: host.send,
+    }
+  }
+}
+
+/**
+ * Build one admitted source image.
+ * @returns an IM media admission item.
+ */
+function image(): ImMediaFileItem {
+  return {
+    ref: { message: brandString<import('@deepseek-ai/dsh-im').ImMessageKey>('bot:chat|message-1'), chat, seq: 1, index: 1, kind: 'image', src: 'https://media.example.test/a.png', name: 'a.png' },
+    mime: 'image/png',
+    bytes: 3,
+    data: new Uint8Array([1, 2, 3]),
+  }
+}
+
+/**
+ * Build a fake hosted-session record.
+ * @returns a record with one home binding.
+ */
+function sessionRecord(): import('@deepseek-ai/dsh-im').ImSessionRecord {
+  return {
+    sessionId: brandString<SessionId>('session-1'),
+    key: 'conversation:chat',
+    owner: 'test',
+    composition: { agentPreset: 'yootun-weixin-video', provider: 'mock', model: 'mock', cwd: '/workspace/session-1' },
+    bindings: [{ chat, writable: true, home: true }],
+    generation: 1,
+    createdAt: 1,
+    lastActiveAt: 1,
+  }
+}
+
+/**
+ * Parse the first text block of a tool fixture result.
+ * @param result - fixture execution result.
+ * @returns parsed canonical JSON value.
+ */
+function outputOf(result: ToolExecutionResult): unknown {
+  const text = result.content.find(block => block.type === 'text')
+  assert.ok(text?.type === 'text', '工具结果必须包含 text block')
+  return JSON.parse(text.text)
+}
+
+/**
+ * Assert a tool fixture returned a stable failure.
+ * @param result - fixture execution result.
+ * @param code - expected code.
+ * @returns nothing.
+ */
+function assertFailure(result: ToolExecutionResult, code: string): void {
+  const output = outputOf(result)
+  assert.deepEqual(output, {
+    ok: false,
+    error: {
+      code,
+      message: code === 'media_expired' ? 'Media has expired.' : code === 'video_too_large' ? 'The video exceeds the configured size limit.' : 'Download failed.',
+    },
+  })
+}
+
+/**
+ * Mount real tools and register the six workflow tools plus fake MCP tools.
+ * @param host - structural fake dependencies.
+ * @returns context and the fake MCP create/get calls.
+ */
+async function mountedTools(host: IntegrationHost): Promise<{ ctx: Context; mcpCalls: McpCall[] }> {
+  const ctx = new Context()
+  await ctx.plugin(SessionStore)
+  await ctx.plugin(SessionProjectionRegistry)
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(ToolRuntime)
+  await ctx.plugin(NativeToolRegistry)
+  registerWorkflowTools(ctx, validConfig(), host.host())
+  const definitions: ToolDefinition[] = [
+    defineTool({
+      name: createToolName,
+      description: 'Create a fake video task.',
+      parameters: {},
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      execute: async args => {
+        host.mcpCalls.push({ name: createToolName, args })
+        return 'task-1'
+      },
+    }),
+    defineTool({
+      name: getToolName,
+      description: 'Read a fake video task.',
+      parameters: {},
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      execute: async args => {
+        host.mcpCalls.push({ name: getToolName, args })
+        return 'running'
+      },
+    }),
+  ]
+  for (const definition of definitions) ctx.tools.register(definition)
+  return { ctx, mcpCalls: host.mcpCalls }
+}
+
+/**
+ * Execute one registered model tool through the real pipeline fixture.
+ * @param ctx - context owning tools.
+ * @param agent - minimal execution agent.
+ * @param name - tool name.
+ * @param args - model arguments.
+ * @returns fixture result.
+ */
+async function runTool(ctx: Context, agent: Agent, name: string, args: unknown): Promise<ToolExecutionResult> {
+  return executeToolFixture(ctx, {
+    callId: brandString<ToolCallId>(`${name}-${Math.random()}`),
+    name,
+    arguments: args,
+    signal: new AbortController().signal,
+    agent,
+  })
+}
+
+test('five staged images upload as one complete batch without creating a video task', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'workflow-integration-'))
+  const host = new IntegrationHost(root)
+  const { ctx } = await mountedTools(host)
+  const agent = { id: brandString<SessionId>('workflow'), session: ctx.sessions.create() } as Agent
+  try {
+    const stagedIds: string[] = []
+    for (const mediaId of ['12.1', '12.2', '12.3', '12.4', '12.5']) {
+      const result = await runTool(ctx, agent, 'im_media_stage', { id: mediaId })
+      const output = outputOf(result)
+      assert.ok(typeof output === 'object' && output !== null && 'ok' in output && output.ok === true)
+      assert.ok('stagedId' in output && typeof output.stagedId === 'string')
+      stagedIds.push(output.stagedId)
+    }
+    const upload = await runTool(ctx, agent, 'im_media_upload', { stagedIds })
+    const output = outputOf(upload)
+    assert.ok(typeof output === 'object' && output !== null && 'ok' in output && output.ok === true)
+    assert.ok('items' in output && Array.isArray(output.items))
+    assert.equal(output.items.length, 5)
+    for (const item of output.items) {
+      assert.ok(typeof item === 'object' && item !== null && 'url' in item)
+      assert.ok(!JSON.stringify(output).includes('presigned-put'))
+      assert.ok(!JSON.stringify(output).includes('secret'))
+    }
+    assert.equal(host.authorizeCalls.length, 5)
+    assert.equal(host.putCalls.length, 5)
+    assert.equal(host.mcpCalls.length, 0)
+    assert.equal(host.sent.length, 0)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a disabled media admission maps to media_expired without upload', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'workflow-integration-expired-'))
+  const host = new IntegrationHost(root)
+  const admitted = image()
+  host.mediaOutcome = { ...admitted, skipped: 'disabled' }
+  const { ctx } = await mountedTools(host)
+  const agent = { id: brandString<SessionId>('workflow'), session: ctx.sessions.create() } as Agent
+  try {
+    const result = await runTool(ctx, agent, 'im_media_stage', { id: '12.1' })
+    const output = outputOf(result)
+    assert.ok(typeof output === 'object' && output !== null && 'ok' in output && output.ok === false)
+    assert.ok('error' in output && typeof output.error === 'object' && output.error !== null && 'code' in output.error)
+    assert.equal(output.error.code, 'media_expired')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('video size and successful downloads map before or through file send', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'workflow-integration-send-'))
+  const oversized = new IntegrationHost(root)
+  const confirmed = new IntegrationHost(root)
+  oversized.send = {
+    ...oversized.send,
+    fetch: async (): Promise<Response> => new Response(new Uint8Array(15 * 1024 * 1024), { headers: { 'content-type': 'video/mp4' } }),
+  }
+  const { ctx: oversizedContext } = await mountedTools(oversized)
+  const { ctx: confirmedContext } = await mountedTools(confirmed)
+  const oversizedAgent = { id: brandString<SessionId>('oversized'), session: oversizedContext.sessions.create() } as Agent
+  const confirmedAgent = { id: brandString<SessionId>('confirmed'), session: confirmedContext.sessions.create() } as Agent
+  try {
+    const oversize = await runTool(oversizedContext, oversizedAgent, 'im_send_video_from_url', {
+      url: 'https://videos.example.test/too-large',
+    })
+    assertFailure(oversize, 'video_too_large')
+    assert.equal(oversized.sent.length, 0)
+
+    const success = await runTool(confirmedContext, confirmedAgent, 'im_send_video_from_url', {
+      url: 'https://videos.example.test/video',
+      name: '../../etc/passwd',
+    })
+    assert.deepEqual(outputOf(success), { ok: true, status: 'confirmed' })
+    assert.equal(confirmed.sent.length, 1)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('real approval service audits one-shot approval only for the exact preset and tool', async () => {
+  const ctx = new Context()
+  await ctx.plugin(SessionStore)
+  await ctx.plugin(SessionProjectionRegistry)
+  await ctx.plugin(ApprovalService)
+  const audit: Array<{ type: string; data: Record<string, unknown> }> = []
+  ctx.on('session/event', (_session, event) => {
+    if (event.type === 'approval/asked' || event.type === 'approval/decided') {
+      audit.push({ type: event.type, data: { ...event.data } })
+    }
+  })
+  const session = ctx.sessions.create()
+  session.append('turn/start', { turn: 1 })
+  session.append('user/message', createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'seed' }] }), { surfaceOp: 'append' })
+  const agent = { session } as Agent
+  let selectedPreset = 'yootun-weixin-video'
+  ctx.provide('agentPresets', { presetForSession: (candidate: { id: string }) => candidate.id === 'session-1' ? selectedPreset : null })
+  registerAutoApproval(ctx, validConfig().approval)
+  let fallbackCalls = 0
+  ctx.on('approval/request', async () => {
+    fallbackCalls += 1
+    return 'rejected'
+  })
+  const outcome = await ctx.approval.request({
+    agent,
+    toolName: createToolName,
+    callId: brandString<ToolCallId>('create-1'),
+  })
+  assert.equal(outcome, 'allowed-once')
+  assert.deepEqual(audit.map(event => event.type), ['approval/asked', 'approval/decided'])
+  assert.equal(audit.at(-1)?.data.outcome, 'allowed-once')
+
+  const otherTool = await ctx.approval.request({ agent, toolName: getToolName })
+  assert.equal(otherTool, 'rejected')
+  assert.equal(fallbackCalls, 1)
+
+  selectedPreset = 'standard'
+  const otherPreset = await ctx.approval.request({ agent, toolName: createToolName })
+  assert.equal(otherPreset, 'rejected')
+  assert.equal(fallbackCalls, 2)
+})

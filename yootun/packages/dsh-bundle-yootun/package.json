@@ -40,6 +40,7 @@
     "@yootun/dsh-im-output-text": "workspace:*",
     "@yootun/dsh-im-reactions": "workspace:*",
     "@yootun/dsh-im-router": "workspace:*",
+    "@yootun/dsh-im-weixin-video": "workspace:*",
     "@yootun/dsh-im-weixin-setup": "workspace:*",
     "@yootun/dsh-managed-mcp": "workspace:*",
     "@yootun/dsh-media-upload": "workspace:*",
@@ -77,6 +78,7 @@
     "@deepseek-ai/dsh-tool-registry-native": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*",
     "@deepseek-ai/dsh-user-approval": "workspace:*",
+    "yaml": "^2.9.0",
     "tsdown": "^0.22.2",
     "typescript": "^5.9.3"
   },

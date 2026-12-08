@@ -14,7 +14,7 @@ import type { ResolvedWorkflow } from './workflow.ts'
 import { resolveWorkflow } from './workflow.ts'
 import { stageMedia, type StagingLimits } from './stage.ts'
 import { uploadStaged } from './upload.ts'
-import type { TosWorkbenchFace } from './tos-shared.ts'
+import type { TosPutOptions, TosWorkbenchFace } from './tos-shared.ts'
 import { sendVideoFromUrl, type SendVideoLimits } from './send-video.ts'
 import { waitSeconds, type WaitLimits } from './wait.ts'
 
@@ -119,6 +119,8 @@ export interface MediaToolHost {
   }
   /** Workbench TOS 上传面。 */
   readonly workbench: TosWorkbenchFace
+  /** 测试可注入的 TOS PUT 选项；生产装配省略。 */
+  readonly upload?: TosPutOptions
   /** 托管会话文件系统。 */
   readonly fs: Pick<FileSystem, 'resolve' | 'writeBytes' | 'fileUrl'>
   /** 托管会话工作区根目录。 */
@@ -528,7 +530,7 @@ export async function runMediaUpload(
       throw new MediaWorkflowError('upload_failed')
     }
     if (values.some(id => typeof id !== 'string' || id.trim() === '')) throw new MediaWorkflowError('upload_failed')
-    const batch = await uploadStaged(host.staging.dir, values, host.staging.ttlMs, host.workbench, exec.signal)
+    const batch = await uploadStaged(host.staging.dir, values, host.staging.ttlMs, host.workbench, exec.signal, host.upload)
     return { ok: true, items: batch.items }
   } catch (error: unknown) {
     return failureOf(error)
