@@ -5,7 +5,9 @@
  */
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { apiMock, botBindingRows, employeeFull, employeeRows, mediaSummary, mediaTaskRows, roleRows } from './support.ts'
+import {
+  apiMock, botBindingRows, employeeFull, employeeRows, mediaSummaryWire, mediaTaskRowsWire, roleRows,
+} from './support.ts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorkbenchPage } from '../../src/client/WorkbenchPage.tsx'
 import type { WorkbenchPageProps } from '../../src/client/WorkbenchPage.tsx'
@@ -27,8 +29,8 @@ beforeEach(() => {
     if (action === 'role.list') return { items: roleRows }
     if (action === 'binding.list') return { items: botBindingRows }
     if (action === 'employee.get') return { employee: employeeFull }
-    if (action === 'media.list') return { total: mediaSummary.total, items: mediaTaskRows }
-    if (action === 'media.summary') return mediaSummary
+    if (action === 'media.list') return { total: mediaSummaryWire.total, items: mediaTaskRowsWire }
+    if (action === 'media.summary') return mediaSummaryWire
     return {}
   })
 })
@@ -96,8 +98,8 @@ describe('WorkbenchPage', () => {
       if (action === 'employee.list') throw Object.assign(new Error('route failed'), { name: 'HostActionError', code: 'INTERNAL_ERROR' })
       if (action === 'role.list') return { items: roleRows }
       if (action === 'binding.list') return { items: botBindingRows }
-      if (action === 'media.list') return { total: 1, items: [mediaTaskRows[0]] }
-      if (action === 'media.summary') return mediaSummary
+      if (action === 'media.list') return { total: 1, items: [mediaTaskRowsWire[0]] }
+      if (action === 'media.summary') return mediaSummaryWire
       return {}
     })
     render(<WorkbenchPage {...props()} />)

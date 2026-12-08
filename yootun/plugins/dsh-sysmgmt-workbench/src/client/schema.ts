@@ -365,15 +365,15 @@ function mediaTaskRowOf(entry: unknown): MediaTaskRow | null {
     channel: textOf(record.channel),
     kind: textOf(record.kind),
     status: textOf(record.status),
-    channelStatus: textOf(record.channelStatus),
+    channelStatus: textOf(record.channel_status),
     model: textOf(record.model),
-    promptPreview: textOf(record.promptPreview),
-    referenceCount: countOf(record.referenceCount),
-    createdBy: textOf(record.createdBy),
-    createdAt: textOf(record.createdAt),
-    updatedAt: textOf(record.updatedAt),
-    thumbnailUrl: textOf(record.thumbnailUrl),
-    errorCode: textOf(record.errorCode),
+    promptPreview: textOf(record.prompt_preview),
+    referenceCount: countOf(record.reference_count),
+    createdBy: textOf(record.created_by),
+    createdAt: textOf(record.created_at),
+    updatedAt: textOf(record.updated_at),
+    thumbnailUrl: textOf(record.thumbnail_url),
+    errorCode: textOf(record.error_code),
   }
 }
 
@@ -384,7 +384,7 @@ function mediaOutputRowOf(entry: unknown): MediaOutputRow | null {
   return {
     type: textOf(record.type),
     url: textOf(record.url),
-    expiresAt: textOf(record.expiresAt),
+    expiresAt: textOf(record.expires_at),
     size: textOf(record.size),
     width: numberOf(record.width),
     height: numberOf(record.height),
@@ -400,7 +400,7 @@ function mediaTaskErrorOf(value: unknown): MediaTaskErrorRow | null {
     code: textOf(record.code),
     message: textOf(record.message),
     retryable: booleanOf(record.retryable),
-    channelCode: textOf(record.channelCode),
+    channelCode: textOf(record.channel_code),
   }
 }
 
@@ -431,7 +431,7 @@ export function readMediaSummary(payload: Record<string, unknown>): MediaTaskSum
       expired: countOf(counts?.expired),
       unknown: countOf(counts?.unknown),
     },
-    todayChargedRequests: countOf(payload.todayChargedRequests),
+    todayChargedRequests: countOf(payload.today_charged_requests),
   }
 }
 
@@ -446,9 +446,9 @@ export function readMediaTaskDetail(payload: Record<string, unknown>): MediaTask
     channel: textOf(payload.channel),
     kind: textOf(payload.kind),
     status: textOf(payload.status),
-    channelStatus: textOf(payload.channelStatus),
-    createdAt: textOf(payload.createdAt),
-    updatedAt: textOf(payload.updatedAt),
+    channelStatus: textOf(payload.channel_status),
+    createdAt: textOf(payload.created_at),
+    updatedAt: textOf(payload.updated_at),
     outputs: rowsOf(payload.outputs, mediaOutputRowOf),
     result: payload.result,
     request: recordOf(payload.request) ?? {},

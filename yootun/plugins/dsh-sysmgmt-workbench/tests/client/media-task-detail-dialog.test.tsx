@@ -13,7 +13,7 @@ import { KitLocaleProvider, createKitTranslate } from '@yootun/dsh-client-ui-kit
 import { en as kitEn } from '@yootun/dsh-client-ui-kit'
 import type { MediaTaskDetail } from '../../src/client/schema.ts'
 import { initialWorkbenchUi, workbenchReducer, type MediaDetailDialogState, type WorkbenchUiAction } from '../../src/client/workbench-ui.ts'
-import { apiMock, mediaTaskDetail, mediaTaskRows } from './support.ts'
+import { apiMock, mediaTaskDetail, mediaTaskDetailWire, mediaTaskRows } from './support.ts'
 import { testTranslate } from './support.ts'
 
 const { hostAction } = apiMock
@@ -26,7 +26,7 @@ afterEach(cleanup)
 
 beforeEach(() => {
   hostAction.mockReset()
-  hostAction.mockResolvedValue(mediaTaskDetail)
+  hostAction.mockResolvedValue(mediaTaskDetailWire)
 })
 
 function dialogRow(): MediaDetailDialogState['row'] {
@@ -204,7 +204,7 @@ describe('MediaTaskDetailDialog', () => {
       if (id === 'task-old') {
         return new Promise<MediaTaskDetail>(resolve => { resolveOld = resolve })
       }
-      return Promise.resolve(detail())
+      return Promise.resolve(mediaTaskDetailWire)
     })
     const dispatch = vi.fn<(action: WorkbenchUiAction) => void>()
     renderDialog(dialogState({ row: oldRow }), dispatch)

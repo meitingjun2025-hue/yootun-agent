@@ -96,9 +96,61 @@ export const mediaTaskDetail: MediaTaskDetail = {
     size: '1.2 MB', width: 1024, height: 768, format: 'png',
   }],
   result: { images: [{ url: 'https://example.test/output.png' }] },
-  request: { size: '1024x768', watermark: false, ratio: '4:3', resolution: '1k', generateAudio: true },
+  request: { size: '1024x768', watermark: false, ratio: '4:3', resolution: '1k', generate_audio: true },
   prompt: 'A sunset over the harbor',
   error: null,
+}
+
+/** tools `workbench_media_tasks_list` 实际 wire 形态：snake_case 字段名。 */
+export const mediaTaskRowsWire: Array<Record<string, unknown>> = [
+  {
+    id: 'task-image-1', channel: 'jimeng', kind: 'image', status: 'succeeded', channel_status: 'done',
+    model: 'image-model-1', prompt_preview: 'A sunset', reference_count: 2, created_by: 'creator-1',
+    created_at: '2026-12-07T06:00:00Z', updated_at: '2026-12-07T06:02:00Z',
+    thumbnail_url: 'https://example.test/thumb.png', error_code: null,
+  },
+  {
+    id: 'task-video-1', channel: 'vidu', kind: 'video', status: 'failed', channel_status: 'failed',
+    model: 'video-model-1', prompt_preview: 'A harbor', reference_count: 0, created_by: 'creator-2',
+    created_at: '2026-12-07T07:00:00Z', updated_at: '2026-12-07T07:03:00Z',
+    thumbnail_url: null, error_code: 'UPSTREAM_TIMEOUT',
+  },
+  {
+    id: null, channel: null, kind: null, status: 'queued', channel_status: null,
+    model: null, prompt_preview: null, reference_count: 0, created_by: null,
+    created_at: null, updated_at: null, thumbnail_url: null, error_code: null,
+  },
+]
+
+/** tools `workbench_media_tasks_summary` 实际 wire 形态。 */
+export const mediaSummaryWire: Record<string, unknown> = {
+  total: 42,
+  counts: { queued: 3, running: 2, succeeded: 21, failed: 9, cancelled: 4, expired: 2, unknown: 1 },
+  today_charged_requests: 12,
+}
+
+/** tools `workbench_media_task_get` 实际 wire 形态（成功任务无 error 键）。 */
+export const mediaTaskDetailWire: Record<string, unknown> = {
+  id: 'task-image-1', channel: 'jimeng', kind: 'image', status: 'succeeded', channel_status: 'done',
+  created_at: '2026-12-07T06:00:00Z', updated_at: '2026-12-07T06:02:00Z',
+  outputs: [{
+    type: 'image', url: 'https://example.test/output.png', expires_at: '2026-12-08T06:00:00Z',
+    size: '1.2 MB', width: 1024, height: 768, format: 'png',
+  }],
+  result: { images: [{ url: 'https://example.test/output.png' }] },
+  request: { size: '1024x768', watermark: false, ratio: '4:3', resolution: '1k', generate_audio: true },
+  prompt: 'A sunset over the harbor',
+}
+
+/** tools 详情失败形态：验证 error.channel_code 到 camelCase 视图模型的投影。 */
+export const mediaTaskDetailErrorWire: Record<string, unknown> = {
+  ...mediaTaskDetailWire,
+  status: 'failed',
+  result: null,
+  outputs: mediaTaskDetailWire.outputs,
+  error: {
+    code: 'UPSTREAM_TIMEOUT', message: 'Upstream failed', retryable: false, channel_code: 'CH-007',
+  },
 }
 
 /** employee.get 的可编辑详情。 */

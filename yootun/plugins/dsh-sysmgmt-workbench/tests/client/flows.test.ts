@@ -6,7 +6,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiMock } from './support.ts'
 import { employeeSavePayloadOf, failureOf, fetchBotBindings, fetchMediaSummary, fetchMediaTaskDetail, fetchMediaTasks, saveEmployee, saveRole } from '../../src/client/flows.ts'
-import { mediaSummary, mediaTaskDetail, mediaTaskRows } from './support.ts'
+import {
+  mediaSummary, mediaSummaryWire, mediaTaskDetail, mediaTaskDetailErrorWire, mediaTaskDetailWire,
+  mediaTaskRows, mediaTaskRowsWire,
+} from './support.ts'
 import { emptyForm, emptyRoleForm } from '../../src/client/workbench-ui.ts'
 
 const { hostAction } = apiMock
@@ -151,7 +154,7 @@ describe('fetchBotBindings', () => {
 
 describe('media task flows', () => {
   it('fetches a server page with active filters and PAGE_SIZE pagination', async () => {
-    hostAction.mockResolvedValue({ total: 42, items: mediaTaskRows })
+    hostAction.mockResolvedValue({ total: 42, items: mediaTaskRowsWire })
     const data = await fetchMediaTasks({ kind: 'image', status: 'failed', createdBy: ' creator-1 ' }, 3)
     expect(hostAction).toHaveBeenCalledWith('media.list', {
       kind: 'image', status: 'failed', createdBy: 'creator-1', limit: 20, offset: 40,
@@ -166,14 +169,14 @@ describe('media task flows', () => {
   })
 
   it('fetches summary without status and omits empty filters', async () => {
-    hostAction.mockResolvedValue(mediaSummary)
+    hostAction.mockResolvedValue(mediaSummaryWire)
     const data = await fetchMediaSummary({ kind: 'video', status: 'failed', createdBy: ' creator-2 ' })
     expect(hostAction).toHaveBeenCalledWith('media.summary', { kind: 'video', createdBy: 'creator-2' })
     expect(data).toEqual(mediaSummary)
   })
 
   it('fetches task detail with only the id', async () => {
-    hostAction.mockResolvedValue(mediaTaskDetail)
+    hostAction.mockResolvedValue(mediaTaskDetailWire)
     const data = await fetchMediaTaskDetail('task-image-1')
     expect(hostAction).toHaveBeenCalledWith('media.get', { id: 'task-image-1' })
     expect(data).toEqual(mediaTaskDetail)
@@ -195,5 +198,37 @@ describe('media task flows', () => {
     hostAction.mockRejectedValue(actionError)
     await expect(fetchMediaTaskDetail('missing')).rejects.toMatchObject({ name: 'HostActionError', code: 'MEDIA_TASK_NOT_FOUND' })
     expect(failureOf(actionError)).toEqual({ code: 'MEDIA_TASK_NOT_FOUND', detail: undefined })
+  })
+
+  it('projects the real snake_case tools payloads into camelCase view fields', async () => {
+    hostAction.mockImplementation(action => {
+      if (action === 'media.list') return Promise.resolve({ total: 42, items: mediaTaskRowsWire })
+      if (action === 'media.summary') return Promise.resolve(mediaSummaryWire)
+      return Promise.resolve(mediaTaskDetailErrorWire)
+    })
+    const [list, summary, taskDetail] = await Promise.all([
+      fetchMediaTasks({ kind: '', status: '', createdBy: '' }, 1),
+      fetchMediaSummary({ kind: '', status: '', createdBy: '' }),
+      fetchMediaTaskDetail('task-image-1'),
+    ])
+
+    expect(list.items[0]).toMatchObject({
+      createdBy: 'creator-1',
+      createdAt: '2026-12-07T06:00:00Z',
+      channelStatus: 'done',
+      promptPreview: 'A sunset',
+      referenceCount: 2,
+    })
+    expect(list.items[1]).toMatchObject({ errorCode: 'UPSTREAM_TIMEOUT' })
+    expect(summary).toMatchObject({ todayChargedRequests: 12 })
+    expect(taskDetail).toMatchObject({
+      channelStatus: 'done',
+      createdAt: '2026-12-07T06:00:00Z',
+      updatedAt: '2026-12-07T06:02:00Z',
+    })
+    expect(taskDetail.outputs[0]).toMatchObject({ expiresAt: '2026-12-08T06:00:00Z' })
+    expect(taskDetail.error).toEqual({
+      code: 'UPSTREAM_TIMEOUT', message: 'Upstream failed', retryable: false, channelCode: 'CH-007',
+    })
   })
 })

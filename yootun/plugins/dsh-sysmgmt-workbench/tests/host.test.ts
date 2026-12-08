@@ -337,10 +337,32 @@ test('media.get：缺 id 拒绝且不调工具', () => {
   assert.equal(calls.length, 0)
 })
 
+test('media.get：任务级 error 是成功载荷并完整透传', async () => {
+  const taskError = {
+    code: 'MEDIA_REQUEST_REJECTED',
+    message: 'The channel rejected the request.',
+    retryable: false,
+    channel_code: 'InputTextSensitiveContentDetected',
+  }
+  const task = {
+    id: 'ark_image_e2e1208_0001',
+    status: 'failed',
+    error: taskError,
+  }
+  const { face } = fakeFace([{ structuredContent: task }])
+  const handlers = buildRouteHandlers(createSysmgmtHostDeps({ face }))
+  const payload = await handlerOf(handlers, 'media.get')(validateActionArgs('media.get', validArgs('media.get')))
+  assert.equal(payload.status, 'ready')
+  assert.deepEqual(payload.data, task)
+  assert.equal(payload.data.error, taskError)
+})
+
 test('media.get：MEDIA_TASK_NOT_FOUND 收敛为稳定码且不泄漏上游原文', async () => {
   const rawMessage = 'raw database task missing'
   const { face } = fakeFace([{
-    structuredContent: { error: { code: 'MEDIA_TASK_NOT_FOUND', message: rawMessage } },
+    structuredContent: {
+      error: { code: 'MEDIA_TASK_NOT_FOUND', message: rawMessage, requestId: 'mcp-request-1' },
+    },
   }])
   const responded: Array<{ status: number; payload: Record<string, unknown> }> = []
   const handler = createRouteHandler(() => 'http://127.0.0.1:1', buildRouteHandlers(createSysmgmtHostDeps({ face })))

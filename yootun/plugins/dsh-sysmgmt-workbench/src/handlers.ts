@@ -28,6 +28,10 @@ function hrErrorOfEnvelope(envelope: Record<string, unknown>, tool: string): Sys
   const detail = (SERVER_ERROR_CODES as readonly string[]).includes(code) && code !== 'MEDIA_TASK_NOT_FOUND' ? message : undefined
   return new SysmgmtError(reason, `tool ${tool} failed with an error envelope (${reason})`, detail)
 }
+/** 结构化载荷中的 `error` 仅在具备 MCP 错误信封的 `requestId` 键时按传输错误处理。 */
+function isMcpErrorEnvelope(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && 'requestId' in value
+}
 function businessFailureOr(error: unknown, tool: string): unknown {
   if (typeof error !== 'object' || error === null) return error
   const shape = error as { name?: unknown; code?: unknown; payload?: unknown }
@@ -49,7 +53,7 @@ async function passthrough(deps: SysmgmtHandlerDeps, action: string, args: Recor
   const payload = outcome.structuredContent
   const data = payload !== null && typeof payload === 'object' ? payload as Record<string, unknown> : {}
   const envelope = data.error
-  if (envelope !== null && typeof envelope === 'object') throw hrErrorOfEnvelope(envelope as Record<string, unknown>, tool)
+  if (isMcpErrorEnvelope(envelope)) throw hrErrorOfEnvelope(envelope, tool)
   return { status: 'ready', data }
 }
 function toolArgs(args: ActionArgs): Record<string, unknown> {

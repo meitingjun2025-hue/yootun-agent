@@ -8,8 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { KitLocaleProvider, createKitTranslate } from '@yootun/dsh-client-ui-kit'
 import { en as kitEn } from '@yootun/dsh-client-ui-kit'
 import { MediaTasksPage } from '../../src/client/MediaTasksPage.tsx'
+import { readMediaSummary, readMediaTasks } from '../../src/client/schema.ts'
 import { initialWorkbenchUi, type WorkbenchUiAction, type WorkbenchUiState } from '../../src/client/workbench-ui.ts'
-import { mediaSummary, mediaTaskRows } from './support.ts'
+import { mediaSummary, mediaSummaryWire, mediaTaskRows, mediaTaskRowsWire } from './support.ts'
 import { testTranslate } from './support.ts'
 
 afterEach(() => {
@@ -81,6 +82,21 @@ describe('MediaTasksPage', () => {
     const nullIdRow = screen.getByText('Queued').closest('tr')
     expect(nullIdRow).not.toBeNull()
     expect(within(nullIdRow as HTMLElement).queryByRole('button', { name: 'Details' })).toBeNull()
+  })
+
+  it('renders real snake_case tools payloads through the media readers', () => {
+    const projectedList = readMediaTasks({ total: 42, items: mediaTaskRowsWire })
+    const projectedSummary = readMediaSummary(mediaSummaryWire)
+    const ui = uiState({
+      media: projectedList.items, mediaState: 'ready', mediaTotal: projectedList.total,
+      mediaSummary: projectedSummary, mediaSummaryState: 'ready',
+    })
+    renderPage(ui)
+
+    expect(screen.getByText('creator-1')).not.toBeNull()
+    expect(screen.getByText('2026-12-07 14:00:00')).not.toBeNull()
+    expect(screen.getByText('UPSTREAM_TIMEOUT')).not.toBeNull()
+    expect(within(kpiCard('Charged today')).getByText('12')).not.toBeNull()
   })
 
   it('debounces creator input, shows chips, and clears one filter back to page one', async () => {
