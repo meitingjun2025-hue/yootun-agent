@@ -31,7 +31,7 @@ describe('saveEmployee request projection', () => {
     })
   })
 
-  it('update uses null roleId and omits llmKey while clearLlmKey is checked', async () => {
+  it('update sends explicit null for cleared fields and roleId, omits llmKey while clearLlmKey is checked', async () => {
     await saveEmployee({
       mode: 'edit', employeeId: 'employee-1', expectedVersion: 3,
       form: { ...emptyForm, displayName: '赵芳', clearLlmKey: true },
@@ -40,6 +40,9 @@ describe('saveEmployee request projection', () => {
       employeeId: 'employee-1',
       expectedVersion: 3,
       displayName: '赵芳',
+      realName: null,
+      department: null,
+      departmentPath: null,
       roleId: null,
       clearLlmKey: true,
       idempotencyKey: 'hr:admin:employee:employee-1:a',
@@ -90,7 +93,7 @@ describe('saveRole request projection', () => {
     expect('description' in (hostAction.mock.lastCall?.[1] as Record<string, unknown>)).toBe(false)
   })
 
-  it('update omits code and sends the expected optimistic version', async () => {
+  it('update omits code, sends explicit null description and the expected optimistic version', async () => {
     await saveRole({
       mode: 'edit', roleId: 'role-1', expectedVersion: 2,
       form: { ...emptyRoleForm, name: 'Viewer', workbenches: [] },
@@ -98,6 +101,7 @@ describe('saveRole request projection', () => {
     expect(hostAction).toHaveBeenCalledWith('role.update', {
       name: 'Viewer',
       workbenches: [],
+      description: null,
       roleId: 'role-1',
       expectedVersion: 2,
       idempotencyKey: 'hr:admin:role:role-1:a',

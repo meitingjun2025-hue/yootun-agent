@@ -105,16 +105,17 @@ export function employeeSavePayloadOf(input: SaveEmployeeInput): Record<string, 
     if (form.llmKey !== '') payload.llmKey = form.llmKey
     return payload
   }
+  // Update 是全量替换：留空的展示字段显式发 null（服务端置空），roleId 为 null 取消分配。
   const payload: Record<string, unknown> = {
     employeeId: input.employeeId,
     expectedVersion: input.expectedVersion,
     displayName: form.displayName,
+    realName: optionalText(form.realName) ?? null,
+    department: optionalText(form.department) ?? null,
+    departmentPath: optionalText(form.departmentPath) ?? null,
     roleId: null,
   }
   if (form.roleId !== '') payload.roleId = form.roleId
-  if (form.realName !== '') payload.realName = form.realName
-  if (form.department !== '') payload.department = form.department
-  if (form.departmentPath !== '') payload.departmentPath = form.departmentPath
   if (!form.clearLlmKey && form.llmKey !== '') payload.llmKey = form.llmKey
   if (form.clearLlmKey) payload.clearLlmKey = true
   return payload
@@ -144,12 +145,12 @@ export type SaveRoleInput =
  * @returns the Host request body without its idempotency key.
  */
 export function roleSavePayloadOf(input: SaveRoleInput): Record<string, unknown> {
-  const base = { name: input.form.name, workbenches: [...input.form.workbenches], description: input.form.description }
-  const payload: Record<string, unknown> = input.mode === 'create'
-    ? { ...base, code: input.form.code }
-    : { ...base, roleId: input.roleId, expectedVersion: input.expectedVersion }
-  if (optionalText(input.form.description) === undefined) delete payload.description
-  return payload
+  const base = { name: input.form.name, workbenches: [...input.form.workbenches] }
+  const description = optionalText(input.form.description)
+  // Update 是全量替换：说明留空显式发 null（服务端置空）；Create 的可选项留空则省略。
+  return input.mode === 'create'
+    ? { ...base, code: input.form.code, ...(description === undefined ? {} : { description }) }
+    : { ...base, description: description ?? null, roleId: input.roleId, expectedVersion: input.expectedVersion }
 }
 
 /**

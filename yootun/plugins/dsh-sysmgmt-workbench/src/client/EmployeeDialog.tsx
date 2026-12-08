@@ -135,6 +135,7 @@ export function EmployeeDialog(props: EmployeeDialogProps): ReactNode {
       onClose={close}
       title={mode === 'create' ? t('dialog.employee.create') : t('dialog.employee.edit')}
       closeLabel={t('action.close')}
+      className={css.dialogWide as string}
       footer={(
         <div className={css.dialogFooter}>
           <Button variant='ghost' size='sm' disabled={state.saving} onClick={close}>{t('action.cancel')}</Button>

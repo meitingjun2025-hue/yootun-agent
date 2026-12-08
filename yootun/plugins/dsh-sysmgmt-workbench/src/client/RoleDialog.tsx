@@ -103,6 +103,7 @@ export function RoleDialog(props: RoleDialogProps): ReactNode {
       onClose={close}
       title={mode === 'create' ? t('dialog.role.create') : t('dialog.role.edit')}
       closeLabel={t('action.close')}
+      className={css.dialogWide as string}
       footer={(
         <div className={css.dialogFooter}>
           <Button variant='ghost' size='sm' disabled={state.saving} onClick={close}>{t('action.cancel')}</Button>

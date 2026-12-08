@@ -214,6 +214,11 @@
   color: var(--dsw-alias-label-secondary);
 }
 
+/* 员工 / 角色表单弹窗：官方 Modal 默认 380px 放不下 7 个字段与 Key 行，双类名覆盖其 width。 */
+.dialogWide.dialogWide {
+  width: min(560px, 100%);
+}
+
 .dialogFooter {
   display: flex;
   align-items: center;

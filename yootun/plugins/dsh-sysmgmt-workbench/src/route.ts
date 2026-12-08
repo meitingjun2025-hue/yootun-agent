@@ -59,7 +59,7 @@ export const ACTION_SCHEMAS: Readonly<Record<string, ActionSchema>> = Object.fre
   'role.delete': { required: ['roleId', 'expectedVersion', 'idempotencyKey'], fields: { roleId: 'string', expectedVersion: 'integer', idempotencyKey: 'string' }, limits: { roleId: 64, idempotencyKey: 128 }, ranges: { expectedVersion: { min: 0, max: Number.MAX_SAFE_INTEGER } } },
 })
 
-export type ActionArgs = Record<string, string | string[] | boolean | number | undefined>
+export type ActionArgs = Record<string, string | string[] | boolean | number | null | undefined>
 export type HandlerPayload = KitHandlerPayload<'ready', StableErrorCode>
 export type ActionHandler = KitActionHandler<'ready', StableErrorCode, ActionArgs>
 export type ActionToolBinding = { kind: 'remote'; domain: 'hr'; tools: readonly [string] }
@@ -95,7 +95,9 @@ export function validateActionArgs(action: string, body: Record<string, unknown>
   const args: ActionArgs = {}
   for (const [key, kind] of Object.entries(schema.fields)) {
     const value = body[key]
-    if (value === undefined || value === null) continue
+    // 未出现的键省略；显式 null 原样透传（Update 的全量替换语义：null = 置空 / 取消分配）。
+    if (value === undefined) continue
+    if (value === null) { args[key] = null; continue }
     if (kind === 'boolean') {
       if (typeof value !== 'boolean') throw new SysmgmtError('SYSMGMT_ROUTE_INVALID_REQUEST', `field "${key}" must be boolean`)
       args[key] = value; continue
