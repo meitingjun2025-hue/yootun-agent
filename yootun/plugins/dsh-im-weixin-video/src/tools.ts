@@ -5,21 +5,34 @@
  */
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { Context } from '@deepseek-ai/cordis'
+import type { ImChatKey, ImMediaFileItem, ImSessionRecord } from '@deepseek-ai/dsh-im'
 import type { Config } from './config.ts'
 import { MediaWorkflowError, messageOf, type MediaWorkflowErrorCode } from './errors.ts'
 import type { ResolvedWorkflow } from './workflow.ts'
-
-/** W1 只读工具可能返回的错误码。 */
-type WorkflowToolErrorCode = Extract<MediaWorkflowErrorCode, 'workflow_not_configured' | 'workflow_invalid' | 'prompt_empty'>
 import { resolveWorkflow } from './workflow.ts'
+import { stageMedia, type StagingLimits } from './stage.ts'
+import { uploadStaged } from './upload.ts'
+import type { TosWorkbenchFace } from './tos-shared.ts'
 
-/** 工具稳定错误投影。 */
-export interface WorkflowToolError {
+/** W1/W2 工具当前可能返回的错误码。 */
+type WorkflowToolErrorCode = Extract<
+  MediaWorkflowErrorCode,
+  'workflow_not_configured' | 'workflow_invalid' | 'prompt_empty' | 'media_not_found' | 'media_expired' | 'media_too_large' | 'media_unsupported' | 'stage_failed' | 'staged_not_found' | 'staged_expired' | 'upload_failed' | 'uploader_not_configured'
+>
+
+/** 按工具子面收窄的稳定错误投影。 */
+export interface WorkflowToolError<C extends WorkflowToolErrorCode = WorkflowToolErrorCode> {
   /** 失败标记。 */
   ok: false
   /** 稳定错误体。 */
-  error: { code: WorkflowToolErrorCode; message: string }
+  error: { code: C; message: string }
 }
+
+/** W1 只读工具允许的错误码。 */
+type ReadOnlyToolError = WorkflowToolError<Extract<WorkflowToolErrorCode, 'workflow_not_configured' | 'workflow_invalid' | 'prompt_empty'>>
+
+/** W2 暂存与上传工具允许的错误码。 */
+type MediaToolError = WorkflowToolError<Extract<WorkflowToolErrorCode, 'workflow_invalid' | 'media_not_found' | 'media_expired' | 'media_too_large' | 'media_unsupported' | 'stage_failed' | 'staged_not_found' | 'staged_expired' | 'upload_failed' | 'uploader_not_configured'>>
 
 /** `im_workflow_spec` 的成功输出。 */
 export interface WorkflowSpecSuccess {
@@ -46,6 +59,49 @@ export interface WorkflowPromptSuccess {
   ok: true
   /** 提示词原文。 */
   prompt: string
+}
+
+/** `im_media_stage` 的成功输出。 */
+export interface MediaStageSuccess {
+  /** 成功标记。 */
+  ok: true
+  /** 服务端暂存标识。 */
+  stagedId: string
+  /** 字节数。 */
+  size: number
+  /** 图片 MIME。 */
+  contentType: string
+  /** 平台展示名。 */
+  name?: string
+}
+
+/** `im_media_upload` 的成功输出。 */
+export interface MediaUploadSuccess {
+  /** 成功标记。 */
+  ok: true
+  /** 完整的公网 URL 列表。 */
+  items: { stagedId: string; url: string; size: number; contentType: string }[]
+}
+
+/** 工具宿主的 IM、Workbench 与暂存运行面。 */
+export interface MediaToolHost {
+  /** IM 会话与媒体读取面。 */
+  readonly im: {
+    readonly sessions: { of(sessionId: string): ImSessionRecord | undefined }
+    readonly media: { readFile(chat: ImChatKey, id: string, signal?: AbortSignal): Promise<ImMediaFileItem> }
+  }
+  /** Workbench TOS 上传面。 */
+  readonly workbench: TosWorkbenchFace
+  /** 已解析暂存配置。 */
+  readonly staging: Omit<StagingLimits, 'sessionId'>
+}
+
+/** 工具执行里暂存所需的执行标识子集；完整 ToolRunContext 结构兼容。 */
+export interface MediaExecutionContext {
+  /** 托管 Agent；缺席时无法定位主绑定。 */
+  readonly agent?: { readonly session: { readonly id: string } }
+  /** 当前调用取消信号。 */
+  readonly signal: AbortSignal
 }
 
 /** 工作流步骤的输出 schema。 */
@@ -98,6 +154,38 @@ const workflowErrorValue = {
   },
 } as const
 
+/** W2 暂存与上传错误 schema；只列当前阶段契约内可能出现的稳定码。 */
+const mediaErrorValue = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    ok: { type: 'boolean', const: false, required: true },
+    error: {
+      type: 'object',
+      additionalProperties: false,
+      required: true,
+      properties: {
+        code: {
+          oneOf: [
+            { type: 'string', const: 'workflow_invalid' },
+            { type: 'string', const: 'media_not_found' },
+            { type: 'string', const: 'media_expired' },
+            { type: 'string', const: 'media_too_large' },
+            { type: 'string', const: 'media_unsupported' },
+            { type: 'string', const: 'stage_failed' },
+            { type: 'string', const: 'staged_not_found' },
+            { type: 'string', const: 'staged_expired' },
+            { type: 'string', const: 'upload_failed' },
+            { type: 'string', const: 'uploader_not_configured' },
+          ],
+          required: true,
+        },
+        message: { type: 'string', required: true },
+      },
+    },
+  },
+} as const
+
 /** `im_workflow_spec` 的输出 schema。 */
 const workflowSpecOutput = {
   oneOf: [
@@ -138,6 +226,52 @@ const workflowPromptOutput = {
   ],
 } as const
 
+/** `im_media_stage` 的输出 schema。 */
+const mediaStageOutput = {
+  oneOf: [
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        ok: { type: 'boolean', const: true, required: true },
+        stagedId: { type: 'string', required: true },
+        size: { type: 'integer', required: true },
+        contentType: { type: 'string', required: true },
+        name: { type: 'string' },
+      },
+    },
+    mediaErrorValue,
+  ],
+} as const
+
+/** `im_media_upload` 的输出 schema。 */
+const mediaUploadOutput = {
+  oneOf: [
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        ok: { type: 'boolean', const: true, required: true },
+        items: {
+          type: 'array',
+          required: true,
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              stagedId: { type: 'string', required: true },
+              url: { type: 'string', required: true },
+              size: { type: 'integer', required: true },
+              contentType: { type: 'string', required: true },
+            },
+          },
+        },
+      },
+    },
+    mediaErrorValue,
+  ],
+} as const
+
 /**
  * 判断无入参工具是否真的没有收到额外字段。
  * @param args - 工具入参对象。
@@ -148,11 +282,36 @@ function isEmptyInput(args: object): boolean {
 }
 
 /**
- * 将内部失败收敛为工具稳定错误；未知异常不回显原始消息。
- * @param error - 工作流解析抛出的异常。
- * @returns `{ ok: false }` 形态的稳定输出。
+ * 将当前阶段工具的内部失败投影为稳定错误；未知异常不回显内部消息。
+ * @param error - 工作流、暂存或上传异常。
+ * @returns `{ ok: false }` 稳定输出。
  */
-function failureOf(error: unknown): WorkflowToolError {
+function failureOf(error: unknown): MediaToolError {
+  const projected: readonly Extract<WorkflowToolErrorCode, 'media_not_found' | 'media_expired' | 'media_too_large' | 'media_unsupported' | 'stage_failed' | 'staged_not_found' | 'staged_expired' | 'upload_failed' | 'uploader_not_configured'>[] = [
+    'media_not_found',
+    'media_expired',
+    'media_too_large',
+    'media_unsupported',
+    'stage_failed',
+    'staged_not_found',
+    'staged_expired',
+    'upload_failed',
+    'uploader_not_configured',
+  ]
+  if (!(error instanceof MediaWorkflowError)) return { ok: false, error: { code: 'workflow_invalid', message: messageOf('workflow_invalid') } }
+  const projectedCode = projected.find(candidate => candidate === error.code)
+  if (projectedCode !== undefined) {
+    return { ok: false, error: { code: projectedCode, message: messageOf(projectedCode) } }
+  }
+  return { ok: false, error: { code: 'workflow_invalid', message: messageOf('workflow_invalid') } }
+}
+
+/**
+ * 将只读工作流失败收敛为 W1 工具稳定错误。
+ * @param error - 工作流解析异常。
+ * @returns `{ ok: false }` 稳定输出。
+ */
+function readFailureOf(error: unknown): ReadOnlyToolError {
   if (error instanceof MediaWorkflowError) {
     const { code } = error
     if (code === 'workflow_not_configured' || code === 'workflow_invalid' || code === 'prompt_empty') {
@@ -163,17 +322,91 @@ function failureOf(error: unknown): WorkflowToolError {
 }
 
 /**
+ * 取工具执行会话的主绑定聊天。会话或绑定缺失属于当前工具执行环境不可用，
+ * 因此归入 `stage_failed`；具体媒体 id 缺失才使用 `media_not_found`。
+ * @param host - 工具宿主面。
+ * @param exec - 当前工具执行上下文。
+ * @returns 主绑定聊天键。
+ * @throws {MediaWorkflowError} `stage_failed`。
+ */
+function homeChatOf(host: MediaToolHost, exec: MediaExecutionContext): ImChatKey {
+  if (exec.agent === undefined) throw new MediaWorkflowError('stage_failed')
+  const record = host.im.sessions.of(exec.agent.session.id)
+  if (record === undefined) throw new MediaWorkflowError('stage_failed')
+  const home = record.bindings.find(binding => binding.home === true) ?? record.bindings[0]
+  if (home === undefined) throw new MediaWorkflowError('stage_failed')
+  return home.chat
+}
+
+/**
+ * 暂存一个模型指定的 IM 媒体。
+ * @param host - 工具宿主面。
+ * @param args - registry 校验后的入参。
+ * @param exec - 工具执行上下文。
+ * @returns 成功结果或稳定错误。
+ */
+export async function runMediaStage(
+  host: MediaToolHost,
+  args: { id?: unknown },
+  exec: MediaExecutionContext,
+): Promise<MediaStageSuccess | MediaToolError> {
+  try {
+    if (Object.keys(args).some(key => key !== 'id')) throw new MediaWorkflowError('workflow_invalid', 'media stage received unexpected input')
+    if (typeof args.id !== 'string' || args.id.trim() === '') throw new MediaWorkflowError('media_not_found')
+    if (exec.agent === undefined) throw new MediaWorkflowError('stage_failed')
+    const staged = await stageMedia(host, homeChatOf(host, exec), args.id, exec.signal, {
+      ...host.staging,
+      sessionId: exec.agent.session.id,
+    })
+    return {
+      ok: true,
+      stagedId: staged.stagedId,
+      size: staged.size,
+      contentType: staged.contentType,
+      ...(staged.name === undefined ? {} : { name: staged.name }),
+    }
+  } catch (error: unknown) {
+    return failureOf(error)
+  }
+}
+
+/**
+ * 上传一批已暂存图片。
+ * @param host - 工具宿主面。
+ * @param args - registry 校验后的入参。
+ * @returns 成功结果或稳定错误。
+ */
+export async function runMediaUpload(
+  host: MediaToolHost,
+  args: { stagedIds?: unknown },
+  exec: MediaExecutionContext,
+): Promise<MediaUploadSuccess | MediaToolError> {
+  try {
+    if (Object.keys(args).some(key => key !== 'stagedIds')) throw new MediaWorkflowError('workflow_invalid', 'media upload received unexpected input')
+    const values = args.stagedIds
+    if (!Array.isArray(values) || values.length < 1 || values.length > 9) {
+      throw new MediaWorkflowError('upload_failed')
+    }
+    if (values.some(id => typeof id !== 'string' || id.trim() === '')) throw new MediaWorkflowError('upload_failed')
+    const batch = await uploadStaged(host.staging.dir, values, host.staging.ttlMs, host.workbench, exec.signal)
+    return { ok: true, items: batch.items }
+  } catch (error: unknown) {
+    return failureOf(error)
+  }
+}
+
+/**
  * 计算 `im_workflow_spec` 的完整结果。
  * @param config - 已校验的工作流配置。
  * @returns 成功投影或稳定错误。
  */
-export async function runWorkflowSpec(config: Config, args: object = {}): Promise<WorkflowSpecSuccess | WorkflowToolError> {
+export async function runWorkflowSpec(config: Config, args: object = {}): Promise<WorkflowSpecSuccess | ReadOnlyToolError> {
   try {
     if (!isEmptyInput(args)) throw new MediaWorkflowError('workflow_invalid', 'workflow tool received input')
     const workflow: ResolvedWorkflow = resolveWorkflow(config)
     return { ok: true, version: { id: workflow.version.id, name: workflow.version.name, steps: workflow.steps, defaults: workflow.defaults } }
   } catch (error: unknown) {
-    return failureOf(error)
+    return readFailureOf(error)
   }
 }
 
@@ -182,13 +415,13 @@ export async function runWorkflowSpec(config: Config, args: object = {}): Promis
  * @param config - 已校验的工作流配置。
  * @returns 提示词原文或稳定错误。
  */
-export async function runWorkflowPrompt(config: Config, args: object = {}): Promise<WorkflowPromptSuccess | WorkflowToolError> {
+export async function runWorkflowPrompt(config: Config, args: object = {}): Promise<WorkflowPromptSuccess | ReadOnlyToolError> {
   try {
     if (!isEmptyInput(args)) throw new MediaWorkflowError('workflow_invalid', 'workflow tool received input')
     const workflow = resolveWorkflow(config)
     return { ok: true, prompt: workflow.prompt }
   } catch (error: unknown) {
-    return failureOf(error)
+    return readFailureOf(error)
   }
 }
 
@@ -197,12 +430,12 @@ export async function runWorkflowPrompt(config: Config, args: object = {}): Prom
  * @param config - 已校验的工作流配置。
  * @returns registry-ready 工具定义。
  */
-export function workflowTools(config: Config): ToolDefinition[] {
+export function workflowTools(config: Config, host?: MediaToolHost): ToolDefinition[] {
   const render = (_args: object, value: unknown): [{ type: 'text'; text: string }] => {
     return [{ type: 'text', text: JSON.stringify(value) }]
   }
   const emptyParameters = {} as const
-  return [
+  const readOnlyTools = [
     defineTool({
       name: 'im_workflow_spec',
       description: 'Read the configured workflow steps and default video parameters.',
@@ -220,6 +453,26 @@ export function workflowTools(config: Config): ToolDefinition[] {
       execute: (args) => runWorkflowPrompt(config, args),
     }),
   ]
+  if (host === undefined) return readOnlyTools
+  return [
+    ...readOnlyTools,
+    defineTool({
+      name: 'im_media_stage',
+      description: 'Stage one image media item locally before the user confirms video generation.',
+      parameters: { id: { type: 'string', required: true, description: 'Image media id such as 12.1.' } },
+      output: { schema: mediaStageOutput, render },
+      isConcurrencySafe: () => true,
+      execute: (args, exec) => runMediaStage(host, args, exec),
+    }),
+    defineTool({
+      name: 'im_media_upload',
+      description: 'Upload one confirmed batch of staged images to TOS and return public URLs.',
+      parameters: { stagedIds: { type: 'array', items: { type: 'string' }, required: true, description: 'One to nine staged ids.' } },
+      output: { schema: mediaUploadOutput, render },
+      isConcurrencySafe: () => true,
+      execute: (args, exec) => runMediaUpload(host, args, exec),
+    }),
+  ]
 }
 
 /**
@@ -228,6 +481,6 @@ export function workflowTools(config: Config): ToolDefinition[] {
  * @param config - 已校验的工作流配置。
  * @returns nothing；注册效果随 scope 卸载。
  */
-export function registerWorkflowTools(ctx: Context, config: Config): void {
-  for (const tool of workflowTools(config)) ctx.tools.register(tool)
+export function registerWorkflowTools(ctx: Context, config: Config, host: MediaToolHost): void {
+  for (const tool of workflowTools(config, host)) ctx.tools.register(tool)
 }

@@ -1,0 +1,435 @@
+/**
+ * TOS 批量上传测试：完整批次、整批失败、重试边界、授权响应校验与敏感
+ * URL 不外泄。
+ * 运行：`pnpm --filter @yootun/dsh-im-weixin-video test`。
+ */
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import type { ToolCallOutcome } from '@yootun/dsh-workbench-mcp'
+import { uploadStaged } from '../src/upload.ts'
+import type { TosWorkbenchFace } from '../src/tos-shared.ts'
+import { MediaWorkflowError } from '../src/errors.ts'
+import { createHash } from 'node:crypto'
+import { sessionDigest } from '../src/stage.ts'
+
+/** Authorization payload shape used by the shared validator. */
+interface AuthorizationResponse {
+  method: string
+  url: string
+  headers: Record<string, string>
+  publicUrl: string
+  expiresAt: string
+  maxBytes: number
+}
+
+/** One recorded Workbench authorize request. */
+interface AuthorizeCall {
+  name: string
+  args: Record<string, unknown>
+}
+
+/** Programmable structured Workbench fake. */
+class FakeWorkbench implements TosWorkbenchFace {
+  readonly calls: AuthorizeCall[] = []
+  private readonly answer: (ordinal: number, call: AuthorizeCall) => Promise<ToolCallOutcome> | ToolCallOutcome | Error
+
+  /**
+   * Create a fake whose behavior can be changed per call.
+   * @param answer - callback mapping the call ordinal and metadata to an outcome or error.
+   */
+  constructor(
+    answer: (ordinal: number, call: AuthorizeCall) =>
+      Promise<ToolCallOutcome> | ToolCallOutcome | Error,
+  ) {
+    this.answer = answer
+  }
+
+  /**
+   * Record one Workbench call and return the programmed result.
+   * @param caller - expected caller.
+   * @param domain - expected domain.
+   * @param name - tool name.
+   * @param args - tool arguments.
+   * @param _signal - ignored cancellation.
+   * @returns the stable Workbench outcome.
+   */
+  async callTool(
+    caller: 'im-weixin-video',
+    domain: 'tos',
+    name: string,
+    args: unknown,
+    _signal?: AbortSignal,
+  ): Promise<ToolCallOutcome> {
+    const call: AuthorizeCall = { name, args: args as Record<string, unknown> }
+    this.calls.push(call)
+    assert.equal(caller, 'im-weixin-video')
+    assert.equal(domain, 'tos')
+    const answer = this.answer(this.calls.length, call)
+    if (answer instanceof Error) throw answer
+    return answer
+  }
+}
+
+/** Recorded fetch calls and programmed responses. */
+class FakeFetch {
+  readonly calls: { url: string; method: string | undefined; headers: HeadersInit | undefined; body: Blob }[] = []
+  private readonly answers: ((call: { url: string; method: string | undefined; headers: HeadersInit | undefined; body: Blob }) => Response | Error)[]
+
+  /**
+   * Create a fake with one response or thrown error per attempt.
+   * @param answers - response factories or errors.
+   */
+  constructor(answers: ((call: (typeof this.calls)[number]) => Response | Error)[]) {
+    this.answers = answers
+  }
+
+  /**
+   * The fetch implementation passed into the uploader.
+   * @param input - presigned URL.
+   * @param init - request options.
+   * @returns programmed response.
+   */
+  implementation = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const body = init?.body
+    assert.ok(body instanceof Blob)
+    const call = { url: String(input), method: init?.method, headers: init?.headers, body }
+    this.calls.push(call)
+    const answer = this.answers.at(this.calls.length - 1)
+    assert.ok(answer !== undefined, 'each recorded PUT needs one programmed answer')
+    const result = answer(call)
+    if (result instanceof Error) throw result
+    return result
+  }
+}
+
+/**
+ * Assert rejection with a workflow code.
+ * @param promise - operation under test.
+ * @param code - expected code.
+ * @returns nothing.
+ */
+async function rejectsUploadCode(promise: Promise<unknown>, code: string): Promise<void> {
+  try {
+    await promise
+    assert.fail(`expected ${code}`)
+  } catch (error: unknown) {
+    assert.ok(error instanceof MediaWorkflowError)
+    assert.equal(error.code, code)
+  }
+}
+
+/**
+ * Write one valid staged image fixture.
+ * @param root - staging root.
+ * @param bytes - plaintext bytes.
+ * @param contentType - image MIME.
+ * @returns its stagedId.
+ */
+async function stagedFixture(root: string, bytes: Uint8Array, contentType = 'image/png', createdAt = Date.now()): Promise<string> {
+  const stagedId = `${sessionDigest('session-1')}-${crypto.randomUUID()}`
+  const dir = join(root, stagedId.slice(0, 16))
+  await mkdir(dir, { recursive: true, mode: 0o700 })
+  const metadata = {
+    stagedId,
+    contentType,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+    size: bytes.byteLength,
+    createdAt,
+    idempotencyKey: `fixture\0${stagedId}`,
+  }
+  await writeFile(join(dir, `${stagedId}.bin`), bytes, { mode: 0o600 })
+  await writeFile(join(dir, `${stagedId}.json`), `${JSON.stringify(metadata)}\n`, 'utf8')
+  return stagedId
+}
+
+/**
+ * Build a strict authorization accepted by the shared validator.
+ * @param meta - authorize metadata.
+ * @param overrides - response fields to replace.
+ * @returns outcome accepted as structured content.
+ */
+function authorization(meta: { contentType: string; size: number }, overrides: Partial<AuthorizationResponse> = {}): ToolCallOutcome {
+  const response: AuthorizationResponse = {
+    method: 'PUT',
+    url: 'https://tos.example.test/presigned-put?signature=secret',
+    headers: { 'content-type': meta.contentType },
+    publicUrl: 'https://public.example.test/object',
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    maxBytes: 1024,
+    ...overrides,
+  }
+  return { structuredContent: response, content: [] }
+}
+
+/**
+ * Build the same strict authorization as a raw text content block, exercising
+ * the fallback for servers without structured output.
+ * @param meta - authorize metadata.
+ * @param mode - plain JSON or a fenced JSON text block.
+ * @returns an outcome with no structured content.
+ */
+function contentAuthorization(
+  meta: { contentType: string; size: number },
+  mode: 'json' | 'fenced-json' | 'invalid',
+): ToolCallOutcome {
+  const response = authorization(meta).structuredContent
+  const text = mode === 'invalid'
+    ? 'not-json'
+    : mode === 'fenced-json'
+      ? `\`\`\`json\n${JSON.stringify(response)}\n\`\`\``
+      : JSON.stringify(response)
+  return { structuredContent: undefined, content: [{ type: 'text', text }] }
+}
+
+test('a text content-block authorization parses and uploads', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'video-upload-content-'))
+  try {
+    const id = await stagedFixture(root, new Uint8Array([1, 2]))
+    const workbench = new FakeWorkbench((_ordinal, call) => contentAuthorization({
+      contentType: String(call.args.contentType),
+      size: Number(call.args.size),
+    }, 'json'))
+    const transport = new FakeFetch([() => new Response(null, { status: 201 })])
+    const result = await uploadStaged(root, [id], 1000, workbench, undefined, {
+      fetch: transport.implementation,
+      retryDelayMs: 0,
+    })
+    assert.equal(result.items[0]?.url, 'https://public.example.test/object')
+    assert.equal(transport.calls.length, 1)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a fenced JSON content-block authorization parses and uploads', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'video-upload-fenced-'))
+  try {
+    const id = await stagedFixture(root, new Uint8Array([1, 2]))
+    const workbench = new FakeWorkbench((_ordinal, call) => contentAuthorization({
+      contentType: String(call.args.contentType),
+      size: Number(call.args.size),
+    }, 'fenced-json'))
+    const transport = new FakeFetch([() => new Response(null, { status: 201 })])
+    const result = await uploadStaged(root, [id], 1000, workbench, undefined, {
+      fetch: transport.implementation,
+      retryDelayMs: 0,
+    })
+    assert.equal(result.items[0]?.url, 'https://public.example.test/object')
+    assert.equal(transport.calls.length, 1)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('non-JSON tool content fails closed without a PUT', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'video-upload-invalid-content-'))
+  try {
+    const id = await stagedFixture(root, new Uint8Array([1, 2]))
+    const workbench = new FakeWorkbench((_ordinal, call) => contentAuthorization({
+      contentType: String(call.args.contentType),
+      size: Number(call.args.size),
+    }, 'invalid'))
+    const transport = new FakeFetch([])
+    await rejectsUploadCode(
+      uploadStaged(root, [id], 1000, workbench, undefined, { fetch: transport.implementation, retryDelayMs: 0 }),
+      'upload_failed',
+    )
+    assert.equal(transport.calls.length, 0)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('uploadStaged uploads a complete batch in order and exposes only public URLs', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'video-upload-ok-'))
+  try {
+    const ids: string[] = []
+    for (let index = 0; index < 5; index += 1) ids.push(await stagedFixture(root, new Uint8Array(index + 1)))
+    const workbench = new FakeWorkbench((_ordinal, call) => authorization({
+      contentType: String(call.args.contentType),
+      size: Number(call.args.size),
+    }))
+    const transport = new FakeFetch(Array.from({ length: 5 }, () => () => new Response(null, { status: 201 })))
+    const result = await uploadStaged(root, ids, 1000, workbench, undefined, {
+      fetch: transport.implementation,
+      retryDelayMs: 0,
+    })
+    assert.equal(result.items.length, ids.length)
+    assert.deepEqual(result.items.map(item => item.stagedId), ids)
+    for (const item of result.items) {
+      assert.deepEqual(Object.keys(item).sort(), ['contentType', 'size', 'stagedId', 'url'])
+      assert.equal(item.url, 'https://public.example.test/object')
+      assert.ok(!JSON.stringify(result).includes('presigned-put'))
+      assert.ok(!JSON.stringify(result).includes('secret'))
+    }
+    for (const [index, call] of transport.calls.entries()) {
+      assert.equal(call.url, 'https://tos.example.test/presigned-put?signature=secret')
+      assert.equal(call.method, 'PUT')
+      assert.ok(!(call.headers instanceof Headers))
+      const headers = new Headers(call.headers)
+      assert.equal(headers.get('content-type'), 'image/png')
+      assert.equal(headers.get('content-length'), String(index + 1))
+      assert.equal(call.body.size, index + 1)
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a third authorization failure fails the whole batch and performs no third PUT', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'video-upload-partial-'))
+  try {
+    const ids: string[] = []
+    for (let index = 0; index < 3; index += 1) ids.push(await stagedFixture(root, new Uint8Array(index + 1)))
+    const workbench = new FakeWorkbench((ordinal, call) => {
+      if (ordinal === 3) return authorization({ contentType: String(call.args.contentType), size: Number(call.args.size) + 1 }, { maxBytes: 1 })
+      return authorization({ contentType: String(call.args.contentType), size: Number(call.args.size) })
+    })
+    const transport = new FakeFetch([() => new Response(null, { status: 201 }), () => new Response(null, { status: 201 })])
+    try {
+      await rejectsUploadCode(
+        uploadStaged(root, ids, 1000, workbench, undefined, { fetch: transport.implementation, retryDelayMs: 0 }),
+        'upload_failed',
+      )
+    } catch (error) {
+      console.error('THIRDERR', error, workbench.calls.map(c=>[c.args, c.args]), transport.calls.map(c=>[c.headers, c.body.size]))
+      throw error
+    }
+    assert.equal(workbench.calls.length, 3)
+    assert.equal(transport.calls.length, 2)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('PUT 4xx is deterministic and does not retry', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'video-upload-4xx-'))
+  try {
+    const id = await stagedFixture(root, new Uint8Array([1, 2]))
+    const workbench = new FakeWorkbench((_ordinal, call) => authorization({
+      contentType: String(call.args.contentType),
+      size: Number(call.args.size),
+    }))
+    const transport = new FakeFetch([() => new Response('denied', { status: 403 })])
+    await rejectsUploadCode(
+      uploadStaged(root, [id], 1000, workbench, undefined, { fetch: transport.implementation, maxAttempts: 3, retryDelayMs: 0 }),
+      'upload_failed',
+    )
+    assert.equal(transport.calls.length, 1)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('PUT 5xx is retried until success within the attempt budget', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'video-upload-5xx-'))
+  try {
+    const id = await stagedFixture(root, new Uint8Array([1, 2, 3]))
+    const workbench = new FakeWorkbench((_ordinal, call) => authorization({
+      contentType: String(call.args.contentType),
+      size: Number(call.args.size),
+    }))
+    const transport = new FakeFetch([
+      () => new Response(null, { status: 500 }),
+      () => new Response(null, { status: 503 }),
+      () => new Response(null, { status: 201 }),
+    ])
+    const result = await uploadStaged(root, [id], 1000, workbench, undefined, {
+      fetch: transport.implementation,
+      maxAttempts: 3,
+      retryDelayMs: 0,
+    })
+    const item = result.items[0]
+    assert.ok(item !== undefined)
+    assert.equal(item.url, 'https://public.example.test/object')
+    assert.equal(transport.calls.length, 3)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('invalid authorization is rejected before any PUT', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'video-upload-invalid-'))
+  try {
+    const id = await stagedFixture(root, new Uint8Array([1, 2]))
+    const transport = new FakeFetch([])
+    const cases: Partial<AuthorizationResponse>[] = [
+      { url: 'http://tos.example.test/presigned-put' },
+      { url: 'https://127.0.0.1/presigned-put' },
+      { maxBytes: 1 },
+      { publicUrl: 'http://public.example.test/object' },
+    ]
+    for (const override of cases) {
+      const workbench = new FakeWorkbench((_ordinal, call) => authorization({
+        contentType: String(call.args.contentType),
+        size: Number(call.args.size),
+      }, override))
+      await rejectsUploadCode(
+        uploadStaged(root, [id], 1000, workbench, undefined, { fetch: transport.implementation, retryDelayMs: 0 }),
+        'upload_failed',
+      )
+    }
+    assert.equal(transport.calls.length, 0)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('stagedIds bounds, missing staged items and unavailable Workbench map to stable codes', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'video-upload-boundaries-'))
+  try {
+    const id = await stagedFixture(root, new Uint8Array([1]))
+    const transport = new FakeFetch([])
+    const unavailable = new FakeWorkbench(() => {
+      const error = new Error('not activated')
+      Object.defineProperty(error, 'code', { value: 'workbench_not_activated' })
+      throw error
+    })
+    const missing = await stagedFixture(root, new Uint8Array([1]))
+    const expired = await stagedFixture(root, new Uint8Array([1]), 'image/png', Date.now() - 1000)
+    await rm(join(root, missing.slice(0, 16), `${missing}.json`))
+    await rejectsUploadCode(uploadStaged(root, [], 100, unavailable, undefined), 'upload_failed')
+    await rejectsUploadCode(uploadStaged(root, Array.from({ length: 10 }, (_, index) => `${index}`), 100, unavailable, undefined), 'upload_failed')
+    await rejectsUploadCode(uploadStaged(root, [missing], 100, unavailable, undefined), 'staged_not_found')
+    await rejectsUploadCode(uploadStaged(root, [expired], 100, unavailable, undefined), 'staged_expired')
+    await rejectsUploadCode(
+      uploadStaged(root, [id], 1000, unavailable, undefined, { fetch: transport.implementation, retryDelayMs: 0 }),
+      'uploader_not_configured',
+    )
+    assert.equal(transport.calls.length, 0)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a PUT transport error retries and a final failure stays upload_failed', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'video-upload-network-'))
+  try {
+    const id = await stagedFixture(root, new Uint8Array([1]))
+    const workbench = new FakeWorkbench((_ordinal, call) => authorization({
+      contentType: String(call.args.contentType),
+      size: Number(call.args.size),
+    }))
+    const transport = new FakeFetch([
+      () => new Error('network reset'),
+      () => new Error('network reset'),
+      () => new Response(null, { status: 201 }),
+    ])
+    const result = await uploadStaged(root, [id], 1000, workbench, undefined, {
+      fetch: transport.implementation,
+      maxAttempts: 3,
+      retryDelayMs: 0,
+    })
+    assert.equal(result.items.length, 1)
+    const exhausted = new FakeFetch([() => new Error('network reset')])
+    await rejectsUploadCode(
+      uploadStaged(root, [id], 1000, workbench, undefined, { fetch: exhausted.implementation, maxAttempts: 1 }),
+      'upload_failed',
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

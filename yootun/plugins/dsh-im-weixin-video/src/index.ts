@@ -1,21 +1,25 @@
 /**
- * `@yootun/dsh-im-weixin-video` — 微信多图生视频工作流骨架。W1 只装配版本化
- * 配置、两个只读工具与专用 preset 策略；暂存、上传、等待、发送与自动批准由
- * 后续阶段按实施单逐阶段启用。
+ * `@yootun/dsh-im-weixin-video` — 微信多图生视频工作流。W2 增加本地图片暂存
+ * 与 TOS 批量直传；轮询、等待、发送与自动批准仍留给 W3。
  * @module @yootun/dsh-im-weixin-video
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-im'
 import type {} from '@deepseek-ai/dsh-tools'
+import type {} from '@yootun/dsh-workbench-mcp'
+import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import { rm } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
 import { assertConfig, type Config } from './config.ts'
 import { yootunImPresetPolicy, type ImPresetPolicy } from './policy.ts'
 import { registerWorkflowTools } from './tools.ts'
+import { StagingIndex, sweepStaging } from './stage.ts'
 
 /** Cordis function-plugin name. */
 export const name = 'yootun-im-weixin-video'
 
-/** W1 需要的宿主服务；Workbench 服务要到 W2 才声明。 */
-export const inject = ['im', 'tools']
+/** W2 需要的宿主服务：IM 媒体、工具注册与 Workbench TOS 面。 */
+export const inject = ['im', 'tools', 'yootunWorkbench']
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -24,16 +28,75 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
+/** 写入后惰性清理的节流窗口。 */
+const SWEEP_INTERVAL_MS = 60_000
+
 /**
- * 装配工作流插件：先做交叉配置校验，提供可选策略服务，再在 tools 可用时
- * 注册只读工具。配置非法时插件加载失败，不注册部分能力。
+ * 解析插件私有暂存根目录；配置空串回落 `$DSH_HOME/yootun/im/staging`。
+ * @param configured - 部署配置的目录。
+ * @returns 绝对暂存根目录。
+ */
+function stagingRoot(configured: string): string {
+  return configured === '' ? join(resolveDshHome(), 'yootun', 'im', 'staging') : resolve(configured)
+}
+
+/**
+ * 装配工作流插件：先做交叉配置校验，提供可选策略服务，注册 W1/W2 工具，
+ * 启动全量清理并在每次写入后按一分钟节流清理。配置非法时插件加载失败。
  * @param ctx - host plugin context.
  * @param config - loader-validated config.
  */
 export function apply(ctx: Context, config: Config): void {
   assertConfig(config)
   ctx.provide('yootunImPresetPolicy', yootunImPresetPolicy(config.approval))
-  ctx.inject(['im', 'tools'], (scope) => {
-    registerWorkflowTools(scope, config)
+
+  const dir = stagingRoot(config.staging.dir)
+  let sweepTimer: ReturnType<typeof setTimeout> | undefined
+  let lastSweepAt = 0
+  let sweeping = false
+  const runSweep = async (): Promise<void> => {
+    if (sweeping) return
+    sweeping = true
+    lastSweepAt = Date.now()
+    try {
+      await sweepStaging(dir, config.staging.ttlMs)
+    } catch (error: unknown) {
+      ctx.logger.warn('yootun-im-weixin-video: staging sweep failed: %s', error instanceof Error ? error.name : 'UnknownError')
+    } finally {
+      sweeping = false
+    }
+  }
+  const scheduleSweep = (): void => {
+    const remaining = Math.max(0, SWEEP_INTERVAL_MS - (Date.now() - lastSweepAt))
+    if (remaining > 0) {
+      sweepTimer ??= setTimeout(() => {
+        sweepTimer = undefined
+        void runSweep()
+      }, remaining)
+      return
+    }
+    void runSweep()
+  }
+  const stagingIndex = new StagingIndex({ onPut: scheduleSweep })
+  void runSweep()
+  ctx.effect(() => () => {
+    if (sweepTimer !== undefined) clearTimeout(sweepTimer)
+    void rm(dir, { recursive: true, force: true }).catch((error: unknown) => {
+      ctx.logger.warn('yootun-im-weixin-video: staging removal on unload failed: %s', error instanceof Error ? error.name : 'UnknownError')
+    })
+  }, 'yootun-im-weixin-video: remove the plugin staging root on unload')
+
+  ctx.inject(['im', 'tools', 'yootunWorkbench'], (scope) => {
+    registerWorkflowTools(scope, config, {
+      im: scope.im,
+      workbench: scope.yootunWorkbench,
+      staging: {
+        dir,
+        maxBytes: config.staging.maxBytes,
+        ttlMs: config.staging.ttlMs,
+        index: stagingIndex,
+        logger: { warn: (message: string) => { ctx.logger.warn(message) } },
+      },
+    })
   })
 }

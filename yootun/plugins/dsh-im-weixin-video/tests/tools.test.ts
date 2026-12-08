@@ -3,8 +3,15 @@
  * 运行：`pnpm --filter @yootun/dsh-im-weixin-video test`。
  */
 import assert from 'node:assert/strict'
+import { mkdtemp } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
+import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
+import type { ImChatKey, ImMediaFileItem, ImSessionRecord } from '@deepseek-ai/dsh-im'
+import type { TosWorkbenchFace } from '../src/tos-shared.ts'
 import { runWorkflowPrompt, runWorkflowSpec, workflowTools } from '../src/tools.ts'
+import { runMediaStage, runMediaUpload, type MediaToolHost } from '../src/tools.ts'
 import { carAdVersion, validConfig } from './support/config.ts'
 
 test('workflow tools register only the read-only W1 tools with empty inputs', () => {
@@ -43,4 +50,99 @@ test('workflow failures keep stable codes and static messages', async () => {
   const prompt = await runWorkflowPrompt(missing)
   assert.deepEqual(spec, { ok: false, error: { code: 'workflow_not_configured', message: 'Workflow is not configured.' } })
   assert.deepEqual(prompt, { ok: false, error: { code: 'workflow_not_configured', message: 'Workflow is not configured.' } })
+})
+const chat = brandString<ImChatKey>('bot:chat-1')
+
+/** A fake execution context containing only identifiers and cancellation read by W2 tools. */
+const exec = {
+  agent: { session: { id: 'session-1' } },
+  signal: new AbortController().signal,
+  name: 'im_media_stage',
+  callId: 'call-1',
+  arguments: {},
+  rootCallId: 'root-1',
+  token: Symbol('execution'),
+  deferContext: () => {},
+  concludeTurn: () => {},
+}
+
+/**
+ * Build a fake W2 host whose media read and Workbench calls are programmable.
+ * @param media - current admitted item or error.
+   * @param missingSession - remove the session record to test the unavailable path.
+ * @returns a host with its fake Workbench.
+ */
+async function mediaHost(media: { value?: ImMediaFileItem; error?: unknown }, missingSession = false): Promise<{ host: MediaToolHost; workbench: TosWorkbenchFace }> {
+  const workbench: TosWorkbenchFace = {
+    callTool: async () => ({ structuredContent: {}, content: [] }),
+  }
+  const record: ImSessionRecord = {
+    sessionId: brandString<Branded<'SessionId'>>('session-1'),
+    key: 'conversation:chat',
+    owner: 'test',
+    composition: { agentPreset: 'standard', cwd: '/tmp', provider: 'test', model: 'test' },
+    bindings: [{ chat, writable: true, home: true }],
+    generation: 1,
+    createdAt: 1,
+    lastActiveAt: 1,
+  }
+  return {
+    host: {
+      im: {
+        sessions: { of: () => missingSession ? undefined : record },
+        media: {
+          readFile: async () => {
+            if (media.error !== undefined) throw media.error
+            if (media.value === undefined) {
+              const error = new Error('missing')
+              Object.defineProperty(error, 'code', { value: 'access' })
+              throw error
+            }
+            return media.value
+          },
+        },
+      },
+      workbench,
+      staging: { dir: await mkdtemp(join(tmpdir(), 'video-tools-')), maxBytes: 10, ttlMs: 1000, logger: { warn: message => console.error('STAGELOG', message) } },
+    },
+    workbench,
+  }
+}
+
+test('W2 tools expose stage and upload contracts with bounded inputs', () => {
+  const host = {
+    im: {
+      sessions: { of: () => undefined },
+      media: { readFile: async () => ({}) as ImMediaFileItem },
+    },
+    workbench: { callTool: async () => ({ structuredContent: {}, content: [] }) },
+    staging: { dir: '/tmp/video-test', maxBytes: 10, ttlMs: 1000 },
+  } satisfies MediaToolHost
+  const tools = workflowTools(validConfig(), host)
+  assert.deepEqual(tools.map(tool => tool.name), ['im_workflow_spec', 'im_video_prompt', 'im_media_stage', 'im_media_upload'])
+  assert.equal(tools[2]?.name, 'im_media_stage')
+  assert.equal(tools[3]?.name, 'im_media_upload')
+  })
+
+test('im_media_stage uses the home binding and reports an unavailable session as stage_failed', async () => {
+  const item: ImMediaFileItem = {
+    ref: { message: brandString<Branded<'ImMessageKey'>>('bot:chat-1|m'), chat, seq: 1, index: 1, kind: 'image', src: 'https://media.example.test/x.png', name: 'x.png' },
+    mime: 'image/png',
+    bytes: 1,
+    data: new Uint8Array([1]),
+  }
+  const { host } = await mediaHost({ value: item })
+  const result = await runMediaStage(host, { id: '12.1' }, exec)
+  assert.ok(result.ok)
+  assert.match(result.stagedId, /^[a-f0-9]{16}-/u)
+  assert.equal(result.contentType, 'image/png')
+  const unavailable = await mediaHost({ value: item }, true)
+  const failure = await runMediaStage(unavailable.host, { id: '12.1' }, exec)
+  assert.deepEqual(failure, { ok: false, error: { code: 'stage_failed', message: 'Media could not be staged.' } })
+})
+
+test('im_media_upload rejects an out-of-contract staged id list', async () => {
+  const { host } = await mediaHost({})
+  const failure = await runMediaUpload(host, { stagedIds: [] }, exec)
+  assert.deepEqual(failure, { ok: false, error: { code: 'upload_failed', message: 'Media upload failed.' } })
 })

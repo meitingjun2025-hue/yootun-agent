@@ -1,0 +1,407 @@
+/**
+ * 微信视频工作流的本地图片暂存层：只从 IM media store 读取明文，写入进程
+ * 私有目录；stagedId 完全由服务端生成，用户提供的媒体 id 永不进入文件名。
+ * @module
+ */
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import type { ImChatKey, ImMediaFileItem } from '@deepseek-ai/dsh-im'
+import { MediaWorkflowError } from './errors.ts'
+
+/** 暂存层读取 IM 明文所需的宿主面。 */
+export interface StageMediaContext {
+  /** IM 宿主的媒体读取面。 */
+  readonly im: { readonly media: { readFile(chat: ImChatKey, id: string, signal?: AbortSignal): Promise<ImMediaFileItem> } }
+}
+
+/** 暂存路径、限额、会话归属与测试注入。 */
+export interface StagingLimits {
+  /** 暂存根目录。 */
+  dir: string
+  /** 单图明文上限。 */
+  maxBytes: number
+  /** TTL，用于幂等命中与过期读取。 */
+  ttlMs: number
+  /** 托管会话 id；只做摘要，不进入 stagedId。 */
+  sessionId: string
+  /** 可注入告警日志；只记错误名与路径，不记字节。 */
+  logger?: { warn(message: string): void }
+  /** 测试注入时钟。 */
+  now?: () => number
+  /** 测试或插件可注入的独立幂等索引；缺省用进程级默认。 */
+  index?: StagingIndex
+}
+
+/** 成功暂存的模型可见结果。 */
+export interface StagedMedia {
+  /** 服务端生成的无路径标识。 */
+  stagedId: string
+  /** 明文字节数。 */
+  size: number
+  /** 图片 MIME。 */
+  contentType: string
+  /** 平台展示名；只作展示，不参与路径。 */
+  name?: string
+}
+
+/** 暂存旁路元数据；内部诊断与上传使用，不返回模型。 */
+export interface StagedMetadata {
+  /** 与文件同名的 stagedId。 */
+  stagedId: string
+  /** 图片 MIME。 */
+  contentType: string
+  /** 平台展示名。 */
+  name?: string
+  /** 明文 SHA-256。 */
+  sha256: string
+  /** 字节数。 */
+  size: number
+  /** 创建时间。 */
+  createdAt: number
+  /** 幂等键，防止同一媒体重复落盘。 */
+  idempotencyKey: string
+}
+
+/** 读取暂存项的结果。 */
+export interface ReadStagedResult {
+  /** 明文字节。 */
+  bytes: Uint8Array
+  /** 旁路元数据。 */
+  meta: StagedMetadata
+}
+
+interface IndexEntry {
+  stagedId: string
+  createdAt: number
+}
+
+/** chat + media id + SHA-256 到 stagedId 的进程内幂等索引。 */
+export class StagingIndex {
+  private readonly entries = new Map<string, IndexEntry>()
+  private readonly flights = new Map<string, Promise<StagedMedia>>()
+  private readonly onPut: (() => void) | undefined
+
+  /**
+   * 创建索引；生产装配可登记写入后节流清理回调。
+   * @param options - 写入成功回调。
+   */
+  constructor(options: { onPut?: (() => void) | undefined } = {}) {
+    this.onPut = options.onPut
+  }
+
+  /**
+   * 读取未过期命中。
+   * @param key - 幂等键。
+   * @param ttlMs - TTL。
+   * @param now - 当前时间。
+   * @returns stagedId，或 undefined。
+   */
+  hit(key: string, ttlMs: number, now: number): string | undefined {
+    const entry = this.entries.get(key)
+    if (entry === undefined) return undefined
+    if (now - entry.createdAt > ttlMs) {
+      this.entries.delete(key)
+      return undefined
+    }
+    return entry.stagedId
+  }
+
+  /**
+   * 登记成功暂存。
+   * @param key - 幂等键。
+   * @param entry - stagedId 与创建时间。
+   * @returns nothing。
+   */
+  put(key: string, entry: IndexEntry): void {
+    this.entries.set(key, entry)
+    this.onPut?.()
+  }
+
+  /**
+   * 合并同一 chat + media id 的并发读取。
+   * @param key - chat 与媒体 id 组成的进行中键。
+   * @param operation - 首个调用发起的暂存操作。
+   * @returns 合并后的暂存结果。
+   */
+  async flight(key: string, operation: () => Promise<StagedMedia>): Promise<StagedMedia> {
+    const existing = this.flights.get(key)
+    if (existing !== undefined) return existing
+    const pending = operation().finally(() => {
+      this.flights.delete(key)
+    })
+    this.flights.set(key, pending)
+    return pending
+  }
+}
+
+/** 插件进程共享的默认幂等索引。 */
+export const defaultStagingIndex = new StagingIndex()
+
+/**
+ * 计算会话的短摘要目录名。
+ * @param sessionId - 托管会话 id。
+ * @returns 16 位十六进制摘要。
+ */
+export function sessionDigest(sessionId: string): string {
+  return createHash('sha256').update(sessionId).digest('hex').slice(0, 16)
+}
+
+/**
+ * 将一个 IM 媒体读取并暂存为私有文件。
+ * @param ctx - IM media 读取面。
+ * @param chat - 媒体所属聊天。
+ * @param mediaId - 模型看到的媒体 id。
+ * @param signal - 当前工具执行取消信号。
+ * @param limits - 暂存根目录与限额。
+ * @returns 模型可见的 stagedId 与元信息。
+ * @throws {MediaWorkflowError} 稳定错误码；磁盘异常统一 `stage_failed`。
+ */
+export async function stageMedia(
+  ctx: StageMediaContext,
+  chat: ImChatKey,
+  mediaId: string,
+  signal: AbortSignal | undefined,
+  limits: StagingLimits,
+): Promise<StagedMedia> {
+  const index = limits.index ?? defaultStagingIndex
+  const now = limits.now ?? Date.now
+  const flightKey = `${String(chat)}\0${mediaId}`
+  return index.flight(flightKey, async () => {
+    const item = await readMedia(ctx, chat, mediaId, signal)
+    if (item.skipped !== undefined) throw mapSkipped(item.skipped)
+    const bytes = item.data
+    if (bytes === undefined) throw new MediaWorkflowError('media_not_found')
+    const contentType = item.mime
+    if (contentType === undefined || !contentType.toLowerCase().startsWith('image/')) {
+      throw new MediaWorkflowError('media_unsupported')
+    }
+    if (bytes.byteLength > limits.maxBytes) throw new MediaWorkflowError('media_too_large')
+    const sha256 = createHash('sha256').update(bytes).digest('hex')
+    const idempotencyKey = `${String(chat)}\0${mediaId}\0${sha256}`
+    const hit = index.hit(idempotencyKey, limits.ttlMs, now())
+    if (hit !== undefined) {
+      const name = mediaName(item)
+      return { stagedId: hit, size: bytes.byteLength, contentType, ...(name === undefined ? {} : { name }) }
+    }
+    const staged = await writeStaged(item, bytes, {
+      ...limits,
+      contentType,
+      sha256,
+      idempotencyKey,
+      createdAt: now(),
+    })
+    index.put(idempotencyKey, { stagedId: staged.stagedId, createdAt: now() })
+    return staged
+  })
+}
+
+/**
+ * 读取一个已暂存文件及其旁路元数据。
+ * @param dir - 暂存根目录。
+ * @param stagedId - 服务端生成的标识。
+ * @param ttlMs - TTL。
+ * @param now - 测试注入时钟。
+ * @returns 字节与元数据。
+ * @throws {MediaWorkflowError} 缺失、过期或内容不一致。
+ */
+export async function readStaged(dir: string, stagedId: string, ttlMs: number, now: () => number = Date.now): Promise<ReadStagedResult> {
+  const sessionDir = join(dir, stagedId.slice(0, 16))
+  let raw: string
+  try {
+    raw = await readFile(join(sessionDir, `${stagedId}.json`), 'utf8')
+  } catch {
+    throw new MediaWorkflowError('staged_not_found')
+  }
+  const meta = parseMetadata(raw)
+  if (meta === undefined || meta.stagedId !== stagedId) throw new MediaWorkflowError('staged_not_found')
+  if (now() - meta.createdAt > ttlMs) throw new MediaWorkflowError('staged_expired')
+  const bytes = await readFileBytes(join(sessionDir, `${stagedId}.bin`))
+  if (bytes.byteLength !== meta.size) throw new MediaWorkflowError('stage_failed')
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
+  if (sha256 !== meta.sha256) throw new MediaWorkflowError('stage_failed')
+  return { bytes, meta }
+}
+
+/**
+ * 只删除旁路元数据创建时间已过 TTL 的项；孤儿 `.bin` 留给卸载清理，避免误删。
+ * @param dir - 暂存根目录。
+ * @param ttlMs - TTL。
+ * @param now - 测试注入时钟。
+ * @returns 删除的 stagedId 数量。
+ */
+export async function sweepStaging(dir: string, ttlMs: number, now: () => number = Date.now): Promise<number> {
+  let removed = 0
+  let sessions: string[]
+  try {
+    sessions = await readdir(dir)
+  } catch {
+    return 0
+  }
+  for (const session of sessions) {
+    const sessionDir = join(dir, session)
+    let files: string[]
+    try {
+      files = await readdir(sessionDir)
+    } catch {
+      continue
+    }
+    for (const file of files.filter(name => name.endsWith('.json'))) {
+      const stagedId = file.slice(0, -'.json'.length)
+      const meta = await readFile(join(sessionDir, file), 'utf8')
+        .then(parseMetadata)
+        .catch(() => undefined)
+      if (meta === undefined || now() - meta.createdAt <= ttlMs) continue
+      await rm(join(sessionDir, `${stagedId}.bin`), { force: true })
+      await rm(join(sessionDir, file), { force: true })
+      removed += 1
+    }
+  }
+  return removed
+}
+
+/**
+ * 读取 IM 媒体并把接入失败映射为稳定错误。
+ * @param ctx - IM media 读取面。
+ * @param chat - 媒体所属聊天。
+ * @param mediaId - 模型看到的媒体 id。
+ * @param signal - 当前工具执行取消信号。
+ * @returns IM admission 结果。
+ * @throws {MediaWorkflowError} 缺失、过期、超限、不支持或暂存失败。
+ */
+async function readMedia(
+  ctx: StageMediaContext,
+  chat: ImChatKey,
+  mediaId: string,
+  signal: AbortSignal | undefined,
+): Promise<ImMediaFileItem> {
+  try {
+    return await ctx.im.media.readFile(chat, mediaId, signal)
+  } catch (error: unknown) {
+    if (error instanceof MediaWorkflowError) throw error
+    if (error instanceof Error && 'code' in error && error.code === 'access') {
+      throw new MediaWorkflowError('media_not_found')
+    }
+    throw new MediaWorkflowError('media_expired')
+  }
+}
+
+/**
+ * 把 IM skipped 原因映射为稳定错误。
+ * @param skipped - IM media store 的未接纳原因。
+ * @returns 对应的工作流错误。
+ */
+function mapSkipped(skipped: string): MediaWorkflowError {
+  if (skipped === 'too-large') return new MediaWorkflowError('media_too_large')
+  if (skipped === 'unsupported') return new MediaWorkflowError('media_unsupported')
+  // disabled / unavailable / limit 表示当前登记不可读；persistence 是宿主
+  // 内部存储失败，应让模型按暂存失败处理，而不是要求用户重发。
+  if (skipped === 'persistence') return new MediaWorkflowError('stage_failed')
+  return new MediaWorkflowError('media_expired')
+}
+
+/**
+ * 读取媒体展示名；仅作展示，绝不参与路径。
+ * @param item - IM admission 结果。
+ * @returns 原始展示名，或 undefined。
+ */
+function mediaName(item: ImMediaFileItem): string | undefined {
+  return item.ref.name ?? item.file?.attachment.name
+}
+
+/**
+ * 解析旁路元数据；不符合契约的文件按缺失处理。
+ * @param raw - JSON 文本。
+ * @returns 元数据，或 undefined。
+ */
+function parseMetadata(raw: string): StagedMetadata | undefined {
+  try {
+    const value: unknown = JSON.parse(raw)
+    if (typeof value !== 'object' || value === null) return undefined
+    const record = value as Partial<StagedMetadata>
+    if (typeof record.stagedId !== 'string' || typeof record.contentType !== 'string') return undefined
+    if (typeof record.sha256 !== 'string' || typeof record.size !== 'number' || typeof record.createdAt !== 'number') return undefined
+    if (typeof record.idempotencyKey !== 'string') return undefined
+    if (!Number.isSafeInteger(record.size) || !Number.isFinite(record.createdAt)) return undefined
+    return {
+      stagedId: record.stagedId,
+      contentType: record.contentType,
+      sha256: record.sha256,
+      size: record.size,
+      createdAt: record.createdAt,
+      idempotencyKey: record.idempotencyKey,
+      ...(typeof record.name === 'string' ? { name: record.name } : {}),
+    }
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * 读取暂存字节；缺失按 staged_not_found。
+ * @param path - 私有二进制路径。
+ * @returns 明文字节。
+ * @throws {MediaWorkflowError} 文件缺失。
+ */
+async function readFileBytes(path: string): Promise<Uint8Array> {
+  try {
+    return await readFile(path)
+  } catch {
+    throw new MediaWorkflowError('staged_not_found')
+  }
+}
+
+/** 内部写入参数，在 {@link StagingLimits} 上补充已派生字段。 */
+interface WriteStagedOptions extends StagingLimits {
+  /** 当前工具取消信号，透传给临时文件写。 */
+  signal?: AbortSignal | undefined
+  contentType: string
+  sha256: string
+  idempotencyKey: string
+  createdAt: number
+}
+
+/**
+ * 先原子写明文，再写旁路元数据；元数据失败时移除孤儿明文。
+ * @param item - IM admission 结果。
+ * @param bytes - 已校验的图片明文。
+ * @param options - 暂存目录、限额与派生元数据。
+ * @returns 模型可见结果。
+ * @throws {MediaWorkflowError} 所有磁盘失败统一 `stage_failed`。
+ */
+async function writeStaged(item: ImMediaFileItem, bytes: Uint8Array, options: WriteStagedOptions): Promise<StagedMedia> {
+  // 目录摘要必须能从 stagedId 前缀恢复（readStaged 只有根目录和 stagedId）；
+  // 文件名主体仍由 randomUUID 生成，不携带媒体 id 或用户字符。
+  const stagedId = `${sessionDigest(options.sessionId)}-${randomUUID()}`
+  const sessionDir = join(options.dir, sessionDigest(options.sessionId))
+  const binaryPath = join(sessionDir, `${stagedId}.bin`)
+  const temporaryPath = join(sessionDir, `${stagedId}.tmp`)
+  const metadataPath = join(sessionDir, `${stagedId}.json`)
+  const name = mediaName(item)
+  const metadata: StagedMetadata = {
+    stagedId,
+    contentType: options.contentType,
+    sha256: options.sha256,
+    size: bytes.byteLength,
+    createdAt: options.createdAt,
+    idempotencyKey: options.idempotencyKey,
+    ...(name === undefined ? {} : { name }),
+  }
+  try {
+    await mkdir(sessionDir, { recursive: true, mode: 0o700 })
+    await writeFile(temporaryPath, bytes, { mode: 0o600, signal: options.signal })
+    await rename(temporaryPath, binaryPath)
+    await writeFile(metadataPath, `${JSON.stringify(metadata)}\n`, { encoding: 'utf8', mode: 0o600, signal: options.signal })
+    return {
+      stagedId,
+      size: bytes.byteLength,
+      contentType: options.contentType,
+      ...(name === undefined ? {} : { name }),
+    }
+  } catch (error: unknown) {
+    await rm(temporaryPath, { force: true }).catch(() => undefined)
+    await rm(binaryPath, { force: true }).catch(() => undefined)
+    options.logger?.warn(`yootun-im-weixin-video: staging failed (${error instanceof Error ? error.name : 'UnknownError'}) at ${binaryPath}`)
+    throw new MediaWorkflowError('stage_failed')
+  }
+}

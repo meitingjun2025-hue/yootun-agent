@@ -30,12 +30,15 @@
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "workspace:~",
-    "@yootun/dsh-im-kit": "workspace:*"
+    "@deepseek-ai/dsh-home-paths": "workspace:*",
+    "@yootun/dsh-media-upload": "workspace:*"
   },
   "devDependencies": {
+    "@deepseek-ai/dsh-brand": "workspace:*",
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-im": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*",
+    "@yootun/dsh-workbench-mcp": "workspace:*",
     "tsdown": "^0.22.2",
     "typescript": "^5.9.3"
   }

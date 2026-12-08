@@ -168,7 +168,7 @@
 
 | 项 | 日期 | 执行人 | 结果 | 证据/备注 |
 |---|---|---|---|---|
-| A1–A13 | 2026-12-08（W1 阶段） | 统筹验收 | A1（W1 子集）、A2、A3、A4、A5、A6、A7、A11、A13 通过；A8–A10、A12 待 W2–W4 | 新包 test 17/17、build 通过；`dsh-im-bots` test 80/80、build 通过；`dsh-workbench-mcp` test 41/41、build 通过；`typecheck-tests --package dsh-im-weixin-video` 0 错误；oxlint 改动目录无告警；策略缺席基线 `policy-absence.test.ts` 通过 |
+| A1–A13 | 2026-12-08（W1–W2 阶段） | 统筹验收 | A1（W1–W2 子集）、A2、A3、A4、A5、A6、A7、A11、A13 通过；A8–A10、A12 待 W3–W4 | 新包 test 37/37、build 通过；`dsh-im-bots` test 80/80、build 通过；`dsh-workbench-mcp` test 41/41、build 通过；`typecheck-tests --package dsh-im-weixin-video` 0 错误；oxlint 改动目录无告警；策略缺席基线 `policy-absence.test.ts` 通过；W2 审查修复：授权响应 content-block 回退解析、失败响应体不读入内存、inject 依赖声明对齐、卸载 disposer 对齐仓库惯例 |
 | I1–I12 | | | | |
 | T1–T12 | | | | |
 | P1–P4 | | | | |

@@ -12,6 +12,12 @@
       "path": "../../../packages/core/tools"
     },
     {
+      "path": "../../../packages/util/home-paths"
+    },
+    {
+      "path": "../../../packages/util/brand"
+    },
+    {
       "path": "../../../packages/experimental/im"
     },
     {
@@ -24,7 +30,10 @@
       "path": "../../../vendor/schemastery"
     },
     {
-      "path": "../../packages/dsh-im-kit"
+      "path": "../dsh-workbench-mcp"
+    },
+    {
+      "path": "../dsh-media-upload"
     }
   ]
 }

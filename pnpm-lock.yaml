@@ -23642,22 +23642,31 @@ importers:
 
   yootun/plugins/dsh-im-weixin-video:
     dependencies:
+      '@deepseek-ai/dsh-home-paths':
+        specifier: workspace:*
+        version: link:../../../packages/util/home-paths
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
-      '@yootun/dsh-im-kit':
+      '@yootun/dsh-media-upload':
         specifier: workspace:*
-        version: link:../../packages/dsh-im-kit
+        version: link:../dsh-media-upload
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-brand':
+        specifier: workspace:*
+        version: link:../../../packages/util/brand
       '@deepseek-ai/dsh-im':
         specifier: workspace:*
         version: link:../../../packages/experimental/im
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../../packages/core/tools
+      '@yootun/dsh-workbench-mcp':
+        specifier: workspace:*
+        version: link:../dsh-workbench-mcp
       tsdown:
         specifier: ^0.22.2
         version: 0.22.2(oxc-resolver@11.20.0)(publint@0.3.24)(tsx@4.23.13)(typescript@5.9.3)
