@@ -1,0 +1,15 @@
+# 2026-12-08 实施单索引
+
+建单日期：2026-12-08 ｜ 流程依据：[cross-repo-sync.md](../cross-repo-sync.md) 第四节
+
+本目录收纳 2026-12-08 建单的实施单（目录规则见 [cross-repo-sync.md 第四节](../cross-repo-sync.md#四实施单)）。实施单是三仓共享的唯一协调文件，固定五章（范围 / 契约增量 / 影响面 / 状态回填 / 验收），先建单再动代码；模板见 [feature-template.md](../feature-template.md)。
+
+## 实施单索引
+
+| 实施单 | 一句话 | 状态 |
+|---|---|---|
+| [sysmgmt-bot-bindings.md](features/sysmgmt-bot-bindings.md) | 系统管理工作台新增只读「机器人绑定」页签：tools 新增受系统管理权限保护的 Workbench 读工具 `workbench_im_bot_bindings_list`（无入参，返回 `im_bot_binding` 全部行，首绑时间倒序）；yootun-agent 系统管理页新增第三个页签、Host action `binding.list`，caller `sysmgmt-workbench` 可达域扩为 `hr` 与 `im`；不提供新增 / 编辑 / 解绑入口，不改既有两个页签 | 已确认（2026-12-08），实施中 |
+
+## 推进顺序
+
+`sysmgmt-bot-bindings` 单独立项：tools 从 `yootun` 切特性分支实现读工具并同步计数锁、快照与契约文档；yootun-agent 从 `main` 切特性分支实现页签。契约由实施单第 2 节冻结，两仓在契约冻结后可并行开发。合入目标分支、推送与部署等维护者通知。
