@@ -69,6 +69,7 @@ function summaryText(stagedIds: readonly string[]): string {
     '提示词使用固化的汽车广告 5 阶段模板，不可修改。',
     '提交后约 4–5 分钟出视频，期间请勿重复发送。',
     '生成视频可能产生模型费用。',
+    '任务提交后不可取消，请确认后再提交。',
     '回复「确认生成」开始；回复「取消」放弃。',
   ].join('\n')
 }
@@ -383,6 +384,153 @@ test('changed parameters before confirmation reach create and keep the prompt ve
     const promptContent = args.content.find(item => item.type === 'text')
     assert.ok(promptContent?.type === 'text')
     assert.equal(promptContent.text, prompt)
+    assert.equal(harness.adapter.script.length, 0)
+  } finally {
+    await cleanup()
+  }
+})
+
+test('cancel after completed generation is a no-op and reports the task complete', async () => {
+  const config = validConfig()
+  config.wait = { ...config.wait, pollIntervalSeconds: 1 }
+  const prompt = config.versions[0]?.promptTemplate ?? ''
+  assert.ok(prompt !== '')
+  const { host, harness, cleanup } = await createGenerationFixture(config, 'cancel-completed')
+  try {
+    appendFirstRound(harness, mediaIdAt(0), ackText(0, 1))
+    await runRound(harness, `[图片 #${mediaIdAt(0)}]`)
+    for (let step = 1; step < 5; step += 1) {
+      appendStageRound(harness, mediaIdAt(step), step === 4 ? () => summaryText(host.stagedIds) : ackText(step, step + 1))
+      await runRound(harness, `[图片 #${mediaIdAt(step)}]`)
+    }
+    host.getResult = () => `succeeded ${publicUrl}`
+    appendGeneration(harness, host.stagedIds, prompt, {}, 1)
+    await runRound(harness, '确认生成')
+    const baseline = {
+      authorize: host.authorizeArgs.length,
+      mcp: host.mcpCalls.length,
+      sent: host.sent.length,
+      inputs: host.toolInputs.length,
+      results: host.toolResults.length,
+    }
+    harness.workflowOrder.length = 0
+    harness.adapter.script.push(textResponse('视频已生成并发送，任务已完成，无需取消。'))
+    await runRound(harness, '取消')
+    assert.equal(host.toolResults.slice(baseline.results).length, 0)
+    assert.deepEqual(harness.workflowOrder, [])
+    assert.equal(host.authorizeArgs.length, baseline.authorize)
+    assert.equal(host.mcpCalls.length, baseline.mcp)
+    assert.equal(host.sent.length, baseline.sent)
+    assert.equal(host.toolInputs.length, baseline.inputs)
+    assert.equal(lastAssistantText(harness.agent), '视频已生成并发送，任务已完成，无需取消。')
+    assert.equal(harness.adapter.script.length, 0)
+  } finally {
+    await cleanup()
+  }
+})
+
+test('cancel after a timed-out generation reports the task cannot be cancelled', async () => {
+  const config = validConfig()
+  config.wait = { ...config.wait, pollIntervalSeconds: 1, maxPolls: 2 }
+  const prompt = config.versions[0]?.promptTemplate ?? ''
+  assert.ok(prompt !== '')
+  const { host, harness, cleanup } = await createGenerationFixture(config, 'cancel-timeout')
+  try {
+    appendFirstRound(harness, mediaIdAt(0), ackText(0, 1))
+    await runRound(harness, `[图片 #${mediaIdAt(0)}]`)
+    for (let step = 1; step < 5; step += 1) {
+      appendStageRound(harness, mediaIdAt(step), step === 4 ? () => summaryText(host.stagedIds) : ackText(step, step + 1))
+      await runRound(harness, `[图片 #${mediaIdAt(step)}]`)
+    }
+    host.getResult = () => 'running still processing'
+    harness.adapter.script.push(
+      toolCall('upload', 'im_media_upload', { stagedIds: host.stagedIds }),
+      toolCall('prompt', 'im_video_prompt', {}),
+      toolCall('create', createToolName, createArgs(host.stagedIds, prompt)),
+      toolCall('wait-1', 'im_wait', { seconds: 1 }),
+      toolCall('get-1', getToolName, { id: 'task-1' }),
+      toolCall('wait-2', 'im_wait', { seconds: 1 }),
+      toolCall('get-2', getToolName, { id: 'task-1' }),
+      textResponse('生成超时，任务已提交且无法取消，可能仍在生成并产生费用；如需重试请回复「重新生成」'),
+    )
+    await runRound(harness, '确认生成')
+    assert.equal(host.mcpCalls.filter(call => call.name === getToolName).length, 2)
+    assert.equal(host.sent.length, 0)
+    const baseline = {
+      authorize: host.authorizeArgs.length,
+      mcp: host.mcpCalls.length,
+      sent: host.sent.length,
+      inputs: host.toolInputs.length,
+      results: host.toolResults.length,
+    }
+    harness.workflowOrder.length = 0
+    harness.adapter.script.push(textResponse('任务已提交，无法取消，可能仍在生成并产生费用；如需重试请回复「重新生成」。'))
+    await runRound(harness, '取消')
+    assert.equal(host.toolResults.slice(baseline.results).length, 0)
+    assert.deepEqual(harness.workflowOrder, [])
+    assert.equal(host.authorizeArgs.length, baseline.authorize)
+    assert.equal(host.mcpCalls.length, baseline.mcp)
+    assert.equal(host.sent.length, baseline.sent)
+    assert.equal(host.toolInputs.length, baseline.inputs)
+    assert.equal(lastAssistantText(harness.agent), '任务已提交，无法取消，可能仍在生成并产生费用；如需重试请回复「重新生成」。')
+    assert.equal(harness.adapter.script.length, 0)
+  } finally {
+    await cleanup()
+  }
+})
+
+test('regeneration after failure reuses staged ids and creates a new idempotency key', async () => {
+  const config = validConfig()
+  config.wait = { ...config.wait, pollIntervalSeconds: 1 }
+  const prompt = config.versions[0]?.promptTemplate ?? ''
+  assert.ok(prompt !== '')
+  const { host, harness, cleanup } = await createGenerationFixture(config, 'regenerate-failed')
+  try {
+    appendFirstRound(harness, mediaIdAt(0), ackText(0, 1))
+    await runRound(harness, `[图片 #${mediaIdAt(0)}]`)
+    for (let step = 1; step < 5; step += 1) {
+      appendStageRound(harness, mediaIdAt(step), step === 4 ? () => summaryText(host.stagedIds) : ackText(step, step + 1))
+      await runRound(harness, `[图片 #${mediaIdAt(step)}]`)
+    }
+    host.getResult = () => 'failed Task failed'
+    harness.adapter.script.push(
+      toolCall('upload-first', 'im_media_upload', { stagedIds: host.stagedIds }),
+      toolCall('prompt-first', 'im_video_prompt', {}),
+      toolCall('create-first', createToolName, createArgs(host.stagedIds, prompt)),
+      toolCall('wait-first', 'im_wait', { seconds: 1 }),
+      toolCall('get-first', getToolName, { id: 'task-1' }),
+      textResponse('生成失败：TASK_FAILED：Task failed。如需重试请回复「重新生成」'),
+    )
+    await runRound(harness, '确认生成')
+    const firstCreate = host.mcpCalls.find(call => call.name === createToolName)
+    assert.ok(firstCreate !== undefined)
+    const firstArgs = firstCreate.args as CreateArgs
+    assert.equal(host.sent.length, 0)
+    assert.equal(host.toolInputs.filter(call => call.name === 'im_media_upload').length, 1)
+
+    harness.workflowOrder.length = 0
+    host.getResult = () => `succeeded ${publicUrl}`
+    harness.adapter.script.push(
+      toolCall('upload-second', 'im_media_upload', { stagedIds: host.stagedIds }),
+      toolCall('prompt-second', 'im_video_prompt', {}),
+      toolCall('create-second', createToolName, createArgs(host.stagedIds, prompt)),
+      toolCall('wait-second', 'im_wait', { seconds: 1 }),
+      toolCall('get-second', getToolName, { id: 'task-1' }),
+      toolCall('send-second', 'im_send_video_from_url', { url: publicUrl, name: '汽车广告.mp4' }),
+      textResponse(`视频已生成：${publicUrl}`),
+    )
+    await runRound(harness, '重新生成')
+    const createCalls = host.mcpCalls.filter(call => call.name === createToolName)
+    assert.equal(createCalls.length, 2)
+    const secondArgs = createCalls[1]?.args as CreateArgs
+    assert.ok(secondArgs !== undefined)
+    assert.notEqual(secondArgs.idempotencyKey, firstArgs.idempotencyKey)
+    assert.equal(host.toolInputs.filter(call => call.name === 'im_media_upload').length, 2)
+    const promptContent = secondArgs.content.find(item => item.type === 'text')
+    assert.ok(promptContent?.type === 'text')
+    assert.equal(promptContent.text, prompt)
+    assert.equal(host.sent.length, 1)
+    assert.equal(lastAssistantText(harness.agent), `视频已生成：${publicUrl}`)
     assert.equal(harness.adapter.script.length, 0)
   } finally {
     await cleanup()

@@ -80,6 +80,8 @@
 | I10 | 文件失败 | 假下载返回 15 MB | `video_too_large`；只回链接；不重复创建任务 |
 | I11 | 参数修改 | 确认时回复「10 秒 480p 不要声音 16:9」 | 汇总确认更新；确认后 content 参数与修改一致 |
 | I12 | 提示词原文 | 检查 `content[type=text].text` | 与 `im_video_prompt()` 返回逐字一致；无改写、无截断 |
+| I13 | 提交后取消 | 确认生成完成（或超时）后回复「取消」 | 不重置到图1、不调用任何工具、不发送；按状态回复不可取消话术 |
+| I14 | 失败后重新生成 | get 返回 failed 后回复「重新生成」 | 重新 upload → create（新 idempotencyKey）→ 轮询 → 发送；不要求重发图片 |
 
 ## 5. 真机验收
 
@@ -169,7 +171,7 @@
 | 项 | 日期 | 执行人 | 结果 | 证据/备注 |
 |---|---|---|---|---|
 | A1–A13 | 2026-12-08（W1–W4 全量） | 统筹验收 | A1–A13 全部通过 | 新包 test 60/60、build 通过；`dsh-im-bots` test 81/81、build 通过；`dsh-workbench-mcp` test 41/41、build 通过；`typecheck-tests` 0 错误；`build:artifacts` 8/8、`build:check` 2/2、全仓 lint 退出 0；A11 策略缺席基线（wecom + weixin 两个 platform）；A12 卸载回归：策略缺席时 approval 回落 catalog（weixin 为 never）；A13 扫描无 Workbench 工具数量字面量。审查修复累计：W2 授权 content-block 回退解析、失败响应体不读内存、inject 对齐、disposer 对齐；W3 展示名保留 Unicode 与扩展名、发送总预算；W4 C2 补最终文本断言（实测 loop 在工具批次后消费最终文本，11 次模型调用） |
-| I1–I12 | 2026-12-08（W4 自动化） | 统筹验收 | I1–I3、I5–I12 通过；I4 轮询机制通过，真实节奏留真机校准 | C2 e2e（真实 Agent loop + 真实 user-approval + scripted LLM）覆盖 I3 全链路（upload → prompt → create → wait/get × 3 → send → 最终文本含链接）、I5 审计（approval/asked + approval/decided=allowed-once）、I12 提示词逐字相等；C1 集成覆盖 I9（skipped → media_expired）、I10（15 MB → video_too_large 且 im.send 未调用）；I1 工具链（stage × 5 未触发 upload/create）与 I4 轮询机制（3 次 × 1 秒，Config 可配）通过；多轮会话 e2e（真实 Agent loop + 真实审批服务 + scripted LLM，`collection-flow`）覆盖 I1（五轮单图逐步 stage、前五轮零 upload/create）、I2（汇总文本含 5 个 stagedId 与 label、默认参数、确认/取消方式）、I6（取消轮零授权/零 create/零发送）、I7（重发图3 替换 stagedId 且 upload 不含旧值）、I8（一次响应五个 stage 按序）、I11（改参后 create 入参 10 秒/480p/无音频/16:9 且 prompt 仍逐字）；I4 轮询机制（1 秒间隔 × 1–3 次，Config 可配）通过。说明：e2e 的模型回复为脚本预设，验证的是工具链与跨轮上下文流转；真实模型是否遵循 persona 的话术与分支判定，以 W5 真机 T2–T9 为准 |
+| I1–I14 | 2026-12-08（W4 自动化 + 产品修正） | 统筹验收 | I1–I3、I5–I12 通过；I4 轮询机制通过，真实节奏留真机校准 | C2 e2e（真实 Agent loop + 真实 user-approval + scripted LLM）覆盖 I3 全链路（upload → prompt → create → wait/get × 3 → send → 最终文本含链接）、I5 审计（approval/asked + approval/decided=allowed-once）、I12 提示词逐字相等；C1 集成覆盖 I9（skipped → media_expired）、I10（15 MB → video_too_large 且 im.send 未调用）；I1 工具链（stage × 5 未触发 upload/create）与 I4 轮询机制（3 次 × 1 秒，Config 可配）通过；多轮会话 e2e（真实 Agent loop + 真实审批服务 + scripted LLM，`collection-flow`）覆盖 I1（五轮单图逐步 stage、前五轮零 upload/create）、I2（汇总文本含 5 个 stagedId 与 label、默认参数、确认/取消方式）、I6（取消轮零授权/零 create/零发送）、I7（重发图3 替换 stagedId 且 upload 不含旧值）、I8（一次响应五个 stage 按序）、I11（改参后 create 入参 10 秒/480p/无音频/16:9 且 prompt 仍逐字）；I4 轮询机制（1 秒间隔 × 1–3 次，Config 可配）通过。说明：e2e 的模型回复为脚本预设，验证的是工具链与跨轮上下文流转；真实模型是否遵循 persona 的话术与分支判定，以 W5 真机 T2–T9 为准；产品修正补充：I13 用 completed-generation cancel 与 timeout-cancel 两个自动化用例验证取消轮零工具/零发送并按状态回复；I14 用 failed-regeneration 自动化用例验证 create 2 次、两次 idempotencyKey 不同、upload 2 次、第二次 create prompt 逐字相等、首次失败不发送 |
 | T1–T12 | | | | |
 | P1–P4 | | | | |
 | E1–E10 | | | | |
@@ -179,7 +181,7 @@
 
 ## 10. 不通过处置
 
-- 阻断项：A1–A13 任一失败、I1–I12 任一失败、T1–T6 任一失败、R1–R3 任一失败、F1–F5 任一失败。处置：修复后重跑对应组，必要时回退本阶段提交；不带病合入。
+- 阻断项：A1–A13 任一失败、I1–I14 任一失败、T1–T6 任一失败、R1–R3 任一失败、F1–F5 任一失败。处置：修复后重跑对应组，必要时回退本阶段提交；不带病合入。
 - 非阻断项：P3/P4、E7–E10、F6–F12、PR4–PR6。处置：记录并评估是否影响体验；可在本单内修复或立后续单。
 - 真机外链体验（V5）不通过：文件卡片为主，链接兜底；如文件卡片也不可行，回到实施单更新方案。
 - 单轮超时（V3）不通过：暂停 W3，改 `schedule` 分轮次方案，另立实施单评估。
