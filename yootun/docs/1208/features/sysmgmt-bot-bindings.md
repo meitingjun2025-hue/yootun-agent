@@ -132,15 +132,15 @@ tools 契约文档对齐：`docs/1116/yootun-mcp.md` §4.9 改为 3 个工具并
 | 加载 | 与员工 / 角色同一次挂载并行拉取（三个请求各自归约，互不阻塞）；`botsState` `idle → loading → ready / error`；失败保留已加载行，`DataCard` 呈现 Retry，重试走整页 `reload` |
 | 搜索 | client 侧大小写不敏感，匹配 `botLabel` / `appId` / `installId` / 平台原码；不重置页码（无分页） |
 | 计数 | `bots.count`「共 {count} 个」取筛选后行数 |
-| 列顺序 | 平台 ｜ 机器人 ｜ App ID ｜ 安装 ID ｜ 接入点 ｜ 首绑时间 ｜ 最近上报 ｜ 状态 |
+| 列顺序 | 平台 ｜ 机器人 ｜ App ID ｜ 接入点 ｜ 首绑时间 ｜ 最近上报 ｜ 状态（7 列；首版 8 列在 1440 宽下把「状态」挤出视口，e2e 截图后改为把安装 ID 收进「机器人」单元格次行） |
 | 平台 | 已知 `lark` / `wecom` / `weixin` → `Tag tone='neutral'` 文案「飞书」「企业微信」「微信」；未知原码 → `monoSecondary` 原样显示（服务端扩平台时不丢信息） |
-| 机器人 | `botLabel`，`nowrapCell` |
-| App ID / 安装 ID | `monoSecondary`；安装 ID 加 `title` 全文（36 位在窄容器被截断时可悬停查看） |
-| 接入点 | `null` → `quiet` 的 `—`；有值 → `monoSecondary` + `title` 全文 |
+| 机器人 | 两行单元格（沿用员工表「花名 + mono 账号」的 `employeeName` + mono 次行模式）：首行 `botLabel`，次行安装 ID `monoSecondary` 单行省略 + `title` 全文 |
+| App ID | `monoSecondary` |
+| 接入点 | `null` → `quiet` 的 `—`；有值 → `monoSecondary` 单行省略（`.ellipsisCell`，最大 180px）+ `title` 全文 |
 | 首绑时间 / 最近上报 | 服务端已格式化的 `YYYY-MM-DD HH:mm:ss`，`nowrapCell`，client 不再转时区 |
 | 状态 | `enabled=true` → `Tag tone='neutral'`「已启用」；`false` → `Tag tone='outline'`「已停用」 |
 | 空态 | `ready` 且筛选后 0 行 → `DataState state='empty'`「还没有机器人绑定」 |
-| 响应式 | 沿用 `tableWrap` 横向滚动；窄容器下首列（平台）不换行，其余按既有表格规则 |
+| 响应式 | 1440 宽（侧栏展开）全部 7 列可见、无横向滚动（e2e 以「状态列右缘不超过表格容器右缘」断言）；更窄容器沿用 `tableWrap` 横向滚动，首列（平台）不换行 |
 
 ### 3.3 locale 键表（NS `yootun.sysmgmtWorkbench`；zh 为键集事实源，en 全量同步）
 
@@ -156,7 +156,6 @@ tools 契约文档对齐：`docs/1116/yootun-mcp.md` §4.9 改为 3 个工具并
 | `col.platform` | 平台 | Platform | 列头 |
 | `col.botLabel` | 机器人 | Bot | 列头 |
 | `col.appId` | App ID | App ID | 列头 |
-| `col.installId` | 安装 ID | Install id | 列头 |
 | `col.endpoint` | 接入点 | Endpoint | 列头 |
 | `col.boundAt` | 首绑时间 | Bound at | 列头 |
 | `col.lastReportedAt` | 最近上报 | Last reported | 列头 |
@@ -385,11 +384,12 @@ export interface BotBindingsPageProps {
   onReload: () => void
 }
 
-/** 可空文本单元格：null → quiet 占位；有值 → 等宽次要文本，`title` 为全文。 */
+/** 可空文本单元格：null → quiet 占位；有值 → 等宽次要文本；`title` 为全文时单行省略，全文只在 title。 */
 function MonoCell(props: { value: string | null; title?: boolean }): ReactNode {
   const { value, title } = props
   if (value === null) return <span className={css.quiet}>—</span>
-  return <span className={css.monoSecondary} {...(title ? { title: value } : {})}>{value}</span>
+  const className = title ? `${css.monoSecondary} ${css.ellipsisCell}` : css.monoSecondary
+  return <span className={className} {...(title ? { title: value } : {})}>{value}</span>
 }
 
 /** 机器人绑定表格行。 */
@@ -403,9 +403,13 @@ function BotBindingTableRow(props: { row: BotBindingRow; t: Translate }): ReactN
           ? <Tag tone='neutral'>{botPlatformLabel(t, platform)}</Tag>
           : <MonoCell value={platform} />}
       </td>
-      <td className={css.nowrapCell}>{row.botLabel ?? '—'}</td>
+      <td>
+        <div>
+          <span className={css.employeeName}>{row.botLabel ?? '—'}</span>
+          <MonoCell value={row.installId} title />
+        </div>
+      </td>
       <td><MonoCell value={row.appId} /></td>
-      <td><MonoCell value={row.installId} title /></td>
       <td><MonoCell value={row.endpoint} title /></td>
       <td className={css.nowrapCell}>{row.boundAt ?? '—'}</td>
       <td className={css.nowrapCell}>{row.lastReportedAt ?? '—'}</td>
@@ -453,7 +457,6 @@ export function BotBindingsPage(props: BotBindingsPageProps): ReactNode {
                 <th scope='col'>{t('col.platform')}</th>
                 <th scope='col'>{t('col.botLabel')}</th>
                 <th scope='col'>{t('col.appId')}</th>
-                <th scope='col'>{t('col.installId')}</th>
                 <th scope='col'>{t('col.endpoint')}</th>
                 <th scope='col'>{t('col.boundAt')}</th>
                 <th scope='col'>{t('col.lastReportedAt')}</th>
@@ -474,7 +477,7 @@ export function BotBindingsPage(props: BotBindingsPageProps): ReactNode {
 }
 ```
 
-表格行 `key` 用自然键三元组（服务端唯一键），不依赖 `binding_id`。
+表格行 `key` 用自然键三元组（服务端唯一键），不依赖 `binding_id`。`workbench.module.css` 追加一个类：`.ellipsisCell { display: block; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }`（放在 `.accountMono` 之后，注释说明长标识单行省略、全文只在 title）；`employeeName` 复用既有类。
 
 ### 4.11 `src/client/locales.ts`
 
@@ -580,9 +583,9 @@ import 区把 `list_bindings` 并入既有 `from tools_dofe.services.im.bindings
 | yootun-agent | `yootun/plugins/dsh-workbench-mcp/src/whitelist.ts` | `sysmgmt-workbench` 扩 `im` | 是 | §4.1 |
 | yootun-agent | `yootun/plugins/dsh-workbench-mcp/tests/workbench-mcp.test.ts` | 第 98 行断言 `['hr', 'im']`；`sysmgmt-workbench caller 放行 hr 域工具` 用例追加 `isAllowedFor('sysmgmt-workbench', 'workbench_im_bot_bindings_list') === true`，并断言 `hr-workbench` / `workbench-access` / `im-bots` 对 `im` 域与 `hr` 域的既有边界不变 | 是 | §4.1 |
 | yootun-agent | `yootun/plugins/dsh-sysmgmt-workbench/src/{workbench.ts,handlers.ts,route.ts,index.ts}` | Host 调用缝与 action | 是 | §4.2–§4.4 |
-| yootun-agent | `yootun/plugins/dsh-sysmgmt-workbench/src/client/{schema.ts,flows.ts,format.ts,workbench-ui.ts,WorkbenchPage.tsx,BotBindingsPage.tsx,locales.ts}` | 页签 | 是 | §4.5–§4.11 |
+| yootun-agent | `yootun/plugins/dsh-sysmgmt-workbench/src/client/{schema.ts,flows.ts,format.ts,workbench-ui.ts,WorkbenchPage.tsx,BotBindingsPage.tsx,locales.ts,api.ts,kit-styles.ts}` 与包 `package.json` 描述 | 页签与注释同步 | 是 | §4.5–§4.11 |
 | yootun-agent | `yootun/plugins/dsh-sysmgmt-workbench/tests/*` | 测试 | 是 | §6.1 |
-| yootun-agent | `yootun/plugins/dsh-sysmgmt-workbench/src/client/workbench.module.css` | 不改 | — | 全部复用既有类 |
+| yootun-agent | `yootun/plugins/dsh-sysmgmt-workbench/src/client/workbench.module.css` | 追加 `.ellipsisCell`（长标识单行省略） | 是 | §3.2 接入点 / 安装 ID；e2e 返修 |
 | yootun-agent | `yootun/plugins/dsh-sysmgmt-workbench/src/client/{EmployeesPage,RolesPage,EmployeeDialog,RoleDialog,DeleteRoleDialog}.tsx` | 不改 | — | 不变量 5 |
 | yootun-agent | `yootun/plugins/dsh-sysmgmt-workbench/src/errors.ts` | 不改 | — | 无新稳定码 |
 | yootun-agent | `yootun/plugins/dsh-workbench-access/*`、`yootun/plugins/dsh-im-bots/*` | 不改 | — | 范围外 |
@@ -600,7 +603,7 @@ import 区把 `list_bindings` 并入既有 `from tools_dofe.services.im.bindings
 | 同上 | 新增「createWorkbenchCaller 跨域工具拒绝」 | `callTool('workbench_hr_role_list', 'im', {})` 与 `callTool('workbench_im_bot_bind', 'hr', {})` 抛 `SYSMGMT_TOOL_UNAVAILABLE`，face 未被调用 |
 | `tests/client/workbench-page.test.tsx` | 「renders both frozen tabs…」改名三页签 | `navTabs()` 文案为三项；点第三项后出现 `bots.title` 标题、`aria-labelledby` 为 `sysmgmt-tab-bots`、页面不存在「Add employee」/「New role」按钮 |
 | 同上 | 新增「binding.list 失败时机器人绑定页就地重试」 | `binding.list` 抛 `HostActionError` → 点第三页签见 Retry；再点 Retry 成功后出现行；员工页与角色页不受影响 |
-| `tests/client/bot-bindings-page.test.tsx`（新） | 渲染 `botBindingRows` | 每行平台标签文案（Lark / WeCom / Weixin）、名称、App ID、安装 ID `title`、接入点为空显示 `—`、状态标签 |
+| `tests/client/bot-bindings-page.test.tsx`（新） | 渲染 `botBindingRows` | 7 列表头；每行平台标签文案（Lark / WeCom / Weixin）、名称、机器人单元格内安装 ID `title`、App ID、接入点为空显示 `—`、状态标签 |
 | 同上 | 未知平台 | `platform: 'matrix'` → 等宽原码 `matrix`，无 Tag |
 | 同上 | 搜索 | 输入 App ID 片段只剩一行；计数文案随之变化；大小写不敏感 |
 | 同上 | 空态与失败态 | `ready` 且 0 行显示 `bots.empty`；`error` 显示 Retry |
@@ -614,9 +617,9 @@ import 区把 `list_bindings` 并入既有 `from tools_dofe.services.im.bindings
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文） | 2026-12-08 | `main` | 建单 |
-| tools 合入 `yootun` | | `feat/im-bot-binding-list` | 待验收后由维护者确认 |
+| tools 合入 `yootun` | — | `feat/im-bot-binding-list` | 开发侧验收通过（2026-12-08），特性分支已本地提交；未合入、未推送，待维护者确认 |
 | docker-helm 部署测试环境 | | — | 无部署改动；随 tools 常规发布 |
-| yootun-agent 合入 `main` | | `feat/im-bot-binding-list` | 待验收后由维护者确认 |
+| yootun-agent 合入 `main` | — | `feat/im-bot-binding-list`（页签）+ `fix/workbench-access-retry`（附录 A） | 开发侧验收通过（2026-12-08），两条分支已本地提交；未合入、未推送，待维护者确认 |
 | 发版 | | — | 客户端需重新打包 |
 
 ## 8. 验收
@@ -643,10 +646,10 @@ yootun-agent（在仓库根目录）：
 1. `tmpdb.py create` → `restart-tools.sh`（18001）→ 启动 `gateway-proxy.mjs 18002 18001 <tools/.env>` → `start-web.sh`（端口 18100，profile `sysmgmt`）。
 2. `MODELS_API_KEY=<激活 Key> python seed.py admin`：员工 `E2E001` 持 5 工作台角色，Key = 激活 Key。
 3. 经代理用 MCP `workbench_im_bot_bind` 写 3 行：`lark`（`endpoint` 空）、`weixin`（`endpoint` 有值）、`wecom`（先 `enabled: true`，再 upsert 为 `enabled: false`）。
-4. 无头 Chrome 打开 Web → 激活 → 进入「系统管理」→ 点「机器人绑定」页签：截图明 / 暗主题、三档宽度；核对 8 列、排序、状态标签、空值占位、主操作按钮不存在、计数。
-5. 搜索框输入 App ID 片段：只剩 1 行。
-6. `seed.py douyin-xhs`（角色不含 `sysmgmt`）→ 侧栏「系统管理」消失（既有可见性行为）；换回 `admin` 后再进入。
-7. 停掉 tools 后点 Retry：页签内呈现失败与重试，员工 / 角色页签同样失败（既有外层 `DataState` 行为）。
+4. 无头 Chrome 打开 Web → 激活 → 进入「系统管理」→ 点「机器人绑定」页签：截图明 / 暗主题、三档宽度（1440 / 1024 / 640）；断言三个页签、无主操作按钮、7 列表头、3 行顺序与内容（平台 Tag、名称 + 安装 ID 次行 title、App ID、接入点 `—` / 全文 title、两个时间、状态 Tag）、状态列右缘不超过表格容器右缘（1440 无横向滚动）。
+5. 搜索框输入 `@IM.BOT`（大小写不敏感）：只剩微信 1 行且计数 `1 bindings`；输入无匹配串显示空态；清空恢复 3 行。
+6. MCP 守卫：带 `platform` 参数调用读工具 → JSON-RPC `-32602`「Unknown arguments」且不返回行；`seed.py douyin-xhs`（角色不含 `sysmgmt`）→ 读工具返回 `SYSMGMT_FORBIDDEN`（`retryable=false`）；`seed.py restore-admin` 后恢复 3 行。
+7. 回到员工页签：侧栏 5 个工作台可见、「Add employee」按钮存在（既有页签未受影响）。
 8. 控制台无错误；证据 JSON 不含 Key。
 
 ### 8.3 真机验收（用户执行）
@@ -665,4 +668,61 @@ yootun-agent（在仓库根目录）：
 
 ### 8.5 验收记录（每阶段验收后回填）
 
-待回填。
+2026-12-08，主智能体按 §8.1 / §8.2 复跑；B1、B2 由子智能体开发，主智能体验收并返修。
+
+**tools（`feat/im-bot-binding-list`，1 次本地提交）**
+
+- `pytest tests/yootun tests/mcp tests/hr_comp_time -q` → 1328 passed、0 failed；`test_migration_0100_hr_admin.py` → 7 passed（迁移未动）。
+- `export_service_catalog_snapshot.py --scope yootun --check` → `snapshot ok`（categories=1、services=7、tools=195）。
+- 真实 `tools/list` 条目：`workbench_im_bot_bindings_list`，`inputSchema.properties = {}`，描述为工具 docstring；真实调用出参 `{items}`，行精确 8 键，顺序 `boundAt` 倒序。
+- 验收返修：`registry.py` 的 `WORKBENCH_TOOLS` 计数注释改为按时间顺序「1207 IM 绑定 138→140、HR 域管理 140→148、1208 只读列表 148→149」。子智能体额外同步的 `services/im/__init__.py` re-export 与 `catalog/server.py` 文案属于同一工具的注册同步，接受。
+
+**yootun-agent（`feat/im-bot-binding-list`，2 次本地提交；`fix/workbench-access-retry` 见附录 A）**
+
+- `pnpm --filter @yootun/dsh-workbench-mcp test` → 40 pass；`build` 通过。
+- `pnpm --filter @yootun/dsh-sysmgmt-workbench test` → host 14 pass、vitest 72 pass（10 文件）；`build` 通过（`verify-bundle-stylesheets` 与 `verify-plugin-runtime-bundle` 均通过）。
+- `node yootun/scripts/typecheck-tests.mjs` → 237 个文件、0 条类型错误。
+- 验收返修：包 `package.json` 描述、`client/api.ts` 与 `client/kit-styles.ts` 注释由「8 项 action / 两页」改为「9 项 / 三页」；`host.test.ts` 一条用例名去掉未在该用例内断言的「未知字段拒绝」（该断言在另一条用例内）。
+- 验收返修（e2e 发现）：首版 8 列在 1440 宽下把「状态」列挤出视口；改为安装 ID 收进「机器人」单元格次行、接入点单行省略（新增 `.ellipsisCell`），7 列在默认宽度全部可见；对应单测同步为 7 列，72 pass。
+
+**本机 e2e（真实链路：隔离 `DSH_HOME` 的 Web ← 同源路由 ← Workbench MCP ← 网关身份代理 ← tools 临时库 `alembic head 0101`；脚本与证据在 `.ui-review/sysmgmt-phase2-e2e/`，仓库外）**
+
+- `bots-flow.mjs` 6 步全部通过，控制台 0 错误、页面 0 错误：
+  - 登记：`workbench_im_bot_bind` 4 次调用 0 失败；读工具返回 3 行，顺序 `wecom(off) → weixin(on) → lark(on)`（`boundAt` 12:00 / 11:00 / 10:00），每行 8 键，飞书行 `endpoint = null`。
+  - 页签：`["Employees", "Roles", "Bot bindings"]`；页头按钮为空（无主操作）；`aria-labelledby = sysmgmt-tab-bots`；表头 7 列；3 行内容与 Tag tone 正确；状态列右缘在容器内。
+  - 搜索：`@IM.BOT` 只剩微信 1 行、计数 `1 bindings`；无匹配显示「No bot bindings yet」；清空恢复 3 行。
+  - 守卫：带参数 → `-32602`「Unknown arguments for tool workbench_im_bot_bindings_list: ['platform']」，无行泄露；角色切到 `douyin + xhs` → `SYSMGMT_FORBIDDEN`、`retryable=false`；恢复 `e2e_admin` 后返回 3 行。
+  - 既有页签：侧栏 5 个工作台可见，员工页签「Add employee」存在。
+- 截图：`ui/02-bots-tab-light-1440.png`、`-dark-1440.png`、`-light-1024.png`、`-light-640.png`、`ui/03-bots-search-filtered.png`、`-empty.png`。
+- e2e 工具返修（不涉及产品）：`seed.py` 的写工具信封仍按旧的顶层 `item` 读取，改为嵌套 `role` / `employee` 并支持幂等重跑；首轮 `installId` 夹具少 1 位被服务端 `VALIDATION_ERROR` 正确拒绝，修正夹具并把断言加严后重跑。
+- 清理：Web / 代理 / tools 进程停止、端口释放；临时库 `DROP DATABASE … WITH (FORCE)`；含凭据的 `dsh-home` 删除；共享开发库仍为 `0098`、无 `im_bot_binding` 表；两仓工作区零改动。
+
+**未完成项（待维护者）**：合入 `yootun` / `main`、推送、CI 部署与真机验收（§8.3）。
+
+## 附录 A：同期独立修复——可见性解析失败自动重试（`fix/workbench-access-retry`）
+
+### A.1 问题与根因
+
+旧客户端升级后，启动期一次解析失败（tools 慢或不可达）会让 `@yootun/dsh-workbench-access` 的 client 状态停在 `unavailable` 且没有快照，fail-open 下所有工作台保持可见，只有重开客户端才再次解析。根因：`refresh()` 失败后不再发起解析；且 Host 路由把传输失败投影成 HTTP 200 的 `mode: unavailable` 载荷，client 的 `fetchResolution` 不抛错，所以「只对抛错重试」会漏掉主路径。
+
+### A.2 行为（`yootun/plugins/dsh-workbench-access/src/client/service.ts`、`src/client/index.ts`）
+
+- 解析结果为 `unavailable`（同源路由抛出，或 Host 投影的 200 载荷）即视为本次失败，按 `RETRY_DELAYS_MS = [1s, 3s, 10s]` 自动重试，最多 3 次；`unrestricted` / `restricted` 是确定答案，不重试。
+- 成功或显式 `refresh()` 重置重试预算；新的 `refresh()` 取消挂起的重试；每次 refresh 递增 generation，await 返回后过期的结果丢弃，只有最新一次结果落到状态。
+- 新增 `dispose()`（`DisposableWorkbenchAccess`，只由 provider 使用；工作台消费者依赖的 `WorkbenchAccessService` 不变）：释放定时器、丢弃在途结果、清空订阅，之后 `refresh()` 不再发起解析。client 半在 effect dispose 时调用。
+- 不改 Host 路由、tools 与其他工作台插件。
+
+### A.3 测试
+
+- `node --test tests/service.test.ts`：新增 6 条——退避序列（999ms 不重试、1s / 3s / 10s 各一次、成功即停）、预算耗尽后停止与显式 refresh 重置、`unavailable` 载荷同样重试且 `unrestricted` 不重试、新 refresh 取消挂起重试与 dispose 后不再重试、并发只取最新结果、dispose 丢弃在途结果；合计 19 pass（host 8 + client 11）。
+- 包 `build` 通过；`typecheck-tests.mjs` 通过。
+
+### A.4 本机 e2e（`retry-flow.mjs`，与 §8.5 同一拓扑）
+
+- 前置：员工 `E2E001` 换到 `e2e_douyin_xhs`（不含系统管理）；tools 停止、代理仍在（502）；页面只 `goto` 一次。
+- 时间线（相对页面打开）：566ms 首次解析 → 200（`unavailable`）→ fail-open 5 个工作台全部可见；重试请求在 1707ms、4743ms、14777ms；tools 在第 10.2 秒就绪；第 14777ms 的重试成功，侧栏在第 15.2 秒收敛为「抖音 + 小红书」，「系统管理 / HR / 视频号」消失，未重开客户端；控制台 0 错误。
+- 截图：`ui/1208-retry-before.png`（全可见）与 `ui/1208-retry-after.png`（收敛后）。
+
+### A.5 遗留风险
+
+- 3 次重试（约 14 秒）内 tools 仍未恢复时，客户端保持 `unavailable`（fail-open 全部可见），直到显式 `refresh()`（系统管理页保存）或重开客户端；如需更长窗口可加焦点触发的 refresh，本次不做。
