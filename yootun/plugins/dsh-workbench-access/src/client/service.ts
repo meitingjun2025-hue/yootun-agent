@@ -2,8 +2,9 @@
  * 可见性状态机（§2.2）：unknown → unrestricted / restricted / unavailable。
  * `isAllowed` 的 fail-open 口径：unknown / unrestricted / unavailable（无快照）恒 true；
  * restricted 按 allowed 集合；unavailable 沿用上次 known 的 allowed。
- * 解析失败后服务按退避序列自动重试，避免启动期一次网络抖动让 unavailable
- * 状态一直停留到重启客户端。
+ * 解析结果为 unavailable（Host 把传输失败投影成 200 载荷，或同源路由本身抛出）时
+ * 服务按退避序列自动重试，避免启动期一次网络抖动让 unavailable 状态一直停留到
+ * 重启客户端；unrestricted / restricted 是确定答案，不重试。
  */
 import type { AccessResolution, WorkbenchAccessState, WorkbenchId } from '../types.ts'
 
@@ -45,8 +46,8 @@ export interface AccessObservable { getSnapshot(): WorkbenchAccessState; subscri
 export interface WorkbenchAccessService {
   readonly state: AccessObservable
   /**
-   * 发起一次解析；失败后按退避序列自动重试。新的 `refresh()` 取消挂起的重试，
-   * 多次并发时只有最新一次的结果落到状态。
+   * 发起一次解析；结果为 unavailable 时按退避序列自动重试。新的 `refresh()` 取消
+   * 挂起的重试，多次并发时只有最新一次的结果落到状态。
    */
   refresh(): Promise<void>
   isAllowed(id: WorkbenchId): boolean
@@ -86,8 +87,8 @@ export function whileAllowed(state: AccessObservable, allowedOf: (id: WorkbenchI
 
 /**
  * 组装服务（client 半 apply 调用）：store + fetch + 退避重试。
- * @param fetchResolution - 拉取一次 Host 解析结果；抛出即视为本次失败。
- * @param onUnavailable - 本次失败落到状态时的传输稳定码回调。
+ * @param fetchResolution - 拉取一次 Host 解析结果；抛出或返回 unavailable 即视为本次失败。
+ * @param onUnavailable - unavailable 结果落到状态时的原因回调（抛出时为传输稳定码，载荷时为载荷 reason）。
  * @param options - 重试退避等可调项。
  * @returns the workbench access service with its resource disposal.
  */
@@ -138,11 +139,11 @@ export function createAccessService(fetchResolution: () => Promise<AccessResolut
       current = reduced
       emit()
     }
-    if (failureCode === undefined) {
+    if (next.mode !== 'unavailable') {
       retriesUsed = 0
       return
     }
-    onUnavailable(failureCode)
+    onUnavailable(failureCode ?? next.reason)
     scheduleRetry()
   }
   return {

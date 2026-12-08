@@ -187,6 +187,31 @@ test('refresh：连续失败最多重试 3 次后停止；显式 refresh 重置�
   service.dispose()
 })
 
+test('refresh：Host 投影为 unavailable 的 200 载荷同样触发重试；unrestricted 不重试', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const answers: AccessResolution[] = [
+    { mode: 'unavailable', workbenches: null, reason: 'unavailable' },
+    resolution('unrestricted', null, 'workbench_tool_unavailable'),
+  ]
+  let attempts = 0
+  const reasons: string[] = []
+  const service = createAccessService(async () => {
+    attempts += 1
+    return answers[attempts - 1] ?? resolution('restricted', ['hr'], 'assigned')
+  }, (reason) => { reasons.push(reason) })
+  await service.refresh()
+  assert.deepEqual(service.state.getSnapshot(), { status: 'unavailable', allowed: null, reason: 'unavailable' })
+  t.mock.timers.tick(1_000)
+  await flush()
+  assert.equal(attempts, 2, 'unavailable 载荷后 1s 重试')
+  assert.deepEqual(service.state.getSnapshot(), { status: 'unrestricted', allowed: null, reason: 'workbench_tool_unavailable' })
+  t.mock.timers.tick(3_600_000)
+  await flush()
+  assert.equal(attempts, 2, 'unrestricted 是确定答案，不再重试')
+  assert.deepEqual(reasons, ['unavailable'])
+  service.dispose()
+})
+
 test('refresh：新的 refresh 取消挂起的重试；dispose 后不再重试', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   let attempts = 0
