@@ -3288,7 +3288,7 @@ Phase 2 验收（W10，tools `feat/hr-admin`；用例清单见 §7.5）：
 | 12 | 断开网络后刷新 | 工作台仍全部可见（本期 fail-open）；系统管理页显示同步失败 + 重试 |
 | 13 | 普通会话里让模型列出可用工具 | 不出现任何 `workbench_hr_*`（Agent 面 deny 既有不变式） |
 
-Phase 2 修订（2026-12-08）：自 W10 起步骤 1 的「5 个工作台」只在两种情况下成立——调用方 Key 对应员工的角色含全部 5 个工作台，或库内尚无任何 Key（bootstrap）。其余情况侧栏只显示角色集合内的工作台；Key 未命中、未分配角色或无身份时**不显示任何 yootun 工作台**（只有官方面板）。本机真实链路 e2e 已覆盖步骤 1 的侧栏集合判定（5 个场景，§12.4「Phase 2 本机真实链路 e2e 验收记录」）与服务端 `SYSMGMT_FORBIDDEN` 校验；步骤 2–13 仍由需求方真机执行。
+Phase 2 修订（2026-12-08）：自 W10 起步骤 1 的「5 个工作台」只在两种情况下成立——调用方 Key 对应员工的角色含全部 5 个工作台，或库内尚无任何 Key（bootstrap）。其余情况侧栏只显示角色集合内的工作台；Key 未命中、未分配角色或无身份时**不显示任何 yootun 工作台**（只有官方面板）。本机真实链路 e2e 已覆盖步骤 1 的侧栏集合判定（5 个场景，§12.4「Phase 2 本机真实链路 e2e 验收记录」）、服务端 `SYSMGMT_FORBIDDEN` 校验，以及步骤 4–10 的页面操作路径（新增 / 编辑角色与员工、Key 显示、改角色即时刷新、删除保护、账号冲突、并发冲突，§12.4「页面操作 e2e 与跨端契约修复」）；Desktop 真机上的视觉与交互手感仍由需求方执行。
 
 ### 12.3 完成定义（全部工单）
 
@@ -3363,6 +3363,33 @@ Phase 2 本机真实链路 e2e 验收记录（2026-12-08；在上述两仓合入
 - 清理：停止 Web / 代理 / tools 三个进程，端口释放；临时库 `DROP DATABASE … WITH (FORCE)`，无残留；删除 `dsh-home`（含凭据）与 `__pycache__`；共享开发库仍为 0098；两仓工作区零改动。保留 `manifest.json`（脱敏汇总）、`evidence/*.json`、`screenshots/*.png`、三份服务日志与 `scripts/`（重跑时需重新派生临时库、重建 profile 并重新激活）。
 - 未覆盖：步骤 1 的四个旧工作台业务回归（登录 / 采集 / 报表 / 台账）、步骤 2–13 的页面功能与断网 fail-open、经真实网关（而非本机代理）的生产端点、多用户并发的角色变更。
 
+页面操作 e2e 与跨端契约修复（2026-12-08；需求方在 Desktop 真机上发现后补做，同一拓扑）：
+
+- 发现（真实链路，jsdom 与视觉 harness 均未暴露）：① **写响应契约不一致**——client `readRoleMutation` 读 `payload.role`、`readEmployeeFull` 读 `payload.employee`，服务端 `project_role` / `project_employee_full` / `project_employee_written` 返回扁平，新增 / 编辑角色与员工在页面上报「服务暂时不可用，请稍后重试」（`INTERNAL_ERROR`）而服务端已写入，编辑弹窗报「员工不存在」、小眼睛报「Key 获取失败」；② **Update 可选字段省略即拒**——client 留空不发键，tools `HrRoleUpdateInput.description` 与 `HrEmployeeUpdateInput.real_name / department / department_path` 无默认值且 FastMCP 按函数签名把它们列为 required → `VALIDATION_ERROR`「Invalid input」，服务端未写入；**Host 路由丢弃显式 null**——`roleId: null`（取消分配）到不了服务端；③ 官方 Modal 默认 380px，「清除 Key」勾选与提示文案折行。根因是两侧各自用自己以为的形态做 mock 测试且都通过，没有任何跨端契约校验。
+- 修复（两侧）：tools——`employee_get` → `{employee}`，`employee_create / update` → `{employee, idempotentReplay}`，`role_create / update` → `{role, idempotentReplay}`（与列表 `{items}`、`access` 的嵌套风格一致）；两个 Update 的可选字段在 DTO 加 `= None` 且函数签名改为 keyword-only 默认值（inputSchema 不再 required）；7 个服务端用例改为嵌套访问并断言外层键集，新增 `test_update_omitted_optional_fields_are_cleared`；契约文档 §4.10 与快照同步；四目录 1347 passed。yootun-agent——`validateActionArgs` 透传显式 null（`ActionArgs` 加 `null`）；Update 留空字段显式发 `null`（Create 仍省略）；员工 / 角色弹窗 `Modal` 加 `className=dialogWide`，css 双类名覆盖为 `min(560px, 100%)`；两条 payload 投影用例同步；包测试 host 12 + client 62、build、yootun 测试类型门禁通过。
+- 修复后页面操作 e2e（17 步，每步独立进入页面并核对服务端；`manifest-ui.json`，不入库）：
+
+| 步骤 | UI 现象 | 服务端核对 |
+|---|---|---|
+| 新增角色（勾抖音 + 小红书） | 弹窗关闭、无错误 | 角色行存在，`workbenches=[xhs, douyin]` |
+| 编辑角色改名 | 弹窗关闭；code 只读、名称回填 | 名称已改 |
+| 新建空角色 | 列表显示「None (no workbench)」 | 角色存在 |
+| 新增员工（选系统管理员 + 填 Key） | 弹窗关闭；弹窗宽 560px | 员工 `roleCode=admin`、`llmKeySet=true`、掩码非空；`access` 由 `provisioning` 转 `restricted/ok/5 个` |
+| 列表刷新 | 行显示掩码 | 列表文本不含 Key 全文 |
+| 小眼睛「Show key」 | 出现「Hide key」；全文与激活 Key 一致（布尔记录，全文态不截图）→「Hide key」后恢复掩码 | — |
+| 打开编辑弹窗 | 全字段回填、Account 只读、Key 以掩码回填、无「员工不存在」、Save 可用 | — |
+| 编辑员工改角色为「仅抖音 + 小红书」 | 弹窗关闭；**不重启**侧栏立即变为只剩 XHS + Douyin（`access.refresh()` 生效） | `roleCode` 已改；`access` 返回 `[xhs, douyin]`；本人因此失去 `sysmgmt`，工作台按设计被撤回 |
+| 经 SQL 改回 admin 后重新进入 | 侧栏恢复 5 个 | `access` 返回 5 个 |
+| 删除有员工的角色 | 行内 Delete 禁用，悬停文案「1 employees still hold this role; reassign them first.」 | 角色仍有 1 名员工 |
+| 删除空角色 | 弹窗关闭、列表移除 | 角色不存在 |
+| 编辑种子管理员取消勾选系统管理 | 勾选态显示警示，取消后警示消失（未保存） | — |
+| 账号重复新增 | 弹窗保持打开，提示「Account already exists」 | 未新增行 |
+| 并发冲突（弹窗打开后另一管理员经 MCP 先改部门） | 本地保存被拒，出现「Reload」；点击后表单重置为服务端值（部门为另一管理员的值，本地花名未写入） | 服务端花名仍为旧值 |
+
+  控制台 error 与 pageerror 均为 0。
+- 验收缺口与加固项：此前 jsdom 用 client 自以为的嵌套形态 mock、服务端测试只断言服务端自己的扁平投影，两侧都绿但没有对齐。本次以本机真实链路 e2e 作为跨端契约校验；后续加固项：在 client 测试中引入从 tools 真实响应导出的 fixture（或跨仓契约快照），使形态漂移在单测层暴露。
+- 作废运行：run2（脚本 `reload` 白屏，改 `goto`）、run3（修复前基线，暴露上述问题）、run4（修复后首轮，脚本把本人角色改成不含系统管理后被按设计踢出，12–17 无法进入）、run6（`--only` 传参格式与 10 / 13 / 17 的定位写法）。有效结果为 run5（01–09、11、12、14–16）+ run7（10、13、17）。
+
 环境既有问题（非本次引入，供参考）：`tests/hr_comp_time/test_migration_0097_hr_comp_time.py` 的 teardown 在本机偶发 `InsufficientPrivilege`（`dofe` 角色无 `pg_signal_backend`，`DROP DATABASE … WITH (FORCE)` 遇他角色后端时；本机 6 次全量运行出现 1 次，单跑 3 次均通过），0100 的 fixture 已带重试；bundle `im-composition.test.ts` 的 feishu setup 用例出现过一次竞态（原样重跑通过）；Node v25.9.0 与 `engines`（`^24.22.3 || >=26.13.1`）不一致只产生 warning。
 
 ## 13. 已知限制与 Phase 2 清单
@@ -3392,9 +3419,9 @@ demo 的样式来源是仓库 CSS 源文件的原样内联：`packages/client/ui
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文） | 2026-12-07 | `main` | 已确认并提交（W0 完成） |
-| tools 合入 `yootun` | 2026-12-08 | `feat/hr-admin` → `yootun` | 分支基于 `yootun` @ 2026-12-07；W1–W4、W10 已验收提交；`yootun` 拉取到 IM 绑定登记表提交后合并：17 个冲突两侧保留、HR 域管理改号 §4.10、alembic 合并修订 0101、计数 194 / 148（§12.4 合入验收记录）；本机真实链路 e2e 在合入后的代码上通过（§12.4）；`yootun` 已 fast-forward 到开发分支并**推送到 `origin/yootun`**（2026-12-08）；本地开发分支已删除 |
+| tools 合入 `yootun` | 2026-12-08 | `feat/hr-admin` → `yootun` | 分支基于 `yootun` @ 2026-12-07；W1–W4、W10 已验收提交；`yootun` 拉取到 IM 绑定登记表提交后合并：17 个冲突两侧保留、HR 域管理改号 §4.10、alembic 合并修订 0101、计数 194 / 148（§12.4 合入验收记录）；本机真实链路 e2e 在合入后的代码上通过（§12.4）；`yootun` 已 fast-forward 到开发分支并**推送到 `origin/yootun`**（2026-12-08）；本地开发分支已删除；页面操作 e2e 发现的跨端契约问题已修复并推送（§12.4「页面操作 e2e 与跨端契约修复」） |
 | docker-helm 部署测试环境 | | — | 无改动；随 tools 常规部署 |
-| yootun-agent 合入 `main` | 2026-12-08 | `feat/sysmgmt-workbench` → `main` | 分支从 `main` 切出；W5–W8 已验收提交；`main` 拉取到 6 个 IM 提交后合并：`dsh-workbench-mcp` 两处 caller 冲突两侧保留（§12.4 合入验收记录）；不同角色可见工作台的本机 e2e 截图在合入后的代码上通过（§12.4）；`main` 已 fast-forward 到开发分支并**推送到 `origin/main`**（2026-12-08，pre-push 钩子 typecheck 通过）；本地开发分支已删除 |
+| yootun-agent 合入 `main` | 2026-12-08 | `feat/sysmgmt-workbench` → `main` | 分支从 `main` 切出；W5–W8 已验收提交；`main` 拉取到 6 个 IM 提交后合并：`dsh-workbench-mcp` 两处 caller 冲突两侧保留（§12.4 合入验收记录）；不同角色可见工作台的本机 e2e 截图在合入后的代码上通过（§12.4）；`main` 已 fast-forward 到开发分支并**推送到 `origin/main`**（2026-12-08，pre-push 钩子 typecheck 通过）；本地开发分支已删除；弹窗保存修复与宽度调整已推送，**需求方需用最新 `main` 重新打包客户端** |
 | 发版 | | | |
 
 ## 17. 实施记录（每阶段验收通过后回填；分支栏写特性分支，提交主题用中文 Conventional Commits）
@@ -3417,3 +3444,4 @@ demo 的样式来源是仓库 CSS 源文件的原样内联：`packages/client/ui
 | 合入 · tools | 2026-12-08 | `feat/hr-admin` → `yootun` | `chore(yootun): 合并 yootun 最新提交到 feat/hr-admin` | 拉取 `origin/yootun`（IM 绑定登记表）后合并；冲突 17 个文件两侧保留；HR 域管理让路改号 §4.10（§6.8 合入实施修订）；alembic 双 head 加合并修订 0101（§4.3 执行记录）；自动合并文件中漏改的 3 处硬编码计数在首轮全仓测试中暴露并补修（§12.4 合入验收记录）；`yootun` fast-forward；未推送 |
 | Phase 2 本机 e2e | 2026-12-08 | 两仓合入后的 `main` / `yootun` | （无代码改动；证据在 `.ui-review/sysmgmt-phase2-e2e/`） | 隔离 Web + 临时库 tools + 网关身份代理 + 真实激活；5 个可见性场景截图与 `access_my_workbenches` 返回逐一吻合，服务端 `SYSMGMT_FORBIDDEN` 三态探针符合预期；Playwright 脚本由子智能体编写；作废一轮（默认 web profile 未挂 yootun bundle）；Key 零泄漏；环境已清理（§12.4） |
 | 推送 | 2026-12-08 | `main` → `origin/main`；`yootun` → `origin/yootun` | （推送 13 + 5 个提交，fast-forward） | 需求方确认后推送；推送前重新 fetch 核对远程无新提交、本地主干完整包含远程与开发分支、工作区干净、`.ui-review` 未被跟踪；yootun-agent pre-push 钩子 typecheck 通过；随后删除本地 `feat/sysmgmt-workbench` 与 `feat/hr-admin`（远程从未有过开发分支）；CI 验证由需求方执行（见 §16 备注） |
+| 页面操作 e2e 与跨端契约修复 | 2026-12-08 | tools `yootun` + yootun-agent `main`（直接提交，均已推送） | tools `fix(hr): 管理写工具响应改为嵌套信封并放宽 Update 可选字段`；yootun-agent `fix(yootun): 系统管理弹窗保存修复与宽度调整` | 需求方 Desktop 真机发现后补做本机页面操作 e2e；三处跨端不一致（写响应形态、Update 可选字段省略、Host 路由丢 null）+ 弹窗宽度；两侧修复后 17 步全部通过（§12.4）；需求方需用 `main` 最新代码重新打包客户端 |
