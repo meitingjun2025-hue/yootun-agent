@@ -1,6 +1,6 @@
 # sysmgmt-媒体任务只读列表 实施单
 
-状态：草案，待审查 ｜ 创建：2026-12-08 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ UI demo：[浅色](assets/sysmgmt-media-tasks/ui-demo-light.png)、[深色](assets/sysmgmt-media-tasks/ui-demo-dark.png) ｜ tools 分支：`feat/media-task-get-request`（待建） ｜ yootun-agent 分支：`feat/sysmgmt-media-tasks`（待建）
+状态：B1 / B2 / B3 已验收，待用户合入、真机验证与 CI 部署 ｜ 创建：2026-12-08 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ UI demo：[浅色](assets/sysmgmt-media-tasks/ui-demo-light.png)、[深色](assets/sysmgmt-media-tasks/ui-demo-dark.png) ｜ tools 分支：`feat/media-task-get-request`（本地已提交，未推送） ｜ yootun-agent 分支：`feat/sysmgmt-media-tasks`（本地 7 个提交，未推送）
 
 本单在 yootun-agent「系统管理」工作台新增第 4 个页签「媒体任务」，以只读列表展示 `media_generation_tasks` 的业务安全投影；列表以状态为第一信息，完整请求参数、返回参数、产物与错误信息放到详情弹窗。列表与摘要复用 tools.dofe.ai 已有的 `workbench_media_tasks_list` / `workbench_media_tasks_summary`；详情复用 `workbench_media_task_get`，并在 tools 侧做一次**兼容性契约增量**：`*_media_task_get` 出参新增 `request`（脱敏留档视图）与 `prompt`（完整提示词），否则详情页只能看到返回参数与 100 字提示词预览。
 
@@ -40,7 +40,7 @@
 7. **文案 locale-owned**：所有新增文案进 `yootun.sysmgmtWorkbench` 的 zh / en 字典；zh 为键集事实源，en 全量同步，占位符一致。
 8. **类型安全**：不新增 `as unknown`；schema 读取器沿用现有 `recordOf / textOf / numberOf / arrayOf` 防御读；测试类型门禁按 `yootun/scripts/typecheck-tests.mjs`。
 9. **测试文件命名按行为**：不使用 `d2`、`p3`、`w4` 等实施单编号作测试文件名；新增测试文件必须接入包 `test` 脚本。
-10. **不提交、不推送**：本轮只落文件，提交与推送由用户审查后另行确认。
+10. **不推送、不合入**：按用户 2026-12-08 后续指令，每个阶段验收通过后在特性分支本地提交（只 commit）；推送、合入、真机验证与 CI 部署由用户安排。
 
 ## 1. 范围
 
@@ -1103,10 +1103,10 @@ mediaDetail: MediaDetailDialogState | null
 
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
-| 文档（本文） | 2026-12-08 | `main` | 实施中（B1 / B2 已验收，B3 待执行） |
+| 文档（本文） | 2026-12-08 | `main` | 初始提交在 `main`（本地）；B1 / B2 / B3 验收回填在特性分支 `feat/sysmgmt-media-tasks`；均未推送 |
 | tools 合入 `yootun` | 2026-12-08 | `feat/media-task-get-request` | B1 验收通过（定向 548 passed / 4 skipped；契约 13 passed / 1 skipped；ruff 通过）；本地提交，未推送、未合入 |
 | docker-helm 部署测试环境 | — | — | 无增量；tools 部署由负责人安排 |
-| yootun-agent 合入 `main` | — | `feat/sysmgmt-media-tasks` | B1 / B2-1 / B2-2 / B2-3 已验收并本地提交；B3 本机 e2e 待执行；未推送、未合入 |
+| yootun-agent 合入 `main` | — | `feat/sysmgmt-media-tasks` | B1 / B2-1 / B2-2 / B2-3 / B3 已验收；7 个本地提交（白名单 / Host action / client 页签 / e2e 契约修复 / 夹具补齐 / UI 对齐，见 §9.5）；未推送、未合入 |
 | 发版 | — | — | 待发版（客户端需重新打包） |
 
 ## 9. 验收
@@ -1115,28 +1115,28 @@ mediaDetail: MediaDetailDialogState | null
 
 - [x] tools：`uv run pytest tests/media_generation tests/yootun/test_media_generation_tools.py tests/yootun/test_media_generation_workbench.py -q` 全过（548 passed / 4 skipped）；两面 `tools/list` 的 `*_media_task_get` outputSchema 一致；`channel_request_json` 零出参。
 - [x] tools：契约 / parity / snapshot 测试通过（13 passed / 1 skipped）；无新增工具，计数不变。
-- [ ] yootun-agent：`pnpm --filter @yootun/dsh-workbench-mcp test && pnpm --filter @yootun/dsh-workbench-mcp build` 通过。
-- [ ] yootun-agent：`pnpm --filter @yootun/dsh-sysmgmt-workbench test && pnpm --filter @yootun/dsh-sysmgmt-workbench build` 通过。
-- [ ] yootun-agent：`node yootun/scripts/typecheck-tests.mjs --package dsh-workbench-mcp` 与 `--package dsh-sysmgmt-workbench` 通过。
-- [ ] yootun-agent：`node tests/client/verify-bundle-stylesheets.mjs` 通过。
-- [ ] yootun-agent：`pnpm run test:docs` 通过（实施单相对链接可解析）。
-- [ ] yootun-agent：对改动目录跑 oxlint，退出码 0。
-- [ ] yootun-agent：最终 `build:artifacts` 后 `build:check` 通过。
+- [x] yootun-agent：`pnpm --filter @yootun/dsh-workbench-mcp test && pnpm --filter @yootun/dsh-workbench-mcp build` 通过（40/40；tsc + tsdown + runtime bundle 校验）。
+- [x] yootun-agent：`pnpm --filter @yootun/dsh-sysmgmt-workbench test && pnpm --filter @yootun/dsh-sysmgmt-workbench build` 通过（Host 21 passed；Vitest 12 files / 106 passed）。
+- [x] yootun-agent：`node yootun/scripts/typecheck-tests.mjs --package dsh-workbench-mcp` 与 `--package dsh-sysmgmt-workbench` 通过（两包均 0 条类型错误；`dsh-workbench-mcp` 的 1 条 TS2741 已在 B2-1 验收补查中修复，见 §9.5）。
+- [x] yootun-agent：`node tests/client/verify-bundle-stylesheets.mjs` 通过。
+- [x] yootun-agent：`pnpm run test:docs` 通过（实施单相对链接可解析）。
+- [x] yootun-agent：对改动目录跑 oxlint，退出码 0。
+- [x] yootun-agent：最终 `build:artifacts` 后 `build:check` 通过（8 gates passed；client / host aggregate check 通过）。
 
 ### 9.2 本机联调（主智能体执行）
 
 拓扑：`../tools.dofe.ai`（本地 PG + MCP）+ 本仓 `pnpm dsh web`（或 desktop dev）+ 本地库造 8 条样本（按附件形态，URL 用占位）。
 
-1. `tools/list` 核对三工具在 Workbench 面广播；`*_media_task_get` 出参含 `request` / `prompt`。
-2. 系统管理工作台出现第 4 个页签；有 `sysmgmt` 授权的账号可见，无授权账号不可见。
-3. 首次切到页签：列表 + 摘要并行加载；控制台 0 错误；无重复请求。
-4. 筛选类型 / 状态 / 创建人：请求参数正确；`createdBy` 在 Host 请求体、`created_by` 在 tools 参数；分页回第 1 页。
-5. 分页：上一页 / 下一页；`limit=20`、`offset=(page-1)*20`；总数正确。
-6. 详情：succeeded 行显示完整 prompt、`request` / `result` JsonTree、产物卡片与有效期；failed 行显示 `MEDIA_REQUEST_REJECTED` + 通道错误码。
-7. 降级：用旧 tools 版本（无 `request` / `prompt`）打开详情，显示「服务端未提供完整请求参数」，返回参数仍可见。
-8. 错误：停止 tools 后打开页签，列表 / 摘要就地 error + Retry；恢复后重试成功。
-9. 窄容器 640 / 880 / 1120：KPI 2 / 3 / 6 列；表格横滚只在表内；详情单列。
-10. 明暗主题：对比度、Tag、边框、弹窗遮罩正常。
+1. `tools/list` 核对三工具在 Workbench 面广播；`*_media_task_get` 出参含 `request` / `prompt`。——实测通过：`media.get` 真实响应含 `request` 与 `prompt`。
+2. 系统管理工作台出现第 4 个页签；有 `sysmgmt` 授权的账号可见，无授权账号不可见。——实测通过（第 4 页签顺序正确）；e2e 以 `workbench-access` 拦截为 `unrestricted`，授权判定逻辑未改，由其既有测试覆盖。
+3. 首次切到页签：列表 + 摘要并行加载；控制台 0 错误；无重复请求。——实测通过：`media.list` / `media.summary` 各 1 次；console 0 错误。
+4. 筛选类型 / 状态 / 创建人：请求参数正确；`createdBy` 在 Host 请求体、`created_by` 在 tools 参数；分页回第 1 页。——实测通过：类型 4 / 4 / 8、状态 1 / 7 / 8、创建人 `e2e-media-1208` → 8；Host 请求体 `createdBy`（list 与 summary 均带）；`created_by` 映射由 Host 单测覆盖。`media.summary` 不带 `status` 为既定口径（状态不参与摘要）。
+5. 分页：上一页 / 下一页；`limit=20`、`offset=(page-1)*20`；总数正确。——实测通过：请求 `{limit:20, offset:0}`，「共 8 条 · 第 1 / 1 页」；多页翻页由单测覆盖（种子不足两页）。
+6. 详情：succeeded 行显示完整 prompt、`request` / `result` JsonTree、产物卡片与有效期；failed 行显示 `MEDIA_REQUEST_REJECTED` + 通道错误码。——实测通过：成功详情含完整 prompt / 请求原文 / 返回原文 / 产物 / 「可能已失效」；失败详情含 `MEDIA_REQUEST_REJECTED` / `InputTextSensitiveContentDetected` / 不可重试。
+7. 降级：用旧 tools 版本（无 `request` / `prompt`）打开详情，显示「服务端未提供完整请求参数」，返回参数仍可见。——实测通过：拦截 `media.get` 删除两字段后复现。
+8. 错误：停止 tools 后打开页签，列表 / 摘要就地 error + Retry；恢复后重试成功。——实测通过：以连接拒绝注入（等价于 tools 不可达），列表「加载失败」+「重试」、摘要 warning 条、KPI 保留旧值；恢复后重试回到 8 行。
+9. 窄容器 640 / 880 / 1120：KPI 2 / 3 / 6 列；表格横滚只在表内；详情单列。——实测通过：按 `yootun-kit-page` 容器宽度命中档位，视口 640 / 1300 / 1400 分别对应 2 / 3 / 6 列；表格横滚在表内。
+10. 明暗主题：对比度、Tag、边框、弹窗遮罩正常。——实测通过（深色属性为 `body[data-ds-dark-theme]`）。
 
 ### 9.3 真机验收（用户执行）
 
@@ -1182,6 +1182,7 @@ mediaDetail: MediaDetailDialogState | null
   - `pnpm --filter @yootun/dsh-workbench-mcp build` → 通过（tsc + tsdown + `verify-plugin-runtime-bundle`）。
 - 核对：`WorkbenchDomain` 与 `DOMAINS` 新增 `media`；`CALLER_DOMAINS['sysmgmt-workbench']` 为 `['hr', 'im', 'media']`；`workbench-access` 仍为 `['hr']`；其余 caller 未改；`domainOf('workbench_media_tasks_list') === 'media'`；`sysmgmt-workbench` 对三个 media 工具放行，对 `workbench_wx_work_list` 拒绝；`workbench-access` 对 `workbench_media_tasks_list` 拒绝。
 - 偏差：保留源码既有的 `CALLER_DOMAINS: Readonly<Record<...>>` 类型标注（实施单代码片段省略），不改变行为。
+- 验收补查（B3 阶段，2026-12-08）：`node yootun/scripts/typecheck-tests.mjs --package dsh-workbench-mcp` 报 TS2741——`tests/fixture-workbench-server.ts` 的 `FIXTURE_TOOLS` 未随 `WorkbenchDomain` 补 `media` 键；运行时测试不经类型检查，本单验收命令未覆盖该门禁故当时未暴露。补入三个 media 工具名后 typecheck 0 错误、40/40、build 通过，无断言基线变化；已本地提交。
 - 结论：**通过**。进入 B2-2（Host action）。
 
 #### B2-2 yootun-agent：Host 新增 `media.list` / `media.summary` / `media.get`（2026-12-08）
@@ -1219,6 +1220,24 @@ mediaDetail: MediaDetailDialogState | null
   - 视频结构化摘要漏 `generate_audio`：改为优先读 tools 契约的 `generate_audio`，兼容 `generateAudio`；补视频摘要测试。
 - 偏差：为 locale-owned 补充了少量结构化摘要、产物字段、通道状态、更新时间、参考素材数与「详情」操作键；摘要失败提示使用 `Tag tone='warning'` 而非 kit `DataState partial`（后者无法携带专属文案）；测试 shim 增加 `JsonTree` / `useClipboardCopy` 导出，生产代码仍用官方 `/client` 入口。
 - 结论：**通过**。进入 B3（本机真实 e2e）。
+
+#### B3 本机真实 e2e：隔离 Web 实例 → 本地 tools MCP → 共享库（2026-12-08）
+
+- 分支：yootun-agent `feat/sysmgmt-media-tasks`；tools `feat/media-task-get-request`。全部本地提交，未推送、未合入、未部署。
+- 拓扑：tools `uv run uvicorn` 127.0.0.1:18001，连共享库 `tools_dofe`，按附件形态造 8 条种子（`created_by='e2e-media-1208'`，4 图片 + 4 视频，7 成功 + 1 失败，1 条产物已过期，今日已计费 5）；yootun-agent 以独立 `DSH_HOME` 启动 `dsh web` 127.0.0.1:18100，profile 含 yootun bundle 与 `yootun-access setupComplete:true`，`YOOTUN_WORKBENCH_MCP_URL` 指向本地 tools，`MODELS_API_KEY` 为本地占位值；Playwright Chrome headless，zh-CN，视口 1440 / 1300 / 640。
+- 夹具边界：`workbench-access` 拦截为 `unrestricted`；HR `employee.list` / `role.list` / `binding.list` 拦截为空数据（共享库无 HR 表）；media 三个 Host action 不拦截，走真实 Host → MCP → DB 链路。
+- 产物（不入库，`.ui-review/` 已 gitignore）：`.ui-review/sysmgmt-media-tasks-e2e/{scripts/e2e.mjs, scripts/seed-media.py, evidence/e2e.json, shots/01–07, logs/}`。脚本以 `node:assert` 校验，最终一轮 `E2E PASS`、退出码 0；27 次 Host 调用全部 200。
+- §9.2 十项实测结果见该节逐项标注，全部通过。补充核对：首次进入页签 list / summary 各 1 次无重复；故障注入前 console 0 错误，注入后仅 2 条 `ERR_CONNECTION_REFUSED`（list + summary，预期产物）。
+- e2e 发现并修复（均已发回对应子智能体修复，主智能体验收复测通过）：
+  - P0 client 读取器按 camelCase 读 tools 的 snake_case 字段，真实链路下创建人 / 创建时间 / 错误码 / 过期时间 / 今日已计费全部为空（单测夹具与实现同错，故未暴露）。修复 `src/client/schema.ts`，测试夹具改为真实 wire 格式。
+  - P0 Host `passthrough` 把任务级 `error`（code / message / retryable / channel_code）当作 MCP 错误信封抛出，失败任务详情无法打开。修复为仅 `requestId` 信封抛错，任务级 error 透传到详情。
+  - P1 `.mediaKpiGrid` 基础规则写在 `@container` 规则之后，同 specificity 下窄容器档位永不生效（640 下仍 6 列）。基础规则移到容器规则之前。
+  - 以上三项合并为一个本地提交。
+  - 用户审查截图后提出：详情字段值未与标签左对齐（`<dd>` 浏览器默认 `margin-inline-start: 40px` 未重置）、状态列 Tag 与分组文案上下堆叠（单列 grid）。修复 `.detailValue { margin: 0 }` 与 `.statusCell` 改 flex 行布局，已本地提交；1440 / 1300 / 640 截图复验。
+- 特性分支 HEAD 最终验证：tools 定向 pytest 548 passed / 4 skipped（重跑）；`dsh-workbench-mcp` typecheck 0 错误、40/40、build 通过；`dsh-sysmgmt-workbench` Host 21 passed、Vitest 106 passed、build 与样式门禁通过、typecheck 0 错误；改动目录 oxlint 退出码 0；`build:artifacts` 8 gates passed → `build:check` client / host aggregate 通过；`test:docs` 随本节回填提交前执行。
+- 环境已清理：tools 与 Web 服务停止；`seed-media.py --clean` 删除 8 条种子；隔离 `DSH_HOME`（含本地占位 Key）已删除。evidence / shots / scripts 保留供审查。
+- 局限：既有三页「零回归」由单元测试覆盖，e2e 未在真实 HR 数据下重验；多页翻页未实测；无授权账号不可见由 `workbench-access` 既有测试覆盖；真机与 CI 版 tools（含 `request` / `prompt`）未验证，由用户安排。
+- 结论：**通过**。B1 / B2 / B3 全部完成；合入、真机验证、CI 部署与发版由用户安排。
 
 ## 10. 风险、安全与回滚
 
