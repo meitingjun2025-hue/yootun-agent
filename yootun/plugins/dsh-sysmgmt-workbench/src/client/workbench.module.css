@@ -323,9 +323,10 @@
 /* ---- 媒体任务：六指标、状态分层与只读详情弹窗 ---- */
 
 .statusCell {
-  display: grid;
-  gap: 2px;
-  justify-items: start;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
 }
 
 .statusGroup {
@@ -377,6 +378,7 @@
 }
 
 .detailValue {
+  margin: 0;
   font-size: 13px;
   color: var(--dsw-alias-label-primary);
   overflow-wrap: anywhere;
