@@ -1103,10 +1103,10 @@ mediaDetail: MediaDetailDialogState | null
 
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
-| 文档（本文） | 2026-12-08 | `main` | 草案待审查 |
+| 文档（本文） | 2026-12-08 | `main` | 实施中（B1 / B2 已验收，B3 待执行） |
 | tools 合入 `yootun` | 2026-12-08 | `feat/media-task-get-request` | B1 验收通过（定向 548 passed / 4 skipped；契约 13 passed / 1 skipped；ruff 通过）；本地提交，未推送、未合入 |
 | docker-helm 部署测试环境 | — | — | 无增量；tools 部署由负责人安排 |
-| yootun-agent 合入 `main` | — | `feat/sysmgmt-media-tasks` | 待实施 |
+| yootun-agent 合入 `main` | — | `feat/sysmgmt-media-tasks` | B1 / B2-1 / B2-2 / B2-3 已验收并本地提交；B3 本机 e2e 待执行；未推送、未合入 |
 | 发版 | — | — | 待发版（客户端需重新打包） |
 
 ## 9. 验收
@@ -1198,6 +1198,27 @@ mediaDetail: MediaDetailDialogState | null
   - 既有三页 action、reducer 与测试未改。
 - 偏差：额外同步了 `src/index.ts` 与 `src/client/api.ts` 的旧注释（9 action / hr-im → 12 action / hr-im-media），无行为改动；`package.json` 描述留给 B2-3 统一更新。
 - 结论：**通过**。进入 B2-3（client 页签、列表、详情）。
+
+#### B2-3 yootun-agent：client 第 4 个页签「媒体任务」、列表、摘要、详情（2026-12-08）
+
+- 分支：`feat/sysmgmt-media-tasks`；本地提交，未推送。
+- 改动文件：`yootun/plugins/dsh-sysmgmt-workbench/src/client/{schema,flows,format,workbench-ui,WorkbenchPage,MediaTasksPage,MediaTaskDetailDialog,workbench.module.css,locales,WorkbenchIcon}.ts(x)`、`package.json`、`tests/client/{media-tasks-page,media-task-detail-dialog,workbench-page,flows,format}.test.ts(x)`、`tests/client/support.ts`、`tests/primitives-shim.ts`。
+- 验收命令与结果：
+  - `pnpm --filter @yootun/dsh-sysmgmt-workbench test` → Host 20 passed；Vitest 12 files / 104 passed。
+  - `pnpm --filter @yootun/dsh-sysmgmt-workbench build` → 通过（tsc + tsdown + `verify-bundle-stylesheets` + `verify-plugin-runtime-bundle`）。
+  - `node tests/client/verify-bundle-stylesheets.mjs` → 通过。
+  - `node yootun/scripts/typecheck-tests.mjs --package dsh-sysmgmt-workbench` → 27 个检查文件，0 类型错误。
+- 核对：
+  - 4 个页签顺序为「员工信息 / 角色管理 / 机器人绑定 / 媒体任务」；页签与页面标题均为「媒体任务」；媒体页签无「新增」主操作。
+  - 6 张 KPI（总数 / 请求中 / 处理完成 / 处理失败 / 其他结束 / 今日已计费）；状态列精确七态 Tag + 分组文案；筛选（创建人 300ms debounce + 类型 + 状态 chips）；服务端分页 20/页。
+  - 详情弹窗 720px 只读：基本信息 / 请求参数（完整 prompt + 结构化摘要 + `JsonTree`）/ 返回参数（`JsonTree` + 产物卡片 + 有效期 + 过期提示）/ 错误信息；产物只给用户主动打开的链接，不内联加载。
+  - 媒体页签独立于 HR 列表加载状态渲染；员工列表失败时媒体页仍可见。
+  - 无 `as unknown`、无 `<img>` / `<video>` 自动加载、无 `!important`；zh / en 键集、占位符、稳定错误码全覆盖。
+- 验收修复（发回子智能体后复验通过）：
+  - 详情 Retry 不重新请求：`MediaDetailDialogState` 新增 `attempt`，同一行重试递增，effect 依赖 `detail.attempt`；补测试覆盖失败→Retry→成功与旧行响应不覆盖。
+  - 视频结构化摘要漏 `generate_audio`：改为优先读 tools 契约的 `generate_audio`，兼容 `generateAudio`；补视频摘要测试。
+- 偏差：为 locale-owned 补充了少量结构化摘要、产物字段、通道状态、更新时间、参考素材数与「详情」操作键；摘要失败提示使用 `Tag tone='warning'` 而非 kit `DataState partial`（后者无法携带专属文案）；测试 shim 增加 `JsonTree` / `useClipboardCopy` 导出，生产代码仍用官方 `/client` 入口。
+- 结论：**通过**。进入 B3（本机真实 e2e）。
 
 ## 10. 风险、安全与回滚
 

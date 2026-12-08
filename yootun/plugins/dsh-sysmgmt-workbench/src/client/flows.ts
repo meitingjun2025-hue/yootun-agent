@@ -8,7 +8,9 @@ import { hostAction, type HostResponse } from './api.ts'
 import type { HostActionError } from '@yootun/dsh-client-ui-kit'
 import {
   readBotBindings, readEmployeeFull, readEmployeeList, readRoleDelete, readRoleMutation, readRoles,
-  type BotBindingsData, type EmployeeFullData, type EmployeeListData, type RoleDeleteData,
+  readMediaSummary, readMediaTaskDetail, readMediaTasks,
+  type BotBindingsData, type EmployeeFullData, type EmployeeListData, type MediaTaskDetail,
+  type MediaTaskListData, type MediaTaskSummaryData, type RoleDeleteData,
   type RoleMutationData, type RolesData,
 } from './schema.ts'
 import type { DialogForm, RoleForm } from './workbench-ui.ts'
@@ -88,6 +90,55 @@ export async function fetchRoles(): Promise<RolesData> {
  */
 export async function fetchBotBindings(): Promise<BotBindingsData> {
   return readBotBindings(payloadOf(await hostAction('binding.list', {})))
+}
+
+/** 媒体任务列表与摘要共用的筛选值（空串表示不筛）。 */
+export interface MediaTaskFilters {
+  kind: string
+  status: string
+  createdBy: string
+}
+
+/**
+ * 拉取媒体任务服务端分页列表。
+ * @param filters - 类型 / 状态 / 创建人精确筛选；空串省略。
+ * @param page - 1 起始页码，映射为 Host 的 offset。
+ * @returns the media task list projection.
+ * @throws {HostActionError} 稳定 reason + 受控说明。
+ */
+export async function fetchMediaTasks(filters: MediaTaskFilters, page: number): Promise<MediaTaskListData> {
+  const payload = await hostAction('media.list', {
+    ...(filters.kind === '' ? {} : { kind: filters.kind }),
+    ...(filters.status === '' ? {} : { status: filters.status }),
+    ...(filters.createdBy.trim() === '' ? {} : { createdBy: filters.createdBy.trim() }),
+    limit: PAGE_SIZE,
+    offset: (page - 1) * PAGE_SIZE,
+  })
+  return readMediaTasks(payloadOf(payload))
+}
+
+/**
+ * 拉取当前筛选下的媒体任务摘要。
+ * @param filters - 类型 / 创建人精确筛选；状态不参与摘要口径。
+ * @returns the media summary projection.
+ * @throws {HostActionError} 稳定 reason + 受控说明。
+ */
+export async function fetchMediaSummary(filters: MediaTaskFilters): Promise<MediaTaskSummaryData> {
+  const payload = await hostAction('media.summary', {
+    ...(filters.kind === '' ? {} : { kind: filters.kind }),
+    ...(filters.createdBy.trim() === '' ? {} : { createdBy: filters.createdBy.trim() }),
+  })
+  return readMediaSummary(payloadOf(payload))
+}
+
+/**
+ * 拉取媒体任务详情。
+ * @param id - 非空服务端任务 id。
+ * @returns the media task detail projection.
+ * @throws {HostActionError} 稳定 reason + 受控说明。
+ */
+export async function fetchMediaTaskDetail(id: string): Promise<MediaTaskDetail> {
+  return readMediaTaskDetail(payloadOf(await hostAction('media.get', { id })))
 }
 
 /** 员工保存入参：新增不带 id / 版本，编辑必须带乐观版本。 */

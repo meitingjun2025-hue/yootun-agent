@@ -5,7 +5,7 @@
  */
 import { vi } from 'vitest'
 import { en, type SysmgmtLocaleKey } from '../../src/client/locales.ts'
-import type { BotBindingRow, EmployeeFull, EmployeeRow, RoleRow } from '../../src/client/schema.ts'
+import type { BotBindingRow, EmployeeFull, EmployeeRow, MediaTaskDetail, MediaTaskRow, MediaTaskSummaryData, RoleRow } from '../../src/client/schema.ts'
 
 export const apiMock = { hostAction: vi.fn<(action: string, args?: Record<string, unknown>) => Promise<unknown>>() }
 
@@ -60,6 +60,46 @@ export const botBindingRows: BotBindingRow[] = [
     enabled: false, lastReportedAt: null,
   },
 ]
+
+/** 媒体任务列表夹具：覆盖两种产物、状态分层与 null id。 */
+export const mediaTaskRows: MediaTaskRow[] = [
+  {
+    id: 'task-image-1', channel: 'jimeng', kind: 'image', status: 'succeeded', channelStatus: 'done',
+    model: 'image-model-1', promptPreview: 'A sunset', referenceCount: 2, createdBy: 'creator-1',
+    createdAt: '2026-12-07T06:00:00Z', updatedAt: '2026-12-07T06:02:00Z', thumbnailUrl: 'https://example.test/thumb.png', errorCode: null,
+  },
+  {
+    id: 'task-video-1', channel: 'vidu', kind: 'video', status: 'failed', channelStatus: 'failed',
+    model: 'video-model-1', promptPreview: 'A harbor', referenceCount: 0, createdBy: 'creator-2',
+    createdAt: '2026-12-07T07:00:00Z', updatedAt: '2026-12-07T07:03:00Z', thumbnailUrl: null, errorCode: 'UPSTREAM_TIMEOUT',
+  },
+  {
+    id: null, channel: null, kind: null, status: 'queued', channelStatus: null,
+    model: null, promptPreview: null, referenceCount: 0, createdBy: null,
+    createdAt: null, updatedAt: null, thumbnailUrl: null, errorCode: null,
+  },
+]
+
+/** 媒体摘要夹具：KPI 六卡直接取这些七态计数与今日计费值。 */
+export const mediaSummary: MediaTaskSummaryData = {
+  total: 42,
+  counts: { queued: 3, running: 2, succeeded: 21, failed: 9, cancelled: 4, expired: 2, unknown: 1 },
+  todayChargedRequests: 12,
+}
+
+/** media.get 夹具：覆盖 request/prompt、result、产物与错误。 */
+export const mediaTaskDetail: MediaTaskDetail = {
+  id: 'task-image-1', channel: 'jimeng', kind: 'image', status: 'succeeded', channelStatus: 'done',
+  createdAt: '2026-12-07T06:00:00Z', updatedAt: '2026-12-07T06:02:00Z',
+  outputs: [{
+    type: 'image', url: 'https://example.test/output.png', expiresAt: '2026-12-08T06:00:00Z',
+    size: '1.2 MB', width: 1024, height: 768, format: 'png',
+  }],
+  result: { images: [{ url: 'https://example.test/output.png' }] },
+  request: { size: '1024x768', watermark: false, ratio: '4:3', resolution: '1k', generateAudio: true },
+  prompt: 'A sunset over the harbor',
+  error: null,
+}
 
 /** employee.get 的可编辑详情。 */
 export const employeeFull: EmployeeFull = {

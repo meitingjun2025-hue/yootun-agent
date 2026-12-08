@@ -8,13 +8,13 @@
  * @module
  */
 import type { FlowFailure } from './flows.ts'
-import type { BotBindingRow, EmployeeFull, EmployeeRow, RoleRow } from './schema.ts'
+import type { BotBindingRow, EmployeeFull, EmployeeRow, MediaTaskDetail, MediaTaskRow, MediaTaskSummaryData, RoleRow } from './schema.ts'
 
 /** 员工表单预填源：列表行无部门路径，全文补上该可选字段。 */
 type EmployeeFormSource = EmployeeRow & { departmentPath?: string | null }
 
 /** 页面 tab 值。 */
-export type TabValue = 'employees' | 'roles' | 'bots'
+export type TabValue = 'employees' | 'roles' | 'bots' | 'media'
 
 /** SegmentedTabs 单项（id / panelId 稳定，便于测试与可达性）。 */
 export interface TabItem {
@@ -25,15 +25,16 @@ export interface TabItem {
 }
 
 /**
- * 三页签项；`panelId` 共用同一内容区域，切换时更新 aria-labelledby。
+ * 四页签项；`panelId` 共用同一内容区域，切换时更新 aria-labelledby。
  * @param t - 只接受 tab 键的翻译函数。
- * @returns the three tab items.
+ * @returns the four tab items.
  */
-export function tabItems(t: (key: 'tab.employees' | 'tab.roles' | 'tab.bots') => string): readonly [TabItem, ...TabItem[]] {
+export function tabItems(t: (key: 'tab.employees' | 'tab.roles' | 'tab.bots' | 'tab.media') => string): readonly [TabItem, ...TabItem[]] {
   return [
     { value: 'employees', label: t('tab.employees'), id: 'sysmgmt-tab-employees', panelId: 'sysmgmt-panel-body' },
     { value: 'roles', label: t('tab.roles'), id: 'sysmgmt-tab-roles', panelId: 'sysmgmt-panel-body' },
     { value: 'bots', label: t('tab.bots'), id: 'sysmgmt-tab-bots', panelId: 'sysmgmt-panel-body' },
+    { value: 'media', label: t('tab.media'), id: 'sysmgmt-tab-media', panelId: 'sysmgmt-panel-body' },
   ]
 }
 
@@ -102,6 +103,16 @@ export interface DeleteRoleDialogState {
   error: FlowFailure | null
 }
 
+/** 媒体详情弹窗状态：行 id 打开时已固化，详情请求不再做空 id 判断。 */
+export interface MediaDetailDialogState {
+  row: MediaTaskRow & { id: string }
+  detail: MediaTaskDetail | null
+  state: LoadState
+  error: FlowFailure | null
+  /** 同一行重试也会递增；effect 用它区分“打开行”与“行内 Retry”。 */
+  attempt: number
+}
+
 /** 一次性通知状态（Toast 淡出后按 seq 清空）。 */
 export type NoticeKind = 'employee.saved' | 'role.saved' | 'role.deleted'
 
@@ -129,6 +140,18 @@ export interface WorkbenchUiState {
   botsState: LoadState
   botsError: FlowFailure | null
   botsSearch: string
+  media: MediaTaskRow[]
+  mediaState: LoadState
+  mediaError: FlowFailure | null
+  mediaKind: string
+  mediaStatus: string
+  mediaCreatedBy: string
+  mediaPage: number
+  mediaTotal: number
+  mediaSummary: MediaTaskSummaryData | null
+  mediaSummaryState: LoadState
+  mediaSummaryError: FlowFailure | null
+  mediaDetail: MediaDetailDialogState | null
   employeeDialog: EmployeeDialogState | null
   roleDialog: RoleDialogState | null
   deleteDialog: DeleteRoleDialogState | null
@@ -154,6 +177,18 @@ export function initialWorkbenchUi(): WorkbenchUiState {
     botsState: 'idle',
     botsError: null,
     botsSearch: '',
+    media: [],
+    mediaState: 'idle',
+    mediaError: null,
+    mediaKind: '',
+    mediaStatus: '',
+    mediaCreatedBy: '',
+    mediaPage: 1,
+    mediaTotal: 0,
+    mediaSummary: null,
+    mediaSummaryState: 'idle',
+    mediaSummaryError: null,
+    mediaDetail: null,
     employeeDialog: null,
     roleDialog: null,
     deleteDialog: null,
@@ -215,6 +250,17 @@ export type WorkbenchUiAction =
   | { type: 'bots.loaded'; rows: BotBindingRow[] }
   | { type: 'bots.failed'; failure: FlowFailure }
   | { type: 'bots.search'; value: string }
+  | { type: 'media.load' }
+  | { type: 'media.loaded'; rows: MediaTaskRow[]; total: number }
+  | { type: 'media.failed'; failure: FlowFailure }
+  | { type: 'media.filter'; patch: Partial<{ kind: string; status: string; createdBy: string }> }
+  | { type: 'media.page'; page: number }
+  | { type: 'media.summaryLoaded'; summary: MediaTaskSummaryData }
+  | { type: 'media.summaryFailed'; failure: FlowFailure }
+  | { type: 'mediaDetail.open'; row: MediaTaskRow }
+  | { type: 'mediaDetail.loaded'; detail: MediaTaskDetail }
+  | { type: 'mediaDetail.failed'; failure: FlowFailure }
+  | { type: 'mediaDetail.close' }
   | { type: 'employeeDialog.open'; mode: 'create' | 'edit'; row?: EmployeeRow; roles: RoleRow[] }
   | { type: 'employeeDialog.fullFailed'; failure: FlowFailure }
   | { type: 'employeeDialog.fullLoading' }
@@ -238,7 +284,8 @@ export type WorkbenchUiAction =
   | { type: 'notice.clear'; seq: number }
 
 /**
- * 页面状态归约：所有 action 都是纯替换；筛选变化回第 1 页；保存成功只更新
+ * 页面状态归约：所有 action 都是纯替换；筛选变化回第 1 页；媒体失败保留旧
+ * rows；摘要失败只影响统计；保存成功只更新
  * 对应行并置一次性成功通知。失败保留既有列表与弹窗数据。
  * @param state - current page state.
  * @param action - a reducer action.
@@ -254,6 +301,7 @@ export function workbenchReducer(state: WorkbenchUiState, action: WorkbenchUiAct
         employeeDialog: null,
         roleDialog: null,
         deleteDialog: null,
+        mediaDetail: null,
       }
     }
     case 'employees.load':
@@ -284,6 +332,52 @@ export function workbenchReducer(state: WorkbenchUiState, action: WorkbenchUiAct
       return { ...state, botsState: 'error', botsError: action.failure }
     case 'bots.search':
       return { ...state, botsSearch: action.value }
+    case 'media.load':
+      return { ...state, mediaState: 'loading', mediaError: null }
+    case 'media.loaded':
+      return { ...state, media: action.rows, mediaTotal: action.total, mediaState: 'ready', mediaError: null }
+    case 'media.failed':
+      return { ...state, mediaState: 'error', mediaError: action.failure }
+    case 'media.filter':
+      return {
+        ...state,
+        mediaKind: action.patch.kind ?? state.mediaKind,
+        mediaStatus: action.patch.status ?? state.mediaStatus,
+        mediaCreatedBy: action.patch.createdBy ?? state.mediaCreatedBy,
+        mediaPage: 1,
+        mediaState: 'idle',
+        mediaSummaryState: 'idle',
+        mediaSummaryError: null,
+      }
+    case 'media.page':
+      return { ...state, mediaPage: action.page, mediaState: 'idle' }
+    case 'media.summaryLoaded':
+      return { ...state, mediaSummary: action.summary, mediaSummaryState: 'ready', mediaSummaryError: null }
+    case 'media.summaryFailed':
+      return { ...state, mediaSummaryState: 'error', mediaSummaryError: action.failure }
+    case 'mediaDetail.open': {
+      const { id, ...row } = action.row
+      if (id === null) return state
+      const attempt = state.mediaDetail !== null && state.mediaDetail.row.id === id
+        ? state.mediaDetail.attempt + 1
+        : 1
+      return {
+        ...state,
+        mediaDetail: { row: { ...row, id }, detail: null, state: 'loading', error: null, attempt },
+      }
+    }
+    case 'mediaDetail.loaded':
+      return state.mediaDetail === null ? state : {
+        ...state,
+        mediaDetail: { ...state.mediaDetail, detail: action.detail, state: 'ready', error: null },
+      }
+    case 'mediaDetail.failed':
+      return state.mediaDetail === null ? state : {
+        ...state,
+        mediaDetail: { ...state.mediaDetail, state: 'error', error: action.failure },
+      }
+    case 'mediaDetail.close':
+      return { ...state, mediaDetail: null }
     case 'employeeDialog.open': {
       const row = action.row
       return {

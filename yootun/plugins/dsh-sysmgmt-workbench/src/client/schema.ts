@@ -279,3 +279,180 @@ function botBindingRowOf(entry: unknown): BotBindingRow | null {
 export function readBotBindings(payload: Record<string, unknown>): BotBindingsData {
   return { items: rowsOf(payload.items, botBindingRowOf) }
 }
+
+/** 媒体任务列表行（Host camelCase 投影；自由文本与时间缺失收敛为 null）。 */
+export interface MediaTaskRow {
+  id: string | null
+  channel: string | null
+  kind: string | null
+  status: string | null
+  channelStatus: string | null
+  model: string | null
+  promptPreview: string | null
+  referenceCount: number
+  createdBy: string | null
+  createdAt: string | null
+  updatedAt: string | null
+  thumbnailUrl: string | null
+  errorCode: string | null
+}
+
+/** 媒体任务七态计数。 */
+export interface MediaTaskCounts {
+  queued: number
+  running: number
+  succeeded: number
+  failed: number
+  cancelled: number
+  expired: number
+  unknown: number
+}
+
+/** media.summary 投影：缺失计数按 0，不伪造有值事实。 */
+export interface MediaTaskSummaryData {
+  total: number
+  counts: MediaTaskCounts
+  todayChargedRequests: number
+}
+
+/** 媒体产物投影（URL 只用于用户主动打开的链接）。 */
+export interface MediaOutputRow {
+  type: string | null
+  url: string | null
+  expiresAt: string | null
+  size: string | null
+  width: number | null
+  height: number | null
+  format: string | null
+}
+
+/** 媒体任务错误投影（通道自由码只展示，不进入 Host 稳定码表）。 */
+export interface MediaTaskErrorRow {
+  code: string | null
+  message: string | null
+  retryable: boolean
+  channelCode: string | null
+}
+
+/** media.get 投影：`request` / `result` 保持 JSON 自由形态。 */
+export interface MediaTaskDetail {
+  id: string | null
+  channel: string | null
+  kind: string | null
+  status: string | null
+  channelStatus: string | null
+  createdAt: string | null
+  updatedAt: string | null
+  outputs: MediaOutputRow[]
+  result: unknown
+  request: unknown
+  prompt: string | null
+  error: MediaTaskErrorRow | null
+}
+
+/** media.list 投影。 */
+export interface MediaTaskListData {
+  total: number
+  items: MediaTaskRow[]
+}
+
+/** 媒体任务行投影（非对象行丢弃）。 */
+function mediaTaskRowOf(entry: unknown): MediaTaskRow | null {
+  const record = recordOf(entry)
+  if (record === undefined) return null
+  return {
+    id: textOf(record.id),
+    channel: textOf(record.channel),
+    kind: textOf(record.kind),
+    status: textOf(record.status),
+    channelStatus: textOf(record.channelStatus),
+    model: textOf(record.model),
+    promptPreview: textOf(record.promptPreview),
+    referenceCount: countOf(record.referenceCount),
+    createdBy: textOf(record.createdBy),
+    createdAt: textOf(record.createdAt),
+    updatedAt: textOf(record.updatedAt),
+    thumbnailUrl: textOf(record.thumbnailUrl),
+    errorCode: textOf(record.errorCode),
+  }
+}
+
+/** 媒体产物行投影（非对象行丢弃）。 */
+function mediaOutputRowOf(entry: unknown): MediaOutputRow | null {
+  const record = recordOf(entry)
+  if (record === undefined) return null
+  return {
+    type: textOf(record.type),
+    url: textOf(record.url),
+    expiresAt: textOf(record.expiresAt),
+    size: textOf(record.size),
+    width: numberOf(record.width),
+    height: numberOf(record.height),
+    format: textOf(record.format),
+  }
+}
+
+/** 媒体任务错误投影（非对象收敛为 null）。 */
+function mediaTaskErrorOf(value: unknown): MediaTaskErrorRow | null {
+  const record = recordOf(value)
+  if (record === undefined) return null
+  return {
+    code: textOf(record.code),
+    message: textOf(record.message),
+    retryable: booleanOf(record.retryable),
+    channelCode: textOf(record.channelCode),
+  }
+}
+
+/**
+ * media.list 响应投影。
+ * @param payload - Host 响应业务载荷。
+ * @returns the media task list projection.
+ */
+export function readMediaTasks(payload: Record<string, unknown>): MediaTaskListData {
+  return { total: countOf(payload.total), items: rowsOf(payload.items, mediaTaskRowOf) }
+}
+
+/**
+ * media.summary 响应投影。
+ * @param payload - Host 响应业务载荷。
+ * @returns the media task summary projection.
+ */
+export function readMediaSummary(payload: Record<string, unknown>): MediaTaskSummaryData {
+  const counts = recordOf(payload.counts)
+  return {
+    total: countOf(payload.total),
+    counts: {
+      queued: countOf(counts?.queued),
+      running: countOf(counts?.running),
+      succeeded: countOf(counts?.succeeded),
+      failed: countOf(counts?.failed),
+      cancelled: countOf(counts?.cancelled),
+      expired: countOf(counts?.expired),
+      unknown: countOf(counts?.unknown),
+    },
+    todayChargedRequests: countOf(payload.todayChargedRequests),
+  }
+}
+
+/**
+ * media.get 响应投影。
+ * @param payload - Host 响应业务载荷。
+ * @returns the media task detail projection.
+ */
+export function readMediaTaskDetail(payload: Record<string, unknown>): MediaTaskDetail {
+  return {
+    id: textOf(payload.id),
+    channel: textOf(payload.channel),
+    kind: textOf(payload.kind),
+    status: textOf(payload.status),
+    channelStatus: textOf(payload.channelStatus),
+    createdAt: textOf(payload.createdAt),
+    updatedAt: textOf(payload.updatedAt),
+    outputs: rowsOf(payload.outputs, mediaOutputRowOf),
+    result: payload.result,
+    request: recordOf(payload.request) ?? {},
+    prompt: textOf(payload.prompt),
+    error: mediaTaskErrorOf(payload.error),
+  }
+}

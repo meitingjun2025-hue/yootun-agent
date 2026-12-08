@@ -1,7 +1,8 @@
 /**
- * 系统管理工作台中央面板：PluginPageShell + PluginHeader + 三个页签。首次挂载
+ * 系统管理工作台中央面板：PluginPageShell + PluginHeader + 四个页签。首次挂载
  * 并行拉员工、角色与机器人绑定；员工失败由外层 DataState 呈现 Retry，角色与
- * 机器人绑定失败在对应页就地呈现。保存 / 删除成功后重拉三列表，并调用
+ * 机器人绑定失败在对应页就地呈现。媒体页签有自己的加载状态，独立于三列表。
+ * 保存 / 删除成功后重拉三列表，并调用
  * access.refresh() 让角色或系统管理授权变化立即反映到侧栏注册寿命。头部状态
  * 与一次性通知由 reducer 统一承载。
  * @module
@@ -19,9 +20,11 @@ import { EmployeesPage } from './EmployeesPage.tsx'
 import { RoleDialog } from './RoleDialog.tsx'
 import { RolesPage } from './RolesPage.tsx'
 import { syncedTimeText } from './format.ts'
-import { failureOf, fetchBotBindings, fetchEmployees, fetchRoles } from './flows.ts'
+import { failureOf, fetchBotBindings, fetchEmployees, fetchMediaSummary, fetchMediaTasks, fetchRoles, type MediaTaskFilters } from './flows.ts'
 import type { Translate } from './locales.ts'
 import { initialWorkbenchUi, tabItems, workbenchReducer, type NoticeKind } from './workbench-ui.ts'
+import { MediaTasksPage } from './MediaTasksPage.tsx'
+import { MediaTaskDetailDialog } from './MediaTaskDetailDialog.tsx'
 
 export type {
   DialogForm, EmployeeDialogState, LoadState, NoticeKind, NoticeState, RoleDialogState, RoleForm,
@@ -97,6 +100,30 @@ async function reload(dispatch: (action: Parameters<typeof workbenchReducer>[1])
   await Promise.allSettled([employees, roles, bots])
 }
 
+/**
+ * 并行拉媒体列表与摘要；列表失败保留旧 rows，摘要失败只置统计警示。
+ * @param dispatch - page reducer dispatch.
+ * @param filters - media list and summary filters.
+ * @param page - 1-based server page.
+ * @returns the settled request promise.
+ */
+async function loadMedia(
+  dispatch: (action: Parameters<typeof workbenchReducer>[1]) => void,
+  filters: MediaTaskFilters,
+  page: number,
+): Promise<void> {
+  dispatch({ type: 'media.load' })
+  const tasks = fetchMediaTasks(filters, page).then(
+    data => { dispatch({ type: 'media.loaded', rows: data.items, total: data.total }) },
+    error => { dispatch({ type: 'media.failed', failure: failureOf(error) }) },
+  )
+  const summary = fetchMediaSummary(filters).then(
+    data => { dispatch({ type: 'media.summaryLoaded', summary: data }) },
+    error => { dispatch({ type: 'media.summaryFailed', failure: failureOf(error) }) },
+  )
+  await Promise.allSettled([tasks, summary])
+}
+
 /** 首次挂载加载；StrictMode 双 effect 也不会改变 reducer 的最终 ready 载荷。 */
 function useInitialLoad(dispatch: (action: Parameters<typeof workbenchReducer>[1]) => void): void {
   useEffect(() => {
@@ -119,8 +146,23 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
   const [ui, dispatch] = useReducer(workbenchReducer, undefined, initialWorkbenchUi)
   const tabs = tabItems(key => t(key))
   const reloadPage = useCallback(() => { void reload(dispatch) }, [dispatch])
+  const reloadMedia = useCallback(() => {
+    void loadMedia(dispatch, {
+      kind: ui.mediaKind,
+      status: ui.mediaStatus,
+      createdBy: ui.mediaCreatedBy,
+    }, ui.mediaPage)
+  }, [dispatch, ui.mediaCreatedBy, ui.mediaKind, ui.mediaPage, ui.mediaStatus])
 
   useInitialLoad(dispatch)
+  useEffect(() => {
+    if (ui.tab !== 'media' || ui.mediaState !== 'idle') return
+    void loadMedia(dispatch, {
+      kind: ui.mediaKind,
+      status: ui.mediaStatus,
+      createdBy: ui.mediaCreatedBy,
+    }, ui.mediaPage)
+  }, [dispatch, ui.mediaCreatedBy, ui.mediaKind, ui.mediaPage, ui.mediaState, ui.mediaStatus, ui.tab])
 
   const openPrimary = (): void => {
     if (ui.tab === 'employees') dispatch({ type: 'employeeDialog.open', mode: 'create', roles: ui.roles })
@@ -158,7 +200,7 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
             title={t('panel')}
             subtitle={t('panel.subtitle')}
             status={status ?? undefined}
-            primaryAction={ui.tab === 'bots' ? undefined : (
+            primaryAction={ui.tab === 'bots' || ui.tab === 'media' ? undefined : (
               <Button variant='primary' onClick={() => { openPrimary() }}>
                 {ui.tab === 'employees' ? t('action.addEmployee') : t('action.addRole')}
               </Button>
@@ -177,15 +219,21 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
             label={t('panel')}
           />
         </div>
-        <DataState state={ui.employeesState === 'idle' ? 'loading' : ui.employeesState} shape='rows' onRetry={reloadPage}>
+        {ui.tab === 'media' ? (
+          <div id='sysmgmt-panel-body' role='tabpanel' aria-labelledby={currentTab?.id}>
+            <MediaTasksPage t={t} ui={ui} dispatch={dispatch} onReload={reloadMedia} />
+          </div>
+        ) : (
+          <DataState state={ui.employeesState === 'idle' ? 'loading' : ui.employeesState} shape='rows' onRetry={reloadPage}>
           <div id='sysmgmt-panel-body' role='tabpanel' aria-labelledby={currentTab?.id}>
             {ui.tab === 'employees'
               ? <EmployeesPage t={t} ui={ui} dispatch={dispatch} />
               : ui.tab === 'roles'
                 ? <RolesPage t={t} ui={ui} dispatch={dispatch} onReload={reloadPage} />
-                : <BotBindingsPage t={t} ui={ui} dispatch={dispatch} onReload={reloadPage} />}
+                  : <BotBindingsPage t={t} ui={ui} dispatch={dispatch} onReload={reloadPage} />}
           </div>
-        </DataState>
+          </DataState>
+        )}
         <EmployeeDialog
           t={t}
           ui={ui}
@@ -213,6 +261,9 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
             void access.refresh()
           }}
         />
+        {ui.mediaDetail !== null && (
+          <MediaTaskDetailDialog key={ui.mediaDetail.row.id} t={t} detail={ui.mediaDetail} dispatch={dispatch} />
+        )}
         {notice !== null && (
           <Toast
             key={`sysmgmt-${String(notice.seq)}`}

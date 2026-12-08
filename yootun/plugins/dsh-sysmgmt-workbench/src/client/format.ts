@@ -6,6 +6,7 @@
  * @module
  */
 import { zh, type SysmgmtLocaleKey, type Translate } from './locales.ts'
+import type { JsonTreeLabels, TagTone } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
 /** 角色弹窗与标签可引用的工作台 id（与 tools HrWorkbenchId 同序）。 */
 export const WORKBENCH_IDS = ['wx', 'xhs', 'douyin', 'hr', 'sysmgmt'] as const
@@ -101,4 +102,140 @@ export function syncedTimeText(value: string | null): string {
   const hour = String(shifted.getUTCHours()).padStart(2, '0')
   const minute = String(shifted.getUTCMinutes()).padStart(2, '0')
   return `${month}-${day} ${hour}:${minute}`
+}
+
+/** 媒体任务产物类型封闭清单。 */
+export type MediaKind = 'image' | 'video'
+
+/** 媒体任务精确状态封闭清单（与服务端七态同序）。 */
+export type MediaStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'expired' | 'unknown'
+
+/** 精确状态的展示分组。 */
+export type MediaStatusGroup = 'requesting' | 'completed' | 'failed' | 'ended'
+
+/** 媒体任务七态常量（筛选菜单与格式化共用同一顺序）。 */
+export const MEDIA_STATUSES: readonly MediaStatus[] = ['queued', 'running', 'succeeded', 'failed', 'cancelled', 'expired', 'unknown']
+
+/** 精确状态 → 词典键映射。 */
+const MEDIA_STATUS_KEYS: Record<MediaStatus, SysmgmtLocaleKey> = {
+  queued: 'media.status.queued',
+  running: 'media.status.running',
+  succeeded: 'media.status.succeeded',
+  failed: 'media.status.failed',
+  cancelled: 'media.status.cancelled',
+  expired: 'media.status.expired',
+  unknown: 'media.status.unknown',
+}
+
+/**
+ * 是否为服务端七态中的已知状态。
+ * @param value - Host 返回的状态原码。
+ * @returns whether the status is in the closed list.
+ */
+export function isMediaStatus(value: string): value is MediaStatus {
+  return (MEDIA_STATUSES as readonly string[]).includes(value)
+}
+
+/**
+ * 产物类型 → 用户可见标签；未知类型保留服务端原码，不丢信息。
+ * @param t - 页面翻译函数。
+ * @param kind - Host 返回的类型原码。
+ * @returns the media kind label.
+ */
+export function mediaKindLabel(t: Translate, kind: string | null): string {
+  if (kind === 'image') return t('media.kind.image')
+  if (kind === 'video') return t('media.kind.video')
+  return kind ?? '—'
+}
+
+/**
+ * 精确状态 → 用户可见标签；未知状态保留服务端原码，不丢信息。
+ * @param t - 页面翻译函数。
+ * @param status - Host 返回的状态原码。
+ * @returns the exact status label.
+ */
+export function mediaStatusLabel(t: Translate, status: string | null): string {
+  if (status === null || !isMediaStatus(status)) return status ?? '—'
+  return t(MEDIA_STATUS_KEYS[status])
+}
+
+/**
+ * 精确状态 → 展示分组；未知或缺失归入已结束，不猜测请求中或失败。
+ * @param t - 页面翻译函数。
+ * @param status - Host 返回的状态原码。
+ * @returns the status group label.
+ */
+export function mediaStatusGroup(t: Translate, status: string | null): string {
+  if (status === 'queued' || status === 'running') return t('media.group.requesting')
+  if (status === 'succeeded') return t('media.group.completed')
+  if (status === 'failed') return t('media.group.failed')
+  return t('media.group.ended')
+}
+
+/**
+ * 精确状态 → Tag 色调；文本始终伴随展示，颜色不单独承载状态含义。
+ * @param status - Host 返回的状态原码。
+ * @returns the tag tone.
+ */
+export function mediaStatusTone(status: string | null): TagTone {
+  switch (status) {
+    case 'running': return 'info'
+    case 'succeeded': return 'success'
+    case 'failed': return 'danger'
+    case 'expired':
+    case 'unknown': return 'warning'
+    default: return 'neutral'
+  }
+}
+
+/**
+ * 任务时间展示：固定 Asia/Shanghai（UTC+8）的完整 `YYYY-MM-DD HH:mm:ss`，
+ * 不依赖宿主时区；非法 / 缺失返回 em dash 数据占位。
+ * @param value - ISO 8601 时间或 null。
+ * @returns the display stamp.
+ */
+export function mediaTimeText(value: string | null): string {
+  if (value === null) return '—'
+  const ms = Date.parse(value)
+  if (!Number.isFinite(ms)) return '—'
+  const shifted = new Date(ms + 8 * 60 * 60 * 1000)
+  const year = String(shifted.getUTCFullYear()).padStart(4, '0')
+  const month = String(shifted.getUTCMonth() + 1).padStart(2, '0')
+  const day = String(shifted.getUTCDate()).padStart(2, '0')
+  const hour = String(shifted.getUTCHours()).padStart(2, '0')
+  const minute = String(shifted.getUTCMinutes()).padStart(2, '0')
+  const second = String(shifted.getUTCSeconds()).padStart(2, '0')
+  return `${year}-${month}-${day} ${hour}:${minute}:${second}`
+}
+
+/**
+ * 判断产物链接是否已过解析出的有效期；解析失败表示未知，调用方不显示失效提示。
+ * @param expiresAt - ISO 8601 有效期或 null。
+ * @param now - 当前毫秒时间戳。
+ * @returns whether the known expiry is before now.
+ */
+export function mediaOutputExpired(expiresAt: string | null, now: number = Date.now()): boolean {
+  if (expiresAt === null) return false
+  const ms = Date.parse(expiresAt)
+  return Number.isFinite(ms) && ms < now
+}
+
+/**
+ * 官方 JsonTree 的词典投影。
+ * @param t - 页面翻译函数。
+ * @returns the JSON tree labels.
+ */
+export function jsonTreeLabels(t: Translate): JsonTreeLabels {
+  return {
+    copyValue: t('json.copyValue'),
+    copyJson: t('json.copyJson'),
+    copyPath: t('json.copyPath'),
+    copyPrettyJson: t('json.copyPrettyJson'),
+    copyCompactJson: t('json.copyCompactJson'),
+    copied: t('json.copied'),
+    copyFailed: t('json.copyFailed'),
+    collapseNode: t('json.collapseNode'),
+    expandNode: t('json.expandNode'),
+    copyButtonTitle: action => t('json.copyButtonTitle', { action }),
+  }
 }

@@ -5,7 +5,8 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiMock } from './support.ts'
-import { employeeSavePayloadOf, failureOf, fetchBotBindings, saveEmployee, saveRole } from '../../src/client/flows.ts'
+import { employeeSavePayloadOf, failureOf, fetchBotBindings, fetchMediaSummary, fetchMediaTaskDetail, fetchMediaTasks, saveEmployee, saveRole } from '../../src/client/flows.ts'
+import { mediaSummary, mediaTaskDetail, mediaTaskRows } from './support.ts'
 import { emptyForm, emptyRoleForm } from '../../src/client/workbench-ui.ts'
 
 const { hostAction } = apiMock
@@ -145,5 +146,54 @@ describe('fetchBotBindings', () => {
       installId: 'install-2', platform: null, appId: null, botLabel: null,
       endpoint: null, boundAt: null, enabled: false, lastReportedAt: null,
     }])
+  })
+})
+
+describe('media task flows', () => {
+  it('fetches a server page with active filters and PAGE_SIZE pagination', async () => {
+    hostAction.mockResolvedValue({ total: 42, items: mediaTaskRows })
+    const data = await fetchMediaTasks({ kind: 'image', status: 'failed', createdBy: ' creator-1 ' }, 3)
+    expect(hostAction).toHaveBeenCalledWith('media.list', {
+      kind: 'image', status: 'failed', createdBy: 'creator-1', limit: 20, offset: 40,
+    })
+    expect(data).toEqual({ total: 42, items: mediaTaskRows })
+  })
+
+  it('omits empty media filters but always sends list paging', async () => {
+    hostAction.mockResolvedValue({ total: 0, items: [] })
+    await fetchMediaTasks({ kind: '', status: '', createdBy: '   ' }, 1)
+    expect(hostAction).toHaveBeenCalledWith('media.list', { limit: 20, offset: 0 })
+  })
+
+  it('fetches summary without status and omits empty filters', async () => {
+    hostAction.mockResolvedValue(mediaSummary)
+    const data = await fetchMediaSummary({ kind: 'video', status: 'failed', createdBy: ' creator-2 ' })
+    expect(hostAction).toHaveBeenCalledWith('media.summary', { kind: 'video', createdBy: 'creator-2' })
+    expect(data).toEqual(mediaSummary)
+  })
+
+  it('fetches task detail with only the id', async () => {
+    hostAction.mockResolvedValue(mediaTaskDetail)
+    const data = await fetchMediaTaskDetail('task-image-1')
+    expect(hostAction).toHaveBeenCalledWith('media.get', { id: 'task-image-1' })
+    expect(data).toEqual(mediaTaskDetail)
+  })
+
+  it('falls back when an old detail envelope lacks request and prompt', async () => {
+    const { request: _request, prompt: _prompt, ...legacyDetail } = mediaTaskDetail
+    hostAction.mockResolvedValue(legacyDetail)
+    const data = await fetchMediaTaskDetail('task-image-1')
+    expect(data.request).toEqual({})
+    expect(data.prompt).toBeNull()
+  })
+
+  it('keeps the stable Host error code and controlled detail for media calls', async () => {
+    const actionError = new Error('tool rejected')
+    actionError.name = 'HostActionError'
+    Object.defineProperty(actionError, 'code', { value: 'MEDIA_TASK_NOT_FOUND' })
+    Object.defineProperty(actionError, 'detail', { value: undefined })
+    hostAction.mockRejectedValue(actionError)
+    await expect(fetchMediaTaskDetail('missing')).rejects.toMatchObject({ name: 'HostActionError', code: 'MEDIA_TASK_NOT_FOUND' })
+    expect(failureOf(actionError)).toEqual({ code: 'MEDIA_TASK_NOT_FOUND', detail: undefined })
   })
 })

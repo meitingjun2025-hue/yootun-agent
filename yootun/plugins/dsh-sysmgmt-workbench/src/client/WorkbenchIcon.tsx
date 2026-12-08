@@ -47,3 +47,30 @@ export function EyeOffIcon(): ReactNode {
     </svg>
   )
 }
+
+/**
+ * A 16px linear image icon for media output type placeholders.
+ * @returns decorative image icon.
+ */
+export function MediaImageIcon(): ReactNode {
+  return (
+    <svg width='16' height='16' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <rect x='2.25' y='3.25' width='11.5' height='9.5' rx='1.5' stroke='currentColor' strokeWidth='1.5' />
+      <circle cx='6' cy='7' r='1.25' stroke='currentColor' strokeWidth='1.2' />
+      <path d='m4 11.5 2.8-2.6 2.2 1.8 2.1-2.2 2.7 3' stroke='currentColor' strokeWidth='1.3' strokeLinecap='round' strokeLinejoin='round' />
+    </svg>
+  )
+}
+
+/**
+ * A 16px linear video icon for media output type placeholders.
+ * @returns decorative video icon.
+ */
+export function MediaVideoIcon(): ReactNode {
+  return (
+    <svg width='16' height='16' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <rect x='2.25' y='4.25' width='8.5' height='7.5' rx='1.5' stroke='currentColor' strokeWidth='1.5' />
+      <path d='m10.75 7.35 3-2v5.3l-3-2Z' stroke='currentColor' strokeWidth='1.4' strokeLinejoin='round' />
+    </svg>
+  )
+}

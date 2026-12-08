@@ -300,6 +300,130 @@
   gap: 10px 16px;
 }
 
+/* 媒体任务 KPI 三档：880–1119 三列，640–879 两列，其余沿用上 / 下默认档。 */
+@container yootun-kit-page (max-width: 1119px) {
+  .mediaKpiGrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container yootun-kit-page (max-width: 879px) {
+  .mediaKpiGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ---- 媒体任务：六指标、状态分层与只读详情弹窗 ---- */
+
+.mediaKpiGrid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+.statusCell {
+  display: grid;
+  gap: 2px;
+  justify-items: start;
+}
+
+.statusGroup {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+  white-space: nowrap;
+}
+
+.detailDialog.detailDialog {
+  width: min(720px, 100%);
+  max-height: min(88vh, 860px);
+}
+
+.detailScroll {
+  display: grid;
+  gap: 16px;
+  max-height: min(64vh, 640px);
+  overflow-y: auto;
+  padding-right: 4px;
+  min-width: 0;
+}
+
+.detailScroll::-webkit-scrollbar {
+  width: 8px;
+}
+
+.detailScroll::-webkit-scrollbar-thumb {
+  background: var(--dsw-alias-border-l3);
+  border-radius: 4px;
+}
+
+.detailSection {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.detailGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+  min-width: 0;
+}
+
+.detailLabel {
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.detailValue {
+  font-size: 13px;
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+
+.promptBlock {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--dsw-radius-r8, 8px);
+  background: var(--dsw-alias-bg-module-platform);
+  font-size: 12px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.jsonBlock {
+  max-height: 280px;
+  overflow: auto;
+  border-radius: var(--dsw-radius-r8, 8px);
+  border: 1px solid var(--dsw-alias-border-l1);
+  padding: 8px;
+}
+
+.outputCard {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--dsw-radius-r8, 8px);
+  border: 1px solid var(--dsw-alias-border-l1);
+}
+
+.outputMeta {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.outputLink {
+  font-size: 12px;
+  color: var(--dsw-alias-brand-text);
+  text-underline-offset: 2px;
+}
+
 /* 容器断点（容器名与 kit 页面壳共享）：639px KPI 三列转两列、表单字段单列。 */
 @container yootun-kit-page (max-width: 639px) {
   .kpiGrid {
@@ -307,6 +431,14 @@
   }
 
   .formBody {
+    grid-template-columns: 1fr;
+  }
+
+  .mediaKpiGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .detailGrid {
     grid-template-columns: 1fr;
   }
 }
