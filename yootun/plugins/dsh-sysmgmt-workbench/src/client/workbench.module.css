@@ -107,6 +107,16 @@
   color: var(--dsw-alias-label-secondary);
 }
 
+/* 长标识（安装 ID / 接入点）：单行省略，全文只在 title；窄列优先让出宽度，
+   让机器人绑定表在默认宽度内放下全部列。 */
+.ellipsisCell {
+  display: block;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 行内动作列（编辑 / 删除）右对齐窄列。 */
 .rowActionCol {
   text-align: right;

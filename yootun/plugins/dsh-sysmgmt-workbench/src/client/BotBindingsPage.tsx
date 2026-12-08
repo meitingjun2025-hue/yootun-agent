@@ -20,11 +20,12 @@ export interface BotBindingsPageProps {
   onReload: () => void
 }
 
-/** 可空文本单元格：null → quiet 占位；有值 → 等宽次要文本，`title` 为全文。 */
+/** 可空文本单元格：null → quiet 占位；有值 → 等宽次要文本；`title` 为全文时单行省略，全文只在 title。 */
 function MonoCell(props: { value: string | null; title?: boolean }): ReactNode {
   const { value, title } = props
   if (value === null) return <span className={css.quiet}>—</span>
-  return <span className={css.monoSecondary} {...(title ? { title: value } : {})}>{value}</span>
+  const className = title ? `${css.monoSecondary} ${css.ellipsisCell}` : css.monoSecondary
+  return <span className={className} {...(title ? { title: value } : {})}>{value}</span>
 }
 
 /** 机器人绑定表格行。 */
@@ -38,9 +39,13 @@ function BotBindingTableRow(props: { row: BotBindingRow; t: Translate }): ReactN
           ? <Tag tone='neutral'>{botPlatformLabel(t, platform)}</Tag>
           : <MonoCell value={platform} />}
       </td>
-      <td className={css.nowrapCell}>{row.botLabel ?? '—'}</td>
+      <td>
+        <div>
+          <span className={css.employeeName}>{row.botLabel ?? '—'}</span>
+          <MonoCell value={row.installId} title />
+        </div>
+      </td>
       <td><MonoCell value={row.appId} /></td>
-      <td><MonoCell value={row.installId} title /></td>
       <td><MonoCell value={row.endpoint} title /></td>
       <td className={css.nowrapCell}>{row.boundAt ?? '—'}</td>
       <td className={css.nowrapCell}>{row.lastReportedAt ?? '—'}</td>
@@ -88,7 +93,6 @@ export function BotBindingsPage(props: BotBindingsPageProps): ReactNode {
                 <th scope='col'>{t('col.platform')}</th>
                 <th scope='col'>{t('col.botLabel')}</th>
                 <th scope='col'>{t('col.appId')}</th>
-                <th scope='col'>{t('col.installId')}</th>
                 <th scope='col'>{t('col.endpoint')}</th>
                 <th scope='col'>{t('col.boundAt')}</th>
                 <th scope='col'>{t('col.lastReportedAt')}</th>

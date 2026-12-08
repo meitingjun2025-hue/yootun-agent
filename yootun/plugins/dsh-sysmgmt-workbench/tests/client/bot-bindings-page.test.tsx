@@ -1,5 +1,5 @@
 /**
- * 机器人绑定页测试：只读八列、平台标签、空值占位、搜索、空态与失败重试。
+ * 机器人绑定页测试：只读七列、平台标签、空值占位、搜索、空态与失败重试。
  * 运行：`pnpm --filter @yootun/dsh-sysmgmt-workbench test`（vitest 段）。
  */
 // @vitest-environment jsdom
@@ -34,11 +34,11 @@ function renderLoaded(actions: WorkbenchUiAction[] = [{ type: 'bots.loaded', row
 }
 
 describe('BotBindingsPage', () => {
-  it('renders the frozen eight columns and projected row values', async () => {
+  it('renders the frozen seven columns and projected row values', async () => {
     renderLoaded()
     expect(await screen.findByRole('columnheader', { name: 'Platform' })).not.toBeNull()
     expect(screen.getAllByRole('columnheader').map(header => header.textContent)).toEqual([
-      'Platform', 'Bot', 'App ID', 'Install id', 'Endpoint', 'Bound at', 'Last reported', 'Status',
+      'Platform', 'Bot', 'App ID', 'Endpoint', 'Bound at', 'Last reported', 'Status',
     ])
     expect(screen.getByText('Lark')).not.toBeNull()
     expect(screen.getByText('WeCom')).not.toBeNull()
