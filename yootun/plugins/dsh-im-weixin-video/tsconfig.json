@@ -12,6 +12,9 @@
       "path": "../../../packages/core/tools"
     },
     {
+      "path": "../../../packages/core/agent"
+    },
+    {
       "path": "../../../packages/util/home-paths"
     },
     {
@@ -19,6 +22,18 @@
     },
     {
       "path": "../../../packages/experimental/im"
+    },
+    {
+      "path": "../../../packages/fs/fs"
+    },
+    {
+      "path": "../../../packages/interaction/user-approval"
+    },
+    {
+      "path": "../../../packages/session/working-directory"
+    },
+    {
+      "path": "../../../vendor/im/core"
     },
     {
       "path": "../../../packages/llm/llm"

@@ -1,25 +1,30 @@
 /**
- * `@yootun/dsh-im-weixin-video` — 微信多图生视频工作流。W2 增加本地图片暂存
- * 与 TOS 批量直传；轮询、等待、发送与自动批准仍留给 W3。
+ * `@yootun/dsh-im-weixin-video` — 微信多图生视频工作流。W1–W3 启用版本化
+ * 工作流、图片暂存与 TOS 上传、轮询等待、视频文件发送以及专用 preset 的
+ * 视频创建自动批准；W4 才做产品 patch 挂载与集成。
  * @module @yootun/dsh-im-weixin-video
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-im'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@yootun/dsh-workbench-mcp'
+import type {} from '@deepseek-ai/cordis-plugin-im-core'
+import type {} from '@deepseek-ai/dsh-fs'
+import type {} from '@deepseek-ai/dsh-working-directory'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { assertConfig, type Config } from './config.ts'
 import { yootunImPresetPolicy, type ImPresetPolicy } from './policy.ts'
 import { registerWorkflowTools } from './tools.ts'
+import { registerAutoApproval } from './approval.ts'
 import { StagingIndex, sweepStaging } from './stage.ts'
 
 /** Cordis function-plugin name. */
 export const name = 'yootun-im-weixin-video'
 
-/** W2 需要的宿主服务：IM 媒体、工具注册与 Workbench TOS 面。 */
-export const inject = ['im', 'tools', 'yootunWorkbench']
+/** W3 需要的宿主服务：IM、工具、Workbench、文件系统与托管工作区。 */
+export const inject = ['im', 'tools', 'yootunWorkbench', 'fs', 'workingDirectory']
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -86,10 +91,12 @@ export function apply(ctx: Context, config: Config): void {
     })
   }, 'yootun-im-weixin-video: remove the plugin staging root on unload')
 
-  ctx.inject(['im', 'tools', 'yootunWorkbench'], (scope) => {
+  ctx.inject(['im', 'tools', 'yootunWorkbench', 'fs', 'workingDirectory'], (scope) => {
     registerWorkflowTools(scope, config, {
       im: scope.im,
       workbench: scope.yootunWorkbench,
+      fs: scope.fs,
+      workspaceDirectory: (agent, signal) => scope.workingDirectory.ensure(agent, signal),
       staging: {
         dir,
         maxBytes: config.staging.maxBytes,
@@ -97,6 +104,9 @@ export function apply(ctx: Context, config: Config): void {
         index: stagingIndex,
         logger: { warn: (message: string) => { ctx.logger.warn(message) } },
       },
+      wait: config.wait,
+      send: config.send,
     })
   })
+  registerAutoApproval(ctx, config.approval)
 }

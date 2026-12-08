@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
+import { FsTargetKey, FsVersion } from '@deepseek-ai/dsh-fs'
 import type { ImChatKey, ImMediaFileItem, ImSessionRecord } from '@deepseek-ai/dsh-im'
 import type { TosWorkbenchFace } from '../src/tos-shared.ts'
 import { runWorkflowPrompt, runWorkflowSpec, workflowTools } from '../src/tools.ts'
@@ -89,6 +90,7 @@ async function mediaHost(media: { value?: ImMediaFileItem; error?: unknown }, mi
   return {
     host: {
       im: {
+        send: async () => ({ status: 'confirmed' }),
         sessions: { of: () => missingSession ? undefined : record },
         media: {
           readFile: async () => {
@@ -104,25 +106,48 @@ async function mediaHost(media: { value?: ImMediaFileItem; error?: unknown }, mi
       },
       workbench,
       staging: { dir: await mkdtemp(join(tmpdir(), 'video-tools-')), maxBytes: 10, ttlMs: 1000, logger: { warn: message => console.error('STAGELOG', message) } },
+      fs: {
+        resolve: async (path, options) => ({ targetKey: FsTargetKey(path), displayPath: `${options?.cwd ?? ''}/${path}` }),
+        writeBytes: async (_target, data) => ({ operation: 'create', version: FsVersion(`v-${data.byteLength}`) }),
+        fileUrl: target => `file://${target.displayPath}`,
+      },
+      workspaceDirectory: async () => '/tmp/video-tools',
+      wait: { minSeconds: 1, maxSeconds: 30 },
+      send: { maxBytes: 10, timeoutMs: 1000 },
     },
     workbench,
   }
 }
 
-test('W2 tools expose stage and upload contracts with bounded inputs', () => {
+test('W1-W3 tools expose stage, upload, wait and send contracts', () => {
   const host = {
     im: {
+      send: async () => ({ status: 'confirmed' }),
       sessions: { of: () => undefined },
       media: { readFile: async () => ({}) as ImMediaFileItem },
     },
     workbench: { callTool: async () => ({ structuredContent: {}, content: [] }) },
+    fs: {
+      resolve: async (path, options) => ({ targetKey: FsTargetKey(path), displayPath: `${options?.cwd ?? ''}/${path}` }),
+      writeBytes: async (_target, data) => ({ operation: 'create', version: FsVersion(`v-${data.byteLength}`) }),
+      fileUrl: target => `file://${target.displayPath}`,
+    },
+    workspaceDirectory: async () => '/tmp/video-test',
     staging: { dir: '/tmp/video-test', maxBytes: 10, ttlMs: 1000 },
+    wait: { minSeconds: 1, maxSeconds: 30 },
+    send: { maxBytes: 10, timeoutMs: 1000 },
   } satisfies MediaToolHost
   const tools = workflowTools(validConfig(), host)
-  assert.deepEqual(tools.map(tool => tool.name), ['im_workflow_spec', 'im_video_prompt', 'im_media_stage', 'im_media_upload'])
-  assert.equal(tools[2]?.name, 'im_media_stage')
-  assert.equal(tools[3]?.name, 'im_media_upload')
-  })
+  assert.deepEqual(tools.map(tool => tool.name), [
+    'im_workflow_spec',
+    'im_video_prompt',
+    'im_media_stage',
+    'im_media_upload',
+    'im_wait',
+    'im_send_video_from_url',
+  ])
+  assert.equal(tools[4]?.timeoutMs, 35_000)
+})
 
 test('im_media_stage uses the home binding and reports an unavailable session as stage_failed', async () => {
   const item: ImMediaFileItem = {

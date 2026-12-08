@@ -882,7 +882,7 @@ V4 的实现方案相应收紧为：`im_send_video_from_url` 先执行插件层 
 | 文档（本单） | 2026-12-08 | `main` | 实施单 + 验收文档 + 索引 |
 | tools 合入 `yootun` | — | — | 无增量 |
 | docker-helm 部署测试环境 | — | — | 无增量 |
-| yootun-agent 开发 | 2026-12-08（W1–W2） | `feat/weixin-video-workflow` | W1 完成并通过验收：新包骨架、Config 版本结构、`im_workflow_spec` / `im_video_prompt`、`yootunImPresetPolicy` 策略服务、`dsh-im-bots` `ruleOf` 可选消费与 `mergeRestriction`、`dsh-workbench-mcp` caller `im-weixin-video`。W2 完成并通过验收：`im_media_stage`（本地暂存、0600/0700、原子写、TTL、幂等与并发合并、sweep）、`im_media_upload`（只收 stagedIds、复用 `dsh-media-upload` 授权校验与 content-block 回退解析、预签名 PUT 重试分类、整批失败）；新包单测 37/37；W3 进行中 |
+| yootun-agent 开发 | 2026-12-08（W1–W3） | `feat/weixin-video-workflow` | W1 完成并通过验收：新包骨架、Config 版本结构、`im_workflow_spec` / `im_video_prompt`、`yootunImPresetPolicy` 策略服务、`dsh-im-bots` `ruleOf` 可选消费与 `mergeRestriction`、`dsh-workbench-mcp` caller `im-weixin-video`。W2 完成并通过验收：`im_media_stage`（本地暂存、0600/0700、原子写、TTL、幂等与并发合并、sweep）、`im_media_upload`（只收 stagedIds、复用 `dsh-media-upload` 授权校验与 content-block 回退解析、预签名 PUT 重试分类、整批失败）。W3 完成并通过验收：`im_wait`（可取消、unref、1–30 秒边界）、`im_send_video_from_url`（流式计数超限早停、video MIME 校验、Unicode 展示名清洗、写工作区 `.dsh/im`、下载+发送总预算）、`approval/request` 自动批准（preset + toolName 双命中才 `allowed-once`，其余 `next()`）；新包单测 50/50；W4 进行中 |
 | yootun-agent 合入 `main` | 待回填 | `main` | 验收通过后 |
 | 发版 | 待回填 | — | 负责人安排 |
 

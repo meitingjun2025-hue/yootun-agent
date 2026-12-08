@@ -5,7 +5,9 @@
  */
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { Context } from '@deepseek-ai/cordis'
-import type { ImChatKey, ImMediaFileItem, ImSessionRecord } from '@deepseek-ai/dsh-im'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { FileSystem } from '@deepseek-ai/dsh-fs'
+import type { ImApi, ImChatKey, ImMediaFileItem, ImSessionRecord } from '@deepseek-ai/dsh-im'
 import type { Config } from './config.ts'
 import { MediaWorkflowError, messageOf, type MediaWorkflowErrorCode } from './errors.ts'
 import type { ResolvedWorkflow } from './workflow.ts'
@@ -13,11 +15,13 @@ import { resolveWorkflow } from './workflow.ts'
 import { stageMedia, type StagingLimits } from './stage.ts'
 import { uploadStaged } from './upload.ts'
 import type { TosWorkbenchFace } from './tos-shared.ts'
+import { sendVideoFromUrl, type SendVideoLimits } from './send-video.ts'
+import { waitSeconds, type WaitLimits } from './wait.ts'
 
 /** W1/W2 工具当前可能返回的错误码。 */
 type WorkflowToolErrorCode = Extract<
   MediaWorkflowErrorCode,
-  'workflow_not_configured' | 'workflow_invalid' | 'prompt_empty' | 'media_not_found' | 'media_expired' | 'media_too_large' | 'media_unsupported' | 'stage_failed' | 'staged_not_found' | 'staged_expired' | 'upload_failed' | 'uploader_not_configured'
+  'workflow_not_configured' | 'workflow_invalid' | 'prompt_empty' | 'media_not_found' | 'media_expired' | 'media_too_large' | 'media_unsupported' | 'stage_failed' | 'staged_not_found' | 'staged_expired' | 'upload_failed' | 'uploader_not_configured' | 'wait_invalid' | 'wait_aborted' | 'video_too_large' | 'download_failed' | 'send_refused'
 >
 
 /** 按工具子面收窄的稳定错误投影。 */
@@ -33,6 +37,12 @@ type ReadOnlyToolError = WorkflowToolError<Extract<WorkflowToolErrorCode, 'workf
 
 /** W2 暂存与上传工具允许的错误码。 */
 type MediaToolError = WorkflowToolError<Extract<WorkflowToolErrorCode, 'workflow_invalid' | 'media_not_found' | 'media_expired' | 'media_too_large' | 'media_unsupported' | 'stage_failed' | 'staged_not_found' | 'staged_expired' | 'upload_failed' | 'uploader_not_configured'>>
+
+/** W3 等待工具允许的错误码。 */
+type WaitToolError = WorkflowToolError<Extract<WorkflowToolErrorCode, 'wait_invalid' | 'wait_aborted'>>
+
+/** W3 发送工具允许的错误码。 */
+type SendVideoToolError = WorkflowToolError<Extract<WorkflowToolErrorCode, 'video_too_large' | 'download_failed' | 'upload_failed' | 'send_refused'>>
 
 /** `im_workflow_spec` 的成功输出。 */
 export interface WorkflowSpecSuccess {
@@ -83,23 +93,48 @@ export interface MediaUploadSuccess {
   items: { stagedId: string; url: string; size: number; contentType: string }[]
 }
 
+/** `im_wait` 的成功输出。 */
+export interface WaitSuccess {
+  /** 成功标记。 */
+  ok: true
+  /** 实际等待毫秒数。 */
+  waitedMs: number
+}
+
+/** `im_send_video_from_url` 的成功输出。 */
+export interface SendVideoSuccess {
+  /** 成功标记。 */
+  ok: true
+  /** IM 发送回执状态。 */
+  status: 'confirmed'
+}
+
 /** 工具宿主的 IM、Workbench 与暂存运行面。 */
 export interface MediaToolHost {
   /** IM 会话与媒体读取面。 */
   readonly im: {
+    readonly send: ImApi['send']
     readonly sessions: { of(sessionId: string): ImSessionRecord | undefined }
     readonly media: { readFile(chat: ImChatKey, id: string, signal?: AbortSignal): Promise<ImMediaFileItem> }
   }
   /** Workbench TOS 上传面。 */
   readonly workbench: TosWorkbenchFace
+  /** 托管会话文件系统。 */
+  readonly fs: Pick<FileSystem, 'resolve' | 'writeBytes' | 'fileUrl'>
+  /** 托管会话工作区根目录。 */
+  workspaceDirectory(agent: Agent, signal?: AbortSignal): Promise<string>
   /** 已解析暂存配置。 */
   readonly staging: Omit<StagingLimits, 'sessionId'>
+  /** 已解析等待配置。 */
+  readonly wait: WaitLimits
+  /** 已解析视频发送配置。 */
+  readonly send: SendVideoLimits
 }
 
 /** 工具执行里暂存所需的执行标识子集；完整 ToolRunContext 结构兼容。 */
-export interface MediaExecutionContext {
+export interface MediaExecutionContext<AgentType = { readonly session: { readonly id: string } }> {
   /** 托管 Agent；缺席时无法定位主绑定。 */
-  readonly agent?: { readonly session: { readonly id: string } }
+  readonly agent?: AgentType
   /** 当前调用取消信号。 */
   readonly signal: AbortSignal
 }
@@ -272,6 +307,80 @@ const mediaUploadOutput = {
   ],
 } as const
 
+/** W3 等待工具的输出 schema；错误码仅限等待契约。 */
+const waitOutput = {
+  oneOf: [
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        ok: { type: 'boolean', const: true, required: true },
+        waitedMs: { type: 'integer', required: true },
+      },
+    },
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        ok: { type: 'boolean', const: false, required: true },
+        error: {
+          type: 'object',
+          additionalProperties: false,
+          required: true,
+          properties: {
+            code: {
+              oneOf: [
+                { type: 'string', const: 'wait_invalid' },
+                { type: 'string', const: 'wait_aborted' },
+              ],
+              required: true,
+            },
+            message: { type: 'string', required: true },
+          },
+        },
+      },
+    },
+  ],
+} as const
+
+/** W3 发送工具的输出 schema；错误码仅限下载与发送契约。 */
+const sendVideoOutput = {
+  oneOf: [
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        ok: { type: 'boolean', const: true, required: true },
+        status: { type: 'string', const: 'confirmed', required: true },
+      },
+    },
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        ok: { type: 'boolean', const: false, required: true },
+        error: {
+          type: 'object',
+          additionalProperties: false,
+          required: true,
+          properties: {
+            code: {
+              oneOf: [
+                { type: 'string', const: 'video_too_large' },
+                { type: 'string', const: 'download_failed' },
+                { type: 'string', const: 'upload_failed' },
+                { type: 'string', const: 'send_refused' },
+              ],
+              required: true,
+            },
+            message: { type: 'string', required: true },
+          },
+        },
+      },
+    },
+  ],
+} as const
+
 /**
  * 判断无入参工具是否真的没有收到额外字段。
  * @param args - 工具入参对象。
@@ -329,13 +438,44 @@ function readFailureOf(error: unknown): ReadOnlyToolError {
  * @returns 主绑定聊天键。
  * @throws {MediaWorkflowError} `stage_failed`。
  */
-function homeChatOf(host: MediaToolHost, exec: MediaExecutionContext): ImChatKey {
-  if (exec.agent === undefined) throw new MediaWorkflowError('stage_failed')
+function homeChatOf(host: MediaToolHost, exec: MediaExecutionContext, unavailableCode: MediaWorkflowErrorCode = 'stage_failed'): ImChatKey {
+  if (exec.agent === undefined) throw new MediaWorkflowError(unavailableCode)
   const record = host.im.sessions.of(exec.agent.session.id)
-  if (record === undefined) throw new MediaWorkflowError('stage_failed')
+  if (record === undefined) throw new MediaWorkflowError(unavailableCode)
   const home = record.bindings.find(binding => binding.home === true) ?? record.bindings[0]
-  if (home === undefined) throw new MediaWorkflowError('stage_failed')
+  if (home === undefined) throw new MediaWorkflowError(unavailableCode)
   return home.chat
+}
+
+/**
+ * 将等待失败收敛为等待工具稳定错误；未知异常使用 `wait_invalid`。
+ * @param error - 等待或输入异常。
+ * @returns `{ ok: false }` 稳定输出。
+ */
+function waitFailureOf(error: unknown): WaitToolError {
+  if (error instanceof MediaWorkflowError && (error.code === 'wait_invalid' || error.code === 'wait_aborted')) {
+    return { ok: false, error: { code: error.code, message: messageOf(error.code) } }
+  }
+  // 额外字段和内部异常都进入等待输入契约，不把 workflow_invalid 混入 wait schema。
+  return { ok: false, error: { code: 'wait_invalid', message: messageOf('wait_invalid') } }
+}
+
+/**
+ * 将发送失败收敛为发送工具稳定错误；未知异常使用 `download_failed`。
+ * @param error - 下载或发送异常。
+ * @returns `{ ok: false }` 稳定输出。
+ */
+function sendFailureOf(error: unknown): SendVideoToolError {
+  if (error instanceof MediaWorkflowError && (
+    error.code === 'video_too_large'
+    || error.code === 'download_failed'
+    || error.code === 'upload_failed'
+    || error.code === 'send_refused'
+  )) {
+    return { ok: false, error: { code: error.code, message: messageOf(error.code) } }
+  }
+  // 执行环境、URL 或额外字段失败都发生在建立下载之前，因此归入 download_failed。
+  return { ok: false, error: { code: 'download_failed', message: messageOf('download_failed') } }
 }
 
 /**
@@ -392,6 +532,56 @@ export async function runMediaUpload(
     return { ok: true, items: batch.items }
   } catch (error: unknown) {
     return failureOf(error)
+  }
+}
+
+/**
+ * 等待一个轮询间隔。
+ * @param host - 工具宿主面。
+ * @param args - registry 校验后的入参。
+ * @param exec - 工具执行上下文。
+ * @returns 成功结果或稳定错误。
+ */
+export async function runWait(
+  host: MediaToolHost,
+  args: { seconds?: unknown },
+  exec: MediaExecutionContext,
+): Promise<WaitSuccess | WaitToolError> {
+  try {
+    // 额外字段属于模型输入错误，直接进入 wait 自身契约的 wait_invalid。
+    if (Object.keys(args).some(key => key !== 'seconds')) throw new MediaWorkflowError('wait_invalid')
+    const seconds = args.seconds
+    if (typeof seconds !== 'number') throw new MediaWorkflowError('wait_invalid')
+    const waited = await waitSeconds(seconds, exec.signal, host.wait)
+    return { ok: true, waitedMs: waited.waitedMs }
+  } catch (error: unknown) {
+    return waitFailureOf(error)
+  }
+}
+
+/**
+ * 下载并发送一个视频文件。
+ * @param host - 工具宿主面。
+ * @param args - registry 校验后的入参。
+ * @param exec - 工具执行上下文。
+ * @returns 成功结果或稳定错误。
+ */
+export async function runSendVideo(
+  host: MediaToolHost,
+  args: { url?: unknown; name?: unknown },
+  exec: MediaExecutionContext<Agent>,
+): Promise<SendVideoSuccess | SendVideoToolError> {
+  try {
+    // 额外字段或非法 URL 都在建立下载前失败，因此统一进入 download_failed。
+    if (Object.keys(args).some(key => key !== 'url' && key !== 'name')) throw new MediaWorkflowError('download_failed')
+    if (typeof args.url !== 'string' || args.url.trim() === '') throw new MediaWorkflowError('download_failed')
+    if (args.name !== undefined && typeof args.name !== 'string') throw new MediaWorkflowError('download_failed')
+    if (exec.agent === undefined) throw new MediaWorkflowError('download_failed')
+    const chat = homeChatOf(host, exec, 'download_failed')
+    const result = await sendVideoFromUrl(host, chat, args.url, args.name, exec.agent, exec.signal, host.send)
+    return { ok: true, status: result.status }
+  } catch (error: unknown) {
+    return sendFailureOf(error)
   }
 }
 
@@ -472,11 +662,30 @@ export function workflowTools(config: Config, host?: MediaToolHost): ToolDefinit
       isConcurrencySafe: () => true,
       execute: (args, exec) => runMediaUpload(host, args, exec),
     }),
+    defineTool({
+      name: 'im_wait',
+      description: 'Wait for the configured polling interval between video task status reads.',
+      parameters: { seconds: { type: 'integer', required: true, description: 'Wait seconds within the operator-configured bounds.' } },
+      output: { schema: waitOutput, render },
+      isConcurrencySafe: () => true,
+      timeoutMs: (host.wait.maxSeconds + 5) * 1000,
+      execute: (args, exec) => runWait(host, args, exec),
+    }),
+    defineTool({
+      name: 'im_send_video_from_url',
+      description: 'Download one generated video within the configured size budget and publish it as a file card.',
+      parameters: {
+        url: { type: 'string', required: true, description: 'Public video URL returned by the completed media task.' },
+        name: { type: 'string', description: 'Optional display filename; the server sanitizes it and never uses it as a path.' },
+      },
+      output: { schema: sendVideoOutput, render },
+      execute: (args, exec) => runSendVideo(host, args, exec),
+    }),
   ]
 }
 
 /**
- * 在持有 `tools` 服务的插件 scope 上注册 W1 工具。
+ * 在持有工具依赖服务的插件 scope 上注册 W1–W3 工具。
  * @param ctx - 已注入 tools 的插件 scope。
  * @param config - 已校验的工作流配置。
  * @returns nothing；注册效果随 scope 卸载。
