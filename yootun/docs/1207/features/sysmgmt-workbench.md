@@ -3392,9 +3392,9 @@ demo 的样式来源是仓库 CSS 源文件的原样内联：`packages/client/ui
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文） | 2026-12-07 | `main` | 已确认并提交（W0 完成） |
-| tools 合入 `yootun` | 2026-12-08（本地） | `feat/hr-admin` → `yootun` | 分支基于 `yootun` @ 2026-12-07；W1–W4、W10 已验收提交；`yootun` 拉取到 IM 绑定登记表提交后合并：17 个冲突两侧保留、HR 域管理改号 §4.10、alembic 合并修订 0101、计数 194 / 148（§12.4 合入验收记录）；本机真实链路 e2e 在合入后的代码上通过（§12.4）；`yootun` 已 fast-forward 到开发分支，**未推送**，等维护者通知 |
+| tools 合入 `yootun` | 2026-12-08 | `feat/hr-admin` → `yootun` | 分支基于 `yootun` @ 2026-12-07；W1–W4、W10 已验收提交；`yootun` 拉取到 IM 绑定登记表提交后合并：17 个冲突两侧保留、HR 域管理改号 §4.10、alembic 合并修订 0101、计数 194 / 148（§12.4 合入验收记录）；本机真实链路 e2e 在合入后的代码上通过（§12.4）；`yootun` 已 fast-forward 到开发分支并**推送到 `origin/yootun`**（2026-12-08）；本地开发分支已删除 |
 | docker-helm 部署测试环境 | | — | 无改动；随 tools 常规部署 |
-| yootun-agent 合入 `main` | 2026-12-08（本地） | `feat/sysmgmt-workbench` → `main` | 分支从 `main` 切出；W5–W8 已验收提交；`main` 拉取到 6 个 IM 提交后合并：`dsh-workbench-mcp` 两处 caller 冲突两侧保留（§12.4 合入验收记录）；不同角色可见工作台的本机 e2e 截图在合入后的代码上通过（§12.4）；`main` 已 fast-forward 到开发分支，**未推送**，等维护者通知 |
+| yootun-agent 合入 `main` | 2026-12-08 | `feat/sysmgmt-workbench` → `main` | 分支从 `main` 切出；W5–W8 已验收提交；`main` 拉取到 6 个 IM 提交后合并：`dsh-workbench-mcp` 两处 caller 冲突两侧保留（§12.4 合入验收记录）；不同角色可见工作台的本机 e2e 截图在合入后的代码上通过（§12.4）；`main` 已 fast-forward 到开发分支并**推送到 `origin/main`**（2026-12-08，pre-push 钩子 typecheck 通过）；本地开发分支已删除 |
 | 发版 | | | |
 
 ## 17. 实施记录（每阶段验收通过后回填；分支栏写特性分支，提交主题用中文 Conventional Commits）
@@ -3416,3 +3416,4 @@ demo 的样式来源是仓库 CSS 源文件的原样内联：`packages/client/ui
 | 合入 · yootun-agent | 2026-12-08 | `feat/sysmgmt-workbench` → `main` | `chore(yootun): 合并 main 最新提交到 feat/sysmgmt-workbench` | 拉取 `origin/main` 6 个 IM 提交后合并；冲突 2 个文件（`WorkbenchCaller` / `CALLER_DOMAINS` 两侧 caller 都保留，`im-bots` 在前）；5 包测试 + 类型门禁通过；`main` fast-forward；未推送 |
 | 合入 · tools | 2026-12-08 | `feat/hr-admin` → `yootun` | `chore(yootun): 合并 yootun 最新提交到 feat/hr-admin` | 拉取 `origin/yootun`（IM 绑定登记表）后合并；冲突 17 个文件两侧保留；HR 域管理让路改号 §4.10（§6.8 合入实施修订）；alembic 双 head 加合并修订 0101（§4.3 执行记录）；自动合并文件中漏改的 3 处硬编码计数在首轮全仓测试中暴露并补修（§12.4 合入验收记录）；`yootun` fast-forward；未推送 |
 | Phase 2 本机 e2e | 2026-12-08 | 两仓合入后的 `main` / `yootun` | （无代码改动；证据在 `.ui-review/sysmgmt-phase2-e2e/`） | 隔离 Web + 临时库 tools + 网关身份代理 + 真实激活；5 个可见性场景截图与 `access_my_workbenches` 返回逐一吻合，服务端 `SYSMGMT_FORBIDDEN` 三态探针符合预期；Playwright 脚本由子智能体编写；作废一轮（默认 web profile 未挂 yootun bundle）；Key 零泄漏；环境已清理（§12.4） |
+| 推送 | 2026-12-08 | `main` → `origin/main`；`yootun` → `origin/yootun` | （推送 13 + 5 个提交，fast-forward） | 需求方确认后推送；推送前重新 fetch 核对远程无新提交、本地主干完整包含远程与开发分支、工作区干净、`.ui-review` 未被跟踪；yootun-agent pre-push 钩子 typecheck 通过；随后删除本地 `feat/sysmgmt-workbench` 与 `feat/hr-admin`（远程从未有过开发分支）；CI 验证由需求方执行（见 §16 备注） |
