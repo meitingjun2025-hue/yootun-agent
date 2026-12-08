@@ -130,6 +130,33 @@ export function principalOf(record: Pick<BotRecord, 'id' | 'appId' | 'botId'>): 
 }
 
 /**
+ * Merge two inherited-tool restrictions: allow lists intersect, deny lists join,
+ * and absent inputs are preserved. This is the pure policy merge used by a
+ * rule provider; it never mutates a persisted composition.
+ * @param base - the restriction already carried by the composition.
+ * @param extra - the restriction added by an optional policy service.
+ * @returns the merged restriction, or undefined when neither side restricts.
+ */
+export function mergeRestriction(
+  base: RouterComposition['restrict'] | undefined,
+  extra: RouterComposition['restrict'] | undefined,
+): RouterComposition['restrict'] {
+  if (base === undefined && extra === undefined) return undefined
+  if (base === undefined) return extra
+  if (extra === undefined) return base
+  const allow = base.allow === undefined
+    ? extra.allow
+    : extra.allow === undefined
+      ? base.allow
+      : base.allow.filter(name => extra.allow?.includes(name) === true)
+  const deny = [...new Set([...(base.deny ?? []), ...(extra.deny ?? [])])]
+  return {
+    ...(allow === undefined ? {} : { allow }),
+    ...(deny.length === 0 ? {} : { deny }),
+  }
+}
+
+/**
  * Turn a bot principal into a deterministic directory name that is safe on
  * Linux, macOS and Windows. Reserved names are escaped after normalization and
  * truncation, and an input consisting only of separators or control characters

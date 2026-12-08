@@ -23640,6 +23640,31 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
+  yootun/plugins/dsh-im-weixin-video:
+    dependencies:
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+      '@yootun/dsh-im-kit':
+        specifier: workspace:*
+        version: link:../../packages/dsh-im-kit
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-im':
+        specifier: workspace:*
+        version: link:../../../packages/experimental/im
+      '@deepseek-ai/dsh-tools':
+        specifier: workspace:*
+        version: link:../../../packages/core/tools
+      tsdown:
+        specifier: ^0.22.2
+        version: 0.22.2(oxc-resolver@11.20.0)(publint@0.3.24)(tsx@4.23.13)(typescript@5.9.3)
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
   yootun/plugins/dsh-managed-mcp:
     dependencies:
       '@deepseek-ai/dsh-mcp-client':

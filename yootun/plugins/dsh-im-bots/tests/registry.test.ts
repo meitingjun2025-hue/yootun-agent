@@ -13,7 +13,7 @@ import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { IM_DISPLACED_ERROR_CODE } from '@yootun/dsh-im-kit'
 import { compositionOf, defaultComposition, secretRefOf } from '../src/registry.ts'
 import {
-  clearLatchedState, imHomeDir, latchState, mutateRegistry, parseRegistry, parseState, principalOf,
+  clearLatchedState, imHomeDir, latchState, mergeRestriction, mutateRegistry, parseRegistry, parseState, principalOf,
   readRegistry, readState, registryPath, statePath,
 } from '../src/registry.ts'
 import { projectBotState } from '../src/status.ts'
@@ -140,6 +140,17 @@ test('defaultComposition withdraws the denied tools and carries no restrict when
   const base = { agentPreset: 'standard', provider: 'yootun', model: 'm', cwd: '/w' }
   assert.deepEqual(defaultComposition({ ...base, denyTools: ['ask_user_question'] }), { ...base, restrict: { deny: ['ask_user_question'] } })
   assert.deepEqual(defaultComposition({ ...base, denyTools: [] }), base)
+})
+
+test('mergeRestriction intersects allow, joins deny and preserves absent inputs', () => {
+  const base = { allow: ['tool-a', 'tool-b'], deny: ['tool-c'] }
+  const extra = { allow: ['tool-b', 'tool-d'], deny: ['tool-e'] }
+  assert.equal(mergeRestriction(undefined, undefined), undefined)
+  assert.deepEqual(mergeRestriction(base, undefined), base)
+  assert.deepEqual(mergeRestriction(undefined, extra), extra)
+  assert.deepEqual(mergeRestriction(base, extra), { allow: ['tool-b'], deny: ['tool-c', 'tool-e'] })
+  assert.deepEqual(mergeRestriction({ deny: ['tool-a'] }, { allow: ['tool-b'] }), { allow: ['tool-b'], deny: ['tool-a'] })
+  assert.deepEqual(mergeRestriction({ allow: ['tool-a'] }, { allow: ['tool-b'] }), { allow: [] })
 })
 
 test('compositionOf follows the DSH default model only for records without a model override', () => {

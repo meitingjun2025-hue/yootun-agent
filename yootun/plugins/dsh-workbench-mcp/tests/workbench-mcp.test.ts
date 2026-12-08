@@ -88,7 +88,7 @@ async function assertRejects(run: () => Promise<unknown>, code: string, what: st
 }
 
 test('CALLER_DOMAINS 结构：caller 域值精确，viral 仅 douyin-workbench 可达，hr 仅 hr-workbench 可达', () => {
-  assert.deepEqual(Object.keys(CALLER_DOMAINS), ['wx-workbench', 'xhs-workbench', 'douyin-workbench', 'media-upload', 'hr-workbench', 'im-bots', 'sysmgmt-workbench', 'workbench-access'])
+  assert.deepEqual(Object.keys(CALLER_DOMAINS), ['wx-workbench', 'xhs-workbench', 'douyin-workbench', 'media-upload', 'hr-workbench', 'im-bots', 'sysmgmt-workbench', 'workbench-access', 'im-weixin-video'])
   assert.deepEqual(CALLER_DOMAINS['wx-workbench'], ['wx'])
   assert.deepEqual(CALLER_DOMAINS['xhs-workbench'], ['xhs'])
   assert.deepEqual(CALLER_DOMAINS['douyin-workbench'], ['douyin', 'viral'])
@@ -97,6 +97,7 @@ test('CALLER_DOMAINS 结构：caller 域值精确，viral 仅 douyin-workbench �
   assert.deepEqual(CALLER_DOMAINS['im-bots'], ['im'])
   assert.deepEqual(CALLER_DOMAINS['sysmgmt-workbench'], ['hr', 'im'])
   assert.deepEqual(CALLER_DOMAINS['workbench-access'], ['hr'])
+  assert.deepEqual(CALLER_DOMAINS['im-weixin-video'], ['tos'])
   // 每个 caller 的域都是合法域（经 domainOf 解析验证）。
   for (const domains of Object.values(CALLER_DOMAINS)) {
     for (const domain of domains) {
@@ -125,6 +126,23 @@ test('CALLER_DOMAINS 结构：caller 域值精确，viral 仅 douyin-workbench �
   for (const caller of ['wx-workbench', 'xhs-workbench', 'douyin-workbench', 'media-upload', 'hr-workbench'] as const) {
     assert.equal(isAllowedFor(caller, 'workbench_im_bot_bind'), false, `${caller} 不得触达 im`)
   }
+})
+
+test('im-weixin-video caller only reaches the tos domain', () => {
+  assert.equal(isAllowedFor('im-weixin-video', 'workbench_tos_upload_authorize'), true)
+  assert.equal(isAllowedFor('im-weixin-video', 'workbench_tos_object_get'), true)
+  for (const name of [
+    'workbench_wx_account_list',
+    'workbench_xhs_task_create',
+    'workbench_douyin_account_list',
+    'workbench_viral_rewrite_rules_list',
+    'workbench_hr_comptime_summary_list',
+    'workbench_im_bot_bind',
+  ]) {
+    assert.equal(isAllowedFor('im-weixin-video', name), false, `${name} is outside the tos domain`)
+  }
+  assert.equal(isAllowedFor('media-upload', 'workbench_tos_upload_authorize'), true, 'the existing tos caller is unchanged')
+  assert.equal(isAllowedFor('im-bots', 'workbench_tos_upload_authorize'), false, 'the existing im caller is unchanged')
 })
 
 test('domainOf 解析：全部域前缀与多段 rest 归属首段，非法名一律 undefined', () => {

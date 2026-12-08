@@ -12,7 +12,7 @@
 export type WorkbenchDomain = 'wx' | 'xhs' | 'douyin' | 'viral' | 'tos' | 'hr' | 'im'
 
 /** The in-process caller identities; each Host passes its own, never another's. */
-export type WorkbenchCaller = 'wx-workbench' | 'xhs-workbench' | 'douyin-workbench' | 'media-upload' | 'hr-workbench' | 'im-bots' | 'sysmgmt-workbench' | 'workbench-access'
+export type WorkbenchCaller = 'wx-workbench' | 'xhs-workbench' | 'douyin-workbench' | 'media-upload' | 'hr-workbench' | 'im-bots' | 'sysmgmt-workbench' | 'workbench-access' | 'im-weixin-video'
 
 /** All legal domains; mirrors the {@link WorkbenchDomain} union for name parsing. */
 const DOMAINS: readonly WorkbenchDomain[] = ['wx', 'xhs', 'douyin', 'viral', 'tos', 'hr', 'im']
@@ -30,6 +30,7 @@ export const CALLER_DOMAINS: Readonly<Record<WorkbenchCaller, readonly Workbench
   'im-bots': ['im'],
   'sysmgmt-workbench': ['hr', 'im'],
   'workbench-access': ['hr'],
+  'im-weixin-video': ['tos'],
 })
 
 /** Catalog 面 yootun_business_* 元工具永远不满足 Workbench 域门（测试对照用）。 */

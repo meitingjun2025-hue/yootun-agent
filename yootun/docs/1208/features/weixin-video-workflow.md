@@ -844,6 +844,17 @@ pnpm run lint
 
 V1–V4 是代码前置，V5 是产品前置；任一不通过都先回本单更新方案，不带着不确定开工。
 
+### 10.1 W1 代码级结论（2026-12-08）
+
+| # | 结论 | 代码依据 |
+|---|---|---|
+| V1 | 通过（有部署前提）：`restrict()` 只校验 `allow` 名是否属于当前 scope 可继承的注册或 inclusion；MCP client 以 `mcp__<serverName>__<rawName>` 注册公共名，`yootun-agent` 的 serverName 固定，因此两个媒体工具公共名可被限制。W4 集成必须保证 managed MCP 插件已挂载且工具已广播，否则 restrict 会按 unknown tool fail-closed。 | `packages/core/tools/src/index.ts:260-293`；`packages/mcp/mcp-client/src/tools.ts:155-161,207-258`；`yootun/plugins/dsh-managed-mcp/src/constants.ts:9-10` |
+| V2 | 通过：`req.toolName` 是 ToolRuntime 公共名。工具管线把 `exec.name` 原样传给 `approval.request`；MCP 注册表键也是公共名，raw 名只在调用远端 MCP server 时使用。W3 按 `mcp__yootun-agent__yootun_video_task_create` 匹配。 | `packages/core/tools/src/pipeline.ts:522-546`；`packages/mcp/mcp-client/src/tools.ts:207-258` |
+| V3 | 代码级通过：agent turn 在用户/宿主取消前可连续执行 step 与工具 batch；当前代码没有单轮总时长上限或工具调用次数上限，`maxParallelToolCalls` 只限制一个 step 内并发工具数。工具超时是可选的 per-definition 协作预算，W1 的只读工具未设置。运行时验证在 W3/W4 集成测试补。 | `packages/core/agent-loop/src/agent.ts:314-383,567-578`；`packages/core/agent-loop/src/index.ts:293-305`；`packages/core/tools/src/contracts.ts:90-99` |
+| V4 | 部分通过：适配器 `media.maxUploadBytes` 对最终出站媒体硬限 20 MiB；`im.send.maxMediaBytes` 只在 `im_send_file` 把跨执行世界文件内联成 data URL 时生效，宿主工作区本地文件直接发 file URL，不经该上限。W3 必须在下载前按插件 `send.maxBytes` fail-closed，并把适配器上限视为第二层兜底；8 / 15 / 25 MB 的运行时矩阵在 W3 补。 | `packages/experimental/im/src/config.ts:60-62`；`packages/experimental/im/src/tools.ts:580-605`；`yootun/packages/dsh-im-adapter-weixin/src/config.ts:244-246`；`yootun/packages/dsh-im-adapter-weixin/src/prepare.ts:200-214` |
+
+V4 的实现方案相应收紧为：`im_send_video_from_url` 先执行插件层 `send.maxBytes` 上限与 content-type 校验，再写工作区；不依赖 `im.send.maxMediaBytes` 拦截本地文件。
+
 ## 11. 待确认项回填
 
 | # | 问题 | 结论 |
@@ -871,7 +882,7 @@ V1–V4 是代码前置，V5 是产品前置；任一不通过都先回本单更
 | 文档（本单） | 2026-12-08 | `main` | 实施单 + 验收文档 + 索引 |
 | tools 合入 `yootun` | — | — | 无增量 |
 | docker-helm 部署测试环境 | — | — | 无增量 |
-| yootun-agent 开发 | 待回填 | `feat/weixin-video-workflow` | W1–W4 |
+| yootun-agent 开发 | 2026-12-08（W1） | `feat/weixin-video-workflow` | W1 完成并通过验收：新包骨架、Config 版本结构、`im_workflow_spec` / `im_video_prompt`、`yootunImPresetPolicy` 策略服务、`dsh-im-bots` `ruleOf` 可选消费与 `mergeRestriction`、`dsh-workbench-mcp` caller `im-weixin-video`；A 组相关门禁全过；W2 进行中 |
 | yootun-agent 合入 `main` | 待回填 | `main` | 验收通过后 |
 | 发版 | 待回填 | — | 负责人安排 |
 

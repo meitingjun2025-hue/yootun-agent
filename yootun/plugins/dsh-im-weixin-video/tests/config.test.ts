@@ -1,0 +1,70 @@
+/**
+ * 配置解析与加载期交叉校验测试：正常值原样解析，字段级越界由 Config 拒绝，
+ * 版本关系越界由 assertConfig 拒绝。
+ * 运行：`pnpm --filter @yootun/dsh-im-weixin-video test`。
+ */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { assertConfig, Config } from '../src/config.ts'
+import { carAdVersion, validConfig } from './support/config.ts'
+
+/** Config schema 的输入形状。 */
+type VersionInput = object
+
+/** 用宽松测试边界调用同一个 schema 函数，让非法 JSON 值能到达运行时校验。 */
+const parseConfig = Config as (input: object) => Config
+
+/**
+ * 复制一份 Config 输入，并把 defaults 里的字段改到运行时非法值。
+ * @param mutate - 修改复制出来的 defaults。
+ * @returns 传给 Config 的非法输入。
+ */
+function invalidDefaults(mutate: (defaults: { duration: number; resolution: string }) => void): object {
+  const raw = structuredClone({ versions: [carAdVersion()], defaultVersion: 'car-ad' }) as {
+    versions: [{ defaults: { duration: number; resolution: string } }]
+  }
+  mutate(raw.versions[0].defaults)
+  return raw
+}
+
+test('config schema parses the car-ad workflow and fills deployment defaults', () => {
+  const version = carAdVersion()
+  const config = parseConfig({
+    versions: [version as VersionInput],
+    defaultVersion: version.id,
+  })
+  assertConfig(config)
+  assert.deepEqual(config, validConfig())
+})
+
+test('config schema rejects invalid steps and resolution before plugin load', () => {
+  const source = carAdVersion()
+  const emptySteps = parseConfig({ versions: [{ ...source, steps: [] } as VersionInput], defaultVersion: source.id })
+  assert.throws(() => assertConfig(emptySteps), /versions\[0\].steps/u)
+  assert.throws(() => parseConfig(invalidDefaults(defaults => { defaults.resolution = '1080p' })), /resolution/u)
+})
+
+test('config schema rejects a duration outside the service contract', () => {
+  assert.throws(() => parseConfig(invalidDefaults(defaults => { defaults.duration = 0 })), /duration/u)
+  assert.throws(() => parseConfig(invalidDefaults(defaults => { defaults.duration = 3.5 })), /duration/u)
+})
+
+test('assertConfig rejects a default version that no version declares', () => {
+  const config: Config = { ...validConfig(), defaultVersion: 'missing' }
+  assert.throws(() => assertConfig(config), /defaultVersion.*absent/u)
+})
+
+test('assertConfig rejects duplicate version ids', () => {
+  const version = carAdVersion()
+  const config: Config = { ...validConfig(), versions: [version, version] }
+  assert.throws(() => assertConfig(config), /declared more than once/u)
+})
+
+test('assertConfig rejects a blank prompt template', () => {
+  const version = carAdVersion()
+  const config = parseConfig({
+    versions: [{ ...version, promptTemplate: ' \n\t ' } as VersionInput],
+    defaultVersion: version.id,
+  })
+  assert.throws(() => assertConfig(config), /promptTemplate must not be blank/u)
+})

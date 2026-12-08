@@ -24,7 +24,7 @@ import type { Session } from '@deepseek-ai/cordis-plugin-im-core'
 import type { Bot } from '@deepseek-ai/cordis-plugin-im-core'
 import z from '@deepseek-ai/schemastery'
 import type { ImBotState, ImStatusResponse } from '@yootun/dsh-im-kit'
-import type { ImRuleProvider, RouterRule } from '@yootun/dsh-im-router'
+import type { ImRuleProvider, RouterComposition, RouterRule } from '@yootun/dsh-im-router'
 import { catalog, catalogPlatforms } from './catalog.ts'
 import { createBindingReporter } from './binding-report.ts'
 import {
@@ -32,6 +32,7 @@ import {
   isLegacyWorkspaceCwd, latchState, mutateRegistry, newBotId, principalOf, readRegistry, readRegistrySync, readState,
   legacyWorkspaceDir, safeDirName, secretRefOf, statePath,
   type BotRecord, type CompositionDefaults, type LatchedState, type RegistryFile, type StateFile,
+  mergeRestriction,
 } from './registry.ts'
 import {
   IM_BOTS_DELETE_PATH, IM_BOTS_PATH, IM_STATUS_PATH,
@@ -79,6 +80,16 @@ declare module '@deepseek-ai/cordis' {
     /** Optional in-process registry write face mounted by `@yootun/dsh-im-bots`. */
     yootunImBots?: ImBotsRegistry
   }
+}
+
+/** Structural face of the optional preset policy, without depending on its plugin package. */
+type OptionalImPresetPolicy = {
+  /** The inherited-tool restriction for one preset, or no policy action. */
+  restrictFor(agentPreset: string): RouterComposition['restrict'] | undefined
+  /** The route approval override for one preset, or no policy action. */
+  approvalFor(agentPreset: string): 'inherit' | 'ask' | 'never' | undefined
+  /** The optional route delivery override for one preset. */
+  deliveryFor?(agentPreset: string): 'steer' | 'followup' | 'inject' | undefined
 }
 
 /**
@@ -393,6 +404,12 @@ export function apply(ctx: Context, config: Config): void {
   const ruleOf = (record: BotRecord): RouterRule | undefined => {
     const entry = catalog[record.platform]
     if (entry === undefined) return undefined
+    const composition = compositionOf(record, defaults, ctx.get('agentDefaultModel')?.currentSelection())
+    const policy: OptionalImPresetPolicy | undefined = ctx.get('yootunImPresetPolicy')
+    const extra = policy?.restrictFor(composition.agentPreset)
+    const approval = policy?.approvalFor(composition.agentPreset) ?? entry.rule.approval
+    const delivery = policy?.deliveryFor?.(composition.agentPreset) ?? 'steer'
+    const restrict = extra === undefined ? composition.restrict : mergeRestriction(composition.restrict, extra)
     return {
       id: `bot:${principalOf(record)}`,
       sources: ['*'],
@@ -401,10 +418,12 @@ export function apply(ctx: Context, config: Config): void {
       users: [],
       scope: entry.rule.scope,
       groupPolicy: 'mention',
-      composition: compositionOf(record, defaults, ctx.get('agentDefaultModel')?.currentSelection()),
+      composition: restrict === undefined
+        ? composition
+        : { ...composition, restrict },
       output: entry.rule.output,
-      approval: entry.rule.approval,
-      delivery: 'steer',
+      approval,
+      delivery,
       sessionKey: 'conversation',
     }
   }
