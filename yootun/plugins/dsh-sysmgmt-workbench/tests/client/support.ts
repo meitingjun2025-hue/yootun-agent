@@ -5,7 +5,7 @@
  */
 import { vi } from 'vitest'
 import { en, type SysmgmtLocaleKey } from '../../src/client/locales.ts'
-import type { EmployeeFull, EmployeeRow, RoleRow } from '../../src/client/schema.ts'
+import type { BotBindingRow, EmployeeFull, EmployeeRow, RoleRow } from '../../src/client/schema.ts'
 
 export const apiMock = { hostAction: vi.fn<(action: string, args?: Record<string, unknown>) => Promise<unknown>>() }
 
@@ -40,6 +40,24 @@ export const roleRows: RoleRow[] = [
   {
     roleId: 'role-2', code: 'viewer', name: 'Viewer', workbenches: [], description: null,
     employeeCount: 0, version: 1, createdAt: '2026-12-07T10:00:00Z', updatedAt: '2026-12-07T10:00:00Z',
+  },
+]
+
+/** 机器人绑定行夹具：覆盖空接入点、有接入点与停用状态。 */
+export const botBindingRows: BotBindingRow[] = [
+  {
+    installId: '00000000-0000-4000-8000-000000000001', platform: 'lark', appId: 'app-lark-001',
+    botLabel: 'Lark Support Bot', endpoint: null, boundAt: '2026-12-01 10:00:00', enabled: true, lastReportedAt: null,
+  },
+  {
+    installId: '00000000-0000-4000-8000-000000000002', platform: 'weixin', appId: 'app-weixin-001',
+    botLabel: 'Weixin Assistant', endpoint: 'https://example.test/weixin/callback', boundAt: '2026-12-02 11:00:00',
+    enabled: true, lastReportedAt: '2026-12-07 09:30:00',
+  },
+  {
+    installId: '00000000-0000-4000-8000-000000000003', platform: 'wecom', appId: 'app-wecom-001',
+    botLabel: 'WeCom Ops Bot', endpoint: 'https://example.test/wecom/callback', boundAt: '2026-12-03 12:00:00',
+    enabled: false, lastReportedAt: null,
   },
 ]
 

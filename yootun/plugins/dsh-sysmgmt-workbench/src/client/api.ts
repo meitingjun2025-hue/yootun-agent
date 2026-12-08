@@ -3,7 +3,7 @@
  * （`/api/desktop/yootun/sysmgmt-workbench`），不直连任何远端地址；请求契约
  * （30 秒缺省预算、`redirect: 'error'`、same-origin 凭证）与错误收敛统一由
  * kit 的 `createHostAction` 承担；未知传输失败收敛为 `host_unreachable`，业务
- * envelope 以稳定 `reason` 抛出。本页 8 个 action 都是轻请求，不设重动作预算。
+ * envelope 以稳定 `reason` 抛出。本页 9 个 action 都是轻请求，不设重动作预算。
  * @module
  */
 // 从 kit 叶子模块源码路径导入（非桶），与另外三个工作台的 api.ts 同一种导入

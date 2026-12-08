@@ -95,7 +95,7 @@ test('CALLER_DOMAINS 结构：caller 域值精确，viral 仅 douyin-workbench �
   assert.deepEqual(CALLER_DOMAINS['media-upload'], ['tos'])
   assert.deepEqual(CALLER_DOMAINS['hr-workbench'], ['hr'])
   assert.deepEqual(CALLER_DOMAINS['im-bots'], ['im'])
-  assert.deepEqual(CALLER_DOMAINS['sysmgmt-workbench'], ['hr'])
+  assert.deepEqual(CALLER_DOMAINS['sysmgmt-workbench'], ['hr', 'im'])
   assert.deepEqual(CALLER_DOMAINS['workbench-access'], ['hr'])
   // 每个 caller 的域都是合法域（经 domainOf 解析验证）。
   for (const domains of Object.values(CALLER_DOMAINS)) {
@@ -1029,6 +1029,10 @@ test('K13：open 失败后冷却期内复用稳定投影不重连，到期再试
 
 test('sysmgmt-workbench caller 放行 hr 域工具', () => {
   assert.equal(isAllowedFor('sysmgmt-workbench', 'workbench_hr_role_list'), true)
+  assert.equal(isAllowedFor('sysmgmt-workbench', 'workbench_im_bot_bindings_list'), true)
+  assert.equal(isAllowedFor('hr-workbench', 'workbench_im_bot_bindings_list'), false)
+  assert.equal(isAllowedFor('workbench-access', 'workbench_im_bot_bindings_list'), false)
+  assert.equal(isAllowedFor('im-bots', 'workbench_hr_role_list'), false)
 })
 
 test('workbench-access caller 放行 hr 域、拒绝跨域', () => {

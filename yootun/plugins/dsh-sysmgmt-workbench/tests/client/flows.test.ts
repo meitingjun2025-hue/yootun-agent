@@ -5,7 +5,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiMock } from './support.ts'
-import { employeeSavePayloadOf, failureOf, saveEmployee, saveRole } from '../../src/client/flows.ts'
+import { employeeSavePayloadOf, failureOf, fetchBotBindings, saveEmployee, saveRole } from '../../src/client/flows.ts'
 import { emptyForm, emptyRoleForm } from '../../src/client/workbench-ui.ts'
 
 const { hostAction } = apiMock
@@ -117,5 +117,33 @@ describe('failure normalization', () => {
     Object.defineProperty(actionError, 'detail', { value: 'version changed' })
     expect(failureOf(actionError)).toEqual({ code: 'CONCURRENT_MODIFICATION', detail: 'version changed' })
     expect(failureOf(new TypeError('unexpected'))).toEqual({ code: 'INTERNAL_ERROR', detail: undefined })
+  })
+})
+
+describe('fetchBotBindings', () => {
+  it('calls binding.list with an empty payload and projects valid rows', async () => {
+    hostAction.mockResolvedValue({
+      items: [{
+        installId: '00000000-0000-4000-8000-000000000001', platform: 'lark', appId: 'app-lark-001',
+        botLabel: 'Lark Support Bot', endpoint: null, boundAt: '2026-12-01 10:00:00', enabled: true, lastReportedAt: null,
+      }],
+    })
+    const data = await fetchBotBindings()
+    expect(hostAction).toHaveBeenCalledWith('binding.list', {})
+    expect(data).toEqual({
+      items: [{
+        installId: '00000000-0000-4000-8000-000000000001', platform: 'lark', appId: 'app-lark-001',
+        botLabel: 'Lark Support Bot', endpoint: null, boundAt: '2026-12-01 10:00:00', enabled: true, lastReportedAt: null,
+      }],
+    })
+  })
+
+  it('drops non-object entries and defaults missing text and enabled values', async () => {
+    hostAction.mockResolvedValue({ items: [null, 42, { installId: 'install-2' }] })
+    const data = await fetchBotBindings()
+    expect(data.items).toEqual([{
+      installId: 'install-2', platform: null, appId: null, botLabel: null,
+      endpoint: null, boundAt: null, enabled: false, lastReportedAt: null,
+    }])
   })
 })

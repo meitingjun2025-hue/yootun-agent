@@ -7,8 +7,9 @@
 import { hostAction, type HostResponse } from './api.ts'
 import type { HostActionError } from '@yootun/dsh-client-ui-kit'
 import {
-  readEmployeeFull, readEmployeeList, readRoleDelete, readRoleMutation, readRoles,
-  type EmployeeFullData, type EmployeeListData, type RoleDeleteData, type RoleMutationData, type RolesData,
+  readBotBindings, readEmployeeFull, readEmployeeList, readRoleDelete, readRoleMutation, readRoles,
+  type BotBindingsData, type EmployeeFullData, type EmployeeListData, type RoleDeleteData,
+  type RoleMutationData, type RolesData,
 } from './schema.ts'
 import type { DialogForm, RoleForm } from './workbench-ui.ts'
 
@@ -78,6 +79,15 @@ export async function fetchEmployeeFull(employeeId: string): Promise<EmployeeFul
  */
 export async function fetchRoles(): Promise<RolesData> {
   return readRoles(payloadOf(await hostAction('role.list', {})))
+}
+
+/**
+ * 拉取机器人绑定列表（只读；行数小，不做 client 分页）。
+ * @returns the bot bindings projection.
+ * @throws {HostActionError} 稳定 reason + 受控说明。
+ */
+export async function fetchBotBindings(): Promise<BotBindingsData> {
+  return readBotBindings(payloadOf(await hostAction('binding.list', {})))
 }
 
 /** 员工保存入参：新增不带 id / 版本，编辑必须带乐观版本。 */

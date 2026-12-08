@@ -2,7 +2,7 @@
  * kit 复合层样式表的装载声明（四个既有工作台同款机制）：本插件是 kit 代码的
  * 唯一加载者，其样式表文本必须随本模块的 meta 安装才能生效。清单为实施单
  * §9.11 冻结的 8 张：页面壳、页头、筛选条与菜单、数据卡、状态族、KPI 卡、
- * 分页。两页与三弹窗的消费面恰为这 8 张——`verify-bundle-stylesheets.mjs`
+ * 分页。三页与三弹窗的消费面合起来恰为这 8 张——`verify-bundle-stylesheets.mjs`
  * 校验安装元数据（与 HR / xhs 同口径）。容器名 `yootun-kit-page` 的稳定性由
  * 构建脚本
  * `cssModules.container: false` 保证。

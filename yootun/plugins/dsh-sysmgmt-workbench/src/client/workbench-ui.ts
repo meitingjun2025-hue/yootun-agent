@@ -1,19 +1,20 @@
 /**
- * 页面纯函数状态机：两 tab、员工 / 角色列表、筛选、client 分页、三个弹窗与
- * 一次性通知。列表行内显示的 Key 全文不进入本状态（只存活在 KeyCell）；
+ * 页面纯函数状态机：三 tab（员工 / 角色 / 机器人绑定）、员工 / 角色列表、筛选、
+ * client 分页、三个弹窗与一次性通知。机器人绑定页只读：列表与筛选，无弹窗。
+ * 列表行内显示的 Key 全文不进入本状态（只存活在 KeyCell）；
  * 编辑弹窗的表单与 full 持有正在编辑的 Key，弹窗关闭即丢弃。弹窗打开态只
  * 属于当前 tab，切 tab 关闭可避免保存成功后的
  * access refresh dispose 当前面板时弹窗悬挂。
  * @module
  */
 import type { FlowFailure } from './flows.ts'
-import type { EmployeeFull, EmployeeRow, RoleRow } from './schema.ts'
+import type { BotBindingRow, EmployeeFull, EmployeeRow, RoleRow } from './schema.ts'
 
 /** 员工表单预填源：列表行无部门路径，全文补上该可选字段。 */
 type EmployeeFormSource = EmployeeRow & { departmentPath?: string | null }
 
 /** 页面 tab 值。 */
-export type TabValue = 'employees' | 'roles'
+export type TabValue = 'employees' | 'roles' | 'bots'
 
 /** SegmentedTabs 单项（id / panelId 稳定，便于测试与可达性）。 */
 export interface TabItem {
@@ -24,14 +25,15 @@ export interface TabItem {
 }
 
 /**
- * 两页签项；`panelId` 共用同一内容区域，切换时更新 aria-labelledby。
+ * 三页签项；`panelId` 共用同一内容区域，切换时更新 aria-labelledby。
  * @param t - 只接受 tab 键的翻译函数。
- * @returns the two tab items.
+ * @returns the three tab items.
  */
-export function tabItems(t: (key: 'tab.employees' | 'tab.roles') => string): readonly [TabItem, ...TabItem[]] {
+export function tabItems(t: (key: 'tab.employees' | 'tab.roles' | 'tab.bots') => string): readonly [TabItem, ...TabItem[]] {
   return [
     { value: 'employees', label: t('tab.employees'), id: 'sysmgmt-tab-employees', panelId: 'sysmgmt-panel-body' },
     { value: 'roles', label: t('tab.roles'), id: 'sysmgmt-tab-roles', panelId: 'sysmgmt-panel-body' },
+    { value: 'bots', label: t('tab.bots'), id: 'sysmgmt-tab-bots', panelId: 'sysmgmt-panel-body' },
   ]
 }
 
@@ -123,13 +125,17 @@ export interface WorkbenchUiState {
   employeeRoleFilter: string
   employeePage: number
   rolesSearch: string
+  bots: BotBindingRow[]
+  botsState: LoadState
+  botsError: FlowFailure | null
+  botsSearch: string
   employeeDialog: EmployeeDialogState | null
   roleDialog: RoleDialogState | null
   deleteDialog: DeleteRoleDialogState | null
   notice: NoticeState | null
 }
 
-/** 初始状态：页面挂载后由 EmployeesLoader 发起首次双列表加载。 */
+/** 初始状态：页面挂载后由 EmployeesLoader 发起首次三列表加载。 */
 export function initialWorkbenchUi(): WorkbenchUiState {
   return {
     tab: 'employees',
@@ -144,6 +150,10 @@ export function initialWorkbenchUi(): WorkbenchUiState {
     employeeRoleFilter: '',
     employeePage: 1,
     rolesSearch: '',
+    bots: [],
+    botsState: 'idle',
+    botsError: null,
+    botsSearch: '',
     employeeDialog: null,
     roleDialog: null,
     deleteDialog: null,
@@ -201,6 +211,10 @@ export type WorkbenchUiAction =
   | { type: 'roles.loaded'; rows: RoleRow[] }
   | { type: 'roles.failed'; failure: FlowFailure }
   | { type: 'roles.search'; value: string }
+  | { type: 'bots.load' }
+  | { type: 'bots.loaded'; rows: BotBindingRow[] }
+  | { type: 'bots.failed'; failure: FlowFailure }
+  | { type: 'bots.search'; value: string }
   | { type: 'employeeDialog.open'; mode: 'create' | 'edit'; row?: EmployeeRow; roles: RoleRow[] }
   | { type: 'employeeDialog.fullFailed'; failure: FlowFailure }
   | { type: 'employeeDialog.fullLoading' }
@@ -262,6 +276,14 @@ export function workbenchReducer(state: WorkbenchUiState, action: WorkbenchUiAct
       return { ...state, rolesState: 'error', rolesError: action.failure }
     case 'roles.search':
       return { ...state, rolesSearch: action.value }
+    case 'bots.load':
+      return { ...state, botsState: 'loading', botsError: null }
+    case 'bots.loaded':
+      return { ...state, bots: action.rows, botsState: 'ready', botsError: null }
+    case 'bots.failed':
+      return { ...state, botsState: 'error', botsError: action.failure }
+    case 'bots.search':
+      return { ...state, botsSearch: action.value }
     case 'employeeDialog.open': {
       const row = action.row
       return {

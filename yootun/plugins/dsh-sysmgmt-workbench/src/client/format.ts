@@ -1,7 +1,8 @@
 /**
  * 页面格式化与稳定码映射：错误码只查 zh 键集（键集事实源），未登记码回退
  * `error.INTERNAL_ERROR`；工作台标签按封闭枚举查词典；Key 掩码兜底与 tools
- * 服务端 `mask_llm_key` 三档规则一致，仅在旧信封缺掩码时使用。
+ * 服务端 `mask_llm_key` 三档规则一致，仅在旧信封缺掩码时使用；机器人平台
+ * 标签按封闭清单显示，未知平台保留服务端原码。
  * @module
  */
 import { zh, type SysmgmtLocaleKey, type Translate } from './locales.ts'
@@ -32,6 +33,34 @@ export function errorKey(code: string): SysmgmtLocaleKey | null {
 export function workbenchLabel(t: Translate, id: WorkbenchLabelId): string {
   const keys: Record<WorkbenchLabelId, SysmgmtLocaleKey> = {
     wx: 'workbench.wx', xhs: 'workbench.xhs', douyin: 'workbench.douyin', hr: 'workbench.hr', sysmgmt: 'workbench.sysmgmt',
+  }
+  return t(keys[id])
+}
+
+/** 机器人平台封闭清单（与 tools `IM_BOT_PLATFORMS` 同步；服务端扩平台时两仓同改）。 */
+export const BOT_PLATFORM_IDS = ['lark', 'wecom', 'weixin'] as const
+
+/** 机器人平台 id 的封闭类型。 */
+export type BotPlatformId = typeof BOT_PLATFORM_IDS[number]
+
+/**
+ * 是否为已知平台 id。
+ * @param id - 服务端返回的平台原码。
+ * @returns whether the id is in the closed list.
+ */
+export function isBotPlatform(id: string): id is BotPlatformId {
+  return (BOT_PLATFORM_IDS as readonly string[]).includes(id)
+}
+
+/**
+ * 平台 id → 用户可见标签；未知平台回退原码（不丢信息）。
+ * @param t - 页面翻译函数。
+ * @param id - 服务端返回的平台原码。
+ * @returns the platform label.
+ */
+export function botPlatformLabel(t: Translate, id: BotPlatformId): string {
+  const keys: Record<BotPlatformId, SysmgmtLocaleKey> = {
+    lark: 'bot.platform.lark', wecom: 'bot.platform.wecom', weixin: 'bot.platform.weixin',
   }
   return t(keys[id])
 }

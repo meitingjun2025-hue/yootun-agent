@@ -1,6 +1,7 @@
-/** 同源路由：`/api/desktop/yootun/sysmgmt-workbench`，8 action 显式 allowlist（与 workbench_hr_* 工具 1:1）。 */
+/** 同源路由：`/api/desktop/yootun/sysmgmt-workbench`，9 action 显式 allowlist。 */
 import { createActionRoute, sendJson, type ActionHandler as KitActionHandler, type HandlerPayload as KitHandlerPayload, type RouteRequest, type RouteResponse } from '@yootun/dsh-workbench-host-kit'
 import { STABLE_ERROR_CODES, SysmgmtError, safeCode, type StableErrorCode } from './errors.ts'
+import type { SysmgmtDomain } from './workbench.ts'
 
 export const ROUTE_PATH = '/api/desktop/yootun/sysmgmt-workbench'
 /** 本页无文件上传；64KB 足够（llmKey ≤512）。 */
@@ -57,12 +58,13 @@ export const ACTION_SCHEMAS: Readonly<Record<string, ActionSchema>> = Object.fre
     ranges: { expectedVersion: { min: 0, max: Number.MAX_SAFE_INTEGER }, workbenches: { max: 5 } },
   },
   'role.delete': { required: ['roleId', 'expectedVersion', 'idempotencyKey'], fields: { roleId: 'string', expectedVersion: 'integer', idempotencyKey: 'string' }, limits: { roleId: 64, idempotencyKey: 128 }, ranges: { expectedVersion: { min: 0, max: Number.MAX_SAFE_INTEGER } } },
+  'binding.list': { fields: {} },
 })
 
 export type ActionArgs = Record<string, string | string[] | boolean | number | null | undefined>
 export type HandlerPayload = KitHandlerPayload<'ready', StableErrorCode>
 export type ActionHandler = KitActionHandler<'ready', StableErrorCode, ActionArgs>
-export type ActionToolBinding = { kind: 'remote'; domain: 'hr'; tools: readonly [string] }
+export type ActionToolBinding = { kind: 'remote'; domain: SysmgmtDomain; tools: readonly [string] }
 
 /** action → 工具（host 测试对账）。 */
 export const ACTION_TOOL_MAP: Readonly<Record<string, ActionToolBinding>> = Object.freeze({
@@ -74,6 +76,7 @@ export const ACTION_TOOL_MAP: Readonly<Record<string, ActionToolBinding>> = Obje
   'role.create': { kind: 'remote', domain: 'hr', tools: ['workbench_hr_role_create'] },
   'role.update': { kind: 'remote', domain: 'hr', tools: ['workbench_hr_role_update'] },
   'role.delete': { kind: 'remote', domain: 'hr', tools: ['workbench_hr_role_delete'] },
+  'binding.list': { kind: 'remote', domain: 'im', tools: ['workbench_im_bot_bindings_list'] },
 })
 
 /** 校验：HR 的 string / boolean / integer 三种照抄，新增 stringList（去重、枚举、上限）；code 正则单独校验。 */

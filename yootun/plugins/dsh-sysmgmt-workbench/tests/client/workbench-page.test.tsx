@@ -5,7 +5,7 @@
  */
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { apiMock, employeeFull, employeeRows, roleRows } from './support.ts'
+import { apiMock, botBindingRows, employeeFull, employeeRows, roleRows } from './support.ts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorkbenchPage } from '../../src/client/WorkbenchPage.tsx'
 import type { WorkbenchPageProps } from '../../src/client/WorkbenchPage.tsx'
@@ -25,6 +25,7 @@ beforeEach(() => {
   hostAction.mockImplementation(async action => {
     if (action === 'employee.list') return { items: employeeRows, total: 2, page: 1, pageSize: 20 }
     if (action === 'role.list') return { items: roleRows }
+    if (action === 'binding.list') return { items: botBindingRows }
     if (action === 'employee.get') return { employee: employeeFull }
     return {}
   })
@@ -61,16 +62,21 @@ function navTabs(): HTMLElement[] {
 }
 
 describe('WorkbenchPage', () => {
-  it('renders both frozen tabs and switches primary action with the panel', async () => {
+  it('renders all three frozen tabs and switches the panel without a bots primary action', async () => {
     render(<WorkbenchPage {...props()} />)
     await screen.findByText(en['employees.title'])
     const tabs = navTabs()
-    expect(tabs.map(tab => tab.textContent)).toEqual([en['tab.employees'], en['tab.roles']])
+    expect(tabs.map(tab => tab.textContent)).toEqual([en['tab.employees'], en['tab.roles'], en['tab.bots']])
     expect(screen.getByRole('button', { name: en['action.addEmployee'] })).not.toBeNull()
     fireEvent.click(screen.getByRole('tab', { name: en['tab.roles'] }))
     expect(await screen.findByRole('heading', { name: en['roles.title'] })).not.toBeNull()
     expect(screen.getByRole('button', { name: en['action.addRole'] })).not.toBeNull()
     expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe('sysmgmt-tab-roles')
+    fireEvent.click(screen.getByRole('tab', { name: en['tab.bots'] }))
+    expect(await screen.findByRole('heading', { name: en['bots.title'] })).not.toBeNull()
+    expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe('sysmgmt-tab-bots')
+    expect(screen.queryByRole('button', { name: 'Add employee' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'New role' })).toBeNull()
   })
 
   it('shows loading, synced, and failed header states', async () => {
@@ -78,6 +84,7 @@ describe('WorkbenchPage', () => {
     hostAction.mockImplementation(action => new Promise((resolve, reject) => {
       if (action === 'employee.list') resolveEmployees = resolve as (value: unknown) => void
       else if (action === 'role.list') resolve({ items: roleRows })
+      else if (action === 'binding.list') resolve({ items: botBindingRows })
       else reject(new Error('unused'))
     }))
     render(<WorkbenchPage {...props()} />)
@@ -89,6 +96,7 @@ describe('WorkbenchPage', () => {
     cleanup()
     hostAction.mockImplementation(async action => {
       if (action === 'employee.list') throw Object.assign(new Error('route failed'), { name: 'HostActionError', code: 'INTERNAL_ERROR' })
+      if (action === 'binding.list') return { items: botBindingRows }
       return { items: roleRows }
     })
     const failed = render(<WorkbenchPage {...props()} />)
@@ -100,6 +108,7 @@ describe('WorkbenchPage', () => {
     hostAction.mockImplementation(async action => {
       if (action === 'employee.list' && shouldFail) throw Object.assign(new Error('route failed'), { name: 'HostActionError', code: 'INTERNAL_ERROR' })
       if (action === 'employee.list') return { items: employeeRows, total: 2, page: 1, pageSize: 20 }
+      if (action === 'binding.list') return { items: botBindingRows }
       return { items: roleRows }
     })
     render(<WorkbenchPage {...props()} />)
@@ -108,6 +117,26 @@ describe('WorkbenchPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByText(en['employees.title'])).not.toBeNull()
     expect(screen.queryByText(en['header.status.failed'])).toBeNull()
+  })
+
+  it('retries bot bindings in place while employees and roles stay usable', async () => {
+    let shouldFailBindings = true
+    hostAction.mockImplementation(async action => {
+      if (action === 'binding.list' && shouldFailBindings) throw Object.assign(new Error('route failed'), { name: 'HostActionError', code: 'TIMEOUT' })
+      if (action === 'binding.list') return { items: botBindingRows }
+      if (action === 'role.list') return { items: roleRows }
+      return { items: employeeRows, total: 2, page: 1, pageSize: 20 }
+    })
+    render(<WorkbenchPage {...props()} />)
+    await screen.findByText(en['employees.title'])
+    fireEvent.click(screen.getByRole('tab', { name: en['tab.bots'] }))
+    expect(await screen.findByRole('button', { name: 'Retry' })).not.toBeNull()
+    shouldFailBindings = false
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('Lark Support Bot')).not.toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: en['tab.roles'] }))
+    expect(await screen.findByRole('heading', { name: en['roles.title'] })).not.toBeNull()
+    expect(screen.getByText('Viewer')).not.toBeNull()
   })
 
   it('refreshes workbench access and shows a toast after saving an employee', async () => {

@@ -40,4 +40,10 @@ describe('sysmgmt workbench locales', () => {
       'workbench.wx', 'workbench.xhs', 'workbench.douyin', 'workbench.hr', 'workbench.sysmgmt',
     ])
   })
+
+  it('covers all three bot platform ids in contract order', () => {
+    expect(Object.keys(zh).filter(key => key.startsWith('bot.platform.'))).toEqual([
+      'bot.platform.lark', 'bot.platform.wecom', 'bot.platform.weixin',
+    ])
+  })
 })

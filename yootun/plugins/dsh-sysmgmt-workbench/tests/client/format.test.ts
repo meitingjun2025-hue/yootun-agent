@@ -4,7 +4,8 @@
  */
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { syncedTimeText } from '../../src/client/format.ts'
+import { botPlatformLabel, isBotPlatform, syncedTimeText } from '../../src/client/format.ts'
+import { testTranslate } from './support.ts'
 
 describe('syncedTimeText', () => {
   it('formats a fixed ISO instant as Asia/Shanghai MM-DD HH:mm', () => {
@@ -15,5 +16,17 @@ describe('syncedTimeText', () => {
   it('keeps missing or invalid timestamps as an explicit placeholder', () => {
     expect(syncedTimeText(null)).toBe('—')
     expect(syncedTimeText('not-a-date')).toBe('—')
+  })
+})
+
+describe('bot platform formatting', () => {
+  it('recognizes the closed platform list and maps each known id', () => {
+    expect(isBotPlatform('lark')).toBe(true)
+    expect(isBotPlatform('wecom')).toBe(true)
+    expect(isBotPlatform('weixin')).toBe(true)
+    expect(isBotPlatform('matrix')).toBe(false)
+    expect(botPlatformLabel(testTranslate, 'lark')).toBe('Lark')
+    expect(botPlatformLabel(testTranslate, 'wecom')).toBe('WeCom')
+    expect(botPlatformLabel(testTranslate, 'weixin')).toBe('Weixin')
   })
 })

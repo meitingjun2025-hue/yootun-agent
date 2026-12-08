@@ -237,3 +237,45 @@ export function readRoleDelete(payload: Record<string, unknown>): RoleDeleteData
     idempotentReplay: booleanOf(payload.idempotentReplay),
   }
 }
+
+/** 机器人绑定行（服务端 project_binding 投影；文本缺失为 null，enabled 缺省 false）。 */
+export interface BotBindingRow {
+  installId: string | null
+  platform: string | null
+  appId: string | null
+  botLabel: string | null
+  endpoint: string | null
+  boundAt: string | null
+  enabled: boolean
+  lastReportedAt: string | null
+}
+
+/** binding.list 响应投影。 */
+export interface BotBindingsData {
+  items: BotBindingRow[]
+}
+
+/** 机器人绑定行投影（非对象元素丢弃，不猜测字段语义）。 */
+function botBindingRowOf(entry: unknown): BotBindingRow | null {
+  const record = recordOf(entry)
+  if (record === undefined) return null
+  return {
+    installId: textOf(record.installId),
+    platform: textOf(record.platform),
+    appId: textOf(record.appId),
+    botLabel: textOf(record.botLabel),
+    endpoint: textOf(record.endpoint),
+    boundAt: textOf(record.boundAt),
+    enabled: booleanOf(record.enabled),
+    lastReportedAt: textOf(record.lastReportedAt),
+  }
+}
+
+/**
+ * binding.list 响应投影。
+ * @param payload - Host 响应业务载荷。
+ * @returns the bot bindings projection.
+ */
+export function readBotBindings(payload: Record<string, unknown>): BotBindingsData {
+  return { items: rowsOf(payload.items, botBindingRowOf) }
+}

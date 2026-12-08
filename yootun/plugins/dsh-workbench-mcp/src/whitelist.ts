@@ -28,7 +28,7 @@ export const CALLER_DOMAINS: Readonly<Record<WorkbenchCaller, readonly Workbench
   'media-upload': ['tos'],
   'hr-workbench': ['hr'],
   'im-bots': ['im'],
-  'sysmgmt-workbench': ['hr'],
+  'sysmgmt-workbench': ['hr', 'im'],
   'workbench-access': ['hr'],
 })
 

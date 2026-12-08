@@ -1,5 +1,5 @@
 /**
- * Host 基础测试：8 action allowlist、字段与 stringList 校验、工具映射对账、
+ * Host 基础测试：9 action allowlist、字段与 stringList 校验、工具映射对账、
  * 幂等键模板、写 action confirm 透传、LLM Key 同给透传、MCP 错误收敛、
  * 64KB 体上限与同源信任判定。
  * 运行：`node --test tests/host.test.ts`。
@@ -9,7 +9,7 @@ import { test } from 'node:test'
 import { ACTION_SCHEMAS, ACTION_TOOL_MAP, MAX_BODY_BYTES, createRouteHandler, validateActionArgs, type ActionHandler, type RouteRequest, type RouteResponse } from '../src/route.ts'
 import { SysmgmtError, safeCode } from '../src/errors.ts'
 import { buildRouteHandlers, createSysmgmtHostDeps } from '../src/handlers.ts'
-import type { SysmgmtWorkbenchFace } from '../src/workbench.ts'
+import { createWorkbenchCaller, type SysmgmtWorkbenchFace } from '../src/workbench.ts'
 
 const ATTEMPT_A = 'a'.repeat(32)
 
@@ -128,6 +128,7 @@ const VALID_ARGS: Readonly<Record<string, Record<string, unknown>>> = {
     expectedVersion: 0,
     idempotencyKey: `hr:admin:role:role-1:${ATTEMPT_A}`,
   },
+  'binding.list': {},
 }
 
 const ALL_ACTIONS = Object.keys(ACTION_SCHEMAS)
@@ -148,9 +149,9 @@ function sysmgmtFailure(error: unknown, code: string): boolean {
   return error instanceof SysmgmtError && error.code === code
 }
 
-test('8 个 action 全部放行：合法入参逐个通过校验', () => {
+test('9 个 action 全部放行：合法入参逐个通过校验', () => {
   assert.deepEqual([...ALL_ACTIONS].sort(), [
-    'employee.create', 'employee.get', 'employee.list', 'employee.update',
+    'binding.list', 'employee.create', 'employee.get', 'employee.list', 'employee.update',
     'role.create', 'role.delete', 'role.list', 'role.update',
   ])
   for (const action of ALL_ACTIONS) {
@@ -162,6 +163,8 @@ test('8 个 action 全部放行：合法入参逐个通过校验', () => {
 test('未知 action、未知字段、缺必填均被路由校验拒绝', () => {
   assert.throws(() => validateActionArgs('nonexistent', {}), (error: unknown) =>
     sysmgmtFailure(error, 'SYSMGMT_ROUTE_UNKNOWN_ACTION'))
+  assert.throws(() => validateActionArgs('binding.list', { platform: 'lark' }), (error: unknown) =>
+    sysmgmtFailure(error, 'SYSMGMT_ROUTE_INVALID_REQUEST'))
   for (const action of ALL_ACTIONS) {
     assert.throws(() => validateActionArgs(action, { theme: 'x' }), (error: unknown) =>
       sysmgmtFailure(error, 'SYSMGMT_ROUTE_INVALID_REQUEST'), action)
@@ -237,19 +240,23 @@ test('expectedVersion：负数拒绝，0 允许', () => {
   assert.equal(validateActionArgs('employee.update', validArgs('employee.update')).expectedVersion, 0)
 })
 
-test('ACTION_TOOL_MAP 与 ACTION_SCHEMAS 键集相等，8 个工具均带 hr 前缀且唯一', () => {
+test('ACTION_TOOL_MAP 与 ACTION_SCHEMAS 键集相等，8 个 hr 工具加 1 个 im 工具且唯一', () => {
   assert.deepEqual(Object.keys(ACTION_TOOL_MAP).sort(), [...ALL_ACTIONS].sort())
+  const domains = { hr: 0, im: 0 } as Record<'hr' | 'im', number>
   const tools: string[] = []
   for (const action of ALL_ACTIONS) {
     const binding = ACTION_TOOL_MAP[action]
-    assert.ok(binding !== undefined && binding.kind === 'remote' && binding.domain === 'hr', action)
+    assert.ok(binding !== undefined && binding.kind === 'remote', action)
     if (binding === undefined) continue
+    domains[binding.domain] += 1
+    assert.match(binding.tools[0], new RegExp(`^workbench_${binding.domain}_`, 'u'), action)
     assert.equal(binding.tools.length, 1, `${action} 一 action 一门面工具`)
     const tool = binding.tools[0]
-    assert.match(tool, /^workbench_hr_/u)
     tools.push(tool)
   }
   assert.equal(new Set(tools).size, tools.length)
+  assert.equal(domains.hr, 8)
+  assert.equal(domains.im, 1)
   assert.deepEqual([...tools].sort(), [
     'workbench_hr_employee_create',
     'workbench_hr_employee_get',
@@ -259,7 +266,31 @@ test('ACTION_TOOL_MAP 与 ACTION_SCHEMAS 键集相等，8 个工具均带 hr 前
     'workbench_hr_role_delete',
     'workbench_hr_role_list',
     'workbench_hr_role_update',
+    'workbench_im_bot_bindings_list',
   ])
+})
+
+test('binding.list：透传空入参且不补 confirm', async () => {
+  const { face, calls } = fakeFace([{ structuredContent: { items: [] } }])
+  const handlers = buildRouteHandlers(createSysmgmtHostDeps({ face }))
+  const payload = await handlerOf(handlers, 'binding.list')(validateActionArgs('binding.list', { action: 'binding.list' }))
+  assert.equal(payload.status, 'ready')
+  assert.deepEqual(payload.data, { items: [] })
+  assert.deepEqual(calls, [{ name: 'workbench_im_bot_bindings_list', args: {} }])
+})
+
+test('createWorkbenchCaller：跨域工具拒绝且不调 face', async () => {
+  const { face, calls } = fakeFace()
+  const callTool = createWorkbenchCaller(face)
+  await assert.rejects(
+    () => callTool('workbench_hr_role_list', 'im', {}),
+    (error: unknown) => sysmgmtFailure(error, 'SYSMGMT_TOOL_UNAVAILABLE'),
+  )
+  await assert.rejects(
+    () => callTool('workbench_im_bot_bind', 'hr', {}),
+    (error: unknown) => sysmgmtFailure(error, 'SYSMGMT_TOOL_UNAVAILABLE'),
+  )
+  assert.equal(calls.length, 0)
 })
 
 test('幂等键模板：前缀、目标标识、attempt 形态不符均拒绝且不调工具', async () => {

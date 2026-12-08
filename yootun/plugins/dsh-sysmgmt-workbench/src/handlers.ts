@@ -1,9 +1,9 @@
 /** Host action 实现：参数校验（route 层）→ Workbench caller → MCP 错误信封收敛为 reason 白名单。5 个写 action 在此补 confirm=true 与幂等键模板校验。 */
 import { SysmgmtError, stableOr, SERVER_ERROR_CODES, type StableErrorCode } from './errors.ts'
 import { ACTION_TOOL_MAP, type ActionArgs, type ActionHandler, type HandlerPayload } from './route.ts'
-import { createWorkbenchCaller, type SysmgmtWorkbenchFace } from './workbench.ts'
+import { createWorkbenchCaller, type SysmgmtDomain, type SysmgmtWorkbenchFace } from './workbench.ts'
 
-export interface SysmgmtHandlerDeps { callTool: (tool: string, args: Record<string, unknown>) => Promise<{ structuredContent: unknown; content: unknown }> }
+export interface SysmgmtHandlerDeps { callTool: (tool: string, domain: SysmgmtDomain, args: Record<string, unknown>) => Promise<{ structuredContent: unknown; content: unknown }> }
 export function createSysmgmtHostDeps(options: { face: SysmgmtWorkbenchFace }): SysmgmtHandlerDeps { return { callTool: createWorkbenchCaller(options.face) } }
 
 /** 32 位小写 hex attempt（浏览器生成；此处仅常量与校验）。 */
@@ -40,10 +40,11 @@ function businessFailureOr(error: unknown, tool: string): unknown {
 }
 async function passthrough(deps: SysmgmtHandlerDeps, action: string, args: Record<string, unknown>): Promise<HandlerPayload> {
   const binding = ACTION_TOOL_MAP[action]
-  const tool = binding?.tools[0]
+  if (binding === undefined) throw new SysmgmtError('SYSMGMT_ROUTE_UNKNOWN_ACTION', `no tool bound for ${action}`)
+  const tool = binding.tools[0]
   if (tool === undefined) throw new SysmgmtError('SYSMGMT_ROUTE_UNKNOWN_ACTION', `no tool bound for ${action}`)
   let outcome: { structuredContent: unknown; content: unknown }
-  try { outcome = await deps.callTool(tool, args) } catch (error: unknown) { throw businessFailureOr(error, tool) }
+  try { outcome = await deps.callTool(tool, binding.domain, args) } catch (error: unknown) { throw businessFailureOr(error, tool) }
   const payload = outcome.structuredContent
   const data = payload !== null && typeof payload === 'object' ? payload as Record<string, unknown> : {}
   const envelope = data.error
@@ -90,6 +91,7 @@ export function buildRouteHandlers(deps: SysmgmtHandlerDeps): Record<string, Act
       if (!matchesTarget(key, 'hr:admin:role:', roleId)) throw invalidKey('hr:admin:role:{roleId}:{attemptUuid}')
       return passthrough(deps, 'role.delete', { ...toolArgs(args), confirm: true })
     },
+    'binding.list': async args => passthrough(deps, 'binding.list', toolArgs(args)),
   }
 }
 export type { StableErrorCode }
