@@ -1,6 +1,6 @@
 # im-微信多图生视频工作流 验收文档
 
-状态：待验收 ｜ 创建：2026-12-08 ｜ 依据：[weixin-video-workflow.md](weixin-video-workflow.md)（实施单）｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) 第四节
+状态：开发侧自动验收与集成验收已通过（2026-12-08），待真机 ｜ 创建：2026-12-08 ｜ 依据：[weixin-video-workflow.md](weixin-video-workflow.md)（实施单）｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) 第四节
 
 ## 1. 验收范围与判定
 
