@@ -2,11 +2,16 @@
  * 可见性状态机（§2.2）：unknown → unrestricted / restricted / unavailable。
  * `isAllowed` 的 fail-open 口径：unknown / unrestricted / unavailable（无快照）恒 true；
  * restricted 按 allowed 集合；unavailable 沿用上次 known 的 allowed。
+ * 解析失败后服务按退避序列自动重试，避免启动期一次网络抖动让 unavailable
+ * 状态一直停留到重启客户端。
  */
 import type { AccessResolution, WorkbenchAccessState, WorkbenchId } from '../types.ts'
 
 /** State before the first resolution settles. */
 export const INITIAL_STATE: WorkbenchAccessState = Object.freeze({ status: 'unknown', allowed: null, reason: null })
+
+/** 解析失败后的自动重试退避（毫秒）：最多重试 3 次；成功或显式 `refresh()` 后预算重置。 */
+export const RETRY_DELAYS_MS: readonly number[] = Object.freeze([1_000, 3_000, 10_000])
 
 /**
  * Reduce one Host resolution into client visibility state.
@@ -39,9 +44,25 @@ export interface AccessObservable { getSnapshot(): WorkbenchAccessState; subscri
 
 export interface WorkbenchAccessService {
   readonly state: AccessObservable
+  /**
+   * 发起一次解析；失败后按退避序列自动重试。新的 `refresh()` 取消挂起的重试，
+   * 多次并发时只有最新一次的结果落到状态。
+   */
   refresh(): Promise<void>
   isAllowed(id: WorkbenchId): boolean
   whileAllowed(id: WorkbenchId, register: () => () => void): () => void
+}
+
+/** 组装结果的资源释放面：只有 provider（client 半 apply）需要，工作台消费者只依赖 {@link WorkbenchAccessService}。 */
+export interface DisposableWorkbenchAccess extends WorkbenchAccessService {
+  /** 释放重试定时器并丢弃在途结果；插件卸载时调用，之后 `refresh()` 不再产生副作用。 */
+  dispose(): void
+}
+
+/** 组装选项。 */
+export interface AccessServiceOptions {
+  /** 重试退避序列（毫秒）；缺省 {@link RETRY_DELAYS_MS}。 */
+  retryDelays?: readonly number[]
 }
 
 /**
@@ -63,8 +84,15 @@ export function whileAllowed(state: AccessObservable, allowedOf: (id: WorkbenchI
   return () => { unsubscribe(); dispose?.(); dispose = undefined }
 }
 
-/** 组装服务（client 半 apply 调用）：store + fetch + 四个方法。 */
-export function createAccessService(fetchResolution: () => Promise<AccessResolution>, onUnavailable: (reason: string) => void): WorkbenchAccessService {
+/**
+ * 组装服务（client 半 apply 调用）：store + fetch + 退避重试。
+ * @param fetchResolution - 拉取一次 Host 解析结果；抛出即视为本次失败。
+ * @param onUnavailable - 本次失败落到状态时的传输稳定码回调。
+ * @param options - 重试退避等可调项。
+ * @returns the workbench access service with its resource disposal.
+ */
+export function createAccessService(fetchResolution: () => Promise<AccessResolution>, onUnavailable: (reason: string) => void, options: AccessServiceOptions = {}): DisposableWorkbenchAccess {
+  const retryDelays = options.retryDelays ?? RETRY_DELAYS_MS
   let current: WorkbenchAccessState = INITIAL_STATE
   const listeners = new Set<() => void>()
   const emit = (): void => { for (const listener of listeners) listener() }
@@ -73,21 +101,61 @@ export function createAccessService(fetchResolution: () => Promise<AccessResolut
     subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } },
   }
   const allowedOf = (id: WorkbenchId): boolean => isAllowed(current, id)
-  return {
-    state,
-    async refresh(): Promise<void> {
-      let next: AccessResolution
-      try { next = await fetchResolution() } catch (error: unknown) {
-        onUnavailable((error as { code?: unknown }).code === 'host_unreachable' ? 'host_unreachable' : 'transport_error')
-        next = { mode: 'unavailable', workbenches: null, reason: 'host_unreachable' }
-      }
-      const reduced = reduce(current, next)
-      if (reduced.status === current.status && reduced.allowed === current.allowed && reduced.reason === current.reason) return
+  let retryTimer: ReturnType<typeof setTimeout> | undefined
+  /** 已消耗的自动重试次数；成功或显式 refresh 归零。 */
+  let retriesUsed = 0
+  /** 每次 refresh 递增；await 返回后与之不等的结果属于旧请求，丢弃。 */
+  let generation = 0
+  let disposed = false
+  const clearRetryTimer = (): void => {
+    if (retryTimer === undefined) return
+    clearTimeout(retryTimer)
+    retryTimer = undefined
+  }
+  const scheduleRetry = (): void => {
+    const delay = retryDelays[retriesUsed]
+    if (disposed || delay === undefined) return
+    retriesUsed += 1
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined
+      void run(true)
+    }, delay)
+  }
+  async function run(isRetry: boolean): Promise<void> {
+    if (disposed) return
+    clearRetryTimer()
+    if (!isRetry) retriesUsed = 0
+    const own = ++generation
+    let next: AccessResolution
+    let failureCode: 'host_unreachable' | 'transport_error' | undefined
+    try { next = await fetchResolution() } catch (error: unknown) {
+      failureCode = (error as { code?: unknown }).code === 'host_unreachable' ? 'host_unreachable' : 'transport_error'
+      next = { mode: 'unavailable', workbenches: null, reason: 'host_unreachable' }
+    }
+    if (disposed || own !== generation) return
+    const reduced = reduce(current, next)
+    if (reduced.status !== current.status || reduced.allowed !== current.allowed || reduced.reason !== current.reason) {
       current = reduced
       emit()
-    },
+    }
+    if (failureCode === undefined) {
+      retriesUsed = 0
+      return
+    }
+    onUnavailable(failureCode)
+    scheduleRetry()
+  }
+  return {
+    state,
+    refresh: () => run(false),
     isAllowed: allowedOf,
     whileAllowed: (id, register) => whileAllowed(state, allowedOf, id, register),
+    dispose(): void {
+      disposed = true
+      generation += 1
+      clearRetryTimer()
+      listeners.clear()
+    },
   }
 }
 
