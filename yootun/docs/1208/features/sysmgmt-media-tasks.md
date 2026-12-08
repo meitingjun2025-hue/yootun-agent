@@ -1104,7 +1104,7 @@ mediaDetail: MediaDetailDialogState | null
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文） | 2026-12-08 | `main` | 草案待审查 |
-| tools 合入 `yootun` | — | `feat/media-task-get-request` | 待实施 |
+| tools 合入 `yootun` | 2026-12-08 | `feat/media-task-get-request` | B1 验收通过（定向 548 passed / 4 skipped；契约 13 passed / 1 skipped；ruff 通过）；本地提交，未推送、未合入 |
 | docker-helm 部署测试环境 | — | — | 无增量；tools 部署由负责人安排 |
 | yootun-agent 合入 `main` | — | `feat/sysmgmt-media-tasks` | 待实施 |
 | 发版 | — | — | 待发版（客户端需重新打包） |
@@ -1113,8 +1113,8 @@ mediaDetail: MediaDetailDialogState | null
 
 ### 9.1 开发侧自动验收（命令 + 预期）
 
-- [ ] tools：`uv run pytest tests/media_generation tests/yootun/test_media_generation_tools.py tests/yootun/test_media_generation_workbench.py -q` 全过；两面 `tools/list` 的 `*_media_task_get` outputSchema 一致；`channel_request_json` 零出参。
-- [ ] tools：契约 / parity / snapshot 测试通过；无新增工具，计数不变。
+- [x] tools：`uv run pytest tests/media_generation tests/yootun/test_media_generation_tools.py tests/yootun/test_media_generation_workbench.py -q` 全过（548 passed / 4 skipped）；两面 `tools/list` 的 `*_media_task_get` outputSchema 一致；`channel_request_json` 零出参。
+- [x] tools：契约 / parity / snapshot 测试通过（13 passed / 1 skipped）；无新增工具，计数不变。
 - [ ] yootun-agent：`pnpm --filter @yootun/dsh-workbench-mcp test && pnpm --filter @yootun/dsh-workbench-mcp build` 通过。
 - [ ] yootun-agent：`pnpm --filter @yootun/dsh-sysmgmt-workbench test && pnpm --filter @yootun/dsh-sysmgmt-workbench build` 通过。
 - [ ] yootun-agent：`node yootun/scripts/typecheck-tests.mjs --package dsh-workbench-mcp` 与 `--package dsh-sysmgmt-workbench` 通过。
@@ -1158,6 +1158,20 @@ mediaDetail: MediaDetailDialogState | null
 - 真机验收 8 项由用户确认；
 - 实施单第 8 节回填完整；
 - 无 `channel_request_json` 出参、无硬编码文案、无 `as unknown`、无提交 / 推送。
+
+### 9.5 阶段验收记录
+
+#### B1 tools：`*_media_task_get` 出参新增 `request` / `prompt`（2026-12-08）
+
+- 分支：`feat/media-task-get-request`（基于 `yootun`）；本地提交，未推送、未合入。
+- 改动文件：`src/tools_dofe/services/media_generation/{results,projection}.py`、`src/tools_dofe/mcp/domains/yootun/{agent,workbench}/server.py`、`docs/1116/yootun-mcp.md`、`tests/media_generation/test_media_projection.py`、`tests/yootun/test_media_generation_tools.py`、`tests/yootun/test_media_generation_workbench.py`、`tests/mcp/test_media_generation_walkthrough.py`。
+- 验收命令与结果：
+  - `uv run pytest tests/media_generation tests/yootun/test_media_generation_tools.py tests/yootun/test_media_generation_workbench.py -q` → 548 passed / 4 skipped。
+  - `uv run pytest tests/mcp/test_tool_list_schema_contract.py tests/mcp/test_media_generation_walkthrough.py -q` → 13 passed / 1 skipped。
+  - `uv run ruff check <改动文件>` → All checks passed。
+- 安全核对：`projection.py` 只在注释中提到 `channel_request_json`，无 `record.channel_request_json` 访问；`request` 只来自 `request_json`；两面 `*_media_task_get` outputSchema 一致；无新增工具，registry / policies / taxonomy / 计数锁未改。
+- 偏差：实施单「`request_json` 非 dict / 缺失」中的「缺失」按列值为 `None` 处理——该列 `nullable=False`，合法持久化行不存在属性缺失状态，未为非法 attribute-missing 对象加运行时 fallback。
+- 结论：**通过**。进入 B2-1（yootun-agent 白名单）。
 
 ## 10. 风险、安全与回滚
 
