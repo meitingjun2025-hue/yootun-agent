@@ -87,7 +87,7 @@ async function assertRejects(run: () => Promise<unknown>, code: string, what: st
   }
 }
 
-test('CALLER_DOMAINS 结构：caller 域值精确，viral 仅 douyin-workbench 可达，hr 仅 hr-workbench 可达', () => {
+test('CALLER_DOMAINS 结构：caller 域值精确，viral 仅 douyin-workbench 可达，hr / im / media 按清单放行', () => {
   assert.deepEqual(Object.keys(CALLER_DOMAINS), ['wx-workbench', 'xhs-workbench', 'douyin-workbench', 'media-upload', 'hr-workbench', 'im-bots', 'sysmgmt-workbench', 'workbench-access', 'im-weixin-video'])
   assert.deepEqual(CALLER_DOMAINS['wx-workbench'], ['wx'])
   assert.deepEqual(CALLER_DOMAINS['xhs-workbench'], ['xhs'])
@@ -95,7 +95,7 @@ test('CALLER_DOMAINS 结构：caller 域值精确，viral 仅 douyin-workbench �
   assert.deepEqual(CALLER_DOMAINS['media-upload'], ['tos'])
   assert.deepEqual(CALLER_DOMAINS['hr-workbench'], ['hr'])
   assert.deepEqual(CALLER_DOMAINS['im-bots'], ['im'])
-  assert.deepEqual(CALLER_DOMAINS['sysmgmt-workbench'], ['hr', 'im'])
+  assert.deepEqual(CALLER_DOMAINS['sysmgmt-workbench'], ['hr', 'im', 'media'])
   assert.deepEqual(CALLER_DOMAINS['workbench-access'], ['hr'])
   assert.deepEqual(CALLER_DOMAINS['im-weixin-video'], ['tos'])
   // 每个 caller 的域都是合法域（经 domainOf 解析验证）。
@@ -153,6 +153,7 @@ test('domainOf 解析：全部域前缀与多段 rest 归属首段，非法名�
   assert.equal(domainOf('workbench_tos_upload_authorize'), 'tos')
   assert.equal(domainOf('workbench_hr_comptime_ledger_list'), 'hr', '多段 rest 归属首段 hr')
   assert.equal(domainOf('workbench_im_bot_bind'), 'im', '多段 rest 归属首段 im')
+  assert.equal(domainOf('workbench_media_tasks_list'), 'media', '多段 rest 归属首段 media')
   assert.equal(domainOf('workbench_wx_'), undefined, '空 rest 段')
   assert.equal(domainOf('workbench_wx'), undefined, '无 rest 段')
   assert.equal(domainOf('workbench_foo_x'), undefined, '未知域')
@@ -1045,9 +1046,14 @@ test('K13：open 失败后冷却期内复用稳定投影不重连，到期再试
 
 // --- sysmgmt-workbench 实施单 §10.1：新增 caller 的域门契约 ---
 
-test('sysmgmt-workbench caller 放行 hr 域工具', () => {
+test('sysmgmt-workbench caller 放行 hr / im / media 域工具', () => {
   assert.equal(isAllowedFor('sysmgmt-workbench', 'workbench_hr_role_list'), true)
   assert.equal(isAllowedFor('sysmgmt-workbench', 'workbench_im_bot_bindings_list'), true)
+  assert.equal(isAllowedFor('sysmgmt-workbench', 'workbench_media_tasks_list'), true)
+  assert.equal(isAllowedFor('sysmgmt-workbench', 'workbench_media_tasks_summary'), true)
+  assert.equal(isAllowedFor('sysmgmt-workbench', 'workbench_media_task_get'), true)
+  assert.equal(isAllowedFor('sysmgmt-workbench', 'workbench_wx_work_list'), false, 'sysmgmt-workbench 不得触达 wx')
+  assert.equal(isAllowedFor('workbench-access', 'workbench_media_tasks_list'), false, 'workbench-access 不得触达 media')
   assert.equal(isAllowedFor('hr-workbench', 'workbench_im_bot_bindings_list'), false)
   assert.equal(isAllowedFor('workbench-access', 'workbench_im_bot_bindings_list'), false)
   assert.equal(isAllowedFor('im-bots', 'workbench_hr_role_list'), false)

@@ -9,13 +9,13 @@
  */
 
 /** One Workbench tool group; a caller may only reach its allowed domains. */
-export type WorkbenchDomain = 'wx' | 'xhs' | 'douyin' | 'viral' | 'tos' | 'hr' | 'im'
+export type WorkbenchDomain = 'wx' | 'xhs' | 'douyin' | 'viral' | 'tos' | 'hr' | 'im' | 'media'
 
 /** The in-process caller identities; each Host passes its own, never another's. */
 export type WorkbenchCaller = 'wx-workbench' | 'xhs-workbench' | 'douyin-workbench' | 'media-upload' | 'hr-workbench' | 'im-bots' | 'sysmgmt-workbench' | 'workbench-access' | 'im-weixin-video'
 
 /** All legal domains; mirrors the {@link WorkbenchDomain} union for name parsing. */
-const DOMAINS: readonly WorkbenchDomain[] = ['wx', 'xhs', 'douyin', 'viral', 'tos', 'hr', 'im']
+const DOMAINS: readonly WorkbenchDomain[] = ['wx', 'xhs', 'douyin', 'viral', 'tos', 'hr', 'im', 'media']
 
 /** Mandatory name prefix of every Workbench-face tool. */
 export const WORKBENCH_TOOL_PREFIX = 'workbench_'
@@ -28,7 +28,7 @@ export const CALLER_DOMAINS: Readonly<Record<WorkbenchCaller, readonly Workbench
   'media-upload': ['tos'],
   'hr-workbench': ['hr'],
   'im-bots': ['im'],
-  'sysmgmt-workbench': ['hr', 'im'],
+  'sysmgmt-workbench': ['hr', 'im', 'media'],
   'workbench-access': ['hr'],
   'im-weixin-video': ['tos'],
 })

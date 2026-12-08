@@ -1173,6 +1173,17 @@ mediaDetail: MediaDetailDialogState | null
 - 偏差：实施单「`request_json` 非 dict / 缺失」中的「缺失」按列值为 `None` 处理——该列 `nullable=False`，合法持久化行不存在属性缺失状态，未为非法 attribute-missing 对象加运行时 fallback。
 - 结论：**通过**。进入 B2-1（yootun-agent 白名单）。
 
+#### B2-1 yootun-agent：Workbench 白名单新增 `media` 域（2026-12-08）
+
+- 分支：`feat/sysmgmt-media-tasks`（基于 `main`）；本地提交，未推送。
+- 改动文件：`yootun/plugins/dsh-workbench-mcp/src/whitelist.ts`、`yootun/plugins/dsh-workbench-mcp/tests/workbench-mcp.test.ts`。
+- 验收命令与结果：
+  - `pnpm --filter @yootun/dsh-workbench-mcp test` → 40 passed / 0 failed。
+  - `pnpm --filter @yootun/dsh-workbench-mcp build` → 通过（tsc + tsdown + `verify-plugin-runtime-bundle`）。
+- 核对：`WorkbenchDomain` 与 `DOMAINS` 新增 `media`；`CALLER_DOMAINS['sysmgmt-workbench']` 为 `['hr', 'im', 'media']`；`workbench-access` 仍为 `['hr']`；其余 caller 未改；`domainOf('workbench_media_tasks_list') === 'media'`；`sysmgmt-workbench` 对三个 media 工具放行，对 `workbench_wx_work_list` 拒绝；`workbench-access` 对 `workbench_media_tasks_list` 拒绝。
+- 偏差：保留源码既有的 `CALLER_DOMAINS: Readonly<Record<...>>` 类型标注（实施单代码片段省略），不改变行为。
+- 结论：**通过**。进入 B2-2（Host action）。
+
 ## 10. 风险、安全与回滚
 
 ### 10.1 安全边界
