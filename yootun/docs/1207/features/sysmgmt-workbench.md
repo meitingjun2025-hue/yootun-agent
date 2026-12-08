@@ -3288,6 +3288,8 @@ Phase 2 验收（W10，tools `feat/hr-admin`；用例清单见 §7.5）：
 | 12 | 断开网络后刷新 | 工作台仍全部可见（本期 fail-open）；系统管理页显示同步失败 + 重试 |
 | 13 | 普通会话里让模型列出可用工具 | 不出现任何 `workbench_hr_*`（Agent 面 deny 既有不变式） |
 
+Phase 2 修订（2026-12-08）：自 W10 起步骤 1 的「5 个工作台」只在两种情况下成立——调用方 Key 对应员工的角色含全部 5 个工作台，或库内尚无任何 Key（bootstrap）。其余情况侧栏只显示角色集合内的工作台；Key 未命中、未分配角色或无身份时**不显示任何 yootun 工作台**（只有官方面板）。本机真实链路 e2e 已覆盖步骤 1 的侧栏集合判定（5 个场景，§12.4「Phase 2 本机真实链路 e2e 验收记录」）与服务端 `SYSMGMT_FORBIDDEN` 校验；步骤 2–13 仍由需求方真机执行。
+
 ### 12.3 完成定义（全部工单）
 
 §12.1 两条命令列全绿 + §12.2 用户逐条通过 + 实施单第 4 节状态回填完整（含分支名与日期）。
@@ -3339,11 +3341,33 @@ Phase 2 验收记录（W10，2026-12-08；tools `feat/hr-admin`）：
 - yootun-agent：在 `feat/sysmgmt-workbench` 上 `merge main`，冲突 2 个文件（`dsh-workbench-mcp/src/whitelist.ts`、`tests/workbench-mcp.test.ts`：`WorkbenchCaller` 联合与 `CALLER_DOMAINS` 两侧各追加 caller）。解法为两侧都保留，顺序 `im-bots` → `sysmgmt-workbench` → `workbench-access`。验证：`dsh-workbench-mcp` 40、`dsh-workbench-access` 13、`dsh-sysmgmt-workbench` 12 + 62、`dsh-bundle-yootun` 26、`dsh-im-bots` 78 全部通过；`node yootun/scripts/typecheck-tests.mjs` 通过；`pnpm-lock.yaml` 仅新增两个 workspace link，node_modules 已满足。随后 `main` fast-forward 到开发分支。
 - tools：在 `feat/hr-admin` 上 `merge yootun`，冲突 17 个文件（计数锁 9 份测试、registry / policies / taxonomy / service_catalog、workbench server、`docs/1116/yootun-mcp.md`、yootun 快照）。解法见 §6.8 合入实施修订与 §4.3 执行记录。验证：全仓 `uv run pytest -q` 首轮 6187 passed、1 failed（`test_workbench_im_bot_binding` 硬编码 `tools/list` 数 140，自动合并文件中漏改的计数）、1 error（`tests/media_generation/test_media_migration_0098.py::test_not_null_columns` teardown，单跑 6 passed，与 §12.4 既有偶发同款）；补修计数后 `tests/yootun tests/hr_comp_time tests/mcp tests/platform tests/media_generation` 1860 passed。`export_service_catalog_snapshot.py --scope yootun --check` snapshot ok，legacy 快照零改动。`ruff check` 对合并触碰的 `.py` 文件全绿；全仓 `ruff check src tests scripts` 的 46 个 error 全部位于 `scripts/` 的 4 个 legacy aiqicha 脚本（基线既有）。`ruff format --check`：`server.py` 与 `test_contract.py` 的差异为基线既有（HEAD 与合并后 hunk 数相同，本次改动行不在 hunk 内）；合并修订 0101 与 `test_schema_parity.py` 干净。随后 `yootun` fast-forward 到开发分支。
 
+Phase 2 本机真实链路 e2e 验收记录（2026-12-08；在上述两仓合入后的 `main` / `yootun` 上执行；证据目录 `.ui-review/sysmgmt-phase2-e2e/`，被 Git 忽略、不入库）：
+
+- 拓扑：隔离 `DSH_HOME` 的 Web 实例（`pnpm dsh --profile sysmgmt --patch apps/web/tests/pin-browse-picker.overlay.yml --no-open --port 18100`；profile 在 `$DSH_HOME/profiles/sysmgmt/` 下声明 bundles = `dsh-base` + `dsh-web-app` + `@yootun/dsh-bundle-yootun`，`node_modules/@yootun/dsh-bundle-yootun` 链接到本地包）+ 无头 Chrome（`playwright-core`）；Workbench / Agent MCP URL 指向本机网关身份代理（127.0.0.1:18002，补 `x-dofe-mcp-gateway-secret` / `x-dofe-auth-verified` / `x-dofe-api-key-id` / `x-dofe-tenant-id` / `x-dofe-sso-team-id` 头后转发到 tools，`Authorization: Bearer` 由客户端凭据库解析的激活 Key 自带，经 tools 既有 `McpGatewayIdentityMiddleware` 解析进 ContextVar）；tools 以 `uvicorn tools_dofe.main:app` 监听 127.0.0.1:18001，`DATABASE_URL` 指向从 `.env` 连接派生的一次性临时库并 `alembic upgrade head` 到 `20261207_0101`（共享开发库停在 0098，全程未动；会话绑定核验库名）。
+- 激活：真实流程——UI 密码框输入企业 Key → 「Load available models」（真实 `ixicai.cn` 模型目录）→ 「Verify and enter」；插件把 `setupComplete: true / validationVersion: 1 / modelId` 写回 profile patch，凭据写 `$DSH_HOME/.credentials.yaml`。之后 4 次重启均免激活（`activatedNow: false`）。
+- 场景与结果（每张同时截全页与侧栏 nav 元素；侧栏集合按 `nav[aria-label]` 内 `button[aria-label]` 与 5 个工作台的 zh / en label 精确匹配；服务端结果由同一把激活 Key 经代理直接调用 `workbench_hr_access_my_workbenches` 取得）：
+
+| 场景 | 数据（临时库） | 侧栏可见工作台 | 服务端 `access` | 截图 |
+|---|---|---|---|---|
+| bootstrap | 库内零 Key | wx / xhs / douyin / hr / sysmgmt | `unrestricted` / `provisioning` | `00-bootstrap*.png`（另含激活门禁与激活完成两张） |
+| 管理员 | 角色 `e2e_admin`（5 个）+ 员工 `E2E001`（Key = 激活 Key），经真实 MCP 写路径 `role_create` / `employee_create` 建立 | wx / xhs / douyin / hr / sysmgmt | `restricted` / `ok` / 5 个，`employee=E2E001`，`role=e2e_admin` | `01-admin*.png` |
+| 仅抖音 + 小红书 | 员工改挂角色 `e2e_douyin_xhs`（douyin, xhs） | xhs / douyin（按侧栏固定 order 显示） | `restricted` / `ok` / `[douyin, xhs]` | `02-douyin-xhs*.png` |
+| 未分配角色 | 员工 `role_id = NULL` | 无 yootun 工作台（仅官方面板） | `restricted` / `no_role` / `[]`，带 `employee` | `03-no-role*.png` |
+| Key 未命中 | 员工 `llm_key` 改为不存在的值（库内仍有 1 个 Key） | 无 yootun 工作台 | `restricted` / `key_not_found` / `[]` | `04-key-miss*.png` |
+
+  5 个场景控制台 error 与 pageerror 均为 0；侧栏集合与服务端集合逐一吻合。第一把 Key 录入后服务端立即由 `provisioning` 转为严格（D7）。
+- 服务端角色校验探针（同一把激活 Key，经代理）：Key 未命中 → `workbench_hr_role_list` 返回 `SYSMGMT_FORBIDDEN`（`retryable=false`）；角色不含 `sysmgmt` → `SYSMGMT_FORBIDDEN`；管理员 → OK（3 个角色）；三种状态下共享读 `workbench_hr_employee_list` 均 OK。
+- 分工：Playwright 场景脚本 `run-scene.mjs` 由子智能体（glm-5.3-flash / high，不再派生子代理）编写并做无服务冒烟（非零退出、stderr 仅稳定错误码），主智能体补两处（证据 `url` 只留 origin 不带 token；侧栏可见后等 4 秒再连续三次轮询一致才判稳定）；临时库 / 网关代理 / tools 启动 / 数据预置与切换 / 服务端探针脚本由主智能体编写，全部位于证据目录 `scripts/`。
+- 作废运行：首轮误用默认 `--profile web`（不挂 yootun bundle），只看到官方面板、无激活门禁，产物移入 `invalid/`，不计入验收。
+- 安全核对：Key 全文只出现在 `$DSH_HOME/.credentials.yaml`（DSH 凭据库，600 权限）；对证据目录全量扫描（日志 / JSON / PNG / 脚本 / patch）Key 与 `Bearer` 零命中；带 token 的 Web 入口 URL 不写入证据（证据 `url` 只保留 origin）；Web / 代理日志不记任何请求头值。
+- 清理：停止 Web / 代理 / tools 三个进程，端口释放；临时库 `DROP DATABASE … WITH (FORCE)`，无残留；删除 `dsh-home`（含凭据）与 `__pycache__`；共享开发库仍为 0098；两仓工作区零改动。保留 `manifest.json`（脱敏汇总）、`evidence/*.json`、`screenshots/*.png`、三份服务日志与 `scripts/`（重跑时需重新派生临时库、重建 profile 并重新激活）。
+- 未覆盖：步骤 1 的四个旧工作台业务回归（登录 / 采集 / 报表 / 台账）、步骤 2–13 的页面功能与断网 fail-open、经真实网关（而非本机代理）的生产端点、多用户并发的角色变更。
+
 环境既有问题（非本次引入，供参考）：`tests/hr_comp_time/test_migration_0097_hr_comp_time.py` 的 teardown 在本机偶发 `InsufficientPrivilege`（`dofe` 角色无 `pg_signal_backend`，`DROP DATABASE … WITH (FORCE)` 遇他角色后端时；本机 6 次全量运行出现 1 次，单跑 3 次均通过），0100 的 fixture 已带重试；bundle `im-composition.test.ts` 的 feishu setup 用例出现过一次竞态（原样重跑通过）；Node v25.9.0 与 `engines`（`^24.22.3 || >=26.13.1`）不一致只产生 warning。
 
 ## 13. 已知限制与 Phase 2 清单
 
-本期接受：可见性控制是 UI 层（§14）；Key 明文落库；解析只在启动与管理员写后触发；管理员可去掉自己角色的 `sysmgmt`（警示 + 种子 admin 兜底；服务端 `require_sysmgmt` 会同步拒绝其管理操作）；`employee.list` 不分页（百人以内）；审计 `role` 行在 HR 审计弹窗查看。迁移 0100 的 `hr_role.workbenches` 为 JSONB NOT NULL 但无 `jsonb_typeof = 'array'` CHECK：经 MCP 写入的值一律经 Pydantic 校验为数组，读侧 `_valid_workbenches` 过滤未知枚举值；只有绕过应用层直接 SQL 写入 JSON `null` 才会在解析时抛 `TypeError` → 500（W1 已验收的 schema，本阶段不改迁移）。
+本期接受：侧栏注册是 UI 层，系统管理工具的服务端授权自 Phase 2 起生效（§14）；Key 明文落库；解析只在启动与管理员写后触发（角色变更后需重启客户端或由管理员保存触发刷新，本机 e2e 以重启验证）；管理员可去掉自己角色的 `sysmgmt`（警示 + 种子 admin 兜底；服务端 `require_sysmgmt` 会同步拒绝其管理操作）；未激活 / 首次解析传输失败时 fail-open 全部注册（§12.4 e2e 的门禁截图可见，收紧为 fail-closed 仍为可选项）；`employee.list` 不分页（百人以内）；审计 `role` 行在 HR 审计弹窗查看。迁移 0100 的 `hr_role.workbenches` 为 JSONB NOT NULL 但无 `jsonb_typeof = 'array'` CHECK：经 MCP 写入的值一律经 Pydantic 校验为数组，读侧 `_valid_workbenches` 过滤未知枚举值；只有绕过应用层直接 SQL 写入 JSON `null` 才会在解析时抛 `TypeError` → 500（W1 已验收的 schema，本阶段不改迁移）。
 
 Phase 2（维护者，tools 仓）：① ✅ 已完成（W10）：`services/hr/admin/access.py::resolve_my_workbenches` 实现「Key → 员工 → 角色」（§5.4 as-built），D7 严格 + §2.1.1 bootstrap；② ✅ 已完成（W10）：`role_*` / `employee_*` 写工具与 `employee_get` 加服务端角色校验（调用方角色须含 `sysmgmt`；未解析身份 → 拒绝；§6.3 末尾）；③ 不做：client 订阅凭证变化触发 `refresh()`（可选项，解析仍在启动与管理员写后触发）；④ 不做：把「首次传输失败」收紧为 fail-closed（可选项）。yootun-agent 零改动。
 
@@ -3368,9 +3392,9 @@ demo 的样式来源是仓库 CSS 源文件的原样内联：`packages/client/ui
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文） | 2026-12-07 | `main` | 已确认并提交（W0 完成） |
-| tools 合入 `yootun` | 2026-12-08（本地） | `feat/hr-admin` → `yootun` | 分支基于 `yootun` @ 2026-12-07；W1–W4、W10 已验收提交；`yootun` 拉取到 IM 绑定登记表提交后合并：17 个冲突两侧保留、HR 域管理改号 §4.10、alembic 合并修订 0101、计数 194 / 148（§12.4 合入验收记录）；`yootun` 已 fast-forward 到开发分支，**未推送**，等维护者通知 |
+| tools 合入 `yootun` | 2026-12-08（本地） | `feat/hr-admin` → `yootun` | 分支基于 `yootun` @ 2026-12-07；W1–W4、W10 已验收提交；`yootun` 拉取到 IM 绑定登记表提交后合并：17 个冲突两侧保留、HR 域管理改号 §4.10、alembic 合并修订 0101、计数 194 / 148（§12.4 合入验收记录）；本机真实链路 e2e 在合入后的代码上通过（§12.4）；`yootun` 已 fast-forward 到开发分支，**未推送**，等维护者通知 |
 | docker-helm 部署测试环境 | | — | 无改动；随 tools 常规部署 |
-| yootun-agent 合入 `main` | 2026-12-08（本地） | `feat/sysmgmt-workbench` → `main` | 分支从 `main` 切出；W5–W8 已验收提交；`main` 拉取到 6 个 IM 提交后合并：`dsh-workbench-mcp` 两处 caller 冲突两侧保留（§12.4 合入验收记录）；`main` 已 fast-forward 到开发分支，**未推送**，等维护者通知 |
+| yootun-agent 合入 `main` | 2026-12-08（本地） | `feat/sysmgmt-workbench` → `main` | 分支从 `main` 切出；W5–W8 已验收提交；`main` 拉取到 6 个 IM 提交后合并：`dsh-workbench-mcp` 两处 caller 冲突两侧保留（§12.4 合入验收记录）；不同角色可见工作台的本机 e2e 截图在合入后的代码上通过（§12.4）；`main` 已 fast-forward 到开发分支，**未推送**，等维护者通知 |
 | 发版 | | | |
 
 ## 17. 实施记录（每阶段验收通过后回填；分支栏写特性分支，提交主题用中文 Conventional Commits）
@@ -3391,3 +3415,4 @@ demo 的样式来源是仓库 CSS 源文件的原样内联：`packages/client/ui
 | W10 | 2026-12-08 | tools `feat/hr-admin` | `feat(hr): 实现 Key → 员工 → 角色可见性解析与系统管理工具角色校验（Phase 2）` | 子智能体开发、主智能体验收一次通过、零返修；`access.py` `ok` 分支经 `_valid_workbenches` 收敛枚举（§5.4 Phase 2 实施修订）；七工具守卫在 `_op` 首行、幂等层之外（§6.3 Phase 2 实施修订）；§4.10 改写（§6.8 Phase 2 实施修订）；验收记录见 §12.4 Phase 2 段；本地真实链路 e2e 与不同角色截图验收另列，待与需求方确认数据库与激活 Key 后执行 |
 | 合入 · yootun-agent | 2026-12-08 | `feat/sysmgmt-workbench` → `main` | `chore(yootun): 合并 main 最新提交到 feat/sysmgmt-workbench` | 拉取 `origin/main` 6 个 IM 提交后合并；冲突 2 个文件（`WorkbenchCaller` / `CALLER_DOMAINS` 两侧 caller 都保留，`im-bots` 在前）；5 包测试 + 类型门禁通过；`main` fast-forward；未推送 |
 | 合入 · tools | 2026-12-08 | `feat/hr-admin` → `yootun` | `chore(yootun): 合并 yootun 最新提交到 feat/hr-admin` | 拉取 `origin/yootun`（IM 绑定登记表）后合并；冲突 17 个文件两侧保留；HR 域管理让路改号 §4.10（§6.8 合入实施修订）；alembic 双 head 加合并修订 0101（§4.3 执行记录）；自动合并文件中漏改的 3 处硬编码计数在首轮全仓测试中暴露并补修（§12.4 合入验收记录）；`yootun` fast-forward；未推送 |
+| Phase 2 本机 e2e | 2026-12-08 | 两仓合入后的 `main` / `yootun` | （无代码改动；证据在 `.ui-review/sysmgmt-phase2-e2e/`） | 隔离 Web + 临时库 tools + 网关身份代理 + 真实激活；5 个可见性场景截图与 `access_my_workbenches` 返回逐一吻合，服务端 `SYSMGMT_FORBIDDEN` 三态探针符合预期；Playwright 脚本由子智能体编写；作废一轮（默认 web profile 未挂 yootun bundle）；Key 零泄漏；环境已清理（§12.4） |
