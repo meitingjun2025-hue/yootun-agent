@@ -882,7 +882,7 @@ V4 的实现方案相应收紧为：`im_send_video_from_url` 先执行插件层 
 | 文档（本单） | 2026-12-08 | `main` | 实施单 + 验收文档 + 索引 |
 | tools 合入 `yootun` | — | — | 无增量 |
 | docker-helm 部署测试环境 | — | — | 无增量 |
-| yootun-agent 开发 | 2026-12-08（W1–W4） | `feat/weixin-video-workflow` | W1–W4 全部完成并通过验收。W1：新包骨架、Config、`im_workflow_spec` / `im_video_prompt`、`yootunImPresetPolicy`、`ruleOf` 可选消费与 `mergeRestriction`、caller 白名单。W2：`im_media_stage`（本地暂存、0600/0700、原子写、TTL、幂等与并发合并、sweep）、`im_media_upload`（只收 stagedIds、授权校验与 content-block 回退解析、PUT 重试分类、整批失败）。W3：`im_wait`、`im_send_video_from_url`（流式超限早停、MIME 校验、Unicode 展示名、下载+发送总预算）、自动批准。W4：bundle patch 挂载 preset 与插件行（附录 C/D 逐字）、resolver manifest 登记、bundle 契约测试、工具链集成测试、agent-loop 确认后单轮 e2e（真实 loop + 真实审批服务 + scripted LLM，11 次模型调用、轮询 3 次、最终文本含链接）。门禁：新包 55/55、bundle 31/31、`build:artifacts` 8/8、`build:check` 2/2、全仓 lint 通过；W5 真机待执行 |
+| yootun-agent 开发 | 2026-12-08（W1–W4） | `feat/weixin-video-workflow` | W1–W4 全部完成并通过验收。W1：新包骨架、Config、`im_workflow_spec` / `im_video_prompt`、`yootunImPresetPolicy`、`ruleOf` 可选消费与 `mergeRestriction`、caller 白名单。W2：`im_media_stage`（本地暂存、0600/0700、原子写、TTL、幂等与并发合并、sweep）、`im_media_upload`（只收 stagedIds、授权校验与 content-block 回退解析、PUT 重试分类、整批失败）。W3：`im_wait`、`im_send_video_from_url`（流式超限早停、MIME 校验、Unicode 展示名、下载+发送总预算）、自动批准。W4：bundle patch 挂载 preset 与插件行（附录 C/D 逐字）、resolver manifest 登记、bundle 契约测试、工具链集成测试、agent-loop 确认后单轮 e2e（真实 loop + 真实审批服务 + scripted LLM，11 次模型调用、轮询 3 次、最终文本含链接）、五步收图多轮 e2e（单图五轮 + 确认生成 / 取消 / 重发图3 / 一次五张 / 改参，覆盖 I1、I2、I6、I7、I8、I11 的工具序列与跨轮 stagedId 流转）。门禁：新包 60/60、bundle 31/31、`build:artifacts` 8/8、`build:check` 2/2、全仓 lint 通过；W5 真机待执行 |
 | yootun-agent 合入 `main` | 待回填 | `main` | 验收通过后 |
 | 发版 | 待回填 | — | 负责人安排 |
 
