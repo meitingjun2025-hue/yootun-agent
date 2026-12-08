@@ -8,7 +8,7 @@
 
 | 实施单 | 一句话 | 状态 |
 |---|---|---|
-| [sysmgmt-bot-bindings.md](features/sysmgmt-bot-bindings.md) | 系统管理工作台新增只读「机器人绑定」页签：tools 新增受系统管理权限保护的 Workbench 读工具 `workbench_im_bot_bindings_list`（无入参，返回 `im_bot_binding` 全部行，首绑时间倒序）；yootun-agent 系统管理页新增第三个页签、Host action `binding.list`，caller `sysmgmt-workbench` 可达域扩为 `hr` 与 `im`；不提供新增 / 编辑 / 解绑入口，不改既有两个页签 | 开发侧验收通过（2026-12-08）：tools 与 yootun-agent 特性分支已本地提交、未合入未推送，待维护者确认；同期独立修复 `fix/workbench-access-retry`（可见性解析失败自动重试）见实施单附录 A |
+| [sysmgmt-bot-bindings.md](features/sysmgmt-bot-bindings.md) | 系统管理工作台新增只读「机器人绑定」页签：tools 新增受系统管理权限保护的 Workbench 读工具 `workbench_im_bot_bindings_list`（无入参，返回 `im_bot_binding` 全部行，首绑时间倒序）；yootun-agent 系统管理页新增第三个页签、Host action `binding.list`，caller `sysmgmt-workbench` 可达域扩为 `hr` 与 `im`；不提供新增 / 编辑 / 解绑入口，不改既有两个页签 | 已合入并推送（2026-12-08）：tools → `yootun`，yootun-agent → `main`，本地开发分支已删除；待 CI 部署、真机验收与发版。同期独立修复（可见性解析失败自动重试）随同一批合入，见实施单附录 A |
 
 ## 推进顺序
 

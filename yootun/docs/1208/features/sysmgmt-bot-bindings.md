@@ -617,9 +617,9 @@ import 区把 `list_bindings` 并入既有 `from tools_dofe.services.im.bindings
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文） | 2026-12-08 | `main` | 建单 |
-| tools 合入 `yootun` | — | `feat/im-bot-binding-list` | 开发侧验收通过（2026-12-08），特性分支已本地提交；未合入、未推送，待维护者确认 |
+| tools 合入 `yootun` | 2026-12-08 | `feat/im-bot-binding-list` | 已合入 `yootun` 并推送；本地开发分支已删除 |
 | docker-helm 部署测试环境 | | — | 无部署改动；随 tools 常规发布 |
-| yootun-agent 合入 `main` | — | `feat/im-bot-binding-list`（页签）+ `fix/workbench-access-retry`（附录 A） | 开发侧验收通过（2026-12-08），两条分支已本地提交；未合入、未推送，待维护者确认 |
+| yootun-agent 合入 `main` | 2026-12-08 | `feat/im-bot-binding-list`（页签）+ `fix/workbench-access-retry`（附录 A） | 已合入 `main` 并推送；本地开发分支已删除 |
 | 发版 | | — | 客户端需重新打包 |
 
 ## 8. 验收
@@ -697,7 +697,9 @@ yootun-agent（在仓库根目录）：
 - e2e 工具返修（不涉及产品）：`seed.py` 的写工具信封仍按旧的顶层 `item` 读取，改为嵌套 `role` / `employee` 并支持幂等重跑；首轮 `installId` 夹具少 1 位被服务端 `VALIDATION_ERROR` 正确拒绝，修正夹具并把断言加严后重跑。
 - 清理：Web / 代理 / tools 进程停止、端口释放；临时库 `DROP DATABASE … WITH (FORCE)`；含凭据的 `dsh-home` 删除；共享开发库仍为 `0098`、无 `im_bot_binding` 表；两仓工作区零改动。
 
-**未完成项（待维护者）**：合入 `yootun` / `main`、推送、CI 部署与真机验收（§8.3）。
+**合入与推送（2026-12-08）**：tools `feat/im-bot-binding-list` 合入 `yootun`；yootun-agent `feat/im-bot-binding-list` 与 `fix/workbench-access-retry` 合入 `main`；三条分支均已推送，本地开发分支已删除。
+
+**未完成项**：CI 部署、真机验收（§8.3）与发版（客户端需重新打包）。
 
 ## 附录 A：同期独立修复——可见性解析失败自动重试（`fix/workbench-access-retry`）
 
