@@ -26,13 +26,13 @@
 | W1 | tools `feat/hr-admin` | 迁移 `20261207_0100_hr_admin.py`、`HrRole`、`HrEmployee` 两列 | alembic 往返；迁移测试通过 | `uv run pytest tests/hr_comp_time/test_migration_0100_hr_admin.py -q` |
 | W2 | tools | `services/hr/admin/{__init__,employees,roles,access}.py`、`ledger.py` 的 `employee_list` 增键 | 服务层测试通过 | `uv run pytest tests/hr_comp_time/test_hr_admin_employees.py tests/hr_comp_time/test_hr_admin_roles.py -q` |
 | W3 | tools | `workbench/{schemas,service,server}.py` 8 个工具 | 工具测试通过；本地 `tools/list` 可见且在 workbench 面 | `uv run pytest tests/yootun/test_workbench_hr_admin.py -q` |
-| W4 | tools | `registry.py`、`policies.py`、`service_taxonomy.json`、`docs/1116/yootun-mcp.md` §4.9、计数锁 | contract / parity / snapshot 测试通过 | `uv run pytest tests/yootun/test_contract.py tests/yootun/test_schema_parity.py tests/mcp/test_service_catalog_snapshot.py -q` |
+| W4 | tools | `registry.py`、`policies.py`、`service_taxonomy.json`、`docs/1116/yootun-mcp.md` §4.10、计数锁 | contract / parity / snapshot 测试通过 | `uv run pytest tests/yootun/test_contract.py tests/yootun/test_schema_parity.py tests/mcp/test_service_catalog_snapshot.py -q` |
 | W5 | yootun-agent `feat/sysmgmt-workbench` | `plugins/dsh-workbench-access/`、白名单 +2 caller、bundle +2 行 | 包 `test` + `build` 通过；bundle 契约通过 | `pnpm --filter @yootun/dsh-workbench-access test && pnpm --filter @yootun/dsh-workbench-access build && pnpm --filter @yootun/dsh-workbench-mcp test && pnpm --filter @yootun/dsh-bundle-yootun test` |
 | W6 | yootun-agent | `plugins/dsh-sysmgmt-workbench/src/{errors,workbench,route,handlers,index}.ts` | `host.test.ts` 通过；包 `build` 通过 | `pnpm --filter @yootun/dsh-sysmgmt-workbench test && pnpm --filter @yootun/dsh-sysmgmt-workbench build` |
 | W7 | yootun-agent | `plugins/dsh-sysmgmt-workbench/src/client/*`、`package.json` `dsh.client.inject`、bundle insert | client 测试通过；bundle 样式校验通过；§12.2 步骤 2、3 由用户真机通过 | 同上 + `node tests/client/verify-bundle-stylesheets.mjs` |
 | W8 | yootun-agent | 4 个既有工作台 client 半接入 `whileAllowed` | 4 包既有测试零改动通过 + 各加 1 条快照；bundle 契约通过 | `pnpm --filter @yootun/dsh-wx-channels-workbench test && pnpm --filter @yootun/dsh-xhs-workbench test && pnpm --filter @yootun/dsh-douyin-workbench test && pnpm --filter @yootun/dsh-hr-workbench test` |
 | W9 | 三仓 | 本地联调 | §12.2 真机清单由用户逐条通过 | 按 §12.2 |
-| W10 | tools `feat/hr-admin` | `access.py` 真实解析 + 七个工具 `require_sysmgmt` + 两份测试 + §4.9 改写 | §12.1「Phase 2 验收」各行通过；yootun-agent 零改动 | `uv run pytest tests/hr_comp_time/test_hr_admin_access.py tests/yootun/test_workbench_hr_admin_access.py tests/yootun/test_workbench_hr_admin.py -q` |
+| W10 | tools `feat/hr-admin` | `access.py` 真实解析 + 七个工具 `require_sysmgmt` + 两份测试 + §4.10 改写 | §12.1「Phase 2 验收」各行通过；yootun-agent 零改动 | `uv run pytest tests/hr_comp_time/test_hr_admin_access.py tests/yootun/test_workbench_hr_admin_access.py tests/yootun/test_workbench_hr_admin.py -q` |
 
 推荐序按 [cross-repo-sync.md](../../cross-repo-sync.md) 第五节：W1–W4 合入 `yootun` 并部署测试环境后再做 W5–W8（服务端先于客户端不是硬约束：客户端先发只是新工具显示「暂不可用」，门禁回落 unrestricted，旧功能不受影响）。
 
@@ -523,6 +523,8 @@ class HrEmployee(Base):
 ### 4.3 与 0099 的双 head 处理
 
 0099 由 `im-bot-binding-aggregation` 预留且同以 0098 为父。两单先后合入 `yootun` 后 `uv run alembic heads` 出现两个 head（`…_0099` 与 `20261207_0100`）。**后合入者**负责：`uv run alembic merge -m "merge hr_admin and im_bot_binding" <rev1> <rev2>` 生成合并修订（只含 `down_revision = (rev1, rev2)`、空 upgrade / downgrade），并把 `tests/` 中锁定 head 的断言同步；不改任一迁移文件的 `down_revision`。W1 的完成定义里「`uv run alembic heads` 单头」在本单先合入时自然成立，在 0099 先合入时由合并修订达成。
+
+执行记录（2026-12-08，`feat/hr-admin` 合入 `yootun` 时）：0099 已先行合入 `yootun`（IM 绑定登记表），本单为后合入者。按本节执行 `uv run alembic merge -m "merge hr_admin and im_bot_binding" --rev-id 20261207_0101 20261207_0100 20261207_0099`，生成 `alembic/versions/20261207_0101_merge_hr_admin_and_im_bot_binding.py`（`down_revision = ("20261207_0100", "20261207_0099")`，upgrade / downgrade 为空，docstring 注明来源），`uv run alembic heads` 单头 `20261207_0101`。`tests/` 中没有锁定 head 具体值的断言：0100 与 0099 的迁移测试各自升级到显式 revision；`tests/douyin_operation/test_migration_0079_daily.py` 与 `tests/xhs_operation/test_hotboard_migration.py` 的 `get_current_head()` 只要求单 head，合并修订生成后即恢复。
 
 ### 4.4 迁移测试 `tests/hr_comp_time/test_migration_0100_hr_admin.py`（写法对照 `test_migration_0097_hr_comp_time.py`）
 
@@ -1924,9 +1926,9 @@ Phase 2 实施修订（W10，as-built）：`workbench_hr_employee_get` / `_creat
 | `tests/yootun/test_schema_parity.py` | `len(WORKBENCH_SOURCELESS_TOOLS) == 17` → `== 25` |
 | `tests/mcp/test_service_catalog_snapshot.py` | `len(exported) == 184` → `== 192`；yootun 快照文件按生成脚本重生成（`cross_face_ids == {"yootun.media-generation"}` 不变） |
 | `src/tools_dofe/mcp/domains/yootun/service_catalog.py` | docstring「133 业务工具」等历史计数若有断言依赖，随快照更新 |
-| `docs/1116/yootun-mcp.md` | 新增 §4.9（§6.8）；§5.4 / 开头的 Workbench 面计数同步 |
+| `docs/1116/yootun-mcp.md` | 新增 §4.10（§6.8）；§5.4 / 开头的 Workbench 面计数同步 |
 
-### 6.8 `docs/1116/yootun-mcp.md` 新增 §4.9（全文）
+### 6.8 `docs/1116/yootun-mcp.md` 新增 HR 域管理章节（W3+W4 时为 §4.9；合入 `yootun` 后为 §4.10，见本节末尾合入实施修订；全文）
 
 ```markdown
 ### 4.9 HR 域管理工具（`hr`），8 个（1207 实施单 sysmgmt-workbench）
@@ -1947,7 +1949,9 @@ Phase 2 实施修订（W10，as-built）：`workbench_hr_employee_get` / `_creat
 既有 `workbench_hr_employee_list` 出参增 5 键：`roleId`、`roleCode`、`roleName`、`llmKeySet`、`llmKeyMasked`（只增不改）。`llmKey` 全文只由 `workbench_hr_employee_get` 返回；`employee_create` / `employee_update` 的出参与幂等收据不含 `llmKey`（只含 `llmKeyMasked` 与 `llmKeySet`）。列表与审计永不出现 Key 值。同键重放：已有同键收据时，`employee_create` / `role_create` / `role_delete` 跳过会被本次成功结果推翻的路径 A 预检，交幂等层判定重放或同键异参冲突。`access_my_workbenches` 出参 `{mode, workbenches, reason, employee, role}` 由服务端决定模式、客户端只执行；本期恒 `mode=unrestricted`（`reason=not_implemented`），Phase 2 实现「Key → 员工 → 角色」解析（未命中 = `restricted` 空集）。新增错误码：`EMPLOYEE_ACCOUNT_CONFLICT`、`LLM_KEY_CONFLICT`、`ROLE_NOT_FOUND`、`ROLE_CODE_CONFLICT`、`ROLE_IN_USE`；复用 `EMPLOYEE_NOT_FOUND`、`CONCURRENT_MODIFICATION`、`VALIDATION_ERROR`、`INVALID_IDEMPOTENCY_KEY`、`CONFIRMATION_REQUIRED` 与幂等四码。审计 action：`employee.updated`、`role.created / updated / deleted`（`employee.created` 复用）；`audit_list.entityType` 增 `role`。入参 / 出参 / 迁移（0100）逐字见 1207 实施单 sysmgmt-workbench §4–§6。
 ```
 
-Phase 2 实施修订（W10）：tools 仓 §4.9 已按实现改写——`access_my_workbenches` 段落拆出 `reason` 六值表（`not_implemented` 标为 W1–W4 历史桩、Phase 2 起不再发出）、D7 严格与 bootstrap 说明、七个受保护工具与 `SYSMGMT_FORBIDDEN`（不可重试、重放同样重新鉴权）、错误码清单追加 `SYSMGMT_FORBIDDEN`、上线注意（第一把 Key 录入后其他未录入用户看不到任何工作台；Workbench 面请求须带非委托身份 `identity.models_api_key` 非空）。上方全文为 W3+W4 历史形态，以 tools 仓 `docs/1116/yootun-mcp.md` §4.9 为准，此处不复制第二份。
+Phase 2 实施修订（W10）：tools 仓 §4.10 已按实现改写——`access_my_workbenches` 段落拆出 `reason` 六值表（`not_implemented` 标为 W1–W4 历史桩、Phase 2 起不再发出）、D7 严格与 bootstrap 说明、七个受保护工具与 `SYSMGMT_FORBIDDEN`（不可重试、重放同样重新鉴权）、错误码清单追加 `SYSMGMT_FORBIDDEN`、上线注意（第一把 Key 录入后其他未录入用户看不到任何工作台；Workbench 面请求须带非委托身份 `identity.models_api_key` 非空）。上方全文为 W3+W4 历史形态，以 tools 仓 `docs/1116/yootun-mcp.md` §4.10 为准，此处不复制第二份。
+
+合入实施修订（2026-12-08，`feat/hr-admin` 合入 `yootun`）：IM 绑定（`feat(yootun): 新增 IM 机器人绑定登记表与 Workbench 两个写工具`）先占 §4.9，本单为后合入者，HR 域管理章节改为 **§4.10**（本文全部 §4.9 引用已同步）；§4.1 演进段与 §8 清单合并两侧描述（Workbench 138 → 140 → 148，总数 184 → 186 → 194）。同批同步：registry / policies / taxonomy / service_catalog / catalog server / workbench server 的计数与工具列表两侧都保留（IM 绑定 2 个在前、HR 域管理 8 个在后），无源能力工具 19 → 27；自动合并文件中的硬编码计数（`test_workbench_im_bot_binding` 的 `tools/list` 数、`test_schema_parity` 的 194 推导、`catalog/server.py` 三处）同步；yootun 目录快照重生成（194 个工具、7 个 service 条目）。alembic 双 head 处理见 §4.3 执行记录。
 
 ## 7. tools 测试清单（文件 → 用例 → 预期）
 
@@ -3201,12 +3205,12 @@ W8 验收记录（2026-12-08，开发侧）：四包 test / build 通过（wx 12
 | tools.dofe.ai | `mcp/domains/yootun/registry.py` | 三处 +8；计数注释 | 是 | §6.4 |
 | tools.dofe.ai | `mcp/domains/yootun/policies.py` | 两组 +3 / +5 | 是 | §6.5 |
 | tools.dofe.ai | `mcp/domains/yootun/service_taxonomy.json` | 新 service `yootun.hr-admin` | 是 | §6.6 |
-| tools.dofe.ai | `docs/1116/yootun-mcp.md` | 新 §4.9；计数同步 | 是 | §6.8 |
+| tools.dofe.ai | `docs/1116/yootun-mcp.md` | 新 §4.10；计数同步 | 是 | §6.8 |
 | tools.dofe.ai | `tests/hr_comp_time/test_migration_0100_hr_admin.py`、`test_hr_admin_employees.py`、`test_hr_admin_roles.py`、`tests/yootun/test_workbench_hr_admin.py` | 新建 | 是 | §7 |
 | tools.dofe.ai | `tests/yootun/test_contract.py`、`test_schema_parity.py`、`tests/mcp/test_service_catalog_snapshot.py` + yootun 快照文件 | 计数锁 + Agent 排除断言 | 是 | §6.7 |
 | tools.dofe.ai（W10） | `services/hr/admin/access.py` | 桩替换为真实解析 + `can_manage_sysmgmt` / `require_sysmgmt` + 三常量 | 是（Phase 2 ①） | §5.4 |
 | tools.dofe.ai（W10） | `mcp/domains/yootun/workbench/server.py` | 七工具 `_op` 首行 `require_sysmgmt`；`employee_get` DTO 上移；docstring 追加权限说明 | 是（Phase 2 ②） | §6.3 末尾 |
-| tools.dofe.ai（W10） | `docs/1116/yootun-mcp.md` §4.9 + `docs/superpowers/catalogs/yootun-service-catalog-snapshot.json` | reason 六值表 / D7 / 受保护工具 / 上线注意；快照随 docstring 重生成 | 是 | §6.8 末尾 |
+| tools.dofe.ai（W10） | `docs/1116/yootun-mcp.md` §4.10 + `docs/superpowers/catalogs/yootun-service-catalog-snapshot.json` | reason 六值表 / D7 / 受保护工具 / 上线注意；快照随 docstring 重生成 | 是 | §6.8 末尾 |
 | tools.dofe.ai（W10） | `tests/hr_comp_time/test_hr_admin_access.py`、`tests/yootun/test_workbench_hr_admin_access.py`（新）；`test_hr_admin_roles.py`、`test_workbench_hr_admin.py` | 新用例；删过时桩用例；预置管理员身份夹具 | 是 | §7.5 |
 | yootun-agent（W10） | 全部 | 不改 | — | Phase 2 范围 |
 | docker-helm.dofe.ai | `runtime/mcp-gateway/route-registry.yml` / `nginx/` / `docker-compose.yml` / `jenkins/` | 不改 | — | F7 |
@@ -3329,6 +3333,12 @@ Phase 2 验收记录（W10，2026-12-08；tools `feat/hr-admin`）：
 - yootun-agent 零改动（本阶段 yootun-agent 仓只有本文档提交）。
 - 未执行：本地真实链路 e2e（本机 tools 服务 + yootun-agent Web + 真实激活 Key）与不同角色可见工作台截图验收——需先与需求方确认数据库写入（迁移 0100、测试角色 / 员工、Key 登记）与激活 Key 来源，确认后另列执行。
 
+合入验收记录（2026-12-08；两仓本地合入，均未推送）：
+
+- 拉取：yootun-agent `origin/main` 新增 6 个 IM 提交（A1–A5、B3、B4 与两份实施单回填：机器人工作目录派生与迁移、解绑二次确认、绑定上报等）；tools `origin/yootun` 新增 1 个提交（`feat(yootun): 新增 IM 机器人绑定登记表与 Workbench 两个写工具`：0099 迁移、`workbench_im_bot_bind` / `_unbind`、计数锁 +2）。
+- yootun-agent：在 `feat/sysmgmt-workbench` 上 `merge main`，冲突 2 个文件（`dsh-workbench-mcp/src/whitelist.ts`、`tests/workbench-mcp.test.ts`：`WorkbenchCaller` 联合与 `CALLER_DOMAINS` 两侧各追加 caller）。解法为两侧都保留，顺序 `im-bots` → `sysmgmt-workbench` → `workbench-access`。验证：`dsh-workbench-mcp` 40、`dsh-workbench-access` 13、`dsh-sysmgmt-workbench` 12 + 62、`dsh-bundle-yootun` 26、`dsh-im-bots` 78 全部通过；`node yootun/scripts/typecheck-tests.mjs` 通过；`pnpm-lock.yaml` 仅新增两个 workspace link，node_modules 已满足。随后 `main` fast-forward 到开发分支。
+- tools：在 `feat/hr-admin` 上 `merge yootun`，冲突 17 个文件（计数锁 9 份测试、registry / policies / taxonomy / service_catalog、workbench server、`docs/1116/yootun-mcp.md`、yootun 快照）。解法见 §6.8 合入实施修订与 §4.3 执行记录。验证：全仓 `uv run pytest -q` 首轮 6187 passed、1 failed（`test_workbench_im_bot_binding` 硬编码 `tools/list` 数 140，自动合并文件中漏改的计数）、1 error（`tests/media_generation/test_media_migration_0098.py::test_not_null_columns` teardown，单跑 6 passed，与 §12.4 既有偶发同款）；补修计数后 `tests/yootun tests/hr_comp_time tests/mcp tests/platform tests/media_generation` 1860 passed。`export_service_catalog_snapshot.py --scope yootun --check` snapshot ok，legacy 快照零改动。`ruff check` 对合并触碰的 `.py` 文件全绿；全仓 `ruff check src tests scripts` 的 46 个 error 全部位于 `scripts/` 的 4 个 legacy aiqicha 脚本（基线既有）。`ruff format --check`：`server.py` 与 `test_contract.py` 的差异为基线既有（HEAD 与合并后 hunk 数相同，本次改动行不在 hunk 内）；合并修订 0101 与 `test_schema_parity.py` 干净。随后 `yootun` fast-forward 到开发分支。
+
 环境既有问题（非本次引入，供参考）：`tests/hr_comp_time/test_migration_0097_hr_comp_time.py` 的 teardown 在本机偶发 `InsufficientPrivilege`（`dofe` 角色无 `pg_signal_backend`，`DROP DATABASE … WITH (FORCE)` 遇他角色后端时；本机 6 次全量运行出现 1 次，单跑 3 次均通过），0100 的 fixture 已带重试；bundle `im-composition.test.ts` 的 feishu setup 用例出现过一次竞态（原样重跑通过）；Node v25.9.0 与 `engines`（`^24.22.3 || >=26.13.1`）不一致只产生 warning。
 
 ## 13. 已知限制与 Phase 2 清单
@@ -3358,9 +3368,9 @@ demo 的样式来源是仓库 CSS 源文件的原样内联：`packages/client/ui
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文） | 2026-12-07 | `main` | 已确认并提交（W0 完成） |
-| tools 合入 `yootun` | | `feat/hr-admin` | 分支基于 `yootun` @ 2026-12-07；W1–W4 已验收提交（迁移 0100、服务层、8 个 Workbench 工具、registry / 策略 / 目录 / 契约文档 / 计数锁）；W10 已验收提交（Phase 2：Key 解析 + 七工具角色校验 + §4.9 改写）；不合入、不推送，等维护者通知 |
+| tools 合入 `yootun` | 2026-12-08（本地） | `feat/hr-admin` → `yootun` | 分支基于 `yootun` @ 2026-12-07；W1–W4、W10 已验收提交；`yootun` 拉取到 IM 绑定登记表提交后合并：17 个冲突两侧保留、HR 域管理改号 §4.10、alembic 合并修订 0101、计数 194 / 148（§12.4 合入验收记录）；`yootun` 已 fast-forward 到开发分支，**未推送**，等维护者通知 |
 | docker-helm 部署测试环境 | | — | 无改动；随 tools 常规部署 |
-| yootun-agent 合入 `main` | | `feat/sysmgmt-workbench` | 分支从 `main` 切出；W5–W8 已验收提交（可见性基础设施、sysmgmt Host / client 半、四个既有工作台接入）；不合入、不推送，等维护者通知 |
+| yootun-agent 合入 `main` | 2026-12-08（本地） | `feat/sysmgmt-workbench` → `main` | 分支从 `main` 切出；W5–W8 已验收提交；`main` 拉取到 6 个 IM 提交后合并：`dsh-workbench-mcp` 两处 caller 冲突两侧保留（§12.4 合入验收记录）；`main` 已 fast-forward 到开发分支，**未推送**，等维护者通知 |
 | 发版 | | | |
 
 ## 17. 实施记录（每阶段验收通过后回填；分支栏写特性分支，提交主题用中文 Conventional Commits）
@@ -3378,4 +3388,6 @@ demo 的样式来源是仓库 CSS 源文件的原样内联：`packages/client/ui
 | W8 | 2026-12-08 | yootun-agent `feat/sysmgmt-workbench` | `feat(yootun): 四个既有工作台接入可见性并扩展 HR 审计枚举（W8）` | 四个工作台严格接入 `whileAllowed`（不加服务缺席兜底，见 §10.2 实施修订）；三个既有测试只补放行替身；HR 审计枚举 3 触点 + 2 测试 |
 | W7 视觉返修 2 | 2026-12-08 | yootun-agent `feat/sysmgmt-workbench` | `fix(yootun): 角色弹窗字段 label 改用 fieldLabelBox 恢复纵排满宽布局` | 上一条收窄 `.formField > label` 时漏改 `RoleDialog`，harness 第三轮复核发现并修复 |
 | W9 | 2026-12-08 | 三仓 | （文档提交） | 开发侧验收记录见 §12.4；tools 真实 HTTP `tools/list` 冒烟通过；视觉 harness 14 张截图通过；`pnpm run hygiene` 的 `vendor rescope` 为基线既有失败；§12.2 真机 13 步留给用户；两条特性分支未推送、未合入 |
-| W10 | 2026-12-08 | tools `feat/hr-admin` | `feat(hr): 实现 Key → 员工 → 角色可见性解析与系统管理工具角色校验（Phase 2）` | 子智能体开发、主智能体验收一次通过、零返修；`access.py` `ok` 分支经 `_valid_workbenches` 收敛枚举（§5.4 Phase 2 实施修订）；七工具守卫在 `_op` 首行、幂等层之外（§6.3 Phase 2 实施修订）；§4.9 改写（§6.8 Phase 2 实施修订）；验收记录见 §12.4 Phase 2 段；本地真实链路 e2e 与不同角色截图验收另列，待与需求方确认数据库与激活 Key 后执行 |
+| W10 | 2026-12-08 | tools `feat/hr-admin` | `feat(hr): 实现 Key → 员工 → 角色可见性解析与系统管理工具角色校验（Phase 2）` | 子智能体开发、主智能体验收一次通过、零返修；`access.py` `ok` 分支经 `_valid_workbenches` 收敛枚举（§5.4 Phase 2 实施修订）；七工具守卫在 `_op` 首行、幂等层之外（§6.3 Phase 2 实施修订）；§4.10 改写（§6.8 Phase 2 实施修订）；验收记录见 §12.4 Phase 2 段；本地真实链路 e2e 与不同角色截图验收另列，待与需求方确认数据库与激活 Key 后执行 |
+| 合入 · yootun-agent | 2026-12-08 | `feat/sysmgmt-workbench` → `main` | `chore(yootun): 合并 main 最新提交到 feat/sysmgmt-workbench` | 拉取 `origin/main` 6 个 IM 提交后合并；冲突 2 个文件（`WorkbenchCaller` / `CALLER_DOMAINS` 两侧 caller 都保留，`im-bots` 在前）；5 包测试 + 类型门禁通过；`main` fast-forward；未推送 |
+| 合入 · tools | 2026-12-08 | `feat/hr-admin` → `yootun` | `chore(yootun): 合并 yootun 最新提交到 feat/hr-admin` | 拉取 `origin/yootun`（IM 绑定登记表）后合并；冲突 17 个文件两侧保留；HR 域管理让路改号 §4.10（§6.8 合入实施修订）；alembic 双 head 加合并修订 0101（§4.3 执行记录）；自动合并文件中漏改的 3 处硬编码计数在首轮全仓测试中暴露并补修（§12.4 合入验收记录）；`yootun` fast-forward；未推送 |
