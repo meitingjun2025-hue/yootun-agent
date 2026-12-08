@@ -64,6 +64,7 @@ const FIXTURE_TOOLS: Readonly<Record<WorkbenchDomain, readonly string[]>> = Obje
   tos: ['workbench_tos_upload_authorize', 'workbench_tos_upload_commit', 'workbench_tos_upload_abort'],
   hr: ['workbench_hr_comptime_summary_list', 'workbench_hr_comptime_ledger_list'],
   im: ['workbench_im_bot_bind', 'workbench_im_bot_unbind'],
+  media: ['workbench_media_tasks_list', 'workbench_media_tasks_summary', 'workbench_media_task_get'],
 })
 
 /**
