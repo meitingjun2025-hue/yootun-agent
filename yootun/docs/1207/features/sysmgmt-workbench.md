@@ -32,6 +32,7 @@
 | W7 | yootun-agent | `plugins/dsh-sysmgmt-workbench/src/client/*`、`package.json` `dsh.client.inject`、bundle insert | client 测试通过；bundle 样式校验通过；§12.2 步骤 2、3 由用户真机通过 | 同上 + `node tests/client/verify-bundle-stylesheets.mjs` |
 | W8 | yootun-agent | 4 个既有工作台 client 半接入 `whileAllowed` | 4 包既有测试零改动通过 + 各加 1 条快照；bundle 契约通过 | `pnpm --filter @yootun/dsh-wx-channels-workbench test && pnpm --filter @yootun/dsh-xhs-workbench test && pnpm --filter @yootun/dsh-douyin-workbench test && pnpm --filter @yootun/dsh-hr-workbench test` |
 | W9 | 三仓 | 本地联调 | §12.2 真机清单由用户逐条通过 | 按 §12.2 |
+| W10 | tools `feat/hr-admin` | `access.py` 真实解析 + 七个工具 `require_sysmgmt` + 两份测试 + §4.9 改写 | §12.1「Phase 2 验收」各行通过；yootun-agent 零改动 | `uv run pytest tests/hr_comp_time/test_hr_admin_access.py tests/yootun/test_workbench_hr_admin_access.py tests/yootun/test_workbench_hr_admin.py -q` |
 
 推荐序按 [cross-repo-sync.md](../../cross-repo-sync.md) 第五节：W1–W4 合入 `yootun` 并部署测试环境后再做 W5–W8（服务端先于客户端不是硬约束：客户端先发只是新工具显示「暂不可用」，门禁回落 unrestricted，旧功能不受影响）。
 
@@ -124,6 +125,8 @@
 #### 2.1.1 Bootstrap（Phase 2 一次性）
 
 稳态严格；`COUNT(hr_employee WHERE llm_key IS NOT NULL) = 0` 期间未命中按 unrestricted（`reason: provisioning`）。管理员首次进入后先建角色分配给自己、再填自己的 Key；≥ 1 个 Key 即严格。已知边界：若日后清空全部 Key，窗口重开。备选：部署 Phase 2 前由运维 SQL 写入首个管理员的 Key 与角色（无窗口，需库访问）。Phase 2 实现位置见 §5.4。
+
+Phase 2 实施修订（W10）：上述链路已在 tools `feat/hr-admin` 实现，服务端代码见 §5.4，工具入口校验见 §6.3 末尾，测试见 §7.5。
 
 ### 2.2 客户端映射与时序
 
@@ -997,20 +1000,33 @@ def delete_role(db: Session, *, role_id: str, expected_version: int, actor_id: s
 
 实施修订（上方全文为 as-built）：`list_roles` 返回 `list[tuple[HrRole, int]]`（§6.2.1），不设 `role_view`；`delete_role` 的员工计数复用新增的 `employee_count(db, role_id)`（`role_update` 回执同用）；`create_role` 的 `IntegrityError` 同样按约束名归类（`uq_hr_role_code` → `ROLE_CODE_CONFLICT`），其余原样上抛；W3 起 `create_role` 的 code 冲突、`update_role` / `delete_role` 的角色不存在改为 `ValueError` 哨兵（见 §5.1）。
 
-### 5.4 `access.py`（本期桩 + Phase 2 填充位置）
+### 5.4 `access.py`（as-built，Phase 2 已实现）
 
 ```python
 """当前调用方可见工作台解析（sysmgmt-workbench 实施单 §2.1）。
 
-本期（W2）恒返回 unrestricted；Phase 2 在 ``resolve_my_workbenches`` 内实现
-「Key → 员工 → 角色」查找（见函数 docstring），其余文件零改动。
+解析链路固定为 ``identity.models_api_key → normalize_llm_key → hr_employee
+.llm_key → role_id → hr_role.workbenches``。库内尚无任何 Key 时进入一次性
+bootstrap：未命中按 unrestricted 放行；第一把 Key 录入后立即进入严格匹配。
+系统管理工具的读写入口统一经 :func:`require_sysmgmt` 做服务端角色校验。
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+
+from tools_dofe.exceptions import BusinessError
+from tools_dofe.mcp.core.gateway_identity import current_gateway_identity
+from tools_dofe.models.entities import HrEmployee, HrRole
+from tools_dofe.services.hr.admin.employees import normalize_llm_key
+
+#: 工作台 id 封闭枚举（与侧栏 order 一致）。
+WORKBENCH_IDS: tuple[str, ...] = ("wx", "xhs", "douyin", "hr", "sysmgmt")
+SYSMGMT_WORKBENCH_ID = "sysmgmt"
+SYSMGMT_FORBIDDEN = "SYSMGMT_FORBIDDEN"
 
 
 @dataclass(frozen=True)
@@ -1024,35 +1040,77 @@ class AccessResolution:
     role: dict[str, str] | None = None
 
 
-def resolve_my_workbenches(db: Session) -> AccessResolution:
-    """本期桩：恒 unrestricted（``reason="not_implemented"``），不读库。
+def _valid_workbenches(values: list[str]) -> tuple[str, ...]:
+    """只保留封闭枚举值并去重，保持存储顺序。"""
+    seen: set[str] = set()
+    result: list[str] = []
+    for value in values:
+        if value in WORKBENCH_IDS and value not in seen:
+            seen.add(value)
+            result.append(value)
+    return tuple(result)
 
-    PHASE 2（维护者实现，D7 严格 + §2.1.1 bootstrap）：
-        identity = current_gateway_identity()
-        key = normalize_llm_key(identity.models_api_key) if identity is not None else None
-        if not key:
-            return AccessResolution("restricted", (), "no_identity")
-        row = db.execute(select(HrEmployee).where(HrEmployee.llm_key == key)).scalar_one_or_none()
-        if row is None:
-            if int(db.execute(
-                select(func.count()).select_from(HrEmployee).where(HrEmployee.llm_key.is_not(None))
-            ).scalar_one()) == 0:
-                return AccessResolution("unrestricted", None, "provisioning")
-            return AccessResolution("restricted", (), "key_not_found")
-        employee = {"employeeId": row.employee_id, "account": row.account,
-                    "displayName": row.display_name}
-        if row.role_id is None:
-            return AccessResolution("restricted", (), "no_role", employee=employee, role=None)
-        role = db.get(HrRole, row.role_id)
-        if role is None:  # FK RESTRICT 保证不会发生；防御
-            return AccessResolution("restricted", (), "no_role", employee=employee, role=None)
-        return AccessResolution("restricted", tuple(role.workbenches), "ok", employee=employee,
-                                role={"code": role.code, "name": role.name})
+
+def resolve_my_workbenches(db: Session) -> AccessResolution:
+    """按网关身份的 Models Key 解析员工、角色与可见工作台。
+
+    无身份 / 空 Key 返回 ``no_identity``；未命中且库内零 Key 返回
+    ``provisioning``（unrestricted），否则返回 ``key_not_found``；命中员工但
+    无角色返回 ``no_role``；命中有角色返回角色工作台集合（``ok``）。
     """
-    return AccessResolution("unrestricted", None, "not_implemented")
+    identity = current_gateway_identity()
+    key = normalize_llm_key(identity.models_api_key) if identity is not None else None
+    if not key:
+        return AccessResolution("restricted", (), "no_identity")
+
+    row = db.execute(select(HrEmployee).where(HrEmployee.llm_key == key)).scalar_one_or_none()
+    if row is None:
+        configured_count = int(
+            db.execute(
+                select(func.count()).select_from(HrEmployee).where(HrEmployee.llm_key.is_not(None))
+            ).scalar_one()
+        )
+        if configured_count == 0:
+            return AccessResolution("unrestricted", None, "provisioning")
+        return AccessResolution("restricted", (), "key_not_found")
+
+    employee = {
+        "employeeId": row.employee_id,
+        "account": row.account,
+        "displayName": row.display_name,
+    }
+    if row.role_id is None:
+        return AccessResolution("restricted", (), "no_role", employee=employee, role=None)
+    role = db.get(HrRole, row.role_id)
+    if role is None:  # FK RESTRICT 保证不会发生；防御
+        return AccessResolution("restricted", (), "no_role", employee=employee, role=None)
+    return AccessResolution(
+        "restricted",
+        _valid_workbenches(role.workbenches),
+        "ok",
+        employee=employee,
+        role={"code": role.code, "name": role.name},
+    )
+
+
+def can_manage_sysmgmt(resolution: AccessResolution) -> bool:
+    """unrestricted 恒可管理；restricted 仅当角色工作台含 sysmgmt。"""
+    if resolution.mode == "unrestricted":
+        return True
+    return resolution.workbenches is not None and SYSMGMT_WORKBENCH_ID in resolution.workbenches
+
+
+def require_sysmgmt(db: Session) -> AccessResolution:
+    """解析当前身份并校验系统管理权限；无权时抛 ``SYSMGMT_FORBIDDEN``。"""
+    resolution = resolve_my_workbenches(db)
+    if not can_manage_sysmgmt(resolution):
+        raise BusinessError("无权访问系统管理。", error_code=SYSMGMT_FORBIDDEN)
+    return resolution
 ```
 
 W2 实施修订（已按实现回填上方全文）：本期未使用的 import（`func` / `select` / `current_gateway_identity` / `HrEmployee` / `normalize_llm_key`）与常量 `WORKBENCH_IDS` 不落地（ruff F401 / 未使用），Phase 2 伪码完整保留在函数 docstring 内，其中两行按括号续行折到 100 列以内，表达式不变。
+
+Phase 2 实施修订（W10，已按实现回填上方全文）：① `resolve_my_workbenches` 的 `ok` 分支不直接返回 `tuple(role.workbenches)`，而是经 `_valid_workbenches` 只保留封闭枚举 `WORKBENCH_IDS` 并去重、保持存储顺序（写入路径已由 Pydantic 校验，此处的过滤是读侧对库内历史脏值的收敛）；② 新增模块常量 `WORKBENCH_IDS`、`SYSMGMT_WORKBENCH_ID`、`SYSMGMT_FORBIDDEN` 与两个权限函数：`can_manage_sysmgmt(resolution)`（unrestricted 恒 True；restricted 仅当集合含 `sysmgmt`）和 `require_sysmgmt(db)`（解析失败或无权抛 `BusinessError("无权访问系统管理。", error_code=SYSMGMT_FORBIDDEN)`，供 `server.py` 七个工具调用）；③ `current_gateway_identity` 以模块属性形式按名导入，工具层测试通过 monkeypatch 该属性注入身份；④ `access.py` 不依赖 FastMCP / 路由，`identity` 读取经 `mcp/core/gateway_identity.py` 的 ContextVar。
 
 ### 5.5 `comp_time/ledger.py` 的 `employee_list` 增键（diff）
 
@@ -1775,6 +1833,8 @@ W3+W4 实施修订（上方全文为 as-built；W3 与 W4 合并交付，因为 
 
 注册三处：① `_IMPLEMENTED_TOOLS` 集合加 8 个名字；② `_registered` 字典加 8 行 `"workbench_hr_…": workbench_hr_…`；③ `WORKBENCH_TOOLS`（registry.py，W4）。漂移断言 `set(_registered) == _IMPLEMENTED_TOOLS` 会强制三处同步。`roles.employee_count(db, role_id)` 为新增小函数（`select(func.count())…`）。
 
+Phase 2 实施修订（W10，as-built）：`workbench_hr_employee_get` / `_create` / `_update` 与 `workbench_hr_role_list` / `_create` / `_update` / `_delete` 七个工具的 `_op` **首行**统一调用 `hr_access.require_sysmgmt(db)`（`role_list` 原为 `lambda`，改为具名 `_op`），顺序为 **鉴权 → `confirm` 检查 → 幂等键解析 → DTO `model_validate` → 路径 A 预检 → `execute_idempotent_mutation`**。守卫刻意放在幂等层之外：同键重放不返回历史收据而是重新鉴权（角色被收回 `sysmgmt` 后重放即 `SYSMGMT_FORBIDDEN`）；`employee_get` 的 DTO 校验随之上移到鉴权之后。`workbench_hr_employee_list` 与 `workbench_hr_access_my_workbenches` 是 HR 工作台共用读能力，不加校验。无权时由 `BusinessError(error_code="SYSMGMT_FORBIDDEN")` 经 `with_db` 翻译为不可重试信封，不创建收据、不写审计、不落库。八个工具的 docstring 追加「需调用方角色含系统管理」（`access_my_workbenches` 改为「按网关 Models Key 解析」），因此 yootun 目录快照同步重生成。
+
 ### 6.4 `registry.py` 精确 diff
 
 ```python
@@ -1887,6 +1947,8 @@ W3+W4 实施修订（上方全文为 as-built；W3 与 W4 合并交付，因为 
 既有 `workbench_hr_employee_list` 出参增 5 键：`roleId`、`roleCode`、`roleName`、`llmKeySet`、`llmKeyMasked`（只增不改）。`llmKey` 全文只由 `workbench_hr_employee_get` 返回；`employee_create` / `employee_update` 的出参与幂等收据不含 `llmKey`（只含 `llmKeyMasked` 与 `llmKeySet`）。列表与审计永不出现 Key 值。同键重放：已有同键收据时，`employee_create` / `role_create` / `role_delete` 跳过会被本次成功结果推翻的路径 A 预检，交幂等层判定重放或同键异参冲突。`access_my_workbenches` 出参 `{mode, workbenches, reason, employee, role}` 由服务端决定模式、客户端只执行；本期恒 `mode=unrestricted`（`reason=not_implemented`），Phase 2 实现「Key → 员工 → 角色」解析（未命中 = `restricted` 空集）。新增错误码：`EMPLOYEE_ACCOUNT_CONFLICT`、`LLM_KEY_CONFLICT`、`ROLE_NOT_FOUND`、`ROLE_CODE_CONFLICT`、`ROLE_IN_USE`；复用 `EMPLOYEE_NOT_FOUND`、`CONCURRENT_MODIFICATION`、`VALIDATION_ERROR`、`INVALID_IDEMPOTENCY_KEY`、`CONFIRMATION_REQUIRED` 与幂等四码。审计 action：`employee.updated`、`role.created / updated / deleted`（`employee.created` 复用）；`audit_list.entityType` 增 `role`。入参 / 出参 / 迁移（0100）逐字见 1207 实施单 sysmgmt-workbench §4–§6。
 ```
 
+Phase 2 实施修订（W10）：tools 仓 §4.9 已按实现改写——`access_my_workbenches` 段落拆出 `reason` 六值表（`not_implemented` 标为 W1–W4 历史桩、Phase 2 起不再发出）、D7 严格与 bootstrap 说明、七个受保护工具与 `SYSMGMT_FORBIDDEN`（不可重试、重放同样重新鉴权）、错误码清单追加 `SYSMGMT_FORBIDDEN`、上线注意（第一把 Key 录入后其他未录入用户看不到任何工作台；Workbench 面请求须带非委托身份 `identity.models_api_key` 非空）。上方全文为 W3+W4 历史形态，以 tools 仓 `docs/1116/yootun-mcp.md` §4.9 为准，此处不复制第二份。
+
 ## 7. tools 测试清单（文件 → 用例 → 预期）
 
 测试底盘：服务层用 `tests/hr_comp_time/conftest.py` 的 `hr_session`（sqlite 内存库、`PRAGMA foreign_keys=ON`、JSONB 编译为 JSON；该 conftest 不作用于 `tests/yootun/`，工具测试文件内按同款自建）；工具层经根 conftest 的 `yootun_client`（真实 FastMCP client）调用，断言 `structuredContent` 键集与错误 envelope。写法参照 `tests/hr_comp_time/test_employees.py`、`tests/yootun/test_workbench_hr_comptime_import.py`。
@@ -1960,6 +2022,39 @@ W3+W4 实施修订（上方全文为 as-built；W3 与 W4 合并交付，因为 
 ### 7.4 W4 计数锁（§6.7）与回归
 
 `test_contract.py` / `test_schema_parity.py` / `test_service_catalog_snapshot.py` 更新后全绿；`tests/hr_comp_time/` 既有测试通过（0097 一处修订见 §4.4；证明 `upsert_employees` 与 `employee_list` 既有键未变）。
+
+### 7.5 Phase 2 可见性解析与角色校验（W10）
+
+`tests/hr_comp_time/test_hr_admin_access.py`（服务层，`hr_session` sqlite；autouse fixture 把网关身份置 `None` 并在 teardown 复位；`_identity(key)` 构造 `McpGatewayIdentity`，`_role` / `_employee` 直接 ORM 落行）：
+
+| 用例 | 预期 |
+|---|---|
+| `test_no_identity_returns_no_identity` | 无身份 → `("restricted", (), "no_identity")` |
+| `test_unknown_key_with_zero_configured_keys_provisions_unrestricted` | 库内零 Key + 未命中 → `("unrestricted", None, "provisioning")` |
+| `test_unknown_key_after_first_key_is_strict` | 库内已有 1 个 Key + 未命中 → `("restricted", (), "key_not_found")`（D7） |
+| `test_matching_employee_without_role_returns_no_role` | 命中、`role_id` 为空 → `no_role` + `employee` |
+| `test_matching_employee_with_role_returns_ok` | 命中、有角色 → `ok` + `("wx","sysmgmt","hr")` + `employee` + `role{code,name}` |
+| `test_fullwidth_key_is_normalized_before_lookup` | 全角带空白的 Key 经 NFKC + strip 后命中 |
+| `test_unknown_workbench_values_are_filtered_and_deduped` | `["sysmgmt","unknown","wx","sysmgmt","hr"]` → `("sysmgmt","wx","hr")` |
+| `test_can_manage_sysmgmt_truth_table` | unrestricted 放行；含 `sysmgmt` 放行；`no_identity` 与 `("wx",)` 拒绝 |
+| `test_require_sysmgmt_rejects_forbidden_cases[no_identity / key_not_found / no_role / without_sysmgmt]` | 抛 `BusinessError`，`error_code == "SYSMGMT_FORBIDDEN"`、`message == "无权访问系统管理。"` |
+| `test_require_sysmgmt_allows_bootstrap` | 零 Key 库放行，返回 provisioning 解析结果 |
+| `test_require_sysmgmt_allows_role_with_sysmgmt` | 含 `sysmgmt` 的角色放行并返回解析结果 |
+
+`tests/hr_comp_time/test_hr_admin_roles.py`：删除 `test_access_resolution_is_stubbed_without_database_read`（断言桩 `not_implemented` 与「不读库」，与 Phase 2 行为冲突），其余用例不动。
+
+`tests/yootun/test_workbench_hr_admin_access.py`（工具层，真实 FastMCP client；autouse fixture 预置 `sysadmin` 角色（5 个工作台）+ 持 `ADMIN_KEY` 的 `SYSADMIN` 员工，并 monkeypatch `hr_access_service.current_gateway_identity` 返回管理员身份；`_counts` 同时取 `hr_employee` / `hr_role` / `hr_comp_time_audit_log` / `mcp_mutation_records` 四表计数）：
+
+| 用例 | 预期 |
+|---|---|
+| `test_protected_tools_require_sysmgmt[7 工具 × no_sysmgmt / no_identity / key_not_found]` | 21 个参数化用例：`error.code == "SYSMGMT_FORBIDDEN"`、`retryable is False`、四表计数与调用前相等（无落库 / 无收据 / 无审计行） |
+| `test_protected_tools_allow_bootstrap[7 工具]` | 删除预置管理员使库内零 Key，换未命中 Key 调用：`error.code != "SYSMGMT_FORBIDDEN"`（各自走正常业务路径） |
+| `test_replay_is_reauthorized_after_role_loses_sysmgmt` | 管理员 `employee_create` 成功 → 角色改为 `["wx"]` → 同幂等键重放返回 `SYSMGMT_FORBIDDEN`（不返回历史收据） |
+| `test_access_my_workbenches_returns_restricted_ok_for_admin` | `mode=restricted`、五工作台、`reason=ok`、`employee.account=SYSADMIN`、`role.code=sysadmin` |
+| `test_access_my_workbenches_without_identity` | 整体等于 `{restricted, [], no_identity, null, null}` |
+| `test_employee_list_remains_available_without_sysmgmt` | 角色去掉 `sysmgmt` 后 `employee_list` 仍成功且含预置管理员 |
+
+`tests/yootun/test_workbench_hr_admin.py`：同名 autouse 管理员身份夹具；既有计数断言只排除预置行（`HrEmployee.account != "SYSADMIN"`、`HrRole.code != "sysadmin"`、`account == "E001"`），强度不减弱；`role_list` 期望 `["alpha","sysadmin","zeta"]` / `[2,1,0]`、`employee_list` 期望 3 行并按账号取行；`test_access_my_workbenches_is_current_stub` 改名为 `test_access_my_workbenches_resolves_admin_identity` 并改断言为管理员解析结果。
 
 ## 8. yootun-agent：`@yootun/dsh-workbench-access`（W5）
 
@@ -3109,6 +3204,11 @@ W8 验收记录（2026-12-08，开发侧）：四包 test / build 通过（wx 12
 | tools.dofe.ai | `docs/1116/yootun-mcp.md` | 新 §4.9；计数同步 | 是 | §6.8 |
 | tools.dofe.ai | `tests/hr_comp_time/test_migration_0100_hr_admin.py`、`test_hr_admin_employees.py`、`test_hr_admin_roles.py`、`tests/yootun/test_workbench_hr_admin.py` | 新建 | 是 | §7 |
 | tools.dofe.ai | `tests/yootun/test_contract.py`、`test_schema_parity.py`、`tests/mcp/test_service_catalog_snapshot.py` + yootun 快照文件 | 计数锁 + Agent 排除断言 | 是 | §6.7 |
+| tools.dofe.ai（W10） | `services/hr/admin/access.py` | 桩替换为真实解析 + `can_manage_sysmgmt` / `require_sysmgmt` + 三常量 | 是（Phase 2 ①） | §5.4 |
+| tools.dofe.ai（W10） | `mcp/domains/yootun/workbench/server.py` | 七工具 `_op` 首行 `require_sysmgmt`；`employee_get` DTO 上移；docstring 追加权限说明 | 是（Phase 2 ②） | §6.3 末尾 |
+| tools.dofe.ai（W10） | `docs/1116/yootun-mcp.md` §4.9 + `docs/superpowers/catalogs/yootun-service-catalog-snapshot.json` | reason 六值表 / D7 / 受保护工具 / 上线注意；快照随 docstring 重生成 | 是 | §6.8 末尾 |
+| tools.dofe.ai（W10） | `tests/hr_comp_time/test_hr_admin_access.py`、`tests/yootun/test_workbench_hr_admin_access.py`（新）；`test_hr_admin_roles.py`、`test_workbench_hr_admin.py` | 新用例；删过时桩用例；预置管理员身份夹具 | 是 | §7.5 |
+| yootun-agent（W10） | 全部 | 不改 | — | Phase 2 范围 |
 | docker-helm.dofe.ai | `runtime/mcp-gateway/route-registry.yml` / `nginx/` / `docker-compose.yml` / `jenkins/` | 不改 | — | F7 |
 | yootun-agent | `docs/1207/features/sysmgmt-workbench.md`、`docs/1207/00-overview.md` | 本单 + 索引行 | 是（W0） | cross-repo-sync §4 |
 | yootun-agent | `plugins/dsh-workbench-access/`（新） | §8 全部文件 + 测试 | 是 | §8 |
@@ -3151,7 +3251,20 @@ yootun-agent（`feat/sysmgmt-workbench`，工作目录仓库根）：
 | 受影响包 `build`（access / sysmgmt / 4 工作台 / workbench-mcp / bundle） | 全部通过 |
 | `pnpm run test:docs` | 文档门禁通过（W0） |
 
-Phase 2 验收（另列，随 Key 解析实现）：§2.1 四态各一条；D7 未命中 → `restricted, []`；bootstrap 零 Key → unrestricted；写工具与 `employee_get` 无 `sysmgmt` 角色 → 拒绝；yootun-agent 不改一行。
+Phase 2 验收（W10，tools `feat/hr-admin`；用例清单见 §7.5）：
+
+| 项 | 覆盖用例 | 结果 |
+|---|---|---|
+| §2.1 `no_identity` | 服务层 `test_no_identity_returns_no_identity`；工具层 `test_access_my_workbenches_without_identity` | 通过 |
+| §2.1 `no_role` | 服务层 `test_matching_employee_without_role_returns_no_role` | 通过 |
+| §2.1 `ok` | 服务层 `test_matching_employee_with_role_returns_ok`；工具层 `test_access_my_workbenches_returns_restricted_ok_for_admin` | 通过 |
+| D7 未命中 → `restricted, []` | 服务层 `test_unknown_key_after_first_key_is_strict` | 通过 |
+| bootstrap 零 Key → unrestricted | 服务层 `test_unknown_key_with_zero_configured_keys_provisions_unrestricted`、`test_require_sysmgmt_allows_bootstrap`；工具层 `test_protected_tools_allow_bootstrap[7 工具]` | 通过 |
+| 写工具与 `employee_get` 无 `sysmgmt` 角色 → 拒绝 | 工具层 `test_protected_tools_require_sysmgmt[7 工具 × 3 场景]`（断言错误码、不可重试、四表计数不变）；服务层 `test_require_sysmgmt_rejects_forbidden_cases[4]` | 通过 |
+| 同键重放重新鉴权 | 工具层 `test_replay_is_reauthorized_after_role_loses_sysmgmt` | 通过 |
+| 归一化与脏值收敛 | 服务层 `test_fullwidth_key_is_normalized_before_lookup`、`test_unknown_workbench_values_are_filtered_and_deduped` | 通过 |
+| 共享读不受影响 | 工具层 `test_employee_list_remains_available_without_sysmgmt` | 通过 |
+| yootun-agent 不改一行 | `git diff --stat main..feat/sysmgmt-workbench` 不含 W10 改动；本阶段只改 tools 仓 8 个文件 | 通过 |
 
 ### 12.2 真机验收（用户执行；每步写明操作与预期）
 
@@ -3204,17 +3317,29 @@ yootun-agent（`feat/sysmgmt-workbench`）：
 
 视觉验收（仓库外渲染 harness，不入库）：用真实的 `WorkbenchPage` 等组件源码 + 真实主题 / kit / 官方原子件 CSS（官方原子件走测试受控桶），以 Vite `resolveId` 把 `src/client/api.ts` 替换为内存假数据，无头 Chrome 截图 14 张（浅 / 深色 × 员工列表 / 编辑员工 / 角色列表 / 编辑角色，另含删除角色、新建角色、1024×768、768×1024、英文两页）。结果：控制台 error 与 pageerror 均为 0，各视口页面级横向溢出为 0；程序化几何核对通过——页头「已同步 · 12-07 14:32」、编辑弹窗部门路径回填、字段 label 在控件上方且控件满宽（332px）、「清除 Key」勾选框与文字同行、Key 输入框行满宽且眼睛按钮在最右、删除保护态文案与禁用、新建角色空表单保存禁用。该轮验收发现并修复 5 处问题（§17「W7 视觉返修」两行）。harness 的局限：不包含宿主壳（侧栏、Cordis 装配、真实路由与激活门禁），保存后的 Toast 与列表刷新只在 jsdom 测试覆盖；浅色模式下 kit 卡片与页面同为白色（`design-platform.css` 浅色把 `bg-base` / `bg-layer-2` 都映射为 `neutral-bluish-00`，HR 等兄弟工作台同样如此），设计稿中的卡片描边来自原型样式。
 
+Phase 2 验收记录（W10，2026-12-08；tools `feat/hr-admin`）：
+
+- 子智能体（glm-5.3-flash / high，不再派生子代理）开发，主智能体按 §12.1「Phase 2 验收」逐行审查与复跑，一次通过、零返修。
+- 主智能体复跑 `uv run pytest tests/yootun tests/hr_comp_time tests/mcp tests/platform -q`：1320 passed（W4 终态 1275 → +45）；子智能体全仓 `uv run pytest -q`：6162 passed、17 skipped。
+- `uv run python scripts/export_service_catalog_snapshot.py --scope yootun --check`：snapshot ok；legacy 快照零改动。
+- `ruff check`（`access.py` / `server.py` / 四份测试）全绿；两份新测试 `ruff format --check` 干净；`server.py` 的 `ruff format --check` 差异为基线既有——HEAD 与工作区在 HR 管理区域（`@@ -53xx`–`-57xx`）的 format diff 逐行一致（21 行，`diff` 为空），本阶段零新增格式差异。
+- `git diff --check` 通过；8 个改动文件末尾恰好一个换行。
+- 代码审查：七工具守卫位于 `_op` 首行，先于 `confirm` / 幂等键 / DTO / `execute_idempotent_mutation`；`role_list` 由 `lambda` 改具名 `_op`；`employee_get` 的 DTO 上移到鉴权之后；`access_my_workbenches` 与 `employee_list` 无守卫；`src/` 无 `not_implemented` 残留；`access` 的测试消费方全部位于 `tests/hr_comp_time` 与 `tests/yootun`（在复跑目录内）。
+- 数据库约束核对：`hr_employee.llm_key` 部分唯一索引 `uq_hr_employee_llm_key`（`scalar_one_or_none` 不会遇多行）；`hr_role.workbenches` JSONB NOT NULL（无 `jsonb_typeof` CHECK，见 §13）。
+- yootun-agent 零改动（本阶段 yootun-agent 仓只有本文档提交）。
+- 未执行：本地真实链路 e2e（本机 tools 服务 + yootun-agent Web + 真实激活 Key）与不同角色可见工作台截图验收——需先与需求方确认数据库写入（迁移 0100、测试角色 / 员工、Key 登记）与激活 Key 来源，确认后另列执行。
+
 环境既有问题（非本次引入，供参考）：`tests/hr_comp_time/test_migration_0097_hr_comp_time.py` 的 teardown 在本机偶发 `InsufficientPrivilege`（`dofe` 角色无 `pg_signal_backend`，`DROP DATABASE … WITH (FORCE)` 遇他角色后端时；本机 6 次全量运行出现 1 次，单跑 3 次均通过），0100 的 fixture 已带重试；bundle `im-composition.test.ts` 的 feishu setup 用例出现过一次竞态（原样重跑通过）；Node v25.9.0 与 `engines`（`^24.22.3 || >=26.13.1`）不一致只产生 warning。
 
 ## 13. 已知限制与 Phase 2 清单
 
-本期接受：可见性控制是 UI 层（§14）；桩恒 unrestricted；Key 明文落库；解析只在启动与管理员写后触发；管理员可去掉自己角色的 `sysmgmt`（警示 + 种子 admin 兜底）；`employee.list` 不分页（百人以内）；审计 `role` 行在 HR 审计弹窗查看。
+本期接受：可见性控制是 UI 层（§14）；Key 明文落库；解析只在启动与管理员写后触发；管理员可去掉自己角色的 `sysmgmt`（警示 + 种子 admin 兜底；服务端 `require_sysmgmt` 会同步拒绝其管理操作）；`employee.list` 不分页（百人以内）；审计 `role` 行在 HR 审计弹窗查看。迁移 0100 的 `hr_role.workbenches` 为 JSONB NOT NULL 但无 `jsonb_typeof = 'array'` CHECK：经 MCP 写入的值一律经 Pydantic 校验为数组，读侧 `_valid_workbenches` 过滤未知枚举值；只有绕过应用层直接 SQL 写入 JSON `null` 才会在解析时抛 `TypeError` → 500（W1 已验收的 schema，本阶段不改迁移）。
 
-Phase 2（维护者，tools 仓）：① 在 `services/hr/admin/access.py::resolve_my_workbenches` 的注释块位置实现「Key → 员工 → 角色」（§5.4），D7 严格 + §2.1.1 bootstrap；② `role_*` / `employee_*` 写工具与 `employee_get` 加服务端角色校验（调用方角色须含 `sysmgmt`；未解析身份 → 拒绝）；③ 可选：client 订阅凭证变化触发 `refresh()`；④ 可选：把「首次传输失败」收紧为 fail-closed。yootun-agent 零改动。
+Phase 2（维护者，tools 仓）：① ✅ 已完成（W10）：`services/hr/admin/access.py::resolve_my_workbenches` 实现「Key → 员工 → 角色」（§5.4 as-built），D7 严格 + §2.1.1 bootstrap；② ✅ 已完成（W10）：`role_*` / `employee_*` 写工具与 `employee_get` 加服务端角色校验（调用方角色须含 `sysmgmt`；未解析身份 → 拒绝；§6.3 末尾）；③ 不做：client 订阅凭证变化触发 `refresh()`（可选项，解析仍在启动与管理员写后触发）；④ 不做：把「首次传输失败」收紧为 fail-closed（可选项）。yootun-agent 零改动。
 
 ## 14. 安全边界
 
-- 本期可见性控制是 UI 层，不是授权层：tools 对 `hr` 域仍不做权限判断，能过域门的 caller 都能调 `employee_get` 拿到全文 Key。Phase 2 随 Key 解析一起补服务端角色校验（§13）。
+- 可见性控制（侧栏注册哪些工作台）是 UI 层；服务端授权自 Phase 2（W10）起对七个管理工具生效：`employee_get` / `_create` / `_update` 与 `role_*` 四工具在 `_op` 首行 `require_sysmgmt`，调用方角色须含 `sysmgmt`，否则 `SYSMGMT_FORBIDDEN`（不可重试、不落库、不写收据与审计）；bootstrap 期间（库内零 Key）放行。`employee_list` 仍不校验（HR 工作台共用读，只出掩码）；`access_my_workbenches` 是每个客户端的启动入口，不校验。网关身份 `identity.models_api_key` 由 MCP 网关注入，Workbench 面调用方无法伪造；直连 tools 服务（绕过网关）没有身份，判 `no_identity` → 全部拒绝。
 - `llm_key` 以明文落库（页面要维护，无法只存哈希）。缓解：列表掩码、显示是显式动作、审计 / 日志 / 错误信封 / 幂等收据永不出现 Key、Host 路由 `no-store`；静态加密（pgcrypto 或应用层）留后续。
 - Agent 面不可达是既有不变式（F9），本期用 `test_contract.py` 的 Agent 排除断言显式锁定。
 - Host 路由信任判定复用 host-kit `permitted`（loopback + 同源）；client 不读 Cookie / storage / 本地路径；所有远端调用经 Host 同源路由。
@@ -3233,7 +3358,7 @@ demo 的样式来源是仓库 CSS 源文件的原样内联：`packages/client/ui
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文） | 2026-12-07 | `main` | 已确认并提交（W0 完成） |
-| tools 合入 `yootun` | | `feat/hr-admin` | 分支基于 `yootun` @ 2026-12-07；W1–W4 已验收提交（迁移 0100、服务层、8 个 Workbench 工具、registry / 策略 / 目录 / 契约文档 / 计数锁）；不合入、不推送，等维护者通知 |
+| tools 合入 `yootun` | | `feat/hr-admin` | 分支基于 `yootun` @ 2026-12-07；W1–W4 已验收提交（迁移 0100、服务层、8 个 Workbench 工具、registry / 策略 / 目录 / 契约文档 / 计数锁）；W10 已验收提交（Phase 2：Key 解析 + 七工具角色校验 + §4.9 改写）；不合入、不推送，等维护者通知 |
 | docker-helm 部署测试环境 | | — | 无改动；随 tools 常规部署 |
 | yootun-agent 合入 `main` | | `feat/sysmgmt-workbench` | 分支从 `main` 切出；W5–W8 已验收提交（可见性基础设施、sysmgmt Host / client 半、四个既有工作台接入）；不合入、不推送，等维护者通知 |
 | 发版 | | | |
@@ -3253,3 +3378,4 @@ demo 的样式来源是仓库 CSS 源文件的原样内联：`packages/client/ui
 | W8 | 2026-12-08 | yootun-agent `feat/sysmgmt-workbench` | `feat(yootun): 四个既有工作台接入可见性并扩展 HR 审计枚举（W8）` | 四个工作台严格接入 `whileAllowed`（不加服务缺席兜底，见 §10.2 实施修订）；三个既有测试只补放行替身；HR 审计枚举 3 触点 + 2 测试 |
 | W7 视觉返修 2 | 2026-12-08 | yootun-agent `feat/sysmgmt-workbench` | `fix(yootun): 角色弹窗字段 label 改用 fieldLabelBox 恢复纵排满宽布局` | 上一条收窄 `.formField > label` 时漏改 `RoleDialog`，harness 第三轮复核发现并修复 |
 | W9 | 2026-12-08 | 三仓 | （文档提交） | 开发侧验收记录见 §12.4；tools 真实 HTTP `tools/list` 冒烟通过；视觉 harness 14 张截图通过；`pnpm run hygiene` 的 `vendor rescope` 为基线既有失败；§12.2 真机 13 步留给用户；两条特性分支未推送、未合入 |
+| W10 | 2026-12-08 | tools `feat/hr-admin` | `feat(hr): 实现 Key → 员工 → 角色可见性解析与系统管理工具角色校验（Phase 2）` | 子智能体开发、主智能体验收一次通过、零返修；`access.py` `ok` 分支经 `_valid_workbenches` 收敛枚举（§5.4 Phase 2 实施修订）；七工具守卫在 `_op` 首行、幂等层之外（§6.3 Phase 2 实施修订）；§4.9 改写（§6.8 Phase 2 实施修订）；验收记录见 §12.4 Phase 2 段；本地真实链路 e2e 与不同角色截图验收另列，待与需求方确认数据库与激活 Key 后执行 |
