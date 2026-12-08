@@ -8,9 +8,9 @@
  * 收起并刷新列表），切换平台时释放旧 poller 再建新的。当前平台之外的机器人
  * 不显示。
  */
-import { useId, useSyncExternalStore, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useId, useSyncExternalStore, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
-import { Button, Input, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, Input, Modal, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
   botStatusPresentation, maskPrincipal, remainingCopy, setupStatePresentation,
@@ -165,7 +165,21 @@ type ConfigBot = {
   label: string
   principal: string
   enabled: boolean
+  /** The derived per-bot default directory; absent on an older server response. */
+  defaultCwd?: string | undefined
   composition?: BotCompositionOverridesView | undefined
+}
+
+/** The bot targeted by the destructive unbind confirmation. */
+interface PendingRemoval {
+  /** The registry id sent to the delete route. */
+  id: string
+  /** The display name shown beside the platform. */
+  label: string
+  /** The platform display name. */
+  platform: string
+  /** The effective working directory preserved by unbinding. */
+  cwd: string
 }
 
 /**
@@ -200,6 +214,10 @@ export function ImSection(props: ImSectionProps): ReactNode {
   const [codeError, setCodeError] = useState<'format' | 'failed' | false>(false)
   // 解绑成功后的乐观移除：行先消失，refresh 落地的新快照不再携带该 id 时自然收敛。
   const [removed, setRemoved] = useState<ReadonlySet<string>>(() => new Set())
+  // 解绑确认：打开时冻结目标投影；确认提交中禁用关闭，失败保持打开就地报错。
+  const [pendingRemoval, setPendingRemoval] = useState<PendingRemoval | undefined>()
+  const [removing, setRemoving] = useState(false)
+  const [removeError, setRemoveError] = useState(false)
   // 常用配置：一次只有一个展开的编辑器（卡 id + 字段）；工作区与模型选择为
   // 草稿态，「保存」经 upsert 提交完整覆写集。
   const [configEditor, setConfigEditor] = useState<{ id: string; field: 'cwd' | 'model' } | undefined>()
@@ -305,14 +323,26 @@ export function ImSection(props: ImSectionProps): ReactNode {
   }
   useEffect(() => { loadCatalog() }, [])
   const workspaceDir = snapshot.ready && snapshot.view !== undefined ? snapshot.view.workspaceDir : undefined
+  /** 机器人卡列表容器（成功移除触发行后，焦点落到这个仍然存在的容器）。 */
+  const botListRef = useRef<HTMLDivElement | null>(null)
+  /** 解绑触发按钮所在的卡片；取消后 Modal 恢复其中的触发按钮。 */
+  const removeTriggerRef = useRef<HTMLElement | null>(null)
   const defaultModelName = catalog?.default === undefined
     ? undefined
     : modelDisplayName(catalog, catalog.default.provider, catalog.default.model)
 
+  /**
+   * Project one bot's effective working directory: its explicit override wins,
+   * then the derived per-bot default, then the legacy top-level workspace root.
+   * @param bot - the bot row.
+   * @returns the absolute path, or `undefined` when an old response omits all roots.
+   */
+  const effectiveCwd = (bot: ConfigBot): string | undefined => bot.composition?.cwd ?? bot.defaultCwd ?? workspaceDir
+
   /** Open one card's config editor, seeding the drafts from its stored values. */
   const openConfig = (bot: ConfigBot, field: 'cwd' | 'model'): void => {
     setConfigEditor({ id: bot.id, field })
-    setCwdDraft(bot.composition?.cwd ?? workspaceDir ?? '')
+    setCwdDraft(effectiveCwd(bot) ?? '')
     setModelPick(bot.composition?.provider !== undefined && bot.composition?.model !== undefined
       ? { provider: bot.composition.provider, model: bot.composition.model }
       : 'follow')
@@ -347,7 +377,7 @@ export function ImSection(props: ImSectionProps): ReactNode {
       // provider + model 两键，选「跟随」清掉两键。其余键保留记录既有覆写。
       const cwdValue = cwdDraft.trim()
       const [set, clear]: [Partial<Record<CompositionKey, string>>, readonly CompositionKey[]] = configEditor.field === 'cwd'
-        ? (cwdValue === '' || cwdValue === workspaceDir ? [{}, ['cwd']] : [{ cwd: cwdValue }, []])
+        ? (cwdValue === '' || cwdValue === (bot.defaultCwd ?? workspaceDir) ? [{}, ['cwd']] : [{ cwd: cwdValue }, []])
         : modelPick === 'follow' || modelPick === undefined
           ? [{}, ['provider', 'model']]
           : [{ provider: modelPick.provider, model: modelPick.model }, []]
@@ -416,22 +446,52 @@ export function ImSection(props: ImSectionProps): ReactNode {
     }
   }
 
-  const remove = async (id: string): Promise<void> => {
-    if (busy) return
-    setBusy(true)
-    setError('')
+  /**
+   * Open the destructive confirmation and remember the card's trigger so the
+   * official modal can restore focus when the user cancels.
+   * @param bot - the bot targeted by the card's unbind button.
+   * @param event - the button click that opened the dialog.
+   */
+  const openRemoval = (bot: ConfigBot, event: MouseEvent<HTMLButtonElement>): void => {
+    const cwd = effectiveCwd(bot)
+    if (cwd === undefined) return
+    removeTriggerRef.current = event.currentTarget
+    setRemoveError(false)
+    setPendingRemoval({ id: bot.id, label: bot.label, platform: props.platformName(bot.platform), cwd })
+  }
+
+  /** Close the confirmation while it is not submitting and clear its transient error. */
+  const closeRemoval = (): void => {
+    if (removing) return
+    removeTriggerRef.current?.focus()
+    setPendingRemoval(undefined)
+    setRemoveError(false)
+  }
+
+  /**
+   * Confirm the pending removal: the same unbind face performs the request, the
+   * row is optimistically removed only after success, and focus moves to the list
+   * container when the trigger card disappears.
+   */
+  const confirmRemoval = async (): Promise<void> => {
+    const target = pendingRemoval
+    if (target === undefined || removing) return
+    setRemoving(true)
+    setRemoveError(false)
     try {
-      if (await props.unbind(id)) {
+      if (await props.unbind(target.id)) {
         // 服务端已删除：行立即消失（乐观移除），再拉一次快照收敛。
-        setRemoved(current => new Set(current).add(id))
+        setPendingRemoval(undefined)
+        setRemoved(current => new Set(current).add(target.id))
         status.refresh()
+        botListRef.current?.focus()
       } else {
-        setError(t('unbindError'))
+        setRemoveError(true)
       }
     } catch {
-      setError(t('unbindError'))
+      setRemoveError(true)
     } finally {
-      setBusy(false)
+      setRemoving(false)
     }
   }
 
@@ -558,7 +618,7 @@ export function ImSection(props: ImSectionProps): ReactNode {
         </Button>
       </div>
     )
-    const workspaceValue = overrides?.cwd ?? workspaceDir
+    const workspaceValue = effectiveCwd(bot)
     return (
       <div className={css.config}>
         <div className={css.configLabel}>{t('configTitle')}</div>
@@ -953,8 +1013,10 @@ export function ImSection(props: ImSectionProps): ReactNode {
           ? <p className={css.notice} role="alert">{t('notLoaded')}</p>
           : (
               <div
+                ref={botListRef}
                 id={`${formId}-${active}-panel`}
                 role="tabpanel"
+                tabIndex={-1}
                 aria-labelledby={`${formId}-${active}`}
               >
                 {platformBots.length === 0
@@ -1009,8 +1071,8 @@ export function ImSection(props: ImSectionProps): ReactNode {
                                       </Button>
                                     )
                                   : null}
-                                <Button size="sm" variant="ghost" disabled={busy} onClick={() => { void remove(bot.id) }}>
-                                  {busy ? t('unbinding') : t('unbind')}
+                                <Button size="sm" variant="ghost" disabled={removing} onClick={(event) => { openRemoval(bot, event) }}>
+                                  {t('unbind')}
                                 </Button>
                               </div>
                             </li>
@@ -1020,6 +1082,42 @@ export function ImSection(props: ImSectionProps): ReactNode {
                     )}
               </div>
             )}
+      {pendingRemoval !== undefined
+        ? (
+            <Modal
+              open
+              onClose={closeRemoval}
+              title={t('unbindDialogTitle')}
+              closeLabel={t('setupCancel')}
+              footer={(
+                <div className={css.dialogActions}>
+                  <Button variant="ghost" size="sm" data-modal-autofocus disabled={removing} onClick={closeRemoval}>
+                    {t('setupCancel')}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className={css.dangerConfirm}
+                    disabled={removing}
+                    aria-busy={removing || undefined}
+                    onClick={() => { void confirmRemoval() }}
+                  >
+                    {removing ? t('unbinding') : t('unbind')}
+                  </Button>
+                </div>
+              )}
+            >
+              <p className={css.dialogDescription}>
+                {t('unbindDialogDescription', { label: pendingRemoval.label, platform: pendingRemoval.platform })}
+              </p>
+              <div className={css.dialogPath}>
+                <span className={css.dialogPathLabel}>{t('unbindDialogWorkspace')}</span>
+                <span className={css.dialogPathValue}>{pendingRemoval.cwd}</span>
+              </div>
+              {removeError ? <p className={css.notice} role="alert">{t('unbindError')}</p> : null}
+            </Modal>
+          )
+        : null}
     </section>
   )
 }

@@ -78,6 +78,8 @@ export interface ImStatusView {
     principal: string
     enabled: boolean
     state: ImBotStateView
+    /** 该机器人的派生默认目录（旧服务端响应缺席；读侧按可选处理）。 */
+    defaultCwd?: string
     reason?: string
     lastErrorAt?: string
     /** 记录的组合覆写原样回传；无覆写省略。 */
@@ -136,6 +138,7 @@ export function parseImStatus(value: unknown): ImStatusView | undefined {
       principal: bot.principal,
       enabled: bot.enabled,
       state,
+      ...(typeof bot.defaultCwd === 'string' ? { defaultCwd: bot.defaultCwd } : {}),
       ...(typeof bot.reason === 'string' ? { reason: bot.reason } : {}),
       ...(typeof bot.lastErrorAt === 'string' ? { lastErrorAt: bot.lastErrorAt } : {}),
       ...(composition !== undefined ? { composition } : {}),

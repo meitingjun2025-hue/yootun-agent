@@ -340,6 +340,8 @@ rules:
 
 流程：未命中（`!message.addressed` 且 `groupPolicy: mention`、来源/bot/聊天/用户/范围不匹配）按 `fallback` 处置：`ignore` 直接返回 `{ kind: 'ignored', reason }` 短路，宿主默认分派器看不到该消息；`default-dispatch` 调用 `next()` 交给瀑布流后面的监听器。`sources` 成员 `*` 表示任意已准入来源；`bots` 按完整 bot id 或平台主键（末个冒号后的远端 id）比对，同主键、不同 id 方案的适配器替换零改动迁移。命中 → `imKit.ensureConversation({ key: 'conversation:' + chat.key 或 'oneshot:' + message.key, owner: 'yootun-im-router', composition, bindings: [{ chat: chat.key, writable: source.writable, home: true }], output, ephemeral: sessionKey === 'oneshot', meta: { ruleId } })` → `event.deliver(sessionId, { mode: delivery, header: '<im-chat key="<chat.key>" source="<source.id>" type="<chat.ref.type>" user="<sender.id>" />' })` → 返回 `{ kind: 'handled', by: 'yootun-im-router', sessions: [sessionId] }`。`composition` 引用失效由宿主 `ensure()` 或投递 admit 期抛错；路由捕获后用 `event.reply()` 回一条可读错误再重新抛出（fails loud），消息记录保持待处理。规则 `id` 重复、`sources` 为空、`composition` 缺字段在 Config 加载期拒绝。
 
+> 2026-12-07 更新：默认工作目录条款由 `im-bot-workspace-layout` 实施单调整。`defaultCwd` 现在是工作区根，机器人默认目录为 `<根>/<平台>/<应用 id 安全化>`；显式 `composition.cwd` 仍优先，注册表在启动迁移后、upsert 提交后与挂载前创建派生目录。
+
 托管会话审批策略（真机联调修复轮 4 回写，2026-12-01）：配置 `approval`（`ask` | `never`，默认 `never`）。IM 聊天里没有审批应答者，`ask` 下需审批的工具调用会让轮次停在占位卡直到 `/stop` 或重启（真机实证）；`never` 让每次询问确定性拒绝，模型收到明确说明后转告用户。实现在 `agent/created`（创建与恢复都发）上钉：经 `ctx.get('approval')` 机会读取审批服务，仅对 `ctx.im.sessions.get(agent.id)` 命中的托管会话、且当前策略不是目标值时 `setApprovalPolicy(agent.session, 'never')`；官方 `permission-presets` 在同一事件上以 `{ prepend: true }` 先钉初始值，本覆盖因此是最后一条 `approval/policy` 事件。非托管会话、`ask`、无审批服务的装配均零动作。聊天内审批卡桥接另立工单，落地时把默认改回 `ask`。
 
 ### 7.2 `@yootun/dsh-im-output-card`

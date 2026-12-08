@@ -18,6 +18,7 @@ import type { ImLocaleKey } from '../../src/client/locales.ts'
 
 const STATUS_VIEW: ImStatusView = {
   schemaVersion: 1,
+  workspaceDir: '/tmp/default-workspace',
   platforms: [
     {
       id: 'lark',
@@ -166,6 +167,8 @@ describe('轮询器生命周期与主动刷新', () => {
     })
     const unbindButton = [...host.container.querySelectorAll('button')].find(node => node.textContent === 'unbind')!
     await act(async () => { unbindButton.dispatchEvent(new Event('click', { bubbles: true })) })
+    const confirmButton = [...document.querySelectorAll('[role="dialog"] button')].find(node => node.textContent === 'unbind')!
+    await act(async () => { confirmButton.dispatchEvent(new Event('click', { bubbles: true })) })
     expect(unbind).toHaveBeenCalledWith('bot-1')
     expect(refresh).toHaveBeenCalled()
     expect(host.container.textContent).not.toContain('kevin')
@@ -177,8 +180,10 @@ describe('轮询器生命周期与主动刷新', () => {
     })
     const failingButton = [...failing.container.querySelectorAll('button')].find(node => node.textContent === 'unbind')!
     await act(async () => { failingButton.dispatchEvent(new Event('click', { bubbles: true })) })
+    const failingConfirm = [...document.querySelectorAll('[role="dialog"] button')].find(node => node.textContent === 'unbind')!
+    await act(async () => { failingConfirm.dispatchEvent(new Event('click', { bubbles: true })) })
     expect(failing.container.textContent).toContain('kevin')
-    expect(failing.container.textContent).toContain('unbindError')
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('unbindError')
     unmountHost(failing)
     unmountHost(host)
   })

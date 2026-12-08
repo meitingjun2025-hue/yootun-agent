@@ -76,6 +76,7 @@ function setupPollerOf(view: ImSetupView | undefined, ready = true): TestSetupPo
 
 const STATUS_VIEW: ImStatusView = {
   schemaVersion: 1,
+  workspaceDir: '/tmp/default-workspace',
   platforms: [
     {
       id: 'lark',
@@ -461,13 +462,15 @@ describe('接入动作与手动表单', () => {
     expect(container.textContent).toContain('manualTitle:wecom')
   })
 
-  it('解绑调用携带机器人 id；失败显示解绑错误', async () => {
+  it('解绑确认后调用携带机器人 id；失败保持对话框并显示解绑错误', async () => {
     const unbind = vi.fn(async () => false)
     act(() => { root.render(<ImSection {...sectionProps({ unbind })} />) })
     const buttons = [...container.querySelectorAll('button')].filter(node => node.textContent === 'unbind')
     await act(async () => { buttons[0]?.dispatchEvent(new Event('click', { bubbles: true })) })
+    const confirm = [...document.querySelectorAll('[role="dialog"] button')].find(node => node.textContent === 'unbind')
+    await act(async () => { confirm?.dispatchEvent(new Event('click', { bubbles: true })) })
     expect(unbind).toHaveBeenCalledWith('bot-1')
-    expect(container.textContent).toContain('unbindError')
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('unbindError')
   })
 
   it('未加载（路由缺席）显示未加载提示', () => {

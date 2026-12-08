@@ -23290,6 +23290,9 @@ importers:
       '@deepseek-ai/cordis-plugin-im-core':
         specifier: workspace:~
         version: link:../../../vendor/im/core
+      '@deepseek-ai/dsh-anonymous-user-id':
+        specifier: workspace:*
+        version: link:../../../packages/identity/anonymous-user-id
       '@deepseek-ai/dsh-credentials':
         specifier: workspace:*
         version: link:../../../packages/credentials/credentials
@@ -23314,6 +23317,9 @@ importers:
       '@yootun/dsh-workbench-host-kit':
         specifier: workspace:*
         version: link:../../packages/dsh-workbench-host-kit
+      '@yootun/dsh-workbench-mcp':
+        specifier: workspace:*
+        version: link:../dsh-workbench-mcp
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~

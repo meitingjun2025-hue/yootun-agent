@@ -29,6 +29,7 @@
     "@deepseek-ai/cordis": "workspace:~"
   },
   "dependencies": {
+    "@deepseek-ai/dsh-anonymous-user-id": "workspace:*",
     "@deepseek-ai/cordis-plugin-im-adapter-lark": "workspace:~",
     "@deepseek-ai/cordis-plugin-im-core": "workspace:~",
     "@deepseek-ai/dsh-credentials": "workspace:*",
@@ -38,7 +39,8 @@
     "@yootun/cordis-plugin-im-adapter-weixin": "workspace:*",
     "@yootun/dsh-im-kit": "workspace:*",
     "@yootun/dsh-im-router": "workspace:*",
-    "@yootun/dsh-workbench-host-kit": "workspace:*"
+    "@yootun/dsh-workbench-host-kit": "workspace:*",
+    "@yootun/dsh-workbench-mcp": "workspace:*"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",

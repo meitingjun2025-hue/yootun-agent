@@ -88,12 +88,13 @@ async function assertRejects(run: () => Promise<unknown>, code: string, what: st
 }
 
 test('CALLER_DOMAINS 结构：caller 域值精确，viral 仅 douyin-workbench 可达，hr 仅 hr-workbench 可达', () => {
-  assert.deepEqual(Object.keys(CALLER_DOMAINS), ['wx-workbench', 'xhs-workbench', 'douyin-workbench', 'media-upload', 'hr-workbench', 'sysmgmt-workbench', 'workbench-access'])
+  assert.deepEqual(Object.keys(CALLER_DOMAINS), ['wx-workbench', 'xhs-workbench', 'douyin-workbench', 'media-upload', 'hr-workbench', 'im-bots', 'sysmgmt-workbench', 'workbench-access'])
   assert.deepEqual(CALLER_DOMAINS['wx-workbench'], ['wx'])
   assert.deepEqual(CALLER_DOMAINS['xhs-workbench'], ['xhs'])
   assert.deepEqual(CALLER_DOMAINS['douyin-workbench'], ['douyin', 'viral'])
   assert.deepEqual(CALLER_DOMAINS['media-upload'], ['tos'])
   assert.deepEqual(CALLER_DOMAINS['hr-workbench'], ['hr'])
+  assert.deepEqual(CALLER_DOMAINS['im-bots'], ['im'])
   assert.deepEqual(CALLER_DOMAINS['sysmgmt-workbench'], ['hr'])
   assert.deepEqual(CALLER_DOMAINS['workbench-access'], ['hr'])
   // 每个 caller 的域都是合法域（经 domainOf 解析验证）。
@@ -112,15 +113,28 @@ test('CALLER_DOMAINS 结构：caller 域值精确，viral 仅 douyin-workbench �
   for (const caller of ['wx-workbench', 'xhs-workbench', 'douyin-workbench', 'media-upload'] as const) {
     assert.equal(isAllowedFor(caller, 'workbench_hr_comptime_summary_list'), false, `${caller} 不得触达 hr`)
   }
+  // im 域仅 im-bots 可达：两个登记工具都过域门，其他 caller 一律拒绝。
+  assert.equal(isAllowedFor('im-bots', 'workbench_im_bot_bind'), true)
+  assert.equal(isAllowedFor('im-bots', 'workbench_im_bot_unbind'), true)
+  assert.equal(isAllowedFor('im-bots', 'workbench_wx_account_list'), false, 'im-bots 不得触达 wx')
+  assert.equal(isAllowedFor('im-bots', 'workbench_xhs_task_create'), false, 'im-bots 不得触达 xhs')
+  assert.equal(isAllowedFor('im-bots', 'workbench_douyin_account_list'), false, 'im-bots 不得触达 douyin')
+  assert.equal(isAllowedFor('im-bots', 'workbench_viral_rewrite_rules_list'), false, 'im-bots 不得触达 viral')
+  assert.equal(isAllowedFor('im-bots', 'workbench_tos_upload_authorize'), false, 'im-bots 不得触达 tos')
+  assert.equal(isAllowedFor('im-bots', 'workbench_hr_comptime_summary_list'), false, 'im-bots 不得触达 hr')
+  for (const caller of ['wx-workbench', 'xhs-workbench', 'douyin-workbench', 'media-upload', 'hr-workbench'] as const) {
+    assert.equal(isAllowedFor(caller, 'workbench_im_bot_bind'), false, `${caller} 不得触达 im`)
+  }
 })
 
-test('domainOf 解析：六域前缀与多段 rest 归属首段，非法名一律 undefined', () => {
+test('domainOf 解析：全部域前缀与多段 rest 归属首段，非法名一律 undefined', () => {
   assert.equal(domainOf('workbench_wx_account_list'), 'wx')
   assert.equal(domainOf('workbench_xhs_task_create'), 'xhs')
   assert.equal(domainOf('workbench_douyin_publish_schedule_row_create'), 'douyin', '多段 rest 只按第一个下划线切分')
   assert.equal(domainOf('workbench_viral_rewrite_rules_list'), 'viral')
   assert.equal(domainOf('workbench_tos_upload_authorize'), 'tos')
   assert.equal(domainOf('workbench_hr_comptime_ledger_list'), 'hr', '多段 rest 归属首段 hr')
+  assert.equal(domainOf('workbench_im_bot_bind'), 'im', '多段 rest 归属首段 im')
   assert.equal(domainOf('workbench_wx_'), undefined, '空 rest 段')
   assert.equal(domainOf('workbench_wx'), undefined, '无 rest 段')
   assert.equal(domainOf('workbench_foo_x'), undefined, '未知域')

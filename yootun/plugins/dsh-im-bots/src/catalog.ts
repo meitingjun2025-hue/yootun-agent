@@ -6,6 +6,7 @@
  * （platform-neutral 扫描豁免，用例另行断言其不含分支语句）。
  * @module
  */
+import { createHash } from 'node:crypto'
 import type { Plugin } from '@deepseek-ai/cordis'
 import LarkBot from '@deepseek-ai/cordis-plugin-im-adapter-lark'
 import { WecomBot } from '@yootun/cordis-plugin-im-adapter-wecom'
@@ -55,6 +56,12 @@ export interface CatalogEntry {
    * reads an env value.
    */
   envKey?: string
+  /**
+   * The final path segment of the platform's pre-layout workspace, used only by
+   * startup migration; absent for platforms that never carried per-bot legacy
+   * directories.
+   */
+  legacyWorkspaceName?: (principal: string) => string
 }
 
 /** 平台 id → 目录条目；表键即状态路由 `platforms[].id` 的取值域。 */
@@ -103,6 +110,7 @@ export const catalog: Record<string, CatalogEntry> = {
     rule: { scope: 'p2p', output: 'yootun-text', approval: 'never' },
     setup: { route: '/api/desktop/yootun/im/weixin/setup', modes: ['create'], label: 'required' },
     manual: false,
+    legacyWorkspaceName: (botId) => `weixin_${createHash('sha256').update(botId, 'utf8').digest('hex').slice(0, 16)}`,
   },
 }
 

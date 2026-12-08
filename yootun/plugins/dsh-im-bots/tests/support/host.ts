@@ -17,6 +17,7 @@ import AgentRegistry from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
 import type { CredentialInfo, CredentialKey, CredentialRecord, CredentialRecordEntry, CredentialRecordInfo, CredentialRef, ResolvedCredential } from '@deepseek-ai/dsh-credentials'
+import { WorkbenchMcpError } from '@yootun/dsh-workbench-mcp'
 import LlmRuntime, { LlmAdapter } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import ImService from '@deepseek-ai/dsh-im'
@@ -34,6 +35,7 @@ import type { ImRouteRequest, ImRouteResponse } from '../../src/routes.ts'
 import { imHomeDir, registryPath, secretRefOf } from '../../src/registry.ts'
 import type { BotRecord } from '../../src/registry.ts'
 import * as Bots from '../../src/index.ts'
+import type { ImBotBindReport, ImBotUnbindReport } from '../../src/binding-report.ts'
 
 /** One booted harness: everything a registry test drives. */
 export interface Harness {
@@ -54,6 +56,8 @@ export interface Harness {
   errors: unknown[][]
   /** `args` of every warn-level log record the boot produced, in order. */
   warns: unknown[][]
+  /** The optional Workbench reporting stand-in installed before the plugin loaded. */
+  workbench: FakeWorkbenchConnector | undefined
   close(): Promise<void>
 }
 
@@ -90,6 +94,8 @@ export interface BootOptions {
   env?: Record<string, string>
   /** Artificial delay inside the credential store's `set` (concurrency interleaving). */
   slowSetMs?: number
+  /** Workbench reporting stand-in; absent boots no `yootunWorkbench` service. */
+  workbench?: FakeWorkbenchConnector
   /**
    * The DSH default-model selection behind a stand-in `agentDefaultModel`
    * service; absent boots no such service (the optional read falls back).
@@ -129,10 +135,16 @@ export class ScriptedModel extends LlmAdapter {
 /** In-memory credential store implementing the four reference methods the plugin consumes. */
 export class FakeCredentialStore {
   readonly values = new Map<string, string>()
+  /** Every `set` invocation, including calls still held by a barrier. */
+  readonly setCalls: CredentialRef[] = []
   /** When set, the next `unset` rejects with this error (fault injection for the delete path). */
   failUnset?: Error | undefined
+  /** When set, `set` rejects after its call barrier (fault injection for binding). */
+  failSet?: Error | undefined
   /** Artificial delay inside `set`, to force interleavings in concurrency cases. */
   setDelayMs = 0
+  /** Awaited by `set` so a test can mutate the registry after the precheck. */
+  setBarrier?: Promise<void> | undefined
 
   /** Whether the store ever saw a `set` for one reference. */
   async resolve(ref: CredentialRef): Promise<ResolvedCredential | undefined> {
@@ -147,6 +159,9 @@ export class FakeCredentialStore {
 
   /** Store one value. */
   async set(ref: CredentialRef, value: string): Promise<void> {
+    this.setCalls.push(ref)
+    if (this.setBarrier !== undefined) await this.setBarrier
+    if (this.failSet !== undefined) throw this.failSet
     if (this.setDelayMs > 0) await new Promise(resolve => setTimeout(resolve, this.setDelayMs))
     this.values.set(String(ref), value)
   }
@@ -170,6 +185,77 @@ export class FakeCredentialStore {
   /** Record surface the plugin never touches. */
   async listRecords(): Promise<readonly CredentialRecordEntry[]> {
     return []
+  }
+}
+
+/** One Workbench tool invocation captured from the reporting face. */
+export interface WorkbenchReportCall {
+  caller: 'im-bots'
+  domain: 'im'
+  name: string
+  args: ImBotBindReport | ImBotUnbindReport
+  signal: AbortSignal | undefined
+}
+
+/** Barrier-controlled Workbench reporting stand-in with explicit completion promises. */
+export class FakeWorkbenchConnector {
+  /** Every accepted call in order; tests clear it after asserting its values. */
+  readonly calls: WorkbenchReportCall[] = []
+  /** The settled reporter call, useful to await success or a scripted rejection. */
+  readonly done: Promise<{ structuredContent: unknown; content: unknown }>[] = []
+  /** Number of calls whose scripted promise has settled. */
+  settledCalls = 0
+  /** Scripted stable errors, consumed in call order (after the call is captured). */
+  readonly failures: unknown[] = []
+  /** Signals observed at the time each call accepted its script. */
+  readonly signals: Array<AbortSignal | undefined> = []
+  #settle: Array<() => void> = []
+
+  /**
+   * Capture one reporter call and hold it until the test releases or fails it.
+   * @param caller - the registry's caller identity.
+   * @param domain - the Workbench domain.
+   * @param name - the exact tool name.
+   * @param args - the reporting request body.
+   * @param signal - the reporter's disposal signal.
+   * @returns the connector's successful output projection.
+   */
+  async callTool(caller: 'im-bots', domain: 'im', name: string, args: ImBotBindReport | ImBotUnbindReport, signal?: AbortSignal): Promise<{ structuredContent: unknown; content: unknown }> {
+    if (signal?.aborted === true) throw new WorkbenchMcpError('workbench_unavailable', 'the reporting call was aborted before it started')
+    this.signals.push(signal)
+    const { promise, resolve, reject } = Promise.withResolvers<{ structuredContent: unknown; content: unknown }>()
+    this.calls.push({ caller, domain, name, args, signal })
+    this.done.push(promise)
+    const failure = this.failures.shift()
+    const settle = (): void => {
+      const index = this.#settle.indexOf(settle)
+      if (index >= 0) this.#settle.splice(index, 1)
+      this.settledCalls += 1
+      if (failure === undefined) resolve({ structuredContent: {}, content: [] })
+      else reject(failure)
+    }
+    this.#settle.push(settle)
+    if (failure !== undefined) settle()
+    signal?.addEventListener('abort', () => {
+      if (this.#settle.includes(settle)) settle()
+    }, { once: true })
+    return promise
+  }
+
+  /** Release every pending call successfully. */
+  complete(): void {
+    for (const settle of this.#settle.splice(0)) settle()
+  }
+
+  /** Script the next accepted call to reject with a stable Workbench error. */
+  failNext(error: unknown): void {
+    this.failures.push(error)
+  }
+
+  /** Clear captured calls after a test has asserted their values. */
+  clear(): void {
+    this.calls.length = 0
+    this.done.length = 0
   }
 }
 
@@ -291,6 +377,8 @@ export async function boot(options: BootOptions = {}): Promise<Harness> {
   credentials.setDelayMs = options.slowSetMs ?? 0
   for (const [ref, value] of Object.entries(options.secrets ?? {})) credentials.values.set(ref, value)
   installStandIn(ctx, 'credentials', credentials)
+  const workbench = options.workbench
+  if (workbench !== undefined) installStandIn(ctx, 'yootunWorkbench', workbench)
   // DSH 默认模型替身：插件经 ctx.get 可选读取；缺席 = 服务未挂载的回落路径。
   if (options.defaultModelSelection !== undefined) {
     const selection = options.defaultModelSelection
@@ -318,6 +406,7 @@ export async function boot(options: BootOptions = {}): Promise<Harness> {
     root,
     errors,
     warns,
+    workbench,
     async close(): Promise<void> {
       process.env.DSH_HOME = previousHome
       for (const [key, value] of previousEnv) {

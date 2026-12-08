@@ -30,6 +30,9 @@
       "path": "../../../packages/host/webserver"
     },
     {
+      "path": "../../../packages/identity/anonymous-user-id"
+    },
+    {
       "path": "../../../packages/util/home-paths"
     },
     {
@@ -37,6 +40,9 @@
     },
     {
       "path": "../../packages/dsh-workbench-host-kit"
+    },
+    {
+      "path": "../dsh-workbench-mcp"
     },
     {
       "path": "../../packages/dsh-im-adapter-wecom"

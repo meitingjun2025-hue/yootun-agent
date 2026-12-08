@@ -98,9 +98,9 @@ test('the state directory resolves under DSH_HOME with the yootun/im layout', ()
 })
 
 test('the principal preference is appId before botId before the record id', () => {
-  assert.equal(principalOf({ id: 'b', platform: 'p', secretRef: credentialRef('YOOTUN_IM_SECRET_P_000000000000'), label: 'l', enabled: true, createdAt: '', appId: 'a', botId: 'bot' }), 'a')
-  assert.equal(principalOf({ id: 'b', platform: 'p', secretRef: credentialRef('YOOTUN_IM_SECRET_P_000000000000'), label: 'l', enabled: true, createdAt: '', botId: 'bot' }), 'bot')
-  assert.equal(principalOf({ id: 'b', platform: 'p', secretRef: credentialRef('YOOTUN_IM_SECRET_P_000000000000'), label: 'l', enabled: true, createdAt: '' }), 'b')
+  assert.equal(principalOf({ id: 'b', appId: 'a', botId: 'bot' }), 'a')
+  assert.equal(principalOf({ id: 'b', botId: 'bot' }), 'bot')
+  assert.equal(principalOf({ id: 'b' }), 'b')
 })
 
 test('the status projection maps the core bot status and error onto the five states', () => {
@@ -149,14 +149,14 @@ test('compositionOf follows the DSH default model only for records without a mod
   })
   const dsh = { provider: 'dsh-provider', model: 'dsh-model' }
   // 无 model 覆写：provider/model 都跟随；其余默认字段照常。
-  assert.deepEqual(compositionOf(record(), defaults, dsh), { agentPreset: 'standard', provider: 'dsh-provider', model: 'dsh-model', cwd: '/w' })
+  assert.deepEqual(compositionOf(record(), defaults, dsh), { agentPreset: 'standard', provider: 'dsh-provider', model: 'dsh-model', cwd: '/w/p/bot-1' })
   // 仅 provider 覆写：provider 保留覆写，model 跟随。
   assert.deepEqual(compositionOf(record({ provider: 'own' }), defaults, dsh).model, 'dsh-model')
   assert.equal(compositionOf(record({ provider: 'own' }), defaults, dsh).provider, 'own')
   // 有 model 覆写：维持现状（provider 缺省用部署 Config，model 用覆写）。
-  assert.deepEqual(compositionOf(record({ model: 'own-model' }), defaults, dsh), { agentPreset: 'standard', provider: 'config-provider', model: 'own-model', cwd: '/w' })
+  assert.deepEqual(compositionOf(record({ model: 'own-model' }), defaults, dsh), { agentPreset: 'standard', provider: 'config-provider', model: 'own-model', cwd: '/w/p/bot-1' })
   // 服务缺席（defaultModel undefined）：全部回落部署 Config。
-  assert.deepEqual(compositionOf(record(), defaults), { agentPreset: 'standard', provider: 'config-provider', model: 'config-model', cwd: '/w' })
+  assert.deepEqual(compositionOf(record(), defaults), { agentPreset: 'standard', provider: 'config-provider', model: 'config-model', cwd: '/w/p/bot-1' })
 })
 
 test('the optional endpoint and ownerId fields parse with bounds and a violation corrupts the file', () => {

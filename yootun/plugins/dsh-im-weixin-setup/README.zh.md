@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-本包是设置页扫码绑定流程的微信半边（`@yootun/dsh-im-feishu-setup` 的平台专属同类包）：同一时间只跑一次接入尝试（`start` 取代上一次），35 秒长轮询二维码状态，平台要求时提交配对码，把每种失败收敛到固定错误码与固定文案（响应原文与凭据永不进快照）。二维码申请固定发往源码常量默认接入点；平台下发的接入点（`scaned_but_redirect` 的 redirect host、`confirmed` 的 `baseurl`）必须先通过 https + 微信域名的完整信任校验才被使用。`confirmed` 后落盘回调把客户名称、按摘要命名的每 bot 独立工作目录、接入点与绑定人并成一次 `yootunImBots.upsert`（bot_token 进凭据存储，注册表只存引用）。所有平台请求经注入的 `http`（patch 行的 im 隔离实例）发出；超时由本模块自管（私有 AbortController 与定时器、与尝试的中止信号合并——`timeout` 不交给宿主），并覆盖「请求 + 读体」全过程：头到达而体挂起的应答被同一窗口截断，宿主的超时错误形态不参与分类，挂起的读体不会活过本次尝试。任何路由响应永不携带凭据。
+本包是设置页扫码绑定流程的微信半边（`@yootun/dsh-im-feishu-setup` 的平台专属同类包）：同一时间只跑一次接入尝试（`start` 取代上一次），35 秒长轮询二维码状态，平台要求时提交配对码，把每种失败收敛到固定错误码与固定文案（响应原文与凭据永不进快照）。二维码申请固定发往源码常量默认接入点；平台下发的接入点（`scaned_but_redirect` 的 redirect host、`confirmed` 的 `baseurl`）必须先通过 https + 微信域名的完整信任校验才被使用。`confirmed` 后落盘回调把客户名称、接入点与绑定人并成一次 `yootunImBots.upsert`（bot_token 进凭据存储，注册表只存引用）；每 bot 工作目录由注册表派生并创建。所有平台请求经注入的 `http`（patch 行的 im 隔离实例）发出；超时由本模块自管（私有 AbortController 与定时器、与尝试的中止信号合并——`timeout` 不交给宿主），并覆盖「请求 + 读体」全过程：头到达而体挂起的应答被同一窗口截断，宿主的超时错误形态不参与分类，挂起的读体不会活过本次尝试。任何路由响应永不携带凭据。
 
 ## 路由
 
@@ -39,7 +39,7 @@ kind: "package-reference"
 
 ## 状态与错误码
 
-状态：`idle` → `starting` → `qr_ready` → `polling` ⇄ `awaiting_input` → `saving` → `succeeded`，终态 `expired` / `cancelled` / `error`。终态之后的在途响应不推进状态、不再武装定时器（settled 守卫）。错误码：`qr_request_rejected`（申请被拒或传输失败）、`poll_failed`（轮询传输失败达上限或 HTTP 4xx）、`invalid_response`（未知状态、响应体不可用、地址不可信）、`already_bound`（平台报 `binded_redirect`）、`verify_code_blocked`（配对码多次错误）、`credentials_incomplete`（confirmed 答复缺 `bot_token` / `ilink_bot_id` / `ilink_user_id` 任一；`baseurl` 可选——缺失沿用本次尝试的接入点）、`credentials_callback_failed`（目录创建或注册表提交失败；不落盘）。
+状态：`idle` → `starting` → `qr_ready` → `polling` ⇄ `awaiting_input` → `saving` → `succeeded`，终态 `expired` / `cancelled` / `error`。终态之后的在途响应不推进状态、不再武装定时器（settled 守卫）。错误码：`qr_request_rejected`（申请被拒或传输失败）、`poll_failed`（轮询传输失败达上限或 HTTP 4xx）、`invalid_response`（未知状态、响应体不可用、地址不可信）、`already_bound`（平台报 `binded_redirect`）、`verify_code_blocked`（配对码多次错误）、`credentials_incomplete`（confirmed 答复缺 `bot_token` / `ilink_bot_id` / `ilink_user_id` 任一；`baseurl` 可选——缺失沿用本次尝试的接入点）、`credentials_callback_failed`（注册表提交失败；不落盘）。
 
 ## 命令
 

@@ -332,6 +332,9 @@ tools 侧实施先读该仓 `AGENTS.md`；提交规范与本仓一致（中文 C
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文） | 2026-12-07 | `main` | 已确认，随文档提交 `main` |
+| B1（tools 服务端）开发侧验收 | 2026-12-08 | `feat/1207-im-bot-binding` | 通过：新测试 26 例、登记相关组合 243 例、全量 6080 例通过（18 例跳过）；ruff、alembic head 为 0099、diff-check 通过。验收决策两条：其一，请求携带未声明字段（含密钥类字段）时沿用 MCP 入口既有的未知参数守卫，在进入工具前以 JSON-RPC `-32602` 拒绝且不写库，不为这两个工具突破该全局口径；进入工具后的入参校验失败仍是 `VALIDATION_ERROR`。其二，`appId` 的 128 上限按原始字符串校验（列宽 128、原样存储），去首尾空白只用于判定非空 |
+| B3（白名单、依赖与上报）开发侧验收 | 2026-12-08 | `feat/1207-im-bot-binding-aggregation` | 通过：5.1 中与 B3 相关的命令全部执行通过（`dsh-workbench-mcp` 与 `dsh-im-bots` 的 test、build 与 runtime bundle 校验，bundle 组合，全量测试类型门禁，self-test，frozen-lockfile，constraints，lint，export-jsdoc，no-unknown-casts，cordis-root，translation pairing，test:docs，diff-check；官方目录两种对账均为空）。验收退回三轮：测试替身不响应中止信号，使用例在收尾处挂起（替身已改为响应中止并按脚本错误拒绝）；服务端错误用例与替身对稳定码的断言互相矛盾（统一为服务端稳定码原样进入日志）；`principalOf` 参数类型与 reporter 的在途集合清理。README 双语随代码同步。本机三仓联调见 B4 |
+| B4（本机三仓联调与收尾）开发侧验收 | 2026-12-08 | `feat/1207-im-bot-binding-aggregation` | 通过：5.4 的五个场景全部取得证据，清理与共享库未被触碰经独立核对；5.1 全量命令通过。边界：客户端激活门禁以测试夹具置位，未经 models 验证；真实平台的绑定与部署后的网关链路留给 5.3 真机验收 |
 | tools 合入 | | `yootun` | 开发分支 `feat/1207-im-bot-binding` |
 | docker-helm 部署测试环境 | | — | 无路由、队列或环境变量增量；部署 tools 新版并核对 `tools/list`（等维护者通知） |
 | yootun-agent 合入 `main` | | | 开发分支 `feat/1207-im-bot-binding-aggregation` |
@@ -360,7 +363,7 @@ pnpm --filter @yootun/dsh-workbench-mcp test && pnpm --filter @yootun/dsh-workbe
 pnpm --filter @yootun/dsh-im-bots test && pnpm --filter @yootun/dsh-im-bots build
 pnpm --filter @yootun/dsh-bundle-yootun test
 node yootun/scripts/typecheck-tests.mjs --package dsh-workbench-mcp
-node yootun/scripts/typecheck-tests.mjs --package dsh-im-bots
+node yootun/scripts/typecheck-tests.mjs --package dsh-im-bots --package dsh-im-adapter-wecom --package dsh-im-router
 node yootun/scripts/self-test.mjs
 pnpm install --frozen-lockfile
 pnpm run constraints
@@ -374,6 +377,8 @@ pnpm run verify-repository-references
 git diff --check
 git diff main --stat -- packages vendor apps docs scripts .github native benchmarks website python ':(exclude).github/workflows/yootun-*.yml'
 ```
+
+`dsh-im-bots` 的测试类型门禁使用依赖补齐的命令，原因见前置单 5.1 的说明。
 
 新增依赖后先运行 `pnpm install` 更新 lockfile 并随代码一并提交，再用上面的冻结模式校验一致性。最后一条对账命令的输出必须为空（本单零官方改动；lockfile 的变化来自新增依赖，属预期）。改动包在包目录内运行 `node ../../scripts/verify-plugin-runtime-bundle.mjs`。
 
@@ -401,9 +406,35 @@ uv run pytest
 | U5 | 服务端暂未部署新版 | 绑定一个机器人 | 本机功能正常；日志出现工具未广播的 error 一次 |
 | U6 | 断开网络 | 绑定一个机器人，再恢复网络 | 绑定即时成功；日志出现上报失败；服务端没有该行（不补报） |
 
+2026-12-08 真机验收记录（需求方在隔离实例上执行飞书与微信，企业微信不在本次范围）：
+
+| # | 结果 | 证据 |
+|---|---|---|
+| U1 | 通过（飞书、微信） | 两个平台绑定后汇总表各一行：飞书记应用 id，微信记 botId；显示名分别为应用名与客户名称；安装 id 等于隔离实例的匿名安装 id；`employee_id` 等预留列为空；微信带接入点；服务端审计各有 `workbench_im_bot_bind` |
+| U2 | 通过 | 解绑微信后该行消失，飞书行保留；审计有 `workbench_im_bot_unbind` |
+| U3 | 等价通过 | 设置页没有修改显示名的入口（显示名在绑定时确定）。以保存常用配置触发重复上报：改工作目录、清空恢复默认各一次，连同首次绑定共三次上报后仍是同一行，最近上报时间更新，创建时间与首绑时间不变 |
+| U4 | 通过 | 微信扫码接入后一行，带接入点 |
+| U5、U6 | 未在真机覆盖 | 由 5.4 联调的场景 d（服务端不可达，客户端恰好一条 `workbench_network_error`，不重试）覆盖等价的失败隔离 |
+
+补充事实：两个适配器绑定后均在线，客户端日志没有上报失败，汇总表没有密钥列。共享开发库在验证前迁移到 0099，验证结束时汇总表为 0 行，没有留下测试数据。解绑微信时客户端有一条 warn：适配器停止时向微信平台发的停止通知未被确认；解绑结果不受影响，属适配器既有行为。
+
 ### 5.4 本地联调记录
 
 三仓联调使用本机 `../tools.dofe.ai`（`feat/1207-im-bot-binding`）与 `../docker-helm.dofe.ai` 的数据库与缓存；数据库以 tools 仓 `.env` 指向的为准。合入前在此记录环境、命令与结果。
+
+2026-12-08，开发侧联调（yootun-agent `feat/1207-im-bot-binding-aggregation`，tools `feat/1207-im-bot-binding`）：
+
+- 数据库：tools `.env` 指向的共享开发库当时停在 alembic `20261202_0096`，落后于代码 head。为不改共享库，联调沿用迁移测试的做法，从同一连接派生独立临时库 `tool_dofe_im_binding_joint_<pid>` 并 `alembic upgrade head` 到 0099；服务进程的 `DATABASE_URL` 在加载应用模块前指向该库，并用会话绑定核验库名。联调后临时库已删除，共享库仍为 0096 且没有 `im_bot_binding` 表。
+- 服务端：tools 以 `create_app()` 加 uvicorn 监听 `127.0.0.1` 的空闲端口，端点 `/mcp/yootun-workbench`。tools 自身的 `/mcp/<domain>` 入口不做 bearer 校验，鉴权由网关层承担，本机联调不经过网关。
+- 客户端：隔离 `DSH_HOME` 的 web 实例，补挂 IM bundle 与 `yootun-workbench-mcp`，`YOOTUN_WORKBENCH_MCP_URL` 指向本机端点。启动命令为 `pnpm dsh --profile web --patch apps/web/tests/pin-browse-picker.overlay.yml --no-open`：当前 CLI 下 `pnpm dsh web --patch` 会把 `--patch` 交给 web 应用参数并报未知选项。
+- 激活门禁：本机没有企业激活 key，隔离实例中以测试夹具置位（access 设置快照 `setupComplete` 与 `validationVersion`、凭据库占位值），未经 models 验证。该做法只在临时实例内，两个仓库零改动。
+- 场景 a（绑定）：经 `POST /api/desktop/yootun/im/bots` 绑定返回 200；`im_bot_binding` 恰好一行，`install_id` 等于隔离实例的匿名安装 id，`platform`、`app_id`、`bot_label`、`enabled` 与请求一致，`employee_id`、`bot_platform_name`、`app_version`、`endpoint` 为 NULL；tools 审计日志（`tools_dofe.mcp.audit` 结构化日志，不是数据库表）有 `domain = yootun-workbench`、`tool = workbench_im_bot_bind`、`result_code = OK`。
+- 场景 b（保存常用配置）：带注册表 id 更新返回 200；仍是同一行且 `binding_id` 不变，显示名更新；审计再次记录 bind。
+- 场景 c（解绑）：`POST /api/desktop/yootun/im/bots/delete` 返回 200；表行数为 0；审计记录 `workbench_im_bot_unbind`。
+- 场景 d（服务端不可达）：停掉 tools 后绑定另一机器人，路由仍返回 200 且注册表写入；客户端日志恰好一条上报失败，稳定码 `workbench_network_error`，带平台、应用 id 与安装 id，没有重试。
+- 场景 e（日志检查）：对占位 secret、`Authorization` 头与 `token=` 值模式的扫描均为零命中。
+- 过程说明：服务刚启动时的一次探测调用因库尚未就绪返回 `INTERNAL_ERROR`（`ProgrammingError`），环境修正后全部调用为 OK；该次失败不涉及代码缺陷。
+- 未覆盖：models 验证后的真实激活、经网关的生产端点、三个平台的真实绑定与解绑。这些在 5.3 由需求方真机验收。
 
 ## 6. 风险
 

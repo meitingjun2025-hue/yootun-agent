@@ -231,6 +231,8 @@
 | 文档（本文） | 2026-12-07 | `main` | 已确认，随文档提交 `main` |
 | tools 合入 | — | — | 不涉及 |
 | docker-helm 部署测试环境 | — | — | 不涉及 |
+| A1–A3（工作目录后端）开发侧验收 | 2026-12-07 | `feat/1207-im-bot-workspace-layout` | 通过：5.1 中与 A1–A3 相关的命令全部执行通过（kit、bots、weixin-setup 的 test 与 build，bundle 组合，全量测试类型门禁，self-test，lint，export-jsdoc，no-unknown-casts，cordis-root，diff-check；官方目录对账为空）。单包类型门禁的既有局限见 5.1 说明 |
+| A4–A5（设置页与收口）开发侧验收 | 2026-12-08 | `feat/1207-im-bot-workspace-layout` | 通过：5.1 全量命令执行通过（四个改动包的 test、build 与 runtime bundle 校验，bundle 组合，全量测试类型门禁，self-test，lint，translation pairing，export-jsdoc，no-unknown-casts，cordis-root，client-packages，client-ui-i18n，repository-references，test:docs，doc-sync，diff-check；官方目录两种对账均为空）。验收退回两轮：机器人卡工作区行的长路径溢出（改为卡内换行）与 README 对迁移失败语义和预检拒绝的表述。浏览器实测见 5.3 |
 | yootun-agent 合入 `main` | | | |
 | 发版 | | | |
 
@@ -262,7 +264,7 @@ pnpm --filter @yootun/dsh-im-weixin-setup test && pnpm --filter @yootun/dsh-im-w
 pnpm --filter @yootun/dsh-client-ui-im test && pnpm --filter @yootun/dsh-client-ui-im build
 pnpm --filter @yootun/dsh-bundle-yootun test
 node yootun/scripts/typecheck-tests.mjs --package dsh-im-kit
-node yootun/scripts/typecheck-tests.mjs --package dsh-im-bots
+node yootun/scripts/typecheck-tests.mjs --package dsh-im-bots --package dsh-im-adapter-wecom --package dsh-im-router
 node yootun/scripts/typecheck-tests.mjs --package dsh-im-weixin-setup
 node yootun/scripts/typecheck-tests.mjs --package dsh-client-ui-im
 node yootun/scripts/self-test.mjs
@@ -277,6 +279,8 @@ pnpm run verify-repository-references
 git diff --check
 git diff main --stat -- packages vendor apps docs scripts .github native benchmarks website python ':(exclude).github/workflows/yootun-*.yml'
 ```
+
+测试类型门禁对 `dsh-im-bots` 使用依赖补齐的命令：该包的 `tests/support/host.ts` 跨包导入 `dsh-im-adapter-wecom` 与 `dsh-im-router` 的测试支撑文件，单包清单不含它们，`--package dsh-im-bots` 单包命令在该包上报既有 TS6307（2026-12-07 核对：门禁脚本与 `host.ts` 本单均未改）。全量命令照常执行。
 
 最后一条对账命令的输出必须为空（本单零官方改动）。每个产生 `lib/` 的改动包在包目录内运行 `node ../../scripts/verify-plugin-runtime-bundle.mjs`。
 
@@ -296,9 +300,31 @@ git diff main --stat -- packages vendor apps docs scripts .github native benchma
 | T8 | 新绑定一个微信机器人 | 查看文件系统与工作区行 | 目录为 `<根>/weixin/<机器人目录名>`，不再出现 `weixin_<摘要>` |
 | T9 | 明暗主题与最窄窗口宽度 | 打开解绑对话框与长路径的机器人卡 | 路径完整可读，按钮与焦点可见可用 |
 
+2026-12-08 真机验收记录（需求方在隔离实例上执行飞书与微信两个平台，企业微信不在本次范围）：
+
+| # | 结果 | 证据 |
+|---|---|---|
+| T1 | 通过 | 飞书绑定后状态路由每行带 `defaultCwd`，为 `<根>/lark/<应用 id>`；目录已存在，权限 0700 |
+| T5 | 通过 | 飞书机器人点「解绑」后点「取消」：机器人仍在列表，注册表与适配器状态不变，服务端没有新增解绑上报 |
+| T6 | 通过 | 微信与飞书先后确认解绑：列表行消失，注册表与状态路由为空；两个平台的工作目录保留 |
+| T7 | 通过 | 飞书工作区改为自定义路径后保存，注册表写入该目录，状态路由的生效目录随之变化，派生默认目录不变；清空后保存，覆写键清除、回到派生目录。显式目录不由插件创建：本次填入的 `lark1` 路径不存在，插件没有创建它 |
+| T8 | 通过 | 微信扫码新绑定后目录为 `<根>/weixin/<botId>`，没有出现 `weixin_<摘要>` |
+| T9 | 部分通过 | 需求方在深色主题、窄视口下完成解绑确认框的取消与确认；长应用 id 的路径换行由 5.3 的开发侧浏览器实测覆盖 |
+| T2、T3、T4 | 未覆盖 | 隔离实例没有升级前的旧目录与托管会话，这三项需要带存量数据的升级环境 |
+
+过程观察：隔离 web 实例以 `localhost` 访问时，写路由的同源检查返回 403，设置页把非 2xx 统一显示为「校验服务暂不可用」「操作失败」；改用服务端监听的 `127.0.0.1` 地址后正常。该文案收敛是设置页既有行为，不在本单范围。
+
 ### 5.3 本地联调记录
 
 本单不依赖 tools.dofe.ai。合入前在此记录隔离实例的实测环境、命令与结果。
+
+2026-12-08，分支 `feat/1207-im-bot-workspace-layout`，隔离实例实测（开发侧）：
+
+- 环境：`DSH_HOME=/tmp/yootun-im-home-1207` 的独立实例，`pnpm run build:artifacts` 后以 `pnpm dsh web --patch apps/web/tests/pin-browse-picker.overlay.yml` 启动；临时 profile 在 `/tmp` 内补挂 IM bundle，因实施机没有企业激活 key 而禁用 `yootun-access`。这两处只在临时实例内，仓库零改动。
+- 数据：注册表预置两条飞书记录——一条长应用 id（派生目录名 64 个码点），一条带自定义 `composition.cwd`。
+- 命令：Playwright 驱动本机 Chrome（headless），视口 1280×900 与 390×844，明暗两种主题；打开设置页「消息渠道」，对机器人卡截图，点击「解绑」后对对话框截图，并读取路径元素的文本与包围盒。
+- 结果：机器人卡工作区行显示完整派生目录，长路径在卡片内换行，文本以目录名末尾 `r7s8t9u0v1w2x3y4z5aa2bb3cc4d` 结束，`scrollWidth` 不超过 `clientWidth`；解绑对话框标题、显示名、平台与路径完整，打开时焦点在「取消」；窄视口下按钮等宽、路径换行。截图与布局核对结果保存在实施机 `/tmp/yootun-im-ui-1207/`，不入库。
+- 未覆盖：真实平台的绑定与解绑、升级前存量会话的目录沿用、微信旧目录的真实移动。这些在 5.2 由需求方真机验收。
 
 ## 6. 风险
 

@@ -6,7 +6,8 @@
  * 运行：`pnpm --filter @yootun/dsh-im-bots test`。
  */
 import assert from 'node:assert/strict'
-import { chmod, mkdir, readFile, rm, stat } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { Status } from '@deepseek-ai/cordis-plugin-im-core'
@@ -62,7 +63,8 @@ test('an enabled wecom bot mounts on boot, reports online and the provider emits
 
     // 状态路由：响应恰为契约字段集合（principal 为 M4 增补的主键投影），online，不含 secret。
     const row = await statusRow(harness, 'bot-w1')
-    assert.deepEqual(Object.keys(row).sort(), ['enabled', 'id', 'label', 'platform', 'principal', 'state'])
+    assert.deepEqual(Object.keys(row).sort(), ['defaultCwd', 'enabled', 'id', 'label', 'platform', 'principal', 'state'])
+    assert.equal(row.defaultCwd, join(harness.root, 'yootun', 'im', 'workspace', 'wecom', 'aibot_demo'))
     assert.equal(row.principal, 'aibot_demo')
     assert.equal(row.state, 'online')
     assert.equal(row.enabled, true)
@@ -85,7 +87,7 @@ test('an enabled wecom bot mounts on boot, reports online and the provider emits
       users: [],
       scope: 'both',
       groupPolicy: 'mention',
-      composition: { agentPreset: 'standard', provider: 'yootun', model: 'deepseek-v4-flash', cwd: join(harness.root, 'yootun', 'im', 'workspace'), restrict: { deny: ['ask_user_question'] } },
+      composition: { agentPreset: 'standard', provider: 'yootun', model: 'deepseek-v4-flash', cwd: join(harness.root, 'yootun', 'im', 'workspace', 'wecom', 'aibot_demo'), restrict: { deny: ['ask_user_question'] } },
       output: 'yootun-card',
       approval: 'inherit',
       delivery: 'steer',
@@ -314,7 +316,7 @@ test('config defaults fill rule compositions and registry overrides still win', 
     const demo = rules.find(rule => rule.id === 'bot:aibot_demo')
     assert.deepEqual(demo?.composition, {
       agentPreset: 'im', provider: 'yootun', model: 'mock-large',
-      cwd: join(harness.root, 'yootun', 'im', 'workspace'),
+      cwd: join(harness.root, 'yootun', 'im', 'workspace', 'wecom', 'aibot_demo'),
       // 默认撤走 ask_user_question：聊天里没有用户问答的应答者，轮次会卡在占位卡。
       restrict: { deny: ['ask_user_question'] },
     })
@@ -361,21 +363,25 @@ test('rule compositions follow the agentDefaultModel selection when the record h
 
 test('the status route carries the overrides verbatim, the workspaceDir and omits empty overrides', async () => {
   const overRef = secretRefOf('wecom', 'aibot_over')
+  const workspaceRoot = await mkdtemp(join(tmpdir(), 'yootun-im-bots-root-'))
   const harness = await boot({
     records: [
       { botId: 'aibot_demo' },
       { id: 'bot-w3', platform: 'wecom', botId: 'aibot_over', secretRef: overRef, label: 'Over', enabled: true, composition: { provider: 'openai', model: 'gpt-x', cwd: '/opt/over' } },
     ],
     secrets: { [REF]: 'wecom-secret-1', [String(overRef)]: 'wecom-secret-over' },
-    config: { defaultCwd: '/opt/deploy-cwd' },
+    config: { defaultCwd: workspaceRoot },
   })
   try {
     const payload = JSON.parse(await statusBody(harness)) as {
       workspaceDir?: string
-      bots: { id: string; composition?: Record<string, string> }[]
+      bots: { id: string; defaultCwd?: string; composition?: Record<string, string> }[]
     }
     // workspaceDir：配置了 defaultCwd 的部署回传该目录。
-    assert.equal(payload.workspaceDir, '/opt/deploy-cwd')
+    assert.equal(payload.workspaceDir, workspaceRoot)
+    // defaultCwd 是派生默认目录，与记录覆写无关。
+    assert.equal(payload.bots.find(row => row.id === 'bot-w1')?.defaultCwd, join(workspaceRoot, 'wecom', 'aibot_demo'))
+    assert.equal(payload.bots.find(row => row.id === 'bot-w3')?.defaultCwd, join(workspaceRoot, 'wecom', 'aibot_over'))
     // 覆写原样回传；无覆写的行省略 composition 键。
     const demo = payload.bots.find(row => row.id === 'bot-w1')
     assert.equal(demo?.composition, undefined)
@@ -383,6 +389,7 @@ test('the status route carries the overrides verbatim, the workspaceDir and omit
     assert.deepEqual(over?.composition, { provider: 'openai', model: 'gpt-x', cwd: '/opt/over' })
   } finally {
     await harness.close()
+    await rm(workspaceRoot, { recursive: true, force: true })
   }
 })
 
@@ -466,19 +473,25 @@ test('the default workspace directory is created at load under the IM home with 
   }
 })
 
-test('an explicit defaultCwd disables the workspace creation', async () => {
+test('an explicit defaultCwd is the workspace root and disables the shared root creation', async () => {
+  const workspaceRoot = await mkdtemp(join(tmpdir(), 'yootun-im-bots-root-'))
   const harness = await boot({
     records: [{ botId: 'aibot_demo' }],
     secrets: { [REF]: 'wecom-secret-1' },
-    config: { defaultCwd: '/opt/im-workspace' },
+    config: { defaultCwd: workspaceRoot },
   })
   try {
     await assert.rejects(() => stat(join(harness.root, 'yootun', 'im', 'workspace')), /ENOENT/u)
     const provider = harness.ctx.get('yootunImRules')
     assert.ok(provider !== undefined)
-    assert.equal(provider.list().at(0)?.composition.cwd, '/opt/im-workspace')
+    assert.equal(provider.list().at(0)?.composition.cwd, join(workspaceRoot, 'wecom', 'aibot_demo'))
+    const derived = join(workspaceRoot, 'wecom', 'aibot_demo')
+    await waitFor(async () => (await stat(derived).then(() => true, () => false)))
+    const stats = await stat(derived)
+    assert.ok(stats.isDirectory())
   } finally {
     await harness.close()
+    await rm(workspaceRoot, { recursive: true, force: true })
   }
 })
 
@@ -624,7 +637,7 @@ test('the lark catalog entry mounts the adapter for feishu bindings', async () =
         sessionKey: 'conversation',
       })
       assert.equal(composition.agentPreset, 'standard')
-      assert.equal(composition.cwd, join(harness.root, 'yootun', 'im', 'workspace'))
+    assert.equal(composition.cwd, join(harness.root, 'yootun', 'im', 'workspace', 'lark', 'cli_demo'))
       // 挂载 id（替身 `fake:bot`）与目录派生值漂移时有显式告警——规则的 bots 过滤
       // 按目录 id 登记，漂移会让消息静默不路由。
       const logged = harness.warns.map(args => args.map(String).join(' '))

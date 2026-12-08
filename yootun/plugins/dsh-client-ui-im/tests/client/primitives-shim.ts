@@ -6,4 +6,5 @@
  */
 export { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
 export { Input } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Input.tsx'
+export { Modal } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Modal.tsx'
 export { StateDot } from '@deepseek-ai/dsh-client-ui-primitives/src/client/StateDot.tsx'

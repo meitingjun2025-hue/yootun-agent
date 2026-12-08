@@ -72,6 +72,11 @@ export interface ImBotStatus {
   enabled: boolean
   /** Connection state. */
   state: ImBotState
+  /**
+   * The bot's derived default working directory (`<workspace root>/<platform>/<safe principal>`),
+   * regardless of whether the record also carries an explicit `cwd` override.
+   */
+  defaultCwd?: string
   /** Readable failure reason; present when the state carries one (mount failure, displaced, fatal). */
   reason?: string
   /** ISO 8601 time of the last failure the reason describes. */

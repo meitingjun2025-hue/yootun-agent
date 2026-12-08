@@ -13,6 +13,14 @@ kind: "package-reference"
 
 ## 当前阶段
 
+## 工作目录
+
+`defaultCwd` 或 `$DSH_HOME/yootun/im/workspace` 是工作区根。机器人默认目录为 `<根>/<平台>/<主键安全化>`；显式 `composition.cwd` 仍然优先。注册表在启动迁移后、首次挂载前，upsert 提交后，以及每次挂载前创建派生目录；不创建显式覆写目录，也不创建部署自带的根目录。启动迁移删除该记录的旧 `composition.cwd` 键并写回注册表；写回成功后，再把旧目录移动到派生路径。源目录不存在则跳过；目标目录已存在时不移动并记 warn；写回或目录移动失败记 error 并继续启动，不影响其他机器人。upsert 预检在写凭据和写注册表之前拒绝同一平台下另一条记录主键安全化后与本次同名的目录名（`400 invalid_request`），提示为其中一台机器人设置自定义工作目录；更新自身主键不会与自身冲突。
+
+## 绑定汇总上报
+
+upsert 提交成功且挂载重载完成后，注册表向 Workbench 连接器上报一次 bind；remove 成功并卸载适配器后，上报一次 unbind。上报在写串行链之外的后台执行，不等待、不改变绑定或解绑响应。请求只携带匿名安装 id、平台、应用 id（`principalOf`）、显示名、本地首次绑定时间与启用旗标；bind 在记录有接入点时才携带 endpoint。请求绝不携带密钥、凭据引用、工作目录、绑定人的平台用户 id 或模型覆写。连接器缺席时记一条 warn 并跳过。调用失败只按稳定码记一条 error，不重试、不补报；服务端未部署新版工具时会记录 `workbench_tool_unavailable`。插件卸载会中止在途上报并等待其收敛，同时不再发起新上报。
+
 M3（M4 增补进程内服务与 `principal` 投影；2026-12-01 增补跟随 DSH 默认模型与状态路由增量）：注册表、凭据编排、动态挂载、规则提供者（无 `model` 覆写的记录跟随 `agentDefaultModel` 服务的当前选择）、进程内写面 `yootunImBots` 与状态/绑定路由（现携带 `revision`、`workspaceDir` 与逐 bot `composition` 覆写）全部实现，由 `tests/registry.test.ts` 与 `tests/bots.test.ts` 覆盖（真实 agent 栈 + 假平台上的企微适配器 + 假 credentials 服务）。
 
 ## 注册表文件
@@ -62,7 +70,7 @@ bot 进入 displaced / fatal 时写入，离开时移除（恢复、禁用、删
 
 | 路由 | 方法 | 请求 | 响应 |
 |---|---|---|---|
-| `/api/desktop/yootun/im/status` | GET | 空体 | `{ schemaVersion: 1, revision?, workspaceDir?, platforms: [{ id, fields: [{ key, secret }], setup?, manual }], bots: [{ id, platform, label, principal, enabled, state, reason?, lastErrorAt?, composition?, endpoint? }] }`——`platforms` 是目录的 UI 投影；`principal` 是绑定的平台主键（`appId` / `botId`，缺主键的记录回落记录 id），设置页据此构造补权限扫码目标；`state ∈ online | connecting | offline | displaced | fatal`；`revision` 是注册表提交的进程内单调计数（只用于断言新鲜度，不落盘）；`workspaceDir` 是部署生效的默认工作目录（客户端无从得知 `$DSH_HOME`）；`composition` 是记录覆写的原样回传，无覆写省略；`endpoint` 是记录绑定时间的接入点原样透传（便于排障；`ownerId` 不透传）；`setup` 是目录条目的扫码能力（`{ route, modes, label }`，无扫码流程的平台省略），`manual` 表示平台是否提供手动绑定表单——设置页据它们判定扫码入口。 |
+| `/api/desktop/yootun/im/status` | GET | 空体 | `{ schemaVersion: 1, revision?, workspaceDir?, platforms: [{ id, fields: [{ key, secret }], setup?, manual }], bots: [{ id, platform, label, principal, enabled, state, defaultCwd?, reason?, lastErrorAt?, composition?, endpoint? }] }`——`platforms` 是目录的 UI 投影；`principal` 是绑定的平台主键（`appId` / `botId`，缺主键的记录回落记录 id），设置页据此构造补权限扫码目标；`state ∈ online | connecting | offline | displaced | fatal`；`revision` 是注册表提交的进程内单调计数（只用于断言新鲜度，不落盘）；`workspaceDir` 是工作区根；`defaultCwd` 是该机器人的派生默认目录；`composition` 是记录覆写的原样回传，无覆写省略；`endpoint` 是记录绑定时间的接入点原样透传（便于排障；`ownerId` 不透传）；`setup` 是目录条目的扫码能力（`{ route, modes, label }`，无扫码流程的平台省略），`manual` 表示平台是否提供手动绑定表单——设置页据它们判定扫码入口。 |
 | `/api/desktop/yootun/im/bots` | POST | `{ id?, platform, appId \| botId, secret?, label?, enabled?, composition?, endpoint?, ownerId? }` | 200 `{ status: 'ok', bot: { id } }`；400 `invalid_request`；500 `internal_error` |
 | `/api/desktop/yootun/im/bots/delete` | POST | `{ id }` | 200 `{ status: 'ok' }`（id 不存在按幂等成功） |
 
@@ -70,7 +78,7 @@ upsert 语义：带 `id` 按 id 匹配，否则按平台 + 主键（重绑同一
 
 ## 进程内服务
 
-路由之外插件提供 `yootunImBots`（`{ upsert(request): Promise<{ id }>, remove(id): Promise<void>, workspaceDir(): string, list(): readonly { platform, secretRef }[] }`，经 `declare module` 声明为 cordis `Context` 的可选成员）。它与 upsert / delete 路由 action 是同一实现——同一条写序、凭据回滚与挂载重载，不复制——进程内消费方直接拿到校验与内部错误原文（路由会把它们收敛为 HTTP 错误码）。`workspaceDir()` 返回部署生效的默认工作目录（`defaultCwd` 或 IM 工作区目录），供消费方在其上拼接新 bot 的独立目录；`list()` 返回注册表当前记录的平台 id 与凭据引用（绝不含凭据明文），按注册表顺序、含禁用记录——微信扫码的二维码申请用它组装 `local_token_list`。请求类型 `UpsertRequest` 从包入口再导出。
+路由之外插件提供 `yootunImBots`（`{ upsert(request): Promise<{ id }>, remove(id): Promise<void>, workspaceDir(): string, list(): readonly { platform, secretRef }[] }`，经 `declare module` 声明为 cordis `Context` 的可选成员）。它与 upsert / delete 路由 action 是同一实现——同一条写序、凭据回滚与挂载重载，不复制——进程内消费方直接拿到校验与内部错误原文（路由会把它们收敛为 HTTP 错误码）。`workspaceDir()` 返回工作区根（`defaultCwd` 或 IM 工作区目录），机器人默认目录在其下派生并由注册表负责创建；`list()` 返回注册表当前记录的平台 id 与凭据引用（绝不含凭据明文），按注册表顺序、含禁用记录——微信扫码的二维码申请用它组装 `local_token_list`。请求类型 `UpsertRequest` 从包入口再导出。
 
 ## 规则提供者
 
@@ -106,7 +114,7 @@ delivery: 'steer', sessionKey: 'conversation'
 | `defaultAgentPreset` | `standard` | 托管会话组合的默认 agent preset。 |
 | `defaultProvider` | `yootun` | 默认模型提供方；自跟随 DSH 默认模型起，它是 `agentDefaultModel` 服务缺席时无 `model` 覆写记录的回落值，也是有 `model` 覆写而无 `provider` 覆写记录的 provider 缺省。 |
 | `defaultModel` | `deepseek-v4-flash` | 默认模型 id；与 `defaultProvider` 同为回落值——`agentDefaultModel` 服务在场时，无 `model` 覆写的记录从该服务读模型。 |
-| `defaultCwd` | 未设置 | 托管会话的默认工作目录。未设置时按调用解析为 `$DSH_HOME/yootun/im/workspace`（插件加载期创建，mode 0700）；设置后目录由部署自负——缺失时托管会话创建失败，路由失败回复带原因。 |
+| `defaultCwd` | 未设置 | 机器人工作区根目录，各机器人默认目录在其下派生。未设置时按调用解析为 `$DSH_HOME/yootun/im/workspace`（插件加载期创建根目录，mode 0700）；设置后根目录由部署自负——缺失时托管会话创建失败，路由失败回复带原因。 |
 | `denyTools` | `[ask_user_question]` | 托管会话不可见的全局工具（组合的 `restrict.deny`）：聊天里没有用户问答的应答者，`ask_user_question` 会让轮次卡在占位卡直到 `/stop`；空 = 保留 preset 的全部工具。注册表覆写不能改写本项。 |
 
 注册表覆写优先于所有默认值。目录条目还把绑定的主键映射为其适配器注册的平台 bot id（`botId`，路由规则 `bots` 的取值），并带有各 patch 静态适配器行读取主键的 env 名（`DSH_FEISHU_APP_ID`、`DSH_WECOM_BOT_ID`）；加载时静态行与注册表绑定同指一个主键会产生告警——两条连接会互相踢下线。
