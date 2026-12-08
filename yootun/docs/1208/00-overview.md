@@ -9,7 +9,10 @@
 | 实施单 | 一句话 | 状态 |
 |---|---|---|
 | [sysmgmt-bot-bindings.md](features/sysmgmt-bot-bindings.md) | 系统管理工作台新增只读「机器人绑定」页签：tools 新增受系统管理权限保护的 Workbench 读工具 `workbench_im_bot_bindings_list`（无入参，返回 `im_bot_binding` 全部行，首绑时间倒序）；yootun-agent 系统管理页新增第三个页签、Host action `binding.list`，caller `sysmgmt-workbench` 可达域扩为 `hr` 与 `im`；不提供新增 / 编辑 / 解绑入口，不改既有两个页签 | 已合入并推送（2026-12-08）：tools → `yootun`，yootun-agent → `main`，本地开发分支已删除；待 CI 部署、真机验收与发版。同期独立修复（可见性解析失败自动重试）随同一批合入，见实施单附录 A |
+| [weixin-video-workflow.md](features/weixin-video-workflow.md) | 微信多图生视频工作流：新包 `@yootun/dsh-im-weixin-video` 提供 5 步收图 → 汇总确认 → 单轮生成 → 微信文件卡片 + 链接兜底；每步本地暂存、确认后一次性上传 TOS；专用 preset `yootun-weixin-video` + 工具白名单 + 自动批准；`dsh-im-bots` 只增加可选策略消费，tools 与 docker-helm 零改动 | 已确认（2026-12-08），待开发；验收见 [weixin-video-workflow-acceptance.md](features/weixin-video-workflow-acceptance.md) |
 
 ## 推进顺序
 
 `sysmgmt-bot-bindings` 单独立项：tools 从 `yootun` 切特性分支实现读工具并同步计数锁、快照与契约文档；yootun-agent 从 `main` 切特性分支实现页签。契约由实施单第 2 节冻结，两仓在契约冻结后可并行开发。合入目标分支、推送与部署等维护者通知。
+
+`weixin-video-workflow` 单独立项、单仓推进：只动 yootun-agent，tools 复用现有媒体生成三工具，docker-helm 无增量。实施单直接提交 `main`；代码从 `main` 切 `feat/weixin-video-workflow`，按 W1–W5 分阶段本地提交，真机验收通过后合入 `main`，推送与发版由维护者确认。
