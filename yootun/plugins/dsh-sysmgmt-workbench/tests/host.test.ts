@@ -1,5 +1,5 @@
 /**
- * Host 基础测试：9 action allowlist、字段与 stringList 校验、工具映射对账、
+ * Host 基础测试：12 action allowlist、字段与 stringList 校验、工具映射对账、
  * 幂等键模板、写 action confirm 透传、LLM Key 同给透传、MCP 错误收敛、
  * 64KB 体上限与同源信任判定。
  * 运行：`node --test tests/host.test.ts`。
@@ -129,6 +129,9 @@ const VALID_ARGS: Readonly<Record<string, Record<string, unknown>>> = {
     idempotencyKey: `hr:admin:role:role-1:${ATTEMPT_A}`,
   },
   'binding.list': {},
+  'media.list': {},
+  'media.summary': {},
+  'media.get': { id: `ark_image_${ATTEMPT_A}` },
 }
 
 const ALL_ACTIONS = Object.keys(ACTION_SCHEMAS)
@@ -149,9 +152,10 @@ function sysmgmtFailure(error: unknown, code: string): boolean {
   return error instanceof SysmgmtError && error.code === code
 }
 
-test('9 个 action 全部放行：合法入参逐个通过校验', () => {
+test('12 个 action 全部放行：合法入参逐个通过校验', () => {
   assert.deepEqual([...ALL_ACTIONS].sort(), [
     'binding.list', 'employee.create', 'employee.get', 'employee.list', 'employee.update',
+    'media.get', 'media.list', 'media.summary',
     'role.create', 'role.delete', 'role.list', 'role.update',
   ])
   for (const action of ALL_ACTIONS) {
@@ -190,6 +194,7 @@ test('未知 action、未知字段、缺必填均被路由校验拒绝', () => {
     ['role.delete', 'roleId'],
     ['role.delete', 'expectedVersion'],
     ['role.delete', 'idempotencyKey'],
+    ['media.get', 'id'],
   ]
   for (const [action, field] of requiredCases) {
     const body = { ...validArgs(action) }
@@ -240,9 +245,9 @@ test('expectedVersion：负数拒绝，0 允许', () => {
   assert.equal(validateActionArgs('employee.update', validArgs('employee.update')).expectedVersion, 0)
 })
 
-test('ACTION_TOOL_MAP 与 ACTION_SCHEMAS 键集相等，8 个 hr 工具加 1 个 im 工具且唯一', () => {
+test('ACTION_TOOL_MAP 与 ACTION_SCHEMAS 键集相等，8 个 hr 工具加 1 个 im 工具和 3 个 media 工具且唯一', () => {
   assert.deepEqual(Object.keys(ACTION_TOOL_MAP).sort(), [...ALL_ACTIONS].sort())
-  const domains = { hr: 0, im: 0 } as Record<'hr' | 'im', number>
+  const domains = { hr: 0, im: 0, media: 0 } as Record<'hr' | 'im' | 'media', number>
   const tools: string[] = []
   for (const action of ALL_ACTIONS) {
     const binding = ACTION_TOOL_MAP[action]
@@ -257,6 +262,7 @@ test('ACTION_TOOL_MAP 与 ACTION_SCHEMAS 键集相等，8 个 hr 工具加 1 个
   assert.equal(new Set(tools).size, tools.length)
   assert.equal(domains.hr, 8)
   assert.equal(domains.im, 1)
+  assert.equal(domains.media, 3)
   assert.deepEqual([...tools].sort(), [
     'workbench_hr_employee_create',
     'workbench_hr_employee_get',
@@ -267,6 +273,9 @@ test('ACTION_TOOL_MAP 与 ACTION_SCHEMAS 键集相等，8 个 hr 工具加 1 个
     'workbench_hr_role_list',
     'workbench_hr_role_update',
     'workbench_im_bot_bindings_list',
+    'workbench_media_task_get',
+    'workbench_media_tasks_list',
+    'workbench_media_tasks_summary',
   ])
 })
 
@@ -277,6 +286,68 @@ test('binding.list：透传空入参且不补 confirm', async () => {
   assert.equal(payload.status, 'ready')
   assert.deepEqual(payload.data, { items: [] })
   assert.deepEqual(calls, [{ name: 'workbench_im_bot_bindings_list', args: {} }])
+})
+
+test('media.list：空入参透传且不补 confirm', async () => {
+  const { face, calls } = fakeFace([{ structuredContent: { items: [], total: 0 } }])
+  const handlers = buildRouteHandlers(createSysmgmtHostDeps({ face }))
+  const payload = await handlerOf(handlers, 'media.list')(validateActionArgs('media.list', { action: 'media.list' }))
+  assert.equal(payload.status, 'ready')
+  assert.deepEqual(payload.data, { items: [], total: 0 })
+  assert.deepEqual(calls, [{ name: 'workbench_media_tasks_list', args: {} }])
+})
+
+test('media.list：筛选参数透传且 createdBy 映射为 created_by', async () => {
+  const { face, calls } = fakeFace()
+  const handlers = buildRouteHandlers(createSysmgmtHostDeps({ face }))
+  await handlerOf(handlers, 'media.list')(validateActionArgs('media.list', {
+    kind: 'image',
+    status: 'failed',
+    createdBy: 'u1',
+    limit: 20,
+    offset: 0,
+  }))
+  assert.deepEqual(calls, [{
+    name: 'workbench_media_tasks_list',
+    args: { kind: 'image', status: 'failed', created_by: 'u1', limit: 20, offset: 0 },
+  }])
+})
+
+test('media.list：limit 与 offset 越界拒绝', () => {
+  for (const body of [{ limit: 101 }, { offset: -1 }]) {
+    assert.throws(() => validateActionArgs('media.list', body), (error: unknown) =>
+      sysmgmtFailure(error, 'SYSMGMT_ROUTE_INVALID_REQUEST'), JSON.stringify(body))
+  }
+})
+
+test('media.summary：createdBy 映射为 created_by', async () => {
+  const { face, calls } = fakeFace()
+  const handlers = buildRouteHandlers(createSysmgmtHostDeps({ face }))
+  await handlerOf(handlers, 'media.summary')(validateActionArgs('media.summary', { createdBy: 'u1' }))
+  assert.deepEqual(calls, [{ name: 'workbench_media_tasks_summary', args: { created_by: 'u1' } }])
+})
+
+test('media.get：缺 id 拒绝且不调工具', () => {
+  const { face, calls } = fakeFace()
+  const handlers = buildRouteHandlers(createSysmgmtHostDeps({ face }))
+  assert.throws(
+    () => handlerOf(handlers, 'media.get')(validateActionArgs('media.get', {})),
+    (error: unknown) => sysmgmtFailure(error, 'SYSMGMT_ROUTE_INVALID_REQUEST'),
+  )
+  assert.equal(calls.length, 0)
+})
+
+test('media.get：MEDIA_TASK_NOT_FOUND 收敛为稳定码且不泄漏上游原文', async () => {
+  const rawMessage = 'raw database task missing'
+  const { face } = fakeFace([{
+    structuredContent: { error: { code: 'MEDIA_TASK_NOT_FOUND', message: rawMessage } },
+  }])
+  const responded: Array<{ status: number; payload: Record<string, unknown> }> = []
+  const handler = createRouteHandler(() => 'http://127.0.0.1:1', buildRouteHandlers(createSysmgmtHostDeps({ face })))
+  await handler(fakeReq({ action: 'media.get', id: validArgs('media.get').id }), fakeRes(responded))
+  assert.equal(responded[0]?.payload.reason, 'MEDIA_TASK_NOT_FOUND')
+  assert.equal('detail' in (responded[0]?.payload ?? {}), false)
+  assert.equal(JSON.stringify(responded[0]?.payload).includes(rawMessage), false)
 })
 
 test('createWorkbenchCaller：跨域工具拒绝且不调 face', async () => {

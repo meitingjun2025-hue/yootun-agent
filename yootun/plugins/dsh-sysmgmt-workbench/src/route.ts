@@ -1,4 +1,4 @@
-/** 同源路由：`/api/desktop/yootun/sysmgmt-workbench`，9 action 显式 allowlist。 */
+/** 同源路由：`/api/desktop/yootun/sysmgmt-workbench`，12 action 显式 allowlist。 */
 import { createActionRoute, sendJson, type ActionHandler as KitActionHandler, type HandlerPayload as KitHandlerPayload, type RouteRequest, type RouteResponse } from '@yootun/dsh-workbench-host-kit'
 import { STABLE_ERROR_CODES, SysmgmtError, safeCode, type StableErrorCode } from './errors.ts'
 import type { SysmgmtDomain } from './workbench.ts'
@@ -59,6 +59,21 @@ export const ACTION_SCHEMAS: Readonly<Record<string, ActionSchema>> = Object.fre
   },
   'role.delete': { required: ['roleId', 'expectedVersion', 'idempotencyKey'], fields: { roleId: 'string', expectedVersion: 'integer', idempotencyKey: 'string' }, limits: { roleId: 64, idempotencyKey: 128 }, ranges: { expectedVersion: { min: 0, max: Number.MAX_SAFE_INTEGER } } },
   'binding.list': { fields: {} },
+  'media.list': {
+    fields: { kind: 'string', status: 'string', createdBy: 'string', limit: 'integer', offset: 'integer' },
+    limits: { createdBy: 128 },
+    enums: {
+      kind: ['image', 'video'],
+      status: ['queued', 'running', 'succeeded', 'failed', 'cancelled', 'expired', 'unknown'],
+    },
+    ranges: { limit: { min: 1, max: 100 }, offset: { min: 0, max: Number.MAX_SAFE_INTEGER } },
+  },
+  'media.summary': {
+    fields: { kind: 'string', createdBy: 'string' },
+    limits: { createdBy: 128 },
+    enums: { kind: ['image', 'video'] },
+  },
+  'media.get': { required: ['id'], fields: { id: 'string' }, limits: { id: 64 } },
 })
 
 export type ActionArgs = Record<string, string | string[] | boolean | number | null | undefined>
@@ -77,6 +92,9 @@ export const ACTION_TOOL_MAP: Readonly<Record<string, ActionToolBinding>> = Obje
   'role.update': { kind: 'remote', domain: 'hr', tools: ['workbench_hr_role_update'] },
   'role.delete': { kind: 'remote', domain: 'hr', tools: ['workbench_hr_role_delete'] },
   'binding.list': { kind: 'remote', domain: 'im', tools: ['workbench_im_bot_bindings_list'] },
+  'media.list': { kind: 'remote', domain: 'media', tools: ['workbench_media_tasks_list'] },
+  'media.summary': { kind: 'remote', domain: 'media', tools: ['workbench_media_tasks_summary'] },
+  'media.get': { kind: 'remote', domain: 'media', tools: ['workbench_media_task_get'] },
 })
 
 /** 校验：HR 的 string / boolean / integer 三种照抄，新增 stringList（去重、枚举、上限）；code 正则单独校验。 */

@@ -24,7 +24,8 @@ function hrErrorOfEnvelope(envelope: Record<string, unknown>, tool: string): Sys
   const code = typeof envelope.code === 'string' ? envelope.code : ''
   const reason = stableOr(code)
   const message = typeof envelope.message === 'string' && envelope.message.trim() !== '' ? envelope.message : undefined
-  const detail = (SERVER_ERROR_CODES as readonly string[]).includes(code) ? message : undefined
+  // MEDIA_TASK_NOT_FOUND 的响应文案由 locale 提供；tools 原始 message 不进入 detail。
+  const detail = (SERVER_ERROR_CODES as readonly string[]).includes(code) && code !== 'MEDIA_TASK_NOT_FOUND' ? message : undefined
   return new SysmgmtError(reason, `tool ${tool} failed with an error envelope (${reason})`, detail)
 }
 function businessFailureOr(error: unknown, tool: string): unknown {
@@ -54,6 +55,12 @@ async function passthrough(deps: SysmgmtHandlerDeps, action: string, args: Recor
 function toolArgs(args: ActionArgs): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(args)) if (value !== undefined) out[key] = value
+  return out
+}
+function mediaListArgs(args: ActionArgs): Record<string, unknown> {
+  const out = toolArgs(args)
+  if (typeof out.createdBy === 'string') out.created_by = out.createdBy
+  delete out.createdBy
   return out
 }
 const invalidKey = (template: string): SysmgmtError => new SysmgmtError('SYSMGMT_ROUTE_INVALID_REQUEST', `idempotencyKey must equal ${template}`)
@@ -92,6 +99,9 @@ export function buildRouteHandlers(deps: SysmgmtHandlerDeps): Record<string, Act
       return passthrough(deps, 'role.delete', { ...toolArgs(args), confirm: true })
     },
     'binding.list': async args => passthrough(deps, 'binding.list', toolArgs(args)),
+    'media.list': async args => passthrough(deps, 'media.list', mediaListArgs(args)),
+    'media.summary': async args => passthrough(deps, 'media.summary', mediaListArgs(args)),
+    'media.get': async args => passthrough(deps, 'media.get', toolArgs(args)),
   }
 }
 export type { StableErrorCode }

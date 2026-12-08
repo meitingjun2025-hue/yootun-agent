@@ -1184,6 +1184,21 @@ mediaDetail: MediaDetailDialogState | null
 - 偏差：保留源码既有的 `CALLER_DOMAINS: Readonly<Record<...>>` 类型标注（实施单代码片段省略），不改变行为。
 - 结论：**通过**。进入 B2-2（Host action）。
 
+#### B2-2 yootun-agent：Host 新增 `media.list` / `media.summary` / `media.get`（2026-12-08）
+
+- 分支：`feat/sysmgmt-media-tasks`；本地提交，未推送。
+- 改动文件：`yootun/plugins/dsh-sysmgmt-workbench/src/{workbench,route,handlers,errors,index}.ts`、`src/client/{locales,api}.ts`、`tests/host.test.ts`。
+- 验收命令与结果：
+  - `pnpm --filter @yootun/dsh-sysmgmt-workbench test` → `node --test tests/host.test.ts` 20 passed；`vitest run` 10 files / 72 passed。
+  - `pnpm --filter @yootun/dsh-sysmgmt-workbench build` → 通过（tsc + tsdown + `verify-bundle-stylesheets` + `verify-plugin-runtime-bundle`）。
+- 核对：
+  - `SysmgmtDomain` 为 `'hr' | 'im' | 'media'`；`ACTION_SCHEMAS` / `ACTION_TOOL_MAP` 新增三个 media action，域计数 `hr=8 / im=1 / media=3`，共 12 个 action。
+  - `media.list` / `media.summary` 的 `createdBy` 在 Host 映射为 `created_by`，不把 `createdBy` 透传给 tools；三个 action 均不补 `confirm`。
+  - `limit` 1–100、`offset` ≥0、`id` 必填 1–64；`MEDIA_TASK_NOT_FOUND` 进入 `STABLE_ERROR_CODES`，zh / en 词条齐全；错误信封不透传上游原文。
+  - 既有三页 action、reducer 与测试未改。
+- 偏差：额外同步了 `src/index.ts` 与 `src/client/api.ts` 的旧注释（9 action / hr-im → 12 action / hr-im-media），无行为改动；`package.json` 描述留给 B2-3 统一更新。
+- 结论：**通过**。进入 B2-3（client 页签、列表、详情）。
+
 ## 10. 风险、安全与回滚
 
 ### 10.1 安全边界

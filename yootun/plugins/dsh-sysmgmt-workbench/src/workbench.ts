@@ -1,8 +1,8 @@
-/** Workbench 面调用缝：caller 固定 `sysmgmt-workbench`，domain 取自 action 的工具绑定（`hr` / `im`）。 */
+/** Workbench 面调用缝：caller 固定 `sysmgmt-workbench`，domain 取自 action 的工具绑定（`hr` / `im` / `media`）。 */
 import { SysmgmtError } from './errors.ts'
 
 /** 本页可达的 Workbench 域（与 dsh-workbench-mcp `CALLER_DOMAINS['sysmgmt-workbench']` 一致）。 */
-export type SysmgmtDomain = 'hr' | 'im'
+export type SysmgmtDomain = 'hr' | 'im' | 'media'
 
 export interface SysmgmtWorkbenchFace {
   callTool(caller: 'sysmgmt-workbench', domain: SysmgmtDomain, name: string, args: unknown, signal?: AbortSignal): Promise<{ structuredContent: unknown; content: unknown }>
