@@ -9,7 +9,7 @@
 | 实施单 | 一句话 | 状态 |
 |---|---|---|
 | [sysmgmt-bot-bindings.md](features/sysmgmt-bot-bindings.md) | 系统管理工作台新增只读「机器人绑定」页签：tools 新增受系统管理权限保护的 Workbench 读工具 `workbench_im_bot_bindings_list`（无入参，返回 `im_bot_binding` 全部行，首绑时间倒序）；yootun-agent 系统管理页新增第三个页签、Host action `binding.list`，caller `sysmgmt-workbench` 可达域扩为 `hr` 与 `im`；不提供新增 / 编辑 / 解绑入口，不改既有两个页签 | 已合入并推送（2026-12-08）：tools → `yootun`，yootun-agent → `main`，本地开发分支已删除；待 CI 部署、真机验收与发版。同期独立修复（可见性解析失败自动重试）随同一批合入，见实施单附录 A |
-| [weixin-video-workflow.md](features/weixin-video-workflow.md) | 微信多图生视频工作流：新包 `@yootun/dsh-im-weixin-video` 提供 5 步收图 → 汇总确认 → 单轮生成 → 微信文件卡片 + 链接兜底；每步本地暂存、确认后一次性上传 TOS；专用 preset `yootun-weixin-video` + 工具白名单 + 自动批准；`dsh-im-bots` 只增加可选策略消费，tools 与 docker-helm 零改动 | W1–W4 开发与自动化验收完成（2026-12-08，分支 `feat/weixin-video-workflow`，待真机）；验收见 [weixin-video-workflow-acceptance.md](features/weixin-video-workflow-acceptance.md) |
+| [weixin-video-workflow.md](features/weixin-video-workflow.md) | 微信多图生视频工作流：新包 `@yootun/dsh-im-weixin-video` 提供 5 步收图 → 汇总确认 → 单轮生成 → 微信文件卡片 + 链接兜底；每步本地暂存、确认后一次性上传 TOS；专用 preset `yootun-weixin-video` + 工具白名单 + 自动批准；`dsh-im-bots` 只增加可选策略消费，tools 与 docker-helm 零改动 | 已合入并推送（2026-12-08）：yootun-agent → `main`（`0d01f5f5dd`），本地开发分支已删除；tools 零改动无增量；待 CI 部署、真机验收与发版；验收见 [weixin-video-workflow-acceptance.md](features/weixin-video-workflow-acceptance.md) |
 
 ## 推进顺序
 
