@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { Context } from '@deepseek-ai/cordis'
 import { mergeRestriction, PRESET_TOOL_ALLOWLIST, yootunImPresetPolicy } from '../src/policy.ts'
 import { validPolicyConfig } from './support/config.ts'
 
@@ -19,17 +20,17 @@ test('the dedicated preset policy allows only workflow and media task tools', ()
 })
 
 test('the policy auto-approves only the configured tool on an agent composed with the dedicated preset', () => {
-  const dedicated = {} as never
-  const other = {} as never
+  const dedicated = new Context()
+  const other = new Context()
   const policy = yootunImPresetPolicy(validPolicyConfig(), () => ({
     presetForSession: () => null,
     composedPreset: (ctx) => (ctx === dedicated ? 'yootun-weixin-video' : 'standard'),
   }))
-  const req = (toolName: string, ctx: unknown) => ({ toolName, agent: { ctx } }) as never
+  const req = (toolName: string, ctx: Context) => ({ toolName, agent: { ctx } })
   assert.equal(policy.autoApprovesTool?.(req('mcp__yootun-agent__yootun_video_task_create', dedicated)), true)
   assert.equal(policy.autoApprovesTool?.(req('mcp__yootun-agent__yootun_video_task_create', other)), false)
   assert.equal(policy.autoApprovesTool?.(req('im_wait', dedicated)), false)
-  assert.equal(policy.autoApprovesTool?.({ toolName: 'mcp__yootun-agent__yootun_video_task_create', agent: {} } as never), false)
+  assert.equal(policy.autoApprovesTool?.({ toolName: 'mcp__yootun-agent__yootun_video_task_create', agent: {} }), false)
   assert.equal(yootunImPresetPolicy(validPolicyConfig(), () => undefined).autoApprovesTool?.(req('mcp__yootun-agent__yootun_video_task_create', dedicated)), false)
 })
 

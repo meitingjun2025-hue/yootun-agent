@@ -79,25 +79,20 @@ test('registerAutoApproval uses a prepended listener and its disposer removes it
   assert.equal(removed, true)
 })
 
-test('auto-approval reaches an agent-scoped dispatch whose filter rejects root listeners', async () => {
-  // 真机派发用 scopeTarget(agent, agent)：carrier 的 filter 先过 agent 自己的 scope filter，
-  // 根级插件监听器不在 agent scope 内会被整体滤掉，只有 global 监听器能收到。
+test('auto-approval decides through the real event bus', async () => {
+  // `global` 标记的必要性由 registerAutoApproval 的 options 断言锁定（真机上 agent-scoped
+  // 派发的 filter 会整体滤掉根级监听器）；这里走真实事件总线验证命中与委托。
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
-  ctx.provide('agentPresets', {
-    presetForSession: () => null,
-    composedPreset: (agentCtx: Context) => (agentCtx === ctx ? config.preset : 'standard'),
-  })
+  ctx.provide('agentPresets', { presetForSession: () => null, composedPreset: () => config.preset })
   await ctx.plugin({ name: 'yootun-im-weixin-video', apply }, { role: 'policy', approval: config })
   try {
-    const agentScopedCarrier = { [Context.filter]: () => false }
     const outcome = await ctx.waterfall(
-      agentScopedCarrier as never,
       'approval/request',
       { ...request(), agent: { ...request().agent, ctx } } as ApprovalRequestEvent,
       () => Promise.resolve('unavailable'),
     )
-    assert.equal(outcome, 'allowed-once', 'a non-global listener is filtered out by the agent-scoped carrier')
+    assert.equal(outcome, 'allowed-once')
   } finally {
     await ctx.fiber.dispose()
   }
