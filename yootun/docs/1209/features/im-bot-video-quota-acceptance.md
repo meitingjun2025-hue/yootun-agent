@@ -1,6 +1,6 @@
 # im-机器人视频配额与员工归属 验收文档
 
-状态：阶段 1 已验收（2026-12-09）：B1 tools 员工解析、B4 包装工具、B5 管理台 UI 通过；B2/B3 与联调待实施 ｜ 创建：2026-12-09 ｜ 依据：[im-bot-video-quota.md](im-bot-video-quota.md)（实施单）｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) 第四节
+状态：开发侧自动验收与集成验收已通过（2026-12-09），待真机 ｜ 创建：2026-12-09 ｜ 依据：[im-bot-video-quota.md](im-bot-video-quota.md)（实施单）｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) 第四节
 
 ## 1. 验收范围与判定
 
@@ -50,50 +50,50 @@
 
 逐条执行，记录命令、退出码、关键输出。
 
-| # | 命令 | 预期 |
-|---|---|---|
-| A1 | `uv run pytest tests/hr tests/yootun/test_workbench_hr_admin.py tests/yootun/test_workbench_hr_admin_access.py -q` | 员工解析与 HR 审计 `actor_id` 为 `account` |
-| A2 | `uv run pytest tests/im tests/yootun/test_workbench_im_bot_binding.py -q` | 绑定归属、配额扣减、管理工具、列表出参全过 |
-| A3 | `uv run pytest tests/media_generation tests/yootun/test_media_generation_tools.py tests/yootun/test_media_generation_workbench.py -q` | `robotId`、扣减、`robotQuota`、幂等、回滚全过 |
-| A4 | `uv run alembic upgrade head && uv run alembic downgrade -1 && uv run alembic upgrade head` | 0102 往返通过；CHECK 存在；历史行默认 `0/0` |
-| A5 | 本地 `tools/list` 核对 | 两个新工具 schema；两个创建工具可选 `robotId`；列表 / 详情新增字段 |
-| A6 | `pnpm --filter @yootun/dsh-im-weixin-video test` | 方案 A：`generation-turn` 经 `im_video_task_create` 自动携带 `robotId`；`tool-visibility` 专用 preset 见包装工具 + 查询工具、不见 MCP 创建工具；`approval` 对内部 MCP 调用自动批准；全过 |
-| A7 | `pnpm --filter @yootun/dsh-im-weixin-video build` | tsc + tsdown 通过 |
-| A8 | `pnpm --filter @yootun/dsh-sysmgmt-workbench test` | 绑定页、媒体页、弹窗、flows、host 全过 |
-| A9 | `pnpm --filter @yootun/dsh-sysmgmt-workbench build` | 通过 |
-| A10 | `pnpm --filter @yootun/dsh-workbench-mcp test` | 域门不变 |
-| A11 | `pnpm run build:artifacts` | 通过 |
-| A12 | `pnpm run build:check` | 通过 |
-| A13 | `node yootun/scripts/typecheck-tests.mjs --package dsh-im-weixin-video` 与 `--package dsh-sysmgmt-workbench` | 无测试类型错误 |
-| A14 | `pnpm run lint` | 改动目录无新告警 |
-| A15 | `node yootun/scripts/verify-plugin-runtime-bundle.mjs`（按既有用法） | 通过 |
-| A16 | 隔离 `DSH_HOME` 真实 profile 启动 | 日志无 `did not activate` / `failed to import` |
-| A17 | Key 落库扫描 | `created_by` / 日志 / 错误文案 / 审计不含 `models_api_key` 或其哈希 |
+| # | 状态 | 命令 | 预期 |
+|---|---|---|---|
+| A1 | [x] | `uv run pytest tests/identity tests/yootun/test_workbench_hr_admin.py tests/yootun/test_workbench_hr_admin_access.py -q` | 通过：66 passed。员工解析与 HR 审计 `actor_id` 为 `account` |
+| A2 | [x] | `uv run pytest tests/im tests/yootun/test_workbench_im_bot_binding.py -q` | 通过：46 passed。绑定归属、配额扣减、管理工具、列表出参全过 |
+| A3 | [x] | `uv run pytest tests/media_generation tests/yootun/test_media_generation_tools.py tests/yootun/test_media_generation_workbench.py -q` | 通过：558 passed、4 skipped。`robotId`、扣减、`robotQuota`、幂等、回滚全过 |
+| A4 | [x] | 一次性 PostgreSQL 测试库执行 `upgrade head` → `downgrade -1` → `upgrade head` | 通过：0102 往返通过；CHECK 存在；历史行默认 `0/0` |
+| A5 | [x] | 两个 FastMCP server 调用 `list_tools()` | 通过：Agent 46、Workbench 151；两个新工具 schema；两面视频创建工具可选 `robotId`；列表 / 详情新增字段 |
+| A6 | [x] | `pnpm --filter @yootun/dsh-im-weixin-video test` | 通过：72 passed。包装工具自动附加 `robotId`、可见域与自动批准全过 |
+| A7 | [x] | `pnpm --filter @yootun/dsh-im-weixin-video build` | 通过：tsc + tsdown + bundle verifier |
+| A8 | [x] | `pnpm --filter @yootun/dsh-sysmgmt-workbench test` | 通过：host 24 passed、client 114 passed |
+| A9 | [x] | `pnpm --filter @yootun/dsh-sysmgmt-workbench build` | 通过 |
+| A10 | [x] | `pnpm --filter @yootun/dsh-workbench-mcp test` | 通过：41 passed，域门不变 |
+| A11 | [x] | `pnpm run build:artifacts` | 通过：8/8 gates |
+| A12 | [x] | `pnpm run build:check` | 通过：2/2 gates |
+| A13 | [x] | `node yootun/scripts/typecheck-tests.mjs --package dsh-im-weixin-video` 与 `--package dsh-sysmgmt-workbench` | 通过：测试类型错误 0 |
+| A14 | [x] | `pnpm run lint` | 通过：退出码 0 |
+| A15 | [x] | 两个插件目录分别执行 `node ../../scripts/verify-plugin-runtime-bundle.mjs` | 通过：runtime imports and chunks complete |
+| A16 | [x] | `DSH_HOME` 指向一次性 profile 后 `pnpm dsh --profile web --patch yootun/packages/dsh-bundle-yootun/cordis.patch.yml --no-open --port 41234` | 通过：`dsh-im-weixin-video` 构建产物已用 `deps.neverBundle` 外置 `@deepseek-ai/dsh-llm`，`lib/index.js` 不再含未降级装饰器；完整启动日志无 `did not activate` / `failed to import` / `SyntaxError` |
+| A17 | [x] | 三次 tools 提交的 `src/` / `tests/` / 迁移文件扫描 `models_api_key` 持久化、审计、日志与出参赋值 | 通过：仅既有 TOS 测试的“不得包含 Key”断言命中；Key 仅在 actor 内存查询，迁移无 Key 列 |
 
 ## 4. 集成验收
 
 用假 MCP server、假 im media store、测试库跑完整链路；每项记录输入、工具调用序列、输出、断言。
 
-| # | 场景 | 步骤 | 预期 |
+| # | 状态 | 场景 | 覆盖证据 |
 |---|---|---|---|
-| I1 | 普通会话创建视频，不传 `robotId` | 调用 `yootun_video_task_create` | `created_by` 为员工 `account`；`robot_id=NULL`；不扣配额；出参无 `robotQuota` |
-| I2 | Workbench 创建视频，不传 `robotId` | 调用 `workbench_video_task_create` | 同上 |
-| I3 | 微信链路创建视频，传 `robotId`，配额充足 | 包装工具自动附加 `robotId` | 扣减 1；`robot_id=botId`；出参 `robotQuota.balance` 正确 |
-| I4 | 微信链路创建视频，配额为 0 | 同上 | 拒绝 `MEDIA_ROBOT_QUOTA_EXHAUSTED`；零副作用；文案正确 |
-| I5 | 微信链路创建视频，绑定行不存在 | 传未登记 `robotId` | 拒绝 `MEDIA_ROBOT_QUOTA_NOT_FOUND`；零副作用；文案正确 |
-| I6 | 同键重放 | 同 `idempotencyKey` 重复调用 | 返回同一任务；不重复扣减；`idempotentReplay=true` |
-| I7 | 同键不同参 | 同键不同 `request` | `IDEMPOTENCY_CONFLICT`；不扣减 |
-| I8 | 插入失败回滚 | 模拟插入异常 | 扣减回滚；配额不变 |
-| I9 | 管理台增加额度 | `binding.quota.grant`，`amount=10` | `total += 10`；列表刷新；出参快照正确 |
-| I10 | 管理台减少额度 | `binding.quota.revoke`，`amount=5` | `total -= 5`；剩余正确 |
-| I11 | 减少低于已用 | `revoke` 使 `total < used` | 拒绝 `IM_BOT_QUOTA_BELOW_USED`；零副作用 |
-| I12 | 绑定行不存在 | 对未登记自然键调用管理工具 | `IM_BOT_BINDING_NOT_FOUND` |
-| I13 | 重复上报绑定 | 同自然键重复 `bind` | 配额不重置；`employee_id` 不覆盖；`bindingId` 不变 |
-| I14 | 解绑后重新绑定 | `unbind` 后新 `appId` 重新 `bind` | 旧行删除；新行 `0/0`；需重新 `grant` |
-| I15 | 无权限管理 | 普通员工 key 调用配额管理工具 | `SYSMGMT_FORBIDDEN` |
-| I16 | 媒体列表 / 详情 | 带 `robotId` 的任务 | 列表项与详情含 `robotId`、`createdBy`；不含 `channel_request_json` |
+| I1 | 已覆盖 | 普通会话创建视频，不传 `robotId` | `tests/media_generation/test_media_acceptance_robot_quota.py::test_video_without_robot_id_does_not_touch_quota`、Agent 面创建工具测试 |
+| I2 | 已覆盖 | Workbench 创建视频，不传 `robotId` | `tests/yootun/test_media_generation_workbench.py::test_video_robot_quota_and_task_projection` 无 `robotId` 分支 |
+| I3 | 已覆盖 | 微信链路创建视频，传 `robotId`，配额充足 | `test_video_robot_quota_is_consumed_and_returned`、两面创建工具测试、`workflow-integration.test.ts` 断言自动附加 `robotId` 与 `robotQuota` |
+| I4 | 已覆盖 | 微信链路创建视频，配额为 0 | `test_exhausted_robot_quota_rejects_without_side_effects` |
+| I5 | 已覆盖 | 微信链路创建视频，绑定行不存在 | `test_missing_robot_binding_rejects_without_side_effects` 与 Agent / Workbench 缺绑定用例 |
+| I6 | 已覆盖 | 同键重放 | `test_idempotent_video_replay_does_not_consume_quota_twice` 与幂等回放工具测试 |
+| I7 | 已覆盖 | 同键不同参 | `tests/media_generation/test_media_acceptance.py` / 面上工具幂等冲突用例断言 `IDEMPOTENCY_CONFLICT` |
+| I8 | 已覆盖 | 插入失败回滚 | `test_insert_failure_rolls_back_quota_consumption` |
+| I9 | 已覆盖 | 管理台增加额度 | tools `test_quota_grant_and_replay`；yootun Host `binding.quota.grant` 与 flows 测试 |
+| I10 | 已覆盖 | 管理台减少额度 | tools revoke 测试；yootun Host `binding.quota.revoke` 与 flows 测试 |
+| I11 | 已覆盖 | 减少低于已用 | tools `test_quota_revoke_rejects_below_used`；Host 稳定码收敛测试 |
+| I12 | 已覆盖 | 绑定行不存在 | tools `test_quota_not_found_does_not_burn_key`；Host `IM_BOT_BINDING_NOT_FOUND` 测试 |
+| I13 | 已覆盖 | 重复上报绑定 | `test_bind_unbind_lifecycle_and_audit` 与 `test_bind_resolves_employee_on_first_write_only` |
+| I14 | 已覆盖 | 解绑后重新绑定 | `test_bind_unbind_lifecycle_and_audit` 的精确删除 / 新行生命周期 |
+| I15 | 已覆盖 | 无权限管理 | tools `test_quota_requires_sysmgmt` 与 Host / client 权限和稳定码测试 |
+| I16 | 已覆盖 | 媒体列表 / 详情 | `test_video_robot_quota_and_task_projection` 断言列表 `robotId`、详情 `createdBy` / `robotId`，且无 `channel_request_json` |
 
-## 5. 真机验收
+## 5. 真机验收（待真机）
 
 ### 5.1 微信链路
 

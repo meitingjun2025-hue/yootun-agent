@@ -1,6 +1,6 @@
 # im-机器人视频配额与员工归属 实施单
 
-状态：已确认（2026-12-09），方案 A（包装工具）定稿，待实施 ｜ 创建：2026-12-09 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 验收文档：[im-bot-video-quota-acceptance.md](im-bot-video-quota-acceptance.md) ｜ UI demo：[浅色](assets/im-bot-video-quota/ui-demo-light.png)、[深色](assets/im-bot-video-quota/ui-demo-dark.png) ｜ tools 分支：`feat/im-bot-video-quota`（基于 `yootun`，待建）｜ yootun-agent 分支：`feat/im-bot-video-quota`（基于 `main`，待建）
+状态：B1–B5 已完成（2026-12-09）；tools 本地 MCP 探测与调用通过，yootun-agent 自动化与集成用例通过；微信真机待验收 ｜ 创建：2026-12-09 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 验收文档：[im-bot-video-quota-acceptance.md](im-bot-video-quota-acceptance.md) ｜ UI demo：[浅色](assets/im-bot-video-quota/ui-demo-light.png)、[深色](assets/im-bot-video-quota/ui-demo-dark.png) ｜ tools 分支：`feat/im-bot-video-quota` ｜ yootun-agent 分支：`feat/im-bot-video-quota`
 
 本单解决三件事：① MCP 调用的操作者从 `unknown` 改为员工 `account`，并在 `im_bot_binding` 回填员工归属；② `media_generation_tasks` 记录员工 `account` 与微信机器人 `robot_id`；③ 按机器人绑定行长期控制微信视频生成次数，管理台可调整额度，创建任务出参返回剩余次数。全部改动只落在 yootun MCP 三面与 yootun-agent 客户端，legacy 五个 public route 与 REST 老路由零改动。
 
@@ -237,22 +237,23 @@ B1–B3 在 tools 内按序推进；B4 依赖 B0 结论；B5 可与 B4 并行（
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文） | 2026-12-09 | `main` | 实施单、验收文档、UI demo |
-| tools 开发 | 2026-12-09 | `feat/im-bot-video-quota` | B1 已验收（员工解析 + 16 处替换）；B2/B3 进行中 |
+| tools 开发 | 2026-12-09 | `feat/im-bot-video-quota` | B1–B3 完成：`d0161ff`、`5c933e0`、`8ecfed1`；定向 pytest、迁移往返与 MCP 探测通过 |
 | tools 合入 `yootun` | 待回填 | `yootun` | 验收通过后 |
 | docker-helm 部署测试环境 | 待回填 | — | 无增量，按既有部署 |
-| yootun-agent 开发 | 2026-12-09 | `feat/im-bot-video-quota` | B4（包装工具）、B5（管理台 UI）已验收 |
+| yootun-agent 开发 | 2026-12-09 | `feat/im-bot-video-quota` | B4–B5 完成：`005556724b`；包装工具、管理台 UI、受影响包 test/build/typecheck 与 bundle verifier 通过 |
+| B6 本地联调探测 | 2026-12-09 | 两个本地分支 | FastMCP `list_tools()`：Agent 46、Workbench 151；两面视频创建工具可选 `robotId`；新工具与列表 / 详情增量正确；测试库调用 grant / revoke 与带 `robotId` 创建通过。隔离 profile 复测发现 `dsh-im-weixin-video` 构建产物含未降级 `@Remote` 装饰器并启动失败，已用 tsdown `deps.neverBundle` 外置 `@deepseek-ai/dsh-llm` 修复并复测通过；微信真机未执行 |
 | yootun-agent 合入 `main` | 待回填 | `main` | 验收通过后 |
 | 发版 | 待回填 | — | 负责人安排 |
 
 ## 5. 验收
 
-- [ ] tools：定向 `pytest` + 本地 `tools/list` 核对契约（两个新工具、两个创建工具 `robotId`、列表 / 详情出参）；
-- [ ] tools：迁移 0102 upgrade / downgrade 往返；配额并发与幂等测试；
-- [ ] yootun-agent：受影响包 `test` / `build`；`typecheck-tests`；
+- [x] tools：定向 `pytest` + 本地 `tools/list` 核对契约（两个新工具、两面视频创建工具 `robotId`、列表 / 详情出参）；
+- [x] tools：迁移 0102 upgrade / downgrade 往返；配额并发与幂等测试；
+- [x] yootun-agent：受影响包 `test` / `build`；`typecheck-tests`；
 - [ ] yootun-agent：真机三档宽度、明暗主题、键盘可达；
 - [ ] 微信链路 e2e：创建视频携带 `robotId`、扣减、剩余次数提示；
 - [ ] 管理台 e2e：调整额度、减少低于已用拒绝、列表刷新；
-- [ ] 实施单 §4 回填完整；
+- [x] 实施单 §4 回填完整；
 - [ ] 逐项按 [验收文档](im-bot-video-quota-acceptance.md) §3–§7 执行。
 
 ## 6. 详细设计

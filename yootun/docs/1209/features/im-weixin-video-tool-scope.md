@@ -45,6 +45,7 @@
 | tools 合入 `yootun` | — | — | 无增量 |
 | docker-helm 部署测试环境 | — | — | 无增量 |
 | yootun-agent 合入 `main` | 2026-12-09 | `main` | 快进合入并推送 `origin/main`；统筹者本人复验：本包 test 70/70、build 含 verifier、typecheck 0 错误、oxlint 无告警、bundle test 32/32、`build:artifacts` 8/8、`build:check` 2/2；隔离 DSH_HOME 真实 profile 启动无激活失败，设置页预设列表仍可见「微信多图生视频机器人」、`agentPresets.list` 不含 broken；本地开发分支已删除 |
+| 后续增量：`robotId` 包装工具 | 2026-12-09 | `feat/im-bot-video-quota` | `im_video_task_create` 进入包装工具白名单并在执行时自动附加当前微信 bot 的 `robotId`；MCP 创建工具仍只在专用 preset 内部自动批准，不直接暴露给模型。实施与验收见 [im-bot-video-quota.md](im-bot-video-quota.md) |
 | 发版 | 待回填 | — | 负责人安排 |
 
 ## 5. 验收
