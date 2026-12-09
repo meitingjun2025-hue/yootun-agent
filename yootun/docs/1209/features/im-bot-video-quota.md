@@ -242,6 +242,7 @@ B1–B3 在 tools 内按序推进；B4 依赖 B0 结论；B5 可与 B4 并行（
 | docker-helm 部署测试环境 | 待回填 | — | 无增量，按既有部署 |
 | yootun-agent 开发 | 2026-12-09 | `feat/im-bot-video-quota` | B4–B5 完成（提交「微信视频链路自动附加机器人 id 并支持管理台配额调整」）；包装工具、管理台 UI、受影响包 test/build/typecheck 与 bundle verifier 通过 |
 | yootun-agent 验收修正 | 2026-12-09 | `feat/im-bot-video-quota` | 提交「管理台机器人绑定页按真实实例验收修正配额列与窄屏布局」：员工归属只留账号；配额列改为列头子标签 + 三个等宽子列；去掉列头组标题与「未分配」；操作列粘性可见；<640px 卡片化；调整额度后不再预加载媒体列表。host 24 + client 117 passed，build / typecheck-tests / build:check / lint / i18n / bundle verifier 通过 |
+| yootun-agent 依赖归属 | 2026-12-09 | `feat/im-bot-video-quota` | `dsh-im-weixin-video` 按官方插件惯例补 `@deepseek-ai/dsh-llm` 的 `peerDependencies`（保留 `devDependencies`）；lockfile 无变化；72 passed；`hygiene` 的依赖 / publint / 可选依赖导入门通过 |
 | B7 本地真实数据 e2e | 2026-12-09 | 两个本地分支 | 本机 tools（18001）+ 身份代理（18002）+ web 实例（18100）+ 本地库：Agent 面 46 工具连接；管理台调整额度、低于已用拦截、媒体任务创建人 / 机器人 ID、详情、筛选全过；UI 增加 3 次后 Agent 面创建扣减 1，出参 `robotQuota=8/6/2` 且任务行 `created_by=E001`、`robot_id=@im.bot`；42/42 通过。详见 §10 |
 | B6 本地联调探测 | 2026-12-09 | 两个本地分支 | FastMCP `list_tools()`：Agent 46、Workbench 151；两面视频创建工具可选 `robotId`；新工具与列表 / 详情增量正确；测试库调用 grant / revoke 与带 `robotId` 创建通过。隔离 profile 复测发现 `dsh-im-weixin-video` 构建产物含未降级 `@Remote` 装饰器并启动失败，已用 tsdown `deps.neverBundle` 外置 `@deepseek-ai/dsh-llm` 修复并复测通过；微信真机未执行 |
 | yootun-agent 合入 `main` | 待回填 | `main` | 验收通过后 |
@@ -602,6 +603,7 @@ def resolve_actor(db: Session) -> Actor | None:
 | 5 | 员工归属展示（2026-12-09 真实实例验收后需求方确认） | 只显示账号，不显示姓名 |
 | 6 | 配额列形态（同上） | 列头不显示「视频配额」组标题，只留「总额 / 已用 / 剩余」；去掉「未分配」标签，只保留「已用尽」 |
 | 7 | 表格横向滚动与窄容器（真实实例 e2e 结论） | 「调整额度」列粘性可见；<640px 转卡片；媒体任务页维持表格横滚 |
+| 8 | `@deepseek-ai/dsh-llm` 依赖归属（2026-12-09 需求方确认） | 按官方插件惯例声明：`peerDependencies` 与 `devDependencies` 同时为 `workspace:*`。桌面打包只沿 `dependencies` + `peerDependencies` 取闭包并以 `--prod` 安装运行时，运行时值导入的包必须在这两段之内 |
 
 方案 A 的源码依据：`packages/core/tools/src/pipeline.ts` 的 `prepare` 对每次工具调用先走 `tools/pre-execute`，`ask` 时调用 `approval.request({ toolName: exec.name, ... })`；包装工具内部调用 `ctx.tools.execute` 的 `exec.name` 仍是 MCP 创建工具名，因此命中 `dsh-im-weixin-video` 既有自动批准配置；包装工具自身不是 `mcp__` 前缀工具，`managed-mcp` 的 sessionGuard 直接放行。
 

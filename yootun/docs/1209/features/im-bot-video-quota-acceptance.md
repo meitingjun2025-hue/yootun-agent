@@ -73,6 +73,7 @@
 | A19 | [x] | 验收修正后 `pnpm run build:check`、`pnpm run lint`、`pnpm exec tsx scripts/verify-client-ui-i18n.ts`、`git diff --check` | 通过：2 / 2 gates；lint 退出码 0；1509 个 Client UI 源文件文案合规；无空白错误 |
 | A20 | [x] | `tests/client/workbench-page.test.tsx` 两条媒体新鲜度用例 | 通过：媒体页签未打开过时配额保存不预加载、首次进入请求一次；已加载过时保存后仍刷新 |
 | A21 | [x] | `tests/client/bot-bindings-page.test.tsx` 卡片与空值用例 | 通过：卡片逐字段渲染、卡片动作与表格同一 action、非微信禁用；`0/0/0` 无「已用尽」、分配过且余额 0 有「已用尽」；员工列不含姓名 |
+| A22 | [x] | `@deepseek-ai/dsh-llm` 补 `peerDependencies` 后：`pnpm install`、`pnpm --filter @yootun/dsh-im-weixin-video test`、同包 `build`、`pnpm run hygiene` | 通过：lockfile 无变化；72 passed；tsc + tsdown + bundle verifier；hygiene 28 / 29，唯一失败的 `vendor rescope` 是基线问题（残留文件本分支未改动），`package dependencies` / `publint` / `optional dependency imports` 均通过 |
 
 ## 4. 集成验收
 
@@ -241,14 +242,14 @@ e2e 发现与处置：① 调整额度时预加载媒体列表导致首次进入
 | 2 | 1366–1536 视口「调整额度」在可视区外 | 机器人绑定表操作列粘性保持在右侧 | L14 |
 | 3 | `<640px` 卡片化未实现 | 卡片列表 + 480px 以下标签在上 | A21、L16 |
 | 4 | 员工归属显示姓名；配额三列不对齐；列头组标题突出；「未分配」含义不清 | 只留账号；列头子标签 + 三个等宽子列；去组标题与「未分配」 | L3–L5 |
+| 5 | `dsh-im-weixin-video` 运行时值导入 `@deepseek-ai/dsh-llm`，但只声明在 `devDependencies`；桌面打包按 `dependencies` + `peerDependencies` 取闭包并以 `--prod` 安装运行时，该导入只能依赖虚拟 store 的提升兜底 | 按官方插件惯例补 `peerDependencies: workspace:*`（保留 `devDependencies`），与 `tool-bash`、`tool-goal` 等一致 | A22 |
 
 遗留与风险：
 
 | # | 项 | 说明 | 处置 |
 |---|---|---|---|
 | 1 | 微信真机 | T1–T10 需真实微信 bot 与模型通道：创建携带 `robotId`、扣减、剩余次数提示、无资格提示 | 需求方真机执行 |
-| 2 | `@deepseek-ai/dsh-llm` 依赖归属 | `dsh-im-weixin-video` 在运行时值导入 `HarnessError`，tsdown 已外置该包；但它目前只声明在 `devDependencies`。workspace 内可解析，按生产依赖裁剪打包时可能缺失 | 发版前二选一：按官方插件惯例补 `peerDependencies`（推荐），或去掉值导入 |
-| 3 | 键盘可达 | 调整额度按钮、分段控件、输入、确认 / 取消的 Tab 与 Escape 路径未在真实实例自动化 | 真机复看 |
-| 4 | 本地库状态 | 本地库已升级到 0102 并留有 e2e 数据：3 条绑定行（含 1 条 SQL 构造的历史行）、16 条 `queued` 任务（未派发通道）、测试员工 `E001` | 需要时手工清理 |
-| 5 | 媒体任务页窄容器 | 沿用 1208 实施单的表格横滚方案，未转卡片；1280 视口以下「详情」需在表内横向滚动 | 如需卡片化另行提出 |
-| 6 | 配额扣减口径 | 受理即扣、失败不退，按需求方确认实现；人工补额度走管理台 | 无 |
+| 2 | 键盘可达 | 调整额度按钮、分段控件、输入、确认 / 取消的 Tab 与 Escape 路径未在真实实例自动化 | 真机复看 |
+| 3 | 本地库状态 | 本地库已升级到 0102 并留有 e2e 数据：3 条绑定行（含 1 条 SQL 构造的历史行）、16 条 `queued` 任务（未派发通道）、测试员工 `E001` | 需要时手工清理 |
+| 4 | 媒体任务页窄容器 | 沿用 1208 实施单的表格横滚方案，未转卡片；1280 视口以下「详情」需在表内横向滚动 | 如需卡片化另行提出 |
+| 5 | 配额扣减口径 | 受理即扣、失败不退，按需求方确认实现；人工补额度走管理台 | 无 |
