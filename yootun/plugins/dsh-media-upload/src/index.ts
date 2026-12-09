@@ -21,7 +21,7 @@ import { registerMediaUploadTool } from './tool.ts'
 import type { UploaderDeps } from './deps.ts'
 
 export { PICK_FILE_PATH, UPLOAD_START_PATH, UPLOAD_STATUS_PATH, MEDIA_PATH, PENDING_PATH, CANCEL_PATH, TOOL_NAME, AUTHORIZE_TOOL_NAME } from './constants.ts'
-export { validateAuthorizationResponse, isForbiddenPublicHost, type UploadAuthorization, type AuthorizeValidationOverrides } from './authorize.ts'
+export { validateAuthorizationResponse, isForbiddenPublicHost, type UploadAuthorization, type AuthorizeValidationOverrides, type AuthorizeMeta } from './authorize.ts'
 export { ERROR_CODES, toPublicCode, mapServerErrorCode, type MediaUploadErrorCode } from './errors.ts'
 export { bytesMatchDeclaration, sniffContentType, guessContentType, extensionOf } from './mime.ts'
 export {

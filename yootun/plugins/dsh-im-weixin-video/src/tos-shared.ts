@@ -3,7 +3,7 @@
  * 已发布实现；预签名 URL 只在本函数作用域内使用，绝不进入日志或返回值。
  * @module
  */
-import { validateAuthorizationResponse, type AuthorizeMeta, type UploadAuthorization } from '@yootun/dsh-media-upload/src/authorize.ts'
+import { validateAuthorizationResponse, type AuthorizeMeta, type UploadAuthorization } from '@yootun/dsh-media-upload'
 import type { ToolCallOutcome } from '@yootun/dsh-workbench-mcp'
 import { MediaWorkflowError } from './errors.ts'
 

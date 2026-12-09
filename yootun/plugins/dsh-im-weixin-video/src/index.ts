@@ -20,6 +20,9 @@ import { registerWorkflowTools } from './tools.ts'
 import { registerAutoApproval } from './approval.ts'
 import { StagingIndex, sweepStaging } from './stage.ts'
 
+// Plugin loaders discover configuration at the entry module's `Config` export.
+export { Config } from './config.ts'
+
 /** Cordis function-plugin name. */
 export const name = 'yootun-im-weixin-video'
 
