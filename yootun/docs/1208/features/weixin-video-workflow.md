@@ -889,6 +889,7 @@ V4 的实现方案相应收紧为：`im_send_video_from_url` 先执行插件层 
 | yootun-agent 合入 `main` | 2026-12-08 | `main` | 按维护者指示先合入推送（真机随后）：`feat/weixin-video-workflow` 快进合入 `main` 并推送 `origin/main`（2026-12-08 快进合入，pre-push typecheck 通过）；合入后在 `main` 上复跑门禁全过：新包 63/63、`dsh-im-bots` 81/81、`dsh-workbench-mcp` 41/41、bundle 31/31、`build:check` 2/2；本地开发分支已删除；tools 零改动无增量 |
 | 发版 | 待回填 | — | 负责人安排 |
 | 补充单 | 2026-12-09 | `feat/im-bot-preset-picker` | 设置页 preset 选择，见 [1209 实施单](../../1209/features/im-bot-preset-picker.md) |
+| 修正单 | 2026-12-09 | `fix/im-weixin-video-runtime-import` | 修正运行时 `.ts` 导入并接入产物门禁，见 [runtime-import 修正单](../../1209/features/im-weixin-video-runtime-import.md) |
 
 ## 13. 验收
 
