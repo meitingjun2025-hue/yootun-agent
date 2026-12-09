@@ -1,6 +1,6 @@
 # im-微信视频宿主工具 scope 修正单
 
-状态：本地验收通过 ｜ 创建：2026-12-09 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+状态：已合入 `main` 并推送（2026-12-09） ｜ 创建：2026-12-09 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
 
 ## 1. 范围
 
@@ -42,6 +42,10 @@
 |---|---|---|---|
 | 文档（本单） | 2026-12-09 | `fix/im-weixin-video-tool-scope` | 文档与代码同分支验证 |
 | yootun-agent 开发 | 2026-12-09 | `fix/im-weixin-video-tool-scope` | 本地验收后由统筹者复核 |
+| tools 合入 `yootun` | — | — | 无增量 |
+| docker-helm 部署测试环境 | — | — | 无增量 |
+| yootun-agent 合入 `main` | 2026-12-09 | `main` | 快进合入并推送 `origin/main`；统筹者本人复验：本包 test 70/70、build 含 verifier、typecheck 0 错误、oxlint 无告警、bundle test 32/32、`build:artifacts` 8/8、`build:check` 2/2；隔离 DSH_HOME 真实 profile 启动无激活失败，设置页预设列表仍可见「微信多图生视频机器人」、`agentPresets.list` 不含 broken；本地开发分支已删除 |
+| 发版 | 待回填 | — | 负责人安排 |
 
 ## 5. 验收
 
