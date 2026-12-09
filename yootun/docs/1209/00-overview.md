@@ -8,4 +8,4 @@
 
 | 实施单 | 一句话 | 状态 |
 |---|---|---|
-| [im-bot-preset-picker.md](features/im-bot-preset-picker.md) | IM 设置页机器人常用配置新增「智能体预设」行：选择列表读取 `agentPresets.list()`，保存具体 preset 写 `composition.agentPreset`，选择「跟随默认」清除该键；服务端 `dsh-im-bots` 与跨仓部署零改动 | 开发中（2026-12-09）：文档与代码节点均在 `feat/im-bot-preset-picker` |
+| [im-bot-preset-picker.md](features/im-bot-preset-picker.md) | IM 设置页机器人常用配置新增「智能体预设」行：选择列表读取 `agentPresets.list()`，保存具体 preset 写 `composition.agentPreset`，选择「跟随默认」清除该键；服务端 `dsh-im-bots` 与跨仓部署零改动 | 已合入并推送（2026-12-09）：yootun-agent → `main`，本地开发分支已删除；设计评审待安排 |

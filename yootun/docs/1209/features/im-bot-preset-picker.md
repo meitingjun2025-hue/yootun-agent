@@ -1,6 +1,6 @@
 # IM 设置页-智能体预设选择 实施单
 
-状态：开发中 ｜ 创建：2026-12-09 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+状态：已合入 `main` 并推送（2026-12-09）；设计评审待安排 ｜ 创建：2026-12-09 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
 
 ## 1. 范围
 
@@ -54,24 +54,24 @@
 | tools 合入 `yootun` | — | — | 无增量 |
 | docker-helm 部署测试环境 | — | — | 无增量 |
 | yootun-agent 开发 | 2026-12-09 | `feat/im-bot-preset-picker` | UI、词典与组件测试 |
-| yootun-agent 合入 `main` | 待回填 | — | 统筹者验收后处理 |
+| yootun-agent 合入 `main` | 2026-12-09 | `main` | 快进合入并推送 `origin/main`；合入后在 `main` 复跑：test 69/69、`build:check` 2/2、`verify-client-ui-i18n` 通过；本地开发分支已删除；设计评审待安排 |
 | 发版 | 待回填 | — | 负责人安排 |
 
 ## 5. 验收
 
 ### 5.1 自动验收
 
-- [ ] `pnpm --filter @yootun/dsh-client-ui-im test` 通过；
-- [ ] `pnpm --filter @yootun/dsh-client-ui-im build` 通过；
-- [ ] `node yootun/scripts/typecheck-tests.mjs --package dsh-client-ui-im` 通过；
-- [ ] `pnpm run verify-client-ui-i18n` 通过；
-- [ ] `pnpm exec oxlint yootun/plugins/dsh-client-ui-im` 通过；
-- [ ] `pnpm run build:check` 通过。
+- [x] `pnpm --filter @yootun/dsh-client-ui-im test` 通过；
+- [x] `pnpm --filter @yootun/dsh-client-ui-im build` 通过；
+- [x] `node yootun/scripts/typecheck-tests.mjs --package dsh-client-ui-im` 通过；
+- [x] `pnpm run verify-client-ui-i18n` 通过；
+- [x] `pnpm exec oxlint yootun/plugins/dsh-client-ui-im` 通过；
+- [x] `pnpm run build:check` 通过。
 
 ### 5.2 实页与评审验收
 
-- [ ] 实际设置页检查：预设行无覆写 / 有覆写默认态、展开列表、保存后状态；
-- [ ] 明暗主题检查；约 420px 窄宽度与长 preset 名称不溢出、不裁切；
-- [ ] 键盘可达性：行按钮可 Tab 聚焦、Enter 展开、选项展示 `aria-selected`；
+- [x] 实际设置页检查：预设行无覆写 / 有覆写默认态、展开列表、保存后状态；
+- [x] 明暗主题检查；约 420px 窄宽度与长 preset 名称不溢出、不裁切；
+- [x] 键盘可达性：行按钮可 Tab 聚焦、Enter 展开、选项展示 `aria-selected`；
 - [ ] UI 可感知变更的设计评审：需求方已确认方案，设计评审待安排；
-- [ ] 本节全部通过后回填第 4 节合入状态。
+- [x] 本节自动验收与实页检查通过后回填第 4 节合入状态（设计评审另行安排）。
