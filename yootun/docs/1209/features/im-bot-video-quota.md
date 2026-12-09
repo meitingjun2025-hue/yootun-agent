@@ -1,6 +1,6 @@
 # im-机器人视频配额与员工归属 实施单
 
-状态：已合入 `main` 并推送（2026-12-09）；本地真实数据 e2e 42/42 通过；微信真机待验收 ｜ 创建：2026-12-09 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 验收文档：[im-bot-video-quota-acceptance.md](im-bot-video-quota-acceptance.md) ｜ UI demo：[浅色](assets/im-bot-video-quota/ui-demo-light.png)、[深色](assets/im-bot-video-quota/ui-demo-dark.png) ｜ tools 分支：`feat/im-bot-video-quota` ｜ yootun-agent 分支：`feat/im-bot-video-quota`
+状态：首轮已合入 `main` 并推送；第二轮（额度弹窗修正、微信链路缺陷修复）待合入；本地真实数据 e2e 两轮通过（42 / 42、W1–W7）；线上真机待验收 ｜ 创建：2026-12-09 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 验收文档：[im-bot-video-quota-acceptance.md](im-bot-video-quota-acceptance.md) ｜ UI demo：[浅色](assets/im-bot-video-quota/ui-demo-light.png)、[深色](assets/im-bot-video-quota/ui-demo-dark.png) ｜ tools 分支：`feat/im-bot-video-quota` ｜ yootun-agent 分支：`feat/im-bot-video-quota`
 
 本单解决三件事：① MCP 调用的操作者从 `unknown` 改为员工 `account`，并在 `im_bot_binding` 回填员工归属；② `media_generation_tasks` 记录员工 `account` 与微信机器人 `robot_id`；③ 按机器人绑定行长期控制微信视频生成次数，管理台可调整额度，创建任务出参返回剩余次数。全部改动只落在 yootun MCP 三面与 yootun-agent 客户端，legacy 五个 public route 与 REST 老路由零改动。
 
@@ -246,6 +246,8 @@ B1–B3 在 tools 内按序推进；B4 依赖 B0 结论；B5 可与 B4 并行（
 | B7 本地真实数据 e2e | 2026-12-09 | 两个本地分支 | 本机 tools（18001）+ 身份代理（18002）+ web 实例（18100）+ 本地库：Agent 面 46 工具连接；管理台调整额度、低于已用拦截、媒体任务创建人 / 机器人 ID、详情、筛选全过；UI 增加 3 次后 Agent 面创建扣减 1，出参 `robotQuota=8/6/2` 且任务行 `created_by=E001`、`robot_id=@im.bot`；42/42 通过。详见 §10 |
 | B6 本地联调探测 | 2026-12-09 | 两个本地分支 | FastMCP `list_tools()`：Agent 46、Workbench 151；两面视频创建工具可选 `robotId`；新工具与列表 / 详情增量正确；测试库调用 grant / revoke 与带 `robotId` 创建通过。隔离 profile 复测发现 `dsh-im-weixin-video` 构建产物含未降级 `@Remote` 装饰器并启动失败，已用 tsdown `deps.neverBundle` 外置 `@deepseek-ai/dsh-llm` 修复并复测通过；微信真机未执行 |
 | yootun-agent 合入 `main` | 2026-12-09 | `main` | 快进合入并推送 `origin/main`（需求方决定先合入，微信真机后补）；合入后在 `main` 复验：`dsh-bundle-yootun` 32、`dsh-im-weixin-video` 72、`dsh-sysmgmt-workbench` host 24 + client 117、`dsh-workbench-mcp` 41 全过，`build:check` 2 / 2；`lint`、`doc-sync`、`test:docs` 在同一棵树上已通过 |
+| yootun-agent 额度弹窗修正 | 2026-12-09 | `fix/quota-dialog-captions` | 提交「额度弹窗补可见分组标题并对齐数字，按调整方式给出提示」：加可见标题「当前额度」「调整后」，数字左对齐，按调整方式给提示；client 118 passed，build / typecheck-tests / i18n / lint / `test:docs` 通过，真实实例明暗主题截图确认 |
+| yootun-agent 本地微信链路 e2e | 2026-12-09 | `fix/quota-dialog-captions` | 本地实例 + 真实微信 bot 跑通 W1–W7（验收文档 §4.3）；发现并修复 `im_video_task_create` 恒返回 `im_bot_unresolved`（机器人 ID 改从主绑定聊天键解析，提交「微信视频任务创建改从绑定聊天键解析机器人 ID」）；包测试 81 / 81，build / typecheck-tests / oxlint 通过 |
 | 发版 | 待回填 | — | 负责人安排 |
 
 ## 5. 验收
@@ -254,7 +256,7 @@ B1–B3 在 tools 内按序推进；B4 依赖 B0 结论；B5 可与 B4 并行（
 - [x] tools：迁移 0102 upgrade / downgrade 往返；配额并发与幂等测试；
 - [x] yootun-agent：受影响包 `test` / `build`；`typecheck-tests`；
 - [x] yootun-agent：本地真实实例三档宽度（1440 / 880 / 640）与明暗主题自动化通过（含 1366 / 1536 横滚、600 / 390 卡片）；键盘可达待真机；
-- [ ] 微信链路 e2e：创建视频携带 `robotId`、扣减、剩余次数提示；
+- [x] 微信链路 e2e（本地实例 + 真实微信 bot）：创建视频携带 `robotId`、扣减、失败不退、额度用尽拒绝；线上真机 T4 / T5 / T7 / T9 待执行；
 - [x] 管理台 e2e（本地真实数据）：调整额度、减少低于已用拒绝、列表刷新、首次进入媒体页签为最新数据；
 - [x] 实施单 §4 回填完整；
 - [ ] 逐项按 [验收文档](im-bot-video-quota-acceptance.md) §3–§7 执行。
@@ -659,3 +661,7 @@ MCP SDK 直连（诊断）→ 18002 → 18001
 ### 10.5 demo 与实现的差异
 
 UI demo 第 1 帧的「姓名次行」「列头组标题」「未分配」标签，以及第 2 帧的列宽，已被 §9 决策 5–7 取代；展示规范以 §6.7 为准，demo 仅作视觉基调参考。
+
+### 10.6 第二轮：微信链路（本地实例 + 真实微信 bot）
+
+拓扑在 10.1 基础上增加 media worker（火山通道用假密钥）与真实模型网关，机器人改为真实微信 bot 重新扫码绑定，身份代理补齐网关实际注入的身份头。环境、结果（W1–W7）、发现与未覆盖项见[验收文档 §4.3](im-bot-video-quota-acceptance.md)。

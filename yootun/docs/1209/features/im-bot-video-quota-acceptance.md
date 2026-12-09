@@ -1,6 +1,6 @@
 # im-机器人视频配额与员工归属 验收文档
 
-状态：已合入并推送（2026-12-09；tools → `yootun`、yootun-agent → `main`）；自动验收、集成验收、本地真实数据 e2e（42 / 42）通过，待微信真机 ｜ 创建：2026-12-09 ｜ 依据：[im-bot-video-quota.md](im-bot-video-quota.md)（实施单）｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) 第四节
+状态：已合入并推送（2026-12-09；tools → `yootun`、yootun-agent → `main`）；自动验收、集成验收、本地真实数据 e2e 两轮通过——管理台 42 / 42（§4.2）、微信链路 W1–W7（§4.3，本地实例 + 真实微信 bot，火山通道假密钥）；线上真机剩 T4 / T5 / T7 / T9 ｜ 创建：2026-12-09 ｜ 依据：[im-bot-video-quota.md](im-bot-video-quota.md)（实施单）｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) 第四节
 
 ## 1. 验收范围与判定
 
@@ -129,9 +129,34 @@ e2e 发现与处置：① 调整额度时预加载媒体列表导致首次进入
 
 未覆盖：模型对话轮次内的工具调用（本机无模型通道，由 `workflow-integration.test.ts` 覆盖 `robotId` 自动附加）；微信真机链路（T1–T10）；键盘可达。
 
+### 4.3 本地真实数据 e2e · 微信链路（2026-12-09，W1–W7）
+
+环境：本机 tools `127.0.0.1:18001`（员工解析按 Key 匹配的修复版）+ 身份代理 `18002`（补齐网关实际注入的 principal / member / key-owner 头）+ web 实例 `18100`（隔离 `DSH_HOME`，profile 组合与产品一致：`dsh-base` → `dsh-web-app` → `dsh-im-bundle` → `dsh-bundle-yootun`）+ 本地 PostgreSQL + media worker；模型走真实网关（员工 Key 已激活）；机器人是真实微信 bot `kevin-test`（`404d169f6ab1@im.bot`，重新扫码绑定）。
+
+火山通道用假密钥：uvicorn 与 worker 均以 `VOLCENGINE_ARK_API_KEY=fake-key-for-e2e` 启动，并断言 `settings.volcengine_ark_api_key` 读到假值；worker 日志中火山响应全部 `401 Unauthorized`，零 2xx，不产生通道费用。`im_media_upload` 上传 5 张图走真实 TOS 凭据。验证脚本、截图与假密钥均不入库。
+
+| # | 状态 | 场景 | 结果 |
+|---|---|---|---|
+| W1 | [x] | 产物完整加载 | 重建全部 yootun 包后重启实例：机器人卡片出现「智能体预设」行，下拉含「微信多图生视频机器人」；`session/modelCatalog` 返回 `yootun` 的 23 个模型 |
+| W2 | [x] | 重新绑定（T1） | 微信扫码绑定 kevin-test，预设选「微信多图生视频机器人」；绑定行写入本地员工，投影 `employeeAccount=E001`；配额 `0/0`（重新绑定从 0 开始）；机器人 Online |
+| W3 | [x] | 管理台分配额度（T2） | 调整额度 +3：数据库 `total=3, used=0`；审计 `workbench_im_bot_quota_grant` 记录 `actorAccount=E001`、`quotaTotalBefore=0`、`quotaTotalAfter=3` |
+| W4 | [x] | 微信对话创建（T3、T10） | 发图 1–5 回「确认生成」：`im_media_stage` × 5 → `im_media_upload` → `im_video_task_create` 自动附加 `robotId=404d169f6ab1@im.bot`；任务行 `created_by=E001`、`robot_id=404d169f6ab1@im.bot`、`face=agent`，请求含 5 张图；配额受理扣减为 `3/1`；微信收到「视频生成中，约 5–8 分钟」 |
+| W5 | [x] | 通道失败不退还（T8） | worker 以假密钥提交：任务 `failed / MEDIA_REQUEST_REJECTED`（`AuthenticationError`）；配额保持 `3/1` |
+| W6 | [x] | 管理台台账（T14、T15、T17） | 媒体任务列表该行创建人 `E001`、机器人 ID `404d169f6ab1@im.bot`、状态 Failed；机器人绑定页 `1/1/0` 显示「已用尽」 |
+| W7 | [x] | 额度用尽拒绝（T6） | 减少额度至余额 0 后在微信回「确认生成」：审计 `yootun_video_task_create` 的 `result_code=MEDIA_ROBOT_QUOTA_EXHAUSTED`；任务数与配额均不变；微信回复「本机器人的视频生成额度已用尽，需要联系管理员恢复额度后才能再次生成。你的 5 张图片已保留，额度恢复后回复「确认生成」即可重新提交。」 |
+
+e2e 发现与处置：
+
+| # | 发现 | 修复 | 复测 |
+|---|---|---|---|
+| 1 | 微信 hosted session 内 `im_video_task_create` 恒返回 `im_bot_unresolved`：机器人 ID 从宿主记录的 `key` 解析，而该键是路由器会话键（`conversation:` / `oneshot:` 前缀），不以 `weixin:` 开头；机器人身份只在绑定聊天键 `weixin:<botId>\|<chatId>` 的 bot 段。L9 经 MCP 直调带 `robotId`，未覆盖包装工具 | 改从主绑定聊天键解析（`home` 标记优先），与 `homeChatOf` 共用主绑定选择；测试夹具对齐路由器真实写入的键格式；新增 3 个单测 | 包测试 81 / 81；W4、W7 |
+| 2 | 本地实例加载了前一日构建的 yootun 产物：`build:artifacts` 不覆盖 `yootun/` 各包，「智能体预设」行整行缺失、模型目录读不到 | 重建全部 yootun 包后重启实例；本地环境项，产品代码无改动 | W1 |
+
+未覆盖（线上真机）：T4 成功回复是否带剩余次数（本次回复为生成中提示）、T5 连续生成至剩余 0（以减少额度至 0 代替）、T7 未绑定 `robotId` 链路的拒绝文案、T9 非微信会话 `robot_id=NULL` 的真实创建。
+
 ## 5. 真机验收（待真机）
 
-管理台部分（T11–T17）已在 4.2 用本地真实实例自动化覆盖；真机只需复看交互手感和键盘路径。
+管理台部分（T11–T17）已在 4.2 用本地真实实例自动化覆盖；微信链路的 T1、T2、T3、T6、T8、T10 已在 4.3 用本地实例 + 真实微信 bot 覆盖。线上真机剩 T4、T5、T7、T9，以及管理台的交互手感与键盘路径。
 
 ### 5.1 微信链路
 
@@ -232,7 +257,7 @@ e2e 发现与处置：① 调整额度时预加载媒体列表导致首次进入
 
 ## 11. 验收结论与遗留（2026-12-09）
 
-结论：开发侧自动验收（A1–A21）、集成验收（I1–I16）、本地真实数据 e2e（L1–L18，对应脚本 42 项断言）全部通过。tools 与 yootun-agent 已于 2026-12-09 快进合入各自目标分支（`yootun` / `main`）并推送，本地开发分支已删除，合入后复验见实施单 §4。微信真机未执行即合入是需求方的明确决定，T1–T10 仍是未关闭项；docker-helm 无增量，服务端上线以部署为准。
+结论：开发侧自动验收（A1–A21）、集成验收（I1–I16）、本地真实数据 e2e 两轮全部通过——管理台 L1–L18（对应脚本 42 项断言）与微信链路 W1–W7（本地实例 + 真实微信 bot）。tools 与 yootun-agent 已于 2026-12-09 快进合入各自目标分支（`yootun` / `main`）并推送，本地开发分支已删除，合入后复验见实施单 §4。第二轮 e2e 发现并关闭了微信链路的阻断缺陷（发现 8）；微信真机首轮未执行即合入是需求方的明确决定，线上真机剩 T4 / T5 / T7 / T9 未关闭；docker-helm 无增量，服务端上线以部署为准。
 
 已关闭的验收发现：
 
@@ -245,13 +270,15 @@ e2e 发现与处置：① 调整额度时预加载媒体列表导致首次进入
 | 5 | `dsh-im-weixin-video` 运行时值导入 `@deepseek-ai/dsh-llm`，但只声明在 `devDependencies`；桌面打包按 `dependencies` + `peerDependencies` 取闭包并以 `--prod` 安装运行时，该导入只能依赖虚拟 store 的提升兜底 | 按官方插件惯例补 `peerDependencies: workspace:*`（保留 `devDependencies`），与 `tool-bash`、`tool-goal` 等一致 | A22 |
 | 6 | 线上首验：绑定微信 / 飞书机器人后员工归属为「未归属」，媒体任务 `created_by` 不是员工账号（tools 侧缺陷） | tools 只按网关 Models Key 解析员工，`member_id` / `principal_id` 不再短路；本地身份代理补齐网关实际注入的身份头后复验 | tools 1209 实施记录 §5.2；修复前已写入的绑定行需解绑重绑 |
 | 7 | 额度弹窗两组数字没有可见标题、数字与标签错位、增加模式的提示写成「减少后…」 | 加可见标题「当前额度」「调整后」，数字左对齐，按调整方式给提示 | 单测 118 passed；真实实例明暗主题截图 |
+| 8 | 微信 hosted session 内 `im_video_task_create` 恒返回 `im_bot_unresolved`，微信链路无法创建任务（详见 §4.3 发现 1） | 机器人 ID 改从主绑定聊天键解析；夹具对齐路由器真实键格式；新增单测 | 包测试 81 / 81；W4、W7 |
+| 9 | 本地实例加载前一日构建的 yootun 产物，设置页缺「智能体预设」行（详见 §4.3 发现 2） | 重建全部 yootun 包后重启实例；本地环境项 | W1 |
 
 遗留与风险：
 
 | # | 项 | 说明 | 处置 |
 |---|---|---|---|
-| 1 | 微信真机 | T1–T10 需真实微信 bot 与模型通道：创建携带 `robotId`、扣减、剩余次数提示、无资格提示 | 需求方真机执行 |
+| 1 | 微信线上真机 | 本地实例 + 真实微信 bot 已覆盖 T1 / T2 / T3 / T6 / T8 / T10（§4.3）；线上部署后剩 T4（成功回复是否带剩余次数）、T5（连续生成至 0）、T7（未绑定 `robotId` 的拒绝文案）、T9（非微信会话 `robot_id=NULL`） | 需求方线上真机执行 |
 | 2 | 键盘可达 | 调整额度按钮、分段控件、输入、确认 / 取消的 Tab 与 Escape 路径未在真实实例自动化 | 真机复看 |
-| 3 | 本地库状态 | 本地库已升级到 0102 并留有 e2e 数据：3 条绑定行（含 1 条 SQL 构造的历史行）、16 条 `queued` 任务（未派发通道）、测试员工 `E001` | 需要时手工清理 |
+| 3 | 本地库状态 | 本地库已升级到 0102 并留有 e2e 数据：6 条绑定行（含 1 条 SQL 构造的历史行、真实微信 bot `kevin-test` 配额 `1/1`）、19 条 `failed` 任务（18 条首轮遗留 + 1 条本轮，均因火山假密钥 `401`）、测试员工 `E001` | 需要时手工清理 |
 | 4 | 媒体任务页窄容器 | 沿用 1208 实施单的表格横滚方案，未转卡片；1280 视口以下「详情」需在表内横向滚动 | 如需卡片化另行提出 |
-| 5 | 配额扣减口径 | 受理即扣、失败不退，按需求方确认实现；人工补额度走管理台 | 无 |
+| 5 | 配额扣减口径 | 受理即扣、失败不退，按需求方确认实现（W4、W5 实证）；人工补额度走管理台 | 无 |
