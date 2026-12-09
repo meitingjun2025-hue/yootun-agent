@@ -11,6 +11,8 @@
 import { useId, useSyncExternalStore, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { Button, Input, Modal, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { presetDisplayText } from '@deepseek-ai/dsh-agent-preset-registry/display'
+import type { BuiltInPresetCopyKey } from '@deepseek-ai/dsh-agent-preset-registry/types'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
   botStatusPresentation, maskPrincipal, remainingCopy, setupStatePresentation,
@@ -69,6 +71,14 @@ export interface ModelCatalogFace {
   groups: { id: string; name: string; models: { id: string; name: string }[] }[]
 }
 
+/** 一次智能体预设目录读取的投影（预设行的数据源；显示名由组件在渲染时解析）。 */
+export interface AgentPresetOption {
+  /** Stable preset id written to the composition override. */
+  id: string
+  /** The preset's published name; absent for built-in rows resolved at render. */
+  name?: string
+}
+
 /** settings.section slot 注入的组件面。 */
 export interface ImSectionProps {
   /** 固定文案的词典访问面（typed seat）。 */
@@ -109,6 +119,8 @@ export interface ImSectionProps {
   canPickDirectory?: (() => boolean) | undefined
   /** 模型目录（展开模型行时读取一次）；undefined 表示读不到（只显示「跟随 DSH 默认」）。 */
   modelCatalog(): Promise<ModelCatalogFace | undefined>
+  /** 智能体预设列表（挂载读取、失败后展开兜底重试）；undefined 表示读不到（只显示不可用）。 */
+  agentPresets(): Promise<AgentPresetOption[] | undefined>
 }
 
 /** verify 的固定失败原因 → 词典键。 */
@@ -116,6 +128,14 @@ const VERIFY_REASON_KEYS: Record<VerifyReasonView, Parameters<TranslateNS<'yootu
   invalid_credentials: 'verifyInvalidCredentials',
   bot_unavailable: 'verifyBotUnavailable',
   verify_failed: 'verifyFailed',
+}
+
+/** Built-in preset display keys carried by this section's dictionary; descriptions stay in the preset manager. */
+const BUILTIN_PRESET_NAME_KEYS: Partial<Record<BuiltInPresetCopyKey, Parameters<TranslateNS<'yootun.im'>>[0]>> = {
+  presetStandardName: 'presetStandardName',
+  presetPtcName: 'presetPtcName',
+  presetMinimalName: 'presetMinimalName',
+  presetCordisName: 'presetCordisName',
 }
 
 /** 组合覆写的键集（与服务端 upsert 校验同集）。 */
@@ -156,6 +176,33 @@ function modelDisplayName(catalog: ModelCatalogFace | undefined, provider: strin
   const entry = catalog?.groups.flatMap(group => group.models.map(item => ({ group: group.id, id: item.id, name: item.name })))
     .find(candidate => candidate.group === provider && candidate.id === model)
   return entry?.name ?? model
+}
+
+/**
+ * The display name of one preset option: published metadata for authored rows,
+ * or the shared built-in fold resolved through the active locale.
+ * @param preset - the roster option.
+ * @param t - the section's typed dictionary face.
+ * @returns the display name.
+ */
+function agentPresetDisplayText(preset: AgentPresetOption, t: TranslateNS<'yootun.im'>): string {
+  return presetDisplayText(preset, key => {
+    const localeKey = BUILTIN_PRESET_NAME_KEYS[key]
+    return localeKey === undefined ? key : t(localeKey)
+  }).name
+}
+
+/**
+ * The display name of one stored preset: its roster option when still listed,
+ * the raw id otherwise.
+ * @param presets - the preset options, when they loaded.
+ * @param id - the stored preset id.
+ * @param t - the section's typed dictionary face.
+ * @returns the display name.
+ */
+function presetDisplayName(presets: AgentPresetOption[] | undefined, id: string, t: TranslateNS<'yootun.im'>): string {
+  const preset = presets?.find(option => option.id === id)
+  return preset !== undefined ? agentPresetDisplayText(preset, t) : id
 }
 
 /** One bot row's fields the config editor reads. */
@@ -218,13 +265,16 @@ export function ImSection(props: ImSectionProps): ReactNode {
   const [pendingRemoval, setPendingRemoval] = useState<PendingRemoval | undefined>()
   const [removing, setRemoving] = useState(false)
   const [removeError, setRemoveError] = useState(false)
-  // 常用配置：一次只有一个展开的编辑器（卡 id + 字段）；工作区与模型选择为
-  // 草稿态，「保存」经 upsert 提交完整覆写集。
-  const [configEditor, setConfigEditor] = useState<{ id: string; field: 'cwd' | 'model' } | undefined>()
+  // 常用配置：一次只有一个展开的编辑器（卡 id + 字段）；工作区、模型与预设
+  // 选择为草稿态，「保存」经 upsert 提交完整覆写集。
+  const [configEditor, setConfigEditor] = useState<{ id: string; field: 'cwd' | 'model' | 'preset' } | undefined>()
   const [cwdDraft, setCwdDraft] = useState('')
   const [modelPick, setModelPick] = useState<'follow' | { provider: string; model: string } | undefined>()
+  const [presetPick, setPresetPick] = useState<{ kind: 'follow' } | { kind: 'preset'; id: string } | undefined>()
   const [catalog, setCatalog] = useState<ModelCatalogFace | undefined>(undefined)
   const [catalogLoading, setCatalogLoading] = useState(false)
+  const [presets, setPresets] = useState<AgentPresetOption[] | undefined>(undefined)
+  const [presetsLoading, setPresetsLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState(false)
   const formId = useId()
@@ -312,7 +362,8 @@ export function ImSection(props: ImSectionProps): ReactNode {
     })
   }, [snapshot])
 
-  // 模型目录挂载即读一次（跟随默认的显示名）；读不到只显示「跟随 DSH 默认」。
+  // 目录挂载即各读一次：模型目录用于跟随默认显示名；预设列表用于行显示与
+  // 选择列表。读不到时分别回落到模型 id 与不可用提示。
   const loadCatalog = (): void => {
     if (catalogLoading) return
     setCatalogLoading(true)
@@ -322,6 +373,15 @@ export function ImSection(props: ImSectionProps): ReactNode {
     })
   }
   useEffect(() => { loadCatalog() }, [])
+  const loadPresets = (): void => {
+    if (presetsLoading) return
+    setPresetsLoading(true)
+    void props.agentPresets().then((options) => {
+      setPresets(options)
+      setPresetsLoading(false)
+    })
+  }
+  useEffect(() => { loadPresets() }, [])
   const workspaceDir = snapshot.ready && snapshot.view !== undefined ? snapshot.view.workspaceDir : undefined
   /** 机器人卡列表容器（成功移除触发行后，焦点落到这个仍然存在的容器）。 */
   const botListRef = useRef<HTMLDivElement | null>(null)
@@ -340,14 +400,18 @@ export function ImSection(props: ImSectionProps): ReactNode {
   const effectiveCwd = (bot: ConfigBot): string | undefined => bot.composition?.cwd ?? bot.defaultCwd ?? workspaceDir
 
   /** Open one card's config editor, seeding the drafts from its stored values. */
-  const openConfig = (bot: ConfigBot, field: 'cwd' | 'model'): void => {
+  const openConfig = (bot: ConfigBot, field: 'cwd' | 'model' | 'preset'): void => {
     setConfigEditor({ id: bot.id, field })
     setCwdDraft(effectiveCwd(bot) ?? '')
     setModelPick(bot.composition?.provider !== undefined && bot.composition?.model !== undefined
       ? { provider: bot.composition.provider, model: bot.composition.model }
       : 'follow')
+    setPresetPick(bot.composition?.agentPreset !== undefined
+      ? { kind: 'preset', id: bot.composition.agentPreset }
+      : { kind: 'follow' })
     setSaveError(false)
     if (catalog === undefined) loadCatalog()
+    if (presets === undefined) loadPresets()
   }
 
   const closeConfig = (): void => {
@@ -374,13 +438,18 @@ export function ImSection(props: ImSectionProps): ReactNode {
     setSaveError(false)
     try {
       // 工作区：空值或与默认目录同值即不覆写（清 cwd 键）；模型：选具体模型写
-      // provider + model 两键，选「跟随」清掉两键。其余键保留记录既有覆写。
+      // provider + model 两键，选「跟随」清掉两键；预设：选具体 preset 写
+      // agentPreset 一键，选「跟随」清掉该键。其余键保留记录既有覆写。
       const cwdValue = cwdDraft.trim()
       const [set, clear]: [Partial<Record<CompositionKey, string>>, readonly CompositionKey[]] = configEditor.field === 'cwd'
         ? (cwdValue === '' || cwdValue === (bot.defaultCwd ?? workspaceDir) ? [{}, ['cwd']] : [{ cwd: cwdValue }, []])
-        : modelPick === 'follow' || modelPick === undefined
-          ? [{}, ['provider', 'model']]
-          : [{ provider: modelPick.provider, model: modelPick.model }, []]
+        : configEditor.field === 'model'
+          ? (modelPick === 'follow' || modelPick === undefined
+            ? [{}, ['provider', 'model']]
+            : [{ provider: modelPick.provider, model: modelPick.model }, []])
+          : (presetPick === undefined || presetPick.kind === 'follow'
+            ? [{}, ['agentPreset']]
+            : [{ agentPreset: presetPick.id }, []])
       if (await props.saveConfig({
         id: bot.id,
         platform: bot.platform,
@@ -729,6 +798,66 @@ export function ImSection(props: ImSectionProps): ReactNode {
                             <em className={css.configValueMuted}>
                               {defaultModelName !== undefined ? `${t('configFollowDefault')} · ${defaultModelName}` : t('configFollowDefault')}
                             </em>
+                            {chevron}
+                          </>
+                        )}
+                  </span>
+                </button>
+              )}
+        </div>
+        <div>
+          {editing && configEditor?.field === 'preset'
+            ? (
+                <div className={css.configEditor}>
+                  <div className={css.configLabel}>{t('configPreset')}</div>
+                  {presets === undefined
+                    ? <p className={css.hint}>{presetsLoading ? t('configPresetLoading') : t('configPresetUnavailable')}</p>
+                    : (
+                        <div className={css.configList} role="listbox" aria-label={t('configPreset')}>
+                          <button
+                            type="button"
+                            role="option"
+                            aria-selected={presetPick?.kind === 'follow'}
+                            className={css.configOption}
+                            onClick={() => { setPresetPick({ kind: 'follow' }) }}
+                          >
+                            <span className={css.configOptionKey}>{t('configFollowDefault')}</span>
+                            <span className={css.configOptionValue}>{presetPick?.kind === 'follow' ? check : null}</span>
+                          </button>
+                          {presets.map(preset => (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              role="option"
+                              aria-selected={presetPick?.kind === 'preset' && presetPick.id === preset.id}
+                              className={css.configOption}
+                              onClick={() => { setPresetPick({ kind: 'preset', id: preset.id }) }}
+                            >
+                              <span className={css.configOptionKey}>{agentPresetDisplayText(preset, t)}</span>
+                              <span className={css.configOptionValue}>{presetPick?.kind === 'preset' && presetPick.id === preset.id ? check : null}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                  {editorButtons}
+                </div>
+              )
+            : (
+                <button type="button" className={css.configRow} onClick={() => { openConfig(bot, 'preset') }}>
+                  <span className={css.configKey}>{t('configPreset')}</span>
+                  <span className={css.configValue}>
+                    {overrides?.agentPreset !== undefined
+                      ? (
+                          <>
+                            <span className={css.configValuePath}>
+                              {presetDisplayName(presets, overrides.agentPreset, t)}
+                            </span>
+                            {chevron}
+                          </>
+                        )
+                      : (
+                          <>
+                            <em className={css.configValueMuted}>{t('configFollowDefault')}</em>
                             {chevron}
                           </>
                         )}

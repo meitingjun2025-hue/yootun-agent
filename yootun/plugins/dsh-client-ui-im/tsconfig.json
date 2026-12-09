@@ -19,6 +19,9 @@
       "path": "../../../packages/api/remotes/tsconfig.client.json"
     },
     {
+      "path": "../../../packages/preset/agent-preset-registry"
+    },
+    {
       "path": "../../../packages/client/locale/tsconfig.client.json"
     },
     {

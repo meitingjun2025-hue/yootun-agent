@@ -34,6 +34,7 @@
     "@deepseek-ai/cordis": "workspace:~"
   },
   "dependencies": {
+    "@deepseek-ai/dsh-agent-preset-registry": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",
     "@yootun/dsh-im-kit": "workspace:*"
   },

@@ -102,6 +102,7 @@ function sectionProps(overrides: Partial<ImSectionProps> = {}): ImSectionProps {
     verify: vi.fn(async (): Promise<VerifyAnswerView> => ({ valid: true })),
     saveConfig: vi.fn(async () => true),
     modelCatalog: vi.fn(async () => undefined),
+    agentPresets: vi.fn(async () => []),
     ...overrides,
   }
 }

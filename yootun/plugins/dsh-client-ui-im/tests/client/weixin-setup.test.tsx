@@ -134,6 +134,7 @@ describe('微信接入', () => {
       verify: vi.fn(async () => ({ valid: true })),
       saveConfig: vi.fn(async () => true),
       modelCatalog: vi.fn(async () => undefined),
+      agentPresets: vi.fn(async () => []),
       ...overrides,
     }
   }

@@ -5,7 +5,7 @@
  * `awaiting_input` 渲染配对码输入）——两组轮询器随分区挂载创建、卸载释放，
  * setup 轮询器随平台 tab 切换重建（挂载即拉取；解绑 / 绑定成功与扫码
  * succeeded 时主动刷新）、按平台的接入动作与机器人设置卡（常用配置：工作区 /
- * 模型覆写经 upsert 保存）、数据驱动的手动绑定表单（字段来自 `platforms`
+ * 模型 / 智能体预设覆写经 upsert 保存）、数据驱动的手动绑定表单（字段来自 `platforms`
  * 投影，secret 字段密码框，提交前经 verify 校验）、解绑；固定文案走类型化词
  * 典与 `t`，平台相关词按平台 id 从词典推导（design spec 7.4）。
  * @module @yootun/dsh-client-ui-im/client
@@ -19,7 +19,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 // Type-only: pulls the uiWorkspace service merge (optional read, directory picker).
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
-import { ImSection, type ModelCatalogFace } from './section.tsx'
+import { ImSection, type AgentPresetOption, type ModelCatalogFace } from './section.tsx'
 import {
   bindBot, cancelImSetup, fetchImSetup, saveBotConfig, startImSetup, submitImSetupCode, unbindBot, verifyBinding,
   type BindingInput, type BotConfigInput, type SetupStartInput, type SetupSubmitOutcome, type VerifyAnswerView,
@@ -28,7 +28,35 @@ import { createImSetupPoller, createImStatusPoller, documentVisibility } from '.
 import { NS, en, zh } from './locales.ts'
 
 /** Required services (cordis fiber inject). */
-export const inject = ['slots', 'locale', 'remote']
+export const inject = ['slots', 'locale', 'remote', 'remote.session', 'remote.agentPresets']
+
+/**
+ * Project the selectable preset rows: broken presets cannot compose a session,
+ * published names remain render-time display data, and Host roster order is
+ * preserved.
+ * @param presets - the Host roster.
+ * @returns the selectable options.
+ */
+export function agentPresetOptions(
+  presets: readonly { id: string; name?: string; broken?: string }[],
+): AgentPresetOption[] {
+  return presets.filter(preset => preset.broken === undefined)
+    .map(preset => ({ id: preset.id, ...(preset.name !== undefined ? { name: preset.name } : {}) }))
+}
+
+/**
+ * Project one roster Remote result: an unavailable optional preset registry is
+ * an empty roster, while another refusal or transport failure is unreadable.
+ * @param result - the `agentPresets.list()` result.
+ * @returns the selectable options, or `undefined` for an unreadable roster.
+ */
+export function agentPresetsFromResult(
+  result: { ok: true; value: { presets: readonly { id: string; name?: string; broken?: string }[] } }
+    | { ok: false; error: { code: string } },
+): AgentPresetOption[] | undefined {
+  if (result.ok) return agentPresetOptions(result.value.presets)
+  return result.error.code === 'gateway/invocation-unavailable' ? [] : undefined
+}
 
 /**
  * Mount the message-channels settings section.
@@ -82,6 +110,12 @@ export function apply(ctx: ClientContext): void {
       })),
     }
   }
+  // 智能体预设：区块挂载时读取、首次失败后展开兜底重试；不可组成的 preset 不
+  // 进入选择器。preset registry 是可选远端，缺席按空 roster 呈现「跟随默认」。
+  const agentPresets = async (): Promise<AgentPresetOption[] | undefined> => {
+    const response = await ctx.remote.agentPresets.list()
+    return agentPresetsFromResult(response)
+  }
   ctx.effect(
     () => ctx.slots.inject('settings.section', () => ctx.slots.register({
       name: 'settings.section',
@@ -111,12 +145,13 @@ export function apply(ctx: ClientContext): void {
         cancelSetup: async (route: string): Promise<boolean> => await cancelImSetup(route).catch(() => false),
         submitSetupCode: async (route: string, input: { platform: string; code: string }): Promise<SetupSubmitOutcome> => await submitImSetupCode(route, input).catch(() => 'unreachable'),
         verify: async (input): Promise<VerifyAnswerView> => await verifyBinding(input),
-        // 常用配置（工作区 / 模型）：保存走 upsert 更新（不需 secret）；目录
+        // 常用配置（工作区 / 模型 / 智能体预设）：保存走 upsert 更新（不需 secret）；目录
         // 选择器服务缺席为 undefined。
         saveConfig: async (input: BotConfigInput): Promise<boolean> => await saveBotConfig(input).catch(() => false),
         pickDirectory,
         canPickDirectory,
         modelCatalog: () => modelCatalog().catch(() => undefined),
+        agentPresets: () => agentPresets().catch(() => undefined),
       }),
     }, ImSection)),
     'yootun-ui-im: settings section',
