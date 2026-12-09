@@ -1,6 +1,6 @@
 # im-机器人视频配额与员工归属 实施单
 
-状态：首轮已合入 `main` 并推送；第二轮（额度弹窗修正、微信链路缺陷修复）待合入；本地真实数据 e2e 两轮通过（42 / 42、W1–W7）；线上真机待验收 ｜ 创建：2026-12-09 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 验收文档：[im-bot-video-quota-acceptance.md](im-bot-video-quota-acceptance.md) ｜ UI demo：[浅色](assets/im-bot-video-quota/ui-demo-light.png)、[深色](assets/im-bot-video-quota/ui-demo-dark.png) ｜ tools 分支：`feat/im-bot-video-quota` ｜ yootun-agent 分支：`feat/im-bot-video-quota`
+状态：已合入 `main` 并推送（2026-12-09，两轮）；本地真实数据 e2e 两轮通过（42 / 42、W1–W7）；线上真机待验收 ｜ 创建：2026-12-09 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 验收文档：[im-bot-video-quota-acceptance.md](im-bot-video-quota-acceptance.md) ｜ UI demo：[浅色](assets/im-bot-video-quota/ui-demo-light.png)、[深色](assets/im-bot-video-quota/ui-demo-dark.png) ｜ tools 分支：`feat/im-bot-video-quota` ｜ yootun-agent 分支：`feat/im-bot-video-quota`
 
 本单解决三件事：① MCP 调用的操作者从 `unknown` 改为员工 `account`，并在 `im_bot_binding` 回填员工归属；② `media_generation_tasks` 记录员工 `account` 与微信机器人 `robot_id`；③ 按机器人绑定行长期控制微信视频生成次数，管理台可调整额度，创建任务出参返回剩余次数。全部改动只落在 yootun MCP 三面与 yootun-agent 客户端，legacy 五个 public route 与 REST 老路由零改动。
 
@@ -248,6 +248,7 @@ B1–B3 在 tools 内按序推进；B4 依赖 B0 结论；B5 可与 B4 并行（
 | yootun-agent 合入 `main` | 2026-12-09 | `main` | 快进合入并推送 `origin/main`（需求方决定先合入，微信真机后补）；合入后在 `main` 复验：`dsh-bundle-yootun` 32、`dsh-im-weixin-video` 72、`dsh-sysmgmt-workbench` host 24 + client 117、`dsh-workbench-mcp` 41 全过，`build:check` 2 / 2；`lint`、`doc-sync`、`test:docs` 在同一棵树上已通过 |
 | yootun-agent 额度弹窗修正 | 2026-12-09 | `fix/quota-dialog-captions` | 提交「额度弹窗补可见分组标题并对齐数字，按调整方式给出提示」：加可见标题「当前额度」「调整后」，数字左对齐，按调整方式给提示；client 118 passed，build / typecheck-tests / i18n / lint / `test:docs` 通过，真实实例明暗主题截图确认 |
 | yootun-agent 本地微信链路 e2e | 2026-12-09 | `fix/quota-dialog-captions` | 本地实例 + 真实微信 bot 跑通 W1–W7（验收文档 §4.3）；发现并修复 `im_video_task_create` 恒返回 `im_bot_unresolved`（机器人 ID 改从主绑定聊天键解析，提交「微信视频任务创建改从绑定聊天键解析机器人 ID」）；包测试 81 / 81，build / typecheck-tests / oxlint 通过 |
+| yootun-agent 第二轮合入 `main` | 2026-12-09 | `main` | 快进合入（额度弹窗修正、机器人 ID 解析缺陷修复两个修复提交，加验收回填）并推送 `origin/main`；合入后在 `main` 复验：`dsh-im-weixin-video` 81、`dsh-sysmgmt-workbench` host 24 + client 118、`verify-client-ui-i18n`、`typecheck-tests`、`build:check` 2 / 2、`doc-sync` 43 / 43、`test:docs` 21 / 21 全过；本地开发分支已删除 |
 | 发版 | 待回填 | — | 负责人安排 |
 
 ## 5. 验收
