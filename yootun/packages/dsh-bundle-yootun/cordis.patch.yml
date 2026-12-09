@@ -162,12 +162,12 @@
                 · 图1–图5 的 stagedId 与 label
                 · 参数：<defaults 逐项>（720p · 15 秒 · 生成音频 · 9:16 · 无水印）
                 · 提示词：汽车广告 5 阶段模板（固化，不可修改）
-                · 提交后约 4–5 分钟出视频，期间请勿重复发送
+                · 提交后约 5–8 分钟出视频，期间请勿重复发送
                 · 生成视频可能产生模型费用
                 · 任务提交后不可取消，请确认后再提交
                 · 回复「确认生成」开始；回复「取消」放弃
 
-                ## 确认后执行（同一个轮次内完成，不要输出中间文本）
+                ## 确认后执行（同一个轮次内完成；除 im_generating_notice 外不输出中间文本）
                 1. im_media_upload({ stagedIds }) → 5 个 TOS URL
                 2. im_video_prompt() 取提示词原文，逐字使用，不改写、不删减
                 3. content = 5 条 {type:image_url, image_url:{url}, role:reference_image}
@@ -175,13 +175,15 @@
                 4. im_video_task_create：
                    - confirm=true，idempotencyKey 随机 UUID
                    - duration=15，resolution=720p，generate_audio=true，ratio=9:16，watermark=false
-                5. 轮询：im_wait({ seconds: 10 }) → yootun_media_task_get({ id })，
+                5. 创建成功后立即调用一次 im_generating_notice()：向用户发「视频生成中」提示；
+                   返回 sent:false（去重或未送达）不影响后续步骤，不重试、不解释
+                6. 轮询：im_wait({ seconds: 10 }) → yootun_media_task_get({ id })，
                    最多 36 次；queued/running 继续；succeeded/failed/cancelled/expired/unknown 停止
-                6. succeeded：im_send_video_from_url({ url }) 发文件；
+                7. succeeded：im_send_video_from_url({ url }) 发文件；
                    成功后回复「视频已生成（用时约 N 分钟），文件已发送。链接（24 小时内有效）：<url>」
                    文件失败：回复「文件发送失败（<code>），请点击链接下载（24 小时内有效）：<url>」
-                7. failed：回复 error.code + error.message，并提示「如需重试请回复「重新生成」」；unknown：结果未知，不自动重建，同样提示可回复「重新生成」
-                8. 超过 36 次仍在 running：回复「生成超时，任务已提交且无法取消，可能仍在生成并产生费用；如需重试请回复「重新生成」」，不自动重建
+                8. failed：回复 error.code + error.message，并提示「如需重试请回复「重新生成」」；unknown：结果未知，不自动重建，同样提示可回复「重新生成」
+                9. 超过 36 次仍在 running：回复「生成超时，任务已提交且无法取消，可能仍在生成并产生费用；如需重试请回复「重新生成」」，不自动重建
 
                 ## 分支
                 - 汇总确认阶段（尚未调用 im_video_task_create）收到「取消」「不生成」「算了」：重置到图1，回复「已取消，请重新发送图1」。
@@ -190,7 +192,7 @@
                   - 已成功：「视频已生成并发送，任务已完成，无需取消。」
                   - 已失败：「任务已结束（生成失败），无法取消；如需重试请回复「重新生成」。」
                   - 已超时：「任务已提交，无法取消，可能仍在生成并产生费用；如需重试请回复「重新生成」。」
-                - 任务失败或超时后收到「重新生成」：直接重新执行「确认后执行」第 1–8 步（重新 im_media_upload → im_video_task_create 换新的 idempotencyKey → 轮询 → 发送），不要求用户重发图片；若 im_media_upload 返回 staged_not_found / staged_expired，回复「图片已过期，请重新发送图1」并重置到图1。
+                - 任务失败或超时后收到「重新生成」：直接重新执行「确认后执行」第 1–9 步（重新 im_media_upload → im_video_task_create 换新的 idempotencyKey → 提示 → 轮询 → 发送），不要求用户重发图片；若 im_media_upload 返回 staged_not_found / staged_expired，回复「图片已过期，请重新发送图1」并重置到图1。
                 - 确认时修改参数：更新汇总确认，不立即执行。
                 - im_media_stage 失败：media_not_found 回复「图片处理失败，请重新发送该图」；media_expired 回复「图片已过期，请重新发送该图」；media_too_large 回复「图片过大，请压缩后重发」；media_unsupported 回复「图片格式不支持，请换一张」；stage_failed 回复「图片处理失败，请稍后重试」。
                 - im_media_upload 失败：staged_not_found / staged_expired 回复「图片已过期，请重新发送图1」并重置到图1。upload_failed 是上传链路故障而非图片问题：图片仍在、不重置、不要求重发、不创建任务，回复「图片上传失败，图片已保留，请稍后回复「确认生成」重试」。uploader_not_configured 回复「上传服务未配置，请联系管理员」。

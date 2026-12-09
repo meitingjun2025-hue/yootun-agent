@@ -19,6 +19,8 @@ const agent = { session: { id: 'session-1' } }
 interface FakeWrite {
   displayPath: string
   bytes: Uint8Array
+  /** 传给 `fs.writeBytes` 的会话级沙箱策略；沙箱后端靠它放行工作区写入。 */
+  sandboxPolicy: unknown
 }
 
 /** Recorded IM send input. */
@@ -54,8 +56,8 @@ class FakeVideoHost {
           host.resolvedPaths.push(`${options?.cwd ?? ''}/${path}`)
           return { targetKey: FsTargetKey(path), displayPath: `${options?.cwd ?? ''}/${path}` }
         },
-        writeBytes: async (target, data) => {
-          host.writes.push({ displayPath: target.displayPath, bytes: data })
+        writeBytes: async (target, data, _expected, _signal, policy) => {
+          host.writes.push({ displayPath: target.displayPath, bytes: data, sandboxPolicy: policy })
           return { operation: 'create', version: FsVersion('v1') }
         },
         fileUrl: target => `file://${target.displayPath}`,
@@ -101,6 +103,21 @@ test('sendVideoFromUrl accepts an 8 MB mp4 and writes a generated local path', a
   assert.ok(!write.displayPath.includes('etc'))
   assert.equal(write.bytes.byteLength, body.byteLength)
   assert.equal(host.sends.length, 1)
+})
+
+test('sendVideoFromUrl passes the session sandbox policy through to the workspace write', async () => {
+  const host = new FakeVideoHost()
+  const body = new Uint8Array(16).fill(1)
+  const policy = { mode: 'workspace-write', workspaceRoot: '/workspace/session-1' }
+  const transport = async (): Promise<Response> =>
+    new Response(body, { status: 200, headers: { 'content-type': 'video/mp4' } })
+  const result = await sendVideoFromUrl(host.context(), chat, 'https://videos.example.test/file', undefined, agent, undefined, {
+    maxBytes: 1024,
+    timeoutMs: 1000,
+    fetch: transport,
+  }, policy as never)
+  assert.deepEqual(result, { status: 'confirmed' })
+  assert.equal(host.writes[0]?.sandboxPolicy, policy, 'the sandboxing backend fences the write by this policy; omitting it yields FS_SANDBOX_DENIED')
 })
 
 test('sendVideoFromUrl refuses content over the plugin limit before writing or sending', async () => {

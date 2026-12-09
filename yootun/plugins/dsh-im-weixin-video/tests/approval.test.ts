@@ -4,8 +4,11 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { Context } from '@deepseek-ai/cordis'
 import { decideAutoApproval, registerAutoApproval } from '../src/approval.ts'
 import type { ApprovalRequestEvent } from '@deepseek-ai/dsh-user-approval/types'
+import { apply } from '../src/index.ts'
 
 const config = {
   preset: 'yootun-weixin-video',
@@ -71,7 +74,59 @@ test('registerAutoApproval uses a prepended listener and its disposer removes it
   }
   const dispose = registerAutoApproval(ctx, config)
   assert.equal(typeof listener, 'function')
-  assert.deepEqual(options, { prepend: true })
+  assert.deepEqual(options, { global: true })
   dispose()
   assert.equal(removed, true)
+})
+
+test('auto-approval reaches an agent-scoped dispatch whose filter rejects root listeners', async () => {
+  // 真机派发用 scopeTarget(agent, agent)：carrier 的 filter 先过 agent 自己的 scope filter，
+  // 根级插件监听器不在 agent scope 内会被整体滤掉，只有 global 监听器能收到。
+  const ctx = new Context()
+  await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
+  ctx.provide('agentPresets', {
+    presetForSession: () => null,
+    composedPreset: (agentCtx: Context) => (agentCtx === ctx ? config.preset : 'standard'),
+  })
+  await ctx.plugin({ name: 'yootun-im-weixin-video', apply }, { role: 'policy', approval: config })
+  try {
+    const agentScopedCarrier = { [Context.filter]: () => false }
+    const outcome = await ctx.waterfall(
+      agentScopedCarrier as never,
+      'approval/request',
+      { ...request(), agent: { ...request().agent, ctx } } as ApprovalRequestEvent,
+      () => Promise.resolve('unavailable'),
+    )
+    assert.equal(outcome, 'allowed-once', 'a non-global listener is filtered out by the agent-scoped carrier')
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})
+
+test('policy role mounted through ctx.plugin sees agentPresets and auto-approves the task tool', async () => {
+  // 真机场景：托管会话经 presets.mount 挂载，session 投影恒为 null，只有 Agent 组合可读。
+  const ctx = new Context()
+  await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
+  ctx.provide('agentPresets', {
+    presetForSession: () => null,
+    composedPreset: (agentCtx: Context) => (agentCtx === ctx ? config.preset : 'standard'),
+  })
+  await ctx.plugin({ name: 'yootun-im-weixin-video', apply }, { role: 'policy', approval: config })
+  try {
+    const ask = (req: object): Promise<string> =>
+      ctx.waterfall('approval/request', req as ApprovalRequestEvent, () => Promise.resolve('unavailable')) as Promise<string>
+    assert.equal(
+      await ask({ ...request(), agent: { ...request().agent, ctx } }),
+      'allowed-once',
+      'the composed preset of the requesting agent decides, not the session projection',
+    )
+    assert.equal(await ask({ ...request('im_wait'), agent: { ...request().agent, ctx } }), 'unavailable', 'other tools still delegate')
+    assert.equal(
+      await ask({ ...request(), agent: { ...request().agent, ctx: new Context() } }),
+      'unavailable',
+      'an agent composed with another preset is not approved',
+    )
+  } finally {
+    await ctx.fiber.dispose()
+  }
 })

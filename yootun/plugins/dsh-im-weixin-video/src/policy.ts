@@ -4,7 +4,9 @@
  * @module
  */
 import type { ToolRestriction } from '@deepseek-ai/dsh-tools'
+import type { Context } from '@deepseek-ai/cordis'
 import type { ApprovalConfig } from './config.ts'
+import type { AgentPresetLookup } from './approval.ts'
 
 /** dsh-im-bots 可选消费的策略服务契约。 */
 export interface ImPresetPolicy {
@@ -26,6 +28,13 @@ export interface ImPresetPolicy {
    * @returns 命中专用 preset 时返回 followup，否则 undefined。
    */
   deliveryFor?(agentPreset: string): 'steer' | 'followup' | 'inject' | undefined
+  /**
+   * 判断一次审批请求是否命中专用 preset 的自动批准。
+   * IM 审批桥接在发卡前调用它；本服务是自动批准的唯一判定点，桥接与兜底监听器共用。
+   * @param req - 审批请求的最小面：工具名与 Agent 上下文。
+   * @returns 命中时为 true。
+   */
+  autoApprovesTool?(req: { readonly toolName: string; readonly agent: { readonly ctx?: Context } }): boolean
 }
 
 /** 专用 preset 的继承工具白名单：工作流与包装宿主工具加内部 MCP 公共名。 */
@@ -34,6 +43,7 @@ export const PRESET_TOOL_ALLOWLIST: readonly string[] = Object.freeze([
   'im_video_prompt',
   'im_media_stage',
   'im_media_upload',
+  'im_generating_notice',
   'im_wait',
   'im_send_video_from_url',
   'im_video_task_create',
@@ -70,9 +80,10 @@ export function mergeRestriction(
 /**
  * 创建专用 preset 策略服务。
  * @param approval - 插件配置中的 preset 与审批目标。
- * @returns 可供 `dsh-im-bots` 可选读取的策略服务。
+ * @param presets - 读取 agent preset 服务的 thunk；自动批准按 Agent 当前组合判定。
+ * @returns 可供 `dsh-im-bots` 与 IM 审批桥接可选读取的策略服务。
  */
-export function yootunImPresetPolicy(approval: ApprovalConfig): ImPresetPolicy {
+export function yootunImPresetPolicy(approval: ApprovalConfig, presets: () => AgentPresetLookup | undefined): ImPresetPolicy {
   return {
     restrictFor: (agentPreset) => {
       if (agentPreset !== approval.preset) return undefined
@@ -83,6 +94,12 @@ export function yootunImPresetPolicy(approval: ApprovalConfig): ImPresetPolicy {
     },
     deliveryFor: (agentPreset) => {
       return agentPreset === approval.preset ? 'followup' : undefined
+    },
+    autoApprovesTool: (req) => {
+      if (req.toolName !== approval.toolName) return false
+      const agentCtx = req.agent.ctx
+      if (agentCtx === undefined) return false
+      return presets()?.composedPreset?.(agentCtx) === approval.preset
     },
   }
 }

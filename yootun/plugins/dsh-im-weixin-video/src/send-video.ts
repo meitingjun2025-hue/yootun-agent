@@ -10,6 +10,9 @@ import type { FileSystem, FsTarget } from '@deepseek-ai/dsh-fs'
 import type { ImApi, ImChatKey, ImSendResult, ImSessionRecord } from '@deepseek-ai/dsh-im'
 import { MediaWorkflowError } from './errors.ts'
 
+/** 一次写入的会话级沙箱策略；取 `fs.writeBytes` 的第 5 个参数类型，不新增依赖。 */
+export type SandboxExecutionPolicy = Parameters<FileSystem['writeBytes']>[4]
+
 /** 发送视频所需的宿主面；`workspaceDirectory` 复用托管会话的既有 working directory。 */
 export interface SendVideoContext<AgentType = { readonly session: { readonly id: string } }> {
   /** IM 发送面。 */
@@ -124,6 +127,7 @@ async function downloadVideo<AgentType = { readonly session: { readonly id: stri
   name: string | undefined,
   signal: AbortSignal,
   limits: SendVideoLimits,
+  sandboxPolicy: SandboxExecutionPolicy | undefined,
 ): Promise<{ generatedId: string; target: FsTarget; size: number; displayName: string }> {
   // 调用方传入的 combined signal 已包含 send.timeoutMs 与调用方取消。
   const combined = signal
@@ -162,7 +166,7 @@ async function downloadVideo<AgentType = { readonly session: { readonly id: stri
     data.set(chunk, offset)
     offset += chunk.byteLength
   }
-  await ctx.fs.writeBytes(target, data, undefined, combined)
+  await ctx.fs.writeBytes(target, data, undefined, combined, sandboxPolicy)
   const displayName = safeDisplayName(name) ?? `video-${generatedId}.mp4`
   return { generatedId, target, size, displayName }
 }
@@ -187,6 +191,7 @@ export async function sendVideoFromUrl<AgentType = { readonly session: { readonl
   agent: AgentType,
   signal: AbortSignal | undefined,
   limits: SendVideoLimits,
+  sandboxPolicy: SandboxExecutionPolicy | undefined = undefined,
 ): Promise<SendVideoConfirmed> {
   if (!URL.canParse(url) || !['https:', 'http:'].includes(new URL(url).protocol)) {
     throw new MediaWorkflowError('download_failed')
@@ -194,7 +199,7 @@ export async function sendVideoFromUrl<AgentType = { readonly session: { readonl
   // timeoutMs 是下载 + 写文件 + 发送的总预算；从进入函数时开始计时。
   const timeout = AbortSignal.timeout(limits.timeoutMs)
   const combined = AbortSignal.any([timeout, ...(signal === undefined ? [] : [signal])])
-  const download = await downloadVideo(ctx, agent, url, name, combined, limits)
+  const download = await downloadVideo(ctx, agent, url, name, combined, limits, sandboxPolicy)
   const content: Fragment = h('message', h('file', {
     src: ctx.fs.fileUrl(download.target),
     name: download.displayName,

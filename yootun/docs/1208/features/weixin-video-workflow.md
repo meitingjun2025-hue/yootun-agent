@@ -30,7 +30,7 @@
 
 1. 官方目录零改动；`tools.dofe.ai` 与 `docker-helm.dofe.ai` 零改动；不新增、不修改任何 `yootun_*` 工具契约。
 2. 新包独立目录；`dsh-im-bots` 只增加可选服务消费，策略服务缺席时 `ruleOf` 输出必须与改前逐字段相等；现有 `standard` / `minimal` preset、现有微信绑定、现有输出链路零改动。
-3. TOS 上传只发生在用户确认之后；每步收图只做本地暂存，不上传 TOS、不创建任务。六个宿主工具只对专用 preset 可见。
+3. TOS 上传只发生在用户确认之后；每步收图只做本地暂存，不上传 TOS、不创建任务。七个宿主工具只对专用 preset 可见。
 4. 提示词模板只能通过配置文件 + 发版修改；对话中不提供修改入口；模型必须逐字使用 `im_video_prompt()` 返回的原文。
 5. 自动批准只对 `agentPreset === 'yootun-weixin-video'` 的会话、只对 `yootun_video_task_create` 生效；其余一律 `next()`。
 6. 微信 `yootun-text` 是轮次终态一次发送：生成阶段是单个 assistant 轮次，轮次中间不输出过程文本；预计时长写在汇总确认里。
@@ -49,7 +49,7 @@
 | 4 | 成功后发微信文件卡片 + 文本链接兜底；文件失败只发链接；最终测试再调整 |
 | 5 | 提示词固化在插件 Config，模型经 `im_video_prompt()` 读取原文；只能改配置文件 + 发版 |
 | 6 | 音频限制（纯音乐、无歌词、无旁白，不能指定版权曲目）写在提示词与汇总确认里 |
-| 7 | 预计时长（提交后约 4–5 分钟）写在汇总确认里；生成中只能靠微信 typing |
+| 7 | 预计时长（提交后约 5–8 分钟）写在汇总确认里；任务创建后由 `im_generating_notice` 直接发一次「生成中」提示 |
 | 8 | 生成阶段是单个 assistant 轮次：upload → create → [wait → get] × N → send file → 最终文本 |
 | 9 | 采用需求方提供的最终完整提示词（图1–图5 引用已补全，见附录 C） |
 | 10 | 任务提交后不可取消（tools 无取消工具）；汇总确认前告知；提交后取消词不重置、不调工具，按状态回复；失败/超时后支持「重新生成」复用暂存重新提交 |
@@ -81,7 +81,7 @@
 
 做：
 
-- 新增 `@yootun/dsh-im-weixin-video`：6 个宿主工具（`im_workflow_spec`、`im_video_prompt`、`im_media_stage`、`im_media_upload`、`im_wait`、`im_send_video_from_url`）、`yootunImPresetPolicy` 策略服务、专用 preset 自动批准。
+- 新增 `@yootun/dsh-im-weixin-video`：7 个宿主工具（`im_workflow_spec`、`im_video_prompt`、`im_media_stage`、`im_media_upload`、`im_generating_notice`、`im_wait`、`im_send_video_from_url`）、`yootunImPresetPolicy` 策略服务、专用 preset 自动批准。
 - `dsh-im-bots` 的 `ruleOf` 增加可选服务消费：合并 `restrict` / `approval` / `delivery`。
 - `dsh-workbench-mcp` 的 `CALLER_DOMAINS` 增加 `im-weixin-video` → `['tos']`。
 - bundle patch 新增 preset 行与插件行。
@@ -122,6 +122,7 @@
 | `im_video_prompt` | 宿主工具 | 读 | 返回当前版本的提示词原文 |
 | `im_media_stage` | 宿主工具 | 写（本地暂存） | 下载媒体明文并暂存本地，返回 `stagedId` |
 | `im_media_upload` | 宿主工具 | 写（TOS） | 从暂存一次性上传 TOS，返回公网 URL |
+| `im_generating_notice` | 宿主工具 | 写（微信发送） | 任务创建后向主聊天直接发一次「视频生成中」提示，不经 `yootun-text` |
 | `im_wait` | 宿主工具 | 无 | 轮询间隔等待 1–30 秒 |
 | `im_send_video_from_url` | 宿主工具 | 写（微信发送） | 下载视频并发送微信文件卡片 |
 | `mcp__yootun-agent__yootun_video_task_create` | 既有 MCP 工具 | 写 | 创建视频任务（自动批准） |
@@ -257,7 +258,7 @@ interface ImPresetPolicy {
 }
 ```
 
-- 命中 `yootun-weixin-video` 时返回 `restrict.allow`（6 个宿主工具 + 2 个 MCP 工具）、`approval: 'ask'`、`delivery: 'followup'`；其余返回 `undefined`。
+- 命中 `yootun-weixin-video` 时返回 `restrict.allow`（7 个宿主工具 + 2 个 MCP 工具）、`approval: 'ask'`、`delivery: 'followup'`；其余返回 `undefined`。
 - `dsh-im-bots` 的 `ruleOf` 只消费该服务；服务缺席时零动作（见 §4.2）。
 
 ## 3. 架构与状态机
@@ -289,7 +290,7 @@ interface ImPresetPolicy {
 | S1 等图2 | 用户发图2 | stage → 回复「请发图3」 | S2 |
 | S2 等图3 | 用户发图3 | stage → 回复「请发图4」 | S3 |
 | S3 等图4 | 用户发图4 | stage → 回复「请发图5」 | S4 |
-| S4 等图5 | 用户发图5 | stage → 汇总确认（图/参数/预计 4–5 分钟/费用） | S5 |
+| S4 等图5 | 用户发图5 | stage → 汇总确认（图/参数/预计 5–8 分钟/费用） | S5 |
 | S5 汇总确认 | 用户「确认生成」 | 进入单轮执行 | S6 |
 | S5 汇总确认 | 用户「取消」 | 重置 | S0 |
 | S5 汇总确认 | 用户改参数 | 更新汇总确认 | S5 |
@@ -315,6 +316,8 @@ interface ImPresetPolicy {
       → tools/pre-execute guard → ask
       → approval/request → 自动批准 allowed-once
       → 任务受理，返回 id
+  → im_generating_notice()：向主聊天直接发「视频生成中，预计 5–8 分钟，完成后会自动发送文件给您，期间请勿重复发送。」
+      不经 yootun-text 渲染器；同会话 60 s 内重复调用去重；送达失败只记 warn 并返回 sent:false
   → 循环最多 36 次：
       im_wait({ seconds:10 })
       yootun_media_task_get({ id })
@@ -329,7 +332,7 @@ interface ImPresetPolicy {
   → 超过 36 次：输出「生成超时，请稍后重试」
 ```
 
-单轮内不输出中间文本；微信只在轮次终态发送一次。用户在 S6 再发消息，`delivery: 'followup'` 让消息排队，不打断轮询。
+除 `im_generating_notice` 在任务创建后直接发一次提示外，单轮内不输出中间文本；最终消息在轮次终态由 `yootun-text` 发送一次。用户在 S6 再发消息，`delivery: 'followup'` 让消息排队，不打断轮询。
 
 ### 3.4 独立性与弃用
 
@@ -361,7 +364,7 @@ interface ImPresetPolicy {
 | `src/policy.ts` | `yootunImPresetPolicy` 实现；`mergeRestriction` 纯函数 |
 | `src/approval.ts` | `approval/request` 监听；命中 preset + toolName → `allowed-once` |
 | `src/errors.ts` | 稳定错误码与 `MediaWorkflowError` |
-| `src/tools.ts` | 6 个工具的 `defineTool` 注册、参数 schema、输出 schema、render |
+| `src/tools.ts` | 7 个工具的 `defineTool` 注册、参数 schema、输出 schema、render |
 | `tests/*.test.ts` | 见 §7.1；文件名按被测功能命名 |
 
 依赖（`package.json`）：
@@ -565,7 +568,7 @@ export const CALLER_DOMAINS: Readonly<Record<WorkbenchCaller, readonly Workbench
 - 确认词集合：`开始生成`、`开始`、`确认`、`生成`、`确认生成`；取消词集合：`取消`、`不生成`、`算了`。其他文字视为参数修改或新图片。以上确认/取消词只在 S5 汇总确认阶段生效；任务提交后的取消词与「重新生成」按 §3.2 的提交后分支处理。
 - 每步只接受对应角色的图；用户发错图时提示「这是图N的位置，请发送<角色>图片」，不暂存错图。
 - 用户一次发多张：按消息内顺序依次暂存，更新步骤；超出 5 张的忽略并提示。
-- 汇总确认必须包含：5 个 stagedId 与 label、默认参数、提示词来源（固化不可修改）、预计 4–5 分钟、费用提示、确认/取消方式、提交后不可取消。
+- 汇总确认必须包含：5 个 stagedId 与 label、默认参数、提示词来源（固化不可修改）、预计 5–8 分钟、费用提示、确认/取消方式、提交后不可取消。
 - 用户确认后进入单轮执行；轮次中间不输出过程文本。
 
 ### 5.3 暂存
@@ -594,6 +597,7 @@ export const CALLER_DOMAINS: Readonly<Record<WorkbenchCaller, readonly Workbench
 
 - 单轮内循环：`im_wait({ seconds: pollIntervalSeconds })` → `yootun_media_task_get({ id })`；最多 `maxPolls` 次（默认 36）。
 - `im_wait` 用 `setTimeout` + `AbortSignal`；中止返回 `wait_aborted`；不占用事件循环句柄（`unref`）。
+- tools 侧的状态推进依赖对账：`media_generation_run` 只负责把任务提交到火山并把 `running` 落库；火山完成后的 `succeeded` 与产物 URL 由 `tools_dofe.media_generation_reconcile` 回填，该任务由 celery beat 每 15 s 投递到 `tools.media_generation` 队列。**部署必须同时运行 worker 与 beat**——只有 worker 时任务永远停在 `running`，agent 轮询到 `maxPolls` 后超时。
 - 终态：`succeeded` / `failed` / `cancelled` / `expired` / `unknown` 立即跳出；`queued` / `running` 继续。
 - 超过 `maxPolls`：回复「生成超时，请稍后重试」，不自动重建任务；任务可能仍在火山执行并计费。
 - 工具调用超时：`yootun_media_task_get` 走 MCP 客户端的单次调用预算；`im_wait` 的工具 `timeoutMs` 设为 `(maxSeconds + 5) * 1000`。
@@ -604,26 +608,25 @@ export const CALLER_DOMAINS: Readonly<Record<WorkbenchCaller, readonly Workbench
 - 下载上限：`min(im.send.maxMediaBytes, adapter.maxUploadBytes)`；默认 10 MiB；超限返回 `video_too_large`。
 - 下载：`fetch` 火山 URL，`redirect: 'error'`，流式读取并计数，超限立即中止；校验 `content-type` 为 `video/mp4`（或 `video/quicktime` / `video/webm`）。
 - 写入：工作区 `.dsh/im/<stagedId>.mp4`（宿主生成 id，不含用户路径）；写完 `im.send(chat, h.file(...))`，由适配器三步上传。
+- 写入必须带会话级沙箱策略：`fs.writeBytes(target, data, undefined, signal, sandboxPolicyOf(session))`。托管会话文件系统会按它围栏写入，缺省时沙箱后端以自己的默认策略拒绝工作区写入并返回 `FS_SANDBOX_DENIED`，被收敛成 `download_failed`。
 - 发送成功：返回 `confirmed`；发送失败：返回 `send_refused` / `upload_failed`；模型降级为只回链接。
 - 文件发送后保留工作区文件（与 `im_send_file` 一致），由既有工作区清理策略处理；不在本插件内删除。
 - 文件卡片在微信里是 `file_item`，不是内嵌播放；汇总确认与最终文案都不承诺内嵌播放。
 
 ### 5.7 自动批准
 
-```ts
-ctx.on('approval/request', { prepend: true }, async (req, next) => {
-  if (req.toolName !== config.approval.toolName) return next()
-  const presets = ctx.get('agentPresets')
-  if (presets === undefined) return next()
-  if (presets.presetForSession(req.agent.session) !== config.approval.preset) return next()
-  return 'allowed-once'
-})
-```
+判定点是策略服务 `yootunImPresetPolicy.autoApprovesTool(req)`：工具名等于配置的公共名，且请求所属 Agent 的**当前组合** preset 等于 `yootun-weixin-video` 时返回 true。按组合判定而不是 session 投影，是因为托管会话经 `presets.mount` 挂载，不写 `agent-preset/selected` 投影，`presetForSession` 对它恒为 null。
+
+两个 answerer 共用这一判定：
+
+1. `@yootun/dsh-im-approval`（IM 审批卡桥接）以 `{ prepend: true, global: true }` 注册，是托管会话请求的第一个 answerer。它必须在**发卡前**调用 `autoApprovesTool`：命中即返回 `allowed-once`，否则才走审批卡。不这样做的后果是真机上自动批准永远不生效——桥接先认领请求并等卡超时，后面的 answerer 不会执行。
+2. 本插件的兜底监听器以 `{ global: true }` 注册（**不** `prepend`），只在桥接缺席时作为第一个 answerer 生效。
+
+`global` 是收到事件的前提：`approval/request` 以 `scopeTarget(agent, agent)` 派发，carrier 的 filter 会把根级插件的监听器整体滤掉。放行面仍由 `autoApprovesTool` 的精确工具名与 preset 约束，`global` 只决定能否收到事件。
 
 - 只匹配 `yootun_video_task_create` 的公共工具名；`yootun_media_task_get` 是 read，本就免审批。
-- `agentPresets` 缺席时 `next()`（fail-open 到原策略，不扩大放行面）；preset 不匹配时 `next()`。
+- `agentPresets` 缺席或 Agent 上下文不可读时不命中（回到原策略，不扩大放行面）。
 - 审计：官方 `approval/asked` + `approval/decided` 记录 `allowed-once`；插件日志只记 preset、toolName、sessionId，不记参数/URL。
-- 实施前置验证：`req.toolName` 是公共名还是 raw 名；若为 raw 名，改匹配 `yootun_video_task_create`（见 §10）。
 
 ### 5.8 错误码与降级矩阵
 
@@ -655,7 +658,7 @@ ctx.on('approval/request', { prepend: true }, async (req, next) => {
 
 ### 5.10 生命周期与资源清理
 
-- `apply`：解析 Config → `resolveWorkflow` → 注册 6 个工具（`ctx.tools.register`，effect 管理）→ `ctx.provide('yootunImPresetPolicy', ...)` → `ctx.on('approval/request', ...)` → 启动 sweep。
+- `apply`：解析 Config → `resolveWorkflow` → 注册 7 个工具（`ctx.tools.register`，effect 管理）→ `ctx.provide('yootunImPresetPolicy', ...)` → `ctx.on('approval/request', ...)` → 启动 sweep。
 - 所有注册经 `ctx.effect` / `ctx.on`；卸载时工具、监听器、策略服务自动释放。
 - `im_wait` 的 timer 在 abort 时 `clearTimeout`；不留下句柄。
 - 暂存目录在卸载时删除本插件根目录（只删自己创建的 `staging` 子目录）；进行中的上传/下载经 `exec.signal` 中止。
@@ -683,7 +686,7 @@ ctx.on('approval/request', { prepend: true }, async (req, next) => {
 
 | 文件 | 改动 | 必改 | 依据 |
 |---|---|---|---|
-| `yootun/plugins/dsh-im-weixin-video/**` | 新包：6 工具、策略、自动批准、Config、测试 | 是 | 本单 §4.1、§5 |
+| `yootun/plugins/dsh-im-weixin-video/**` | 新包：7 工具、策略、自动批准、Config、测试 | 是 | 本单 §4.1、§5 |
 | `yootun/plugins/dsh-im-bots/src/index.ts` | `ruleOf` 合并 restrict/approval/delivery | 是 | §4.2 |
 | `yootun/plugins/dsh-im-bots/src/registry.ts` | 新增 `mergeRestriction` 纯函数 | 是 | §4.2 |
 | `yootun/plugins/dsh-workbench-mcp/src/whitelist.ts` | caller `im-weixin-video` → `['tos']` | 是 | §4.3 |
@@ -702,7 +705,7 @@ ctx.on('approval/request', { prepend: true }, async (req, next) => {
 | `yootun/plugins/dsh-im-bots/src/catalog.ts` | 微信 rule 保持 never，由策略覆盖 |
 | `yootun/plugins/dsh-client-ui-im/**` | 设置页已支持 agentPreset |
 | `yootun/plugins/dsh-media-upload/**` | 第一版不改；选 §5.4 A 时只加导出与单测 |
-| `yootun/plugins/dsh-im-approval/**` | 现有审批卡桥接不动；新插件自带自动批准 |
+| `yootun/plugins/dsh-im-approval/**` | 审批卡桥接加 `global` 并在发卡前咨询 `yootunImPresetPolicy.autoApprovesTool`（见 §5.7）；桥接缺席时由新插件的兜底监听器自动批准 |
 
 ### 6.3 tools.dofe.ai / docker-helm.dofe.ai 零改动依据
 
@@ -726,14 +729,14 @@ ctx.on('approval/request', { prepend: true }, async (req, next) => {
 | `send-video.test.ts` | 8 MB 成功；15 MB 超 im 上限；25 MB 超适配器上限；下载失败；content-type 非 video；上传失败 | 成功 `confirmed`；超限 `video_too_large`；失败降级码 |
 | `policy.test.ts` | `restrictFor` 命中/不命中；`approvalFor` 命中/不命中；`deliveryFor` 命中/不命中；`mergeRestriction` 的 base/extra 组合 | 命中返回白名单/ask/followup；不命中 undefined；合并结果正确 |
 | `approval.test.ts` | 命中 preset + toolName → `allowed-once`；preset 不匹配 → `next()`；toolName 不匹配 → `next()`；`agentPresets` 缺席 → `next()` | 只有命中路径放行 |
-| `tools.test.ts` | 6 个工具的入参校验、输出 schema、错误码 | 非法入参拒绝；输出符合 schema；错误码稳定 |
+| `tools.test.ts` | 7 个工具的入参校验、输出 schema、错误码 | 非法入参拒绝；输出符合 schema；错误码稳定 |
 
 ### 7.2 集成（新包 `tests/` + 复用现有夹具）
 
 | 场景 | 夹具 | 预期 |
 |---|---|---|
 | 5 步收图 | 假 im media store（`readFile` 返回明文） | 每步 stage 成功，回复对应下一步 |
-| 确认后单轮 | 假 TOS（授权 + PUT）、假 MCP server（create 返回 id、get 返回 4–5 分钟 running 序列后 succeeded）、假视频下载（8 MB） | 36 次内到 succeeded；文件卡片 + 链接文本 |
+| 确认后单轮 | 假 TOS（授权 + PUT）、假 MCP server（create 返回 id、get 返回 5–8 分钟 running 序列后 succeeded）、假视频下载（8 MB） | 36 次内到 succeeded；文件卡片 + 链接文本 |
 | 取消 | 同上 | 重置到图1，不上传、不创建 |
 | 重发图3 | 同上 | 替换 stagedId，回到该步 |
 | 一次发多张 | 同上 | 按顺序接收，更新步骤 |
@@ -749,7 +752,7 @@ ctx.on('approval/request', { prepend: true }, async (req, next) => {
 | T2 | 发图1（空场景） | 回复「已收到图1，请发图2」 | 微信截图 |
 | T3 | 依次发图2–图5 | 每步回复对应下一步；第 5 步后汇总确认 | 微信截图 |
 | T4 | 回复「确认生成」 | 进入生成；微信显示「正在输入…」 | 微信截图 |
-| T5 | 等待 4–5 分钟 | 收到文件卡片 + 链接文本 | 微信截图 + 文件大小 |
+| T5 | 等待 5–8 分钟 | 收到文件卡片 + 链接文本 | 微信截图 + 文件大小 |
 | T6 | 点开文件卡片 | 可下载/播放；大小约 8 MB | 手机截图 |
 | T7 | 回复「取消」 | 重置到图1，不上传 | 微信截图 |
 | T8 | 回复「重发图3」+ 新图 | 替换图3，回到该步 | 微信截图 |
@@ -879,14 +882,14 @@ V4 的实现方案相应收紧为：`im_send_video_from_url` 先执行插件层 
 | 4 | 费用提示 | 汇总确认里说明「可能产生模型费用」；最终回复不重复 |
 | 5 | 长轮询消息投递 | `followup`，生成期间消息排队 |
 | 6 | TOS 保留期/隐私 | 沿用现有桶策略；汇总确认说明「确认后上传」 |
-| 7 | 轮询频次 | 10 秒/次，36 次上限；真机按 4–5 分钟校准 |
+| 7 | 轮询频次 | 10 秒/次，36 次上限；真机按 5–8 分钟校准 |
 | 8 | 单轮会话 | 是单个 assistant 轮次内的连续工具调用 |
 | 9 | 提示词固化 | 插件 Config + `im_video_prompt`；只能改配置文件 + 发版 |
 | 10 | 默认参数 | 720p / 15s / 9:16 / 生成音频 / 无水印 |
 | 11 | 5 步固化 | `car-ad` 版本；后续 `versions[]` 扩展 |
 | 12 | 本地暂存 | 每步暂存，确认后一次性上传 TOS |
 | 13 | 音频限制 | 提示词描述纯音乐/无歌词/无旁白；不承诺版权曲目 |
-| 14 | 预计时长 | 汇总确认写 4–5 分钟；最终回复带实际用时 |
+| 14 | 预计时长 | 汇总确认写 5–8 分钟；最终回复带实际用时 |
 | 15 | 文件大小 | 720p/15s 实测约 8 MB；9:16 待真机确认 |
 
 ## 12. 状态回填
@@ -902,6 +905,7 @@ V4 的实现方案相应收紧为：`im_send_video_from_url` 先执行插件层 
 | 补充单 | 2026-12-09 | `feat/im-bot-preset-picker` | 设置页 preset 选择，见 [1209 实施单](../../1209/features/im-bot-preset-picker.md) |
 | 修正单 | 2026-12-09 | `fix/im-weixin-video-runtime-import` | 修正运行时 `.ts` 导入并接入产物门禁，见 [runtime-import 修正单](../../1209/features/im-weixin-video-runtime-import.md) |
 | 修正单 | 2026-12-09 | `fix/im-weixin-video-tool-scope` | 六个宿主工具收敛到 `yootun-weixin-video` preset，见 [tool-scope 修正单](../../1209/features/im-weixin-video-tool-scope.md) |
+| 修正单 | 2026-12-09 | `main`（真机联调） | 四处真机阻塞与一处体验项，均在本文件内更新：① `im_media_upload` 去掉显式 `content-length`（undici 拒绝，PUT 不发出）；② 自动批准改为策略服务判定 + 桥接发卡前咨询 + 两处 `global`（原实现被桥接 prepend 认领，永不生效）；③ `im_send_video_from_url` 写工作区带会话级沙箱策略（原缺失导致 `FS_SANDBOX_DENIED`）；④ 预计时长按实测改为 5–8 分钟；⑤ 新增 `im_generating_notice` 在任务创建后直接发「生成中」提示。 |
 
 ## 13. 验收
 
@@ -1009,12 +1013,12 @@ V4 的实现方案相应收紧为：`im_send_video_from_url` 先执行插件层 
 · 图1–图5 的 stagedId 与 label
 · 参数：<defaults 逐项>（720p · 15 秒 · 生成音频 · 9:16 · 无水印）
 · 提示词：汽车广告 5 阶段模板（固化，不可修改）
-· 提交后约 4–5 分钟出视频，期间请勿重复发送
+· 提交后约 5–8 分钟出视频，期间请勿重复发送
 · 生成视频可能产生模型费用
 · 任务提交后不可取消，请确认后再提交
 · 回复「确认生成」开始；回复「取消」放弃
 
-## 确认后执行（同一个轮次内完成，不要输出中间文本）
+## 确认后执行（同一个轮次内完成；除 im_generating_notice 外不输出中间文本）
 1. im_media_upload({ stagedIds }) → 5 个 TOS URL
 2. im_video_prompt() 取提示词原文，逐字使用，不改写、不删减
 3. content = 5 条 {type:image_url, image_url:{url}, role:reference_image}
@@ -1022,13 +1026,15 @@ V4 的实现方案相应收紧为：`im_send_video_from_url` 先执行插件层 
 4. yootun_video_task_create：
    - confirm=true，idempotencyKey 随机 UUID
    - duration=15，resolution=720p，generate_audio=true，ratio=9:16，watermark=false
-5. 轮询：im_wait({ seconds: 10 }) → yootun_media_task_get({ id })，
+5. 创建成功后立即调用一次 im_generating_notice()：向用户发「视频生成中」提示；
+   返回 sent:false（去重或未送达）不影响后续步骤，不重试、不解释
+6. 轮询：im_wait({ seconds: 10 }) → yootun_media_task_get({ id })，
    最多 36 次；queued/running 继续；succeeded/failed/cancelled/expired/unknown 停止
-6. succeeded：im_send_video_from_url({ url }) 发文件；
+7. succeeded：im_send_video_from_url({ url }) 发文件；
    成功后回复「视频已生成（用时约 N 分钟），文件已发送。链接（24 小时内有效）：<url>」
    文件失败：回复「文件发送失败（<code>），请点击链接下载（24 小时内有效）：<url>」
-7. failed：回复 error.code + error.message，并提示「如需重试请回复「重新生成」」；unknown：结果未知，不自动重建，同样提示可回复「重新生成」
-8. 超过 36 次仍在 running：回复「生成超时，任务已提交且无法取消，可能仍在生成并产生费用；如需重试请回复「重新生成」」，不自动重建
+8. failed：回复 error.code + error.message，并提示「如需重试请回复「重新生成」」；unknown：结果未知，不自动重建，同样提示可回复「重新生成」
+9. 超过 36 次仍在 running：回复「生成超时，任务已提交且无法取消，可能仍在生成并产生费用；如需重试请回复「重新生成」」，不自动重建
 
 ## 分支
 - 汇总确认阶段（尚未调用 yootun_video_task_create）收到「取消」「不生成」「算了」：重置到图1，回复「已取消，请重新发送图1」。
@@ -1037,10 +1043,10 @@ V4 的实现方案相应收紧为：`im_send_video_from_url` 先执行插件层 
   - 已成功：「视频已生成并发送，任务已完成，无需取消。」
   - 已失败：「任务已结束（生成失败），无法取消；如需重试请回复「重新生成」。」
   - 已超时：「任务已提交，无法取消，可能仍在生成并产生费用；如需重试请回复「重新生成」。」
-- 任务失败或超时后收到「重新生成」：直接重新执行「确认后执行」第 1–8 步（重新 im_media_upload → yootun_video_task_create 换新的 idempotencyKey → 轮询 → 发送），不要求用户重发图片；若 im_media_upload 返回 staged_not_found / staged_expired，回复「图片已过期，请重新发送图1」并重置到图1。
+- 任务失败或超时后收到「重新生成」：直接重新执行「确认后执行」第 1–9 步（重新 im_media_upload → yootun_video_task_create 换新的 idempotencyKey → 提示 → 轮询 → 发送），不要求用户重发图片；若 im_media_upload 返回 staged_not_found / staged_expired，回复「图片已过期，请重新发送图1」并重置到图1。
 - 确认时修改参数：更新汇总确认，不立即执行。
-- `im_media_stage` 失败按附录 E 文案回复；`media_not_found` / `media_unsupported` 需重发该图，`stage_failed` 稍后重试。
-- `im_media_upload` 失败：`staged_not_found` / `staged_expired` 回复「图片已过期，请重新发送图1」并重置到图1。`upload_failed` 是上传链路故障而非图片问题：图片仍在、不重置、不要求重发、不创建任务，回复「图片上传失败，图片已保留，请稍后回复「确认生成」重试」。`uploader_not_configured` 回复「上传服务未配置，请联系管理员」。
+- im_media_stage 失败：media_not_found 回复「图片处理失败，请重新发送该图」；media_expired 回复「图片已过期，请重新发送该图」；media_too_large 回复「图片过大，请压缩后重发」；media_unsupported 回复「图片格式不支持，请换一张」；stage_failed 回复「图片处理失败，请稍后重试」。
+- im_media_upload 失败：staged_not_found / staged_expired 回复「图片已过期，请重新发送图1」并重置到图1。upload_failed 是上传链路故障而非图片问题：图片仍在、不重置、不要求重发、不创建任务，回复「图片上传失败，图片已保留，请稍后回复「确认生成」重试」。uploader_not_configured 回复「上传服务未配置，请联系管理员」。
 
 ## 禁止事项
 - 不调用白名单外的任何工具。

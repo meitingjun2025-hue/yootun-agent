@@ -4,16 +4,24 @@
  * @module
  */
 import type { ApprovalOutcome, ApprovalRequestEvent } from '@deepseek-ai/dsh-user-approval/types'
+import { Context } from '@deepseek-ai/cordis'
 import type { ApprovalConfig } from './config.ts'
 
 /** 自动批准需要的 agent preset 只读面。 */
-interface AgentPresetLookup {
+export interface AgentPresetLookup {
   /**
    * 读取会话已记录的 preset。
    * @param session - 审批请求所属会话。
    * @returns preset id，或 null。
    */
   presetForSession(session: { readonly id: string }): string | null
+  /**
+   * 读取 Agent 当前组合的 preset。托管会话经 `presets.mount` 挂载，不写
+   * `agent-preset/selected` 投影，`presetForSession` 对它恒为 null。
+   * @param ctx - Agent 上下文。
+   * @returns 组合中的 preset id，或 undefined。
+   */
+  composedPreset?(ctx: Context): string | undefined
 }
 
 /** 自动批准监听器需要的宿主上下文子集。 */
@@ -24,10 +32,12 @@ export interface AutoApprovalContext {
   on(
     event: 'approval/request',
     listener: (req: ApprovalRequestEvent, next: () => Promise<ApprovalOutcome>) => Promise<ApprovalOutcome>,
-    options?: { prepend?: boolean },
+    options?: { prepend?: boolean; global?: boolean },
   ): () => void
   /** 可选诊断日志。 */
   logger?: { info(message: string, ...values: unknown[]): void; warn(message: string, ...values: unknown[]): void }
+  /** [DIAG-TEMP] 派发侧探针读取事件表；定位完成后移除。 */
+  events?: { _hooks: Record<string, { global?: boolean; ctx?: unknown }[]> }
 }
 
 /** 自动批准判定只需工具名与会话身份；真实审批事件结构兼容该最小面。 */
@@ -35,11 +45,12 @@ export interface AutoApprovalRequest {
   /** ToolRuntime 公共工具名。 */
   readonly toolName: string
   /** 审批请求所属会话。 */
-  readonly agent: { readonly session: { readonly id: string } }
+  readonly agent: { readonly session: { readonly id: string }; readonly ctx?: Context }
 }
 
 /**
- * 判断一次审批请求是否命中专用 preset 和视频创建工具。
+ * 判断一次审批请求是否命中专用 preset 和视频创建工具；preset 以 Agent 当前组合为准，
+ * 组合不可读时才退回 session 投影。
  * @param presets - 可选 preset 服务。
  * @param req - 审批请求。
  * @param config - preset 与工具目标。
@@ -51,6 +62,8 @@ function matches(
   config: ApprovalConfig,
 ): boolean {
   if (req.toolName !== config.toolName) return false
+  const composed = req.agent.ctx === undefined ? undefined : presets?.composedPreset?.(req.agent.ctx)
+  if (composed !== undefined) return composed === config.preset
   return presets?.presetForSession(req.agent.session) === config.preset
 }
 
@@ -73,7 +86,11 @@ export async function decideAutoApproval(
 }
 
 /**
- * 注册自动批准瀑布监听器。
+ * 注册自动批准瀑布监听器，作为 IM 审批桥接缺席时的兜底。`approval/request` 以
+ * `scopeTarget(agent, agent)` 派发，根级监听器必须以 `global` 绕过其 filter。
+ * 不使用 `prepend`：桥接在场时它先认领请求并在发卡前咨询
+ * `yootunImPresetPolicy.autoApprovesTool`，本监听器排在它之后不会被执行；桥接缺席时
+ * 本监听器先于官方应答者注册，仍是第一个被咨询的 answerer。
  * @param ctx - 宿主插件上下文。
  * @param config - 专用 preset 与 MCP 公共工具名。
  * @returns 监听器 disposer；真实 Cordis scope 还会自动清理本次 effect。
@@ -90,5 +107,5 @@ export function registerAutoApproval(ctx: AutoApprovalContext, config: ApprovalC
       String(req.agent.session.id),
     )
     return 'allowed-once'
-  }, { prepend: true })
+  }, { global: true })
 }

@@ -2,10 +2,12 @@
  * `@yootun/dsh-im-approval` — IM 审批卡桥接：托管会话的需审批工具调用在会话的
  * 可写主绑定聊天里出一张「批准 / 拒绝」卡片，点按钮即决定，工具继续或失败。
  *
- * 应答面以 `{ prepend: true }` 注册 `approval/request` 瀑布监听：官方宿主的应
- * 答者（typert 网关、session-controller、ACP 桥）把请求挂给各自的客户端，IM
- * 托管 agent 没有这样的客户端，不抢在它们前面就会永久挂起。非托管会话一律
- * `next()` 委托，官方面行为不变。
+ * 应答面以 `{ prepend: true, global: true }` 注册 `approval/request` 瀑布监听：官方
+ * 宿主的应答者（typert 网关、session-controller、ACP 桥）把请求挂给各自的客户端，
+ * IM 托管 agent 没有这样的客户端，不抢在它们前面就会永久挂起。该事件以
+ * `scopeTarget(agent, agent)` 派发，filter 会整体滤掉根级监听器，`global` 是收到
+ * 请求的前提；放行面仍由 `decide` 的托管会话判定约束。非托管会话一律 `next()`
+ * 委托，官方面行为不变。
  *
  * 配合：审批请求只在路由 `approval: 'ask'` 下派发（`never` 在派发前短路，本插
  * 件收不到）；产品 patch 给 `yootun-im-router` 行覆盖 `approval: ask`。桥接挂
@@ -358,6 +360,12 @@ function triggerSenderOf(ctx: Context, record: ImSessionRecord): string | undefi
   return home === undefined ? undefined : ctx.im.history.latest(home.chat)?.sender.id
 }
 
+/** 策略服务的自动批准面；按结构读取，不让本插件依赖专用 preset 插件的类型。 */
+interface AutoApprovingPolicy {
+  /** 判断一次审批请求是否由专用 preset 自动批准。 */
+  autoApprovesTool?(req: { readonly toolName: string; readonly agent: { readonly ctx?: Context } }): boolean
+}
+
 /**
  * The `approval/request` answerer body for one dispatched request. Requests of sessions the im
  * host does not host delegate with `next()`; hosted requests publish a card into the record's
@@ -372,6 +380,10 @@ async function decide(bridge: Bridge, req: ApprovalRequestEvent, next: () => Pro
   const { ctx, config } = bridge
   const record = ctx.im.sessions.get(req.agent.id)
   if (record === undefined) return await next()
+  // 专用 preset 的自动批准必须先于审批卡：本监听器以 prepend 认领托管会话的请求，
+  // 策略侧的兜底监听器排在其后永远不会执行；策略服务是自动批准的唯一判定点。
+  const policy = ctx.get('yootunImPresetPolicy' as string) as AutoApprovingPolicy | undefined
+  if (policy?.autoApprovesTool?.(req) === true) return 'allowed-once'
   const home = record.bindings.find(binding => binding.writable && binding.home === true)
   if (home === undefined) {
     ctx.logger.warn('yootun-im-approval: session %s has no writable home binding; the approval request fails closed.', req.agent.id)
@@ -445,7 +457,7 @@ function onButton(bridge: Bridge, event: ImButtonEvent): void {
 export function apply(ctx: Context, config: Config): void {
   if (!config.enabled) return
   const bridge: Bridge = { ctx, pending: new Map(), labels: new Map(), rosters: new Map(), config }
-  ctx.on('approval/request', (req, next) => decide(bridge, req, next), { prepend: true })
+  ctx.on('approval/request', (req, next) => decide(bridge, req, next), { prepend: true, global: true })
   ctx.on('im/button', (event) => onButton(bridge, event))
   ctx.effect(() => () => {
     for (const entry of [...bridge.pending.values()]) {

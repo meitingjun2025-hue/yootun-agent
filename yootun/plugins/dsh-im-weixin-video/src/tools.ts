@@ -5,10 +5,12 @@
  */
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { Context } from '@deepseek-ai/cordis'
+import { h } from '@deepseek-ai/cordis-plugin-im-core'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { HarnessError, type ContentBlock, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
+import type { Session } from '@deepseek-ai/dsh-session'
 import type { ImApi, ImChatKey, ImMediaFileItem, ImSessionRecord } from '@deepseek-ai/dsh-im'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { ToolBatchInput, ToolBatchResult, ToolExecutionResult, ToolRunContext } from '@deepseek-ai/dsh-tools'
@@ -19,7 +21,7 @@ import { resolveWorkflow } from './workflow.ts'
 import { stageMedia, StagingIndex, type StagingLimits } from './stage.ts'
 import { uploadStaged } from './upload.ts'
 import type { TosPutOptions, TosWorkbenchFace } from './tos-shared.ts'
-import { sendVideoFromUrl, type SendVideoLimits } from './send-video.ts'
+import { sendVideoFromUrl, type SandboxExecutionPolicy, type SendVideoLimits } from './send-video.ts'
 import { waitSeconds, type WaitLimits } from './wait.ts'
 
 /** 内部创建视频任务的 MCP 公共工具名。 */
@@ -47,6 +49,18 @@ type MediaToolError = WorkflowToolError<Extract<WorkflowToolErrorCode, 'workflow
 
 /** W3 等待工具允许的错误码。 */
 type WaitToolError = WorkflowToolError<Extract<WorkflowToolErrorCode, 'wait_invalid' | 'wait_aborted'>>
+
+/** `im_generating_notice` 的稳定错误；只覆盖输入非法与会话定位失败，送达失败不进错误码。 */
+type GeneratingNoticeToolError = WorkflowToolError<Extract<WorkflowToolErrorCode, 'workflow_invalid'>>
+
+/**
+ * 把生成中提示的输入与定位异常收敛为它唯一的稳定码。
+ * @param error - 入参或会话定位异常。
+ * @returns `workflow_invalid` 稳定输出。
+ */
+function generatingNoticeFailureOf(): GeneratingNoticeToolError {
+  return { ok: false, error: { code: 'workflow_invalid', message: messageOf('workflow_invalid') } }
+}
 
 /** W3 发送工具允许的错误码。 */
 type SendVideoToolError = WorkflowToolError<Extract<WorkflowToolErrorCode, 'video_too_large' | 'download_failed' | 'upload_failed' | 'send_refused'>>
@@ -108,6 +122,20 @@ export interface WaitSuccess {
   waitedMs: number
 }
 
+/** 生成中提示的固定文案；时按实测留余量，压住用户在等待期重复发送。 */
+export const GENERATING_NOTICE_TEXT = '视频生成中，预计 5–8 分钟，完成后会自动发送文件给您，期间请勿重复发送。'
+
+/** 同一会话重复调用提示的去重窗口；「重新生成」的间隔远大于它。 */
+const NOTICE_DEDUP_MS = 60_000
+
+/** `im_generating_notice` 的成功输出；送达失败也走这里，不阻断主链路。 */
+export interface GeneratingNoticeSuccess {
+  /** 成功标记。 */
+  ok: true
+  /** 是否已送达；false 表示去重跳过或发送失败，均不影响后续轮询。 */
+  sent: boolean
+}
+
 /** `im_send_video_from_url` 的成功输出。 */
 export interface SendVideoSuccess {
   /** 成功标记。 */
@@ -152,6 +180,16 @@ export interface MediaToolHost {
   readonly tools?: {
     execute(input: ToolBatchInput): Promise<ToolBatchResult>
   }
+  /**
+   * 解析一次写入的会话级沙箱策略；托管会话文件系统会按它围栏写入，缺省时沙箱后端
+   * 以自己的默认策略拒绝工作区写入（`FS_SANDBOX_DENIED`）。
+   */
+  sandboxPolicyOf?(session: Session): SandboxExecutionPolicy | undefined
+  /**
+   * 每个会话上一次送达生成中提示的时间戳；同一会话在去重窗口内重复调用不再重发。
+   * 生产装配时创建，测试可注入以覆盖去重行为。
+   */
+  readonly noticeSentAt?: Map<string, number>
 }
 
 /** 已由插件装配的暂存宿主参数。 */
@@ -176,6 +214,10 @@ export function mediaToolHostOf(
   config: ToolsConfig,
   staging: MediaToolStagingHost,
 ): MediaToolHost {
+  const policyService = scope.fs.sandboxMode === undefined ? undefined : scope.get('sandboxPolicy')
+  if (scope.fs.sandboxMode !== undefined && policyService === undefined) {
+    throw new Error('yootun-im-weixin-video: the mounted filesystem confines writes, so ctx.sandboxPolicy is required.')
+  }
   return {
     im: scope.im,
     workbench: scope.yootunWorkbench,
@@ -191,6 +233,8 @@ export function mediaToolHostOf(
     wait: config.wait,
     send: config.send,
     tools: scope.tools,
+    noticeSentAt: new Map(),
+    ...(policyService === undefined ? {} : { sandboxPolicyOf: (session: Session) => policyService.resolve({ session }) }),
   }
 }
 
@@ -514,6 +558,36 @@ const waitOutput = {
   ],
 } as const
 
+/** 生成中提示工具的输出 schema；`sent: false` 覆盖去重与送达失败。 */
+const generatingNoticeOutput = {
+  oneOf: [
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        ok: { type: 'boolean', const: true, required: true },
+        sent: { type: 'boolean', required: true },
+      },
+    },
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        ok: { type: 'boolean', const: false, required: true },
+        error: {
+          type: 'object',
+          additionalProperties: false,
+          required: true,
+          properties: {
+            code: { type: 'string', const: 'workflow_invalid' },
+            message: { type: 'string', required: true },
+          },
+        },
+      },
+    },
+  ],
+} as const
+
 /** W3 发送工具的输出 schema；错误码仅限下载与发送契约。 */
 const sendVideoOutput = {
   oneOf: [
@@ -736,6 +810,40 @@ export async function runWait(
 }
 
 /**
+ * 向会话的主聊天发送生成中提示。提示是辅助动作：送达失败只记日志并返回
+ * `sent: false`，不进入错误码，避免模型把它当成任务失败而中断轮询。
+ * @param host - 工具宿主面。
+ * @param args - registry 校验后的入参；只接受空对象。
+ * @param exec - 工具执行上下文。
+ * @returns 是否送达。
+ */
+export async function runGeneratingNotice(
+  host: MediaToolHost,
+  args: Record<string, unknown>,
+  exec: MediaExecutionContext,
+): Promise<GeneratingNoticeSuccess | GeneratingNoticeToolError> {
+  try {
+    if (Object.keys(args).length > 0) throw new MediaWorkflowError('workflow_invalid', 'generating notice received unexpected input')
+    if (exec.agent === undefined) throw new MediaWorkflowError('workflow_invalid')
+    const chat = homeChatOf(host, exec, 'workflow_invalid')
+    const sessionId = exec.agent.session.id
+    const now = Date.now()
+    const lastSentAt = host.noticeSentAt?.get(sessionId)
+    if (lastSentAt !== undefined && now - lastSentAt < NOTICE_DEDUP_MS) return { ok: true, sent: false }
+    try {
+      await host.im.send(chat, h('message', h.text(GENERATING_NOTICE_TEXT)), { signal: exec.signal })
+    } catch (error: unknown) {
+      host.staging.logger?.warn(`yootun-im-weixin-video: generating notice was not delivered: ${error instanceof Error ? error.name : 'UnknownError'}`)
+      return { ok: true, sent: false }
+    }
+    host.noticeSentAt?.set(sessionId, now)
+    return { ok: true, sent: true }
+  } catch (error: unknown) {
+    return generatingNoticeFailureOf()
+  }
+}
+
+/**
  * 下载并发送一个视频文件。
  * @param host - 工具宿主面。
  * @param args - registry 校验后的入参。
@@ -754,7 +862,8 @@ export async function runSendVideo(
     if (args.name !== undefined && typeof args.name !== 'string') throw new MediaWorkflowError('download_failed')
     if (exec.agent === undefined) throw new MediaWorkflowError('download_failed')
     const chat = homeChatOf(host, exec, 'download_failed')
-    const result = await sendVideoFromUrl(host, chat, args.url, args.name, exec.agent, exec.signal, host.send)
+    const sandboxPolicy = host.sandboxPolicyOf?.(exec.agent.session)
+    const result = await sendVideoFromUrl(host, chat, args.url, args.name, exec.agent, exec.signal, host.send, sandboxPolicy)
     return { ok: true, status: result.status }
   } catch (error: unknown) {
     return sendFailureOf(error)
@@ -837,6 +946,14 @@ export function workflowTools(config: ToolsConfig, host?: MediaToolHost): ToolDe
       output: { schema: mediaUploadOutput, render },
       isConcurrencySafe: () => true,
       execute: (args, exec) => runMediaUpload(host, args, exec),
+    }),
+    defineTool({
+      name: 'im_generating_notice',
+      description: 'Tell the user the video is generating and will be delivered automatically. Call once right after the task is created, before polling.',
+      parameters: emptyParameters,
+      output: { schema: generatingNoticeOutput, render },
+      isConcurrencySafe: () => true,
+      execute: (args, exec) => runGeneratingNotice(host, args, exec),
     }),
     defineTool({
       name: 'im_wait',

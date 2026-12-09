@@ -159,6 +159,7 @@ test('preset 策略白名单包含全部工作流宿主工具与既有 MCP 公�
     'im_video_prompt',
     'im_media_stage',
     'im_media_upload',
+    'im_generating_notice',
     'im_wait',
     'im_send_video_from_url',
     'im_video_task_create',

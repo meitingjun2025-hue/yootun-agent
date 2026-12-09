@@ -63,7 +63,7 @@ function stagingRoot(configured: string): string {
  * @param config - 已校验 policy 配置。
  */
 function applyPolicy(ctx: Context, config: Extract<Config, { role: 'policy' }>): void {
-  ctx.provide('yootunImPresetPolicy', yootunImPresetPolicy(config.approval))
+  ctx.provide('yootunImPresetPolicy', yootunImPresetPolicy(config.approval, () => ctx.get('agentPresets')))
   registerAutoApproval(ctx, config.approval)
 }
 

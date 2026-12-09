@@ -12,7 +12,7 @@ import { FsTargetKey, FsVersion } from '@deepseek-ai/dsh-fs'
 import type { ImChatKey, ImMediaFileItem, ImSessionRecord } from '@deepseek-ai/dsh-im'
 import type { TosWorkbenchFace } from '../src/tos-shared.ts'
 import { runWorkflowPrompt, runWorkflowSpec, workflowTools } from '../src/tools.ts'
-import { runMediaStage, runMediaUpload, type MediaToolHost } from '../src/tools.ts'
+import { runGeneratingNotice, runMediaStage, runMediaUpload, type MediaToolHost } from '../src/tools.ts'
 import { carAdVersion, validConfig } from './support/config.ts'
 
 test('workflow tools register only the read-only W1 tools with empty inputs', () => {
@@ -143,10 +143,11 @@ test('W1-W3 tools expose stage, upload, wait and send contracts', () => {
     'im_video_prompt',
     'im_media_stage',
     'im_media_upload',
+    'im_generating_notice',
     'im_wait',
     'im_send_video_from_url',
   ])
-  assert.equal(tools[4]?.timeoutMs, 35_000)
+  assert.equal(tools[5]?.timeoutMs, 35_000)
 })
 
 test('im_media_stage uses the home binding and reports an unavailable session as stage_failed', async () => {
@@ -170,4 +171,35 @@ test('im_media_upload rejects an out-of-contract staged id list', async () => {
   const { host } = await mediaHost({})
   const failure = await runMediaUpload(host, { stagedIds: [] }, exec)
   assert.deepEqual(failure, { ok: false, error: { code: 'upload_failed', message: 'Media upload failed.' } })
+})
+
+test('im_generating_notice sends the fixed text once per session and never blocks on failure', async () => {
+  const { host } = await mediaHost({})
+  const delivered: string[] = []
+  const noticeHost: MediaToolHost = {
+    ...host,
+    im: {
+      ...host.im,
+      send: async (_chat, content) => { delivered.push(JSON.stringify(content)); return { status: 'confirmed' } },
+    },
+    noticeSentAt: new Map(),
+  }
+  assert.deepEqual(await runGeneratingNotice(noticeHost, {}, exec), { ok: true, sent: true })
+  assert.equal(delivered.length, 1)
+  assert.match(delivered[0] ?? '', /视频生成中/u)
+  // 同一会话在去重窗口内重复调用不再重发。
+  assert.deepEqual(await runGeneratingNotice(noticeHost, {}, exec), { ok: true, sent: false })
+  assert.equal(delivered.length, 1)
+  // 送达失败不抛、不进错误码：提示是辅助动作，不能中断轮询。
+  const failing: MediaToolHost = {
+    ...noticeHost,
+    noticeSentAt: new Map(),
+    im: { ...noticeHost.im, send: async () => { throw new Error('adapter down') } },
+  }
+  assert.deepEqual(await runGeneratingNotice(failing, {}, exec), { ok: true, sent: false })
+  // 入参与会话定位失败才进入稳定错误码。
+  const invalid = { ok: false, error: { code: 'workflow_invalid', message: 'Workflow configuration is invalid.' } }
+  assert.deepEqual(await runGeneratingNotice(noticeHost, { extra: 1 }, exec), invalid)
+  const { host: unavailable } = await mediaHost({}, true)
+  assert.deepEqual(await runGeneratingNotice({ ...unavailable, noticeSentAt: new Map() }, {}, exec), invalid)
 })
