@@ -25,7 +25,7 @@ import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import ApprovalService from '@deepseek-ai/dsh-user-approval'
 import { FsTargetKey, FsVersion } from '@deepseek-ai/dsh-fs'
 import { registerAutoApproval } from '../src/approval.ts'
-import { validConfig } from './support/config.ts'
+import { validPolicyConfig, validConfig } from './support/config.ts'
 import { registerWorkflowTools, type MediaToolHost } from '../src/tools.ts'
 import type { TosPutOptions } from '../src/tos-shared.ts'
 
@@ -340,7 +340,7 @@ test('real approval service audits one-shot approval only for the exact preset a
   const agent = { session } as Agent
   let selectedPreset = 'yootun-weixin-video'
   ctx.provide('agentPresets', { presetForSession: (candidate: { id: string }) => candidate.id === 'session-1' ? selectedPreset : null })
-  registerAutoApproval(ctx, validConfig().approval)
+  registerAutoApproval(ctx, validPolicyConfig())
   let fallbackCalls = 0
   ctx.on('approval/request', async () => {
     fallbackCalls += 1

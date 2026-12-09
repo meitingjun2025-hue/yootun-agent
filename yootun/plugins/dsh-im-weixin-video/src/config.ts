@@ -1,9 +1,10 @@
 /**
- * 微信视频工作流的部署配置：版本、暂存、等待、发送与专用审批 preset 都可由
- * cordis.yml 配置；结构越界在 Config 解析或加载期交叉校验中 fail-closed。
+ * 微信视频工作流的部署配置：插件按 `role` 分成根级策略与专用 preset 工具两个
+ * 加载角色；结构越界在 Config 解析或加载期交叉校验中 fail-closed。
  * @module
  */
 import z from '@deepseek-ai/schemastery'
+import { assertNever } from '@deepseek-ai/dsh-util-values'
 
 /** 一个工作流步骤；顺序与提示词中的「图N」一致。 */
 export interface WorkflowStep {
@@ -73,7 +74,7 @@ export interface SendConfig {
   timeoutMs: number
 }
 
-/** 专用 preset 与自动批准目标；W1 只提供策略，W3 消费审批目标。 */
+/** 专用 preset 与自动批准目标；根级 policy 角色消费。 */
 export interface ApprovalConfig {
   /** 策略命中的 agent preset。 */
   preset: string
@@ -81,8 +82,18 @@ export interface ApprovalConfig {
   toolName: string
 }
 
-/** 插件解析后的配置。 */
-export interface Config {
+/** 根级 policy 角色配置。 */
+export interface PolicyConfig {
+  /** 插件加载角色判别值。 */
+  role: 'policy'
+  /** 专用 preset 与审批目标设置。 */
+  approval: ApprovalConfig
+}
+
+/** 专用 preset 内 tools 角色配置。 */
+export interface ToolsConfig {
+  /** 插件加载角色判别值。 */
+  role: 'tools'
   /** 可用工作流版本。 */
   versions: WorkflowVersion[]
   /** 默认版本 id，必须存在于 versions。 */
@@ -93,16 +104,25 @@ export interface Config {
   wait: WaitConfig
   /** 视频发送设置。 */
   send: SendConfig
-  /** 专用 preset 与审批目标设置。 */
-  approval: ApprovalConfig
 }
+
+/** 插件解析后的配置。 */
+export type Config = PolicyConfig | ToolsConfig
 
 function positiveInteger(): ReturnType<typeof z.natural> {
   return z.natural().min(1)
 }
 
-/** 插件 Config schema；字段级越界在加载期由 schemastery 拒绝。 */
-export const Config = z.object({
+const policySchema = z.object({
+  role: z.const('policy').required(),
+  approval: z.object({
+    preset: z.string().min(1).default('yootun-weixin-video'),
+    toolName: z.string().min(1).default('mcp__yootun-agent__yootun_video_task_create'),
+  }).required(),
+}).description('微信多图生视频策略设置')
+
+const toolsSchema = z.object({
+  role: z.const('tools').required(),
   versions: z.array(z.object({
     id: z.string().min(1).required(),
     name: z.string().min(1).required(),
@@ -141,21 +161,33 @@ export const Config = z.object({
     maxBytes: positiveInteger().default(10485760),
     timeoutMs: positiveInteger().role('ms').default(120000),
   }).default({ maxBytes: 10485760, timeoutMs: 120000 }),
-  approval: z.object({
-    preset: z.string().min(1).default('yootun-weixin-video'),
-    toolName: z.string().min(1).default('mcp__yootun-agent__yootun_video_task_create'),
-  }).default({
-    preset: 'yootun-weixin-video',
-    toolName: 'mcp__yootun-agent__yootun_video_task_create',
-  }),
 }).description('微信多图生视频工作流设置')
+
+/** 插件 Config schema；字段级越界在加载期由 schemastery 拒绝。 */
+export const Config = z.union([policySchema, toolsSchema]).description('微信多图生视频插件角色设置')
 
 /**
  * 校验 Config schema 表达不了的字段级枚举与交叉关系；在插件 apply 首行调用。
  * @param config - 已由 {@link Config} 解析的配置。
- * @throws 当 duration 不是 -1 或 4–15、默认版本缺失、版本 id 重复或提示词模板只有空白时。
+ * @throws 当 policy 审批目标为空、duration 不是 -1 或 4–15、默认版本缺失、版本 id 重复、提示词模板只有空白或等待范围交叉非法时。
  */
 export function assertConfig(config: Config): void {
+  switch (config.role) {
+    case 'policy': {
+      if (config.approval.preset.trim() === '' || config.approval.toolName.trim() === '') {
+        throw new Error('yootun-im-weixin-video: approval.preset and approval.toolName must not be blank')
+      }
+      return
+    }
+    case 'tools': {
+      assertToolsConfig(config)
+      return
+    }
+    default: assertNever(config)
+  }
+}
+
+function assertToolsConfig(config: ToolsConfig): void {
   const seen = new Set<string>()
   for (const [index, version] of config.versions.entries()) {
     if (version.id.trim() === '') {
@@ -196,8 +228,5 @@ export function assertConfig(config: Config): void {
   }
   if (config.wait.pollIntervalSeconds < config.wait.minSeconds || config.wait.pollIntervalSeconds > config.wait.maxSeconds) {
     throw new Error('yootun-im-weixin-video: wait.pollIntervalSeconds must be within wait.minSeconds and wait.maxSeconds')
-  }
-  if (config.approval.preset.trim() === '' || config.approval.toolName.trim() === '') {
-    throw new Error('yootun-im-weixin-video: approval.preset and approval.toolName must not be blank')
   }
 }

@@ -3,7 +3,7 @@
  * 组装成工具只读输出。解析不改写、不截断任何部署配置内容。
  * @module
  */
-import type { Config, WorkflowDefaults, WorkflowStep } from './config.ts'
+import type { ToolsConfig, WorkflowDefaults, WorkflowStep } from './config.ts'
 import { MediaWorkflowError } from './errors.ts'
 
 /** 工具所需的当前版本投影。 */
@@ -24,7 +24,7 @@ export interface ResolvedWorkflow {
  * @returns 步骤顺序、默认参数与提示词原文。
  * @throws `workflow_not_configured` 表示默认版本不存在；`workflow_invalid` 或 `prompt_empty` 表示版本结构不可用。
  */
-export function resolveWorkflow(config: Config): ResolvedWorkflow {
+export function resolveWorkflow(config: ToolsConfig): ResolvedWorkflow {
   const version = config.versions.find(candidate => candidate.id === config.defaultVersion)
   if (version === undefined) throw new MediaWorkflowError('workflow_not_configured')
   if (version.steps.length === 0) throw new MediaWorkflowError('workflow_invalid', 'workflow has no steps')

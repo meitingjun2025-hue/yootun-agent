@@ -15,10 +15,16 @@
       "path": "../../../packages/core/agent"
     },
     {
+      "path": "../../../packages/core/scope"
+    },
+    {
       "path": "../../../packages/util/home-paths"
     },
     {
       "path": "../../../packages/util/brand"
+    },
+    {
+      "path": "../../../packages/util/values"
     },
     {
       "path": "../../../packages/experimental/im"

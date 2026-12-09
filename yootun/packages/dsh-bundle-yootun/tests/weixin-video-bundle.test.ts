@@ -1,6 +1,6 @@
 /**
- * 微信多图生视频 bundle 契约：专用 preset 与插件行、逐字附录文本、默认参数、
- * resolver manifest 与工具白名单。本测试只读 patch / manifest / 实施单。
+ * 微信多图生视频 bundle 契约：专用 preset 与根级 policy 行、逐字附录文本、
+ * 默认参数、resolver manifest 与工具白名单。本测试只读 patch / manifest / 实施单。
  * 运行：`pnpm --filter @yootun/dsh-bundle-yootun test`。
  */
 import { readFileSync } from 'node:fs'
@@ -29,34 +29,19 @@ const implementation = JSON.parse(implementationManifestText) as {
 }
 const document = parse(patchText) as Array<Record<string, unknown>>
 const insert = (document.find(entry => Array.isArray(entry.insert))?.insert ?? []) as Array<Record<string, unknown>>
-const preset = insert.find(entry => entry.id === 'preset-yootun-weixin-video') as {
-  name?: string
-  config?: {
-    id?: string
-    order?: number
-    name?: string
-    description?: string
-    plugins?: Array<{ id?: string; config?: { complete?: boolean; includeRuntimeContext?: boolean; prefix?: string } }>
-  }
-} | undefined
-const plugin = insert.find(entry => entry.id === 'yootun-im-weixin-video') as {
+
+/** bundle 内一个 Cordis 插件行的宽松读取形状。 */
+interface PluginRow {
+  id?: string
   name?: string
   inject?: string[]
-  config?: {
-    defaultVersion?: string
-    versions?: Array<{
-      id?: string
-      name?: string
-      steps?: Array<{ key?: string; label?: string; hint?: string }>
-      promptTemplate?: string
-      defaults?: Record<string, unknown>
-    }>
-    staging?: Record<string, unknown>
-    wait?: Record<string, unknown>
-    send?: Record<string, unknown>
-    approval?: { preset?: string; toolName?: string }
-  }
-} | undefined
+  config?: Record<string, unknown>
+}
+
+const preset = insert.find(entry => entry.id === 'preset-yootun-weixin-video') as
+  | { name?: string; config?: { id?: string; order?: number; name?: string; description?: string; plugins?: PluginRow[] } }
+  | undefined
+const plugin = insert.find(entry => entry.id === 'yootun-im-weixin-video') as PluginRow | undefined
 
 /**
  * Extract one ```text fence that follows an implementation-single appendix heading.
@@ -75,7 +60,7 @@ function appendixFence(heading: string): string {
   return document.slice(contentStart, closing).replace(/^\r?\n/u, '')
 }
 
-test('专用 preset 行先于微信视频插件行插入', () => {
+test('专用 preset 行先于根级 policy 行插入', () => {
   assert.ok(preset !== undefined, 'preset 行必须在 insert 块')
   assert.equal(preset.name, '@deepseek-ai/dsh-agent-preset')
   assert.ok(plugin !== undefined, '插件行必须在 insert 块')
@@ -83,25 +68,55 @@ test('专用 preset 行先于微信视频插件行插入', () => {
   const presetIndex = insert.findIndex(entry => entry.id === 'preset-yootun-weixin-video')
   const pluginIndex = insert.findIndex(entry => entry.id === 'yootun-im-weixin-video')
   assert.ok(presetIndex < pluginIndex)
-  assert.deepEqual(plugin.inject, ['im', 'tools', 'yootunWorkbench', 'fs', 'workingDirectory'])
+  assert.equal(plugin.inject, undefined)
 })
 
-test('preset id 与插件 approval.preset 一致且 persona 逐字取自附录 D', () => {
+test('根级行只挂 policy 且审批目标指向专用 preset', () => {
+  const config = plugin?.config
+  assert.ok(config !== undefined)
+  assert.equal(config.role, 'policy')
+  assert.deepEqual(config.approval, {
+    preset: 'yootun-weixin-video',
+    toolName: 'mcp__yootun-agent__yootun_video_task_create',
+  })
+  assert.equal('versions' in config, false, '提示词配置不得在根级行重复一份')
+  assert.equal('staging' in config, false)
+  assert.equal('wait' in config, false)
+  assert.equal('send' in config, false)
+})
+
+test('preset 行挂 persona 与 tools 且 tools 配置完整', () => {
   assert.equal(preset?.config?.id, 'yootun-weixin-video')
   assert.equal(preset?.config?.order, 10)
-  assert.equal(plugin?.config?.approval?.preset, preset?.config?.id)
-  assert.equal(plugin?.config?.approval?.toolName, 'mcp__yootun-agent__yootun_video_task_create')
+  assert.equal(plugin?.config && typeof plugin.config === 'object' && 'approval' in plugin.config
+    ? (plugin.config.approval as { preset?: string }).preset
+    : undefined, preset?.config?.id)
   const persona = preset?.config?.plugins?.find(entry => entry.id === 'persona')
+  const tools = preset?.config?.plugins?.find(entry => entry.id === 'yootun-im-weixin-video-tools')
   assert.ok(persona !== undefined)
+  assert.ok(tools !== undefined)
+  assert.equal(tools.name, '@yootun/dsh-im-weixin-video')
+  assert.equal(tools.config?.role, 'tools')
   assert.equal(persona.config?.complete, true)
   assert.equal(persona.config?.includeRuntimeContext, false)
   assert.equal(persona.config?.prefix?.replace(/\n$/u, ''), appendixFence('## 附录 D：persona 全文'))
+  assert.equal(tools.config?.defaultVersion, 'car-ad')
+  assert.deepEqual(tools.config?.staging, { ttlMs: 7200000, maxBytes: 10485760 })
+  assert.deepEqual(tools.config?.wait, { pollIntervalSeconds: 10, maxPolls: 36 })
+  assert.deepEqual(tools.config?.send, { maxBytes: 10485760, timeoutMs: 120000 })
 })
 
 test('提示词逐字取自附录 C 且步骤与默认参数符合实施单', () => {
-  const version = plugin?.config?.versions?.find(entry => entry.id === plugin?.config?.defaultVersion)
+  const tools = preset?.config?.plugins?.find(entry => entry.id === 'yootun-im-weixin-video-tools')
+  const versions = tools?.config?.versions as Array<{
+    id?: string
+    name?: string
+    steps?: Array<{ key?: string; label?: string; hint?: string }>
+    promptTemplate?: string
+    defaults?: Record<string, unknown>
+  }> | undefined
+  const version = versions?.find(entry => entry.id === tools?.config?.defaultVersion)
   assert.ok(version !== undefined)
-  assert.equal(plugin?.config?.defaultVersion, 'car-ad')
   assert.equal(version.promptTemplate?.replace(/\n$/u, ''), appendixFence('## 附录 C：提示词模板原文'))
   assert.deepEqual(version.steps?.map(step => step.key), ['scene', 'front', 'side', 'cabin', 'rear'])
   assert.deepEqual(version.defaults, {
@@ -111,9 +126,6 @@ test('提示词逐字取自附录 C 且步骤与默认参数符合实施单', ()
     generateAudio: true,
     watermark: false,
   })
-  assert.deepEqual(plugin?.config?.staging, { ttlMs: 7200000, maxBytes: 10485760 })
-  assert.deepEqual(plugin?.config?.wait, { pollIntervalSeconds: 10, maxPolls: 36 })
-  assert.deepEqual(plugin?.config?.send, { maxBytes: 10485760, timeoutMs: 120000 })
 })
 
 test('插件包可解析、导出面完整且 bundle 依赖声明该包', () => {

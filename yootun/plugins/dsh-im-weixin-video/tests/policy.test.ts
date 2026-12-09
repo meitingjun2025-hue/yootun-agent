@@ -6,10 +6,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { mergeRestriction, PRESET_TOOL_ALLOWLIST, yootunImPresetPolicy } from '../src/policy.ts'
-import { validConfig } from './support/config.ts'
+import { validPolicyConfig } from './support/config.ts'
 
 test('the dedicated preset policy allows only workflow and media task tools', () => {
-  const policy = yootunImPresetPolicy(validConfig().approval)
+  const policy = yootunImPresetPolicy(validPolicyConfig())
   assert.deepEqual(policy.restrictFor('yootun-weixin-video'), { allow: PRESET_TOOL_ALLOWLIST })
   assert.equal(policy.approvalFor('yootun-weixin-video'), 'ask')
   assert.equal(policy.deliveryFor?.('yootun-weixin-video'), 'followup')

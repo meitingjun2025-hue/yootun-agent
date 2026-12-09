@@ -8,11 +8,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
 import type { ImApi, ImChatKey, ImMediaFileItem, ImSessionRecord } from '@deepseek-ai/dsh-im'
-import type { Config } from './config.ts'
+import type { ToolsConfig } from './config.ts'
 import { MediaWorkflowError, messageOf, type MediaWorkflowErrorCode } from './errors.ts'
 import type { ResolvedWorkflow } from './workflow.ts'
 import { resolveWorkflow } from './workflow.ts'
-import { stageMedia, type StagingLimits } from './stage.ts'
+import { stageMedia, StagingIndex, type StagingLimits } from './stage.ts'
 import { uploadStaged } from './upload.ts'
 import type { TosPutOptions, TosWorkbenchFace } from './tos-shared.ts'
 import { sendVideoFromUrl, type SendVideoLimits } from './send-video.ts'
@@ -131,6 +131,45 @@ export interface MediaToolHost {
   readonly wait: WaitLimits
   /** 已解析视频发送配置。 */
   readonly send: SendVideoLimits
+}
+
+/** 已由插件装配的暂存宿主参数。 */
+export interface MediaToolStagingHost {
+  /** 绝对暂存根目录。 */
+  readonly root: string
+  /** 工具共享的幂等索引。 */
+  readonly index: StagingIndex
+  /** 收敛后的告警日志。 */
+  readonly logger: { warn(message: string): void }
+}
+
+/**
+ * 从 preset scope 的宿主服务与 tools 配置构造工具运行面。
+ * @param scope - 已注入 IM、Workbench、文件系统与托管工作区服务的 preset scope。
+ * @param config - 已校验的 tools 配置。
+ * @param staging - 已解析的暂存根目录、幂等索引与告警日志。
+ * @returns `registerWorkflowTools` 所需的工具宿主面。
+ */
+export function mediaToolHostOf(
+  scope: Context,
+  config: ToolsConfig,
+  staging: MediaToolStagingHost,
+): MediaToolHost {
+  return {
+    im: scope.im,
+    workbench: scope.yootunWorkbench,
+    fs: scope.fs,
+    workspaceDirectory: (agent, signal) => scope.workingDirectory.ensure(agent, signal),
+    staging: {
+      dir: staging.root,
+      maxBytes: config.staging.maxBytes,
+      ttlMs: config.staging.ttlMs,
+      index: staging.index,
+      logger: staging.logger,
+    },
+    wait: config.wait,
+    send: config.send,
+  }
 }
 
 /** 工具执行里暂存所需的执行标识子集；完整 ToolRunContext 结构兼容。 */
@@ -592,7 +631,7 @@ export async function runSendVideo(
  * @param config - 已校验的工作流配置。
  * @returns 成功投影或稳定错误。
  */
-export async function runWorkflowSpec(config: Config, args: object = {}): Promise<WorkflowSpecSuccess | ReadOnlyToolError> {
+export async function runWorkflowSpec(config: ToolsConfig, args: object = {}): Promise<WorkflowSpecSuccess | ReadOnlyToolError> {
   try {
     if (!isEmptyInput(args)) throw new MediaWorkflowError('workflow_invalid', 'workflow tool received input')
     const workflow: ResolvedWorkflow = resolveWorkflow(config)
@@ -607,7 +646,7 @@ export async function runWorkflowSpec(config: Config, args: object = {}): Promis
  * @param config - 已校验的工作流配置。
  * @returns 提示词原文或稳定错误。
  */
-export async function runWorkflowPrompt(config: Config, args: object = {}): Promise<WorkflowPromptSuccess | ReadOnlyToolError> {
+export async function runWorkflowPrompt(config: ToolsConfig, args: object = {}): Promise<WorkflowPromptSuccess | ReadOnlyToolError> {
   try {
     if (!isEmptyInput(args)) throw new MediaWorkflowError('workflow_invalid', 'workflow tool received input')
     const workflow = resolveWorkflow(config)
@@ -622,7 +661,7 @@ export async function runWorkflowPrompt(config: Config, args: object = {}): Prom
  * @param config - 已校验的工作流配置。
  * @returns registry-ready 工具定义。
  */
-export function workflowTools(config: Config, host?: MediaToolHost): ToolDefinition[] {
+export function workflowTools(config: ToolsConfig, host?: MediaToolHost): ToolDefinition[] {
   const render = (_args: object, value: unknown): [{ type: 'text'; text: string }] => {
     return [{ type: 'text', text: JSON.stringify(value) }]
   }
@@ -692,6 +731,6 @@ export function workflowTools(config: Config, host?: MediaToolHost): ToolDefinit
  * @param config - 已校验的工作流配置。
  * @returns nothing；注册效果随 scope 卸载。
  */
-export function registerWorkflowTools(ctx: Context, config: Config, host: MediaToolHost): void {
+export function registerWorkflowTools(ctx: Context, config: ToolsConfig, host: MediaToolHost): void {
   for (const tool of workflowTools(config, host)) ctx.tools.register(tool)
 }

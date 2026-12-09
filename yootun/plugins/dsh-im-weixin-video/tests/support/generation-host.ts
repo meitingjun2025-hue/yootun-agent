@@ -1,11 +1,12 @@
 /**
- * Agent-loop generation fixture：scripted LLM、结构化 IM/Workbench/下载假件、
- * 工具响应投影与挂载辅助。仅测试使用。
+ * Agent-loop generation fixture：真实 preset scope、scripted LLM、结构化 IM 与
+ * Workbench 服务替身、真实文件系统及网络替身。仅测试使用。
  * @module
  */
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -14,26 +15,31 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { ImChatKey, ImMediaFileItem, ImSendResult } from '@deepseek-ai/dsh-im'
 import { LlmAdapter, createUserMessage, type GenerateOptions, type StreamChunk, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { PreToolDecision, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
-import { FsTargetKey, FsVersion } from '@deepseek-ai/dsh-fs'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import {
-  mountAgentLoopTestDependencies,
-  mountAgentLoopTestHarness,
-} from '@deepseek-ai/dsh-agent-loop-testkit'
+import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import AgentPresetRegistry, { type PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
+import Loader from '@deepseek-ai/cordis-plugin-loader'
 import ApprovalService, { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
-import { registerAutoApproval } from '../../src/approval.ts'
-import { registerWorkflowTools, type MediaToolHost } from '../../src/tools.ts'
-import type { TosPutOptions } from '../../src/tos-shared.ts'
-import type { Config } from '../../src/config.ts'
+import { apply as applyWeixinVideoPlugin } from '../../src/index.ts'
+import { PRESET_TOOL_ALLOWLIST } from '../../src/policy.ts'
+import type { ToolsConfig } from '../../src/config.ts'
+import { validPolicyConfig } from './config.ts'
 
 /** 结构化假件使用的聊天键。 */
 export const chat = brandString<ImChatKey>('bot:chat|c')
+/** 专用 preset 的部署 id。 */
+export const presetId = 'yootun-weixin-video'
+/** 反向探测用的普通 preset id。 */
+export const probePresetId = 'probe-standard'
 /** 假视频创建工具的 MCP 公共名。 */
 export const createToolName = 'mcp__yootun-agent__yootun_video_task_create'
 /** 假视频查询工具的 MCP 公共名。 */
 export const getToolName = 'mcp__yootun-agent__yootun_media_task_get'
 /** 假产物公网 URL。 */
 export const publicUrl = 'https://videos.example.test/final.mp4'
+/** 假 TOS 预签名 PUT URL。 */
+const tosUrl = 'https://tos.example.test/presigned-put?signature=secret'
 
 /** Scripted LLM adapter that records every generated request. */
 export class ScriptedAdapter extends LlmAdapter {
@@ -86,7 +92,7 @@ export interface McpCall {
   args: unknown
 }
 
-/** Structural fake runtime host shared by generation-flow tests. */
+/** Structural service fakes shared by generation-flow tests. */
 export class GenerationHost {
   /** Successful stage outputs in completion order. */
   readonly stagedIds: string[] = []
@@ -123,71 +129,137 @@ export class GenerationHost {
   }
 
   /**
-   * Build the structural host passed to workflow tools.
-   * @returns fake host.
+   * Build the IM service fake consumed through `ctx.im`.
+   * @returns structured IM facade.
    */
-  host(): MediaToolHost {
+  imService(): unknown {
     const host = this
-    const upload: TosPutOptions = {
-      retryDelayMs: 0,
-      fetch: async (_url, init) => {
-        const body = init?.body
-        assert.ok(body instanceof Blob)
-        host.putSizes.push(body.size)
-        return new Response(null, { status: 201 })
-      },
-    }
     return {
-      im: {
-        send: async (_chat, content, options) => {
-          host.sent.push({ content, options })
-          return { status: 'confirmed' } satisfies ImSendResult
-        },
-        sessions: {
-          of: () => ({
-            sessionId: brandString<SessionId>('session-1'),
-            key: 'conversation:chat',
-            owner: 'test',
-            composition: { agentPreset: 'yootun-weixin-video', provider: 'mock', model: 'mock', cwd: '/workspace' },
-            bindings: [{ chat, writable: true, home: true }],
-            generation: 1,
-            createdAt: 1,
-            lastActiveAt: 1,
-          }),
-        },
-        media: { readFile: async () => host.media },
+      send: async (_chat: unknown, content: unknown, options: unknown): Promise<ImSendResult> => {
+        host.sent.push({ content, options })
+        return { status: 'confirmed' }
       },
-      workbench: {
-        callTool: async (_caller, _domain, _name, args) => {
-          host.authorizeArgs.push(args)
-          return {
-            structuredContent: {
-              method: 'PUT',
-              url: 'https://tos.example.test/presigned-put?signature=secret',
-              headers: { 'content-type': 'image/png' },
-              publicUrl,
-              expiresAt: new Date(Date.now() + 60_000).toISOString(),
-              maxBytes: 1024 * 1024,
-            },
-            content: [],
-          }
-        },
+      sessions: {
+        of: () => ({
+          sessionId: brandString<SessionId>('session-1'),
+          key: 'conversation:chat',
+          owner: 'test',
+          composition: { agentPreset: presetId, provider: 'mock', model: 'mock', cwd: '/workspace' },
+          bindings: [{ chat, writable: true, home: true }],
+          generation: 1,
+          createdAt: 1,
+          lastActiveAt: 1,
+        }),
       },
-      upload,
-      fs: {
-        resolve: async path => ({ targetKey: FsTargetKey(path), displayPath: `/workspace/${path}` }),
-        writeBytes: async (_target, data) => {
-          if (data.byteLength > 25 * 1024 * 1024) throw new Error('adapter upload cap exceeded')
-          return { operation: 'create', version: FsVersion('v1') }
-        },
-        fileUrl: target => `file://workspace${target.displayPath}`,
-      },
-      workspaceDirectory: async () => '/workspace',
-      staging: { dir: host.stagingDir, maxBytes: 10 * 1024 * 1024, ttlMs: 1000 },
-      wait: { minSeconds: 1, maxSeconds: 30 },
-      send: { maxBytes: 10 * 1024 * 1024, timeoutMs: 1000, fetch: async (): Promise<Response> => new Response(new Uint8Array(8), { headers: { 'content-type': 'video/mp4' } }) },
+      media: { readFile: async () => host.media },
     }
   }
+
+  /**
+   * Build the Workbench service fake consumed through `ctx.yootunWorkbench`.
+   * @returns structured TOS authorize facade.
+   */
+  workbenchService(): unknown {
+    const host = this
+    return {
+      callTool: async (_caller: unknown, _domain: unknown, _name: unknown, args: unknown) => {
+        host.authorizeArgs.push(args)
+        return {
+          structuredContent: {
+            method: 'PUT',
+            url: tosUrl,
+            headers: { 'content-type': 'image/png' },
+            publicUrl,
+            expiresAt: new Date(Date.now() + 60_000).toISOString(),
+            maxBytes: 1024 * 1024,
+          },
+          content: [],
+        }
+      },
+    }
+  }
+}
+
+/**
+ * Install a global fetch double for TOS PUT and generated-video download.
+ * @param host - recorded fake dependencies.
+ * @returns restore function.
+ */
+function installFetchDouble(host: GenerationHost): () => void {
+  const original = globalThis.fetch
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    if (url === tosUrl) {
+      const body = init?.body
+      assert.ok(body instanceof Blob)
+      host.putSizes.push(body.size)
+      return new Response(null, { status: 201 })
+    }
+    if (url === publicUrl) return new Response(new Uint8Array(8), { headers: { 'content-type': 'video/mp4' } })
+    throw new Error(`unexpected fetch: ${url}`)
+  }) as typeof fetch
+  return () => {
+    globalThis.fetch = original
+  }
+}
+
+/**
+ * Resolve the source-side preset tools entry URL.
+ * @returns absolute file URL accepted directly by the Cordis loader.
+ */
+function presetToolsEntryUrl(): string {
+  const here = dirname(fileURLToPath(import.meta.url))
+  return pathToFileURL(resolve(here, 'preset-tools-entry.ts')).href
+}
+
+/**
+ * Mount the real preset registry and register the special tools preset plus an
+ * empty standard probe preset.
+ * @param ctx - test-owned root context.
+ * @param config - tools-role plugin configuration.
+ * @returns preset disposer to await during cleanup.
+ */
+async function mountPresets(ctx: Context, config: ToolsConfig): Promise<() => Promise<void>> {
+  const pluginDir = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+  await ctx.plugin(Loader, { baseUrl: pathToFileURL(pluginDir).href })
+  await ctx.plugin(AgentPresetRegistry, { default: probePresetId })
+  const toolsEntry: PresetDefinition['plugins'][number] = {
+    id: 'yootun-im-weixin-video-tools',
+    name: presetToolsEntryUrl(),
+    config: structuredClone(config),
+  }
+  const disposer = await ctx.agentPresets.register({
+    id: presetId,
+    name: '微信多图生视频机器人',
+    plugins: [toolsEntry],
+  })
+  const probeDisposer = await ctx.agentPresets.register({ id: probePresetId, plugins: [] })
+  return async () => {
+    await probeDisposer()
+    await disposer()
+  }
+}
+
+/**
+ * Mount an agent with the same setup sequence as IM hosting.
+ * @param ctx - mounted root context.
+ * @param agentPreset - preset to mount in the agent scope.
+ * @param id - stable agent/session identity.
+ * @param workspace - fresh workspace directory.
+ * @returns the production agent.
+ */
+async function openAgent(ctx: Context, agentPreset: string, id: string, workspace: string): Promise<Agent> {
+  const presets = ctx.agentPresets
+  const handle = await ctx.agents.create({
+    sessionId: brandString<SessionId>(id),
+    agentOptions: { provider: 'mock', model: 'mock' },
+    setup: async (agentCtx) => {
+      await presets.mount(agentCtx, agentPreset)
+      if (agentPreset === presetId) agentCtx.tools.restrict({ allow: [...PRESET_TOOL_ALLOWLIST] })
+    },
+    meta: { cwd: workspace, agentPreset },
+  })
+  return handle.agent
 }
 
 /**
@@ -227,7 +299,7 @@ export function toolCalls(calls: Array<{ id: string; name: string; args: unknown
         { type: 'block-end', index, block: { type: 'tool-call', id: brandedId, name, arguments: argumentsJson } },
       ]
     }),
-    { type: 'usage', usage: { inputTokens: 10, outputTokens: 5 } },
+    { type: 'usage', usage: { inputTokens: 10, outputTokens: 10 } },
     { type: 'finish', reason: { kind: 'tool-calls' } },
   ]
 }
@@ -325,21 +397,26 @@ export interface GenerationHarness {
   adapter: ScriptedAdapter
   /** Workflow tool names after setup, excluding pre-staging. */
   workflowOrder: string[]
+  /** Dispose context, registered presets and network/workspace fixtures. */
+  cleanup: () => Promise<void>
 }
 
 /**
- * Mount real agent-loop dependencies, tools and approval, then create one
- *专用-preset production agent.
- * @param config - workflow plugin configuration.
+ * Mount real loader, preset registry, policy, tool services and approval, then
+ * create one special-preset production agent.
+ * @param config - tools-role plugin configuration.
  * @param host - structural fake dependencies.
  * @param id - stable agent/session identity.
  * @returns the mounted harness.
  */
-export async function mountGenerationHarness(config: Config, host: GenerationHost, id = 'generation'): Promise<GenerationHarness> {
+export async function mountGenerationHarness(config: ToolsConfig, host: GenerationHost, id = 'generation'): Promise<GenerationHarness> {
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
   await ctx.plugin(ApprovalService)
-  registerWorkflowTools(ctx, config, host.host())
+  ctx.provide('im', host.imService())
+  ctx.provide('yootunWorkbench', host.workbenchService())
+  const restoreFetch = installFetchDouble(host)
+  applyWeixinVideoPlugin(ctx, { role: 'policy', approval: validPolicyConfig() })
   const mcpTools = [
     defineTool({
       name: createToolName,
@@ -363,19 +440,71 @@ export async function mountGenerationHarness(config: Config, host: GenerationHos
     }),
   ]
   for (const tool of mcpTools) ctx.tools.register(tool)
-  ctx.provide('agentPresets', { presetForSession: () => 'yootun-weixin-video' })
-  registerAutoApproval(ctx, config.approval)
   const adapter = new ScriptedAdapter([])
   ctx.llm.registerAdapter(['mock'], adapter)
-  const harness = await mountAgentLoopTestHarness(ctx)
-  const agent = await harness.create(brandString<SessionId>(id), { provider: 'mock', model: 'mock' })
+  const workspace = await mkdtemp(join(tmpdir(), 'workflow-workspace-'))
+  const disposePresets = await mountPresets(ctx, config)
+  await ctx.plugin(AgentLoop, { agents: [] })
+  const agent = await openAgent(ctx, presetId, id, workspace)
   setApprovalPolicy(agent.session, 'ask')
   ctx.on('tools/pre-execute', async (exec, next) => {
     if (exec.name === createToolName) return { kind: 'ask', reason: 'video generation requires approval' } satisfies PreToolDecision
     return next()
   })
   const workflowOrder = recordWorkflowResults(ctx, host)
-  return { ctx, agent, adapter, workflowOrder }
+  return {
+    ctx,
+    agent,
+    adapter,
+    workflowOrder,
+    cleanup: async () => {
+      await ctx.fiber.dispose()
+      await disposePresets()
+      restoreFetch()
+      await rm(workspace, { recursive: true, force: true })
+    },
+  }
+}
+
+/**
+ * Mount the same production composition with an empty standard probe preset.
+ * @param config - tools-role plugin configuration.
+ * @param host - structural fake dependencies.
+ * @param id - stable agent/session identity.
+ * @returns harness whose model requests expose root-only tools.
+ */
+export async function mountProbeHarness(config: ToolsConfig, host: GenerationHost, id = 'probe-standard-agent'): Promise<GenerationHarness> {
+  const ctx = new Context()
+  await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
+  await ctx.plugin(ApprovalService)
+  ctx.provide('im', host.imService())
+  ctx.provide('yootunWorkbench', host.workbenchService())
+  const restoreFetch = installFetchDouble(host)
+  applyWeixinVideoPlugin(ctx, { role: 'policy', approval: validPolicyConfig() })
+  for (const toolName of [createToolName, getToolName]) {
+    ctx.tools.register(defineTool({
+      name: toolName,
+      description: 'Root-only fake MCP tool.',
+      parameters: {},
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      execute: async args => {
+        host.mcpCalls.push({ name: toolName, args })
+        return 'ok'
+      },
+    }))
+  }
+  const adapter = new ScriptedAdapter([])
+  ctx.llm.registerAdapter(['mock'], adapter)
+  const workspace = await mkdtemp(join(tmpdir(), 'workflow-probe-'))
+  const disposePresets = await mountPresets(ctx, config)
+  await ctx.plugin(AgentLoop, { agents: [] })
+  const agent = await openAgent(ctx, probePresetId, id, workspace)
+  return { ctx, agent, adapter, workflowOrder: [], cleanup: async () => {
+    await ctx.fiber.dispose()
+    await disposePresets()
+    restoreFetch()
+    await rm(workspace, { recursive: true, force: true })
+  } }
 }
 
 /**
@@ -392,11 +521,11 @@ export async function runUserTurn(harness: GenerationHarness, text: string): Pro
 
 /**
  * Create and clean one generation-flow harness.
- * @param config - workflow plugin configuration.
+ * @param config - tools-role plugin configuration.
  * @param id - stable agent/session identity.
  * @returns host, harness and cleanup.
  */
-export async function createGenerationFixture(config: Config, id = 'generation'): Promise<{
+export async function createGenerationFixture(config: ToolsConfig, id = 'generation'): Promise<{
   host: GenerationHost
   harness: GenerationHarness
   cleanup: () => Promise<void>
@@ -408,7 +537,7 @@ export async function createGenerationFixture(config: Config, id = 'generation')
     host,
     harness,
     cleanup: async () => {
-      await harness.ctx.fiber.dispose()
+      await harness.cleanup()
       await rm(root, { recursive: true, force: true })
     },
   }

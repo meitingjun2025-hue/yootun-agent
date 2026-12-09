@@ -30,6 +30,7 @@ function invalidDefaults(mutate: (defaults: { duration: number; resolution: stri
 test('config schema parses the car-ad workflow and fills deployment defaults', () => {
   const version = carAdVersion()
   const config = parseConfig({
+    role: 'tools',
     versions: [version as VersionInput],
     defaultVersion: version.id,
   })
@@ -37,9 +38,27 @@ test('config schema parses the car-ad workflow and fills deployment defaults', (
   assert.deepEqual(config, validConfig())
 })
 
+test('config schema parses policy role and does not require workflow fields', () => {
+  assert.throws(() => parseConfig({ role: 'policy' }), /approval/u)
+  const policy = parseConfig({ role: 'policy', approval: {} })
+  assertConfig(policy)
+  assert.equal(policy.role, 'policy')
+  assert.equal(policy.approval.preset, 'yootun-weixin-video')
+  assert.equal(policy.approval.toolName, 'mcp__yootun-agent__yootun_video_task_create')
+})
+
+test('config schema rejects missing role-specific required fields', () => {
+  assert.throws(() => parseConfig({ role: 'policy', approval: { preset: '', toolName: '' } }), /approval|preset|toolName/u)
+  assert.throws(() => parseConfig({ role: 'tools', defaultVersion: 'car-ad' }), /versions/u)
+})
+
+test('config schema rejects an unknown plugin role', () => {
+  assert.throws(() => parseConfig({ role: 'global' }), /role|policy|tools/u)
+})
+
 test('config schema rejects invalid steps and resolution before plugin load', () => {
   const source = carAdVersion()
-  const emptySteps = parseConfig({ versions: [{ ...source, steps: [] } as VersionInput], defaultVersion: source.id })
+  const emptySteps = parseConfig({ role: 'tools', versions: [{ ...source, steps: [] } as VersionInput], defaultVersion: source.id })
   assert.throws(() => assertConfig(emptySteps), /versions\[0\].steps/u)
   assert.throws(() => parseConfig(invalidDefaults(defaults => { defaults.resolution = '1080p' })), /resolution/u)
 })
@@ -63,6 +82,7 @@ test('assertConfig rejects duplicate version ids', () => {
 test('assertConfig rejects a blank prompt template', () => {
   const version = carAdVersion()
   const config = parseConfig({
+    role: 'tools',
     versions: [{ ...version, promptTemplate: ' \n\t ' } as VersionInput],
     defaultVersion: version.id,
   })
