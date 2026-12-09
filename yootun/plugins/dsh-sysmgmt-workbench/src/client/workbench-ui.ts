@@ -1,6 +1,6 @@
 /**
- * 页面纯函数状态机：三 tab（员工 / 角色 / 机器人绑定）、员工 / 角色列表、筛选、
- * client 分页、三个弹窗与一次性通知。机器人绑定页只读：列表与筛选，无弹窗。
+ * 页面纯函数状态机：四 tab、列表筛选、client 分页、员工 / 角色 / 删除 / 媒体
+ * 详情 / 配额调整弹窗与一次性通知。
  * 列表行内显示的 Key 全文不进入本状态（只存活在 KeyCell）；
  * 编辑弹窗的表单与 full 持有正在编辑的 Key，弹窗关闭即丢弃。弹窗打开态只
  * 属于当前 tab，切 tab 关闭可避免保存成功后的
@@ -103,6 +103,26 @@ export interface DeleteRoleDialogState {
   error: FlowFailure | null
 }
 
+/** 配额调整方向（分段控件值）。 */
+export type QuotaAdjustmentMode = 'increase' | 'decrease'
+
+/** 配额调整表单：amount 保留输入草稿，提交前归一为正整数。 */
+export interface QuotaAdjustmentForm {
+  mode: QuotaAdjustmentMode
+  amount: string
+}
+
+/** 空配额表单：默认增加 1 次，避免提交空数量。 */
+export const emptyQuotaForm: QuotaAdjustmentForm = { mode: 'increase', amount: '1' }
+
+/** 配额调整弹窗状态：row 打开时固化；成功后由外层刷新绑定与媒体任务列表。 */
+export interface QuotaDialogState {
+  row: BotBindingRow
+  form: QuotaAdjustmentForm
+  saving: boolean
+  error: FlowFailure | null
+}
+
 /** 媒体详情弹窗状态：行 id 打开时已固化，详情请求不再做空 id 判断。 */
 export interface MediaDetailDialogState {
   row: MediaTaskRow & { id: string }
@@ -114,7 +134,7 @@ export interface MediaDetailDialogState {
 }
 
 /** 一次性通知状态（Toast 淡出后按 seq 清空）。 */
-export type NoticeKind = 'employee.saved' | 'role.saved' | 'role.deleted'
+export type NoticeKind = 'employee.saved' | 'role.saved' | 'role.deleted' | 'quota.saved'
 
 export interface NoticeState {
   kind: NoticeKind
@@ -155,6 +175,7 @@ export interface WorkbenchUiState {
   employeeDialog: EmployeeDialogState | null
   roleDialog: RoleDialogState | null
   deleteDialog: DeleteRoleDialogState | null
+  quotaDialog: QuotaDialogState | null
   notice: NoticeState | null
 }
 
@@ -192,6 +213,7 @@ export function initialWorkbenchUi(): WorkbenchUiState {
     employeeDialog: null,
     roleDialog: null,
     deleteDialog: null,
+    quotaDialog: null,
     notice: null,
   }
 }
@@ -281,6 +303,12 @@ export type WorkbenchUiAction =
   | { type: 'deleteDialog.deleted'; roleId: string }
   | { type: 'deleteDialog.failed'; failure: FlowFailure }
   | { type: 'deleteDialog.close' }
+  | { type: 'quotaDialog.open'; row: BotBindingRow }
+  | { type: 'quotaDialog.field'; patch: Partial<QuotaAdjustmentForm> }
+  | { type: 'quotaDialog.saving' }
+  | { type: 'quotaDialog.saved' }
+  | { type: 'quotaDialog.failed'; failure: FlowFailure }
+  | { type: 'quotaDialog.close' }
   | { type: 'notice.clear'; seq: number }
 
 /**
@@ -301,6 +329,7 @@ export function workbenchReducer(state: WorkbenchUiState, action: WorkbenchUiAct
         employeeDialog: null,
         roleDialog: null,
         deleteDialog: null,
+        quotaDialog: null,
         mediaDetail: null,
       }
     }
@@ -492,6 +521,25 @@ export function workbenchReducer(state: WorkbenchUiState, action: WorkbenchUiAct
       return state.deleteDialog === null ? state : { ...state, deleteDialog: { ...state.deleteDialog, saving: false, error: action.failure } }
     case 'deleteDialog.close':
       return { ...state, deleteDialog: null }
+    case 'quotaDialog.open':
+      return { ...state, quotaDialog: { row: action.row, form: { ...emptyQuotaForm }, saving: false, error: null } }
+    case 'quotaDialog.field':
+      return state.quotaDialog === null ? state : {
+        ...state,
+        quotaDialog: { ...state.quotaDialog, form: { ...state.quotaDialog.form, ...action.patch } },
+      }
+    case 'quotaDialog.saving':
+      return state.quotaDialog === null ? state : { ...state, quotaDialog: { ...state.quotaDialog, saving: true, error: null } }
+    case 'quotaDialog.saved':
+      return state.quotaDialog === null ? state : {
+        ...state,
+        quotaDialog: null,
+        notice: { kind: 'quota.saved', tone: 'success', seq: (state.notice?.seq ?? 0) + 1 },
+      }
+    case 'quotaDialog.failed':
+      return state.quotaDialog === null ? state : { ...state, quotaDialog: { ...state.quotaDialog, saving: false, error: action.failure } }
+    case 'quotaDialog.close':
+      return { ...state, quotaDialog: null }
     case 'notice.clear':
       return state.notice?.seq === action.seq ? { ...state, notice: null } : state
     default:

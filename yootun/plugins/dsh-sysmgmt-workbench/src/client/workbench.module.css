@@ -117,6 +117,70 @@
   white-space: nowrap;
 }
 
+/* 员工归属列：账号 mono 主行、姓名 12px 次行，固定窄列优先横滚。 */
+.ownerCell {
+  min-width: 132px;
+  max-width: 150px;
+}
+
+.ownerAccount {
+  display: block;
+  font-family: var(--ds-font-family-code);
+  font-size: 12px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.ownerDisplayName {
+  display: block;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* 视频配额列组：三值右对齐 tabular；640–879px 压缩为竖排。 */
+.quotaCol {
+  min-width: 162px;
+  max-width: 180px;
+  text-align: right;
+}
+
+.quotaCell {
+  display: inline-grid;
+  grid-template-columns: repeat(3, auto);
+  align-items: end;
+  gap: 3px 10px;
+  white-space: nowrap;
+}
+
+.quotaValue {
+  display: grid;
+  justify-items: end;
+  gap: 1px;
+}
+
+.quotaLabel {
+  font-size: 11px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.quotaNumber {
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-primary);
+}
+
+.quotaBalanceError {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+/* 接入点只在 ≥1120px 出现；880–1119px 保留归属与配额。 */
+.endpointCol {
+  min-width: 180px;
+}
+
+/* 媒体模型列在 880–1119px 让位给创建人与机器人 ID；640 以下表格横滚保留。 */
+.mediaModelCol {
+  min-width: 120px;
+}
+
 /* 行内动作列（编辑 / 删除）右对齐窄列。 */
 .rowActionCol {
   text-align: right;
@@ -237,6 +301,30 @@
   width: 100%;
 }
 
+/* 官方 Modal 520px 档：承载三项当前额度、分段控件、输入与三项预览。 */
+.quotaDialog.quotaDialog {
+  width: min(520px, 100%);
+}
+
+.quotaSummary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--dsw-radius-r8, 8px);
+  background: var(--dsw-alias-bg-module-platform);
+}
+
+.quotaSummaryItem {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.quotaSummaryItem .quotaNumber {
+  font-size: 15px;
+}
+
 .hintBlock {
   display: grid;
   gap: 6px;
@@ -312,11 +400,25 @@
   .mediaKpiGrid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+
+  .endpointCol {
+    display: none;
+  }
+
+  .mediaModelCol {
+    display: none;
+  }
 }
 
 @container yootun-kit-page (max-width: 879px) {
   .mediaKpiGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container yootun-kit-page (max-width: 879px) {
+  .quotaCell {
+    grid-template-columns: 1fr;
   }
 }
 
@@ -441,6 +543,10 @@
   }
 
   .detailGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .quotaSummary {
     grid-template-columns: 1fr;
   }
 }

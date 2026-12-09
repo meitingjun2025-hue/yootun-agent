@@ -68,7 +68,7 @@ function applyPolicy(ctx: Context, config: Extract<Config, { role: 'policy' }>):
 }
 
 /**
- * 装配专用 preset 内 tools 角色：动态注入宿主服务，注册六个工具并管理暂存生命周期。
+ * 装配专用 preset 内 tools 角色：动态注入宿主服务，注册工作流与包装工具并管理暂存生命周期。
  * @param ctx - preset scope context.
  * @param config - 已校验 tools 配置。
  */

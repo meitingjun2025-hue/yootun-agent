@@ -191,6 +191,28 @@ describe('WorkbenchPage', () => {
     expect(screen.queryByRole('dialog', { name: en['dialog.employee.create'] })).toBeNull()
   })
 
+  it('refreshes bindings and media lists and shows a toast after quota adjustment', async () => {
+    render(<WorkbenchPage {...props()} />)
+    await screen.findByText(en['employees.title'])
+    fireEvent.click(screen.getByRole('tab', { name: en['tab.bots'] }))
+    const weixinRow = (await screen.findByText('Weixin Assistant')).closest('tr') as HTMLElement
+    fireEvent.click(within(weixinRow).getByRole('button', { name: en['bots.quota.adjust'] }))
+    hostAction.mockResolvedValueOnce({
+      bindingId: 'binding-weixin-2',
+      videoQuota: { total: 1, used: 0, balance: 1 },
+      idempotentReplay: false,
+    })
+    const before = hostAction.mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: en['bots.quota.confirm'] }))
+    await vi.waitFor(() => expect(hostAction.mock.calls.length).toBeGreaterThan(before + 4))
+    expect(await screen.findByText(en['bots.quota.success'])).not.toBeNull()
+    const refreshedActions = hostAction.mock.calls.slice(before).map(([action]) => action)
+    expect(refreshedActions).toContain('binding.quota.grant')
+    expect(refreshedActions).toContain('binding.list')
+    expect(refreshedActions).toContain('media.list')
+    expect(refreshedActions).toContain('media.summary')
+  })
+
   it('uses Chinese copy through the same public page API', async () => {
     const chineseT = (key: SysmgmtLocaleKey): string => zh[key]
     render(<WorkbenchPage {...props()} t={chineseT} />)

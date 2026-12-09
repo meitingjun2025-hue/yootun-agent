@@ -1,5 +1,5 @@
 /**
- * Host 基础测试：12 action allowlist、字段与 stringList 校验、工具映射对账、
+ * Host 基础测试：14 action allowlist、字段与 stringList 校验、工具映射对账、
  * 幂等键模板、写 action confirm 透传、LLM Key 同给透传、MCP 错误收敛、
  * 64KB 体上限与同源信任判定。
  * 运行：`node --test tests/host.test.ts`。
@@ -129,6 +129,20 @@ const VALID_ARGS: Readonly<Record<string, Record<string, unknown>>> = {
     idempotencyKey: `hr:admin:role:role-1:${ATTEMPT_A}`,
   },
   'binding.list': {},
+  'binding.quota.grant': {
+    installId: '00000000-0000-4000-8000-000000000002',
+    platform: 'weixin',
+    appId: '@im.bot',
+    amount: 5,
+    idempotencyKey: `im:bot:quota-grant:00000000-0000-4000-8000-000000000002:weixin:@im.bot:${ATTEMPT_A}`,
+  },
+  'binding.quota.revoke': {
+    installId: '00000000-0000-4000-8000-000000000002',
+    platform: 'weixin',
+    appId: '@im.bot',
+    amount: 3,
+    idempotencyKey: `im:bot:quota-revoke:00000000-0000-4000-8000-000000000002:weixin:@im.bot:${ATTEMPT_A}`,
+  },
   'media.list': {},
   'media.summary': {},
   'media.get': { id: `ark_image_${ATTEMPT_A}` },
@@ -152,9 +166,9 @@ function sysmgmtFailure(error: unknown, code: string): boolean {
   return error instanceof SysmgmtError && error.code === code
 }
 
-test('12 个 action 全部放行：合法入参逐个通过校验', () => {
+test('14 个 action 全部放行：合法入参逐个通过校验', () => {
   assert.deepEqual([...ALL_ACTIONS].sort(), [
-    'binding.list', 'employee.create', 'employee.get', 'employee.list', 'employee.update',
+    'binding.list', 'binding.quota.grant', 'binding.quota.revoke', 'employee.create', 'employee.get', 'employee.list', 'employee.update',
     'media.get', 'media.list', 'media.summary',
     'role.create', 'role.delete', 'role.list', 'role.update',
   ])
@@ -245,7 +259,7 @@ test('expectedVersion：负数拒绝，0 允许', () => {
   assert.equal(validateActionArgs('employee.update', validArgs('employee.update')).expectedVersion, 0)
 })
 
-test('ACTION_TOOL_MAP 与 ACTION_SCHEMAS 键集相等，8 个 hr 工具加 1 个 im 工具和 3 个 media 工具且唯一', () => {
+test('ACTION_TOOL_MAP 与 ACTION_SCHEMAS 键集相等，8 个 hr 工具加 3 个 im 工具和 3 个 media 工具且唯一', () => {
   assert.deepEqual(Object.keys(ACTION_TOOL_MAP).sort(), [...ALL_ACTIONS].sort())
   const domains = { hr: 0, im: 0, media: 0 } as Record<'hr' | 'im' | 'media', number>
   const tools: string[] = []
@@ -261,7 +275,7 @@ test('ACTION_TOOL_MAP 与 ACTION_SCHEMAS 键集相等，8 个 hr 工具加 1 个
   }
   assert.equal(new Set(tools).size, tools.length)
   assert.equal(domains.hr, 8)
-  assert.equal(domains.im, 1)
+  assert.equal(domains.im, 3)
   assert.equal(domains.media, 3)
   assert.deepEqual([...tools].sort(), [
     'workbench_hr_employee_create',
@@ -273,6 +287,8 @@ test('ACTION_TOOL_MAP 与 ACTION_SCHEMAS 键集相等，8 个 hr 工具加 1 个
     'workbench_hr_role_list',
     'workbench_hr_role_update',
     'workbench_im_bot_bindings_list',
+    'workbench_im_bot_quota_grant',
+    'workbench_im_bot_quota_revoke',
     'workbench_media_task_get',
     'workbench_media_tasks_list',
     'workbench_media_tasks_summary',
@@ -398,6 +414,8 @@ test('幂等键模板：前缀、目标标识、attempt 形态不符均拒绝且
     ['role.update', { ...validArgs('role.update'), idempotencyKey: `hr:admin:role:role-2:${ATTEMPT_A}` }],
     ['role.update', { ...validArgs('role.update'), idempotencyKey: `hr:admin:role:role-1:zzz` }],
     ['role.delete', { ...validArgs('role.delete'), idempotencyKey: `hr:admin:role:role-1:${'g'.repeat(32)}` }],
+    ['binding.quota.grant', { ...validArgs('binding.quota.grant'), idempotencyKey: `im:bot:quota-revoke:${ATTEMPT_A}` }],
+    ['binding.quota.revoke', { ...validArgs('binding.quota.revoke'), idempotencyKey: `im:bot:quota-revoke:other-install:weixin:@im.bot:${ATTEMPT_A}` }],
   ]
   for (const [action, body] of badCases) {
     await assert.rejects(
@@ -409,11 +427,13 @@ test('幂等键模板：前缀、目标标识、attempt 形态不符均拒绝且
   assert.equal(calls.length, 0)
 })
 
-test('5 个写 action：confirm=true 由 Host 补齐，合法幂等键与业务参数透传', async () => {
+test('7 个写 action：confirm=true 由 Host 补齐，合法幂等键与业务参数透传', async () => {
   const { face, calls } = fakeFace()
   const handlers = buildRouteHandlers(createSysmgmtHostDeps({ face }))
-  const writeActions = ALL_ACTIONS.filter(action => action.includes('create') || action.includes('update') || action === 'role.delete')
-  assert.equal(writeActions.length, 5)
+  const writeActions = ALL_ACTIONS.filter(action =>
+    action.includes('create') || action.includes('update') || action === 'role.delete' || action.startsWith('binding.quota.'),
+  )
+  assert.equal(writeActions.length, 7)
   for (const action of writeActions) {
     const payload = await handlerOf(handlers, action)(validateActionArgs(action, validArgs(action)))
     assert.equal(payload.status, 'ready', action)
@@ -436,6 +456,55 @@ test('employee.update：llmKey 与 clearLlmKey 同给时由 Host 透传', async 
   assert.equal(call.args.llmKey, 'sk-new-key')
   assert.equal(call.args.clearLlmKey, true)
   assert.equal(call.args.confirm, true)
+})
+
+test('binding quota：im 域工具映射、confirm、幂等键与业务参数透传', async () => {
+  const { face, calls } = fakeFace()
+  const handlers = buildRouteHandlers(createSysmgmtHostDeps({ face }))
+  for (const action of ['binding.quota.grant', 'binding.quota.revoke'] as const) {
+    const payload = await handlerOf(handlers, action)(validateActionArgs(action, validArgs(action)))
+    const call = calls.at(-1)
+    assert.ok(call !== undefined, action)
+    assert.equal(call.name, ACTION_TOOL_MAP[action]?.tools[0], action)
+    assert.equal(call.args.confirm, true, action)
+    assert.equal(call.args.amount, validArgs(action).amount, action)
+    assert.equal(call.args.idempotencyKey, validArgs(action).idempotencyKey, action)
+    assert.equal(payload.status, 'ready', action)
+  }
+})
+
+test('binding quota：幂等键目标或 attempt 不符时拒绝且不调工具', async () => {
+  const { face, calls } = fakeFace()
+  const handlers = buildRouteHandlers(createSysmgmtHostDeps({ face }))
+  const badCases: Array<[string, Record<string, unknown>]> = [
+    ['binding.quota.grant', { ...validArgs('binding.quota.grant'), idempotencyKey: `im:bot:quota-revoke:install:weixin:@im.bot:${ATTEMPT_A}` }],
+    ['binding.quota.revoke', { ...validArgs('binding.quota.revoke'), idempotencyKey: `im:bot:quota-revoke:install:weixin:@im.bot:${ATTEMPT_A}` }],
+    ['binding.quota.revoke', { ...validArgs('binding.quota.revoke'), idempotencyKey: `im:bot:quota-revoke:${validArgs('binding.quota.revoke').installId}:weixin:@im.bot:${'G'.repeat(32)}` }],
+  ]
+  for (const [action, body] of badCases) {
+    await assert.rejects(
+      handlerOf(handlers, action)(validateActionArgs(action, body)),
+      (error: unknown) => sysmgmtFailure(error, 'SYSMGMT_ROUTE_INVALID_REQUEST'),
+      `${action}: ${String(body.idempotencyKey)}`,
+    )
+  }
+  assert.equal(calls.length, 0)
+})
+
+test('binding quota：IM_BOT_QUOTA_BELOW_USED / IM_BOT_BINDING_NOT_FOUND 收敛为稳定码', async () => {
+  const { face } = fakeFace([
+    { throwCode: 'workbench_call_failed', payloadCode: 'IM_BOT_QUOTA_BELOW_USED' },
+    { throwCode: 'workbench_call_failed', payloadCode: 'IM_BOT_BINDING_NOT_FOUND' },
+  ])
+  const handlers = buildRouteHandlers(createSysmgmtHostDeps({ face }))
+  await assert.rejects(
+    handlerOf(handlers, 'binding.quota.revoke')(validateActionArgs('binding.quota.revoke', validArgs('binding.quota.revoke'))),
+    (error: unknown) => sysmgmtFailure(error, 'IM_BOT_QUOTA_BELOW_USED'),
+  )
+  await assert.rejects(
+    handlerOf(handlers, 'binding.quota.grant')(validateActionArgs('binding.quota.grant', validArgs('binding.quota.grant'))),
+    (error: unknown) => sysmgmtFailure(error, 'IM_BOT_BINDING_NOT_FOUND'),
+  )
 })
 
 test('MCP 信封收敛：白名单码带 detail，白名单外收敛 INTERNAL_ERROR，超时收敛 TIMEOUT', async () => {

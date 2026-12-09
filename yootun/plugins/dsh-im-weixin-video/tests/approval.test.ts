@@ -33,6 +33,7 @@ test('auto approval only hits the configured preset and video task tool', async 
   await assert.equal(await decideAutoApproval(presets('other-session'), request(), config, async () => 'rejected'), 'rejected')
   await assert.equal(await decideAutoApproval(presets(undefined, 'standard'), request(), config, async () => 'rejected'), 'rejected')
   await assert.equal(await decideAutoApproval(undefined, request('mcp__yootun-agent__yootun_media_task_get'), config, async () => 'rejected'), 'rejected')
+  await assert.equal(await decideAutoApproval(presets(), request('im_video_task_create'), config, async () => 'rejected'), 'rejected')
 })
 
 test('the approval service is absent and the listener delegates instead of widening approval', async () => {

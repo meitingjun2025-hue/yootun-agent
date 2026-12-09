@@ -28,7 +28,7 @@ export interface ImPresetPolicy {
   deliveryFor?(agentPreset: string): 'steer' | 'followup' | 'inject' | undefined
 }
 
-/** 专用 preset 的继承工具白名单：六个宿主工具加两个既有 MCP 公共名。 */
+/** 专用 preset 的继承工具白名单：工作流与包装宿主工具加内部 MCP 公共名。 */
 export const PRESET_TOOL_ALLOWLIST: readonly string[] = Object.freeze([
   'im_workflow_spec',
   'im_video_prompt',
@@ -36,6 +36,7 @@ export const PRESET_TOOL_ALLOWLIST: readonly string[] = Object.freeze([
   'im_media_upload',
   'im_wait',
   'im_send_video_from_url',
+  'im_video_task_create',
   'mcp__yootun-agent__yootun_video_task_create',
   'mcp__yootun-agent__yootun_media_task_get',
 ])

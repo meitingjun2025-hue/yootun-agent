@@ -237,10 +237,10 @@ B1–B3 在 tools 内按序推进；B4 依赖 B0 结论；B5 可与 B4 并行（
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文） | 2026-12-09 | `main` | 实施单、验收文档、UI demo |
-| tools 开发 | 待回填 | `feat/im-bot-video-quota` | B1–B3 |
+| tools 开发 | 2026-12-09 | `feat/im-bot-video-quota` | B1 已验收（员工解析 + 16 处替换）；B2/B3 进行中 |
 | tools 合入 `yootun` | 待回填 | `yootun` | 验收通过后 |
 | docker-helm 部署测试环境 | 待回填 | — | 无增量，按既有部署 |
-| yootun-agent 开发 | 待回填 | `feat/im-bot-video-quota` | B4–B5 |
+| yootun-agent 开发 | 2026-12-09 | `feat/im-bot-video-quota` | B4（包装工具）、B5（管理台 UI）已验收 |
 | yootun-agent 合入 `main` | 待回填 | `main` | 验收通过后 |
 | 发版 | 待回填 | — | 负责人安排 |
 
@@ -305,7 +305,13 @@ def resolve_actor(db: Session) -> Actor | None:
 
 ### 6.3 替换 unknown
 
-约 15 个调用点改为 `resolve_actor_account(db)`：HR 管理 9 处、media 2 处、抖音 3 处（`publish_schedule` 2 处、`ownership` 1 处、`promotion` 1 处）。历史 `unknown` 不回填。
+源码实际为 16 个调用点，全部改为 `resolve_actor_account(db)`：
+
+- Workbench 11 处：HR 管理 10 处（`import_preview` / `import_commit` / `usage_register` / `usage_revoke` / `export` / `employee_create` / `employee_update` / `role_create` / `role_update` / `role_delete`）+ `_media_task_create_op` 1 处；
+- Agent 1 处：`_media_task_create_op`；
+- 抖音 4 处：`publish_schedule` 2 处、`ownership` 1 处、`promotion` 1 处。
+
+其中 `import_preview` 与 `export` 的 `actor_id` 原在 `_op(db)` 外，实施时已移入 `_op` 内。历史 `unknown` 不回填。
 
 ### 6.4 绑定归属与配额
 
@@ -327,7 +333,7 @@ def resolve_actor(db: Session) -> Actor | None:
 
 源码已确认：包装工具内部调用 MCP 工具时，`ToolExecutionPipeline.prepare` 仍走 `tools/pre-execute` 与审批，但审批请求的 `toolName` 是内部 MCP 工具名，现有 `approval.toolName` 配置正好匹配，专用 preset 下自动批准；包装工具本身不是 MCP 工具，`managed-mcp` 的 sessionGuard 直接放行，不触发审批。实施要点：
 
-- 在 `dsh-im-weixin-video` 的 `tools` 角色注册 `im_video_task_create`，入参 `request/confirm/idempotencyKey`；execute 从 `ImSessionRecord.key`（`${botId}|${chatId}`）解析微信 `botId`，作为 `robotId` 调用 `ctx.tools.execute({name:'mcp__yootun-agent__yootun_video_task_create', arguments:{...args, robotId}, agent, signal})`，透传结果。
+- 在 `dsh-im-weixin-video` 的 `tools` 角色注册 `im_video_task_create`，入参 `request/confirm/idempotencyKey`；execute 从 `ImSessionRecord.key`（`${botId}|${chatId}`）解析微信 `botId`，作为 `robotId` 调用 `ctx.tools.execute({ calls: [{ type: 'tool-call', id, name: 'mcp__yootun-agent__yootun_video_task_create', arguments: JSON.stringify({...args, robotId}) }], agent, signal })`（源码契约为 `calls: ToolCallBlock[]` 批量调用，取唯一结果），透传结果。
 - `policy.ts` 白名单新增包装工具；MCP 创建工具保留在白名单内供内部调用（模型侧由 persona 明确禁止直接调用；如实测 `root.get` 不受 restriction 影响，可移除）。
 - 审批配置保持 `approval.toolName` 为 MCP 创建工具名（内部调用自动批准）；包装工具本身不需要审批。
 - persona 第 4 步改为调用 `im_video_task_create`。

@@ -7,13 +7,13 @@
 import { hostAction, type HostResponse } from './api.ts'
 import type { HostActionError } from '@yootun/dsh-client-ui-kit'
 import {
-  readBotBindings, readEmployeeFull, readEmployeeList, readRoleDelete, readRoleMutation, readRoles,
+  readBotBindings, readBotQuotaMutation, readEmployeeFull, readEmployeeList, readRoleDelete, readRoleMutation, readRoles,
   readMediaSummary, readMediaTaskDetail, readMediaTasks,
-  type BotBindingsData, type EmployeeFullData, type EmployeeListData, type MediaTaskDetail,
+  type BotBindingsData, type BotQuotaMutationData, type EmployeeFullData, type EmployeeListData, type MediaTaskDetail,
   type MediaTaskListData, type MediaTaskSummaryData, type RoleDeleteData,
   type RoleMutationData, type RolesData,
 } from './schema.ts'
-import type { DialogForm, RoleForm } from './workbench-ui.ts'
+import type { DialogForm, QuotaAdjustmentForm, RoleForm } from './workbench-ui.ts'
 
 /** 员工列表 client 分页大小（实施单 §9.8.1 冻结）。 */
 export const PAGE_SIZE = 20
@@ -139,6 +139,42 @@ export async function fetchMediaSummary(filters: MediaTaskFilters): Promise<Medi
  */
 export async function fetchMediaTaskDetail(id: string): Promise<MediaTaskDetail> {
   return readMediaTaskDetail(payloadOf(await hostAction('media.get', { id })))
+}
+
+/** 配额调整输入：目标绑定三元组与调整方向；amount 由调用方完成范围校验。 */
+export interface AdjustBotQuotaInput {
+  installId: string
+  platform: string
+  appId: string
+  amount: number
+  mode: QuotaAdjustmentForm['mode']
+}
+
+/**
+ * 配额请求体投影（不含幂等键）：幂等台账与实际请求共用这一个字段事实源。
+ * @param input - 目标绑定与调整值。
+ * @returns the Host request body without its idempotency key.
+ */
+export function botQuotaPayloadOf(input: AdjustBotQuotaInput): Record<string, unknown> {
+  return {
+    installId: input.installId,
+    platform: input.platform,
+    appId: input.appId,
+    amount: input.amount,
+  }
+}
+
+/**
+ * 增加或减少微信机器人视频额度。
+ * @param input - 目标绑定与调整值。
+ * @param idempotencyKey - Host 校验的完整幂等键。
+ * @returns the quota mutation projection.
+ * @throws {HostActionError} 稳定 reason + 受控说明。
+ */
+export async function adjustBotQuota(input: AdjustBotQuotaInput, idempotencyKey: string): Promise<BotQuotaMutationData> {
+  const action = input.mode === 'increase' ? 'binding.quota.grant' : 'binding.quota.revoke'
+  const payload = { ...botQuotaPayloadOf(input), idempotencyKey }
+  return readBotQuotaMutation(payloadOf(await hostAction(action, payload)))
 }
 
 /** 员工保存入参：新增不带 id / 版本，编辑必须带乐观版本。 */

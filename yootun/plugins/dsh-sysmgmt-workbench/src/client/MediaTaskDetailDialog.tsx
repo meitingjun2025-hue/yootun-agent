@@ -127,6 +127,7 @@ export function MediaTaskDetailDialog(props: MediaTaskDetailDialogProps): ReactN
   const hasRequest = isJsonObject(request) && Object.keys(request).length > 0
   const summary = structuredSummaryOf(request, t)
   const result = detail.detail?.result
+  const createdBy = detail.detail?.createdBy ?? row.createdBy
 
   return (
     <Modal
@@ -168,7 +169,14 @@ export function MediaTaskDetailDialog(props: MediaTaskDetailDialogProps): ReactN
                     </span>
                   </DetailItem>
                   <DetailItem label={t('media.detail.channelStatus')}>{detail.detail.channelStatus ?? '—'}</DetailItem>
-                  <DetailItem label={t('media.col.createdBy')}>{row.createdBy ?? '—'}</DetailItem>
+                  <DetailItem label={t('media.col.createdBy')}>
+                    {createdBy === null || createdBy === 'unknown'
+                      ? <span className={css.quiet}>{t('media.creator.unknown')}</span>
+                      : <span className={css.creatorAccount}>{createdBy}</span>}
+                  </DetailItem>
+                  <DetailItem label={t('media.col.robotId')}>
+                    <span className={css.monoSecondary}>{detail.detail.robotId ?? row.robotId ?? '—'}</span>
+                  </DetailItem>
                   <DetailItem label={t('media.col.createdAt')}>{mediaTimeText(detail.detail.createdAt)}</DetailItem>
                   <DetailItem label={t('media.detail.updatedAt')}>{mediaTimeText(detail.detail.updatedAt)}</DetailItem>
                   <DetailItem label={t('media.detail.referenceCount')}>{row.referenceCount}</DetailItem>

@@ -28,6 +28,14 @@ function MonoCell(props: { value: string | null }): ReactNode {
   return <span className={`${css.monoSecondary} ${css.ellipsisCell}`} title={props.value}>{props.value}</span>
 }
 
+/** 创建人：服务端 account 为 mono 主色；unknown / null 都明确显示未知。 */
+function CreatorCell(props: { value: string | null; t: Translate }): ReactNode {
+  if (props.value === null || props.value === 'unknown') {
+    return <span className={css.quiet}>{props.t('media.creator.unknown')}</span>
+  }
+  return <span className={css.creatorAccount}>{props.value}</span>
+}
+
 /** 产物类型图标占位：即使服务端返回缩略图地址也不加载。 */
 function KindIcon(props: { kind: string | null }): ReactNode {
   if (props.kind === 'video') return <MediaVideoIcon />
@@ -54,14 +62,15 @@ function MediaTaskTableRow(props: { row: MediaTaskRow; t: Translate; onOpen: () 
       <td className={css.nowrapCell}><KindIcon kind={row.kind} /></td>
       <td><MonoCell value={row.id} /></td>
       <td className={css.nowrapCell}><Tag tone='neutral'>{mediaKindLabel(t, row.kind)}</Tag></td>
-      <td><MonoCell value={row.model} /></td>
+      <td className={css.mediaModelCol}><MonoCell value={row.model} /></td>
       <td className={css.nowrapCell}>
         <span className={css.statusCell}>
           <Tag tone={mediaStatusTone(row.status)}>{mediaStatusLabel(t, row.status)}</Tag>
           <span className={css.statusGroup}>{mediaStatusGroup(t, row.status)}</span>
         </span>
       </td>
-      <td><MonoCell value={row.createdBy} /></td>
+      <td><CreatorCell value={row.createdBy} t={t} /></td>
+      <td><MonoCell value={row.robotId} /></td>
       <td className={css.nowrapCell} title={row.createdAt ?? undefined}>{mediaTimeText(row.createdAt)}</td>
       <td className={css.nowrapCell}>{row.errorCode === null ? <span className={css.quiet}>—</span> : <span className={css.monoSecondary}>{row.errorCode}</span>}</td>
       <td className={css.nowrapCell}>
@@ -193,9 +202,10 @@ export function MediaTasksPage(props: MediaTasksPageProps): ReactNode {
                 <th scope='col'>{t('media.col.thumbnail')}</th>
                 <th scope='col'>{t('media.col.id')}</th>
                 <th scope='col'>{t('media.col.kind')}</th>
-                <th scope='col'>{t('media.col.model')}</th>
+                <th scope='col' className={css.mediaModelCol}>{t('media.col.model')}</th>
                 <th scope='col'>{t('media.col.status')}</th>
                 <th scope='col'>{t('media.col.createdBy')}</th>
+                <th scope='col'>{t('media.col.robotId')}</th>
                 <th scope='col'>{t('media.col.createdAt')}</th>
                 <th scope='col'>{t('media.col.errorCode')}</th>
                 <th scope='col'>{t('media.col.actions')}</th>

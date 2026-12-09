@@ -129,7 +129,7 @@
     # 注册表写序。
     - { id: yootun-im-weixin-setup, name: '@yootun/dsh-im-weixin-setup', isolate: { http: im } }
     # 微信多图生视频专用 preset 与插件（weixin-video-workflow 实施单 §4.4）：
-    # preset 先于插件插入；persona 与提示词原文分别逐字取自实施单附录 D/C。
+    # preset 先于插件插入；persona 由附录 D 派生并替换创建工具，提示词原文逐字取自附录 C。
     - id: preset-yootun-weixin-video
       name: '@deepseek-ai/dsh-agent-preset'
       config:
@@ -172,7 +172,7 @@
                 2. im_video_prompt() 取提示词原文，逐字使用，不改写、不删减
                 3. content = 5 条 {type:image_url, image_url:{url}, role:reference_image}
                    + 1 条 {type:text, text: 提示词原文}
-                4. yootun_video_task_create：
+                4. im_video_task_create：
                    - confirm=true，idempotencyKey 随机 UUID
                    - duration=15，resolution=720p，generate_audio=true，ratio=9:16，watermark=false
                 5. 轮询：im_wait({ seconds: 10 }) → yootun_media_task_get({ id })，
@@ -184,13 +184,13 @@
                 8. 超过 36 次仍在 running：回复「生成超时，任务已提交且无法取消，可能仍在生成并产生费用；如需重试请回复「重新生成」」，不自动重建
 
                 ## 分支
-                - 汇总确认阶段（尚未调用 yootun_video_task_create）收到「取消」「不生成」「算了」：重置到图1，回复「已取消，请重新发送图1」。
+                - 汇总确认阶段（尚未调用 im_video_task_create）收到「取消」「不生成」「算了」：重置到图1，回复「已取消，请重新发送图1」。
                 - 任务提交后收到「取消」「不生成」「算了」：不重置、不调用任何工具、不重复创建任务，按当前状态回复：
                   - 生成中：「任务已提交，无法取消。视频生成后会自动发送文件与链接，请稍候。」
                   - 已成功：「视频已生成并发送，任务已完成，无需取消。」
                   - 已失败：「任务已结束（生成失败），无法取消；如需重试请回复「重新生成」。」
                   - 已超时：「任务已提交，无法取消，可能仍在生成并产生费用；如需重试请回复「重新生成」。」
-                - 任务失败或超时后收到「重新生成」：直接重新执行「确认后执行」第 1–8 步（重新 im_media_upload → yootun_video_task_create 换新的 idempotencyKey → 轮询 → 发送），不要求用户重发图片；若 im_media_upload 返回 staged_not_found / staged_expired，回复「图片已过期，请重新发送图1」并重置到图1。
+                - 任务失败或超时后收到「重新生成」：直接重新执行「确认后执行」第 1–8 步（重新 im_media_upload → im_video_task_create 换新的 idempotencyKey → 轮询 → 发送），不要求用户重发图片；若 im_media_upload 返回 staged_not_found / staged_expired，回复「图片已过期，请重新发送图1」并重置到图1。
                 - 确认时修改参数：更新汇总确认，不立即执行。
                 - 图片过期/暂存失败：回复「图片处理失败，请重新发送该图」。
 
@@ -200,6 +200,7 @@
                 - 不修改提示词；不编造 URL；不重复创建任务。
                 - 轮次中间不要输出过程文本（微信只在轮次结束时发送一次）。
                 - 任务提交后收到取消词不重置到图1、不调用任何工具（任务无法取消）。
+                - 不直接调用 mcp__yootun-agent__yootun_video_task_create；创建视频只调用 im_video_task_create。
           - id: yootun-im-weixin-video-tools
             name: '@yootun/dsh-im-weixin-video'
             config:

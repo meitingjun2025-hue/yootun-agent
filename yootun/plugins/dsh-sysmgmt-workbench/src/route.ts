@@ -1,4 +1,4 @@
-/** 同源路由：`/api/desktop/yootun/sysmgmt-workbench`，12 action 显式 allowlist。 */
+/** 同源路由：`/api/desktop/yootun/sysmgmt-workbench`，14 action 显式 allowlist。 */
 import { createActionRoute, sendJson, type ActionHandler as KitActionHandler, type HandlerPayload as KitHandlerPayload, type RouteRequest, type RouteResponse } from '@yootun/dsh-workbench-host-kit'
 import { STABLE_ERROR_CODES, SysmgmtError, safeCode, type StableErrorCode } from './errors.ts'
 import type { SysmgmtDomain } from './workbench.ts'
@@ -27,6 +27,11 @@ const EMPLOYEE_WRITE_LIMITS = { displayName: 128, realName: 128, department: 128
 const ROLE_WRITE_FIELDS = { name: 'string', workbenches: 'stringList', description: 'string' } as const
 const ROLE_WRITE_LIMITS = { name: 128, description: 256, idempotencyKey: 128 } as const
 const ROLE_WRITE_ENUMS = { workbenches: WORKBENCH_IDS } as const
+const BOT_QUOTA_FIELDS = { installId: 'string', platform: 'string', appId: 'string', amount: 'integer', idempotencyKey: 'string' } as const
+const BOT_QUOTA_LIMITS = { installId: 128, platform: 64, appId: 128, idempotencyKey: 256 } as const
+const BOT_QUOTA_REQUIRED = ['installId', 'platform', 'appId', 'amount', 'idempotencyKey'] as const
+const BOT_QUOTA_RANGES = { amount: { min: 1, max: 1_000_000 } } as const
+const BOT_PLATFORM_IDS = ['lark', 'wecom', 'weixin'] as const
 
 export const ACTION_SCHEMAS: Readonly<Record<string, ActionSchema>> = Object.freeze({
   'employee.list': { fields: { search: 'string' } },
@@ -59,6 +64,20 @@ export const ACTION_SCHEMAS: Readonly<Record<string, ActionSchema>> = Object.fre
   },
   'role.delete': { required: ['roleId', 'expectedVersion', 'idempotencyKey'], fields: { roleId: 'string', expectedVersion: 'integer', idempotencyKey: 'string' }, limits: { roleId: 64, idempotencyKey: 128 }, ranges: { expectedVersion: { min: 0, max: Number.MAX_SAFE_INTEGER } } },
   'binding.list': { fields: {} },
+  'binding.quota.grant': {
+    required: BOT_QUOTA_REQUIRED,
+    fields: BOT_QUOTA_FIELDS,
+    limits: BOT_QUOTA_LIMITS,
+    enums: { platform: BOT_PLATFORM_IDS },
+    ranges: BOT_QUOTA_RANGES,
+  },
+  'binding.quota.revoke': {
+    required: BOT_QUOTA_REQUIRED,
+    fields: BOT_QUOTA_FIELDS,
+    limits: BOT_QUOTA_LIMITS,
+    enums: { platform: BOT_PLATFORM_IDS },
+    ranges: BOT_QUOTA_RANGES,
+  },
   'media.list': {
     fields: { kind: 'string', status: 'string', createdBy: 'string', limit: 'integer', offset: 'integer' },
     limits: { createdBy: 128 },
@@ -92,6 +111,8 @@ export const ACTION_TOOL_MAP: Readonly<Record<string, ActionToolBinding>> = Obje
   'role.update': { kind: 'remote', domain: 'hr', tools: ['workbench_hr_role_update'] },
   'role.delete': { kind: 'remote', domain: 'hr', tools: ['workbench_hr_role_delete'] },
   'binding.list': { kind: 'remote', domain: 'im', tools: ['workbench_im_bot_bindings_list'] },
+  'binding.quota.grant': { kind: 'remote', domain: 'im', tools: ['workbench_im_bot_quota_grant'] },
+  'binding.quota.revoke': { kind: 'remote', domain: 'im', tools: ['workbench_im_bot_quota_revoke'] },
   'media.list': { kind: 'remote', domain: 'media', tools: ['workbench_media_tasks_list'] },
   'media.summary': { kind: 'remote', domain: 'media', tools: ['workbench_media_tasks_summary'] },
   'media.get': { kind: 'remote', domain: 'media', tools: ['workbench_media_task_get'] },

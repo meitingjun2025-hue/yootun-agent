@@ -238,8 +238,26 @@ export function readRoleDelete(payload: Record<string, unknown>): RoleDeleteData
   }
 }
 
+/** 视频配额三值（`balance` 是服务端投影的计算值，客户端不重新造口径）。 */
+export interface VideoQuota {
+  total: number
+  used: number
+  balance: number
+}
+
+/** binding.quota.grant / revoke 响应投影。 */
+export interface BotQuotaMutationData {
+  bindingId: string | null
+  videoQuota: VideoQuota | null
+  idempotentReplay: boolean
+}
+
 /** 机器人绑定行（服务端 project_binding 投影；文本缺失为 null，enabled 缺省 false）。 */
 export interface BotBindingRow {
+  bindingId: string | null
+  employeeId: string | null
+  employeeAccount: string | null
+  employeeDisplayName: string | null
   installId: string | null
   platform: string | null
   appId: string | null
@@ -248,6 +266,9 @@ export interface BotBindingRow {
   boundAt: string | null
   enabled: boolean
   lastReportedAt: string | null
+  videoQuotaTotal: number
+  videoQuotaUsed: number
+  videoQuotaBalance: number
 }
 
 /** binding.list 响应投影。 */
@@ -260,6 +281,10 @@ function botBindingRowOf(entry: unknown): BotBindingRow | null {
   const record = recordOf(entry)
   if (record === undefined) return null
   return {
+    bindingId: textOf(record.bindingId),
+    employeeId: textOf(record.employeeId),
+    employeeAccount: textOf(record.employeeAccount),
+    employeeDisplayName: textOf(record.employeeDisplayName),
     installId: textOf(record.installId),
     platform: textOf(record.platform),
     appId: textOf(record.appId),
@@ -268,6 +293,9 @@ function botBindingRowOf(entry: unknown): BotBindingRow | null {
     boundAt: textOf(record.boundAt),
     enabled: booleanOf(record.enabled),
     lastReportedAt: textOf(record.lastReportedAt),
+    videoQuotaTotal: countOf(record.videoQuotaTotal),
+    videoQuotaUsed: countOf(record.videoQuotaUsed),
+    videoQuotaBalance: countOf(record.videoQuotaBalance),
   }
 }
 
@@ -280,7 +308,29 @@ export function readBotBindings(payload: Record<string, unknown>): BotBindingsDa
   return { items: rowsOf(payload.items, botBindingRowOf) }
 }
 
-/** 媒体任务列表行（Host camelCase 投影；自由文本与时间缺失收敛为 null）。 */
+/** 视频配额三值投影（非对象或任一值缺失时收敛为 null，不猜测 0）。 */
+function videoQuotaOf(value: unknown): VideoQuota | null {
+  const record = recordOf(value)
+  const total = numberOf(record?.total)
+  const used = numberOf(record?.used)
+  const balance = numberOf(record?.balance)
+  return total === null || used === null || balance === null ? null : { total, used, balance }
+}
+
+/**
+ * binding.quota.grant / revoke 响应投影。
+ * @param payload - Host 响应业务载荷。
+ * @returns the quota mutation projection.
+ */
+export function readBotQuotaMutation(payload: Record<string, unknown>): BotQuotaMutationData {
+  return {
+    bindingId: textOf(payload.bindingId),
+    videoQuota: videoQuotaOf(payload.videoQuota),
+    idempotentReplay: booleanOf(payload.idempotentReplay),
+  }
+}
+
+/** 媒体任务列表行（媒体 wire 的既有 snake_case 投影；robotId 兼容 camelCase）。 */
 export interface MediaTaskRow {
   id: string | null
   channel: string | null
@@ -291,6 +341,7 @@ export interface MediaTaskRow {
   promptPreview: string | null
   referenceCount: number
   createdBy: string | null
+  robotId: string | null
   createdAt: string | null
   updatedAt: string | null
   thumbnailUrl: string | null
@@ -341,6 +392,8 @@ export interface MediaTaskDetail {
   kind: string | null
   status: string | null
   channelStatus: string | null
+  createdBy: string | null
+  robotId: string | null
   createdAt: string | null
   updatedAt: string | null
   outputs: MediaOutputRow[]
@@ -370,6 +423,7 @@ function mediaTaskRowOf(entry: unknown): MediaTaskRow | null {
     promptPreview: textOf(record.prompt_preview),
     referenceCount: countOf(record.reference_count),
     createdBy: textOf(record.created_by),
+    robotId: textOf(record.robot_id ?? record.robotId),
     createdAt: textOf(record.created_at),
     updatedAt: textOf(record.updated_at),
     thumbnailUrl: textOf(record.thumbnail_url),
@@ -447,6 +501,8 @@ export function readMediaTaskDetail(payload: Record<string, unknown>): MediaTask
     kind: textOf(payload.kind),
     status: textOf(payload.status),
     channelStatus: textOf(payload.channel_status),
+    createdBy: textOf(payload.created_by ?? payload.createdBy),
+    robotId: textOf(payload.robot_id ?? payload.robotId),
     createdAt: textOf(payload.created_at),
     updatedAt: textOf(payload.updated_at),
     outputs: rowsOf(payload.outputs, mediaOutputRowOf),

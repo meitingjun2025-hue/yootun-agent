@@ -142,7 +142,7 @@ export class GenerationHost {
       sessions: {
         of: () => ({
           sessionId: brandString<SessionId>('session-1'),
-          key: 'conversation:chat',
+          key: 'weixin:bot-1|chat-1',
           owner: 'test',
           composition: { agentPreset: presetId, provider: 'mock', model: 'mock', cwd: '/workspace' },
           bindings: [{ chat, writable: true, home: true }],

@@ -1,13 +1,17 @@
 /**
- * W1 只读工具装配：`im_workflow_spec` 返回步骤与默认参数，`im_video_prompt`
- * 返回配置中的提示词原文。两个工具都不接受模型入参，错误路径使用稳定码。
+ * 微信视频工作流工具装配：W1/W2/W3 宿主工具负责收图、上传、轮询与发送；
+ * `im_video_task_create` 包装内部 MCP 创建工具并自动附加当前微信机器人 ID。
  * @module
  */
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { HarnessError, type ContentBlock, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
 import type { ImApi, ImChatKey, ImMediaFileItem, ImSessionRecord } from '@deepseek-ai/dsh-im'
+import type { JsonValue } from '@deepseek-ai/dsh-util-values'
+import type { ToolBatchInput, ToolBatchResult, ToolExecutionResult, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { ToolsConfig } from './config.ts'
 import { MediaWorkflowError, messageOf, type MediaWorkflowErrorCode } from './errors.ts'
 import type { ResolvedWorkflow } from './workflow.ts'
@@ -18,10 +22,13 @@ import type { TosPutOptions, TosWorkbenchFace } from './tos-shared.ts'
 import { sendVideoFromUrl, type SendVideoLimits } from './send-video.ts'
 import { waitSeconds, type WaitLimits } from './wait.ts'
 
+/** 内部创建视频任务的 MCP 公共工具名。 */
+export const MCP_VIDEO_TASK_CREATE_TOOL = 'mcp__yootun-agent__yootun_video_task_create'
+
 /** W1/W2 工具当前可能返回的错误码。 */
 type WorkflowToolErrorCode = Extract<
   MediaWorkflowErrorCode,
-  'workflow_not_configured' | 'workflow_invalid' | 'prompt_empty' | 'media_not_found' | 'media_expired' | 'media_too_large' | 'media_unsupported' | 'stage_failed' | 'staged_not_found' | 'staged_expired' | 'upload_failed' | 'uploader_not_configured' | 'wait_invalid' | 'wait_aborted' | 'video_too_large' | 'download_failed' | 'send_refused'
+  'workflow_not_configured' | 'workflow_invalid' | 'prompt_empty' | 'im_bot_unresolved' | 'media_not_found' | 'media_expired' | 'media_too_large' | 'media_unsupported' | 'stage_failed' | 'staged_not_found' | 'staged_expired' | 'upload_failed' | 'uploader_not_configured' | 'wait_invalid' | 'wait_aborted' | 'video_too_large' | 'download_failed' | 'send_refused'
 >
 
 /** 按工具子面收窄的稳定错误投影。 */
@@ -109,6 +116,16 @@ export interface SendVideoSuccess {
   status: 'confirmed'
 }
 
+/** 包装视频创建工具的模型入参。 */
+export interface VideoTaskCreateArgs {
+  /** 服务端创建请求载荷。 */
+  readonly request: Record<string, unknown>
+  /** 服务端要求的显式确认。 */
+  readonly confirm: boolean
+  /** 创建幂等键。 */
+  readonly idempotencyKey: string
+}
+
 /** 工具宿主的 IM、Workbench 与暂存运行面。 */
 export interface MediaToolHost {
   /** IM 会话与媒体读取面。 */
@@ -131,6 +148,10 @@ export interface MediaToolHost {
   readonly wait: WaitLimits
   /** 已解析视频发送配置。 */
   readonly send: SendVideoLimits
+  /** 内部 MCP 批量调用面；生产装配来自 preset scope。 */
+  readonly tools?: {
+    execute(input: ToolBatchInput): Promise<ToolBatchResult>
+  }
 }
 
 /** 已由插件装配的暂存宿主参数。 */
@@ -169,8 +190,117 @@ export function mediaToolHostOf(
     },
     wait: config.wait,
     send: config.send,
+    tools: scope.tools,
   }
 }
+
+/**
+ * 从宿主记录的全局会话键解析微信机器人 ID。
+ * @param record - 按 Agent 会话查到的 IM 宿主记录。
+ * @returns `weixin:` 机器人 ID 去掉平台前缀后的值；非微信记录返回 undefined。
+ */
+export function currentBotIdOf(record: ImSessionRecord | undefined): string | undefined {
+  const botId = record?.key.split('|')[0] ?? ''
+  return botId.startsWith('weixin:') ? botId.slice('weixin:'.length) : undefined
+}
+
+/**
+ * 内部批量调用一个已解析的 MCP 工具，并返回其唯一的执行结果。
+ * @param tools - preset scope 继承的 ToolRuntime 批量执行面。
+ * @param exec - 外层包装工具执行上下文。
+ * @param name - 内部 MCP 公共工具名。
+ * @param args - 已加入 `robotId` 的服务端参数。
+ * @returns 内部工具的 canonical 执行结果。
+ */
+async function executeInnerTool(
+  tools: NonNullable<MediaToolHost['tools']>,
+  agent: Agent,
+  signal: AbortSignal,
+  callId: ToolCallId,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<ToolExecutionResult> {
+  const batch = await tools.execute({
+    calls: [{
+      type: 'tool-call',
+      id: brandString<ToolCallId>(`${String(callId)}:video-create`),
+      name,
+      arguments: JSON.stringify(args),
+    }],
+    agent,
+    signal,
+  })
+  const result = batch.results[0]?.result
+  if (result === undefined) throw new MediaWorkflowError('workflow_invalid', 'MCP tool batch returned no result')
+  return result
+}
+
+/**
+ * 通过内部 MCP 创建工具创建视频任务，自动附加当前微信机器人 ID。
+ * @param host - 工具宿主面。
+ * @param args - registry 校验后的包装工具入参。
+ * @param exec - 工具执行上下文。
+ * @param contentProjection - 接收内部原始 content 的投影出口。
+ * @returns 内部工具的 canonical 成功值，或机器人 ID 解析失败时的稳定错误。
+ */
+export async function runVideoTaskCreate(
+  host: MediaToolHost,
+  args: VideoTaskCreateArgs,
+  exec: ToolRunContext,
+): Promise<JsonValue> {
+  const { agent } = exec
+  if (agent === undefined) return unresolvedBotError()
+  const record = host.im.sessions.of(agent.session.id)
+  const robotId = currentBotIdOf(record)
+  if (robotId === undefined || robotId === '') {
+    return unresolvedBotError()
+  }
+  if (host.tools === undefined) {
+    throw new MediaWorkflowError('workflow_invalid', 'MCP tool execution service is unavailable')
+  }
+  const result = await executeInnerTool(host.tools, agent, exec.signal, exec.callId, MCP_VIDEO_TASK_CREATE_TOOL, { ...args, robotId })
+  if (result.isError) {
+    throw new HarnessError(result.error.message, result.error.info?.code ?? 'MCP_TOOL_ERROR')
+  }
+  return result.value
+}
+
+/**
+ * 构造微信机器人 ID 解析失败的稳定 JSON 输出。
+ * @returns 可直接进入包装工具 output schema 的错误投影。
+ */
+function unresolvedBotError(): JsonValue {
+  return { ok: false, error: { code: 'im_bot_unresolved', message: 'The WeChat bot identity could not be resolved.' } }
+}
+
+/**
+ * 判断一个 JSON 值是否是普通 JSON 对象。
+ * @param value - MCP canonical 载荷中的节点。
+ * @returns 该节点可作为键到 JSON 值的记录读取时为 true。
+ */
+function isJsonObject(value: JsonValue): value is Record<string, JsonValue> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/**
+ * 读取 MCP canonical 成功值中的文本协议 content。
+ * @param value - 内部工具返回的 canonical 值。
+ * @returns 可直接投影的 text blocks；出现非文本协议块或形状不符时 undefined。
+ */
+function passthroughContentOf(value: JsonValue): ContentBlock[] | undefined {
+  if (!isJsonObject(value)) return undefined
+  const content = value.content
+  if (!Array.isArray(content)) return undefined
+  const blocks: ContentBlock[] = []
+  for (const candidate of content) {
+    if (!isJsonObject(candidate)) return undefined
+    const { type, text } = candidate
+    if (type !== 'text' || typeof text !== 'string') return undefined
+    blocks.push({ type: 'text', text })
+  }
+  return blocks
+}
+
 
 /** 工具执行里暂存所需的执行标识子集；完整 ToolRunContext 结构兼容。 */
 export interface MediaExecutionContext<AgentType = { readonly session: { readonly id: string } }> {
@@ -685,7 +815,7 @@ export function workflowTools(config: ToolsConfig, host?: MediaToolHost): ToolDe
     }),
   ]
   if (host === undefined) return readOnlyTools
-  return [
+  const tools = [
     ...readOnlyTools,
     defineTool({
       name: 'im_media_stage',
@@ -721,6 +851,28 @@ export function workflowTools(config: ToolsConfig, host?: MediaToolHost): ToolDe
       },
       output: { schema: sendVideoOutput, render },
       execute: (args, exec) => runSendVideo(host, args, exec),
+    }),
+  ]
+  if (host.tools === undefined) return tools
+  return [
+    ...tools,
+    defineTool({
+      name: 'im_video_task_create',
+      description: 'Create one confirmed video task with the current WeChat bot identity attached automatically.',
+      parameters: {
+        request: {
+          type: 'object',
+          additionalProperties: true,
+          required: true,
+          description: 'The video task request payload required by the server.',
+        },
+        confirm: { type: 'boolean', required: true, description: 'The explicit server-side confirmation flag.' },
+        idempotencyKey: { type: 'string', required: true, description: 'The UUID used for server-side idempotency.' },
+      },
+      output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+      isConcurrencySafe: () => false,
+      execute: (args, exec) => runVideoTaskCreate(host, args, exec),
+      projectContent: (_exec, result) => result.value === undefined ? undefined : passthroughContentOf(result.value),
     }),
   ]
 }

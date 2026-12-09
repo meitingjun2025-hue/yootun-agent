@@ -1,5 +1,5 @@
 /**
- * 微信多图生视频 bundle 契约：专用 preset 与根级 policy 行、逐字附录文本、
+ * 微信多图生视频 bundle 契约：专用 preset 与根级 policy 行、persona 附录派生文本、
  * 默认参数、resolver manifest 与工具白名单。本测试只读 patch / manifest / 实施单。
  * 运行：`pnpm --filter @yootun/dsh-bundle-yootun test`。
  */
@@ -60,6 +60,18 @@ function appendixFence(heading: string): string {
   return document.slice(contentStart, closing).replace(/^\r?\n/u, '')
 }
 
+/**
+ * Derive the quota-wrapper persona from the source appendix.
+ * @returns the persona prefix configured by the bundle patch.
+ */
+function personaPrefix(): string {
+  const source = appendixFence('## 附录 D：persona 全文')
+    .replace('4. yootun_video_task_create：', '4. im_video_task_create：')
+    .replace('尚未调用 yootun_video_task_create', '尚未调用 im_video_task_create')
+    .replace('yootun_video_task_create 换新的', 'im_video_task_create 换新的')
+  return `${source}\n- 不直接调用 mcp__yootun-agent__yootun_video_task_create；创建视频只调用 im_video_task_create。`
+}
+
 test('专用 preset 行先于根级 policy 行插入', () => {
   assert.ok(preset !== undefined, 'preset 行必须在 insert 块')
   assert.equal(preset.name, '@deepseek-ai/dsh-agent-preset')
@@ -99,7 +111,9 @@ test('preset 行挂 persona 与 tools 且 tools 配置完整', () => {
   assert.equal(tools.config?.role, 'tools')
   assert.equal(persona.config?.complete, true)
   assert.equal(persona.config?.includeRuntimeContext, false)
-  assert.equal(persona.config?.prefix?.replace(/\n$/u, ''), appendixFence('## 附录 D：persona 全文'))
+  const personaPrefixText = persona.config?.prefix
+  assert.ok(typeof personaPrefixText === 'string')
+  assert.equal(personaPrefixText.replace(/\n$/u, ''), personaPrefix())
   assert.equal(tools.config?.defaultVersion, 'car-ad')
   assert.deepEqual(tools.config?.staging, { ttlMs: 7200000, maxBytes: 10485760 })
   assert.deepEqual(tools.config?.wait, { pollIntervalSeconds: 10, maxPolls: 36 })
@@ -147,6 +161,7 @@ test('preset 策略白名单包含全部工作流宿主工具与既有 MCP 公�
     'im_media_upload',
     'im_wait',
     'im_send_video_from_url',
+    'im_video_task_create',
     'mcp__yootun-agent__yootun_video_task_create',
     'mcp__yootun-agent__yootun_media_task_get',
   ])

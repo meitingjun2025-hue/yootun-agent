@@ -1,6 +1,6 @@
 {
   "name": "@yootun/dsh-sysmgmt-workbench",
-  "description": "系统管理工作台：Host 半（/api/desktop/yootun/sysmgmt-workbench 同源路由 + 12 项 action：8 项与 workbench_hr_* 管理工具 1:1 的纯转发、1 项机器人绑定只读列表、3 项媒体任务只读查询 + 经 Workbench MCP 的按域放行调用）与 client 半（员工信息 / 角色管理 / 机器人绑定 / 媒体任务四页）",
+  "description": "系统管理工作台：Host 半（/api/desktop/yootun/sysmgmt-workbench 同源路由 + 14 项 action：8 项与 workbench_hr_* 管理工具 1:1 的纯转发、1 项机器人绑定只读列表、2 项机器人视频额度写操作、3 项媒体任务只读查询 + 经 Workbench MCP 的按域放行调用）与 client 半（员工信息 / 角色管理 / 机器人绑定 / 媒体任务四页）",
   "version": "0.1.0",
   "type": "module",
   "main": "lib/index.js",

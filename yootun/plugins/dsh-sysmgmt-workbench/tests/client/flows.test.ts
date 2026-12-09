@@ -5,7 +5,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiMock } from './support.ts'
-import { employeeSavePayloadOf, failureOf, fetchBotBindings, fetchMediaSummary, fetchMediaTaskDetail, fetchMediaTasks, saveEmployee, saveRole } from '../../src/client/flows.ts'
+import { adjustBotQuota, botQuotaPayloadOf, employeeSavePayloadOf, failureOf, fetchBotBindings, fetchMediaSummary, fetchMediaTaskDetail, fetchMediaTasks, saveEmployee, saveRole } from '../../src/client/flows.ts'
 import {
   mediaSummary, mediaSummaryWire, mediaTaskDetail, mediaTaskDetailErrorWire, mediaTaskDetailWire,
   mediaTaskRows, mediaTaskRowsWire,
@@ -128,16 +128,20 @@ describe('fetchBotBindings', () => {
   it('calls binding.list with an empty payload and projects valid rows', async () => {
     hostAction.mockResolvedValue({
       items: [{
+        bindingId: 'binding-lark-1', employeeId: 'employee-1', employeeAccount: 'E001', employeeDisplayName: 'Zhao Fang',
         installId: '00000000-0000-4000-8000-000000000001', platform: 'lark', appId: 'app-lark-001',
         botLabel: 'Lark Support Bot', endpoint: null, boundAt: '2026-12-01 10:00:00', enabled: true, lastReportedAt: null,
+        videoQuotaTotal: 50, videoQuotaUsed: 7, videoQuotaBalance: 43,
       }],
     })
     const data = await fetchBotBindings()
     expect(hostAction).toHaveBeenCalledWith('binding.list', {})
     expect(data).toEqual({
       items: [{
+        bindingId: 'binding-lark-1', employeeId: 'employee-1', employeeAccount: 'E001', employeeDisplayName: 'Zhao Fang',
         installId: '00000000-0000-4000-8000-000000000001', platform: 'lark', appId: 'app-lark-001',
         botLabel: 'Lark Support Bot', endpoint: null, boundAt: '2026-12-01 10:00:00', enabled: true, lastReportedAt: null,
+        videoQuotaTotal: 50, videoQuotaUsed: 7, videoQuotaBalance: 43,
       }],
     })
   })
@@ -146,9 +150,31 @@ describe('fetchBotBindings', () => {
     hostAction.mockResolvedValue({ items: [null, 42, { installId: 'install-2' }] })
     const data = await fetchBotBindings()
     expect(data.items).toEqual([{
+      bindingId: null, employeeId: null, employeeAccount: null, employeeDisplayName: null,
       installId: 'install-2', platform: null, appId: null, botLabel: null,
       endpoint: null, boundAt: null, enabled: false, lastReportedAt: null,
+      videoQuotaTotal: 0, videoQuotaUsed: 0, videoQuotaBalance: 0,
     }])
+  })
+})
+
+describe('bot quota flows', () => {
+  it('projects the target triple without mode and routes grant/revoke separately', async () => {
+    const input = { installId: 'install-1', platform: 'weixin', appId: '@im.bot', amount: 5, mode: 'increase' } as const
+    expect(botQuotaPayloadOf(input)).toEqual({ installId: 'install-1', platform: 'weixin', appId: '@im.bot', amount: 5 })
+    hostAction.mockResolvedValue({ bindingId: 'binding-1', videoQuota: { total: 15, used: 2, balance: 13 }, idempotentReplay: false })
+    const granted = await adjustBotQuota(input, `im:bot:quota-grant:install-1:weixin:@im.bot:${'a'.repeat(32)}`)
+    expect(hostAction).toHaveBeenLastCalledWith('binding.quota.grant', expect.objectContaining({ amount: 5 }))
+    expect(granted).toEqual({ bindingId: 'binding-1', videoQuota: { total: 15, used: 2, balance: 13 }, idempotentReplay: false })
+    await adjustBotQuota({ ...input, amount: 2, mode: 'decrease' }, `im:bot:quota-revoke:install-1:weixin:@im.bot:${'a'.repeat(32)}`)
+    expect(hostAction).toHaveBeenLastCalledWith('binding.quota.revoke', expect.objectContaining({ amount: 2 }))
+  })
+
+  it('rejects a malformed quota response without inventing quota values', async () => {
+    hostAction.mockResolvedValue({ bindingId: 'binding-1', videoQuota: { total: 1, used: 1 } })
+    await expect(adjustBotQuota({
+      installId: 'install-1', platform: 'weixin', appId: '@im.bot', amount: 1, mode: 'increase',
+    }, 'key')).resolves.toMatchObject({ videoQuota: null })
   })
 })
 

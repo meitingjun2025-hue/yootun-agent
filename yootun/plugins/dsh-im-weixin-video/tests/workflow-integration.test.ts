@@ -48,6 +48,7 @@ interface McpCall {
 /** Programmable W4 integration host. */
 class IntegrationHost {
   readonly stagingDir: string
+  sessionKey = 'weixin:@im.bot|chat-1'
   readonly authorizeCalls: AuthorizeCall[] = []
   readonly putCalls: Array<{ url: string; size: number }> = []
   readonly mcpCalls: McpCall[] = []
@@ -67,9 +68,10 @@ class IntegrationHost {
 
   /**
    * Build the host passed into the workflow tools.
+   * @param tools - the real ToolRuntime batch face used by the wrapper.
    * @returns the structural fake host.
    */
-  host(): MediaToolHost {
+  host(tools: NonNullable<MediaToolHost['tools']>): MediaToolHost {
     const host = this
     const upload: TosPutOptions = {
       retryDelayMs: 0,
@@ -86,7 +88,7 @@ class IntegrationHost {
           host.sent.push({ content, options })
           return host.sendResult
         },
-        sessions: { of: () => sessionRecord() },
+        sessions: { of: () => sessionRecord(host.sessionKey) },
         media: {
           readFile: async () => {
             if ('error' in host.mediaOutcome) throw host.mediaOutcome.error
@@ -123,6 +125,7 @@ class IntegrationHost {
       staging: { dir: host.stagingDir, maxBytes: 10 * 1024 * 1024, ttlMs: 1000 },
       wait: { minSeconds: 1, maxSeconds: 30 },
       send: host.send,
+      tools,
     }
   }
 }
@@ -144,10 +147,10 @@ function image(): ImMediaFileItem {
  * Build a fake hosted-session record.
  * @returns a record with one home binding.
  */
-function sessionRecord(): import('@deepseek-ai/dsh-im').ImSessionRecord {
+function sessionRecord(key = 'weixin:@im.bot|chat-1'): import('@deepseek-ai/dsh-im').ImSessionRecord {
   return {
     sessionId: brandString<SessionId>('session-1'),
-    key: 'conversation:chat',
+    key,
     owner: 'test',
     composition: { agentPreset: 'yootun-weixin-video', provider: 'mock', model: 'mock', cwd: '/workspace/session-1' },
     bindings: [{ chat, writable: true, home: true }],
@@ -197,16 +200,19 @@ async function mountedTools(host: IntegrationHost): Promise<{ ctx: Context; mcpC
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(NativeToolRegistry)
-  registerWorkflowTools(ctx, validConfig(), host.host())
+  registerWorkflowTools(ctx, validConfig(), host.host(ctx.tools))
   const definitions: ToolDefinition[] = [
     defineTool({
       name: createToolName,
       description: 'Create a fake video task.',
       parameters: {},
-      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
       execute: async args => {
         host.mcpCalls.push({ name: createToolName, args })
-        return 'task-1'
+        return {
+          content: [{ type: 'text', text: 'task-1' }],
+          structuredContent: { id: 'task-1', robotQuota: { total: 60, used: 1, balance: 59 } },
+        }
       },
     }),
     defineTool({
@@ -270,6 +276,56 @@ test('five staged images upload as one complete batch without creating a video t
     assert.equal(host.putCalls.length, 5)
     assert.equal(host.mcpCalls.length, 0)
     assert.equal(host.sent.length, 0)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('video task creation resolves the WeChat bot and passes the MCP result through', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'workflow-integration-create-'))
+  const host = new IntegrationHost(root)
+  const { ctx } = await mountedTools(host)
+  const agent = { id: brandString<SessionId>('create'), session: ctx.sessions.create() } as Agent
+  const args = {
+    request: { model: 'video-model', content: [] },
+    confirm: true,
+    idempotencyKey: crypto.randomUUID(),
+  }
+  try {
+    const result = await runTool(ctx, agent, 'im_video_task_create', args)
+    assert.equal(result.isError, false, JSON.stringify(result.error))
+    assert.deepEqual(result.value, {
+      content: [{ type: 'text', text: 'task-1' }],
+      structuredContent: { id: 'task-1', robotQuota: { total: 60, used: 1, balance: 59 } },
+    })
+    assert.deepEqual(result.content, [{ type: 'text', text: 'task-1' }])
+    assert.deepEqual(host.mcpCalls, [{
+      name: createToolName,
+      args: { ...args, robotId: '@im.bot' },
+    }])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('video task creation fails stably when the hosted session is not a WeChat bot', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'workflow-integration-bot-'))
+  const host = new IntegrationHost(root)
+  host.sessionKey = 'conversation:chat-1'
+  const { ctx } = await mountedTools(host)
+  const agent = { id: brandString<SessionId>('unresolved'), session: ctx.sessions.create() } as Agent
+  try {
+    const result = await runTool(ctx, agent, 'im_video_task_create', {
+      request: { model: 'video-model', content: [] },
+      confirm: true,
+      idempotencyKey: crypto.randomUUID(),
+    })
+    assert.equal(result.isError, false)
+    assert.deepEqual(outputOf(result), {
+      ok: false,
+      error: { code: 'im_bot_unresolved', message: 'The WeChat bot identity could not be resolved.' },
+    })
+    assert.deepEqual(host.mcpCalls, [])
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -355,12 +411,16 @@ test('real approval service audits one-shot approval only for the exact preset a
   assert.deepEqual(audit.map(event => event.type), ['approval/asked', 'approval/decided'])
   assert.equal(audit.at(-1)?.data.outcome, 'allowed-once')
 
+  const wrapperTool = await ctx.approval.request({ agent, toolName: 'im_video_task_create' })
+  assert.equal(wrapperTool, 'rejected')
+  assert.equal(fallbackCalls, 1)
+
   const otherTool = await ctx.approval.request({ agent, toolName: getToolName })
   assert.equal(otherTool, 'rejected')
-  assert.equal(fallbackCalls, 1)
+  assert.equal(fallbackCalls, 2)
 
   selectedPreset = 'standard'
   const otherPreset = await ctx.approval.request({ agent, toolName: createToolName })
   assert.equal(otherPreset, 'rejected')
-  assert.equal(fallbackCalls, 2)
+  assert.equal(fallbackCalls, 3)
 })

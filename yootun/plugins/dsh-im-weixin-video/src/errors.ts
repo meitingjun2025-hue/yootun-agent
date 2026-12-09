@@ -9,6 +9,7 @@ export type MediaWorkflowErrorCode =
   | 'workflow_not_configured'
   | 'workflow_invalid'
   | 'prompt_empty'
+  | 'im_bot_unresolved'
   | 'media_not_found'
   | 'media_expired'
   | 'media_too_large'
@@ -29,6 +30,7 @@ const MESSAGES: Readonly<Record<MediaWorkflowErrorCode, string>> = Object.freeze
   workflow_not_configured: 'Workflow is not configured.',
   workflow_invalid: 'Workflow configuration is invalid.',
   prompt_empty: 'Workflow prompt is empty.',
+  im_bot_unresolved: 'The WeChat bot identity could not be resolved.',
   media_not_found: 'Media was not found.',
   media_expired: 'Media has expired.',
   media_too_large: 'Media exceeds the configured size limit.',

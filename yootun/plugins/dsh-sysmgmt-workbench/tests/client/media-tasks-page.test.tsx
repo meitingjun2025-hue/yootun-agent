@@ -61,12 +61,12 @@ describe('MediaTasksPage', () => {
     expect(within(kpiCard('Charged today')).getByText('12')).not.toBeNull()
   })
 
-  it('renders frozen column order, status-first cells, error codes, and conditional detail actions', () => {
+  it('renders frozen column order, creator and robot IDs, and conditional detail actions', () => {
     const ui = uiState({ media: mediaTaskRows, mediaState: 'ready', mediaTotal: 3, mediaSummary, mediaSummaryState: 'ready' })
     renderPage(ui)
 
     expect(screen.getAllByRole('columnheader').map(cell => cell.textContent)).toEqual([
-      'Output', 'Task ID', 'Type', 'Model', 'Status', 'Creator', 'Created at', 'Error code', 'Actions',
+      'Output', 'Task ID', 'Type', 'Model', 'Status', 'Creator', 'Bot ID', 'Created at', 'Error code', 'Actions',
     ])
     const successRow = screen.getByText('task-image-1').closest('tr')
     expect(successRow).not.toBeNull()
@@ -78,9 +78,12 @@ describe('MediaTasksPage', () => {
     expect(failedRow).not.toBeNull()
     expect(within(failedRow as HTMLElement).getAllByText('Failed')).toHaveLength(2)
     expect(within(failedRow as HTMLElement).getByText('UPSTREAM_TIMEOUT')).not.toBeNull()
+    expect(within(failedRow as HTMLElement).getByText('@im.bot')).not.toBeNull()
 
     const nullIdRow = screen.getByText('Queued').closest('tr')
     expect(nullIdRow).not.toBeNull()
+    expect(within(nullIdRow as HTMLElement).getByText('Unknown')).not.toBeNull()
+    expect(within(nullIdRow as HTMLElement).getAllByText('—').length).toBeGreaterThan(0)
     expect(within(nullIdRow as HTMLElement).queryByRole('button', { name: 'Details' })).toBeNull()
   })
 
@@ -94,6 +97,7 @@ describe('MediaTasksPage', () => {
     renderPage(ui)
 
     expect(screen.getByText('creator-1')).not.toBeNull()
+    expect(screen.getByText('@im.bot')).not.toBeNull()
     expect(screen.getByText('2026-12-07 14:00:00')).not.toBeNull()
     expect(screen.getByText('UPSTREAM_TIMEOUT')).not.toBeNull()
     expect(within(kpiCard('Charged today')).getByText('12')).not.toBeNull()

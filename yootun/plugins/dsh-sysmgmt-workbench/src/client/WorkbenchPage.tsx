@@ -60,6 +60,7 @@ function noticeText(kind: NoticeKind, t: Translate): string {
     case 'employee.saved': return t('dialog.employee.saved')
     case 'role.saved': return t('dialog.role.saved')
     case 'role.deleted': return t('dialog.delete.done')
+    case 'quota.saved': return t('bots.quota.success')
     default: {
       const exhaustive: never = kind
       return exhaustive
@@ -146,6 +147,14 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
   const [ui, dispatch] = useReducer(workbenchReducer, undefined, initialWorkbenchUi)
   const tabs = tabItems(key => t(key))
   const reloadPage = useCallback(() => { void reload(dispatch) }, [dispatch])
+  const reloadAfterQuota = useCallback(() => {
+    void reload(dispatch)
+    void loadMedia(dispatch, {
+      kind: ui.mediaKind,
+      status: ui.mediaStatus,
+      createdBy: ui.mediaCreatedBy,
+    }, ui.mediaPage)
+  }, [dispatch, ui.mediaCreatedBy, ui.mediaKind, ui.mediaPage, ui.mediaStatus])
   const reloadMedia = useCallback(() => {
     void loadMedia(dispatch, {
       kind: ui.mediaKind,
@@ -230,7 +239,7 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
               ? <EmployeesPage t={t} ui={ui} dispatch={dispatch} />
               : ui.tab === 'roles'
                 ? <RolesPage t={t} ui={ui} dispatch={dispatch} onReload={reloadPage} />
-                  : <BotBindingsPage t={t} ui={ui} dispatch={dispatch} onReload={reloadPage} />}
+                  : <BotBindingsPage t={t} ui={ui} dispatch={dispatch} onReload={reloadPage} onQuotaSaved={reloadAfterQuota} />}
           </div>
           </DataState>
         )}

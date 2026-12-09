@@ -1,4 +1,4 @@
-/** Host action 实现：参数校验（route 层）→ Workbench caller → MCP 错误信封收敛为 reason 白名单。5 个写 action 在此补 confirm=true 与幂等键模板校验。 */
+/** Host action 实现：参数校验（route 层）→ Workbench caller → MCP 错误信封收敛为 reason 白名单。7 个写 action 在此补 confirm=true 与幂等键模板校验。 */
 import { SysmgmtError, stableOr, SERVER_ERROR_CODES, type StableErrorCode } from './errors.ts'
 import { ACTION_TOOL_MAP, type ActionArgs, type ActionHandler, type HandlerPayload } from './route.ts'
 import { createWorkbenchCaller, type SysmgmtDomain, type SysmgmtWorkbenchFace } from './workbench.ts'
@@ -12,6 +12,10 @@ export const employeeCreateKey = (attempt: string): string => `hr:admin:employee
 export const employeeUpdateKey = (employeeId: string, attempt: string): string => `hr:admin:employee:${employeeId}:${attempt}`
 export const roleCreateKey = (attempt: string): string => `hr:admin:role-create:${attempt}`
 export const roleTargetKey = (roleId: string, attempt: string): string => `hr:admin:role:${roleId}:${attempt}`
+export const botQuotaGrantKey = (installId: string, platform: string, appId: string, attempt: string): string =>
+  `im:bot:quota-grant:${installId}:${platform}:${appId}:${attempt}`
+export const botQuotaRevokeKey = (installId: string, platform: string, appId: string, attempt: string): string =>
+  `im:bot:quota-revoke:${installId}:${platform}:${appId}:${attempt}`
 
 function matchesCreate(key: string, prefix: string): boolean { return key.startsWith(prefix) && ATTEMPT_PATTERN.test(key.slice(prefix.length)) }
 function matchesTarget(key: string, prefix: string, targetId: string): boolean {
@@ -103,6 +107,28 @@ export function buildRouteHandlers(deps: SysmgmtHandlerDeps): Record<string, Act
       return passthrough(deps, 'role.delete', { ...toolArgs(args), confirm: true })
     },
     'binding.list': async args => passthrough(deps, 'binding.list', toolArgs(args)),
+    'binding.quota.grant': async args => {
+      const installId = asString(args, 'installId')
+      const platform = asString(args, 'platform')
+      const appId = asString(args, 'appId')
+      const key = asString(args, 'idempotencyKey')
+      const expected = `${installId}:${platform}:${appId}`
+      if (!matchesTarget(key, 'im:bot:quota-grant:', expected)) {
+        throw invalidKey('im:bot:quota-grant:{installId}:{platform}:{appId}:{attempt}')
+      }
+      return passthrough(deps, 'binding.quota.grant', { ...toolArgs(args), confirm: true })
+    },
+    'binding.quota.revoke': async args => {
+      const installId = asString(args, 'installId')
+      const platform = asString(args, 'platform')
+      const appId = asString(args, 'appId')
+      const key = asString(args, 'idempotencyKey')
+      const expected = `${installId}:${platform}:${appId}`
+      if (!matchesTarget(key, 'im:bot:quota-revoke:', expected)) {
+        throw invalidKey('im:bot:quota-revoke:{installId}:{platform}:{appId}:{attempt}')
+      }
+      return passthrough(deps, 'binding.quota.revoke', { ...toolArgs(args), confirm: true })
+    },
     'media.list': async args => passthrough(deps, 'media.list', mediaListArgs(args)),
     'media.summary': async args => passthrough(deps, 'media.summary', mediaListArgs(args)),
     'media.get': async args => passthrough(deps, 'media.get', toolArgs(args)),

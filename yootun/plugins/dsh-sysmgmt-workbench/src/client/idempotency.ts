@@ -19,6 +19,12 @@ export const ROLE_CREATE_KEY_PREFIX = 'hr:admin:role-create:'
 /** 角色目标操作幂等键前缀（Host `handlers.ts` 模板，逐字）。 */
 export const ROLE_TARGET_KEY_PREFIX = 'hr:admin:role:'
 
+/** 微信视频额度增加幂等键前缀（Host `handlers.ts` 模板，逐字）。 */
+export const BOT_QUOTA_GRANT_KEY_PREFIX = 'im:bot:quota-grant:'
+
+/** 微信视频额度减少幂等键前缀（Host `handlers.ts` 模板，逐字）。 */
+export const BOT_QUOTA_REVOKE_KEY_PREFIX = 'im:bot:quota-revoke:'
+
 /**
  * 生成一个 attempt 标识：16 随机字节的 32 位小写 hex。
  * @returns the attempt id.
@@ -62,6 +68,35 @@ export function roleCreateAttempt(): { key: string; attempt: string } {
 export function roleTargetAttempt(roleId: string): { key: string; attempt: string } {
   const attempt = newAttemptId()
   return { key: `${ROLE_TARGET_KEY_PREFIX}${roleId}:${attempt}`, attempt }
+}
+
+/**
+ * 目标绑定三元组的完整键片段：Host 模板将三个标识按顺序内嵌。
+ * @param input - 打开弹窗时固化的机器人绑定三元组。
+ * @returns the target segment with its trailing separator.
+ */
+export function botQuotaTarget(input: { installId: string; platform: string; appId: string }): string {
+  return `${input.installId}:${input.platform}:${input.appId}:`
+}
+
+/**
+ * 微信视频额度增加幂等键：`im:bot:quota-grant:{installId}:{platform}:{appId}:{attempt}`。
+ * @param input - 目标绑定三元组。
+ * @param attempt - 浏览器持有的 attempt 标识。
+ * @returns the idempotency key.
+ */
+export function botQuotaGrantKey(input: { installId: string; platform: string; appId: string }, attempt: string): string {
+  return `${BOT_QUOTA_GRANT_KEY_PREFIX}${botQuotaTarget(input)}${attempt}`
+}
+
+/**
+ * 微信视频额度减少幂等键：`im:bot:quota-revoke:{installId}:{platform}:{appId}:{attempt}`。
+ * @param input - 目标绑定三元组。
+ * @param attempt - 浏览器持有的 attempt 标识。
+ * @returns the idempotency key.
+ */
+export function botQuotaRevokeKey(input: { installId: string; platform: string; appId: string }, attempt: string): string {
+  return `${BOT_QUOTA_REVOKE_KEY_PREFIX}${botQuotaTarget(input)}${attempt}`
 }
 
 export interface AttemptLedger {

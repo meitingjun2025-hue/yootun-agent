@@ -1,6 +1,6 @@
 # im-机器人视频配额与员工归属 验收文档
 
-状态：已确认（2026-12-09），方案 A（包装工具）定稿，待实施后回填 ｜ 创建：2026-12-09 ｜ 依据：[im-bot-video-quota.md](im-bot-video-quota.md)（实施单）｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) 第四节
+状态：阶段 1 已验收（2026-12-09）：B1 tools 员工解析、B4 包装工具、B5 管理台 UI 通过；B2/B3 与联调待实施 ｜ 创建：2026-12-09 ｜ 依据：[im-bot-video-quota.md](im-bot-video-quota.md)（实施单）｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) 第四节
 
 ## 1. 验收范围与判定
 

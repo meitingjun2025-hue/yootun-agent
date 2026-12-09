@@ -42,7 +42,7 @@ test('standard probe requests expose root MCP tools but no workflow tools', asyn
   }
 })
 
-test('special preset requests expose six workflow tools plus MCP tools and passes restriction', async () => {
+test('special preset requests expose workflow tools plus internal MCP tools and passes restriction', async () => {
   const host = new GenerationHost('/unused/workflow-special')
   const harness = await mountGenerationHarness(validConfig(), host)
   try {
@@ -51,6 +51,8 @@ test('special preset requests expose six workflow tools plus MCP tools and passe
     const tools = harness.adapter.requests[0]?.tools ?? []
     const names = tools.map(tool => tool.name)
     for (const name of workflowToolNames) assert.ok(names.includes(name), `${name} must be visible`)
+    assert.ok(names.includes('im_video_task_create'))
+    assert.ok(names.includes(getToolName))
     assert.ok(names.includes(createToolName))
     assert.ok(names.includes(getToolName))
     assert.equal(names.filter(name => name.startsWith('im_')).length, workflowToolNames.length)

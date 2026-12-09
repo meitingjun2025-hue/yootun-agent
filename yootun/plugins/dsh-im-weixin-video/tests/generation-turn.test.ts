@@ -43,7 +43,7 @@ test('one confirmed generation turn uploads, creates, polls and sends the file',
       ...host.stagedIds.map(url => ({ type: 'image_url' as const, image_url: { url }, role: 'reference_image' as const })),
       { type: 'text' as const, text: prompt },
     ]
-    const createArgs = {
+    const createRequest = {
       model: 'video-model',
       content: createContent,
       duration: 15,
@@ -51,13 +51,16 @@ test('one confirmed generation turn uploads, creates, polls and sends the file',
       generate_audio: true,
       ratio: '9:16',
       watermark: false,
+    }
+    const createArgs = {
+      request: createRequest,
       confirm: true,
       idempotencyKey: crypto.randomUUID(),
     }
     harness.adapter.script = [
       toolCall('upload', 'im_media_upload', { stagedIds: host.stagedIds }),
       toolCall('prompt', 'im_video_prompt', {}),
-      toolCall('create', 'mcp__yootun-agent__yootun_video_task_create', createArgs),
+      toolCall('create', 'im_video_task_create', createArgs),
       toolCall('wait-1', 'im_wait', { seconds: 1 }),
       toolCall('get-1', 'mcp__yootun-agent__yootun_media_task_get', { id: 'task-1' }),
       toolCall('wait-2', 'im_wait', { seconds: 1 }),
@@ -73,6 +76,7 @@ test('one confirmed generation turn uploads, creates, polls and sends the file',
       'im_media_upload',
       'im_video_prompt',
       'mcp__yootun-agent__yootun_video_task_create',
+      'im_video_task_create',
       'im_wait',
       'mcp__yootun-agent__yootun_media_task_get',
       'im_wait',
@@ -83,16 +87,17 @@ test('one confirmed generation turn uploads, creates, polls and sends the file',
     ])
     const createCall = host.mcpCalls.find(call => call.name === 'mcp__yootun-agent__yootun_video_task_create')
     assert.ok(createCall !== undefined)
-    const args = createCall.args as typeof createArgs
-    const promptText = args.content.find(item => item.type === 'text')
+    const args = createCall.args as typeof createArgs & { robotId?: string }
+    assert.equal(args.robotId, 'bot-1')
+    const promptText = args.request.content.find(item => item.type === 'text')
     assert.ok(promptText?.type === 'text')
     assert.equal(promptText.text, prompt)
-    assert.equal(args.content.filter(item => item.type === 'image_url').length, 5)
-    assert.deepEqual(args.duration, 15)
-    assert.equal(args.resolution, '720p')
-    assert.equal(args.generate_audio, true)
-    assert.equal(args.ratio, '9:16')
-    assert.equal(args.watermark, false)
+    assert.equal(args.request.content.filter(item => item.type === 'image_url').length, 5)
+    assert.deepEqual(args.request.duration, 15)
+    assert.equal(args.request.resolution, '720p')
+    assert.equal(args.request.generate_audio, true)
+    assert.equal(args.request.ratio, '9:16')
+    assert.equal(args.request.watermark, false)
     assert.match(args.idempotencyKey, /^[0-9a-f-]{36}$/u)
     assert.equal(host.mcpCalls.filter(call => call.name === 'mcp__yootun-agent__yootun_media_task_get').length, 3)
     assert.equal(host.sent.length, 1)

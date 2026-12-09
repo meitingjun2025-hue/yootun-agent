@@ -96,6 +96,8 @@ describe('MediaTaskDetailDialog', () => {
     expect(within(dialog).getByText('image-model-1')).not.toBeNull()
     expect(within(dialog).getByText('Succeeded')).not.toBeNull()
     expect(within(dialog).getByText('Completed')).not.toBeNull()
+    expect(within(dialog).getByText('creator-1')).not.toBeNull()
+    expect(within(dialog).getByText('Bot ID')).not.toBeNull()
     expect(within(dialog).getByText('A sunset over the harbor')).not.toBeNull()
     expect(within(dialog).getByText('Size')).not.toBeNull()
     expect(within(dialog).getByText('1024x768')).not.toBeNull()
@@ -111,6 +113,17 @@ describe('MediaTaskDetailDialog', () => {
     expect(within(dialog).getByRole('link', { name: 'Open' })).not.toBeNull()
     expect(within(dialog).queryByText('Error')).toBeNull()
     expect(hostAction).toHaveBeenCalledWith('media.get', { id: 'task-image-1' })
+  })
+
+  it('shows unknown creator and an em-dash for a missing robot id', () => {
+    renderDialog(dialogState({
+      state: 'ready',
+      detail: detail({ createdBy: 'unknown', robotId: null }),
+      row: { ...dialogRow(), createdBy: 'unknown', robotId: null },
+    }))
+    const dialog = screen.getByRole('dialog', { name: 'Generation task detail' })
+    expect(within(dialog).getByText('Unknown')).not.toBeNull()
+    expect(within(dialog).getAllByText('—').length).toBeGreaterThan(0)
   })
 
   it('shows the snake_case video generate_audio key in the structured summary', () => {

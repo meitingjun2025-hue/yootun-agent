@@ -1,5 +1,5 @@
 /**
- * 系统管理工作台插件 Host 半：`/api/desktop/yootun/sysmgmt-workbench` 同源路由 + 12 项 action
+ * 系统管理工作台插件 Host 半：`/api/desktop/yootun/sysmgmt-workbench` 同源路由 + 14 项 action
  * + 经 Workbench MCP 的按域放行调用（caller `sysmgmt-workbench`、domain `hr` / `im` / `media`）。
  * 不持有本地业务状态。Cookie / 本地路径 / LLM Key 不进日志。
  * @module @yootun/dsh-sysmgmt-workbench

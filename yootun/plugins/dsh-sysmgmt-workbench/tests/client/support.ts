@@ -46,18 +46,24 @@ export const roleRows: RoleRow[] = [
 /** 机器人绑定行夹具：覆盖空接入点、有接入点与停用状态。 */
 export const botBindingRows: BotBindingRow[] = [
   {
+    bindingId: 'binding-lark-1', employeeId: 'employee-1', employeeAccount: 'E001', employeeDisplayName: 'Zhao Fang',
     installId: '00000000-0000-4000-8000-000000000001', platform: 'lark', appId: 'app-lark-001',
     botLabel: 'Lark Support Bot', endpoint: null, boundAt: '2026-12-01 10:00:00', enabled: true, lastReportedAt: null,
+    videoQuotaTotal: 50, videoQuotaUsed: 50, videoQuotaBalance: 0,
   },
   {
+    bindingId: 'binding-weixin-2', employeeId: null, employeeAccount: null, employeeDisplayName: null,
     installId: '00000000-0000-4000-8000-000000000002', platform: 'weixin', appId: 'app-weixin-001',
     botLabel: 'Weixin Assistant', endpoint: 'https://example.test/weixin/callback', boundAt: '2026-12-02 11:00:00',
     enabled: true, lastReportedAt: '2026-12-07 09:30:00',
+    videoQuotaTotal: 0, videoQuotaUsed: 0, videoQuotaBalance: 0,
   },
   {
+    bindingId: 'binding-wecom-3', employeeId: null, employeeAccount: null, employeeDisplayName: null,
     installId: '00000000-0000-4000-8000-000000000003', platform: 'wecom', appId: 'app-wecom-001',
     botLabel: 'WeCom Ops Bot', endpoint: 'https://example.test/wecom/callback', boundAt: '2026-12-03 12:00:00',
     enabled: false, lastReportedAt: null,
+    videoQuotaTotal: 0, videoQuotaUsed: 0, videoQuotaBalance: 0,
   },
 ]
 
@@ -66,16 +72,19 @@ export const mediaTaskRows: MediaTaskRow[] = [
   {
     id: 'task-image-1', channel: 'jimeng', kind: 'image', status: 'succeeded', channelStatus: 'done',
     model: 'image-model-1', promptPreview: 'A sunset', referenceCount: 2, createdBy: 'creator-1',
+    robotId: null,
     createdAt: '2026-12-07T06:00:00Z', updatedAt: '2026-12-07T06:02:00Z', thumbnailUrl: 'https://example.test/thumb.png', errorCode: null,
   },
   {
     id: 'task-video-1', channel: 'vidu', kind: 'video', status: 'failed', channelStatus: 'failed',
     model: 'video-model-1', promptPreview: 'A harbor', referenceCount: 0, createdBy: 'creator-2',
+    robotId: '@im.bot',
     createdAt: '2026-12-07T07:00:00Z', updatedAt: '2026-12-07T07:03:00Z', thumbnailUrl: null, errorCode: 'UPSTREAM_TIMEOUT',
   },
   {
     id: null, channel: null, kind: null, status: 'queued', channelStatus: null,
     model: null, promptPreview: null, referenceCount: 0, createdBy: null,
+    robotId: null,
     createdAt: null, updatedAt: null, thumbnailUrl: null, errorCode: null,
   },
 ]
@@ -90,6 +99,7 @@ export const mediaSummary: MediaTaskSummaryData = {
 /** media.get 夹具：覆盖 request/prompt、result、产物与错误。 */
 export const mediaTaskDetail: MediaTaskDetail = {
   id: 'task-image-1', channel: 'jimeng', kind: 'image', status: 'succeeded', channelStatus: 'done',
+  createdBy: 'creator-1', robotId: null,
   createdAt: '2026-12-07T06:00:00Z', updatedAt: '2026-12-07T06:02:00Z',
   outputs: [{
     type: 'image', url: 'https://example.test/output.png', expiresAt: '2026-12-08T06:00:00Z',
@@ -106,18 +116,21 @@ export const mediaTaskRowsWire: Array<Record<string, unknown>> = [
   {
     id: 'task-image-1', channel: 'jimeng', kind: 'image', status: 'succeeded', channel_status: 'done',
     model: 'image-model-1', prompt_preview: 'A sunset', reference_count: 2, created_by: 'creator-1',
+    robot_id: null,
     created_at: '2026-12-07T06:00:00Z', updated_at: '2026-12-07T06:02:00Z',
     thumbnail_url: 'https://example.test/thumb.png', error_code: null,
   },
   {
     id: 'task-video-1', channel: 'vidu', kind: 'video', status: 'failed', channel_status: 'failed',
     model: 'video-model-1', prompt_preview: 'A harbor', reference_count: 0, created_by: 'creator-2',
+    robot_id: '@im.bot',
     created_at: '2026-12-07T07:00:00Z', updated_at: '2026-12-07T07:03:00Z',
     thumbnail_url: null, error_code: 'UPSTREAM_TIMEOUT',
   },
   {
     id: null, channel: null, kind: null, status: 'queued', channel_status: null,
     model: null, prompt_preview: null, reference_count: 0, created_by: null,
+    robot_id: null,
     created_at: null, updated_at: null, thumbnail_url: null, error_code: null,
   },
 ]
@@ -132,6 +145,7 @@ export const mediaSummaryWire: Record<string, unknown> = {
 /** tools `workbench_media_task_get` 实际 wire 形态（成功任务无 error 键）。 */
 export const mediaTaskDetailWire: Record<string, unknown> = {
   id: 'task-image-1', channel: 'jimeng', kind: 'image', status: 'succeeded', channel_status: 'done',
+  created_by: 'creator-1', robot_id: null,
   created_at: '2026-12-07T06:00:00Z', updated_at: '2026-12-07T06:02:00Z',
   outputs: [{
     type: 'image', url: 'https://example.test/output.png', expires_at: '2026-12-08T06:00:00Z',
