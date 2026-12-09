@@ -7,6 +7,7 @@ export default {
   platform: 'node',
   target: 'es2024',
   deps: {
+    neverBundle: [/^@deepseek-ai\/dsh-llm(?:\/.*)?$/u],
     dts: { neverBundle: [/^zod(?:\/.*)?$/u] },
     onlyBundle: false,
   },
