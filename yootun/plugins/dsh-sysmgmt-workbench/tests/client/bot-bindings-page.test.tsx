@@ -24,6 +24,15 @@ afterEach(cleanup)
 
 const t = testTranslate
 
+/** 表格与卡片同时渲染；容器断点由 CSS 控制，测试按语义容器分别检查两种投影。 */
+function tableScope() {
+  return screen.getByRole('table')
+}
+
+function cardScope() {
+  return screen.getByRole('list', { name: 'Bot bindings' })
+}
+
 /** 用真实 reducer 装载传入的机器人绑定状态序列。 */
 function BotBindingsHarness(props: { actions: WorkbenchUiAction[]; onQuotaSaved?: () => void }): ReactNode {
   const [ui, dispatch] = useReducer(workbenchReducer, undefined, initialWorkbenchUi)
@@ -51,24 +60,56 @@ describe('BotBindingsPage', () => {
   it('renders the expanded columns, owner, quota states, and binding title', async () => {
     renderLoaded()
     expect(await screen.findByRole('columnheader', { name: 'Platform' })).not.toBeNull()
-    expect(screen.getAllByRole('columnheader').map(header => header.textContent)).toEqual([
-      'Platform', 'Bot', 'App ID', 'Owner', 'Video quota', 'Endpoint', 'Bound at', 'Last reported', 'Status', 'Adjust quota',
+    const headers = within(tableScope()).getAllByRole('columnheader')
+    expect(headers.map(header => header.textContent)).toEqual([
+      'Platform', 'Bot', 'App ID', 'Owner', 'Video quotaTotalUsedRemaining', 'Endpoint', 'Bound at', 'Last reported', 'Status', 'Adjust quota',
     ])
-    expect(screen.getByText('Lark')).not.toBeNull()
-    expect(screen.getByText('WeCom')).not.toBeNull()
-    expect(screen.getByText('Weixin')).not.toBeNull()
-    const larkRow = screen.getByText('Lark Support Bot').closest('tr')
+    expect(headers[4]!.textContent).toContain('TotalUsedRemaining')
+    expect(within(tableScope()).getByText('Lark')).not.toBeNull()
+    expect(within(tableScope()).getByText('WeCom')).not.toBeNull()
+    expect(within(tableScope()).getByText('Weixin')).not.toBeNull()
+    const larkRow = within(tableScope()).getByText('Lark Support Bot').closest('tr')
     expect(larkRow?.getAttribute('title')).toBe('binding-lark-1 · app-lark-001')
     expect(within(larkRow as HTMLElement).getByText('E001')).not.toBeNull()
-    expect(within(larkRow as HTMLElement).getByText('Zhao Fang')).not.toBeNull()
-    const weixinRow = screen.getByText('Weixin Assistant').closest('tr')
+    expect(within(larkRow as HTMLElement).queryByText('Zhao Fang')).toBeNull()
+    const weixinRow = within(tableScope()).getByText('Weixin Assistant').closest('tr')
     expect(within(weixinRow as HTMLElement).getByText('Unassigned')).not.toBeNull()
-    expect(within(weixinRow as HTMLElement).getByText('Not assigned')).not.toBeNull()
-    expect(screen.getByTitle('00000000-0000-4000-8000-000000000001')).not.toBeNull()
-    expect(screen.getByTitle('https://example.test/weixin/callback')).not.toBeNull()
-    expect(screen.getAllByText('Enabled')).toHaveLength(2)
-    expect(screen.getByText('Disabled')).not.toBeNull()
+    expect(within(tableScope()).queryByText('Exhausted')).toBeNull()
+    expect(within(tableScope()).getByTitle('00000000-0000-4000-8000-000000000001')).not.toBeNull()
+    expect(within(tableScope()).getByTitle('https://example.test/weixin/callback')).not.toBeNull()
+    expect(within(cardScope()).getByTitle('00000000-0000-4000-8000-000000000001')).not.toBeNull()
+    expect(within(tableScope()).getAllByText('Enabled')).toHaveLength(2)
+    expect(within(tableScope()).getByText('Disabled')).not.toBeNull()
     expect(screen.getByText('3 bindings')).not.toBeNull()
+  })
+
+  it('renders each binding as a card with labeled fields and the row action', async () => {
+    renderLoaded()
+    const cards = await within(cardScope()).findAllByRole('listitem', { hidden: true })
+    expect(cards).toHaveLength(3)
+    expect(cards[0]!.textContent).toContain('Lark')
+    expect(cards[0]!.textContent).toContain('Lark Support Bot')
+    expect(cards[0]!.textContent).toContain('Install ID')
+    expect(cards[0]!.textContent).toContain('00000000-0000-4000-8000-000000000001')
+    expect(cards[0]!.textContent).toContain('App ID')
+    expect(cards[0]!.textContent).toContain('app-lark-001')
+    expect(cards[0]!.textContent).toContain('Owner')
+    expect(cards[0]!.textContent).toContain('E001')
+    expect(within(cards[0]!).getByText('—')).not.toBeNull()
+    expect(cards[1]!.textContent).toContain('Total 0')
+    expect(cards[1]!.textContent).toContain('Used 0')
+    expect(cards[1]!.textContent).toContain('Remaining 0')
+    expect(within(cards[1]!).queryByText('Exhausted')).toBeNull()
+    expect(cards[0]!.textContent).toContain('Bound at')
+    expect((within(cards[0]!).getByRole('button', { name: 'Adjust quota', hidden: true }) as HTMLButtonElement).disabled).toBe(true)
+    expect((within(cards[1]!).getByRole('button', { name: 'Adjust quota', hidden: true }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('opens the quota dialog with the same fixed row from a card action', async () => {
+    renderLoaded([{ type: 'bots.loaded', rows: [botBindingRows[1]!] }])
+    const card = await within(cardScope()).findByRole('listitem', { hidden: true })
+    fireEvent.click(within(card).getByRole('button', { name: 'Adjust quota', hidden: true }))
+    expect(screen.getByRole('dialog', { name: 'Adjust video quota' }).textContent).toContain('app-weixin-001')
   })
 
   it('marks an assigned WeChat bot whose balance is zero as exhausted', async () => {
@@ -76,23 +117,24 @@ describe('BotBindingsPage', () => {
       type: 'bots.loaded',
       rows: [...botBindingRows, { ...botBindingRows[1]!, botLabel: 'Weixin Exhausted', videoQuotaTotal: 50, videoQuotaUsed: 50, videoQuotaBalance: 0 }],
     }])
-    await screen.findByText('Weixin Assistant')
-    expect(screen.getByText('Exhausted')).not.toBeNull()
+    await within(tableScope()).findByText('Weixin Assistant')
+    expect(within(tableScope()).getByText('Exhausted')).not.toBeNull()
+    expect(within(cardScope()).getAllByText('Exhausted')).toHaveLength(1)
     expect(screen.getByText('4 bindings')).not.toBeNull()
   })
 
   it('keeps an unknown platform code as mono text without a tag', async () => {
     renderLoaded([{ type: 'bots.loaded', rows: [{ ...botBindingRows[0]!, platform: 'matrix' }] }])
-    expect(await screen.findByText('matrix')).not.toBeNull()
-    expect(screen.queryByText('Lark')).toBeNull()
+    expect(await within(tableScope()).findByText('matrix')).not.toBeNull()
+    expect(within(tableScope()).queryByText('Lark')).toBeNull()
   })
 
   it('filters case-insensitively by an app id fragment and updates the count', async () => {
     renderLoaded()
-    await screen.findByText('Weixin Assistant')
+    await within(tableScope()).findByText('Weixin Assistant')
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: 'APP-WEIXIN' } })
-    expect(screen.getByText('Weixin Assistant')).not.toBeNull()
-    expect(screen.queryByText('Lark Support Bot')).toBeNull()
+    expect(within(tableScope()).getByText('Weixin Assistant')).not.toBeNull()
+    expect(within(tableScope()).queryByText('Lark Support Bot')).toBeNull()
     expect(screen.getByText('1 bindings')).not.toBeNull()
   })
 
@@ -108,10 +150,10 @@ describe('BotBindingsPage', () => {
 
   it('enables quota adjustment only for WeChat and opens with the fixed row', async () => {
     renderLoaded()
-    const weixinRow = (await screen.findByText('Weixin Assistant')).closest('tr') as HTMLElement
+    const weixinRow = (await within(tableScope()).findByText('Weixin Assistant')).closest('tr') as HTMLElement
     const adjust = within(weixinRow).getByRole('button', { name: 'Adjust quota' })
     expect((adjust as HTMLButtonElement).disabled).toBe(false)
-    const larkRow = screen.getByText('Lark Support Bot').closest('tr') as HTMLElement
+    const larkRow = within(tableScope()).getByText('Lark Support Bot').closest('tr') as HTMLElement
     expect((within(larkRow).getByRole('button', { name: 'Adjust quota' }) as HTMLButtonElement).disabled).toBe(true)
     fireEvent.click(adjust)
     const dialog = screen.getByRole('dialog', { name: 'Adjust video quota' })
@@ -121,7 +163,7 @@ describe('BotBindingsPage', () => {
 
   it('prevents decreasing below the used count and keeps the modal draft', async () => {
     renderLoaded([{ type: 'bots.loaded', rows: [{ ...botBindingRows[1]!, videoQuotaTotal: 10, videoQuotaUsed: 4, videoQuotaBalance: 6 }] }])
-    fireEvent.click(await screen.findByRole('button', { name: 'Adjust quota' }))
+    fireEvent.click(within(tableScope()).getByRole('button', { name: 'Adjust quota' }))
     fireEvent.click(screen.getByRole('tab', { name: 'Decrease' }))
     const amount = screen.getByLabelText('Amount (requests)')
     fireEvent.change(amount, { target: { value: '50' } })
@@ -145,7 +187,7 @@ describe('BotBindingsPage', () => {
         onQuotaSaved={onQuotaSaved}
       />,
     )
-    fireEvent.click(await screen.findByRole('button', { name: 'Adjust quota' }))
+    fireEvent.click(within(tableScope()).getByRole('button', { name: 'Adjust quota' }))
     fireEvent.click(screen.getByRole('tab', { name: 'Decrease' }))
     fireEvent.change(screen.getByLabelText('Amount (requests)'), { target: { value: '3' } })
     fireEvent.click(screen.getByRole('button', { name: 'Confirm adjustment' }))

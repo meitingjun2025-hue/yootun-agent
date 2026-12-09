@@ -1,6 +1,7 @@
 /**
- * 机器人绑定页：只读列表、搜索与计数。没有新增 / 编辑 / 删除 / 解绑入口——
- * 登记与解绑由 IM 机器人插件在客户端成功后调用服务端完成，本页只呈现汇总表。
+ * 机器人绑定页：列表、搜索与计数，以及微信机器人的视频额度调整入口。没有
+ * 新增 / 编辑 / 删除 / 解绑入口——登记与解绑由 IM 机器人插件在客户端成功后
+ * 调用服务端完成。宽容器呈现汇总表，窄容器以卡片列表替代表格。
  * @module
  */
 import type { ReactNode } from 'react'
@@ -31,40 +32,27 @@ function MonoCell(props: { value: string | null; title?: boolean }): ReactNode {
   return <span className={className} {...(title ? { title: value } : {})}>{value}</span>
 }
 
-/** 员工归属：账号为主行 mono，姓名为次行；两者都缺失时只显示未归属。 */
+/** 员工归属：只呈现 mono 次色账号，全文由 title 承载；null 仍表示未归属。 */
 function OwnerCell(props: { row: BotBindingRow; t: Translate }): ReactNode {
   const { row, t } = props
   if (row.employeeAccount === null) return <span className={css.quiet}>{t('bots.employee.unassigned')}</span>
-  return (
-    <div>
-      <span className={css.ownerAccount}>{row.employeeAccount}</span>
-      {row.employeeDisplayName !== null && <span className={css.ownerDisplayName}>{row.employeeDisplayName}</span>}
-    </div>
-  )
+  return <MonoCell value={row.employeeAccount} title />
 }
 
-/** 视频配额：非微信无配额；0/0 未分配；其他展示三值，余额为零追加已用尽。 */
+/** 视频配额：非微信居中占位；微信三值与表头子列共用一套固定网格；分配过的额度用尽标已用尽。 */
 function QuotaCell(props: { row: BotBindingRow; t: Translate }): ReactNode {
   const { row, t } = props
-  if (row.platform !== 'weixin') return <span className={css.quiet}>—</span>
-  const unassigned = row.videoQuotaTotal === 0 && row.videoQuotaUsed === 0
+  if (row.platform !== 'weixin') return <div className={css.quotaEmpty}><span className={css.quiet}>—</span></div>
   const exhausted = row.videoQuotaBalance === 0
+  const granted = row.videoQuotaTotal > 0
   return (
-    <div className={css.quotaCell}>
-      <span className={css.quotaValue}>
-        <span className={css.quotaLabel}>{t('bots.quota.total')}</span>
-        <span className={css.quotaNumber}>{row.videoQuotaTotal}</span>
+    <div className={css.quotaGrid}>
+      <span className={css.quotaNumber}>{row.videoQuotaTotal}</span>
+      <span className={css.quotaNumber}>{row.videoQuotaUsed}</span>
+      <span className={`${css.quotaNumber} ${exhausted ? css.quotaBalanceError : ''}`}>{row.videoQuotaBalance}</span>
+      <span className={css.quotaFlag}>
+        {granted && exhausted && <Tag tone='danger'>{t('bots.quota.exhausted')}</Tag>}
       </span>
-      <span className={css.quotaValue}>
-        <span className={css.quotaLabel}>{t('bots.quota.used')}</span>
-        <span className={css.quotaNumber}>{row.videoQuotaUsed}</span>
-      </span>
-      <span className={css.quotaValue}>
-        <span className={css.quotaLabel}>{t('bots.quota.balance')}</span>
-        <span className={`${css.quotaNumber} ${exhausted ? css.quotaBalanceError : ''}`}>{row.videoQuotaBalance}</span>
-      </span>
-      {unassigned && <Tag tone='outline'>{t('bots.quota.unassigned')}</Tag>}
-      {exhausted && !unassigned && <Tag tone='danger'>{t('bots.quota.exhausted')}</Tag>}
     </div>
   )
 }
@@ -98,13 +86,93 @@ function BotBindingTableRow(props: { row: BotBindingRow; t: Translate; onAdjust:
         <Tag tone={row.enabled ? 'neutral' : 'outline'}>{row.enabled ? t('bot.enabled') : t('bot.disabled')}</Tag>
       </td>
       <td className={css.rowActionCol}>
-        <Tooltip label={t('bots.quota.unsupported')} disabled={wechat}>
-          <Button variant='ghost' size='sm' disabled={!wechat} onClick={onAdjust}>
-            {t('bots.quota.adjust')}
-          </Button>
-        </Tooltip>
+        <AdjustQuotaButton disabled={!wechat} hint={wechat ? undefined : t('bots.quota.unsupported')} onClick={onAdjust}>
+          {t('bots.quota.adjust')}
+        </AdjustQuotaButton>
       </td>
     </tr>
+  )
+}
+
+/** 卡片行可见字段标签与值；空值仍保持「—」占位。 */
+function BotCardField(props: { label: string; children: ReactNode }): ReactNode {
+  return (
+    <div className={css.botCardField}>
+      <span className={css.botCardLabel}>{props.label}</span>
+      <span className={css.botCardValue}>{props.children}</span>
+    </div>
+  )
+}
+
+/** 卡片内的 mono 标识：窄容器下表格不显示，全文换行呈现，全文同时留在 title。 */
+function CardMono(props: { value: string | null }): ReactNode {
+  const { value } = props
+  if (value === null) return <span className={css.quiet}>—</span>
+  return <span className={`${css.monoSecondary} ${css.botCardMono}`} title={value}>{value}</span>
+}
+
+/** 表格与卡片共用的额度入口；卡片上下文传入 44px 触达类。 */
+function AdjustQuotaButton(props: {
+  children: ReactNode
+  className?: string | undefined
+  disabled: boolean
+  hint?: string | undefined
+  onClick: () => void
+}): ReactNode {
+  const { children, className, disabled, hint, onClick } = props
+  return (
+    <Tooltip label={hint ?? ''} disabled={hint === undefined}>
+      <Button variant='ghost' size='sm' className={className} disabled={disabled} onClick={onClick}>
+        {children}
+      </Button>
+    </Tooltip>
+  )
+}
+
+/** 机器人绑定卡片行：窄容器下替代横滚表格，动作与表格行共用同一个 dispatch。 */
+function BotBindingCard(props: { row: BotBindingRow; t: Translate; onAdjust: () => void }): ReactNode {
+  const { row, t, onAdjust } = props
+  const platform = row.platform
+  const wechat = platform === 'weixin'
+  const exhausted = row.videoQuotaBalance === 0
+  const granted = row.videoQuotaTotal > 0
+  return (
+    <li className={css.botCard}>
+      <div className={css.botCardTags}>
+        {platform !== null && isBotPlatform(platform)
+          ? <Tag tone='neutral'>{botPlatformLabel(t, platform)}</Tag>
+          : <span className={css.monoSecondary}>{platform ?? '—'}</span>}
+        <Tag tone={row.enabled ? 'neutral' : 'outline'}>{row.enabled ? t('bot.enabled') : t('bot.disabled')}</Tag>
+      </div>
+      <BotCardField label={t('col.botLabel')}>
+        <span className={css.employeeName}>{row.botLabel ?? '—'}</span>
+      </BotCardField>
+      <BotCardField label={t('bots.col.installId')}>
+        <CardMono value={row.installId} />
+      </BotCardField>
+      <BotCardField label={t('col.appId')}><CardMono value={row.appId} /></BotCardField>
+      <BotCardField label={t('bots.col.employee')}>
+        {row.employeeAccount === null
+          ? <span className={css.quiet}>{t('bots.employee.unassigned')}</span>
+          : <MonoCell value={row.employeeAccount} title />}
+      </BotCardField>
+      <BotCardField label={t('bots.col.videoQuota')}>
+        {wechat ? (
+          <span className={css.botCardQuota}>
+            <span className={css.botCardQuotaItem}>{t('bots.quota.total')} {row.videoQuotaTotal}</span>
+            <span className={css.botCardQuotaItem}>{t('bots.quota.used')} {row.videoQuotaUsed}</span>
+            <span className={`${css.botCardQuotaItem} ${exhausted ? css.quotaBalanceError : ''}`}>{t('bots.quota.balance')} {row.videoQuotaBalance}</span>
+            {granted && exhausted && <Tag tone='danger'>{t('bots.quota.exhausted')}</Tag>}
+          </span>
+        ) : <span className={css.quiet}>—</span>}
+      </BotCardField>
+      <BotCardField label={t('col.boundAt')}>{row.boundAt ?? '—'}</BotCardField>
+      <div className={css.botCardAction}>
+        <AdjustQuotaButton className={css.buttonReach44} disabled={!wechat} hint={wechat ? undefined : t('bots.quota.unsupported')} onClick={onAdjust}>
+          {t('bots.quota.adjust')}
+        </AdjustQuotaButton>
+      </div>
+    </li>
   )
 }
 
@@ -138,15 +206,22 @@ export function BotBindingsPage(props: BotBindingsPageProps): ReactNode {
         >
           <span className={css.countText}>{t('bots.count', { count: filtered.length })}</span>
         </FilterBar>
-        <div className={css.tableWrap}>
-          <table className={css.dataTable}>
+        <div className={`${css.tableWrap} ${css.botsTableWrap}`}>
+          <table className={`${css.dataTable} ${css.botsTable}`}>
             <thead>
               <tr>
                 <th scope='col'>{t('col.platform')}</th>
                 <th scope='col'>{t('col.botLabel')}</th>
                 <th scope='col'>{t('col.appId')}</th>
                 <th scope='col' className={css.ownerCell}>{t('bots.col.employee')}</th>
-                <th scope='col' className={css.quotaCol}>{t('bots.col.videoQuota')}</th>
+                <th scope='col' className={css.quotaCol}>
+                  <div className={css.quotaGrid}>
+                    <span className={css.quotaGroupLabel}>{t('bots.col.videoQuota')}</span>
+                    <span className={css.quotaLabel}>{t('bots.quota.total')}</span>
+                    <span className={css.quotaLabel}>{t('bots.quota.used')}</span>
+                    <span className={css.quotaLabel}>{t('bots.quota.balance')}</span>
+                  </div>
+                </th>
                 <th scope='col' className={css.endpointCol}>{t('col.endpoint')}</th>
                 <th scope='col'>{t('col.boundAt')}</th>
                 <th scope='col'>{t('col.lastReportedAt')}</th>
@@ -157,7 +232,7 @@ export function BotBindingsPage(props: BotBindingsPageProps): ReactNode {
             <tbody>
               {filtered.map((row, index) => (
                 <BotBindingTableRow
-                  key={`${row.installId ?? index}:${row.platform ?? ''}:${row.appId ?? ''}`}
+                  key={`table:${row.botLabel ?? index}:${row.installId ?? ''}:${row.platform ?? ''}:${row.appId ?? ''}`}
                   row={row}
                   t={t}
                   onAdjust={() => { dispatch({ type: 'quotaDialog.open', row }) }}
@@ -166,6 +241,16 @@ export function BotBindingsPage(props: BotBindingsPageProps): ReactNode {
             </tbody>
           </table>
         </div>
+        <ul className={css.botCards} aria-label={t('bots.title')}>
+          {filtered.map((row, index) => (
+            <BotBindingCard
+              key={`card:${row.botLabel ?? index}:${row.installId ?? ''}:${row.platform ?? ''}:${row.appId ?? ''}`}
+              row={row}
+              t={t}
+              onAdjust={() => { dispatch({ type: 'quotaDialog.open', row }) }}
+            />
+          ))}
+        </ul>
         {ui.botsState === 'ready' && filtered.length === 0 && <DataState state='empty' emptyLabel={t('bots.empty')} />}
       </DataCard>
       <QuotaDialog t={t} ui={ui} dispatch={dispatch} onSaved={onQuotaSaved} />

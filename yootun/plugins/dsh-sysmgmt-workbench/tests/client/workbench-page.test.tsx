@@ -167,7 +167,7 @@ describe('WorkbenchPage', () => {
     expect(await screen.findByRole('button', { name: 'Retry' })).not.toBeNull()
     shouldFailBindings = false
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-    expect(await screen.findByText('Lark Support Bot')).not.toBeNull()
+    expect(await within(await screen.findByRole('table')).findByText('Lark Support Bot')).not.toBeNull()
     fireEvent.click(screen.getByRole('tab', { name: en['tab.roles'] }))
     expect(await screen.findByRole('heading', { name: en['roles.title'] })).not.toBeNull()
     expect(screen.getByText('Viewer')).not.toBeNull()
@@ -191,11 +191,40 @@ describe('WorkbenchPage', () => {
     expect(screen.queryByRole('dialog', { name: en['dialog.employee.create'] })).toBeNull()
   })
 
-  it('refreshes bindings and media lists and shows a toast after quota adjustment', async () => {
+  it('does not preload media after quota adjustment when the media tab has never loaded', async () => {
     render(<WorkbenchPage {...props()} />)
     await screen.findByText(en['employees.title'])
     fireEvent.click(screen.getByRole('tab', { name: en['tab.bots'] }))
-    const weixinRow = (await screen.findByText('Weixin Assistant')).closest('tr') as HTMLElement
+    const weixinRow = (await within(screen.getByRole('table')).findByText('Weixin Assistant')).closest('tr') as HTMLElement
+    fireEvent.click(within(weixinRow).getByRole('button', { name: en['bots.quota.adjust'] }))
+    hostAction.mockResolvedValueOnce({
+      bindingId: 'binding-weixin-2',
+      videoQuota: { total: 1, used: 0, balance: 1 },
+      idempotentReplay: false,
+    })
+    const beforeSave = hostAction.mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: en['bots.quota.confirm'] }))
+    await vi.waitFor(() => { expect(hostAction.mock.calls.slice(beforeSave).map(([action]) => action)).toContain('binding.list') })
+    expect(await screen.findByText(en['bots.quota.success'])).not.toBeNull()
+    const savedActions = hostAction.mock.calls.slice(beforeSave).map(([action]) => action)
+    expect(savedActions).not.toContain('media.list')
+    expect(savedActions).not.toContain('media.summary')
+
+    const beforeOpen = hostAction.mock.calls.length
+    fireEvent.click(screen.getByRole('tab', { name: en['tab.media'] }))
+    expect(await screen.findByText('task-image-1')).not.toBeNull()
+    const openedActions = hostAction.mock.calls.slice(beforeOpen).map(([action]) => action)
+    expect(openedActions.filter(action => action === 'media.list')).toHaveLength(1)
+    expect(openedActions).toContain('media.summary')
+  })
+
+  it('refreshes previously loaded media after quota adjustment and shows a toast', async () => {
+    render(<WorkbenchPage {...props()} />)
+    await screen.findByText(en['employees.title'])
+    fireEvent.click(screen.getByRole('tab', { name: en['tab.media'] }))
+    expect(await screen.findByText('task-image-1')).not.toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: en['tab.bots'] }))
+    const weixinRow = (await within(screen.getByRole('table')).findByText('Weixin Assistant')).closest('tr') as HTMLElement
     fireEvent.click(within(weixinRow).getByRole('button', { name: en['bots.quota.adjust'] }))
     hostAction.mockResolvedValueOnce({
       bindingId: 'binding-weixin-2',

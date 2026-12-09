@@ -149,12 +149,15 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
   const reloadPage = useCallback(() => { void reload(dispatch) }, [dispatch])
   const reloadAfterQuota = useCallback(() => {
     void reload(dispatch)
-    void loadMedia(dispatch, {
-      kind: ui.mediaKind,
-      status: ui.mediaStatus,
-      createdBy: ui.mediaCreatedBy,
-    }, ui.mediaPage)
-  }, [dispatch, ui.mediaCreatedBy, ui.mediaKind, ui.mediaPage, ui.mediaStatus])
+    // 回调闭包仍持有保存前的媒体状态；首次打开由页签 effect 拉取，避免提前把 idle 变成旧 ready。
+    if (ui.mediaState !== 'idle') {
+      void loadMedia(dispatch, {
+        kind: ui.mediaKind,
+        status: ui.mediaStatus,
+        createdBy: ui.mediaCreatedBy,
+      }, ui.mediaPage)
+    }
+  }, [dispatch, ui.mediaCreatedBy, ui.mediaKind, ui.mediaPage, ui.mediaState, ui.mediaStatus])
   const reloadMedia = useCallback(() => {
     void loadMedia(dispatch, {
       kind: ui.mediaKind,
