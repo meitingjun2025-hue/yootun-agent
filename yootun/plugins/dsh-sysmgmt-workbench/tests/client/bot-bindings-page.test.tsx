@@ -174,6 +174,22 @@ describe('BotBindingsPage', () => {
     expect((screen.getByRole('button', { name: 'Confirm adjustment' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
+  it('labels both quota summaries and explains the preview per adjustment mode', async () => {
+    renderLoaded([{ type: 'bots.loaded', rows: [{ ...botBindingRows[1]!, videoQuotaTotal: 2, videoQuotaUsed: 0, videoQuotaBalance: 2 }] }])
+    fireEvent.click(within(tableScope()).getByRole('button', { name: 'Adjust quota' }))
+    expect(screen.getByRole('heading', { name: 'Current quota' })).not.toBeNull()
+    expect(screen.getByRole('heading', { name: 'After adjustment' })).not.toBeNull()
+    expect(screen.getByText('Total after adjustment = 2 + 1 = 3.')).not.toBeNull()
+
+    const amount = screen.getByLabelText('Amount (requests)')
+    fireEvent.change(amount, { target: { value: '' } })
+    expect(screen.getByText('Enter a whole number from 1 to 1,000,000.')).not.toBeNull()
+
+    fireEvent.change(amount, { target: { value: '1' } })
+    fireEvent.click(screen.getByRole('tab', { name: 'Decrease' }))
+    expect(screen.getByText('The reduced total cannot be lower than the used count (0).')).not.toBeNull()
+  })
+
   it('submits a revoke with the target idempotency key and refreshes both lists', async () => {
     const onQuotaSaved = vi.fn()
     hostAction.mockResolvedValueOnce({

@@ -243,6 +243,8 @@ e2e 发现与处置：① 调整额度时预加载媒体列表导致首次进入
 | 3 | `<640px` 卡片化未实现 | 卡片列表 + 480px 以下标签在上 | A21、L16 |
 | 4 | 员工归属显示姓名；配额三列不对齐；列头组标题突出；「未分配」含义不清 | 只留账号；列头子标签 + 三个等宽子列；去组标题与「未分配」 | L3–L5 |
 | 5 | `dsh-im-weixin-video` 运行时值导入 `@deepseek-ai/dsh-llm`，但只声明在 `devDependencies`；桌面打包按 `dependencies` + `peerDependencies` 取闭包并以 `--prod` 安装运行时，该导入只能依赖虚拟 store 的提升兜底 | 按官方插件惯例补 `peerDependencies: workspace:*`（保留 `devDependencies`），与 `tool-bash`、`tool-goal` 等一致 | A22 |
+| 6 | 线上首验：绑定微信 / 飞书机器人后员工归属为「未归属」，媒体任务 `created_by` 不是员工账号（tools 侧缺陷） | tools 只按网关 Models Key 解析员工，`member_id` / `principal_id` 不再短路；本地身份代理补齐网关实际注入的身份头后复验 | tools 1209 实施记录 §5.2；修复前已写入的绑定行需解绑重绑 |
+| 7 | 额度弹窗两组数字没有可见标题、数字与标签错位、增加模式的提示写成「减少后…」 | 加可见标题「当前额度」「调整后」，数字左对齐，按调整方式给提示 | 单测 118 passed；真实实例明暗主题截图 |
 
 遗留与风险：
 

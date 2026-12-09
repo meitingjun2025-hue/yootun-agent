@@ -384,11 +384,11 @@ def resolve_actor(db: Session) -> Actor | None:
 |---|---|
 | 标题 | 「调整视频额度」 |
 | 副标题 | 机器人名称（平台）· App ID · 员工归属 |
-| 当前额度 | 总额 / 已用 / 剩余 三个只读数字 |
+| 当前额度 | 可见标题「当前额度」；总额 / 已用 / 剩余 三个只读数字，标签与数字在各列左对齐 |
 | 调整方式 | 分段控件「增加 / 减少」，默认「增加」 |
 | 数量 | 正整数输入，1–1,000,000；单位「次」 |
-| 调整后预览 | 实时计算总额 / 已用 / 剩余；减少低于已用时预览显示警示色并禁用确认 |
-| 提示 | 「减少后总额不能低于已使用次数（N）。」 |
+| 调整后预览 | 可见标题「调整后」；实时计算总额 / 已用 / 剩余；减少低于已用时预览显示警示色并禁用确认 |
+| 提示 | 数量无效：「请输入 1–1,000,000 的整数。」；增加且有效：「调整后总额 = T + A = R。」；减少且有效：「减少后总额不能低于已使用次数（N）。」；减少后低于已用：警示色「调整后的额度不能低于已使用次数（N）。」 |
 | 操作 | 取消在左，确认调整在右（主按钮）；提交中 disabled + `aria-busy` |
 
 幂等键由客户端生成 32 位小写 hex attempt，模板见 §2.4；重复点击不重复提交；网络失败可重试。
@@ -438,6 +438,8 @@ def resolve_actor(db: Session) -> Actor | None:
 | `bots.quota.decrease` | 减少 | Decrease |
 | `bots.quota.amount` | 数量（次） | Amount (requests) |
 | `bots.quota.belowUsed` | 调整后的额度不能低于已使用次数（{used}）。 | The new total cannot be lower than the used count ({used}). |
+| `bots.quota.increasePreview` | 调整后总额 = {total} + {amount} = {result}。 | Total after adjustment = {total} + {amount} = {result}. |
+| `bots.quota.amountInvalid` | 请输入 1–1,000,000 的整数。 | Enter a whole number from 1 to 1,000,000. |
 | `bots.quota.success` | 额度已更新 | Quota updated |
 | `media.col.robotId` | 机器人 ID | Bot ID |
 | `media.col.createdBy` | 创建人 | Creator |

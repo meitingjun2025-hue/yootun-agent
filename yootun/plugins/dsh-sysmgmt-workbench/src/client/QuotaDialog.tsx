@@ -59,12 +59,20 @@ export function QuotaDialog(props: QuotaDialogProps): ReactNode {
   const amountText = form.amount.trim()
   const amount = /^[0-9]+$/u.test(amountText) ? Number(amountText) : null
   const amountValid = amount !== null && amount >= 1 && amount <= QUOTA_AMOUNT_MAX
+  const amountValue = amountValid && amount !== null ? amount : 0
   const targetValid = row.installId !== null && row.platform !== null && row.appId !== null
   const nextTotal = form.mode === 'increase'
-    ? row.videoQuotaTotal + (amountValid ? amount : 0)
-    : row.videoQuotaTotal - (amountValid ? amount : 0)
+    ? row.videoQuotaTotal + amountValue
+    : row.videoQuotaTotal - amountValue
   const belowUsed = form.mode === 'decrease' && amountValid && nextTotal < row.videoQuotaUsed
   const valid = amountValid && targetValid && !belowUsed
+  const hintText = belowUsed
+    ? t('bots.quota.belowUsed', { used: row.videoQuotaUsed })
+    : !amountValid
+      ? t('bots.quota.amountInvalid')
+      : form.mode === 'increase'
+        ? t('bots.quota.increasePreview', { total: row.videoQuotaTotal, amount: amountValue, result: nextTotal })
+        : t('bots.quota.minimumUsed', { used: row.videoQuotaUsed })
   const failureText = state.error === null
     ? null
     : state.error.code === 'IM_BOT_QUOTA_BELOW_USED'
@@ -127,14 +135,17 @@ export function QuotaDialog(props: QuotaDialogProps): ReactNode {
       )}
     >
       <div className={css.formBody}>
-        <section aria-label={t('bots.quota.current')} className={css.quotaSummary}>
-          <QuotaSummary label={t('bots.quota.total')} value={row.videoQuotaTotal} />
-          <QuotaSummary label={t('bots.quota.used')} value={row.videoQuotaUsed} />
-          <QuotaSummary
-            label={t('bots.quota.balance')}
-            value={row.videoQuotaBalance}
-            tone={row.videoQuotaBalance === 0 ? 'error' : undefined}
-          />
+        <section aria-labelledby='quota-summary-current' className={css.detailSection}>
+          <h3 id='quota-summary-current'>{t('bots.quota.current')}</h3>
+          <div className={css.quotaSummary}>
+            <QuotaSummary label={t('bots.quota.total')} value={row.videoQuotaTotal} />
+            <QuotaSummary label={t('bots.quota.used')} value={row.videoQuotaUsed} />
+            <QuotaSummary
+              label={t('bots.quota.balance')}
+              value={row.videoQuotaBalance}
+              tone={row.videoQuotaBalance === 0 ? 'error' : undefined}
+            />
+          </div>
         </section>
 
         <div className={css.formField}>
@@ -170,20 +181,21 @@ export function QuotaDialog(props: QuotaDialogProps): ReactNode {
           />
         </label>
 
-        <section aria-label={t('bots.quota.after')} className={css.quotaSummary}>
-          <QuotaSummary label={t('bots.quota.total')} value={Math.max(0, nextTotal)} />
-          <QuotaSummary label={t('bots.quota.used')} value={row.videoQuotaUsed} />
-          <QuotaSummary
-            label={t('bots.quota.balance')}
-            value={Math.max(0, nextTotal - row.videoQuotaUsed)}
-            tone={belowUsed ? 'error' : undefined}
-          />
+        <section aria-labelledby='quota-summary-after' className={css.detailSection}>
+          <h3 id='quota-summary-after'>{t('bots.quota.after')}</h3>
+          <div className={css.quotaSummary}>
+            <QuotaSummary label={t('bots.quota.total')} value={Math.max(0, nextTotal)} />
+            <QuotaSummary label={t('bots.quota.used')} value={row.videoQuotaUsed} />
+            <QuotaSummary
+              label={t('bots.quota.balance')}
+              value={Math.max(0, nextTotal - row.videoQuotaUsed)}
+              tone={belowUsed ? 'error' : undefined}
+            />
+          </div>
         </section>
 
         <p className={belowUsed ? css.cellError : css.hintText}>
-          {belowUsed
-            ? t('bots.quota.belowUsed', { used: row.videoQuotaUsed })
-            : t('bots.quota.minimumUsed', { used: row.videoQuotaUsed })}
+          {hintText}
         </p>
         {failureText !== null && <p className={css.actionError} role='alert'>{failureText}</p>}
       </div>
