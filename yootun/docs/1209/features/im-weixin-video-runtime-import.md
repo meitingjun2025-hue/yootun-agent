@@ -1,6 +1,6 @@
 # im-微信视频插件-运行时导入修正 实施单
 
-状态：开发与自动验收完成（2026-12-09），待统筹验收 ｜ 创建：2026-12-09 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+状态：已合入 `main` 并推送（2026-12-09） ｜ 创建：2026-12-09 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
 
 ## 1. 范围
 
@@ -46,7 +46,7 @@ W1–W4 的测试在源码面运行，Node 解析工作区 `.ts` 时只做类型
 | tools 合入 `yootun` | — | — | 无增量 |
 | docker-helm 部署测试环境 | — | — | 无增量 |
 | yootun-agent 开发 | 2026-12-09 | `fix/im-weixin-video-runtime-import` | 包根导入、类型再导出、runtime verifier 与真实启动验证 |
-| yootun-agent 合入 `main` | 待回填 | — | 统筹验收后回填 |
+| yootun-agent 合入 `main` | 2026-12-09 | `main` | 快进合入并推送 `origin/main`；统筹者本人复验：隔离 DSH_HOME 真实 profile 启动无 `did not activate` / `failed to import`，两包 build 含 verifier、纯 Node 导入产物成功、本包 test 63/63、`dsh-media-upload` 45/45 + 12/12、bundle 31/31、`build:check` 2/2；本地开发分支已删除 |
 | 发版 | 待回填 | — | 负责人安排 |
 
 ## 5. 验收

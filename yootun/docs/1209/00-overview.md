@@ -9,4 +9,4 @@
 | 实施单 | 一句话 | 状态 |
 |---|---|---|
 | [im-bot-preset-picker.md](features/im-bot-preset-picker.md) | IM 设置页机器人常用配置新增「智能体预设」行：选择列表读取 `agentPresets.list()`，保存具体 preset 写 `composition.agentPreset`，选择「跟随默认」清除该键；服务端 `dsh-im-bots` 与跨仓部署零改动 | 已合入并推送（2026-12-09）：yootun-agent → `main`，本地开发分支已删除；设计评审待安排 |
-| [im-weixin-video-runtime-import.md](features/im-weixin-video-runtime-import.md) | IM 微信视频插件改从 `dsh-media-upload` 包根导入类型与实现，build 接入 runtime bundle verifier，并用纯 Node 导入与真实 profile 启动阻断产物面回归 | 自动验收通过（2026-12-09），待统筹验收 |
+| [im-weixin-video-runtime-import.md](features/im-weixin-video-runtime-import.md) | IM 微信视频插件改从 `dsh-media-upload` 包根导入类型与实现，build 接入 runtime bundle verifier，并用纯 Node 导入与真实 profile 启动阻断产物面回归 | 已合入并推送（2026-12-09）：yootun-agent → `main`，本地开发分支已删除 |
