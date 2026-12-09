@@ -1,6 +1,6 @@
 # im-机器人视频配额与员工归属 实施单
 
-状态：B1–B5 已完成（2026-12-09）；tools 本地 MCP 探测与调用通过，yootun-agent 自动化与集成用例通过；微信真机待验收 ｜ 创建：2026-12-09 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 验收文档：[im-bot-video-quota-acceptance.md](im-bot-video-quota-acceptance.md) ｜ UI demo：[浅色](assets/im-bot-video-quota/ui-demo-light.png)、[深色](assets/im-bot-video-quota/ui-demo-dark.png) ｜ tools 分支：`feat/im-bot-video-quota` ｜ yootun-agent 分支：`feat/im-bot-video-quota`
+状态：B1–B5 完成并通过本地真实数据 e2e（2026-12-09，42/42）；验收修正已提交到分支；微信真机待验收 ｜ 创建：2026-12-09 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 验收文档：[im-bot-video-quota-acceptance.md](im-bot-video-quota-acceptance.md) ｜ UI demo：[浅色](assets/im-bot-video-quota/ui-demo-light.png)、[深色](assets/im-bot-video-quota/ui-demo-dark.png) ｜ tools 分支：`feat/im-bot-video-quota` ｜ yootun-agent 分支：`feat/im-bot-video-quota`
 
 本单解决三件事：① MCP 调用的操作者从 `unknown` 改为员工 `account`，并在 `im_bot_binding` 回填员工归属；② `media_generation_tasks` 记录员工 `account` 与微信机器人 `robot_id`；③ 按机器人绑定行长期控制微信视频生成次数，管理台可调整额度，创建任务出参返回剩余次数。全部改动只落在 yootun MCP 三面与 yootun-agent 客户端，legacy 五个 public route 与 REST 老路由零改动。
 
@@ -143,7 +143,7 @@ B1–B3 在 tools 内按序推进；B4 依赖 B0 结论；B5 可与 B4 并行（
 |---|---|---|
 | 追踪 / 审计列（`media.created_by`、HR `actor_id`、抖音 `created_by` / `updated_by`） | `account` | 员工账号，唯一、创建后不可改、人类可读（如 `E001`） |
 | 外键列（`im_bot_binding.employee_id`） | `employee_id` | 主键 UUID，外键约束 |
-| 出参展示 | `employeeId` + `employeeAccount` + `employeeDisplayName` | 客户端优先展示 `employeeAccount` 与 `displayName`；外键用于关联 |
+| 出参展示 | `employeeId` + `employeeAccount` + `employeeDisplayName` | 客户端只展示 `employeeAccount`（2026-12-09 需求方确认不显示姓名）；`displayName` 保留在出参；外键用于关联 |
 
 ### 2.3 配额字段口径
 
@@ -240,7 +240,9 @@ B1–B3 在 tools 内按序推进；B4 依赖 B0 结论；B5 可与 B4 并行（
 | tools 开发 | 2026-12-09 | `feat/im-bot-video-quota` | B1–B3 完成：`d0161ff`、`5c933e0`、`8ecfed1`；定向 pytest、迁移往返与 MCP 探测通过 |
 | tools 合入 `yootun` | 待回填 | `yootun` | 验收通过后 |
 | docker-helm 部署测试环境 | 待回填 | — | 无增量，按既有部署 |
-| yootun-agent 开发 | 2026-12-09 | `feat/im-bot-video-quota` | B4–B5 完成：`005556724b`；包装工具、管理台 UI、受影响包 test/build/typecheck 与 bundle verifier 通过 |
+| yootun-agent 开发 | 2026-12-09 | `feat/im-bot-video-quota` | B4–B5 完成（提交「微信视频链路自动附加机器人 id 并支持管理台配额调整」）；包装工具、管理台 UI、受影响包 test/build/typecheck 与 bundle verifier 通过 |
+| yootun-agent 验收修正 | 2026-12-09 | `feat/im-bot-video-quota` | 提交「管理台机器人绑定页按真实实例验收修正配额列与窄屏布局」：员工归属只留账号；配额列改为列头子标签 + 三个等宽子列；去掉列头组标题与「未分配」；操作列粘性可见；<640px 卡片化；调整额度后不再预加载媒体列表。host 24 + client 117 passed，build / typecheck-tests / build:check / lint / i18n / bundle verifier 通过 |
+| B7 本地真实数据 e2e | 2026-12-09 | 两个本地分支 | 本机 tools（18001）+ 身份代理（18002）+ web 实例（18100）+ 本地库：Agent 面 46 工具连接；管理台调整额度、低于已用拦截、媒体任务创建人 / 机器人 ID、详情、筛选全过；UI 增加 3 次后 Agent 面创建扣减 1，出参 `robotQuota=8/6/2` 且任务行 `created_by=E001`、`robot_id=@im.bot`；42/42 通过。详见 §10 |
 | B6 本地联调探测 | 2026-12-09 | 两个本地分支 | FastMCP `list_tools()`：Agent 46、Workbench 151；两面视频创建工具可选 `robotId`；新工具与列表 / 详情增量正确；测试库调用 grant / revoke 与带 `robotId` 创建通过。隔离 profile 复测发现 `dsh-im-weixin-video` 构建产物含未降级 `@Remote` 装饰器并启动失败，已用 tsdown `deps.neverBundle` 外置 `@deepseek-ai/dsh-llm` 修复并复测通过；微信真机未执行 |
 | yootun-agent 合入 `main` | 待回填 | `main` | 验收通过后 |
 | 发版 | 待回填 | — | 负责人安排 |
@@ -250,9 +252,9 @@ B1–B3 在 tools 内按序推进；B4 依赖 B0 结论；B5 可与 B4 并行（
 - [x] tools：定向 `pytest` + 本地 `tools/list` 核对契约（两个新工具、两面视频创建工具 `robotId`、列表 / 详情出参）；
 - [x] tools：迁移 0102 upgrade / downgrade 往返；配额并发与幂等测试；
 - [x] yootun-agent：受影响包 `test` / `build`；`typecheck-tests`；
-- [ ] yootun-agent：真机三档宽度、明暗主题、键盘可达；
+- [x] yootun-agent：本地真实实例三档宽度（1440 / 880 / 640）与明暗主题自动化通过（含 1366 / 1536 横滚、600 / 390 卡片）；键盘可达待真机；
 - [ ] 微信链路 e2e：创建视频携带 `robotId`、扣减、剩余次数提示；
-- [ ] 管理台 e2e：调整额度、减少低于已用拒绝、列表刷新；
+- [x] 管理台 e2e（本地真实数据）：调整额度、减少低于已用拒绝、列表刷新、首次进入媒体页签为最新数据；
 - [x] 实施单 §4 回填完整；
 - [ ] 逐项按 [验收文档](im-bot-video-quota-acceptance.md) §3–§7 执行。
 
@@ -350,11 +352,10 @@ def resolve_actor(db: Session) -> Actor | None:
 |---|---|---|---|---|
 | `bindingId` | `workbench_im_bot_bindings_list` / `bind` | 机器人绑定页行 `title`；调整额度弹窗副标题 | mono，不占列宽 | 必有 |
 | `employeeId` | 同上 | 不直接展示；用于关联 | — | `null` → 未归属 |
-| `employeeAccount` | 同上 | 机器人绑定页「员工归属」列主行 | mono 主色（如 `E001`） | `null` → 「未归属」 |
-| `employeeDisplayName` | 同上 | 机器人绑定页「员工归属」列次行 | 12px 次色（如「张三」） | `null` → 仅显示「未归属」 |
-| `videoQuotaTotal` / `videoQuotaUsed` / `videoQuotaBalance` | 同上 | 机器人绑定页「视频配额」列组 | 三个数字，tabular；列头「总额 / 已用 / 剩余」 | 非微信行显示「—」（不支持视频配额） |
-| `videoQuotaBalance=0` | 计算值 | 同上，「剩余」单元格 | 警示色 Tag「已用尽」 | — |
-| `videoQuotaTotal=0 且 used=0` | 同上 | 同上 | 次要色「未分配」 | — |
+| `employeeAccount` | 同上 | 机器人绑定页「员工归属」列；窄容器卡片同名字段 | mono 次色，只显示账号（如 `E001`），不显示姓名 | `null` → 「未归属」 |
+| `employeeDisplayName` | 同上 | 不展示（wire 字段保留，界面不呈现姓名） | — | — |
+| `videoQuotaTotal` / `videoQuotaUsed` / `videoQuotaBalance` | 同上 | 机器人绑定页「视频配额」列组 | 三个数字落在与列头子标签重合的三个等宽子列，tabular；列头只显示子标签「总额 / 已用 / 剩余」，列组名「视频配额」仅供读屏 | 非微信行显示「—」（不支持视频配额） |
+| `videoQuotaBalance=0` | 计算值 | 同上，「剩余」数字 | 数字标警示色；总额 > 0 时追加 Tag「已用尽」 | 总额与已用均为 0 时只显示 `0 0 0`，不加标签 |
 | `createdBy` | `workbench_media_tasks_list` / `workbench_media_task_get` | 媒体任务页「创建人」列；详情弹窗「基本信息」 | mono 主色；`unknown` 显示「未知」 | `null` → 「未知」 |
 | `robotId` | 同上 | 媒体任务页「机器人 ID」列；详情弹窗「基本信息」 | mono 次色；空显示 `—` | 非微信任务为 `null` |
 | `robotQuota.total/used/balance` | 两个视频创建工具出参 | 微信链路模型回复（聊天文案，不是客户端页面） | 模型据 `balance` 提示「剩余 N 次」 | 仅 `robotId` 非空时存在 |
@@ -365,14 +366,14 @@ def resolve_actor(db: Session) -> Actor | None:
 
 | 列 | 内容 | 宽度策略 |
 |---|---|---|
-| 员工归属 | `employeeAccount`（mono 主色）+ `employeeDisplayName`（次色），两行块级；无归属显示「未归属」次色 | 固定 120–150px |
-| 视频配额 | 三个数字一组：`总额 / 已用 / 剩余`，列头分组；剩余 0 加警示 Tag「已用尽」；`0/0` 显示「未分配」；非微信显示 `—` | 固定 150–180px，数字右对齐 tabular |
-| 操作 | 「调整额度」按钮（`ghost` + `sm`）；非微信行禁用并 Tooltip「仅微信机器人支持视频配额」 | 固定 96px |
+| 员工归属 | 只显示 `employeeAccount`（mono 次色，单行省略 + `title` 全文）；无归属显示「未归属」次色 | 132–150px |
+| 视频配额 | 列头只显示子标签 `总额 / 已用 / 剩余`；三个数字分别落在与子标签重合的三个等宽子列（58px、列间距 6px），表头与各行共用同一套网格模板，跨行逐列对齐；余额为 0 数字标警示色，总额 > 0 且余额为 0 追加 Tag「已用尽」；非微信显示 `—`（居中） | 最小 248px，随标签宽度自适应 |
+| 操作 | 「调整额度」按钮（`ghost` + `sm`）；非微信行禁用并 Tooltip「仅微信机器人支持视频配额」；表格横向滚动时本列粘在滚动容器右侧 | 约 88px |
 
 交互要求：
 
 - 点击「调整额度」打开弹窗，带入该行 `bindingId` / 机器人 / App ID / 员工归属 / 当前额度。
-- 调整成功后刷新绑定列表与媒体任务页（配额变化会影响后续创建），并显示成功回执；失败保留弹窗与输入。
+- 调整成功后刷新绑定列表并显示成功回执；失败保留弹窗与输入。媒体任务列表只在已加载过时才随之刷新——未打开过的媒体页签保持未加载，首次进入时再拉取最新数据（提前拉取会让首次进入显示旧快照）。
 - 列表加载失败显示重试；无权限显示 `SYSMGMT_FORBIDDEN` 文案；空列表显示空态。
 - `bindingId` 不单独占列，放在行 `title` 与弹窗副标题，避免表格过宽。
 
@@ -404,13 +405,14 @@ def resolve_actor(db: Session) -> Actor | None:
 |---|---|
 | ≥1120px | 机器人绑定页全列；媒体任务页全列 |
 | 880–1119px | 机器人绑定页省略「接入点」列；员工归属与配额保留；媒体任务页省略「模型」列 |
-| 640–879px | 配额列保留三数字但压缩为「总额/已用/剩余」竖排；媒体任务页机器人 ID 列保留 |
-| <640px | 表格转卡片：每行一张卡，卡片内先平台/机器人，再员工归属，再配额，最后调整按钮；媒体任务同理 |
+| 640–879px | 机器人绑定页保持表格与单行三数字（子标签在列头，不需要竖排）；媒体任务页机器人 ID 列保留 |
+| <640px | 机器人绑定页表格转卡片列表：每行一张卡，依次为平台与状态标签、机器人、安装 ID、App ID、员工归属（仅账号）、视频配额、首绑时间、「调整额度」（触达高度 44px）；容器 <480px 时卡片字段改为标签在上，保证 36 字符安装 ID 单行完整。媒体任务页沿用 [sysmgmt-media-tasks](../../1208/features/sysmgmt-media-tasks.md) 的表格横滚方案，不转卡片 |
 
 其它要求：
 
 - 明暗主题都使用官方 token，不写死色值；配额警示色用 `--dsw-alias-state-error-primary`。
-- 所有数字列 `font-variant-numeric: tabular-nums`；长 ID 单行省略并保留 `title` 全文。
+- 所有数字列 `font-variant-numeric: tabular-nums`；表格内长 ID 单行省略并保留 `title` 全文，卡片内长 ID 完整换行（窄容器没有表格可对照）。
+- 机器人绑定表在容器放不下全列时只在 `.tableWrap` 内横向滚动，「调整额度」列粘在右侧保持可见（1366 / 1440 / 1536 视口实测横滚 195–273px，按钮位置不变）。
 - 键盘可达：调整额度按钮、弹窗分段控件、输入框、确认/取消均可 Tab 到达；Escape 关闭弹窗并把焦点还给触发按钮。
 - 加载 / 空 / 错误 / 无权限 / 禁用五态齐全；不用空白或假数据掩盖。
 - 文案全部经 `t()`；zh 为键集事实源，en 全量同步；新增键见 §6.7.6。
@@ -421,10 +423,10 @@ def resolve_actor(db: Session) -> Actor | None:
 |---|---|---|
 | `bots.col.employee` | 员工归属 | Owner |
 | `bots.col.videoQuota` | 视频配额 | Video quota |
+| `bots.col.installId` | 安装 ID | Install ID |
 | `bots.quota.total` | 总额 | Total |
 | `bots.quota.used` | 已用 | Used |
 | `bots.quota.balance` | 剩余 | Remaining |
-| `bots.quota.unassigned` | 未分配 | Not assigned |
 | `bots.quota.exhausted` | 已用尽 | Exhausted |
 | `bots.quota.unsupported` | 仅微信机器人支持视频配额 | Video quota is only available for WeChat bots |
 | `bots.quota.adjust` | 调整额度 | Adjust quota |
@@ -535,14 +537,14 @@ def resolve_actor(db: Session) -> Actor | None:
 | 无权限 | `SYSMGMT_FORBIDDEN` 文案，不显示数据 | 同左 | 同左 |
 | 禁用 | 非微信行「调整额度」disabled + Tooltip | 提交中 disabled + `aria-busy` | — |
 | 成功 | 列表刷新 + 成功回执 | 关闭弹窗 + 成功回执 | — |
-| 空值 | 未归属 / 未分配 / 已用尽 / 非微信 `—` | 员工归属为空时副标题显示「未归属」 | 创建人 `unknown` → 「未知」；机器人 ID `null` → `—` |
+| 空值 | 未归属 / 已用尽 / 非微信 `—` | 员工归属为空时副标题显示「未归属」 | 创建人 `unknown` → 「未知」；机器人 ID `null` → `—` |
 
 交互细节：
 
-- 调整额度成功后同时刷新机器人绑定页与媒体任务页；失败不清空输入。
+- 调整额度成功后刷新机器人绑定页；媒体任务页已加载过才刷新，未打开过则留到首次进入再拉取；失败不清空输入。
 - 弹窗打开时焦点落在「调整方式」分段控件；Escape 关闭并把焦点还给触发按钮。
-- 表格行 `title` 提供 `bindingId` / 完整 App ID / 完整接入点；窄容器不显示 `title` 以外的额外提示。
-- 配额数字列右对齐、tabular；「已用尽」用警示色 Tag，「未分配」用 outline Tag，颜色不作为唯一信息（同时有文字）。
+- 表格行 `title` 提供 `bindingId` / 完整 App ID / 完整接入点；窄容器卡片不显示 `title` 以外的额外提示。
+- 配额数字列右对齐、tabular，表头子标签与数字逐列重合；「已用尽」用警示色 Tag，颜色不作为唯一信息（同时有文字）。
 
 ## 7. 测试计划
 
@@ -597,5 +599,59 @@ def resolve_actor(db: Session) -> Actor | None:
 | 2 | 媒体任务页「机器人 ID」列 | 本期做；列表与详情均展示 `createdBy` 与 `robotId` |
 | 3 | 微信链路 `robotId` 传递 | 方案 A（包装工具）定稿：`im_video_task_create` 自动附加 `robotId`；源码确认内部 MCP 调用仍走审批且匹配既有 `approval.toolName`，专用 preset 下自动批准；包装工具本身不触发审批 |
 | 4 | `douyin_operation` 服务层 `db` 作用域 | B1 实施时逐一确认；无 `db` 的点保持 `current_actor_id()` 并在交付报告登记 |
+| 5 | 员工归属展示（2026-12-09 真实实例验收后需求方确认） | 只显示账号，不显示姓名 |
+| 6 | 配额列形态（同上） | 列头不显示「视频配额」组标题，只留「总额 / 已用 / 剩余」；去掉「未分配」标签，只保留「已用尽」 |
+| 7 | 表格横向滚动与窄容器（真实实例 e2e 结论） | 「调整额度」列粘性可见；<640px 转卡片；媒体任务页维持表格横滚 |
 
 方案 A 的源码依据：`packages/core/tools/src/pipeline.ts` 的 `prepare` 对每次工具调用先走 `tools/pre-execute`，`ask` 时调用 `approval.request({ toolName: exec.name, ... })`；包装工具内部调用 `ctx.tools.execute` 的 `exec.name` 仍是 MCP 创建工具名，因此命中 `dsh-im-weixin-video` 既有自动批准配置；包装工具自身不是 `mcp__` 前缀工具，`managed-mcp` 的 sessionGuard 直接放行。
+
+## 10. 本地真实数据 e2e 记录（2026-12-09）
+
+目的：在真实 tools 服务、真实 PostgreSQL 与真实 web 实例上验证本单全部链路，替代只靠假 MCP server 的集成用例。验证脚本与截图保存在仓库外（`/tmp`），不入库。
+
+### 10.1 拓扑
+
+```text
+Playwright（系统 Chrome）
+  └─ yootun-agent web 实例 127.0.0.1:18100（隔离 DSH_HOME，已激活态）
+      ├─ @yootun/dsh-managed-mcp   → YOOTUN_AGENT_MCP_URL      → 127.0.0.1:18002/mcp/yootun-agent
+      ├─ @yootun/dsh-workbench-mcp → YOOTUN_WORKBENCH_MCP_URL  → 127.0.0.1:18002/mcp/yootun-workbench
+      └─ 同源 Host 路由 /api/desktop/yootun/{agent-status,workbench-access,sysmgmt-workbench}
+身份代理 127.0.0.1:18002（补网关身份头：x-dofe-mcp-gateway-secret / x-dofe-auth-verified / x-dofe-api-key-id / tenant / team）
+  └─ 本机 tools 127.0.0.1:18001（uvicorn，MCP_GATEWAY_SECRET）→ 本地 PostgreSQL（alembic 0102）
+MCP SDK 直连（诊断）→ 18002 → 18001
+```
+
+激活态按激活页提交后的持久化形态直接写入隔离 `DSH_HOME`（`yootun-access.setupComplete=true`、`validationVersion=1`、凭证 `MODELS_API_KEY`），不走真实 ixicai 激活；浏览器侧拦截 `/api/desktop/dofe/**`，全程零触达生产域名（实测页面请求主机仅 `127.0.0.1:18100`）。媒体任务受理阶段零外部调用，本机未启动 worker，任务停留在 `queued`，未调用火山通道。
+
+### 10.2 测试数据（本地库）
+
+- `hr_employee`：`account=E001`、`llm_key` 为本地测试 Key、角色 `admin`（含 `sysmgmt`）。
+- `im_bot_binding` 三行：微信 `@im.bot`（员工 `E001`，配额用于扣减验证）；企微 `e2e-wecom-app`（经 `workbench_im_bot_bind` 真实登记，员工 `E001`，验证非微信行显示 `—`）；微信 `legacy@im.bot`（SQL 构造的历史行，`employee_id=NULL`、`0/0`，验证不回填与空值展示）。
+
+### 10.3 结果（42 / 42）
+
+| 组 | 结论 |
+|---|---|
+| 连接与授权 | 设置页「智能体工具」已连接 46 个工具；侧栏按真实员工角色出现「系统管理」 |
+| 机器人绑定页 | 员工归属仅账号；配额三列逐行与列头对齐（数字右缘 `[930, 994, 1058]` 与子标签重合）；`5/5/0` 显示「已用尽」；`0/0/0` 无标签；非微信行 `—` 且按钮禁用；历史行显示「未归属」 |
+| 调整额度 | 增加 3 → 数据库 `8/5`、「额度已更新」、标签消失；减少至低于已用 → 行内错误、确认禁用、数据库不变 |
+| 两面联动 | UI 增加额度后经 Agent 面 `yootun_video_task_create` 带 `robotId` 受理成功，`robotQuota=8/6/2`，任务行 `created_by=E001`、`robot_id=@im.bot` |
+| 媒体任务页 | 首次进入即含最新任务；表头含创建人 / 机器人 ID；无 `robotId` 的任务机器人 ID 为 `—`；详情「基本信息」含创建人与机器人 ID；创建人筛选与空态正确 |
+| 布局 | 1366 宽度表格横滚 243px 时「调整额度」位置不变且可见；1440 / 880 / 640 无页面级横向溢出；600 / 390 切换卡片（表格隐藏、按钮 44px、点击可开弹窗）；深色主题正常 |
+| 运行面 | 无 pageerror / console.error / 4xx–5xx；仅访问本机 |
+
+### 10.4 e2e 发现与处置
+
+| # | 发现 | 处置 |
+|---|---|---|
+| 1 | 调整额度时预加载了媒体列表，首次进入媒体页签显示旧快照 | `reloadAfterQuota` 只在媒体列表已加载过时刷新（见 §4「yootun-agent 验收修正」），复测通过 |
+| 2 | 1366–1536 视口下机器人绑定表横向溢出，「调整额度」落在可视区外 | 操作列粘性保持在滚动容器右侧（见 §4「yootun-agent 验收修正」） |
+| 3 | `<640px` 卡片化未实现（§6.7.5 与 UI demo 第 5 帧的要求） | 补齐卡片列表与 480px 以下标签在上（见 §4「yootun-agent 验收修正」） |
+| 4 | 需求方反馈：员工归属不要姓名、配额列未对齐、列头组标题多余、「未分配」含义不清 | 见 §9 决策 5–6（见 §4「yootun-agent 验收修正」） |
+
+未覆盖：模型对话轮次内的工具调用（本机无模型通道，`im_video_task_create` 的自动附加 `robotId` 由 `workflow-integration.test.ts` 覆盖）；微信真机链路（T1–T10）；键盘可达。
+
+### 10.5 demo 与实现的差异
+
+UI demo 第 1 帧的「姓名次行」「列头组标题」「未分配」标签，以及第 2 帧的列宽，已被 §9 决策 5–7 取代；展示规范以 §6.7 为准，demo 仅作视觉基调参考。

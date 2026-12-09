@@ -1,13 +1,13 @@
 # im-机器人视频配额与员工归属 验收文档
 
-状态：开发侧自动验收与集成验收已通过（2026-12-09），待真机 ｜ 创建：2026-12-09 ｜ 依据：[im-bot-video-quota.md](im-bot-video-quota.md)（实施单）｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) 第四节
+状态：开发侧自动验收、集成验收、本地真实数据 e2e 已通过（2026-12-09，42 / 42），待微信真机 ｜ 创建：2026-12-09 ｜ 依据：[im-bot-video-quota.md](im-bot-video-quota.md)（实施单）｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) 第四节
 
 ## 1. 验收范围与判定
 
 验收对象：
 
 - tools.dofe.ai：员工解析服务、15 处操作者替换、`im_bot_binding` 员工归属与配额、两个配额管理工具、两个视频创建工具的 `robotId` 与 `robotQuota`、媒体列表 / 详情出参增量、迁移 0102。
-- yootun-agent：`dsh-im-weixin-video` 包装工具与 `robotId` 自动附加、persona / policy / approval；`dsh-sysmgmt-workbench` 机器人绑定页员工 / 配额列与调整额度弹窗、媒体任务页创建人与机器人 ID。
+- yootun-agent：`dsh-im-weixin-video` 包装工具与 `robotId` 自动附加、persona / policy / approval；`dsh-sysmgmt-workbench` 机器人绑定页员工 / 配额列与调整额度弹窗、媒体任务页创建人与机器人 ID；本地真实数据 e2e（§4.2）及其验收修正（见实施单 §4）。
 - 三仓联调：微信链路创建视频扣减与剩余次数提示、管理台调整额度。
 
 判定规则：
@@ -59,7 +59,7 @@
 | A5 | [x] | 两个 FastMCP server 调用 `list_tools()` | 通过：Agent 46、Workbench 151；两个新工具 schema；两面视频创建工具可选 `robotId`；列表 / 详情新增字段 |
 | A6 | [x] | `pnpm --filter @yootun/dsh-im-weixin-video test` | 通过：72 passed。包装工具自动附加 `robotId`、可见域与自动批准全过 |
 | A7 | [x] | `pnpm --filter @yootun/dsh-im-weixin-video build` | 通过：tsc + tsdown + bundle verifier |
-| A8 | [x] | `pnpm --filter @yootun/dsh-sysmgmt-workbench test` | 通过：host 24 passed、client 114 passed |
+| A8 | [x] | `pnpm --filter @yootun/dsh-sysmgmt-workbench test` | 通过：host 24 passed、client 117 passed（验收修正后重跑） |
 | A9 | [x] | `pnpm --filter @yootun/dsh-sysmgmt-workbench build` | 通过 |
 | A10 | [x] | `pnpm --filter @yootun/dsh-workbench-mcp test` | 通过：41 passed，域门不变 |
 | A11 | [x] | `pnpm run build:artifacts` | 通过：8/8 gates |
@@ -69,8 +69,14 @@
 | A15 | [x] | 两个插件目录分别执行 `node ../../scripts/verify-plugin-runtime-bundle.mjs` | 通过：runtime imports and chunks complete |
 | A16 | [x] | `DSH_HOME` 指向一次性 profile 后 `pnpm dsh --profile web --patch yootun/packages/dsh-bundle-yootun/cordis.patch.yml --no-open --port 41234` | 通过：`dsh-im-weixin-video` 构建产物已用 `deps.neverBundle` 外置 `@deepseek-ai/dsh-llm`，`lib/index.js` 不再含未降级装饰器；完整启动日志无 `did not activate` / `failed to import` / `SyntaxError` |
 | A17 | [x] | 三次 tools 提交的 `src/` / `tests/` / 迁移文件扫描 `models_api_key` 持久化、审计、日志与出参赋值 | 通过：仅既有 TOS 测试的“不得包含 Key”断言命中；Key 仅在 actor 内存查询，迁移无 Key 列 |
+| A18 | [x] | 验收修正后 `pnpm --filter @yootun/dsh-sysmgmt-workbench build`、`verify-plugin-runtime-bundle.mjs`、`typecheck-tests --package dsh-sysmgmt-workbench` | 通过：tsc + tsdown + stylesheet / runtime bundle 校验；测试类型错误 0 |
+| A19 | [x] | 验收修正后 `pnpm run build:check`、`pnpm run lint`、`pnpm exec tsx scripts/verify-client-ui-i18n.ts`、`git diff --check` | 通过：2 / 2 gates；lint 退出码 0；1509 个 Client UI 源文件文案合规；无空白错误 |
+| A20 | [x] | `tests/client/workbench-page.test.tsx` 两条媒体新鲜度用例 | 通过：媒体页签未打开过时配额保存不预加载、首次进入请求一次；已加载过时保存后仍刷新 |
+| A21 | [x] | `tests/client/bot-bindings-page.test.tsx` 卡片与空值用例 | 通过：卡片逐字段渲染、卡片动作与表格同一 action、非微信禁用；`0/0/0` 无「已用尽」、分配过且余额 0 有「已用尽」；员工列不含姓名 |
 
 ## 4. 集成验收
+
+### 4.1 测试库 + 假 MCP server 集成用例
 
 用假 MCP server、假 im media store、测试库跑完整链路；每项记录输入、工具调用序列、输出、断言。
 
@@ -93,7 +99,38 @@
 | I15 | 已覆盖 | 无权限管理 | tools `test_quota_requires_sysmgmt` 与 Host / client 权限和稳定码测试 |
 | I16 | 已覆盖 | 媒体列表 / 详情 | `test_video_robot_quota_and_task_projection` 断言列表 `robotId`、详情 `createdBy` / `robotId`，且无 `channel_request_json` |
 
+### 4.2 本地真实数据 e2e（2026-12-09，42 / 42）
+
+环境：本机 tools `127.0.0.1:18001` + 身份代理 `18002` + web 实例 `18100`（隔离 `DSH_HOME`、已激活态）+ 本地 PostgreSQL（alembic 0102）。浏览器侧拦截激活路由，全程只访问 `127.0.0.1:18100`；媒体任务受理阶段零外部调用，未启动 worker，不触达火山通道。脚本与截图不入库。
+
+| # | 状态 | 场景 | 结果 |
+|---|---|---|---|
+| L1 | [x] | web 实例启动与激活态 | 无激活门禁；设置页「智能体工具」已连接，共 46 个工具 |
+| L2 | [x] | Workbench 面授权 | 侧栏按真实员工角色（`admin`）出现「系统管理」 |
+| L3 | [x] | 机器人绑定页表头与员工归属 | 表头含员工归属、总额 / 已用 / 剩余、调整额度；员工归属仅显示 `E001`；历史 `employee_id=NULL` 行显示「未归属」 |
+| L4 | [x] | 配额列对齐 | 三列数字右缘 `[930, 994, 1058]` 与列头子标签重合，各行一致 |
+| L5 | [x] | 配额状态 | `5/5/0` 显示「已用尽」；`0/0/0` 仅显示数字；非微信行 `—` 且按钮禁用 |
+| L6 | [x] | 调整额度弹窗 | 副标题为机器人 · App ID · `E001`；当前额度与数据库一致；输入 3 后「调整后」预览 `8/5/3` |
+| L7 | [x] | 增加额度 | 「额度已更新」；数据库 `total=8, used=5`；列表刷新、「已用尽」消失 |
+| L8 | [x] | 减少至低于已用 | 行内错误「调整后的额度不能低于已使用次数（5）。」；确认禁用；数据库不变 |
+| L9 | [x] | Agent 面扣减（与 UI 联动） | `yootun_video_task_create` 带 `robotId` 受理成功，`robotQuota=8/6/2`；数据库 `8/6`；任务行 `created_by=E001`、`robot_id=@im.bot` |
+| L10 | [x] | 媒体页签首次进入 | 包含 L9 刚创建的任务，无需手动刷新（修正前为旧快照） |
+| L11 | [x] | 媒体任务列表 | 表头含创建人 / 机器人 ID；新任务行 `E001` + `@im.bot`；无 `robotId` 的任务机器人 ID 为 `—`；计数与 MCP 一致 |
+| L12 | [x] | 媒体任务详情 | 「基本信息」含创建人 `E001`、机器人 ID `@im.bot` |
+| L13 | [x] | 创建人筛选与空态 | 按 `E001` 筛选行数与 MCP 一致；无结果空态 |
+| L14 | [x] | 横向滚动下的动作可达 | 1366 视口表格横滚 243px，「调整额度」滚动前后位置不变且始终在容器内 |
+| L15 | [x] | 三档宽度 | 1440 / 880 / 640 机器人绑定页与媒体任务页均无页面级横向溢出 |
+| L16 | [x] | 窄容器卡片 | 600 / 390：表格隐藏、卡片显示；「调整额度」高度 44px；点击打开弹窗；安装 ID 单行完整 |
+| L17 | [x] | 深色主题 | 机器人绑定页、调整额度弹窗、媒体任务页、卡片均可渲染 |
+| L18 | [x] | 运行面 | 无 pageerror / console.error / 4xx–5xx / 请求失败；仅访问本机 |
+
+e2e 发现与处置：① 调整额度时预加载媒体列表导致首次进入为旧快照；② 1366–1536 视口「调整额度」被挤出可视区；③ `<640px` 卡片化未实现；④ 需求方 UI 反馈（去掉姓名、配额列对齐、去掉列头组标题、去掉「未分配」）。四项均已在验收修正提交中修复并经 L3–L17 复测通过。
+
+未覆盖：模型对话轮次内的工具调用（本机无模型通道，由 `workflow-integration.test.ts` 覆盖 `robotId` 自动附加）；微信真机链路（T1–T10）；键盘可达。
+
 ## 5. 真机验收（待真机）
+
+管理台部分（T11–T17）已在 4.2 用本地真实实例自动化覆盖；真机只需复看交互手感和键盘路径。
 
 ### 5.1 微信链路
 
@@ -120,7 +157,7 @@
 | T14 | 打开「媒体任务」页 | 创建人显示 `account`；新增机器人 ID 列 | 截图 |
 | T15 | 打开媒体任务详情 | 基本信息含创建人、机器人 ID | 截图 |
 | T16 | 三档宽度 + 明暗主题 | ≥1120 / 880–1119 / <640 无横向溢出；明暗主题正常 | 截图 |
-| T17 | 空值与特殊值展示 | 未归属显示「未归属」；未分配显示「未分配」；剩余 0 显示「已用尽」；非微信配额显示 `—`；创建人 `unknown` 显示「未知」；机器人 ID 空显示 `—` | 截图 |
+| T17 | 空值与特殊值展示 | 未归属显示「未归属」；分配过且剩余 0 显示「已用尽」，`0/0/0` 不加标签；非微信配额显示 `—`；创建人 `unknown` 显示「未知」；机器人 ID 空显示 `—` | 截图 |
 | T18 | 文案键 zh / en 同步 | 新增键 zh 为事实源、en 全量同步；`verify-client-ui-i18n` 通过 | 命令输出 |
 
 ### 5.3 参数矩阵
@@ -145,7 +182,7 @@
 | R5 | 自动批准 | 包装工具与内部 MCP 工具都自动批准（仅专用 preset）；其他 preset `next()` |
 | R6 | `dsh-workbench-mcp` 既有 caller | 域门行为不变；`sysmgmt-workbench` 仍到 `hr/im/media` |
 | R7 | 员工信息 / 角色页 | 行为、文案键、测试零回归 |
-| R8 | 机器人绑定页既有列 | 平台 / 机器人 / App ID / 接入点 / 绑定时间 / 状态不变 |
+| R8 | 机器人绑定页既有列 | 平台 / 机器人 / App ID / 接入点 / 绑定时间 / 状态不变（表格横向滚动时「调整额度」列粘性可见，不改既有列顺序与内容） |
 | R9 | 媒体任务页既有列 | 类型 / 任务 ID / 模型 / 状态 / 创建时间 / 错误码不变 |
 | R10 | 官方目录 | `git diff --name-only` 不含 `packages/`、`vendor/`、`apps/`、`docs/` 官方目录 |
 | R11 | legacy route | 五个 public route 的 `tools/list` 与行为不变 |
@@ -181,8 +218,8 @@
 
 - tools：迁移 0102、服务层、工具、测试、`docs/1116/yootun-mcp.md` 同步、`docs/1209/im-bot-video-quota.md` 实施记录。
 - yootun-agent：`dsh-im-weixin-video` 包装工具与测试、`dsh-sysmgmt-workbench` UI 与测试、bundle patch 与测试。
-- 文档：本验收文档、实施单、UI demo PNG（浅色 / 深色）。
-- 证据：命令输出、SQL 查询结果、截图（三档宽度 + 明暗主题）、微信聊天截图。
+- 文档：本验收文档、实施单（含 §10 本地真实数据 e2e 记录）、UI demo PNG（浅色 / 深色；与实现的差异见实施单 §10.5）。
+- 证据：命令输出、SQL 查询结果、本地真实实例截图（1440 / 1366 / 600 / 390、明暗主题，保存在仓库外）、微信聊天截图（待真机）。
 
 ## 10. 处置流程
 
@@ -191,3 +228,27 @@
 - 集成验收失败：定位 tools / 客户端边界；修复后重跑 §4 全部。
 - 真机验收失败：区分环境问题与代码问题；环境问题记录并重试；代码问题修复后重跑 §5。
 - 所有阻断项关闭后，回填实施单 §4 与本文状态，提交验收报告。
+
+## 11. 验收结论与遗留（2026-12-09）
+
+结论：开发侧自动验收（A1–A21）、集成验收（I1–I16）、本地真实数据 e2e（L1–L18，对应脚本 42 项断言）全部通过；验收修正提交（yootun-agent）与 tools 的四个提交均在各自特性分支，**未推送、未合入**。
+
+已关闭的验收发现：
+
+| # | 发现 | 修复 | 复测 |
+|---|---|---|---|
+| 1 | 调整额度后首次进入媒体页签为旧快照 | `reloadAfterQuota` 仅在媒体列表已加载过时刷新 | A20、L10 |
+| 2 | 1366–1536 视口「调整额度」在可视区外 | 机器人绑定表操作列粘性保持在右侧 | L14 |
+| 3 | `<640px` 卡片化未实现 | 卡片列表 + 480px 以下标签在上 | A21、L16 |
+| 4 | 员工归属显示姓名；配额三列不对齐；列头组标题突出；「未分配」含义不清 | 只留账号；列头子标签 + 三个等宽子列；去组标题与「未分配」 | L3–L5 |
+
+遗留与风险：
+
+| # | 项 | 说明 | 处置 |
+|---|---|---|---|
+| 1 | 微信真机 | T1–T10 需真实微信 bot 与模型通道：创建携带 `robotId`、扣减、剩余次数提示、无资格提示 | 需求方真机执行 |
+| 2 | `@deepseek-ai/dsh-llm` 依赖归属 | `dsh-im-weixin-video` 在运行时值导入 `HarnessError`，tsdown 已外置该包；但它目前只声明在 `devDependencies`。workspace 内可解析，按生产依赖裁剪打包时可能缺失 | 发版前二选一：按官方插件惯例补 `peerDependencies`（推荐），或去掉值导入 |
+| 3 | 键盘可达 | 调整额度按钮、分段控件、输入、确认 / 取消的 Tab 与 Escape 路径未在真实实例自动化 | 真机复看 |
+| 4 | 本地库状态 | 本地库已升级到 0102 并留有 e2e 数据：3 条绑定行（含 1 条 SQL 构造的历史行）、16 条 `queued` 任务（未派发通道）、测试员工 `E001` | 需要时手工清理 |
+| 5 | 媒体任务页窄容器 | 沿用 1208 实施单的表格横滚方案，未转卡片；1280 视口以下「详情」需在表内横向滚动 | 如需卡片化另行提出 |
+| 6 | 配额扣减口径 | 受理即扣、失败不退，按需求方确认实现；人工补额度走管理台 | 无 |
