@@ -27,7 +27,7 @@ import type { ToolsConfig } from '../../src/config.ts'
 import { validPolicyConfig } from './config.ts'
 
 /** 结构化假件使用的聊天键。 */
-export const chat = brandString<ImChatKey>('bot:chat|c')
+export const chat = brandString<ImChatKey>('weixin:bot-1|chat-1')
 /** 专用 preset 的部署 id。 */
 export const presetId = 'yootun-weixin-video'
 /** 反向探测用的普通 preset id。 */
@@ -142,7 +142,7 @@ export class GenerationHost {
       sessions: {
         of: () => ({
           sessionId: brandString<SessionId>('session-1'),
-          key: 'weixin:bot-1|chat-1',
+          key: 'conversation:weixin:bot-1|chat-1',
           owner: 'test',
           composition: { agentPreset: presetId, provider: 'mock', model: 'mock', cwd: '/workspace' },
           bindings: [{ chat, writable: true, home: true }],

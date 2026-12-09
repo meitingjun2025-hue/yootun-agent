@@ -11,7 +11,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { HarnessError, type ContentBlock, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
 import type { Session } from '@deepseek-ai/dsh-session'
-import type { ImApi, ImChatKey, ImMediaFileItem, ImSessionRecord } from '@deepseek-ai/dsh-im'
+import type { ImApi, ImBinding, ImChatKey, ImMediaFileItem, ImSessionRecord } from '@deepseek-ai/dsh-im'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { ToolBatchInput, ToolBatchResult, ToolExecutionResult, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { ToolsConfig } from './config.ts'
@@ -238,14 +238,30 @@ export function mediaToolHostOf(
   }
 }
 
+/** 微信机器人 ID 在聊天键 bot 段中的前缀。 */
+const WEIXIN_BOT_PREFIX = 'weixin:'
+
 /**
- * 从宿主记录的全局会话键解析微信机器人 ID。
+ * 宿主记录的主绑定：标记 `home` 的绑定，否则第一个绑定。
+ * @param record - 按 Agent 会话查到的 IM 宿主记录。
+ * @returns 主绑定；记录或绑定缺席时为 undefined。
+ */
+function homeBindingOf(record: ImSessionRecord | undefined): ImBinding | undefined {
+  return record?.bindings.find(binding => binding.home === true) ?? record?.bindings[0]
+}
+
+/**
+ * 从宿主记录的主绑定聊天键解析微信机器人 ID。
+ * 宿主记录的 `key` 是路由器自定义的会话键（`conversation:` / `oneshot:` 前缀），不承载机器人身份；
+ * 机器人身份只在绑定聊天键 `weixin:<botId>|<chatId>` 的 bot 段里。
  * @param record - 按 Agent 会话查到的 IM 宿主记录。
  * @returns `weixin:` 机器人 ID 去掉平台前缀后的值；非微信记录返回 undefined。
  */
 export function currentBotIdOf(record: ImSessionRecord | undefined): string | undefined {
-  const botId = record?.key.split('|')[0] ?? ''
-  return botId.startsWith('weixin:') ? botId.slice('weixin:'.length) : undefined
+  const chat = homeBindingOf(record)?.chat
+  if (chat === undefined) return undefined
+  const bot = chat.split('|')[0] ?? ''
+  return bot.startsWith(WEIXIN_BOT_PREFIX) ? bot.slice(WEIXIN_BOT_PREFIX.length) : undefined
 }
 
 /**
@@ -685,9 +701,7 @@ function readFailureOf(error: unknown): ReadOnlyToolError {
  */
 function homeChatOf(host: MediaToolHost, exec: MediaExecutionContext, unavailableCode: MediaWorkflowErrorCode = 'stage_failed'): ImChatKey {
   if (exec.agent === undefined) throw new MediaWorkflowError(unavailableCode)
-  const record = host.im.sessions.of(exec.agent.session.id)
-  if (record === undefined) throw new MediaWorkflowError(unavailableCode)
-  const home = record.bindings.find(binding => binding.home === true) ?? record.bindings[0]
+  const home = homeBindingOf(host.im.sessions.of(exec.agent.session.id))
   if (home === undefined) throw new MediaWorkflowError(unavailableCode)
   return home.chat
 }

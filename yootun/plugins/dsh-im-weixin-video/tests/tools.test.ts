@@ -11,7 +11,7 @@ import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import { FsTargetKey, FsVersion } from '@deepseek-ai/dsh-fs'
 import type { ImChatKey, ImMediaFileItem, ImSessionRecord } from '@deepseek-ai/dsh-im'
 import type { TosWorkbenchFace } from '../src/tos-shared.ts'
-import { runWorkflowPrompt, runWorkflowSpec, workflowTools } from '../src/tools.ts'
+import { currentBotIdOf, runWorkflowPrompt, runWorkflowSpec, workflowTools } from '../src/tools.ts'
 import { runGeneratingNotice, runMediaStage, runMediaUpload, type MediaToolHost } from '../src/tools.ts'
 import { carAdVersion, validConfig } from './support/config.ts'
 
@@ -52,7 +52,7 @@ test('workflow failures keep stable codes and static messages', async () => {
   assert.deepEqual(spec, { ok: false, error: { code: 'workflow_not_configured', message: 'Workflow is not configured.' } })
   assert.deepEqual(prompt, { ok: false, error: { code: 'workflow_not_configured', message: 'Workflow is not configured.' } })
 })
-const chat = brandString<ImChatKey>('bot:chat-1')
+const chat = brandString<ImChatKey>('weixin:bot-1|chat-1')
 
 /** A fake execution context containing only identifiers and cancellation read by W2 tools. */
 const exec = {
@@ -79,7 +79,7 @@ async function mediaHost(media: { value?: ImMediaFileItem; error?: unknown }, mi
   }
   const record: ImSessionRecord = {
     sessionId: brandString<Branded<'SessionId'>>('session-1'),
-    key: 'conversation:chat',
+    key: 'conversation:weixin:bot-1|chat-1',
     owner: 'test',
     composition: { agentPreset: 'standard', cwd: '/tmp', provider: 'test', model: 'test' },
     bindings: [{ chat, writable: true, home: true }],
@@ -202,4 +202,41 @@ test('im_generating_notice sends the fixed text once per session and never block
   assert.deepEqual(await runGeneratingNotice(noticeHost, { extra: 1 }, exec), invalid)
   const { host: unavailable } = await mediaHost({}, true)
   assert.deepEqual(await runGeneratingNotice({ ...unavailable, noticeSentAt: new Map() }, {}, exec), invalid)
+})
+
+/**
+ * Build a hosted-session record the way the router writes it: an owner session key plus bindings.
+ * @param key - owner session key (`conversation:` / `oneshot:` prefixed).
+ * @param chats - binding chat keys in declaration order.
+ * @param homeIndex - index of the binding marked `home`; defaults to the first.
+ * @returns the record.
+ */
+function recordOf(key: string, chats: string[], homeIndex = 0): ImSessionRecord {
+  return {
+    sessionId: brandString<Branded<'SessionId'>>('session-1'),
+    key,
+    owner: 'test',
+    composition: { agentPreset: 'standard', cwd: '/tmp', provider: 'test', model: 'test' },
+    bindings: chats.map((chatKey, index) => ({ chat: brandString<ImChatKey>(chatKey), writable: true, home: index === homeIndex })),
+    generation: 1,
+    createdAt: 1,
+    lastActiveAt: 1,
+  }
+}
+
+test('currentBotIdOf reads the bot id from the home binding chat key, not the owner session key', () => {
+  assert.equal(currentBotIdOf(recordOf('conversation:weixin:404d169f6ab1@im.bot|user:u1', ['weixin:404d169f6ab1@im.bot|user:u1'])), '404d169f6ab1@im.bot')
+  assert.equal(currentBotIdOf(recordOf('oneshot:weixin:bot-1|chat-1', ['weixin:bot-1|chat-1'])), 'bot-1')
+})
+
+test('currentBotIdOf prefers the binding marked home over the first binding', () => {
+  const record = recordOf('conversation:weixin:bot-1|chat-1', ['lark:cli_x|oc_1', 'weixin:bot-1|chat-1'], 1)
+  assert.equal(currentBotIdOf(record), 'bot-1')
+})
+
+test('currentBotIdOf answers undefined for non-WeChat, unbound, and missing records', () => {
+  assert.equal(currentBotIdOf(recordOf('conversation:lark:cli_x|oc_1', ['lark:cli_x|oc_1'])), undefined)
+  assert.equal(currentBotIdOf(recordOf('conversation:wecom:bot-2|user:u2', ['wecom:bot-2|user:u2'])), undefined)
+  assert.equal(currentBotIdOf(recordOf('conversation:chat-1', [])), undefined)
+  assert.equal(currentBotIdOf(undefined), undefined)
 })

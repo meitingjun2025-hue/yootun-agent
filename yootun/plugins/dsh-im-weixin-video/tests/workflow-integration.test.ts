@@ -29,7 +29,9 @@ import { validPolicyConfig, validConfig } from './support/config.ts'
 import { registerWorkflowTools, type MediaToolHost } from '../src/tools.ts'
 import type { TosPutOptions } from '../src/tos-shared.ts'
 
-const chat = brandString<ImChatKey>('bot:chat|c')
+/** 路由器写入的微信会话键与主绑定聊天键。 */
+const WEIXIN_SESSION_KEY = 'conversation:weixin:@im.bot|chat-1'
+const WEIXIN_CHAT = brandString<ImChatKey>('weixin:@im.bot|chat-1')
 const createToolName = 'mcp__yootun-agent__yootun_video_task_create'
 const getToolName = 'mcp__yootun-agent__yootun_media_task_get'
 
@@ -48,7 +50,8 @@ interface McpCall {
 /** Programmable W4 integration host. */
 class IntegrationHost {
   readonly stagingDir: string
-  sessionKey = 'weixin:@im.bot|chat-1'
+  sessionKey = WEIXIN_SESSION_KEY
+  chatKey = WEIXIN_CHAT
   readonly authorizeCalls: AuthorizeCall[] = []
   readonly putCalls: Array<{ url: string; size: number }> = []
   readonly mcpCalls: McpCall[] = []
@@ -88,7 +91,7 @@ class IntegrationHost {
           host.sent.push({ content, options })
           return host.sendResult
         },
-        sessions: { of: () => sessionRecord(host.sessionKey) },
+        sessions: { of: () => sessionRecord(host.sessionKey, host.chatKey) },
         media: {
           readFile: async () => {
             if ('error' in host.mediaOutcome) throw host.mediaOutcome.error
@@ -136,7 +139,7 @@ class IntegrationHost {
  */
 function image(): ImMediaFileItem {
   return {
-    ref: { message: brandString<import('@deepseek-ai/dsh-im').ImMessageKey>('bot:chat|message-1'), chat, seq: 1, index: 1, kind: 'image', src: 'https://media.example.test/a.png', name: 'a.png' },
+    ref: { message: brandString<import('@deepseek-ai/dsh-im').ImMessageKey>('weixin:@im.bot|message-1'), chat: WEIXIN_CHAT, seq: 1, index: 1, kind: 'image', src: 'https://media.example.test/a.png', name: 'a.png' },
     mime: 'image/png',
     bytes: 3,
     data: new Uint8Array([1, 2, 3]),
@@ -147,13 +150,13 @@ function image(): ImMediaFileItem {
  * Build a fake hosted-session record.
  * @returns a record with one home binding.
  */
-function sessionRecord(key = 'weixin:@im.bot|chat-1'): import('@deepseek-ai/dsh-im').ImSessionRecord {
+function sessionRecord(key = WEIXIN_SESSION_KEY, chatKey = WEIXIN_CHAT): import('@deepseek-ai/dsh-im').ImSessionRecord {
   return {
     sessionId: brandString<SessionId>('session-1'),
     key,
     owner: 'test',
     composition: { agentPreset: 'yootun-weixin-video', provider: 'mock', model: 'mock', cwd: '/workspace/session-1' },
-    bindings: [{ chat, writable: true, home: true }],
+    bindings: [{ chat: chatKey, writable: true, home: true }],
     generation: 1,
     createdAt: 1,
     lastActiveAt: 1,
@@ -311,7 +314,8 @@ test('video task creation resolves the WeChat bot and passes the MCP result thro
 test('video task creation fails stably when the hosted session is not a WeChat bot', async () => {
   const root = await mkdtemp(join(tmpdir(), 'workflow-integration-bot-'))
   const host = new IntegrationHost(root)
-  host.sessionKey = 'conversation:chat-1'
+  host.sessionKey = 'conversation:lark:cli_x|oc_1'
+  host.chatKey = brandString<ImChatKey>('lark:cli_x|oc_1')
   const { ctx } = await mountedTools(host)
   const agent = { id: brandString<SessionId>('unresolved'), session: ctx.sessions.create() } as Agent
   try {
