@@ -75,7 +75,7 @@
 | 视频工具约束 | `content` 最多 16 项：text ≤1、image ≤9、video ≤3、audio ≤3；首帧/首尾帧与 `reference_image` 互斥；参考图模式 1–9 张可行 | `tools.dofe.ai/src/tools_dofe/services/media_generation/profiles.py` |
 | 视频参数 | `duration`（-1 或 4–15）、`resolution`（480p/720p）、`ratio`（含 adaptive）、`generate_audio`、`watermark`、`return_last_frame` | 同上 `requests.py`、`profiles.py` |
 | 自动批准语义 | `approval/request` 瀑布带 `req.agent` / `req.toolName`；返回 `'allowed-once'` 即放行；官方写 `approval/asked` + `approval/decided` 审计 | `packages/interaction/user-approval/src/types.ts`、`index.ts` |
-| preset 选择 | 设置页已支持 `agentPreset` 覆写（`COMPOSITION_OVERRIDE_KEYS` 含 `agentPreset`） | `yootun/plugins/dsh-client-ui-im/src/client/routes.ts`、`section.tsx` |
+| preset 选择 | 设置页只保留既有 `agentPreset` 覆写，没有选择控件；启用入口由 1209 补充单补齐 | `yootun/plugins/dsh-client-ui-im/src/client/routes.ts`、`section.tsx`、[1209 实施单](../../1209/features/im-bot-preset-picker.md) |
 
 ### 1.3 做与不做
 
@@ -537,7 +537,7 @@ export const CALLER_DOMAINS: Readonly<Record<WorkbenchCaller, readonly Workbench
 | `yootun/plugins/dsh-im-router/src/index.ts` | 已支持 `composition.restrict` 与 `delivery`，无需改 |
 | `yootun/plugins/dsh-im-bots/src/registry.ts` 的持久化结构 | `restrict` 仍不落盘；只加纯函数 `mergeRestriction` |
 | `yootun/plugins/dsh-im-bots/src/catalog.ts` | 微信 rule 仍 `approval: 'never'`，由策略按 preset 覆盖 |
-| `yootun/plugins/dsh-client-ui-im/**` | 设置页已支持 `agentPreset` 覆写 |
+| `yootun/plugins/dsh-client-ui-im/**` | 原单不改；设置页 preset 选择由 1209 补充单新增 |
 | `yootun/plugins/dsh-media-upload/src/**` | 第一版不改；若抽共享模块，只加导出与单测（见 §5.4） |
 | `tools.dofe.ai/**`、`docker-helm.dofe.ai/**` | 零改动 |
 
@@ -888,6 +888,7 @@ V4 的实现方案相应收紧为：`im_send_video_from_url` 先执行插件层 
 | yootun-agent 开发 | 2026-12-08（W1–W4） | `feat/weixin-video-workflow` | W1–W4 全部完成并通过验收。W1：新包骨架、Config、`im_workflow_spec` / `im_video_prompt`、`yootunImPresetPolicy`、`ruleOf` 可选消费与 `mergeRestriction`、caller 白名单。W2：`im_media_stage`（本地暂存、0600/0700、原子写、TTL、幂等与并发合并、sweep）、`im_media_upload`（只收 stagedIds、授权校验与 content-block 回退解析、PUT 重试分类、整批失败）。W3：`im_wait`、`im_send_video_from_url`（流式超限早停、MIME 校验、Unicode 展示名、下载+发送总预算）、自动批准。W4：bundle patch 挂载 preset 与插件行（附录 C/D 逐字）、resolver manifest 登记、bundle 契约测试、工具链集成测试、agent-loop 确认后单轮 e2e（真实 loop + 真实审批服务 + scripted LLM，11 次模型调用、轮询 3 次、最终文本含链接）、五步收图多轮 e2e（单图五轮 + 确认生成 / 取消 / 重发图3 / 一次五张 / 改参，覆盖 I1、I2、I6、I7、I8、I11 的工具序列与跨轮 stagedId 流转）。产品修正（2026-12-08）：明确任务提交后不可取消；persona 汇总确认提示不可取消；提交后取消词不重置、不调工具、按状态回复；失败/超时支持「重新生成」复用 stagedIds 与新 idempotencyKey；collection-flow 新增 completed-cancel、timeout-cancel、failed-regeneration 自动化用例（新包 63/63）。门禁：新包 60/60、bundle 31/31、`build:artifacts` 8/8、`build:check` 2/2、全仓 lint 通过；W5 真机待执行 |
 | yootun-agent 合入 `main` | 2026-12-08 | `main` | 按维护者指示先合入推送（真机随后）：`feat/weixin-video-workflow` 快进合入 `main` 并推送 `origin/main`（2026-12-08 快进合入，pre-push typecheck 通过）；合入后在 `main` 上复跑门禁全过：新包 63/63、`dsh-im-bots` 81/81、`dsh-workbench-mcp` 41/41、bundle 31/31、`build:check` 2/2；本地开发分支已删除；tools 零改动无增量 |
 | 发版 | 待回填 | — | 负责人安排 |
+| 补充单 | 2026-12-09 | `feat/im-bot-preset-picker` | 设置页 preset 选择，见 [1209 实施单](../../1209/features/im-bot-preset-picker.md) |
 
 ## 13. 验收
 
