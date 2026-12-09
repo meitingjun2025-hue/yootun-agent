@@ -699,7 +699,12 @@ export async function runMediaUpload(
       throw new MediaWorkflowError('upload_failed')
     }
     if (values.some(id => typeof id !== 'string' || id.trim() === '')) throw new MediaWorkflowError('upload_failed')
-    const batch = await uploadStaged(host.staging.dir, values, host.staging.ttlMs, host.workbench, exec.signal, host.upload)
+    const batch = await uploadStaged(host.staging.dir, values, host.staging.ttlMs, host.workbench, exec.signal, {
+      ...host.upload,
+      onFailure: (stage, detail) => {
+        host.staging.logger?.warn(`yootun-im-weixin-video: media upload failed at ${stage}: ${detail}`)
+      },
+    })
     return { ok: true, items: batch.items }
   } catch (error: unknown) {
     return failureOf(error)

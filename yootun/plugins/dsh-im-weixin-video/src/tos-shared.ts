@@ -31,6 +31,11 @@ export interface TosPutOptions {
   timeoutMs?: number
   /** 测试注入 fetch；生产用全局 fetch。 */
   fetch?: typeof fetch
+  /**
+   * 最终失败时的诊断回调；detail 只含阶段、错误名与稳定码，绝不含 URL、密钥或 objectKey。
+   * 重试中途的瞬时失败不触发，只在整批放弃前触发一次。
+   */
+  onFailure?: (stage: 'authorize' | 'validate' | 'put', detail: string) => void
 }
 
 /** 授权与直传成功后的最小公开信息。 */
@@ -129,20 +134,32 @@ async function putOnce(authorization: UploadAuthorization, bytes: Uint8Array, si
   const response = await doFetch(authorization.url, {
     method: authorization.method,
     body: new Blob([payload]),
-    headers: {
-      ...authorization.headers,
-      'content-length': String(bytes.byteLength),
-    },
+    // content-length 由 fetch 按 Blob 大小自行设置；手动声明会被 undici 以
+    // UND_ERR_INVALID_ARG 拒绝，请求根本不会发出。
+    headers: { ...authorization.headers },
     redirect: 'error',
     signal: timeout,
   })
   if (!response.ok) {
     // 只取消响应流释放连接；失败正文可能含存储侧内部细节，绝不读入内存。
     await response.body?.cancel().catch(() => undefined)
+    transport.onFailure?.('put', `status ${response.status}`)
     if (response.status === 408 || response.status === 429 || response.status >= 500) throw new TosTransportError()
     throw new MediaWorkflowError('upload_failed')
   }
   await response.arrayBuffer()
+}
+
+/**
+ * 把一次传输异常投影为可记日志的错误名与稳定码；不含 message，因为它可能带 URL。
+ * @param error - fetch 抛出的异常。
+ * @returns 形如 `TypeError / UND_ERR_INVALID_ARG` 的短描述。
+ */
+function describeTransport(error: unknown): string {
+  if (!(error instanceof Error)) return 'UnknownError'
+  const cause = 'cause' in error ? (error.cause as { code?: unknown } | undefined) : undefined
+  const code = typeof cause?.code === 'string' ? ` / ${cause.code}` : ''
+  return `${error.name}${code}`
 }
 
 /**
@@ -151,7 +168,7 @@ async function putOnce(authorization: UploadAuthorization, bytes: Uint8Array, si
  * @param meta - 只含文件名、MIME 与大小的授权请求。
  * @param bytes - 要上传的明文。
  * @param signal - 工具执行取消信号。
- * @param opts - 重试、超时与测试注入。
+ * @param opts - 重试、超时、失败诊断与测试注入。
  * @returns 公网 URL。
  * @throws {MediaWorkflowError} 授权配置不可用、响应非法或直传最终失败。
  */
@@ -171,12 +188,16 @@ export async function authorizeAndPut(
       size: meta.size,
     }, callerSignal)
   } catch (error: unknown) {
+    const workbenchCode = typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string' ? ` / ${error.code}` : ''
+    opts.onFailure?.('authorize', `${error instanceof Error ? error.name : 'UnknownError'}${workbenchCode}`)
     throw authorizationFailure(error)
   }
   let authorization: UploadAuthorization
   try {
     authorization = validateAuthorizationResponse(outcome.structuredContent ?? parseToolContent(outcome.content), meta)
-  } catch {
+  } catch (error: unknown) {
+    // 校验文案是 validateAuthorizationResponse 内的固定措辞，不含 URL 或凭证。
+    opts.onFailure?.('validate', error instanceof Error ? error.message : 'UnknownError')
     throw new MediaWorkflowError('upload_failed')
   }
   const maxAttempts = opts.maxAttempts ?? 3
@@ -198,5 +219,6 @@ export async function authorizeAndPut(
     }
   }
   if (lastError instanceof MediaWorkflowError) throw lastError
+  opts.onFailure?.('put', callerSignal.aborted ? 'aborted' : describeTransport(lastError))
   throw new MediaWorkflowError('upload_failed')
 }

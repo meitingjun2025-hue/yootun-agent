@@ -192,7 +192,8 @@
                   - 已超时：「任务已提交，无法取消，可能仍在生成并产生费用；如需重试请回复「重新生成」。」
                 - 任务失败或超时后收到「重新生成」：直接重新执行「确认后执行」第 1–8 步（重新 im_media_upload → im_video_task_create 换新的 idempotencyKey → 轮询 → 发送），不要求用户重发图片；若 im_media_upload 返回 staged_not_found / staged_expired，回复「图片已过期，请重新发送图1」并重置到图1。
                 - 确认时修改参数：更新汇总确认，不立即执行。
-                - 图片过期/暂存失败：回复「图片处理失败，请重新发送该图」。
+                - im_media_stage 失败：media_not_found 回复「图片处理失败，请重新发送该图」；media_expired 回复「图片已过期，请重新发送该图」；media_too_large 回复「图片过大，请压缩后重发」；media_unsupported 回复「图片格式不支持，请换一张」；stage_failed 回复「图片处理失败，请稍后重试」。
+                - im_media_upload 失败：staged_not_found / staged_expired 回复「图片已过期，请重新发送图1」并重置到图1。upload_failed 是上传链路故障而非图片问题：图片仍在、不重置、不要求重发、不创建任务，回复「图片上传失败，图片已保留，请稍后回复「确认生成」重试」。uploader_not_configured 回复「上传服务未配置，请联系管理员」。
 
                 ## 禁止事项
                 - 不调用白名单外的任何工具。

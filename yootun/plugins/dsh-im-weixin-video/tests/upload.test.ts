@@ -271,7 +271,8 @@ test('uploadStaged uploads a complete batch in order and exposes only public URL
       assert.ok(!(call.headers instanceof Headers))
       const headers = new Headers(call.headers)
       assert.equal(headers.get('content-type'), 'image/png')
-      assert.equal(headers.get('content-length'), String(index + 1))
+      // content-length 必须交给 fetch 按 Blob 大小生成；手动声明会被 undici 拒绝。
+      assert.equal(headers.has('content-length'), false)
       assert.equal(call.body.size, index + 1)
     }
   } finally {
@@ -319,6 +320,66 @@ test('PUT 4xx is deterministic and does not retry', async () => {
       'upload_failed',
     )
     assert.equal(transport.calls.length, 1)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('onFailure reports the failing stage without leaking the presigned URL', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'video-upload-onfailure-'))
+  try {
+    const id = await stagedFixture(root, new Uint8Array([1, 2]))
+    const reports: string[] = []
+    const onFailure = (stage: string, detail: string): void => { reports.push(`${stage}: ${detail}`) }
+
+    // authorize：Workbench 调用抛稳定码
+    const unavailable = new FakeWorkbench(() => {
+      const error = new Error('not activated')
+      Object.defineProperty(error, 'code', { value: 'workbench_not_activated' })
+      throw error
+    })
+    await rejectsUploadCode(uploadStaged(root, [id], 1000, unavailable, undefined, { onFailure }), 'uploader_not_configured')
+
+    // validate：授权响应非法
+    const malformed = new FakeWorkbench((_ordinal, call) => authorization({
+      contentType: String(call.args.contentType),
+      size: Number(call.args.size),
+    }, { maxBytes: 1 }))
+    await rejectsUploadCode(
+      uploadStaged(root, [id], 1000, malformed, undefined, { fetch: new FakeFetch([]).implementation, onFailure }),
+      'upload_failed',
+    )
+
+    // put：4xx 不重试，带状态码
+    const workbench = new FakeWorkbench((_ordinal, call) => authorization({
+      contentType: String(call.args.contentType),
+      size: Number(call.args.size),
+    }))
+    const denied = new FakeFetch([() => new Response('denied', { status: 403 })])
+    await rejectsUploadCode(
+      uploadStaged(root, [id], 1000, workbench, undefined, { fetch: denied.implementation, onFailure }),
+      'upload_failed',
+    )
+
+    // put：传输异常重试耗尽，带错误名与 cause 码
+    const broken = new FakeFetch([
+      () => { throw new TypeError('fetch failed', { cause: Object.assign(new Error('x'), { code: 'UND_ERR_CONNECT_TIMEOUT' }) }) },
+      () => { throw new TypeError('fetch failed', { cause: Object.assign(new Error('x'), { code: 'UND_ERR_CONNECT_TIMEOUT' }) }) },
+      () => { throw new TypeError('fetch failed', { cause: Object.assign(new Error('x'), { code: 'UND_ERR_CONNECT_TIMEOUT' }) }) },
+    ])
+    await rejectsUploadCode(
+      uploadStaged(root, [id], 1000, workbench, undefined, { fetch: broken.implementation, maxAttempts: 3, retryDelayMs: 0, onFailure }),
+      'upload_failed',
+    )
+
+    assert.deepEqual(reports, [
+      'authorize: Error / workbench_not_activated',
+      `validate: file size exceeds the authorized maxBytes`,
+      'put: status 403',
+      'put: TypeError / UND_ERR_CONNECT_TIMEOUT',
+    ])
+    assert.ok(!reports.join('\n').includes('presigned-put'))
+    assert.ok(!reports.join('\n').includes('signature'))
   } finally {
     await rm(root, { recursive: true, force: true })
   }

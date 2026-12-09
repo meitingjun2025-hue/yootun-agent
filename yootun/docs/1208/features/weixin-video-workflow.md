@@ -582,7 +582,8 @@ export const CALLER_DOMAINS: Readonly<Record<WorkbenchCaller, readonly Workbench
 
 - 只接受 `stagedIds`；逐个读暂存明文，调用 `workbench_tos_upload_authorize({ filename, contentType, size })`。
 - 授权响应必须经 `validateAuthorizationResponse` 同款校验：https、非内网/环回主机、`maxBytes` 覆盖请求大小、`publicUrl` 是 https；校验失败返回 `upload_failed`，不发起 PUT。
-- PUT：预签名 URL 只在宿主内使用；`redirect: 'error'`；`content-length` 精确；超时与 5xx/网络错误有限重试（默认 3 次，指数退避），4xx 不重试；失败整批失败。
+- PUT：预签名 URL 只在宿主内使用；`redirect: 'error'`；`content-length` 由 fetch 按 Blob 大小生成，不手动声明（显式声明会被 undici 以 `UND_ERR_INVALID_ARG` 拒绝，请求不会发出）；超时与 5xx/网络错误有限重试（默认 3 次，指数退避），4xx 不重试；失败整批失败。
+- 失败诊断：`authorizeAndPut` 在最终失败时通过 `TosPutOptions.onFailure(stage, detail)` 回调一次，`stage ∈ authorize | validate | put`，`detail` 只含错误名、Workbench 稳定码、HTTP 状态码或校验固定文案；预签名 URL、凭证、object key 不进入回调。`runMediaUpload` 把它接到 `ctx.logger.warn`。
 - 成功返回 `publicUrl`；预签名 URL、`headers`、object key 不进日志、不进返回值。
 - 复用策略（二选一，推荐 A）：
   - A. 在 `dsh-media-upload` 抽 `src/tos-shared.ts`，导出 `authorizeAndPut(workbench, meta, bytes, signal)`；`dsh-media-upload` 与新包共用；需补 `dsh-media-upload` 单测并保持其行为不变。
@@ -635,7 +636,7 @@ ctx.on('approval/request', { prepend: true }, async (req, next) => {
 | `im_media_stage` | `media_too_large` | 超 `staging.maxBytes` | 提示换图 | 「图片过大，请压缩后重发」 |
 | `im_media_stage` | `stage_failed` | 磁盘/权限/写入失败 | 提示重试 | 「图片处理失败，请稍后重试」 |
 | `im_media_upload` | `staged_not_found` / `staged_expired` | 暂存缺失/过期 | 提示重新走 5 步 | 「图片已过期，请重新发送」 |
-| `im_media_upload` | `upload_failed` | TOS 授权/PUT 失败 | 不创建任务，回复失败 | 「图片上传失败，请稍后重试」 |
+| `im_media_upload` | `upload_failed` | TOS 授权/PUT 失败 | 不创建任务；图片仍在，不重置、不要求重发 | 「图片上传失败，图片已保留，请稍后回复「确认生成」重试」 |
 | `yootun_video_task_create` | `MEDIA_MODEL_NOT_ALLOWED` / `MEDIA_PARAM_UNSUPPORTED_FOR_MODEL` | 参数越界 | 透传 code/message，并提示可回复「重新生成」 | 「生成失败：<code>：<message>」 |
 | `yootun_media_task_get` | `MEDIA_TASK_NOT_FOUND` | 任务 id 无效 | 不重建，回复失败，并提示可回复「重新生成」 | 「任务不存在，请重新生成」 |
 | `im_send_video_from_url` | `video_too_large` | 超 10 MiB / 20 MiB | 只回链接 | 「文件过大，请点击链接下载（24 小时内有效）」 |
@@ -1038,7 +1039,8 @@ V4 的实现方案相应收紧为：`im_send_video_from_url` 先执行插件层 
   - 已超时：「任务已提交，无法取消，可能仍在生成并产生费用；如需重试请回复「重新生成」。」
 - 任务失败或超时后收到「重新生成」：直接重新执行「确认后执行」第 1–8 步（重新 im_media_upload → yootun_video_task_create 换新的 idempotencyKey → 轮询 → 发送），不要求用户重发图片；若 im_media_upload 返回 staged_not_found / staged_expired，回复「图片已过期，请重新发送图1」并重置到图1。
 - 确认时修改参数：更新汇总确认，不立即执行。
-- 图片过期/暂存失败：回复「图片处理失败，请重新发送该图」。
+- `im_media_stage` 失败按附录 E 文案回复；`media_not_found` / `media_unsupported` 需重发该图，`stage_failed` 稍后重试。
+- `im_media_upload` 失败：`staged_not_found` / `staged_expired` 回复「图片已过期，请重新发送图1」并重置到图1。`upload_failed` 是上传链路故障而非图片问题：图片仍在、不重置、不要求重发、不创建任务，回复「图片上传失败，图片已保留，请稍后回复「确认生成」重试」。`uploader_not_configured` 回复「上传服务未配置，请联系管理员」。
 
 ## 禁止事项
 - 不调用白名单外的任何工具。
@@ -1062,7 +1064,7 @@ V4 的实现方案相应收紧为：`im_send_video_from_url` 先执行插件层 
 | `stage_failed` | stage | 磁盘/权限失败 | 图片处理失败，请稍后重试 |
 | `staged_not_found` | upload | 暂存缺失 | 图片已过期，请重新发送 |
 | `staged_expired` | upload | 暂存过期 | 图片已过期，请重新发送 |
-| `upload_failed` | upload | TOS 授权/PUT 失败 | 图片上传失败，请稍后重试 |
+| `upload_failed` | upload | TOS 授权/PUT 失败 | 图片上传失败，图片已保留，请稍后回复「确认生成」重试 |
 | `uploader_not_configured` | upload | Workbench 未配置 | 上传服务未配置，请联系管理员 |
 | `wait_invalid` | wait | 秒数越界 | 内部错误 |
 | `wait_aborted` | wait | 等待被中止 | 已取消 |
