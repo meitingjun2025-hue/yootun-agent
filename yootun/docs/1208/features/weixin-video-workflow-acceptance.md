@@ -138,6 +138,7 @@
 | R5 | `standard` / `minimal` preset | 插件列表、工具集、persona 不变 |
 | R6 | `dsh-workbench-mcp` 既有 caller | 域门行为不变；`media-upload` 仍只到 `tos` |
 | R7 | 官方目录 | 零改动；`git diff --name-only` 不含 `packages/`、`vendor/`、`apps/`、`docs/` |
+| R8 | 非专用会话 | standard 等 preset 的 agent 模型请求不含任何 `im_*` 工具；专用会话 `restrict({ allow: PRESET_TOOL_ALLOWLIST })` 通过 |
 
 ## 7. 健壮性与故障注入
 
@@ -177,7 +178,7 @@
 | T1–T12 | | | | |
 | P1–P4 | | | | |
 | E1–E10 | | | | |
-| R1–R7 | | | | |
+| R1–R8 | | | | |
 | F1–F12 | | | | |
 | PR1–PR6 | | | | |
 

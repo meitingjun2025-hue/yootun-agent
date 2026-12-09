@@ -30,7 +30,7 @@
 
 1. 官方目录零改动；`tools.dofe.ai` 与 `docker-helm.dofe.ai` 零改动；不新增、不修改任何 `yootun_*` 工具契约。
 2. 新包独立目录；`dsh-im-bots` 只增加可选服务消费，策略服务缺席时 `ruleOf` 输出必须与改前逐字段相等；现有 `standard` / `minimal` preset、现有微信绑定、现有输出链路零改动。
-3. TOS 上传只发生在用户确认之后；每步收图只做本地暂存，不上传 TOS、不创建任务。
+3. TOS 上传只发生在用户确认之后；每步收图只做本地暂存，不上传 TOS、不创建任务。六个宿主工具只对专用 preset 可见。
 4. 提示词模板只能通过配置文件 + 发版修改；对话中不提供修改入口；模型必须逐字使用 `im_video_prompt()` 返回的原文。
 5. 自动批准只对 `agentPreset === 'yootun-weixin-video'` 的会话、只对 `yootun_video_task_create` 生效；其余一律 `next()`。
 6. 微信 `yootun-text` 是轮次终态一次发送：生成阶段是单个 assistant 轮次，轮次中间不输出过程文本；预计时长写在汇总确认里。
@@ -203,7 +203,14 @@ output: { ok: true, status: "confirmed" }
 ### 2.8 Config schema
 
 ```yaml
-# 新插件 Config（cordis.patch.yml 的插件行 config）
+# 根级 policy 角色（cordis.patch.yml 的插件行 config）
+role: policy
+approval:
+  preset: yootun-weixin-video
+  toolName: mcp__yootun-agent__yootun_video_task_create
+
+# 专用 preset 内 tools 角色（preset plugins 的插件行 config）
+role: tools
 versions:
   - id: car-ad
     name: 汽车广告 5 图
@@ -234,9 +241,6 @@ wait:
 send:
   maxBytes: 10485760 # 与 im send.maxMediaBytes 对齐；实际取与适配器上限的较小值
   timeoutMs: 120000
-approval:
-  preset: yootun-weixin-video
-  toolName: mcp__yootun-agent__yootun_video_task_create
 ```
 
 - 所有部署可变量都是 Config 字段；协议常量、安全不变量（预签名 URL 不出宿主、暂存 0600、不重定向）是源码常量。
@@ -346,8 +350,8 @@ interface ImPresetPolicy {
 | `package.json` | 包名、`exports`、`scripts.build = tsc -p tsconfig.json && tsdown`、`scripts.test = node --test tests/*.test.ts`；依赖见下 |
 | `tsconfig.json` | 继承 `../../../tsconfig.base.json`；`rootDir: src`、`outDir: lib/types`；references 按 `dsh-im-approval` 同款加 `dsh-im`、`dsh-tools`、`dsh-workbench-mcp`、`dsh-media-upload` |
 | `tsdown.config.ts` | 与 `dsh-im-approval` 同款：`entry: ['src/index.ts']`、`format: ['esm']`、`platform: 'node'`、`target: 'es2024'`、`dts: true` |
-| `src/index.ts` | `name = 'yootun-im-weixin-video'`；`inject = ['im', 'tools', 'yootunWorkbench']`；`apply` 装配 Config、注册工具、提供策略服务、注册自动批准、登记暂存清理 |
-| `src/config.ts` | Config schema（`versions[]`、`defaultVersion`、`staging`、`wait`、`send`、`approval`）；校验版本 id 唯一、steps 非空、prompt 非空、defaults 枚举 |
+| `src/index.ts` | `name = 'yootun-im-weixin-video'`；按 `config.role` 闭合分支：根级 policy 只提供策略并注册自动批准，preset tools 动态注入宿主服务、注册工具、登记暂存清理 |
+| `src/config.ts` | Config schema 为 `role: policy | tools` 判别联合；policy 校验 `approval`，tools 校验版本 id 唯一、steps 非空、prompt 非空、defaults 枚举与等待范围 |
 | `src/workflow.ts` | `resolveWorkflow(config)` → `{ version, steps, defaults, prompt }`；fail-closed 错误码 |
 | `src/stage.ts` | `stageMedia(ctx, chat, id, signal)` → `stagedId`；`readStaged(stagedId)`；`sweepStaging(dir, ttlMs)` |
 | `src/upload.ts` | `uploadStaged(workbench, stagedIds, signal)` → URL 数组；authorize + PUT；整批失败 |
@@ -486,36 +490,41 @@ export const CALLER_DOMAINS: Readonly<Record<WorkbenchCaller, readonly Workbench
               includeRuntimeContext: false
               prefix: |-
                 <附录 D 的 persona 全文>
+          - id: yootun-im-weixin-video-tools
+            name: '@yootun/dsh-im-weixin-video'
+            config:
+              role: tools
+              defaultVersion: car-ad
+              versions:
+                - id: car-ad
+                  name: 汽车广告 5 图
+                  steps:
+                    - { key: scene,  label: 图1 空场景,   hint: 室内空间结构、地面材质、反光 }
+                    - { key: front,  label: 图2 前 3/4,   hint: 车头徽标、格栅、大灯、轮毂、行李架 }
+                    - { key: side,   label: 图3 正侧,     hint: 腰线、门把手、后视镜、侧裙、轮毂 }
+                    - { key: cabin,  label: 图4 座舱,     hint: 仪表台、方向盘、仪表盘、中控台 }
+                    - { key: rear,   label: 图5 后 3/4,   hint: 尾门徽标、尾灯、后挡风、后护板 }
+                  promptTemplate: |
+                    <附录 C 的提示词原文>
+                  defaults:
+                    duration: 15
+                    resolution: 720p
+                    ratio: 9:16
+                    generateAudio: true
+                    watermark: false
+              staging:
+                ttlMs: 7200000
+                maxBytes: 10485760
+              wait:
+                pollIntervalSeconds: 10
+                maxPolls: 36
+              send:
+                maxBytes: 10485760
+                timeoutMs: 120000
     - id: yootun-im-weixin-video
       name: '@yootun/dsh-im-weixin-video'
       config:
-        defaultVersion: car-ad
-        versions:
-          - id: car-ad
-            name: 汽车广告 5 图
-            steps:
-              - { key: scene,  label: 图1 空场景,   hint: 室内空间结构、地面材质、反光 }
-              - { key: front,  label: 图2 前 3/4,   hint: 车头徽标、格栅、大灯、轮毂、行李架 }
-              - { key: side,   label: 图3 正侧,     hint: 腰线、门把手、后视镜、侧裙、轮毂 }
-              - { key: cabin,  label: 图4 座舱,     hint: 仪表台、方向盘、仪表盘、中控台 }
-              - { key: rear,   label: 图5 后 3/4,   hint: 尾门徽标、尾灯、后挡风、后护板 }
-            promptTemplate: |
-              <附录 C 的提示词原文>
-            defaults:
-              duration: 15
-              resolution: 720p
-              ratio: 9:16
-              generateAudio: true
-              watermark: false
-        staging:
-          ttlMs: 7200000
-          maxBytes: 10485760
-        wait:
-          pollIntervalSeconds: 10
-          maxPolls: 36
-        send:
-          maxBytes: 10485760
-          timeoutMs: 120000
+        role: policy
         approval:
           preset: yootun-weixin-video
           toolName: mcp__yootun-agent__yootun_video_task_create
@@ -757,6 +766,7 @@ ctx.on('approval/request', { prepend: true }, async (req, next) => {
 | 卸载新插件后专用 bot | approval 回到 `never`，视频创建被拒 |
 | 现有微信 bot（preset=standard） | 行为不变 |
 | `standard` / `minimal` preset | 插件列表、工具集、persona 不变 |
+| R8 | 非专用会话 | standard 等 preset 的 agent 模型请求不含任何 `im_*` 工具；专用会话 `restrict({ allow: PRESET_TOOL_ALLOWLIST })` 通过 |
 | `dsh-workbench-mcp` 既有 caller | 域门行为不变 |
 
 ### 7.5 门禁命令
@@ -890,6 +900,7 @@ V4 的实现方案相应收紧为：`im_send_video_from_url` 先执行插件层 
 | 发版 | 待回填 | — | 负责人安排 |
 | 补充单 | 2026-12-09 | `feat/im-bot-preset-picker` | 设置页 preset 选择，见 [1209 实施单](../../1209/features/im-bot-preset-picker.md) |
 | 修正单 | 2026-12-09 | `fix/im-weixin-video-runtime-import` | 修正运行时 `.ts` 导入并接入产物门禁，见 [runtime-import 修正单](../../1209/features/im-weixin-video-runtime-import.md) |
+| 修正单 | 2026-12-09 | `fix/im-weixin-video-tool-scope` | 六个宿主工具收敛到 `yootun-weixin-video` preset，见 [tool-scope 修正单](../../1209/features/im-weixin-video-tool-scope.md) |
 
 ## 13. 验收
 
