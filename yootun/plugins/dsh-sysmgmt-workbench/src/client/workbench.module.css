@@ -201,6 +201,12 @@
   white-space: nowrap;
 }
 
+/* 表头默认的 `.dataTable th { text-align: left }` specificity 高于 `.rowActionCol`，
+   操作列表头需显式右对齐，才能与右对齐的按钮文字对齐。 */
+.dataTable th.rowActionCol {
+  text-align: right;
+}
+
 /* 行内动作列最后一个按钮右移一个 sm 按钮的右内边距（10px），使按钮文字与
    表头文字右对齐；按钮盒保持原尺寸，点击热区不缩小。Tooltip 的气泡是按钮
    之后的兄弟节点，因此按 button 类型取最后一个，不用 :last-child。 */
