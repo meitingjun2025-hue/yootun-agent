@@ -58,7 +58,7 @@
 
 | # | 状态 | 命令 | 预期 |
 |---|---|---|---|
-| A1 | [x] | `pnpm --filter @yootun/dsh-im-weixin-video test` | 全过；含实施单 §6.2 的 C1–C15、B1–B19、M1–M3、P1–P10 与既有用例 |
+| A1 | [x] | `pnpm --filter @yootun/dsh-im-weixin-video test` | 全过；含实施单 §6.2 的 C1–C15、B1–B21、M1–M3、P1–P11 与既有用例 |
 | A2 | [x] | `pnpm --filter @yootun/dsh-im-weixin-video build` | tsc、tsdown、`verify-plugin-runtime-bundle` 通过 |
 | A3 | [x] | `pnpm --filter @yootun/dsh-im-router test` | 全过；含 R1–R7 与既有用例 |
 | A4 | [x] | `pnpm --filter @yootun/dsh-im-router build` | 通过 |
@@ -79,7 +79,7 @@
 
 | 项 | 结果 | 关键输出 |
 |---|---|---|
-| A1 | 通过 | 142 / 142 |
+| A1 | 通过 | 142 / 142；W3 返工后 145 / 145 |
 | A2 | 通过 | tsc、tsdown、`verify-plugin-runtime-bundle` 通过 |
 | A3 | 通过 | 36 / 36 |
 | A4 | 通过 | — |

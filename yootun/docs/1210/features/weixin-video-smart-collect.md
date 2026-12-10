@@ -26,7 +26,7 @@
 |---|---|---|---|
 | W1 | 收集账本与策略收集面：`CollectLedger`、图片标签解析、判定信号、看门狗；`ImPresetPolicy` 收集面；`PolicyConfig.collect`；policy 角色装配 | `src/collect.ts`（新）、`src/policy.ts`、`src/config.ts`、`src/index.ts` | §6.2 的 C1–C15 全过；本包 test、build、typecheck、oxlint 通过；运行时行为无变化（router 尚未调用钩子） |
 | W2 | router 投递前钩子：`route()` 投递前裁决、`inject` 投递、登记回调；README 三件同步 | `dsh-im-router/src/index.ts`、`dsh-im-router/tests/router.test.ts`、`dsh-im-router/README{.md,.zh.md,.i18n.yaml}` | §6.2 的 R1–R7 全过；无钩子时投递逐字不变；router test、build、typecheck、oxlint 通过 |
-| W3 | 批量暂存与重置工具：`im_media_stage_batch`、`im_media_reset`、会话级角度映射、`removeStaged` | `src/tools.ts`、`src/stage.ts`、`src/index.ts` | §6.2 的 B1–B19、M1–M3 全过；本包 test、build、typecheck、oxlint 通过 |
+| W3 | 批量暂存与重置工具：`im_media_stage_batch`、`im_media_reset`、会话级角度映射、`removeStaged` | `src/tools.ts`、`src/stage.ts`、`src/index.ts` | §6.2 的 B1–B21、M1–M3 全过；本包 test、build、typecheck、oxlint 通过 |
 | W4 | persona 与集成：附录 D 落入 bundle patch、policy 行 `collect` 配置、bundle 契约测试、persona 行为集成测试、1208 实施单取代指引 | `yootun/packages/dsh-bundle-yootun/cordis.patch.yml`、`.../tests/weixin-video-bundle.test.ts`、`tests/smart-collect-flow.test.ts`（新）、`yootun/docs/1208/features/weixin-video-workflow.md` | §6.2 的 P1–P10 全过；§6.5 门禁全过；隔离 DSH_HOME 真实 profile 启动冒烟通过 |
 | W5 | 本地真实实例 e2e 与文档回填 | 仓库外 e2e 驱动脚本、本文 §7、§8 与验收文档 | 验收文档 §4 的 I1–I16 全过；状态回填完整 |
 
@@ -65,7 +65,7 @@ W5 的 e2e 驱动脚本保存在仓库外，不提交。
 | 4 | 微信输出渲染器 `yootun-text` 在 turn 终态发送一次；文本去首尾空白后为空不发送；出错与被取消各附固定行 | `yootun/plugins/dsh-im-output-text/src/index.ts` |
 | 5 | 图片明文不落库：`deliver({ media: true })` 与 `im.media.readFile` 都按 `src` 现取；微信图片地址有时效，失效后读取返回过期 | `packages/experimental/im/src/format.ts` 的 `format`、`media.ts` 的 `readFile` |
 | 6 | 模型看到的图片标签 `[图片 #12.1]` 由 `ctx.im.format` 渲染；`mediaRefs`、`mediaLabel` 等不从 `@deepseek-ai/dsh-im` 包根导出。渲染文本不能用来判断消息是否含图片：引用消息的 `quote-text` 属性带出被引用消息的图片标签，纯文本也能写出同样的字样 | `packages/experimental/im/src/index.ts` 的导出列表；`format.ts` 的 `xmlText`、`media.ts` 的 `mediaRefs` |
-| 7 | tools 角色在 agent-preset scope 内加载，**每个视频会话一个实例**；`noticeSentAt: new Map()` 是会话级内存状态的先例 | `src/index.ts` 的 `applyTools`、`src/tools.ts` 的 `mediaToolHostOf` |
+| 7 | 预设注册表对每个预设定义只激活一次，tools 角色插件实例**整个进程一份**，被该预设的全部会话共用（建单时误记为每个视频会话一个实例，2026-12-10 经隔离实例 e2e 证伪）；实例里的会话级状态必须按会话 id 存放，`noticeSentAt` 是先例 | `packages/preset/agent-preset-registry/src/index.ts` 的 `register()` 与 `activate()`；`src/tools.ts` 的 `mediaToolHostOf` |
 | 8 | preset scope 可读取根级提供的服务：`scope.get('sandboxPolicy')` 已在用；Cordis 的 `get` 按当前 ctx 的隔离映射查服务，preset scope 继承根级映射 | `src/tools.ts` 的 `mediaToolHostOf`；`vendor/cordis/src/reflect.ts` 的 `_getImpl` |
 | 9 | router 的测试装配是真实 agent 栈 + 真实 `@deepseek-ai/dsh-im` + `FakeAdapter`，入站消息走真实 intake | `yootun/plugins/dsh-im-router/tests/support/host.ts` |
 | 10 | 现有包内用例直接向 agent 投递用户回合，不经 `im/message` 监听链 | `tests/support/generation-host.ts` |
@@ -419,7 +419,7 @@ policy 侧的 `intakeModeFor`：
 
 ### 4.4 批量暂存与重置工具
 
-角度映射保存在 tools 角色实例（每会话一份）的 `Map<stepKey, { stagedId, mediaId }>`，由 `mediaToolHostOf` 创建，生命周期与该会话的 agent 相同。agent 被释放或进程重启后映射丢失，暂存文件由 TTL 或卸载清理，模型据空映射请用户重发，与现状一致。
+tools 角色插件实例整个进程一份，角度映射按托管会话 id 存放在实例内的 `SessionAngleMaps`（每个会话一份 `Map<stepKey, { stagedId, mediaId }>`），由 `mediaToolHostOf` 创建；批量暂存、重置与上传只读写当前会话自己的映射。每次相关工具调用时回收除当前会话外已没有 IM 会话记录的映射：回收依据取 IM 会话记录而不是 agent 对象，同一会话的 agent 重建时映射保留。进程重启后映射丢失，暂存文件由 TTL 清理，模型据空映射请用户重发，与现状一致。
 
 `im_media_stage_batch` 算法：
 
@@ -571,6 +571,7 @@ persona 全文见附录 D，各情形的话术模板见附录 E。
 | 20 | 用户文本或图片附带的文字诱导模型偏离职责 | 判定信号只含服务端生成的数量与数字 id；图片附带的文字按用户消息进入 inbox，persona 限定唯一职责 | 代码评审 |
 | 26 | 文本里写出图片标签字样，或引用回复一张图片并附带文字 | 图片判定读取消息内容树里的图片元素，不解析渲染文本；这样的消息照常作为文本投递 | C14 |
 | 27 | 同一批里先替换某角度、再把该角度的原图迁移到别的角度 | 被替换的旧暂存项在整批映射更新后才删除，且只删已不被任何角度引用的项 | B19 |
+| 28 | 同一预设的多个会话（同一聊天 `/new` 前后、不同机器人）共用一个 tools 角色实例 | 角度映射按会话 id 隔离，一个会话的暂存、覆盖、迁移、重置与投影对其他会话零影响；失去 IM 会话记录的映射在下一次工具调用时回收 | B20、B21、P11；隔离实例 e2e 的新会话场景 |
 | 21 | Windows 上删除暂存文件遇到句柄未释放 | `removeStaged` 对删除做有界重试 | B17、M1 在 Windows CI 通过 |
 | 22 | 暂存文件被 TTL 清理而映射仍在 | `im_media_upload` 返回 `staged_not_found`，走现有「图片已过期，请重新发送」分支 | 回归用例 |
 | 23 | 判定 turn 异常结束 | 批量工具对入参与媒体失败都返回稳定结果，不抛未分类异常；渲染器附「［处理出错］」行；轮次未被消费，看门狗重触发一次 | B10、B11、C9 |
@@ -657,6 +658,8 @@ persona 全文见附录 D，各情形的话术模板见附录 E。
 | B17 | 重置：映射中各项的暂存文件被删、映射清空、`clearCollect` 被调用、返回删除项数；再次调用返回 0 |
 | B18 | 重置时删除失败：记 warn、继续清空其余项与映射 |
 | B19 | 同一批里先替换某角度、后把该角度原图迁到别的角度，与相反顺序结果一致；迁移后的暂存文件可读回；被替换的原占据者文件被删除 |
+| B20 | 同一个 tools 宿主下两个会话互不可见：A 暂存 5 个角度后，B 的空提交查询返回 `staged` 为空、`missing` 为全部角度；B 暂存自己的 3 个；A 再查询结果不变；B 上传只带自己的暂存 id；B 重置后 A 不受影响 |
+| B21 | 会话记录消失后回收映射：B 的 IM 会话记录被移除后，A 再调用工具，B 的映射被删除、A 的保留；B 的暂存文件由 TTL 处理 |
 | M1 | `removeStaged` 删除同名 `.bin` 与 `.json` |
 | M2 | 文件不存在时无操作、不抛错 |
 | M3 | 同目录下其他 stagedId 的文件不受影响 |
@@ -677,6 +680,7 @@ P 组使用脚本化模型：验证钩子、账本、工具与 agent loop 的协
 | P8 | 图不齐时回复「确认生成」：空提交后回复缺口，不执行生成 |
 | P9 | `failed` 非空：回复指出第几张读取失败并请用户重发该角度 |
 | P10 | 非视频会话：钩子返回 `deliver`，不登记、不触发判定 |
+| P11 | 真实装配下两个会话共用同一 tools 宿主：映射互不可见，B 重置返回 `cleared: 3` 且 A 的 5 个角度与 stagedId 不变 |
 
 ### 6.3 本地真实实例 e2e
 
@@ -714,7 +718,7 @@ P 组使用脚本化模型：验证钩子、账本、工具与 agent loop 的协
 | 文档（本文与验收文档） | 2026-12-10 | `main` | 建单并推送；开发中的修订与回填随特性分支提交 |
 | W1 收集账本与策略收集面 | 2026-12-10 | `feat/weixin-video-smart-collect` | 验收通过（一轮修复），本地提交，未推送 |
 | W2 router 投递前钩子 | 2026-12-10 | `feat/weixin-video-smart-collect` | 验收通过（一轮修复），本地提交，未推送 |
-| W3 批量暂存与重置工具 | 2026-12-10 | `feat/weixin-video-smart-collect` | 验收通过（一轮修复），本地提交，未推送 |
+| W3 批量暂存与重置工具 | 2026-12-10 | `feat/weixin-video-smart-collect` | 验收通过（一轮修复，另有一轮返工），本地提交，未推送 |
 | W4 persona 与集成 | 2026-12-10 | `feat/weixin-video-smart-collect` | 验收通过（两轮修复），本地提交，未推送 |
 | W5 本地真实实例 e2e | 待回填 | `feat/weixin-video-smart-collect` | 验收后本地提交，不推送 |
 | tools 合入 `yootun` | — | — | 无增量 |
@@ -728,7 +732,7 @@ P 组使用脚本化模型：验证钩子、账本、工具与 agent loop 的协
 |---|---|---|---|---|
 | W1 | 2026-12-10 | 通过：包测试 105 / 105（账本 16 个用例、配置 4 个、策略收集面 5 个与既有用例）、build、类型门禁、oxlint | 判定投递回调带「是否重试」标记，幂等键由装配层生成；账本不读取当前时间，定时器接口只有 `setTimer` 与 `clearTimer` | ① 图片判定原按渲染文本做正则解析，引用回复图片或文本写出标签字样会被误判为图片消息，改为遍历消息内容树取图片元素，实施单 §4.3 同步更正；② `apply()` 曾对 policy 输入重跑 schema 且只对一个角色生效，恢复为只接收已解析配置，测试辅助补完整的 policy 配置；③ 看门狗放弃队首轮次后重试计数没有归零，下一个轮次没有重触发就被放弃，改为队首变化后归零并补用例 |
 | W2 | 2026-12-10 | 通过：router 测试 36 / 36（钩子契约 7 个与既有 29 个）、build、类型门禁、oxlint、文档门禁；README 中英同步 | 无源码行为偏差；R1 用图片标签文本驱动记录型钩子替身，R2 比较两次隔离装配的结果前先规整化会话 id | ① 测试辅助函数在联合类型上直接读取 `sessions`，类型门禁报 2 条错误，按判别字段收窄；② 既有中文文件头注释被改写成英文、注释里带工单编号，已恢复并去除编号；③ R5 曾用 `inject` 代替真实时序，改为 `followup` 并断言判定 turn 先于文本 turn；④ 策略读取函数返回可选成员类型导致可选调用，改为返回成员必选的类型 |
-| W3 | 2026-12-10 | 通过：包测试 132 / 132（批量暂存与重置 27 个用例与既有用例）、build、类型门禁、oxlint、四个源码静态检查器 | 工具入参的根对象是工具框架的隐式开放设计，额外字段由运行校验拒绝；输出 schema 的 `additionalProperties` 只接受布尔值，`staged` 的值类型由实现保证；`im_media_reset` 的输出含 `workflow_invalid` 错误分支；`removeStaged` 不注入日志，删除失败由工具层记告警。附录 A、附录 B 与 §2.3、§4.4 已同步修订 | 同一批里先替换某角度、后把该角度的原图迁到别的角度时，迁移后的映射指向已删除的暂存文件且没有告警，改为整批映射更新后只删除已不被引用的暂存项，并补两种顺序结果一致的用例；`im_media_reset` 的描述用了弯引号，已改为直引号；`removeStaged` 的尝试次数不是正整数时静默返回，改为入口校验并抛出编程错误 |
+| W3 | 2026-12-10 | 通过（含一轮返工）：包测试 145 / 145（批量暂存与重置 29 个用例、双会话隔离集成 1 个与既有用例）、build、类型门禁、oxlint、四个源码静态检查器 | 工具入参的根对象是工具框架的隐式开放设计，额外字段由运行校验拒绝；输出 schema 的 `additionalProperties` 只接受布尔值，`staged` 的值类型由实现保证；`im_media_reset` 的输出含 `workflow_invalid` 错误分支；`removeStaged` 不注入日志，删除失败由工具层记告警。附录 A、附录 B 与 §2.3、§4.4 已同步修订 | 同一批里先替换某角度、后把该角度的原图迁到别的角度时，迁移后的映射指向已删除的暂存文件且没有告警，改为整批映射更新后只删除已不被引用的暂存项，并补两种顺序结果一致的用例；`im_media_reset` 的描述用了弯引号，已改为直引号；`removeStaged` 的尝试次数不是正整数时静默返回，改为入口校验并抛出编程错误；**返工**：隔离实例 e2e 发现角度映射整个进程只有一份，`/new` 后的新会话继承上一会话的暂存图并被确认生成沿用，改为按托管会话 id 存放、按 IM 会话记录回收，补 B20、B21、P11（把映射换回共用一份时 B20、B21 恰好失败），本文 §1.2 事实 7 与 §4.4 同步更正 |
 | W4 | 2026-12-10 | 通过：包测试 142 / 142（P 组 10 个与既有用例）、router 36 / 36、bundle 契约测试 33 / 33、测试类型检查（含全量）、oxlint、四个源码静态检查器、构建、`build:artifacts` 后 `build:check`、文档门禁；P 组在 3 路并发下连跑 30 次全过；负向对照确认 persona 与钩子调用被用例拦住；隔离实例真实 profile 启动无激活失败，专用预设会话首轮即回复发送指引 | P 组经公开策略钩子直接驱动收集，router 侧由 R 组覆盖；P 组使用配置下限 500 ms 的真实静默窗口并等待 agent 空闲，手动时钟只在 C 组使用；运行时 persona 取自本文附录 D，1208 实施单附录 D 保留为历史记录 | ① P1 用「回复不含 staged_ 字样」排除暂存 id，而暂存 id 不含该字样，断言恒真，改为逐一排除批量工具返回的每个真实暂存 id；② P10 给标准预设夹具挂上工作流宿主并做空提交，超出标准预设的能力，改为只断言裁决为照常投递、账本无轮次与新图记录、无投递与工具调用；③ P2、P6、P8 的弱断言改为精确值 |
 | W5 | 待回填 | | | |
 
