@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createAccessService, INITIAL_STATE, isAllowed, reduce, RETRY_DELAYS_MS, whileAllowed, type AccessObservable } from '../src/client/service.ts'
-import type { AccessResolution, WorkbenchAccessState, WorkbenchId } from '../src/types.ts'
+import type { AccessEmployee, AccessResolution, WorkbenchAccessState, WorkbenchId } from '../src/types.ts'
 
 /** 让已触发的定时器回调里的 await 跑完（setTimeout 被 mock 时 setImmediate 仍真实）。 */
 async function flush(): Promise<void> {
@@ -61,6 +61,60 @@ test('isAllowed：fail-open、restricted 集合与 unavailable 快照', () => {
   const unavailable: WorkbenchAccessState = { status: 'unavailable', allowed: ['hr'], reason: 'offline' }
   assert.equal(isAllowed(unavailable, 'hr'), true)
   assert.equal(isAllowed(unavailable, 'sysmgmt'), false)
+})
+
+test('employee：restricted 携带员工，unavailable 沿用，unrestricted 无员工时清空', async () => {
+  let answer: AccessResolution = {
+    mode: 'restricted', workbenches: ['hr'], reason: 'ok',
+    employee: { employeeId: 'e1', account: 'a1', displayName: '员工一' },
+  }
+  const service = createAccessService(async () => answer, () => undefined)
+  await service.refresh()
+  assert.deepEqual(service.employee?.getSnapshot(), { employeeId: 'e1', account: 'a1', displayName: '员工一' })
+  let notified = 0
+  service.employee?.subscribe(() => { notified += 1 })
+  answer = { mode: 'unavailable', workbenches: null, reason: 'network' }
+  await service.refresh()
+  assert.deepEqual(service.employee?.getSnapshot(), { employeeId: 'e1', account: 'a1', displayName: '员工一' }, 'unavailable 沿用上次员工')
+  answer = { mode: 'unrestricted', workbenches: null, reason: 'workbench_tool_unavailable' }
+  await service.refresh()
+  assert.equal(service.employee?.getSnapshot(), null, 'unrestricted 无员工时清空')
+  assert.equal(notified, 2)
+  service.dispose()
+})
+
+test('employee：换 key 后员工读面更新并通知一次', async () => {
+  let employee: AccessEmployee = { employeeId: 'e1', account: 'a1', displayName: '员工一' }
+  const service = createAccessService(
+    async () => ({ mode: 'restricted', workbenches: ['hr'], reason: 'ok', employee }),
+    () => undefined,
+  )
+  await service.refresh()
+  let notified = 0
+  service.employee?.subscribe(() => { notified += 1 })
+  employee = { employeeId: 'e2', account: 'a2', displayName: '员工二' }
+  await service.refresh()
+  assert.deepEqual(service.employee?.getSnapshot(), { employeeId: 'e2', account: 'a2', displayName: '员工二' })
+  assert.equal(notified, 1)
+  service.dispose()
+})
+
+test('employee：状态三字段不变时，仅员工变化也通知一次', async () => {
+  let employee: AccessEmployee = { employeeId: 'e1', account: 'a1', displayName: '员工一' }
+  const service = createAccessService(
+    async () => ({ mode: 'unrestricted', workbenches: null, reason: 'same', employee }),
+    () => undefined,
+  )
+  await service.refresh()
+  const before = service.state.getSnapshot()
+  let notified = 0
+  service.state.subscribe(() => { notified += 1 })
+  employee = { employeeId: 'e2', account: 'a2', displayName: '员工二' }
+  await service.refresh()
+  assert.deepEqual(service.state.getSnapshot(), before, '状态三字段不变')
+  assert.equal(notified, 1, '仅员工变化也通知')
+  assert.deepEqual(service.employee?.getSnapshot(), { employeeId: 'e2', account: 'a2', displayName: '员工二' })
+  service.dispose()
 })
 
 test('whileAllowed：首次同步注册、禁止撤回、恢复重挂、退订清理且重复退订无副作用', () => {

@@ -6,7 +6,7 @@
  * 服务按退避序列自动重试，避免启动期一次网络抖动让 unavailable 状态一直停留到
  * 重启客户端；unrestricted / restricted 是确定答案，不重试。
  */
-import type { AccessResolution, WorkbenchAccessState, WorkbenchId } from '../types.ts'
+import type { AccessEmployee, AccessResolution, WorkbenchAccessState, WorkbenchId } from '../types.ts'
 
 /** State before the first resolution settles. */
 export const INITIAL_STATE: WorkbenchAccessState = Object.freeze({ status: 'unknown', allowed: null, reason: null })
@@ -43,8 +43,16 @@ export function isAllowed(state: WorkbenchAccessState, id: WorkbenchId): boolean
 /** HostObservable 形状（与官方 slots 的 HostObservable 结构兼容，不导入官方包）。 */
 export interface AccessObservable { getSnapshot(): WorkbenchAccessState; subscribe(listener: () => void): () => void }
 
+/** 当前员工的可订阅读面；未解析为 null。 */
+export interface AccessEmployeeObservable { getSnapshot(): AccessEmployee | null; subscribe(listener: () => void): () => void }
+
 export interface WorkbenchAccessService {
   readonly state: AccessObservable
+  /**
+   * 当前激活 key 解析出的员工；未解析为 null。与 `state` 共用通知轴，状态或员工
+   * 任一变化都会通知订阅者。缺省表示该服务实现不提供员工读面（测试替身）。
+   */
+  readonly employee?: AccessEmployeeObservable
   /**
    * 发起一次解析；结果为 unavailable 时按退避序列自动重试。新的 `refresh()` 取消
    * 挂起的重试，多次并发时只有最新一次的结果落到状态。
@@ -85,6 +93,12 @@ export function whileAllowed(state: AccessObservable, allowedOf: (id: WorkbenchI
   return () => { unsubscribe(); dispose?.(); dispose = undefined }
 }
 
+/** 两份员工投影是否相同；null 只与 null 相等。 */
+function sameEmployee(left: AccessEmployee | null, right: AccessEmployee | null): boolean {
+  if (left === null || right === null) return left === right
+  return left.employeeId === right.employeeId && left.account === right.account && left.displayName === right.displayName
+}
+
 /**
  * 组装服务（client 半 apply 调用）：store + fetch + 退避重试。
  * @param fetchResolution - 拉取一次 Host 解析结果；抛出或返回 unavailable 即视为本次失败。
@@ -95,10 +109,15 @@ export function whileAllowed(state: AccessObservable, allowedOf: (id: WorkbenchI
 export function createAccessService(fetchResolution: () => Promise<AccessResolution>, onUnavailable: (reason: string) => void, options: AccessServiceOptions = {}): DisposableWorkbenchAccess {
   const retryDelays = options.retryDelays ?? RETRY_DELAYS_MS
   let current: WorkbenchAccessState = INITIAL_STATE
+  let currentEmployee: AccessEmployee | null = null
   const listeners = new Set<() => void>()
   const emit = (): void => { for (const listener of listeners) listener() }
   const state: AccessObservable = {
     getSnapshot: () => current,
+    subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+  }
+  const employee: AccessEmployeeObservable = {
+    getSnapshot: () => currentEmployee,
     subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } },
   }
   const allowedOf = (id: WorkbenchId): boolean => isAllowed(current, id)
@@ -135,7 +154,10 @@ export function createAccessService(fetchResolution: () => Promise<AccessResolut
     }
     if (disposed || own !== generation) return
     const reduced = reduce(current, next)
-    if (reduced.status !== current.status || reduced.allowed !== current.allowed || reduced.reason !== current.reason) {
+    const nextEmployee = next.mode === 'unavailable' ? currentEmployee : next.employee ?? null
+    const employeeChanged = !sameEmployee(currentEmployee, nextEmployee)
+    if (employeeChanged) currentEmployee = nextEmployee
+    if (reduced.status !== current.status || reduced.allowed !== current.allowed || reduced.reason !== current.reason || employeeChanged) {
       current = reduced
       emit()
     }
@@ -148,6 +170,7 @@ export function createAccessService(fetchResolution: () => Promise<AccessResolut
   }
   return {
     state,
+    employee,
     refresh: () => run(false),
     isAllowed: allowedOf,
     whileAllowed: (id, register) => whileAllowed(state, allowedOf, id, register),

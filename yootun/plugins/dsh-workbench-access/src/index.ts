@@ -36,5 +36,5 @@ export function apply(ctx: AccessHostContext): void {
 }
 
 export { ACTION, ROUTE_PATH, TOOL, createAccessRouteHandler, type AccessFace } from './route.ts'
-export type { AccessResolution, WorkbenchAccessState, WorkbenchId } from './types.ts'
+export type { AccessEmployee, AccessResolution, WorkbenchAccessState, WorkbenchId } from './types.ts'
 export type { WorkbenchAccessService } from './client/service.ts'

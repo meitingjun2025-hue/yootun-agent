@@ -22,6 +22,9 @@
     },
     {
       "path": "../../../packages/client/ui-conversation/tsconfig.client.json"
+    },
+    {
+      "path": "../../plugins/dsh-workbench-access"
     }
   ]
 }

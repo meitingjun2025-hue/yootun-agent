@@ -1,0 +1,8 @@
+/* 员工名沿用品牌名字号；单行省略，长名字不撑破侧栏。 */
+.employeeName {
+  min-width: 0;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

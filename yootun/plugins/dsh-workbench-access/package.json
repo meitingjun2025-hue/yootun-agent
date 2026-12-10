@@ -1,6 +1,6 @@
 {
   "name": "@yootun/dsh-workbench-access",
-  "description": "yootun 工作台可见性基础设施：Host 同源路由解析当前 Key 可见的工作台集合，client 以 ctx.yootunWorkbenchAccess 服务把各工作台的注册寿命绑定到该集合（fail-open）",
+  "description": "yootun 工作台可见性基础设施：Host 同源路由解析当前 Key 可见的工作台集合，client 以 ctx.yootunWorkbenchAccess 服务把各工作台的注册寿命绑定到该集合（fail-open），并暴露当前员工读面",
   "version": "0.2.2-rc.5",
   "type": "module",
   "main": "lib/index.js",
@@ -14,7 +14,7 @@
   "files": ["lib/index.js", "lib/client.js", "lib/types/**/*.d.ts", "lib/types/**/*.d.ts.map", "lib/**/*.js.map", "src"],
   "scripts": {
     "build": "tsc -p tsconfig.json && tsdown && node ../../scripts/verify-plugin-runtime-bundle.mjs",
-    "test": "node --test tests/route.test.ts tests/service.test.ts"
+    "test": "node --test tests/route.test.ts tests/service.test.ts tests/client-apply.test.ts"
   },
   "license": "MIT",
   "peerDependencies": {
@@ -29,6 +29,7 @@
     "@yootun/dsh-client-ui-kit": "workspace:*",
     "@yootun/dsh-workbench-host-kit": "workspace:*",
     "@yootun/dsh-workbench-mcp": "workspace:*",
+    "@yootun/dsh-client-ui-access": "workspace:*",
     "tsdown": "^0.22.2",
     "typescript": "^5.9.3"
   },

@@ -22890,6 +22890,12 @@ importers:
       '@testing-library/react':
         specifier: ^16.3.3
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.2))(@types/react@19.3.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@yootun/dsh-workbench-access':
+        specifier: workspace:*
+        version: link:../../plugins/dsh-workbench-access
+      jsdom:
+        specifier: 29.1.1
+        version: 29.1.1(@noble/hashes@2.4.0)
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -22902,6 +22908,9 @@ importers:
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
+      vitest:
+        specifier: ^4.1.11
+        version: 4.1.11(@opentelemetry/api@1.9.1)(@types/node@22.20.1)(@vitest/coverage-v8@4.1.11)(happy-dom@20.11.6)(jsdom@29.1.1(@noble/hashes@2.4.0))(vite@8.2.2(@types/node@22.20.1)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.13)(yaml@2.9.0))
 
   yootun/packages/dsh-client-ui-kit:
     devDependencies:
@@ -23938,6 +23947,9 @@ importers:
       '@deepseek-ai/dsh-host-webserver':
         specifier: workspace:*
         version: link:../../../packages/host/webserver
+      '@yootun/dsh-client-ui-access':
+        specifier: workspace:*
+        version: link:../../packages/dsh-client-ui-access
       '@yootun/dsh-workbench-host-kit':
         specifier: workspace:*
         version: link:../../packages/dsh-workbench-host-kit

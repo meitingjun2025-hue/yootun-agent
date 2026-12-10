@@ -43,7 +43,7 @@
 ### 3.1 侧边栏品牌位（`sidebar.brand.mark` / `.name`）
 
 - mark：`YootunMark` artwork 组件（接收宿主 `size`，对齐 `SidebarBrandMarkOwnerProps` 契约），SVG 或内嵌 dataURL，亮暗主题各一版（暗色提亮）。
-- name：旧实现返回 null（纯 logo 无文字）——保留；wordmark 视觉合并进 mark 或按素材宽度自适应，重设计时二选一定稿。
+- name：显示当前激活 key 解析出的员工显示名（`yootunWorkbenchAccess.employee`），未解析到员工时不渲染文字；在 mark 右侧的剩余宽度内水平居中，mark 保持贴左；单行省略，最长 180px，排版继承宿主品牌名（2026-12-10 修订，见 [1210 实施单](../1210/features/sidebar-employee-name.md)）。
 
 ### 3.2 会话首页 hero（`conversation.hero.frame`，重设计重点）
 
