@@ -22848,9 +22848,6 @@ importers:
       '@deepseek-ai/dsh-host-webserver':
         specifier: workspace:*
         version: link:../../../packages/host/webserver
-      '@yootun/dsh-client-ui-brand':
-        specifier: workspace:*
-        version: link:../dsh-client-ui-brand
       jsdom:
         specifier: 29.1.1
         version: 29.1.1(@noble/hashes@2.4.0)
