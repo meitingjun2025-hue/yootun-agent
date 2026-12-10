@@ -2,6 +2,9 @@
 export type WorkbenchId = 'wx' | 'xhs' | 'douyin' | 'hr' | 'sysmgmt'
 export const WORKBENCH_IDS: readonly WorkbenchId[] = Object.freeze(['wx', 'xhs', 'douyin', 'hr', 'sysmgmt'])
 
+/** Host 在 Workbench 门禁未激活、或尚未随新凭证就绪时给出的稳定原因码（路由投影与客户端复核共用）。 */
+export const NOT_ACTIVATED_REASON = 'workbench_not_activated'
+
 export type AccessStatus = 'unknown' | 'unrestricted' | 'restricted' | 'unavailable'
 /** 当前激活 key 解析出的员工投影；未解析为 null。 */
 export interface AccessEmployee {

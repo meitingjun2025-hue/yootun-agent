@@ -214,6 +214,68 @@ test('refresh：失败后按 1s / 3s / 10s 退避自动重试，成功即停止'
   service.dispose()
 })
 
+test('凭证变化后的解析仍报未激活：按退避复核，门禁就绪后拿到员工', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const employee: AccessEmployee = { employeeId: 'e1', account: 'a1', displayName: '员工一' }
+  let attempts = 0
+  const service = createAccessService(async () => {
+    attempts += 1
+    return attempts === 1
+      ? resolution('unrestricted', null, 'workbench_not_activated')
+      : { mode: 'restricted', workbenches: ['hr'], reason: 'ok', employee }
+  }, () => undefined)
+  await service.refresh({ afterCredentialChange: true })
+  assert.equal(attempts, 1)
+  assert.equal(service.employee?.getSnapshot(), null, '首次解析时门禁尚未就绪')
+  t.mock.timers.tick(1_000)
+  await flush()
+  assert.equal(attempts, 2, '1s 后复核一次')
+  assert.deepEqual(service.employee?.getSnapshot(), employee, '复核拿到员工')
+  t.mock.timers.tick(3_600_000)
+  await flush()
+  assert.equal(attempts, 2, '脱离未激活后不再复核')
+  service.dispose()
+})
+
+test('未激活复核沿用重试预算：连续未激活在 3 次复核后停止', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let attempts = 0
+  const unavailable: string[] = []
+  const service = createAccessService(async () => {
+    attempts += 1
+    return resolution('unrestricted', null, 'workbench_not_activated')
+  }, (reason) => { unavailable.push(reason) })
+  await service.refresh({ afterCredentialChange: true })
+  for (const delay of [1_000, 3_000, 10_000]) {
+    t.mock.timers.tick(delay)
+    await flush()
+  }
+  assert.equal(attempts, 4, '首次 + 3 次复核')
+  t.mock.timers.tick(3_600_000)
+  await flush()
+  assert.equal(attempts, 4, '预算耗尽后停止')
+  assert.deepEqual(unavailable, [], '未激活复核不按 unavailable 上报')
+  assert.deepEqual(service.state.getSnapshot(), { status: 'unrestricted', allowed: null, reason: 'workbench_not_activated' })
+  service.dispose()
+})
+
+test('未激活复核只对凭证变化后的解析生效', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const cases: Array<{ label: string; reason: string; afterCredentialChange: boolean }> = [
+    { label: '启动期解析', reason: 'workbench_not_activated', afterCredentialChange: false },
+    { label: '凭证变化后的其他 unrestricted 原因', reason: 'workbench_tool_unavailable', afterCredentialChange: true },
+  ]
+  for (const entry of cases) {
+    let attempts = 0
+    const service = createAccessService(async () => { attempts += 1; return resolution('unrestricted', null, entry.reason) }, () => undefined)
+    await service.refresh(entry.afterCredentialChange ? { afterCredentialChange: true } : undefined)
+    t.mock.timers.tick(3_600_000)
+    await flush()
+    assert.equal(attempts, 1, entry.label)
+    service.dispose()
+  }
+})
+
 test('refresh：连续失败最多重试 3 次后停止；显式 refresh 重置预算', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   let attempts = 0

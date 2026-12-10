@@ -34,13 +34,14 @@ export function apply(ctx: ClientContext): void {
       unprovide()
     }
   }, 'yootun-workbench-access: service')
-  // 激活 key 变化后重解析员工归属。remote 是可选依赖：就绪前不阻塞上面的同步 provide。
+  // 激活 key 变化后重解析员工归属；门禁随新凭证就绪可能更晚，解析仍报未激活时由服务按退避复核。
+  // remote 是可选依赖：就绪前不阻塞上面的同步 provide。
   ctx.inject(['remote'], (remoteCtx) => {
     const remote = remoteCtx.get('remote') as ForwardedCredentialEvents | undefined
     if (remote === undefined) return
     remoteCtx.effect(
       () => remote.$on('credentials/reference-updated', (ref) => {
-        if (ref === ACCESS_CREDENTIAL_REF) void service.refresh()
+        if (ref === ACCESS_CREDENTIAL_REF) void service.refresh({ afterCredentialChange: true })
       }),
       'yootun-workbench-access: credential refresh',
     )
@@ -48,5 +49,5 @@ export function apply(ctx: ClientContext): void {
   void service.refresh()
 }
 export type { AccessEmployee, AccessResolution, WorkbenchAccessState, WorkbenchId } from '../types.ts'
-export type { DisposableWorkbenchAccess, WorkbenchAccessService } from './service.ts'
+export type { DisposableWorkbenchAccess, RefreshOptions, WorkbenchAccessService } from './service.ts'
 export { WORKBENCH_IDS } from '../types.ts'

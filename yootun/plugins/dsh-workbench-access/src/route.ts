@@ -7,7 +7,7 @@
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@yootun/dsh-workbench-mcp'
 import { permitted, readJsonBody, sendJson, type RouteRequest, type RouteResponse } from '@yootun/dsh-workbench-host-kit'
-import { WORKBENCH_IDS, type AccessResolution, type WorkbenchId } from './types.ts'
+import { NOT_ACTIVATED_REASON, WORKBENCH_IDS, type AccessResolution, type WorkbenchId } from './types.ts'
 
 /** 同源路由路径。 */
 export const ROUTE_PATH = '/api/desktop/yootun/workbench-access'
@@ -31,7 +31,7 @@ export interface AccessFace {
 /** 连接器错误码 → 载荷（§2.2）。 */
 function resolutionOfError(code: unknown): AccessResolution {
   const name = typeof code === 'string' ? code : ''
-  if (name === 'workbench_tool_unavailable' || name === 'workbench_not_activated' || name === 'workbench_tool_denied') {
+  if (name === 'workbench_tool_unavailable' || name === NOT_ACTIVATED_REASON || name === 'workbench_tool_denied') {
     return { mode: 'unrestricted', workbenches: null, reason: name }
   }
   return { mode: 'unavailable', workbenches: null, reason: name === '' ? 'transport_error' : name }

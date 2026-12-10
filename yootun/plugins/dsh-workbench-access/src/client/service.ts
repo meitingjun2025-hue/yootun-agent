@@ -4,15 +4,22 @@
  * restricted 按 allowed 集合；unavailable 沿用上次 known 的 allowed。
  * 解析结果为 unavailable（Host 把传输失败投影成 200 载荷，或同源路由本身抛出）时
  * 服务按退避序列自动重试，避免启动期一次网络抖动让 unavailable 状态一直停留到
- * 重启客户端；unrestricted / restricted 是确定答案，不重试。
+ * 重启客户端；unrestricted / restricted 是确定答案，不重试，唯一例外是凭证变化触发的
+ * 解析仍报未激活：Workbench 门禁随新凭证就绪可能晚于该次解析，同样按退避复核。
  */
-import type { AccessEmployee, AccessResolution, WorkbenchAccessState, WorkbenchId } from '../types.ts'
+import { NOT_ACTIVATED_REASON, type AccessEmployee, type AccessResolution, type WorkbenchAccessState, type WorkbenchId } from '../types.ts'
 
 /** State before the first resolution settles. */
 export const INITIAL_STATE: WorkbenchAccessState = Object.freeze({ status: 'unknown', allowed: null, reason: null })
 
 /** 解析失败后的自动重试退避（毫秒）：最多重试 3 次；成功或显式 `refresh()` 后预算重置。 */
 export const RETRY_DELAYS_MS: readonly number[] = Object.freeze([1_000, 3_000, 10_000])
+
+/** 一次显式解析的来源选项。 */
+export interface RefreshOptions {
+  /** 本次解析由激活 key 变化触发；结果仍报未激活时按退避复核。 */
+  readonly afterCredentialChange?: boolean | undefined
+}
 
 /**
  * Reduce one Host resolution into client visibility state.
@@ -55,9 +62,11 @@ export interface WorkbenchAccessService {
   readonly employee?: AccessEmployeeObservable
   /**
    * 发起一次解析；结果为 unavailable 时按退避序列自动重试。新的 `refresh()` 取消
-   * 挂起的重试，多次并发时只有最新一次的结果落到状态。
+   * 挂起的重试，多次并发时只有最新一次的结果落到状态。凭证变化触发的解析若仍报
+   * 未激活，同样按退避复核。
+   * @param options - 解析来源。
    */
-  refresh(): Promise<void>
+  refresh(options?: RefreshOptions): Promise<void>
   isAllowed(id: WorkbenchId): boolean
   whileAllowed(id: WorkbenchId, register: () => () => void): () => void
 }
@@ -126,6 +135,8 @@ export function createAccessService(fetchResolution: () => Promise<AccessResolut
   let retriesUsed = 0
   /** 每次 refresh 递增；await 返回后与之不等的结果属于旧请求，丢弃。 */
   let generation = 0
+  /** 当前重试序列由凭证变化发起且尚未脱离「未激活」；复核沿用同一重试预算。 */
+  let credentialRecheck = false
   let disposed = false
   const clearRetryTimer = (): void => {
     if (retryTimer === undefined) return
@@ -141,10 +152,13 @@ export function createAccessService(fetchResolution: () => Promise<AccessResolut
       void run(true)
     }, delay)
   }
-  async function run(isRetry: boolean): Promise<void> {
+  async function run(isRetry: boolean, afterCredentialChange = false): Promise<void> {
     if (disposed) return
     clearRetryTimer()
-    if (!isRetry) retriesUsed = 0
+    if (!isRetry) {
+      retriesUsed = 0
+      credentialRecheck = afterCredentialChange
+    }
     const own = ++generation
     let next: AccessResolution
     let failureCode: 'host_unreachable' | 'transport_error' | undefined
@@ -162,6 +176,12 @@ export function createAccessService(fetchResolution: () => Promise<AccessResolut
       emit()
     }
     if (next.mode !== 'unavailable') {
+      // 凭证变化后仍报未激活：门禁可能尚未随新凭证就绪，按退避复核而不是停在 unrestricted。
+      if (credentialRecheck && next.reason === NOT_ACTIVATED_REASON) {
+        scheduleRetry()
+        return
+      }
+      credentialRecheck = false
       retriesUsed = 0
       return
     }
@@ -171,7 +191,7 @@ export function createAccessService(fetchResolution: () => Promise<AccessResolut
   return {
     state,
     employee,
-    refresh: () => run(false),
+    refresh: (options: RefreshOptions = {}) => run(false, options.afterCredentialChange === true),
     isAllowed: allowedOf,
     whileAllowed: (id, register) => whileAllowed(state, allowedOf, id, register),
     dispose(): void {
