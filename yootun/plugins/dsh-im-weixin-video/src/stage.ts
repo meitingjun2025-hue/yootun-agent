@@ -139,12 +139,81 @@ export class StagingIndex {
 export const defaultStagingIndex = new StagingIndex()
 
 /**
+ * 等待一次删除重试。
+ * @param ms - 等待毫秒数。
+ * @returns 等待完成的 Promise。
+ */
+async function deleteRetryDelay(ms: number): Promise<void> {
+  await new Promise<void>(resolve => { setTimeout(resolve, ms).unref() })
+}
+
+/** 服务端生成的暂存标识形态；前 16 位同时是会话摘要目录名。 */
+const STAGED_ID_PATTERN = /^[0-9a-f]{16}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+/** Windows 上文件句柄释放延迟造成的可重试删除错误。 */
+const RETRYABLE_DELETE_ERRORS = new Set(['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY'])
+
+/** 前三次重试的固定等待；默认四次尝试只等待重试之间的三次。 */
+const DELETE_RETRY_DELAYS_MS = [10, 20, 40] as const
+
+/**
+ * 顺序删除一个暂存项的二进制与旁路元数据；`force` 把缺失视为成功。
+ * @param paths - 由服务端标识派生的完整文件路径。
+ * @returns 全部删除完成后 resolve。
+ * @throws 文件系统删除失败时透传原始错误。
+ */
+async function removeStagedPaths(paths: readonly string[]): Promise<void> {
+  for (const path of paths) await rm(path, { force: true })
+}
+
+/**
  * 计算会话的短摘要目录名。
  * @param sessionId - 托管会话 id。
  * @returns 16 位十六进制摘要。
  */
 export function sessionDigest(sessionId: string): string {
   return createHash('sha256').update(sessionId).digest('hex').slice(0, 16)
+}
+
+/**
+ * 删除一个暂存项的二进制与旁路元数据文件。
+ * 文件不存在视为删除完成；Windows 句柄释放延迟时按可注入节奏做有界重试。
+ * @param dir - 暂存根目录。
+ * @param stagedId - 服务端生成的标识；不接受调用方路径片段。
+ * @param options - 可选重试次数与等待函数。
+ * @returns nothing；两个文件都不存在时也正常返回。
+ * @throws {MediaWorkflowError} 标识形态不合法、重试用尽或其他文件系统失败时为 `stage_failed`。
+ */
+export async function removeStaged(
+  dir: string,
+  stagedId: string,
+  options?: { attempts?: number; delay?: (ms: number) => Promise<void> },
+): Promise<void> {
+  const attempts = options?.attempts ?? 4
+  if (!Number.isInteger(attempts) || attempts < 1) {
+    throw new TypeError('remove staged attempts must be a positive integer')
+  }
+  if (!STAGED_ID_PATTERN.test(stagedId)) {
+    throw new MediaWorkflowError('stage_failed', 'remove staged received an invalid staged id')
+  }
+  const wait = options?.delay ?? deleteRetryDelay
+  const sessionDir = join(dir, stagedId.slice(0, 16))
+  const paths = [join(sessionDir, `${stagedId}.bin`), join(sessionDir, `${stagedId}.json`)]
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      await removeStagedPaths(paths)
+      return
+    } catch (error: unknown) {
+      const code = error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : ''
+      const retryable = RETRYABLE_DELETE_ERRORS.has(code)
+      const hasRetry = attempt < attempts
+      if (!retryable || !hasRetry) {
+        throw new MediaWorkflowError('stage_failed', `staged removal failed (${error instanceof Error ? error.name : 'UnknownError'})`)
+      }
+      const delayMs = DELETE_RETRY_DELAYS_MS[attempt - 1] ?? DELETE_RETRY_DELAYS_MS.at(-1) ?? 0
+      await wait(delayMs)
+    }
+  }
 }
 
 /**

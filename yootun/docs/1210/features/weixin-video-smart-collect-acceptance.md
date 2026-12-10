@@ -58,14 +58,14 @@
 
 | # | 状态 | 命令 | 预期 |
 |---|---|---|---|
-| A1 | [ ] | `pnpm --filter @yootun/dsh-im-weixin-video test` | 全过；含实施单 §6.2 的 C1–C15、B1–B18、M1–M3、P1–P10 与既有用例 |
+| A1 | [ ] | `pnpm --filter @yootun/dsh-im-weixin-video test` | 全过；含实施单 §6.2 的 C1–C15、B1–B19、M1–M3、P1–P10 与既有用例 |
 | A2 | [ ] | `pnpm --filter @yootun/dsh-im-weixin-video build` | tsc、tsdown、`verify-plugin-runtime-bundle` 通过 |
 | A3 | [ ] | `pnpm --filter @yootun/dsh-im-router test` | 全过；含 R1–R7 与既有用例 |
 | A4 | [ ] | `pnpm --filter @yootun/dsh-im-router build` | 通过 |
 | A5 | [ ] | `pnpm --filter @yootun/dsh-im-bots test` | 通过；策略消费方回归 |
 | A6 | [ ] | `pnpm --filter @yootun/dsh-bundle-yootun test` 后 `build` | 通过；白名单精确列表、附录 D 与 patch 逐字一致、`collect` 配置 |
 | A7 | [ ] | `node yootun/scripts/typecheck-tests.mjs --package dsh-im-weixin-video` 与 `--package dsh-im-router` 各一次；W4 起另跑一次不带 `--package` 的全量 | 类型错误 0 条；`as never` 与两段式断言不超过基线 |
-| A8 | [ ] | `pnpm exec oxlint yootun/plugins/dsh-im-weixin-video yootun/plugins/dsh-im-router yootun/packages/dsh-bundle-yootun` | 退出码 0 |
+| A8 | [ ] | `pnpm exec oxlint yootun/plugins/dsh-im-weixin-video yootun/plugins/dsh-im-router yootun/packages/dsh-bundle-yootun`；另跑 `pnpm run verify-export-jsdoc`、`verify-empty-catch`、`verify-no-unknown-casts`、`verify-plugin-entry-exports` | 均退出码 0 |
 | A9 | [ ] | `pnpm run build:artifacts` 后 `pnpm run build:check` | 通过 |
 | A10 | [ ] | `pnpm run test:docs` | 通过 |
 | A11 | [ ] | 负向对照（一次性，W4 验收时执行并记录）：临时改动附录 D 的一个字符后 bundle 测试失败；临时移除 router 的钩子调用后 R1、R4、R5 失败；恢复后全部通过 | 两处改动都被测试发现，证明用例能拦住回归 |

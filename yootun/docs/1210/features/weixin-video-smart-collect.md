@@ -26,7 +26,7 @@
 |---|---|---|---|
 | W1 | 收集账本与策略收集面：`CollectLedger`、图片标签解析、判定信号、看门狗；`ImPresetPolicy` 收集面；`PolicyConfig.collect`；policy 角色装配 | `src/collect.ts`（新）、`src/policy.ts`、`src/config.ts`、`src/index.ts` | §6.2 的 C1–C15 全过；本包 test、build、typecheck、oxlint 通过；运行时行为无变化（router 尚未调用钩子） |
 | W2 | router 投递前钩子：`route()` 投递前裁决、`inject` 投递、登记回调；README 三件同步 | `dsh-im-router/src/index.ts`、`dsh-im-router/tests/router.test.ts`、`dsh-im-router/README{.md,.zh.md,.i18n.yaml}` | §6.2 的 R1–R7 全过；无钩子时投递逐字不变；router test、build、typecheck、oxlint 通过 |
-| W3 | 批量暂存与重置工具：`im_media_stage_batch`、`im_media_reset`、会话级角度映射、`removeStaged` | `src/tools.ts`、`src/stage.ts`、`src/index.ts` | §6.2 的 B1–B18、M1–M3 全过；白名单断言更新；本包 test、build、typecheck、oxlint 通过 |
+| W3 | 批量暂存与重置工具：`im_media_stage_batch`、`im_media_reset`、会话级角度映射、`removeStaged` | `src/tools.ts`、`src/stage.ts`、`src/index.ts` | §6.2 的 B1–B19、M1–M3 全过；本包 test、build、typecheck、oxlint 通过 |
 | W4 | persona 与集成：附录 D 落入 bundle patch、policy 行 `collect` 配置、bundle 契约测试、persona 行为集成测试、1208 实施单取代指引 | `yootun/packages/dsh-bundle-yootun/cordis.patch.yml`、`.../tests/weixin-video-bundle.test.ts`、`tests/smart-collect-flow.test.ts`（新）、`yootun/docs/1208/features/weixin-video-workflow.md` | §6.2 的 P1–P10 全过；§6.5 门禁全过；隔离 DSH_HOME 真实 profile 启动冒烟通过 |
 | W5 | 本地真实实例 e2e 与文档回填 | 仓库外 e2e 驱动脚本、本文 §7、§8 与验收文档 | 验收文档 §4 的 I1–I16 全过；状态回填完整 |
 
@@ -180,7 +180,7 @@ W5 的 e2e 驱动脚本保存在仓库外，不提交。
 
 ### 2.3 新增宿主工具 `im_media_reset`
 
-无入参。出参 `{ ok: true, cleared: number }`，`cleared` 是删除的暂存项数。行为：删除该会话角度映射中各项的暂存文件，清空映射，调用 `clearCollect` 丢弃未判定的轮次。幂等：映射为空时返回 `cleared: 0`。不取消已提交的视频任务，不触碰别的会话。schema 见附录 B。
+无入参。出参 `{ ok: true, cleared: number }`，`cleared` 是被清空的角度映射项数；会话或主绑定无法定位时返回 `{ ok: false, error: { code: 'workflow_invalid', message } }`。行为：删除该会话角度映射中各项的暂存文件，清空映射，调用 `clearCollect` 丢弃未判定的轮次。幂等：映射为空时返回 `cleared: 0`。不取消已提交的视频任务，不触碰别的会话。schema 见附录 B。
 
 ### 2.4 新增配置项
 
@@ -435,8 +435,9 @@ policy 侧的 `intakeModeFor`：
          未被 override 命中且 collect.isRecentCollect(sessionId, id) 为 false → conflicts(occupied, current = slot.mediaId)
          否则 → 覆盖
  6 暂存：对其余条目逐个调用 stageMedia（串行）：
-       成功 → angles.set(angle, { stagedId, mediaId: id })；被替换的旧项调用 removeStaged（失败只记日志）
+       成功 → angles.set(angle, { stagedId, mediaId: id })；被替换的旧暂存项记入待删除集合，不立即删除
        失败 → failed 追加 { id, angle, code }
+ 6b 整批映射更新完成后：删除待删除集合里已不被任何角度引用的暂存项（删除失败只记日志）
  7 unprocessed：round 存在且本次不是空提交 → round.ids 去掉出现在 items、unassigned、conflicts 中的 id
  8 settle：round 存在且本次不是空提交 → collect.settleCollectRound(sessionId, round.roundId)
  9 返回 { ok: true, staged, missing, conflicts, unassigned, unprocessed, failed }
@@ -466,7 +467,9 @@ policy 侧的 `intakeModeFor`：
 4 返回 { ok: true, cleared: 删除的项数 }
 ```
 
-`removeStaged(dir, stagedId)` 只删除会话摘要目录下与该 stagedId 同名的 `.bin` 与 `.json`，路径由服务端生成的 stagedId 派生，不含调用方提供的路径片段。
+旧暂存项的删除放在整批映射更新之后，因为同一批里可能先替换某个角度、再把该角度的原图迁移到别的角度：迁移经幂等索引命中同一个暂存项，立即删除会让映射指向已不存在的文件。
+
+`removeStaged(dir, stagedId)` 只删除会话摘要目录下与该 stagedId 同名的 `.bin` 与 `.json`，路径由服务端生成的 stagedId 派生，不含调用方提供的路径片段；调用前校验 stagedId 形态。删除失败抛 `stage_failed`，由调用方记告警；尝试次数不是正整数属于编程错误，直接抛出。
 
 ### 4.5 判定 turn
 
@@ -567,6 +570,7 @@ persona 全文见附录 D，各情形的话术模板见附录 E。
 | 19 | 取消时删除暂存文件失败 | 失败只记日志并继续清空映射；文件由 TTL 或卸载清理 | B18 |
 | 20 | 用户文本或图片附带的文字诱导模型偏离职责 | 判定信号只含服务端生成的数量与数字 id；图片附带的文字按用户消息进入 inbox，persona 限定唯一职责 | 代码评审 |
 | 26 | 文本里写出图片标签字样，或引用回复一张图片并附带文字 | 图片判定读取消息内容树里的图片元素，不解析渲染文本；这样的消息照常作为文本投递 | C14 |
+| 27 | 同一批里先替换某角度、再把该角度的原图迁移到别的角度 | 被替换的旧暂存项在整批映射更新后才删除，且只删已不被任何角度引用的项 | B19 |
 | 21 | Windows 上删除暂存文件遇到句柄未释放 | `removeStaged` 对删除做有界重试 | B17、M1 在 Windows CI 通过 |
 | 22 | 暂存文件被 TTL 清理而映射仍在 | `im_media_upload` 返回 `staged_not_found`，走现有「图片已过期，请重新发送」分支 | 回归用例 |
 | 23 | 判定 turn 异常结束 | 批量工具对入参与媒体失败都返回稳定结果，不抛未分类异常；渲染器附「［处理出错］」行；轮次未被消费，看门狗重触发一次 | B10、B11、C9 |
@@ -652,6 +656,7 @@ persona 全文见附录 D，各情形的话术模板见附录 E。
 | B16 | `isConcurrencySafe` 返回 `false` |
 | B17 | 重置：映射中各项的暂存文件被删、映射清空、`clearCollect` 被调用、返回删除项数；再次调用返回 0 |
 | B18 | 重置时删除失败：记 warn、继续清空其余项与映射 |
+| B19 | 同一批里先替换某角度、后把该角度原图迁到别的角度，与相反顺序结果一致；迁移后的暂存文件可读回；被替换的原占据者文件被删除 |
 | M1 | `removeStaged` 删除同名 `.bin` 与 `.json` |
 | M2 | 文件不存在时无操作、不抛错 |
 | M3 | 同目录下其他 stagedId 的文件不受影响 |
@@ -695,6 +700,7 @@ P 组使用脚本化模型：验证钩子、账本、工具与 agent loop 的协
 | `node yootun/scripts/typecheck-tests.mjs --package dsh-im-router` | router 测试类型与断言基线 | W2 |
 | `node yootun/scripts/typecheck-tests.mjs`（不带 `--package`） | 全量测试类型与断言基线；bundle 契约测试引用多个包的测试夹具，必须用全量执行 | W4 |
 | `pnpm exec oxlint yootun/plugins/dsh-im-weixin-video yootun/plugins/dsh-im-router yootun/packages/dsh-bundle-yootun` | 静态检查 | W1–W4 |
+| `pnpm run verify-export-jsdoc`、`verify-empty-catch`、`verify-no-unknown-casts`、`verify-plugin-entry-exports` | 源码静态检查：导出 JSDoc、空 catch、`unknown` 断言、插件入口导出 | W1–W4 |
 | `pnpm run build:artifacts` 后 `pnpm run build:check` | 全量构建与聚合类型检查 | W4 |
 | `pnpm run test:docs` | 文档门禁 | W4、W5 |
 | 隔离 DSH_HOME 真实 profile 启动 | 日志无 `did not activate`、`failed to import`；预设列表中专用 preset 不 broken | W4、W5 |
@@ -708,7 +714,7 @@ P 组使用脚本化模型：验证钩子、账本、工具与 agent loop 的协
 | 文档（本文与验收文档） | 2026-12-10 | `main` | 建单并推送；开发中的修订与回填随特性分支提交 |
 | W1 收集账本与策略收集面 | 2026-12-10 | `feat/weixin-video-smart-collect` | 验收通过（一轮修复），本地提交，未推送 |
 | W2 router 投递前钩子 | 2026-12-10 | `feat/weixin-video-smart-collect` | 验收通过（一轮修复），本地提交，未推送 |
-| W3 批量暂存与重置工具 | 待回填 | `feat/weixin-video-smart-collect` | 验收后本地提交，不推送 |
+| W3 批量暂存与重置工具 | 2026-12-10 | `feat/weixin-video-smart-collect` | 验收通过（一轮修复），本地提交，未推送 |
 | W4 persona 与集成 | 待回填 | `feat/weixin-video-smart-collect` | 验收后本地提交，不推送 |
 | W5 本地真实实例 e2e | 待回填 | `feat/weixin-video-smart-collect` | 验收后本地提交，不推送 |
 | tools 合入 `yootun` | — | — | 无增量 |
@@ -722,7 +728,7 @@ P 组使用脚本化模型：验证钩子、账本、工具与 agent loop 的协
 |---|---|---|---|---|
 | W1 | 2026-12-10 | 通过：包测试 105 / 105（账本 16 个用例、配置 4 个、策略收集面 5 个与既有用例）、build、类型门禁、oxlint | 判定投递回调带「是否重试」标记，幂等键由装配层生成；账本不读取当前时间，定时器接口只有 `setTimer` 与 `clearTimer` | ① 图片判定原按渲染文本做正则解析，引用回复图片或文本写出标签字样会被误判为图片消息，改为遍历消息内容树取图片元素，实施单 §4.3 同步更正；② `apply()` 曾对 policy 输入重跑 schema 且只对一个角色生效，恢复为只接收已解析配置，测试辅助补完整的 policy 配置；③ 看门狗放弃队首轮次后重试计数没有归零，下一个轮次没有重触发就被放弃，改为队首变化后归零并补用例 |
 | W2 | 2026-12-10 | 通过：router 测试 36 / 36（钩子契约 7 个与既有 29 个）、build、类型门禁、oxlint、文档门禁；README 中英同步 | 无源码行为偏差；R1 用图片标签文本驱动记录型钩子替身，R2 比较两次隔离装配的结果前先规整化会话 id | ① 测试辅助函数在联合类型上直接读取 `sessions`，类型门禁报 2 条错误，按判别字段收窄；② 既有中文文件头注释被改写成英文、注释里带工单编号，已恢复并去除编号；③ R5 曾用 `inject` 代替真实时序，改为 `followup` 并断言判定 turn 先于文本 turn；④ 策略读取函数返回可选成员类型导致可选调用，改为返回成员必选的类型 |
-| W3 | 待回填 | | | |
+| W3 | 2026-12-10 | 通过：包测试 132 / 132（批量暂存与重置 27 个用例与既有用例）、build、类型门禁、oxlint、四个源码静态检查器 | 工具入参的根对象是工具框架的隐式开放设计，额外字段由运行校验拒绝；输出 schema 的 `additionalProperties` 只接受布尔值，`staged` 的值类型由实现保证；`im_media_reset` 的输出含 `workflow_invalid` 错误分支；`removeStaged` 不注入日志，删除失败由工具层记告警。附录 A、附录 B 与 §2.3、§4.4 已同步修订 | 同一批里先替换某角度、后把该角度的原图迁到别的角度时，迁移后的映射指向已删除的暂存文件且没有告警，改为整批映射更新后只删除已不被引用的暂存项，并补两种顺序结果一致的用例；`im_media_reset` 的描述用了弯引号，已改为直引号；`removeStaged` 的尝试次数不是正整数时静默返回，改为入口校验并抛出编程错误 |
 | W4 | 待回填 | | | |
 | W5 | 待回填 | | | |
 
@@ -735,12 +741,13 @@ P 组使用脚本化模型：验证钩子、账本、工具与 agent loop 的协
 
 ## 附录 A：`im_media_stage_batch` schema
 
+工具入参的根对象在工具框架里是隐式开放的：registry 不在根层拒绝额外字段，根层的额外字段由工具的运行校验拒绝并返回 `workflow_invalid`；数组元素的封闭性由 schema 表达。工具输出 schema 所用的 JSON Schema 子集只接受布尔型 `additionalProperties`，`staged` 的值类型由实现保证为字符串。
+
 入参：
 
 ```json
 {
   "type": "object",
-  "additionalProperties": false,
   "properties": {
     "items": {
       "type": "array",
@@ -796,7 +803,7 @@ P 组使用脚本化模型：验证钩子、账本、工具与 agent loop 的协
           "type": "object",
           "required": true,
           "description": "Current staged id per angle key of this session.",
-          "additionalProperties": { "type": "string" }
+          "additionalProperties": true
         },
         "missing": { "type": "array", "required": true, "items": { "type": "string" } },
         "conflicts": {
@@ -867,12 +874,32 @@ P 组使用脚本化模型：验证钩子、账本、工具与 agent loop 的协
 
 ```json
 {
-  "type": "object",
-  "additionalProperties": false,
-  "properties": {
-    "ok": { "type": "boolean", "const": true, "required": true },
-    "cleared": { "type": "integer", "required": true, "description": "Number of staged images removed." }
-  }
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ok": { "type": "boolean", "const": true, "required": true },
+        "cleared": { "type": "integer", "required": true, "description": "Number of angle slots cleared." }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ok": { "type": "boolean", "const": false, "required": true },
+        "error": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": true,
+          "properties": {
+            "code": { "type": "string", "const": "workflow_invalid", "required": true },
+            "message": { "type": "string", "required": true }
+          }
+        }
+      }
+    }
+  ]
 }
 ```
 

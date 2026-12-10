@@ -125,6 +125,7 @@ class IntegrationHost {
         fileUrl: target => `file://workspace${target.displayPath}`,
       },
       workspaceDirectory: async () => '/workspace/session-1',
+      angles: new Map(),
       staging: { dir: host.stagingDir, maxBytes: 10 * 1024 * 1024, ttlMs: 1000 },
       wait: { minSeconds: 1, maxSeconds: 30 },
       send: host.send,
