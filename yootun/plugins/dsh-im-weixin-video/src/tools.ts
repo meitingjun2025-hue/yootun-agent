@@ -116,6 +116,36 @@ export interface AngleSlot {
   readonly mediaId: string
 }
 
+/** 按托管会话隔离的角度映射仓库。 */
+export class SessionAngleMaps {
+  readonly #maps = new Map<string, Map<string, AngleSlot>>()
+
+  /**
+   * 取用一个会话自己的角度映射；缺席时创建空映射。
+   * @param sessionId - 托管会话 id。
+   * @returns 该会话可读写的角度映射。
+   */
+  of(sessionId: string): Map<string, AngleSlot> {
+    const existing = this.#maps.get(sessionId)
+    if (existing !== undefined) return existing
+    const angles = new Map<string, AngleSlot>()
+    this.#maps.set(sessionId, angles)
+    return angles
+  }
+
+  /**
+   * 回收除当前会话外已经没有 IM 会话记录的映射；当前映射保留。
+   * @param currentSessionId - 正在执行工具调用的托管会话 id。
+   * @param hasRecord - 判断一个会话 id 是否仍有 IM 会话记录。
+   * @returns nothing。
+   */
+  recycleAbsent(currentSessionId: string, hasRecord: (sessionId: string) => boolean): void {
+    for (const [sessionId] of this.#maps) {
+      if (sessionId !== currentSessionId && !hasRecord(sessionId)) this.#maps.delete(sessionId)
+    }
+  }
+}
+
 /** 批量工具读取的收集面；成员与策略服务的收集面同名同签名。 */
 export interface MediaCollectFace {
   /** 只读读取队首轮次。 */
@@ -248,8 +278,8 @@ export interface MediaToolHost {
   workspaceDirectory(agent: Agent, signal?: AbortSignal): Promise<string>
   /** 已解析暂存配置。 */
   readonly staging: Omit<StagingLimits, 'sessionId'>
-  /** 会话级角度映射；每个视频会话一份。 */
-  readonly angles: Map<string, AngleSlot>
+  /** 按托管会话隔离的角度映射仓库。 */
+  readonly angles: SessionAngleMaps
   /** 策略服务的收集面；根级策略缺席时为 undefined。 */
   readonly collect?: MediaCollectFace
   /** 已解析等待配置。 */
@@ -311,7 +341,7 @@ export function mediaToolHostOf(
       index: staging.index,
       logger: staging.logger,
     },
-    angles: new Map(),
+    angles: new SessionAngleMaps(),
     ...(collect === undefined ? {} : { collect }),
     wait: config.wait,
     send: config.send,
@@ -1156,12 +1186,17 @@ function warnStagedRemoval(host: MediaToolHost, error: unknown): void {
  * 删除整批映射更新后已无任何角度引用的旧暂存项。
  * 迁移中的 stagedId 仍被新角度引用，因此在这里被跳过。
  * @param host - 工具宿主面。
+ * @param angles - 当前会话的角度映射。
  * @param stagedIds - 本批替换或腾空过的候选 stagedId。
  * @returns 全部无引用项处理完成后的 Promise；单项删除失败只记告警。
  */
-async function removeUnreferencedStaged(host: MediaToolHost, stagedIds: ReadonlySet<string>): Promise<void> {
+async function removeUnreferencedStaged(
+  host: MediaToolHost,
+  angles: ReadonlyMap<string, AngleSlot>,
+  stagedIds: ReadonlySet<string>,
+): Promise<void> {
   for (const stagedId of stagedIds) {
-    const referenced = [...host.angles.values()].some(slot => slot.stagedId === stagedId)
+    const referenced = [...angles.values()].some(slot => slot.stagedId === stagedId)
     if (referenced) continue
     try {
       await removeStaged(host.staging.dir, stagedId)
@@ -1203,6 +1238,17 @@ function stageProjectionOf(
 }
 
 /**
+ * 回收已失去 IM 会话记录的映射后，返回当前会话自己的映射。
+ * @param host - 工具宿主面。
+ * @param sessionId - 正在执行工具调用的托管会话 id。
+ * @returns 当前会话可读写的角度映射。
+ */
+function sessionAnglesOf(host: MediaToolHost, sessionId: string): Map<string, AngleSlot> {
+  host.angles.recycleAbsent(sessionId, id => host.im.sessions.of(id) !== undefined)
+  return host.angles.of(sessionId)
+}
+
+/**
  * 批量把图片归入服务端角度映射；结构非法时整批零写入，媒体失败只影响单项。
  * 空提交只查询当前映射，不消费待判定轮次。
  * @param host - 工具宿主面。
@@ -1221,6 +1267,7 @@ export async function runMediaStageBatch(
     if (exec.agent === undefined) throw new MediaWorkflowError('workflow_invalid', 'media stage batch has no agent')
     const sessionId = exec.agent.session.id
     const collectSessionId = brandString<SessionId>(sessionId)
+    const angles = sessionAnglesOf(host, sessionId)
     const chat = homeChatOf(host, exec, 'workflow_invalid')
     const submission = parseMediaStageBatchArgs(args, config)
     const round = host.collect?.collectRoundOf?.(collectSessionId)
@@ -1242,12 +1289,12 @@ export async function runMediaStageBatch(
       }
       for (const item of submission.items) {
         if (conflicted.has(item)) continue
-        const assignedAngle = [...host.angles.entries()].find(([, slot]) => slot.mediaId === item.id)?.[0]
+        const assignedAngle = [...angles.entries()].find(([, slot]) => slot.mediaId === item.id)?.[0]
         if (assignedAngle !== undefined && assignedAngle !== item.angle && !item.overridden) {
           conflicts.push({ angle: item.angle, reason: 'assigned', ids: [item.id] })
           conflicted.add(item)
         }
-        const occupied = host.angles.get(item.angle)
+        const occupied = angles.get(item.angle)
         const isNew = host.collect?.isRecentCollect?.(collectSessionId, item.id) ?? false
         if (occupied !== undefined && occupied.mediaId !== item.id && !item.overridden && !isNew) {
           conflicts.push({ angle: item.angle, reason: 'occupied', ids: [item.id], current: occupied.mediaId })
@@ -1280,18 +1327,18 @@ export async function runMediaStageBatch(
         failed.push({ id: item.id, angle: item.angle, code })
         continue
       }
-      const oldSlot = host.angles.get(item.angle)
+      const oldSlot = angles.get(item.angle)
       if (oldSlot !== undefined && oldSlot.stagedId !== stagedId) {
         pendingStagedRemovals.add(oldSlot.stagedId)
       }
-      const sourceEntry = [...host.angles.entries()].find(([angle, slot]) => angle !== item.angle && slot.mediaId === item.id)
+      const sourceEntry = [...angles.entries()].find(([angle, slot]) => angle !== item.angle && slot.mediaId === item.id)
       if (sourceEntry !== undefined) {
         pendingStagedRemovals.add(sourceEntry[1].stagedId)
-        host.angles.delete(sourceEntry[0])
+        angles.delete(sourceEntry[0])
       }
-      host.angles.set(item.angle, { stagedId, mediaId: item.id })
+      angles.set(item.angle, { stagedId, mediaId: item.id })
     }
-    await removeUnreferencedStaged(host, pendingStagedRemovals)
+    await removeUnreferencedStaged(host, angles, pendingStagedRemovals)
     const processedIds = new Set([
       ...submission.items.map(item => item.id),
       ...submission.unassigned.map(item => item.id),
@@ -1301,7 +1348,7 @@ export async function runMediaStageBatch(
       ? []
       : round.ids.filter(id => !processedIds.has(id))
     if (round !== undefined && !isEmptySubmission) host.collect?.settleCollectRound?.(collectSessionId, round.roundId)
-    const projection = stageProjectionOf(resolveWorkflow(config), host.angles)
+    const projection = stageProjectionOf(resolveWorkflow(config), angles)
     return {
       ok: true,
       staged: projection.staged,
@@ -1333,16 +1380,17 @@ export async function runMediaReset(
     if (Object.keys(args).length > 0) throw new MediaWorkflowError('workflow_invalid', 'media reset received unexpected input')
     if (exec.agent === undefined) throw new MediaWorkflowError('workflow_invalid', 'media reset has no agent')
     const sessionId = brandString<SessionId>(exec.agent.session.id)
+    const angles = sessionAnglesOf(host, sessionId)
     homeChatOf(host, exec, 'workflow_invalid')
-    for (const slot of host.angles.values()) {
+    for (const slot of angles.values()) {
       try {
         await removeStaged(host.staging.dir, slot.stagedId)
       } catch (error: unknown) {
         warnStagedRemoval(host, error)
       }
     }
-    const cleared = host.angles.size
-    host.angles.clear()
+    const cleared = angles.size
+    angles.clear()
     host.collect?.clearCollect?.(sessionId)
     return { ok: true, cleared }
   } catch {
@@ -1362,6 +1410,7 @@ export async function runMediaUpload(
   exec: MediaExecutionContext,
 ): Promise<MediaUploadSuccess | MediaToolError> {
   try {
+    if (exec.agent !== undefined) sessionAnglesOf(host, exec.agent.session.id)
     if (Object.keys(args).some(key => key !== 'stagedIds')) throw new MediaWorkflowError('workflow_invalid', 'media upload received unexpected input')
     const values = args.stagedIds
     if (!Array.isArray(values) || values.length < 1 || values.length > 9) {

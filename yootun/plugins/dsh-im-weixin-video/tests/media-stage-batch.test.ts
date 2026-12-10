@@ -23,7 +23,9 @@ import type { ImPresetPolicy } from '../src/policy.ts'
 import { yootunImPresetPolicy } from '../src/policy.ts'
 import {
   runMediaReset,
+  runMediaUpload,
   runMediaStageBatch,
+  SessionAngleMaps,
   workflowTools,
   type MediaStageBatchConflict,
   type MediaStageBatchError,
@@ -33,6 +35,7 @@ import {
 import { validConfig, validPolicyConfig } from './support/config.ts'
 
 const SESSION = brandString<SessionId>('media-batch-session')
+const SESSION_B = brandString<SessionId>('media-batch-session-b')
 const CHAT = brandString<ImChatKey>('weixin:bot|media-chat')
 
 /** 不启动真实定时器的时钟；用例只显式登记或冲刷。 */
@@ -66,6 +69,10 @@ class BatchHarness {
   readonly warnings: string[] = []
   readonly ledger: CollectLedger
   readonly host: MediaToolHost
+  /** 按 IM 会话 id 保存的宿主记录；测试可移除以模拟记录消失。 */
+  readonly sessionRecords = new Map<string, ImSessionRecord>()
+  /** Workbench 授权请求记录；上传测试用它确认实际提交的暂存 id。 */
+  readonly authorizeArgs: unknown[] = []
   private readonly mediaProgram = new Map<string, MediaProgram>()
 
   private constructor(root: string, ledger: CollectLedger, host: MediaToolHost) {
@@ -92,7 +99,7 @@ class BatchHarness {
     const harness: BatchHarness = new BatchHarness(root, ledger, {
       im: {
         send: async () => ({ status: 'confirmed' }),
-        sessions: { of: () => sessionRecord() },
+        sessions: { of: sessionId => harness.sessionRecords.get(sessionId) },
         media: {
           readFile: async (_chat, id): Promise<ImMediaFileItem> => {
             const program = harness.mediaProgram.get(id)
@@ -102,14 +109,29 @@ class BatchHarness {
           },
         },
       },
-      workbench: { callTool: async () => ({ structuredContent: {}, content: [] }) },
+      workbench: {
+        callTool: async (_caller, _domain, _name, args) => {
+          harness.authorizeArgs.push(args)
+          return {
+            structuredContent: {
+              method: 'PUT',
+              url: 'https://tos.example.test/presigned-put',
+              headers: { 'content-type': 'image/png' },
+              publicUrl: 'https://videos.example.test/uploaded.png',
+              expiresAt: new Date(Date.now() + 60_000).toISOString(),
+              maxBytes: 1024 * 1024,
+            },
+            content: [],
+          }
+        },
+      },
       fs: {
         resolve: async path => ({ targetKey: FsTargetKey(path), displayPath: `/workspace${path}` }),
         writeBytes: async (_target, data) => ({ operation: 'create', version: FsVersion(`v-${data.byteLength}`) }),
         fileUrl: target => `file://${target.displayPath}`,
       },
       workspaceDirectory: async () => '/workspace/media-batch',
-      angles: new Map(),
+      angles: new SessionAngleMaps(),
       collect: policy,
       staging: {
         dir: root,
@@ -121,6 +143,8 @@ class BatchHarness {
       wait: { minSeconds: 1, maxSeconds: 30 },
       send: { maxBytes: 1024, timeoutMs: 1000 },
     })
+    harness.sessionRecords.set(SESSION, sessionRecord())
+    harness.sessionRecords.set(SESSION_B, sessionRecord(SESSION_B))
     return harness
   }
 
@@ -169,9 +193,9 @@ class BatchHarness {
  * @param withAgent - 是否携带托管 Agent。
  * @returns 只包含批量工具读取字段的最小上下文。
  */
-function execOf(withAgent = true): { agent?: { session: { id: string } }; signal: AbortSignal } {
+function execOf(withAgent = true, sessionId = SESSION): { agent?: { session: { id: string } }; signal: AbortSignal } {
   return {
-    ...(withAgent ? { agent: { session: { id: SESSION } } } : {}),
+    ...(withAgent ? { agent: { session: { id: sessionId } } } : {}),
     signal: new AbortController().signal,
   }
 }
@@ -180,9 +204,9 @@ function execOf(withAgent = true): { agent?: { session: { id: string } }; signal
  * 创建测试会话的 IM 宿主记录。
  * @returns 主绑定指向测试聊天的记录。
  */
-function sessionRecord(): ImSessionRecord {
+function sessionRecord(sessionId = SESSION): ImSessionRecord {
   return {
-    sessionId: SESSION,
+    sessionId,
     key: 'conversation:weixin:bot|media-chat',
     owner: 'test',
     composition: { agentPreset: 'yootun-weixin-video', cwd: '/workspace', provider: 'test', model: 'test' },
@@ -275,9 +299,9 @@ async function assertStagedMissing(root: string, stagedId: string): Promise<void
  * @param root - 暂存根目录。
  * @returns 文件名清单。
  */
-async function stagedFileNames(root: string): Promise<string[]> {
+async function stagedFileNames(root: string, sessionId = SESSION): Promise<string[]> {
   try {
-    return await readdir(join(root, sessionDigest(SESSION)))
+    return await readdir(join(root, sessionDigest(sessionId)))
   } catch {
     return []
   }
@@ -587,6 +611,81 @@ test('an empty submission is a query and neither writes files nor consumes a rou
   }
 })
 
+test('two sessions sharing one tools host keep angle mappings isolated', async () => {
+  const harness = await BatchHarness.create()
+  try {
+    const first = assertBatchSuccess(await runMediaStageBatch(harness.host, validConfig(), {
+      items: [
+        { id: '1.1', angle: 'scene' },
+        { id: '2.1', angle: 'front' },
+        { id: '3.1', angle: 'side' },
+        { id: '4.1', angle: 'cabin' },
+        { id: '5.1', angle: 'rear' },
+      ],
+    }, execOf(true, SESSION)))
+    const missingAll = ['scene', 'front', 'side', 'cabin', 'rear']
+    const initialQuery = assertBatchSuccess(await runMediaStageBatch(harness.host, validConfig(), {}, execOf(true, SESSION_B)))
+    assert.deepEqual(initialQuery.staged, {})
+    assert.deepEqual(initialQuery.missing, missingAll)
+
+    const second = assertBatchSuccess(await runMediaStageBatch(harness.host, validConfig(), {
+      items: [
+        { id: '11.1', angle: 'scene' },
+        { id: '12.1', angle: 'front' },
+        { id: '13.1', angle: 'side' },
+      ],
+    }, execOf(true, SESSION_B)))
+    const secondStagedIds = Object.values(second.staged)
+    assert.equal(secondStagedIds.length, 3)
+    assert.ok(secondStagedIds.every(id => id.startsWith(sessionDigest(SESSION_B))))
+    const firstQuery = assertBatchSuccess(await runMediaStageBatch(harness.host, validConfig(), {}, execOf(true, SESSION)))
+    assert.deepEqual(firstQuery.staged, first.staged)
+    assert.deepEqual(firstQuery.missing, [])
+
+    const uploadHost: MediaToolHost = { ...harness.host, upload: { fetch: async () => new Response(null, { status: 201 }) } }
+    const upload = await runMediaUpload(uploadHost, { stagedIds: secondStagedIds }, execOf(true, SESSION_B))
+    assert.ok(upload.ok)
+    assert.deepEqual(upload.items.map(item => item.stagedId), secondStagedIds)
+    assert.deepEqual(harness.authorizeArgs.map(args => {
+      assert.ok(typeof args === 'object' && args !== null && 'filename' in args && typeof args.filename === 'string')
+      return args.filename.replace(/^image-/, '').replace(/\.[a-z]+$/u, '')
+    }), secondStagedIds)
+
+    assert.deepEqual(await runMediaReset(harness.host, {}, execOf(true, SESSION_B)), { ok: true, cleared: 3 })
+    const afterReset = assertBatchSuccess(await runMediaStageBatch(harness.host, validConfig(), {}, execOf(true, SESSION)))
+    assert.deepEqual(afterReset.staged, first.staged)
+    assert.deepEqual(afterReset.missing, [])
+    assert.equal((await stagedFileNames(harness.root, SESSION)).length, 10)
+    assert.equal((await stagedFileNames(harness.root, SESSION_B)).length, 0)
+
+  } finally {
+    await harness.dispose()
+  }
+})
+
+test('a vanished IM session record has its angle mapping recycled by the next tool call', async () => {
+  const harness = await BatchHarness.create()
+  try {
+    const first = assertBatchSuccess(await runMediaStageBatch(harness.host, validConfig(), {
+      items: [{ id: '1.1', angle: 'front' }],
+    }, execOf(true, SESSION)))
+    await runMediaStageBatch(harness.host, validConfig(), {
+      items: [{ id: '11.1', angle: 'front' }],
+    }, execOf(true, SESSION_B))
+    harness.sessionRecords.delete(SESSION_B)
+    const duringRemoval = assertBatchSuccess(await runMediaStageBatch(harness.host, validConfig(), {}, execOf(true, SESSION)))
+    assert.deepEqual(duringRemoval.staged, first.staged)
+    harness.sessionRecords.set(SESSION_B, sessionRecord(SESSION_B))
+    const restoredQuery = assertBatchSuccess(await runMediaStageBatch(harness.host, validConfig(), {}, execOf(true, SESSION_B)))
+    assert.deepEqual(restoredQuery.staged, {})
+    assert.deepEqual(restoredQuery.missing, ['scene', 'front', 'side', 'cabin', 'rear'])
+    const remainingMetadata = (await stagedFileNames(harness.root, SESSION_B)).filter(name => name.endsWith('.json'))
+    assert.equal(remainingMetadata.length, 1)
+  } finally {
+    await harness.dispose()
+  }
+})
+
 test('a successful non-empty submission consumes its round and later calls see no backlog', async () => {
   const harness = await BatchHarness.create()
   try {
@@ -683,7 +782,7 @@ test('reset removes mapped files, clears the map and collect state, and is repea
       },
     }
     assert.deepEqual(await runMediaReset(host, {}, execOf()), { ok: true, cleared: 2 })
-    assert.equal(host.angles.size, 0)
+    assert.equal(host.angles.of(SESSION).size, 0)
     assert.deepEqual(clearedSessions, [SESSION])
     assert.equal(harness.ledger.peekRound(SESSION), undefined)
     assert.equal(harness.ledger.isRecent(SESSION, '3.1'), false)
@@ -711,7 +810,7 @@ test('reset logs one removal failure and still clears the remaining slot and map
     await rm(join(sessionDir, `${blockedId}.bin`), { force: true })
     await mkdir(join(sessionDir, `${blockedId}.bin`))
     assert.deepEqual(await runMediaReset(harness.host, {}, execOf()), { ok: true, cleared: 2 })
-    assert.equal(harness.host.angles.size, 0)
+    assert.equal(harness.host.angles.of(SESSION).size, 0)
     assert.equal(harness.warnings.length, 1)
     assert.match(harness.warnings[0] ?? '', /staged removal failed/u)
     await assertStagedMissing(harness.root, removedId)

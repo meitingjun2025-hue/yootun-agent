@@ -15,10 +15,12 @@ import {
   createToolName,
   getToolName,
   imageMessage,
+  imageMessageFor,
   latestToolResultOf,
   lastAssistantText,
   mountGenerationHarness,
   mountProbeHarness,
+  runAgentTurn,
   publicUrl,
   textResponse,
   toolCall,
@@ -317,6 +319,72 @@ test('five images become one judge turn and confirmation runs the generation seq
     assert.equal(JSON.stringify(notice.content).includes('视频生成中'), true)
     assert.equal(lastAssistantText(harness.agent), `视频已生成：${publicUrl}`)
     assert.equal(harness.adapter.script.length, 0)
+  } finally {
+    await cleanup()
+  }
+})
+
+test('two mounted sessions sharing one tool host keep mappings isolated', async () => {
+  const { host, harness, cleanup } = await createSmartCollectFixture('smart-session-isolation')
+  try {
+    harness.adapter.script.push(
+      toolCall('isolated-a-spec', 'im_workflow_spec', {}),
+      toolCall('isolated-a-stage', 'im_media_stage_batch', {
+        items: MEDIA_IDS.map((id, index) => ({ id, angle: ANGLES[index] })),
+      }),
+      textResponse('A 已整理 5 个角度。'),
+    )
+    await collectImagesAndAwaitJudgement(harness, standardImages())
+    const stagedA = batchSuccessOf(latestToolResultOf(requestAt(harness, -1), 'im_media_stage_batch')).staged
+    assert.equal(Object.keys(stagedA).length, 5)
+
+    const sessionB = 'smart-session-b'
+    const openSessionAgent = harness.openAgent
+    assert.ok(openSessionAgent !== undefined)
+    const agentB = await openSessionAgent(sessionB)
+    const chatB = host.sessionChats.get(sessionB)
+    assert.ok(chatB !== undefined)
+    const imagesB = [22, 23, 24].map(seq => imageMessageFor(chatB, seq))
+    const idsB = ['22.1', '23.1', '24.1']
+    harness.adapter.script.push(
+      toolCall('isolated-b-spec', 'im_workflow_spec', {}),
+      toolCall('isolated-b-query', 'im_media_stage_batch', { items: [], unassigned: [] }),
+      textResponse('B 还没有已整理图片。'),
+    )
+    await collectImagesAndAwaitJudgement(harness, imagesB, agentB)
+    const initialB = batchSuccessOf(latestToolResultOf(requestAt(harness, -1), 'im_media_stage_batch'))
+    assert.deepEqual(initialB.staged, {})
+    assert.deepEqual(initialB.missing, ANGLES)
+
+    harness.adapter.script.push(
+      toolCall('isolated-b-stage', 'im_media_stage_batch', {
+        items: idsB.map((id, index) => ({ id, angle: ANGLES[index] })),
+      }),
+      textResponse('B 已整理 3 个角度。'),
+    )
+    await runAgentTurn(harness, agentB, '整理')
+    const stagedB = batchSuccessOf(latestToolResultOf(requestAt(harness, -1), 'im_media_stage_batch')).staged
+    assert.equal(Object.keys(stagedB).length, 3)
+    for (const angle of ANGLES.slice(0, 3)) {
+      assert.notEqual(stagedIdOf(stagedB, angle), stagedIdOf(stagedA, angle))
+    }
+
+    harness.adapter.script.push(
+      toolCall('isolated-b-reset', 'im_media_reset', {}),
+      textResponse('B 已清空。'),
+    )
+    await runAgentTurn(harness, agentB, '取消')
+    assert.equal(resetSuccessOf(latestToolResultOf(requestAt(harness, -1), 'im_media_reset')).cleared, 3)
+
+    harness.adapter.script.push(
+      toolCall('isolated-a-query', 'im_media_stage_batch', { items: [], unassigned: [] }),
+      textResponse('A 的 5 个角度仍在。'),
+    )
+    const { runUserTurn } = await import('./support/generation-host.ts')
+    await runUserTurn(harness, '查询')
+    const finalA = batchSuccessOf(latestToolResultOf(requestAt(harness, -1), 'im_media_stage_batch'))
+    assert.deepEqual(finalA.staged, stagedA)
+    assert.deepEqual(finalA.missing, [])
   } finally {
     await cleanup()
   }
