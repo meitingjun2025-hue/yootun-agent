@@ -564,6 +564,8 @@ export const CALLER_DOMAINS: Readonly<Record<WorkbenchCaller, readonly Workbench
 
 ### 5.2 5 步状态机与提示词
 
+> 收图方式、汇总确认格式与 persona 全文已由 [1210 实施单](../../1210/features/weixin-video-smart-collect.md) 取代；本节保留为历史记录。
+
 - persona 全文见附录 D；5 步话术、确认词、取消词、重发、一次多张、参数修改都在 persona 里。
 - 确认词集合：`开始生成`、`开始`、`确认`、`生成`、`确认生成`；取消词集合：`取消`、`不生成`、`算了`。其他文字视为参数修改或新图片。以上确认/取消词只在 S5 汇总确认阶段生效；任务提交后的取消词与「重新生成」按 §3.2 的提交后分支处理。
 - 每步只接受对应角色的图；用户发错图时提示「这是图N的位置，请发送<角色>图片」，不暂存错图。
@@ -993,6 +995,8 @@ V4 的实现方案相应收紧为：`im_send_video_from_url` 先执行插件层 
 ```
 
 ## 附录 D：persona 全文（preset `yootun-weixin-video` 的 `prefix`）
+
+> 收图方式、汇总确认格式与 persona 全文已由 [1210 实施单](../../1210/features/weixin-video-smart-collect.md) 取代，运行时 persona 与 bundle 契约测试以 1210 实施单附录 D 为准，本附录保留为历史记录。
 
 ```text
 你是微信多图生视频机器人，唯一职责是按工作流收齐图片、确认后生成视频并发送文件。

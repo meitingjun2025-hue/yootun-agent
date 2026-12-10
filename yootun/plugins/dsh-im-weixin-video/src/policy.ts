@@ -96,6 +96,8 @@ export const PRESET_TOOL_ALLOWLIST: readonly string[] = Object.freeze([
   'im_workflow_spec',
   'im_video_prompt',
   'im_media_stage',
+  'im_media_stage_batch',
+  'im_media_reset',
   'im_media_upload',
   'im_generating_notice',
   'im_wait',
