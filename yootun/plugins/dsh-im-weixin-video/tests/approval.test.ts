@@ -9,6 +9,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { decideAutoApproval, registerAutoApproval } from '../src/approval.ts'
 import type { ApprovalRequestEvent } from '@deepseek-ai/dsh-user-approval/types'
 import { apply } from '../src/index.ts'
+import { validPolicyRoleConfig } from './support/config.ts'
 
 const config = {
   preset: 'yootun-weixin-video',
@@ -85,7 +86,7 @@ test('auto-approval decides through the real event bus', async () => {
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
   ctx.provide('agentPresets', { presetForSession: () => null, composedPreset: () => config.preset })
-  await ctx.plugin({ name: 'yootun-im-weixin-video', apply }, { role: 'policy', approval: config })
+  await ctx.plugin({ name: 'yootun-im-weixin-video', apply }, validPolicyRoleConfig())
   try {
     const outcome = await ctx.waterfall(
       'approval/request',
@@ -106,7 +107,7 @@ test('policy role mounted through ctx.plugin sees agentPresets and auto-approves
     presetForSession: () => null,
     composedPreset: (agentCtx: Context) => (agentCtx === ctx ? config.preset : 'standard'),
   })
-  await ctx.plugin({ name: 'yootun-im-weixin-video', apply }, { role: 'policy', approval: config })
+  await ctx.plugin({ name: 'yootun-im-weixin-video', apply }, validPolicyRoleConfig())
   try {
     const ask = (req: object): Promise<string> =>
       ctx.waterfall('approval/request', req as ApprovalRequestEvent, () => Promise.resolve('unavailable')) as Promise<string>

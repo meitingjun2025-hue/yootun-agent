@@ -9,7 +9,7 @@ import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-test
 import { Context } from '@deepseek-ai/cordis'
 import { apply } from '../src/index.ts'
 import { PRESET_TOOL_ALLOWLIST } from '../src/policy.ts'
-import { validPolicyConfig, validConfig } from './support/config.ts'
+import { validPolicyRoleConfig, validConfig } from './support/config.ts'
 import {
   createToolName,
   getToolName,
@@ -65,7 +65,7 @@ test('special preset requests expose workflow tools plus internal MCP tools and 
 test('policy role provides preset policy without registering tools', async () => {
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
-  apply(ctx, { role: 'policy', approval: validPolicyConfig() })
+  apply(ctx, validPolicyRoleConfig())
   const policy = ctx.get('yootunImPresetPolicy')
   assert.ok(policy !== undefined)
   assert.deepEqual(policy.restrictFor('yootun-weixin-video'), { allow: [...PRESET_TOOL_ALLOWLIST] })

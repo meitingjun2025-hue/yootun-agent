@@ -5,7 +5,8 @@
  * @module @yootun/dsh-im-weixin-video
  */
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-im'
+import type { ImApi, ImChatKey } from '@deepseek-ai/dsh-im'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@yootun/dsh-workbench-mcp'
 import type {} from '@deepseek-ai/cordis-plugin-im-core'
@@ -16,6 +17,7 @@ import { scopeOf } from '@deepseek-ai/dsh-scope'
 import { rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
+import { CollectLedger, type CollectClock } from './collect.ts'
 import { assertConfig, type Config, type ToolsConfig } from './config.ts'
 import { yootunImPresetPolicy, type ImPresetPolicy } from './policy.ts'
 import { mediaToolHostOf, registerWorkflowTools } from './tools.ts'
@@ -58,12 +60,66 @@ function stagingRoot(configured: string): string {
 }
 
 /**
- * 装配根级 policy 角色：只提供策略服务并注册自动批准，不注册工具、不触碰暂存。
+ * 创建绑定宿主定时器的生产时钟；Node 句柄显式解除进程退出引用。
+ * @returns 收集账本使用的时钟与定时器面。
+ */
+function productionCollectClock(): CollectClock {
+  return {
+    setTimer(callback, ms) {
+      const handle = setTimeout(callback, ms)
+      handle.unref()
+      return handle
+    },
+    clearTimer(handle) {
+      clearTimeout(handle)
+    },
+  }
+}
+
+/**
+ * 读取 policy 角色依赖的根级 IM 服务；加载时缺席属于装配错误。
+ * @param ctx - host plugin context.
+ * @returns IM 宿主 API。
+ */
+function imServiceOf(ctx: Context): ImApi {
+  const im = ctx.get('im')
+  if (im === undefined) {
+    throw new Error('yootun-im-weixin-video: policy collect requires the root im service to be mounted')
+  }
+  return im
+}
+
+/**
+ * 装配根级 policy 角色：提供策略服务与自动批准；创建只存内存的收集账本及其
+ * 定时器，不触碰暂存，并在卸载时释放收集状态。
  * @param ctx - host plugin context.
  * @param config - 已校验 policy 配置。
  */
 function applyPolicy(ctx: Context, config: Extract<Config, { role: 'policy' }>): void {
-  ctx.provide('yootunImPresetPolicy', yootunImPresetPolicy(config.approval, () => ctx.get('agentPresets')))
+  const ledger = new CollectLedger({
+    windowMs: config.collect.windowMs,
+    maxItems: config.collect.maxItems,
+    judgeTimeoutMs: config.collect.judgeTimeoutMs,
+    clock: productionCollectClock(),
+    deliver: async (sessionId, round, signalText, trigger, retry) => {
+      const im = imServiceOf(ctx)
+      await im.sessions.deliver(sessionId, {
+        id: retry ? `collect:${round.roundId}:retry` : `collect:${round.roundId}`,
+        mode: 'followup',
+        content: [{ type: 'text', text: signalText }],
+        ...(trigger === undefined ? {} : { trigger }),
+      })
+    },
+    send: async (chat: ImChatKey, text: string, session: SessionId) => {
+      await imServiceOf(ctx).send(chat, text, { session })
+    },
+    logger: { warn: (message: string) => { ctx.logger.warn(message) } },
+  })
+  ctx.provide('yootunImPresetPolicy', yootunImPresetPolicy(config.approval, () => ctx.get('agentPresets'), {
+    ledger,
+    logger: { warn: (message: string) => { ctx.logger.warn(message) } },
+  }))
+  ctx.effect(() => () => ledger.dispose(), 'yootun-im-weixin-video: dispose collect timers on unload')
   registerAutoApproval(ctx, config.approval)
 }
 

@@ -5,8 +5,8 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { assertConfig, Config } from '../src/config.ts'
-import { carAdVersion, validConfig } from './support/config.ts'
+import { assertConfig, Config, type CollectConfig } from '../src/config.ts'
+import { carAdVersion, validConfig, validPolicyConfig } from './support/config.ts'
 
 /** Config schema 的输入形状。 */
 type VersionInput = object
@@ -27,6 +27,15 @@ function invalidDefaults(mutate: (defaults: { duration: number; resolution: stri
   return raw
 }
 
+/**
+ * 创建指定 collect 设置的 policy 配置，直接进入加载期范围校验。
+ * @param collect - 被测配置。
+ * @returns policy 角色配置。
+ */
+function policyWithCollect(collect: CollectConfig): Config {
+  return { role: 'policy', approval: validPolicyConfig(), collect }
+}
+
 test('config schema parses the car-ad workflow and fills deployment defaults', () => {
   const version = carAdVersion()
   const config = parseConfig({
@@ -38,13 +47,35 @@ test('config schema parses the car-ad workflow and fills deployment defaults', (
   assert.deepEqual(config, validConfig())
 })
 
-test('config schema parses policy role and does not require workflow fields', () => {
+test('config schema parses policy role and fills collect defaults', () => {
   assert.throws(() => parseConfig({ role: 'policy' }), /approval/u)
   const policy = parseConfig({ role: 'policy', approval: {} })
   assertConfig(policy)
   assert.equal(policy.role, 'policy')
   assert.equal(policy.approval.preset, 'yootun-weixin-video')
   assert.equal(policy.approval.toolName, 'mcp__yootun-agent__yootun_video_task_create')
+  assert.deepEqual(policy.collect, { windowMs: 2_500, maxItems: 9, judgeTimeoutMs: 90_000 })
+})
+
+test('assertConfig rejects a collect window outside the service contract', () => {
+  const below = policyWithCollect({ windowMs: 499, maxItems: 9, judgeTimeoutMs: 90_000 })
+  const above = policyWithCollect({ windowMs: 10_001, maxItems: 9, judgeTimeoutMs: 90_000 })
+  assert.throws(() => assertConfig(below), /collect\.windowMs 499/u)
+  assert.throws(() => assertConfig(above), /collect\.windowMs 10001/u)
+})
+
+test('assertConfig rejects a collect maximum outside the service contract', () => {
+  const below = policyWithCollect({ windowMs: 2_500, maxItems: 4, judgeTimeoutMs: 90_000 })
+  const above = policyWithCollect({ windowMs: 2_500, maxItems: 10, judgeTimeoutMs: 90_000 })
+  assert.throws(() => assertConfig(below), /collect\.maxItems 4/u)
+  assert.throws(() => assertConfig(above), /collect\.maxItems 10/u)
+})
+
+test('assertConfig rejects a judge timeout outside the service contract', () => {
+  const below = policyWithCollect({ windowMs: 2_500, maxItems: 9, judgeTimeoutMs: 9_999 })
+  const above = policyWithCollect({ windowMs: 2_500, maxItems: 9, judgeTimeoutMs: 600_001 })
+  assert.throws(() => assertConfig(below), /collect\.judgeTimeoutMs 9999/u)
+  assert.throws(() => assertConfig(above), /collect\.judgeTimeoutMs 600001/u)
 })
 
 test('config schema rejects missing role-specific required fields', () => {

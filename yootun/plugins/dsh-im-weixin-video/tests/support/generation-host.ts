@@ -24,7 +24,7 @@ import ApprovalService, { setApprovalPolicy } from '@deepseek-ai/dsh-user-approv
 import { apply as applyWeixinVideoPlugin } from '../../src/index.ts'
 import { PRESET_TOOL_ALLOWLIST } from '../../src/policy.ts'
 import type { ToolsConfig } from '../../src/config.ts'
-import { validPolicyConfig } from './config.ts'
+import { validPolicyRoleConfig } from './config.ts'
 
 /** 结构化假件使用的聊天键。 */
 export const chat = brandString<ImChatKey>('weixin:bot-1|chat-1')
@@ -416,7 +416,7 @@ export async function mountGenerationHarness(config: ToolsConfig, host: Generati
   ctx.provide('im', host.imService())
   ctx.provide('yootunWorkbench', host.workbenchService())
   const restoreFetch = installFetchDouble(host)
-  applyWeixinVideoPlugin(ctx, { role: 'policy', approval: validPolicyConfig() })
+  applyWeixinVideoPlugin(ctx, validPolicyRoleConfig())
   const mcpTools = [
     defineTool({
       name: createToolName,
@@ -480,7 +480,7 @@ export async function mountProbeHarness(config: ToolsConfig, host: GenerationHos
   ctx.provide('im', host.imService())
   ctx.provide('yootunWorkbench', host.workbenchService())
   const restoreFetch = installFetchDouble(host)
-  applyWeixinVideoPlugin(ctx, { role: 'policy', approval: validPolicyConfig() })
+  applyWeixinVideoPlugin(ctx, validPolicyRoleConfig())
   for (const toolName of [createToolName, getToolName]) {
     ctx.tools.register(defineTool({
       name: toolName,
