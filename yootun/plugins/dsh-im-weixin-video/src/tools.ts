@@ -11,6 +11,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { HarnessError, type ContentBlock, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
 import type { Session } from '@deepseek-ai/dsh-session'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { ImApi, ImBinding, ImChatKey, ImMediaFileItem, ImSessionRecord } from '@deepseek-ai/dsh-im'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { ToolBatchInput, ToolBatchResult, ToolExecutionResult, ToolRunContext } from '@deepseek-ai/dsh-tools'
@@ -18,7 +19,8 @@ import type { ToolsConfig } from './config.ts'
 import { MediaWorkflowError, messageOf, type MediaWorkflowErrorCode } from './errors.ts'
 import type { ResolvedWorkflow } from './workflow.ts'
 import { resolveWorkflow } from './workflow.ts'
-import { stageMedia, StagingIndex, type StagingLimits } from './stage.ts'
+import { removeStaged, stageMedia, StagingIndex, type StagingLimits } from './stage.ts'
+import type { CollectRound } from './collect.ts'
 import { uploadStaged } from './upload.ts'
 import type { TosPutOptions, TosWorkbenchFace } from './tos-shared.ts'
 import { sendVideoFromUrl, type SandboxExecutionPolicy, type SendVideoLimits } from './send-video.ts'
@@ -106,6 +108,110 @@ export interface MediaStageSuccess {
   name?: string
 }
 
+/** 一个角度当前对应的暂存项。 */
+export interface AngleSlot {
+  /** 服务端生成的暂存标识。 */
+  readonly stagedId: string
+  /** 占据该角度的图片媒体 id。 */
+  readonly mediaId: string
+}
+
+/** 按托管会话隔离的角度映射仓库。 */
+export class SessionAngleMaps {
+  readonly #maps = new Map<string, Map<string, AngleSlot>>()
+
+  /**
+   * 取用一个会话自己的角度映射；缺席时创建空映射。
+   * @param sessionId - 托管会话 id。
+   * @returns 该会话可读写的角度映射。
+   */
+  of(sessionId: string): Map<string, AngleSlot> {
+    const existing = this.#maps.get(sessionId)
+    if (existing !== undefined) return existing
+    const angles = new Map<string, AngleSlot>()
+    this.#maps.set(sessionId, angles)
+    return angles
+  }
+
+  /**
+   * 回收除当前会话外已经没有 IM 会话记录的映射；当前映射保留。
+   * @param currentSessionId - 正在执行工具调用的托管会话 id。
+   * @param hasRecord - 判断一个会话 id 是否仍有 IM 会话记录。
+   * @returns nothing。
+   */
+  recycleAbsent(currentSessionId: string, hasRecord: (sessionId: string) => boolean): void {
+    for (const [sessionId] of this.#maps) {
+      if (sessionId !== currentSessionId && !hasRecord(sessionId)) this.#maps.delete(sessionId)
+    }
+  }
+}
+
+/** 批量工具读取的收集面；成员与策略服务的收集面同名同签名。 */
+export interface MediaCollectFace {
+  /** 只读读取队首轮次。 */
+  collectRoundOf?(sessionId: SessionId): CollectRound | undefined
+  /** 消费队首轮次。 */
+  settleCollectRound?(sessionId: SessionId, roundId: string): void
+  /** 判断媒体 id 是否属于本轮新图。 */
+  isRecentCollect?(sessionId: SessionId, mediaId: string): boolean
+  /** 丢弃未判定轮次与新图记录。 */
+  clearCollect?(sessionId: SessionId): void
+}
+
+/** 批量暂存中的候选冲突。 */
+export interface MediaStageBatchConflict {
+  /** 冲突目标角度。 */
+  readonly angle: string
+  /** 冲突种类。 */
+  readonly reason: 'batch' | 'occupied' | 'assigned'
+  /** 本批提交的相关媒体 id，按提交顺序。 */
+  readonly ids: string[]
+  /** 目标角度当前占据者的媒体 id。 */
+  readonly current?: string
+}
+
+/** 逐项暂存失败。 */
+export interface MediaStageBatchFailure {
+  /** 图片媒体 id。 */
+  readonly id: string
+  /** 目标角度。 */
+  readonly angle: string
+  /** 稳定失败码。 */
+  readonly code: 'media_not_found' | 'media_expired' | 'media_too_large' | 'media_unsupported' | 'stage_failed'
+}
+
+/** `im_media_stage_batch` 的成功输出。 */
+export interface MediaStageBatchSuccess {
+  /** 成功标记。 */
+  readonly ok: true
+  /** 当前全部已暂存角度的投影。 */
+  readonly staged: Record<string, string>
+  /** 按步骤顺序尚无暂存的角度。 */
+  readonly missing: string[]
+  /** 本批未暂存的候选冲突。 */
+  readonly conflicts: MediaStageBatchConflict[]
+  /** 未归属角度的图片回显。 */
+  readonly unassigned: { id: string; looksLike: string }[]
+  /** 本轮清单中未被提交的图片 id。 */
+  readonly unprocessed: string[]
+  /** 逐项暂存失败。 */
+  readonly failed: MediaStageBatchFailure[]
+}
+
+/** `im_media_stage_batch` 的稳定错误；只有入参结构非法。 */
+export type MediaStageBatchError = WorkflowToolError<'workflow_invalid'>
+
+/** `im_media_reset` 的成功输出。 */
+export interface MediaResetSuccess {
+  /** 成功标记。 */
+  readonly ok: true
+  /** 被清空的角度映射项数。 */
+  readonly cleared: number
+}
+
+/** `im_media_reset` 的稳定错误。 */
+export type MediaResetError = WorkflowToolError<'workflow_invalid'>
+
 /** `im_media_upload` 的成功输出。 */
 export interface MediaUploadSuccess {
   /** 成功标记。 */
@@ -172,6 +278,10 @@ export interface MediaToolHost {
   workspaceDirectory(agent: Agent, signal?: AbortSignal): Promise<string>
   /** 已解析暂存配置。 */
   readonly staging: Omit<StagingLimits, 'sessionId'>
+  /** 按托管会话隔离的角度映射仓库。 */
+  readonly angles: SessionAngleMaps
+  /** 策略服务的收集面；根级策略缺席时为 undefined。 */
+  readonly collect?: MediaCollectFace
   /** 已解析等待配置。 */
   readonly wait: WaitLimits
   /** 已解析视频发送配置。 */
@@ -218,6 +328,7 @@ export function mediaToolHostOf(
   if (scope.fs.sandboxMode !== undefined && policyService === undefined) {
     throw new Error('yootun-im-weixin-video: the mounted filesystem confines writes, so ctx.sandboxPolicy is required.')
   }
+  const collect = scope.get('yootunImPresetPolicy')
   return {
     im: scope.im,
     workbench: scope.yootunWorkbench,
@@ -230,6 +341,8 @@ export function mediaToolHostOf(
       index: staging.index,
       logger: staging.logger,
     },
+    angles: new SessionAngleMaps(),
+    ...(collect === undefined ? {} : { collect }),
     wait: config.wait,
     send: config.send,
     tools: scope.tools,
@@ -510,6 +623,157 @@ const mediaStageOutput = {
   ],
 } as const
 
+/** `im_media_stage_batch` 的入参 schema；registry 之后的运行校验再收紧对象根。 */
+const mediaStageBatchParameters = {
+  items: {
+    type: 'array',
+    description: 'Images assigned to an angle.',
+    items: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        id: { type: 'string', required: true, description: 'Image media id such as 12.1.' },
+        angle: { type: 'string', required: true, description: 'Target angle: one step key returned by im_workflow_spec.' },
+      },
+    },
+  },
+  unassigned: {
+    type: 'array',
+    description: 'Images that fit none of the angles.',
+    items: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        id: { type: 'string', required: true, description: 'Image media id such as 12.1.' },
+        looksLike: { type: 'string', required: true, description: 'What the picture shows, written for the user.' },
+      },
+    },
+  },
+  override: {
+    type: 'array',
+    description: 'Items the user explicitly asked to use as a replacement or choice; each must also appear in items.',
+    items: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        angle: { type: 'string', required: true, description: 'Angle to replace or to move the image to.' },
+        id: { type: 'string', required: true, description: 'An id that also appears in items.' },
+      },
+    },
+  },
+} as const
+
+/** `im_media_stage_batch` 的稳定错误 schema。 */
+const mediaStageBatchErrorValue = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    ok: { type: 'boolean', const: false, required: true },
+    error: {
+      type: 'object',
+      additionalProperties: false,
+      required: true,
+      properties: {
+        code: { type: 'string', const: 'workflow_invalid', required: true },
+        message: { type: 'string', required: true },
+      },
+    },
+  },
+} as const
+
+/** `im_media_stage_batch` 的输出 schema。 */
+const mediaStageBatchOutput = {
+  oneOf: [
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        ok: { type: 'boolean', const: true, required: true },
+        staged: {
+          type: 'object',
+          required: true,
+          // 部署配置决定角度键；工具 schema 子集无法约束动态键的值类型。
+          additionalProperties: true,
+          description: 'Current staged id per angle key of this session.',
+        },
+        missing: { type: 'array', required: true, items: { type: 'string' } },
+        conflicts: {
+          type: 'array',
+          required: true,
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              angle: { type: 'string', required: true },
+              reason: {
+                oneOf: [
+                  { type: 'string', const: 'batch' },
+                  { type: 'string', const: 'occupied' },
+                  { type: 'string', const: 'assigned' },
+                ],
+                required: true,
+              },
+              ids: { type: 'array', required: true, items: { type: 'string' } },
+              current: { type: 'string' },
+            },
+          },
+        },
+        unassigned: {
+          type: 'array',
+          required: true,
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              id: { type: 'string', required: true },
+              looksLike: { type: 'string', required: true },
+            },
+          },
+        },
+        unprocessed: { type: 'array', required: true, items: { type: 'string' } },
+        failed: {
+          type: 'array',
+          required: true,
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              id: { type: 'string', required: true },
+              angle: { type: 'string', required: true },
+              code: {
+                oneOf: [
+                  { type: 'string', const: 'media_not_found' },
+                  { type: 'string', const: 'media_expired' },
+                  { type: 'string', const: 'media_too_large' },
+                  { type: 'string', const: 'media_unsupported' },
+                  { type: 'string', const: 'stage_failed' },
+                ],
+                required: true,
+              },
+            },
+          },
+        },
+      },
+    },
+    mediaStageBatchErrorValue,
+  ],
+} as const
+
+/** `im_media_reset` 的输出 schema。 */
+const mediaResetOutput = {
+  oneOf: [
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        ok: { type: 'boolean', const: true, required: true },
+        cleared: { type: 'integer', required: true, description: 'Number of staged images removed.' },
+      },
+    },
+    mediaStageBatchErrorValue,
+  ],
+} as const
+
 /** `im_media_upload` 的输出 schema。 */
 const mediaUploadOutput = {
   oneOf: [
@@ -769,6 +1033,371 @@ export async function runMediaStage(
   }
 }
 
+/** 批量提交中的一个角度候选。 */
+interface MediaStageBatchItem {
+  /** 去掉前导 `#` 后的媒体 id。 */
+  readonly id: string
+  /** 当前工作流版本的目标角度 key。 */
+  readonly angle: string
+  /** 用户明确要求覆盖或选择该候选。 */
+  readonly overridden: boolean
+}
+
+/** 批量提交中未归属角度的候选。 */
+interface MediaStageBatchUnassigned {
+  /** 去掉前导 `#` 后的媒体 id。 */
+  readonly id: string
+  /** 模型给出的画面观察。 */
+  readonly looksLike: string
+}
+
+/** 冲突输出在计算过程中的可变中间形态。 */
+interface MutableMediaStageBatchConflict {
+  angle: string
+  reason: 'batch' | 'occupied' | 'assigned'
+  ids: string[]
+  current?: string
+}
+
+/** 入参里允许出现的批量工具字段。 */
+const MEDIA_STAGE_BATCH_KEYS = new Set(['items', 'unassigned', 'override'])
+
+/** `seq.index` 媒体 id 形态；前导 `#` 只允许一个。 */
+const MEDIA_ID_PATTERN = /^#?(\d+\.\d+)$/
+
+/**
+ * 判断工具入参片段是否是普通对象。
+ * @param value - 未校验的工具入参片段。
+ * @returns 可按自有键读取的普通对象。
+ */
+function isUnknownObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/**
+ * 读取批量工具的可省略数组字段。
+ * @param args - 未校验的批量工具入参。
+ * @param key - 字段名。
+ * @returns 缺省时的空数组。
+ * @throws {MediaWorkflowError} 字段存在但不是数组时为 `workflow_invalid`。
+ */
+function batchArrayOf(args: Record<string, unknown>, key: 'items' | 'unassigned' | 'override'): readonly unknown[] {
+  const value = args[key]
+  if (value === undefined) return []
+  if (!Array.isArray(value)) throw new MediaWorkflowError('workflow_invalid', `batch ${key} is not an array`)
+  return value
+}
+
+/**
+ * 归一化媒体 id 并校验 `seq.index` 形态。
+ * @param value - 未校验的媒体 id。
+ * @returns 去掉前导 `#` 后的 id。
+ * @throws {MediaWorkflowError} 形态不合法时为 `workflow_invalid`。
+ */
+function batchMediaIdOf(value: unknown): string {
+  if (typeof value !== 'string') throw new MediaWorkflowError('workflow_invalid', 'batch media id is not a string')
+  const match = MEDIA_ID_PATTERN.exec(value)
+  const id = match?.[1]
+  if (id === undefined) throw new MediaWorkflowError('workflow_invalid', 'batch media id is invalid')
+  return id
+}
+
+/**
+ * 读取批量工具对象元素的字符串字段。
+ * @param value - 未校验的数组元素。
+ * @param allowed - 元素允许的全部字段。
+ * @param key - 要读取的字段。
+ * @returns 字段字符串值。
+ * @throws {MediaWorkflowError} 元素结构或字段类型不合法时为 `workflow_invalid`。
+ */
+function batchStringField(value: unknown, allowed: readonly string[], key: string): string {
+  if (!isUnknownObject(value)) throw new MediaWorkflowError('workflow_invalid', 'batch entry is not an object')
+  if (Object.keys(value).some(candidate => !allowed.includes(candidate))) {
+    throw new MediaWorkflowError('workflow_invalid', 'batch entry received unexpected input')
+  }
+  const field = value[key]
+  if (typeof field !== 'string') throw new MediaWorkflowError('workflow_invalid', `batch ${key} is not a string`)
+  return field
+}
+
+/**
+ * 校验并把批量工具入参归一化为服务端提交结构。
+ * @param args - registry 校验后的入参；对象根开放性由这里收紧。
+ * @param config - 已校验的工具配置。
+ * @returns 角度候选与未归属候选。
+ * @throws {MediaWorkflowError} 任一结构或语义不合法时为 `workflow_invalid`。
+ */
+function parseMediaStageBatchArgs(
+  args: { items?: unknown; unassigned?: unknown; override?: unknown },
+  config: ToolsConfig,
+): { items: MediaStageBatchItem[]; unassigned: MediaStageBatchUnassigned[] } {
+  if (Object.keys(args).some(key => !MEDIA_STAGE_BATCH_KEYS.has(key))) {
+    throw new MediaWorkflowError('workflow_invalid', 'media stage batch received unexpected input')
+  }
+  const rawItems = batchArrayOf(args, 'items')
+  const rawUnassigned = batchArrayOf(args, 'unassigned')
+  const rawOverride = batchArrayOf(args, 'override')
+  const stepKeys = new Set(resolveWorkflow(config).steps.map(step => step.key))
+  const items: MediaStageBatchItem[] = []
+  for (const raw of rawItems) {
+    const id = batchMediaIdOf(batchStringField(raw, ['id', 'angle'], 'id'))
+    const angle = batchStringField(raw, ['id', 'angle'], 'angle')
+    if (!stepKeys.has(angle)) throw new MediaWorkflowError('workflow_invalid', 'batch angle is not in the current workflow')
+    items.push({ id, angle, overridden: false })
+  }
+  const ids = new Set(items.map(item => item.id))
+  if (ids.size !== items.length) throw new MediaWorkflowError('workflow_invalid', 'batch contains duplicate item ids')
+  const unassigned: MediaStageBatchUnassigned[] = []
+  for (const raw of rawUnassigned) {
+    const id = batchMediaIdOf(batchStringField(raw, ['id', 'looksLike'], 'id'))
+    const looksLike = batchStringField(raw, ['id', 'looksLike'], 'looksLike')
+    if (ids.has(id)) throw new MediaWorkflowError('workflow_invalid', 'batch id appears in items and unassigned')
+    ids.add(id)
+    unassigned.push({ id, looksLike })
+  }
+  const overrideIndex = new Set(items.map(item => `${item.angle}\0${item.id}`))
+  for (const raw of rawOverride) {
+    const angle = batchStringField(raw, ['angle', 'id'], 'angle')
+    const id = batchMediaIdOf(batchStringField(raw, ['angle', 'id'], 'id'))
+    if (!stepKeys.has(angle)) throw new MediaWorkflowError('workflow_invalid', 'override angle is not in the current workflow')
+    if (!overrideIndex.has(`${angle}\0${id}`)) {
+      throw new MediaWorkflowError('workflow_invalid', 'override references a missing item')
+    }
+    for (const item of items) {
+      if (item.angle === angle && item.id === id) {
+        items[items.indexOf(item)] = { ...item, overridden: true }
+      }
+    }
+  }
+  return { items, unassigned }
+}
+
+/**
+ * 记录替换旧暂存文件时的删除失败；映射照常更新，文件留给 TTL 或卸载清理。
+ * @param host - 工具宿主面。
+ * @param error - 暂存删除异常。
+ * @returns nothing。
+ */
+function warnStagedRemoval(host: MediaToolHost, error: unknown): void {
+  host.staging.logger?.warn(`yootun-im-weixin-video: staged removal failed: ${error instanceof Error ? error.name : 'UnknownError'}`)
+}
+
+/**
+ * 删除整批映射更新后已无任何角度引用的旧暂存项。
+ * 迁移中的 stagedId 仍被新角度引用，因此在这里被跳过。
+ * @param host - 工具宿主面。
+ * @param angles - 当前会话的角度映射。
+ * @param stagedIds - 本批替换或腾空过的候选 stagedId。
+ * @returns 全部无引用项处理完成后的 Promise；单项删除失败只记告警。
+ */
+async function removeUnreferencedStaged(
+  host: MediaToolHost,
+  angles: ReadonlyMap<string, AngleSlot>,
+  stagedIds: ReadonlySet<string>,
+): Promise<void> {
+  for (const stagedId of stagedIds) {
+    const referenced = [...angles.values()].some(slot => slot.stagedId === stagedId)
+    if (referenced) continue
+    try {
+      await removeStaged(host.staging.dir, stagedId)
+    } catch (error: unknown) {
+      warnStagedRemoval(host, error)
+    }
+  }
+}
+
+/**
+ * 将批量工具的非结构失败收敛为它唯一的稳定错误。
+ * @returns `{ ok: false }` 稳定输出。
+ */
+function mediaStageBatchFailure(): MediaStageBatchError {
+  return { ok: false, error: { code: 'workflow_invalid', message: messageOf('workflow_invalid') } }
+}
+
+/**
+ * 按当前工作流步骤顺序投影服务端角度映射。
+ * @param workflow - 已解析工作流。
+ * @param angles - 会话级角度映射。
+ * @returns 已暂存角度、缺失角度与空冲突集合的返回骨架。
+ */
+function stageProjectionOf(
+  workflow: ResolvedWorkflow,
+  angles: ReadonlyMap<string, AngleSlot>,
+): { staged: Record<string, string>; missing: string[] } {
+  const staged: Record<string, string> = {}
+  const missing: string[] = []
+  for (const step of workflow.steps) {
+    const slot = angles.get(step.key)
+    if (slot === undefined) {
+      missing.push(step.key)
+      continue
+    }
+    staged[step.key] = slot.stagedId
+  }
+  return { staged, missing }
+}
+
+/**
+ * 回收已失去 IM 会话记录的映射后，返回当前会话自己的映射。
+ * @param host - 工具宿主面。
+ * @param sessionId - 正在执行工具调用的托管会话 id。
+ * @returns 当前会话可读写的角度映射。
+ */
+function sessionAnglesOf(host: MediaToolHost, sessionId: string): Map<string, AngleSlot> {
+  host.angles.recycleAbsent(sessionId, id => host.im.sessions.of(id) !== undefined)
+  return host.angles.of(sessionId)
+}
+
+/**
+ * 批量把图片归入服务端角度映射；结构非法时整批零写入，媒体失败只影响单项。
+ * 空提交只查询当前映射，不消费待判定轮次。
+ * @param host - 工具宿主面。
+ * @param config - 已校验的工具配置。
+ * @param args - registry 校验后的入参；对象根开放性由运行校验收紧。
+ * @param exec - 工具执行上下文。
+ * @returns 成功状态投影，或唯一的 `workflow_invalid` 稳定错误。
+ */
+export async function runMediaStageBatch(
+  host: MediaToolHost,
+  config: ToolsConfig,
+  args: { items?: unknown; unassigned?: unknown; override?: unknown },
+  exec: MediaExecutionContext,
+): Promise<MediaStageBatchSuccess | MediaStageBatchError> {
+  try {
+    if (exec.agent === undefined) throw new MediaWorkflowError('workflow_invalid', 'media stage batch has no agent')
+    const sessionId = exec.agent.session.id
+    const collectSessionId = brandString<SessionId>(sessionId)
+    const angles = sessionAnglesOf(host, sessionId)
+    const chat = homeChatOf(host, exec, 'workflow_invalid')
+    const submission = parseMediaStageBatchArgs(args, config)
+    const round = host.collect?.collectRoundOf?.(collectSessionId)
+    const isEmptySubmission = submission.items.length === 0 && submission.unassigned.length === 0
+    const conflicts: MutableMediaStageBatchConflict[] = []
+    const conflicted = new Set<MediaStageBatchItem>()
+    if (!isEmptySubmission) {
+      const grouped = new Map<string, MediaStageBatchItem[]>()
+      for (const item of submission.items) {
+        const sameAngle = grouped.get(item.angle) ?? []
+        sameAngle.push(item)
+        grouped.set(item.angle, sameAngle)
+      }
+      for (const [angle, candidates] of grouped) {
+        if (candidates.length < 2) continue
+        const uniqueIds = [...new Set(candidates.map(item => item.id))]
+        conflicts.push({ angle, reason: 'batch', ids: uniqueIds })
+        for (const candidate of candidates) conflicted.add(candidate)
+      }
+      for (const item of submission.items) {
+        if (conflicted.has(item)) continue
+        const assignedAngle = [...angles.entries()].find(([, slot]) => slot.mediaId === item.id)?.[0]
+        if (assignedAngle !== undefined && assignedAngle !== item.angle && !item.overridden) {
+          conflicts.push({ angle: item.angle, reason: 'assigned', ids: [item.id] })
+          conflicted.add(item)
+        }
+        const occupied = angles.get(item.angle)
+        const isNew = host.collect?.isRecentCollect?.(collectSessionId, item.id) ?? false
+        if (occupied !== undefined && occupied.mediaId !== item.id && !item.overridden && !isNew) {
+          conflicts.push({ angle: item.angle, reason: 'occupied', ids: [item.id], current: occupied.mediaId })
+          conflicted.add(item)
+        }
+      }
+    }
+    const failed: MediaStageBatchFailure[] = []
+    const pendingStagedRemovals = new Set<string>()
+    for (const item of submission.items) {
+      if (conflicted.has(item)) continue
+      let stagedId: string
+      try {
+        const staged = await stageMedia(host, chat, item.id, exec.signal, {
+          ...host.staging,
+          sessionId,
+        })
+        stagedId = staged.stagedId
+      } catch (error: unknown) {
+        const code = error instanceof MediaWorkflowError
+          && (
+            error.code === 'media_not_found'
+            || error.code === 'media_expired'
+            || error.code === 'media_too_large'
+            || error.code === 'media_unsupported'
+            || error.code === 'stage_failed'
+          )
+          ? error.code
+          : 'stage_failed'
+        failed.push({ id: item.id, angle: item.angle, code })
+        continue
+      }
+      const oldSlot = angles.get(item.angle)
+      if (oldSlot !== undefined && oldSlot.stagedId !== stagedId) {
+        pendingStagedRemovals.add(oldSlot.stagedId)
+      }
+      const sourceEntry = [...angles.entries()].find(([angle, slot]) => angle !== item.angle && slot.mediaId === item.id)
+      if (sourceEntry !== undefined) {
+        pendingStagedRemovals.add(sourceEntry[1].stagedId)
+        angles.delete(sourceEntry[0])
+      }
+      angles.set(item.angle, { stagedId, mediaId: item.id })
+    }
+    await removeUnreferencedStaged(host, angles, pendingStagedRemovals)
+    const processedIds = new Set([
+      ...submission.items.map(item => item.id),
+      ...submission.unassigned.map(item => item.id),
+      ...conflicts.flatMap(conflict => [...conflict.ids]),
+    ])
+    const unprocessed = round === undefined || isEmptySubmission
+      ? []
+      : round.ids.filter(id => !processedIds.has(id))
+    if (round !== undefined && !isEmptySubmission) host.collect?.settleCollectRound?.(collectSessionId, round.roundId)
+    const projection = stageProjectionOf(resolveWorkflow(config), angles)
+    return {
+      ok: true,
+      staged: projection.staged,
+      missing: projection.missing,
+      conflicts,
+      unassigned: submission.unassigned,
+      unprocessed,
+      failed,
+    }
+  } catch {
+    return mediaStageBatchFailure()
+  }
+}
+
+/**
+ * 清空一个会话的角度映射、暂存文件与未判定收集轮次。
+ * 单个文件删除失败只记告警，不阻断其余清理。
+ * @param host - 工具宿主面。
+ * @param args - registry 校验后的入参；必须为空对象。
+ * @param exec - 工具执行上下文。
+ * @returns 成功清空的项数，或唯一的 `workflow_invalid` 稳定错误。
+ */
+export async function runMediaReset(
+  host: MediaToolHost,
+  args: Record<string, unknown>,
+  exec: MediaExecutionContext,
+): Promise<MediaResetSuccess | MediaResetError> {
+  try {
+    if (Object.keys(args).length > 0) throw new MediaWorkflowError('workflow_invalid', 'media reset received unexpected input')
+    if (exec.agent === undefined) throw new MediaWorkflowError('workflow_invalid', 'media reset has no agent')
+    const sessionId = brandString<SessionId>(exec.agent.session.id)
+    const angles = sessionAnglesOf(host, sessionId)
+    homeChatOf(host, exec, 'workflow_invalid')
+    for (const slot of angles.values()) {
+      try {
+        await removeStaged(host.staging.dir, slot.stagedId)
+      } catch (error: unknown) {
+        warnStagedRemoval(host, error)
+      }
+    }
+    const cleared = angles.size
+    angles.clear()
+    host.collect?.clearCollect?.(sessionId)
+    return { ok: true, cleared }
+  } catch {
+    return { ok: false, error: { code: 'workflow_invalid', message: messageOf('workflow_invalid') } }
+  }
+}
+
 /**
  * 上传一批已暂存图片。
  * @param host - 工具宿主面。
@@ -781,6 +1410,7 @@ export async function runMediaUpload(
   exec: MediaExecutionContext,
 ): Promise<MediaUploadSuccess | MediaToolError> {
   try {
+    if (exec.agent !== undefined) sessionAnglesOf(host, exec.agent.session.id)
     if (Object.keys(args).some(key => key !== 'stagedIds')) throw new MediaWorkflowError('workflow_invalid', 'media upload received unexpected input')
     const values = args.stagedIds
     if (!Array.isArray(values) || values.length < 1 || values.length > 9) {
@@ -952,6 +1582,22 @@ export function workflowTools(config: ToolsConfig, host?: MediaToolHost): ToolDe
       output: { schema: mediaStageOutput, render },
       isConcurrencySafe: () => true,
       execute: (args, exec) => runMediaStage(host, args, exec),
+    }),
+    defineTool({
+      name: 'im_media_stage_batch',
+      description: 'Stage submitted images into server-owned angle slots and return gaps and conflicts; an empty call is a query.',
+      parameters: mediaStageBatchParameters,
+      output: { schema: mediaStageBatchOutput, render },
+      isConcurrencySafe: () => false,
+      execute: (args, exec) => runMediaStageBatch(host, config, args, exec),
+    }),
+    defineTool({
+      name: 'im_media_reset',
+      description: 'Clear this session staged angle slots and pending collect round.',
+      parameters: emptyParameters,
+      output: { schema: mediaResetOutput, render },
+      isConcurrencySafe: () => false,
+      execute: (args, exec) => runMediaReset(host, args, exec),
     }),
     defineTool({
       name: 'im_media_upload',

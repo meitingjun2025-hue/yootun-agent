@@ -11,7 +11,7 @@ import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import { FsTargetKey, FsVersion } from '@deepseek-ai/dsh-fs'
 import type { ImChatKey, ImMediaFileItem, ImSessionRecord } from '@deepseek-ai/dsh-im'
 import type { TosWorkbenchFace } from '../src/tos-shared.ts'
-import { currentBotIdOf, runWorkflowPrompt, runWorkflowSpec, workflowTools } from '../src/tools.ts'
+import { currentBotIdOf, runWorkflowPrompt, runWorkflowSpec, SessionAngleMaps, workflowTools } from '../src/tools.ts'
 import { runGeneratingNotice, runMediaStage, runMediaUpload, type MediaToolHost } from '../src/tools.ts'
 import { carAdVersion, validConfig } from './support/config.ts'
 
@@ -105,6 +105,7 @@ async function mediaHost(media: { value?: ImMediaFileItem; error?: unknown }, mi
         },
       },
       workbench,
+      angles: new SessionAngleMaps(),
       staging: { dir: await mkdtemp(join(tmpdir(), 'video-tools-')), maxBytes: 10, ttlMs: 1000, logger: { warn: message => console.error('STAGELOG', message) } },
       fs: {
         resolve: async (path, options) => ({ targetKey: FsTargetKey(path), displayPath: `${options?.cwd ?? ''}/${path}` }),
@@ -133,6 +134,7 @@ test('W1-W3 tools expose stage, upload, wait and send contracts', () => {
       fileUrl: target => `file://${target.displayPath}`,
     },
     workspaceDirectory: async () => '/tmp/video-test',
+    angles: new SessionAngleMaps(),
     staging: { dir: '/tmp/video-test', maxBytes: 10, ttlMs: 1000 },
     wait: { minSeconds: 1, maxSeconds: 30 },
     send: { maxBytes: 10, timeoutMs: 1000 },
@@ -142,12 +144,14 @@ test('W1-W3 tools expose stage, upload, wait and send contracts', () => {
     'im_workflow_spec',
     'im_video_prompt',
     'im_media_stage',
+    'im_media_stage_batch',
+    'im_media_reset',
     'im_media_upload',
     'im_generating_notice',
     'im_wait',
     'im_send_video_from_url',
   ])
-  assert.equal(tools[5]?.timeoutMs, 35_000)
+  assert.equal(tools[7]?.timeoutMs, 35_000)
 })
 
 test('im_media_stage uses the home binding and reports an unavailable session as stage_failed', async () => {

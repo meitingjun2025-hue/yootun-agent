@@ -6,6 +6,9 @@
  * `never` 审批策略且落在 permission-presets 初始钉之后（真实 ApprovalService +
  * PermissionPresetService 装配，真机联调修复轮 4）：非托管 agent 与 `ask` 零动作，
  * 跨重启 resume 补钉一次且不重复。
+ * 投递前钩子：会话 ensure 后先询问记录型 `yootunImPresetPolicy` 替身，
+ * 覆盖 collect 的 inject 静默投递与登记、deliver 逐字基线、钩子内投递顺序、
+ * 钩子失败保持 pending 与未命中不调用。
  * 运行：`pnpm --filter @yootun/dsh-im-router test`。
  */
 import assert from 'node:assert/strict'
@@ -15,7 +18,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { ImChatKey, ImMessageKey } from '@deepseek-ai/dsh-im'
+import type { ImChatKey, ImMessage, ImMessageKey, ImOutcome } from '@deepseek-ai/dsh-im'
 import type { Session, SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import Storage from '@deepseek-ai/dsh-storage'
 import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
@@ -51,6 +54,81 @@ async function bootRouter(overrides: Partial<RouterRule> = {}): Promise<Harness>
   return await boot({ rules: [rule(overrides)] })
 }
 
+/** Session facts passed to the intake hook. */
+type IntakeSession = {
+  sessionId: SessionId
+  agentPreset: string
+}
+
+/** Router's structural intake-policy face for recording stand-ins. */
+type IntakePolicy = {
+  intakeModeFor(session: IntakeSession, message: ImMessage): Promise<'collect' | 'deliver'>
+  intakeCollected(sessionId: SessionId, message: ImMessage): Promise<void>
+}
+
+/** One `intakeModeFor` observation. */
+type RecordedIntakeMode = {
+  session: IntakeSession
+  message: ImMessage
+}
+
+/** One successful `intakeCollected` callback. */
+type RecordedIntakeCollection = {
+  sessionId: SessionId
+  message: ImMessage
+}
+
+// 安装策略替身时把服务名放宽为 string：Context 的类型化 provide 重载要求真实
+// 服务类，而这是测试替身，应走非类型化名称重载。
+function installIntakePolicy(ctx: Context, policy: IntakePolicy): void {
+  const name: string = 'yootunImPresetPolicy'
+  ctx.provide(name, policy)
+}
+
+/**
+ * Text-compare an outcome after replacing its own harness's session id, which cannot be identical
+ * across two isolated boots.
+ * @param outcome - the recorded router outcome.
+ * @param sessionId - the session id to normalize.
+ * @returns stable comparison text.
+ */
+function outcomeText(outcome: ImOutcome, sessionId: SessionId): string {
+  if (outcome.kind !== 'handled') return JSON.stringify(outcome)
+  const sessions = outcome.sessions ?? []
+  return JSON.stringify({ ...outcome, sessions: sessions.map(id => id === sessionId ? '<session>' : id) })
+}
+
+/**
+ * Create a recording intake-policy stand-in.
+ * @param verdict - a fixed verdict, or a verdict selected by zero-based call index.
+ * @param beforeDeliver - optional work performed after recording and before returning the verdict.
+ * @returns the recorded modes and collections plus the policy methods.
+ */
+function recordingIntakePolicy(
+  verdict: 'collect' | 'deliver' | ((index: number) => 'collect' | 'deliver'),
+  beforeDeliver?: (session: IntakeSession) => Promise<void>,
+): {
+  modes: RecordedIntakeMode[]
+  collected: RecordedIntakeCollection[]
+  intakeModeFor(session: IntakeSession, message: ImMessage): Promise<'collect' | 'deliver'>
+  intakeCollected(sessionId: SessionId, message: ImMessage): Promise<void>
+} {
+  const modes: RecordedIntakeMode[] = []
+  const collected: RecordedIntakeCollection[] = []
+  return {
+    modes,
+    collected,
+    async intakeModeFor(session, message) {
+      modes.push({ session, message })
+      await beforeDeliver?.(session)
+      return typeof verdict === 'function' ? verdict(modes.length - 1) : verdict
+    },
+    async intakeCollected(sessionId, message) {
+      collected.push({ sessionId, message })
+    },
+  }
+}
+
 test('a matched message is delivered into a per-chat conversation session', async () => {
   const harness = await bootRouter()
   try {
@@ -65,6 +143,192 @@ test('a matched message is delivered into a per-chat conversation session', asyn
     // The model saw the message under its `<im-chat>` header.
     await waitFor(() => harness.model.requests.length > 0)
     assert.match(harness.model.promptText(0), /<im-chat key="fake:bot\|chat-1" source="team" type="group" user="user-1" \/>/u)
+  } finally {
+    await harness.close()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// 投递前钩子：会话 ensure 之后、投递之前询问可选 intake 策略；钩子缺席时
+// 路由保持既有投递行为。
+
+test('a collect verdict silently injects the message and registers it after delivery', async () => {
+  // followup 原文是显式唤醒；inject 收集文本只入队，不产生自己的模型请求。
+  const harness = await bootRouter({ delivery: 'followup' })
+  const hook = recordingIntakePolicy(index => index === 0 ? 'collect' : 'deliver')
+  installIntakePolicy(harness.ctx, hook)
+  try {
+    // 夹具只能发文本；这里用官方渲染器会保留的图片标签文本驱动替身，只验证
+    // router 的 collect 投递契约，不依赖真实图片准入。
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: '[图片 #12.1]', self: true })
+    const collection = await waitFor(() => hook.collected[0])
+    assert.equal(hook.modes.length, 1)
+    assert.equal(hook.collected.length, 1)
+    assert.equal(harness.model.requests.length, 0, 'inject collection did not wake the model')
+    assert.equal(collection.sessionId, hook.modes[0]?.session.sessionId)
+    assert.deepEqual(collection.message, hook.modes[0]?.message)
+
+    await deliver(harness, { eventId: 'evt-2', messageId: 'm-2', chatId: 'chat-1', chatType: 'group', text: '后续文本', self: true })
+    const outcome = await waitFor(() => harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-2'))?.outcome)
+    await waitFor(() => harness.model.requests.length > 0)
+    const record = harness.ctx.im.sessions.get(conversationKey('chat-1'))
+    assert.ok(record !== undefined)
+    assert.equal(harness.model.requests.length, 1)
+    const prompt = harness.model.promptText(0)
+    assert.match(prompt, /<im-chat key="fake:bot\|chat-1" source="team" type="group" user="user-1" \/>/u)
+    assert.ok(prompt.includes('[图片 #12.1]'))
+    assert.ok(prompt.includes('后续文本'))
+    assert.deepEqual(outcome, { kind: 'handled', by: 'yootun-im-router', sessions: [record.sessionId] })
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a deliver verdict keeps the model request and outcome identical to routing without a hook', async () => {
+  let plainPrompt = ''
+  let plainOutcomeText = ''
+  const plain = await bootRouter()
+  try {
+    await deliver(plain, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: ' 你好', self: true })
+    await waitFor(() => plain.model.requests.length > 0)
+    const plainOutcome = await waitFor(() => plain.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))?.outcome)
+    const plainRecord = plain.ctx.im.sessions.get(conversationKey('chat-1'))
+    assert.ok(plainRecord !== undefined)
+    assert.deepEqual(plainOutcome, { kind: 'handled', by: 'yootun-im-router', sessions: [plainRecord.sessionId] })
+    plainOutcomeText = outcomeText(plainOutcome, plainRecord.sessionId)
+    plainPrompt = plain.model.promptText(0)
+  } finally {
+    await plain.close()
+  }
+  const hooked = await bootRouter()
+  const hook = recordingIntakePolicy('deliver')
+  installIntakePolicy(hooked.ctx, hook)
+  try {
+    await deliver(hooked, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: ' 你好', self: true })
+    await waitFor(() => hooked.model.requests.length > 0)
+    const hookedOutcome = await waitFor(() => hooked.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))?.outcome)
+    const hookedRecord = hooked.ctx.im.sessions.get(conversationKey('chat-1'))
+    assert.ok(hookedRecord !== undefined)
+    assert.equal(hook.modes.length, 1)
+    assert.equal(hook.collected.length, 0)
+    assert.equal(hooked.model.promptText(0), plainPrompt)
+    assert.deepEqual(hookedOutcome, { kind: 'handled', by: 'yootun-im-router', sessions: [hookedRecord.sessionId] })
+    assert.equal(outcomeText(hookedOutcome, hookedRecord.sessionId), plainOutcomeText)
+  } finally {
+    await hooked.close()
+  }
+})
+
+test('without an intake policy, routing keeps the pre-hook baseline', async () => {
+  const harness = await bootRouter()
+  try {
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: ' 你好', self: true })
+    await waitFor(() => harness.model.requests.length > 0)
+    const outcome = await waitFor(() => harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))?.outcome)
+    const record = harness.ctx.im.sessions.get(conversationKey('chat-1'))
+    assert.ok(record !== undefined)
+    assert.match(harness.model.promptText(0), /<im-chat key="fake:bot\|chat-1" source="team" type="group" user="user-1" \/>/u)
+    assert.ok(harness.model.promptText(0).includes(' 你好'))
+    assert.deepEqual(outcome, { kind: 'handled', by: 'yootun-im-router', sessions: [record.sessionId] })
+  } finally {
+    await harness.close()
+  }
+})
+
+test('the intake hook sees the ensured session and its configured preset', async () => {
+  const harness = await bootRouter()
+  try {
+    const observations: { seen: NonNullable<ReturnType<Harness['ctx']['im']['sessions']['get']>>; session: IntakeSession }[] = []
+    const hook: IntakePolicy = {
+      async intakeModeFor(session, _message) {
+        const seen = harness.ctx.im.sessions.get(conversationKey('chat-1'))
+        if (seen === undefined) throw new Error('the session was not ensured before the intake hook')
+        observations.push({ seen, session })
+        return 'deliver'
+      },
+      async intakeCollected() {},
+    }
+    installIntakePolicy(harness.ctx, hook)
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: ' 你好', self: true })
+    const observation = await waitFor(() => observations[0])
+    const outcome = await waitFor(() => harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))?.outcome)
+    assert.equal(outcome?.kind, 'handled')
+    assert.equal(observation.seen.sessionId, observation.session.sessionId)
+    assert.equal(observation.session.agentPreset, 'im')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a followup delivered inside the hook becomes its own turn before the routed text', async () => {
+  const harness = await bootRouter()
+  const hook = recordingIntakePolicy('deliver', async session => {
+    await harness.ctx.im.sessions.deliver(session.sessionId, {
+      id: 'hook-followup',
+      mode: 'followup',
+      content: [{ type: 'text', text: 'hook-followup' }],
+    })
+  })
+  installIntakePolicy(harness.ctx, hook)
+  try {
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: '用户文本', self: true })
+    await waitFor(() => harness.model.requests.length >= 2)
+    const record = harness.ctx.im.sessions.get(conversationKey('chat-1'))
+    assert.ok(record !== undefined)
+    const agent = await waitFor(() => harness.ctx.agents.get(record.sessionId))
+    await agent.whenIdle()
+    assert.equal(harness.model.requests.length, 2)
+    const outcome = await waitFor(() => harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))?.outcome)
+    assert.equal(outcome?.kind, 'handled')
+    const followupPrompt = harness.model.promptText(0)
+    assert.ok(followupPrompt.includes('hook-followup'))
+    assert.ok(!followupPrompt.includes('用户文本'))
+    assert.ok(harness.model.promptText(1).includes('用户文本'))
+  } finally {
+    await harness.close()
+  }
+})
+
+test('an intake hook failure is answered and leaves the message pending', async () => {
+  const harness = await bootRouter()
+  const hook: IntakePolicy = {
+    async intakeModeFor() {
+      throw new Error('intake hook failed')
+    },
+    async intakeCollected() {},
+  }
+  installIntakePolicy(harness.ctx, hook)
+  try {
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'direct', text: '你好' })
+    const reply = await waitFor(() => harness.fake.calls('send').find(operation => !operation.error
+      && JSON.stringify(operation.payload ?? {}).includes('消息未能进入会话')))
+    assert.ok(reply !== undefined)
+    assert.ok(JSON.stringify(reply.payload).includes('intake hook failed'))
+    const state = harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))
+    assert.equal(state?.outcome, undefined)
+    assert.ok(harness.ctx.im.sessions.get(conversationKey('chat-1')) !== undefined)
+  } finally {
+    await harness.close()
+  }
+})
+
+test('an unmatched message skips the hook and each matched message invokes it once', async () => {
+  const harness = await bootRouter()
+  const hook = recordingIntakePolicy('deliver')
+  installIntakePolicy(harness.ctx, hook)
+  try {
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: '随便聊聊', self: false })
+    const ignored = await waitFor(() => harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))?.outcome)
+    assert.deepEqual(ignored, { kind: 'ignored', reason: 'yootun-im-router: no rule matched' })
+    assert.equal(hook.modes.length, 0)
+    assert.equal(hook.collected.length, 0)
+
+    await deliver(harness, { eventId: 'evt-2', messageId: 'm-2', chatId: 'chat-1', chatType: 'group', text: '第一条', self: true })
+    await deliver(harness, { eventId: 'evt-3', messageId: 'm-3', chatId: 'chat-1', chatType: 'group', text: '第二条', self: true })
+    await waitFor(() => hook.modes.length === 2)
+    await waitFor(() => harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-3'))?.outcome !== undefined)
+    assert.deepEqual(hook.modes.map(mode => mode.message.key), [brandString<ImMessageKey>('fake:bot|m-2'), brandString<ImMessageKey>('fake:bot|m-3')])
+    assert.equal(hook.collected.length, 0)
   } finally {
     await harness.close()
   }

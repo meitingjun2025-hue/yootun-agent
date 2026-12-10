@@ -1,5 +1,5 @@
 /**
- * 微信多图生视频 bundle 契约：专用 preset 与根级 policy 行、persona 附录派生文本、
+ * 微信多图生视频 bundle 契约：专用 preset 与根级 policy 行、persona 取自 1210 实施单附录 D、
  * 默认参数、resolver manifest 与工具白名单。本测试只读 patch / manifest / 实施单。
  * 运行：`pnpm --filter @yootun/dsh-bundle-yootun test`。
  */
@@ -44,12 +44,16 @@ const preset = insert.find(entry => entry.id === 'preset-yootun-weixin-video') a
 const plugin = insert.find(entry => entry.id === 'yootun-im-weixin-video') as PluginRow | undefined
 
 /**
- * Extract one ```text fence that follows an implementation-single appendix heading.
- * @param heading - exact appendix heading.
- * @returns the fenced content without the closing fence.
+ * 读取实施单中指定标题后的第一个 text 代码块。
+ * @param heading - 附录标题原文。
+ * @param documentPath - 仓库相对实施单路径；默认读取现行 persona 附录所在实施单。
+ * @returns 代码块内容，不含闭合围栏与末尾换行。
  */
-function appendixFence(heading: string): string {
-  const document = readFileSync(join(repositoryDir, 'yootun/docs/1208/features/weixin-video-workflow.md'), 'utf8')
+function appendixFence(
+  heading: string,
+  documentPath = 'yootun/docs/1210/features/weixin-video-smart-collect.md',
+): string {
+  const document = readFileSync(join(repositoryDir, documentPath), 'utf8')
   const headingAt = document.indexOf(heading)
   assert.notEqual(headingAt, -1, `${heading} 必须存在`)
   const opening = document.indexOf('```text', headingAt)
@@ -60,16 +64,9 @@ function appendixFence(heading: string): string {
   return document.slice(contentStart, closing).replace(/^\r?\n/u, '')
 }
 
-/**
- * Derive the quota-wrapper persona from the source appendix.
- * @returns the persona prefix configured by the bundle patch.
- */
+/** 读取运行时 persona 的唯一实施单来源。 */
 function personaPrefix(): string {
-  const source = appendixFence('## 附录 D：persona 全文')
-    .replace('4. yootun_video_task_create：', '4. im_video_task_create：')
-    .replace('尚未调用 yootun_video_task_create', '尚未调用 im_video_task_create')
-    .replace('yootun_video_task_create 换新的', 'im_video_task_create 换新的')
-  return `${source}\n- 不直接调用 mcp__yootun-agent__yootun_video_task_create；创建视频只调用 im_video_task_create。`
+  return appendixFence('## 附录 D：persona 全文')
 }
 
 test('专用 preset 行先于根级 policy 行插入', () => {
@@ -95,6 +92,20 @@ test('根级行只挂 policy 且审批目标指向专用 preset', () => {
   assert.equal('staging' in config, false)
   assert.equal('wait' in config, false)
   assert.equal('send' in config, false)
+})
+
+test('根级 policy 持有收集账本且 tools 角色不重复持有', () => {
+  const config = plugin?.config
+  assert.ok(config !== undefined)
+  assert.deepEqual(config.collect, {
+    windowMs: 2500,
+    maxItems: 9,
+    judgeTimeoutMs: 90000,
+  })
+  const tools = preset?.config?.plugins?.find(entry => entry.id === 'yootun-im-weixin-video-tools')
+  const toolsConfig = tools?.config
+  assert.ok(toolsConfig !== undefined)
+  assert.equal('collect' in toolsConfig, false)
 })
 
 test('preset 行挂 persona 与 tools 且 tools 配置完整', () => {
@@ -131,7 +142,10 @@ test('提示词逐字取自附录 C 且步骤与默认参数符合实施单', ()
   }> | undefined
   const version = versions?.find(entry => entry.id === tools?.config?.defaultVersion)
   assert.ok(version !== undefined)
-  assert.equal(version.promptTemplate?.replace(/\n$/u, ''), appendixFence('## 附录 C：提示词模板原文'))
+  assert.equal(
+    version.promptTemplate?.replace(/\n$/u, ''),
+    appendixFence('## 附录 C：提示词模板原文', 'yootun/docs/1208/features/weixin-video-workflow.md'),
+  )
   assert.deepEqual(version.steps?.map(step => step.key), ['scene', 'front', 'side', 'cabin', 'rear'])
   assert.deepEqual(version.defaults, {
     duration: 15,
@@ -158,6 +172,8 @@ test('preset 策略白名单包含全部工作流宿主工具与既有 MCP 公�
     'im_workflow_spec',
     'im_video_prompt',
     'im_media_stage',
+    'im_media_stage_batch',
+    'im_media_reset',
     'im_media_upload',
     'im_generating_notice',
     'im_wait',

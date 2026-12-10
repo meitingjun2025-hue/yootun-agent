@@ -5,8 +5,11 @@
  */
 import type { ToolRestriction } from '@deepseek-ai/dsh-tools'
 import type { Context } from '@deepseek-ai/cordis'
+import type { ImMessage } from '@deepseek-ai/dsh-im'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { ApprovalConfig } from './config.ts'
 import type { AgentPresetLookup } from './approval.ts'
+import { imageIdsOf, type CollectLedger, type CollectRound } from './collect.ts'
 
 /** dsh-im-bots 可选消费的策略服务契约。 */
 export interface ImPresetPolicy {
@@ -35,6 +38,57 @@ export interface ImPresetPolicy {
    * @returns 命中时为 true。
    */
   autoApprovesTool?(req: { readonly toolName: string; readonly agent: { readonly ctx?: Context } }): boolean
+  /**
+   * 决定一条待投递消息进入静默收集还是照常投递；非视频 preset 不产生副作用。
+   * @param session - 已 ensure 的会话 id 与组合 preset。
+   * @param message - 尚未投递的 IM 消息。
+   * @returns collect 或 deliver。
+   */
+  intakeModeFor?(
+    session: { readonly sessionId: SessionId; readonly agentPreset: string },
+    message: ImMessage,
+  ): Promise<'collect' | 'deliver'>
+  /**
+   * 在图片消息成功写入会话 inbox 后登记媒体 id；实现不得向调用方抛错。
+   * @param sessionId - 托管会话 id。
+   * @param message - 已投递的图片消息。
+   * @returns nothing。
+   */
+  intakeCollected?(sessionId: SessionId, message: ImMessage): Promise<void>
+  /**
+   * 只读读取最早一个待模型批量提交的轮次。
+   * @param sessionId - 托管会话 id。
+   * @returns 队首轮次，或 undefined。
+   */
+  collectRoundOf?(sessionId: SessionId): CollectRound | undefined
+  /**
+   * 消费队首轮次；其他轮次 id 不产生变更。
+   * @param sessionId - 托管会话 id。
+   * @param roundId - 待消费轮次标识。
+   * @returns nothing。
+   */
+  settleCollectRound?(sessionId: SessionId, roundId: string): void
+  /**
+   * 判断媒体 id 是否属于当前或最近一个未完全空闲的收集周期。
+   * @param sessionId - 托管会话 id。
+   * @param mediaId - 图片媒体 id。
+   * @returns 是本轮新图时为 true。
+   */
+  isRecentCollect?(sessionId: SessionId, mediaId: string): boolean
+  /**
+   * 丢弃会话的窗口、轮次与新图记录。
+   * @param sessionId - 托管会话 id。
+   * @returns nothing。
+   */
+  clearCollect?(sessionId: SessionId): void
+}
+
+/** 策略收集面依赖；账本负责窗口、轮次与看门狗。 */
+export interface ImPresetIntake {
+  /** 进程内多图收集账本。 */
+  readonly ledger: CollectLedger
+  /** 可注入告警日志；登记失败时使用。 */
+  readonly logger?: { warn(message: string): void }
 }
 
 /** 专用 preset 的继承工具白名单：工作流与包装宿主工具加内部 MCP 公共名。 */
@@ -42,6 +96,8 @@ export const PRESET_TOOL_ALLOWLIST: readonly string[] = Object.freeze([
   'im_workflow_spec',
   'im_video_prompt',
   'im_media_stage',
+  'im_media_stage_batch',
+  'im_media_reset',
   'im_media_upload',
   'im_generating_notice',
   'im_wait',
@@ -81,10 +137,15 @@ export function mergeRestriction(
  * 创建专用 preset 策略服务。
  * @param approval - 插件配置中的 preset 与审批目标。
  * @param presets - 读取 agent preset 服务的 thunk；自动批准按 Agent 当前组合判定。
+ * @param intake - 可选的多图收集依赖；缺席时不暴露任何收集面成员。
  * @returns 可供 `dsh-im-bots` 与 IM 审批桥接可选读取的策略服务。
  */
-export function yootunImPresetPolicy(approval: ApprovalConfig, presets: () => AgentPresetLookup | undefined): ImPresetPolicy {
-  return {
+export function yootunImPresetPolicy(
+  approval: ApprovalConfig,
+  presets: () => AgentPresetLookup | undefined,
+  intake?: ImPresetIntake,
+): ImPresetPolicy {
+  const policy: Pick<ImPresetPolicy, 'restrictFor' | 'approvalFor' | 'deliveryFor' | 'autoApprovesTool'> = {
     restrictFor: (agentPreset) => {
       if (agentPreset !== approval.preset) return undefined
       return { allow: PRESET_TOOL_ALLOWLIST }
@@ -102,4 +163,41 @@ export function yootunImPresetPolicy(approval: ApprovalConfig, presets: () => Ag
       return presets()?.composedPreset?.(agentCtx) === approval.preset
     },
   }
+  if (intake === undefined) return policy
+  return {
+    ...policy,
+    intakeModeFor: async (session, message) => {
+      if (session.agentPreset !== approval.preset) return 'deliver'
+      const ids = imageIdsOf(message)
+      if (ids.length === 0) await intake.ledger.flush(session.sessionId)
+      return ids.length === 0 ? 'deliver' : 'collect'
+    },
+    intakeCollected: async (sessionId, message) => {
+      try {
+        await registerCollected(intake.ledger, sessionId, message)
+      } catch (error: unknown) {
+        intake.logger?.warn(`yootun-im-weixin-video: collect intake failed: ${error instanceof Error ? error.name : 'UnknownError'}`)
+      }
+    },
+    collectRoundOf: sessionId => intake.ledger.peekRound(sessionId),
+    settleCollectRound: (sessionId, roundId) => intake.ledger.settleRound(sessionId, roundId),
+    isRecentCollect: (sessionId, mediaId) => intake.ledger.isRecent(sessionId, mediaId),
+    clearCollect: sessionId => intake.ledger.clear(sessionId),
+  }
+}
+
+/**
+ * 把已写入 inbox 的图片登记进账本。
+ * @param ledger - 进程内收集账本。
+ * @param sessionId - 托管会话 id。
+ * @param message - 已投递的图片消息。
+ * @returns nothing。
+ */
+async function registerCollected(
+  ledger: CollectLedger,
+  sessionId: SessionId,
+  message: ImMessage,
+): Promise<void> {
+  const ids = imageIdsOf(message)
+  ledger.record(sessionId, message.chat.key, ids, message)
 }

@@ -9,11 +9,20 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
+import { h } from '@deepseek-ai/cordis-plugin-im-core'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import type { ImChatKey, ImMediaFileItem, ImSendResult } from '@deepseek-ai/dsh-im'
-import { LlmAdapter, createUserMessage, type GenerateOptions, type StreamChunk, type ToolCallId } from '@deepseek-ai/dsh-llm'
+import type { ImChatKey, ImDelivery, ImMediaFileItem, ImMessage, ImMessageKey, ImSendResult, ImSessionRecord, ImSourceId } from '@deepseek-ai/dsh-im'
+import {
+  LlmAdapter,
+  createUserMessage,
+  type ContentBlock,
+  type GenerateOptions,
+  type StreamChunk,
+  type ToolCallId,
+  type ToolResultMessage,
+} from '@deepseek-ai/dsh-llm'
 import type { PreToolDecision, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -23,8 +32,8 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import ApprovalService, { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import { apply as applyWeixinVideoPlugin } from '../../src/index.ts'
 import { PRESET_TOOL_ALLOWLIST } from '../../src/policy.ts'
-import type { ToolsConfig } from '../../src/config.ts'
-import { validPolicyConfig } from './config.ts'
+import type { Config, ToolsConfig } from '../../src/config.ts'
+import { validPolicyRoleConfig } from './config.ts'
 
 /** 结构化假件使用的聊天键。 */
 export const chat = brandString<ImChatKey>('weixin:bot-1|chat-1')
@@ -32,6 +41,22 @@ export const chat = brandString<ImChatKey>('weixin:bot-1|chat-1')
 export const presetId = 'yootun-weixin-video'
 /** 反向探测用的普通 preset id。 */
 export const probePresetId = 'probe-standard'
+
+/** 测试传入挂载函数的可选装配参数。 */
+export interface MountGenerationOptions {
+  /** 覆盖根级 policy 角色配置；缺席时使用现有默认 policy 配置。 */
+  readonly policyConfig?: Config
+}
+
+/** 测试读取的一次判定或注入投递记录。 */
+export interface DeliveryRecord {
+  /** 投递幂等键。 */
+  readonly id: string
+  /** 投递到 agent 的方式。 */
+  readonly mode: ImDelivery['mode']
+  /** 投递内容中的首个文本块。 */
+  readonly text: string
+}
 /** 假视频创建工具的 MCP 公共名。 */
 export const createToolName = 'mcp__yootun-agent__yootun_video_task_create'
 /** 假视频查询工具的 MCP 公共名。 */
@@ -92,6 +117,16 @@ export interface McpCall {
   args: unknown
 }
 
+/**
+ * 判断投递内容是否是未格式化的 IM 消息列表。
+ * @param content - IM 投递契约允许的内容联合。
+ * @returns 内容由完整消息组成时为 true。
+ */
+function isStoredMessages(content: ImDelivery['content']): content is readonly ImMessage[] {
+  const first = content[0]
+  return first !== undefined && 'content' in first
+}
+
 /** Structural service fakes shared by generation-flow tests. */
 export class GenerationHost {
   /** Successful stage outputs in completion order. */
@@ -119,6 +154,16 @@ export class GenerationHost {
   readonly stagingDir: string
   /** Programmed status result; defaults to running until the configured poll count. */
   getResult?: (polls: number, args: unknown) => string
+  /** 假 IM 服务按调用顺序记录的每次投递。 */
+  readonly deliveries: DeliveryRecord[] = []
+  /** 按媒体 id 指定的读取结果；未指定时回落到默认媒体项。 */
+  readonly mediaResults = new Map<string, ImMediaFileItem | Error>()
+  /** 按 IM 会话 id 保存的宿主记录。 */
+  readonly sessionRecords = new Map<string, ImSessionRecord>()
+  /** 按 IM 会话 id 保存的主绑定聊天键。 */
+  readonly sessionChats = new Map<string, ImChatKey>()
+  /** 按 IM 会话 id 绑定的投递目标。 */
+  private readonly boundAgents = new Map<string, Agent>()
 
   /**
    * Create the fake host with a private staging root.
@@ -126,6 +171,47 @@ export class GenerationHost {
    */
   constructor(stagingDir: string) {
     this.stagingDir = stagingDir
+  }
+
+  /**
+   * 把生产 agent 绑定为其 IM 会话记录对应的投递目标。
+   * @param agent - 本 harness 内挂载的生产 agent。
+   * @param sessionId - 稳定 IM 会话标识；缺省使用 agent 会话 id。
+   * @returns nothing。
+   */
+  bindAgent(agent: Agent, sessionId = String(agent.session.id)): void {
+    const sessionChat = brandString<ImChatKey>(`weixin:bot-1|chat-${sessionId}`)
+    this.sessionChats.set(sessionId, sessionChat)
+    this.sessionRecords.set(sessionId, {
+      sessionId: brandString<SessionId>(sessionId),
+      key: `conversation:${sessionChat}`,
+      owner: 'test',
+      composition: { agentPreset: presetId, provider: 'mock', model: 'mock', cwd: '/workspace' },
+      bindings: [{ chat: sessionChat, writable: true, home: true }],
+      generation: 1,
+      createdAt: 1,
+      lastActiveAt: 1,
+    })
+    this.boundAgents.set(sessionId, agent)
+  }
+
+  /**
+   * 删除一个会话记录，但保留投递目标与暂存状态。
+   * @param sessionId - 稳定 IM 会话标识。
+   * @returns 该记录此前是否存在。
+   */
+  removeSessionRecord(sessionId: string): boolean {
+    return this.sessionRecords.delete(sessionId)
+  }
+
+  /**
+   * Configure one media id's admission result or read failure.
+   * @param id - media id in the `seq.index` form.
+   * @param result - returned media item, or the error to reject with.
+   * @returns nothing.
+   */
+  programMedia(id: string, result: ImMediaFileItem | Error): void {
+    this.mediaResults.set(id, result)
   }
 
   /**
@@ -140,18 +226,27 @@ export class GenerationHost {
         return { status: 'confirmed' }
       },
       sessions: {
-        of: () => ({
-          sessionId: brandString<SessionId>('session-1'),
-          key: 'conversation:weixin:bot-1|chat-1',
-          owner: 'test',
-          composition: { agentPreset: presetId, provider: 'mock', model: 'mock', cwd: '/workspace' },
-          bindings: [{ chat, writable: true, home: true }],
-          generation: 1,
-          createdAt: 1,
-          lastActiveAt: 1,
-        }),
+        of: (sessionId: string) => host.sessionRecords.get(sessionId),
+        deliver: async (sessionId: unknown, delivery: ImDelivery): Promise<void> => {
+          const target = host.boundAgents.get(String(sessionId))
+          assert.ok(target !== undefined, 'delivery arrived before bindAgent')
+          const first = delivery.content[0]
+          const text = first !== undefined && !('content' in first) && first.type === 'text' ? first.text : ''
+          host.deliveries.push({ id: delivery.id, mode: delivery.mode, text })
+          assert.ok(!isStoredMessages(delivery.content))
+          const message = createUserMessage({ content: delivery.content, source: { kind: 'user' } })
+          if (delivery.mode === 'followup') target.followup(message)
+          else if (delivery.mode === 'inject') target.inject(message)
+          else assert.fail(`unsupported delivery mode: ${delivery.mode}`)
+        },
       },
-      media: { readFile: async () => host.media },
+      media: {
+        readFile: async (_chat: unknown, id: string): Promise<ImMediaFileItem> => {
+          const programmed = host.mediaResults.get(id)
+          if (programmed instanceof Error) throw programmed
+          return programmed ?? host.media
+        },
+      },
     }
   }
 
@@ -397,6 +492,8 @@ export interface GenerationHarness {
   adapter: ScriptedAdapter
   /** Workflow tool names after setup, excluding pre-staging. */
   workflowOrder: string[]
+  /** 在同一 harness 内再挂一个专用 preset agent 并绑定其 IM 记录；探测 harness 省略。 */
+  openAgent?(sessionId: string): Promise<Agent>
   /** Dispose context, registered presets and network/workspace fixtures. */
   cleanup: () => Promise<void>
 }
@@ -409,14 +506,19 @@ export interface GenerationHarness {
  * @param id - stable agent/session identity.
  * @returns the mounted harness.
  */
-export async function mountGenerationHarness(config: ToolsConfig, host: GenerationHost, id = 'generation'): Promise<GenerationHarness> {
+export async function mountGenerationHarness(
+  config: ToolsConfig,
+  host: GenerationHost,
+  id = 'generation',
+  options: MountGenerationOptions = {},
+): Promise<GenerationHarness> {
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
   await ctx.plugin(ApprovalService)
   ctx.provide('im', host.imService())
   ctx.provide('yootunWorkbench', host.workbenchService())
   const restoreFetch = installFetchDouble(host)
-  applyWeixinVideoPlugin(ctx, { role: 'policy', approval: validPolicyConfig() })
+  applyWeixinVideoPlugin(ctx, options.policyConfig ?? validPolicyRoleConfig())
   const mcpTools = [
     defineTool({
       name: createToolName,
@@ -442,10 +544,17 @@ export async function mountGenerationHarness(config: ToolsConfig, host: Generati
   for (const tool of mcpTools) ctx.tools.register(tool)
   const adapter = new ScriptedAdapter([])
   ctx.llm.registerAdapter(['mock'], adapter)
-  const workspace = await mkdtemp(join(tmpdir(), 'workflow-workspace-'))
   const disposePresets = await mountPresets(ctx, config)
   await ctx.plugin(AgentLoop, { agents: [] })
-  const agent = await openAgent(ctx, presetId, id, workspace)
+  const workspaces: string[] = []
+  const openSessionAgent = async (sessionId: string): Promise<Agent> => {
+    const workspace = await mkdtemp(join(tmpdir(), 'workflow-workspace-'))
+    workspaces.push(workspace)
+    const agent = await openAgent(ctx, presetId, sessionId, workspace)
+    host.bindAgent(agent, sessionId)
+    return agent
+  }
+  const agent = await openSessionAgent(id)
   setApprovalPolicy(agent.session, 'ask')
   ctx.on('tools/pre-execute', async (exec, next) => {
     if (exec.name === createToolName) return { kind: 'ask', reason: 'video generation requires approval' } satisfies PreToolDecision
@@ -457,11 +566,12 @@ export async function mountGenerationHarness(config: ToolsConfig, host: Generati
     agent,
     adapter,
     workflowOrder,
+    openAgent: openSessionAgent,
     cleanup: async () => {
       await ctx.fiber.dispose()
       await disposePresets()
       restoreFetch()
-      await rm(workspace, { recursive: true, force: true })
+      await Promise.all(workspaces.map(workspace => rm(workspace, { recursive: true, force: true })))
     },
   }
 }
@@ -473,14 +583,19 @@ export async function mountGenerationHarness(config: ToolsConfig, host: Generati
  * @param id - stable agent/session identity.
  * @returns harness whose model requests expose root-only tools.
  */
-export async function mountProbeHarness(config: ToolsConfig, host: GenerationHost, id = 'probe-standard-agent'): Promise<GenerationHarness> {
+export async function mountProbeHarness(
+  config: ToolsConfig,
+  host: GenerationHost,
+  id = 'probe-standard-agent',
+  options: MountGenerationOptions = {},
+): Promise<GenerationHarness> {
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
   await ctx.plugin(ApprovalService)
   ctx.provide('im', host.imService())
   ctx.provide('yootunWorkbench', host.workbenchService())
   const restoreFetch = installFetchDouble(host)
-  applyWeixinVideoPlugin(ctx, { role: 'policy', approval: validPolicyConfig() })
+  applyWeixinVideoPlugin(ctx, options.policyConfig ?? validPolicyRoleConfig())
   for (const toolName of [createToolName, getToolName]) {
     ctx.tools.register(defineTool({
       name: toolName,
@@ -499,6 +614,7 @@ export async function mountProbeHarness(config: ToolsConfig, host: GenerationHos
   const disposePresets = await mountPresets(ctx, config)
   await ctx.plugin(AgentLoop, { agents: [] })
   const agent = await openAgent(ctx, probePresetId, id, workspace)
+  host.bindAgent(agent)
   return { ctx, agent, adapter, workflowOrder: [], cleanup: async () => {
     await ctx.fiber.dispose()
     await disposePresets()
@@ -514,8 +630,19 @@ export async function mountProbeHarness(config: ToolsConfig, host: GenerationHos
  * @returns nothing.
  */
 export async function runUserTurn(harness: GenerationHarness, text: string): Promise<void> {
-  const idle = waitForIdle(harness.ctx, harness.agent)
-  harness.agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
+  return runAgentTurn(harness, harness.agent, text)
+}
+
+/**
+ * 向指定 agent 发送一轮用户文本，并等待它到达 idle。
+ * @param harness - 已挂载的 generation 夹具。
+ * @param agent - 接收用户文本的生产 agent。
+ * @param text - 用户文本。
+ * @returns nothing。
+ */
+export async function runAgentTurn(harness: GenerationHarness, agent: Agent, text: string): Promise<void> {
+  const idle = waitForIdle(harness.ctx, agent)
+  agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
   await idle
 }
 
@@ -541,4 +668,111 @@ export async function createGenerationFixture(config: ToolsConfig, id = 'generat
       await rm(root, { recursive: true, force: true })
     },
   }
+}
+
+/**
+ * 创建一条真实图片元素消息；其媒体 id 固定为 `seq.1`。
+ * @param seq - 会话内消息序号，同时决定假媒体来源地址。
+ * @returns 策略收集钩子接受的图片消息。
+ */
+export function imageMessage(seq: number): ImMessage {
+  return imageMessageFor(chat, seq)
+}
+
+/**
+ * 创建指定会话主绑定聊天的一条真实图片元素消息；其媒体 id 固定为 `seq.1`。
+ * @param sessionChat - 该会话主绑定聊天键。
+ * @param seq - 会话内消息序号，同时决定假媒体来源地址。
+ * @returns 策略收集钩子接受的图片消息。
+ */
+export function imageMessageFor(sessionChat: ImChatKey, seq: number): ImMessage {
+  const suffix = String(sessionChat).split('|')[1] ?? 'chat'
+  return {
+    key: brandString<ImMessageKey>(`bot|${suffix}-message-${seq}`),
+    seq,
+    chat: {
+      key: sessionChat,
+      bot: 'bot-1',
+      ref: { id: suffix, type: 'direct' },
+      source: brandString<ImSourceId>('weixin'),
+    },
+    sender: { id: 'user', name: 'user', self: false },
+    content: h('message', h('img', { src: `https://media.example.test/${seq}.jpg` })),
+    text: `[图片 #${seq}.1]`,
+    mentions: { self: false, all: false, users: [] },
+    addressed: true,
+    time: seq,
+    via: 'platform',
+  }
+}
+
+/**
+ * 用真实策略钩子裁决一张图片，把官方渲染文本注入模型 inbox，再登记进账本。
+ * @param harness - 已挂载的 generation 夹具。
+ * @param message - 模拟 router 已写入的图片消息。
+ * @param agent - 接收渲染文本与登记该图片的 agent。
+ * @returns nothing。
+ */
+export async function collectImage(harness: GenerationHarness, message: ImMessage, agent: Agent = harness.agent): Promise<void> {
+  const policy = harness.ctx.get('yootunImPresetPolicy')
+  assert.ok(policy?.intakeModeFor !== undefined)
+  assert.ok(policy.intakeCollected !== undefined)
+  const mode = await policy.intakeModeFor({
+    sessionId: agent.session.id,
+    agentPreset: presetId,
+  }, message)
+  assert.equal(mode, 'collect')
+  agent.inject(createUserMessage({
+    content: [{
+      type: 'text',
+      text: `<im-message seq="${message.seq}" from="user" time="00:00">[图片 #${message.seq}.1]</im-message>`,
+    }],
+    source: { kind: 'user' },
+  }))
+  await policy.intakeCollected(agent.session.id, message)
+}
+
+/**
+ * 逐张收集图片；在最后一张登记前先登记判定 turn 的 idle 等待，并等其结束。
+ * @param harness - 已挂载的 generation 夹具。
+ * @param messages - 按到达顺序排列的图片消息。
+ * @param agent - 接收本轮图片与判定 followup 的 agent。
+ * @returns nothing。
+ */
+export async function collectImagesAndAwaitJudgement(
+  harness: GenerationHarness,
+  messages: readonly ImMessage[],
+  agent: Agent = harness.agent,
+): Promise<void> {
+  assert.ok(messages.length > 0)
+  for (const message of messages.slice(0, -1)) await collectImage(harness, message, agent)
+  const judged = waitForIdle(harness.ctx, agent)
+  const finalMessage = messages.at(-1)
+  assert.ok(finalMessage !== undefined)
+  await collectImage(harness, finalMessage, agent)
+  await judged
+}
+
+/**
+ * 从一次模型请求中解析指定工具最近一次可见结果。
+ * @param request - 已组装的模型请求。
+ * @param toolName - 通过 assistant 工具调用关联出的公共工具名。
+ * @returns 工具渲染出的 JSON 值。
+ */
+export function latestToolResultOf(request: GenerateOptions, toolName: string): unknown {
+  const callNames = new Map<ToolCallId, string>()
+  for (const message of request.messages) {
+    if (message.role !== 'assistant') continue
+    for (const block of message.content) {
+      if (block.type === 'tool-call') callNames.set(block.id, block.name)
+    }
+  }
+  const results = request.messages.filter((message): message is ToolResultMessage => {
+    return message.role === 'tool' && callNames.get(message.toolCallId) === toolName
+  })
+  const result = results.at(-1)
+  assert.ok(result !== undefined, `model request has no ${toolName} result`)
+  const text = result.content.find((block): block is Extract<ContentBlock, { type: 'text' }> => block.type === 'text')
+  assert.ok(text !== undefined, 'tool result has no text block')
+  return JSON.parse(text.text)
 }

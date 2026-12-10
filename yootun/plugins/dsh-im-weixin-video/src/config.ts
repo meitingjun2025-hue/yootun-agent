@@ -82,12 +82,24 @@ export interface ApprovalConfig {
   toolName: string
 }
 
+/** 静默收集与判定看门狗设置；根级 policy 角色消费。 */
+export interface CollectConfig {
+  /** 最后一张图之后的静默窗口。 */
+  windowMs: number
+  /** 单轮图片数量上限。 */
+  maxItems: number
+  /** 判定 turn 等待批量提交的看门狗时长。 */
+  judgeTimeoutMs: number
+}
+
 /** 根级 policy 角色配置。 */
 export interface PolicyConfig {
   /** 插件加载角色判别值。 */
   role: 'policy'
   /** 专用 preset 与审批目标设置。 */
   approval: ApprovalConfig
+  /** 多图静默收集设置。 */
+  collect: CollectConfig
 }
 
 /** 专用 preset 内 tools 角色配置。 */
@@ -119,6 +131,11 @@ const policySchema = z.object({
     preset: z.string().min(1).default('yootun-weixin-video'),
     toolName: z.string().min(1).default('mcp__yootun-agent__yootun_video_task_create'),
   }).required(),
+  collect: z.object({
+    windowMs: z.number().step(1).min(500).max(10_000).default(2_500),
+    maxItems: z.number().step(1).min(5).max(9).default(9),
+    judgeTimeoutMs: z.number().step(1).min(10_000).max(600_000).default(90_000),
+  }).default({ windowMs: 2_500, maxItems: 9, judgeTimeoutMs: 90_000 }),
 }).description('微信多图生视频策略设置')
 
 const toolsSchema = z.object({
@@ -177,6 +194,7 @@ export function assertConfig(config: Config): void {
       if (config.approval.preset.trim() === '' || config.approval.toolName.trim() === '') {
         throw new Error('yootun-im-weixin-video: approval.preset and approval.toolName must not be blank')
       }
+      assertCollectConfig(config.collect)
       return
     }
     case 'tools': {
@@ -184,6 +202,33 @@ export function assertConfig(config: Config): void {
       return
     }
     default: assertNever(config)
+  }
+}
+
+/**
+ * 校验 schema 之后仍需保证的收集范围，使部署可变量保持显式契约。
+ * @param collect - policy 配置中的收集设置。
+ * @returns nothing。
+ * @throws 当窗口、单轮上限或看门狗时长超出部署契约时。
+ */
+function assertCollectConfig(collect: CollectConfig): void {
+  assertRange('collect.windowMs', collect.windowMs, 500, 10_000)
+  assertRange('collect.maxItems', collect.maxItems, 5, 9)
+  assertRange('collect.judgeTimeoutMs', collect.judgeTimeoutMs, 10_000, 600_000)
+}
+
+/**
+ * 校验一个整数部署值处于闭区间内。
+ * @param path - 字段路径。
+ * @param value - 实际配置值。
+ * @param min - 最小值。
+ * @param max - 最大值。
+ * @returns nothing。
+ * @throws 当值不是安全整数或超出闭区间时。
+ */
+function assertRange(path: string, value: number, min: number, max: number): void {
+  if (!Number.isSafeInteger(value) || value < min || value > max) {
+    throw new Error(`yootun-im-weixin-video: ${path} ${JSON.stringify(value)} must be between ${min} and ${max}`)
   }
 }
 
