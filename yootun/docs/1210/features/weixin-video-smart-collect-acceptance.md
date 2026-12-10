@@ -1,6 +1,6 @@
 # weixin-视频智能收图 验收文档
 
-状态：待验收（2026-12-10 建单；开发未开始）｜ 创建：2026-12-10 ｜ 依据：[weixin-video-smart-collect.md](weixin-video-smart-collect.md)（实施单）｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) 第四节
+状态：开发侧自动验收通过，集成验收进行中（2026-12-10）｜ 创建：2026-12-10 ｜ 依据：[weixin-video-smart-collect.md](weixin-video-smart-collect.md)（实施单）｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) 第四节
 
 ## 1. 验收范围与判定
 
@@ -58,20 +58,41 @@
 
 | # | 状态 | 命令 | 预期 |
 |---|---|---|---|
-| A1 | [ ] | `pnpm --filter @yootun/dsh-im-weixin-video test` | 全过；含实施单 §6.2 的 C1–C15、B1–B19、M1–M3、P1–P10 与既有用例 |
-| A2 | [ ] | `pnpm --filter @yootun/dsh-im-weixin-video build` | tsc、tsdown、`verify-plugin-runtime-bundle` 通过 |
-| A3 | [ ] | `pnpm --filter @yootun/dsh-im-router test` | 全过；含 R1–R7 与既有用例 |
-| A4 | [ ] | `pnpm --filter @yootun/dsh-im-router build` | 通过 |
-| A5 | [ ] | `pnpm --filter @yootun/dsh-im-bots test` | 通过；策略消费方回归 |
-| A6 | [ ] | `pnpm --filter @yootun/dsh-bundle-yootun test` 后 `build` | 通过；白名单精确列表、附录 D 与 patch 逐字一致、`collect` 配置 |
-| A7 | [ ] | `node yootun/scripts/typecheck-tests.mjs --package dsh-im-weixin-video` 与 `--package dsh-im-router` 各一次；W4 起另跑一次不带 `--package` 的全量 | 类型错误 0 条；`as never` 与两段式断言不超过基线 |
-| A8 | [ ] | `pnpm exec oxlint yootun/plugins/dsh-im-weixin-video yootun/plugins/dsh-im-router yootun/packages/dsh-bundle-yootun`；另跑 `pnpm run verify-export-jsdoc`、`verify-empty-catch`、`verify-no-unknown-casts`、`verify-plugin-entry-exports` | 均退出码 0 |
-| A9 | [ ] | `pnpm run build:artifacts` 后 `pnpm run build:check` | 通过 |
-| A10 | [ ] | `pnpm run test:docs` | 通过 |
-| A11 | [ ] | 负向对照（一次性，W4 验收时执行并记录）：临时改动附录 D 的一个字符后 bundle 测试失败；临时移除 router 的钩子调用后 R1、R4、R5 失败；恢复后全部通过 | 两处改动都被测试发现，证明用例能拦住回归 |
-| A12 | [ ] | 隔离 DSH_HOME 真实 profile 启动 | 日志无 `did not activate`、`failed to import`；预设列表中 `yootun-weixin-video` 不 broken |
-| A13 | [ ] | 工具可见性用例（A1 内） | 标准预设的模型请求不含 `im_media_stage_batch`、`im_media_reset`；专用预设的请求含这两个工具 |
-| A14 | [ ] | `git status` 与文件清单 | 工作区只含本单的改动；仓库内没有本地 e2e 的驱动脚本与截图 |
+| A1 | [x] | `pnpm --filter @yootun/dsh-im-weixin-video test` | 全过；含实施单 §6.2 的 C1–C15、B1–B19、M1–M3、P1–P10 与既有用例 |
+| A2 | [x] | `pnpm --filter @yootun/dsh-im-weixin-video build` | tsc、tsdown、`verify-plugin-runtime-bundle` 通过 |
+| A3 | [x] | `pnpm --filter @yootun/dsh-im-router test` | 全过；含 R1–R7 与既有用例 |
+| A4 | [x] | `pnpm --filter @yootun/dsh-im-router build` | 通过 |
+| A5 | [x] | `pnpm --filter @yootun/dsh-im-bots test` | 通过；策略消费方回归 |
+| A6 | [x] | `pnpm --filter @yootun/dsh-bundle-yootun test` 后 `build` | 通过；白名单精确列表、附录 D 与 patch 逐字一致、`collect` 配置 |
+| A7 | [x] | `node yootun/scripts/typecheck-tests.mjs --package dsh-im-weixin-video` 与 `--package dsh-im-router` 各一次；W4 起另跑一次不带 `--package` 的全量 | 类型错误 0 条；`as never` 与两段式断言不超过基线 |
+| A8 | [x] | `pnpm exec oxlint yootun/plugins/dsh-im-weixin-video yootun/plugins/dsh-im-router yootun/packages/dsh-bundle-yootun`；另跑 `pnpm run verify-export-jsdoc`、`verify-empty-catch`、`verify-no-unknown-casts`、`verify-plugin-entry-exports` | 均退出码 0 |
+| A9 | [x] | `pnpm run build:artifacts` 后 `pnpm run build:check` | 通过 |
+| A10 | [x] | `pnpm run test:docs` | 通过 |
+| A11 | [x] | 负向对照（一次性，W4 验收时执行并记录）：临时改动附录 D 的一个字符后 bundle 测试失败；临时移除 router 的钩子调用后 R1、R4、R5 失败；恢复后全部通过 | 两处改动都被测试发现，证明用例能拦住回归 |
+| A12 | [x] | 隔离 DSH_HOME 真实 profile 启动 | 日志无 `did not activate`、`failed to import`；预设列表中 `yootun-weixin-video` 不 broken |
+| A13 | [x] | 工具可见性用例（A1 内） | 标准预设的模型请求不含 `im_media_stage_batch`、`im_media_reset`；专用预设的请求含这两个工具 |
+| A14 | [x] | `git status` 与文件清单 | 工作区只含本单的改动；仓库内没有本地 e2e 的驱动脚本与截图 |
+
+### 3.1 执行记录（2026-12-10）
+
+统筹者在特性分支 `feat/weixin-video-smart-collect` 上独立复跑，不采信实施智能体的自报结果。
+
+| 项 | 结果 | 关键输出 |
+|---|---|---|
+| A1 | 通过 | 142 / 142 |
+| A2 | 通过 | tsc、tsdown、`verify-plugin-runtime-bundle` 通过 |
+| A3 | 通过 | 36 / 36 |
+| A4 | 通过 | — |
+| A5 | 通过，附遗留 | 81 个用例当次 80 过 1 败，失败是既有用例清理临时目录时的 `ENOTEMPTY`；正常负载复测 12 次通过 11 次，失败 1 次为同一竞争；本分支未改动 `dsh-im-bots`，记入 §11 |
+| A6 | 通过 | 33 / 33，build 通过 |
+| A7 | 通过 | 260 个测试与辅助文件，类型错误 0 条，压制类型的写法合规 |
+| A8 | 通过 | oxlint 与四个源码静态检查器退出码均为 0 |
+| A9 | 通过 | `build:artifacts`、`build:check` 退出码均为 0 |
+| A10 | 通过 | — |
+| A11 | 通过 | 附录 D 增 1 个字符后 bundle 用例「preset 行挂 persona 与 tools 且 tools 配置完整」失败；移除 router 的钩子调用后 R1、R2、R4、R5、R6、R7 失败；两处恢复后文件逐字节一致，全部通过 |
+| A12 | 通过 | 隔离实例日志无 `did not activate`、`failed to import` 与预设告警；两个机器人 online；专用预设会话首条文字即回复发送指引 |
+| A13 | 通过 | 标准预设的模型请求不含任何 `im_` 工具；专用预设的请求含白名单全部工具 |
+| A14 | 通过 | 工作区只含本单的 6 个文件；e2e 驱动脚本、桩服务、素材与证据都在仓库外 `~/yootun-local-weixin-e2e/` |
 
 ## 4. 集成验收（本地真实实例 e2e）
 

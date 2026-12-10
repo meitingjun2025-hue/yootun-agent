@@ -1,6 +1,6 @@
 # weixin-视频智能收图 实施单
 
-状态：草案（2026-12-10，待开发）｜ 创建：2026-12-10 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) 第四节 ｜ 验收文档：[weixin-video-smart-collect-acceptance.md](weixin-video-smart-collect-acceptance.md) ｜ yootun-agent 分支：`feat/weixin-video-smart-collect`（基于 `main`）
+状态：开发中（W1–W4 验收通过并本地提交，W5 进行中；2026-12-10）｜ 创建：2026-12-10 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) 第四节 ｜ 验收文档：[weixin-video-smart-collect-acceptance.md](weixin-video-smart-collect-acceptance.md) ｜ yootun-agent 分支：`feat/weixin-video-smart-collect`（基于 `main`）
 
 本单把微信视频工作流的「5 轮逐步收图」改为「任意数量、任意顺序一次发图，模型自动归类」：图片消息经 router 投递前钩子裁决后以 `inject` 静默写入会话 inbox，2.5 s 静默窗口把连续多张图合并成一次判定 turn；模型对照角度定义逐张归类，`im_media_stage_batch` 在服务端维护角度与暂存项的映射并返回缺口、候选冲突、读取失败与未处理项。缺角度报精确缺口，同角度多张请用户选择，判错可按用户指令覆盖。**确认后单轮流程（上传 → 创建 → 生成中提示 → 轮询 → 发文件）零改动**。
 
@@ -715,7 +715,7 @@ P 组使用脚本化模型：验证钩子、账本、工具与 agent loop 的协
 | W1 收集账本与策略收集面 | 2026-12-10 | `feat/weixin-video-smart-collect` | 验收通过（一轮修复），本地提交，未推送 |
 | W2 router 投递前钩子 | 2026-12-10 | `feat/weixin-video-smart-collect` | 验收通过（一轮修复），本地提交，未推送 |
 | W3 批量暂存与重置工具 | 2026-12-10 | `feat/weixin-video-smart-collect` | 验收通过（一轮修复），本地提交，未推送 |
-| W4 persona 与集成 | 待回填 | `feat/weixin-video-smart-collect` | 验收后本地提交，不推送 |
+| W4 persona 与集成 | 2026-12-10 | `feat/weixin-video-smart-collect` | 验收通过（两轮修复），本地提交，未推送 |
 | W5 本地真实实例 e2e | 待回填 | `feat/weixin-video-smart-collect` | 验收后本地提交，不推送 |
 | tools 合入 `yootun` | — | — | 无增量 |
 | docker-helm 部署测试环境 | — | — | 无增量 |
@@ -729,7 +729,7 @@ P 组使用脚本化模型：验证钩子、账本、工具与 agent loop 的协
 | W1 | 2026-12-10 | 通过：包测试 105 / 105（账本 16 个用例、配置 4 个、策略收集面 5 个与既有用例）、build、类型门禁、oxlint | 判定投递回调带「是否重试」标记，幂等键由装配层生成；账本不读取当前时间，定时器接口只有 `setTimer` 与 `clearTimer` | ① 图片判定原按渲染文本做正则解析，引用回复图片或文本写出标签字样会被误判为图片消息，改为遍历消息内容树取图片元素，实施单 §4.3 同步更正；② `apply()` 曾对 policy 输入重跑 schema 且只对一个角色生效，恢复为只接收已解析配置，测试辅助补完整的 policy 配置；③ 看门狗放弃队首轮次后重试计数没有归零，下一个轮次没有重触发就被放弃，改为队首变化后归零并补用例 |
 | W2 | 2026-12-10 | 通过：router 测试 36 / 36（钩子契约 7 个与既有 29 个）、build、类型门禁、oxlint、文档门禁；README 中英同步 | 无源码行为偏差；R1 用图片标签文本驱动记录型钩子替身，R2 比较两次隔离装配的结果前先规整化会话 id | ① 测试辅助函数在联合类型上直接读取 `sessions`，类型门禁报 2 条错误，按判别字段收窄；② 既有中文文件头注释被改写成英文、注释里带工单编号，已恢复并去除编号；③ R5 曾用 `inject` 代替真实时序，改为 `followup` 并断言判定 turn 先于文本 turn；④ 策略读取函数返回可选成员类型导致可选调用，改为返回成员必选的类型 |
 | W3 | 2026-12-10 | 通过：包测试 132 / 132（批量暂存与重置 27 个用例与既有用例）、build、类型门禁、oxlint、四个源码静态检查器 | 工具入参的根对象是工具框架的隐式开放设计，额外字段由运行校验拒绝；输出 schema 的 `additionalProperties` 只接受布尔值，`staged` 的值类型由实现保证；`im_media_reset` 的输出含 `workflow_invalid` 错误分支；`removeStaged` 不注入日志，删除失败由工具层记告警。附录 A、附录 B 与 §2.3、§4.4 已同步修订 | 同一批里先替换某角度、后把该角度的原图迁到别的角度时，迁移后的映射指向已删除的暂存文件且没有告警，改为整批映射更新后只删除已不被引用的暂存项，并补两种顺序结果一致的用例；`im_media_reset` 的描述用了弯引号，已改为直引号；`removeStaged` 的尝试次数不是正整数时静默返回，改为入口校验并抛出编程错误 |
-| W4 | 待回填 | | | |
+| W4 | 2026-12-10 | 通过：包测试 142 / 142（P 组 10 个与既有用例）、router 36 / 36、bundle 契约测试 33 / 33、测试类型检查（含全量）、oxlint、四个源码静态检查器、构建、`build:artifacts` 后 `build:check`、文档门禁；P 组在 3 路并发下连跑 30 次全过；负向对照确认 persona 与钩子调用被用例拦住；隔离实例真实 profile 启动无激活失败，专用预设会话首轮即回复发送指引 | P 组经公开策略钩子直接驱动收集，router 侧由 R 组覆盖；P 组使用配置下限 500 ms 的真实静默窗口并等待 agent 空闲，手动时钟只在 C 组使用；运行时 persona 取自本文附录 D，1208 实施单附录 D 保留为历史记录 | ① P1 用「回复不含 staged_ 字样」排除暂存 id，而暂存 id 不含该字样，断言恒真，改为逐一排除批量工具返回的每个真实暂存 id；② P10 给标准预设夹具挂上工作流宿主并做空提交，超出标准预设的能力，改为只断言裁决为照常投递、账本无轮次与新图记录、无投递与工具调用；③ P2、P6、P8 的弱断言改为精确值 |
 | W5 | 待回填 | | | |
 
 ## 9. 验收
