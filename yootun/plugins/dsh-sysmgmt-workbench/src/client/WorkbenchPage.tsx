@@ -101,6 +101,15 @@ async function reload(dispatch: (action: Parameters<typeof workbenchReducer>[1])
   await Promise.allSettled([employees, roles, bots])
 }
 
+/** 只重拉机器人绑定列表：页面内刷新不触碰员工 / 角色，避免外层 DataState 卸载当前页签。 */
+function reloadBots(dispatch: (action: Parameters<typeof workbenchReducer>[1]) => void): void {
+  dispatch({ type: 'bots.load' })
+  void fetchBotBindings().then(
+    data => { dispatch({ type: 'bots.loaded', rows: data.items }) },
+    error => { dispatch({ type: 'bots.failed', failure: failureOf(error) }) },
+  )
+}
+
 /**
  * 并行拉媒体列表与摘要；列表失败保留旧 rows，摘要失败只置统计警示。
  * @param dispatch - page reducer dispatch.
@@ -147,6 +156,7 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
   const [ui, dispatch] = useReducer(workbenchReducer, undefined, initialWorkbenchUi)
   const tabs = tabItems(key => t(key))
   const reloadPage = useCallback(() => { void reload(dispatch) }, [dispatch])
+  const refreshBots = useCallback(() => { reloadBots(dispatch) }, [dispatch])
   const reloadAfterQuota = useCallback(() => {
     void reload(dispatch)
     // 回调闭包仍持有保存前的媒体状态；首次打开由页签 effect 拉取，避免提前把 idle 变成旧 ready。
@@ -242,7 +252,7 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
               ? <EmployeesPage t={t} ui={ui} dispatch={dispatch} />
               : ui.tab === 'roles'
                 ? <RolesPage t={t} ui={ui} dispatch={dispatch} onReload={reloadPage} />
-                  : <BotBindingsPage t={t} ui={ui} dispatch={dispatch} onReload={reloadPage} onQuotaSaved={reloadAfterQuota} />}
+                  : <BotBindingsPage t={t} ui={ui} dispatch={dispatch} onRefresh={refreshBots} onQuotaSaved={reloadAfterQuota} />}
           </div>
           </DataState>
         )}

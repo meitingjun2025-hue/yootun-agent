@@ -34,7 +34,7 @@ function cardScope() {
 }
 
 /** 用真实 reducer 装载传入的机器人绑定状态序列。 */
-function BotBindingsHarness(props: { actions: WorkbenchUiAction[]; onQuotaSaved?: () => void }): ReactNode {
+function BotBindingsHarness(props: { actions: WorkbenchUiAction[]; onRefresh?: () => void; onQuotaSaved?: () => void }): ReactNode {
   const [ui, dispatch] = useReducer(workbenchReducer, undefined, initialWorkbenchUi)
   useEffect(() => {
     for (const action of props.actions) dispatch(action)
@@ -45,7 +45,7 @@ function BotBindingsHarness(props: { actions: WorkbenchUiAction[]; onQuotaSaved?
         t={t}
         ui={ui}
         dispatch={dispatch}
-        onReload={() => undefined}
+        onRefresh={props.onRefresh ?? (() => undefined)}
         onQuotaSaved={props.onQuotaSaved ?? (() => undefined)}
       />
     </KitLocaleProvider>
@@ -57,6 +57,14 @@ function renderLoaded(actions: WorkbenchUiAction[] = [{ type: 'bots.loaded', row
 }
 
 describe('BotBindingsPage', () => {
+  it('refreshes only the binding list from the in-filter refresh button', async () => {
+    const onRefresh = vi.fn()
+    render(<BotBindingsHarness actions={[{ type: 'bots.loaded', rows: [...botBindingRows] }]} onRefresh={onRefresh} />)
+    await screen.findByText('3 bindings')
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    expect(onRefresh).toHaveBeenCalledTimes(1)
+  })
+
   it('renders the expanded columns, owner, quota states, and binding title', async () => {
     renderLoaded()
     expect(await screen.findByRole('columnheader', { name: 'Platform' })).not.toBeNull()

@@ -164,4 +164,14 @@ describe('MediaTasksPage', () => {
     fireEvent.click(retry)
     expect(onReload).toHaveBeenCalledTimes(1)
   })
+
+  it('reloads through the refresh button placed after the result count', () => {
+    const onReload = vi.fn()
+    const ui = uiState({
+      media: mediaTaskRows, mediaState: 'ready', mediaTotal: 3, mediaSummary, mediaSummaryState: 'ready',
+    })
+    renderPage(ui, undefined, onReload)
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    expect(onReload).toHaveBeenCalledTimes(1)
+  })
 })

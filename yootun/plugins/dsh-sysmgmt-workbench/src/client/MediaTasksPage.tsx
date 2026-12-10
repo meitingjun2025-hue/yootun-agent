@@ -158,7 +158,6 @@ export function MediaTasksPage(props: MediaTasksPageProps): ReactNode {
       <DataCard
         title={t('media.title')}
         description={t('media.desc')}
-        actions={<Button variant='ghost' size='sm' onClick={onReload}>{t('media.refresh')}</Button>}
         state={ui.mediaState === 'idle' ? 'loading' : ui.mediaState}
         onRetry={onReload}
         footnote={t('media.footnote')}
@@ -193,6 +192,7 @@ export function MediaTasksPage(props: MediaTasksPageProps): ReactNode {
             onSelect={status => { dispatch({ type: 'media.filter', patch: { status } }) }}
           />
           <span className={css.countText}>{t('media.count', { count: ui.mediaTotal })}</span>
+          <Button variant='ghost' size='sm' onClick={onReload}>{t('media.refresh')}</Button>
         </FilterBar>
 
         <div className={css.tableWrap}>

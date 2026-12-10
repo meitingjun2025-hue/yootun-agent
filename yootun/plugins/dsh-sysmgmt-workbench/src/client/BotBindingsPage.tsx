@@ -18,8 +18,8 @@ export interface BotBindingsPageProps {
   t: Translate
   ui: WorkbenchUiState
   dispatch: (action: WorkbenchUiAction) => void
-  /** 列表加载失败后的重试回调（页面组件保留三列表同一次加载编排）。 */
-  onReload: () => void
+  /** 页面内刷新与列表失败重试回调：只重拉机器人绑定列表，不触发员工 / 角色列表。 */
+  onRefresh: () => void
   /** 配额调整成功后的回调：同时刷新绑定列表与媒体任务页。 */
   onQuotaSaved: () => void
 }
@@ -192,11 +192,11 @@ function matchesSearch(row: BotBindingRow, search: string): boolean {
  * @returns the bot bindings page element.
  */
 export function BotBindingsPage(props: BotBindingsPageProps): ReactNode {
-  const { t, ui, dispatch, onReload, onQuotaSaved } = props
+  const { t, ui, dispatch, onRefresh, onQuotaSaved } = props
   const filtered = ui.bots.filter(row => matchesSearch(row, ui.botsSearch))
   return (
     <div className={css.page}>
-      <DataCard title={t('bots.title')} description={t('bots.desc')} state={ui.botsState === 'idle' ? 'loading' : ui.botsState} onRetry={onReload}>
+      <DataCard title={t('bots.title')} description={t('bots.desc')} state={ui.botsState === 'idle' ? 'loading' : ui.botsState} onRetry={onRefresh}>
         <FilterBar
           search={{
             value: ui.botsSearch,
@@ -205,6 +205,7 @@ export function BotBindingsPage(props: BotBindingsPageProps): ReactNode {
           }}
         >
           <span className={css.countText}>{t('bots.count', { count: filtered.length })}</span>
+          <Button variant='ghost' size='sm' onClick={onRefresh}>{t('bots.refresh')}</Button>
         </FilterBar>
         <div className={`${css.tableWrap} ${css.botsTableWrap}`}>
           <table className={`${css.dataTable} ${css.botsTable}`}>

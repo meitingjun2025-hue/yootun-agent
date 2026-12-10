@@ -50,6 +50,14 @@
   min-width: 0;
 }
 
+/* KPI 与列表卡之间不留整段空白：抵消页面 gap 并去掉列表卡顶部内边距，
+   标题、筛选条与表格整体上移。媒体页使用六列 KPI 网格。 */
+.page > .kpiGrid + section,
+.page > .mediaKpiGrid + section {
+  margin-top: -16px;
+  padding-top: 0;
+}
+
 /* 横滚只在表内；容器圆角与卡片内缘协调。 */
 .tableWrap {
   overflow: auto;
@@ -191,6 +199,13 @@
 .rowActionCol {
   text-align: right;
   white-space: nowrap;
+}
+
+/* 行内动作列最后一个按钮右移一个 sm 按钮的右内边距（10px），使按钮文字与
+   表头文字右对齐；按钮盒保持原尺寸，点击热区不缩小。Tooltip 的气泡是按钮
+   之后的兄弟节点，因此按 button 类型取最后一个，不用 :last-child。 */
+.rowActionCol > button:last-of-type {
+  margin-right: -10px;
 }
 
 /* 机器人绑定表操作列在横滚时保持可见；separate 边框让分隔线随单元格移动。 */

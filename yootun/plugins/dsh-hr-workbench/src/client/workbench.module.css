@@ -41,7 +41,18 @@
   align-content: start;
   gap: 16px;
   min-width: 0;
-  padding-top: 8px;
+  padding-top: 0;
+}
+
+/* 页签与第一步上传卡之间不留整段空白：抵消页签行的下边距与壳层 gap。
+   首子元素可能是预览带来的规则行，统一上移；只有上传卡本身是首子元素时
+   才去掉其顶部内边距。 */
+.importPage > :first-child {
+  margin-top: -32px;
+}
+
+.importPage > section:first-child {
+  padding-top: 0;
 }
 
 /* 规则说明行（预览带 expiryRules 后呈现）：12px secondary 两段，quiet 常驻。 */
