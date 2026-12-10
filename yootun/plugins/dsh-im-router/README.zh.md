@@ -13,6 +13,8 @@ kind: "package-reference"
 
 候选规则每条消息现读：`yootunImRules` 提供者（`{ list(): RouterRule[] }`，由 `@yootun/dsh-im-bots` 按注册表每个启用 bot 派生一条）在服务时排在静态 `rules` 之前，注册表变更下一条消息即生效、无需重载；提供者缺席时只看静态规则。
 
+规则命中并 `ensureConversation` 之后、投递之前，路由器按结构化最小面询问可选的 `yootunImPresetPolicy` 投递前钩子。钩子裁决为 `collect` 时以 `inject` 静默投递，并在投递成功后调用 `intakeCollected` 登记回调；裁决为 `deliver` 时按规则配置投递。钩子缺席时行为与以前完全一致。钩子抛错按 composition 无法解析处理：路由器回复一条可读失败说明并重新抛出，消息在 intake 保持待处理。
+
 ## 当前阶段
 
 M1（路由）与 M3（`yootunImRules` 提供者接入点）：路由行为由 `tests/router.test.ts` 在真实 `@deepseek-ai/dsh-im` 宿主与假平台上覆盖，含提供者在服、缺席与变更三例。
@@ -46,7 +48,7 @@ M1（路由）与 M3（`yootunImRules` 提供者接入点）：路由行为由 `
 | 输入 | 路由器的动作 |
 |---|---|
 | 无规则命中（来源、bot、聊天、发送者、聊天类型或群聊 @） | `fallback: ignore`（默认）时结算为 `{ kind: 'ignored', reason: 'yootun-im-router: no rule matched' }`——宿主默认 dispatcher 与路由之后的监听器都看不到；`default-dispatch` 时以 `next()` 把决定权委托给它们。 |
-| 规则命中 | 以规则的 composition、携带来源 `writable` 的 home 绑定、`output`、按 `sessionKey` 的 `ephemeral` 与 `meta.ruleId` 执行 `ensureConversation`；再以配置方式、`<im-chat>` 头与 `media: true` 执行 `deliver`；结果为 `{ kind: 'handled', by: 'yootun-im-router', sessions: [sessionId] }`。 |
+| 规则命中 | 以规则的 composition、携带来源 `writable` 的 home 绑定、`output`、按 `sessionKey` 的 `ephemeral` 与 `meta.ruleId` 执行 `ensureConversation`；再由可选投递前钩子选择 `inject` 收集或保留配置方式，以选定方式、`<im-chat>` 头与 `media: true` 执行 `deliver`；结果为 `{ kind: 'handled', by: 'yootun-im-router', sessions: [sessionId] }`。 |
 | composition 无法解析（未知 preset、提供方不可用） | 经 `event.reply` 回一条可读失败说明，随后重新抛出——intake 保持消息待处理。 |
 | 配置加载 | 拒绝重复规则 id 与 `sources` 为空的规则；schema 拒绝枚举外取值与缺失的 composition 字段。 |
 

@@ -3,11 +3,12 @@
  * 之后）监听 `im/message`，把消息投递进第一条命中规则指定的托管会话；未命中按
  * `fallback` 处置——`ignore` 短路为 `ignored`（宿主默认分派器与后置监听器都看不
  * 到），`default-dispatch` 才 `next()` 委托。会话键、composition 与投递方式都来
- * 自规则配置（设计规格 7.1）。
+ * 自规则配置（设计规格 7.1）。会话创建之后、投递之前询问可选的投递前钩子，
+ * `collect` 时以 `inject` 静默投递。
  * @module @yootun/dsh-im-router
  */
 import type { Context } from '@deepseek-ai/cordis'
-import type { ImMessageEvent, ImOutcome, ImSessionRecord } from '@deepseek-ai/dsh-im'
+import type { ImMessage, ImMessageEvent, ImOutcome, ImSessionRecord } from '@deepseek-ai/dsh-im'
 import { setApprovalPolicy, type ApprovalPolicy, type ApprovalService } from '@deepseek-ai/dsh-user-approval'
 import { imKit } from '@yootun/dsh-im-kit'
 import z from '@deepseek-ai/schemastery'
@@ -115,6 +116,56 @@ export interface Config {
 export interface ImRuleProvider {
   /** The rules derived from the provider's current state, in provider order. */
   list(): RouterRule[]
+}
+
+/** Session facts and the verdict the router consumes from an intake policy. */
+type IntakeSession = {
+  sessionId: ImSessionRecord['sessionId']
+  agentPreset: string
+}
+
+/** Choose silent collection or normal delivery for one ensured, not-yet-delivered message. */
+type IntakeModeFor = (session: IntakeSession, message: ImMessage) => Promise<'collect' | 'deliver'>
+
+/** Record one message after its inject delivery succeeded. */
+type IntakeCollected = (sessionId: ImSessionRecord['sessionId'], message: ImMessage) => Promise<void>
+
+/** The intake members router requires after `intakePolicyOf` proves both are mounted. */
+interface IntakePolicy {
+  /** Choose whether one ensured but not-yet-delivered message is collected silently or delivered normally. */
+  intakeModeFor: IntakeModeFor
+  /** Record one message after its inject delivery succeeded. */
+  intakeCollected: IntakeCollected
+}
+
+/** Optional structural intake face of the preset policy, without depending on its plugin package. */
+interface OptionalIntakePolicy {
+  /**
+   * Choose whether one ensured but not-yet-delivered message is collected silently or delivered normally.
+   * @param session - the ensured session and its configured agent preset.
+   * @param message - the admitted message.
+   * @returns `collect` for inject-mode collection, or `deliver` for the rule's configured mode.
+   */
+  intakeModeFor?: IntakeModeFor
+  /**
+   * Record one message after its inject delivery succeeded.
+   * @param sessionId - the session that admitted the message.
+   * @param message - the delivered message.
+   */
+  intakeCollected?: IntakeCollected
+}
+
+/**
+ * Read the optional intake policy through its minimal structural face. A service with either intake
+ * member absent is treated as no policy, so routing returns to its pre-hook behavior.
+ * @param ctx - host plugin context.
+ * @returns the required intake members, or undefined when the service or either member is absent.
+ */
+function intakePolicyOf(ctx: Context): IntakePolicy | undefined {
+  const policy: OptionalIntakePolicy | undefined = ctx.get('yootunImPresetPolicy')
+  return policy?.intakeModeFor !== undefined && policy.intakeCollected !== undefined
+    ? { intakeModeFor: policy.intakeModeFor, intakeCollected: policy.intakeCollected }
+    : undefined
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -232,8 +283,11 @@ function sessionKeyOf(rule: RouterRule, event: ImMessageEvent): string {
 }
 
 /**
- * Route one message through its matched rule: ensure the hosted session, deliver the message with an
- * `<im-chat>` header, and answer with the handled outcome.
+ * Route one message through its matched rule: ensure the hosted session, consult the optional intake
+ * policy, deliver the message with an `<im-chat>` header, and answer with the handled outcome. A
+ * `collect` verdict delivers silently with `inject` and records the message only after delivery
+ * succeeds; a `deliver` verdict or no policy preserves the rule's configured mode. Hook failures take
+ * the existing routing-failure path because the call is inside this function's `try`.
  * @param ctx - host plugin context.
  * @param rule - the matched rule.
  * @param event - the admitted message.
@@ -253,13 +307,18 @@ async function route(ctx: Context, rule: RouterRule, event: ImMessageEvent, loca
       ephemeral: rule.sessionKey === 'oneshot',
       meta: { ruleId: rule.id },
     })
+    const intake = intakePolicyOf(ctx)
+    const verdict = intake === undefined
+      ? undefined
+      : await intake.intakeModeFor({ sessionId: record.sessionId, agentPreset: record.composition.agentPreset }, message)
     await event.deliver(record.sessionId, {
-      mode: rule.delivery,
+      mode: verdict === 'collect' ? 'inject' : rule.delivery,
       header: `<im-chat key="${chat.key}" source="${event.source.id}" type="${chat.ref.type}" user="${message.sender.id}" />`,
       // 消息自带的媒体随投递进入会话（下载与准入仍由 im 的 media 配置把关，
       // `satori:` 内部资源按接收 bot 的路由放行）。
       media: true,
     })
+    if (intake !== undefined && verdict === 'collect') await intake.intakeCollected(record.sessionId, message)
     return { kind: 'handled', by: 'yootun-im-router', sessions: [record.sessionId] }
   } catch (error: unknown) {
     // The composition references something the host cannot resolve (an unknown preset, an offline

@@ -13,6 +13,8 @@ English | [中文](README.zh.md)
 
 The candidate rules are read per message: a mounted `yootunImRules` provider (`{ list(): RouterRule[] }`, mounted by `@yootun/dsh-im-bots`, which derives one rule per enabled registry bot) contributes its rules ahead of the static `rules`, and a registry change reaches the next message without a reload; with the provider absent only the static rules apply.
 
+After rule matching and `ensureConversation`, but before delivery, the router asks the optional `yootunImPresetPolicy` intake hook through its structural face. A `collect` verdict delivers with `inject` and calls `intakeCollected` only after that delivery succeeds; a `deliver` verdict uses the rule's configured mode. With the hook absent, routing is unchanged. A hook error follows the unresolvable-composition path: the router sends one readable failure line and rethrows, leaving the message pending at the intake.
+
 ## Status
 
 Milestone M1 (routing) and M3 (the `yootunImRules` provider hook): the routing behavior is implemented and covered by `tests/router.test.ts` against a real `@deepseek-ai/dsh-im` host with a fake platform, including the provider-present, provider-absent and provider-change cases.
@@ -46,7 +48,7 @@ Milestone M1 (routing) and M3 (the `yootunImRules` provider hook): the routing b
 | Input | What the router does |
 |---|---|
 | No rule matches (source, bot, chat, sender, chat kind, or group mention) | With `fallback: ignore` (the default), settles as `{ kind: 'ignored', reason: 'yootun-im-router: no rule matched' }` — the host's default dispatcher and the listeners behind the router see nothing; with `default-dispatch`, `next()` delegates the decision to them. |
-| A rule matches | `ensureConversation` with the rule's composition, one home binding carrying the source's `writable`, `output`, `ephemeral` per `sessionKey` and `meta.ruleId`; then `deliver` with the configured mode, the `<im-chat>` header and `media: true`; the outcome is `{ kind: 'handled', by: 'yootun-im-router', sessions: [sessionId] }`. |
+| A rule matches | `ensureConversation` with the rule's composition, one home binding carrying the source's `writable`, `output`, `ephemeral` per `sessionKey` and `meta.ruleId`; then an optional intake-policy verdict selects `inject` collection or keeps the configured mode; then `deliver` with the selected mode, the `<im-chat>` header and `media: true`; the outcome is `{ kind: 'handled', by: 'yootun-im-router', sessions: [sessionId] }`. |
 | The composition cannot resolve (unknown preset, offline provider) | One readable failure line via `event.reply`, then rethrow — the intake keeps the message pending. |
 | Config load | Rejects duplicate rule ids and rules with an empty `sources` list; the schema rejects out-of-enum values and missing composition fields. |
 

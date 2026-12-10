@@ -64,7 +64,7 @@ W5 的 e2e 驱动脚本保存在仓库外，不提交。
 | 3 | `followup` 独占一个 turn；`inject` 不唤醒，运行中的 driver 在最近的 step 边界认领，空闲时挂起到下一次唤醒，取消会丢弃未认领的注入 | `packages/core/agent/src/runtime-types.ts` 的 `followup`、`inject`；`packages/core/agent-loop/src/agent.ts` |
 | 4 | 微信输出渲染器 `yootun-text` 在 turn 终态发送一次；文本去首尾空白后为空不发送；出错与被取消各附固定行 | `yootun/plugins/dsh-im-output-text/src/index.ts` |
 | 5 | 图片明文不落库：`deliver({ media: true })` 与 `im.media.readFile` 都按 `src` 现取；微信图片地址有时效，失效后读取返回过期 | `packages/experimental/im/src/format.ts` 的 `format`、`media.ts` 的 `readFile` |
-| 6 | 模型看到的图片标签 `[图片 #12.1]` 由 `ctx.im.format` 渲染；`mediaRefs`、`mediaLabel` 等不从 `@deepseek-ai/dsh-im` 包根导出 | `packages/experimental/im/src/index.ts` 的导出列表 |
+| 6 | 模型看到的图片标签 `[图片 #12.1]` 由 `ctx.im.format` 渲染；`mediaRefs`、`mediaLabel` 等不从 `@deepseek-ai/dsh-im` 包根导出。渲染文本不能用来判断消息是否含图片：引用消息的 `quote-text` 属性带出被引用消息的图片标签，纯文本也能写出同样的字样 | `packages/experimental/im/src/index.ts` 的导出列表；`format.ts` 的 `xmlText`、`media.ts` 的 `mediaRefs` |
 | 7 | tools 角色在 agent-preset scope 内加载，**每个视频会话一个实例**；`noticeSentAt: new Map()` 是会话级内存状态的先例 | `src/index.ts` 的 `applyTools`、`src/tools.ts` 的 `mediaToolHostOf` |
 | 8 | preset scope 可读取根级提供的服务：`scope.get('sandboxPolicy')` 已在用；Cordis 的 `get` 按当前 ctx 的隔离映射查服务，preset scope 继承根级映射 | `src/tools.ts` 的 `mediaToolHostOf`；`vendor/cordis/src/reflect.ts` 的 `_getImpl` |
 | 9 | router 的测试装配是真实 agent 栈 + 真实 `@deepseek-ai/dsh-im` + `FakeAdapter`，入站消息走真实 intake | `yootun/plugins/dsh-im-router/tests/support/host.ts` |
@@ -198,7 +198,6 @@ W5 的 e2e 驱动脚本保存在仓库外，不提交。
 |---|---|
 | `event.deliver(sessionId, { mode: 'inject', header, media: true })` | router 把图片消息静默写入会话 inbox；`header` 与照常投递时相同，`id` 默认取消息键，重投幂等 |
 | `ctx.im.sessions.deliver(sessionId, { id, mode: 'followup', content, trigger })` | 窗口关闭后触发判定 turn；`id` 为 `collect:<roundId>`，重投幂等；`trigger` 取本轮最后一张图的消息 |
-| `ctx.im.format([message])` | 渲染消息文本，从中读取官方的 `[图片 #seq.index]` 标签；不重复实现媒体编号规则 |
 | `ctx.im.send(chat, text, { session })` | 看门狗放弃时向聊天发送一条说明 |
 
 ### 2.6 不变契约
@@ -360,14 +359,14 @@ retries 为 1     → 移除队首轮次并记 warn；向 chat 发送说明「�
 
 批量工具成功提交时调用 `settleRound`，队首轮次被移除即撤销对该轮的看门狗，所以只要模型调用了工具，判定 turn 运行多久都不会被重触发。
 
-时钟与定时器通过构造参数注入，接口只含 `setTimer`、`clearTimer`、`now`：生产装配绑定全局定时器，测试传手动实现。
+定时器通过构造参数注入，接口只含 `setTimer` 与 `clearTimer`（账本不读取当前时间）：生产装配绑定全局定时器，测试传手动实现。
 
 装配与可测性：
 
-- `yootunImPresetPolicy` 增加第三个可选参数 `intake: { format, ledger }`。参数缺席时策略不提供收集面，router 视为钩子缺席；现有两参数调用不变。
+- `yootunImPresetPolicy` 增加第三个可选参数 `intake: { ledger, logger? }`。参数缺席时策略不提供收集面，router 视为钩子缺席；现有两参数调用不变。
 - 生产装配在 `applyPolicy` 里创建账本：`deliver` 与说明发送经 thunk 读取 `ctx.get('im')`，与既有的 `() => ctx.get('agentPresets')` 同一写法；策略服务仍在加载时提供，不改变 `dsh-im-bots` 读取策略的时序。
 - `im` 不可读只可能是装配错误：钩子内抛出带说明的 Error，按路由失败分支处理。
-- 集成测试传入手动时钟的账本与记录型 `format`，直接推进窗口与看门狗。
+- 集成测试传入手动时钟的账本，直接推进窗口与看门狗。
 
 ### 4.3 router 投递前钩子
 
@@ -405,12 +404,14 @@ policy 侧的 `intakeModeFor`：
 
 ```text
 1 session.agentPreset 不等于 approval.preset → 'deliver'
-2 formatted = await ctx.im.format([message])；ids = imageIdsOf(formatted 的首个文本块)
+2 ids = imageIdsOf(message)
 3 ids 为空 → await ledger.flush(session.sessionId)；'deliver'      // 非图片消息：先判定，再让文本入队
 4 'collect'
 ```
 
-`imageIdsOf` 用正则从渲染文本里取 `[图片 #seq.index]` 的 id。标签由官方渲染器产生，与模型所见逐字一致；文件、语音、视频的标签不匹配。
+`imageIdsOf` 读取消息内容树，不解析渲染文本：深度优先遍历 `message.content`，为 `img`、`file`、`audio`、`video` 四种元素按出现顺序编号（与官方 `mediaRefs` 同一规则，编号被非图片媒体元素占用），取其中 `img` 元素的 `seq.index`。这样得到的 id 与模型看到的 `[图片 #seq.index]` 标签一致。不解析渲染文本的原因：引用消息的 `quote-text` 属性带出被引用消息的图片标签，纯文本也能写出同样的字样，两者都不是本条消息的图片。
+
+`intakeCollected` 用同一个 `imageIdsOf` 得到本条消息的图片 id。
 
 `intakeCollected` 自身不向调用方抛错：内部捕获异常并记 warn。图片此时已在 inbox，登记失败只影响回复时机。
 
@@ -565,6 +566,7 @@ persona 全文见附录 D，各情形的话术模板见附录 E。
 | 18 | 多个 IM 隔离实例 | 账本按会话 id 隔离；policy 角色与 router 使用同一个根级 `im` 服务 | 代码评审 |
 | 19 | 取消时删除暂存文件失败 | 失败只记日志并继续清空映射；文件由 TTL 或卸载清理 | B18 |
 | 20 | 用户文本或图片附带的文字诱导模型偏离职责 | 判定信号只含服务端生成的数量与数字 id；图片附带的文字按用户消息进入 inbox，persona 限定唯一职责 | 代码评审 |
+| 26 | 文本里写出图片标签字样，或引用回复一张图片并附带文字 | 图片判定读取消息内容树里的图片元素，不解析渲染文本；这样的消息照常作为文本投递 | C14 |
 | 21 | Windows 上删除暂存文件遇到句柄未释放 | `removeStaged` 对删除做有界重试 | B17、M1 在 Windows CI 通过 |
 | 22 | 暂存文件被 TTL 清理而映射仍在 | `im_media_upload` 返回 `staged_not_found`，走现有「图片已过期，请重新发送」分支 | 回归用例 |
 | 23 | 判定 turn 异常结束 | 批量工具对入参与媒体失败都返回稳定结果，不抛未分类异常；渲染器附「［处理出错］」行；轮次未被消费，看门狗重触发一次 | B10、B11、C9 |
@@ -613,7 +615,7 @@ persona 全文见附录 D，各情形的话术模板见附录 E。
 | C11 | 队首轮次被消费后，推进超过看门狗时长也不触发 |
 | C12 | 判定投递抛错：该轮移除、不再投递、条目删除、无未处理异常 |
 | C13 | `recent` 在完全空闲后的新一批清空，同一批延续不清空，冲刷时并入本轮 id |
-| C14 | `imageIdsOf` 表驱动：单图、多图、纯文本、文件与语音标签、带 `skipped` 提示的标签、一位数与多位数的 seq |
+| C14 | `imageIdsOf` 表驱动：单图、一条消息多图、纯文本、文本里写出标签字样、引用回复图片的预览含图片标签、文件与语音元素占用编号、嵌套在引用或转发里的图片、文本与图片并存 |
 | C15 | `clear` 与 `dispose` 释放全部定时器并删除条目；空会话条目在冲刷后删除 |
 
 **R 组：router 投递前钩子（`router.test.ts`）**
@@ -689,7 +691,9 @@ P 组使用脚本化模型：验证钩子、账本、工具与 agent loop 的协
 | `pnpm --filter @yootun/dsh-im-router build` | tsc、tsdown | W2 |
 | `pnpm --filter @yootun/dsh-im-bots test` | 策略消费方回归 | W1 |
 | `pnpm --filter @yootun/dsh-bundle-yootun test` 与 `build` | patch、附录 D、白名单、`collect` 配置 | W4 |
-| `node yootun/scripts/typecheck-tests.mjs --package dsh-im-weixin-video --package dsh-im-router --package dsh-bundle-yootun` | 测试类型与断言基线 | W1–W4 |
+| `node yootun/scripts/typecheck-tests.mjs --package dsh-im-weixin-video` | 视频插件测试类型与断言基线 | W1、W3、W4 |
+| `node yootun/scripts/typecheck-tests.mjs --package dsh-im-router` | router 测试类型与断言基线 | W2 |
+| `node yootun/scripts/typecheck-tests.mjs`（不带 `--package`） | 全量测试类型与断言基线；bundle 契约测试引用多个包的测试夹具，必须用全量执行 | W4 |
 | `pnpm exec oxlint yootun/plugins/dsh-im-weixin-video yootun/plugins/dsh-im-router yootun/packages/dsh-bundle-yootun` | 静态检查 | W1–W4 |
 | `pnpm run build:artifacts` 后 `pnpm run build:check` | 全量构建与聚合类型检查 | W4 |
 | `pnpm run test:docs` | 文档门禁 | W4、W5 |
@@ -701,9 +705,9 @@ P 组使用脚本化模型：验证钩子、账本、工具与 agent loop 的协
 
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
-| 文档（本文与验收文档） | 2026-12-10 | `main` | 建单并推送；开发未开始 |
-| W1 收集账本与策略收集面 | 待回填 | `feat/weixin-video-smart-collect` | 验收后本地提交，不推送 |
-| W2 router 投递前钩子 | 待回填 | `feat/weixin-video-smart-collect` | 验收后本地提交，不推送 |
+| 文档（本文与验收文档） | 2026-12-10 | `main` | 建单并推送；开发中的修订与回填随特性分支提交 |
+| W1 收集账本与策略收集面 | 2026-12-10 | `feat/weixin-video-smart-collect` | 验收通过（一轮修复），本地提交，未推送 |
+| W2 router 投递前钩子 | 2026-12-10 | `feat/weixin-video-smart-collect` | 验收通过（一轮修复），本地提交，未推送 |
 | W3 批量暂存与重置工具 | 待回填 | `feat/weixin-video-smart-collect` | 验收后本地提交，不推送 |
 | W4 persona 与集成 | 待回填 | `feat/weixin-video-smart-collect` | 验收后本地提交，不推送 |
 | W5 本地真实实例 e2e | 待回填 | `feat/weixin-video-smart-collect` | 验收后本地提交，不推送 |
@@ -716,8 +720,8 @@ P 组使用脚本化模型：验证钩子、账本、工具与 agent loop 的协
 
 | 工单 | 日期 | 验收结论 | 与实施单的偏差 | 验收发现与修复 |
 |---|---|---|---|---|
-| W1 | 待回填 | | | |
-| W2 | 待回填 | | | |
+| W1 | 2026-12-10 | 通过：包测试 105 / 105（账本 16 个用例、配置 4 个、策略收集面 5 个与既有用例）、build、类型门禁、oxlint | 判定投递回调带「是否重试」标记，幂等键由装配层生成；账本不读取当前时间，定时器接口只有 `setTimer` 与 `clearTimer` | ① 图片判定原按渲染文本做正则解析，引用回复图片或文本写出标签字样会被误判为图片消息，改为遍历消息内容树取图片元素，实施单 §4.3 同步更正；② `apply()` 曾对 policy 输入重跑 schema 且只对一个角色生效，恢复为只接收已解析配置，测试辅助补完整的 policy 配置；③ 看门狗放弃队首轮次后重试计数没有归零，下一个轮次没有重触发就被放弃，改为队首变化后归零并补用例 |
+| W2 | 2026-12-10 | 通过：router 测试 36 / 36（钩子契约 7 个与既有 29 个）、build、类型门禁、oxlint、文档门禁；README 中英同步 | 无源码行为偏差；R1 用图片标签文本驱动记录型钩子替身，R2 比较两次隔离装配的结果前先规整化会话 id | ① 测试辅助函数在联合类型上直接读取 `sessions`，类型门禁报 2 条错误，按判别字段收窄；② 既有中文文件头注释被改写成英文、注释里带工单编号，已恢复并去除编号；③ R5 曾用 `inject` 代替真实时序，改为 `followup` 并断言判定 turn 先于文本 turn；④ 策略读取函数返回可选成员类型导致可选调用，改为返回成员必选的类型 |
 | W3 | 待回填 | | | |
 | W4 | 待回填 | | | |
 | W5 | 待回填 | | | |

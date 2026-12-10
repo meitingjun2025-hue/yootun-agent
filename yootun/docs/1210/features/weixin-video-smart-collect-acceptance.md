@@ -64,7 +64,7 @@
 | A4 | [ ] | `pnpm --filter @yootun/dsh-im-router build` | 通过 |
 | A5 | [ ] | `pnpm --filter @yootun/dsh-im-bots test` | 通过；策略消费方回归 |
 | A6 | [ ] | `pnpm --filter @yootun/dsh-bundle-yootun test` 后 `build` | 通过；白名单精确列表、附录 D 与 patch 逐字一致、`collect` 配置 |
-| A7 | [ ] | `node yootun/scripts/typecheck-tests.mjs --package dsh-im-weixin-video --package dsh-im-router --package dsh-bundle-yootun` | 类型错误 0 条；`as never` 与两段式断言不超过基线 |
+| A7 | [ ] | `node yootun/scripts/typecheck-tests.mjs --package dsh-im-weixin-video` 与 `--package dsh-im-router` 各一次；W4 起另跑一次不带 `--package` 的全量 | 类型错误 0 条；`as never` 与两段式断言不超过基线 |
 | A8 | [ ] | `pnpm exec oxlint yootun/plugins/dsh-im-weixin-video yootun/plugins/dsh-im-router yootun/packages/dsh-bundle-yootun` | 退出码 0 |
 | A9 | [ ] | `pnpm run build:artifacts` 后 `pnpm run build:check` | 通过 |
 | A10 | [ ] | `pnpm run test:docs` | 通过 |
