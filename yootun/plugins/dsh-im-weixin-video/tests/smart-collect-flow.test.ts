@@ -316,7 +316,7 @@ test('five images become one judge turn and confirmation runs the generation seq
     assert.deepEqual(upload.stagedIds, ANGLES.map(angle => stagedIdOf(staged, angle)))
     const notice = host.sent[0]
     assert.ok(notice !== undefined)
-    assert.equal(JSON.stringify(notice.content).includes('视频生成中'), true)
+    assert.equal(JSON.stringify(notice.content).includes('您的作品正在生成'), true)
     assert.equal(lastAssistantText(harness.agent), `视频已生成：${publicUrl}`)
     assert.equal(harness.adapter.script.length, 0)
   } finally {

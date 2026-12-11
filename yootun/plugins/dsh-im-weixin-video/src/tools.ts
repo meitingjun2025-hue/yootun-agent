@@ -279,16 +279,21 @@ export interface WaitSuccess {
   waitedMs: number
 }
 
-/** 生成中提示的固定文案；时长按实测留余量，压住用户在等待期重复发送。完整文案由 `generatingNoticeText` 生成。 */
-export const GENERATING_NOTICE_TEXT = '视频生成中，预计 5–8 分钟，完成后会自动发送文件给您，期间请勿重复发送。'
+/** 生成中提示的固定首句；时长按实测留余量，压住用户在等待期重复发送。完整文案由 `generatingNoticeText` 生成。 */
+export const GENERATING_NOTICE_TEXT = '您的作品正在生成，预计 5–8 分钟，完成后会自动发送给您，期间请勿重复发送。'
+
+/** 剩余次数为 0 时另起一行的文案。 */
+export const GENERATING_NOTICE_LAST_QUOTA_TEXT = '本次是最后一次生成，额度已用完。'
 
 /**
- * 生成中提示的实际文案：固定文案后附带最近一次创建视频任务成功时的机器人剩余次数。
+ * 生成中提示的实际文案：固定首句后另起一行附带最近一次创建视频任务成功时的机器人剩余次数。
  * @param balance - 机器人剩余次数；创建出参没有额度快照时为 undefined。
  * @returns 发送给用户的完整文本。
  */
 export function generatingNoticeText(balance: number | undefined): string {
-  return balance === undefined ? GENERATING_NOTICE_TEXT : `${GENERATING_NOTICE_TEXT}本机器人剩余 ${balance} 次。`
+  if (balance === undefined) return GENERATING_NOTICE_TEXT
+  const quota = balance === 0 ? GENERATING_NOTICE_LAST_QUOTA_TEXT : `您还可以生成 ${balance} 次。`
+  return `${GENERATING_NOTICE_TEXT}\n${quota}`
 }
 
 /**

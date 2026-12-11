@@ -358,7 +358,7 @@ test('the generating notice carries the remaining quota reported by task creatio
     assert.equal(notice.isError, false, JSON.stringify(notice.error))
     assert.deepEqual(outputOf(notice), { ok: true, sent: true })
     assert.equal(host.sent.length, 1)
-    assert.equal(JSON.stringify(host.sent[0]?.content).includes('本机器人剩余 59 次。'), true)
+    assert.equal(JSON.stringify(host.sent[0]?.content).includes('您还可以生成 59 次。'), true)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -381,7 +381,7 @@ test('a creation result without a quota snapshot leaves the notice without a rem
     const notice = await runTool(ctx, agent, 'im_generating_notice', {})
     assert.equal(notice.isError, false, JSON.stringify(notice.error))
     const text = JSON.stringify(host.sent[0]?.content)
-    assert.equal(text.includes('视频生成中'), true)
+    assert.equal(text.includes('您的作品正在生成'), true)
     assert.equal(text.includes('剩余'), false)
   } finally {
     await rm(root, { recursive: true, force: true })

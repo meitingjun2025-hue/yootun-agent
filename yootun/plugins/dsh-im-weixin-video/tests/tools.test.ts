@@ -22,6 +22,7 @@ import {
   workflowTools,
 } from '../src/tools.ts'
 import {
+  GENERATING_NOTICE_LAST_QUOTA_TEXT,
   GENERATING_NOTICE_TEXT,
   generatingNoticeText,
   quotaBalanceOf,
@@ -259,7 +260,7 @@ test('im_generating_notice sends the fixed text once per session and never block
   }
   assert.deepEqual(await runGeneratingNotice(noticeHost, {}, exec), { ok: true, sent: true })
   assert.equal(delivered.length, 1)
-  assert.match(delivered[0] ?? '', /视频生成中/u)
+  assert.match(delivered[0] ?? '', /您的作品正在生成/u)
   // 同一会话在去重窗口内重复调用不再重发。
   assert.deepEqual(await runGeneratingNotice(noticeHost, {}, exec), { ok: true, sent: false })
   assert.equal(delivered.length, 1)
@@ -277,10 +278,13 @@ test('im_generating_notice sends the fixed text once per session and never block
   assert.deepEqual(await runGeneratingNotice({ ...unavailable, noticeSentAt: new Map() }, {}, exec), invalid)
 })
 
-test('generating notice text appends the remaining quota only when it is known', () => {
+test('generating notice text appends the remaining quota on its own line only when it is known', () => {
   assert.equal(generatingNoticeText(undefined), GENERATING_NOTICE_TEXT)
-  assert.equal(generatingNoticeText(4), `${GENERATING_NOTICE_TEXT}本机器人剩余 4 次。`)
-  assert.equal(generatingNoticeText(0), `${GENERATING_NOTICE_TEXT}本机器人剩余 0 次。`)
+  assert.equal(generatingNoticeText(4), `${GENERATING_NOTICE_TEXT}\n您还可以生成 4 次。`)
+  assert.equal(generatingNoticeText(0), `${GENERATING_NOTICE_TEXT}\n${GENERATING_NOTICE_LAST_QUOTA_TEXT}`)
+  for (const text of [GENERATING_NOTICE_TEXT, generatingNoticeText(4), generatingNoticeText(0)]) {
+    assert.equal(text.includes('本机器人'), false)
+  }
 })
 
 test('remaining quota comes only from a well-formed balance in the creation result', () => {
@@ -314,7 +318,7 @@ test('im_generating_notice appends the remaining quota recorded for the session'
   }
   assert.deepEqual(await runGeneratingNotice(noticeHost, {}, exec), { ok: true, sent: true })
   assert.equal(delivered.length, 1)
-  assert.equal(delivered[0]?.includes(generatingNoticeText(4)), true)
+  assert.equal(delivered[0]?.includes(JSON.stringify(generatingNoticeText(4)).slice(1, -1)), true)
   // 没有额度记录的会话仍收到不带剩余次数的固定文案。
   const otherSession = { ...exec, agent: { session: { id: 'session-2' } } }
   assert.deepEqual(await runGeneratingNotice(noticeHost, {}, otherSession), { ok: true, sent: true })

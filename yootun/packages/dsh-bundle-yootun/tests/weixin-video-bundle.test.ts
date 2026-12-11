@@ -158,6 +158,24 @@ test('提示词逐字取自附录 C 且步骤与默认参数符合实施单', ()
   })
 })
 
+test('两个模板的提示词都含车牌约束，模板 1 不写死车辆特征', () => {
+  const tools = preset?.config?.plugins?.find(entry => entry.id === 'yootun-im-weixin-video-tools')
+  const versions = tools?.config?.versions as Array<{
+    id?: string
+    promptTemplate?: string
+    steps?: Array<{ hint?: string }>
+  }> | undefined
+  assert.ok(versions !== undefined)
+  for (const version of versions) {
+    assert.equal(version.promptTemplate?.includes('成片中不呈现可辨认的车牌号码'), true, `${version.id} 缺车牌约束`)
+  }
+  const first = versions.find(entry => entry.id === tools?.config?.defaultVersion)
+  // 颜色、车型与非通用配置一律以参考图为准，提示词与收图提示都不得写死。
+  const hardcoded = /橙色|两厢|行李架|防擦包围|翼子板小型标识|红色指针|织物座椅|脚垫|扰流板|镀铬饰条|灰色金属/u
+  assert.doesNotMatch(first?.promptTemplate ?? '', hardcoded)
+  for (const step of first?.steps ?? []) assert.doesNotMatch(step.hint ?? '', hardcoded)
+})
+
 test('第二个模板的提示词逐字取自 1211 附录 C 且步骤与默认参数符合实施单', () => {
   const tools = preset?.config?.plugins?.find(entry => entry.id === 'yootun-im-weixin-video-tools')
   const versions = tools?.config?.versions as Array<{
