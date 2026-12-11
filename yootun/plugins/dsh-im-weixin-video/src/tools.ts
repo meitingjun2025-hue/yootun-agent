@@ -53,14 +53,14 @@ type MediaToolError = WorkflowToolError<Extract<WorkflowToolErrorCode, 'workflow
 type WaitToolError = WorkflowToolError<Extract<WorkflowToolErrorCode, 'wait_invalid' | 'wait_aborted'>>
 
 /** `im_generating_notice` 的稳定错误；只覆盖输入非法与会话定位失败，送达失败不进错误码。 */
-type GeneratingNoticeToolError = WorkflowToolError<Extract<WorkflowToolErrorCode, 'workflow_invalid'>>
+type NoticeDeliveryToolError = WorkflowToolError<Extract<WorkflowToolErrorCode, 'workflow_invalid'>>
 
 /**
  * 把生成中提示的输入与定位异常收敛为它唯一的稳定码。
  * @param error - 入参或会话定位异常。
  * @returns `workflow_invalid` 稳定输出。
  */
-function generatingNoticeFailureOf(): GeneratingNoticeToolError {
+function noticeDeliveryFailureOf(): NoticeDeliveryToolError {
   return { ok: false, error: { code: 'workflow_invalid', message: messageOf('workflow_invalid') } }
 }
 
@@ -314,8 +314,11 @@ export function quotaBalanceOf(value: JsonValue): number | undefined {
 /** 同一会话重复调用提示的去重窗口；「重新生成」的间隔远大于它。 */
 const NOTICE_DEDUP_MS = 60_000
 
-/** `im_generating_notice` 的成功输出；送达失败也走这里，不阻断主链路。 */
-export interface GeneratingNoticeSuccess {
+/** 汇总正文的长度上限；空正文与超长正文都按入参不合法处理，不发送。 */
+const SUMMARY_TEXT_MAX_LENGTH = 4000
+
+/** 直发通知类工具（生成中提示、汇总确认）的成功输出；送达失败也走这里，不阻断主链路。 */
+export interface NoticeDeliverySuccess {
   /** 成功标记。 */
   ok: true
   /** 是否已送达；false 表示去重跳过或发送失败，均不影响后续轮询。 */
@@ -387,6 +390,11 @@ export interface MediaToolHost {
    * 出参没有额度快照的会话没有条目，生成中提示不附带剩余次数。生产装配时创建，测试可注入。
    */
   readonly noticeBalance?: Map<string, number>
+  /**
+   * 每个会话最近一次送达的汇总正文与时间戳；同一会话在去重窗口内重复发送相同正文不再重发。
+   * 生产装配时创建，测试可注入以覆盖去重行为。
+   */
+  readonly summarySent?: Map<string, { at: number; text: string }>
 }
 
 /** 已由插件装配的暂存宿主参数。 */
@@ -436,6 +444,7 @@ export function mediaToolHostOf(
     tools: scope.tools,
     noticeSentAt: new Map(),
     noticeBalance: new Map(),
+    summarySent: new Map(),
     ...(policyService === undefined ? {} : { sandboxPolicyOf: (session: Session) => policyService.resolve({ session }) }),
   }
 }
@@ -964,8 +973,8 @@ const waitOutput = {
   ],
 } as const
 
-/** 生成中提示工具的输出 schema；`sent: false` 覆盖去重与送达失败。 */
-const generatingNoticeOutput = {
+/** 直发通知类工具的输出 schema；`sent: false` 覆盖去重与送达失败。 */
+const noticeDeliveryOutput = {
   oneOf: [
     {
       type: 'object',
@@ -1672,7 +1681,7 @@ export async function runGeneratingNotice(
   host: MediaToolHost,
   args: Record<string, unknown>,
   exec: MediaExecutionContext,
-): Promise<GeneratingNoticeSuccess | GeneratingNoticeToolError> {
+): Promise<NoticeDeliverySuccess | NoticeDeliveryToolError> {
   try {
     if (Object.keys(args).length > 0) throw new MediaWorkflowError('workflow_invalid', 'generating notice received unexpected input')
     if (exec.agent === undefined) throw new MediaWorkflowError('workflow_invalid')
@@ -1690,7 +1699,44 @@ export async function runGeneratingNotice(
     host.noticeSentAt?.set(sessionId, now)
     return { ok: true, sent: true }
   } catch (error: unknown) {
-    return generatingNoticeFailureOf()
+    return noticeDeliveryFailureOf()
+  }
+}
+
+/**
+ * 把角度齐全时的汇总正文作为一条独立消息发给用户；确认提示由模型作为本轮最终回复另行发出。
+ * 发送是辅助动作：送达失败只记日志并返回 `sent: false`，由模型回退为一条完整消息。
+ * @param host - 工具宿主面。
+ * @param args - registry 校验后的入参；只接受非空且不超长的 `text`。
+ * @param exec - 工具执行上下文。
+ * @returns 是否送达。
+ */
+export async function runSummarySend(
+  host: MediaToolHost,
+  args: Record<string, unknown>,
+  exec: MediaExecutionContext,
+): Promise<NoticeDeliverySuccess | NoticeDeliveryToolError> {
+  try {
+    const text = args.text
+    if (Object.keys(args).length !== 1 || typeof text !== 'string' || text.trim() === '' || text.length > SUMMARY_TEXT_MAX_LENGTH) {
+      throw new MediaWorkflowError('workflow_invalid', 'summary send received invalid input')
+    }
+    if (exec.agent === undefined) throw new MediaWorkflowError('workflow_invalid')
+    const chat = homeChatOf(host, exec, 'workflow_invalid')
+    const sessionId = exec.agent.session.id
+    const now = Date.now()
+    const last = host.summarySent?.get(sessionId)
+    if (last !== undefined && last.text === text && now - last.at < NOTICE_DEDUP_MS) return { ok: true, sent: false }
+    try {
+      await host.im.send(chat, h('message', h.text(text)), { signal: exec.signal })
+    } catch (error: unknown) {
+      host.staging.logger?.warn(`yootun-im-weixin-video: summary was not delivered: ${error instanceof Error ? error.name : 'UnknownError'}`)
+      return { ok: true, sent: false }
+    }
+    host.summarySent?.set(sessionId, { at: now, text })
+    return { ok: true, sent: true }
+  } catch (error: unknown) {
+    return noticeDeliveryFailureOf()
   }
 }
 
@@ -1852,9 +1898,17 @@ export function workflowTools(config: ToolsConfig, host?: MediaToolHost): ToolDe
       name: 'im_generating_notice',
       description: 'Tell the user the video is generating and will be delivered automatically. Call once right after the task is created, before polling.',
       parameters: emptyParameters,
-      output: { schema: generatingNoticeOutput, render },
+      output: { schema: noticeDeliveryOutput, render },
       isConcurrencySafe: () => true,
       execute: (args, exec) => runGeneratingNotice(host, args, exec),
+    }),
+    defineTool({
+      name: 'im_summary_send',
+      description: 'Send the collection summary to the user as its own message before asking them to confirm. Call once when every angle has an image; the final reply then carries only the confirm-or-cancel line.',
+      parameters: { text: { type: 'string', required: true, description: 'Summary body without the confirm-or-cancel line.' } },
+      output: { schema: noticeDeliveryOutput, render },
+      isConcurrencySafe: () => false,
+      execute: (args, exec) => runSummarySend(host, args, exec),
     }),
     defineTool({
       name: 'im_wait',

@@ -1,5 +1,5 @@
 /**
- * 微信多图生视频 bundle 契约：专用 preset 与根级 policy 行、persona 取自 1211 实施单附录 D、
+ * 微信多图生视频 bundle 契约：专用 preset 与根级 policy 行、persona 取自 1211 体验优化实施单附录 D、
  * 两个提示词模板、默认参数、resolver manifest 与工具白名单。本测试只读 patch / manifest / 实施单。
  * 运行：`pnpm --filter @yootun/dsh-bundle-yootun test`。
  */
@@ -47,7 +47,7 @@ const plugin = insert.find(entry => entry.id === 'yootun-im-weixin-video') as Pl
 /**
  * 读取实施单中指定标题后的第一个 text 代码块。
  * @param heading - 附录标题原文。
- * @param documentPath - 仓库相对实施单路径；默认读取现行 persona 附录所在实施单。
+ * @param documentPath - 仓库相对实施单路径；默认读取模板 2 提示词附录所在的实施单。
  * @returns 代码块内容，不含闭合围栏与末尾换行。
  */
 function appendixFence(
@@ -65,9 +65,9 @@ function appendixFence(
   return document.slice(contentStart, closing).replace(/^\r?\n/u, '')
 }
 
-/** 读取运行时 persona 的唯一实施单来源。 */
+/** 读取运行时 persona 的唯一实施单来源：1211 体验优化实施单附录 D（全文随该单修订）。 */
 function personaPrefix(): string {
-  return appendixFence('## 附录 D：persona 全文')
+  return appendixFence('## 附录 D：persona 全文', 'yootun/docs/1211/features/weixin-video-experience-refinement.md')
 }
 
 test('专用 preset 行先于根级 policy 行插入', () => {
@@ -176,6 +176,24 @@ test('两个模板的提示词都含车牌约束，模板 1 不写死车辆特�
   for (const step of first?.steps ?? []) assert.doesNotMatch(step.hint ?? '', hardcoded)
 })
 
+test('persona 以含「确认」为触发并把汇总与确认提示分成两条消息', () => {
+  const persona = personaPrefix()
+  for (const sentence of [
+    '先调用 im_summary_send({ text })',
+    '回复【确认】开始生成；回复【取消】放弃',
+    '用户消息含「确认」即视为确认',
+    '取消 > 修改参数或换图 > 确认',
+    '任务提交后收到含「确认」的消息：不重复创建任务',
+    '最终回复改为完整汇总正文加上面这一行',
+  ]) {
+    assert.ok(persona.includes(sentence), `persona 缺少：${sentence}`)
+  }
+  // 触发词放宽后，旧的单人触发写法与旧的生成中描述不得残留。
+  for (const stale of ['回复「确认生成」开始', '「视频生成中」提示', '请稍后回复「确认生成」重试']) {
+    assert.equal(persona.includes(stale), false, `persona 残留旧写法：${stale}`)
+  }
+})
+
 test('第二个模板的提示词逐字取自 1211 附录 C 且步骤与默认参数符合实施单', () => {
   const tools = preset?.config?.plugins?.find(entry => entry.id === 'yootun-im-weixin-video-tools')
   const versions = tools?.config?.versions as Array<{
@@ -232,6 +250,7 @@ test('preset 策略白名单包含全部工作流宿主工具与既有 MCP 公�
     'im_media_reset',
     'im_media_upload',
     'im_generating_notice',
+    'im_summary_send',
     'im_wait',
     'im_send_video_from_url',
     'im_video_task_create',

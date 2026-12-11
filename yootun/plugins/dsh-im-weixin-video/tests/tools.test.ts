@@ -27,6 +27,7 @@ import {
   generatingNoticeText,
   quotaBalanceOf,
   runGeneratingNotice,
+  runSummarySend,
   runMediaStage,
   runMediaUpload,
   type MediaToolHost,
@@ -218,10 +219,11 @@ test('W1-W3 tools expose stage, upload, wait and send contracts', () => {
     'im_workflow_select',
     'im_media_upload',
     'im_generating_notice',
+    'im_summary_send',
     'im_wait',
     'im_send_video_from_url',
   ])
-  assert.equal(tools[8]?.timeoutMs, 35_000)
+  assert.equal(tools[9]?.timeoutMs, 35_000)
 })
 
 test('im_media_stage uses the home binding and reports an unavailable session as stage_failed', async () => {
@@ -276,6 +278,68 @@ test('im_generating_notice sends the fixed text once per session and never block
   assert.deepEqual(await runGeneratingNotice(noticeHost, { extra: 1 }, exec), invalid)
   const { host: unavailable } = await mediaHost({}, true)
   assert.deepEqual(await runGeneratingNotice({ ...unavailable, noticeSentAt: new Map() }, {}, exec), invalid)
+})
+
+test('im_summary_send delivers the summary once per body and never blocks on failure', async () => {
+  const { host } = await mediaHost({})
+  const delivered: string[] = []
+  const summaryHost: MediaToolHost = {
+    ...host,
+    im: {
+      ...host.im,
+      send: async (_chat, content) => { delivered.push(JSON.stringify(content)); return { status: 'confirmed' } },
+    },
+    summarySent: new Map(),
+  }
+  const body = '图1 空场景：您发的第 1 张\n图2 前 3/4：您发的第 2 张'
+  assert.deepEqual(await runSummarySend(summaryHost, { text: body }, exec), { ok: true, sent: true })
+  assert.equal(delivered.length, 1)
+  assert.equal(delivered[0]?.includes(JSON.stringify(body).slice(1, -1)), true)
+  // 去重窗口内相同正文不重发；正文不同（如用户改了参数）照常发送。
+  assert.deepEqual(await runSummarySend(summaryHost, { text: body }, exec), { ok: true, sent: false })
+  assert.equal(delivered.length, 1)
+  assert.deepEqual(await runSummarySend(summaryHost, { text: `${body}\n参数：720p · 10 秒` }, exec), { ok: true, sent: true })
+  assert.equal(delivered.length, 2)
+})
+
+test('im_summary_send rejects an invalid body without sending', async () => {
+  const { host } = await mediaHost({})
+  const delivered: string[] = []
+  const summaryHost: MediaToolHost = {
+    ...host,
+    im: {
+      ...host.im,
+      send: async (_chat, content) => { delivered.push(JSON.stringify(content)); return { status: 'confirmed' } },
+    },
+    summarySent: new Map(),
+  }
+  const invalid = { ok: false, error: { code: 'workflow_invalid', message: 'Workflow configuration is invalid.' } }
+  for (const args of [{}, { text: '' }, { text: ' \n\t ' }, { text: 'a'.repeat(4001) }, { text: '正文', extra: 1 }]) {
+    assert.deepEqual(await runSummarySend(summaryHost, args, exec), invalid)
+  }
+  assert.deepEqual(delivered, [])
+  // 达到长度上限的正文仍可发送。
+  assert.deepEqual(await runSummarySend(summaryHost, { text: 'a'.repeat(4000) }, exec), { ok: true, sent: true })
+  assert.equal(delivered.length, 1)
+  const { host: unavailable } = await mediaHost({}, true)
+  assert.deepEqual(await runSummarySend({ ...unavailable, summarySent: new Map() }, { text: '正文' }, exec), invalid)
+})
+
+test('im_summary_send reports an undelivered summary without an error code', async () => {
+  const { host } = await mediaHost({})
+  const warnings: string[] = []
+  const failingHost: MediaToolHost = {
+    ...host,
+    im: {
+      ...host.im,
+      send: async () => { throw new Error('weixin rejected the message') },
+    },
+    summarySent: new Map(),
+    staging: { ...host.staging, logger: { warn: (message: string) => { warnings.push(message) } } },
+  }
+  assert.deepEqual(await runSummarySend(failingHost, { text: '正文' }, exec), { ok: true, sent: false })
+  assert.equal(warnings.length, 1)
+  assert.equal(warnings[0]?.includes('summary was not delivered'), true)
 })
 
 test('generating notice text appends the remaining quota on its own line only when it is known', () => {

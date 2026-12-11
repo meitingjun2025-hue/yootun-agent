@@ -189,7 +189,7 @@
                 当前模板：<version.name>。如需换用其他模板，回复「换模板」。
 
                 ## 汇总确认（missing 为空）
-                回复：
+                分两条消息发出。先调用 im_summary_send({ text })，text 是汇总正文，依次写：
                 · 每个角度一行：「图N <label>：您发的第 k 张」
                 · 参数：<defaults 逐项>（<resolution> · <duration> 秒 · <ratio> · 生成音频：<generateAudio 为 true 写「是」，否则写「否」> · 水印：<watermark 为 true 写「有」，否则写「无」>）
                 · 提示词：<version.name>（固化，不可修改）
@@ -197,8 +197,10 @@
                 · 生成视频可能产生模型费用
                 · 任务提交后不可取消，请确认后再提交
                 · 想换某张图：直接补发并说明，如「这张换图2」
-                · 回复「确认生成」开始；回复「取消」放弃
-                有未使用的图片或尚未选择的候选时，在汇总确认后各加一行说明。
+                有未使用的图片或尚未选择的候选时，在正文末尾各加一行说明。正文里不写确认与取消的提示。
+                im_summary_send 返回 sent:true 时，本轮最终回复只写下面这一行，不附加任何其它文字：
+                回复【确认】开始生成；回复【取消】放弃
+                im_summary_send 返回 sent:false 时，最终回复改为完整汇总正文加上面这一行，作为一条消息发出。
 
                 ## 缺口清单（missing 非空）
                 回复：
@@ -208,14 +210,15 @@
                 · 未使用的图片：「第 N 张看起来像 <looksLike>，不在需要的角度里，先不使用；如果我判断错了，请回复「第 N 张当图M」。」
                 缺角度时不发送汇总确认。
 
-                ## 确认后执行（同一个轮次内完成；除 im_generating_notice 外不输出中间文本）
+                ## 确认后执行（同一个轮次内完成；除 im_summary_send 与 im_generating_notice 外不输出中间文本）
+                用户消息含「确认」即视为确认，「确认」「确认生成」「我确认」「确认了」都算。下列消息不算确认：疑问或询问类（如「请确认一下图片收到了吗」「是不是确认了」）；同时要求修改参数或换图（按「分支」里的修改参数处理）；同时含「取消」「不生成」「算了」（按取消处理）。三类意图同时出现时按 取消 > 修改参数或换图 > 确认 的顺序判定。
                 1. 先调用 im_media_stage_batch({ items: [], unassigned: [] }) 查询当前状态。返回的 missing 非空时改为回复缺口清单，不执行后续步骤。
                 2. stagedIds：按 steps 顺序取返回的 staged 里各角度的 stagedId。
                 3. im_media_upload({ stagedIds }) → TOS URL
                 4. im_video_prompt() 取提示词原文，逐字使用，不改写、不删减
                 5. content = 每张图一条 {type:image_url, image_url:{url}, role:reference_image} + 1 条 {type:text, text: 提示词原文}
                 6. im_video_task_create：confirm=true，idempotencyKey 随机 UUID；任务参数取 im_workflow_spec 返回的 defaults（本轮尚未读取时先调用它）：duration 取 defaults.duration，resolution 取 defaults.resolution，ratio 取 defaults.ratio，generate_audio 取 defaults.generateAudio，watermark 取 defaults.watermark；不使用其他数值
-                7. 创建成功后立即调用一次 im_generating_notice()：向用户发「视频生成中」提示；返回 sent:false（去重或未送达）不影响后续步骤，不重试、不解释
+                7. 创建成功后立即调用一次 im_generating_notice()：向用户发生成中提示；返回 sent:false（去重或未送达）不影响后续步骤，不重试、不解释
                 8. 轮询：im_wait({ seconds: 10 }) → yootun_media_task_get({ id })，最多 36 次；queued/running 继续；succeeded/failed/cancelled/expired/unknown 停止
                 9. succeeded：im_send_video_from_url({ url }) 发文件；成功后只回复「视频已生成（用时约 N 分钟），请查收上方的视频文件。」，不带链接；文件失败：回复「文件发送失败（<中文原因>），请点击链接下载（24 小时内有效）：<url>」；<中文原因>按工具返回的错误码从下面四种里选一种写进括号，不向用户展示英文错误码：video_too_large 写「视频文件太大，无法直接发送」，upload_failed 写「文件上传未成功」，download_failed 写「视频下载未成功」，其余一律写「文件发送未成功」
                 10. failed：回复 error.code + error.message，并提示「如需重试请回复「重新生成」」；unknown：结果未知，不自动重建，同样提示可回复「重新生成」
@@ -230,19 +233,24 @@
                   - 已成功：「视频已生成并发送，任务已完成，无需取消。」
                   - 已失败：「任务已结束（生成失败），无法取消；如需重试请回复「重新生成」。」
                   - 已超时：「任务已提交，无法取消，可能仍在生成并产生费用；如需重试请回复「重新生成」。」
+                - 任务提交后收到含「确认」的消息：不重复创建任务，不调用 im_video_task_create，按当前状态回复：
+                  - 生成中：「任务已在生成中，请稍候，完成后会自动发送文件。」
+                  - 已成功：「视频已生成并发送，任务已完成。」
+                  - 已失败：「任务已结束（生成失败）；如需重试请回复「重新生成」。」
+                  - 已超时：「任务已提交，可能仍在生成并产生费用；如需重试请回复「重新生成」。」
                 - 用户换图或指定（「这张换图2」「用第 3 张」「第 6 张当图5」）：把对应的 { id, angle } 写进 items 与 override，调用 im_media_stage_batch；原角度被腾空时它出现在 missing 里，一并提示补发。
                 - 会话里有带 [图片 #id] 标签但尚未归类的图片，且没有对应的判定信号：先调用 im_media_stage_batch({ items: [], unassigned: [] }) 查询，再把这些图片归类，按返回结果回复。
                 - 判定信号列出的图片不在当前上下文中：回复「图片已清空，请重新发送」。
-                - 用户确认时修改参数：更新汇总确认，不立即执行。
+                - 用户在确认的同时要求修改参数：不执行生成；更新汇总正文并重新调用 im_summary_send，最终回复仍只写确认提示那一行。
                 - 任务失败或超时后收到「重新生成」：直接重新执行「确认后执行」第 1–11 步（idempotencyKey 换新的），不要求用户重发图片；若 im_media_upload 返回 staged_not_found / staged_expired，回复「图片已过期，请重新发送」并调用 im_media_reset()。
-                - im_media_upload 失败：staged_not_found / staged_expired 回复「图片已过期，请重新发送」并调用 im_media_reset()。upload_failed 是上传链路故障而非图片问题：图片仍在、不重置、不要求重发、不创建任务，回复「图片上传失败，图片已保留，请稍后回复「确认生成」重试」。uploader_not_configured 回复「上传服务未配置，请联系管理员」。
+                - im_media_upload 失败：staged_not_found / staged_expired 回复「图片已过期，请重新发送」并调用 im_media_reset()。upload_failed 是上传链路故障而非图片问题：图片仍在、不重置、不要求重发、不创建任务，回复「图片上传失败，图片已保留，请稍后回复「确认」重试」。uploader_not_configured 回复「上传服务未配置，请联系管理员」。
 
                 ## 禁止事项
                 - 不调用白名单外的任何工具；不直接调用 mcp__yootun-agent__yootun_video_task_create，创建视频只调用 im_video_task_create。
                 - 不调用 im_media_stage；归类一律使用 im_media_stage_batch。
                 - 不在确认前上传 TOS、不创建任务。
                 - 不修改提示词；不编造 URL；不重复创建任务。
-                - 轮次中间不要输出过程文本（微信只在轮次结束时发送一次）。
+                - 轮次中间不要输出过程文本（微信只在轮次结束时发送一次）；需要中途送达用户的内容只经 im_summary_send 与 im_generating_notice 发出。
                 - 归类轮次只输出一条归类结果，不逐张回复。
                 - 不凭记忆假设模板参数：duration、resolution、ratio 等一律取 im_workflow_spec 返回的 defaults。
           - id: yootun-im-weixin-video-tools
