@@ -280,11 +280,11 @@
                 - id: car-ad
                   name: 汽车广告 15 秒版
                   steps:
-                    - { key: scene, label: 图1 空场景, hint: 室内空间结构、地面材质、反光 }
-                    - { key: front, label: 图2 前 3/4, hint: 车头徽标、格栅、大灯、轮毂 }
-                    - { key: side, label: 图3 正侧, hint: 腰线、门把手、后视镜、侧裙、轮毂 }
-                    - { key: cabin, label: 图4 座舱, hint: 仪表台、方向盘、仪表盘、中控台 }
-                    - { key: rear, label: 图5 后 3/4, hint: 尾门徽标、尾灯、后挡风、后保险杠 }
+                    - { key: scene, label: 图1 场景图, hint: 室内空间结构、地面材质、反光 }
+                    - { key: front, label: 图2 前视图, hint: 车头徽标、格栅、大灯、轮毂 }
+                    - { key: side, label: 图3 侧视图, hint: 腰线、门把手、后视镜、侧裙、轮毂 }
+                    - { key: cabin, label: 图4 内视图, hint: 仪表台、方向盘、仪表盘、中控台 }
+                    - { key: rear, label: 图5 后视图, hint: 尾门徽标、尾灯、后挡风、后保险杠 }
                   promptTemplate: |
                     高端汽车广告大片，电影级商业摄影，8K质感；低键光、高对比、电影感调色；浅景深，大特写与微距为主，焦点始终落在漆面、镀铬、玻璃、皮革与织物纹理上；运镜以缓慢推近、横向移动与轻微环绕为主；短切快剪，每切约1秒，共12切，收尾定格约2秒，总时长15秒。
 

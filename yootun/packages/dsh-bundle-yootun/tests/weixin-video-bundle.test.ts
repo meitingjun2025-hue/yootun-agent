@@ -158,6 +158,40 @@ test('提示词逐字取自附录 C 且步骤与默认参数符合实施单', ()
   })
 })
 
+test('模板 1 的角度名称与示例图一致，图号与角度的对应关系不变', () => {
+  const tools = preset?.config?.plugins?.find(entry => entry.id === 'yootun-im-weixin-video-tools')
+  const versions = tools?.config?.versions as Array<{
+    id?: string
+    steps?: Array<{ key?: string; label?: string; hint?: string }>
+    promptTemplate?: string
+  }> | undefined
+  const version = versions?.find(entry => entry.id === tools?.config?.defaultVersion)
+  assert.ok(version !== undefined)
+  // 名称取自设计交付的示例图；key 与顺序没有变，上传顺序也就没有变，提示词里的图号引用不需要改。
+  assert.deepEqual(version.steps?.map(step => [step.key, step.label]), [
+    ['scene', '图1 场景图'],
+    ['front', '图2 前视图'],
+    ['side', '图3 侧视图'],
+    ['cabin', '图4 内视图'],
+    ['rear', '图5 后视图'],
+  ])
+  // 提示词的参考图约定按同一个顺序定义图1 到图5：每一条说的角度必须与对应步骤是同一个。
+  const references = (version.promptTemplate ?? '').split('\n').filter(line => /^图[1-5]＝/u.test(line))
+  assert.deepEqual(references.map((_line, index) => index + 1), [1, 2, 3, 4, 5])
+  const meanings: Record<string, RegExp> = {
+    scene: /拍摄场景/u,
+    front: /前方3\/4/u,
+    side: /正侧/u,
+    cabin: /驾驶舱/u,
+    rear: /后方3\/4/u,
+  }
+  for (const [index, step] of (version.steps ?? []).entries()) {
+    const reference = references[index] ?? ''
+    assert.equal(reference.startsWith(`图${index + 1}＝`), true, `第 ${index + 1} 条参考图定义必须是图${index + 1}`)
+    assert.match(reference, meanings[step.key ?? ''] ?? /$^/u, `图${index + 1} 的定义必须与步骤 ${step.key} 是同一个角度`)
+  }
+})
+
 test('微信扫码绑定默认带视频预设', () => {
   const setup = insert.find(entry => entry.id === 'yootun-im-weixin-setup') as { config?: { agentPreset?: string } } | undefined
   assert.ok(setup !== undefined, '微信扫码接入插件行必须在 insert 块')
