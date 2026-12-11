@@ -143,6 +143,7 @@ test('提示词逐字取自附录 C 且步骤与默认参数符合实施单', ()
   }> | undefined
   const version = versions?.find(entry => entry.id === tools?.config?.defaultVersion)
   assert.ok(version !== undefined)
+  assert.equal(version.name, '汽车广告 15 秒版')
   assert.equal(
     version.promptTemplate?.replace(/\n$/u, ''),
     appendixFence('## 附录 C：提示词模板原文', 'yootun/docs/1208/features/weixin-video-workflow.md'),

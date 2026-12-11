@@ -11,7 +11,7 @@ import type { ApprovalConfig, Config, ToolsConfig } from '../../src/config.ts'
 export function carAdVersion(): ToolsConfig['versions'][number] {
   return {
     id: 'car-ad',
-    name: '汽车广告',
+    name: '汽车广告 15 秒版',
     steps: [
       { key: 'scene', label: '图1', hint: '场景' },
       { key: 'front', label: '图2', hint: '车头' },

@@ -252,7 +252,7 @@
               defaultVersion: car-ad
               versions:
                 - id: car-ad
-                  name: 汽车广告 5 图
+                  name: 汽车广告 15 秒版
                   steps:
                     - { key: scene, label: 图1 空场景, hint: 室内空间结构、地面材质、反光 }
                     - { key: front, label: 图2 前 3/4, hint: 车头徽标、格栅、大灯、轮毂、行李架 }

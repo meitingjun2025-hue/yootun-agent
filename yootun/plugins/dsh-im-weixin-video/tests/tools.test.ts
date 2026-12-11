@@ -77,7 +77,7 @@ test('workflow spec lists every configured version', async () => {
   const result = await runWorkflowSpec(validMultiVersionConfig(), undefined, noAgentExec)
   assert.ok(result.ok)
   assert.deepEqual(result.versions, [
-    { id: 'car-ad', name: '汽车广告' },
+    { id: 'car-ad', name: '汽车广告 15 秒版' },
     { id: 'car-ad-10s', name: '汽车广告 10 秒版' },
   ])
   assert.equal(result.version.id, 'car-ad')
@@ -91,7 +91,7 @@ test('workflow select switches the session version for spec and prompt', async (
   assert.equal(selected.version.id, 'car-ad-10s')
   assert.deepEqual(selected.version.steps.map(step => step.key), ['front', 'side', 'rear', 'cabin', 'scene'])
   assert.deepEqual(selected.versions, [
-    { id: 'car-ad', name: '汽车广告' },
+    { id: 'car-ad', name: '汽车广告 15 秒版' },
     { id: 'car-ad-10s', name: '汽车广告 10 秒版' },
   ])
   const spec = await runWorkflowSpec(config, host, exec)

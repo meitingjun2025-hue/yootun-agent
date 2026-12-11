@@ -10,7 +10,7 @@ import { carAd10sVersion, carAdVersion, validConfig, validMultiVersionConfig } f
 test('resolveWorkflow preserves steps, defaults and prompt verbatim', () => {
   const version = carAdVersion()
   const workflow = resolveWorkflow(validConfig())
-  assert.deepEqual(workflow.version, { id: 'car-ad', name: '汽车广告' })
+  assert.deepEqual(workflow.version, { id: 'car-ad', name: '汽车广告 15 秒版' })
   assert.deepEqual(workflow.steps, [
     { index: 1, key: 'scene', label: '图1', hint: '场景' },
     { index: 2, key: 'front', label: '图2', hint: '车头' },
@@ -58,7 +58,7 @@ test('resolveWorkflow reports a session-selected version that is absent', () => 
 
 test('listWorkflowVersions keeps the declared order', () => {
   assert.deepEqual(listWorkflowVersions(validMultiVersionConfig()), [
-    { id: 'car-ad', name: '汽车广告' },
+    { id: 'car-ad', name: '汽车广告 15 秒版' },
     { id: 'car-ad-10s', name: '汽车广告 10 秒版' },
   ])
 })
