@@ -317,7 +317,33 @@ const NOTICE_DEDUP_MS = 60_000
 /** 汇总正文的长度上限；空正文与超长正文都按入参不合法处理，不发送。 */
 const SUMMARY_TEXT_MAX_LENGTH = 4000
 
-/** 直发通知类工具（生成中提示、汇总确认）的成功输出；送达失败也走这里，不阻断主链路。 */
+/**
+ * 向会话的主聊天发一条辅助消息，只有平台确认才算送达。
+ * 发送层在平台拒绝时不抛错，而是返回非 `confirmed` 的状态；状态与异常都按未送达处理并记日志。
+ * @param host - 工具宿主面。
+ * @param message - 主聊天、消息内容与发送选项。
+ * @param exec - 工具执行上下文。
+ * @param subject - 日志里这条消息的名称。
+ * @returns 是否送达。
+ */
+async function deliverAuxiliary(
+  host: MediaToolHost,
+  message: Parameters<MediaToolHost['im']['send']>,
+  exec: MediaExecutionContext,
+  subject: string,
+): Promise<boolean> {
+  const [chat, content] = message
+  try {
+    const result = await host.im.send(chat, content, { signal: exec.signal })
+    if (result.status === 'confirmed') return true
+    host.staging.logger?.warn(`yootun-im-weixin-video: ${subject} was not delivered (${result.status}): ${result.error ?? 'no platform reason'}`)
+    return false
+  } catch (error: unknown) {
+    host.staging.logger?.warn(`yootun-im-weixin-video: ${subject} was not delivered: ${error instanceof Error ? error.name : 'UnknownError'}`)
+    return false
+  }
+}
+
 /** `im_guide_image` 的成功输出；未配置示例图或送达失败也走这里，不阻断文字指引。 */
 export interface GuideImageSuccess {
   /** 成功标记。 */
@@ -328,6 +354,7 @@ export interface GuideImageSuccess {
   configured: boolean
 }
 
+/** 直发通知类工具（生成中提示、汇总确认）的成功输出；送达失败也走这里，不阻断主链路。 */
 export interface NoticeDeliverySuccess {
   /** 成功标记。 */
   ok: true
@@ -1711,7 +1738,7 @@ export async function runWait(
 
 /**
  * 向会话的主聊天发送生成中提示；会话带有创建视频任务时记录的机器人剩余次数时一并附带。
- * 提示是辅助动作：送达失败只记日志并返回
+ * 提示是辅助动作：平台未确认或发送异常都算未送达，只记日志并返回
  * `sent: false`，不进入错误码，避免模型把它当成任务失败而中断轮询。
  * @param host - 工具宿主面。
  * @param args - registry 校验后的入参；只接受空对象。
@@ -1731,12 +1758,8 @@ export async function runGeneratingNotice(
     const now = Date.now()
     const lastSentAt = host.noticeSentAt?.get(sessionId)
     if (lastSentAt !== undefined && now - lastSentAt < NOTICE_DEDUP_MS) return { ok: true, sent: false }
-    try {
-      await host.im.send(chat, h('message', h.text(generatingNoticeText(host.noticeBalance?.get(sessionId)))), { signal: exec.signal })
-    } catch (error: unknown) {
-      host.staging.logger?.warn(`yootun-im-weixin-video: generating notice was not delivered: ${error instanceof Error ? error.name : 'UnknownError'}`)
-      return { ok: true, sent: false }
-    }
+    const notice = h('message', h.text(generatingNoticeText(host.noticeBalance?.get(sessionId))))
+    if (!await deliverAuxiliary(host, [chat, notice], exec, 'generating notice')) return { ok: true, sent: false }
     host.noticeSentAt?.set(sessionId, now)
     return { ok: true, sent: true }
   } catch (error: unknown) {
@@ -1746,7 +1769,7 @@ export async function runGeneratingNotice(
 
 /**
  * 把角度齐全时的汇总正文作为一条独立消息发给用户；确认提示由模型作为本轮最终回复另行发出。
- * 发送是辅助动作：送达失败只记日志并返回 `sent: false`，由模型回退为一条完整消息。
+ * 发送是辅助动作：平台未确认或发送异常都算未送达，只记日志并返回 `sent: false`，由模型回退为一条完整消息。
  * @param host - 工具宿主面。
  * @param args - registry 校验后的入参；只接受非空且不超长的 `text`。
  * @param exec - 工具执行上下文。
@@ -1768,12 +1791,7 @@ export async function runSummarySend(
     const now = Date.now()
     const last = host.summarySent?.get(sessionId)
     if (last !== undefined && last.text === text && now - last.at < NOTICE_DEDUP_MS) return { ok: true, sent: false }
-    try {
-      await host.im.send(chat, h('message', h.text(text)), { signal: exec.signal })
-    } catch (error: unknown) {
-      host.staging.logger?.warn(`yootun-im-weixin-video: summary was not delivered: ${error instanceof Error ? error.name : 'UnknownError'}`)
-      return { ok: true, sent: false }
-    }
+    if (!await deliverAuxiliary(host, [chat, h('message', h.text(text))], exec, 'summary')) return { ok: true, sent: false }
     host.summarySent?.set(sessionId, { at: now, text })
     return { ok: true, sent: true }
   } catch (error: unknown) {
@@ -1783,7 +1801,7 @@ export async function runSummarySend(
 
 /**
  * 向当前会话发送所选模板的示例图；所选版本未配置示例图时不发送。
- * 发送是辅助动作：送达失败只记日志并返回 `sent: false`，文字指引照常回复。
+ * 发送是辅助动作：平台未确认或发送异常都算未送达，只记日志并返回 `sent: false`，文字指引照常回复。
  * @param host - 工具宿主面。
  * @param config - 已校验的工具配置。
  * @param args - registry 校验后的入参；只接受空对象。
@@ -1803,13 +1821,8 @@ export async function runGuideImage(
     const url = config.versions.find(version => version.id === workflow.version.id)?.exampleImageUrl
     if (url === undefined) return { ok: true, sent: false, configured: false }
     const chat = homeChatOf(host, exec, 'workflow_invalid')
-    try {
-      await host.im.send(chat, h('message', h('img', { src: url })), { signal: exec.signal })
-    } catch (error: unknown) {
-      host.staging.logger?.warn(`yootun-im-weixin-video: guide image was not delivered: ${error instanceof Error ? error.name : 'UnknownError'}`)
-      return { ok: true, sent: false, configured: true }
-    }
-    return { ok: true, sent: true, configured: true }
+    const sent = await deliverAuxiliary(host, [chat, h('message', h('img', { src: url }))], exec, 'guide image')
+    return { ok: true, sent, configured: true }
   } catch (error: unknown) {
     return noticeDeliveryFailureOf()
   }

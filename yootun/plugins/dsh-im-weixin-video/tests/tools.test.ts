@@ -275,6 +275,14 @@ test('im_generating_notice sends the fixed text once per session and never block
     im: { ...noticeHost.im, send: async () => { throw new Error('adapter down') } },
   }
   assert.deepEqual(await runGeneratingNotice(failing, {}, exec), { ok: true, sent: false })
+  // 发送层在平台拒绝时不抛错而返回非确认状态：同样算未送达，且不记入去重，下一次调用照常再发。
+  const refused: MediaToolHost = {
+    ...noticeHost,
+    noticeSentAt: new Map(),
+    im: { ...noticeHost.im, send: async () => ({ status: 'failed', error: 'weixin rejected the message' }) },
+  }
+  assert.deepEqual(await runGeneratingNotice(refused, {}, exec), { ok: true, sent: false })
+  assert.deepEqual(await runGeneratingNotice({ ...refused, im: noticeHost.im }, {}, exec), { ok: true, sent: true })
   // 入参与会话定位失败才进入稳定错误码。
   const invalid = { ok: false, error: { code: 'workflow_invalid', message: 'Workflow configuration is invalid.' } }
   assert.deepEqual(await runGeneratingNotice(noticeHost, { extra: 1 }, exec), invalid)
@@ -342,6 +350,19 @@ test('im_summary_send reports an undelivered summary without an error code', asy
   assert.deepEqual(await runSummarySend(failingHost, { text: '正文' }, exec), { ok: true, sent: false })
   assert.equal(warnings.length, 1)
   assert.equal(warnings[0]?.includes('summary was not delivered'), true)
+  // 发送层在平台拒绝时不抛错而返回非确认状态：同样算未送达，且不写入去重记录。
+  for (const status of ['failed', 'uncertain', 'partial'] as const) {
+    const refusedHost: MediaToolHost = {
+      ...host,
+      im: { ...host.im, send: async () => ({ status, error: 'weixin rejected the message' }) },
+      summarySent: new Map(),
+      staging: { ...host.staging, logger: { warn: (message: string) => { warnings.push(message) } } },
+    }
+    assert.deepEqual(await runSummarySend(refusedHost, { text: '正文' }, exec), { ok: true, sent: false })
+    assert.equal(refusedHost.summarySent?.size, 0)
+  }
+  assert.equal(warnings.length, 4)
+  assert.equal(warnings[1]?.includes('summary was not delivered (failed): weixin rejected the message'), true)
 })
 
 test('generating notice text appends the remaining quota on its own line only when it is known', () => {
@@ -480,6 +501,14 @@ test('im_guide_image rejects input and a missing session, and never blocks on a 
   assert.deepEqual(await runGuideImage(failingHost, configured, {}, exec), { ok: true, sent: false, configured: true })
   assert.equal(warnings.length, 1)
   assert.equal(warnings[0]?.includes('guide image was not delivered'), true)
+  // 平台未确认同样算未送达：文字指引照常，不进入错误码。
+  const refusedHost: MediaToolHost = {
+    ...failingHost,
+    im: { ...host.im, send: async () => ({ status: 'failed', error: 'weixin rejected the image' }) },
+  }
+  assert.deepEqual(await runGuideImage(refusedHost, configured, {}, exec), { ok: true, sent: false, configured: true })
+  assert.equal(warnings.length, 2)
+  assert.equal(warnings[1]?.includes('guide image was not delivered (failed)'), true)
 })
 
 /** One config copy whose named version carries the example image address. */
