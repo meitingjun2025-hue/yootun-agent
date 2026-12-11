@@ -62,6 +62,9 @@ class IntegrationHost {
     content: [{ type: 'text', text: 'task-1' }],
     structuredContent: { id: 'task-1', robotQuota: { total: 60, used: 1, balance: 59 } },
   }
+  /** 设定后，假的创建工具抛出它，模拟服务端拒绝。 */
+  createError: Error | undefined
+  readonly warns: string[] = []
   mediaOutcome: ImMediaFileItem | { error: unknown } = image()
   uploadFetch: typeof fetch = async (): Promise<Response> => new Response(null, { status: 201 })
   sendResult: ImSendResult = { status: 'confirmed' }
@@ -134,7 +137,7 @@ class IntegrationHost {
       angles: new SessionAngleMaps(),
       selections: new SessionWorkflowSelections(),
       noticeBalance: host.noticeBalance,
-      staging: { dir: host.stagingDir, maxBytes: 10 * 1024 * 1024, ttlMs: 1000 },
+      staging: { dir: host.stagingDir, maxBytes: 10 * 1024 * 1024, ttlMs: 1000, logger: { warn: (message: string) => { host.warns.push(message) } } },
       wait: { minSeconds: 1, maxSeconds: 30 },
       send: host.send,
       tools,
@@ -221,6 +224,7 @@ async function mountedTools(host: IntegrationHost): Promise<{ ctx: Context; mcpC
       output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
       execute: async args => {
         host.mcpCalls.push({ name: createToolName, args })
+        if (host.createError !== undefined) throw host.createError
         return host.createResult
       },
     }),
@@ -333,9 +337,44 @@ test('video task creation fails stably when the hosted session is not a WeChat b
     assert.equal(result.isError, false)
     assert.deepEqual(outputOf(result), {
       ok: false,
-      error: { code: 'im_bot_unresolved', message: 'The WeChat bot identity could not be resolved.' },
+      error: { code: 'im_bot_unresolved', message: '没有识别到当前微信机器人，暂时无法提交，请联系业务员。' },
     })
     assert.deepEqual(host.mcpCalls, [])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a refused video task creation answers with one Chinese sentence and keeps the error code in the log only', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'workflow-integration-refused-'))
+  const host = new IntegrationHost(root)
+  const cases: Array<{ error: string; reply: string }> = [
+    {
+      error: 'MEDIA_ROBOT_QUOTA_EXHAUSTED — This bot has used all video generation requests; contact an administrator.',
+      reply: '您的生成次数已用完，请联系业务员增加额度。',
+    },
+    {
+      error: 'Something unexpected happened.',
+      reply: '视频任务提交失败，请稍后重试；仍不行请联系业务员。',
+    },
+  ]
+  try {
+    const { ctx } = await mountedTools(host)
+    const agent = { id: brandString<SessionId>('refused'), session: ctx.sessions.create() } as Agent
+    for (const item of cases) {
+      host.createError = new Error(item.error)
+      const result = await runTool(ctx, agent, 'im_video_task_create', {
+        request: { model: 'video-model', content: [] },
+        confirm: true,
+        idempotencyKey: crypto.randomUUID(),
+      })
+      assert.equal(result.isError, false, 'a refused creation is a stable output, not a thrown tool error')
+      assert.deepEqual(outputOf(result), { ok: false, error: { code: 'task_create_failed', message: item.reply } })
+      assert.equal(JSON.stringify(result.content).includes('MEDIA_'), false, 'the error code never reaches the model-visible text')
+    }
+    assert.equal(host.warns.length, cases.length, 'every refusal is logged')
+    assert.equal(host.warns[0]?.includes('MEDIA_ROBOT_QUOTA_EXHAUSTED'), true, 'the log keeps the error code and the raw message')
+    assert.equal(host.noticeBalance.size, 0, 'a refused creation records no remaining quota')
   } finally {
     await rm(root, { recursive: true, force: true })
   }

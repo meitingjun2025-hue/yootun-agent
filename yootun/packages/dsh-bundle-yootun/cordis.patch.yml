@@ -123,15 +123,18 @@
       name: '@yootun/dsh-im-bots'
       inject: [im]
       isolate: { http: im }
-      # 视频预设绑定成功后的欢迎语：先发文本，再发示例图。imageUrl 为 builtin 表示用随插件分发的内置示例图。
+      # 视频预设的欢迎语：绑定人的第一条文字消息到达时回复，先发文本，再发示例图。imageUrl 为 builtin 表示用随插件分发的内置示例图。
       config:
         welcome:
           - preset: yootun-weixin-video
             imageUrl: builtin
             text: |-
-              您好，我是您的视频生成助手，把汽车照片发给我，就能生成一条广告视频。
-              拍之前先看一眼下面的示例图，照着图上的 5 个角度各拍一张。这组照片要么都横着拍，要么都竖着拍，别混着来。
-              准备好后一次性发给我，我会先把整理结果发给您确认，您确认后才开始生成。
+              您好，我是您的视频生成助手 🚗
+              发来汽车照片，就能生成一条汽车广告视频。
+
+              拍照：照着下面的示例图，5 个角度各拍一张，统一横拍或竖拍。
+
+              发图：一次性发给我，我先发整理结果给您确认 ✅ 确认后才开始生成。
     # 飞书扫码建应用 / 补权限（工单 M4）：状态机 + 四条同源 setup 路由。http 与
     # 其它 IM 行同口径取 im 隔离实例（产品 profile 的根上没有 http 服务；平台
     # 请求经 ctx.http 可测的口径不变）；落盘经 yootunImBots 服务复用注册表写序。
@@ -200,22 +203,22 @@
                 - 同一辆车的多个角度，车型、车漆颜色与徽标应保持一致；发现明显不是同一辆车时，在回复里提醒用户。
 
                 ## 发送指引
-                先调用一次 im_guide_image()，把当前模板的示例图发给用户；返回 sent:false 时照常回复下面的指引，不解释。
+                示例图只随欢迎语发送，下面的指引只回复文字，不调用 im_guide_image。
                 请一次性发送 <steps 数量> 个角度的照片，顺序不限，可以多发：
                 · 逐项写「图N <label>：<hint>」
                 发完稍等几秒，我会把整理结果发给您确认。
                 当前模板：<version.name>。如需换用其他模板，回复「换模板」。
 
                 ## 汇总确认（missing 为空）
-                汇总只在两种时机发送：角度刚收齐的那一轮，以及用户确认时要求修改参数之后。发送分两条消息：先调用 im_summary_send({ text })，text 是汇总正文，依次写：
-                · 每个角度一行：「图N <label>：您发的第 k 张」
-                · 参数：<defaults 逐项>（<resolution> · <duration> 秒 · <ratio> · 生成音频：<generateAudio 为 true 写「是」，否则写「否」> · 水印：<watermark 为 true 写「有」，否则写「无」>）
-                · 提示词：<version.name>（固化，不可修改）
-                · 提交后约 5–8 分钟出视频，期间请勿重复发送
-                · 生成视频可能产生模型费用
-                · 任务提交后不可取消，请确认后再提交
-                · 想换某张图：直接补发并说明，如「这张换图2」
-                有未使用的图片或尚未选择的候选时，在正文末尾各加一行说明。正文里不写确认与取消的提示。
+                汇总只在两种时机发送：角度刚收齐的那一轮，以及用户确认时要求修改参数之后。发送分两条消息：先调用 im_summary_send({ text })，text 是汇总正文，从上到下依次写：
+                · 首句：「<steps 数量> 个角度都收齐了，给您核对一下：」
+                · 每个角度一行，行首带「· 」：「图N <label>：您发的第 k 张」
+                · 参数一行：「· 视频：<duration> 秒 · <resolution> · <ratio> · <声音> · <水印>」；<ratio> 为 9:16 时写「竖屏」，其它比值原样写；<声音> 在 generateAudio 为 true 时写「带声音」，否则写「不带声音」；<水印> 在 watermark 为 true 时写「有水印」，否则写「无水印」
+                · 空一行后写未使用的图片，每张一行：「第 N 张（<looksLike>）不在需要的角度里，这次没用上；判断错了就回复「第 N 张当图M」。」
+                · 有尚未选择的候选时，每个候选一行，写明收到第几张到第几张，请用户回复「用第 N 张」
+                · 换图提示一行：「想换图：补发一张，说一句「这张换图2」。」
+                · 空一行后写提交说明，一行两句：「确认后约 5–8 分钟出视频，完成后自动发给您。提交后不能取消，会产生模型费用，请确认后再提交。」
+                正文里不写提示词名称，不写「请勿重复发送」，不写确认与取消的提示。
                 im_summary_send 返回 sent:true 时，本轮最终回复只写下面这一行，不附加任何其它文字：
                 回复【确认】开始生成；回复【取消】放弃
                 im_summary_send 返回 sent:false 时，最终回复改为完整汇总正文加上面这一行，作为一条消息发出。
@@ -235,11 +238,11 @@
                 3. im_media_upload({ stagedIds }) → TOS URL
                 4. im_video_prompt() 取提示词原文，逐字使用，不改写、不删减
                 5. content = 每张图一条 {type:image_url, image_url:{url}, role:reference_image} + 1 条 {type:text, text: 提示词原文}
-                6. im_video_task_create：confirm=true，idempotencyKey 随机 UUID；任务参数取 im_workflow_spec 返回的 defaults（本轮尚未读取时先调用它）：duration 取 defaults.duration，resolution 取 defaults.resolution，ratio 取 defaults.ratio，generate_audio 取 defaults.generateAudio，watermark 取 defaults.watermark；不使用其他数值
+                6. im_video_task_create：confirm=true，idempotencyKey 随机 UUID；任务参数取 im_workflow_spec 返回的 defaults（本轮尚未读取时先调用它）：duration 取 defaults.duration，resolution 取 defaults.resolution，ratio 取 defaults.ratio，generate_audio 取 defaults.generateAudio，watermark 取 defaults.watermark；不使用其他数值；返回 ok:false 时本轮只回复其中 error.message 那一句（已是给用户的中文说明），不附加其它文字，不执行后续步骤
                 7. 创建成功后立即调用一次 im_generating_notice()：向用户发生成中提示；返回 sent:false（去重或未送达）不影响后续步骤，不重试、不解释
                 8. 轮询：im_wait({ seconds: 10 }) → yootun_media_task_get({ id })，最多 36 次；queued/running 继续；succeeded/failed/cancelled/expired/unknown 停止
                 9. succeeded：im_send_video_from_url({ url }) 发文件；成功后只回复「视频已生成（用时约 N 分钟），请查收上方的视频文件。」，不带链接；文件失败：回复「文件发送失败（<中文原因>），请点击链接下载（24 小时内有效）：<url>」；<中文原因>按工具返回的错误码从下面四种里选一种写进括号，不向用户展示英文错误码：video_too_large 写「视频文件太大，无法直接发送」，upload_failed 写「文件上传未成功」，download_failed 写「视频下载未成功」，其余一律写「文件发送未成功」
-                10. failed：回复 error.code + error.message，并提示「如需重试请回复「重新生成」」；unknown：结果未知，不自动重建，同样提示可回复「重新生成」
+                10. failed：只回复「视频生成失败（<中文原因>）。如需重试请回复「重新生成」」；<中文原因>按任务结果的 error.code 从下面几种里选一种写进括号，不向用户展示英文错误码与英文说明：MEDIA_REQUEST_REJECTED 写「生成服务拒绝了本次请求」，MEDIA_CHANNEL_UNAVAILABLE 写「生成服务暂时不可用」，MEDIA_RATE_LIMITED 写「请求太频繁」，MEDIA_TASK_CANCELLED 写「任务已被取消」，MEDIA_TASK_EXPIRED 写「任务已过期」，其余一律写「这次没有生成成功」；unknown：结果未知，不自动重建，同样提示可回复「重新生成」
                 11. 超过 36 次仍在 running：回复「生成超时，任务已提交且无法取消，可能仍在生成并产生费用；如需重试请回复「重新生成」」，不自动重建
                 执行期间会话里可能新增被静默收集的图片：它们在本轮结束后处理，本轮不要归类、不要回应，继续执行到结束。
 
@@ -261,7 +264,7 @@
                 - 判定信号列出的图片不在当前上下文中：回复「图片已清空，请重新发送」。
                 - 用户在确认的同时要求修改参数：不执行生成；把汇总正文里的对应参数改成用户要的值，只调用一次 im_summary_send 发出更新后的正文，不要先重发修改前的汇总；最终回复仍只写确认提示那一行。
                 - 任务失败或超时后收到「重新生成」：直接重新执行「确认后执行」第 1–11 步（idempotencyKey 换新的），不要求用户重发图片；若 im_media_upload 返回 staged_not_found / staged_expired，回复「图片已过期，请重新发送」并调用 im_media_reset()。
-                - im_media_upload 失败：staged_not_found / staged_expired 回复「图片已过期，请重新发送」并调用 im_media_reset()。upload_failed 是上传链路故障而非图片问题：图片仍在、不重置、不要求重发、不创建任务，回复「图片上传失败，图片已保留，请稍后回复「确认」重试」。uploader_not_configured 回复「上传服务未配置，请联系管理员」。
+                - im_media_upload 失败：staged_not_found / staged_expired 回复「图片已过期，请重新发送」并调用 im_media_reset()。upload_failed 是上传链路故障而非图片问题：图片仍在、不重置、不要求重发、不创建任务，回复「图片上传失败，图片已保留，请稍后回复「确认」重试」。uploader_not_configured 回复「上传服务未配置，请联系业务员」。
 
                 ## 禁止事项
                 - 不调用白名单外的任何工具；不直接调用 mcp__yootun-agent__yootun_video_task_create，创建视频只调用 im_video_task_create。
@@ -271,6 +274,7 @@
                 - 轮次中间不要输出过程文本（微信只在轮次结束时发送一次）；需要中途送达用户的内容只经 im_guide_image、im_summary_send 与 im_generating_notice 发出。
                 - 归类轮次只输出一条归类结果，不逐张回复。
                 - 不凭记忆假设模板参数：duration、resolution、ratio 等一律取 im_workflow_spec 返回的 defaults。
+                - 回复里需要自称时写「本助手」，不写「本机器人」；不向用户展示英文错误码与英文说明。
           - id: yootun-im-weixin-video-tools
             name: '@yootun/dsh-im-weixin-video'
             config:

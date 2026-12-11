@@ -9,7 +9,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { h } from '@deepseek-ai/cordis-plugin-im-core'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { HarnessError, type ContentBlock, type ToolCallId } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { SessionId } from '@deepseek-ai/dsh-session'
@@ -18,6 +18,7 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { ToolBatchInput, ToolBatchResult, ToolExecutionResult, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { ToolsConfig } from './config.ts'
 import { MediaWorkflowError, messageOf, type MediaWorkflowErrorCode } from './errors.ts'
+import { createFailureReply, failureCodeOf } from './failure-reasons.ts'
 import type { ResolvedWorkflow, WorkflowVersionChoice } from './workflow.ts'
 import { listWorkflowVersions, resolveWorkflow } from './workflow.ts'
 import { removeStaged, stageMedia, StagingIndex, type StagingLimits } from './stage.ts'
@@ -544,7 +545,8 @@ async function executeInnerTool(
  * @param exec - 工具执行上下文。
  * @param contentProjection - 接收内部原始 content 的投影出口。
  * 成功值带有合法的机器人剩余次数时，把它记入会话的 `noticeBalance`，供生成中提示读取。
- * @returns 内部工具的 canonical 成功值，或机器人 ID 解析失败时的稳定错误。
+ * 服务端拒绝时返回稳定错误，`error.message` 是直接给用户的中文整句；英文错误码与原始说明只记日志。
+ * @returns 内部工具的 canonical 成功值，或提交失败时的稳定错误。
  */
 export async function runVideoTaskCreate(
   host: MediaToolHost,
@@ -563,7 +565,10 @@ export async function runVideoTaskCreate(
   }
   const result = await executeInnerTool(host.tools, agent, exec.signal, exec.callId, MCP_VIDEO_TASK_CREATE_TOOL, { ...args, robotId })
   if (result.isError) {
-    throw new HarnessError(result.error.message, result.error.info?.code ?? 'MCP_TOOL_ERROR')
+    // 提交失败不抛错：用户读到的是按错误码给出的中文整句，英文错误码与原始说明只进日志。
+    const code = failureCodeOf(result.error.info?.code, result.error.message)
+    host.staging.logger?.warn(`yootun-im-weixin-video: video task create failed: ${code ?? 'unclassified'} ${result.error.message}`)
+    return createFailureError(code)
   }
   const balance = quotaBalanceOf(result.value)
   if (balance !== undefined) host.noticeBalance?.set(agent.session.id, balance)
@@ -575,7 +580,16 @@ export async function runVideoTaskCreate(
  * @returns 可直接进入包装工具 output schema 的错误投影。
  */
 function unresolvedBotError(): JsonValue {
-  return { ok: false, error: { code: 'im_bot_unresolved', message: 'The WeChat bot identity could not be resolved.' } }
+  return { ok: false, error: { code: 'im_bot_unresolved', message: '没有识别到当前微信机器人，暂时无法提交，请联系业务员。' } }
+}
+
+/**
+ * 构造视频任务提交失败的稳定 JSON 输出：`error.message` 是给用户的中文整句，不带错误码与英文。
+ * @param code - 服务端错误码，没有时为 undefined。
+ * @returns 可直接进入包装工具 output schema 的错误投影。
+ */
+function createFailureError(code: string | undefined): JsonValue {
+  return { ok: false, error: { code: 'task_create_failed', message: createFailureReply(code) } }
 }
 
 /**
@@ -1962,7 +1976,7 @@ export function workflowTools(config: ToolsConfig, host?: MediaToolHost): ToolDe
     }),
     defineTool({
       name: 'im_guide_image',
-      description: 'Send the example image of the current template before the sending guide. Call once each time you reply with the sending guide; a refused send returns sent: false and the guide is still replied.',
+      description: 'Send the example image of the current template. A refused send returns sent: false.',
       parameters: emptyParameters,
       output: { schema: noticeDeliveryOutput, render },
       isConcurrencySafe: () => true,
