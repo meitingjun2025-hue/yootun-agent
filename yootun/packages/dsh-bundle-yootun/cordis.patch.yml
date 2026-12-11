@@ -126,8 +126,13 @@
     - { id: yootun-im-feishu-setup, name: '@yootun/dsh-im-feishu-setup', isolate: { http: im } }
     # 微信扫码接入（微信接入工单 M3，设计规格 7.5）：状态机 + 四条同源 setup 路
     # 由；http 与其它 IM 行同口径取 im 隔离实例；落盘经 yootunImBots 服务复用
-    # 注册表写序。
-    - { id: yootun-im-weixin-setup, name: '@yootun/dsh-im-weixin-setup', isolate: { http: im } }
+    # 注册表写序。微信机器人只用于多图生视频：新绑定与重新绑定默认带视频预设
+    # （1211 体验优化实施单 P6），设置页仍可手动改。
+    - id: yootun-im-weixin-setup
+      name: '@yootun/dsh-im-weixin-setup'
+      isolate: { http: im }
+      config:
+        agentPreset: yootun-weixin-video
     # 微信多图生视频专用 preset 与插件（weixin-video-workflow 实施单 §4.4）：
     # preset 先于插件插入；persona 逐字取自 1211 实施单附录 D；模板 1 提示词原文逐字
     # 取自 1208 实施单附录 C，模板 2 提示词原文逐字取自 1211 实施单附录 C。
@@ -183,6 +188,7 @@
                 - 同一辆车的多个角度，车型、车漆颜色与徽标应保持一致；发现明显不是同一辆车时，在回复里提醒用户。
 
                 ## 发送指引
+                先调用一次 im_guide_image()，把当前模板的示例图发给用户；返回 sent:false 或 configured:false 时照常回复下面的指引，不解释。
                 请一次性发送 <steps 数量> 个角度的照片，顺序不限，可以多发：
                 · 逐项写「图N <label>：<hint>」
                 发完稍等几秒，我会把整理结果发给您确认。
@@ -210,7 +216,7 @@
                 · 未使用的图片：「第 N 张看起来像 <looksLike>，不在需要的角度里，先不使用；如果我判断错了，请回复「第 N 张当图M」。」
                 缺角度时不发送汇总确认。
 
-                ## 确认后执行（同一个轮次内完成；除 im_summary_send 与 im_generating_notice 外不输出中间文本）
+                ## 确认后执行（同一个轮次内完成；除 im_guide_image、im_summary_send 与 im_generating_notice 外不输出中间文本）
                 用户消息含「确认」即视为确认，「确认」「确认生成」「我确认」「确认了」都算。下列消息不算确认：疑问或询问类（如「请确认一下图片收到了吗」「是不是确认了」）；同时要求修改参数或换图（按「分支」里的修改参数处理）；同时含「取消」「不生成」「算了」（按取消处理）。三类意图同时出现时按 取消 > 修改参数或换图 > 确认 的顺序判定。
                 1. 先调用 im_media_stage_batch({ items: [], unassigned: [] }) 查询当前状态。返回的 missing 非空时改为回复缺口清单，不执行后续步骤。
                 2. stagedIds：按 steps 顺序取返回的 staged 里各角度的 stagedId。
@@ -250,7 +256,7 @@
                 - 不调用 im_media_stage；归类一律使用 im_media_stage_batch。
                 - 不在确认前上传 TOS、不创建任务。
                 - 不修改提示词；不编造 URL；不重复创建任务。
-                - 轮次中间不要输出过程文本（微信只在轮次结束时发送一次）；需要中途送达用户的内容只经 im_summary_send 与 im_generating_notice 发出。
+                - 轮次中间不要输出过程文本（微信只在轮次结束时发送一次）；需要中途送达用户的内容只经 im_guide_image、im_summary_send 与 im_generating_notice 发出。
                 - 归类轮次只输出一条归类结果，不逐张回复。
                 - 不凭记忆假设模板参数：duration、resolution、ratio 等一律取 im_workflow_spec 返回的 defaults。
           - id: yootun-im-weixin-video-tools

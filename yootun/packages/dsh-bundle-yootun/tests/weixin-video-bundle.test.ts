@@ -158,6 +158,12 @@ test('提示词逐字取自附录 C 且步骤与默认参数符合实施单', ()
   })
 })
 
+test('微信扫码绑定默认带视频预设', () => {
+  const setup = insert.find(entry => entry.id === 'yootun-im-weixin-setup') as { config?: { agentPreset?: string } } | undefined
+  assert.ok(setup !== undefined, '微信扫码接入插件行必须在 insert 块')
+  assert.equal(setup.config?.agentPreset, preset?.config?.id)
+})
+
 test('两个模板的提示词都含车牌约束，模板 1 不写死车辆特征', () => {
   const tools = preset?.config?.plugins?.find(entry => entry.id === 'yootun-im-weixin-video-tools')
   const versions = tools?.config?.versions as Array<{
@@ -251,6 +257,7 @@ test('preset 策略白名单包含全部工作流宿主工具与既有 MCP 公�
     'im_media_upload',
     'im_generating_notice',
     'im_summary_send',
+    'im_guide_image',
     'im_wait',
     'im_send_video_from_url',
     'im_video_task_create',

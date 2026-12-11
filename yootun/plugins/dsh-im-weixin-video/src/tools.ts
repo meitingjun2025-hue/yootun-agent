@@ -318,6 +318,16 @@ const NOTICE_DEDUP_MS = 60_000
 const SUMMARY_TEXT_MAX_LENGTH = 4000
 
 /** 直发通知类工具（生成中提示、汇总确认）的成功输出；送达失败也走这里，不阻断主链路。 */
+/** `im_guide_image` 的成功输出；未配置示例图或送达失败也走这里，不阻断文字指引。 */
+export interface GuideImageSuccess {
+  /** 成功标记。 */
+  ok: true
+  /** 是否已送达。 */
+  sent: boolean
+  /** 所选版本是否配置了示例图。 */
+  configured: boolean
+}
+
 export interface NoticeDeliverySuccess {
   /** 成功标记。 */
   ok: true
@@ -965,6 +975,37 @@ const waitOutput = {
               ],
               required: true,
             },
+            message: { type: 'string', required: true },
+          },
+        },
+      },
+    },
+  ],
+} as const
+
+/** 示例图工具的输出 schema；`configured: false` 表示所选版本没有示例图。 */
+const guideImageOutput = {
+  oneOf: [
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        ok: { type: 'boolean', const: true, required: true },
+        sent: { type: 'boolean', required: true },
+        configured: { type: 'boolean', required: true },
+      },
+    },
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        ok: { type: 'boolean', const: false, required: true },
+        error: {
+          type: 'object',
+          additionalProperties: false,
+          required: true,
+          properties: {
+            code: { type: 'string', const: 'workflow_invalid' },
             message: { type: 'string', required: true },
           },
         },
@@ -1741,6 +1782,40 @@ export async function runSummarySend(
 }
 
 /**
+ * 向当前会话发送所选模板的示例图；所选版本未配置示例图时不发送。
+ * 发送是辅助动作：送达失败只记日志并返回 `sent: false`，文字指引照常回复。
+ * @param host - 工具宿主面。
+ * @param config - 已校验的工具配置。
+ * @param args - registry 校验后的入参；只接受空对象。
+ * @param exec - 工具执行上下文。
+ * @returns 是否送达以及所选版本是否配置了示例图。
+ */
+export async function runGuideImage(
+  host: MediaToolHost,
+  config: ToolsConfig,
+  args: Record<string, unknown>,
+  exec: MediaExecutionContext,
+): Promise<GuideImageSuccess | NoticeDeliveryToolError> {
+  try {
+    if (Object.keys(args).length > 0) throw new MediaWorkflowError('workflow_invalid', 'guide image received unexpected input')
+    if (exec.agent === undefined) throw new MediaWorkflowError('workflow_invalid')
+    const workflow = currentWorkflowOf(host, config, exec.agent.session.id)
+    const url = config.versions.find(version => version.id === workflow.version.id)?.exampleImageUrl
+    if (url === undefined) return { ok: true, sent: false, configured: false }
+    const chat = homeChatOf(host, exec, 'workflow_invalid')
+    try {
+      await host.im.send(chat, h('message', h('img', { src: url })), { signal: exec.signal })
+    } catch (error: unknown) {
+      host.staging.logger?.warn(`yootun-im-weixin-video: guide image was not delivered: ${error instanceof Error ? error.name : 'UnknownError'}`)
+      return { ok: true, sent: false, configured: true }
+    }
+    return { ok: true, sent: true, configured: true }
+  } catch (error: unknown) {
+    return noticeDeliveryFailureOf()
+  }
+}
+
+/**
  * 下载并发送一个视频文件。
  * @param host - 工具宿主面。
  * @param args - registry 校验后的入参。
@@ -1909,6 +1984,14 @@ export function workflowTools(config: ToolsConfig, host?: MediaToolHost): ToolDe
       output: { schema: noticeDeliveryOutput, render },
       isConcurrencySafe: () => false,
       execute: (args, exec) => runSummarySend(host, args, exec),
+    }),
+    defineTool({
+      name: 'im_guide_image',
+      description: 'Send the example image of the current template before the sending guide. Call once each time you reply with the sending guide; an unconfigured template sends nothing.',
+      parameters: emptyParameters,
+      output: { schema: guideImageOutput, render },
+      isConcurrencySafe: () => true,
+      execute: (args, exec) => runGuideImage(host, config, args, exec),
     }),
     defineTool({
       name: 'im_wait',

@@ -27,6 +27,7 @@ import {
   generatingNoticeText,
   quotaBalanceOf,
   runGeneratingNotice,
+  runGuideImage,
   runSummarySend,
   runMediaStage,
   runMediaUpload,
@@ -220,10 +221,11 @@ test('W1-W3 tools expose stage, upload, wait and send contracts', () => {
     'im_media_upload',
     'im_generating_notice',
     'im_summary_send',
+    'im_guide_image',
     'im_wait',
     'im_send_video_from_url',
   ])
-  assert.equal(tools[9]?.timeoutMs, 35_000)
+  assert.equal(tools[10]?.timeoutMs, 35_000)
 })
 
 test('im_media_stage uses the home binding and reports an unavailable session as stage_failed', async () => {
@@ -426,3 +428,64 @@ test('currentBotIdOf answers undefined for non-WeChat, unbound, and missing reco
   assert.equal(currentBotIdOf(recordOf('conversation:chat-1', [])), undefined)
   assert.equal(currentBotIdOf(undefined), undefined)
 })
+
+test('im_guide_image sends the example image of the session version, or nothing when unconfigured', async () => {
+  const { host } = await mediaHost({})
+  const delivered: string[] = []
+  const guideHost: MediaToolHost = {
+    ...host,
+    im: {
+      ...host.im,
+      send: async (_chat, content) => { delivered.push(JSON.stringify(content)); return { status: 'confirmed' } },
+    },
+  }
+  const image = 'https://example.test/guide-15s.png'
+  const plain = validMultiVersionConfig()
+  assert.deepEqual(plain.versions.some(version => version.exampleImageUrl !== undefined), false)
+  // 缺省不配置：不发送，文字指引照常。
+  assert.deepEqual(await runGuideImage(guideHost, plain, {}, exec), { ok: true, sent: false, configured: false })
+  assert.equal(delivered.length, 0)
+  // 默认版本配置了示例图：发到主聊天一次。
+  const configured = withExampleImage(plain, plain.defaultVersion, image)
+  assert.deepEqual(await runGuideImage(guideHost, configured, {}, exec), { ok: true, sent: true, configured: true })
+  assert.equal(delivered.length, 1)
+  assert.equal(delivered[0]?.includes(image), true)
+  // 切到未配置示例图的版本：不发送；再切回来照常发送。
+  const other = configured.versions.find(version => version.id !== configured.defaultVersion)
+  assert.ok(other !== undefined)
+  host.selections.set(exec.agent.session.id, other.id)
+  assert.deepEqual(await runGuideImage(guideHost, configured, {}, exec), { ok: true, sent: false, configured: false })
+  assert.equal(delivered.length, 1)
+  host.selections.set(exec.agent.session.id, configured.defaultVersion)
+  assert.deepEqual(await runGuideImage(guideHost, configured, {}, exec), { ok: true, sent: true, configured: true })
+  assert.equal(delivered.length, 2)
+})
+
+test('im_guide_image rejects input and a missing session, and never blocks on a refused send', async () => {
+  const { host } = await mediaHost({})
+  const invalid = { ok: false, error: { code: 'workflow_invalid', message: 'Workflow configuration is invalid.' } }
+  assert.deepEqual(await runGuideImage(host, validConfig(), { extra: 1 }, exec), invalid)
+  const { host: unavailable } = await mediaHost({}, true)
+  assert.deepEqual(await runGuideImage(unavailable, withExampleImage(validConfig(), validConfig().defaultVersion, 'https://example.test/guide.png'), {}, exec), invalid)
+  const warnings: string[] = []
+  const failingHost: MediaToolHost = {
+    ...host,
+    im: {
+      ...host.im,
+      send: async () => { throw new Error('weixin rejected the image') },
+    },
+    staging: { ...host.staging, logger: { warn: (message: string) => { warnings.push(message) } } },
+  }
+  const configured = withExampleImage(validConfig(), validConfig().defaultVersion, 'https://example.test/guide.png')
+  assert.deepEqual(await runGuideImage(failingHost, configured, {}, exec), { ok: true, sent: false, configured: true })
+  assert.equal(warnings.length, 1)
+  assert.equal(warnings[0]?.includes('guide image was not delivered'), true)
+})
+
+/** One config copy whose named version carries the example image address. */
+function withExampleImage(config: ReturnType<typeof validConfig>, versionId: string, imageUrl: string): ReturnType<typeof validConfig> {
+  return {
+    ...config,
+    versions: config.versions.map(version => version.id === versionId ? { ...version, exampleImageUrl: imageUrl } : { ...version }),
+  }
+}
