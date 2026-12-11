@@ -92,22 +92,13 @@ jobs:
         run: pnpm run build:artifacts
       - name: Build yootun packages
         # 打包闭包（ROOT_PACKAGES 含 @yootun/dsh-bundle-yootun）要求 lib/ 产物已就位。
-        # Windows 保持默认 shell 与单次执行；macOS 走下一步（命令同源，多一次 SIGABRT 重试）。
-        if: runner.os == 'Windows'
+        # Node 默认堆上限按宿主内存推导，macOS runner 上约 2GB；tsdown 为
+        # dsh-im-weixin-video 生成类型声明（内联 @deepseek-ai/dsh-im 的类型）峰值约
+        # 3.6GB，会在该上限下以 JS 堆耗尽退出（码 134）。与 ci.yml 覆盖率合并步骤
+        # 同法显式声明堆，不继承宿主推导值。
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: pnpm --filter '@yootun/*' run build
-      - name: Build yootun packages (retry once on SIGABRT)
-        # 打包闭包（ROOT_PACKAGES 含 @yootun/dsh-bundle-yootun）要求 lib/ 产物已就位。
-        # 退出码 134（SIGABRT）重试一次：tsdown 依赖的 rolldown 原生绑定在 macOS arm64
-        # 的 worker 收尾阶段有间歇性崩溃的公开记录（sanity-io/cli#1692），pnpm 原样透传
-        # 该退出码；其余退出码立即失败，重试仍失败则本步骤照常失败。
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          code=0
-          pnpm --filter '@yootun/*' run build || code=$?
-          if [ "$code" -ne 134 ]; then exit "$code"; fi
-          echo "::warning::yootun package build exited 134 (tsdown SIGABRT); retrying once"
-          pnpm --filter '@yootun/*' run build
       - name: Run yootun test type gate
         # yootun 的测试文件不在任何官方类型检查范围（聚合程序不含 yootun 的
         # tests/**，各包 tsconfig 只含 src），门禁补上这道检查：聚合 tsconfig
