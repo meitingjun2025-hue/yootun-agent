@@ -24,6 +24,7 @@ import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import ApprovalService from '@deepseek-ai/dsh-user-approval'
 import { FsTargetKey, FsVersion } from '@deepseek-ai/dsh-fs'
+import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { registerAutoApproval } from '../src/approval.ts'
 import { validPolicyConfig, validConfig } from './support/config.ts'
 import { registerWorkflowTools, SessionAngleMaps, type MediaToolHost } from '../src/tools.ts'
@@ -56,6 +57,11 @@ class IntegrationHost {
   readonly putCalls: Array<{ url: string; size: number }> = []
   readonly mcpCalls: McpCall[] = []
   readonly sent: Array<{ content: unknown; options: unknown }> = []
+  readonly noticeBalance = new Map<string, number>()
+  createResult: JsonValue = {
+    content: [{ type: 'text', text: 'task-1' }],
+    structuredContent: { id: 'task-1', robotQuota: { total: 60, used: 1, balance: 59 } },
+  }
   mediaOutcome: ImMediaFileItem | { error: unknown } = image()
   uploadFetch: typeof fetch = async (): Promise<Response> => new Response(null, { status: 201 })
   sendResult: ImSendResult = { status: 'confirmed' }
@@ -126,6 +132,7 @@ class IntegrationHost {
       },
       workspaceDirectory: async () => '/workspace/session-1',
       angles: new SessionAngleMaps(),
+      noticeBalance: host.noticeBalance,
       staging: { dir: host.stagingDir, maxBytes: 10 * 1024 * 1024, ttlMs: 1000 },
       wait: { minSeconds: 1, maxSeconds: 30 },
       send: host.send,
@@ -213,10 +220,7 @@ async function mountedTools(host: IntegrationHost): Promise<{ ctx: Context; mcpC
       output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
       execute: async args => {
         host.mcpCalls.push({ name: createToolName, args })
-        return {
-          content: [{ type: 'text', text: 'task-1' }],
-          structuredContent: { id: 'task-1', robotQuota: { total: 60, used: 1, balance: 59 } },
-        }
+        return host.createResult
       },
     }),
     defineTool({
@@ -331,6 +335,53 @@ test('video task creation fails stably when the hosted session is not a WeChat b
       error: { code: 'im_bot_unresolved', message: 'The WeChat bot identity could not be resolved.' },
     })
     assert.deepEqual(host.mcpCalls, [])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('the generating notice carries the remaining quota reported by task creation', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'workflow-integration-quota-'))
+  const host = new IntegrationHost(root)
+  const { ctx } = await mountedTools(host)
+  const agent = { id: brandString<SessionId>('quota'), session: ctx.sessions.create() } as Agent
+  try {
+    const created = await runTool(ctx, agent, 'im_video_task_create', {
+      request: { model: 'video-model', content: [] },
+      confirm: true,
+      idempotencyKey: crypto.randomUUID(),
+    })
+    assert.equal(created.isError, false, JSON.stringify(created.error))
+    assert.deepEqual([...host.noticeBalance.values()], [59])
+    const notice = await runTool(ctx, agent, 'im_generating_notice', {})
+    assert.equal(notice.isError, false, JSON.stringify(notice.error))
+    assert.deepEqual(outputOf(notice), { ok: true, sent: true })
+    assert.equal(host.sent.length, 1)
+    assert.equal(JSON.stringify(host.sent[0]?.content).includes('本机器人剩余 59 次。'), true)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a creation result without a quota snapshot leaves the notice without a remaining count', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'workflow-integration-noquota-'))
+  const host = new IntegrationHost(root)
+  host.createResult = { content: [{ type: 'text', text: 'task-1' }], structuredContent: { id: 'task-1' } }
+  const { ctx } = await mountedTools(host)
+  const agent = { id: brandString<SessionId>('noquota'), session: ctx.sessions.create() } as Agent
+  try {
+    const created = await runTool(ctx, agent, 'im_video_task_create', {
+      request: { model: 'video-model', content: [] },
+      confirm: true,
+      idempotencyKey: crypto.randomUUID(),
+    })
+    assert.equal(created.isError, false, JSON.stringify(created.error))
+    assert.equal(host.noticeBalance.size, 0)
+    const notice = await runTool(ctx, agent, 'im_generating_notice', {})
+    assert.equal(notice.isError, false, JSON.stringify(notice.error))
+    const text = JSON.stringify(host.sent[0]?.content)
+    assert.equal(text.includes('视频生成中'), true)
+    assert.equal(text.includes('剩余'), false)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

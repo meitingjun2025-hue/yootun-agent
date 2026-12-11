@@ -228,8 +228,32 @@ export interface WaitSuccess {
   waitedMs: number
 }
 
-/** 生成中提示的固定文案；时按实测留余量，压住用户在等待期重复发送。 */
+/** 生成中提示的固定文案；时长按实测留余量，压住用户在等待期重复发送。完整文案由 `generatingNoticeText` 生成。 */
 export const GENERATING_NOTICE_TEXT = '视频生成中，预计 5–8 分钟，完成后会自动发送文件给您，期间请勿重复发送。'
+
+/**
+ * 生成中提示的实际文案：固定文案后附带最近一次创建视频任务成功时的机器人剩余次数。
+ * @param balance - 机器人剩余次数；创建出参没有额度快照时为 undefined。
+ * @returns 发送给用户的完整文本。
+ */
+export function generatingNoticeText(balance: number | undefined): string {
+  return balance === undefined ? GENERATING_NOTICE_TEXT : `${GENERATING_NOTICE_TEXT}本机器人剩余 ${balance} 次。`
+}
+
+/**
+ * 从内部创建工具的成功值里取机器人剩余次数。
+ * @param value - 内部 MCP 创建工具的 canonical 成功值。
+ * @returns `structuredContent.robotQuota.balance` 是非负整数时为该值，其余情况为 undefined。
+ */
+export function quotaBalanceOf(value: JsonValue): number | undefined {
+  if (!isJsonObject(value)) return undefined
+  const structured = value.structuredContent
+  if (!isJsonObject(structured)) return undefined
+  const quota = structured.robotQuota
+  if (!isJsonObject(quota)) return undefined
+  const balance = quota.balance
+  return typeof balance === 'number' && Number.isSafeInteger(balance) && balance >= 0 ? balance : undefined
+}
 
 /** 同一会话重复调用提示的去重窗口；「重新生成」的间隔远大于它。 */
 const NOTICE_DEDUP_MS = 60_000
@@ -300,6 +324,11 @@ export interface MediaToolHost {
    * 生产装配时创建，测试可注入以覆盖去重行为。
    */
   readonly noticeSentAt?: Map<string, number>
+  /**
+   * 每个会话最近一次创建视频任务成功后的机器人剩余次数，取自内部创建出参的 `robotQuota.balance`。
+   * 出参没有额度快照的会话没有条目，生成中提示不附带剩余次数。生产装配时创建，测试可注入。
+   */
+  readonly noticeBalance?: Map<string, number>
 }
 
 /** 已由插件装配的暂存宿主参数。 */
@@ -347,6 +376,7 @@ export function mediaToolHostOf(
     send: config.send,
     tools: scope.tools,
     noticeSentAt: new Map(),
+    noticeBalance: new Map(),
     ...(policyService === undefined ? {} : { sandboxPolicyOf: (session: Session) => policyService.resolve({ session }) }),
   }
 }
@@ -414,6 +444,7 @@ async function executeInnerTool(
  * @param args - registry 校验后的包装工具入参。
  * @param exec - 工具执行上下文。
  * @param contentProjection - 接收内部原始 content 的投影出口。
+ * 成功值带有合法的机器人剩余次数时，把它记入会话的 `noticeBalance`，供生成中提示读取。
  * @returns 内部工具的 canonical 成功值，或机器人 ID 解析失败时的稳定错误。
  */
 export async function runVideoTaskCreate(
@@ -435,6 +466,8 @@ export async function runVideoTaskCreate(
   if (result.isError) {
     throw new HarnessError(result.error.message, result.error.info?.code ?? 'MCP_TOOL_ERROR')
   }
+  const balance = quotaBalanceOf(result.value)
+  if (balance !== undefined) host.noticeBalance?.set(agent.session.id, balance)
   return result.value
 }
 
@@ -448,10 +481,10 @@ function unresolvedBotError(): JsonValue {
 
 /**
  * 判断一个 JSON 值是否是普通 JSON 对象。
- * @param value - MCP canonical 载荷中的节点。
+ * @param value - MCP canonical 载荷中的节点；读取可能缺席的成员时为 undefined。
  * @returns 该节点可作为键到 JSON 值的记录读取时为 true。
  */
-function isJsonObject(value: JsonValue): value is Record<string, JsonValue> {
+function isJsonObject(value: JsonValue | undefined): value is Record<string, JsonValue> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
@@ -1454,7 +1487,8 @@ export async function runWait(
 }
 
 /**
- * 向会话的主聊天发送生成中提示。提示是辅助动作：送达失败只记日志并返回
+ * 向会话的主聊天发送生成中提示；会话带有创建视频任务时记录的机器人剩余次数时一并附带。
+ * 提示是辅助动作：送达失败只记日志并返回
  * `sent: false`，不进入错误码，避免模型把它当成任务失败而中断轮询。
  * @param host - 工具宿主面。
  * @param args - registry 校验后的入参；只接受空对象。
@@ -1475,7 +1509,7 @@ export async function runGeneratingNotice(
     const lastSentAt = host.noticeSentAt?.get(sessionId)
     if (lastSentAt !== undefined && now - lastSentAt < NOTICE_DEDUP_MS) return { ok: true, sent: false }
     try {
-      await host.im.send(chat, h('message', h.text(GENERATING_NOTICE_TEXT)), { signal: exec.signal })
+      await host.im.send(chat, h('message', h.text(generatingNoticeText(host.noticeBalance?.get(sessionId)))), { signal: exec.signal })
     } catch (error: unknown) {
       host.staging.logger?.warn(`yootun-im-weixin-video: generating notice was not delivered: ${error instanceof Error ? error.name : 'UnknownError'}`)
       return { ok: true, sent: false }

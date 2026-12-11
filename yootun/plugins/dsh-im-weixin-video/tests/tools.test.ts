@@ -10,9 +10,18 @@ import { test } from 'node:test'
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import { FsTargetKey, FsVersion } from '@deepseek-ai/dsh-fs'
 import type { ImChatKey, ImMediaFileItem, ImSessionRecord } from '@deepseek-ai/dsh-im'
+import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { TosWorkbenchFace } from '../src/tos-shared.ts'
 import { currentBotIdOf, runWorkflowPrompt, runWorkflowSpec, SessionAngleMaps, workflowTools } from '../src/tools.ts'
-import { runGeneratingNotice, runMediaStage, runMediaUpload, type MediaToolHost } from '../src/tools.ts'
+import {
+  GENERATING_NOTICE_TEXT,
+  generatingNoticeText,
+  quotaBalanceOf,
+  runGeneratingNotice,
+  runMediaStage,
+  runMediaUpload,
+  type MediaToolHost,
+} from '../src/tools.ts'
 import { carAdVersion, validConfig } from './support/config.ts'
 
 test('workflow tools register only the read-only W1 tools with empty inputs', () => {
@@ -206,6 +215,51 @@ test('im_generating_notice sends the fixed text once per session and never block
   assert.deepEqual(await runGeneratingNotice(noticeHost, { extra: 1 }, exec), invalid)
   const { host: unavailable } = await mediaHost({}, true)
   assert.deepEqual(await runGeneratingNotice({ ...unavailable, noticeSentAt: new Map() }, {}, exec), invalid)
+})
+
+test('generating notice text appends the remaining quota only when it is known', () => {
+  assert.equal(generatingNoticeText(undefined), GENERATING_NOTICE_TEXT)
+  assert.equal(generatingNoticeText(4), `${GENERATING_NOTICE_TEXT}本机器人剩余 4 次。`)
+  assert.equal(generatingNoticeText(0), `${GENERATING_NOTICE_TEXT}本机器人剩余 0 次。`)
+})
+
+test('remaining quota comes only from a well-formed balance in the creation result', () => {
+  const withQuota = (quota: JsonValue): JsonValue => ({ structuredContent: { robotQuota: quota } })
+  assert.equal(quotaBalanceOf(withQuota({ total: 60, used: 1, balance: 59 })), 59)
+  assert.equal(quotaBalanceOf(withQuota({ total: 60, used: 60, balance: 0 })), 0)
+  // 上游没有返回额度快照：未绑定机器人或非微信会话。
+  assert.equal(quotaBalanceOf({ structuredContent: { id: 'task-1' } }), undefined)
+  // 形状不符的额度快照一律不采用，提示退回不带剩余次数。
+  assert.equal(quotaBalanceOf(withQuota(null)), undefined)
+  assert.equal(quotaBalanceOf(withQuota({ balance: -1 })), undefined)
+  assert.equal(quotaBalanceOf(withQuota({ balance: 1.5 })), undefined)
+  assert.equal(quotaBalanceOf(withQuota({ balance: '4' })), undefined)
+  assert.equal(quotaBalanceOf(withQuota([])), undefined)
+  // 成功值不是带 structuredContent 的 MCP 结果对象。
+  assert.equal(quotaBalanceOf('task-1'), undefined)
+  assert.equal(quotaBalanceOf({ robotQuota: { balance: 4 } }), undefined)
+})
+
+test('im_generating_notice appends the remaining quota recorded for the session', async () => {
+  const { host } = await mediaHost({})
+  const delivered: string[] = []
+  const noticeHost: MediaToolHost = {
+    ...host,
+    im: {
+      ...host.im,
+      send: async (_chat, content) => { delivered.push(JSON.stringify(content)); return { status: 'confirmed' } },
+    },
+    noticeSentAt: new Map(),
+    noticeBalance: new Map([['session-1', 4]]),
+  }
+  assert.deepEqual(await runGeneratingNotice(noticeHost, {}, exec), { ok: true, sent: true })
+  assert.equal(delivered.length, 1)
+  assert.equal(delivered[0]?.includes(generatingNoticeText(4)), true)
+  // 没有额度记录的会话仍收到不带剩余次数的固定文案。
+  const otherSession = { ...exec, agent: { session: { id: 'session-2' } } }
+  assert.deepEqual(await runGeneratingNotice(noticeHost, {}, otherSession), { ok: true, sent: true })
+  assert.equal(delivered[1]?.includes(GENERATING_NOTICE_TEXT), true)
+  assert.equal(delivered[1]?.includes('剩余'), false)
 })
 
 /**
