@@ -50,6 +50,11 @@ export interface CatalogEntry {
   /** Whether the platform offers a manual binding form. */
   manual: boolean
   /**
+   * The direct-chat id of the binding user, for platforms whose bot may message the user
+   * before the user writes. Absent where the platform has no such address.
+   */
+  directChatOf?: (ownerId: string) => string
+  /**
    * The env name the patch's static adapter row takes its principal from; load
    * time warns when a static row and a registry binding address the same bot
    * (the two connections kick each other offline). Absent where no static row
@@ -110,6 +115,7 @@ export const catalog: Record<string, CatalogEntry> = {
     rule: { scope: 'p2p', output: 'yootun-text', approval: 'never' },
     setup: { route: '/api/desktop/yootun/im/weixin/setup', modes: ['create'], label: 'required' },
     manual: false,
+    directChatOf: ownerId => `user:${ownerId}`,
     legacyWorkspaceName: (botId) => `weixin_${createHash('sha256').update(botId, 'utf8').digest('hex').slice(0, 16)}`,
   },
 }

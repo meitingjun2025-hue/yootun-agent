@@ -119,3 +119,16 @@ test('assertConfig rejects a blank prompt template', () => {
   })
   assert.throws(() => assertConfig(config), /promptTemplate must not be blank/u)
 })
+
+test('config schema rejects an example image address that is not https', () => {
+  const version = carAdVersion()
+  const input = (exampleImageUrl: string): object => ({
+    role: 'tools',
+    versions: [{ ...version, exampleImageUrl }],
+    defaultVersion: version.id,
+  })
+  assert.equal(parseConfig(input('https://example.test/guide.png')).role, 'tools')
+  for (const address of ['http://example.test/guide.png', 'example.test/guide.png', 'https://']) {
+    assert.throws(() => parseConfig(input(address)), /exampleImageUrl/u)
+  }
+})

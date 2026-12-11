@@ -3,6 +3,7 @@
  * 运行：`pnpm --filter @yootun/dsh-im-weixin-video test`。
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -22,10 +23,13 @@ import {
   workflowTools,
 } from '../src/tools.ts'
 import {
+  GENERATING_NOTICE_LAST_QUOTA_TEXT,
   GENERATING_NOTICE_TEXT,
   generatingNoticeText,
   quotaBalanceOf,
   runGeneratingNotice,
+  runGuideImage,
+  runSummarySend,
   runMediaStage,
   runMediaUpload,
   type MediaToolHost,
@@ -217,10 +221,12 @@ test('W1-W3 tools expose stage, upload, wait and send contracts', () => {
     'im_workflow_select',
     'im_media_upload',
     'im_generating_notice',
+    'im_summary_send',
+    'im_guide_image',
     'im_wait',
     'im_send_video_from_url',
   ])
-  assert.equal(tools[8]?.timeoutMs, 35_000)
+  assert.equal(tools[10]?.timeoutMs, 35_000)
 })
 
 test('im_media_stage uses the home binding and reports an unavailable session as stage_failed', async () => {
@@ -259,7 +265,7 @@ test('im_generating_notice sends the fixed text once per session and never block
   }
   assert.deepEqual(await runGeneratingNotice(noticeHost, {}, exec), { ok: true, sent: true })
   assert.equal(delivered.length, 1)
-  assert.match(delivered[0] ?? '', /视频生成中/u)
+  assert.match(delivered[0] ?? '', /您的作品正在生成/u)
   // 同一会话在去重窗口内重复调用不再重发。
   assert.deepEqual(await runGeneratingNotice(noticeHost, {}, exec), { ok: true, sent: false })
   assert.equal(delivered.length, 1)
@@ -270,6 +276,14 @@ test('im_generating_notice sends the fixed text once per session and never block
     im: { ...noticeHost.im, send: async () => { throw new Error('adapter down') } },
   }
   assert.deepEqual(await runGeneratingNotice(failing, {}, exec), { ok: true, sent: false })
+  // 发送层在平台拒绝时不抛错而返回非确认状态：同样算未送达，且不记入去重，下一次调用照常再发。
+  const refused: MediaToolHost = {
+    ...noticeHost,
+    noticeSentAt: new Map(),
+    im: { ...noticeHost.im, send: async () => ({ status: 'failed', error: 'weixin rejected the message' }) },
+  }
+  assert.deepEqual(await runGeneratingNotice(refused, {}, exec), { ok: true, sent: false })
+  assert.deepEqual(await runGeneratingNotice({ ...refused, im: noticeHost.im }, {}, exec), { ok: true, sent: true })
   // 入参与会话定位失败才进入稳定错误码。
   const invalid = { ok: false, error: { code: 'workflow_invalid', message: 'Workflow configuration is invalid.' } }
   assert.deepEqual(await runGeneratingNotice(noticeHost, { extra: 1 }, exec), invalid)
@@ -277,10 +291,88 @@ test('im_generating_notice sends the fixed text once per session and never block
   assert.deepEqual(await runGeneratingNotice({ ...unavailable, noticeSentAt: new Map() }, {}, exec), invalid)
 })
 
-test('generating notice text appends the remaining quota only when it is known', () => {
+test('im_summary_send delivers the summary once per body and never blocks on failure', async () => {
+  const { host } = await mediaHost({})
+  const delivered: string[] = []
+  const summaryHost: MediaToolHost = {
+    ...host,
+    im: {
+      ...host.im,
+      send: async (_chat, content) => { delivered.push(JSON.stringify(content)); return { status: 'confirmed' } },
+    },
+    summarySent: new Map(),
+  }
+  const body = '图1 空场景：您发的第 1 张\n图2 前 3/4：您发的第 2 张'
+  assert.deepEqual(await runSummarySend(summaryHost, { text: body }, exec), { ok: true, sent: true })
+  assert.equal(delivered.length, 1)
+  assert.equal(delivered[0]?.includes(JSON.stringify(body).slice(1, -1)), true)
+  // 去重窗口内相同正文不重发；正文不同（如用户改了参数）照常发送。
+  assert.deepEqual(await runSummarySend(summaryHost, { text: body }, exec), { ok: true, sent: false })
+  assert.equal(delivered.length, 1)
+  assert.deepEqual(await runSummarySend(summaryHost, { text: `${body}\n参数：720p · 10 秒` }, exec), { ok: true, sent: true })
+  assert.equal(delivered.length, 2)
+})
+
+test('im_summary_send rejects an invalid body without sending', async () => {
+  const { host } = await mediaHost({})
+  const delivered: string[] = []
+  const summaryHost: MediaToolHost = {
+    ...host,
+    im: {
+      ...host.im,
+      send: async (_chat, content) => { delivered.push(JSON.stringify(content)); return { status: 'confirmed' } },
+    },
+    summarySent: new Map(),
+  }
+  const invalid = { ok: false, error: { code: 'workflow_invalid', message: 'Workflow configuration is invalid.' } }
+  for (const args of [{}, { text: '' }, { text: ' \n\t ' }, { text: 'a'.repeat(4001) }, { text: '正文', extra: 1 }]) {
+    assert.deepEqual(await runSummarySend(summaryHost, args, exec), invalid)
+  }
+  assert.deepEqual(delivered, [])
+  // 达到长度上限的正文仍可发送。
+  assert.deepEqual(await runSummarySend(summaryHost, { text: 'a'.repeat(4000) }, exec), { ok: true, sent: true })
+  assert.equal(delivered.length, 1)
+  const { host: unavailable } = await mediaHost({}, true)
+  assert.deepEqual(await runSummarySend({ ...unavailable, summarySent: new Map() }, { text: '正文' }, exec), invalid)
+})
+
+test('im_summary_send reports an undelivered summary without an error code', async () => {
+  const { host } = await mediaHost({})
+  const warnings: string[] = []
+  const failingHost: MediaToolHost = {
+    ...host,
+    im: {
+      ...host.im,
+      send: async () => { throw new Error('weixin rejected the message') },
+    },
+    summarySent: new Map(),
+    staging: { ...host.staging, logger: { warn: (message: string) => { warnings.push(message) } } },
+  }
+  assert.deepEqual(await runSummarySend(failingHost, { text: '正文' }, exec), { ok: true, sent: false })
+  assert.equal(warnings.length, 1)
+  assert.equal(warnings[0]?.includes('summary was not delivered'), true)
+  // 发送层在平台拒绝时不抛错而返回非确认状态：同样算未送达，且不写入去重记录。
+  for (const status of ['failed', 'uncertain', 'partial'] as const) {
+    const refusedHost: MediaToolHost = {
+      ...host,
+      im: { ...host.im, send: async () => ({ status, error: 'weixin rejected the message' }) },
+      summarySent: new Map(),
+      staging: { ...host.staging, logger: { warn: (message: string) => { warnings.push(message) } } },
+    }
+    assert.deepEqual(await runSummarySend(refusedHost, { text: '正文' }, exec), { ok: true, sent: false })
+    assert.equal(refusedHost.summarySent?.size, 0)
+  }
+  assert.equal(warnings.length, 4)
+  assert.equal(warnings[1]?.includes('summary was not delivered (failed): weixin rejected the message'), true)
+})
+
+test('generating notice text appends the remaining quota on its own line only when it is known', () => {
   assert.equal(generatingNoticeText(undefined), GENERATING_NOTICE_TEXT)
-  assert.equal(generatingNoticeText(4), `${GENERATING_NOTICE_TEXT}本机器人剩余 4 次。`)
-  assert.equal(generatingNoticeText(0), `${GENERATING_NOTICE_TEXT}本机器人剩余 0 次。`)
+  assert.equal(generatingNoticeText(4), `${GENERATING_NOTICE_TEXT}\n您还可以生成 4 次。`)
+  assert.equal(generatingNoticeText(0), `${GENERATING_NOTICE_TEXT}\n${GENERATING_NOTICE_LAST_QUOTA_TEXT}`)
+  for (const text of [GENERATING_NOTICE_TEXT, generatingNoticeText(4), generatingNoticeText(0)]) {
+    assert.equal(text.includes('本机器人'), false)
+  }
 })
 
 test('remaining quota comes only from a well-formed balance in the creation result', () => {
@@ -314,7 +406,7 @@ test('im_generating_notice appends the remaining quota recorded for the session'
   }
   assert.deepEqual(await runGeneratingNotice(noticeHost, {}, exec), { ok: true, sent: true })
   assert.equal(delivered.length, 1)
-  assert.equal(delivered[0]?.includes(generatingNoticeText(4)), true)
+  assert.equal(delivered[0]?.includes(JSON.stringify(generatingNoticeText(4)).slice(1, -1)), true)
   // 没有额度记录的会话仍收到不带剩余次数的固定文案。
   const otherSession = { ...exec, agent: { session: { id: 'session-2' } } }
   assert.deepEqual(await runGeneratingNotice(noticeHost, {}, otherSession), { ok: true, sent: true })
@@ -358,3 +450,77 @@ test('currentBotIdOf answers undefined for non-WeChat, unbound, and missing reco
   assert.equal(currentBotIdOf(recordOf('conversation:chat-1', [])), undefined)
   assert.equal(currentBotIdOf(undefined), undefined)
 })
+
+test('im_guide_image sends the configured address of the session version, or the built-in image when none is configured', async () => {
+  const { host } = await mediaHost({})
+  const delivered: string[] = []
+  const guideHost: MediaToolHost = {
+    ...host,
+    im: {
+      ...host.im,
+      send: async (_chat, content) => { delivered.push(JSON.stringify(content)); return { status: 'confirmed' } },
+    },
+  }
+  const image = 'https://example.test/guide-15s.png'
+  const plain = validMultiVersionConfig()
+  assert.deepEqual(plain.versions.some(version => version.exampleImageUrl !== undefined), false)
+  // 缺省不配置：发送随插件分发的内置示例图，字节与包内文件一致。
+  assert.deepEqual(await runGuideImage(guideHost, plain, {}, exec), { ok: true, sent: true })
+  assert.equal(delivered.length, 1)
+  const payload = /data:image\/png;base64,([A-Za-z0-9+/=]+)/u.exec(delivered[0] ?? '')?.[1]
+  assert.ok(payload !== undefined, '内置示例图必须以内嵌数据发出')
+  assert.deepEqual(Buffer.from(payload, 'base64'), readFileSync(new URL('../assets/car-angles.png', import.meta.url)))
+  // 默认版本配置了覆盖地址：发到主聊天一次。
+  const configured = withExampleImage(plain, plain.defaultVersion, image)
+  assert.deepEqual(await runGuideImage(guideHost, configured, {}, exec), { ok: true, sent: true })
+  assert.equal(delivered.length, 2)
+  assert.equal(delivered[1]?.includes(image), true)
+  // 切到未配置覆盖地址的版本：发内置示例图；再切回来用覆盖地址。
+  const other = configured.versions.find(version => version.id !== configured.defaultVersion)
+  assert.ok(other !== undefined)
+  host.selections.set(exec.agent.session.id, other.id)
+  assert.deepEqual(await runGuideImage(guideHost, configured, {}, exec), { ok: true, sent: true })
+  assert.equal(delivered.length, 3)
+  assert.equal(delivered[2]?.includes('data:image/png;base64,'), true)
+  host.selections.set(exec.agent.session.id, configured.defaultVersion)
+  assert.deepEqual(await runGuideImage(guideHost, configured, {}, exec), { ok: true, sent: true })
+  assert.equal(delivered.length, 4)
+  assert.equal(delivered[3]?.includes(image), true)
+})
+
+test('im_guide_image rejects input and a missing session, and never blocks on a refused send', async () => {
+  const { host } = await mediaHost({})
+  const invalid = { ok: false, error: { code: 'workflow_invalid', message: 'Workflow configuration is invalid.' } }
+  assert.deepEqual(await runGuideImage(host, validConfig(), { extra: 1 }, exec), invalid)
+  const { host: unavailable } = await mediaHost({}, true)
+  assert.deepEqual(await runGuideImage(unavailable, withExampleImage(validConfig(), validConfig().defaultVersion, 'https://example.test/guide.png'), {}, exec), invalid)
+  const warnings: string[] = []
+  const failingHost: MediaToolHost = {
+    ...host,
+    im: {
+      ...host.im,
+      send: async () => { throw new Error('weixin rejected the image') },
+    },
+    staging: { ...host.staging, logger: { warn: (message: string) => { warnings.push(message) } } },
+  }
+  const configured = withExampleImage(validConfig(), validConfig().defaultVersion, 'https://example.test/guide.png')
+  assert.deepEqual(await runGuideImage(failingHost, configured, {}, exec), { ok: true, sent: false })
+  assert.equal(warnings.length, 1)
+  assert.equal(warnings[0]?.includes('guide image was not delivered'), true)
+  // 平台未确认同样算未送达：文字指引照常，不进入错误码。
+  const refusedHost: MediaToolHost = {
+    ...failingHost,
+    im: { ...host.im, send: async () => ({ status: 'failed', error: 'weixin rejected the image' }) },
+  }
+  assert.deepEqual(await runGuideImage(refusedHost, configured, {}, exec), { ok: true, sent: false })
+  assert.equal(warnings.length, 2)
+  assert.equal(warnings[1]?.includes('guide image was not delivered (failed)'), true)
+})
+
+/** One config copy whose named version carries the example image address. */
+function withExampleImage(config: ReturnType<typeof validConfig>, versionId: string, imageUrl: string): ReturnType<typeof validConfig> {
+  return {
+    ...config,
+    versions: config.versions.map(version => version.id === versionId ? { ...version, exampleImageUrl: imageUrl } : { ...version }),
+  }
+}

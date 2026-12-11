@@ -19,13 +19,14 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 // Type-only: pulls the `im` service declaration (ctx.im, injected).
-import type {} from '@deepseek-ai/dsh-im'
+import type { ImMessageEvent } from '@deepseek-ai/dsh-im'
 import type { Session } from '@deepseek-ai/cordis-plugin-im-core'
 import type { Bot } from '@deepseek-ai/cordis-plugin-im-core'
 import z from '@deepseek-ai/schemastery'
 import type { ImBotState, ImStatusResponse } from '@yootun/dsh-im-kit'
 import type { ImRuleProvider, RouterComposition, RouterRule } from '@yootun/dsh-im-router'
 import { catalog, catalogPlatforms } from './catalog.ts'
+import { carriesImage, deliverWelcome as sendWelcome } from './welcome.ts'
 import { createBindingReporter } from './binding-report.ts'
 import {
   botWorkspaceDir, clearLatchedState, compositionOf, compositionOverridesOf, defaultWorkspaceDir, imHomeDir,
@@ -108,6 +109,18 @@ export interface Config {
   defaultCwd?: string
   /** Global tools withdrawn from every hosted session (no answerer in a chat); empty leaves the preset's tools. */
   denyTools: string[]
+  /** Welcome messages sent once on the binding owner's first message, matched by agent preset; empty sends none. */
+  welcome: WelcomeEntry[]
+}
+
+/** One welcome entry: the preset it addresses, the text, and an optional example image. */
+export interface WelcomeEntry {
+  /** Agent preset id of the hosted sessions that receive this welcome. */
+  preset: string
+  /** Text sent as the first message. */
+  text: string
+  /** The example image sent as the second message: an https address, or `builtin` for the image bundled with this plugin. */
+  imageUrl?: string | undefined
 }
 
 export const Config = z.object({
@@ -116,6 +129,11 @@ export const Config = z.object({
   defaultModel: z.string().default('deepseek-v4-flash').description('托管会话组合的默认模型 id（注册表覆写优先）。'),
   defaultCwd: z.string().description('机器人工作区根目录；缺省按调用解析为 $DSH_HOME/yootun/im/workspace（加载期自动创建）。每个机器人的默认目录在其下按平台与主键派生，配置了本字段的部署自负根目录创建。'),
   denyTools: z.array(z.string()).default(['ask_user_question']).description('托管会话不可见的全局工具：聊天里没有应答者的交互式工具（默认 ask_user_question）会让轮次卡住；空 = 保留 preset 的全部工具。'),
+  welcome: z.array(z.object({
+    preset: z.string().min(1).required().description('接收这条欢迎语的智能体模式（预设 id）。'),
+    text: z.string().min(1).required().description('欢迎语文本，作为第一条消息发出。'),
+    imageUrl: z.string().pattern(/^(?:https:\/\/\S+|builtin)$/u).description('示例图的 https 地址，或 builtin 表示用随插件分发的内置示例图；作为第二条消息发出，不配置只发文本。'),
+  })).default([]).description('绑定后，在绑定人的第一条消息到达时回复一次的欢迎语，按预设 id 匹配；为空时不发。'),
 }).description('IM 机器人注册表设置；绑定值在注册表文件里，这里只承载组合默认值。')
 
 /** One live runtime entry: the registry record plus its mount and connection state. */
@@ -130,8 +148,10 @@ interface BotRuntime {
   lastErrorAt?: string | undefined
   /** Effect disposer while the adapter is mounted; absent when not mounted. */
   dispose?: (() => void | Promise<void>) | undefined
-  /** The mounted platform bot (core protocol face the status projection reads). */
-  bot?: Pick<Bot, 'id' | 'status' | 'error'> | undefined
+  /** The mounted platform bot (core protocol face the status projection and the welcome delivery read). */
+  bot?: Pick<Bot, 'id' | 'status' | 'error' | 'send'> | undefined
+  /** Set by a binding (an upsert carrying a secret); cleared by the first delivery attempt after the binding owner's first message arrives. */
+  welcomePending?: boolean | undefined
 }
 
 /** Whether a state latches into the state file (设计规格 §10：displaced / fatal 落盘). */
@@ -314,6 +334,73 @@ export function apply(ctx: Context, config: Config): void {
     return resolved.value
   }
 
+  /**
+   * Publish the mount's connection state.
+   * @param runtime - The runtime the mount belongs to.
+   * @param bot - The mounted platform bot; absent leaves the runtime untouched.
+   */
+  const projectRuntime = (runtime: BotRuntime, bot: BotRuntime['bot']): void => {
+    if (bot === undefined) return
+    applyProjection(runtime, projectBotState(bot))
+  }
+
+  /**
+   * Send the welcome of a freshly bound bot when the binding owner's first message arrives. WeChat
+   * accepts but does not deliver a bot's proactive message to a user who has not messaged that bot
+   * yet, so the welcome waits for that first message. The pending mark clears on the first attempt
+   * whatever the outcome, so later messages never resend it.
+   * @param runtime - The runtime to deliver for.
+   * @returns Whether the delivery started; false when nothing is sent for this message.
+   */
+  const deliverWelcome = (runtime: BotRuntime): boolean => {
+    if (!runtime.welcomePending || runtime.state !== 'online' || runtime.bot === undefined) return false
+    runtime.welcomePending = false
+    const entry = config.welcome.find(candidate => candidate.preset === compositionOf(runtime.record, defaults).agentPreset)
+    if (entry === undefined) return false
+    const ownerId = runtime.record.ownerId
+    const chatId = ownerId === undefined ? undefined : catalog[runtime.record.platform]?.directChatOf?.(ownerId)
+    if (ownerId === undefined || chatId === undefined || chatId === '') {
+      ctx.logger.warn('yootun-im-bots: the welcome of bot %s was skipped: the binding carries no direct chat address', runtime.record.id)
+      return false
+    }
+    void sendWelcome(runtime.bot, chatId, entry).then((result) => {
+      if (result.text === 'failed' || result.image === 'failed') {
+        ctx.logger.warn('yootun-im-bots: the welcome of bot %s was not fully delivered (text: %s, image: %s)', runtime.record.id, result.text, result.image)
+      }
+    })
+    return true
+  }
+
+  /**
+   * Deliver a pending welcome when the message is the binding owner's own inbound message of that bot.
+   * Other senders, other bots and own echoes leave the pending mark untouched.
+   * @param event - One admitted inbound message.
+   * @returns Whether this message started the welcome delivery.
+   */
+  const welcomeOnInbound = (event: ImMessageEvent): boolean => {
+    for (const runtime of runtimes.values()) {
+      const bot = runtime.bot
+      const ownerId = runtime.record.ownerId
+      if (!runtime.welcomePending || bot === undefined || bot.id !== event.bot.id || ownerId === undefined) continue
+      if (event.message.via !== 'platform' || event.message.sender.self || event.message.sender.id !== ownerId) continue
+      if (deliverWelcome(runtime)) return true
+    }
+    return false
+  }
+
+  // 欢迎语就是绑定人会话第一轮的回答：触发它的那条文字消息由欢迎语作答，不再交给模型，
+  // 否则模型会对同一条消息再回一遍模板与指引。带图片的消息照常委托，图片不丢。
+  // 路由监听器命中规则后直接认领消息、不再委托，普通注册排在它之后就收不到这条
+  // 消息，所以本监听器前置注册。
+  ctx.inject(['im'], (scope) => {
+    scope.on('im/message', async (event, next) => {
+      if (welcomeOnInbound(event) && !carriesImage(event.message.content)) {
+        return { kind: 'handled' as const, by: 'yootun-im-bots: welcome' }
+      }
+      return await next()
+    }, { prepend: true })
+  })
+
   /** Mount one bot's adapter on its own effect; a failed mount settles the bot as fatal. */
   const mountRuntime = (runtime: BotRuntime, secret: string): Promise<void> => enqueue(async () => {
     // 同链先卸旧挂载：重载与换 secret 的旧适配器不会与新适配器并存。
@@ -350,7 +437,7 @@ export function apply(ctx: Context, config: Config): void {
       }
       runtime.bot = bot
       resetFailure(runtime)
-      applyProjection(runtime, projectBotState(bot))
+      projectRuntime(runtime, bot)
       return async () => {
         runtime.bot = undefined
         await fiber.dispose()
@@ -462,7 +549,7 @@ export function apply(ctx: Context, config: Config): void {
       for (const runtime of runtimes.values()) {
         const bot = runtime.bot
         if (bot === undefined || bot.id !== satoriId) continue
-        applyProjection(runtime, projectBotState(bot))
+        projectRuntime(runtime, bot)
       }
     })
   }
@@ -723,10 +810,12 @@ export function apply(ctx: Context, config: Config): void {
       if (record === undefined) throw new Error(`yootun-im-bots: the committed record ${committedId} is not readable back`)
       let runtime = runtimes.get(record.id)
       if (runtime === undefined) {
-        runtime = { record, state: record.enabled ? 'connecting' : 'offline' }
+        runtime = { record, state: record.enabled ? 'connecting' : 'offline', welcomePending: request.secret !== undefined }
         runtimes.set(record.id, runtime)
       } else {
         runtime.record = record
+        // 带新 secret 的更新是一次重新绑定：欢迎语按新绑定再发一次；设置页保存（不带 secret）不触发。
+        if (request.secret !== undefined) runtime.welcomePending = true
       }
       try {
         await ensureWorkspaceDir(record)

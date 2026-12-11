@@ -68,16 +68,7 @@ export type RouteHandler = (req: ImRouteRequest, res: ImRouteResponse) => Promis
  * The registry plugin config a boot may override, in the `Bots.Config` schema's
  * input shape (each field optional, schema defaults fill the rest).
  */
-interface ConfigInput {
-  /** Overrides the `defaultAgentPreset` default. */
-  defaultAgentPreset?: string
-  /** Overrides the `defaultProvider` default. */
-  defaultProvider?: string
-  /** Overrides the `defaultModel` default. */
-  defaultModel?: string
-  /** Overrides the `defaultCwd` default. */
-  defaultCwd?: string
-}
+type ConfigInput = Parameters<typeof Bots.Config>[0]
 
 /** Harness options. */
 export interface BootOptions {
@@ -106,6 +97,8 @@ export interface BootOptions {
    * read probes them for the legacy `yootun-all` id and warns when absent.
    */
   imSources?: { id: string; bot: string; writable: boolean; store?: 'all' | 'addressed' }[]
+  /** Runs on the boot context after the IM host is up and before the registry plugin applies. */
+  beforeRegistry?: (ctx: Context) => void
 }
 
 /**
@@ -395,6 +388,7 @@ export async function boot(options: BootOptions = {}): Promise<Harness> {
   })
 
   if (options.records !== undefined && options.records.length > 0) await seedRecord(home, options.records)
+  options.beforeRegistry?.(ctx)
   await ctx.plugin(Bots, Bots.Config(options.config ?? {}))
   return {
     ctx,

@@ -837,8 +837,13 @@ test('the real yootun-text renderer publishes the model reply onto the fake weix
     // 状态路由投影的断言——本用例不断言路由，投影与收发互不为信号。
     await waitFor(() => bot.status === Status.ONLINE ? true : undefined, 15_000)
 
-    // 绑定人推一条私聊文本（经假平台的 getupdates 批次）：准入放行（ownerId 即
-    // 绑定人）→ 路由建每聊天会话。
+    // 扫码落盘带的是视频预设，但微信不投递用户还没发过消息的新机器人的主动消息：
+    // 上线后一条都不发，欢迎语等绑定人的第一条消息。
+    await new Promise(resolve => setTimeout(resolve, 500))
+    assert.equal(platform.sends.length, 0, 'coming online must not send the welcome')
+
+    // 绑定人推一条私聊文本（经假平台的 getupdates 批次）。这条消息就是会话第一轮，
+    // 由欢迎语作答：文本在前、内置示例图在后。
     platform.push({
       message_id: 'msg-wx-scan-1',
       from_user_id: WEIXIN_SCAN_OWNER,
@@ -846,6 +851,27 @@ test('the real yootun-text renderer publishes the model reply onto the fake weix
       item_list: [{ type: 1, text_item: { text: '你好' } }],
       context_token: 'ctx-scan-1',
       seq: '10',
+    })
+    const welcome = await waitFor(() => platform.sends.length >= 2 ? platform.sends.slice(0, 2) : undefined, 15_000)
+    assert.equal(welcome[0]?.toUserId, WEIXIN_SCAN_OWNER)
+    assert.equal(JSON.stringify(welcome[0]?.itemList).includes('视频生成助手'), true)
+    assert.equal(welcome[1]?.toUserId, WEIXIN_SCAN_OWNER)
+    assert.equal((welcome[1]?.itemList as { type: number }[] | undefined)?.[0]?.type, 2)
+    // 同一条消息不再交给模型：既不建会话，也没有模型请求，用户不会再收到一遍模板与指引。
+    await new Promise(resolve => setTimeout(resolve, 1_000))
+    assert.equal(platform.sends.length, 2, 'the first text message is answered by the welcome alone')
+    assert.equal(model.requests.length, 0, 'the first text message never reaches the model')
+    assert.equal(ctx.im.sessions.get(`conversation:weixin:${WEIXIN_SCAN_BOT_ID}|user:${WEIXIN_SCAN_OWNER}`), undefined)
+
+    // 绑定人再推一条私聊文本：从这一条起进入模型链路。准入放行（ownerId 即
+    // 绑定人）→ 路由建每聊天会话。
+    platform.push({
+      message_id: 'msg-wx-scan-2',
+      from_user_id: WEIXIN_SCAN_OWNER,
+      message_type: 1,
+      item_list: [{ type: 1, text_item: { text: '请告诉我怎么拍' } }],
+      context_token: 'ctx-scan-2',
+      seq: '11',
     })
     const record = await waitFor(() => ctx.im.sessions.get(`conversation:weixin:${WEIXIN_SCAN_BOT_ID}|user:${WEIXIN_SCAN_OWNER}`), 15_000)
     assert.equal(record.owner, 'yootun-im-router')
@@ -855,14 +881,14 @@ test('the real yootun-text renderer publishes the model reply onto the fake weix
     // （`## ` 记号原样）、带回入站 context_token，与 M1 用例的最小渲染器同一
     // 发送路径。
     await waitFor(() => model.requests.length > 0, 15_000)
-    const send = await waitFor(() => platform.sends[0], 15_000)
+    const send = await waitFor(() => platform.sends[2], 15_000)
     assert.equal(send.toUserId, WEIXIN_SCAN_OWNER)
     const items = send.itemList as { type: number; text_item?: { text?: string } }[] | undefined
     assert.ok(Array.isArray(items) && items.length > 0)
     assert.equal(items[0]?.type, 1)
     assert.match(items[0]?.text_item?.text ?? '', /ack/u)
     assert.match(items[0]?.text_item?.text ?? '', /## 小标题/u)
-    assert.equal(send.contextToken, 'ctx-scan-1')
+    assert.equal(send.contextToken, 'ctx-scan-2')
   } finally {
     await composition.close()
   }

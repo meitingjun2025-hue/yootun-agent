@@ -3,12 +3,13 @@
  * `im_video_task_create` 包装内部 MCP 创建工具并自动附加当前微信机器人 ID。
  * @module
  */
+import { readFileSync } from 'node:fs'
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { Context } from '@deepseek-ai/cordis'
 import { h } from '@deepseek-ai/cordis-plugin-im-core'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { HarnessError, type ContentBlock, type ToolCallId } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { SessionId } from '@deepseek-ai/dsh-session'
@@ -17,6 +18,7 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { ToolBatchInput, ToolBatchResult, ToolExecutionResult, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { ToolsConfig } from './config.ts'
 import { MediaWorkflowError, messageOf, type MediaWorkflowErrorCode } from './errors.ts'
+import { createFailureReply, failureCodeOf } from './failure-reasons.ts'
 import type { ResolvedWorkflow, WorkflowVersionChoice } from './workflow.ts'
 import { listWorkflowVersions, resolveWorkflow } from './workflow.ts'
 import { removeStaged, stageMedia, StagingIndex, type StagingLimits } from './stage.ts'
@@ -53,14 +55,14 @@ type MediaToolError = WorkflowToolError<Extract<WorkflowToolErrorCode, 'workflow
 type WaitToolError = WorkflowToolError<Extract<WorkflowToolErrorCode, 'wait_invalid' | 'wait_aborted'>>
 
 /** `im_generating_notice` 的稳定错误；只覆盖输入非法与会话定位失败，送达失败不进错误码。 */
-type GeneratingNoticeToolError = WorkflowToolError<Extract<WorkflowToolErrorCode, 'workflow_invalid'>>
+type NoticeDeliveryToolError = WorkflowToolError<Extract<WorkflowToolErrorCode, 'workflow_invalid'>>
 
 /**
  * 把生成中提示的输入与定位异常收敛为它唯一的稳定码。
  * @param error - 入参或会话定位异常。
  * @returns `workflow_invalid` 稳定输出。
  */
-function generatingNoticeFailureOf(): GeneratingNoticeToolError {
+function noticeDeliveryFailureOf(): NoticeDeliveryToolError {
   return { ok: false, error: { code: 'workflow_invalid', message: messageOf('workflow_invalid') } }
 }
 
@@ -279,16 +281,21 @@ export interface WaitSuccess {
   waitedMs: number
 }
 
-/** 生成中提示的固定文案；时长按实测留余量，压住用户在等待期重复发送。完整文案由 `generatingNoticeText` 生成。 */
-export const GENERATING_NOTICE_TEXT = '视频生成中，预计 5–8 分钟，完成后会自动发送文件给您，期间请勿重复发送。'
+/** 生成中提示的固定首句；时长按实测留余量，压住用户在等待期重复发送。完整文案由 `generatingNoticeText` 生成。 */
+export const GENERATING_NOTICE_TEXT = '您的作品正在生成，预计 5–8 分钟，完成后会自动发送给您，期间请勿重复发送。'
+
+/** 剩余次数为 0 时另起一行的文案。 */
+export const GENERATING_NOTICE_LAST_QUOTA_TEXT = '本次是最后一次生成，额度已用完。'
 
 /**
- * 生成中提示的实际文案：固定文案后附带最近一次创建视频任务成功时的机器人剩余次数。
+ * 生成中提示的实际文案：固定首句后另起一行附带最近一次创建视频任务成功时的机器人剩余次数。
  * @param balance - 机器人剩余次数；创建出参没有额度快照时为 undefined。
  * @returns 发送给用户的完整文本。
  */
 export function generatingNoticeText(balance: number | undefined): string {
-  return balance === undefined ? GENERATING_NOTICE_TEXT : `${GENERATING_NOTICE_TEXT}本机器人剩余 ${balance} 次。`
+  if (balance === undefined) return GENERATING_NOTICE_TEXT
+  const quota = balance === 0 ? GENERATING_NOTICE_LAST_QUOTA_TEXT : `您还可以生成 ${balance} 次。`
+  return `${GENERATING_NOTICE_TEXT}\n${quota}`
 }
 
 /**
@@ -309,8 +316,41 @@ export function quotaBalanceOf(value: JsonValue): number | undefined {
 /** 同一会话重复调用提示的去重窗口；「重新生成」的间隔远大于它。 */
 const NOTICE_DEDUP_MS = 60_000
 
-/** `im_generating_notice` 的成功输出；送达失败也走这里，不阻断主链路。 */
-export interface GeneratingNoticeSuccess {
+/** 汇总正文的长度上限；空正文与超长正文都按入参不合法处理，不发送。 */
+const SUMMARY_TEXT_MAX_LENGTH = 4000
+
+/** 随插件分发的内置示例图（包内 `assets/car-angles.png`）的内嵌数据；版本未配置覆盖地址时发送。文件缺失说明安装包不完整，加载即失败。 */
+const BUILTIN_GUIDE_IMAGE_URL = `data:image/png;base64,${readFileSync(new URL('../assets/car-angles.png', import.meta.url)).toString('base64')}`
+
+/**
+ * 向会话的主聊天发一条辅助消息，只有平台确认才算送达。
+ * 发送层在平台拒绝时不抛错，而是返回非 `confirmed` 的状态；状态与异常都按未送达处理并记日志。
+ * @param host - 工具宿主面。
+ * @param message - 主聊天、消息内容与发送选项。
+ * @param exec - 工具执行上下文。
+ * @param subject - 日志里这条消息的名称。
+ * @returns 是否送达。
+ */
+async function deliverAuxiliary(
+  host: MediaToolHost,
+  message: Parameters<MediaToolHost['im']['send']>,
+  exec: MediaExecutionContext,
+  subject: string,
+): Promise<boolean> {
+  const [chat, content] = message
+  try {
+    const result = await host.im.send(chat, content, { signal: exec.signal })
+    if (result.status === 'confirmed') return true
+    host.staging.logger?.warn(`yootun-im-weixin-video: ${subject} was not delivered (${result.status}): ${result.error ?? 'no platform reason'}`)
+    return false
+  } catch (error: unknown) {
+    host.staging.logger?.warn(`yootun-im-weixin-video: ${subject} was not delivered: ${error instanceof Error ? error.name : 'UnknownError'}`)
+    return false
+  }
+}
+
+/** 直发通知类工具（生成中提示、汇总确认、示例图）的成功输出；送达失败也走这里，不阻断主链路。 */
+export interface NoticeDeliverySuccess {
   /** 成功标记。 */
   ok: true
   /** 是否已送达；false 表示去重跳过或发送失败，均不影响后续轮询。 */
@@ -382,6 +422,11 @@ export interface MediaToolHost {
    * 出参没有额度快照的会话没有条目，生成中提示不附带剩余次数。生产装配时创建，测试可注入。
    */
   readonly noticeBalance?: Map<string, number>
+  /**
+   * 每个会话最近一次送达的汇总正文与时间戳；同一会话在去重窗口内重复发送相同正文不再重发。
+   * 生产装配时创建，测试可注入以覆盖去重行为。
+   */
+  readonly summarySent?: Map<string, { at: number; text: string }>
 }
 
 /** 已由插件装配的暂存宿主参数。 */
@@ -431,6 +476,7 @@ export function mediaToolHostOf(
     tools: scope.tools,
     noticeSentAt: new Map(),
     noticeBalance: new Map(),
+    summarySent: new Map(),
     ...(policyService === undefined ? {} : { sandboxPolicyOf: (session: Session) => policyService.resolve({ session }) }),
   }
 }
@@ -499,7 +545,8 @@ async function executeInnerTool(
  * @param exec - 工具执行上下文。
  * @param contentProjection - 接收内部原始 content 的投影出口。
  * 成功值带有合法的机器人剩余次数时，把它记入会话的 `noticeBalance`，供生成中提示读取。
- * @returns 内部工具的 canonical 成功值，或机器人 ID 解析失败时的稳定错误。
+ * 服务端拒绝时返回稳定错误，`error.message` 是直接给用户的中文整句；英文错误码与原始说明只记日志。
+ * @returns 内部工具的 canonical 成功值，或提交失败时的稳定错误。
  */
 export async function runVideoTaskCreate(
   host: MediaToolHost,
@@ -518,7 +565,10 @@ export async function runVideoTaskCreate(
   }
   const result = await executeInnerTool(host.tools, agent, exec.signal, exec.callId, MCP_VIDEO_TASK_CREATE_TOOL, { ...args, robotId })
   if (result.isError) {
-    throw new HarnessError(result.error.message, result.error.info?.code ?? 'MCP_TOOL_ERROR')
+    // 提交失败不抛错：用户读到的是按错误码给出的中文整句，英文错误码与原始说明只进日志。
+    const code = failureCodeOf(result.error.info?.code, result.error.message)
+    host.staging.logger?.warn(`yootun-im-weixin-video: video task create failed: ${code ?? 'unclassified'} ${result.error.message}`)
+    return createFailureError(code)
   }
   const balance = quotaBalanceOf(result.value)
   if (balance !== undefined) host.noticeBalance?.set(agent.session.id, balance)
@@ -530,7 +580,16 @@ export async function runVideoTaskCreate(
  * @returns 可直接进入包装工具 output schema 的错误投影。
  */
 function unresolvedBotError(): JsonValue {
-  return { ok: false, error: { code: 'im_bot_unresolved', message: 'The WeChat bot identity could not be resolved.' } }
+  return { ok: false, error: { code: 'im_bot_unresolved', message: '没有识别到当前微信机器人，暂时无法提交，请联系业务员。' } }
+}
+
+/**
+ * 构造视频任务提交失败的稳定 JSON 输出：`error.message` 是给用户的中文整句，不带错误码与英文。
+ * @param code - 服务端错误码，没有时为 undefined。
+ * @returns 可直接进入包装工具 output schema 的错误投影。
+ */
+function createFailureError(code: string | undefined): JsonValue {
+  return { ok: false, error: { code: 'task_create_failed', message: createFailureReply(code) } }
 }
 
 /**
@@ -959,8 +1018,8 @@ const waitOutput = {
   ],
 } as const
 
-/** 生成中提示工具的输出 schema；`sent: false` 覆盖去重与送达失败。 */
-const generatingNoticeOutput = {
+/** 直发通知类工具的输出 schema；`sent: false` 覆盖去重与送达失败。 */
+const noticeDeliveryOutput = {
   oneOf: [
     {
       type: 'object',
@@ -1656,7 +1715,7 @@ export async function runWait(
 
 /**
  * 向会话的主聊天发送生成中提示；会话带有创建视频任务时记录的机器人剩余次数时一并附带。
- * 提示是辅助动作：送达失败只记日志并返回
+ * 提示是辅助动作：平台未确认或发送异常都算未送达，只记日志并返回
  * `sent: false`，不进入错误码，避免模型把它当成任务失败而中断轮询。
  * @param host - 工具宿主面。
  * @param args - registry 校验后的入参；只接受空对象。
@@ -1667,7 +1726,7 @@ export async function runGeneratingNotice(
   host: MediaToolHost,
   args: Record<string, unknown>,
   exec: MediaExecutionContext,
-): Promise<GeneratingNoticeSuccess | GeneratingNoticeToolError> {
+): Promise<NoticeDeliverySuccess | NoticeDeliveryToolError> {
   try {
     if (Object.keys(args).length > 0) throw new MediaWorkflowError('workflow_invalid', 'generating notice received unexpected input')
     if (exec.agent === undefined) throw new MediaWorkflowError('workflow_invalid')
@@ -1676,16 +1735,72 @@ export async function runGeneratingNotice(
     const now = Date.now()
     const lastSentAt = host.noticeSentAt?.get(sessionId)
     if (lastSentAt !== undefined && now - lastSentAt < NOTICE_DEDUP_MS) return { ok: true, sent: false }
-    try {
-      await host.im.send(chat, h('message', h.text(generatingNoticeText(host.noticeBalance?.get(sessionId)))), { signal: exec.signal })
-    } catch (error: unknown) {
-      host.staging.logger?.warn(`yootun-im-weixin-video: generating notice was not delivered: ${error instanceof Error ? error.name : 'UnknownError'}`)
-      return { ok: true, sent: false }
-    }
+    const notice = h('message', h.text(generatingNoticeText(host.noticeBalance?.get(sessionId))))
+    if (!await deliverAuxiliary(host, [chat, notice], exec, 'generating notice')) return { ok: true, sent: false }
     host.noticeSentAt?.set(sessionId, now)
     return { ok: true, sent: true }
   } catch (error: unknown) {
-    return generatingNoticeFailureOf()
+    return noticeDeliveryFailureOf()
+  }
+}
+
+/**
+ * 把角度齐全时的汇总正文作为一条独立消息发给用户；确认提示由模型作为本轮最终回复另行发出。
+ * 发送是辅助动作：平台未确认或发送异常都算未送达，只记日志并返回 `sent: false`，由模型回退为一条完整消息。
+ * @param host - 工具宿主面。
+ * @param args - registry 校验后的入参；只接受非空且不超长的 `text`。
+ * @param exec - 工具执行上下文。
+ * @returns 是否送达。
+ */
+export async function runSummarySend(
+  host: MediaToolHost,
+  args: Record<string, unknown>,
+  exec: MediaExecutionContext,
+): Promise<NoticeDeliverySuccess | NoticeDeliveryToolError> {
+  try {
+    const text = args.text
+    if (Object.keys(args).length !== 1 || typeof text !== 'string' || text.trim() === '' || text.length > SUMMARY_TEXT_MAX_LENGTH) {
+      throw new MediaWorkflowError('workflow_invalid', 'summary send received invalid input')
+    }
+    if (exec.agent === undefined) throw new MediaWorkflowError('workflow_invalid')
+    const chat = homeChatOf(host, exec, 'workflow_invalid')
+    const sessionId = exec.agent.session.id
+    const now = Date.now()
+    const last = host.summarySent?.get(sessionId)
+    if (last !== undefined && last.text === text && now - last.at < NOTICE_DEDUP_MS) return { ok: true, sent: false }
+    if (!await deliverAuxiliary(host, [chat, h('message', h.text(text))], exec, 'summary')) return { ok: true, sent: false }
+    host.summarySent?.set(sessionId, { at: now, text })
+    return { ok: true, sent: true }
+  } catch (error: unknown) {
+    return noticeDeliveryFailureOf()
+  }
+}
+
+/**
+ * 向当前会话发送所选模板的示例图：版本配置了地址就用它，否则用随插件分发的内置示例图。
+ * 发送是辅助动作：平台未确认或发送异常都算未送达，只记日志并返回 `sent: false`，文字指引照常回复。
+ * @param host - 工具宿主面。
+ * @param config - 已校验的工具配置。
+ * @param args - registry 校验后的入参；只接受空对象。
+ * @param exec - 工具执行上下文。
+ * @returns 是否送达。
+ */
+export async function runGuideImage(
+  host: MediaToolHost,
+  config: ToolsConfig,
+  args: Record<string, unknown>,
+  exec: MediaExecutionContext,
+): Promise<NoticeDeliverySuccess | NoticeDeliveryToolError> {
+  try {
+    if (Object.keys(args).length > 0) throw new MediaWorkflowError('workflow_invalid', 'guide image received unexpected input')
+    if (exec.agent === undefined) throw new MediaWorkflowError('workflow_invalid')
+    const workflow = currentWorkflowOf(host, config, exec.agent.session.id)
+    const url = config.versions.find(version => version.id === workflow.version.id)?.exampleImageUrl ?? BUILTIN_GUIDE_IMAGE_URL
+    const chat = homeChatOf(host, exec, 'workflow_invalid')
+    const sent = await deliverAuxiliary(host, [chat, h('message', h('img', { src: url }))], exec, 'guide image')
+    return { ok: true, sent }
+  } catch (error: unknown) {
+    return noticeDeliveryFailureOf()
   }
 }
 
@@ -1847,9 +1962,25 @@ export function workflowTools(config: ToolsConfig, host?: MediaToolHost): ToolDe
       name: 'im_generating_notice',
       description: 'Tell the user the video is generating and will be delivered automatically. Call once right after the task is created, before polling.',
       parameters: emptyParameters,
-      output: { schema: generatingNoticeOutput, render },
+      output: { schema: noticeDeliveryOutput, render },
       isConcurrencySafe: () => true,
       execute: (args, exec) => runGeneratingNotice(host, args, exec),
+    }),
+    defineTool({
+      name: 'im_summary_send',
+      description: 'Send the collection summary to the user as its own message before asking them to confirm. Call once when every angle has an image; the final reply then carries only the confirm-or-cancel line.',
+      parameters: { text: { type: 'string', required: true, description: 'Summary body without the confirm-or-cancel line.' } },
+      output: { schema: noticeDeliveryOutput, render },
+      isConcurrencySafe: () => false,
+      execute: (args, exec) => runSummarySend(host, args, exec),
+    }),
+    defineTool({
+      name: 'im_guide_image',
+      description: 'Send the example image of the current template. A refused send returns sent: false.',
+      parameters: emptyParameters,
+      output: { schema: noticeDeliveryOutput, render },
+      isConcurrencySafe: () => true,
+      execute: (args, exec) => runGuideImage(host, config, args, exec),
     }),
     defineTool({
       name: 'im_wait',

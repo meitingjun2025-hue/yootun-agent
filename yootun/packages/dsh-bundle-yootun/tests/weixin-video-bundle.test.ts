@@ -1,5 +1,5 @@
 /**
- * 微信多图生视频 bundle 契约：专用 preset 与根级 policy 行、persona 取自 1211 实施单附录 D、
+ * 微信多图生视频 bundle 契约：专用 preset 与根级 policy 行、persona 取自 1211 体验优化实施单附录 D、
  * 两个提示词模板、默认参数、resolver manifest 与工具白名单。本测试只读 patch / manifest / 实施单。
  * 运行：`pnpm --filter @yootun/dsh-bundle-yootun test`。
  */
@@ -47,7 +47,7 @@ const plugin = insert.find(entry => entry.id === 'yootun-im-weixin-video') as Pl
 /**
  * 读取实施单中指定标题后的第一个 text 代码块。
  * @param heading - 附录标题原文。
- * @param documentPath - 仓库相对实施单路径；默认读取现行 persona 附录所在实施单。
+ * @param documentPath - 仓库相对实施单路径；默认读取模板 2 提示词附录所在的实施单。
  * @returns 代码块内容，不含闭合围栏与末尾换行。
  */
 function appendixFence(
@@ -65,9 +65,9 @@ function appendixFence(
   return document.slice(contentStart, closing).replace(/^\r?\n/u, '')
 }
 
-/** 读取运行时 persona 的唯一实施单来源。 */
+/** 读取运行时 persona 的唯一实施单来源：1211 体验优化实施单附录 D（全文随该单修订）。 */
 function personaPrefix(): string {
-  return appendixFence('## 附录 D：persona 全文')
+  return appendixFence('## 附录 D：persona 全文', 'yootun/docs/1211/features/weixin-video-experience-refinement.md')
 }
 
 test('专用 preset 行先于根级 policy 行插入', () => {
@@ -158,6 +158,104 @@ test('提示词逐字取自附录 C 且步骤与默认参数符合实施单', ()
   })
 })
 
+test('模板 1 的角度名称与示例图一致，图号与角度的对应关系不变', () => {
+  const tools = preset?.config?.plugins?.find(entry => entry.id === 'yootun-im-weixin-video-tools')
+  const versions = tools?.config?.versions as Array<{
+    id?: string
+    steps?: Array<{ key?: string; label?: string; hint?: string }>
+    promptTemplate?: string
+  }> | undefined
+  const version = versions?.find(entry => entry.id === tools?.config?.defaultVersion)
+  assert.ok(version !== undefined)
+  // 名称取自设计交付的示例图；key 与顺序没有变，上传顺序也就没有变，提示词里的图号引用不需要改。
+  assert.deepEqual(version.steps?.map(step => [step.key, step.label]), [
+    ['scene', '图1 场景图'],
+    ['front', '图2 前视图'],
+    ['side', '图3 侧视图'],
+    ['cabin', '图4 内视图'],
+    ['rear', '图5 后视图'],
+  ])
+  // 提示词的参考图约定按同一个顺序定义图1 到图5：每一条说的角度必须与对应步骤是同一个。
+  const references = (version.promptTemplate ?? '').split('\n').filter(line => /^图[1-5]＝/u.test(line))
+  assert.deepEqual(references.map((_line, index) => index + 1), [1, 2, 3, 4, 5])
+  const meanings: Record<string, RegExp> = {
+    scene: /拍摄场景/u,
+    front: /前方3\/4/u,
+    side: /正侧/u,
+    cabin: /驾驶舱/u,
+    rear: /后方3\/4/u,
+  }
+  for (const [index, step] of (version.steps ?? []).entries()) {
+    const reference = references[index] ?? ''
+    assert.equal(reference.startsWith(`图${index + 1}＝`), true, `第 ${index + 1} 条参考图定义必须是图${index + 1}`)
+    assert.match(reference, meanings[step.key ?? ''] ?? /$^/u, `图${index + 1} 的定义必须与步骤 ${step.key} 是同一个角度`)
+  }
+})
+
+test('微信扫码绑定默认带视频预设', () => {
+  const setup = insert.find(entry => entry.id === 'yootun-im-weixin-setup') as { config?: { agentPreset?: string } } | undefined
+  assert.ok(setup !== undefined, '微信扫码接入插件行必须在 insert 块')
+  assert.equal(setup.config?.agentPreset, preset?.config?.id)
+})
+
+test('欢迎语指向视频预设并用内置示例图，两个模板不另配地址，两个包内的示例图是同一个文件', () => {
+  const bots = insert.find(entry => entry.id === 'yootun-im-bots') as PluginRow | undefined
+  const welcome = (bots?.config?.welcome as Array<{ preset: string; imageUrl?: string; text: string }> | undefined)?.[0]
+  assert.ok(welcome !== undefined, '注册表行必须配置视频预设的欢迎语')
+  assert.equal(welcome.preset, preset?.config?.id)
+  assert.equal(welcome.imageUrl, 'builtin')
+  assert.equal(welcome.text, appendixFence('## 附录 C：欢迎语文案', 'yootun/docs/1211/features/weixin-video-experience-refinement.md'), '欢迎语文案必须逐字取自实施单附录 C')
+  // 两个模板都不另配覆盖地址：发送指引用的是随视频插件分发的内置示例图。
+  const tools = preset?.config?.plugins?.find(row => row.id === 'yootun-im-weixin-video-tools')
+  const versions = (tools?.config?.versions ?? []) as Array<{ exampleImageUrl?: string }>
+  assert.equal(versions.length > 0, true)
+  assert.deepEqual(versions.filter(version => version.exampleImageUrl !== undefined), [])
+  // 欢迎语与发送指引各自的内置示例图是同一个文件，并且都随各自的包发布。
+  const packages = ['dsh-im-weixin-video', 'dsh-im-bots']
+  const images = packages.map(name => readFileSync(join(repositoryDir, 'yootun/plugins', name, 'assets/car-angles.png')))
+  assert.deepEqual(images[0], images[1])
+  for (const name of packages) {
+    const manifest = JSON.parse(readFileSync(join(repositoryDir, 'yootun/plugins', name, 'package.json'), 'utf8')) as { files?: string[] }
+    assert.equal(manifest.files?.includes('assets/*'), true, `${name} 的发布文件必须包含 assets/*`)
+  }
+})
+
+test('两个模板的提示词都含车牌约束，模板 1 不写死车辆特征', () => {
+  const tools = preset?.config?.plugins?.find(entry => entry.id === 'yootun-im-weixin-video-tools')
+  const versions = tools?.config?.versions as Array<{
+    id?: string
+    promptTemplate?: string
+    steps?: Array<{ hint?: string }>
+  }> | undefined
+  assert.ok(versions !== undefined)
+  for (const version of versions) {
+    assert.equal(version.promptTemplate?.includes('成片中不呈现可辨认的车牌号码'), true, `${version.id} 缺车牌约束`)
+  }
+  const first = versions.find(entry => entry.id === tools?.config?.defaultVersion)
+  // 颜色、车型与非通用配置一律以参考图为准，提示词与收图提示都不得写死。
+  const hardcoded = /橙色|两厢|行李架|防擦包围|翼子板小型标识|红色指针|织物座椅|脚垫|扰流板|镀铬饰条|灰色金属/u
+  assert.doesNotMatch(first?.promptTemplate ?? '', hardcoded)
+  for (const step of first?.steps ?? []) assert.doesNotMatch(step.hint ?? '', hardcoded)
+})
+
+test('persona 以含「确认」为触发并把汇总与确认提示分成两条消息', () => {
+  const persona = personaPrefix()
+  for (const sentence of [
+    '先调用 im_summary_send({ text })',
+    '回复【确认】开始生成；回复【取消】放弃',
+    '用户消息含「确认」即视为确认',
+    '取消 > 修改参数或换图 > 确认',
+    '任务提交后收到含「确认」的消息：不重复创建任务',
+    '最终回复改为完整汇总正文加上面这一行',
+  ]) {
+    assert.ok(persona.includes(sentence), `persona 缺少：${sentence}`)
+  }
+  // 触发词放宽后，旧的单人触发写法与旧的生成中描述不得残留。
+  for (const stale of ['回复「确认生成」开始', '「视频生成中」提示', '请稍后回复「确认生成」重试']) {
+    assert.equal(persona.includes(stale), false, `persona 残留旧写法：${stale}`)
+  }
+})
+
 test('第二个模板的提示词逐字取自 1211 附录 C 且步骤与默认参数符合实施单', () => {
   const tools = preset?.config?.plugins?.find(entry => entry.id === 'yootun-im-weixin-video-tools')
   const versions = tools?.config?.versions as Array<{
@@ -214,6 +312,8 @@ test('preset 策略白名单包含全部工作流宿主工具与既有 MCP 公�
     'im_media_reset',
     'im_media_upload',
     'im_generating_notice',
+    'im_summary_send',
+    'im_guide_image',
     'im_wait',
     'im_send_video_from_url',
     'im_video_task_create',
