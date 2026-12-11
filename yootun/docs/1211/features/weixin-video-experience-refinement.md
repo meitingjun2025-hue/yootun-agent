@@ -202,7 +202,7 @@
 | 文档（本文与验收文档） | 2026-12-11 | `feat/weixin-video-experience-refinement` | 随代码同分支提交；逐项结果见[验收文档](weixin-video-experience-refinement-acceptance.md) |
 | tools 合入 `yootun` | — | — | 无增量 |
 | docker-helm 部署测试环境 | — | — | 无增量 |
-| yootun-agent 合入 `main` | 待回填 | `feat/weixin-video-experience-refinement` → `main` | 四个批次开发侧验收通过后 |
+| yootun-agent 合入 `main` | 2026-12-11 | `feat/weixin-video-experience-refinement` → `main` | 无冲突；合并后两个插件构建、注册表 93 条、视频插件 173 条、bundle 40 条测试与测试类型检查通过；真机验收进行中（见验收文档 §5） |
 | 发版 | 待回填 | — | 合入后另行确认 |
 
 ## 5. 验收
