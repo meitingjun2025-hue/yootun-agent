@@ -1,6 +1,6 @@
 /**
- * 微信多图生视频 bundle 契约：专用 preset 与根级 policy 行、persona 取自 1210 实施单附录 D、
- * 默认参数、resolver manifest 与工具白名单。本测试只读 patch / manifest / 实施单。
+ * 微信多图生视频 bundle 契约：专用 preset 与根级 policy 行、persona 取自 1211 实施单附录 D、
+ * 两个提示词模板、默认参数、resolver manifest 与工具白名单。本测试只读 patch / manifest / 实施单。
  * 运行：`pnpm --filter @yootun/dsh-bundle-yootun test`。
  */
 import { readFileSync } from 'node:fs'
@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 import { parse } from 'yaml'
 import { test } from 'node:test'
 import { PRESET_TOOL_ALLOWLIST } from '@yootun/dsh-im-weixin-video/src/policy.ts'
+import { assertConfig, Config } from '@yootun/dsh-im-weixin-video/src/config.ts'
 
 const bundleDir = join(dirname(fileURLToPath(import.meta.url)), '..')
 const repositoryDir = resolve(bundleDir, '../../..')
@@ -51,7 +52,7 @@ const plugin = insert.find(entry => entry.id === 'yootun-im-weixin-video') as Pl
  */
 function appendixFence(
   heading: string,
-  documentPath = 'yootun/docs/1210/features/weixin-video-smart-collect.md',
+  documentPath = 'yootun/docs/1211/features/weixin-video-second-template.md',
 ): string {
   const document = readFileSync(join(repositoryDir, documentPath), 'utf8')
   const headingAt = document.indexOf(heading)
@@ -156,6 +157,41 @@ test('提示词逐字取自附录 C 且步骤与默认参数符合实施单', ()
   })
 })
 
+test('第二个模板的提示词逐字取自 1211 附录 C 且步骤与默认参数符合实施单', () => {
+  const tools = preset?.config?.plugins?.find(entry => entry.id === 'yootun-im-weixin-video-tools')
+  const versions = tools?.config?.versions as Array<{
+    id?: string
+    name?: string
+    steps?: Array<{ key?: string; label?: string; hint?: string }>
+    promptTemplate?: string
+    defaults?: Record<string, unknown>
+  }> | undefined
+  const second = versions?.find(entry => entry.id === 'car-ad-10s')
+  assert.ok(second !== undefined)
+  assert.equal(second.name, '汽车广告 10 秒版')
+  assert.equal(
+    second.promptTemplate?.replace(/\n$/u, ''),
+    appendixFence('## 附录 C：模板 2 提示词原文'),
+  )
+  assert.deepEqual(second.steps?.map(step => step.key), ['front', 'side', 'rear', 'cabin', 'scene'])
+  assert.deepEqual(second.defaults, {
+    duration: 10,
+    resolution: '720p',
+    ratio: '9:16',
+    generateAudio: true,
+    watermark: false,
+  })
+})
+
+test('tools 行配置通过插件 Config 解析与交叉校验', () => {
+  const tools = preset?.config?.plugins?.find(entry => entry.id === 'yootun-im-weixin-video-tools')
+  const parsed = Config(tools?.config)
+  assert.equal(parsed.role, 'tools')
+  assertConfig(parsed)
+  assert.equal(parsed.versions.length, 2)
+  assert.equal(parsed.defaultVersion, 'car-ad')
+})
+
 test('插件包可解析、导出面完整且 bundle 依赖声明该包', () => {
   assert.equal(implementation.name, '@yootun/dsh-im-weixin-video')
   assert.equal(implementation.exports?.['.'] !== undefined, true)
@@ -170,6 +206,7 @@ test('插件包可解析、导出面完整且 bundle 依赖声明该包', () => 
 test('preset 策略白名单包含全部工作流宿主工具与既有 MCP 公共名', () => {
   assert.deepEqual(PRESET_TOOL_ALLOWLIST, [
     'im_workflow_spec',
+    'im_workflow_select',
     'im_video_prompt',
     'im_media_stage',
     'im_media_stage_batch',

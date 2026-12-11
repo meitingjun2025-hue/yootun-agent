@@ -178,7 +178,7 @@ function applyTools(ctx: Context, config: ToolsConfig): void {
 }
 
 /**
- * 按 Config 角色装配插件：策略留在根级，六个宿主工具只在专用 preset scope 注册。
+ * 按 Config 角色装配插件：策略留在根级，工作流宿主工具只在专用 preset scope 注册。
  * 配置非法时插件加载失败。
  * @param ctx - host plugin context.
  * @param config - loader-validated config.

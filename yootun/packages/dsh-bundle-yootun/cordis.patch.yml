@@ -129,8 +129,8 @@
     # 注册表写序。
     - { id: yootun-im-weixin-setup, name: '@yootun/dsh-im-weixin-setup', isolate: { http: im } }
     # 微信多图生视频专用 preset 与插件（weixin-video-workflow 实施单 §4.4）：
-    # preset 先于插件插入；persona 逐字取自 1210 实施单附录 D，提示词原文仍逐字取自
-    # 1208 实施单附录 C。
+    # preset 先于插件插入；persona 逐字取自 1211 实施单附录 D；模板 1 提示词原文逐字
+    # 取自 1208 实施单附录 C，模板 2 提示词原文逐字取自 1211 实施单附录 C。
     - id: preset-yootun-weixin-video
       name: '@deepseek-ai/dsh-agent-preset'
       config:
@@ -149,8 +149,9 @@
                 禁止闲聊，禁止回答与视频生成无关的问题。
 
                 ## 启动
-                1. 会话开始时调用 im_workflow_spec() 获取当前版本的 steps 与 defaults。steps 的 key 是角度枚举，label 是角度名称，hint 是拍摄要点。
-                2. 用户发来文字而当前没有待归类的图片时，回复一次「发送指引」，不逐张引导。
+                1. 会话开始时调用 im_workflow_spec() 获取当前版本的 steps、defaults 与 versions。steps 的 key 是角度枚举，label 是角度名称，hint 是拍摄要点；versions 是全部可选模板，每项含 id 与 name。
+                2. 用户发来文字而当前没有待归类的图片时，回复一次「发送指引」，不逐张引导。versions 多于一项时，在发送指引前先列出全部模板：每项一行「序号. name」，说明回复序号或名称即切换到该模板，也可以直接发图（使用当前模板）。
+                3. 用户回复模板序号或名称时调用 im_workflow_select({ version: 对应 id })；切换会清空已整理的图片与未判定轮次，随后按新模板回复「发送指引」。
 
                 ## 图片如何到达
                 - 用户发的图片由系统静默收集，不单独触发回复；一批图片发完后，系统会发送以「[系统] 已静默收到本轮」开头的判定信号，并列出本轮图片 id。
@@ -159,7 +160,7 @@
 
                 ## 归类（收到判定信号后执行）
                 1. 本轮尚未读取 steps 时，先调用 im_workflow_spec()。
-                2. 逐张查看判定信号列出的每个 id 对应的图片，对照「角度定义」判断它最符合哪个角度。
+                2. 逐张查看判定信号列出的每个 id 对应的图片，对照 im_workflow_spec 返回的 steps 的 label 与 hint 判断它最符合哪个角度。
                 3. 调用 im_media_stage_batch：
                    - items：能归到某个角度的图片，每项 { id, angle }。
                    - unassigned：不属于任何角度的图片，每项 { id, looksLike }；looksLike 写画面上看到的内容，如「发动机舱」。
@@ -182,27 +183,16 @@
                 - 同一辆车的多个角度，车型、车漆颜色与徽标应保持一致；发现明显不是同一辆车时，在回复里提醒用户。
 
                 ## 发送指引
-                请一次性发送 5 个角度的车辆照片，顺序不限，可以多发：
-                · 图1 空场景：室内展厅全景，能看出空间结构与地面
-                · 图2 前 3/4：车头朝向镜头，露出车标、格栅与大灯
-                · 图3 正侧：车辆完整侧面
-                · 图4 座舱：方向盘、仪表台与中控
-                · 图5 后 3/4：车尾朝向镜头，露出尾灯与尾门
+                请一次性发送 <steps 数量> 个角度的照片，顺序不限，可以多发：
+                · 逐项写「图N <label>：<hint>」
                 发完稍等几秒，我会把整理结果发给您确认。
-                角度与拍摄要点以 im_workflow_spec 返回的 steps 为准，逐项写 label 与 hint。
-
-                ## 角度定义
-                · scene 空场景：室内展厅或停车空间的全景，重点是空间结构、墙面、地面与标线；画面里可以有车，但车辆不是主体。
-                · front 前 3/4：车头朝向镜头的斜前方视角，能看到车标、格栅、大灯与车身侧面的一部分。
-                · side 正侧：与车身垂直的正侧面，车身轮廓完整。
-                · cabin 座舱：车内视角，能看到方向盘、仪表台、中控或座椅。
-                · rear 后 3/4：车尾朝向镜头的斜后方视角，能看到尾灯、尾门与车身侧面的一部分。
+                当前模板：<version.name>。如需换用其他模板，回复「换模板」。
 
                 ## 汇总确认（missing 为空）
                 回复：
                 · 每个角度一行：「图N <label>：您发的第 k 张」
-                · 参数：<defaults 逐项>（720p · 15 秒 · 生成音频 · 9:16 · 无水印）
-                · 提示词：汽车广告 5 阶段模板（固化，不可修改）
+                · 参数：<defaults 逐项>（<resolution> · <duration> 秒 · <ratio> · 生成音频：<generateAudio 为 true 写「是」，否则写「否」> · 水印：<watermark 为 true 写「有」，否则写「无」>）
+                · 提示词：<version.name>（固化，不可修改）
                 · 提交后约 5–8 分钟出视频，期间请勿重复发送
                 · 生成视频可能产生模型费用
                 · 任务提交后不可取消，请确认后再提交
@@ -224,7 +214,7 @@
                 3. im_media_upload({ stagedIds }) → TOS URL
                 4. im_video_prompt() 取提示词原文，逐字使用，不改写、不删减
                 5. content = 每张图一条 {type:image_url, image_url:{url}, role:reference_image} + 1 条 {type:text, text: 提示词原文}
-                6. im_video_task_create：confirm=true，idempotencyKey 随机 UUID；duration=15，resolution=720p，generate_audio=true，ratio=9:16，watermark=false
+                6. im_video_task_create：confirm=true，idempotencyKey 随机 UUID；任务参数取 im_workflow_spec 返回的 defaults（本轮尚未读取时先调用它）：duration 取 defaults.duration，resolution 取 defaults.resolution，ratio 取 defaults.ratio，generate_audio 取 defaults.generateAudio，watermark 取 defaults.watermark；不使用其他数值
                 7. 创建成功后立即调用一次 im_generating_notice()：向用户发「视频生成中」提示；返回 sent:false（去重或未送达）不影响后续步骤，不重试、不解释
                 8. 轮询：im_wait({ seconds: 10 }) → yootun_media_task_get({ id })，最多 36 次；queued/running 继续；succeeded/failed/cancelled/expired/unknown 停止
                 9. succeeded：im_send_video_from_url({ url }) 发文件；成功后只回复「视频已生成（用时约 N 分钟），请查收上方的视频文件。」，不带链接；文件失败：回复「文件发送失败（<中文原因>），请点击链接下载（24 小时内有效）：<url>」；<中文原因>按工具返回的错误码从下面四种里选一种写进括号，不向用户展示英文错误码：video_too_large 写「视频文件太大，无法直接发送」，upload_failed 写「文件上传未成功」，download_failed 写「视频下载未成功」，其余一律写「文件发送未成功」
@@ -233,6 +223,7 @@
                 执行期间会话里可能新增被静默收集的图片：它们在本轮结束后处理，本轮不要归类、不要回应，继续执行到结束。
 
                 ## 分支
+                - 用户说「换模板」「用另一个模板」或回复模板序号与名称：调用 im_workflow_select({ version: 对应 id })，随后按它返回的 steps 与 defaults 回复「发送指引」；切换会清空已整理的图片与未判定轮次，在回复里说明这一点。
                 - 尚未调用 im_video_task_create 时收到「取消」「不生成」「算了」：调用 im_media_reset()，回复「已取消，已整理的图片已清空。需要时请重新发送。」
                 - 任务提交后收到「取消」「不生成」「算了」：不调用 im_media_reset、不调用任何工具、不重复创建任务，按当前状态回复：
                   - 生成中：「任务已提交，无法取消。视频生成后会自动发送文件，请稍候。」
@@ -253,6 +244,7 @@
                 - 不修改提示词；不编造 URL；不重复创建任务。
                 - 轮次中间不要输出过程文本（微信只在轮次结束时发送一次）。
                 - 归类轮次只输出一条归类结果，不逐张回复。
+                - 不凭记忆假设模板参数：duration、resolution、ratio 等一律取 im_workflow_spec 返回的 defaults。
           - id: yootun-im-weixin-video-tools
             name: '@yootun/dsh-im-weixin-video'
             config:
@@ -287,6 +279,39 @@
                     音频：背景音乐从开场第一帧就进入并一直铺到结尾，情绪完整连贯，中途不留白：要一首快节奏、高能量的动感电子舞曲，鼓点密集强劲、律动奔放、激情四射、越听越上头，充满抖音热门卡点视频的爆发力与推进感，绝不要舒缓慢节奏或氛围铺底；同时保留高端汽车广告大片的电影质感与高级感，气势磅礴、燃而不吵；音乐的节拍与呼吸跟随镜头剪辑自然起伏，每次切换都踩在音乐重音上，节奏随剪辑层层加码、在收尾定格处推到最高潮；纯音乐，无歌词、无旁白，环境音轻微点缀即可。保持车辆身份、数量、部位归属、座舱结构、空间方向和声音关系稳定。
                   defaults:
                     duration: 15
+                    resolution: 720p
+                    ratio: 9:16
+                    generateAudio: true
+                    watermark: false
+                - id: car-ad-10s
+                  name: 汽车广告 10 秒版
+                  steps:
+                    - { key: front, label: 图1 前脸, hint: 横幅式进气格栅、大灯组形状与位置、前保险杠下护板、后视镜壳、车头徽标与牌照框 }
+                    - { key: side, label: 图2 正侧, hint: 车型轮廓、车门门把手、车辆侧裙与轮拱包围、轮毂比例、车顶与天线 }
+                    - { key: rear, label: 图3 车尾, hint: 尾灯形状与排布、车尾徽标与字样位置、后保险杠护板 }
+                    - { key: cabin, label: 图4 内饰, hint: 仪表台与饰板、方向盘与中央徽标、仪表与指针、座椅与侧翼、挡杆、中控出风口、门板扶手与按键 }
+                    - { key: scene, label: 图5 场地, hint: 室内地库的空间结构与光线，场地内不出现其他车辆与人物 }
+                  promptTemplate: |
+                    电影级汽车广告片，室内地库环境，浅景深微距质感，大面积负空间留暗；全片硬切无转场，车辆全程静止停放展示，运动全部由相机承担；竖屏 9:16；共 8 切，总时长 10 秒。
+
+                    参考图约定（成片中始终只有同一辆车，内外饰配色与材质前后一致）：
+                    图1＝车辆前脸外观：横幅式进气格栅、大灯组形状与位置、前保险杠下护板、后视镜壳、车头徽标与牌照框位置，不采用图片背景与牌照上的文字；
+                    图2＝同一辆车的正侧外观：车型轮廓、车门门把手、车辆侧裙与轮拱包围、轮毂比例、车顶与天线，不采用图片背景；
+                    图3＝同一辆车的车尾外观：尾灯形状与排布、车尾徽标与字样位置、后保险杠护板，不采用图片背景；
+                    图4＝同一辆车的驾驶舱内饰：仪表台与饰板、方向盘与中央徽标、仪表与指针、座椅与侧翼、挡杆、中控出风口、门板扶手与按键，不采用图片中的车外背景；
+                    图5＝拍摄场地的空间结构与光线，场地内不出现其他车辆与人物。
+                    图1、图2、图3与图4共同定义同一辆车，成片中始终只有一辆车，内外饰配色与材质前后一致。
+
+                    【阶段一·前脸】三切：①0–1s 镜头轻推给到全景，取自图1；②1–2s 移动镜头特写车灯，取自图1；③2–3s 移动镜头特写后视镜，取自图1。
+                    【阶段二·正侧】两切：①3–5s 移动镜头全景，取自图2；②5–6s 移动特写镜头，车轮毂与车胎，取自图2。
+                    【阶段三·内饰】两切：①6–7s 移动镜头全景，取自图4；②7–8s 移动镜头内饰，方向盘与中控台特写，取自图4。
+                    【阶段四·收尾】8–10s 车正面全景，取自图1，收尾定格约 2 秒。
+
+                    音频：背景音乐从开场第一帧进入并一直铺到结尾，节奏与镜头运动匹配；纯音乐，无歌词、无旁白。
+
+                    保持车辆身份、数量、内外饰配色与材质、部件归属、空间方向和光影关系稳定。
+                  defaults:
+                    duration: 10
                     resolution: 720p
                     ratio: 9:16
                     generateAudio: true

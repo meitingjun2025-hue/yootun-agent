@@ -12,7 +12,15 @@ import { FsTargetKey, FsVersion } from '@deepseek-ai/dsh-fs'
 import type { ImChatKey, ImMediaFileItem, ImSessionRecord } from '@deepseek-ai/dsh-im'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { TosWorkbenchFace } from '../src/tos-shared.ts'
-import { currentBotIdOf, runWorkflowPrompt, runWorkflowSpec, SessionAngleMaps, workflowTools } from '../src/tools.ts'
+import {
+  currentBotIdOf,
+  runWorkflowPrompt,
+  runWorkflowSelect,
+  runWorkflowSpec,
+  SessionAngleMaps,
+  SessionWorkflowSelections,
+  workflowTools,
+} from '../src/tools.ts'
 import {
   GENERATING_NOTICE_TEXT,
   generatingNoticeText,
@@ -22,7 +30,10 @@ import {
   runMediaUpload,
   type MediaToolHost,
 } from '../src/tools.ts'
-import { carAdVersion, validConfig } from './support/config.ts'
+import { carAd10sVersion, carAdVersion, validConfig, validMultiVersionConfig } from './support/config.ts'
+
+/** 无托管 Agent 的执行上下文；只读工具与会话定位失败路径共用。 */
+const noAgentExec = { signal: new AbortController().signal }
 
 test('workflow tools register only the read-only W1 tools with empty inputs', () => {
   const tools = workflowTools(validConfig())
@@ -34,7 +45,7 @@ test('workflow tools register only the read-only W1 tools with empty inputs', ()
 })
 
 test('workflow spec output keeps the configured order and defaults', async () => {
-  const result = await runWorkflowSpec(validConfig())
+  const result = await runWorkflowSpec(validConfig(), undefined, noAgentExec)
   assert.ok(result.ok)
   assert.deepEqual(result.version.steps.map(step => step.key), ['scene', 'front', 'side', 'cabin', 'rear'])
   assert.deepEqual(result.version.steps.map(step => step.index), [1, 2, 3, 4, 5])
@@ -42,24 +53,70 @@ test('workflow spec output keeps the configured order and defaults', async () =>
 })
 
 test('video prompt output returns the configured text verbatim', async () => {
-  const result = await runWorkflowPrompt(validConfig())
+  const result = await runWorkflowPrompt(validConfig(), undefined, noAgentExec)
   assert.ok(result.ok)
   assert.equal(result.prompt, carAdVersion().promptTemplate)
 })
 
 test('read-only tools reject unexpected input with a stable workflow error', async () => {
-  const spec = await runWorkflowSpec(validConfig(), { unexpected: true })
-  const prompt = await runWorkflowPrompt(validConfig(), { unexpected: true })
+  const spec = await runWorkflowSpec(validConfig(), undefined, noAgentExec, { unexpected: true })
+  const prompt = await runWorkflowPrompt(validConfig(), undefined, noAgentExec, { unexpected: true })
   assert.deepEqual(spec, { ok: false, error: { code: 'workflow_invalid', message: 'Workflow configuration is invalid.' } })
   assert.deepEqual(prompt, { ok: false, error: { code: 'workflow_invalid', message: 'Workflow configuration is invalid.' } })
 })
 
 test('workflow failures keep stable codes and static messages', async () => {
   const missing: Parameters<typeof runWorkflowSpec>[0] = { ...validConfig(), defaultVersion: 'missing' }
-  const spec = await runWorkflowSpec(missing)
-  const prompt = await runWorkflowPrompt(missing)
+  const spec = await runWorkflowSpec(missing, undefined, noAgentExec)
+  const prompt = await runWorkflowPrompt(missing, undefined, noAgentExec)
   assert.deepEqual(spec, { ok: false, error: { code: 'workflow_not_configured', message: 'Workflow is not configured.' } })
   assert.deepEqual(prompt, { ok: false, error: { code: 'workflow_not_configured', message: 'Workflow is not configured.' } })
+})
+
+test('workflow spec lists every configured version', async () => {
+  const result = await runWorkflowSpec(validMultiVersionConfig(), undefined, noAgentExec)
+  assert.ok(result.ok)
+  assert.deepEqual(result.versions, [
+    { id: 'car-ad', name: '汽车广告' },
+    { id: 'car-ad-10s', name: '汽车广告 10 秒版' },
+  ])
+  assert.equal(result.version.id, 'car-ad')
+})
+
+test('workflow select switches the session version for spec and prompt', async () => {
+  const { host } = await mediaHost({})
+  const config = validMultiVersionConfig()
+  const selected = await runWorkflowSelect(host, config, { version: 'car-ad-10s' }, exec)
+  assert.ok(selected.ok)
+  assert.equal(selected.version.id, 'car-ad-10s')
+  assert.deepEqual(selected.version.steps.map(step => step.key), ['front', 'side', 'rear', 'cabin', 'scene'])
+  assert.deepEqual(selected.versions, [
+    { id: 'car-ad', name: '汽车广告' },
+    { id: 'car-ad-10s', name: '汽车广告 10 秒版' },
+  ])
+  const spec = await runWorkflowSpec(config, host, exec)
+  const prompt = await runWorkflowPrompt(config, host, exec)
+  assert.ok(spec.ok && prompt.ok)
+  assert.equal(spec.version.id, 'car-ad-10s')
+  assert.equal(spec.version.defaults.duration, 10)
+  assert.equal(prompt.prompt, carAd10sVersion().promptTemplate)
+})
+
+test('workflow select rejects an unknown version and empty input', async () => {
+  const { host } = await mediaHost({})
+  const config = validMultiVersionConfig()
+  const unknown = await runWorkflowSelect(host, config, { version: 'missing' }, exec)
+  const empty = await runWorkflowSelect(host, config, {}, exec)
+  assert.deepEqual(unknown, { ok: false, error: { code: 'workflow_invalid', message: 'Workflow configuration is invalid.' } })
+  assert.deepEqual(empty, unknown)
+  assert.equal(host.selections.of('session-1'), undefined)
+})
+
+test('workflow select without an agent is a stable error', async () => {
+  const { host } = await mediaHost({})
+  const result = await runWorkflowSelect(host, validMultiVersionConfig(), { version: 'car-ad-10s' }, noAgentExec)
+  assert.deepEqual(result, { ok: false, error: { code: 'workflow_invalid', message: 'Workflow configuration is invalid.' } })
+  assert.equal(host.selections.of('session-1'), undefined)
 })
 const chat = brandString<ImChatKey>('weixin:bot-1|chat-1')
 
@@ -115,6 +172,7 @@ async function mediaHost(media: { value?: ImMediaFileItem; error?: unknown }, mi
       },
       workbench,
       angles: new SessionAngleMaps(),
+      selections: new SessionWorkflowSelections(),
       staging: { dir: await mkdtemp(join(tmpdir(), 'video-tools-')), maxBytes: 10, ttlMs: 1000, logger: { warn: message => console.error('STAGELOG', message) } },
       fs: {
         resolve: async (path, options) => ({ targetKey: FsTargetKey(path), displayPath: `${options?.cwd ?? ''}/${path}` }),
@@ -144,6 +202,7 @@ test('W1-W3 tools expose stage, upload, wait and send contracts', () => {
     },
     workspaceDirectory: async () => '/tmp/video-test',
     angles: new SessionAngleMaps(),
+    selections: new SessionWorkflowSelections(),
     staging: { dir: '/tmp/video-test', maxBytes: 10, ttlMs: 1000 },
     wait: { minSeconds: 1, maxSeconds: 30 },
     send: { maxBytes: 10, timeoutMs: 1000 },
@@ -155,12 +214,13 @@ test('W1-W3 tools expose stage, upload, wait and send contracts', () => {
     'im_media_stage',
     'im_media_stage_batch',
     'im_media_reset',
+    'im_workflow_select',
     'im_media_upload',
     'im_generating_notice',
     'im_wait',
     'im_send_video_from_url',
   ])
-  assert.equal(tools[7]?.timeoutMs, 35_000)
+  assert.equal(tools[8]?.timeoutMs, 35_000)
 })
 
 test('im_media_stage uses the home binding and reports an unavailable session as stage_failed', async () => {

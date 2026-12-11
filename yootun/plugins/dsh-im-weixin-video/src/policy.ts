@@ -94,6 +94,7 @@ export interface ImPresetIntake {
 /** 专用 preset 的继承工具白名单：工作流与包装宿主工具加内部 MCP 公共名。 */
 export const PRESET_TOOL_ALLOWLIST: readonly string[] = Object.freeze([
   'im_workflow_spec',
+  'im_workflow_select',
   'im_video_prompt',
   'im_media_stage',
   'im_media_stage_batch',

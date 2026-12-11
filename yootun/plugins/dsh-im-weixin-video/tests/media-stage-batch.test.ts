@@ -25,14 +25,16 @@ import {
   runMediaReset,
   runMediaUpload,
   runMediaStageBatch,
+  runWorkflowSelect,
   SessionAngleMaps,
+  SessionWorkflowSelections,
   workflowTools,
   type MediaStageBatchConflict,
   type MediaStageBatchError,
   type MediaStageBatchSuccess,
   type MediaToolHost,
 } from '../src/tools.ts'
-import { validConfig, validPolicyConfig } from './support/config.ts'
+import { carAdVersion, validConfig, validMultiVersionConfig, validPolicyConfig } from './support/config.ts'
 
 const SESSION = brandString<SessionId>('media-batch-session')
 const SESSION_B = brandString<SessionId>('media-batch-session-b')
@@ -132,6 +134,7 @@ class BatchHarness {
       },
       workspaceDirectory: async () => '/workspace/media-batch',
       angles: new SessionAngleMaps(),
+      selections: new SessionWorkflowSelections(),
       collect: policy,
       staging: {
         dir: root,
@@ -789,6 +792,159 @@ test('reset removes mapped files, clears the map and collect state, and is repea
     await assertStagedMissing(harness.root, sceneId)
     await assertStagedMissing(harness.root, frontId)
     assert.deepEqual(await runMediaReset(host, {}, execOf()), { ok: true, cleared: 0 })
+  } finally {
+    await harness.dispose()
+  }
+})
+
+test('workflow select clears mapped files, the map and collect state, then switches the session version', async () => {
+  const harness = await BatchHarness.create()
+  try {
+    const first = assertBatchSuccess(await runMediaStageBatch(harness.host, validMultiVersionConfig(), {
+      items: [
+        { id: '1.1', angle: 'scene' },
+        { id: '2.1', angle: 'front' },
+      ],
+    }, execOf()))
+    const sceneId = first.staged.scene
+    const frontId = first.staged.front
+    assert.ok(sceneId !== undefined && frontId !== undefined)
+    await harness.openRound(['3.1'])
+    const base = harness.host.collect
+    assert.ok(base !== undefined)
+    const clearedSessions: string[] = []
+    const host: MediaToolHost = {
+      ...harness.host,
+      collect: {
+        ...base,
+        clearCollect: sessionId => {
+          clearedSessions.push(sessionId)
+          base.clearCollect?.(sessionId)
+        },
+      },
+    }
+    const selected = await runWorkflowSelect(host, validMultiVersionConfig(), { version: 'car-ad-10s' }, execOf())
+    assert.ok(selected.ok)
+    assert.equal(selected.version.id, 'car-ad-10s')
+    assert.equal(host.angles.of(SESSION).size, 0)
+    assert.deepEqual(clearedSessions, [SESSION])
+    assert.equal(harness.ledger.peekRound(SESSION), undefined)
+    assert.equal(harness.ledger.isRecent(SESSION, '3.1'), false)
+    await assertStagedMissing(harness.root, sceneId)
+    await assertStagedMissing(harness.root, frontId)
+    const query = assertBatchSuccess(await runMediaStageBatch(host, validMultiVersionConfig(), { items: [], unassigned: [] }, execOf()))
+    assert.deepEqual(query.missing, ['front', 'side', 'rear', 'cabin', 'scene'])
+  } finally {
+    await harness.dispose()
+  }
+})
+
+test('re-staging the same media after switching versions stages fresh files that upload', async () => {
+  const harness = await BatchHarness.create()
+  try {
+    const first = assertBatchSuccess(await runMediaStageBatch(harness.host, validMultiVersionConfig(), {
+      items: [{ id: '1.1', angle: 'scene' }],
+    }, execOf()))
+    const firstId = first.staged.scene
+    assert.ok(firstId !== undefined)
+    const selected = await runWorkflowSelect(harness.host, validMultiVersionConfig(), { version: 'car-ad-10s' }, execOf())
+    assert.ok(selected.ok)
+    await assertStagedMissing(harness.root, firstId)
+    const second = assertBatchSuccess(await runMediaStageBatch(harness.host, validMultiVersionConfig(), {
+      items: [{ id: '1.1', angle: 'front' }],
+    }, execOf()))
+    const secondId = second.staged.front
+    assert.ok(secondId !== undefined)
+    assert.notEqual(secondId, firstId)
+    assert.deepEqual(second.missing, ['side', 'rear', 'cabin', 'scene'])
+    const uploadHost: MediaToolHost = { ...harness.host, upload: { fetch: async () => new Response(null, { status: 201 }) } }
+    const upload = await runMediaUpload(uploadHost, { stagedIds: [secondId] }, execOf())
+    assert.ok(upload.ok)
+  } finally {
+    await harness.dispose()
+  }
+})
+
+test('selecting the current version keeps staged images and pending rounds', async () => {
+  const harness = await BatchHarness.create()
+  try {
+    const first = assertBatchSuccess(await runMediaStageBatch(harness.host, validMultiVersionConfig(), {
+      items: [{ id: '1.1', angle: 'scene' }],
+    }, execOf()))
+    const stagedId = first.staged.scene
+    assert.ok(stagedId !== undefined)
+    await harness.openRound(['2.1'])
+    const keepDefault = await runWorkflowSelect(harness.host, validMultiVersionConfig(), { version: 'car-ad' }, execOf())
+    assert.ok(keepDefault.ok)
+    assert.equal(harness.host.angles.of(SESSION).size, 1)
+    assert.equal(harness.ledger.peekRound(SESSION)?.roundId !== undefined, true)
+    const afterDefault = assertBatchSuccess(await runMediaStageBatch(harness.host, validMultiVersionConfig(), {}, execOf()))
+    assert.deepEqual(afterDefault.staged, first.staged)
+    const switched = await runWorkflowSelect(harness.host, validMultiVersionConfig(), { version: 'car-ad-10s' }, execOf())
+    assert.ok(switched.ok)
+    const second = assertBatchSuccess(await runMediaStageBatch(harness.host, validMultiVersionConfig(), {
+      items: [{ id: '3.1', angle: 'front' }],
+    }, execOf()))
+    const secondId = second.staged.front
+    assert.ok(secondId !== undefined)
+    const keepSame = await runWorkflowSelect(harness.host, validMultiVersionConfig(), { version: 'car-ad-10s' }, execOf())
+    assert.ok(keepSame.ok)
+    const afterSame = assertBatchSuccess(await runMediaStageBatch(harness.host, validMultiVersionConfig(), {}, execOf()))
+    assert.deepEqual(afterSame.staged, second.staged)
+  } finally {
+    await harness.dispose()
+  }
+})
+
+test('two sessions sharing one tools host keep workflow selections isolated', async () => {
+  const harness = await BatchHarness.create()
+  try {
+    const selected = await runWorkflowSelect(harness.host, validMultiVersionConfig(), { version: 'car-ad-10s' }, execOf(true, SESSION))
+    assert.ok(selected.ok)
+    const defaultQuery = assertBatchSuccess(await runMediaStageBatch(harness.host, validMultiVersionConfig(), {}, execOf(true, SESSION_B)))
+    assert.deepEqual(defaultQuery.missing, ['scene', 'front', 'side', 'cabin', 'rear'])
+    const selectedQuery = assertBatchSuccess(await runMediaStageBatch(harness.host, validMultiVersionConfig(), {}, execOf(true, SESSION)))
+    assert.deepEqual(selectedQuery.missing, ['front', 'side', 'rear', 'cabin', 'scene'])
+  } finally {
+    await harness.dispose()
+  }
+})
+
+test('a vanished IM session record has its workflow selection recycled by the next tool call', async () => {
+  const harness = await BatchHarness.create()
+  try {
+    const selected = await runWorkflowSelect(harness.host, validMultiVersionConfig(), { version: 'car-ad-10s' }, execOf(true, SESSION_B))
+    assert.ok(selected.ok)
+    harness.sessionRecords.delete(SESSION_B)
+    await runMediaStageBatch(harness.host, validMultiVersionConfig(), {}, execOf(true, SESSION))
+    harness.sessionRecords.set(SESSION_B, sessionRecord(SESSION_B))
+    const query = assertBatchSuccess(await runMediaStageBatch(harness.host, validMultiVersionConfig(), {}, execOf(true, SESSION_B)))
+    assert.deepEqual(query.missing, ['scene', 'front', 'side', 'cabin', 'rear'])
+  } finally {
+    await harness.dispose()
+  }
+})
+
+test('batch validates angles against the session-selected version', async () => {
+  const harness = await BatchHarness.create()
+  try {
+    const alt = {
+      ...carAdVersion(),
+      id: 'car-ad-alt',
+      name: '双门版',
+      steps: [
+        { key: 'hood', label: '图1', hint: '发动机盖' },
+        { key: 'trunk', label: '图2', hint: '后备箱' },
+      ],
+      promptTemplate: 'ALT\n保持原文\n',
+    }
+    const config = { ...validConfig(), versions: [carAdVersion(), alt] }
+    const selected = await runWorkflowSelect(harness.host, config, { version: 'car-ad-alt' }, execOf())
+    assert.ok(selected.ok)
+    const rejected = await runMediaStageBatch(harness.host, config, { items: [{ id: '1.1', angle: 'scene' }] }, execOf())
+    assert.deepEqual(rejected, { ok: false, error: { code: 'workflow_invalid', message: 'Workflow configuration is invalid.' } })
+    const accepted = assertBatchSuccess(await runMediaStageBatch(harness.host, config, { items: [{ id: '1.1', angle: 'hood' }] }, execOf()))
+    assert.deepEqual(accepted.missing, ['trunk'])
   } finally {
     await harness.dispose()
   }

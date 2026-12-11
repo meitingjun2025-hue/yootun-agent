@@ -4,7 +4,7 @@
  * @module
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ImChatKey, ImMediaFileItem } from '@deepseek-ai/dsh-im'
 import { MediaWorkflowError } from './errors.ts'
@@ -119,6 +119,15 @@ export class StagingIndex {
   }
 
   /**
+   * 失效一个幂等条目；暂存文件被删除后再次命中时调用。
+   * @param key - 幂等键。
+   * @returns nothing。
+   */
+  delete(key: string): void {
+    this.entries.delete(key)
+  }
+
+  /**
    * 合并同一 chat + media id 的并发读取。
    * @param key - chat 与媒体 id 组成的进行中键。
    * @param operation - 首个调用发起的暂存操作。
@@ -173,6 +182,22 @@ async function removeStagedPaths(paths: readonly string[]): Promise<void> {
  */
 export function sessionDigest(sessionId: string): string {
   return createHash('sha256').update(sessionId).digest('hex').slice(0, 16)
+}
+
+/**
+ * 判断一个暂存项是否仍可复用：二进制是非空文件，旁路元数据可解析且标识一致。
+ * 只检查存在性不够，半删除或截断的元数据会让后续读取报 `staged_not_found`。
+ * @param dir - 暂存根目录。
+ * @param stagedId - 服务端生成的标识。
+ * @returns 可复用时为 true。
+ */
+async function stagedItemUsable(dir: string, stagedId: string): Promise<boolean> {
+  const sessionDir = join(dir, stagedId.slice(0, 16))
+  const binUsable = await stat(join(sessionDir, `${stagedId}.bin`))
+    .then(info => info.isFile() && info.size > 0, () => false)
+  if (!binUsable) return false
+  const meta = await readFile(join(sessionDir, `${stagedId}.json`), 'utf8').then(parseMetadata, () => undefined)
+  return meta !== undefined && meta.stagedId === stagedId
 }
 
 /**
@@ -249,10 +274,13 @@ export async function stageMedia(
     const sha256 = createHash('sha256').update(bytes).digest('hex')
     const idempotencyKey = `${String(chat)}\0${mediaId}\0${sha256}`
     const hit = index.hit(idempotencyKey, limits.ttlMs, now())
-    if (hit !== undefined) {
+    // 暂存文件可能已被重置、换模板或角度替换删除，而索引条目仍在 TTL 内；命中但文件缺失时
+    // 失效该条目并重新落盘，避免把已删除的 stagedId 交给后续上传。
+    if (hit !== undefined && await stagedItemUsable(limits.dir, hit)) {
       const name = mediaName(item)
       return { stagedId: hit, size: bytes.byteLength, contentType, ...(name === undefined ? {} : { name }) }
     }
+    if (hit !== undefined) index.delete(idempotencyKey)
     const staged = await writeStaged(item, bytes, {
       ...limits,
       contentType,

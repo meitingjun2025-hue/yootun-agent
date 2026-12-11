@@ -27,7 +27,7 @@ import { FsTargetKey, FsVersion } from '@deepseek-ai/dsh-fs'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { registerAutoApproval } from '../src/approval.ts'
 import { validPolicyConfig, validConfig } from './support/config.ts'
-import { registerWorkflowTools, SessionAngleMaps, type MediaToolHost } from '../src/tools.ts'
+import { registerWorkflowTools, SessionAngleMaps, SessionWorkflowSelections, type MediaToolHost } from '../src/tools.ts'
 import type { TosPutOptions } from '../src/tos-shared.ts'
 
 /** 路由器写入的微信会话键与主绑定聊天键。 */
@@ -132,6 +132,7 @@ class IntegrationHost {
       },
       workspaceDirectory: async () => '/workspace/session-1',
       angles: new SessionAngleMaps(),
+      selections: new SessionWorkflowSelections(),
       noticeBalance: host.noticeBalance,
       staging: { dir: host.stagingDir, maxBytes: 10 * 1024 * 1024, ttlMs: 1000 },
       wait: { minSeconds: 1, maxSeconds: 30 },

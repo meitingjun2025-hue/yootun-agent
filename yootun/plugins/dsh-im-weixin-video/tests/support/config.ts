@@ -31,6 +31,32 @@ export function carAdVersion(): ToolsConfig['versions'][number] {
 }
 
 /**
+ * 创建第二个合法工作流版本，供多版本与模板选择测试使用。
+ * @returns 一个通过 schema 与交叉校验的 car-ad-10s 版本。
+ */
+export function carAd10sVersion(): ToolsConfig['versions'][number] {
+  return {
+    id: 'car-ad-10s',
+    name: '汽车广告 10 秒版',
+    steps: [
+      { key: 'front', label: '图1', hint: '前脸' },
+      { key: 'side', label: '图2', hint: '正侧' },
+      { key: 'rear', label: '图3', hint: '车尾' },
+      { key: 'cabin', label: '图4', hint: '内饰' },
+      { key: 'scene', label: '图5', hint: '场地' },
+    ],
+    promptTemplate: 'PROMPT-10S\n保持原文\n',
+    defaults: {
+      duration: 10,
+      resolution: '720p',
+      ratio: '9:16',
+      generateAudio: true,
+      watermark: false,
+    },
+  }
+}
+
+/**
  * 创建一个通过 schema 与交叉校验的 policy 配置。
  * @returns 可直接传给策略与自动批准装配的配置。
  */
@@ -66,4 +92,12 @@ export function validConfig(): ToolsConfig {
     wait: { minSeconds: 1, maxSeconds: 30, pollIntervalSeconds: 10, maxPolls: 36 },
     send: { maxBytes: 10485760, timeoutMs: 120000 },
   }
+}
+
+/**
+ * 创建含两个版本的 tools 配置；默认版本仍为 car-ad。
+ * @returns 可直接传给工作流解析器与工具装配的多版本配置。
+ */
+export function validMultiVersionConfig(): ToolsConfig {
+  return { ...validConfig(), versions: [carAdVersion(), carAd10sVersion()] }
 }

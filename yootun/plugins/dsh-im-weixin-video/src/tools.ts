@@ -17,8 +17,8 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { ToolBatchInput, ToolBatchResult, ToolExecutionResult, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { ToolsConfig } from './config.ts'
 import { MediaWorkflowError, messageOf, type MediaWorkflowErrorCode } from './errors.ts'
-import type { ResolvedWorkflow } from './workflow.ts'
-import { resolveWorkflow } from './workflow.ts'
+import type { ResolvedWorkflow, WorkflowVersionChoice } from './workflow.ts'
+import { listWorkflowVersions, resolveWorkflow } from './workflow.ts'
 import { removeStaged, stageMedia, StagingIndex, type StagingLimits } from './stage.ts'
 import type { CollectRound } from './collect.ts'
 import { uploadStaged } from './upload.ts'
@@ -84,6 +84,8 @@ export interface WorkflowSpecSuccess {
       watermark: boolean
     }
   }
+  /** 配置内全部可选版本，供模型向用户列出模板。 */
+  versions: WorkflowVersionChoice[]
 }
 
 /** `im_video_prompt` 的成功输出。 */
@@ -93,6 +95,19 @@ export interface WorkflowPromptSuccess {
   /** 提示词原文。 */
   prompt: string
 }
+
+/** `im_workflow_select` 的成功输出。 */
+export interface WorkflowSelectSuccess {
+  /** 成功标记。 */
+  ok: true
+  /** 选择后生效的版本、步骤与默认参数。 */
+  version: WorkflowSpecSuccess['version']
+  /** 配置内全部可选版本。 */
+  versions: WorkflowVersionChoice[]
+}
+
+/** `im_workflow_select` 的稳定错误；只覆盖入参与版本定位失败。 */
+export type WorkflowSelectError = WorkflowToolError<'workflow_invalid'>
 
 /** `im_media_stage` 的成功输出。 */
 export interface MediaStageSuccess {
@@ -142,6 +157,42 @@ export class SessionAngleMaps {
   recycleAbsent(currentSessionId: string, hasRecord: (sessionId: string) => boolean): void {
     for (const [sessionId] of this.#maps) {
       if (sessionId !== currentSessionId && !hasRecord(sessionId)) this.#maps.delete(sessionId)
+    }
+  }
+}
+
+/** 按托管会话隔离的模板选择仓库；未选择的会话回落默认版本。 */
+export class SessionWorkflowSelections {
+  readonly #selections = new Map<string, string>()
+
+  /**
+   * 读取一个会话已选择的版本 id。
+   * @param sessionId - 托管会话 id。
+   * @returns 版本 id；未选择时为 undefined。
+   */
+  of(sessionId: string): string | undefined {
+    return this.#selections.get(sessionId)
+  }
+
+  /**
+   * 记录一个会话选择的版本 id。
+   * @param sessionId - 托管会话 id。
+   * @param versionId - 版本 id。
+   * @returns nothing。
+   */
+  set(sessionId: string, versionId: string): void {
+    this.#selections.set(sessionId, versionId)
+  }
+
+  /**
+   * 回收除当前会话外已经没有 IM 会话记录的选择；当前选择保留。
+   * @param currentSessionId - 正在执行工具调用的托管会话 id。
+   * @param hasRecord - 判断一个会话 id 是否仍有 IM 会话记录。
+   * @returns nothing。
+   */
+  recycleAbsent(currentSessionId: string, hasRecord: (sessionId: string) => boolean): void {
+    for (const [sessionId] of this.#selections) {
+      if (sessionId !== currentSessionId && !hasRecord(sessionId)) this.#selections.delete(sessionId)
     }
   }
 }
@@ -304,6 +355,8 @@ export interface MediaToolHost {
   readonly staging: Omit<StagingLimits, 'sessionId'>
   /** 按托管会话隔离的角度映射仓库。 */
   readonly angles: SessionAngleMaps
+  /** 按托管会话隔离的模板选择仓库。 */
+  readonly selections: SessionWorkflowSelections
   /** 策略服务的收集面；根级策略缺席时为 undefined。 */
   readonly collect?: MediaCollectFace
   /** 已解析等待配置。 */
@@ -371,6 +424,7 @@ export function mediaToolHostOf(
       logger: staging.logger,
     },
     angles: new SessionAngleMaps(),
+    selections: new SessionWorkflowSelections(),
     ...(collect === undefined ? {} : { collect }),
     wait: config.wait,
     send: config.send,
@@ -598,6 +652,33 @@ const mediaErrorValue = {
   },
 } as const
 
+/** 工作流版本与默认参数的输出 schema；`im_workflow_spec` 与 `im_workflow_select` 共用。 */
+const workflowVersionValue = {
+  type: 'object',
+  additionalProperties: false,
+  required: true,
+  properties: {
+    id: { type: 'string', required: true },
+    name: { type: 'string', required: true },
+    steps: { type: 'array', items: workflowStepValue, required: true },
+    defaults: workflowDefaultsValue,
+  },
+} as const
+
+/** 配置内全部可选版本的输出 schema。 */
+const workflowVersionListValue = {
+  type: 'array',
+  required: true,
+  items: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      id: { type: 'string', required: true, description: 'Version id.' },
+      name: { type: 'string', required: true, description: 'Display name.' },
+    },
+  },
+} as const
+
 /** `im_workflow_spec` 的输出 schema。 */
 const workflowSpecOutput = {
   oneOf: [
@@ -606,17 +687,8 @@ const workflowSpecOutput = {
       additionalProperties: false,
       properties: {
         ok: { type: 'boolean', const: true, required: true },
-        version: {
-          type: 'object',
-          additionalProperties: false,
-          required: true,
-          properties: {
-            id: { type: 'string', required: true },
-            name: { type: 'string', required: true },
-            steps: { type: 'array', items: workflowStepValue, required: true },
-            defaults: workflowDefaultsValue,
-          },
-        },
+        version: workflowVersionValue,
+        versions: workflowVersionListValue,
       },
     },
     workflowErrorValue,
@@ -632,6 +704,22 @@ const workflowPromptOutput = {
       properties: {
         ok: { type: 'boolean', const: true, required: true },
         prompt: { type: 'string', required: true },
+      },
+    },
+    workflowErrorValue,
+  ],
+} as const
+
+/** `im_workflow_select` 的输出 schema。 */
+const workflowSelectOutput = {
+  oneOf: [
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        ok: { type: 'boolean', const: true, required: true },
+        version: workflowVersionValue,
+        versions: workflowVersionListValue,
       },
     },
     workflowErrorValue,
@@ -1162,7 +1250,7 @@ function batchStringField(value: unknown, allowed: readonly string[], key: strin
  */
 function parseMediaStageBatchArgs(
   args: { items?: unknown; unassigned?: unknown; override?: unknown },
-  config: ToolsConfig,
+  stepKeys: ReadonlySet<string>,
 ): { items: MediaStageBatchItem[]; unassigned: MediaStageBatchUnassigned[] } {
   if (Object.keys(args).some(key => !MEDIA_STAGE_BATCH_KEYS.has(key))) {
     throw new MediaWorkflowError('workflow_invalid', 'media stage batch received unexpected input')
@@ -1170,7 +1258,6 @@ function parseMediaStageBatchArgs(
   const rawItems = batchArrayOf(args, 'items')
   const rawUnassigned = batchArrayOf(args, 'unassigned')
   const rawOverride = batchArrayOf(args, 'override')
-  const stepKeys = new Set(resolveWorkflow(config).steps.map(step => step.key))
   const items: MediaStageBatchItem[] = []
   for (const raw of rawItems) {
     const id = batchMediaIdOf(batchStringField(raw, ['id', 'angle'], 'id'))
@@ -1271,14 +1358,39 @@ function stageProjectionOf(
 }
 
 /**
- * 回收已失去 IM 会话记录的映射后，返回当前会话自己的映射。
+ * 回收除当前会话外已经没有 IM 会话记录的角度映射与模板选择。
  * @param host - 工具宿主面。
  * @param sessionId - 正在执行工具调用的托管会话 id。
+ * @returns nothing。
+ */
+function recycleSessionState(host: MediaToolHost, sessionId: string): void {
+  const hasRecord = (id: string): boolean => host.im.sessions.of(id) !== undefined
+  host.angles.recycleAbsent(sessionId, hasRecord)
+  host.selections.recycleAbsent(sessionId, hasRecord)
+}
+
+/**
+ * 回收后返回当前会话自己的角度映射。
+ * @param host - 工具宿主面。
+ * @param sessionId - 托管会话 id。
  * @returns 当前会话可读写的角度映射。
  */
 function sessionAnglesOf(host: MediaToolHost, sessionId: string): Map<string, AngleSlot> {
-  host.angles.recycleAbsent(sessionId, id => host.im.sessions.of(id) !== undefined)
+  recycleSessionState(host, sessionId)
   return host.angles.of(sessionId)
+}
+
+/**
+ * 解析会话当前使用的工作流版本；未选择或没有会话时取默认版本。
+ * @param host - 工具宿主面。
+ * @param config - 已校验的工具配置。
+ * @param sessionId - 托管会话 id。
+ * @returns 当前版本投影。
+ */
+function currentWorkflowOf(host: MediaToolHost, config: ToolsConfig, sessionId: string | undefined): ResolvedWorkflow {
+  if (sessionId === undefined) return resolveWorkflow(config)
+  recycleSessionState(host, sessionId)
+  return resolveWorkflow(config, host.selections.of(sessionId))
 }
 
 /**
@@ -1300,9 +1412,10 @@ export async function runMediaStageBatch(
     if (exec.agent === undefined) throw new MediaWorkflowError('workflow_invalid', 'media stage batch has no agent')
     const sessionId = exec.agent.session.id
     const collectSessionId = brandString<SessionId>(sessionId)
+    const workflow = currentWorkflowOf(host, config, sessionId)
     const angles = sessionAnglesOf(host, sessionId)
     const chat = homeChatOf(host, exec, 'workflow_invalid')
-    const submission = parseMediaStageBatchArgs(args, config)
+    const submission = parseMediaStageBatchArgs(args, new Set(workflow.steps.map(step => step.key)))
     const round = host.collect?.collectRoundOf?.(collectSessionId)
     const isEmptySubmission = submission.items.length === 0 && submission.unassigned.length === 0
     const conflicts: MutableMediaStageBatchConflict[] = []
@@ -1381,7 +1494,7 @@ export async function runMediaStageBatch(
       ? []
       : round.ids.filter(id => !processedIds.has(id))
     if (round !== undefined && !isEmptySubmission) host.collect?.settleCollectRound?.(collectSessionId, round.roundId)
-    const projection = stageProjectionOf(resolveWorkflow(config), angles)
+    const projection = stageProjectionOf(workflow, angles)
     return {
       ok: true,
       staged: projection.staged,
@@ -1394,6 +1507,26 @@ export async function runMediaStageBatch(
   } catch {
     return mediaStageBatchFailure()
   }
+}
+
+/**
+ * 清空一个会话的角度映射与暂存文件；单个文件删除失败只记告警，不阻断其余清理。
+ * @param host - 工具宿主面。
+ * @param sessionId - 托管会话 id。
+ * @returns 被清空的角度数。
+ */
+async function clearSessionAngles(host: MediaToolHost, sessionId: string): Promise<number> {
+  const angles = sessionAnglesOf(host, sessionId)
+  for (const slot of angles.values()) {
+    try {
+      await removeStaged(host.staging.dir, slot.stagedId)
+    } catch (error: unknown) {
+      warnStagedRemoval(host, error)
+    }
+  }
+  const cleared = angles.size
+  angles.clear()
+  return cleared
 }
 
 /**
@@ -1413,19 +1546,54 @@ export async function runMediaReset(
     if (Object.keys(args).length > 0) throw new MediaWorkflowError('workflow_invalid', 'media reset received unexpected input')
     if (exec.agent === undefined) throw new MediaWorkflowError('workflow_invalid', 'media reset has no agent')
     const sessionId = brandString<SessionId>(exec.agent.session.id)
-    const angles = sessionAnglesOf(host, sessionId)
+    recycleSessionState(host, exec.agent.session.id)
     homeChatOf(host, exec, 'workflow_invalid')
-    for (const slot of angles.values()) {
-      try {
-        await removeStaged(host.staging.dir, slot.stagedId)
-      } catch (error: unknown) {
-        warnStagedRemoval(host, error)
-      }
-    }
-    const cleared = angles.size
-    angles.clear()
+    const cleared = await clearSessionAngles(host, exec.agent.session.id)
     host.collect?.clearCollect?.(sessionId)
     return { ok: true, cleared }
+  } catch {
+    return { ok: false, error: { code: 'workflow_invalid', message: messageOf('workflow_invalid') } }
+  }
+}
+
+/**
+ * 为当前会话选择一个工作流版本；换到不同版本时清空该会话的角度映射、暂存与
+ * 未判定轮次（两个模板的角度集合不同，已整理图片不迁移），选择当前版本不清空。
+ * @param host - 工具宿主面。
+ * @param config - 已校验的工具配置。
+ * @param args - registry 校验后的入参。
+ * @param exec - 工具执行上下文。
+ * @returns 选择后生效的版本投影与版本列表，或唯一的 `workflow_invalid` 稳定错误。
+ */
+export async function runWorkflowSelect(
+  host: MediaToolHost,
+  config: ToolsConfig,
+  args: { version?: unknown },
+  exec: MediaExecutionContext,
+): Promise<WorkflowSelectSuccess | WorkflowSelectError> {
+  try {
+    if (exec.agent === undefined) throw new MediaWorkflowError('workflow_invalid', 'workflow select has no agent')
+    const versionId = args.version
+    if (typeof versionId !== 'string' || versionId.trim() === '') {
+      throw new MediaWorkflowError('workflow_invalid', 'workflow select requires a version id')
+    }
+    const version = config.versions.find(candidate => candidate.id === versionId)
+    if (version === undefined) throw new MediaWorkflowError('workflow_invalid', 'unknown workflow version')
+    const workflow = resolveWorkflow(config, version.id)
+    recycleSessionState(host, exec.agent.session.id)
+    homeChatOf(host, exec, 'workflow_invalid')
+    const sessionId = brandString<SessionId>(exec.agent.session.id)
+    const current = host.selections.of(exec.agent.session.id) ?? config.defaultVersion
+    if (current !== version.id) {
+      await clearSessionAngles(host, exec.agent.session.id)
+      host.collect?.clearCollect?.(sessionId)
+    }
+    host.selections.set(exec.agent.session.id, version.id)
+    return {
+      ok: true,
+      version: { id: workflow.version.id, name: workflow.version.name, steps: workflow.steps, defaults: workflow.defaults },
+      versions: listWorkflowVersions(config),
+    }
   } catch {
     return { ok: false, error: { code: 'workflow_invalid', message: messageOf('workflow_invalid') } }
   }
@@ -1551,13 +1719,27 @@ export async function runSendVideo(
 /**
  * 计算 `im_workflow_spec` 的完整结果。
  * @param config - 已校验的工作流配置。
+ * @param host - 工具宿主面；只读工具独立注册时可省略。
+ * @param exec - 工具执行上下文。
+ * @param args - registry 校验后的入参。
  * @returns 成功投影或稳定错误。
  */
-export async function runWorkflowSpec(config: ToolsConfig, args: object = {}): Promise<WorkflowSpecSuccess | ReadOnlyToolError> {
+export async function runWorkflowSpec(
+  config: ToolsConfig,
+  host: MediaToolHost | undefined,
+  exec: MediaExecutionContext,
+  args: object = {},
+): Promise<WorkflowSpecSuccess | ReadOnlyToolError> {
   try {
     if (!isEmptyInput(args)) throw new MediaWorkflowError('workflow_invalid', 'workflow tool received input')
-    const workflow: ResolvedWorkflow = resolveWorkflow(config)
-    return { ok: true, version: { id: workflow.version.id, name: workflow.version.name, steps: workflow.steps, defaults: workflow.defaults } }
+    const workflow: ResolvedWorkflow = host === undefined
+      ? resolveWorkflow(config)
+      : currentWorkflowOf(host, config, exec.agent?.session.id)
+    return {
+      ok: true,
+      version: { id: workflow.version.id, name: workflow.version.name, steps: workflow.steps, defaults: workflow.defaults },
+      versions: listWorkflowVersions(config),
+    }
   } catch (error: unknown) {
     return readFailureOf(error)
   }
@@ -1566,12 +1748,22 @@ export async function runWorkflowSpec(config: ToolsConfig, args: object = {}): P
 /**
  * 计算 `im_video_prompt` 的完整结果。
  * @param config - 已校验的工作流配置。
+ * @param host - 工具宿主面；只读工具独立注册时可省略。
+ * @param exec - 工具执行上下文。
+ * @param args - registry 校验后的入参。
  * @returns 提示词原文或稳定错误。
  */
-export async function runWorkflowPrompt(config: ToolsConfig, args: object = {}): Promise<WorkflowPromptSuccess | ReadOnlyToolError> {
+export async function runWorkflowPrompt(
+  config: ToolsConfig,
+  host: MediaToolHost | undefined,
+  exec: MediaExecutionContext,
+  args: object = {},
+): Promise<WorkflowPromptSuccess | ReadOnlyToolError> {
   try {
     if (!isEmptyInput(args)) throw new MediaWorkflowError('workflow_invalid', 'workflow tool received input')
-    const workflow = resolveWorkflow(config)
+    const workflow = host === undefined
+      ? resolveWorkflow(config)
+      : currentWorkflowOf(host, config, exec.agent?.session.id)
     return { ok: true, prompt: workflow.prompt }
   } catch (error: unknown) {
     return readFailureOf(error)
@@ -1579,7 +1771,7 @@ export async function runWorkflowPrompt(config: ToolsConfig, args: object = {}):
 }
 
 /**
- * 创建 W1 的两个只读工具定义；注册交给插件 scope。
+ * 创建只读工作流工具定义；注册交给插件 scope。
  * @param config - 已校验的工作流配置。
  * @returns registry-ready 工具定义。
  */
@@ -1595,7 +1787,7 @@ export function workflowTools(config: ToolsConfig, host?: MediaToolHost): ToolDe
       parameters: emptyParameters,
       output: { schema: workflowSpecOutput, render },
       isConcurrencySafe: () => true,
-      execute: (args) => runWorkflowSpec(config, args),
+      execute: (args, exec) => runWorkflowSpec(config, host, exec, args),
     }),
     defineTool({
       name: 'im_video_prompt',
@@ -1603,7 +1795,7 @@ export function workflowTools(config: ToolsConfig, host?: MediaToolHost): ToolDe
       parameters: emptyParameters,
       output: { schema: workflowPromptOutput, render },
       isConcurrencySafe: () => true,
-      execute: (args) => runWorkflowPrompt(config, args),
+      execute: (args, exec) => runWorkflowPrompt(config, host, exec, args),
     }),
   ]
   if (host === undefined) return readOnlyTools
@@ -1632,6 +1824,16 @@ export function workflowTools(config: ToolsConfig, host?: MediaToolHost): ToolDe
       output: { schema: mediaResetOutput, render },
       isConcurrencySafe: () => false,
       execute: (args, exec) => runMediaReset(host, args, exec),
+    }),
+    defineTool({
+      name: 'im_workflow_select',
+      description: 'Select one configured workflow version for this session; switching to a different version clears staged images and pending collect rounds first.',
+      parameters: {
+        version: { type: 'string', required: true, description: 'Version id from the versions list of im_workflow_spec.' },
+      },
+      output: { schema: workflowSelectOutput, render },
+      isConcurrencySafe: () => false,
+      execute: (args, exec) => runWorkflowSelect(host, config, args, exec),
     }),
     defineTool({
       name: 'im_media_upload',

@@ -929,7 +929,7 @@ W1–W5 的提交已于 2026-12-10 随合并合入 `main` 并推送，本地开�
 
 ## 附录 D：persona 全文（preset `yootun-weixin-video` 的 `prefix`）
 
-bundle patch 的 persona 逐字取自本节；bundle 契约测试读本节并与 patch 比较。
+> 模板选择与参数取值已由 [1211 实施单](../../1211/features/weixin-video-second-template.md) 取代，运行时 persona 与 bundle 契约测试以 1211 实施单附录 D 为准，本附录保留为历史记录。
 
 ```text
 你是微信多图生视频机器人，唯一职责是按工作流收齐图片、确认后生成视频并发送文件。
