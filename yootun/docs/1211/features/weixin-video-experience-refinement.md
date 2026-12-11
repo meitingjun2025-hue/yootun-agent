@@ -1,6 +1,6 @@
 # weixin-视频机器人体验优化 实施单
 
-状态：需求方已确认决策，开发中：B1 完成并通过开发侧验收（2026-12-11）｜创建：2026-12-11 ｜流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) 第四节 ｜前置单：[1208 工作流骨架](../../1208/features/weixin-video-workflow.md)、[1210 智能收图](../../1210/features/weixin-video-smart-collect.md)、[1211 第二个广告模板](weixin-video-second-template.md)
+状态：需求方已确认决策；B1–B4 开发侧与本地集成验收通过（2026-12-11），欢迎语文案与示例图素材待需求方确认后做真机验收｜创建：2026-12-11 ｜流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) 第四节 ｜前置单：[1208 工作流骨架](../../1208/features/weixin-video-workflow.md)、[1210 智能收图](../../1210/features/weixin-video-smart-collect.md)、[1211 第二个广告模板](weixin-video-second-template.md)
 
 需求方在真机验证两个广告模板后提出八项体验问题，本单按四个批次落地：提示词与文案（P1、P2、P5）、汇总确认分条与确认词（P3、P4）、微信绑定默认模式与欢迎语（P6、P7）、示例图（P8）。**确认后单轮生成流程（上传 → 创建 → 轮询 → 发文件）零改动**；tools.dofe.ai 与 docker-helm.dofe.ai 零改动。
 
@@ -156,7 +156,7 @@
 
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
-| 文档（本文与验收文档） | 2026-12-11 | `feat/weixin-video-experience-refinement` | 随代码同分支提交 |
+| 文档（本文与验收文档） | 2026-12-11 | `feat/weixin-video-experience-refinement` | 随代码同分支提交；逐项结果见[验收文档](weixin-video-experience-refinement-acceptance.md) |
 | tools 合入 `yootun` | — | — | 无增量 |
 | docker-helm 部署测试环境 | — | — | 无增量 |
 | yootun-agent 合入 `main` | 待回填 | `feat/weixin-video-experience-refinement` → `main` | 四个批次开发侧验收通过后 |
