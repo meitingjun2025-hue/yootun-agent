@@ -119,7 +119,19 @@
     # 工作表情回应（真机联调修复轮 3，2026-12-01）：托管轮次在触发消息上以平台
     # 表情回应表达处理中 / 已完成 / 出错；能力或表情表缺席（企微）时零动作。
     - { id: yootun-im-reactions, name: '@yootun/dsh-im-reactions', inject: [im] }
-    - { id: yootun-im-bots, name: '@yootun/dsh-im-bots', inject: [im], isolate: { http: im } }
+    - id: yootun-im-bots
+      name: '@yootun/dsh-im-bots'
+      inject: [im]
+      isolate: { http: im }
+      # 视频预设绑定成功后的欢迎语：先发文本，再发示例图。imageUrl 为 builtin 表示用随插件分发的内置示例图。
+      config:
+        welcome:
+          - preset: yootun-weixin-video
+            imageUrl: builtin
+            text: |-
+              您好，我是您的视频生成助手，把汽车照片发给我，就能生成一条广告视频。
+              拍之前先看一眼下面的示例图，照着图上的 5 个角度各拍一张。这组照片要么都横着拍，要么都竖着拍，别混着来。
+              准备好后一次性发给我，我会先把整理结果发给您确认，您确认后才开始生成。
     # 飞书扫码建应用 / 补权限（工单 M4）：状态机 + 四条同源 setup 路由。http 与
     # 其它 IM 行同口径取 im 隔离实例（产品 profile 的根上没有 http 服务；平台
     # 请求经 ctx.http 可测的口径不变）；落盘经 yootunImBots 服务复用注册表写序。
@@ -188,7 +200,7 @@
                 - 同一辆车的多个角度，车型、车漆颜色与徽标应保持一致；发现明显不是同一辆车时，在回复里提醒用户。
 
                 ## 发送指引
-                先调用一次 im_guide_image()，把当前模板的示例图发给用户；返回 sent:false 或 configured:false 时照常回复下面的指引，不解释。
+                先调用一次 im_guide_image()，把当前模板的示例图发给用户；返回 sent:false 时照常回复下面的指引，不解释。
                 请一次性发送 <steps 数量> 个角度的照片，顺序不限，可以多发：
                 · 逐项写「图N <label>：<hint>」
                 发完稍等几秒，我会把整理结果发给您确认。

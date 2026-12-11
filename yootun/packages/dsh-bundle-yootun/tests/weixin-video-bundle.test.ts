@@ -164,6 +164,28 @@ test('微信扫码绑定默认带视频预设', () => {
   assert.equal(setup.config?.agentPreset, preset?.config?.id)
 })
 
+test('欢迎语指向视频预设并用内置示例图，两个模板不另配地址，两个包内的示例图是同一个文件', () => {
+  const bots = insert.find(entry => entry.id === 'yootun-im-bots') as PluginRow | undefined
+  const welcome = (bots?.config?.welcome as Array<{ preset: string; imageUrl?: string; text: string }> | undefined)?.[0]
+  assert.ok(welcome !== undefined, '注册表行必须配置视频预设的欢迎语')
+  assert.equal(welcome.preset, preset?.config?.id)
+  assert.equal(welcome.imageUrl, 'builtin')
+  assert.equal(welcome.text, appendixFence('## 附录 C：欢迎语文案', 'yootun/docs/1211/features/weixin-video-experience-refinement.md'), '欢迎语文案必须逐字取自实施单附录 C')
+  // 两个模板都不另配覆盖地址：发送指引用的是随视频插件分发的内置示例图。
+  const tools = preset?.config?.plugins?.find(row => row.id === 'yootun-im-weixin-video-tools')
+  const versions = (tools?.config?.versions ?? []) as Array<{ exampleImageUrl?: string }>
+  assert.equal(versions.length > 0, true)
+  assert.deepEqual(versions.filter(version => version.exampleImageUrl !== undefined), [])
+  // 欢迎语与发送指引各自的内置示例图是同一个文件，并且都随各自的包发布。
+  const packages = ['dsh-im-weixin-video', 'dsh-im-bots']
+  const images = packages.map(name => readFileSync(join(repositoryDir, 'yootun/plugins', name, 'assets/car-angles.png')))
+  assert.deepEqual(images[0], images[1])
+  for (const name of packages) {
+    const manifest = JSON.parse(readFileSync(join(repositoryDir, 'yootun/plugins', name, 'package.json'), 'utf8')) as { files?: string[] }
+    assert.equal(manifest.files?.includes('assets/*'), true, `${name} 的发布文件必须包含 assets/*`)
+  }
+})
+
 test('两个模板的提示词都含车牌约束，模板 1 不写死车辆特征', () => {
   const tools = preset?.config?.plugins?.find(entry => entry.id === 'yootun-im-weixin-video-tools')
   const versions = tools?.config?.versions as Array<{

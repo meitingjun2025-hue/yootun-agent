@@ -3,6 +3,7 @@
  * 运行：`pnpm --filter @yootun/dsh-im-weixin-video test`。
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -450,7 +451,7 @@ test('currentBotIdOf answers undefined for non-WeChat, unbound, and missing reco
   assert.equal(currentBotIdOf(undefined), undefined)
 })
 
-test('im_guide_image sends the example image of the session version, or nothing when unconfigured', async () => {
+test('im_guide_image sends the configured address of the session version, or the built-in image when none is configured', async () => {
   const { host } = await mediaHost({})
   const delivered: string[] = []
   const guideHost: MediaToolHost = {
@@ -463,23 +464,28 @@ test('im_guide_image sends the example image of the session version, or nothing 
   const image = 'https://example.test/guide-15s.png'
   const plain = validMultiVersionConfig()
   assert.deepEqual(plain.versions.some(version => version.exampleImageUrl !== undefined), false)
-  // 缺省不配置：不发送，文字指引照常。
-  assert.deepEqual(await runGuideImage(guideHost, plain, {}, exec), { ok: true, sent: false, configured: false })
-  assert.equal(delivered.length, 0)
-  // 默认版本配置了示例图：发到主聊天一次。
-  const configured = withExampleImage(plain, plain.defaultVersion, image)
-  assert.deepEqual(await runGuideImage(guideHost, configured, {}, exec), { ok: true, sent: true, configured: true })
+  // 缺省不配置：发送随插件分发的内置示例图，字节与包内文件一致。
+  assert.deepEqual(await runGuideImage(guideHost, plain, {}, exec), { ok: true, sent: true })
   assert.equal(delivered.length, 1)
-  assert.equal(delivered[0]?.includes(image), true)
-  // 切到未配置示例图的版本：不发送；再切回来照常发送。
+  const payload = /data:image\/png;base64,([A-Za-z0-9+/=]+)/u.exec(delivered[0] ?? '')?.[1]
+  assert.ok(payload !== undefined, '内置示例图必须以内嵌数据发出')
+  assert.deepEqual(Buffer.from(payload, 'base64'), readFileSync(new URL('../assets/car-angles.png', import.meta.url)))
+  // 默认版本配置了覆盖地址：发到主聊天一次。
+  const configured = withExampleImage(plain, plain.defaultVersion, image)
+  assert.deepEqual(await runGuideImage(guideHost, configured, {}, exec), { ok: true, sent: true })
+  assert.equal(delivered.length, 2)
+  assert.equal(delivered[1]?.includes(image), true)
+  // 切到未配置覆盖地址的版本：发内置示例图；再切回来用覆盖地址。
   const other = configured.versions.find(version => version.id !== configured.defaultVersion)
   assert.ok(other !== undefined)
   host.selections.set(exec.agent.session.id, other.id)
-  assert.deepEqual(await runGuideImage(guideHost, configured, {}, exec), { ok: true, sent: false, configured: false })
-  assert.equal(delivered.length, 1)
+  assert.deepEqual(await runGuideImage(guideHost, configured, {}, exec), { ok: true, sent: true })
+  assert.equal(delivered.length, 3)
+  assert.equal(delivered[2]?.includes('data:image/png;base64,'), true)
   host.selections.set(exec.agent.session.id, configured.defaultVersion)
-  assert.deepEqual(await runGuideImage(guideHost, configured, {}, exec), { ok: true, sent: true, configured: true })
-  assert.equal(delivered.length, 2)
+  assert.deepEqual(await runGuideImage(guideHost, configured, {}, exec), { ok: true, sent: true })
+  assert.equal(delivered.length, 4)
+  assert.equal(delivered[3]?.includes(image), true)
 })
 
 test('im_guide_image rejects input and a missing session, and never blocks on a refused send', async () => {
@@ -498,7 +504,7 @@ test('im_guide_image rejects input and a missing session, and never blocks on a 
     staging: { ...host.staging, logger: { warn: (message: string) => { warnings.push(message) } } },
   }
   const configured = withExampleImage(validConfig(), validConfig().defaultVersion, 'https://example.test/guide.png')
-  assert.deepEqual(await runGuideImage(failingHost, configured, {}, exec), { ok: true, sent: false, configured: true })
+  assert.deepEqual(await runGuideImage(failingHost, configured, {}, exec), { ok: true, sent: false })
   assert.equal(warnings.length, 1)
   assert.equal(warnings[0]?.includes('guide image was not delivered'), true)
   // 平台未确认同样算未送达：文字指引照常，不进入错误码。
@@ -506,7 +512,7 @@ test('im_guide_image rejects input and a missing session, and never blocks on a 
     ...failingHost,
     im: { ...host.im, send: async () => ({ status: 'failed', error: 'weixin rejected the image' }) },
   }
-  assert.deepEqual(await runGuideImage(refusedHost, configured, {}, exec), { ok: true, sent: false, configured: true })
+  assert.deepEqual(await runGuideImage(refusedHost, configured, {}, exec), { ok: true, sent: false })
   assert.equal(warnings.length, 2)
   assert.equal(warnings[1]?.includes('guide image was not delivered (failed)'), true)
 })

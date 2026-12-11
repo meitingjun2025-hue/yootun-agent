@@ -42,7 +42,7 @@ export interface WorkflowVersion {
   promptTemplate: string
   /** 创建任务时使用的默认参数。 */
   defaults: WorkflowDefaults
-  /** 示例图的 https 地址；配置后「发送指引」前向用户发送一次，缺省不发。 */
+  /** 覆盖示例图的 https 地址；不配置时「发送指引」前发送随插件分发的内置示例图。 */
   exampleImageUrl?: string
 }
 
@@ -151,7 +151,7 @@ const toolsSchema = z.object({
       hint: z.string().min(1).required(),
     })).min(1).required(),
     promptTemplate: z.string().min(1).required(),
-    exampleImageUrl: z.string().pattern(/^https:\/\/\S+$/u).description('示例图的 https 地址；配置后「发送指引」前发送一次，缺省不发。'),
+    exampleImageUrl: z.string().pattern(/^https:\/\/\S+$/u).description('覆盖示例图的 https 地址；不配置时「发送指引」前发送随插件分发的内置示例图。'),
     defaults: z.object({
       duration: z.union([-1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] as const).required(),
       resolution: z.union(['480p', '720p'] as const).required(),

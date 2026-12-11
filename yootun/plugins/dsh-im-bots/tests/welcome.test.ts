@@ -1,9 +1,10 @@
 /**
- * 欢迎语投递用例（node --test）：文本与示例图各发到绑定人的私聊、未配置示例图时只发
- * 文本、任一步被平台拒绝时另一步照常尝试且结果如实返回、投递不抛出。
+ * 欢迎语投递用例（node --test）：文本与示例图各发到绑定人的私聊、内置示例图以内嵌数据发出、
+ * 未配置示例图时只发文本、任一步被平台拒绝时另一步照常尝试且结果如实返回、投递不抛出。
  * 运行：`pnpm --filter @yootun/dsh-im-bots test`。
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import type { Fragment, Target } from '@deepseek-ai/cordis-plugin-im-core'
 import { deliverWelcome, type WelcomeSender } from '../src/welcome.ts'
@@ -44,6 +45,15 @@ test('the text then the image reach the direct chat of the binding user', async 
   assert.equal(JSON.stringify(sends[0]?.content).includes('您好，我是您的视频生成助手'), true)
   assert.deepEqual(sends[1]?.target, { chat: { id: 'user:owner-1', type: 'direct' } })
   assert.equal(JSON.stringify(sends[1]?.content).includes(IMAGE), true)
+})
+
+test('the built-in image is sent as embedded data matching the packaged file', async () => {
+  const { bot, sends } = standIn()
+  assert.deepEqual(await deliverWelcome(bot, 'user:owner-1', { text: '您好', imageUrl: 'builtin' }), { text: 'sent', image: 'sent' })
+  assert.equal(sends.length, 2)
+  const payload = /data:image\/png;base64,([A-Za-z0-9+/=]+)/u.exec(JSON.stringify(sends[1]?.content))?.[1]
+  assert.ok(payload !== undefined, '内置示例图必须以内嵌数据发出')
+  assert.deepEqual(Buffer.from(payload, 'base64'), readFileSync(new URL('../assets/car-angles.png', import.meta.url)))
 })
 
 test('without an image address only the text is sent', async () => {

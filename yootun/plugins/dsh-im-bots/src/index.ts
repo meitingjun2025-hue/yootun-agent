@@ -119,7 +119,7 @@ export interface WelcomeEntry {
   preset: string
   /** Text sent as the first message. */
   text: string
-  /** https address of the example image sent as the second message. */
+  /** The example image sent as the second message: an https address, or `builtin` for the image bundled with this plugin. */
   imageUrl?: string | undefined
 }
 
@@ -132,7 +132,7 @@ export const Config = z.object({
   welcome: z.array(z.object({
     preset: z.string().min(1).required().description('接收这条欢迎语的智能体模式（预设 id）。'),
     text: z.string().min(1).required().description('欢迎语文本，作为第一条消息发出。'),
-    imageUrl: z.string().pattern(/^https:\/\/\S+$/u).description('示例图的 https 地址，作为第二条消息发出；不配置只发文本。'),
+    imageUrl: z.string().pattern(/^(?:https:\/\/\S+|builtin)$/u).description('示例图的 https 地址，或 builtin 表示用随插件分发的内置示例图；作为第二条消息发出，不配置只发文本。'),
   })).default([]).description('绑定成功且机器人在线后发送一次的欢迎语，按预设 id 匹配；为空时不发。'),
 }).description('IM 机器人注册表设置；绑定值在注册表文件里，这里只承载组合默认值。')
 

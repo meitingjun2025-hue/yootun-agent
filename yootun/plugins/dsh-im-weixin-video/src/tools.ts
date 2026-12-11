@@ -3,6 +3,7 @@
  * `im_video_task_create` 包装内部 MCP 创建工具并自动附加当前微信机器人 ID。
  * @module
  */
+import { readFileSync } from 'node:fs'
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { Context } from '@deepseek-ai/cordis'
 import { h } from '@deepseek-ai/cordis-plugin-im-core'
@@ -317,6 +318,9 @@ const NOTICE_DEDUP_MS = 60_000
 /** 汇总正文的长度上限；空正文与超长正文都按入参不合法处理，不发送。 */
 const SUMMARY_TEXT_MAX_LENGTH = 4000
 
+/** 随插件分发的内置示例图（包内 `assets/car-angles.png`）的内嵌数据；版本未配置覆盖地址时发送。文件缺失说明安装包不完整，加载即失败。 */
+const BUILTIN_GUIDE_IMAGE_URL = `data:image/png;base64,${readFileSync(new URL('../assets/car-angles.png', import.meta.url)).toString('base64')}`
+
 /**
  * 向会话的主聊天发一条辅助消息，只有平台确认才算送达。
  * 发送层在平台拒绝时不抛错，而是返回非 `confirmed` 的状态；状态与异常都按未送达处理并记日志。
@@ -344,17 +348,7 @@ async function deliverAuxiliary(
   }
 }
 
-/** `im_guide_image` 的成功输出；未配置示例图或送达失败也走这里，不阻断文字指引。 */
-export interface GuideImageSuccess {
-  /** 成功标记。 */
-  ok: true
-  /** 是否已送达。 */
-  sent: boolean
-  /** 所选版本是否配置了示例图。 */
-  configured: boolean
-}
-
-/** 直发通知类工具（生成中提示、汇总确认）的成功输出；送达失败也走这里，不阻断主链路。 */
+/** 直发通知类工具（生成中提示、汇总确认、示例图）的成功输出；送达失败也走这里，不阻断主链路。 */
 export interface NoticeDeliverySuccess {
   /** 成功标记。 */
   ok: true
@@ -1002,37 +996,6 @@ const waitOutput = {
               ],
               required: true,
             },
-            message: { type: 'string', required: true },
-          },
-        },
-      },
-    },
-  ],
-} as const
-
-/** 示例图工具的输出 schema；`configured: false` 表示所选版本没有示例图。 */
-const guideImageOutput = {
-  oneOf: [
-    {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        ok: { type: 'boolean', const: true, required: true },
-        sent: { type: 'boolean', required: true },
-        configured: { type: 'boolean', required: true },
-      },
-    },
-    {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        ok: { type: 'boolean', const: false, required: true },
-        error: {
-          type: 'object',
-          additionalProperties: false,
-          required: true,
-          properties: {
-            code: { type: 'string', const: 'workflow_invalid' },
             message: { type: 'string', required: true },
           },
         },
@@ -1800,29 +1763,28 @@ export async function runSummarySend(
 }
 
 /**
- * 向当前会话发送所选模板的示例图；所选版本未配置示例图时不发送。
+ * 向当前会话发送所选模板的示例图：版本配置了地址就用它，否则用随插件分发的内置示例图。
  * 发送是辅助动作：平台未确认或发送异常都算未送达，只记日志并返回 `sent: false`，文字指引照常回复。
  * @param host - 工具宿主面。
  * @param config - 已校验的工具配置。
  * @param args - registry 校验后的入参；只接受空对象。
  * @param exec - 工具执行上下文。
- * @returns 是否送达以及所选版本是否配置了示例图。
+ * @returns 是否送达。
  */
 export async function runGuideImage(
   host: MediaToolHost,
   config: ToolsConfig,
   args: Record<string, unknown>,
   exec: MediaExecutionContext,
-): Promise<GuideImageSuccess | NoticeDeliveryToolError> {
+): Promise<NoticeDeliverySuccess | NoticeDeliveryToolError> {
   try {
     if (Object.keys(args).length > 0) throw new MediaWorkflowError('workflow_invalid', 'guide image received unexpected input')
     if (exec.agent === undefined) throw new MediaWorkflowError('workflow_invalid')
     const workflow = currentWorkflowOf(host, config, exec.agent.session.id)
-    const url = config.versions.find(version => version.id === workflow.version.id)?.exampleImageUrl
-    if (url === undefined) return { ok: true, sent: false, configured: false }
+    const url = config.versions.find(version => version.id === workflow.version.id)?.exampleImageUrl ?? BUILTIN_GUIDE_IMAGE_URL
     const chat = homeChatOf(host, exec, 'workflow_invalid')
     const sent = await deliverAuxiliary(host, [chat, h('message', h('img', { src: url }))], exec, 'guide image')
-    return { ok: true, sent, configured: true }
+    return { ok: true, sent }
   } catch (error: unknown) {
     return noticeDeliveryFailureOf()
   }
@@ -2000,9 +1962,9 @@ export function workflowTools(config: ToolsConfig, host?: MediaToolHost): ToolDe
     }),
     defineTool({
       name: 'im_guide_image',
-      description: 'Send the example image of the current template before the sending guide. Call once each time you reply with the sending guide; an unconfigured template sends nothing.',
+      description: 'Send the example image of the current template before the sending guide. Call once each time you reply with the sending guide; a refused send returns sent: false and the guide is still replied.',
       parameters: emptyParameters,
-      output: { schema: guideImageOutput, render },
+      output: { schema: noticeDeliveryOutput, render },
       isConcurrencySafe: () => true,
       execute: (args, exec) => runGuideImage(host, config, args, exec),
     }),

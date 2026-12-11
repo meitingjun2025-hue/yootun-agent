@@ -16,8 +16,8 @@
 | P4 | 触发词只认「确认生成」 | 用户消息带「确认」即视为确认；疑问或询问类、同时要求改参数、同时带取消词的消息除外 |
 | P5 | 「视频生成中…本机器人剩余 N 次」措辞生硬 | 改为「您的作品正在生成，预计 5–8 分钟，完成后会自动发送给您，期间请勿重复发送。」另起一行「您还可以生成 N 次。」；N 为 0 时写「本次是最后一次生成，额度已用完。」 |
 | P6 | 微信扫码绑定后机器人是标准模式，要手动改成视频预设 | 微信扫码绑定默认带视频预设，由 bundle 配置注入；重新绑定按新绑定覆盖；存量机器人不变，设置页仍可手动改 |
-| P7 | 用户必须先发一条消息机器人才回应 | 绑定成功且机器人连接就绪后主动发欢迎语；按重新绑定再发一次，服务重启不重发；文案见附录 C，定稿前先经需求方确认 |
-| P8 | 用户不知道每个角度要拍什么 | 每个模板可配一张示例图；欢迎语与「发送指引」时发送；素材由设计提供，缺省不发 |
+| P7 | 用户必须先发一条消息机器人才回应 | 绑定成功且机器人连接就绪后主动发欢迎语；按重新绑定再发一次，服务重启不重发；文案已定稿（附录 C），示例图用内置图 |
+| P8 | 用户不知道每个角度要拍什么 | 示例图随视频插件内置，两个模板共用；欢迎语与「发送指引」时发送；版本可配 https 地址覆盖 |
 | P9 | 需求方要求在欢迎语里提醒拍摄方向，表述要口语化 | 欢迎语写「这组照片要么都横着拍，要么都竖着拍，别混着来」 |
 
 ### 1.2 侦察事实（决定方案形态）
@@ -34,6 +34,7 @@
 | 绑定人标识 | 扫码成功答复带 `ownerUserId`，落盘为记录的 `ownerId`；适配器准入也读它 | `dsh-im-weixin-setup/src/protocol.ts`、`dsh-im-bots/src/registry.ts` |
 | 主动发送 | 适配器 `sendText` 的 `contextToken` 是可选字段；私聊目标为 `user:<用户 id>` | `yootun/packages/dsh-im-adapter-weixin/src/api.ts`、`decode.ts` |
 | 出站图片 | 适配器出站载荷已有 `image` 分支（`image_item`）与上传通道；视频插件目前只发过文件 | `dsh-im-adapter-weixin/src/send.ts`、`dsh-im-weixin-video/src/send-video.ts` |
+| 内嵌图片 | 发送层对 `data:` 与 `base64:` 源内联解码，不出网；文件缺失应在加载期暴露 | `vendor/im/core/src/resource.ts` |
 | 工具白名单 | `PRESET_TOOL_ALLOWLIST` 是视频 preset 的工具白名单，可见性测试按它精确计数 | `yootun/plugins/dsh-im-weixin-video/src/policy.ts`、`tests/tool-visibility.test.ts` |
 
 ### 1.3 做与不做
@@ -45,7 +46,7 @@
 - 生成中提示换文案，额度为 0 时单独措辞。
 - 微信扫码绑定默认带视频预设（`dsh-im-weixin-setup` 新增配置 `agentPreset`）。
 - 绑定成功后的欢迎语（`dsh-im-bots` 新增配置 `welcome`），文本加可选示例图。
-- 每个模板的示例图（视频插件新增配置 `versions[].exampleImageUrl` 与工具 `im_guide_image`）。
+- 内置示例图与工具 `im_guide_image`（视频插件包内带图，版本可用 `versions[].exampleImageUrl` 覆盖）。
 
 **不做**：
 
@@ -82,20 +83,20 @@
 
 **欢迎语（P7、P9）**：
 
-1. `dsh-im-bots` 配置 `welcome`，是条目数组，每条含 `preset`（预设 id）、`text` 与可选 `imageUrl`（https 地址）；记录的预设没有对应条目时不发。
+1. `dsh-im-bots` 配置 `welcome`，是条目数组，每条含 `preset`（预设 id）、`text` 与可选 `imageUrl`（https 地址，或 `builtin` 表示用随注册表插件分发的内置示例图）；记录的预设没有对应条目时不发。
 2. 运行时记录带「待发欢迎语」标记：`upsert` 落盘（新增或同主键就地更新）后置位；服务启动时从注册表加载的记录不置位。
 3. 机器人挂载并连接就绪后发送一次，发送尝试结束后清位，成功与否都不重试。
 4. 发送目标是记录 `ownerId` 的私聊；记录没有 `ownerId` 时不发并告警。
-5. 先发文本，再发图片（配置了图片地址才发）；任一步失败只告警，不影响绑定结果（绑定在发送前已落盘）。
+5. 先发文本，再发示例图（`imageUrl` 为 `builtin` 时发内置图）；任一步失败只告警，不影响另一步，也不影响绑定结果（绑定在发送前已落盘）。
 6. 预设取值：记录的组合覆写优先，否则取注册表配置的缺省预设。
 
 **示例图（P8）**：
 
-1. 视频插件配置 `versions[].exampleImageUrl`，可选，必须是 https 地址。
-2. 新增工具 `im_guide_image`：无入参，向当前会话发送所选版本的示例图；未配置时返回 `configured: false` 且不发送。
-3. 角色指令：回复「发送指引」前调用一次，切换模板后的「发送指引」同样调用；返回 `sent: false`（未送达的判定同汇总确认）时照常回复文字指引。
-4. 欢迎语的图片地址与模板 1 的示例图地址指向同一张图，由 bundle 契约测试断言两处一致。
-5. 素材到位前两处都不配置，行为同现状。
+1. 示例图是视频插件包内的 `assets/car-angles.png`，加载时读成内嵌数据交给发送层；文件缺失说明安装包不完整，插件加载失败。
+2. 工具 `im_guide_image`：无入参，向当前会话发送所选版本的示例图；版本配置了 `exampleImageUrl`（https 地址）时用它，否则用内置图。返回值只有 `ok` 与 `sent`。
+3. 角色指令：回复「发送指引」前调用一次，切换模板后的「发送指引」同样调用；返回 `sent: false` 时照常回复文字指引。
+4. 欢迎语的图片与示例图是同一张图：注册表插件包内放一份相同文件，欢迎语的 `imageUrl` 写 `builtin`；bundle 契约测试断言两份文件字节一致，并断言两个包的发布文件都包含它。
+5. 两个模板共用这一张图：图上五个角度（前、侧、后、内、场景）两个模板都用得上。图上的编号顺序与模板 2 的步骤顺序一致，与模板 1 不同；归类按图片内容进行，不依赖发送顺序。
 
 ## 2. 契约增量
 
@@ -106,17 +107,17 @@
 | 面 | 工具名 | 入参 | 出参 | 错误码 | 读/写 | 进普通会话 |
 |---|---|---|---|---|---|---|
 | 宿主（视频 preset 专用） | `im_summary_send` | `text`（必填，1–4000 字符） | `ok`、`sent` | `workflow_invalid` | 写：向当前会话的主聊天发一条文本 | 否 |
-| 宿主（视频 preset 专用） | `im_guide_image` | 无 | `ok`、`sent`、`configured` | `workflow_invalid` | 写：向当前会话的主聊天发一张示例图 | 否 |
+| 宿主（视频 preset 专用） | `im_guide_image` | 无 | `ok`、`sent` | `workflow_invalid` | 写：向当前会话的主聊天发一张示例图 | 否 |
 
-`sent: false` 覆盖送达失败（平台未确认或发送异常）与去重命中；`configured: false` 表示所选版本没有示例图。
+`sent: false` 覆盖送达失败（平台未确认或发送异常）与去重命中。
 
 ### 2.2 配置增量
 
 | 插件 | 字段 | 形态 | 缺省 |
 |---|---|---|---|
-| `@yootun/dsh-im-weixin-video` | `versions[].exampleImageUrl` | 可选，https 地址 | 不配置，不发图 |
+| `@yootun/dsh-im-weixin-video` | `versions[].exampleImageUrl` | 可选，https 地址 | 不配置时发送内置示例图 |
 | `@yootun/dsh-im-weixin-setup` | `agentPreset` | 可选，非空字符串 | 不配置，绑定不带模式覆写 |
-| `@yootun/dsh-im-bots` | `welcome` | 条目数组，每条 `{ preset, text, imageUrl? }` | 空数组，不发欢迎语 |
+| `@yootun/dsh-im-bots` | `welcome` | 条目数组，每条 `{ preset, text, imageUrl? }`；`imageUrl` 为 https 地址或 `builtin` | 空数组，不发欢迎语 |
 
 配置值集中在 `yootun/packages/dsh-bundle-yootun/cordis.patch.yml`。
 
@@ -132,6 +133,7 @@
 | 生成中提示或示例图发送失败 | 工具返回 `sent: false`，不记入去重；后续步骤与文字指引不受影响 |
 | 欢迎语发送失败 | 只告警；绑定已落盘，用户仍可正常发消息 |
 | 示例图发送失败 | 工具返回 `sent: false`，文字指引照常发出 |
+| 内置示例图文件缺失 | 视频插件与注册表插件加载失败，不静默降级为无图 |
 | 配置了不存在的预设 id | 欢迎语查不到条目不发；绑定默认模式由 bundle 契约测试守住一致性 |
 | 绑定后连接前服务重启 | 待发标记不落盘，本次欢迎语丢失，不影响绑定 |
 
@@ -141,13 +143,15 @@
 |---|---|---|---|---|
 | tools.dofe.ai | 全部 | 不改 | — | 无 MCP 工具、路由与契约变化 |
 | docker-helm.dofe.ai | 全部 | 不改 | — | 无部署增量 |
-| yootun-agent | `yootun/packages/dsh-bundle-yootun/cordis.patch.yml` | 模板 1、2 提示词；角色指令；三个插件的配置值 | 必改 | P1–P9 |
-| yootun-agent | `yootun/packages/dsh-bundle-yootun/tests/weixin-video-bundle.test.ts` | 提示词逐字比对的附录同步；新增三条契约断言 | 必改 | 提示词与配置一致性 |
-| yootun-agent | `yootun/plugins/dsh-im-weixin-video/src/{tools,policy,config}.ts` | 两个新工具、白名单、示例图配置、生成中文案 | 必改 | P3、P5、P8 |
-| yootun-agent | `yootun/plugins/dsh-im-weixin-video/tests/*` | 新工具与文案的用例（含平台未确认状态）；可见性计数；示例图地址校验 | 必改 | 行为变更同步 |
+| yootun-agent | `yootun/packages/dsh-bundle-yootun/cordis.patch.yml` | 模板 1、2 提示词；角色指令；三个插件的配置值；欢迎语文案 | 必改 | P1–P9 |
+| yootun-agent | `yootun/packages/dsh-bundle-yootun/tests/weixin-video-bundle.test.ts` | 提示词逐字比对的附录同步；欢迎语与内置示例图的契约断言 | 必改 | 提示词与配置一致性 |
+| yootun-agent | `yootun/plugins/dsh-im-weixin-video/src/{tools,policy,config}.ts` | 两个新工具、白名单、内置示例图与覆盖地址、生成中文案 | 必改 | P3、P5、P8 |
+| yootun-agent | `yootun/plugins/dsh-im-weixin-video/tests/*` | 新工具与文案的用例（含平台未确认状态）；可见性计数；内置示例图与覆盖地址的用例 | 必改 | 行为变更同步 |
+| yootun-agent | `yootun/plugins/dsh-im-weixin-video/{package.json,assets/car-angles.png}` | 内置示例图随包发布 | 必改 | P8 |
 | yootun-agent | `yootun/plugins/dsh-im-weixin-setup/src/index.ts` 与 `tests/*` | 配置 `agentPreset`，落盘回调带组合覆写 | 必改 | P6 |
-| yootun-agent | `yootun/plugins/dsh-im-bots/src/{catalog,index,welcome}.ts` 与 `tests/*` | 目录提供绑定人的私聊地址；配置 `welcome`，待发标记，连接就绪后发送 | 必改 | P7 |
-| yootun-agent | `yootun/packages/dsh-im-adapter-weixin` | 不改 | — | 出站文本与图片路径已存在；远程图片下载能否通过出站策略在 e2e 证实 |
+| yootun-agent | `yootun/plugins/dsh-im-bots/src/{catalog,index,welcome}.ts` 与 `tests/*` | 目录提供绑定人的私聊地址；配置 `welcome`，待发标记，连接就绪后发送文本与内置示例图 | 必改 | P7 |
+| yootun-agent | `yootun/plugins/dsh-im-bots/{package.json,assets/car-angles.png}` | 欢迎语的内置示例图随包发布，与视频插件包内的是同一个文件 | 必改 | P7、P8 |
+| yootun-agent | `yootun/packages/dsh-im-adapter-weixin` | 不改 | — | 出站文本与图片路径已存在；示例图以内嵌数据交给发送层，不需要出站下载 |
 | yootun-agent | `yootun/plugins/dsh-client-ui-im` | 不改 | — | 微信没有手动创建表单，设置页改模式的能力已有 |
 | yootun-agent | `yootun/docs/1208/features/weixin-video-workflow.md` | 附录 C 模板 1 提示词全文；决策表加修正记录 | 必改 | 契约测试逐字比对源 |
 | yootun-agent | `yootun/docs/1211/features/weixin-video-second-template.md` | 附录 C 模板 2 车牌句；修订说明 | 必改 | 契约测试逐字比对源 |
@@ -228,19 +232,13 @@
 
 ## 附录 C：欢迎语文案
 
-状态：草稿，待需求方确认后写入配置。
+状态：已定稿（2026-12-11 需求方确认），已写入 bundle 配置；预设 `yootun-weixin-video`，示例图用内置图，先发文本、再发示例图。
 
-**视频预设（示例图未配置时）**：
-
-> 您好，我是您的视频生成助手，把汽车照片发给我，就能生成一条广告视频。
-> 请按 5 个角度各拍一张：空场景、前 3/4、正侧、座舱、后 3/4。这组照片要么都横着拍，要么都竖着拍，别混着来。
-> 准备好后一次性发给我，我会先把整理结果发给您确认，您确认后才开始生成。
-
-**视频预设（示例图已配置时，第二条消息为示例图）**：
-
-> 您好，我是您的视频生成助手，把汽车照片发给我，就能生成一条广告视频。
-> 拍之前先看一眼下面的示例图，照着图上的 5 个角度各拍一张。这组照片要么都横着拍，要么都竖着拍，别混着来。
-> 准备好后一次性发给我，我会先把整理结果发给您确认，您确认后才开始生成。
+```text
+您好，我是您的视频生成助手，把汽车照片发给我，就能生成一条广告视频。
+拍之前先看一眼下面的示例图，照着图上的 5 个角度各拍一张。这组照片要么都横着拍，要么都竖着拍，别混着来。
+准备好后一次性发给我，我会先把整理结果发给您确认，您确认后才开始生成。
+```
 
 ## 附录 D：persona 全文（preset `yootun-weixin-video` 的 `prefix`）
 
@@ -283,7 +281,7 @@
 - 同一辆车的多个角度，车型、车漆颜色与徽标应保持一致；发现明显不是同一辆车时，在回复里提醒用户。
 
 ## 发送指引
-先调用一次 im_guide_image()，把当前模板的示例图发给用户；返回 sent:false 或 configured:false 时照常回复下面的指引，不解释。
+先调用一次 im_guide_image()，把当前模板的示例图发给用户；返回 sent:false 时照常回复下面的指引，不解释。
 请一次性发送 <steps 数量> 个角度的照片，顺序不限，可以多发：
 · 逐项写「图N <label>：<hint>」
 发完稍等几秒，我会把整理结果发给您确认。
@@ -363,6 +361,7 @@ im_summary_send 返回 sent:false 时，最终回复改为完整汇总正文加�
 | 节 | 改前 | 改后 |
 |---|---|---|
 | 发送指引 | 只回复文字 | 先调用 `im_guide_image()` 发当前模板的示例图，再回复文字指引 |
+| 发送指引 | 示例图未配置时不发送 | 示例图随视频插件内置，两个模板共用；返回值去掉 `configured`，版本配置的 https 地址只作覆盖 |
 | 汇总确认（角度齐全） | 回复一条含确认提示行的汇总 | 先调用 `im_summary_send({ text })` 发汇总正文；`sent: true` 时最终回复只写确认提示一行，`sent: false` 时回退为一条完整消息 |
 | 确认后执行 | 以「确认生成」为触发 | 以「消息含确认」为触发，列出不算确认的三类情况与优先级 |
 | 分支 | 只有任务提交后收到取消 | 增加任务提交后收到含「确认」的消息：不重复创建，按状态回复 |

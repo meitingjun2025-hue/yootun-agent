@@ -1,10 +1,17 @@
 /**
  * `@yootun/dsh-im-bots` 的欢迎语投递：绑定成功且机器人在线后，先发文本、再发可选的
- * 示例图。两步各自收敛失败并经返回值交出——欢迎语是辅助动作，不重试、不抛出，
+ * 示例图（https 地址，或随插件分发的内置示例图）。两步各自收敛失败并经返回值交出——欢迎语是辅助动作，不重试、不抛出，
  * 不影响绑定与后续使用。
  * @module
  */
+import { readFileSync } from 'node:fs'
 import { h, type Fragment, type Target } from '@deepseek-ai/cordis-plugin-im-core'
+
+/** `imageUrl` 的内置取值：使用随本插件分发的示例图。 */
+const BUILTIN_IMAGE = 'builtin'
+
+/** 随插件分发的内置示例图（包内 `assets/car-angles.png`）的内嵌数据。文件缺失说明安装包不完整，加载即失败。 */
+const BUILTIN_IMAGE_URL = `data:image/png;base64,${readFileSync(new URL('../assets/car-angles.png', import.meta.url)).toString('base64')}`
 
 /** The send face the welcome delivery needs: a platform bot's `send` without its options. */
 export type WelcomeSender = (target: Target, content: Fragment) => Promise<unknown>
@@ -13,7 +20,7 @@ export type WelcomeSender = (target: Target, content: Fragment) => Promise<unkno
 export interface WelcomeMessage {
   /** Text sent as the first message. */
   readonly text: string
-  /** https address of the image sent as the second message; absent sends the text only. */
+  /** The image sent as the second message: an https address, or `builtin` for the image bundled with this plugin; absent sends the text only. */
   readonly imageUrl?: string | undefined
 }
 
@@ -37,6 +44,7 @@ export async function deliverWelcome(bot: { readonly send: WelcomeSender }, chat
   const textSent = await bot.send(target, h('message', h.text(welcome.text))).then(() => true, () => false)
   const text = textSent ? 'sent' : 'failed'
   if (welcome.imageUrl === undefined) return { text, image: 'skipped' }
-  const imageSent = await bot.send(target, h('message', h('img', { src: welcome.imageUrl }))).then(() => true, () => false)
+  const image = welcome.imageUrl === BUILTIN_IMAGE ? BUILTIN_IMAGE_URL : welcome.imageUrl
+  const imageSent = await bot.send(target, h('message', h('img', { src: image }))).then(() => true, () => false)
   return { text, image: imageSent ? 'sent' : 'failed' }
 }

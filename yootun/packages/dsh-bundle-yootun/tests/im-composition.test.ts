@@ -837,6 +837,16 @@ test('the real yootun-text renderer publishes the model reply onto the fake weix
     // 状态路由投影的断言——本用例不断言路由，投影与收发互不为信号。
     await waitFor(() => bot.status === Status.ONLINE ? true : undefined, 15_000)
 
+    // 扫码落盘带的是视频预设：上线后先收到欢迎语，文本在前、内置示例图在后，
+    // 两条都是主动发送，不带入站的上下文令牌。
+    const welcome = await waitFor(() => platform.sends.length >= 2 ? platform.sends.slice(0, 2) : undefined, 15_000)
+    assert.equal(welcome[0]?.toUserId, WEIXIN_SCAN_OWNER)
+    assert.equal(welcome[0]?.contextToken, undefined)
+    assert.equal(JSON.stringify(welcome[0]?.itemList).includes('视频生成助手'), true)
+    assert.equal(welcome[1]?.toUserId, WEIXIN_SCAN_OWNER)
+    assert.equal(welcome[1]?.contextToken, undefined)
+    assert.equal((welcome[1]?.itemList as { type: number }[] | undefined)?.[0]?.type, 2)
+
     // 绑定人推一条私聊文本（经假平台的 getupdates 批次）：准入放行（ownerId 即
     // 绑定人）→ 路由建每聊天会话。
     platform.push({
@@ -855,7 +865,7 @@ test('the real yootun-text renderer publishes the model reply onto the fake weix
     // （`## ` 记号原样）、带回入站 context_token，与 M1 用例的最小渲染器同一
     // 发送路径。
     await waitFor(() => model.requests.length > 0, 15_000)
-    const send = await waitFor(() => platform.sends[0], 15_000)
+    const send = await waitFor(() => platform.sends[2], 15_000)
     assert.equal(send.toUserId, WEIXIN_SCAN_OWNER)
     const items = send.itemList as { type: number; text_item?: { text?: string } }[] | undefined
     assert.ok(Array.isArray(items) && items.length > 0)

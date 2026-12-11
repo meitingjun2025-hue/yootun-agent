@@ -25,9 +25,13 @@ test('config fills the deployable composition defaults and keeps defaultCwd unse
   assert.ok(!('defaultCwd' in parsed))
 })
 
-test('config accepts welcome entries and rejects an image address that is not https', () => {
-  const parsed = Bots.Config({ welcome: [{ preset: 'p-welcome', text: '您好', imageUrl: 'https://example.test/guide.png' }] })
-  assert.deepEqual(parsed.welcome, [{ preset: 'p-welcome', text: '您好', imageUrl: 'https://example.test/guide.png' }])
+test('config accepts welcome entries and rejects an image address that is neither https nor builtin', () => {
+  const entries = [
+    { preset: 'p-welcome', text: '您好', imageUrl: 'https://example.test/guide.png' },
+    { preset: 'p-builtin', text: '您好', imageUrl: 'builtin' },
+  ]
+  assert.deepEqual(Bots.Config({ welcome: entries }).welcome, entries)
   assert.throws(() => Bots.Config({ welcome: [{ preset: 'p-welcome', text: '您好', imageUrl: 'http://example.test/guide.png' }] }))
+  assert.throws(() => Bots.Config({ welcome: [{ preset: 'p-welcome', text: '您好', imageUrl: 'built-in' }] }))
   assert.throws(() => Bots.Config({ welcome: [{ preset: 'p-welcome', text: '' }] }))
 })
