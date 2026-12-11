@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { Status } from '@deepseek-ai/cordis-plugin-im-core'
 import { FakeAdapter, createTextMode } from '@deepseek-ai/cordis-plugin-im-core/testing'
-import { catalog, catalogPlatforms } from '../src/catalog.ts'
+import { catalog, catalogPlatforms, type CatalogEntry } from '../src/catalog.ts'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { registryPath, readState, secretRefOf } from '../src/registry.ts'
 import { IM_BOTS_DELETE_PATH, IM_BOTS_PATH, IM_STATUS_PATH } from '../src/routes.ts'
@@ -1022,5 +1022,135 @@ test('the registry service projects workspaceDir and the platform/secretRef list
     ])
   } finally {
     await harness.close()
+  }
+})
+
+/** The weixin catalog entry with its adapter replaced by the FakeAdapter; the caller restores it. */
+function fakeWeixin(): { original: CatalogEntry } {
+  const original = catalog.weixin
+  if (original === undefined) throw new Error('the weixin catalog entry is missing')
+  catalog.weixin = { ...original, impl: FakeAdapter, config: () => ({ modes: { text: createTextMode() } }) }
+  return { original }
+}
+
+/** Wait a few macrotasks so a pending welcome delivery settles before it is counted. */
+async function settle(): Promise<void> {
+  await new Promise(resolve => setTimeout(resolve, 60))
+}
+
+/** The FakeAdapter instances in mount order. */
+function fakeBots(harness: Awaited<ReturnType<typeof boot>>): FakeAdapter[] {
+  return harness.ctx.bots.filter((candidate): candidate is FakeAdapter => candidate instanceof FakeAdapter)
+}
+
+test('a binding delivers its preset welcome once it is online, a settings save does not, a rebinding does again', async () => {
+  const { original } = fakeWeixin()
+  try {
+    const harness = await boot({
+      config: { welcome: [{ preset: 'p-welcome', text: 'WELCOME-TEXT', imageUrl: 'https://example.test/guide.png' }] },
+    })
+    try {
+      const bound = await callRoute(harness, IM_BOTS_PATH, {
+        platform: 'weixin', botId: 'ilink_new', secret: 'tok-new', label: 'New', enabled: true,
+        ownerId: 'owner-new', composition: { agentPreset: 'p-welcome' },
+      })
+      assert.equal(bound.code, 200, bound.body)
+      const id = (JSON.parse(bound.body) as { bot: { id: string } }).bot.id
+      const first = await waitFor(() => fakeBots(harness)[0])
+      await waitFor(() => first.status === Status.ONLINE)
+      await waitFor(() => first.sentPayloads().some(payload => first.payloadText(payload).includes('WELCOME-TEXT')))
+      await settle()
+      // 文本在前、示例图在后；之后的状态刷新不重发。
+      assert.deepEqual(first.sentPayloads().map(payload => first.payloadText(payload).includes('WELCOME-TEXT')), [true, false])
+      assert.equal(JSON.stringify(first.sentPayloads()[1]).includes('guide.png'), true)
+
+      // 设置页保存（体不带 secret）重载挂载，但不是新绑定。
+      const saved = await callRoute(harness, IM_BOTS_PATH, { id, platform: 'weixin', botId: 'ilink_new', label: 'Renamed', enabled: true })
+      assert.equal(saved.code, 200, saved.body)
+      const second = await waitFor(() => fakeBots(harness).find(candidate => candidate !== first && candidate.status === Status.ONLINE))
+      await settle()
+      assert.equal(second.sentPayloads().length, 0, 'a settings save is not a binding')
+
+      // 重新绑定（带新 secret）再发一次。
+      const rebound = await callRoute(harness, IM_BOTS_PATH, {
+        platform: 'weixin', botId: 'ilink_new', secret: 'tok-renew', label: 'New', enabled: true,
+        ownerId: 'owner-new', composition: { agentPreset: 'p-welcome' },
+      })
+      assert.equal(rebound.code, 200, rebound.body)
+      const third = await waitFor(() => fakeBots(harness).find(candidate => candidate !== first && candidate !== second && candidate.status === Status.ONLINE))
+      await waitFor(() => third.sentPayloads().some(payload => third.payloadText(payload).includes('WELCOME-TEXT')))
+      assert.equal((await statusRow(harness, id)).state, 'online')
+    } finally {
+      await harness.close()
+    }
+  } finally {
+    catalog.weixin = original
+  }
+})
+
+test('a record loaded from the registry at boot never receives a welcome', async () => {
+  const { original } = fakeWeixin()
+  try {
+    const harness = await boot({
+      records: [{
+        id: 'bot-boot', platform: 'weixin', botId: 'ilink_boot', secretRef: secretRefOf('weixin', 'ilink_boot'),
+        label: 'Boot', ownerId: 'owner-boot', composition: { agentPreset: 'p-welcome' },
+      }],
+      secrets: { [String(secretRefOf('weixin', 'ilink_boot'))]: 'tok-boot' },
+      config: { welcome: [{ preset: 'p-welcome', text: 'WELCOME-TEXT' }] },
+    })
+    try {
+      const bootBot = await waitFor(() => fakeBots(harness)[0])
+      await waitFor(() => bootBot.status === Status.ONLINE)
+      await settle()
+      assert.equal(bootBot.sentPayloads().length, 0, 'a record loaded from the registry is not a fresh binding')
+    } finally {
+      await harness.close()
+    }
+  } finally {
+    catalog.weixin = original
+  }
+})
+
+test('a binding without an owner is skipped with a warning, and a preset without a welcome sends nothing', async () => {
+  const { original } = fakeWeixin()
+  // 假适配器的机器人 id 固定，同一时刻只能有一个微信记录在线，所以两段各自启动一个实例。
+  const welcome = { welcome: [{ preset: 'p-welcome', text: 'WELCOME-TEXT' }] }
+  try {
+    const noOwnerHarness = await boot({ config: welcome })
+    try {
+      const noOwner = await callRoute(noOwnerHarness, IM_BOTS_PATH, {
+        platform: 'weixin', botId: 'ilink_no_owner', secret: 'tok-1', label: 'NoOwner', enabled: true,
+        composition: { agentPreset: 'p-welcome' },
+      })
+      assert.equal(noOwner.code, 200, noOwner.body)
+      const noOwnerBot = await waitFor(() => fakeBots(noOwnerHarness)[0])
+      await waitFor(() => noOwnerBot.status === Status.ONLINE)
+      await settle()
+      assert.equal(noOwnerBot.sentPayloads().length, 0)
+      assert.equal(
+        noOwnerHarness.warns.some(args => String(args[0]).includes('the welcome of bot') && String(args[0]).includes('was skipped')),
+        true,
+      )
+    } finally {
+      await noOwnerHarness.close()
+    }
+    const otherHarness = await boot({ config: welcome })
+    try {
+      const other = await callRoute(otherHarness, IM_BOTS_PATH, {
+        platform: 'weixin', botId: 'ilink_other', secret: 'tok-2', label: 'Other', enabled: true,
+        ownerId: 'owner-other', composition: { agentPreset: 'standard' },
+      })
+      assert.equal(other.code, 200, other.body)
+      const otherBot = await waitFor(() => fakeBots(otherHarness)[0])
+      await waitFor(() => otherBot.status === Status.ONLINE)
+      await settle()
+      assert.equal(otherBot.sentPayloads().length, 0)
+      assert.equal(otherHarness.warns.some(args => String(args[0]).includes('the welcome of bot')), false)
+    } finally {
+      await otherHarness.close()
+    }
+  } finally {
+    catalog.weixin = original
   }
 })

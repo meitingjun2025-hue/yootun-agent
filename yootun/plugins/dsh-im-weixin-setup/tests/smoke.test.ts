@@ -20,4 +20,11 @@ test('config fills the setup timing defaults', () => {
   assert.equal(parsed.pollTimeoutMs, 35_000)
   assert.equal(parsed.maxPollFailures, 5)
   assert.deepEqual(parsed.pollRetryDelaysMs, [1_000, 2_000, 4_000, 8_000, 16_000])
+  assert.equal(parsed.agentPreset, undefined)
+})
+
+test('config accepts a non-blank agent preset and rejects a blank one', () => {
+  assert.equal(WeixinSetup.Config({ agentPreset: 'yootun-weixin-video' }).agentPreset, 'yootun-weixin-video')
+  assert.throws(() => WeixinSetup.Config({ agentPreset: '   ' }))
+  assert.throws(() => WeixinSetup.Config({ agentPreset: '' }))
 })

@@ -45,6 +45,8 @@ export interface Config {
   pollRetryDelaysMs: number[]
   /** Copy language of the snapshot's fixed error messages (design spec §10; default `zh`). */
   locale: 'zh' | 'en'
+  /** Agent preset the new binding carries as its composition override; absent leaves the record without one. */
+  agentPreset?: string
 }
 
 export const Config = z.object({
@@ -53,6 +55,7 @@ export const Config = z.object({
   pollTimeoutMs: z.natural().min(1).role('ms').default(35_000).description('状态长轮询超时。'),
   maxPollFailures: z.natural().min(1).default(5).description('轮询阶段连续传输失败多少次后判失败。'),
   pollRetryDelaysMs: z.array(z.natural().min(1)).default([1_000, 2_000, 4_000, 8_000, 16_000]).description('轮询失败后的等待；超出按下标取最后一项。'),
+  agentPreset: z.string().min(1).pattern(/\S/u).description('扫码绑定写入的智能体模式（预设 id）；不配置则记录不带模式覆写，托管会话沿用注册表缺省。'),
   locale: z.union(['zh', 'en'] as const).default('zh').description('快照固定错误文案的语言（设置页按错误码本地化，此处文案是读不到词典时的兜底）。'),
 }).description('微信扫码接入设置；凭据不进配置——扫码成功经 yootunImBots 写入注册表与 credentials。')
 
@@ -121,6 +124,7 @@ export function apply(ctx: Context, config: Config): void {
       enabled: true,
       endpoint: credentials.baseUrl,
       ownerId: credentials.ownerUserId,
+      ...(config.agentPreset === undefined ? {} : { composition: { agentPreset: config.agentPreset } }),
     })
   }
   const machine = new WeixinSetupMachine({

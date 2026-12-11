@@ -68,16 +68,7 @@ export type RouteHandler = (req: ImRouteRequest, res: ImRouteResponse) => Promis
  * The registry plugin config a boot may override, in the `Bots.Config` schema's
  * input shape (each field optional, schema defaults fill the rest).
  */
-interface ConfigInput {
-  /** Overrides the `defaultAgentPreset` default. */
-  defaultAgentPreset?: string
-  /** Overrides the `defaultProvider` default. */
-  defaultProvider?: string
-  /** Overrides the `defaultModel` default. */
-  defaultModel?: string
-  /** Overrides the `defaultCwd` default. */
-  defaultCwd?: string
-}
+type ConfigInput = Parameters<typeof Bots.Config>[0]
 
 /** Harness options. */
 export interface BootOptions {

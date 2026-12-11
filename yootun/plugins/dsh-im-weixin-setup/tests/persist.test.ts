@@ -29,7 +29,7 @@ interface RecordedUpsert {
   secret?: string
   label: string
   enabled: boolean
-  composition?: { cwd?: string }
+  composition?: { agentPreset?: string }
   endpoint?: string
   ownerId?: string
 }
@@ -128,6 +128,7 @@ async function boot(options: {
   confirmedBaseUrl?: string
   waits?: number
   workspaceDir?: string
+  config?: Record<string, unknown>
 } = {}): Promise<PersistHarness> {
   const workspace = options.workspaceDir ?? await mkdtemp(join(tmpdir(), 'yootun-weixin-persist-'))
   const ctx = new Context()
@@ -164,7 +165,7 @@ async function boot(options: {
       return () => { routes.delete(route.path) }
     },
   })
-  WeixinSetup.apply(ctx, WeixinSetup.Config({}))
+  WeixinSetup.apply(ctx, WeixinSetup.Config(options.config ?? {}))
   return {
     registry,
     credentials,
@@ -351,6 +352,22 @@ test('a second scan of the same principal updates in place without a cwd overrid
     assert.equal(harness.registry.upserts[1]?.composition, undefined)
     assert.equal(harness.registry.upserts[1]?.label, '客户乙', 'the fresh label rides the second scan')
     assert.equal(harness.registry.upserts[1]?.principal.value, 'ilink_bot_wx_1')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a configured agent preset rides every binding as the composition override', async () => {
+  const harness = await boot({ config: { agentPreset: 'yootun-weixin-video' } })
+  try {
+    const first = await runScan(harness)
+    assert.equal(first.state, 'succeeded')
+    assert.deepEqual(harness.registry.upserts[0]?.composition, { agentPreset: 'yootun-weixin-video' })
+    // 同主键重新绑定按新绑定处理：模式覆写随之重写。
+    const second = await runScan(harness, '客户乙')
+    assert.equal(second.state, 'succeeded')
+    assert.equal(harness.registry.upserts.length, 2)
+    assert.deepEqual(harness.registry.upserts[1]?.composition, { agentPreset: 'yootun-weixin-video' })
   } finally {
     await harness.close()
   }
