@@ -64,7 +64,7 @@
 3. 返回 `sent: false` 时回退为一条消息：最终回复输出完整汇总加确认提示行。
 4. 角度不齐时不调用本工具，缺口清单仍是一条消息。
 5. 用户确认时要求修改参数：重新调用本工具发送更新后的汇总，最终回复仍是确认提示。
-6. 工具是辅助动作：发送失败只返回 `sent: false` 并记日志，不进入错误码，避免模型把它当成工作流失败。
+6. 工具是辅助动作：发送层在平台拒绝时不抛错而返回非 `confirmed` 的状态（`failed`、`uncertain`、`partial`），这些状态与发送异常都算未送达，只返回 `sent: false` 并记日志，不进入错误码，避免模型把它当成工作流失败。
 7. 同一会话的去重窗口内相同正文不重复发送，防止模型重复调用刷屏。
 8. `text` 为空或超过长度上限按 `workflow_invalid` 返回，不发送。
 
@@ -82,7 +82,7 @@
 
 **欢迎语（P7、P9）**：
 
-1. `dsh-im-bots` 配置 `welcome.byPreset`，键为预设 id，值为文本与可选图片地址；没有对应预设的条目时不发。
+1. `dsh-im-bots` 配置 `welcome`，是条目数组，每条含 `preset`（预设 id）、`text` 与可选 `imageUrl`（https 地址）；记录的预设没有对应条目时不发。
 2. 运行时记录带「待发欢迎语」标记：`upsert` 落盘（新增或同主键就地更新）后置位；服务启动时从注册表加载的记录不置位。
 3. 机器人挂载并连接就绪后发送一次，发送尝试结束后清位，成功与否都不重试。
 4. 发送目标是记录 `ownerId` 的私聊；记录没有 `ownerId` 时不发并告警。
@@ -93,7 +93,7 @@
 
 1. 视频插件配置 `versions[].exampleImageUrl`，可选，必须是 https 地址。
 2. 新增工具 `im_guide_image`：无入参，向当前会话发送所选版本的示例图；未配置时返回 `configured: false` 且不发送。
-3. 角色指令：回复「发送指引」前调用一次，切换模板后的「发送指引」同样调用；返回 `sent: false` 时照常回复文字指引。
+3. 角色指令：回复「发送指引」前调用一次，切换模板后的「发送指引」同样调用；返回 `sent: false`（未送达的判定同汇总确认）时照常回复文字指引。
 4. 欢迎语的图片地址与模板 1 的示例图地址指向同一张图，由 bundle 契约测试断言两处一致。
 5. 素材到位前两处都不配置，行为同现状。
 
@@ -108,7 +108,7 @@
 | 宿主（视频 preset 专用） | `im_summary_send` | `text`（必填，1–4000 字符） | `ok`、`sent` | `workflow_invalid` | 写：向当前会话的主聊天发一条文本 | 否 |
 | 宿主（视频 preset 专用） | `im_guide_image` | 无 | `ok`、`sent`、`configured` | `workflow_invalid` | 写：向当前会话的主聊天发一张示例图 | 否 |
 
-`sent: false` 覆盖送达失败与去重命中；`configured: false` 表示所选版本没有示例图。
+`sent: false` 覆盖送达失败（平台未确认或发送异常）与去重命中；`configured: false` 表示所选版本没有示例图。
 
 ### 2.2 配置增量
 
@@ -116,7 +116,7 @@
 |---|---|---|---|
 | `@yootun/dsh-im-weixin-video` | `versions[].exampleImageUrl` | 可选，https 地址 | 不配置，不发图 |
 | `@yootun/dsh-im-weixin-setup` | `agentPreset` | 可选，非空字符串 | 不配置，绑定不带模式覆写 |
-| `@yootun/dsh-im-bots` | `welcome.byPreset` | 预设 id → `{ text, imageUrl? }` | 空对象，不发欢迎语 |
+| `@yootun/dsh-im-bots` | `welcome` | 条目数组，每条 `{ preset, text, imageUrl? }` | 空数组，不发欢迎语 |
 
 配置值集中在 `yootun/packages/dsh-bundle-yootun/cordis.patch.yml`。
 
@@ -128,7 +128,8 @@
 
 | 情形 | 行为 |
 ---|---|
-| 汇总发送失败 | 模型回退为一条完整消息，用户不丢失任何信息 |
+| 汇总发送失败 | 工具按发送层返回的状态判定，平台未确认即算失败；模型回退为一条完整消息，用户不丢失任何信息 |
+| 生成中提示或示例图发送失败 | 工具返回 `sent: false`，不记入去重；后续步骤与文字指引不受影响 |
 | 欢迎语发送失败 | 只告警；绑定已落盘，用户仍可正常发消息 |
 | 示例图发送失败 | 工具返回 `sent: false`，文字指引照常发出 |
 | 配置了不存在的预设 id | 欢迎语查不到条目不发；绑定默认模式由 bundle 契约测试守住一致性 |
@@ -143,9 +144,9 @@
 | yootun-agent | `yootun/packages/dsh-bundle-yootun/cordis.patch.yml` | 模板 1、2 提示词；角色指令；三个插件的配置值 | 必改 | P1–P9 |
 | yootun-agent | `yootun/packages/dsh-bundle-yootun/tests/weixin-video-bundle.test.ts` | 提示词逐字比对的附录同步；新增三条契约断言 | 必改 | 提示词与配置一致性 |
 | yootun-agent | `yootun/plugins/dsh-im-weixin-video/src/{tools,policy,config}.ts` | 两个新工具、白名单、示例图配置、生成中文案 | 必改 | P3、P5、P8 |
-| yootun-agent | `yootun/plugins/dsh-im-weixin-video/tests/*` | 新工具与文案的用例；可见性计数 | 必改 | 行为变更同步 |
+| yootun-agent | `yootun/plugins/dsh-im-weixin-video/tests/*` | 新工具与文案的用例（含平台未确认状态）；可见性计数；示例图地址校验 | 必改 | 行为变更同步 |
 | yootun-agent | `yootun/plugins/dsh-im-weixin-setup/src/index.ts` 与 `tests/*` | 配置 `agentPreset`，落盘回调带组合覆写 | 必改 | P6 |
-| yootun-agent | `yootun/plugins/dsh-im-bots/src/{index,registry}.ts` 与 `tests/*` | 配置 `welcome`，待发标记，连接就绪后发送 | 必改 | P7 |
+| yootun-agent | `yootun/plugins/dsh-im-bots/src/{catalog,index,welcome}.ts` 与 `tests/*` | 目录提供绑定人的私聊地址；配置 `welcome`，待发标记，连接就绪后发送 | 必改 | P7 |
 | yootun-agent | `yootun/packages/dsh-im-adapter-weixin` | 不改 | — | 出站文本与图片路径已存在；远程图片下载能否通过出站策略在 e2e 证实 |
 | yootun-agent | `yootun/plugins/dsh-client-ui-im` | 不改 | — | 微信没有手动创建表单，设置页改模式的能力已有 |
 | yootun-agent | `yootun/docs/1208/features/weixin-video-workflow.md` | 附录 C 模板 1 提示词全文；决策表加修正记录 | 必改 | 契约测试逐字比对源 |
@@ -289,7 +290,7 @@
 当前模板：<version.name>。如需换用其他模板，回复「换模板」。
 
 ## 汇总确认（missing 为空）
-分两条消息发出。先调用 im_summary_send({ text })，text 是汇总正文，依次写：
+汇总只在两种时机发送：角度刚收齐的那一轮，以及用户确认时要求修改参数之后。发送分两条消息：先调用 im_summary_send({ text })，text 是汇总正文，依次写：
 · 每个角度一行：「图N <label>：您发的第 k 张」
 · 参数：<defaults 逐项>（<resolution> · <duration> 秒 · <ratio> · 生成音频：<generateAudio 为 true 写「是」，否则写「否」> · 水印：<watermark 为 true 写「有」，否则写「无」>）
 · 提示词：<version.name>（固化，不可修改）
@@ -311,7 +312,7 @@ im_summary_send 返回 sent:false 时，最终回复改为完整汇总正文加�
 缺角度时不发送汇总确认。
 
 ## 确认后执行（同一个轮次内完成；除 im_guide_image、im_summary_send 与 im_generating_notice 外不输出中间文本）
-用户消息含「确认」即视为确认，「确认」「确认生成」「我确认」「确认了」都算。下列消息不算确认：疑问或询问类（如「请确认一下图片收到了吗」「是不是确认了」）；同时要求修改参数或换图（按「分支」里的修改参数处理）；同时含「取消」「不生成」「算了」（按取消处理）。三类意图同时出现时按 取消 > 修改参数或换图 > 确认 的顺序判定。
+用户消息含「确认」即视为确认，「确认」「确认生成」「我确认」「确认了」都算。下列消息不算确认：疑问或询问类（如「请确认一下图片收到了吗」「是不是确认了」）；同时要求修改参数或换图（按「分支」里的修改参数处理）；同时含「取消」「不生成」「算了」（按取消处理）。三类意图同时出现时按 取消 > 修改参数或换图 > 确认 的顺序判定。不算确认的消息不执行「确认后执行」的任何步骤，也不要重发汇总。
 1. 先调用 im_media_stage_batch({ items: [], unassigned: [] }) 查询当前状态。返回的 missing 非空时改为回复缺口清单，不执行后续步骤。
 2. stagedIds：按 steps 顺序取返回的 staged 里各角度的 stagedId。
 3. im_media_upload({ stagedIds }) → TOS URL
@@ -327,13 +328,13 @@ im_summary_send 返回 sent:false 时，最终回复改为完整汇总正文加�
 
 ## 分支
 - 用户说「换模板」「用另一个模板」或回复模板序号与名称：调用 im_workflow_select({ version: 对应 id })，随后按它返回的 steps 与 defaults 回复「发送指引」；切换会清空已整理的图片与未判定轮次，在回复里说明这一点。
-- 尚未调用 im_video_task_create 时收到「取消」「不生成」「算了」：调用 im_media_reset()，回复「已取消，已整理的图片已清空。需要时请重新发送。」
+- 尚未调用 im_video_task_create 时收到「取消」「不生成」「算了」：不重发汇总，调用 im_media_reset()，回复「已取消，已整理的图片已清空。需要时请重新发送。」
 - 任务提交后收到「取消」「不生成」「算了」：不调用 im_media_reset、不调用任何工具、不重复创建任务，按当前状态回复：
   - 生成中：「任务已提交，无法取消。视频生成后会自动发送文件，请稍候。」
   - 已成功：「视频已生成并发送，任务已完成，无需取消。」
   - 已失败：「任务已结束（生成失败），无法取消；如需重试请回复「重新生成」。」
   - 已超时：「任务已提交，无法取消，可能仍在生成并产生费用；如需重试请回复「重新生成」。」
-- 任务提交后收到含「确认」的消息：不重复创建任务，不调用 im_video_task_create，按当前状态回复：
+- 任务提交后收到含「确认」的消息：不重复创建任务，不调用 im_video_task_create，不重发汇总，按当前状态回复：
   - 生成中：「任务已在生成中，请稍候，完成后会自动发送文件。」
   - 已成功：「视频已生成并发送，任务已完成。」
   - 已失败：「任务已结束（生成失败）；如需重试请回复「重新生成」。」
@@ -341,7 +342,7 @@ im_summary_send 返回 sent:false 时，最终回复改为完整汇总正文加�
 - 用户换图或指定（「这张换图2」「用第 3 张」「第 6 张当图5」）：把对应的 { id, angle } 写进 items 与 override，调用 im_media_stage_batch；原角度被腾空时它出现在 missing 里，一并提示补发。
 - 会话里有带 [图片 #id] 标签但尚未归类的图片，且没有对应的判定信号：先调用 im_media_stage_batch({ items: [], unassigned: [] }) 查询，再把这些图片归类，按返回结果回复。
 - 判定信号列出的图片不在当前上下文中：回复「图片已清空，请重新发送」。
-- 用户在确认的同时要求修改参数：不执行生成；更新汇总正文并重新调用 im_summary_send，最终回复仍只写确认提示那一行。
+- 用户在确认的同时要求修改参数：不执行生成；把汇总正文里的对应参数改成用户要的值，只调用一次 im_summary_send 发出更新后的正文，不要先重发修改前的汇总；最终回复仍只写确认提示那一行。
 - 任务失败或超时后收到「重新生成」：直接重新执行「确认后执行」第 1–11 步（idempotencyKey 换新的），不要求用户重发图片；若 im_media_upload 返回 staged_not_found / staged_expired，回复「图片已过期，请重新发送」并调用 im_media_reset()。
 - im_media_upload 失败：staged_not_found / staged_expired 回复「图片已过期，请重新发送」并调用 im_media_reset()。upload_failed 是上传链路故障而非图片问题：图片仍在、不重置、不要求重发、不创建任务，回复「图片上传失败，图片已保留，请稍后回复「确认」重试」。uploader_not_configured 回复「上传服务未配置，请联系管理员」。
 
@@ -365,7 +366,8 @@ im_summary_send 返回 sent:false 时，最终回复改为完整汇总正文加�
 | 汇总确认（角度齐全） | 回复一条含确认提示行的汇总 | 先调用 `im_summary_send({ text })` 发汇总正文；`sent: true` 时最终回复只写确认提示一行，`sent: false` 时回退为一条完整消息 |
 | 确认后执行 | 以「确认生成」为触发 | 以「消息含确认」为触发，列出不算确认的三类情况与优先级 |
 | 分支 | 只有任务提交后收到取消 | 增加任务提交后收到含「确认」的消息：不重复创建，按状态回复 |
-| 分支 | 确认时修改参数只更新汇总 | 修改参数后重新调用 `im_summary_send`，最终回复仍只写确认提示 |
+| 分支 | 确认时修改参数只更新汇总 | 只调用一次 `im_summary_send` 发出改好参数的正文，不先重发修改前的汇总；最终回复仍只写确认提示 |
+| 分支 | 取消与提交后重复确认 | 明确这两种情况不重发汇总；不算确认的消息不触发确认后的任何步骤 |
 | 分支 | 上传失败重试提示写「确认生成」 | 改为「确认」 |
 | 确认后执行第 7 步 | 向用户发「视频生成中」提示 | 向用户发生成中提示 |
 | 禁止事项 | 轮次中间不要输出过程文本 | 保留，并写明经 `im_guide_image`、`im_summary_send` 与 `im_generating_notice` 发出的消息不在此列 |
