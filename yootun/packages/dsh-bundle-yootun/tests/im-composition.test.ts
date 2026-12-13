@@ -407,7 +407,6 @@ async function bootWeixin(): Promise<Composition & { weixinPlatform: FakeWeixinP
       secret: 'wx-secret-1',
       ownerId: WEIXIN_OWNER_ID,
     },
-    sourceId: 'yootun-all',
   })
   return Object.assign(composition, { weixinPlatform: platform })
 }
@@ -493,8 +492,9 @@ test('the registry bots row mounts its bot dynamically and the provider rules ro
     await waitFor(() => bot.status === Status.ONLINE ? true : undefined)
     assert.equal(bot.selfId, 'aibot_demo')
 
-    // 推送一条群聊 @ 回调：规则提供者的规则按 bot 匹配、来源通配，准入来源
-    // 改名（`feishu`，复刻真机旧 profile 形态）不再影响路由。
+    // 推送一条群聊 @ 回调：规则提供者的规则按 bot 匹配、来源通配（`sources: ['*']`），
+    // 不绑定准入来源 id。0.3.0 起通配来源固定由 yootun-im-bots 注册为 `yootun-all`
+    // （上游移除了 im 行的 sources 配置），运维 patch 不再能改写来源 id。
     platform.push({
       cmd: 'aibot_msg_callback',
       headers: { req_id: 'evt-bots-1' },
@@ -516,40 +516,6 @@ test('the registry bots row mounts its bot dynamically and the provider rules ro
     // 渲染器经被动流式回复到假平台（finish=true 终态），等它落定再收尾。
     await waitFor(() => wecomStreamFrames(platform).some(frame => frame.stream.finish === true), 15_000)
     assert.ok(wecomStreamFrames(platform).every(frame => frame.reqId === 'evt-bots-1'))
-  } finally {
-    await composition.close()
-  }
-})
-
-test('the registry bots row routes the same way under the product patch source id', { timeout: 30_000 }, async () => {
-  // 产品 patch 的原名 `yootun-all`：与上面改名的 `feishu` 用例共同钉住「两种来源
-  // id 都路由」——注册表规则按 bot 匹配，来源 id 不参与。
-  const platform = new FakeWecomPlatform()
-  const composition = await bootComposition(undefined, {
-    botId: 'aibot_demo',
-    platform,
-    credential: 'YOOTUN_IM_SECRET_WECOM_000000000000',
-    secret: 'wecom-secret-1',
-    sourceId: 'yootun-all',
-  })
-  const { ctx, model } = composition
-  try {
-    const bot = await waitFor(() => ctx.bots.find(candidate => candidate.id === 'wecom:aibot_demo'), 15_000)
-    await waitFor(() => bot.status === Status.ONLINE ? true : undefined)
-    platform.push({
-      cmd: 'aibot_msg_callback',
-      headers: { req_id: 'evt-bots-all' },
-      body: {
-        msgid: 'msg_bots_all', aibotid: 'aibot_demo', chattype: 'group', chatid: 'wrChatAll',
-        from: { userid: 'u1' }, msgtype: 'text', text: { content: '@RegistryBot 在吗' },
-      },
-    })
-    const record = await waitFor(() => ctx.im.sessions.get('conversation:wecom:aibot_demo|group:wrChatAll'), 15_000)
-    assert.equal(record.owner, 'yootun-im-router')
-    assert.equal(record.meta?.ruleId, 'bot:aibot_demo')
-    const header = /<im-chat key="wecom:aibot_demo\|group:wrChatAll" source="yootun-all" type="group" user="u1" \/>/u
-    await waitFor(() => model.requests.some((_, index) => header.test(model.promptText(index))), 15_000)
-    await waitFor(() => wecomStreamFrames(platform).some(frame => frame.stream.finish === true), 15_000)
   } finally {
     await composition.close()
   }

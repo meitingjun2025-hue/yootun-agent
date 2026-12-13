@@ -137,6 +137,19 @@ test('桌面 profile bundles 与打包闭包都接入 yootun bundle', () => {
   assert.match(packageSet, /YOOTUN_BUNDLE_PACKAGE = '@yootun\/dsh-bundle-yootun'/u)
 })
 
+test('yootun bundle patch 的裸插件名都在 resolver manifest 声明', () => {
+  // 官方约定（AGENTS.md）：Raw/Web cordis.yml 的 bare 插件必须出现在其 resolver
+  // manifest 的 dependencies；verify-cordis-config 只扫 packages/*/*，不覆盖本分区，
+  // 这里补一道等价自检。
+  const bundleDir = join(repositoryRoot, 'yootun', 'packages', 'dsh-bundle-yootun')
+  const manifest = JSON.parse(readFileSync(join(bundleDir, 'package.json'), 'utf8'))
+  const declared = new Set([...Object.keys(manifest.dependencies ?? {}), ...Object.keys(manifest.peerDependencies ?? {})])
+  const patch = readFileSync(join(bundleDir, 'cordis.patch.yml'), 'utf8')
+  const bare = [...patch.matchAll(/name: '?(@[^\s']+)'?/gu)].map(match => match[1])
+  const missing = [...new Set(bare)].filter(name => !declared.has(name))
+  assert.deepEqual(missing, [], `bundle patch 引用了未声明的裸插件：${missing.join(', ')}`)
+})
+
 test('官方打包脚本按「品牌环境 ?? 官方缺省」收口', () => {
   const builderConfig = readFileSync(join(repositoryRoot, 'apps', 'desktop', 'scripts', 'electron-builder-config.mjs'), 'utf8')
   assert.match(builderConfig, /env\.YOOTUN_BRAND_PRODUCT_NAME \?\? 'DeepSeek Harness'/u)

@@ -25462,6 +25462,15 @@ importers:
 
   yootun/packages/dsh-bundle-yootun:
     dependencies:
+      '@deepseek-ai/cordis-plugin-im-adapter-lark':
+        specifier: workspace:~
+        version: link:../../../vendor/im/adapter-lark
+      '@deepseek-ai/dsh-agent-preset':
+        specifier: workspace:*
+        version: link:../../../packages/preset/agent-preset
+      '@deepseek-ai/dsh-persona':
+        specifier: workspace:*
+        version: link:../../../packages/preset/persona
       '@yootun/cordis-plugin-im-adapter-wecom':
         specifier: workspace:*
         version: link:../dsh-im-adapter-wecom

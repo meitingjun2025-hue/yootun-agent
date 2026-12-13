@@ -344,11 +344,6 @@ export interface BotsBoot {
   /** The credential reference the seeded record carries (the stand-in store keys by it). */
   credential?: string
   secret?: string
-  /**
-   * The admission source id the `im` row carries (default `feishu` — the renamed-source shape the
-   * affected real-machine profiles had; registry rules match by bot id, so either id routes).
-   */
-  sourceId?: string
   /** Seed one weixin bot binding instead (mutually exclusive with the wecom fields). */
   weixin?: WeixinBotsBoot
 }
@@ -782,14 +777,10 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
       }
       if (row.id === 'im') {
         if (bots) {
-          // bots boot 走产品语义：通配 bot 的准入来源 + 空静态规则，准入与
-          // composition 全部来自注册表派生的规则提供者。来源 id 缺省取
-          // `feishu`——复刻真机旧 profile patch 把来源改名的形态（注册表规则
-          // 按 bot 匹配后，来源 id 不再参与路由；`sourceId: 'yootun-all'` 的
-          // 用例证明产品 patch 的原名同样路由）。
-          // bots boot 走产品语义：通配准入来源 yootun-all 由产品插件
-          // yootun-im-bots 在加载时 provide（上游 0.3.0 起准入规则不再经 im 行配置），
-          // 夹具不再重复注册（重复 id 会被宿主拒绝）。
+          // bots boot 走产品语义：通配准入来源 yootun-all 由产品插件 yootun-im-bots
+          // 在加载时 provide（上游 0.3.0 起准入规则不再经 im 行配置），准入与
+          // composition 全部来自注册表派生的规则提供者；夹具不重复注册（重复 id
+          // 会被宿主拒绝）。路由规则 `sources: ['*']` 按 bot 匹配、不绑定来源 id。
           row.config = {
             media: { source: { file: false, internal: false } },
             tools: { readOnly: true, publishFiles: true, fileDir: '.dsh/im' },

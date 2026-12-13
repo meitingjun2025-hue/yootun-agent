@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write yootun/plugins/dsh-client-ui-im/README.md
 /:
-  en: e5d1b0269907ca04
-  zh: 3c3839bbb5b61e32
+  en: bcb53787ce0482ee
+  zh: 0a4fbe9d6c78b721
 /yootun-dsh-client-ui-im:
   en: 4cc1eb42e245dc3b
   zh: b9d9f98239ccae02
 /yootun-dsh-client-ui-im/summary:
-  en: b09bf20c83a000c8
-  zh: 650c4d263aef7c36
+  en: 75eb5f33898fc87c
+  zh: 5942e16d9d17b980
 /yootun-dsh-client-ui-im/status:
   en: 30344fcd32850448
   zh: 7cb9f15f9b566660

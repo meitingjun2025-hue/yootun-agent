@@ -191,6 +191,12 @@ export function apply(ctx: Context, config: Config): void {
   // 面；准入判定上移到 yootun-im-router 的路由规则（注册表按启用 bot 运行时提供）。
   // 经 effect 注册：插件卸载即撤回来源，重启等待窗（sourceWaitMs）内的旧消息按上游
   // 语义等待本规则重新注册后派发。
+  //
+  // 注册时机（无匹配来源的入站帧会在 intake 的 inspect 阶段被直接丢弃，不进入等待
+  // 队列，所以本注册必须早于任何适配器收到首条消息）：apply 的同步段完成注册，
+  // 无 await 前置；`credentials` 属 base bundle、`im` 属 im-bundle，前者必然先就绪，
+  // 本插件不会因注入延迟而晚于适配器 apply；产品 patch 的 insert 顺序也把本行排在
+  // 全部适配器行之前。三条共同保证「来源先于消息」。
   ctx.effect(() => ctx.im.sources.provide({
     id: 'yootun-all',
     bot: '*',

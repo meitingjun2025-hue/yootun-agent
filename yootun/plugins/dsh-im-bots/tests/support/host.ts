@@ -93,11 +93,6 @@ export interface BootOptions {
    * service; absent boots no such service (the optional read falls back).
    */
   defaultModelSelection?: { provider: string; model: string }
-  /**
-   * Admission sources of the im host (default none). The rule provider's first
-   * read probes them for the legacy `yootun-all` id and warns when absent.
-   */
-  imSources?: { id: string; bot: string; writable: boolean; store?: 'all' | 'addressed' }[]
   /** Runs on the boot context after the IM host is up and before the registry plugin applies. */
   beforeRegistry?: (ctx: Context) => void
 }
@@ -367,10 +362,6 @@ export async function boot(options: BootOptions = {}): Promise<Harness> {
 
   await ctx.plugin(Satori)
   await ctx.plugin(ImService, { retryIntervalMs: 60_000 })
-  // 上游 0.3.0 起准入规则经 ctx.im.sources.provide 注册（不再经 im 行配置）。
-  for (const source of options.imSources ?? []) {
-    ctx.im.sources.provide({ ...source, chats: [], users: [] })
-  }
 
   const credentials = new FakeCredentialStore()
   credentials.setDelayMs = options.slowSetMs ?? 0

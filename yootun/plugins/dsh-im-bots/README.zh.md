@@ -99,7 +99,7 @@ delivery: 'steer', sessionKey: 'conversation'
 | 企微（`wecom`） | `both` | `yootun-card` | `inherit` |
 | 微信（`weixin`） | `p2p`（本期无群聊） | `yootun-text` | `never`（聊天里没有按钮卡应答审批请求，`ask` 会把轮次挂在占位卡） |
 
-规则按 bot 匹配、不依赖准入来源 id：`sources: ['*']` 表示任意已准入来源（准入本身仍由 im 宿主的 sources 规则把关），`bots` 携带目录条目从主键派生的平台 bot id——飞书为 `lark:<appId>`（adapter-lark 注册的 id），企微为 `wecom:<botId>`（`wecomKeyScheme.bot`）。路由按完整 id 或平台主键（末个冒号后的远端 id）比对，替换适配器（同主键、不同 id 方案）零改动迁移。目录缺条目的记录不出规则：其挂载本就以 fatal 收场，空 `bots` 等于任意 bot，会让这条死记录的规则抢走别的 bot 的消息。提供者首次读取时对 im 宿主的准入来源探测一次，没有名为 `yootun-all` 的来源即记一条警告——把该来源改名的 profile 在旧的按来源 id 匹配下会静默丢弃每条消息；现行规则不再依赖来源 id，警告提示运维检查 `im` 行 sources 是否准入该 bot。
+规则按 bot 匹配、不依赖准入来源 id：`sources: ['*']` 表示任意已准入来源（准入本身仍由 im 宿主的 sources 规则把关），`bots` 携带目录条目从主键派生的平台 bot id——飞书为 `lark:<appId>`（adapter-lark 注册的 id），企微为 `wecom:<botId>`（`wecomKeyScheme.bot`）。路由按完整 id 或平台主键（末个冒号后的远端 id）比对，替换适配器（同主键、不同 id 方案）零改动迁移。目录缺条目的记录不出规则：其挂载本就以 fatal 收场，空 `bots` 等于任意 bot，会让这条死记录的规则抢走别的 bot 的消息。提供者首次读取时对 im 宿主的准入来源探测一次，没有名为 `yootun-all` 的来源即记一条警告——把该来源改名的 profile 在旧的按来源 id 匹配下会静默丢弃每条消息；现行规则不再依赖来源 id，警告提示运维检查 `yootun-im-bots` 是否在 `im` 宿主就绪后加载并注册了 `yootun-all`。
 
 组合按消息现读解析：记录覆写合并部署默认值，记录无 `model` 覆写时 `provider` / `model` 缺省来自 `agentDefaultModel` 服务（`ctx.get('agentDefaultModel')?.currentSelection()`）而非配置——有 `model` 覆写的记录对其缺失的 `provider` 保留配置缺省，服务缺席的部署回落配置值。清单每条消息现读，绑定变更下一条消息即生效，无需重载。
 

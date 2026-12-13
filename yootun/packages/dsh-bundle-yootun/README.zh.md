@@ -22,17 +22,16 @@ kind: "package-reference"
 | `im-http` | `@deepseek-ai/cordis-plugin-http` | 全部 IM 行共享的 im 隔离 `http` 域（`isolate: { http: im }`）；`timeout: 120000` 约束平台请求。 |
 | `im-core` | `@deepseek-ai/cordis-plugin-im-core` | Satori 内核，各适配器在此登记 bot；同在 `http: im` 域。 |
 | `im-markdown` | `@deepseek-ai/cordis-plugin-im-markdown` | 登记每条回答序列化所用的 `<markdown>` 元素与工厂。 |
-| `im-feishu` | `@deepseek-ai/cordis-plugin-im-adapter-lark` | 飞书 / Lark 长连接；凭据走环境变量，由本 bundle 覆盖（下表）。 |
-| `im-qq` | `@deepseek-ai/cordis-plugin-im-adapter-qq` | QQ 官方机器人，默认停用。 |
 | `im` | `@deepseek-ai/dsh-im` | 持久 intake、`im/message` 瀑布流、托管会话与出站发布；由本 bundle 覆盖（下表）。 |
 | `im-session-commands` | `@deepseek-ai/dsh-im-session-commands` | `/stop` `/clear` `/new` `/status` `/help`，在瀑布流中先于路由插件。 |
+| `im-connector` / `im-connector-ui` / `im-connector-lark` / `im-connector-qq` | `@deepseek-ai/dsh-im-connector*` | 官方 IM 连接器（0.3.0 新增）：扫码建机器人、凭据入库、按 bot 挂载适配器与设置页。**本产品整组停用**——机器人管理面是自有注册表（`yootun-im-bots` + 设置页 `yootun-ui-im`），两套并存会出现双设置页与双后台。 |
 
 yootun 行：
 
 | 行 | 类别 | 作用 |
 |---|---|---|
-| `im` | 覆盖 | 替换官方 IM 宿主行的 config：`sources` 出厂预置一条通配准入 `yootun-all`（`bot: '*'`、`writable: true`、`store: addressed`——只存 @ 消息，不扩大隐私面）。准入判定上移到注册表提供者按启用 bot 派生的路由规则；运维 patch 仍可改写本行或追加静态来源。`tools.readOnly: true` + `tools.publishFiles: true`：模型侧保留 `im_send_file`、不注册 `im_reply` / `im_send`——答案统一经会话渲染器发布的正文送出，模型侧回复不会在答案卡之外再发第二条重复消息，工作区文件仍可发成图片 / 视频 / 文件消息（飞书 mp4 内嵌可播放、其余为文件卡片）。media 按接入设计第 8 节的默认。 |
-| `im-feishu` | 覆盖 | 加 `platform: feishu` 并把凭据钉在 `DSH_FEISHU_APP_ID` / `DSH_FEISHU_APP_SECRET`；未设 `DSH_FEISHU_APP_ID` 时整行停用（`!!js "!process.env.DSH_FEISHU_APP_ID"`）。`inject [im]` 与 `http: im` 隔离沿用官方行。静态适配器行与注册表的动态挂载互斥——产品组合出厂即停用。 |
+| `im` | 覆盖 | 替换官方 IM 宿主行的 config（`media` / `tools`）。**0.3.0 起本行不再携带准入来源**：上游已移除 `im.config.sources`，写在这里的 `sources` 会被静默忽略；通配来源 `yootun-all`（`bot: '*'`、`writable: true`、`store: addressed`——只存 @ 消息，不扩大隐私面）由 `yootun-im-bots` 加载时经 `ctx.im.sources.provide` 注册，需要收窄准入请改该插件的路由规则或另行 provide 规则。`tools.readOnly: true` + `tools.publishFiles: true`：模型侧保留 `im_send_file`、不注册 `im_reply` / `im_send`——答案统一经会话渲染器发布的正文送出，模型侧回复不会在答案卡之外再发第二条重复消息，工作区文件仍可发成图片 / 视频 / 文件消息（飞书 mp4 内嵌可播放、其余为文件卡片）。media 按接入设计第 8 节的默认。 |
+| `im-feishu` | 插入 | 飞书 / Lark 长连接的静态环境变量挂载（开发 / 服务器部署用；桌面用户走设置页注册表动态挂载）。**0.3.0 起官方 im-bundle 已删除静态 `im-feishu` 行，本行从覆盖改为插入**，`name` / `inject [im]` / `isolate: { http: im }` 均由本行自带。凭据钉在 `DSH_FEISHU_APP_ID` / `DSH_FEISHU_APP_SECRET`，未设 `DSH_FEISHU_APP_ID` 时整行停用（`!!js "!process.env.DSH_FEISHU_APP_ID"`）。静态适配器行与注册表的动态挂载互斥——产品组合出厂即停用。 |
 | `im-session-commands` | 覆盖 | 把 `resettable` 钉在 `[dispatcher, yootun-im-router]`：官方默认只重置 dispatcher 名下的会话，路由插件名下的会话对话 `/clear` 与 `/new` 只会回复「没有可重置的会话」。其余字段沿用插件 schema 缺省。 |
 | `yootun-im-router` | 插入 + 覆盖 | 消息路由（`@yootun/dsh-im-router`）：有序规则把 `im/message` 投递进托管会话。覆盖行把托管会话的审批策略钉成 `ask`——与下一行审批卡桥接成对：桥接只在 `ask` 下收得到请求；撤除桥接时必须在同一次改动里把路由默认改回 `never`。`inject [im]`。 |
 | `yootun-im-approval` | 插入 | 审批卡桥接（`@yootun/dsh-im-approval`）：托管会话里需审批的工具调用在聊天里出「批准 / 拒绝」卡片，点按钮即决定（超时按拒绝、请求撤回按取消、非托管会话委托官方应答者）。`inject [im]`。 |
@@ -47,24 +46,22 @@ yootun 行：
 
 ## 配置样例
 
-产品默认已用通配来源接纳全部 bot，绑定在设置页（或 `POST /api/desktop/yootun/im/bots` 路由）完成；运维 patch 收窄准入或追加静态规则：
+产品默认已由 `yootun-im-bots` 注册通配来源 `yootun-all` 接纳全部 bot，绑定在设置页（或 `POST /api/desktop/yootun/im/bots` 路由）完成。运维 patch 追加静态路由规则（准入来源请勿写在 `im` 行——0.3.0 起该字段已移除，写了会被静默忽略）：
 
 ```yaml
-- id: im
-  config:
-    sources:
-      - { id: yootun-all, bot: '*', writable: true, store: addressed }
-      - { id: lark-team, bot: lark:cli_example, chats: [oc_example], users: [ou_operator], writable: true }
 - id: yootun-im-router
   config:
     rules:
-      - id: default
-        sources: [lark-team]
+      - id: lark-team
+        sources: ['*']
+        bots: [lark:cli_example]
+        chats: [oc_example]
+        users: [ou_operator]
         composition: { agentPreset: standard, provider: yootun, model: deepseek-v4-flash, cwd: /absolute/workspace }
         output: yootun-card
 ```
 
-patch 挂载的每个裸插件名从本包 `dependencies`（`@yootun/*` 行）或与应用一起组装的官方 bundle 解析（`im`、`im-feishu` 覆盖行不自带 `name`）。
+patch 挂载的每个裸插件名从本包 `dependencies`（`@yootun/*` 行与 `@deepseek-ai/cordis-plugin-im-adapter-lark`）或与应用一起组装的官方 bundle 解析（`im` 覆盖行不自带 `name`）。
 
 ## 命令
 

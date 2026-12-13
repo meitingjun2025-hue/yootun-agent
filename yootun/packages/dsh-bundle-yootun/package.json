@@ -25,6 +25,9 @@
     "test": "node --test tests/*.test.ts"
   },
   "dependencies": {
+    "@deepseek-ai/cordis-plugin-im-adapter-lark": "workspace:~",
+    "@deepseek-ai/dsh-agent-preset": "workspace:*",
+    "@deepseek-ai/dsh-persona": "workspace:*",
     "@yootun/cordis-plugin-im-adapter-wecom": "workspace:*",
     "@yootun/cordis-plugin-im-adapter-weixin": "workspace:*",
     "@yootun/dsh-client-ui-access": "workspace:*",
@@ -40,8 +43,8 @@
     "@yootun/dsh-im-output-text": "workspace:*",
     "@yootun/dsh-im-reactions": "workspace:*",
     "@yootun/dsh-im-router": "workspace:*",
-    "@yootun/dsh-im-weixin-video": "workspace:*",
     "@yootun/dsh-im-weixin-setup": "workspace:*",
+    "@yootun/dsh-im-weixin-video": "workspace:*",
     "@yootun/dsh-managed-mcp": "workspace:*",
     "@yootun/dsh-media-upload": "workspace:*",
     "@yootun/dsh-sysmgmt-workbench": "workspace:*",
