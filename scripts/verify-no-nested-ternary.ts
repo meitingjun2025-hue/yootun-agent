@@ -109,6 +109,9 @@ export function findNestedConditionals(file: string, text: string): NestedCondit
  */
 export function scanNestedConditionals(repoRoot: string): NestedConditional[] {
   return listInventorySources(repoRoot, 'verify-no-nested-ternary')
+    // yootun enterprise tier (registered inline change): the partition is outside both
+    // official compiler faces and owns its own gates (package builds + typecheck-tests).
+    .filter(file => !file.startsWith('yootun/'))
     .flatMap(file => findNestedConditionals(file, readFileSync(resolve(repoRoot, file), 'utf8')))
 }
 

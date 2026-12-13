@@ -39,6 +39,8 @@ const EXCLUDED_SOURCE_GLOBS = [
   'packages/experimental/claude-code-mods/examples/**',
   'packages/*/*/benchmarks/**',
   '**/.*/**',
+  // yootun enterprise tier (registered inline change): outside both official compiler faces.
+  'yootun/**',
 ] as const
 
 /** Existing deprecated API reference counts, keyed by repository path and API identity. */

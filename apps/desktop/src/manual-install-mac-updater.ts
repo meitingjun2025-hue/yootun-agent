@@ -25,10 +25,10 @@ export type DesktopUpdateInstall = 'system' | 'manual'
  * @returns Validated install mode. Invalid explicit values reject instead of switching installers.
  */
 export function desktopUpdateInstall(manifest: unknown): DesktopUpdateInstall {
-  if (typeof manifest !== 'object' || manifest === null) throw new Error('desktop update: invalid application manifest')
+  if (typeof manifest !== 'object' || manifest === null) throw /* plain-error: packaged application manifest validation */ new Error('desktop update: invalid application manifest')
   if (!('dshDesktopUpdateInstall' in manifest)) return 'system'
   const install = manifest.dshDesktopUpdateInstall
-  if (install !== 'manual') throw new Error('desktop update: invalid packaged install mode')
+  if (install !== 'manual') throw /* plain-error: packaged install mode validation */ new Error('desktop update: invalid packaged install mode')
   return install
 }
 
@@ -157,7 +157,7 @@ const BUNDLE_VERSION_KEY = 'CFBundleShortVersionString'
 export function checkedUpdateTargetDirectory(baseDirectory: string, leafName: string): string {
   const directory = resolve(baseDirectory, leafName)
   if (dirname(directory) !== resolve(baseDirectory)) {
-    throw new Error(`desktop update: the extraction target ${leafName} must be a direct child of its base directory`)
+    throw /* plain-error: extraction target path validation */ new Error(`desktop update: the extraction target ${leafName} must be a direct child of its base directory`)
   }
   return directory
 }
@@ -170,9 +170,9 @@ export function checkedUpdateTargetDirectory(baseDirectory: string, leafName: st
  * @returns The validated target directory path.
  */
 export function resolveMacOSUpdateTargetDirectory(baseDirectory: string, appName: string, version: string): string {
-  if (valid(version) === null) throw new Error(`desktop update: the update version ${version} is not a valid semantic version`)
+  if (valid(version) === null) throw /* plain-error: semantic version validation */ new Error(`desktop update: the update version ${version} is not a valid semantic version`)
   const name = appName.replace(UNSAFE_DIRECTORY_CHARACTERS, '').trim()
-  if (name.length === 0) throw new Error('desktop update: the application name is unusable for an extraction directory')
+  if (name.length === 0) throw /* plain-error: extraction directory name validation */ new Error('desktop update: the application name is unusable for an extraction directory')
   return checkedUpdateTargetDirectory(baseDirectory, `${name}-${version}`)
 }
 
@@ -229,11 +229,11 @@ async function extractedAppBundlePath(directory: string): Promise<string> {
   const bundles = (await readdir(directory)).filter(entry => entry.endsWith('.app'))
   const bundle = bundles[0]
   if (bundles.length !== 1 || bundle === undefined) {
-    throw new Error(`desktop update: the extracted macOS update must contain exactly one .app bundle, found ${bundles.length}`)
+    throw /* plain-error: extracted bundle layout validation */ new Error(`desktop update: the extracted macOS update must contain exactly one .app bundle, found ${bundles.length}`)
   }
   const appPath = join(directory, bundle)
   // lstat rejects a symlinked bundle: the target must be the extracted directory itself.
-  if (!(await lstat(appPath)).isDirectory()) throw new Error(`desktop update: the extracted .app bundle ${bundle} is not a directory`)
+  if (!(await lstat(appPath)).isDirectory()) throw /* plain-error: extracted bundle type validation */ new Error(`desktop update: the extracted .app bundle ${bundle} is not a directory`)
   return appPath
 }
 
@@ -245,7 +245,7 @@ async function extractedAppBundlePath(directory: string): Promise<string> {
  */
 async function extractAppBundle(zipPath: string, version: string): Promise<string> {
   const bases = extractionBaseDirectories()
-  if (bases.length === 0) throw new Error('desktop update: no Downloads or application-data directory is available for the extracted update')
+  if (bases.length === 0) throw /* plain-error: extraction base directory availability */ new Error('desktop update: no Downloads or application-data directory is available for the extracted update')
   let preparationFailure: unknown
   for (const base of bases) {
     const directory = resolveMacOSUpdateTargetDirectory(base, app.getName(), version)
@@ -260,7 +260,7 @@ async function extractAppBundle(zipPath: string, version: string): Promise<strin
     await runCommand(MACOS_DITTO, ['-x', '-k', zipPath, directory], COMMAND_TIMEOUT_MS, COMMAND_OUTPUT_LIMIT_BYTES)
     return await extractedAppBundlePath(directory)
   }
-  throw new Error(`desktop update: no extraction directory could be prepared: ${describeError(preparationFailure)}`)
+  throw /* plain-error: extraction directory preparation failure */ new Error(`desktop update: no extraction directory could be prepared: ${describeError(preparationFailure)}`)
 }
 
 /**
@@ -274,7 +274,7 @@ async function assertBundleVersion(appPath: string, version: string): Promise<vo
     ['-extract', BUNDLE_VERSION_KEY, 'raw', '-o', '-', plistPath],
     VERSION_PROBE_TIMEOUT_MS, VERSION_PROBE_OUTPUT_LIMIT_BYTES)).trim()
   if (bundleVersion !== version) {
-    throw new Error(`desktop update: the extracted app version ${bundleVersion} does not match the update version ${version}`)
+    throw /* plain-error: extracted bundle version mismatch */ new Error(`desktop update: the extracted app version ${bundleVersion} does not match the update version ${version}`)
   }
 }
 
@@ -287,7 +287,7 @@ async function assertBundleVersion(appPath: string, version: string): Promise<vo
  * @returns The extracted .app bundle path.
  */
 export const extractMacOSUpdateBundle: MacOSUpdateBundleExtractor = async (zipPath, version, isCancelled) => {
-  if (isCancelled()) throw new Error('desktop update: the download was cancelled before the macOS update could be extracted')
+  if (isCancelled()) throw /* plain-error: download cancelled by the caller */ new Error('desktop update: the download was cancelled before the macOS update could be extracted')
   const appPath = await extractAppBundle(zipPath, version)
   await assertBundleVersion(appPath, version)
   return appPath
@@ -341,7 +341,7 @@ export class ManualInstallMacUpdater extends MacUpdater {
     } finally {
       this.off('update-downloaded', onDownloaded)
     }
-    if (downloaded === undefined) throw new Error('desktop update: the macOS updater finished without reporting the downloaded package')
+    if (downloaded === undefined) throw /* plain-error: updater completion without a downloaded archive */ new Error('desktop update: the macOS updater finished without reporting the downloaded package')
     const { downloadedFile, version } = downloaded
     this.extractedAppPath = await this.extract(downloadedFile, version, () => downloadUpdateOptions.cancellationToken.cancelled)
     this.closeSquirrelProxyIfExists()
@@ -358,14 +358,14 @@ export class ManualInstallMacUpdater extends MacUpdater {
     if (this.quitRequested) return
     const appPath = this.extractedAppPath
     if (appPath === undefined) {
-      this.emit('error', new Error('desktop update: the extracted macOS update is not ready for manual replacement'))
+      this.emit('error', /* plain-error: manual replacement precondition */ new Error('desktop update: the extracted macOS update is not ready for manual replacement'))
       return
     }
     try {
       shell.showItemInFolder(appPath)
     } catch (error: unknown) {
       // A failed reveal leaves the extracted bundle in place and the application running.
-      this.emit('error', error instanceof Error ? error : new Error(`desktop update: Finder did not reveal the extracted update: ${describeError(error)}`))
+      this.emit('error', error instanceof Error ? error : /* plain-error: Finder reveal failure */ new Error(`desktop update: Finder did not reveal the extracted update: ${describeError(error)}`))
       return
     }
     this.quitRequested = true

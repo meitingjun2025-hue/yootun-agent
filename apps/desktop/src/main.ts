@@ -760,12 +760,14 @@ async function main(): Promise<void> {
       const parent = currentDialogWindow()
       if (parent === undefined || !await prepareDesktopUpdateWindow(parent, locale.messages.updateFullscreenTimeout)) return false
       const ready = desktopUpdateReadyConfirmation(locale.messages, updates.state.version ?? '', process.platform, manualInstall)
+      const inactiveButtons = manualInstall
+        ? [locale.messages.updateOpenAndReplace]
+        : [locale.messages.installAndRestart]
       const confirmation: Electron.MessageBoxOptions = {
         type: active ? 'warning' : 'info', title: locale.messages.updateTitle,
         message: active ? locale.messages.updateActiveTasks : ready.message,
         detail: active ? locale.messages.updateActiveTasksDetail : ready.detail,
-        buttons: active ? [locale.messages.updateStopTasks, locale.messages.updateLater]
-          : [manualInstall ? locale.messages.updateOpenAndReplace : locale.messages.installAndRestart],
+        buttons: active ? [locale.messages.updateStopTasks, locale.messages.updateLater] : inactiveButtons,
         defaultId: 1, cancelId: 1,
       }
       if (isMandatory()) {

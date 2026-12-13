@@ -233,7 +233,13 @@ export function createDevelopmentProjectMetadata(projectDir: string, release: De
 /** Initialize the desktop profile and retain its private bundle in existing compositions. */
 export function createPluginProfile(projectDir: string): void {
   initProfile(projectDir, DESKTOP_BUNDLES)
-  const manifest = readProfileManifest('dsh', projectDir)
+  let manifest: ReturnType<typeof readProfileManifest>
+  try {
+    manifest = readProfileManifest('dsh', projectDir)
+  } catch {
+    // 损坏的 profile manifest 不写入（与 syncProfileBundles 同口径）：留给 loader 报错。
+    return
+  }
   const bundles = manifest.dsh?.profile?.bundles ?? []
   if (bundles.includes(DESKTOP_HOST_PACKAGE)) return
   const hostIndex = bundles.findLastIndex(name => WEB_PROFILE.bundles.includes(name)) + 1
