@@ -1,6 +1,6 @@
 # im-机器人侧栏分组 实施单
 
-状态：开发中 ｜ 创建：2026-12-13 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+状态：开发完成、独立评审两轮通过（2026-12-13）｜ 创建：2026-12-13 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
 
 ## 1. 范围
 
@@ -45,7 +45,7 @@ tools 契约文档对齐：`docs/1116/yootun-mcp.md`（无增量，无需同步�
 
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
-| 文档（本文） | 2026-12-13 | `feat/im-bot-sidebar-groups` | 单仓特性，实施单与代码同分支 |
+| 文档（本文） | 2026-12-13 | `feat/im-bot-sidebar-groups` | 单仓特性，实施单与代码同分支；范围补充分组面的建立时机与目录名分组的接管 |
 | tools 合入 `yootun` | — | — | 无增量 |
 | docker-helm 部署测试环境 | — | — | 无增量 |
 | yootun-agent 合入 `main` | 待回填 | | 待维护者确认 |
@@ -55,11 +55,14 @@ tools 契约文档对齐：`docs/1116/yootun-mcp.md`（无增量，无需同步�
 
 ### 5.1 开发侧自动验收
 
-- [ ] `pnpm --filter @yootun/dsh-im-bots test`、`pnpm --filter @yootun/dsh-im-bots build`
-- [ ] `node yootun/scripts/typecheck-tests.mjs`（按包）
-- [ ] `node yootun/scripts/verify-plugin-runtime-bundle.mjs`、`node yootun/scripts/self-test.mjs`
-- [ ] `pnpm run lint`
-- [ ] `pnpm run verify-translation-pairing`（README 双语配对）
+- [x] `pnpm --filter @yootun/dsh-im-bots test`（110 条，含分组 17 条）、`pnpm --filter @yootun/dsh-im-bots build`
+- [x] `node yootun/scripts/typecheck-tests.mjs`（全量 265 个文件 0 错误）
+- [x] `node yootun/scripts/verify-plugin-runtime-bundle.mjs`、`node yootun/scripts/self-test.mjs`（27 项）
+- [x] `pnpm run lint`
+- [x] `pnpm run verify-translation-pairing`（README 双语配对）、`pnpm run test:docs`（22 项）
+- [x] 独立评审两轮：第一轮无 P0，两项 P1（工作区注册表晚于插件就绪时登记被跳过；官方注册表首次初始化按目录名建组）已修复并有对应用例；第二轮结论可合入
+
+评审遗留（可后续处理）：分组串行链上的任务没有超时，官方工作区服务挂起时只影响分组可见性，不影响收发与路由；登记时读取一次全量会话快照并逐会话入组，会话量很大时登记变慢；旧版迁移前的旧会话工作目录已不存在，官方入组校验无法通过，这类会话留在「未分组」；仅大小写不同的两个机器人主键在 Windows 上本就共享派生目录，第二个机器人不另建分组。
 
 ### 5.2 真机验收（Windows 安装包，用户执行）
 
