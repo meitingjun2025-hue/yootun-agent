@@ -8,6 +8,8 @@
  * 不写 session。同时注册规则提供者服务 `yootunImRules`：每个启用的 bot 一条
  * `sources: ['*']` + 按 bot id 匹配的路由规则（composition 来自注册表，缺省
  * 字段给可部署默认值），由 `@yootun/dsh-im-router` 在每条消息上消费。
+ * 每个机器人的派生工作目录另登记为一个工作区（客户端侧栏的一个分组），该
+ * 目录下的托管会话归入其中。
  * @module @yootun/dsh-im-bots
  */
 import type { Context } from '@deepseek-ai/cordis'
@@ -18,6 +20,11 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 // Type-only: pulls the `agentDefaultModel` service merge (ctx.get, optional read).
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-host-webserver'
+// Type-only: pulls the `sessionPersistence` service declaration (ctx.get, optional read).
+import type {} from '@deepseek-ai/dsh-session-persistence'
+// Type-only: pulls the `workspaceRegistry` service declaration (ctx.get, optional read).
+import type {} from '@deepseek-ai/dsh-workspace'
+import type { SessionHeader } from '@deepseek-ai/dsh-session/types'
 // Type-only: pulls the `im` service declaration (ctx.im, injected).
 import type { ImMessageEvent } from '@deepseek-ai/dsh-im'
 import type { Session } from '@deepseek-ai/cordis-plugin-im-core'
@@ -42,6 +49,10 @@ import {
   type UpsertRequest,
 } from './routes.ts'
 import { projectBotState } from './status.ts'
+import {
+  attachHostedSession, ensureWorkspaceGroup, workspaceGroupTitle,
+  type CanonicalPaths, type WorkspaceGroupWarn,
+} from './workspace-group.ts'
 
 /** The validated upsert request type, re-exported for the service's consumers. */
 export type { UpsertRequest } from './routes.ts'
@@ -239,6 +250,11 @@ export function apply(ctx: Context, config: Config): void {
 
   /** One error's name and readable message for filesystem failures that must not stop peers. */
   const loggableError = (error: unknown): string => `${errorNameOf(error)}: ${messageOf(error)}`
+
+  /** Report one sidebar-group failure; the message names the operation, the readable error carries the cause. */
+  const warnWorkspaceGroup: WorkspaceGroupWarn = (message, error) => {
+    ctx.logger.warn('yootun-im-bots: %s: %s', message, loggableError(error))
+  }
 
   /**
    * Create one bot's derived workspace directory. Explicit overrides and the
@@ -560,6 +576,22 @@ export function apply(ctx: Context, config: Config): void {
   ctx.on('login-updated', refreshByLogin)
   ctx.on('login-removed', refreshByLogin)
 
+  // 托管会话入组：会话创建与恢复时按其工作目录找到分组并挂入。只认本宿主的
+  // 托管会话（im 会话表里有记录的 id）；普通会话与子代理归官方与用户自己的
+  // 工作区管。监听同步返回，入组在后台完成，不拖慢会话创建。
+  ctx.on('agent/created', ({ agent }): undefined => {
+    if (ctx.im.sessions.get(agent.id) === undefined) return undefined
+    const registry = ctx.get('workspaceRegistry')
+    if (registry === undefined) return undefined
+    void attachHostedSession({
+      registry,
+      sessionId: agent.id,
+      cwd: agent.session.header.cwd,
+      warn: warnWorkspaceGroup,
+    })
+    return undefined
+  })
+
   // 状态路由只读快照：目录投影 + 注册表全部 bot 的当前状态，永不携带 secret。
   // principal（工单 M4）：主键值随行下发，设置页据此构造 repair 扫码链接的
   // 目标应用；记录缺主键时按 principalOf 以记录 id 兜底。composition 是记录
@@ -709,6 +741,49 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   /**
+   * Register the sidebar group of each record's derived working directory and
+   * adopt the stored sessions of that directory into it. The workspace
+   * registry and the session persistence are optional services: a composition
+   * without either keeps every hosted session under Ungrouped. The stored
+   * headers are read once per call; one record's failure leaves the others untouched.
+   * @param records - The registry records to register groups for.
+   */
+  const registerWorkspaceGroups = async (records: readonly BotRecord[]): Promise<void> => {
+    const registry = ctx.get('workspaceRegistry')
+    const snapshots = ctx.get('sessionPersistence')
+    if (registry === undefined || snapshots === undefined) return
+    let stored: readonly SessionHeader[]
+    try {
+      stored = (await snapshots.list()).map(snapshot => snapshot.header)
+    } catch (error: unknown) {
+      // 快照读不到时照常登记分组：存量会话留待下次启动收编，新会话照常入组。
+      ctx.logger.warn('yootun-im-bots: reading the stored sessions for the sidebar groups failed: %s', loggableError(error))
+      stored = []
+    }
+    const canonical: CanonicalPaths = new Map()
+    for (const record of records) {
+      // 自定义工作目录可能就是用户自己的工作区：不登记、不改名。
+      if (record.composition?.cwd !== undefined) continue
+      const entry = catalog[record.platform]
+      if (entry === undefined) continue
+      const directory = botWorkspaceDir(record, defaults)
+      try {
+        await ensureWorkspaceGroup({
+          registry,
+          stored,
+          directory,
+          title: workspaceGroupTitle(entry.groupLabel, record.label),
+          canonical,
+          warn: warnWorkspaceGroup,
+        })
+      } catch (error: unknown) {
+        ctx.logger.warn('yootun-im-bots: registering the sidebar group of bot %s (platform %s) at %s failed: %s',
+          record.id, record.platform, directory, loggableError(error))
+      }
+    }
+  }
+
+  /**
    * Apply one upsert. The precheck, the credential writes, the registry commit
    * and the replaced-reference unset hold the write serial chain, so concurrent
    * upserts of one principal cannot both pass the precheck or overwrite each
@@ -827,6 +902,8 @@ export function apply(ctx: Context, config: Config): void {
       }
       return runtime
     })
+    // 分组先于适配器上线登记：首条消息创建的会话到来时分组已就绪。
+    await registerWorkspaceGroups([runtime.record])
     await loggedStep('the mount reload', runtime.record.id, () => reloadRuntime(runtime))
     bindingReports.reportBind(runtime.record)
     return { id: runtime.record.id }
@@ -912,6 +989,7 @@ export function apply(ctx: Context, config: Config): void {
     }
     await migrateLegacyWorkspaces()
     await createBootWorkspaceDirs()
+    await registerWorkspaceGroups([...runtimes.values()].map(runtime => runtime.record))
     for (const runtime of [...runtimes.values()]) {
       if (!runtime.record.enabled) continue
       void reloadRuntime(runtime).catch((error: unknown) => {

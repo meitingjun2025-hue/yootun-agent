@@ -45,6 +45,11 @@ export interface CatalogEntry {
   fields: ImPlatformCatalogEntry['fields']
   /** The hosted-session rule values this platform's derived rules carry. */
   rule: CatalogRule
+  /**
+   * The platform's display name in a sidebar group title, joined with the bot's label;
+   * every catalog entry names its platform.
+   */
+  groupLabel: string
   /** QR-setup capability; absent where the platform has no scan-to-bind flow. The shape is the kit's wire type. */
   setup?: ImPlatformSetup
   /** Whether the platform offers a manual binding form. */
@@ -86,6 +91,7 @@ export const catalog: Record<string, CatalogEntry> = {
       { key: 'secret', secret: true },
     ],
     rule: { scope: 'both', output: 'yootun-card', approval: 'inherit' },
+    groupLabel: '飞书',
     setup: { route: '/api/desktop/yootun/im/setup', modes: ['create', 'repair'], label: 'optional' },
     manual: true,
     envKey: 'DSH_FEISHU_APP_ID',
@@ -99,6 +105,7 @@ export const catalog: Record<string, CatalogEntry> = {
       { key: 'secret', secret: true },
     ],
     rule: { scope: 'both', output: 'yootun-card', approval: 'inherit' },
+    groupLabel: '企业微信',
     manual: true,
     envKey: 'DSH_WECOM_BOT_ID',
   },
@@ -113,6 +120,7 @@ export const catalog: Record<string, CatalogEntry> = {
     botId: weixinKeyScheme.bot,
     fields: [{ key: 'botId', secret: false }],
     rule: { scope: 'p2p', output: 'yootun-text', approval: 'never' },
+    groupLabel: '微信',
     setup: { route: '/api/desktop/yootun/im/weixin/setup', modes: ['create'], label: 'required' },
     manual: false,
     directChatOf: ownerId => `user:${ownerId}`,

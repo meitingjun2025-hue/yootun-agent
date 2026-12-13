@@ -9,13 +9,17 @@ kind: "package-reference"
 
 ## 概述
 
-`dsh-im-bots` 持有部署的机器人注册表：把每个绑定的 bot 存进 `$DSH_HOME/yootun/im/bots.json`（只存凭据引用——secret 绝不进文件），secret 经 `ctx.credentials` 解析，对每个启用 bot 从 `src/catalog.ts` 目录表动态挂载对应适配器（禁用、删除、重载时销毁旧挂载），为每个启用 bot 派生一条路由规则交给 `yootunImRules` 提供者（`@yootun/dsh-im-router` 在每条消息上消费），把 upsert / delete 的同一实现以进程内服务 `yootunImBots` 暴露（扫码建应用的落盘经它复用），并承载三条同源路由：目录投影、逐 bot 连接状态与绑定写入。被踢下线（displaced）与鉴权失败（fatal）落盘 `$DSH_HOME/yootun/im/state.json`，告警跨重启保留直到 bot 恢复。状态只经内存与状态文件流转——绝不写 session。
+`dsh-im-bots` 持有部署的机器人注册表：把每个绑定的 bot 存进 `$DSH_HOME/yootun/im/bots.json`（只存凭据引用——secret 绝不进文件），secret 经 `ctx.credentials` 解析，对每个启用 bot 从 `src/catalog.ts` 目录表动态挂载对应适配器（禁用、删除、重载时销毁旧挂载），为每个启用 bot 派生一条路由规则交给 `yootunImRules` 提供者（`@yootun/dsh-im-router` 在每条消息上消费），把 upsert / delete 的同一实现以进程内服务 `yootunImBots` 暴露（扫码建应用的落盘经它复用），并承载三条同源路由：目录投影、逐 bot 连接状态与绑定写入。每个机器人的派生工作目录登记为客户端侧栏的一个分组，该目录下的托管会话归入其中。被踢下线（displaced）与鉴权失败（fatal）落盘 `$DSH_HOME/yootun/im/state.json`，告警跨重启保留直到 bot 恢复。状态只经内存与状态文件流转——绝不写 session。
 
 ## 当前阶段
 
 ## 工作目录
 
 `defaultCwd` 或 `$DSH_HOME/yootun/im/workspace` 是工作区根。机器人默认目录为 `<根>/<平台>/<主键安全化>`；显式 `composition.cwd` 仍然优先。注册表在启动迁移后、首次挂载前，upsert 提交后，以及每次挂载前创建派生目录；不创建显式覆写目录，也不创建部署自带的根目录。启动迁移删除该记录的旧 `composition.cwd` 键并写回注册表；写回成功后，再把旧目录移动到派生路径。源目录不存在则跳过；目标目录已存在时不移动并记 warn；写回或目录移动失败记 error 并继续启动，不影响其他机器人。upsert 预检在写凭据和写注册表之前拒绝同一平台下另一条记录主键安全化后与本次同名的目录名（`400 invalid_request`），提示为其中一台机器人设置自定义工作目录；更新自身主键不会与自身冲突。
+
+## 侧栏分组
+
+每个机器人的派生工作目录登记为一个工作区，即客户端侧栏工作区列表里的一个分组，标题为「<平台名> · <机器人名>」，平台名取自 `src/catalog.ts` 的 `groupLabel`（飞书 / 微信 / 企业微信）。登记在启动时对所有记录执行一次，在每次 upsert 提交后、适配器重载之前对该记录再执行一次；目录已登记时沿用现有工作区，不改标题、不移动位置，新登记的工作区追加到工作区列表末尾。登记之后，工作目录落在该目录下的存量会话挂入分组；托管会话创建与恢复时，按会话工作目录找到分组并挂入。显式配置了 `composition.cwd` 的记录不登记分组。解绑、禁用不删除分组，机器人改名不跟随分组名。工作区注册表或会话持久化缺席时不登记；登记或入组失败只记一条 warn，不阻断机器人挂载，也不影响轮次。
 
 ## 绑定汇总上报
 
@@ -117,7 +121,7 @@ delivery: 'steer', sessionKey: 'conversation'
 | `defaultCwd` | 未设置 | 机器人工作区根目录，各机器人默认目录在其下派生。未设置时按调用解析为 `$DSH_HOME/yootun/im/workspace`（插件加载期创建根目录，mode 0700）；设置后根目录由部署自负——缺失时托管会话创建失败，路由失败回复带原因。 |
 | `denyTools` | `[ask_user_question]` | 托管会话不可见的全局工具（组合的 `restrict.deny`）：聊天里没有用户问答的应答者，`ask_user_question` 会让轮次卡在占位卡直到 `/stop`；空 = 保留 preset 的全部工具。注册表覆写不能改写本项。 |
 
-注册表覆写优先于所有默认值。目录条目还把绑定的主键映射为其适配器注册的平台 bot id（`botId`，路由规则 `bots` 的取值），并带有各 patch 静态适配器行读取主键的 env 名（`DSH_FEISHU_APP_ID`、`DSH_WECOM_BOT_ID`）；加载时静态行与注册表绑定同指一个主键会产生告警——两条连接会互相踢下线。
+注册表覆写优先于所有默认值。目录条目还把绑定的主键映射为其适配器注册的平台 bot id（`botId`，路由规则 `bots` 的取值），并带有侧栏分组名（`groupLabel`）与各 patch 静态适配器行读取主键的 env 名（`DSH_FEISHU_APP_ID`、`DSH_WECOM_BOT_ID`）；加载时静态行与注册表绑定同指一个主键会产生告警——两条连接会互相踢下线。
 
 ## 命令
 
@@ -128,4 +132,4 @@ pnpm --filter @yootun/dsh-im-bots test
 
 ## 所属工单
 
-由[飞书 + 企业微信接入阶段工单](../../docs/1130/features/im-feishu-wecom-work-orders.md)、[2026-12-01 设置页实施单](../../docs/1201/features/im-settings-ui.md)与[微信 ClawBot 阶段工单](../../docs/1205/features/im-weixin-work-orders.md)跟踪（目录条目的 `rule` / `setup` / `manual` 成员、微信条目、记录的 `endpoint` / `ownerId` 字段与服务的 `workspaceDir()` / `list()`）。
+由[飞书 + 企业微信接入阶段工单](../../docs/1130/features/im-feishu-wecom-work-orders.md)、[2026-12-01 设置页实施单](../../docs/1201/features/im-settings-ui.md)与[微信 ClawBot 阶段工单](../../docs/1205/features/im-weixin-work-orders.md)跟踪（目录条目的 `rule` / `setup` / `manual` 成员、微信条目、记录的 `endpoint` / `ownerId` 字段与服务的 `workspaceDir()` / `list()`）；侧栏分组由 [2026-12-13 实施单](../../docs/1213/features/im-bot-sidebar-groups.md)跟踪。
