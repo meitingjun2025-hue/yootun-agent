@@ -2,8 +2,9 @@
  * 机器人侧栏分组测试（node --test）：分组标题、登记幂等与追加到列表末尾、
  * 存量会话收编（目录的另一种写法、已入组的会话、单个会话失败隔离）、托管会
  * 话入组；并挂官方真实工作区注册表验证启动登记、存量收编（含被 `/new` 重置
- * 的旧代会话）、新会话入组、自定义工作目录与禁用记录、单机器人失败隔离，以
- * 及注册表缺席时零动作。运行：`pnpm --filter @yootun/dsh-im-bots test`。
+ * 的旧代会话）、新会话入组、自定义工作目录与禁用记录、单机器人失败隔离；注
+ * 册表晚于插件就绪时登记与入组照常完成，注册表首次初始化按目录名自建的分组
+ * 被接管改名；注册表缺席时零动作。运行：`pnpm --filter @yootun/dsh-im-bots test`。
  */
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
@@ -19,7 +20,9 @@ import {
   SESSION_FORMAT_VERSION, SessionId,
   type SessionHeader, type SessionId as HostedSessionId,
 } from '@deepseek-ai/dsh-session/types'
-import { WorkspaceId, type Workspace, type WorkspaceId as GroupId } from '@deepseek-ai/dsh-workspace'
+import WorkspaceRegistry, {
+  WorkspaceId, type Workspace, type WorkspaceId as GroupId,
+} from '@deepseek-ai/dsh-workspace'
 import { imHomeDir, secretRefOf } from '../src/registry.ts'
 import {
   attachHostedSession, ensureWorkspaceGroup, workspaceGroupTitle,
@@ -71,9 +74,11 @@ async function directoryUnder(root: string, ...segments: string[]): Promise<stri
 class FakeWorkspace implements Workspace {
   readonly id: GroupId
   readonly path: string
-  readonly title: string
   readonly createdAt = '1970-01-01T00:00:00.000Z'
   readonly updatedAt = '1970-01-01T00:00:00.000Z'
+  /** Every title passed to `setTitle`, in call order. */
+  readonly renamed: string[] = []
+  title: string
   /** Every session attached through this stand-in, in call order. */
   readonly attached: HostedSessionId[] = []
   /** Session ids whose attach rejects. */
@@ -92,7 +97,10 @@ class FakeWorkspace implements Workspace {
 
   get sessionIds(): readonly HostedSessionId[] { return this.members }
   getSessionHeaders(): readonly SessionHeader[] { return [] }
-  async setTitle(): Promise<void> {}
+  async setTitle(title: string): Promise<void> {
+    this.renamed.push(title)
+    this.title = title
+  }
   async attachSession(sessionId: HostedSessionId): Promise<void> {
     if (this.failing.has(String(sessionId)) || this.attachError !== undefined) throw this.attachError ?? new Error('attach refused')
     this.attached.push(sessionId)
@@ -147,7 +155,8 @@ test('an unregistered directory is registered under its title, appended, and the
     const other = await directoryUnder(root, 'other')
     // 同一目录的另一种写法：规范化后必须与分组目录相等。
     const alias = join(root, 'alias')
-    await symlink(directory, alias, 'dir')
+    // junction：Windows 上建目录连接不需要额外权限，其他平台上与目录符号链接等价。
+    await symlink(directory, alias, 'junction')
     const stored = [
       header('s-direct', directory),
       header('s-alias', alias),
@@ -205,6 +214,29 @@ test("one stored session's attach failure is reported and the remaining sessions
     assert.deepEqual(existing.attached.map(String), ['s-first', 's-third'])
     assert.equal(reports.length, 1)
     assert.match(reports[0]?.[0] ?? '', /attaching the stored session s-second to the group .+ failed/u)
+  } finally {
+    await cleanup()
+  }
+})
+
+test('a group the official registry created under the directory name takes the bot title and moves to the end', async () => {
+  const { root, cleanup } = await tempRoot()
+  try {
+    const directory = await directoryUnder(root, 'lark', 'cli_ab86a746f978dc14')
+    const registry = new FakeRegistry()
+    // 官方注册表首次初始化时按目录名自建的工作区。
+    const bootstrapped = new FakeWorkspace(WorkspaceId('ws-bootstrapped'), directory, 'cli_ab86a746f978dc14')
+    registry.workspaces.push(bootstrapped)
+    const { warn, reports } = collector()
+    await ensureWorkspaceGroup({
+      registry, directory, title: '飞书 · kevin', canonical: new Map(), warn,
+      stored: [header('s-1', directory)],
+    })
+    assert.deepEqual(registry.calls, [`resolve ${directory}`, 'insert ws-bootstrapped '])
+    assert.equal(bootstrapped.title, '飞书 · kevin')
+    assert.deepEqual(bootstrapped.renamed, ['飞书 · kevin'])
+    assert.deepEqual(bootstrapped.attached.map(String), ['s-1'])
+    assert.deepEqual(reports, [])
   } finally {
     await cleanup()
   }
@@ -421,6 +453,68 @@ test('without the workspace registry the bots still mount and no group warning i
     openLatest(harness)
     await waitFor(() => bot.status === Status.ONLINE)
     assert.equal(harness.warns.some(args => args.some(arg => typeof arg === 'string' && arg.includes('sidebar group'))), false)
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a workspace registry that becomes active after the plugin still registers every group and the sessions created meanwhile', async () => {
+  let early: HostedSessionId | undefined
+  const harness = await boot({
+    records: [{ botId: 'aibot_demo' }],
+    secrets: { [REF]: 'wecom-secret-1' },
+  })
+  try {
+    const composition = { agentPreset: 'standard', provider: 'mock', model: 'mock', cwd: botDirectory(harness.home) }
+    const bind = (chat: string) => [{ chat: chatOf('wecom:aibot_demo', chat), writable: true, home: true }]
+    // 分组面尚未建立：此刻创建的托管会话先记下入组请求。
+    const first = await harness.ctx.im.sessions.ensure({ key: 'conv:before-registry', owner: 'yootun-im-router', composition, bindings: bind('chat-1') })
+    early = (await harness.ctx.im.sessions.agent(first.key)).id
+    assert.equal(harness.ctx.get('workspaceRegistry'), undefined)
+    await harness.ctx.plugin(WorkspaceRegistry)
+    const group = await waitFor(() => harness.ctx.workspaceRegistry.list().find(workspace => workspace.title === GROUP_TITLE))
+    await waitFor(() => early !== undefined && group.sessionIds.includes(early))
+    // 服务就绪之后创建的会话直接入组。
+    const second = await harness.ctx.im.sessions.ensure({ key: 'conv:after-registry', owner: 'yootun-im-router', composition, bindings: bind('chat-2') })
+    const agent = await harness.ctx.im.sessions.agent(second.key)
+    await waitFor(() => group.sessionIds.includes(agent.id))
+    assert.deepEqual([...group.sessionIds].map(String).sort(), [String(early), String(agent.id)].sort())
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a group the official registry bootstrapped under the directory name is retitled and keeps its sessions', async () => {
+  let storedId: HostedSessionId | undefined
+  const harness = await boot({
+    records: [{ botId: 'aibot_demo' }],
+    secrets: { [REF]: 'wecom-secret-1' },
+    async beforeRegistry(ctx) {
+      // 注册表首次初始化时按历史会话的工作目录自行建组，标题是目录名。
+      await mkdir(botDirectory(imHomeDir()), { recursive: true })
+      const directory = await realpath(botDirectory(imHomeDir()))
+      const composition = { agentPreset: 'standard', provider: 'mock', model: 'mock', cwd: directory }
+      const bindings = [{ chat: chatOf('wecom:aibot_demo', 'chat-1'), writable: true, home: true }]
+      const record = await ctx.im.sessions.ensure({ key: 'conv:stored', owner: 'yootun-im-router', composition, bindings })
+      const agent = await ctx.im.sessions.agent(record.key)
+      storedId = agent.id
+      let ended = false
+      ctx.on('im/activity', (_activity, change) => { if (change === 'end') ended = true })
+      await ctx.im.sessions.deliver(agent.id, { id: 'turn-1', mode: 'followup', content: [{ type: 'text', text: '你好' }] })
+      await waitFor(() => ended)
+      await ctx.sessionPersistence.flush()
+      await ctx.plugin(WorkspaceRegistry)
+      // 前提：官方自建的分组以目录名出现在注册表里。
+      assert.equal(ctx.workspaceRegistry.list().find(workspace => workspace.path === directory)?.title, 'aibot_demo')
+    },
+  })
+  try {
+    const registry = harness.ctx.workspaceRegistry
+    await waitFor(() => registry.list().some(workspace => workspace.title === GROUP_TITLE))
+    assert.equal(registry.list().some(workspace => workspace.title === 'aibot_demo'), false)
+    const group = registry.list().find(workspace => workspace.title === GROUP_TITLE)
+    await waitFor(() => storedId !== undefined && group?.sessionIds.includes(storedId) === true)
+    assert.deepEqual([...(group?.sessionIds ?? [])].map(String), [String(storedId)])
   } finally {
     await harness.close()
   }

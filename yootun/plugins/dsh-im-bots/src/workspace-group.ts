@@ -8,6 +8,8 @@
  *
  * - 登记幂等：目录已登记时沿用现有工作区，不改标题、不移动位置；新登记的
  *   工作区追加到工作区列表末尾（官方默认插在最前，会挤到用户自己的项目）。
+ *   例外：官方注册表首次初始化时按会话目录自行建组，标题是目录名、位置按会
+ *  话时间——这样的分组接管为本机器人的标题并移到末尾；用户改过名的保持原样。
  * - 存量收编：会话快照里规范化工作目录等于分组目录的会话逐个入组，包括被
  *   `/new` 重置的旧代会话；单个会话入组失败只告警，其余会话继续。
  * - 托管会话入组：会话创建与恢复时按其工作目录找到分组并挂入；目录没有分
@@ -16,6 +18,7 @@
  * 注册表、会话快照与告警回调由调用方注入，本模块不读 `ctx`。
  * @module
  */
+import { basename, parse } from 'node:path'
 import type { SessionHeader, SessionId } from '@deepseek-ai/dsh-session/types'
 import { realpathNormalize, type Workspace, type WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 
@@ -44,7 +47,7 @@ export function workspaceGroupTitle(groupLabel: string, label: string): string {
  * the memo first.
  * @param canonical - The memo one registration pass shares, keyed by the spelling read from a session header.
  * @param cwd - The working directory of a session header.
- * @returns the canonical path, or `undefined` when the spelling does not name an existing directory.
+ * @returns the canonical path, or `undefined` when the spelling does not resolve.
  */
 async function canonicalOf(canonical: CanonicalPaths, cwd: string): Promise<string | undefined> {
   if (canonical.has(cwd)) return canonical.get(cwd)
@@ -82,10 +85,22 @@ async function adoptStoredSessions(
 }
 
 /**
+ * The title the official registry gives a workspace it creates on its own:
+ * the directory's final segment under the host platform's path rules.
+ * @param path - A canonical workspace path.
+ * @returns the default title of that path.
+ */
+function defaultTitleOf(path: string): string {
+  return basename(path) || parse(path).root
+}
+
+/**
  * Register one bot's sidebar group and adopt the stored sessions of its
  * directory into it. An already registered directory keeps its workspace,
- * title and position. Every failure of the registration rejects to the
- * caller.
+ * title and position unless it still carries the official default title, in
+ * which case it takes this bot's title and moves to the end of the list. A
+ * failing registration, rename or move rejects to the caller; a failing
+ * session adoption is reported.
  * @param input - The registry, the stored session headers, the bot directory, the group title, the memo and the warn callback.
  */
 export async function ensureWorkspaceGroup(input: {
@@ -97,12 +112,18 @@ export async function ensureWorkspaceGroup(input: {
   warn: WorkspaceGroupWarn
 }): Promise<void> {
   const { registry, stored, directory, title, canonical, warn } = input
-  let workspace = await registry.resolveByPath(directory)
-  if (workspace === undefined) {
-    workspace = await registry.create(directory, title)
-    await registry.insertBefore(workspace.id)
+  const existing = await registry.resolveByPath(directory)
+  if (existing === undefined) {
+    const created = await registry.create(directory, title)
+    await registry.insertBefore(created.id)
+    await adoptStoredSessions(created, stored, canonical, warn)
+    return
   }
-  await adoptStoredSessions(workspace, stored, canonical, warn)
+  if (existing.title === defaultTitleOf(existing.path)) {
+    await existing.setTitle(title)
+    await registry.insertBefore(existing.id)
+  }
+  await adoptStoredSessions(existing, stored, canonical, warn)
 }
 
 /**

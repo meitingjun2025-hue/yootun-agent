@@ -21,10 +21,10 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 // Type-only: pulls the `sessionPersistence` service declaration (ctx.get, optional read).
-import type {} from '@deepseek-ai/dsh-session-persistence'
+import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
 // Type-only: pulls the `workspaceRegistry` service declaration (ctx.get, optional read).
 import type {} from '@deepseek-ai/dsh-workspace'
-import type { SessionHeader } from '@deepseek-ai/dsh-session/types'
+import type { SessionHeader, SessionId } from '@deepseek-ai/dsh-session/types'
 // Type-only: pulls the `im` service declaration (ctx.im, injected).
 import type { ImMessageEvent } from '@deepseek-ai/dsh-im'
 import type { Session } from '@deepseek-ai/cordis-plugin-im-core'
@@ -51,7 +51,7 @@ import {
 import { projectBotState } from './status.ts'
 import {
   attachHostedSession, ensureWorkspaceGroup, workspaceGroupTitle,
-  type CanonicalPaths, type WorkspaceGroupWarn,
+  type CanonicalPaths, type WorkspaceGroupRegistry, type WorkspaceGroupWarn,
 } from './workspace-group.ts'
 
 /** The validated upsert request type, re-exported for the service's consumers. */
@@ -165,6 +165,25 @@ interface BotRuntime {
   welcomePending?: boolean | undefined
 }
 
+/**
+ * The sidebar-group face: installed once the workspace registry and the session
+ * persistence are both active. A composition without either keeps no face.
+ */
+interface GroupFace {
+  /** The workspace registry the group logic reads and writes. */
+  readonly registry: WorkspaceGroupRegistry
+  /** The stored-session listing the adoption of existing sessions reads. */
+  readonly snapshots: Pick<SessionPersistence, 'list'>
+  /** Append one group task to the serial chain; a task handles its own failures. */
+  enqueue(task: () => Promise<void>): void
+}
+
+/** One hosted session that asked for its group before the group face existed. */
+interface AwaitingGroup {
+  sessionId: SessionId
+  cwd: string
+}
+
 /** Whether a state latches into the state file (设计规格 §10：displaced / fatal 落盘). */
 function isLatched(state: ImBotState): state is 'displaced' | 'fatal' {
   return state === 'displaced' || state === 'fatal'
@@ -254,6 +273,106 @@ export function apply(ctx: Context, config: Config): void {
   /** Report one sidebar-group failure; the message names the operation, the readable error carries the cause. */
   const warnWorkspaceGroup: WorkspaceGroupWarn = (message, error) => {
     ctx.logger.warn('yootun-im-bots: %s: %s', message, loggableError(error))
+  }
+
+  /** The serial chain every group registration and session attachment runs on, in queue order. */
+  let groupChain: Promise<void> = Promise.resolve()
+  /** The installed group face; undefined while the workspace registry or the session persistence is not active. */
+  let groupFace: GroupFace | undefined
+  /** Sessions that asked for their group before the face existed; the first registration of the face adopts them. */
+  const awaitingGroups: AwaitingGroup[] = []
+  /** Resolves once the boot finished the legacy directory migration and created every derived working directory. */
+  let bootDirsReadyResolve: () => void = () => {}
+  const bootDirsReady: Promise<void> = new Promise((resolve) => { bootDirsReadyResolve = resolve })
+
+  /**
+   * Append one group task to the serial chain. A disposed plugin runs no queued
+   * task; a task that escapes its own failure handling is reported here.
+   * @param task - The registration or attachment to run.
+   */
+  const enqueueGroup = (task: () => Promise<void>): void => {
+    const next = groupChain.then(async () => {
+      if (disposing) return
+      await task()
+    })
+    groupChain = next.then(() => undefined, (error: unknown) => {
+      ctx.logger.warn('yootun-im-bots: a sidebar group task failed: %s', loggableError(error))
+    })
+  }
+
+  /**
+   * Queue the attachment of one hosted session to the group owning its working
+   * directory. A request that arrives before the group face exists waits for the
+   * face's first registration.
+   * @param sessionId - The hosted session.
+   * @param cwd - Its working directory.
+   */
+  const queueHostedSession = (sessionId: SessionId, cwd: string | undefined): void => {
+    if (cwd === undefined) return
+    const face = groupFace
+    if (face === undefined) {
+      awaitingGroups.push({ sessionId, cwd })
+      return
+    }
+    enqueueGroup(() => attachHostedSession({ registry: face.registry, sessionId, cwd, warn: warnWorkspaceGroup }))
+  }
+
+  /**
+   * Register the sidebar group of each record's derived working directory and
+   * adopt the stored sessions of that directory into it. The stored headers
+   * are read once per call; an unreadable listing still registers the groups.
+   * One record's failure leaves the others untouched, and a disposed plugin
+   * stops before its next record.
+   * @param registry - The workspace registry.
+   * @param snapshots - The stored-session listing.
+   * @param records - The registry records to register groups for.
+   */
+  const registerWorkspaceGroups = async (
+    registry: WorkspaceGroupRegistry,
+    snapshots: GroupFace['snapshots'],
+    records: readonly BotRecord[],
+  ): Promise<void> => {
+    let stored: readonly SessionHeader[]
+    try {
+      stored = (await snapshots.list()).map(snapshot => snapshot.header)
+    } catch (error: unknown) {
+      // 快照读不到时照常登记分组：存量会话留待分组面再次建立时收编，新会话照常入组。
+      ctx.logger.warn('yootun-im-bots: reading the stored sessions for the sidebar groups failed: %s', loggableError(error))
+      stored = []
+    }
+    const canonical: CanonicalPaths = new Map()
+    for (const record of records) {
+      if (disposing) return
+      // 自定义工作目录可能就是用户自己的工作区：不登记、不改名。
+      if (record.composition?.cwd !== undefined) continue
+      const entry = catalog[record.platform]
+      if (entry === undefined) continue
+      const directory = botWorkspaceDir(record, defaults)
+      try {
+        await ensureWorkspaceGroup({
+          registry,
+          stored,
+          directory,
+          title: workspaceGroupTitle(entry.groupLabel, record.label),
+          canonical,
+          warn: warnWorkspaceGroup,
+        })
+      } catch (error: unknown) {
+        ctx.logger.warn('yootun-im-bots: registering the sidebar group of bot %s (platform %s) at %s failed: %s',
+          record.id, record.platform, directory, loggableError(error))
+      }
+    }
+  }
+
+  /**
+   * Queue the group registration of records. Without a group face nothing is
+   * queued: the face's first registration covers every current record.
+   * @param records - The registry records to register groups for.
+   */
+  const queueWorkspaceGroups = (records: readonly BotRecord[]): void => {
+    const face = groupFace
+    if (face === undefined || records.length === 0) return
+    enqueueGroup(() => registerWorkspaceGroups(face.registry, face.snapshots, records))
   }
 
   /**
@@ -578,17 +697,10 @@ export function apply(ctx: Context, config: Config): void {
 
   // 托管会话入组：会话创建与恢复时按其工作目录找到分组并挂入。只认本宿主的
   // 托管会话（im 会话表里有记录的 id）；普通会话与子代理归官方与用户自己的
-  // 工作区管。监听同步返回，入组在后台完成，不拖慢会话创建。
+  // 工作区管。监听同步返回：入组请求排进分组面的串行链，不拖慢会话创建。
   ctx.on('agent/created', ({ agent }): undefined => {
     if (ctx.im.sessions.get(agent.id) === undefined) return undefined
-    const registry = ctx.get('workspaceRegistry')
-    if (registry === undefined) return undefined
-    void attachHostedSession({
-      registry,
-      sessionId: agent.id,
-      cwd: agent.session.header.cwd,
-      warn: warnWorkspaceGroup,
-    })
+    queueHostedSession(agent.id, agent.session.header.cwd)
     return undefined
   })
 
@@ -741,49 +853,6 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   /**
-   * Register the sidebar group of each record's derived working directory and
-   * adopt the stored sessions of that directory into it. The workspace
-   * registry and the session persistence are optional services: a composition
-   * without either keeps every hosted session under Ungrouped. The stored
-   * headers are read once per call; one record's failure leaves the others untouched.
-   * @param records - The registry records to register groups for.
-   */
-  const registerWorkspaceGroups = async (records: readonly BotRecord[]): Promise<void> => {
-    const registry = ctx.get('workspaceRegistry')
-    const snapshots = ctx.get('sessionPersistence')
-    if (registry === undefined || snapshots === undefined) return
-    let stored: readonly SessionHeader[]
-    try {
-      stored = (await snapshots.list()).map(snapshot => snapshot.header)
-    } catch (error: unknown) {
-      // 快照读不到时照常登记分组：存量会话留待下次启动收编，新会话照常入组。
-      ctx.logger.warn('yootun-im-bots: reading the stored sessions for the sidebar groups failed: %s', loggableError(error))
-      stored = []
-    }
-    const canonical: CanonicalPaths = new Map()
-    for (const record of records) {
-      // 自定义工作目录可能就是用户自己的工作区：不登记、不改名。
-      if (record.composition?.cwd !== undefined) continue
-      const entry = catalog[record.platform]
-      if (entry === undefined) continue
-      const directory = botWorkspaceDir(record, defaults)
-      try {
-        await ensureWorkspaceGroup({
-          registry,
-          stored,
-          directory,
-          title: workspaceGroupTitle(entry.groupLabel, record.label),
-          canonical,
-          warn: warnWorkspaceGroup,
-        })
-      } catch (error: unknown) {
-        ctx.logger.warn('yootun-im-bots: registering the sidebar group of bot %s (platform %s) at %s failed: %s',
-          record.id, record.platform, directory, loggableError(error))
-      }
-    }
-  }
-
-  /**
    * Apply one upsert. The precheck, the credential writes, the registry commit
    * and the replaced-reference unset hold the write serial chain, so concurrent
    * upserts of one principal cannot both pass the precheck or overwrite each
@@ -902,8 +971,9 @@ export function apply(ctx: Context, config: Config): void {
       }
       return runtime
     })
-    // 分组先于适配器上线登记：首条消息创建的会话到来时分组已就绪。
-    await registerWorkspaceGroups([runtime.record])
+    // 分组登记不占适配器重载的关键路径：入组请求与本记录的登记同链串行，首条
+    // 消息创建的会话不会抢在登记之前入组。
+    queueWorkspaceGroups([runtime.record])
     await loggedStep('the mount reload', runtime.record.id, () => reloadRuntime(runtime))
     bindingReports.reportBind(runtime.record)
     return { id: runtime.record.id }
@@ -936,6 +1006,33 @@ export function apply(ctx: Context, config: Config): void {
     await loggedStep('the mount teardown', id, () => enqueue(async () => { await unmountRuntime(unmounted) }))
     bindingReports.reportUnbind(unmounted.record)
   }
+
+  // 分组面随两个可选服务就绪后建立：工作区注册表的初始化要读完全部历史会话，
+  // 可能晚于本插件挂载，启动时按可选读取会静默错过这一次。就绪后先把现有记录
+  // 全部登记一次，再补上就绪前到达的入组请求；两个服务缺席的组合不登记，机器人
+  // 其余功能不变。登记不在机器人上线的路径上。
+  ctx.inject(['workspaceRegistry', 'sessionPersistence'], (scope) => {
+    const face: GroupFace = {
+      registry: scope.workspaceRegistry,
+      snapshots: scope.sessionPersistence,
+      enqueue: (task) => { enqueueGroup(task) },
+    }
+    groupFace = face
+    enqueueGroup(async () => {
+      // 首次登记等启动期的旧目录迁移与派生目录创建完成：服务先于启动流程就绪时，
+      // 抢在目录存在之前登记会因目录缺失失败，而这一次运行不会再登记。
+      await bootDirsReady
+      await registerWorkspaceGroups(
+        face.registry, face.snapshots, [...runtimes.values()].map(runtime => runtime.record),
+      )
+      for (const request of awaitingGroups.splice(0)) {
+        await attachHostedSession({ registry: face.registry, ...request, warn: warnWorkspaceGroup })
+      }
+    })
+    scope.effect(() => () => {
+      if (groupFace === face) groupFace = undefined
+    }, 'yootun-im-bots: release the sidebar group face')
+  })
 
   // 进程内写面（工单 M4）：upsert / remove 与路由 action 是同一函数（不复制
   // 写序），路由按 HTTP 收敛错误码，服务方直接拿到抛出的原始错误；workspaceDir
@@ -989,7 +1086,7 @@ export function apply(ctx: Context, config: Config): void {
     }
     await migrateLegacyWorkspaces()
     await createBootWorkspaceDirs()
-    await registerWorkspaceGroups([...runtimes.values()].map(runtime => runtime.record))
+    bootDirsReadyResolve()
     for (const runtime of [...runtimes.values()]) {
       if (!runtime.record.enabled) continue
       void reloadRuntime(runtime).catch((error: unknown) => {
