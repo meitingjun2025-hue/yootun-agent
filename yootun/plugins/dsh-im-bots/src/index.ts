@@ -174,14 +174,6 @@ interface GroupFace {
   readonly registry: WorkspaceGroupRegistry
   /** The stored-session listing the adoption of existing sessions reads. */
   readonly snapshots: Pick<SessionPersistence, 'list'>
-  /** Append one group task to the serial chain; a task handles its own failures. */
-  enqueue(task: () => Promise<void>): void
-}
-
-/** One hosted session that asked for its group before the group face existed. */
-interface AwaitingGroup {
-  sessionId: SessionId
-  cwd: string
 }
 
 /** Whether a state latches into the state file (设计规格 §10：displaced / fatal 落盘). */
@@ -279,8 +271,11 @@ export function apply(ctx: Context, config: Config): void {
   let groupChain: Promise<void> = Promise.resolve()
   /** The installed group face; undefined while the workspace registry or the session persistence is not active. */
   let groupFace: GroupFace | undefined
-  /** Sessions that asked for their group before the face existed; the first registration of the face adopts them. */
-  const awaitingGroups: AwaitingGroup[] = []
+  /**
+   * Sessions that asked for their group before the face existed, by session id
+   * (a resumed session asks again); the first registration of the face adopts them.
+   */
+  const awaitingGroups = new Map<SessionId, string>()
   /** Resolves once the boot finished the legacy directory migration and created every derived working directory. */
   let bootDirsReadyResolve: () => void = () => {}
   const bootDirsReady: Promise<void> = new Promise((resolve) => { bootDirsReadyResolve = resolve })
@@ -311,7 +306,7 @@ export function apply(ctx: Context, config: Config): void {
     if (cwd === undefined) return
     const face = groupFace
     if (face === undefined) {
-      awaitingGroups.push({ sessionId, cwd })
+      awaitingGroups.set(sessionId, cwd)
       return
     }
     enqueueGroup(() => attachHostedSession({ registry: face.registry, sessionId, cwd, warn: warnWorkspaceGroup }))
@@ -1015,7 +1010,6 @@ export function apply(ctx: Context, config: Config): void {
     const face: GroupFace = {
       registry: scope.workspaceRegistry,
       snapshots: scope.sessionPersistence,
-      enqueue: (task) => { enqueueGroup(task) },
     }
     groupFace = face
     enqueueGroup(async () => {
@@ -1025,9 +1019,11 @@ export function apply(ctx: Context, config: Config): void {
       await registerWorkspaceGroups(
         face.registry, face.snapshots, [...runtimes.values()].map(runtime => runtime.record),
       )
-      for (const request of awaitingGroups.splice(0)) {
-        await attachHostedSession({ registry: face.registry, ...request, warn: warnWorkspaceGroup })
+      // 全部处理完再清空：服务在处理途中失活时，尚未处理的请求留给下一个分组面。
+      for (const [sessionId, cwd] of awaitingGroups) {
+        await attachHostedSession({ registry: face.registry, sessionId, cwd, warn: warnWorkspaceGroup })
       }
+      awaitingGroups.clear()
     })
     scope.effect(() => () => {
       if (groupFace === face) groupFace = undefined

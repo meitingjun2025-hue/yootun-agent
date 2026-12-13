@@ -120,8 +120,9 @@ export async function ensureWorkspaceGroup(input: {
     return
   }
   if (existing.title === defaultTitleOf(existing.path)) {
-    await existing.setTitle(title)
+    // 先移位再改名：移位失败时标题仍是目录名，下一次登记会重新接管。
     await registry.insertBefore(existing.id)
+    await existing.setTitle(title)
   }
   await adoptStoredSessions(existing, stored, canonical, warn)
 }
