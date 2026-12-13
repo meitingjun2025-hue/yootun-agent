@@ -510,7 +510,7 @@ test('the registry bots row mounts its bot dynamically and the provider rules ro
     assert.equal(record.owner, 'yootun-im-router')
     assert.equal(record.meta?.ruleId, 'bot:aibot_demo')
     assert.equal(record.bindings[0]?.writable, true, 'the wildcard bot source is writable')
-    const wecomHeader = /<im-chat key="wecom:aibot_demo\|group:wrChat1" source="feishu" type="group" user="u1" \/>/u
+    const wecomHeader = /<im-chat key="wecom:aibot_demo\|group:wrChat1" source="yootun-all" type="group" user="u1" \/>/u
     await waitFor(() => model.requests.some((_, index) => wecomHeader.test(model.promptText(index))), 15_000)
 
     // 渲染器经被动流式回复到假平台（finish=true 终态），等它落定再收尾。

@@ -19,9 +19,11 @@ import { ElementRegistry, Satori, defineMode, h, variantTable, type ChatRef, typ
 import { FakeAdapter, type TextModeOptions, type TextTypes } from '@deepseek-ai/cordis-plugin-im-core/testing'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { Session, type SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { ImChatKey, ImSessionRecord } from '@deepseek-ai/dsh-im'
-import SessionStore from '@deepseek-ai/dsh-session'
+import { createLiveSession } from '@deepseek-ai/dsh-agent-loop-testkit'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Storage from '@deepseek-ai/dsh-storage'
@@ -178,6 +180,7 @@ export async function boot(options: BootOptions = {}): Promise<Harness> {
   installStandIn(ctx, 'fs', { resolve: async () => ({}), processPath: () => '', writeBytes: async () => ({}) })
   installStandIn(ctx, 'workingDirectory', { ensure: async () => root })
   await ctx.plugin(SessionStore)
+  await ctx.plugin(PersistedSessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   // im 宿主的注入面含 agents 与 sessionPersistence：两者在 ApprovalService 前挂载。
@@ -190,10 +193,9 @@ export async function boot(options: BootOptions = {}): Promise<Harness> {
   ctx.provide('storageDomain', facility)
   await ctx.plugin(ApprovalService)
   await ctx.plugin(Satori)
-  await ctx.plugin(ImService, {
-    sources: [{ id: 'team', bot: 'fake:bot', writable: true, store: 'all' as const }],
-    retryIntervalMs: 60_000,
-  })
+  await ctx.plugin(ImService, { retryIntervalMs: 60_000 })
+  // 上游 0.3.0 起准入规则经 ctx.im.sources.provide 注册（不再经 im 行配置）。
+  ctx.im.sources.provide({ id: 'team', bot: 'fake:bot', chats: [], users: [], writable: true, store: 'all' })
   await ctx.plugin(FakeAdapter, { modes: { text: createButtonMode() }, stream: { text: 'edit' } })
   const fake = ctx.bots.find((candidate): candidate is FakeAdapter => candidate instanceof FakeAdapter)
   if (fake === undefined) throw new Error('approval harness: the FakeAdapter bot is not mounted')
@@ -292,12 +294,14 @@ export async function hostSession(ctx: Context, chatId: string, options: { bot?:
  * @param record - the hosted record whose session id names the agent.
  * @returns the structured agent.
  */
-export function makeAgent(record: ImSessionRecord): Agent {
-  // 分离 Session（不经 session store）：审批缝只需要可追加审计对的日志与打开
-  // 的轮次；store 的 `sessions` 面在门禁单面程序里被客户端 contract 并名，不
-  // 经它取。公开 Agent 面只有 `id`，运行时面补 `session`，服务与本插件只读这
-  // 两个成员。
-  const session = Session.create(record.sessionId)
+export async function makeAgent(ctx: Context, record: ImSessionRecord): Promise<Agent> {
+  // 经 sessionData + store 建立受管 Session：审批缝只需要可追加审计对的日志与打开
+  // 的轮次。公开 Agent 面只有 `id`，运行时面补 `session`，服务与本插件只读这两
+  // 个成员。同一 hosted record 的重复装配复用 store 里的活 Session（受管 Session
+  // 不能按同 id 重建）；首轮打开的轮次保持打开，后续审批落同一轮次。
+  const live = ctx.sessions.get(record.sessionId)
+  if (live !== undefined) return { id: record.sessionId, session: live } as Agent
+  const session = await createLiveSession(ctx, { id: record.sessionId })
   session.append('turn/start', { turn: 1 })
   return { id: record.sessionId, session } as Agent
 }
@@ -307,8 +311,8 @@ export function makeAgent(record: ImSessionRecord): Agent {
  * @param id - an arbitrary session id outside the im host's records.
  * @returns the structured agent.
  */
-export function makeLooseAgent(id: SessionId): Agent {
-  const session = Session.create(id)
+export async function makeLooseAgent(ctx: Context, id: SessionId): Promise<Agent> {
+  const session = await createLiveSession(ctx, { id })
   session.append('turn/start', { turn: 1 })
   return { id, session } as Agent
 }

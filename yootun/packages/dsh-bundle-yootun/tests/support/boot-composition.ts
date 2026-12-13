@@ -46,7 +46,8 @@ import LlmRuntime, { LlmAdapter } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk, ToolCallId } from '@deepseek-ai/dsh-llm'
 import ImService from '@deepseek-ai/dsh-im'
 import * as SessionCommands from '@deepseek-ai/dsh-im-session-commands'
-import SessionStore from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import Storage from '@deepseek-ai/dsh-storage'
@@ -518,6 +519,7 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
     : options?.sendFile === true ? new SendFileModel() : new BundleModel()
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(SessionStore)
+  await ctx.plugin(PersistedSessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   // 审批缝（真机联调修复轮 5 的 probeTool 用例需要）：托管会话策略由 patch 的
   // yootun-im-router 覆盖行钉 ask，审批请求经瀑布流落到桥接插件。
@@ -527,7 +529,7 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
   await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(JsonlSessionPersistence, { root: join(root, 'sessions'), compression: 'none' })
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop)
   await ctx.plugin(CommandRuntime)
   await ctx.plugin(Storage)
   ctx.storage.backend.register('memory', new MemoryStorageBackend())
@@ -638,6 +640,7 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
     name: 'im-feishu',
     inject: ['satori'],
     apply: async (child: Context): Promise<void> => {
+      provideImSources(child)
       const adapter = options?.plainAdapter === true ? FakeAdapter : ReactingFakeAdapter
       // 按钮渲染模式：审批桥接用例从流式负载提取 `[button id=… data=…]` 标记
       // 再派发点击；文本 / p / br 的渲染与 createTextMode 一致，既有用例的负载
@@ -687,6 +690,7 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
     name: 'im-wecom',
     inject: ['satori'],
     apply: async (child: Context): Promise<void> => {
+      provideImSources(child)
       await child.plugin(DrillAdapter)
       const bot = child.bots.find((candidate): candidate is DrillAdapter => candidate instanceof DrillAdapter)
       if (bot === undefined) throw new Error('composition fixture: the DrillAdapter bot is not mounted')
@@ -729,6 +733,19 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
     ['@yootun/cordis-plugin-im-adapter-weixin', WeixinAdapter],
   ])
 
+  // 上游 0.3.0 起准入规则不再经 im 行配置：组合把产品 patch 与用例覆盖里的来源
+  // 收集到这里，Loader 完成后经 ctx.im.sources.provide 注册（启动等待窗内的消息
+  // 按上游语义等待规则注册后派发）。
+  const imSources: Array<{ id: string; bot: string; writable?: boolean; store?: 'all' | 'addressed' }> = []
+  let imSourcesProvided = false
+  /** 注册组合收集的准入规则（幂等）：上游 0.3.0 起规则经 ctx.im.sources.provide 注册。 */
+  const provideImSources = (child: Context): void => {
+    if (imSourcesProvided) return
+    imSourcesProvided = true
+    for (const source of imSources) {
+      child.im.sources.provide({ ...source, chats: [], users: [] })
+    }
+  }
   const list = bundlePatches()
     // Rows that override entries of the web-app base cannot apply in this composition, and the
     // `im` / `im-feishu` overrides carry `!!js` expressions (env-gated disabled and credentials)
@@ -757,7 +774,10 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
     }
     for (const row of patch.insert ?? []) {
       if (row.id === 'im-feishu') {
+        // 产品 patch 的 im-feishu 行带 env 门控 disabled（上游 0.3.0 起该行由本产品
+        // insert 提供）；夹具要用它挂 FakeAdapter，必须一并清掉 disabled。
         row.name = 'fixture:fake-adapter'
+        delete row.disabled
         delete row.config
       }
       if (row.id === 'im') {
@@ -767,18 +787,18 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
           // `feishu`——复刻真机旧 profile patch 把来源改名的形态（注册表规则
           // 按 bot 匹配后，来源 id 不再参与路由；`sourceId: 'yootun-all'` 的
           // 用例证明产品 patch 的原名同样路由）。
+          // bots boot 走产品语义：通配准入来源 yootun-all 由产品插件
+          // yootun-im-bots 在加载时 provide（上游 0.3.0 起准入规则不再经 im 行配置），
+          // 夹具不再重复注册（重复 id 会被宿主拒绝）。
           row.config = {
-            sources: [{ id: bots.sourceId ?? 'feishu', bot: '*', writable: true, store: 'addressed' }],
             media: { source: { file: false, internal: false } },
             tools: { readOnly: true, publishFiles: true, fileDir: '.dsh/im' },
           }
         } else {
           // 企微 boot 需要接纳 wecom 来源，并放开 `satori:` 内部媒体（解密路由交付图片）。
+          imSources.push({ id: 'team', bot: 'fake:bot', writable: true, store: 'all' })
+          if (wecom) imSources.push({ id: 'wecom', bot: `wecom:${wecom.botId}`, writable: true, store: 'all' })
           row.config = {
-            sources: [
-              { id: 'team', bot: 'fake:bot', writable: true, store: 'all' },
-              ...(wecom ? [{ id: 'wecom', bot: `wecom:${wecom.botId}`, writable: true, store: 'all' }] : []),
-            ],
             media: { source: { file: false, internal: wecom !== undefined } },
             tools: { readOnly: true, publishFiles: true, fileDir: '.dsh/im' },
           }

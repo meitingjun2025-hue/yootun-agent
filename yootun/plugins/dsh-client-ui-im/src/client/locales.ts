@@ -1,5 +1,5 @@
 /**
- * 「消息渠道」分区的 locale 词典：zh 为 key-set source of truth，en 跟随键集。
+ * 「IM机器人」分区的 locale 词典：zh 为 key-set source of truth，en 跟随键集。
  * 平台名、各平台绑定指引与手动接入标题只存在于本文件（platform-neutral 红线
  * 豁免本文件），组件按 `platform.<id>` / `platform.<id>.hint` /
  * `manualTitle.<id>` 动态取词；目录外的平台 id 回落显示原始 id / 空指引 /
@@ -7,7 +7,7 @@
  */
 
 export const zh = {
-  nav: '消息渠道',
+  nav: 'IM机器人',
   sectionIntro: '绑定飞书、企业微信或微信机器人后，聊天消息会进入托管会话并由智能体回复。',
   platformSwitch: '平台',
   onlineCount: '{online} / {total} 在线',
@@ -125,7 +125,7 @@ export const zh = {
 export type ImLocaleKey = keyof typeof zh
 
 export const en: Record<ImLocaleKey, string> = {
-  nav: 'Message channels',
+  nav: 'IM bots',
   sectionIntro: 'Bind a Feishu, WeCom or WeChat bot and its chat messages reach a hosted session answered by the agent.',
   platformSwitch: 'Platform',
   onlineCount: '{online} / {total} online',

@@ -1,5 +1,5 @@
 /**
- * `@yootun/dsh-client-ui-im` 浏览器半：设置页「消息渠道」分区。机器人列表与
+ * `@yootun/dsh-client-ui-im` 浏览器半：设置页「IM机器人」分区。机器人列表与
  * 状态灯（5 秒可见性驱动轮询同源状态路由）、扫码接入区块（1 秒轮询按平台的
  * setup 路由，attempt 终态即停；要求接入名的平台先展开接入表单填客户名称、
  * `awaiting_input` 渲染配对码输入）——两组轮询器随分区挂载创建、卸载释放，
@@ -28,7 +28,7 @@ import { createImSetupPoller, createImStatusPoller, documentVisibility } from '.
 import { NS, en, zh } from './locales.ts'
 
 /** Required services (cordis fiber inject). */
-export const inject = ['slots', 'locale', 'remote', 'remote.session', 'remote.agentPresets']
+export const inject = ['slots', 'locale', 'remote', 'remote.models', 'remote.agentPresets']
 
 /**
  * Project the selectable preset rows: broken presets cannot compose a session,
@@ -99,7 +99,7 @@ export function apply(ctx: ClientContext): void {
   // 模型目录：区块模型行展开时读取一次；读不到（远端缺席 / 目录失败）返回
   // undefined，模型行只显示「跟随 DSH 默认」。
   const modelCatalog = async (): Promise<ModelCatalogFace | undefined> => {
-    const response = await ctx.remote.session.modelCatalog()
+    const response = await ctx.remote.models.catalog()
     if (!response.ok) return undefined
     return {
       default: { provider: response.value.default.provider, model: response.value.default.model },

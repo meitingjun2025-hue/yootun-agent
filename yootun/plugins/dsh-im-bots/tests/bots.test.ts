@@ -763,44 +763,22 @@ test('catalog bot ids follow each platform adapter scheme', () => {
   assert.equal(catalog.wecom?.botId('aibot_demo'), 'wecom:aibot_demo')
 })
 
-test('the rule provider probes the admission sources once and warns when the legacy id is gone', async () => {
+test('the plugin provides the wildcard admission source at load and the probe stays silent', async () => {
   const harness = await boot({
     records: [{ botId: 'aibot_demo' }],
     secrets: { [REF]: 'wecom-secret-1' },
-    imSources: [{ id: 'feishu', bot: '*', writable: true, store: 'addressed' }],
   })
   try {
-    const provider = harness.ctx.get('yootunImRules')
-    assert.ok(provider !== undefined)
-    // 首次读取探测一次：im 宿主没有 yootun-all 来源时提示（规则已按 bot 匹配，
-    // 不打断加载与路由）。
-    provider.list()
-    const logged = harness.warns.map(args => args.map(String).join(' '))
-    assert.ok(
-      logged.some(line => line.includes('no source named yootun-all') && line.includes('match by bot id')),
-      'the missing legacy source id is warned once with the bot-matching note',
-    )
-    provider.list()
-    assert.equal(harness.warns.map(args => args.map(String).join(' ')).filter(line => line.includes('no source named yootun-all')).length, 1,
-      'the probe runs only on the first read')
-  } finally {
-    await harness.close()
-  }
-})
-
-test('no admission warning fires while the legacy source id is present', async () => {
-  const harness = await boot({
-    records: [{ botId: 'aibot_demo' }],
-    secrets: { [REF]: 'wecom-secret-1' },
-    imSources: [{ id: 'yootun-all', bot: '*', writable: true, store: 'addressed' }],
-  })
-  try {
+    // 上游 0.3.0 起准入规则经 ctx.im.sources.provide 注册：通配来源 yootun-all 由
+    // 本插件加载时注册，不再经 im 行配置，运维 patch 改写来源 id 的旧形态不复存在。
+    const sources = harness.ctx.im.status().sources.map(source => source.id)
+    assert.ok(sources.includes('yootun-all'), `the wildcard admission source is provided: ${JSON.stringify(sources)}`)
     const provider = harness.ctx.get('yootunImRules')
     assert.ok(provider !== undefined)
     provider.list()
     const logged = harness.warns.map(args => args.map(String).join(' '))
-    assert.ok(logged.every(line => !line.includes('no source named yootun-all')),
-      'the product-patch shape (yootun-all present) stays silent')
+    assert.ok(logged.every(line => !line.includes('yootun-all')),
+      'a provided wildcard source is never reported as missing')
   } finally {
     await harness.close()
   }

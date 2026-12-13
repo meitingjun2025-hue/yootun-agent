@@ -15,6 +15,7 @@ import type { RequestOptions } from 'node:http'
 import { Socket } from 'node:net'
 import { test, after } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
@@ -708,6 +709,7 @@ test('media_upload 工具：真实组合注册、不接受路径参数、人机�
   ctx.reflect.provide('yootunWorkbench', wb)
   const browser = await startRouteServer(routes)
   try {
+    await ctx.plugin(PersistedSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
@@ -782,6 +784,7 @@ test('media_upload 工具：调用方取消投影取消错误；上传失败回�
   })
   ctx.reflect.provide('yootunWorkbench', wb)
   try {
+    await ctx.plugin(PersistedSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
@@ -813,6 +816,7 @@ test('media_upload 工具：调用方取消投影取消错误；上传失败回�
     ctx2.reflect.provide('webServer', { getOrigin: () => ORIGIN, register: () => () => undefined })
     ctx2.reflect.provide('yootunWorkbench', wb2)
     try {
+      await ctx2.plugin(PersistedSessionDataService)
       await ctx2.plugin(SessionProjectionRegistry)
       await ctx2.plugin(SystemPrompt)
       await ctx2.plugin(ToolRuntime)
@@ -1138,6 +1142,7 @@ test('media_upload 输出 schema 收紧为 additionalProperties:false', async ()
   ctx.reflect.provide('webServer', { getOrigin: () => ORIGIN, register: () => () => undefined })
   ctx.reflect.provide('yootunWorkbench', wb)
   try {
+    await ctx.plugin(PersistedSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
@@ -1185,6 +1190,7 @@ test('插件 dispose 等待异步清理：真实 apply 路由可用、暂存目�
   ctx.reflect.provide('yootunWorkbench', wb)
   let browser: Awaited<ReturnType<typeof startRouteServer>> | undefined
   try {
+    await ctx.plugin(PersistedSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
@@ -1283,6 +1289,7 @@ test('dispose 等 staging 在途请求 settle：handler-settled 先于 dispose-d
   let handlerResolve: (value: { statusCode: number | undefined; body: Record<string, unknown> }) => void = () => undefined
   const handlerSettled = new Promise<{ statusCode: number | undefined; body: Record<string, unknown> }>(resolve => { handlerResolve = resolve })
   try {
+    await ctx.plugin(PersistedSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
@@ -1427,6 +1434,9 @@ async function toolHarness(options: { tos?: FakeTos } = {}): Promise<{
   const ctx = new Context()
   ctx.reflect.provide('webServer', { getOrigin: () => ORIGIN, register: () => () => undefined })
   ctx.reflect.provide('yootunWorkbench', wb)
+  // 上游 0.3.0 起 SessionProjectionRegistry 硬依赖 ctx.sessionData：先挂持久化
+  // Session 数据服务，否则投影注册表构造失败并让 tools 连锁不可用。
+  await ctx.plugin(PersistedSessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)

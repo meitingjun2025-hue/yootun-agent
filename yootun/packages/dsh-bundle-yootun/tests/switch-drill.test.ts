@@ -122,7 +122,7 @@ test('the switch drill migrates stored chat keys and routes the placeholder adap
   try {
     assert.ok(drill.drill)
     const drillHeader = new RegExp(
-      `<im-chat key="drill:aibot_demo\\|chat:${DRILL_CHAT_ID}" source="feishu" type="group" user="${DRILL_USER_ID}" \\/>`, 'u')
+      `<im-chat key="drill:aibot_demo\\|chat:${DRILL_CHAT_ID}" source="yootun-all" type="group" user="${DRILL_USER_ID}" \\/>`, 'u')
     const record = await waitFor(
       () => drill.ctx.im.sessions.get(`conversation:drill:aibot_demo|chat:${DRILL_CHAT_ID}`), 15_000)
     assert.equal(record.owner, 'yootun-im-router')
