@@ -1,5 +1,5 @@
 /**
- * 「消息渠道」client 测试（jsdom，独立于官方 vitest scope）：
+ * 「IM机器人」client 测试（jsdom，独立于官方 vitest scope）：
  * `pnpm --filter @yootun/dsh-client-ui-im test`（vitest 段）。
  */
 import { fileURLToPath } from 'node:url'

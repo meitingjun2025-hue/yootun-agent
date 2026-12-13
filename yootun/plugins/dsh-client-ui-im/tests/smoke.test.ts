@@ -1,5 +1,5 @@
 /**
- * 消息渠道设置分区冒烟测试（node --test）：node 半插件身份。浏览器半含 JSX
+ * IM机器人设置分区冒烟测试（node --test）：node 半插件身份。浏览器半含 JSX
  * 源文件，其入口与分区组件由 vitest 段覆盖（tests/client/）。
  * 运行：`pnpm --filter @yootun/dsh-client-ui-im test`。
  */

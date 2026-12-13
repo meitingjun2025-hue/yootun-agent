@@ -11,10 +11,12 @@ import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { SessionId } from '@deepseek-ai/dsh-session'
+import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { ImChatKey, ImMediaFileItem, ImSendResult } from '@deepseek-ai/dsh-im'
 import { createUserMessage, type ToolCallId } from '@deepseek-ai/dsh-llm'
-import SessionStore from '@deepseek-ai/dsh-session'
+import { createLiveSession } from '@deepseek-ai/dsh-agent-loop-testkit'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
@@ -211,6 +213,7 @@ function assertFailure(result: ToolExecutionResult, code: string): void {
 async function mountedTools(host: IntegrationHost): Promise<{ ctx: Context; mcpCalls: McpCall[] }> {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
+  await ctx.plugin(PersistedSessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
@@ -261,11 +264,18 @@ async function runTool(ctx: Context, agent: Agent, name: string, args: unknown):
   })
 }
 
+let liveSessionSeq = 0
+/** 一次集成用例的受管 Session：独立 id，经 sessionData + store 建立（上游 0.3.0 的构造路径）。 */
+async function liveSession(ctx: Context): Promise<Session> {
+  liveSessionSeq += 1
+  return createLiveSession(ctx, { id: brandString<SessionId>(`integration-${String(liveSessionSeq)}`) })
+}
+
 test('five staged images upload as one complete batch without creating a video task', async () => {
   const root = await mkdtemp(join(tmpdir(), 'workflow-integration-'))
   const host = new IntegrationHost(root)
   const { ctx } = await mountedTools(host)
-  const agent = { id: brandString<SessionId>('workflow'), session: ctx.sessions.create() } as Agent
+  const agent = { id: brandString<SessionId>('workflow'), session: await liveSession(ctx) } as Agent
   try {
     const stagedIds: string[] = []
     for (const mediaId of ['12.1', '12.2', '12.3', '12.4', '12.5']) {
@@ -298,7 +308,7 @@ test('video task creation resolves the WeChat bot and passes the MCP result thro
   const root = await mkdtemp(join(tmpdir(), 'workflow-integration-create-'))
   const host = new IntegrationHost(root)
   const { ctx } = await mountedTools(host)
-  const agent = { id: brandString<SessionId>('create'), session: ctx.sessions.create() } as Agent
+  const agent = { id: brandString<SessionId>('create'), session: await liveSession(ctx) } as Agent
   const args = {
     request: { model: 'video-model', content: [] },
     confirm: true,
@@ -327,7 +337,7 @@ test('video task creation fails stably when the hosted session is not a WeChat b
   host.sessionKey = 'conversation:lark:cli_x|oc_1'
   host.chatKey = brandString<ImChatKey>('lark:cli_x|oc_1')
   const { ctx } = await mountedTools(host)
-  const agent = { id: brandString<SessionId>('unresolved'), session: ctx.sessions.create() } as Agent
+  const agent = { id: brandString<SessionId>('unresolved'), session: await liveSession(ctx) } as Agent
   try {
     const result = await runTool(ctx, agent, 'im_video_task_create', {
       request: { model: 'video-model', content: [] },
@@ -360,7 +370,7 @@ test('a refused video task creation answers with one Chinese sentence and keeps 
   ]
   try {
     const { ctx } = await mountedTools(host)
-    const agent = { id: brandString<SessionId>('refused'), session: ctx.sessions.create() } as Agent
+    const agent = { id: brandString<SessionId>('refused'), session: await liveSession(ctx) } as Agent
     for (const item of cases) {
       host.createError = new Error(item.error)
       const result = await runTool(ctx, agent, 'im_video_task_create', {
@@ -384,7 +394,7 @@ test('the generating notice carries the remaining quota reported by task creatio
   const root = await mkdtemp(join(tmpdir(), 'workflow-integration-quota-'))
   const host = new IntegrationHost(root)
   const { ctx } = await mountedTools(host)
-  const agent = { id: brandString<SessionId>('quota'), session: ctx.sessions.create() } as Agent
+  const agent = { id: brandString<SessionId>('quota'), session: await liveSession(ctx) } as Agent
   try {
     const created = await runTool(ctx, agent, 'im_video_task_create', {
       request: { model: 'video-model', content: [] },
@@ -408,7 +418,7 @@ test('a creation result without a quota snapshot leaves the notice without a rem
   const host = new IntegrationHost(root)
   host.createResult = { content: [{ type: 'text', text: 'task-1' }], structuredContent: { id: 'task-1' } }
   const { ctx } = await mountedTools(host)
-  const agent = { id: brandString<SessionId>('noquota'), session: ctx.sessions.create() } as Agent
+  const agent = { id: brandString<SessionId>('noquota'), session: await liveSession(ctx) } as Agent
   try {
     const created = await runTool(ctx, agent, 'im_video_task_create', {
       request: { model: 'video-model', content: [] },
@@ -433,7 +443,7 @@ test('a disabled media admission maps to media_expired without upload', async ()
   const admitted = image()
   host.mediaOutcome = { ...admitted, skipped: 'disabled' }
   const { ctx } = await mountedTools(host)
-  const agent = { id: brandString<SessionId>('workflow'), session: ctx.sessions.create() } as Agent
+  const agent = { id: brandString<SessionId>('workflow'), session: await liveSession(ctx) } as Agent
   try {
     const result = await runTool(ctx, agent, 'im_media_stage', { id: '12.1' })
     const output = outputOf(result)
@@ -455,8 +465,8 @@ test('video size and successful downloads map before or through file send', asyn
   }
   const { ctx: oversizedContext } = await mountedTools(oversized)
   const { ctx: confirmedContext } = await mountedTools(confirmed)
-  const oversizedAgent = { id: brandString<SessionId>('oversized'), session: oversizedContext.sessions.create() } as Agent
-  const confirmedAgent = { id: brandString<SessionId>('confirmed'), session: confirmedContext.sessions.create() } as Agent
+  const oversizedAgent = { id: brandString<SessionId>('oversized'), session: await createLiveSession(oversizedContext, { id: brandString<SessionId>('oversized') }) } as Agent
+  const confirmedAgent = { id: brandString<SessionId>('confirmed'), session: await createLiveSession(confirmedContext, { id: brandString<SessionId>('confirmed') }) } as Agent
   try {
     const oversize = await runTool(oversizedContext, oversizedAgent, 'im_send_video_from_url', {
       url: 'https://videos.example.test/too-large',
@@ -478,6 +488,7 @@ test('video size and successful downloads map before or through file send', asyn
 test('real approval service audits one-shot approval only for the exact preset and tool', async () => {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
+  await ctx.plugin(PersistedSessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(ApprovalService)
   const audit: Array<{ type: string; data: Record<string, unknown> }> = []
@@ -486,7 +497,7 @@ test('real approval service audits one-shot approval only for the exact preset a
       audit.push({ type: event.type, data: { ...event.data } })
     }
   })
-  const session = ctx.sessions.create()
+  const session = await createLiveSession(ctx, { id: brandString<SessionId>('session-1') })
   session.append('turn/start', { turn: 1 })
   session.append('user/message', createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'seed' }] }), { surfaceOp: 'append' })
   const agent = { session } as Agent

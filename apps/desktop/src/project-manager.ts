@@ -22,7 +22,7 @@ import {
 import type { DesktopPaths } from './paths.ts'
 import type { DesktopRelease } from './release.ts'
 import { readDesktopRuntime } from './runtime-tree.ts'
-import { initProfile, removeLinkProjections, sanitizeProfile } from '@deepseek-ai/dsh-app-boot'
+import { initProfile, readProfileManifest, writeProfileBundles, removeLinkProjections, sanitizeProfile } from '@deepseek-ai/dsh-app-boot'
 import { PROFILE_TEMPLATES, type ProfileTemplate } from '@deepseek-ai/dsh-official-bundles'
 
 const PROJECT_NAME = '@deepseek-ai/dsh-desktop-runtime'
@@ -32,7 +32,7 @@ const WEB_PROFILE = PROFILE_TEMPLATES.web as ProfileTemplate
 // yootun enterprise tier (registered inline change): the official IM bundle rides after the
 // web template, and the tier's own bundle after it so same-id patch rows from the tier win
 // over the official layer.
-const DESKTOP_BUNDLES = [...WEB_PROFILE.bundles, '@deepseek-ai/dsh-im-bundle', '@yootun/dsh-bundle-yootun']
+const DESKTOP_BUNDLES = [...WEB_PROFILE.bundles, DESKTOP_HOST_PACKAGE, '@deepseek-ai/dsh-im-bundle', '@yootun/dsh-bundle-yootun']
 const WORKSPACE_SETTINGS = 'nodeLinker: hoisted\nautoInstallPeers: false\n'
 function writeJson(path: string, value: unknown): void {
   writeFileSync(path, `${JSON.stringify(value, undefined, 2)}\n`, { mode: 0o600 })
@@ -230,7 +230,20 @@ export function createDevelopmentProjectMetadata(projectDir: string, release: De
   writeFileSync(join(projectDir, 'pnpm-workspace.yaml'), workspaceFile(), { mode: 0o600 })
 }
 
-/** Create the first external plugin profile without running a package manager. */
+/** Initialize the desktop profile and retain its private bundle in existing compositions. */
 export function createPluginProfile(projectDir: string): void {
   initProfile(projectDir, DESKTOP_BUNDLES)
+  let manifest: ReturnType<typeof readProfileManifest>
+  try {
+    manifest = readProfileManifest('dsh', projectDir)
+  } catch {
+    // 损坏的 profile manifest 不写入（与 syncProfileBundles 同口径）：留给 loader 报错。
+    return
+  }
+  const bundles = manifest.dsh?.profile?.bundles ?? []
+  if (bundles.includes(DESKTOP_HOST_PACKAGE)) return
+  const hostIndex = bundles.findLastIndex(name => WEB_PROFILE.bundles.includes(name)) + 1
+  writeProfileBundles(projectDir, manifest, [
+    ...bundles.slice(0, hostIndex), DESKTOP_HOST_PACKAGE, ...bundles.slice(hostIndex),
+  ])
 }

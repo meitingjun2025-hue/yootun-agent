@@ -186,6 +186,9 @@ export function apply(ctx: Context, config: Config): void {
     mkdirSync(defaultWorkspaceDir(), { recursive: true, mode: 0o700 })
   }
   const runtimes = new Map<string, BotRuntime>()
+  // 通配准入来源 yootun-all 由 `@yootun/dsh-im-bots/admission` 注册（只注入 im，
+  // im 一 ACTIVE 就生效，不等本插件注入的 credentials）：无匹配来源的入站帧会在
+  // intake 的 inspect 阶段被直接丢弃，注册必须早于任何适配器收到首条消息。
   let latch: StateFile = { schemaVersion: 1, bots: {} }
   let disposing = false
   // 注册表提交的单调计数（进程内，不落盘）：状态响应携带 revision，客户端只
@@ -514,9 +517,9 @@ export function apply(ctx: Context, config: Config): void {
       sessionKey: 'conversation',
     }
   }
-  // 首条消息上探测一次准入来源：旧 profile patch 把 im 行来源改写成别的名字
-  // 时，旧版规则写死 yootun-all、永不命中、消息被静默丢弃；现行规则不再依赖
-  // 来源 id，缺失仅提示一次，帮助运维核对准入面。
+  // 首条消息上探测一次准入来源：通配来源由本插件加载时 provide；缺失说明本
+  // 插件先于 im 宿主挂载或宿主未挂载。现行规则按 bot 匹配、不依赖来源 id，缺失
+  // 仅提示一次，帮助运维核对准入面。
   let admissionProbed = false
   const provider: ImRuleProvider = {
     list: () => {
@@ -524,7 +527,7 @@ export function apply(ctx: Context, config: Config): void {
         admissionProbed = true
         try {
           if (ctx.im.status().sources.every(source => source.id !== 'yootun-all')) {
-            ctx.logger.warn('yootun-im-bots: the im host admits no source named yootun-all; registry rules match by bot id and no longer depend on that source id — if messages are still ignored, check that the im row sources admit this bot')
+            ctx.logger.warn('yootun-im-bots: the wildcard admission source yootun-all is not registered; the plugin provides it at load — if messages are ignored, check that this plugin loaded after the im host')
           }
         } catch (error: unknown) {
           // 探测失败不打断路由：im.status 是只读快照，宿主存活期不应抛错。

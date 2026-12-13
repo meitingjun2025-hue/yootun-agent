@@ -25,6 +25,9 @@
     "test": "node --test tests/*.test.ts"
   },
   "dependencies": {
+    "@deepseek-ai/cordis-plugin-im-adapter-lark": "workspace:~",
+    "@deepseek-ai/dsh-agent-preset": "workspace:*",
+    "@deepseek-ai/dsh-persona": "workspace:*",
     "@yootun/cordis-plugin-im-adapter-wecom": "workspace:*",
     "@yootun/cordis-plugin-im-adapter-weixin": "workspace:*",
     "@yootun/dsh-client-ui-access": "workspace:*",
@@ -40,8 +43,8 @@
     "@yootun/dsh-im-output-text": "workspace:*",
     "@yootun/dsh-im-reactions": "workspace:*",
     "@yootun/dsh-im-router": "workspace:*",
-    "@yootun/dsh-im-weixin-video": "workspace:*",
     "@yootun/dsh-im-weixin-setup": "workspace:*",
+    "@yootun/dsh-im-weixin-video": "workspace:*",
     "@yootun/dsh-managed-mcp": "workspace:*",
     "@yootun/dsh-media-upload": "workspace:*",
     "@yootun/dsh-sysmgmt-workbench": "workspace:*",
@@ -63,6 +66,7 @@
     "@deepseek-ai/cordis-plugin-loader": "workspace:~",
     "@deepseek-ai/dsh-agent": "workspace:*",
     "@deepseek-ai/dsh-agent-loop": "workspace:*",
+    "@deepseek-ai/dsh-agent-loop-testkit": "workspace:*",
     "@deepseek-ai/dsh-brand": "workspace:*",
     "@deepseek-ai/dsh-commands": "workspace:*",
     "@deepseek-ai/dsh-im": "workspace:*",
@@ -70,17 +74,19 @@
     "@deepseek-ai/dsh-im-session-commands": "workspace:*",
     "@deepseek-ai/dsh-llm": "workspace:*",
     "@deepseek-ai/dsh-session": "workspace:*",
+    "@deepseek-ai/dsh-session-data-persisted": "workspace:*",
     "@deepseek-ai/dsh-session-persistence-jsonl": "workspace:*",
     "@deepseek-ai/dsh-session-projection": "workspace:*",
+    "@deepseek-ai/dsh-session-store": "workspace:*",
     "@deepseek-ai/dsh-storage": "workspace:*",
     "@deepseek-ai/dsh-storage-domain": "workspace:*",
     "@deepseek-ai/dsh-system-prompt": "workspace:*",
     "@deepseek-ai/dsh-tool-registry-native": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*",
     "@deepseek-ai/dsh-user-approval": "workspace:*",
-    "yaml": "^2.9.0",
     "tsdown": "^0.22.2",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "yaml": "^2.9.0"
   },
   "dsh": {
     "bundle": {

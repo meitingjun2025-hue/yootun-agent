@@ -545,7 +545,7 @@ export async function mountGenerationHarness(
   const adapter = new ScriptedAdapter([])
   ctx.llm.registerAdapter(['mock'], adapter)
   const disposePresets = await mountPresets(ctx, config)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop)
   const workspaces: string[] = []
   const openSessionAgent = async (sessionId: string): Promise<Agent> => {
     const workspace = await mkdtemp(join(tmpdir(), 'workflow-workspace-'))
@@ -612,7 +612,7 @@ export async function mountProbeHarness(
   ctx.llm.registerAdapter(['mock'], adapter)
   const workspace = await mkdtemp(join(tmpdir(), 'workflow-probe-'))
   const disposePresets = await mountPresets(ctx, config)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop)
   const agent = await openAgent(ctx, probePresetId, id, workspace)
   host.bindAgent(agent)
   return { ctx, agent, adapter, workflowOrder: [], cleanup: async () => {

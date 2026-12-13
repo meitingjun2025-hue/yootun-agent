@@ -129,11 +129,27 @@ test('品牌包素材被 access 包按官方 asset 契约持有副本且生成�
 
 test('桌面 profile bundles 与打包闭包都接入 yootun bundle', () => {
   const projectManager = readFileSync(join(repositoryRoot, 'apps', 'desktop', 'src', 'project-manager.ts'), 'utf8')
-  // 内联改动 #12（IM 接入打包闭包）：官方 im-bundle 夹在 web 模板与 yootun bundle 之间，
-  // 同 id 覆盖行以 yootun 层为准；yootun bundle 仍是最后一层。
-  assert.match(projectManager, /DESKTOP_BUNDLES = \[\.\.\.WEB_PROFILE\.bundles, '@deepseek-ai\/dsh-im-bundle', '@yootun\/dsh-bundle-yootun'\]/u)
+  // 内联改动 #12（IM 接入打包闭包）+ 上游 0.3.0 的 DESKTOP_HOST_PACKAGE：桌面
+  // 私有 bundle 紧随 web 模板，官方 im-bundle 夹在其后，yootun bundle 仍是最后
+  // 一层（同 id 覆盖行以 yootun 层为准）。
+  assert.match(projectManager, /DESKTOP_BUNDLES = \[\.\.\.WEB_PROFILE\.bundles, DESKTOP_HOST_PACKAGE, '@deepseek-ai\/dsh-im-bundle', '@yootun\/dsh-bundle-yootun'\]/u)
   const packageSet = readFileSync(join(repositoryRoot, 'apps', 'desktop', 'scripts', 'prepare-package-set.ts'), 'utf8')
   assert.match(packageSet, /YOOTUN_BUNDLE_PACKAGE = '@yootun\/dsh-bundle-yootun'/u)
+})
+
+test('yootun bundle patch 的裸插件名都在 resolver manifest 声明', () => {
+  // 官方约定（AGENTS.md）：Raw/Web cordis.yml 的 bare 插件必须出现在其 resolver
+  // manifest 的 dependencies；verify-cordis-config 只扫 packages/*/*，不覆盖本分区，
+  // 这里补一道等价自检。
+  const bundleDir = join(repositoryRoot, 'yootun', 'packages', 'dsh-bundle-yootun')
+  const manifest = JSON.parse(readFileSync(join(bundleDir, 'package.json'), 'utf8'))
+  const declared = new Set([...Object.keys(manifest.dependencies ?? {}), ...Object.keys(manifest.peerDependencies ?? {})])
+  const patch = readFileSync(join(bundleDir, 'cordis.patch.yml'), 'utf8')
+  // 子路径导出（如 `@yootun/dsh-im-bots/admission`）按包名声明依赖，取前两段比对。
+  const packageName = (specifier) => specifier.split('/').slice(0, 2).join('/')
+  const bare = [...patch.matchAll(/name: '?(@[^\s']+)'?/gu)].map(match => packageName(match[1]))
+  const missing = [...new Set(bare)].filter(name => !declared.has(name))
+  assert.deepEqual(missing, [], `bundle patch 引用了未声明的裸插件：${missing.join(', ')}`)
 })
 
 test('官方打包脚本按「品牌环境 ?? 官方缺省」收口', () => {

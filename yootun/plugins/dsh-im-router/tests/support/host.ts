@@ -23,7 +23,8 @@ import LlmRuntime, { LlmAdapter } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import ImService from '@deepseek-ai/dsh-im'
 import PermissionPresetService from '@deepseek-ai/dsh-permission-presets'
-import SessionStore from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import Storage from '@deepseek-ai/dsh-storage'
@@ -176,13 +177,14 @@ export async function boot(options: BootOptions = {}): Promise<Harness> {
   ctx.baseUrl = `${pathToFileURL(root).href}/`
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(SessionStore)
+  await ctx.plugin(PersistedSessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(JsonlSessionPersistence, { root: join(root, 'sessions'), compression: 'none' })
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop)
   await ctx.plugin(CommandRuntime)
   await ctx.plugin(Storage)
   ctx.storage.backend.register('memory', new MemoryStorageBackend())
@@ -209,10 +211,11 @@ export async function boot(options: BootOptions = {}): Promise<Harness> {
   await ctx.plugin(ApprovalService)
   await ctx.plugin(PermissionPresetService)
   await ctx.plugin(Satori)
-  await ctx.plugin(ImService, {
-    sources: [{ id: 'team', bot: 'fake:bot', writable: true, store: 'all' as const }, ...(options.sources ?? [])],
-    retryIntervalMs: 60_000,
-  })
+  await ctx.plugin(ImService, { retryIntervalMs: 60_000 })
+  // 上游 0.3.0 起准入规则经 ctx.im.sources.provide 注册（不再经 im 行配置）。
+  for (const source of [{ id: 'team', bot: 'fake:bot', writable: true, store: 'all' as const }, ...(options.sources ?? [])]) {
+    ctx.im.sources.provide({ ...source, chats: [], users: [] })
+  }
   await ctx.plugin(FakeAdapter, { modes: { text: createTextMode() }, stream: { text: 'edit' } })
   const fake = ctx.bots.find((candidate): candidate is FakeAdapter => candidate instanceof FakeAdapter)
   if (fake === undefined) throw new Error('harness boot: the FakeAdapter bot is not mounted')

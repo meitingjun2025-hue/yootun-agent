@@ -33,7 +33,7 @@ test('a hosted ask publishes a card with two buttons and an approving click sett
   try {
     await admit(harness, { messageId: 'm-1' })
     const record = await hostSession(harness.ctx, 'chat-1')
-    const pending = ask(harness.ctx, makeAgent(record))
+    const pending = ask(harness.ctx, await makeAgent(harness.ctx, record))
     const id = await waitFor(() => approvalIdOf(harness.fake))
     // 待决卡恰好两个按钮：批准（data=allow，主题实心蓝）与拒绝（data=reject，
     // 主题灰色次要），同一 id；标题条为警示橙。
@@ -65,7 +65,7 @@ test('a rejecting click settles the request rejected', async () => {
   try {
     await admit(harness, { messageId: 'm-1' })
     const record = await hostSession(harness.ctx, 'chat-1')
-    const pending = ask(harness.ctx, makeAgent(record))
+    const pending = ask(harness.ctx, await makeAgent(harness.ctx, record))
     const id = await waitFor(() => approvalIdOf(harness.fake))
     click(harness.fake, { id, data: 'reject', user: 'user-1' })
     assert.equal(await pending, 'rejected')
@@ -83,7 +83,7 @@ test('under approvers sender a non-sender click is ignored until the sender clic
   try {
     await admit(harness, { messageId: 'm-1', senderId: 'user-1' })
     const record = await hostSession(harness.ctx, 'chat-1')
-    const pending = ask(harness.ctx, makeAgent(record))
+    const pending = ask(harness.ctx, await makeAgent(harness.ctx, record))
     const id = await waitFor(() => approvalIdOf(harness.fake))
     let settled = false
     void pending.then(() => { settled = true }, () => { settled = true })
@@ -107,7 +107,7 @@ test('under approvers chat a non-sender click approves and names the operator', 
   try {
     await admit(harness, { messageId: 'm-1', senderId: 'user-1' })
     const record = await hostSession(harness.ctx, 'chat-1')
-    const pending = ask(harness.ctx, makeAgent(record))
+    const pending = ask(harness.ctx, await makeAgent(harness.ctx, record))
     const id = await waitFor(() => approvalIdOf(harness.fake))
     click(harness.fake, { id, data: 'allow', user: 'user-2', userName: '乙' })
     assert.equal(await pending, 'allowed-once')
@@ -123,7 +123,7 @@ test('the deadline settles the card rejected', { timeout: 20_000 }, async () => 
   try {
     await admit(harness, { messageId: 'm-1' })
     const record = await hostSession(harness.ctx, 'chat-1')
-    const pending = ask(harness.ctx, makeAgent(record))
+    const pending = ask(harness.ctx, await makeAgent(harness.ctx, record))
     await waitFor(() => approvalIdOf(harness.fake))
     assert.equal(await pending, 'rejected')
     const settled = await waitFor(() => settledText(harness.fake))
@@ -141,7 +141,7 @@ test('an aborted signal settles the card cancelled', async () => {
     await admit(harness, { messageId: 'm-1' })
     const record = await hostSession(harness.ctx, 'chat-1')
     const controller = new AbortController()
-    const pending = ask(harness.ctx, makeAgent(record), { signal: controller.signal })
+    const pending = ask(harness.ctx, await makeAgent(harness.ctx, record), { signal: controller.signal })
     await waitFor(() => approvalIdOf(harness.fake))
     controller.abort()
     assert.equal(await pending, 'cancelled')
@@ -167,7 +167,7 @@ test('a nameless click resolves the operator from the chat roster after the outc
     // 触发者自己点击（真机形状：平台点击事件只有 id，无姓名），姓名经名册解析。
     await admit(harness, { messageId: 'm-1', senderId: 'ou_op' })
     const record = await hostSession(harness.ctx, 'chat-1')
-    const pending = ask(harness.ctx, makeAgent(record))
+    const pending = ask(harness.ctx, await makeAgent(harness.ctx, record))
     void pending.then(() => { resolved = true })
     const id = await waitFor(() => approvalIdOf(harness.fake))
     click(harness.fake, { id, data: 'allow', user: 'ou_op', userName: null })
@@ -186,7 +186,7 @@ test('a nameless click of an unknown member settles without an operator', async 
   try {
     await admit(harness, { messageId: 'm-1', senderId: 'ou_op' })
     const record = await hostSession(harness.ctx, 'chat-1')
-    const pending = ask(harness.ctx, makeAgent(record))
+    const pending = ask(harness.ctx, await makeAgent(harness.ctx, record))
     const id = await waitFor(() => approvalIdOf(harness.fake))
     click(harness.fake, { id, data: 'allow', user: 'ou_op', userName: null })
     assert.equal(await pending, 'allowed-once')
@@ -205,7 +205,7 @@ test('a nameless click without roster support settles without an operator', asyn
   try {
     await admit(harness, { messageId: 'm-1', senderId: 'ou_op' })
     const record = await hostSession(harness.ctx, 'chat-1')
-    const pending = ask(harness.ctx, makeAgent(record))
+    const pending = ask(harness.ctx, await makeAgent(harness.ctx, record))
     const id = await waitFor(() => approvalIdOf(harness.fake))
     click(harness.fake, { id, data: 'allow', user: 'ou_op', userName: null })
     assert.equal(await pending, 'allowed-once')
@@ -226,7 +226,7 @@ test('the roster is read once per chat across settles', async () => {
     for (let round = 0; round < 2; round += 1) {
       // 每轮审批都骑在一条新触发的消息上（真机形状：上一轮的 trigger 已消费）。
       await admit(harness, { messageId: `m-roster-${round}`, senderId: 'ou_op' })
-      const pending = ask(harness.ctx, makeAgent(record))
+      const pending = ask(harness.ctx, await makeAgent(harness.ctx, record))
       const id = await waitFor(() => approvalIdAt(harness.fake, round))
       click(harness.fake, { id, data: 'allow', user: 'ou_op', userName: null })
       assert.equal(await pending, 'allowed-once')
@@ -243,7 +243,7 @@ test('a hosted ask shows the description first sentence as the tool display name
   try {
     await admit(harness, { messageId: 'm-1' })
     const record = await hostSession(harness.ctx, 'chat-1')
-    const pending = ask(harness.ctx, makeAgent(record))
+    const pending = ask(harness.ctx, await makeAgent(harness.ctx, record))
     const id = await waitFor(() => approvalIdOf(harness.fake))
     const open = cardTexts(harness.fake).find(card => card.op === 'stream.open')
     assert.ok(open !== undefined, 'the pending card opened on the fake platform')
@@ -264,7 +264,7 @@ test('a non-hosted agent delegates to the answerers behind the bridge', async ()
   const harness = await boot({ trailingAnswerer: true })
   try {
     // 未托管：im.sessions 里没有该 agent 的记录——桥接 next()，尾随应答者放行。
-    const agent = makeLooseAgent(brandString<SessionId>('not-hosted'))
+    const agent = await makeLooseAgent(harness.ctx, brandString<SessionId>('not-hosted'))
     const before = harness.fake.operations.length
     assert.equal(await ask(harness.ctx, agent), 'allowed-once')
     assert.equal(harness.fake.operations.length, before, 'no card is published for a non-hosted agent')
@@ -280,7 +280,7 @@ test('enabled false leaves the request unbridged', async () => {
     const record = await hostSession(harness.ctx, 'chat-1')
     const before = harness.fake.operations.length
     // 无其它应答者：瀑布流末端归一为 unavailable（fail-closed），不发卡。
-    assert.equal(await ask(harness.ctx, makeAgent(record)), 'unavailable')
+    assert.equal(await ask(harness.ctx, await makeAgent(harness.ctx, record)), 'unavailable')
     assert.equal(harness.fake.operations.length, before)
   } finally {
     await harness.close()
@@ -294,7 +294,7 @@ test('a card that cannot be opened fails closed', async () => {
     // 主绑定指向未挂载的 bot：imKit.stream 在打开一步抛 ImError('unavailable')。
     const record = await hostSession(harness.ctx, 'chat-1', { bot: 'ghost:bot' })
     const before = harness.fake.operations.length
-    assert.equal(await ask(harness.ctx, makeAgent(record)), 'unavailable')
+    assert.equal(await ask(harness.ctx, await makeAgent(harness.ctx, record)), 'unavailable')
     assert.equal(harness.fake.operations.length, before, 'no platform operation happens')
     assert.ok(harness.warns.some(warn => warn.includes('fails closed')), `the failure warns: ${JSON.stringify(harness.warns)}`)
   } finally {
@@ -307,7 +307,7 @@ test('a duplicate click settles exactly once', async () => {
   try {
     await admit(harness, { messageId: 'm-1' })
     const record = await hostSession(harness.ctx, 'chat-1')
-    const pending = ask(harness.ctx, makeAgent(record))
+    const pending = ask(harness.ctx, await makeAgent(harness.ctx, record))
     const id = await waitFor(() => approvalIdOf(harness.fake))
     click(harness.fake, { id, data: 'allow', user: 'user-1' })
     click(harness.fake, { id, data: 'allow', user: 'user-1' })

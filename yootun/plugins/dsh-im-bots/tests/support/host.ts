@@ -21,7 +21,8 @@ import { WorkbenchMcpError } from '@yootun/dsh-workbench-mcp'
 import LlmRuntime, { LlmAdapter } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import ImService from '@deepseek-ai/dsh-im'
-import SessionStore from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import Storage from '@deepseek-ai/dsh-storage'
@@ -34,6 +35,7 @@ import { MemoryStorageBackend } from '../../../dsh-im-router/tests/support/memor
 import type { ImRouteRequest, ImRouteResponse } from '../../src/routes.ts'
 import { imHomeDir, registryPath, secretRefOf } from '../../src/registry.ts'
 import type { BotRecord } from '../../src/registry.ts'
+import * as Admission from '../../src/admission.ts'
 import * as Bots from '../../src/index.ts'
 import type { ImBotBindReport, ImBotUnbindReport } from '../../src/binding-report.ts'
 
@@ -74,6 +76,8 @@ type ConfigInput = Parameters<typeof Bots.Config>[0]
 export interface BootOptions {
   /** Registry records to seed before the plugin loads (missing fields default to one wecom binding). */
   records?: Partial<BotRecord>[]
+  /** Admission-plugin config (the wildcard source's narrowing); omitted keeps the product default. */
+  admission?: Record<string, unknown>
   /** Credential values behind the stand-in service (secretRef → secret). */
   secrets?: Record<string, string>
   /**
@@ -92,11 +96,6 @@ export interface BootOptions {
    * service; absent boots no such service (the optional read falls back).
    */
   defaultModelSelection?: { provider: string; model: string }
-  /**
-   * Admission sources of the im host (default none). The rule provider's first
-   * read probes them for the legacy `yootun-all` id and warns when absent.
-   */
-  imSources?: { id: string; bot: string; writable: boolean; store?: 'all' | 'addressed' }[]
   /** Runs on the boot context after the IM host is up and before the registry plugin applies. */
   beforeRegistry?: (ctx: Context) => void
 }
@@ -333,13 +332,14 @@ export async function boot(options: BootOptions = {}): Promise<Harness> {
   })
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(SessionStore)
+  await ctx.plugin(PersistedSessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(JsonlSessionPersistence, { root: join(root, 'sessions'), compression: 'none' })
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop)
   await ctx.plugin(CommandRuntime)
   await ctx.plugin(Storage)
   ctx.storage.backend.register('memory', new MemoryStorageBackend())
@@ -364,7 +364,9 @@ export async function boot(options: BootOptions = {}): Promise<Harness> {
   await ctx.plugin(Http)
 
   await ctx.plugin(Satori)
-  await ctx.plugin(ImService, { sources: options.imSources ?? [], retryIntervalMs: 60_000 })
+  await ctx.plugin(ImService, { retryIntervalMs: 60_000 })
+  // 产品组合里通配准入来源由只注入 im 的 admission 插件注册（不等 credentials）。
+  await ctx.plugin(Admission, Admission.Config(options.admission ?? {}))
 
   const credentials = new FakeCredentialStore()
   credentials.setDelayMs = options.slowSetMs ?? 0

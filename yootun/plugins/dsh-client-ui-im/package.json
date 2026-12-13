@@ -1,6 +1,6 @@
 {
   "name": "@yootun/dsh-client-ui-im",
-  "description": "yootun 设置页「消息渠道」分区：机器人列表与状态灯、绑定表单、测试连接（设计规格 7.4，M3 实现）",
+  "description": "yootun 设置页「IM机器人」分区：机器人列表与状态灯、绑定表单、测试连接（设计规格 7.4，M3 实现）",
   "version": "0.2.2-rc.5",
   "type": "module",
   "main": "lib/index.js",

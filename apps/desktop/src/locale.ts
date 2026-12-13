@@ -1671,9 +1671,11 @@ export function desktopUpdateReadyConfirmation(
   platform: string,
   manual: boolean,
 ): { message: string; detail: string } {
+  let detail = messages.updateDownloadedDetail
+  if (platform === 'win32') detail = messages.updateDownloadedDetailWindows
+  else if (manual) detail = messages.updateDownloadedDetailManual
   return {
     message: formatDesktopMessage(messages.updateDownloadedTitle, { version }),
-    detail: platform === 'win32' ? messages.updateDownloadedDetailWindows
-      : manual ? messages.updateDownloadedDetailManual : messages.updateDownloadedDetail,
+    detail,
   }
 }

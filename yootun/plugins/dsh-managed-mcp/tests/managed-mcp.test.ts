@@ -8,6 +8,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
@@ -86,6 +87,10 @@ async function boot(options: BootOptions = {}): Promise<Booted> {
   }
   if (options.webServer !== undefined) ctx.reflect.provide('webServer', options.webServer)
   try {
+    // 上游 0.3.0 起 SessionProjectionRegistry 硬依赖 ctx.sessionData（State Map 由
+    // sessionData 持有）：先挂持久化 Session 数据服务，否则投影注册表构造失败并
+    // 让后续每个服务连锁失败。
+    await ctx.plugin(PersistedSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
@@ -165,6 +170,8 @@ async function bootSupervisor(options: SupervisorBootOptions): Promise<Superviso
     resolve: async () => keyValue === undefined ? undefined : { source: 'test' as const, value: keyValue },
   })
   try {
+    // 同 boot：投影注册表硬依赖 ctx.sessionData，先挂持久化 Session 数据服务。
+    await ctx.plugin(PersistedSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
