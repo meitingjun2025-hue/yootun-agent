@@ -30,6 +30,7 @@ import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
+import WorkspaceRegistry from '@deepseek-ai/dsh-workspace'
 import { FakeWecomPlatform } from '../../../../packages/dsh-im-adapter-wecom/tests/support/fake-wecom-platform.ts'
 import { MemoryStorageBackend } from '../../../dsh-im-router/tests/support/memory-backend.ts'
 import type { ImRouteRequest, ImRouteResponse } from '../../src/routes.ts'
@@ -96,8 +97,13 @@ export interface BootOptions {
    * service; absent boots no such service (the optional read falls back).
    */
   defaultModelSelection?: { provider: string; model: string }
-  /** Runs on the boot context after the IM host is up and before the registry plugin applies. */
-  beforeRegistry?: (ctx: Context) => void
+  /**
+   * Runs on the boot context after the IM host is up and before the registry
+   * plugin applies; a returned promise is awaited.
+   */
+  beforeRegistry?: (ctx: Context) => void | Promise<void>
+  /** Mount the real workspace registry before the registry plugin (the sidebar groups adopt into it). */
+  workspaceRegistry?: boolean
 }
 
 /**
@@ -346,6 +352,7 @@ export async function boot(options: BootOptions = {}): Promise<Harness> {
   const facility = new DomainFacility(ctx, { backend: 'memory', routes: {} })
   ctx.storage.mount('domain', facility)
   ctx.provide('storageDomain', facility)
+  if (options.workspaceRegistry === true) await ctx.plugin(WorkspaceRegistry)
   installStandIn(ctx, 'agentPresets', { mount: async () => {} })
   installStandIn(ctx, 'attachments', { saveImages: async () => [] })
   installStandIn(ctx, 'fs', { resolve: async () => ({}), processPath: () => '', writeBytes: async () => ({}) })
@@ -390,7 +397,7 @@ export async function boot(options: BootOptions = {}): Promise<Harness> {
   })
 
   if (options.records !== undefined && options.records.length > 0) await seedRecord(home, options.records)
-  options.beforeRegistry?.(ctx)
+  await options.beforeRegistry?.(ctx)
   await ctx.plugin(Bots, Bots.Config(options.config ?? {}))
   return {
     ctx,

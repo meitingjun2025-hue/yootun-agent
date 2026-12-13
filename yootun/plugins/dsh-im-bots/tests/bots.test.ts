@@ -601,7 +601,7 @@ test('the lark catalog entry mounts the adapter for feishu bindings', async () =
   const larkRef = secretRefOf('lark', 'cli_demo')
   const original = catalog.lark
   if (original === undefined) throw new Error('the lark catalog entry is missing')
-  catalog.lark = { impl: FakeAdapter, config: () => ({ modes: { text: createTextMode() } }), botId: original.botId, fields: original.fields, rule: original.rule, ...(original.setup !== undefined ? { setup: original.setup } : {}), manual: original.manual }
+  catalog.lark = { impl: FakeAdapter, config: () => ({ modes: { text: createTextMode() } }), botId: original.botId, fields: original.fields, rule: original.rule, groupLabel: original.groupLabel, ...(original.setup !== undefined ? { setup: original.setup } : {}), manual: original.manual }
   try {
     const harness = await boot({
       records: [{ id: 'bot-f1', platform: 'lark', appId: 'cli_demo', secretRef: secretRefOf('lark', 'cli_demo'), label: 'Feishu', composition: undefined }],
