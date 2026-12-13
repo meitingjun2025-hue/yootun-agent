@@ -30,7 +30,7 @@ yootun rows:
 
 | Row | Kind | What it does |
 |---|---|---|
-| `im` | override | Replaces the official IM host row's config (`media` / `tools`). **Since 0.3.0 this row carries no admission source**: upstream removed `im.config.sources`, and a `sources` key written here is silently ignored. The wildcard source `yootun-all` (`bot: '*'`, `writable: true`, `store: addressed` — only @-messages are stored, so the privacy surface does not grow) is registered by `yootun-im-bots` at load through `ctx.im.sources.provide`; narrow admission through that plugin's routing rules or by providing a rule of your own. `tools.readOnly: true` + `tools.publishFiles: true`: the model side keeps `im_send_file` and drops `im_reply` / `im_send` — the answer goes out through the turn text the session's renderer publishes, so a model-side reply cannot post a second, duplicate message next to the answer card, while a workspace file can still be published as an image / video / file message (Feishu plays an mp4 inline; anything else arrives as a file card). Media comes from the integration design (section 8). |
+| `im` | override | Replaces the official IM host row's config (`media` / `tools`). **Since 0.3.0 this row carries no admission source**: upstream removed `im.config.sources`, and a `sources` key written here is silently ignored. The wildcard source `yootun-all` (`bot: '*'`, `writable: true`, `store: addressed` — only @-messages are stored, so the privacy surface does not grow) is registered by `yootun-im-bots` at load through `ctx.im.sources.provide`. **Narrow the admission surface with `yootun-im-bots`'s `admitChats` / `admitUsers`** (empty = admit everything, the product default); note that a routing rule's `chats` / `users` filter routing only and never affect admission or storage. `tools.readOnly: true` + `tools.publishFiles: true`: the model side keeps `im_send_file` and drops `im_reply` / `im_send` — the answer goes out through the turn text the session's renderer publishes, so a model-side reply cannot post a second, duplicate message next to the answer card, while a workspace file can still be published as an image / video / file message (Feishu plays an mp4 inline; anything else arrives as a file card). Media comes from the integration design (section 8). |
 | `im-feishu` | insert | The static environment-variable mount of the Feishu/Lark long connection (development and server deployments; desktop users mount through the settings-page registry). **Since 0.3.0 the official im-bundle no longer ships a static `im-feishu` row, so this row changed from an override to an insert** and carries its own `name`, `inject [im]` and `isolate: { http: im }`. Credentials are pinned to `DSH_FEISHU_APP_ID` / `DSH_FEISHU_APP_SECRET`; the row is disabled unless `DSH_FEISHU_APP_ID` is set (`!!js "!process.env.DSH_FEISHU_APP_ID"`). Static adapter rows and the registry's dynamic mounts are mutually exclusive — the product composition ships them disabled. |
 | `im-session-commands` | override | Pins `resettable` to `[dispatcher, yootun-im-router]`: the official default resets only the dispatcher-owned session, so `/clear` and `/new` would answer "nothing to reset" for the conversation sessions the router owns. Every other field keeps the plugin schema's default. |
 | `yootun-im-router` | insert + override | The message router (`@yootun/dsh-im-router`): ordered rules deliver `im/message` into hosted sessions. The override row pins the hosted-session approval policy to `ask` — paired with the approval-card bridge row below: the bridge can only see requests under `ask`, and removing the bridge must restore the router default `never` in the same change. `inject [im]`. |
@@ -48,22 +48,27 @@ Switching the WeCom adapter to an official one is a patch-row and `catalog.ts` c
 
 ## Configuration example
 
-By default `yootun-im-bots` registers the wildcard source `yootun-all` and admits every bot; binding happens in the settings page (or through the `POST /api/desktop/yootun/im/bots` route). An operator patch adds static routing rules (do not put admission sources on the `im` row — that field was removed in 0.3.0 and is silently ignored):
+By default `yootun-im-bots` registers the wildcard source `yootun-all` and admits every bot; binding happens in the settings page (or through the `POST /api/desktop/yootun/im/bots` route). Two operator-patch shapes:
 
 ```yaml
+# 1) Narrow admission and storage (the only correct place; a routing rule's chats / users filter routing only):
+- id: yootun-im-bots
+  config:
+    admitChats: [lark:cli_example|oc_example]
+    admitUsers: [ou_operator]
+
+# 2) Add static routing rules (do not put admission sources on the `im` row — that field was removed in 0.3.0 and is silently ignored):
 - id: yootun-im-router
   config:
     rules:
       - id: lark-team
         sources: ['*']
         bots: [lark:cli_example]
-        chats: [oc_example]
-        users: [ou_operator]
         composition: { agentPreset: standard, provider: yootun, model: deepseek-v4-flash, cwd: /absolute/workspace }
         output: yootun-card
 ```
 
-Every bare plugin name the patch mounts resolves from this package's `dependencies` (`@yootun/*` rows and `@deepseek-ai/cordis-plugin-im-adapter-lark`) or from the official bundle the app composes alongside it (the `im` override row carries no `name` of its own).
+Every bare plugin name the patch mounts resolves from this package's `dependencies` (`@yootun/*` rows, `@deepseek-ai/cordis-plugin-im-adapter-lark`, `@deepseek-ai/dsh-agent-preset`, `@deepseek-ai/dsh-persona`) or from the official bundle the app composes alongside it (the `im` override row carries no `name` of its own).
 
 ## Commands
 

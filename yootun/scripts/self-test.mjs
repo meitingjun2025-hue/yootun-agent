@@ -145,7 +145,9 @@ test('yootun bundle patch 的裸插件名都在 resolver manifest 声明', () =>
   const manifest = JSON.parse(readFileSync(join(bundleDir, 'package.json'), 'utf8'))
   const declared = new Set([...Object.keys(manifest.dependencies ?? {}), ...Object.keys(manifest.peerDependencies ?? {})])
   const patch = readFileSync(join(bundleDir, 'cordis.patch.yml'), 'utf8')
-  const bare = [...patch.matchAll(/name: '?(@[^\s']+)'?/gu)].map(match => match[1])
+  // 子路径导出（如 `@yootun/dsh-im-bots/admission`）按包名声明依赖，取前两段比对。
+  const packageName = (specifier) => specifier.split('/').slice(0, 2).join('/')
+  const bare = [...patch.matchAll(/name: '?(@[^\s']+)'?/gu)].map(match => packageName(match[1]))
   const missing = [...new Set(bare)].filter(name => !declared.has(name))
   assert.deepEqual(missing, [], `bundle patch 引用了未声明的裸插件：${missing.join(', ')}`)
 })

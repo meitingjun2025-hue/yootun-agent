@@ -35,6 +35,7 @@ import { MemoryStorageBackend } from '../../../dsh-im-router/tests/support/memor
 import type { ImRouteRequest, ImRouteResponse } from '../../src/routes.ts'
 import { imHomeDir, registryPath, secretRefOf } from '../../src/registry.ts'
 import type { BotRecord } from '../../src/registry.ts'
+import * as Admission from '../../src/admission.ts'
 import * as Bots from '../../src/index.ts'
 import type { ImBotBindReport, ImBotUnbindReport } from '../../src/binding-report.ts'
 
@@ -75,6 +76,8 @@ type ConfigInput = Parameters<typeof Bots.Config>[0]
 export interface BootOptions {
   /** Registry records to seed before the plugin loads (missing fields default to one wecom binding). */
   records?: Partial<BotRecord>[]
+  /** Admission-plugin config (the wildcard source's narrowing); omitted keeps the product default. */
+  admission?: Record<string, unknown>
   /** Credential values behind the stand-in service (secretRef → secret). */
   secrets?: Record<string, string>
   /**
@@ -362,6 +365,8 @@ export async function boot(options: BootOptions = {}): Promise<Harness> {
 
   await ctx.plugin(Satori)
   await ctx.plugin(ImService, { retryIntervalMs: 60_000 })
+  // 产品组合里通配准入来源由只注入 im 的 admission 插件注册（不等 credentials）。
+  await ctx.plugin(Admission, Admission.Config(options.admission ?? {}))
 
   const credentials = new FakeCredentialStore()
   credentials.setDelayMs = options.slowSetMs ?? 0

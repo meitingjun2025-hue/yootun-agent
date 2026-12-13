@@ -763,22 +763,42 @@ test('catalog bot ids follow each platform adapter scheme', () => {
   assert.equal(catalog.wecom?.botId('aibot_demo'), 'wecom:aibot_demo')
 })
 
-test('the plugin provides the wildcard admission source at load and the probe stays silent', async () => {
+test('the admission plugin provides the wildcard source and narrows it through admitChats', async () => {
+  // 上游 0.3.0 起准入规则经 ctx.im.sources.provide 注册：通配来源 yootun-all 由只注入
+  // im 的 admission 插件注册（不等 credentials），不再经 im 行配置。
   const harness = await boot({
     records: [{ botId: 'aibot_demo' }],
     secrets: { [REF]: 'wecom-secret-1' },
   })
   try {
-    // 上游 0.3.0 起准入规则经 ctx.im.sources.provide 注册：通配来源 yootun-all 由
-    // 本插件加载时注册，不再经 im 行配置，运维 patch 改写来源 id 的旧形态不复存在。
     const sources = harness.ctx.im.status().sources.map(source => source.id)
     assert.ok(sources.includes('yootun-all'), `the wildcard admission source is provided: ${JSON.stringify(sources)}`)
+    const wildcard = harness.ctx.im.status().sources.find(source => source.id === 'yootun-all')
+    assert.deepEqual(wildcard?.chats, [], 'the product default admits every chat')
+    assert.deepEqual(wildcard?.users, [], 'the product default admits every sender')
+    assert.equal(wildcard?.writable, true)
+    assert.equal(wildcard?.store, 'addressed')
     const provider = harness.ctx.get('yootunImRules')
     assert.ok(provider !== undefined)
     provider.list()
     const logged = harness.warns.map(args => args.map(String).join(' '))
     assert.ok(logged.every(line => !line.includes('yootun-all')),
       'a provided wildcard source is never reported as missing')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('admitChats / admitUsers narrow the wildcard admission surface', async () => {
+  const harness = await boot({
+    records: [{ botId: 'aibot_demo' }],
+    secrets: { [REF]: 'wecom-secret-1' },
+    admission: { admitChats: ['wecom:aibot_demo|group:wrChat1'], admitUsers: ['ou_operator'] },
+  })
+  try {
+    const wildcard = harness.ctx.im.status().sources.find(source => source.id === 'yootun-all')
+    assert.deepEqual(wildcard?.chats, ['wecom:aibot_demo|group:wrChat1'], 'admitChats reaches the admission rule')
+    assert.deepEqual(wildcard?.users, ['ou_operator'], 'admitUsers reaches the admission rule')
   } finally {
     await harness.close()
   }

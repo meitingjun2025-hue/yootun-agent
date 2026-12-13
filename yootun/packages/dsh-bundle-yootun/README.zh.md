@@ -30,7 +30,7 @@ yootun 行：
 
 | 行 | 类别 | 作用 |
 |---|---|---|
-| `im` | 覆盖 | 替换官方 IM 宿主行的 config（`media` / `tools`）。**0.3.0 起本行不再携带准入来源**：上游已移除 `im.config.sources`，写在这里的 `sources` 会被静默忽略；通配来源 `yootun-all`（`bot: '*'`、`writable: true`、`store: addressed`——只存 @ 消息，不扩大隐私面）由 `yootun-im-bots` 加载时经 `ctx.im.sources.provide` 注册，需要收窄准入请改该插件的路由规则或另行 provide 规则。`tools.readOnly: true` + `tools.publishFiles: true`：模型侧保留 `im_send_file`、不注册 `im_reply` / `im_send`——答案统一经会话渲染器发布的正文送出，模型侧回复不会在答案卡之外再发第二条重复消息，工作区文件仍可发成图片 / 视频 / 文件消息（飞书 mp4 内嵌可播放、其余为文件卡片）。media 按接入设计第 8 节的默认。 |
+| `im` | 覆盖 | 替换官方 IM 宿主行的 config（`media` / `tools`）。**0.3.0 起本行不再携带准入来源**：上游已移除 `im.config.sources`，写在这里的 `sources` 会被静默忽略；通配来源 `yootun-all`（`bot: '*'`、`writable: true`、`store: addressed`——只存 @ 消息，不扩大隐私面）由 `yootun-im-bots` 加载时经 `ctx.im.sources.provide` 注册。**收窄准入面用 `yootun-im-bots` 的 `admitChats` / `admitUsers`**（为空 = 全收，产品默认）；注意路由规则的 `chats` / `users` 只过滤路由，不影响准入与存储面。`tools.readOnly: true` + `tools.publishFiles: true`：模型侧保留 `im_send_file`、不注册 `im_reply` / `im_send`——答案统一经会话渲染器发布的正文送出，模型侧回复不会在答案卡之外再发第二条重复消息，工作区文件仍可发成图片 / 视频 / 文件消息（飞书 mp4 内嵌可播放、其余为文件卡片）。media 按接入设计第 8 节的默认。 |
 | `im-feishu` | 插入 | 飞书 / Lark 长连接的静态环境变量挂载（开发 / 服务器部署用；桌面用户走设置页注册表动态挂载）。**0.3.0 起官方 im-bundle 已删除静态 `im-feishu` 行，本行从覆盖改为插入**，`name` / `inject [im]` / `isolate: { http: im }` 均由本行自带。凭据钉在 `DSH_FEISHU_APP_ID` / `DSH_FEISHU_APP_SECRET`，未设 `DSH_FEISHU_APP_ID` 时整行停用（`!!js "!process.env.DSH_FEISHU_APP_ID"`）。静态适配器行与注册表的动态挂载互斥——产品组合出厂即停用。 |
 | `im-session-commands` | 覆盖 | 把 `resettable` 钉在 `[dispatcher, yootun-im-router]`：官方默认只重置 dispatcher 名下的会话，路由插件名下的会话对话 `/clear` 与 `/new` 只会回复「没有可重置的会话」。其余字段沿用插件 schema 缺省。 |
 | `yootun-im-router` | 插入 + 覆盖 | 消息路由（`@yootun/dsh-im-router`）：有序规则把 `im/message` 投递进托管会话。覆盖行把托管会话的审批策略钉成 `ask`——与下一行审批卡桥接成对：桥接只在 `ask` 下收得到请求；撤除桥接时必须在同一次改动里把路由默认改回 `never`。`inject [im]`。 |
@@ -46,22 +46,27 @@ yootun 行：
 
 ## 配置样例
 
-产品默认已由 `yootun-im-bots` 注册通配来源 `yootun-all` 接纳全部 bot，绑定在设置页（或 `POST /api/desktop/yootun/im/bots` 路由）完成。运维 patch 追加静态路由规则（准入来源请勿写在 `im` 行——0.3.0 起该字段已移除，写了会被静默忽略）：
+产品默认已由 `yootun-im-bots` 注册通配来源 `yootun-all` 接纳全部 bot，绑定在设置页（或 `POST /api/desktop/yootun/im/bots` 路由）完成。两类运维 patch：
 
 ```yaml
+# 1) Narrow admission and storage (the only correct place; a routing rule's chats / users filter routing only):
+- id: yootun-im-bots
+  config:
+    admitChats: [lark:cli_example|oc_example]
+    admitUsers: [ou_operator]
+
+# 2) Add static routing rules (do not put admission sources on the `im` row — that field was removed in 0.3.0 and is silently ignored):
 - id: yootun-im-router
   config:
     rules:
       - id: lark-team
         sources: ['*']
         bots: [lark:cli_example]
-        chats: [oc_example]
-        users: [ou_operator]
         composition: { agentPreset: standard, provider: yootun, model: deepseek-v4-flash, cwd: /absolute/workspace }
         output: yootun-card
 ```
 
-patch 挂载的每个裸插件名从本包 `dependencies`（`@yootun/*` 行与 `@deepseek-ai/cordis-plugin-im-adapter-lark`）或与应用一起组装的官方 bundle 解析（`im` 覆盖行不自带 `name`）。
+patch 挂载的每个裸插件名从本包 `dependencies`（`@yootun/*` 行、`@deepseek-ai/cordis-plugin-im-adapter-lark`、`@deepseek-ai/dsh-agent-preset`、`@deepseek-ai/dsh-persona`）或与应用一起组装的官方 bundle 解析（`im` 覆盖行不自带 `name`）。
 
 ## 命令
 

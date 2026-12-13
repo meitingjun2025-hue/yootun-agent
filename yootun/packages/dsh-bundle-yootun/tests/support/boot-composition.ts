@@ -61,6 +61,7 @@ import * as Reactions from '@yootun/dsh-im-reactions'
 import * as Router from '@yootun/dsh-im-router'
 import * as OutputCard from '@yootun/dsh-im-output-card'
 import * as OutputText from '@yootun/dsh-im-output-text'
+import * as AdmissionPlugin from '@yootun/dsh-im-bots/admission'
 import * as BotsPlugin from '@yootun/dsh-im-bots'
 import * as SetupPlugin from '@yootun/dsh-im-feishu-setup'
 import * as WeixinSetupPlugin from '@yootun/dsh-im-weixin-setup'
@@ -724,6 +725,7 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
     ['@yootun/dsh-im-router', Router],
     ['@yootun/dsh-im-approval', ApprovalBridge],
     ['@yootun/dsh-im-output-card', OutputCard],
+    ['@yootun/dsh-im-bots/admission', AdmissionPlugin],
     ...(bots ? [['@yootun/dsh-im-bots', BotsPlugin] as const] : []),
     ['@yootun/cordis-plugin-im-adapter-weixin', WeixinAdapter],
   ])
@@ -757,7 +759,9 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
           ? []
           : [{
               id: 'default',
-              sources: wecom ? ['team', 'wecom'] : ['team'],
+              // 通配准入来源固定为 yootun-all（admission 插件先注册），规则按 bot 匹配、
+              // 不绑定来源 id——与产品语义一致（来源过滤由 router.test.ts 覆盖）。
+              sources: ['*'],
               scope: 'both',
               groupPolicy: 'mention',
               composition: { agentPreset: 'im', provider: 'mock', model: 'mock', cwd: root },
@@ -787,6 +791,8 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
           }
         } else {
           // 企微 boot 需要接纳 wecom 来源，并放开 `satori:` 内部媒体（解密路由交付图片）。
+          // 通配来源 yootun-all 由产品 patch 的 yootun-im-admission 行（真实插件，见
+          // modules 表）注册；夹具只补用例专属来源。
           imSources.push({ id: 'team', bot: 'fake:bot', writable: true, store: 'all' })
           if (wecom) imSources.push({ id: 'wecom', bot: `wecom:${wecom.botId}`, writable: true, store: 'all' })
           row.config = {

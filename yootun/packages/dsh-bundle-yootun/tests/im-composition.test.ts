@@ -55,7 +55,7 @@ test('a group mention routes into a per-chat conversation session with a streame
 
     // The model read the message under its `<im-chat>` header.
     await waitFor(() => model.requests.length > 0)
-    assert.match(model.promptText(0), /<im-chat key="fake:bot\|chat-1" source="team" type="group" user="user-1" \/>/u)
+    assert.match(model.promptText(0), /<im-chat key="fake:bot\|chat-1" source="yootun-all" type="group" user="user-1" \/>/u)
 
     // `tools.readOnly` + `publishFiles`（出站文件放开轮 2026-12-02）：模型工具面含
     // 只读 IM 工具与 im_send_file；im_send / im_reply 仍不注册——模型经它们自发答案
@@ -324,7 +324,7 @@ test('a wecom group mention streams a card through the real adapter onto the fak
     assert.equal(record.owner, 'yootun-im-router')
     assert.equal(record.bindings[0]?.chat, 'wecom:aibot_demo|group:wrChat1')
     // 飞书 fixture 的假消息也在同一 boot 里跑轮次；等包含企微聊天头的那个请求。
-    const wecomHeader = /<im-chat key="wecom:aibot_demo\|group:wrChat1" source="wecom" type="group" user="u1" \/>/u
+    const wecomHeader = /<im-chat key="wecom:aibot_demo\|group:wrChat1" source="yootun-all" type="group" user="u1" \/>/u
     await waitFor(() => model.requests.some((_, index) => wecomHeader.test(model.promptText(index))), 15_000)
 
     // 渲染器经被动命令流式回复：同一 req_id、msgtype stream、最后一帧 finish=true。

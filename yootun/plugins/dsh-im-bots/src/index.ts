@@ -186,25 +186,9 @@ export function apply(ctx: Context, config: Config): void {
     mkdirSync(defaultWorkspaceDir(), { recursive: true, mode: 0o700 })
   }
   const runtimes = new Map<string, BotRuntime>()
-  // 通配准入来源（上游 0.3.0 起准入规则经 ctx.im.sources.provide 注册，不再经 im 行
-  // 配置）：bot '*' 接纳全部已挂载机器人，store: addressed 只存 @ 消息，不扩大隐私
-  // 面；准入判定上移到 yootun-im-router 的路由规则（注册表按启用 bot 运行时提供）。
-  // 经 effect 注册：插件卸载即撤回来源，重启等待窗（sourceWaitMs）内的旧消息按上游
-  // 语义等待本规则重新注册后派发。
-  //
-  // 注册时机（无匹配来源的入站帧会在 intake 的 inspect 阶段被直接丢弃，不进入等待
-  // 队列，所以本注册必须早于任何适配器收到首条消息）：apply 的同步段完成注册，
-  // 无 await 前置；`credentials` 属 base bundle、`im` 属 im-bundle，前者必然先就绪，
-  // 本插件不会因注入延迟而晚于适配器 apply；产品 patch 的 insert 顺序也把本行排在
-  // 全部适配器行之前。三条共同保证「来源先于消息」。
-  ctx.effect(() => ctx.im.sources.provide({
-    id: 'yootun-all',
-    bot: '*',
-    chats: [],
-    users: [],
-    writable: true,
-    store: 'addressed',
-  }))
+  // 通配准入来源 yootun-all 由 `@yootun/dsh-im-bots/admission` 注册（只注入 im，
+  // im 一 ACTIVE 就生效，不等本插件注入的 credentials）：无匹配来源的入站帧会在
+  // intake 的 inspect 阶段被直接丢弃，注册必须早于任何适配器收到首条消息。
   let latch: StateFile = { schemaVersion: 1, bots: {} }
   let disposing = false
   // 注册表提交的单调计数（进程内，不落盘）：状态响应携带 revision，客户端只

@@ -1,7 +1,7 @@
 import type { UserConfig } from 'tsdown'
 
 export default {
-  entry: ['src/index.ts'],
+  entry: ['src/index.ts', 'src/admission.ts'],
   outDir: 'lib',
   format: ['esm'],
   platform: 'node',

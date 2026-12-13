@@ -104,6 +104,17 @@
     # 路由与流式卡片渲染两个业务插件随官方 im-bundle 的 im 行生效；机器人注册
     # 表（yootun-im-bots）按注册表与 credentials 动态挂载适配器并提供规则提供
     # 者；设置页分区（yootun-ui-im）由浏览器半承载。
+    # 通配准入来源（上游 0.3.0 起准入规则经 ctx.im.sources.provide 注册）：独立插件
+    # 只注入 im，im 一 ACTIVE 就注册 yootun-all，不等 yootun-im-bots 注入的
+    # credentials——无匹配来源的入站帧会在 intake 的 inspect 阶段被直接丢弃，注册
+    # 必须早于任何适配器收到首条消息，所以本行排在全部适配器行之前。
+    - id: yootun-im-admission
+      name: '@yootun/dsh-im-bots/admission'
+      inject: [im]
+      # 收窄准入面（唯一正确的收窄位置；路由规则的 chats / users 只过滤路由）：
+      # config:
+      #   admitChats: [lark:cli_example|oc_example]
+      #   admitUsers: [ou_operator]
     - { id: yootun-im-router, name: '@yootun/dsh-im-router', inject: [im] }
     # 审批卡桥接（真机联调修复轮 5，2026-12-01）：托管会话的需审批工具调用在
     # 聊天里出「批准 / 拒绝」卡片，点按钮即决定。与下一行的顶层覆盖行成对：
