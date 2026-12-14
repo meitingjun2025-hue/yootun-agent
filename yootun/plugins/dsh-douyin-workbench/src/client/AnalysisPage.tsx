@@ -1,6 +1,6 @@
 /**
  * 单账号分析下钻页（账号总览 Tab 内）：工具栏（返回 ghost 保留筛选 / AI 分析
- * 入口 ghost / 导出 ghost+icon）→ 头部（账号名/负责人/粉丝·作品数·最近采集/
+ * 入口 ghost / 导出 ghost+icon）→ 头部（账号名/成员行/粉丝·作品数·最近采集/
  * 提醒）→ 5 KPI → 粉丝数据 5 卡（整块缺失不渲染）→ 数据趋势（指标 Menu 7
  * 枚举 + ChartFrame 折线 30 天窗口，缺口虚线、单点提示、caption）→ 内容指标
  * 卡（覆盖率缺失→「数据不足」note）→ 观众与流量 5 块 → 本账号爆款 7 列 →
@@ -17,8 +17,9 @@ import {
   basisLines, domainErrorText, fanDelta, formatAgeBucket, formatCount, formatDateTime,
   formatPercent, formatSeconds, genderLabel, hotLabelText, reasonText, shanghaiToday, shiftDay,
   trafficSourceLabel, type Translate, attemptId } from './format.ts'
+import { roleLinesOf } from './members.ts'
 import css from './workbench.module.css'
-import { readAccountTrend, readAiAnalysis, readAnalysis, type AiAnalysisView, type AnalysisData, type HotWorkRow } from './schema.ts'
+import { readAccountTrend, readAiAnalysis, readAnalysis, type AccountMembers, type AiAnalysisView, type AnalysisData, type HotWorkRow } from './schema.ts'
 import { DistributionBars } from './charts.tsx'
 import { LineTrendChart, accountTrendRows } from '@yootun/dsh-client-ui-kit'
 import { downloadBase64 } from './OverviewPage.tsx'
@@ -215,6 +216,9 @@ export function AnalysisPage(props: AnalysisPageProps): ReactNode {
   const kpi = analysis?.kpi
   const hasResult = ai.ai !== null && ai.ai.status === 'succeeded' && ai.ai.result !== null
   const running = ai.busy || ai.status === 'running' || ai.ai?.status === 'running'
+  // 成员行文本：已设置角色按「编导 张三、李四 · 运营 王五」拼接；四项全空或
+  // members 为 null 时空串（不渲染该行）。
+  const memberLineText = memberRowText(account?.members ?? null, t)
 
   return (
     <div className={css.pageBody}>
@@ -233,7 +237,7 @@ export function AnalysisPage(props: AnalysisPageProps): ReactNode {
           <>
             <header className={css.analysisHead}>
               <h3 className={css.analysisTitle}>{t('analysis.accountTitle', { name: account.nickname ?? account.accountId })}</h3>
-              {account.ownerName !== null && <p className={css.inlineHintStrong}>{t('analysis.owner', { name: account.ownerName })}</p>}
+              {memberLineText !== '' && <p className={css.inlineHintStrong}>{memberLineText}</p>}
               <p className={css.inlineHint}>
                 {t('analysis.metaFans', { count: formatCount(account.fanCount, props.localeTag) })}
                 {' · '}
@@ -739,6 +743,19 @@ function aiStatusKey(status: string): Parameters<Translate>[0] {
 /** AI 错误码 → 文案（9 码全表 + 默认）。 */
 function aiErrorText(reason: string, t: Translate): string {
   return domainErrorText('ai', reason, t)
+}
+
+/**
+ * 成员行文本（已设置角色固定顺序编导、运营、拍摄、剪辑）：角色标签 + 花名
+ * 「、」连接，角色之间「 · 」连接；花名 null 与空串显示「未知成员」。四项
+ * 全空或 members 为 null 返回空串（调用方不渲染该行）。
+ */
+function memberRowText(members: AccountMembers | null, t: Translate): string {
+  return roleLinesOf(members)
+    .map(line => `${t(`member.role.${line.role}` as 'member.role.director')} ${
+      line.names.map(name => name !== null && name !== '' ? name : t('member.unknown')).join('、')
+    }`)
+    .join(' · ')
 }
 
 /** 等级 → 词典键。 */

@@ -3,6 +3,7 @@
  * `as unknown[]` / `as unknown` / `<unknown>` / `as never` 断言（no-new-
  * unknown-assertions 规则的包级锁；守卫式投影替代，见 parse.ts
  * recordRowsLike 与 schema.ts recordOf）。
+ * 另守卫 client CSS 约定：总览编导列 .directorCell 的截断与悬浮前提。
  * 运行：`node --test tests/source-conventions.test.ts`。
  */
 import assert from 'node:assert/strict'
@@ -65,4 +66,22 @@ test('client DIRECTOR_MAX = 路由 account.member.set directors.maxItems = tools
   assert.ok(schema !== undefined, 'account.member.set 契约缺失')
   assert.ok(schema.arrays !== undefined && schema.arrays.directors !== undefined, 'account.member.set 缺 directors 数组上限')
   assert.equal(schema.arrays.directors.maxItems, DIRECTOR_MAX)
+})
+
+test('.directorCell 必须为行内块 + 不换行：行内元素上 max-width/overflow/text-overflow 不适用，Tooltip onlyWhenClipped（scrollWidth>clientWidth）恒判未截断，长名单既不省略也无悬浮完整名单', () => {
+  // node --test 无 DOM，按源文本取 .directorCell 规则块断言（该规则块无嵌套花括号）。
+  const css = stripComments(readFileSync(join(ROOT, 'src', 'client', 'workbench.module.css'), 'utf8'))
+  const selector = css.indexOf('.directorCell {')
+  const open = css.indexOf('{', selector)
+  const close = css.indexOf('}', open)
+  assert.ok(selector !== -1 && open !== -1 && close !== -1, '未找到 .directorCell 规则块（选择器写法或位置变化，请同步本用例）')
+  const block = css.slice(open + 1, close)
+  assert.ok(
+    block.includes('display: inline-block'),
+    '.directorCell 缺 display: inline-block：span 行内非替换元素上 max-width/overflow/text-overflow 均不适用，长名单不省略且撑宽编导列；Tooltip onlyWhenClipped 判 scrollWidth>clientWidth 恒为假，悬浮完整名单不出现',
+  )
+  assert.ok(
+    block.includes('white-space: nowrap'),
+    '.directorCell 缺 white-space: nowrap：名单需保持单行，超出 max-width 才形成截断（scrollWidth>clientWidth），省略号与 Tooltip onlyWhenClipped 判定都依赖它',
+  )
 })

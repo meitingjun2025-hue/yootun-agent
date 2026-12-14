@@ -1,14 +1,17 @@
 /**
- * 账号成员 client 测试（W4a 数据层 + W4b 弹层；1214 实施单 §6.6 / §6.8 / §7.2）：
- * members 投影读取器、employee.list 选项读取器、members.ts 纯函数、与 Host 侧
- * readMembersPayload 的同规则对拍、经 readAccounts / readOverview / readAnalysis
- * 的真实投影、词典新增键与占位符契约、成员弹层组件行为（编导多选与上限、三个
- * 单选、目录状态、保存禁用矩阵、错误与冲突重载）、useWorkbenchModals 成员流
- * （目录序号守卫、保存收尾、冲突重载）、作品页工具栏入口文案。
+ * 账号成员 client 测试（W4a 数据层 + W4b 弹层 + W4c 总览与分析页；1214 实施单
+ * §6.6–§6.9 / §7.2）：members 投影读取器、employee.list 选项读取器、members.ts
+ * 纯函数（含保存后筛选校准）、与 Host 侧 readMembersPayload 的同规则对拍、经
+ * readAccounts / readOverview / readAnalysis 的真实投影、词典增删键与占位符契
+ * 约、成员弹层组件行为（编导多选与上限、三个单选、目录状态、保存禁用矩阵、
+ * 错误与冲突重载）、useWorkbenchModals 成员流（目录序号守卫、保存收尾、冲突
+ * 重载）、作品页工具栏入口文案、总览编导列与成员筛选、refreshSeq 重查、分析
+ * 页成员行、保存后校准整页收尾。
  * 运行：`npx vitest run`（tests/client/**，vitest 配置 include 覆盖）。
  * @module
  */
 // @vitest-environment jsdom
+import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, renderHook, act } from '@testing-library/react'
 import { createKitTranslate, en as kitEn, KitLocaleProvider } from '@yootun/dsh-client-ui-kit'
@@ -23,10 +26,12 @@ import {
   type AccountMembers, type AccountRow, type CatalogEntry, type EmployeeOption,
 } from '../../src/client/schema.ts'
 import {
-  DIRECTOR_MAX, accountInMemberScope, draftOf, hasAnyMember,
+  DIRECTOR_MAX, accountInMemberScope, calibrateMemberFilters, draftOf, hasAnyMember,
   isSameDraft, memberIdsOf, memberOptionsOf, roleLinesOf,
   type MemberDraft,
 } from '../../src/client/members.ts'
+import { DEFAULT_OVERVIEW_FILTERS, OverviewPage, type OverviewFilters } from '../../src/client/OverviewPage.tsx'
+import { AnalysisPage } from '../../src/client/AnalysisPage.tsx'
 import { readMembersPayload } from '../../src/members.ts'
 import { en, zh, type DouyinLocaleKey } from '../../src/client/locales.ts'
 
@@ -58,12 +63,12 @@ const employee = (employeeId: string, displayName: string): EmployeeOption =>
 /** 带成员投影的账号行构造（其余字段取最小合法值）。 */
 const accountRowOf = (accountId: string, members: AccountMembers | null, nickname: string | null = null): AccountRow => ({
   accountId, nickname, avatar: null, fanCount: 10, sessionStatus: 'ok', sessionCheckedAt: null,
-  lastCollectedAt: null, ownerName: null, members, deleteState: 'none', isPending: false,
+  lastCollectedAt: null, members, deleteState: 'none', isPending: false,
 })
 
 /** 目录项构造（成员字段按需覆盖）。 */
 const catalogEntry = (accountId: string, members: AccountMembers | null): CatalogEntry => ({
-  accountId, nickname: null, workCount: 1, ownerName: null, members,
+  accountId, nickname: null, workCount: 1, members,
 })
 
 describe('DIRECTOR_MAX', () => {
@@ -209,6 +214,39 @@ describe('roleLinesOf', () => {
   })
 })
 
+describe('calibrateMemberFilters（W4c 保存后筛选校准）', () => {
+  it('筛选成员已无人挂载 → memberEmployeeId 与 accountIds 一起清空', () => {
+    const previous: OverviewFilters = { ...DEFAULT_OVERVIEW_FILTERS, memberEmployeeId: 'e1', accountIds: ['acc-1'] }
+    expect(calibrateMemberFilters(previous, [accountRowOf('acc-1', membersOf())])).toEqual({ ...DEFAULT_OVERVIEW_FILTERS })
+  })
+
+  it('成员有人挂载但已选账号不在刷新目录 → 只清空 accountIds', () => {
+    const previous: OverviewFilters = { ...DEFAULT_OVERVIEW_FILTERS, memberEmployeeId: 'e1', accountIds: ['acc-gone'] }
+    expect(calibrateMemberFilters(previous, [accountRowOf('acc-1', membersOf({ operator: ref('e1', '陈一') }))]))
+      .toEqual({ ...DEFAULT_OVERVIEW_FILTERS, memberEmployeeId: 'e1' })
+  })
+
+  it('成员有人挂载但已选账号不在该成员范围 → 只清空 accountIds', () => {
+    const previous: OverviewFilters = { ...DEFAULT_OVERVIEW_FILTERS, memberEmployeeId: 'e1', accountIds: ['acc-2'] }
+    expect(calibrateMemberFilters(previous, [
+      accountRowOf('acc-1', membersOf({ operator: ref('e1', '陈一') })),
+      accountRowOf('acc-2', membersOf({ shooter: ref('e2', '李四') })),
+    ])).toEqual({ ...DEFAULT_OVERVIEW_FILTERS, memberEmployeeId: 'e1' })
+  })
+
+  it('本次保存的账号在刷新后成员包含筛选成员 → 保留（返回原对象引用不变）', () => {
+    const previous: OverviewFilters = { ...DEFAULT_OVERVIEW_FILTERS, memberEmployeeId: 'e1', accountIds: ['acc-1'] }
+    const rows = [accountRowOf('acc-1', membersOf({ directors: [ref('e1', '陈一')] }))]
+    expect(calibrateMemberFilters(previous, rows)).toBe(previous)
+  })
+
+  it('筛选为空（全部）或已选账号为空时无需变更 → 原样返回原对象', () => {
+    expect(calibrateMemberFilters(DEFAULT_OVERVIEW_FILTERS, [])).toBe(DEFAULT_OVERVIEW_FILTERS)
+    const noAccount: OverviewFilters = { ...DEFAULT_OVERVIEW_FILTERS, memberEmployeeId: 'e1' }
+    expect(calibrateMemberFilters(noAccount, [accountRowOf('acc-1', membersOf({ operator: ref('e1', '陈一') }))])).toBe(noAccount)
+  })
+})
+
 describe('readMembers 合法矩阵', () => {
   it('全键满员、version 0、directors 空数组、单值 null、花名 null 均读出', () => {
     const full = {
@@ -335,23 +373,22 @@ describe('readEmployeeOptions', () => {
 describe('members 经真实投影', () => {
   const accountRow = (accountId: string, members: unknown) => ({
     accountId, nickname: `昵称-${accountId}`, fanCount: 10, sessionStatus: 'ok',
-    sessionCheckedAt: null, lastCollectedAt: null, ownerName: `主理人-${accountId}`,
+    sessionCheckedAt: null, lastCollectedAt: null,
     deleteState: 'none', isPending: false, members,
   })
   const memberWire = membersOf({ version: 4, directors: [ref('d1', '陈一')], operator: ref('o1', '王五') })
 
-  it('accounts.list 账号行带 members 读出、缺键为 null，ownerName 照旧', () => {
+  it('accounts.list 账号行带 members 读出、缺键为 null；ownerName 键被忽略', () => {
     const rows = readAccounts({ accounts: [accountRow('a1', memberWire), accountRow('a2', undefined)] })
-    expect(rows[0]!.ownerName).toBe('主理人-a1')
     expect(rows[0]!.members).toEqual(memberWire)
-    expect(rows[1]!.ownerName).toBe('主理人-a2')
     expect(rows[1]!.members).toBeNull()
+    // ownerName 删除后读取器不再读该键（mock 残留不产生投影字段）。
+    expect('ownerName' in rows[0]!).toBe(false)
   })
 
-  it('畸形 members 在投影中降级为 null；ownerName 不受影响', () => {
+  it('畸形 members 在投影中降级为 null，不报错', () => {
     const rows = readAccounts({ accounts: [accountRow('a1', { version: -1 })] })
     expect(rows[0]!.members).toBeNull()
-    expect(rows[0]!.ownerName).toBe('主理人-a1')
   })
 
   it('overview.get 排行行与目录项带 members 读出、缺键为 null', () => {
@@ -360,8 +397,8 @@ describe('members 经真实投影', () => {
         summary: {},
         accounts: [accountRow('a1', memberWire)],
         accountOptions: [
-          { accountId: 'a1', nickname: '昵称-a1', workCount: 3, ownerName: '主理人-a1', members: memberWire },
-          { accountId: 'a2', nickname: '昵称-a2', workCount: 0, ownerName: '主理人-a2' },
+          { accountId: 'a1', nickname: '昵称-a1', workCount: 3, members: memberWire },
+          { accountId: 'a2', nickname: '昵称-a2', workCount: 0 },
         ],
         hotWorks: [],
         accountTotal: 2,
@@ -369,20 +406,16 @@ describe('members 经真实投影', () => {
     }
     const data = readOverview(payload)
     expect(data.accounts[0]!.members).toEqual(memberWire)
-    expect(data.accounts[0]!.ownerName).toBe('主理人-a1')
     expect(data.catalog).toHaveLength(2)
     expect(data.catalog[0]!.members).toEqual(memberWire)
     expect(data.catalog[1]!.members).toBeNull()
-    expect(data.catalog[1]!.ownerName).toBe('主理人-a2')
   })
 
   it('account.analysis 账号块 members 随投影读出、缺键为 null', () => {
     const withMembers = readAnalysis({ analysis: { account: accountRow('a1', memberWire), kpi: {} } })
     expect(withMembers.account!.members).toEqual(memberWire)
-    expect(withMembers.account!.ownerName).toBe('主理人-a1')
     const withoutMembers = readAnalysis({ analysis: { account: accountRow('a2', undefined), kpi: {} } })
     expect(withoutMembers.account!.members).toBeNull()
-    expect(withoutMembers.account!.ownerName).toBe('主理人-a2')
   })
 })
 
@@ -414,6 +447,31 @@ describe('词典新增键（W4a）', () => {
     expect(tokens(zh['member.remove'])).toEqual(['name'])
     expect(tokens(en['overview.chip.member'])).toEqual(tokens(zh['overview.chip.member']))
     expect(tokens(zh['overview.chip.member'])).toEqual(['value'])
+  })
+})
+
+describe('词典删除键（W4c）', () => {
+  const removedKeys = [
+    'owner.modalTitle', 'owner.account', 'owner.field', 'owner.save', 'owner.cancel',
+    'owner.saving', 'owner.saved', 'owner.error.required', 'owner.error.invalid',
+    'owner.error.accountNotFound', 'owner.error.saveFailed',
+    'overview.filter.owner', 'overview.owner.all', 'overview.chip.owner', 'overview.col.owner',
+    'works.ownerLabel', 'works.ownerNotSet', 'works.ownerAdd', 'works.ownerEdit',
+    'analysis.owner',
+  ] as const
+
+  it('owner 组旧键（负责人弹层/总览筛选与列/作品入口/分析页行）在 zh 与 en 中都不存在', () => {
+    for (const key of removedKeys) {
+      expect(key in zh, `zh ${key}`).toBe(false)
+      expect(key in en, `en ${key}`).toBe(false)
+    }
+  })
+
+  it('reason.OWNER_NAME_REQUIRED 与 reason.OWNER_NAME_INVALID 保留（主理人稳定码仍在白名单）', () => {
+    expect(zh['reason.OWNER_NAME_REQUIRED']).toBeDefined()
+    expect(en['reason.OWNER_NAME_REQUIRED']).toBeDefined()
+    expect(zh['reason.OWNER_NAME_INVALID']).toBeDefined()
+    expect(en['reason.OWNER_NAME_INVALID']).toBeDefined()
   })
 })
 
@@ -663,7 +721,7 @@ describe('useWorkbenchModals 成员流（W4b）', () => {
     const depsBox = { current: {
       t, notify: vi.fn(), refreshAccounts: vi.fn(async () => []),
       accounts: [accountRowOf('acc-1', membersOf({ version: 2 }), '账号一')],
-      selectedAccountId: null, invalidateOverview: vi.fn(),
+      selectedAccountId: null, invalidateOverview: vi.fn(), applyOverviewFilters: vi.fn(),
     } as WorkbenchModalDeps }
     const { result, rerender } = renderHook(() => useWorkbenchModals(depsBox.current))
     act(() => { result.current.openMembers('acc-1') })
@@ -686,7 +744,7 @@ describe('useWorkbenchModals 成员流（W4b）', () => {
     const depsBox = { current: {
       t, notify: vi.fn(), refreshAccounts: vi.fn(async () => []),
       accounts: [accountRowOf('acc-1', null), accountRowOf('acc-2', null)],
-      selectedAccountId: null, invalidateOverview: vi.fn(),
+      selectedAccountId: null, invalidateOverview: vi.fn(), applyOverviewFilters: vi.fn(),
     } as WorkbenchModalDeps }
     const { result, rerender } = renderHook(() => useWorkbenchModals(depsBox.current))
     act(() => { result.current.openMembers('acc-1') })
@@ -711,16 +769,18 @@ describe('useWorkbenchModals 成员流（W4b）', () => {
     rerender()
   })
 
-  it('保存成功：载荷含 accountId/expectedVersion/有序 directors/幂等键前缀，被清空角色不出现；随后关弹层、toast、账号列表刷新、总览重查恰一次', async () => {
+  it('保存成功：载荷含 accountId/expectedVersion/有序 directors/幂等键前缀，被清空角色不出现；随后关弹层、toast、账号列表刷新、总览重查、按刷新目录校准筛选各恰一次', async () => {
     apiMock.hostAction.mockReset()
     apiMock.hostAction.mockResolvedValue({ status: 'ready', employees: [employee('e1', '陈一'), employee('e2', '李四'), employee('e3', '王五')] })
-    const refreshAccounts = vi.fn(async () => [])
+    const refreshedRows = [accountRowOf('acc-1', membersOf({ version: 3, operator: ref('e1', '陈一') }), '账号一')]
+    const refreshAccounts = vi.fn(async () => refreshedRows)
     const invalidateOverview = vi.fn()
+    const applyOverviewFilters = vi.fn()
     const notify = vi.fn()
     const depsBox = { current: {
       t, notify, refreshAccounts,
       accounts: [accountRowOf('acc-1', membersOf({ version: 2 }), '账号一')],
-      selectedAccountId: null, invalidateOverview,
+      selectedAccountId: null, invalidateOverview, applyOverviewFilters,
     } as WorkbenchModalDeps }
     const { result } = renderHook(() => useWorkbenchModals(depsBox.current))
     act(() => { result.current.openMembers('acc-1') })
@@ -746,6 +806,34 @@ describe('useWorkbenchModals 成员流（W4b）', () => {
     expect(refreshAccounts).toHaveBeenCalledTimes(1)
     expect(invalidateOverview).toHaveBeenCalledTimes(1)
     expect(notify).toHaveBeenCalledWith(en['member.saved'], 'success')
+    // 第 4 步校准：收到刷新返回的目录行，更新函数按保存前筛选态计算（成员在
+    // 刷新后范围内 → 保持原筛选对象引用不变）。
+    expect(applyOverviewFilters).toHaveBeenCalledTimes(1)
+    const update = applyOverviewFilters.mock.calls[0]?.[0] as (previous: OverviewFilters) => OverviewFilters
+    const previous: OverviewFilters = { ...DEFAULT_OVERVIEW_FILTERS, memberEmployeeId: 'e1' }
+    expect(update(previous)).toBe(previous)
+  })
+
+  it('保存成功但刷新失败（null）：跳过筛选校准，总览重查照常', async () => {
+    apiMock.hostAction.mockReset()
+    apiMock.hostAction.mockResolvedValue({ status: 'ready', employees: [] })
+    const refreshAccounts = vi.fn(async (): Promise<AccountRow[] | null> => null)
+    const invalidateOverview = vi.fn()
+    const applyOverviewFilters = vi.fn()
+    const depsBox = { current: {
+      t, notify: vi.fn(), refreshAccounts,
+      accounts: [accountRowOf('acc-1', null)],
+      selectedAccountId: null, invalidateOverview, applyOverviewFilters,
+    } as WorkbenchModalDeps }
+    const { result } = renderHook(() => useWorkbenchModals(depsBox.current))
+    act(() => { result.current.openMembers('acc-1') })
+    await waitFor(() => expect(result.current.employeesState).toBe('ready'))
+    apiMock.hostAction.mockImplementationOnce(async () => ({ status: 'ready', data: {} }))
+    await act(async () => {
+      await result.current.saveMembers({ draft: { directors: ['e1'], operator: null, shooter: null, editor: null }, expectedVersion: 0 })
+    })
+    expect(invalidateOverview).toHaveBeenCalledTimes(1)
+    expect(applyOverviewFilters).not.toHaveBeenCalled()
   })
 
   it('从未设置过成员的账号保存载荷 expectedVersion 为 0', async () => {
@@ -754,7 +842,7 @@ describe('useWorkbenchModals 成员流（W4b）', () => {
     const depsBox = { current: {
       t, notify: vi.fn(), refreshAccounts: vi.fn(async () => []),
       accounts: [accountRowOf('acc-2', null)],
-      selectedAccountId: null, invalidateOverview: vi.fn(),
+      selectedAccountId: null, invalidateOverview: vi.fn(), applyOverviewFilters: vi.fn(),
     } as WorkbenchModalDeps }
     const { result } = renderHook(() => useWorkbenchModals(depsBox.current))
     act(() => { result.current.openMembers('acc-2') })
@@ -773,7 +861,7 @@ describe('useWorkbenchModals 成员流（W4b）', () => {
     const depsBox = { current: {
       t, notify: vi.fn(), refreshAccounts: vi.fn(async () => []),
       accounts: [accountRowOf('acc-1', null)],
-      selectedAccountId: null, invalidateOverview: vi.fn(),
+      selectedAccountId: null, invalidateOverview: vi.fn(), applyOverviewFilters: vi.fn(),
     } as WorkbenchModalDeps }
     const { result } = renderHook(() => useWorkbenchModals(depsBox.current))
     act(() => { result.current.openMembers('acc-1') })
@@ -803,7 +891,7 @@ describe('useWorkbenchModals 成员流（W4b）', () => {
     const depsBox = { current: {
       t, notify, refreshAccounts,
       accounts: [accountRowOf('acc-1', membersOf({ version: 2 }), '账号一')],
-      selectedAccountId: null, invalidateOverview: vi.fn(),
+      selectedAccountId: null, invalidateOverview: vi.fn(), applyOverviewFilters: vi.fn(),
     } as WorkbenchModalDeps }
     const { result } = renderHook(() => useWorkbenchModals(depsBox.current))
     act(() => { result.current.openMembers('acc-1') })
@@ -822,7 +910,7 @@ describe('useWorkbenchModals 成员流（W4b）', () => {
     const depsBox = { current: {
       t, notify, refreshAccounts,
       accounts: [accountRowOf('acc-1', membersOf({ version: 2 }), '账号一')],
-      selectedAccountId: null, invalidateOverview: vi.fn(),
+      selectedAccountId: null, invalidateOverview: vi.fn(), applyOverviewFilters: vi.fn(),
     } as WorkbenchModalDeps }
     const { result } = renderHook(() => useWorkbenchModals(depsBox.current))
     act(() => { result.current.openMembers('acc-1') })
@@ -839,7 +927,7 @@ describe('useWorkbenchModals 成员流（W4b）', () => {
     const depsBox = { current: {
       t, notify, refreshAccounts,
       accounts: [accountRowOf('acc-1', membersOf({ version: 2 }), '账号一')],
-      selectedAccountId: null, invalidateOverview: vi.fn(),
+      selectedAccountId: null, invalidateOverview: vi.fn(), applyOverviewFilters: vi.fn(),
     } as WorkbenchModalDeps }
     const { result } = renderHook(() => useWorkbenchModals(depsBox.current))
     act(() => { result.current.openMembers('acc-1') })
@@ -855,7 +943,7 @@ describe('useWorkbenchModals 成员流（W4b）', () => {
     const depsBox = { current: {
       t, notify: vi.fn(), refreshAccounts: vi.fn(async () => []),
       accounts: [accountRowOf('acc-1', null)],
-      selectedAccountId: null, invalidateOverview: vi.fn(),
+      selectedAccountId: null, invalidateOverview: vi.fn(), applyOverviewFilters: vi.fn(),
     } as WorkbenchModalDeps }
     const { result } = renderHook(() => useWorkbenchModals(depsBox.current))
     act(() => { result.current.openMembers('acc-1') })
@@ -970,5 +1058,278 @@ describe('账号成员保存整页收尾（W4b）', () => {
     const setCalls = apiMock.hostAction.mock.calls.filter(([action]) => action === 'account.member.set')
     expect(setCalls).toHaveLength(1)
     expect(setCalls[0]?.[1]).toMatchObject({ accountId: 'acc-1', expectedVersion: 0, directors: ['e1'] })
+  })
+})
+
+describe('总览编导列与成员筛选（W4c）', () => {
+  /** acc-1 成员：编导陈一 + 花名缺失的 d2、运营王五。 */
+  const acc1Members = membersOf({ directors: [ref('d1', '陈一'), ref('d2', null)], operator: ref('o1', '王五') })
+  /** acc-3 成员：只挂运营（编导为空 → 「—」）。 */
+  const acc3Members = membersOf({ operator: ref('o1', '王五') })
+  const rankRow = (accountId: string, nickname: string, members: AccountMembers | null) => ({
+    accountId, nickname, members, fanCount: 10, windowNetFansCount: null, windowPlayCount: null,
+    workCount: 1, medianPlayCount: null, hotWorkCount: null, hotRatePct: null, engagementRatePct: null,
+    sessionStatus: 'ok', suspiciousEmptyCollect: false, lastCollectedAt: null,
+  })
+  const overviewReady = {
+    status: 'ready',
+    overview: {
+      summary: { accountCount: 3, workCount: 3 },
+      accounts: [
+        rankRow('acc-1', '账号一', acc1Members),
+        rankRow('acc-2', '账号二', null),
+        rankRow('acc-3', '账号三', acc3Members),
+      ],
+      hotWorks: [],
+      accountOptions: [
+        { accountId: 'acc-1', nickname: '账号一', workCount: 1, members: acc1Members },
+        { accountId: 'acc-2', nickname: '账号二', workCount: 1, members: null },
+        { accountId: 'acc-3', nickname: '账号三', workCount: 1, members: acc3Members },
+      ],
+      accountTotal: 3,
+    },
+  }
+
+  /** 受控宿主：模拟页面 reducer 持有 OverviewFilters（onFiltersChange 即 setState）。 */
+  function OverviewHost(props: { initial: OverviewFilters; refreshSeq: number }) {
+    const [filters, setFilters] = useState(props.initial)
+    return (
+      <KitLocaleProvider value={createKitTranslate(kitEn)}>
+        <OverviewPage
+          t={t}
+          localeTag='en'
+          filters={filters}
+          onFiltersChange={setFilters}
+          refreshSeq={props.refreshSeq}
+          onOpenAccount={() => undefined}
+          onOpenWork={() => undefined}
+          onNotice={() => undefined}
+        />
+      </KitLocaleProvider>
+    )
+  }
+
+  const mountOverview = (initial: OverviewFilters = { ...DEFAULT_OVERVIEW_FILTERS }, refreshSeq = 0) => {
+    apiMock.hostAction.mockReset()
+    apiMock.hostAction.mockResolvedValue(overviewReady)
+    return render(<OverviewHost initial={initial} refreshSeq={refreshSeq} />)
+  }
+
+  const overviewCalls = () => apiMock.hostAction.mock.calls.filter(([action]) => action === 'overview.get')
+  const lastOverviewArgs = (): Record<string, unknown> =>
+    overviewCalls().at(-1)?.[1] as Record<string, unknown>
+
+  it('编导列：多人「、」连接、花名 null 显示「未知成员」、无编导与 null 成员显示「—」；表头为编导且不再有负责人', async () => {
+    const view = mountOverview()
+    const rankTable = await screen.findByRole('table', { name: en['overview.rank.title'] })
+    const headers = [...rankTable.querySelectorAll('thead th')].map(th => th.textContent)
+    expect(headers[2]).toBe(en['overview.col.director'])
+    expect(headers).not.toContain('Owner')
+    const cells = [...rankTable.querySelectorAll('tbody tr')].map(row => row.querySelectorAll('td')[2]!.textContent)
+    expect(cells).toEqual(['陈一、Unknown member', '—', '—'])
+    // 单元格有省略样式类（超宽省略 + 悬浮完整名单由 Tooltip 承担）。
+    expect(rankTable.querySelector('tbody td:nth-child(3) span')?.className).not.toBe('')
+    view.unmount()
+  })
+
+  it('成员下拉：选项来自目录成员按花名排序、「全部」恒首、只显示花名（不标注角色）', async () => {
+    const view = mountOverview()
+    fireEvent.click(await screen.findByRole('button', { name: en['overview.filter.member'] }))
+    expect(screen.getAllByRole('menuitem').map(item => item.textContent))
+      .toEqual([en['overview.member.all'], '陈一', '王五', 'd2'])
+    view.unmount()
+  })
+
+  it('选中成员后请求带 memberEmployeeId，账号下拉随之收窄为该成员范围内的账号', async () => {
+    const view = mountOverview()
+    await screen.findByRole('table', { name: en['overview.rank.title'] })
+    fireEvent.click(screen.getByRole('button', { name: en['overview.filter.member'] }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '陈一' }))
+    await waitFor(() => expect(lastOverviewArgs()).toMatchObject({ memberEmployeeId: 'd1' }))
+    fireEvent.click(screen.getByRole('button', { name: en['overview.filter.account'] }))
+    expect(screen.getAllByRole('menuitem').map(item => item.textContent))
+      .toEqual([en['overview.filter.allAccounts'], '账号一'])
+    view.unmount()
+  })
+
+  it('清除成员 chip 同时清空账号选择（后续请求不带 memberEmployeeId 与 accountIds）', async () => {
+    const view = mountOverview()
+    await screen.findByRole('table', { name: en['overview.rank.title'] })
+    fireEvent.click(screen.getByRole('button', { name: en['overview.filter.member'] }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '陈一' }))
+    await waitFor(() => expect(lastOverviewArgs()).toMatchObject({ memberEmployeeId: 'd1' }))
+    fireEvent.click(screen.getByRole('button', { name: en['overview.filter.account'] }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '账号一' }))
+    await waitFor(() => expect(lastOverviewArgs()).toMatchObject({ memberEmployeeId: 'd1', accountIds: ['acc-1'] }))
+    // chip 显示所选花名；点清除按钮（kit Clear: {chip}）后两者一起清空。
+    expect(screen.getByText(en['overview.chip.member'].replace('{value}', '陈一'))).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: `${kitEn['filter.clear']}: ${en['overview.chip.member'].replace('{value}', '陈一')}` }))
+    await waitFor(() => {
+      const args = lastOverviewArgs()
+      expect('memberEmployeeId' in args).toBe(false)
+      expect('accountIds' in args).toBe(false)
+    })
+    view.unmount()
+  })
+
+  it('筛选成员不在当前选项里：请求不带该参数（目录到达前后都不带，且不引发额外查询）', async () => {
+    const view = mountOverview({ ...DEFAULT_OVERVIEW_FILTERS, memberEmployeeId: 'ghost' })
+    await screen.findByRole('table', { name: en['overview.rank.title'] })
+    await waitFor(() => expect(overviewCalls()).toHaveLength(1))
+    expect('memberEmployeeId' in lastOverviewArgs()).toBe(false)
+    view.unmount()
+  })
+
+  it('切换成员：已选账号在新成员范围内保留，不在则清空', async () => {
+    const view = mountOverview()
+    await screen.findByRole('table', { name: en['overview.rank.title'] })
+    // 默认（全部成员）下选账号 acc-3（只挂运营王五）。
+    fireEvent.click(screen.getByRole('button', { name: en['overview.filter.account'] }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '账号三' }))
+    await waitFor(() => expect(lastOverviewArgs()).toMatchObject({ accountIds: ['acc-3'] }))
+    // 切到陈一：acc-3 不挂陈一 → 账号清空。
+    fireEvent.click(screen.getByRole('button', { name: en['overview.filter.member'] }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '陈一' }))
+    await waitFor(() => expect(lastOverviewArgs()).toMatchObject({ memberEmployeeId: 'd1' }))
+    expect('accountIds' in lastOverviewArgs()).toBe(false)
+    // 选账号 acc-1（挂陈一）→ 切到王五：acc-1 兼任运营王五 → 保留。
+    fireEvent.click(screen.getByRole('button', { name: en['overview.filter.account'] }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '账号一' }))
+    await waitFor(() => expect(lastOverviewArgs()).toMatchObject({ memberEmployeeId: 'd1', accountIds: ['acc-1'] }))
+    fireEvent.click(screen.getByRole('button', { name: en['overview.filter.member'] }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '王五' }))
+    await waitFor(() => expect(lastOverviewArgs()).toMatchObject({ memberEmployeeId: 'o1', accountIds: ['acc-1'] }))
+    view.unmount()
+  })
+
+  it('refreshSeq 变化时总览重查恰一次；首次挂载只查一次；同序号重复渲染不重查', async () => {
+    const view = mountOverview()
+    await screen.findByRole('table', { name: en['overview.rank.title'] })
+    expect(overviewCalls()).toHaveLength(1)
+    view.rerender(<OverviewHost initial={{ ...DEFAULT_OVERVIEW_FILTERS }} refreshSeq={1} />)
+    await waitFor(() => expect(overviewCalls()).toHaveLength(2))
+    view.rerender(<OverviewHost initial={{ ...DEFAULT_OVERVIEW_FILTERS }} refreshSeq={1} />)
+    expect(overviewCalls()).toHaveLength(2)
+    view.rerender(<OverviewHost initial={{ ...DEFAULT_OVERVIEW_FILTERS }} refreshSeq={2} />)
+    await waitFor(() => expect(overviewCalls()).toHaveLength(3))
+    view.unmount()
+  })
+})
+
+describe('分析页成员行（W4c）', () => {
+  const mountAnalysis = (members: unknown) => {
+    apiMock.hostAction.mockReset()
+    apiMock.hostAction.mockImplementation(async (action: string) => {
+      if (action === 'account.analysis') {
+        return {
+          status: 'ready',
+          analysis: {
+            account: { accountId: 'acc-1', nickname: '账号一', members, fanCount: 10, lastCollectedAt: null, sessionStatus: 'ok', suspiciousEmptyCollect: false },
+            kpi: {},
+          },
+        }
+      }
+      if (action === 'account.trend') return { status: 'ready', trend: { metric: 'play', gapDays: 0, points: [] } }
+      if (action === 'aiAnalysis.get') return { status: 'ready', aiStatus: 'not_analyzed', analysis: null }
+      throw new Error(`unexpected action ${action}`)
+    })
+    render(<KitLocaleProvider value={createKitTranslate(kitEn)}>
+      <AnalysisPage
+        t={t}
+        localeTag='en'
+        accountId='acc-1'
+        rangeLabel='Last 30 days'
+        onBack={() => undefined}
+        onOpenWork={() => undefined}
+        onNotice={() => undefined}
+      />
+    </KitLocaleProvider>)
+  }
+
+  it('成员行只列已设置角色、顺序与连接符正确；花名 null 显示「未知成员」', async () => {
+    mountAnalysis(membersOf({ directors: [ref('d1', '陈一'), ref('d2', null)], shooter: ref('s1', '赵六') }))
+    expect(await screen.findByText('Director 陈一、Unknown member · Videographer 赵六')).not.toBeNull()
+  })
+
+  it('四项全空或 members 为 null 时不渲染成员行', async () => {
+    mountAnalysis(membersOf())
+    await screen.findByRole('heading', { name: 'Account: 账号一' })
+    expect(screen.queryByText(/^Director /u)).toBeNull()
+    cleanup()
+    mountAnalysis(null)
+    await screen.findByRole('heading', { name: 'Account: 账号一' })
+    expect(screen.queryByText(/^Director /u)).toBeNull()
+  })
+})
+
+describe('账号成员保存整页校准（W4c）', () => {
+  /** 排行行构造（总览 mock 用）。 */
+  const rankRowOf = (accountId: string, nickname: string, members: AccountMembers | null) => ({
+    accountId, nickname, members, fanCount: 10, windowNetFansCount: null, windowPlayCount: null,
+    workCount: 1, medianPlayCount: null, hotWorkCount: null, hotRatePct: null, engagementRatePct: null,
+    sessionStatus: 'ok', suspiciousEmptyCollect: false, lastCollectedAt: null,
+  })
+
+  it('保存后当前筛选成员已无人挂载：筛选被清空，切回总览只发一次查询且不带 memberEmployeeId', async () => {
+    apiMock.hostAction.mockReset()
+    const membersBefore = membersOf({ operator: ref('e1', '陈一') })
+    const membersAfter = membersOf({ operator: ref('e9', '陈九') })
+    let currentMembers = membersBefore
+    apiMock.hostAction.mockImplementation(async (action: string, args: Record<string, unknown> = {}) => {
+      if (action === 'browser.status') return { status: 'ready', chromeAvailable: true, driverAvailable: true, platform: 'linux', hint: null }
+      if (action === 'accounts.list') return { status: 'ready', accounts: [accountRowOf('acc-1', currentMembers, '账号一')], remoteError: null }
+      if (action === 'overview.get') {
+        return {
+          status: 'ready',
+          overview: {
+            summary: { accountCount: 1, workCount: 1 },
+            accounts: [rankRowOf('acc-1', '账号一', currentMembers)],
+            hotWorks: [],
+            accountOptions: [{ accountId: 'acc-1', nickname: '账号一', workCount: 1, members: currentMembers }],
+            accountTotal: 1,
+          },
+        }
+      }
+      if (action === 'works.list') {
+        return { status: 'ready', accountId: args.accountId, works: [], total: 0, limit: 10, offset: 0, summary: { work_count: 0, play_count: null, fans_gain_count: null, completion_rate_pct: null, gap_count: 0 } }
+      }
+      if (action === 'collect.running') return { status: 'ready', collect: null, batchRunning: false }
+      if (action === 'collect.status') return { status: 'ready', collect: null }
+      if (action === 'collectAll.status') return { status: 'ready', batch: null }
+      if (action === 'employee.list') return { status: 'ready', employees: [employee('e9', '陈九')] }
+      if (action === 'account.member.set') {
+        // 保存落库的瞬间成员生效：随后的 accounts.list 刷新读到新投影。
+        currentMembers = membersAfter
+        return { status: 'ready', data: {} }
+      }
+      throw new Error(`unexpected action ${action}`)
+    })
+    const localeSnapshot = { active: 'en' }
+    render(<WorkbenchPage t={t} locale={{ subscribe: () => () => undefined, getSnapshot: () => localeSnapshot }} />)
+    // 总览选成员陈一：请求带 memberEmployeeId: 'e1'。
+    fireEvent.click(screen.getByRole('tab', { name: en['tab.overview'] }))
+    fireEvent.click(await screen.findByRole('button', { name: en['overview.filter.member'] }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '陈一' }))
+    const overviewCalls = () => apiMock.hostAction.mock.calls.filter(([action]) => action === 'overview.get')
+    await waitFor(() => expect(overviewCalls().at(-1)?.[1]).toMatchObject({ memberEmployeeId: 'e1' }))
+    // 切作品页打开成员弹层：运营从陈一换成陈九并保存。
+    fireEvent.click(screen.getByRole('tab', { name: en['tab.works'] }))
+    fireEvent.click(await screen.findByRole('button', { name: en['works.membersEdit'] }))
+    await screen.findByRole('dialog', { name: 'Account members' })
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Operator' }) as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByRole('button', { name: 'Operator' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '陈九' }))
+    fireEvent.click(screen.getByRole('button', { name: en['member.save'] }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Account members' })).toBeNull())
+    // 刷新后的目录里陈一已无人挂载（保存落库时生效）→ 校准清空筛选。
+    // 切回总览：恰发一次查询、不带 memberEmployeeId、成员 chip 消失。
+    const callsBeforeBack = overviewCalls().length
+    fireEvent.click(screen.getByRole('tab', { name: en['tab.overview'] }))
+    await screen.findByRole('table', { name: en['overview.rank.title'] })
+    expect(overviewCalls()).toHaveLength(callsBeforeBack + 1)
+    expect('memberEmployeeId' in (overviewCalls().at(-1)?.[1] as Record<string, unknown>)).toBe(false)
+    // 成员 chip 不以任何形态存在：花名（校准前）与 employeeId 兜底（守卫路径）都排除。
+    expect(screen.queryByText(en['overview.chip.member'].replace('{value}', '陈一'))).toBeNull()
+    expect(screen.queryByText(en['overview.chip.member'].replace('{value}', 'e1'))).toBeNull()
   })
 })

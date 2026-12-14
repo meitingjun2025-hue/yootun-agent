@@ -80,7 +80,7 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
     t, localeTag, kitTranslate,
     tab, group, groupTabs, subTabs, subLabel, panelLabelledBy,
     accounts, accountsState, selectedAccountId, selectedAccount, activeAccountId,
-    worksSort, worksPage, overviewFilters, analysisAccountId, breakdownPrefill, visitedTabs,
+    worksSort, worksPage, overviewFilters, overviewRefreshSeq, analysisAccountId, breakdownPrefill, visitedTabs,
     interrupted, bannerDismissed, refreshing, refreshFailedParts, toast,
     collectRecord, collectBusy, collectStartReason, batch, batchBusy, collectingAccountIds, loginActive,
     browserBlocking, works, worksState, worksTotal, worksBusy, worksSummary,
@@ -222,6 +222,7 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
                 localeTag={localeTag}
                 filters={overviewFilters}
                 onFiltersChange={setOverviewFilters}
+                refreshSeq={overviewRefreshSeq}
                 onOpenAccount={openAccountAnalysis}
                 onOpenWork={openHotWork}
                 onNotice={notify}

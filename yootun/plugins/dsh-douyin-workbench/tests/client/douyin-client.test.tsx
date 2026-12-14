@@ -48,6 +48,9 @@ const reportT = (key: ReportLocaleKey, values?: Record<string, string | number>)
   return text.replace(/\{(\w+)\}/gu, (_match, token: string) => String(values[token] ?? `{${token}}`))
 }
 
+/** 账号一成员投影（排行/目录/账号行共用；编导一名）。 */
+const membersAcc1 = { version: 1, directors: [{ employeeId: 'e1', displayName: '张三' }], operator: null, shooter: null, editor: null }
+
 /** 概览载荷（排行 1 账号 + 爆款 1 条 + 分布 + 目录）。 */
 const overviewPayload = {
   status: 'ready',
@@ -57,12 +60,12 @@ const overviewPayload = {
       completionRate5sPct: 41.2, hotWorkCount: 2, hotRatePct: 16.7,
     },
     accounts: [{
-      accountId: 'acc-1', nickname: '账号一', ownerName: '张三', fanCount: 12000,
+      accountId: 'acc-1', nickname: '账号一', members: membersAcc1, fanCount: 12000,
       windowNetFansCount: 45, windowPlayCount: 90000, workCount: 12, medianPlayCount: 5000,
       hotWorkCount: 2, hotRatePct: 16.7, engagementRatePct: 5.5, sessionStatus: 'ok',
       suspiciousEmptyCollect: false, lastCollectedAt: '2026-11-20T10:00:00Z',
     }, {
-      accountId: 'acc-2', nickname: '账号二', ownerName: null, fanCount: 80,
+      accountId: 'acc-2', nickname: '账号二', members: null, fanCount: 80,
       windowNetFansCount: null, windowPlayCount: null, workCount: 0, medianPlayCount: null,
       hotWorkCount: 0, hotRatePct: null, engagementRatePct: null, sessionStatus: 'expired',
       suspiciousEmptyCollect: true, lastCollectedAt: '2026-10-01T10:00:00Z',
@@ -78,8 +81,8 @@ const overviewPayload = {
       { accountId: 'acc-2', nickname: '账号二', hotWorkCount: 1 },
     ],
     accountOptions: [
-      { accountId: 'acc-1', nickname: '账号一', workCount: 12, ownerName: '张三' },
-      { accountId: 'acc-2', nickname: '账号二', workCount: 0, ownerName: null },
+      { accountId: 'acc-1', nickname: '账号一', workCount: 12, members: membersAcc1 },
+      { accountId: 'acc-2', nickname: '账号二', workCount: 0, members: null },
     ],
     accountTotal: 2,
   },
@@ -88,7 +91,7 @@ const overviewPayload = {
 const accountRow = {
   accountId: 'acc-1', nickname: '账号一', avatar: null, fanCount: 12000,
   sessionStatus: 'ok', sessionCheckedAt: null, lastCollectedAt: '2026-11-20T10:00:00Z',
-  ownerName: '张三', deleteState: 'none', isPending: false,
+  members: membersAcc1, deleteState: 'none', isPending: false,
 }
 
 /** 作品行（12 列真实 snake_case 字段）。 */
@@ -203,7 +206,7 @@ describe('顶级导航（douyin-tabs-regroup：4 组 + 组内二级段）', () =
       if (action === 'browser.status') return { status: 'ready', chromeAvailable: true, driverAvailable: true, platform: 'linux', hint: null }
       if (action === 'accounts.list') return { status: 'ready', accounts: [accountRow], remoteError: null }
       if (action === 'overview.get') return overviewPayload
-      if (action === 'account.analysis') return { status: 'ready', analysis: { account: { accountId: 'acc-1', nickname: '账号一', ownerName: null, fanCount: 12000, lastCollectedAt: null, sessionStatus: 'ok', suspiciousEmptyCollect: false }, hotWorks: overviewPayload.overview.hotWorks } }
+      if (action === 'account.analysis') return { status: 'ready', analysis: { account: { accountId: 'acc-1', nickname: '账号一', members: null, fanCount: 12000, lastCollectedAt: null, sessionStatus: 'ok', suspiciousEmptyCollect: false }, hotWorks: overviewPayload.overview.hotWorks } }
       if (action === 'collect.running') return { status: 'ready', collect: null, batchRunning: false }
       if (action === 'collect.status') return { status: 'ready', collect: null }
       if (action === 'collectAll.status') return { status: 'ready', batch: null }
@@ -273,7 +276,7 @@ describe('顶级导航（douyin-tabs-regroup：4 组 + 组内二级段）', () =
       if (action === 'account.analysis') {
         return {
           status: 'ready',
-          analysis: { account: { accountId: 'acc-1', nickname: '账号一', ownerName: null, fanCount: 12000, lastCollectedAt: null, sessionStatus: 'ok', suspiciousEmptyCollect: false } },
+          analysis: { account: { accountId: 'acc-1', nickname: '账号一', members: null, fanCount: 12000, lastCollectedAt: null, sessionStatus: 'ok', suspiciousEmptyCollect: false } },
         }
       }
       if (action === 'account.trend') {
@@ -373,7 +376,7 @@ describe('账号总览页结构（parity 矩阵 §1）', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: en['overview.filter.account'] })).not.toBeNull())
     expect(screen.getByRole('button', { name: en['overview.filter.window'] })).not.toBeNull()
     expect(screen.getByRole('button', { name: en['overview.filter.sort'] })).not.toBeNull()
-    expect(screen.getByRole('button', { name: en['overview.filter.owner'] })).not.toBeNull()
+    expect(screen.getByRole('button', { name: en['overview.filter.member'] })).not.toBeNull()
     expect(screen.getByRole('button', { name: en['overview.export'] })).not.toBeNull()
     for (const key of ['overview.kpi.accounts', 'overview.kpi.works', 'overview.kpi.totalPlay', 'overview.kpi.netFans', 'overview.kpi.completion5s', 'overview.kpi.hot'] as const) {
       expect(screen.getAllByText(en[key]).length).toBeGreaterThan(0)
@@ -381,7 +384,7 @@ describe('账号总览页结构（parity 矩阵 §1）', () => {
     const rankTable = screen.getByRole('table', { name: en['overview.rank.title'] })
     const rankHeaders = [...rankTable.querySelectorAll('thead th')].map(th => th.textContent)
     expect(rankHeaders).toEqual([
-      en['overview.col.rank'], en['overview.col.account'], en['overview.col.owner'], en['overview.col.fans'],
+      en['overview.col.rank'], en['overview.col.account'], en['overview.col.director'], en['overview.col.fans'],
       `${en['overview.window.30d']}${en['overview.col.windowNetFans']}`, `${en['overview.window.30d']}${en['overview.col.windowPlay']}`,
       en['overview.col.works'], en['overview.col.medianPlay'], en['overview.col.hotWorks'],
       en['overview.col.hotRate'], en['overview.col.engagement'], en['action.viewAnalysis'],
@@ -646,7 +649,7 @@ describe('账号作品页（parity 矩阵 §3：唯一两列布局 + 12 列表�
     fireEvent.change(screen.getByLabelText(en['promotion.field.cost']), { target: { value: '123.45' } })
     fireEvent.change(screen.getByLabelText(en['promotion.field.fans']), { target: { value: '67' } })
     fireEvent.change(screen.getByLabelText(en['promotion.field.hours']), { target: { value: '8.5' } })
-    fireEvent.click(screen.getByRole('button', { name: en['owner.save'] }))
+    fireEvent.click(screen.getByRole('button', { name: en['promotion.save'] }))
     // 保存冲突 → 恢复重拉失败 → 原始 PROMOTION_ALREADY_EXISTS 文案就近呈现。
     expect(await screen.findByText(en['promotion.error.alreadyExists'])).not.toBeNull()
     // 弹层保持打开、用户输入未被清空。
@@ -656,7 +659,7 @@ describe('账号作品页（parity 矩阵 §3：唯一两列布局 + 12 列表�
     expect((screen.getByLabelText(en['promotion.field.fans']) as HTMLInputElement).value).toBe('67')
     expect((screen.getByLabelText(en['promotion.field.hours']) as HTMLInputElement).value).toBe('8.5')
     // saving 复位：保存按钮可再点、无 aria-busy 挂死。
-    const save = screen.getByRole('button', { name: en['owner.save'] })
+    const save = screen.getByRole('button', { name: en['promotion.save'] })
     expect(save.getAttribute('disabled')).toBeNull()
     expect(save.getAttribute('aria-busy')).toBeNull()
     // 不自动重发：work.promotion.save 恰一次；恢复重拉恰一次后停。
@@ -1017,7 +1020,7 @@ describe('AI 报表页（parity 矩阵 §5）', () => {
                     { key: 'publishes', label: '发布', value: null, available: false, changePct: null, prevValue: null, note: null },
                   ],
                   trendSeries: { days: ['11-19', '11-20'], bars: [100, null], line: [5, null] },
-                  accounts: [{ accountId: 'acc-1', nickname: '账号一', ownerName: '张三', sessionStatus: 'ok', fanCount: 12000, eachAvailable: true, marks: [], metrics: { plays: 12000, netFans: 30, publishes: 1, likes: 10, comments: 2, shares: 3 } }],
+                  accounts: [{ accountId: 'acc-1', nickname: '账号一', members: { directors: ['张三'], operator: null, shooter: null, editor: null }, sessionStatus: 'ok', fanCount: 12000, eachAvailable: true, marks: [], metrics: { plays: 12000, netFans: 30, publishes: 1, likes: 10, comments: 2, shares: 3 } }],
                   works: [{ workId: 'w-1', title: '新作品', nickname: '账号一', accountId: 'acc-1', isHot: true, metrics: { plays: 100, likes: 5, comments: 1, fansGain: 2, collects: 3, shares: 4, completion5s: 66.6, bounce2s: 20, avgWatchSeconds: 8 } }],
                   worksOmittedCount: 2,
                   anomalies: [{ type: 'data_gap', message: '账号二缺采' }],
@@ -1070,7 +1073,7 @@ describe('AI 报表页（parity 矩阵 §5）', () => {
                   coverage: null,
                   coreMetrics: [{ key: 'plays', label: '播放增量', value: 12000, available: true, changePct: 8.5, prevValue: 11000, note: null }],
                   trendSeries: { days: ['11-19', '11-20'], bars: [100, null], line: [5, null] },
-                  accounts: [{ accountId: 'acc-1', nickname: '账号一', ownerName: null, sessionStatus: 'ok', fanCount: 12000, eachAvailable: true, marks: ['3 天未发布'], metrics: { plays: 12000, netFans: 30, publishes: 1, likes: 10, comments: 1, shares: 1 } }],
+                  accounts: [{ accountId: 'acc-1', nickname: '账号一', members: null, sessionStatus: 'ok', fanCount: 12000, eachAvailable: true, marks: ['3 天未发布'], metrics: { plays: 12000, netFans: 30, publishes: 1, likes: 10, comments: 1, shares: 1 } }],
                   works: [], anomalies: [],
                 },
                 ai: { summary: '整体稳定', facts: [], inferences: [], recommendations: [], limitations: [] },
@@ -2213,7 +2216,7 @@ describe('行内详情/分析按钮（douyin-tabs-regroup D1/D2）', () => {
       if (action === 'work.get') return { status: 'ready', data: {} }
       if (action === 'work.trend') return { status: 'ready', data: { snapshots: [] } }
       if (action === 'account.analysis') {
-        return { status: 'ready', analysis: { account: { accountId: 'acc-1', nickname: '账号一', ownerName: null, fanCount: 12000, lastCollectedAt: null, sessionStatus: 'ok', suspiciousEmptyCollect: false }, hotWorks: overviewPayload.overview.hotWorks } }
+        return { status: 'ready', analysis: { account: { accountId: 'acc-1', nickname: '账号一', members: null, fanCount: 12000, lastCollectedAt: null, sessionStatus: 'ok', suspiciousEmptyCollect: false }, hotWorks: overviewPayload.overview.hotWorks } }
       }
       if (action === 'collect.running') return { status: 'ready', collect: null, batchRunning: false }
       if (action === 'collect.status') return { status: 'ready', collect: null }

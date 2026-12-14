@@ -1,15 +1,16 @@
 /**
  * 账号总览页（全宽；对齐旧总览布局）：FilterBar 4 筛选（账号 Menu / 发布时间
- * 窗 Menu + 自定义起止 date Input / 排序 Menu / 负责人 Menu，「全部」「全部
+ * 窗 Menu + 自定义起止 date Input / 排序 Menu / 成员 Menu，「全部」「全部
  * 账号」恒首；chips 可清除）→ KPI 行 6 卡（缺失指标整卡消失不造 0；净增粉丝
  * 红涨绿跌）→ 账号表现排行 11 列（行 Enter 下钻单账号分析；过期/可疑 Tag；
  * 目录不完整禁筛选 + 同步提示）→ 爆款视频 6 列（行开统一详情；已投流 Tag +
  * 淡底）→ 爆款账号分布（仅数组时渲染）→ 运营提醒（三类 StateDot 前缀）→
  * 导出总览 ghost + icon。请求按最新序号收口；自定义窗口空值不提交、越界
- * 纠偏只触发一次查询。
+ * 纠偏只触发一次查询；账号成员保存成功后页面派发 overviewInvalidate 让
+ * refreshSeq 加 1 触发一次重查。
  * @module
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Button, StateDot, Tag, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { ChartFrame, DataCard, DataState, FilterBar, FilterMenu, isOnInteractiveTarget, type FilterChip } from '@yootun/dsh-client-ui-kit'
 import { hostAction } from './api.ts'
@@ -17,15 +18,16 @@ import {
   basisLines, fanDelta, formatCount, formatDateTime, formatPercent, hotLabelText,
   reasonText, shiftDay, type Translate,
 } from './format.ts'
+import { accountInMemberScope, memberOptionsOf } from './members.ts'
 import css from './workbench.module.css'
-import { readOverview, type HotWorkRow, type OverviewData } from './schema.ts'
+import { readOverview, type HotWorkRow, type OverviewAccountRow, type OverviewData } from './schema.ts'
 
 /** 总览筛选态（页面级持有；返回分析页保留）。 */
 export interface OverviewFilters {
   accountIds: string[]
   window: '7d' | '30d' | '90d' | 'custom'
   sort: 'hot_count' | 'hot_rate' | 'median_play' | 'total_play' | 'engagement_rate'
-  ownerName: string
+  memberEmployeeId: string
   customFrom: string | null
   customTo: string | null
 }
@@ -35,7 +37,7 @@ export const DEFAULT_OVERVIEW_FILTERS: OverviewFilters = {
   accountIds: [],
   window: '30d',
   sort: 'hot_count',
-  ownerName: '',
+  memberEmployeeId: '',
   customFrom: null,
   customTo: null,
 }
@@ -47,6 +49,8 @@ export interface OverviewPageProps {
   localeTag: string
   filters: OverviewFilters
   onFiltersChange: (next: OverviewFilters) => void
+  /** 账号成员保存成功后页面派发 overviewInvalidate 让该序号加 1；序号变化时总览重查一次。 */
+  refreshSeq: number
   /** 下钻单账号分析。 */
   onOpenAccount: (accountId: string) => void
   /** 打开统一作品详情（跨账号显式携带 accountId）。 */
@@ -63,12 +67,19 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
   const [exporting, setExporting] = useState(false)
   const seqRef = useRef(0)
 
+  // 成员筛选选项来自总览响应的目录（不额外请求员工目录：选项只出现实际挂在
+  // 账号上的人，已调岗的成员仍可被筛到）。
+  const memberOptions = useMemo(() => memberOptionsOf(data?.catalog ?? []), [data])
+  /** 筛选成员是否在当前选项里（不在则请求不带该参数：服务端对未知 ID 返回空集）。 */
+  const memberInOptions = props.filters.memberEmployeeId !== ''
+    && memberOptions.some(option => option.employeeId === props.filters.memberEmployeeId)
+
   /** 请求参数装配：近 N 天 = [today-(N-1), tomorrow)；自定义 = [from, to+1]。 */
   const buildArgs = useCallback((): Record<string, unknown> => {
     const filters = props.filters
     const args: Record<string, unknown> = { sort: filters.sort }
     if (filters.accountIds.length > 0) args.accountIds = filters.accountIds
-    if (filters.ownerName !== '') args.ownerName = filters.ownerName
+    if (filters.memberEmployeeId !== '' && memberInOptions) args.memberEmployeeId = filters.memberEmployeeId
     if (filters.window === 'custom') {
       if (filters.customFrom !== null && filters.customFrom !== '' && filters.customTo !== null && filters.customTo !== '') {
         args.publishFrom = filters.customFrom
@@ -81,7 +92,7 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
       args.publishTo = shiftDay(today, 1)
     }
     return args
-  }, [props.filters])
+  }, [props.filters, memberInOptions])
 
   const load = useCallback(async (): Promise<void> => {
     const seq = ++seqRef.current
@@ -100,7 +111,7 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
     }
   }, [buildArgs])
 
-  useEffect(() => { void load() }, [load])
+  useEffect(() => { void load() }, [load, props.refreshSeq])
 
   const exportOverview = useCallback((): void => {
     setExporting(true)
@@ -128,13 +139,13 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
   const filters = props.filters
   const catalogComplete = data !== null && data.accountTotal !== null && data.catalog.length === data.accountTotal
   const filterDisabled = data === null || data.catalog.length === 0 || !catalogComplete
-  const scopedCatalog = filters.ownerName !== ''
-    ? data?.catalog.filter(item => item.ownerName?.trim() === filters.ownerName) ?? []
+  // 目录作用域：选中成员时账号下拉只列该成员担任任一角色的账号。
+  const scopedCatalog = filters.memberEmployeeId !== ''
+    ? data?.catalog.filter(item => accountInMemberScope(item.members, filters.memberEmployeeId)) ?? []
     : data?.catalog ?? []
-  const ownerOptions = [...new Set((data?.catalog ?? [])
-    .map(item => item.ownerName?.trim())
-    .filter((name): name is string => name !== undefined && name !== ''))]
-    .sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'))
+  const memberFilterLabel = filters.memberEmployeeId === ''
+    ? t('overview.member.all')
+    : memberOptions.find(option => option.employeeId === filters.memberEmployeeId)?.label ?? filters.memberEmployeeId
   const summary = data?.summary ?? null
   const rangeLabel = filters.window === 'custom'
     ? t('overview.range.custom', { from: filters.customFrom ?? '?', to: filters.customTo ?? '?' })
@@ -159,11 +170,11 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
     label: t('overview.chip.sort', { value: t(`overview.sort.${filters.sort}` as 'overview.sort.hot_count') }),
     onClear: () => { props.onFiltersChange({ ...filters, sort: 'hot_count' }) },
   })
-  if (filters.ownerName !== '') {
+  if (filters.memberEmployeeId !== '') {
     chips.push({
-      id: 'owner',
-      label: t('overview.chip.owner', { value: filters.ownerName }),
-      onClear: () => { props.onFiltersChange({ ...filters, ownerName: '', accountIds: [] }) },
+      id: 'member',
+      label: t('overview.chip.member', { value: memberFilterLabel }),
+      onClear: () => { props.onFiltersChange({ ...filters, memberEmployeeId: '', accountIds: [] }) },
     })
   }
 
@@ -248,19 +259,19 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
           onSelect={id => { props.onFiltersChange({ ...filters, sort: id as OverviewFilters['sort'] }) }}
         />
         <FilterMenu
-          label={t('overview.filter.owner')}
-          visibleLabel={t('overview.filter.owner')}
+          label={t('overview.filter.member')}
+          visibleLabel={t('overview.filter.member')}
           disabled={filterDisabled}
-          currentLabel={filters.ownerName === '' ? t('overview.owner.all') : filters.ownerName}
-          items={[{ id: '', label: t('overview.owner.all') }, ...ownerOptions.map(name => ({ id: name, label: name }))]}
-          selectedId={filters.ownerName}
+          currentLabel={memberFilterLabel}
+          items={[{ id: '', label: t('overview.member.all') }, ...memberOptions.map(option => ({ id: option.employeeId, label: option.label }))]}
+          selectedId={filters.memberEmployeeId}
           onSelect={id => {
-            // 联动：新负责人名下不含当前选中账号 → 重置「全部账号」（单次 setState
+            // 联动：新成员范围不含当前选中账号 → 重置「全部账号」（单次 setState
             // 单次查询）。
             const picked = filters.accountIds[0]
             const keep = picked !== undefined && picked !== ''
-              && (id === '' || (data?.catalog ?? []).some(item => item.accountId === picked && item.ownerName?.trim() === id))
-            props.onFiltersChange({ ...filters, ownerName: id, accountIds: keep ? filters.accountIds : [] })
+              && (id === '' || (data?.catalog ?? []).some(item => item.accountId === picked && accountInMemberScope(item.members, id)))
+            props.onFiltersChange({ ...filters, memberEmployeeId: id, accountIds: keep ? filters.accountIds : [] })
           }}
         />
         <Button variant='ghost' size='sm' icon={<ExportIcon />} disabled={exporting} aria-busy={exporting || undefined} onClick={exportOverview}>
@@ -322,7 +333,7 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
                   <thead>
                     <tr>
                       {[
-                        t('overview.col.rank'), t('overview.col.account'), t('overview.col.owner'), t('overview.col.fans'),
+                        t('overview.col.rank'), t('overview.col.account'), t('overview.col.director'), t('overview.col.fans'),
                         `${rangeLabel}${t('overview.col.windowNetFans')}`, `${rangeLabel}${t('overview.col.windowPlay')}`,
                         t('overview.col.works'), t('overview.col.medianPlay'), t('overview.col.hotWorks'),
                         t('overview.col.hotRate'), t('overview.col.engagement'),
@@ -345,7 +356,7 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
                           {account.sessionStatus === 'expired' && <Tag tone='danger'>{t('overview.tag.expired')}</Tag>}
                           {account.suspiciousEmptyCollect && <Tag tone='warning'>{t('overview.tag.suspicious')}</Tag>}
                         </td>
-                        <td>{account.ownerName ?? '—'}</td>
+                        <td><DirectorCell members={account.members} t={t} /></td>
                         <td className={css.cellNum}>{formatCount(account.fanCount, props.localeTag)}</td>
                         <td className={css.cellNum}>{deltaNode(account.windowNetFansCount, props.localeTag)}</td>
                         <td className={css.cellNum}>{formatCount(account.windowPlayCount, props.localeTag)}</td>
@@ -470,6 +481,15 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
       </DataState>
     </div>
   )
+}
+
+/** 编导列单元格：花名「、」连接（null 与空串显示「未知成员」）；无成员数据或编导为空显示「—」；超宽省略并悬浮完整名单（与账号名列同款 Tooltip）。 */
+function DirectorCell(props: { members: OverviewAccountRow['members']; t: Translate }): ReactNode {
+  if (props.members === null || props.members.directors.length === 0) return <span>{'—'}</span>
+  const text = props.members.directors
+    .map(ref => ref.displayName !== null && ref.displayName !== '' ? ref.displayName : props.t('member.unknown'))
+    .join('、')
+  return <Tooltip label={text} onlyWhenClipped portal><span className={css.directorCell}>{text}</span></Tooltip>
 }
 
 /** 运营提醒（dataQuality 派生：会话过期/可疑空采集/超 7 天未采集；每账号 ≤3 条）。 */

@@ -44,7 +44,7 @@ W4 原为一个工单，2026-12-14 按主控排程拆为 W4a、W4b、W4c 三个�
 | W3 | 已验收 | 2026-12-14 | yootun-agent `feat/douyin-account-members`，2026-12-14 |
 | W4a | 已验收 | 2026-12-14 | yootun-agent `feat/douyin-account-members`，2026-12-14 |
 | W4b | 已验收 | 2026-12-14 | yootun-agent `feat/douyin-account-members`，2026-12-14 |
-| W4c | 待开始 | — | — |
+| W4c | 已验收（代码与测试）；明暗主题与三档宽度目检随 W6 端到端联调 | 2026-12-14 | yootun-agent `feat/douyin-account-members`，2026-12-14 |
 | W5 | 已验收 | 2026-12-14 | yootun-agent `feat/douyin-account-members`，2026-12-14 |
 | W6 | 待开始 | — | — |
 
@@ -749,7 +749,7 @@ export function readEmployeeOptions(payload: Record<string, unknown>): EmployeeO
 1. 关闭弹层，toast「账号成员已保存」。
 2. `await refreshAccounts()` 刷新账号列表（作品页入口文案依赖它）。该函数返回刷新得到的目录行，失败返回 `null`；刷新后的目录以这个同步返回值为准，不读 state 或 ref——渲染提交时机由调度器决定，`await` 之后读到的可能是旧目录。
 3. 让账号总览重查一次：新增 reducer 字段 `overviewRefreshSeq` 与 action `overviewInvalidate`，`saveMembers` 成功后派发；`OverviewPage` 的加载 effect 依赖该序号。原因：编导列直接显示在总览表里，而总览数据来自 `overview.get`，不随账号列表刷新；现有负责人保存流程只在筛选被校准改写时才间接触发重查，编导列会停留在旧值。
-4. 筛选校准：用第 2 步返回的目录行判断——当前筛选成员已无人挂载则清空；已选账号不在目录或不在该成员范围则清空账号选择；本次保存的账号在新成员包含当前筛选成员时保留。返回 `null`（刷新失败）时跳过校准，避免基于陈旧目录误清空用户的筛选；第 3 步的总览重查照常触发。校准规则写成 `client/members.ts` 的纯函数，便于单测。
+4. 筛选校准：用第 2 步返回的目录行判断——当前筛选成员已无人挂载则清空；已选账号不在目录或不在该成员范围则清空账号选择；本次保存的账号在新成员包含当前筛选成员时保留。返回 `null`（刷新失败）时跳过校准，避免基于陈旧目录误清空用户的筛选；第 3 步的总览重查照常触发。校准规则写成 `client/members.ts` 的纯函数 `calibrateMemberFilters(previous, accounts)`，便于单测；只收保存前的筛选态与刷新后的目录行两个入参——已选账号是否保留只取决于刷新后该账号行自身的成员，不需要再传本次保存的账号 ID。
 
 ### 6.8 client：账号成员弹层
 
@@ -830,7 +830,7 @@ await hostAction('account.member.set', {
 
 | 位置 | 改动 |
 |---|---|
-| 总览排行表 | 删「负责人」列，原位置放「编导」列：`directors` 的花名用「、」连接；为空显示「—」；单元格最大宽度 160px，超出省略，悬浮显示完整名单（与账号名列同款的 `Tooltip onlyWhenClipped portal`） |
+| 总览排行表 | 删「负责人」列，原位置放「编导」列：`directors` 的花名用「、」连接；为空显示「—」；单元格最大宽度 160px，超出省略，悬浮显示完整名单（与账号名列同款的 `Tooltip onlyWhenClipped portal`）。单元格须为行内块且不换行（`.directorCell` 声明 `display: inline-block` 与 `white-space: nowrap`）：行内非替换元素上 `max-width` / `overflow` / `text-overflow` 都不适用，`onlyWhenClipped` 按 `scrollWidth > clientWidth` 判定会恒为未截断；`tests/source-conventions.test.ts` 以源文本断言守住这两条声明 |
 | 分析页头部 | 原「负责人 {姓名}」一行改为成员行：`roleLinesOf` 的结果按「编导 张三、李四 · 运营 王五」拼接，只列已设置的角色；四项全空时不渲染该行 |
 | 作品页工具栏入口 | 文案：`hasAnyMember(selectedAccount.members)` 为真显示「编辑成员」，否则「未设置 · 设置成员」；未选中账号时禁用，规则不变 |
 | 账号侧栏 | 不改 |

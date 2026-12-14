@@ -4,8 +4,8 @@
  * `reason.*` 通用稳定码、`schedule.error.*` 18 码全表、`report.error.*` 17 码
  * （展开自共享包 `@yootun/dsh-client-report` 的 REPORT_REASONS_ZH/EN，键集单一
  * 事实源在共享包；`report.filePrefix` 属平台，词条留在本词典）、`ai.error.*`
- * 9 码、`gap.reason.*` 五类、`batch.reason.*` 七原因、投流/负责人专属错误在
- * `promotion.error.*` / `owner.error.*`；账号成员弹层词条在 `member.*`。
+ * 9 码、`gap.reason.*` 五类、`batch.reason.*` 七原因、投流专属错误在
+ * `promotion.error.*`；账号成员弹层词条在 `member.*`。
  * 报表页其余词条已随页面上移共享包。
  * @module
  */
@@ -116,10 +116,6 @@ export const zh = {
   'works.exportExcel': '导出 Excel',
   'works.exporting': '导出中…',
   'works.exportNoData': '暂无作品数据可导出',
-  'works.ownerLabel': '负责人{value}',
-  'works.ownerNotSet': '未设置',
-  'works.ownerAdd': '新增负责人',
-  'works.ownerEdit': '编辑负责人',
   'works.membersUnset': '未设置',
   'works.membersAdd': '设置成员',
   'works.membersEdit': '编辑成员',
@@ -239,19 +235,6 @@ export const zh = {
   'trend.empty': '暂无趋势数据',
   'trend.singleHint': '仅 1 个数据点，暂不绘制连线',
 
-  // 负责人弹层
-  'owner.modalTitle': '账号负责人',
-  'owner.account': '账号名称',
-  'owner.field': '负责人',
-  'owner.save': '保存',
-  'owner.cancel': '取消',
-  'owner.saving': '保存中…',
-  'owner.saved': '负责人已保存',
-  'owner.error.required': '请输入账号负责人',
-  'owner.error.invalid': '负责人名称不合法（不超过 128 字符）',
-  'owner.error.accountNotFound': '云端还没有该账号的数据，请先完成一次采集',
-  'owner.error.saveFailed': '保存失败，请稍后重试',
-
   // 账号成员弹层
   'member.modalTitle': '账号成员',
   'member.account': '账号名称',
@@ -323,14 +306,11 @@ export const zh = {
   'overview.sort.median_play': '中位播放',
   'overview.sort.total_play': '总播放',
   'overview.sort.engagement_rate': '互动率',
-  'overview.filter.owner': '负责人',
-  'overview.owner.all': '全部',
   'overview.filter.member': '成员',
   'overview.member.all': '全部',
   'overview.chip.account': '账号：{value}',
   'overview.chip.window': '时间窗：{value}',
   'overview.chip.sort': '排序：{value}',
-  'overview.chip.owner': '负责人：{value}',
   'overview.chip.member': '成员：{value}',
   'overview.kpi.accounts': '管理账号',
   'overview.kpi.works': '作品总数',
@@ -345,7 +325,6 @@ export const zh = {
   'overview.rank.catalogUnavailable': '账号目录不可用',
   'overview.col.rank': '排名',
   'overview.col.account': '账号',
-  'overview.col.owner': '负责人',
   'overview.col.director': '编导',
   'overview.col.fans': '粉丝',
   'overview.col.windowNetFans': '窗口净增',
@@ -387,7 +366,6 @@ export const zh = {
   'analysis.aiEntry': 'AI 分析',
   'analysis.export': '导出分析报告',
   'analysis.accountTitle': '账号：{name}',
-  'analysis.owner': '负责人 {name}',
   'analysis.metaFans': '粉丝 {count}',
   'analysis.metaWorks': '作品数 {count}',
   'analysis.metaLatest': '最近采集 {time}',
@@ -1279,10 +1257,6 @@ export const en: Record<DouyinLocaleKey, string> = {
   'works.exportExcel': 'Export Excel',
   'works.exporting': 'Exporting…',
   'works.exportNoData': 'No collected works to export',
-  'works.ownerLabel': 'Owner: {value}',
-  'works.ownerNotSet': 'not set',
-  'works.ownerAdd': 'Add owner',
-  'works.ownerEdit': 'Edit owner',
   'works.membersUnset': 'not set',
   'works.membersAdd': 'Set members',
   'works.membersEdit': 'Edit members',
@@ -1400,18 +1374,6 @@ export const en: Record<DouyinLocaleKey, string> = {
   'trend.empty': 'No trend data',
   'trend.singleHint': 'Only 1 data point; line not drawn',
 
-  'owner.modalTitle': 'Account owner',
-  'owner.account': 'Account name',
-  'owner.field': 'Owner',
-  'owner.save': 'Save',
-  'owner.cancel': 'Cancel',
-  'owner.saving': 'Saving…',
-  'owner.saved': 'Owner saved',
-  'owner.error.required': 'Enter the account owner',
-  'owner.error.invalid': 'Owner name is invalid (at most 128 characters)',
-  'owner.error.accountNotFound': 'The cloud has no data for this account; complete a collection first',
-  'owner.error.saveFailed': 'Save failed; retry later',
-
   'member.modalTitle': 'Account members',
   'member.account': 'Account name',
   'member.role.director': 'Director',
@@ -1480,14 +1442,11 @@ export const en: Record<DouyinLocaleKey, string> = {
   'overview.sort.median_play': 'Median plays',
   'overview.sort.total_play': 'Total plays',
   'overview.sort.engagement_rate': 'Engagement rate',
-  'overview.filter.owner': 'Owner',
-  'overview.owner.all': 'All',
   'overview.filter.member': 'Member',
   'overview.member.all': 'All',
   'overview.chip.account': 'Account: {value}',
   'overview.chip.window': 'Window: {value}',
   'overview.chip.sort': 'Sort: {value}',
-  'overview.chip.owner': 'Owner: {value}',
   'overview.chip.member': 'Member: {value}',
   'overview.kpi.accounts': 'Managed accounts',
   'overview.kpi.works': 'Total works',
@@ -1502,7 +1461,6 @@ export const en: Record<DouyinLocaleKey, string> = {
   'overview.rank.catalogUnavailable': 'Account catalog unavailable',
   'overview.col.rank': 'Rank',
   'overview.col.account': 'Account',
-  'overview.col.owner': 'Owner',
   'overview.col.director': 'Director',
   'overview.col.fans': 'Fans',
   'overview.col.windowNetFans': 'Window net fans',
@@ -1543,7 +1501,6 @@ export const en: Record<DouyinLocaleKey, string> = {
   'analysis.aiEntry': 'AI analysis',
   'analysis.export': 'Export analysis report',
   'analysis.accountTitle': 'Account: {name}',
-  'analysis.owner': 'Owner {name}',
   'analysis.metaFans': 'Fans {count}',
   'analysis.metaWorks': 'Works {count}',
   'analysis.metaLatest': 'Last collected {time}',

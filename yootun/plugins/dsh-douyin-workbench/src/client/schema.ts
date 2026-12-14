@@ -167,7 +167,6 @@ export interface AccountRow {
   sessionStatus: string
   sessionCheckedAt: string | null
   lastCollectedAt: string | null
-  ownerName: string | null
   /** 账号成员投影（来自账号行 members 子对象；读不出或缺失为 null）。 */
   members: AccountMembers | null
   deleteState: string
@@ -247,7 +246,6 @@ export function readAccounts(payload: Record<string, unknown>): AccountRow[] {
       sessionStatus: textOf(record.sessionStatus) ?? 'unknown',
       sessionCheckedAt: textOf(record.sessionCheckedAt),
       lastCollectedAt: textOf(record.lastCollectedAt),
-      ownerName: textOf(record.ownerName),
       members: readMembers(record.members),
       deleteState: textOf(record.deleteState) ?? 'none',
       isPending: booleanOf(record.isPending),
@@ -651,7 +649,6 @@ export interface OverviewSummary {
 export interface OverviewAccountRow {
   accountId: string
   nickname: string | null
-  ownerName: string | null
   /** 账号成员投影（来自账号行 members 子对象；读不出或缺失为 null）。 */
   members: AccountMembers | null
   fanCount: number | null
@@ -695,7 +692,6 @@ export interface CatalogEntry {
   accountId: string
   nickname: string | null
   workCount: number
-  ownerName: string | null
   /** 账号成员投影（来自目录项 members 子对象；读不出或缺失为 null）。 */
   members: AccountMembers | null
 }
@@ -726,7 +722,6 @@ export function readOverview(payload: Record<string, unknown>): OverviewData {
     accounts.push({
       accountId,
       nickname: textOf(record.nickname),
-      ownerName: textOf(record.ownerName),
       members: readMembers(record.members),
       fanCount: numberOf(record.fanCount),
       windowNetFansCount: numberOf(record.windowNetFansCount),
@@ -752,7 +747,6 @@ export function readOverview(payload: Record<string, unknown>): OverviewData {
       accountId,
       nickname: textOf(record.nickname),
       workCount: numberOf(record.workCount) ?? 0,
-      ownerName: textOf(record.ownerName),
       members: readMembers(record.members),
     })
   }
@@ -821,7 +815,6 @@ export interface AnalysisData {
   account: {
     accountId: string
     nickname: string | null
-    ownerName: string | null
     /** 账号成员投影（来自账号行 members 子对象；读不出或缺失为 null）。 */
     members: AccountMembers | null
     fanCount: number | null
@@ -897,7 +890,6 @@ export function readAnalysis(payload: Record<string, unknown>): AnalysisData {
     account: accountRecord === undefined ? null : {
       accountId: textOf(accountRecord.accountId) ?? '',
       nickname: textOf(accountRecord.nickname),
-      ownerName: textOf(accountRecord.ownerName),
       members: readMembers(accountRecord.members),
       fanCount: numberOf(accountRecord.fanCount),
       lastCollectedAt: textOf(accountRecord.lastCollectedAt),

@@ -917,6 +917,15 @@
   text-overflow: ellipsis;
 }
 
+/* 总览排行表编导列单元格：行内块 + 不换行，最大宽度与省略才生效；超宽名单悬浮显示完整名单。 */
+.directorCell {
+  display: inline-block;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .tagRow {
   display: flex;
   align-items: center;

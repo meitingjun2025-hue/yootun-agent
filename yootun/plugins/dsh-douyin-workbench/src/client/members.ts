@@ -1,11 +1,12 @@
 /**
  * 账号成员的纯逻辑层（1214 实施单 §6.6 / §6.13 第 10 条）：成员判定、筛选
- * 选项、弹层草稿与角色行展示数据的单点实现，组件只消费产出值。无 React、
- * DOM 与 Node 依赖，`node --test` 可直接加载本模块；对 schema.ts 只做类型
- * 导入。
+ * 选项、弹层草稿、角色行展示数据与保存后筛选校准的单点实现，组件只消费产
+ * 出值。无 React、DOM 与 Node 依赖，`node --test` 可直接加载本模块；对
+ * schema.ts 与 OverviewPage.tsx 只做类型导入。
  * @module
  */
-import type { AccountMembers, CatalogEntry, MemberRef } from './schema.ts'
+import type { AccountMembers, AccountRow, CatalogEntry, MemberRef } from './schema.ts'
+import type { OverviewFilters } from './OverviewPage.tsx'
 
 /** 编导人数上限；与 tools 的 MEMBER_DIRECTOR_MAX、路由 arrays.directors.maxItems 同值。 */
 export const DIRECTOR_MAX = 5
@@ -168,4 +169,30 @@ export function roleLinesOf(members: AccountMembers | null): RoleLine[] {
     if (slot !== null) lines.push({ role, names: [slot.displayName] })
   }
   return lines
+}
+
+/**
+ * 保存成员成功后的总览筛选校准（1214 实施单 §6.7 第 4 步）：筛选成员已无人
+ * 挂载则清空筛选与账号选择；否则已选账号不在刷新后的目录或不在该成员范围
+ * 时清空账号选择（本次保存的账号是否保留由刷新后目录行自身的成员决定）。
+ * 其余字段一律不动；无需变更时返回原对象（保持引用相等，避免多余渲染与查询）。
+ * 刷新失败（null）由调用方跳过校准。
+ * @param previous - 保存前的总览筛选态。
+ * @param accounts - 刷新得到的账号目录行。
+ * @returns 校准后的筛选态。
+ */
+export function calibrateMemberFilters(previous: OverviewFilters, accounts: ReadonlyArray<AccountRow>): OverviewFilters {
+  const employeeId = previous.memberEmployeeId
+  if (employeeId === '') return previous
+  if (!accounts.some(row => accountInMemberScope(row.members, employeeId))) {
+    return { ...previous, memberEmployeeId: '', accountIds: [] }
+  }
+  const picked = previous.accountIds[0]
+  if (picked !== undefined) {
+    const row = accounts.find(item => item.accountId === picked)
+    if (row === undefined || !accountInMemberScope(row.members, employeeId)) {
+      return { ...previous, accountIds: [] }
+    }
+  }
+  return previous
 }

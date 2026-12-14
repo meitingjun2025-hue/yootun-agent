@@ -1,7 +1,7 @@
 /**
  * 抖音工作台页面级弹层与导出流（自 WorkbenchPage 迁入，行为逐字保持）：
  * 统一作品详情弹层（跨账号显式 accountId；序号守卫）、账号成员弹层（员工目录
- * 序号守卫拉取；保存后账号列表刷新 + 总览重查）、投流弹层（
+ * 序号守卫拉取；保存后账号列表刷新 + 总览筛选校准 + 总览重查）、投流弹层（
  * PROMOTION_ALREADY_EXISTS 自动重拉转更新）、Excel 导出（当前账号全量作品）。
  * 五条数据流 machine 之外的页面级编排；宿主调用经 hostAction，反馈经 deps.notify。
  * @module
@@ -11,11 +11,11 @@ import { workTrendRows } from '@yootun/dsh-client-ui-kit'
 import { hostAction } from './api.ts'
 import { attemptId, reasonText, type Translate } from './format.ts'
 import { readEmployeeOptions, readWorkDetail, readWorkTrend, type AccountMembers, type AccountRow, type EmployeeOption, type HotWorkRow, type WorkDetailView, type WorkRow } from './schema.ts'
-import type { MemberDraft } from './members.ts'
-import { downloadBase64 } from './OverviewPage.tsx'
+import { calibrateMemberFilters, type MemberDraft } from './members.ts'
+import { downloadBase64, type OverviewFilters } from './OverviewPage.tsx'
 import type { PromotionModalData } from './WorkDetailModal.tsx'
 
-/** 弹层/导出流的页面依赖（文案、反馈、账号目录与总览重查由页面承担）。 */
+/** 弹层/导出流的页面依赖（文案、反馈、账号目录、筛选校准与总览重查由页面承担）。 */
 export interface WorkbenchModalDeps {
   /** 页面翻译函数。 */
   t: Translate
@@ -29,6 +29,8 @@ export interface WorkbenchModalDeps {
   selectedAccountId: string | null
   /** 账号成员保存成功后让账号总览重查一次（页面 reducer 的 overviewInvalidate）。 */
   invalidateOverview(): void
+  /** 校准总览筛选（页面 reducer 的 filtersCalibrate；update 收到保存前的筛选态）。 */
+  applyOverviewFilters(update: (previous: OverviewFilters) => OverviewFilters): void
 }
 
 /** 成员保存失败（conflict = 版本冲突，须重载后重试；error = 其余错误码）。 */
@@ -90,7 +92,7 @@ export interface WorkbenchModals {
  * @returns 详情/成员/投流弹层与导出的状态与处理器。
  */
 export function useWorkbenchModals(deps: WorkbenchModalDeps): WorkbenchModals {
-  const { t, notify, refreshAccounts, accounts, selectedAccountId, invalidateOverview } = deps
+  const { t, notify, refreshAccounts, accounts, selectedAccountId, invalidateOverview, applyOverviewFilters } = deps
   const [detailTarget, setDetailTarget] = useState<{ accountId: string; row: WorkRow } | null>(null)
   const [detail, setDetail] = useState<WorkDetailView | null>(null)
   const [detailState, setDetailState] = useState<'loading' | 'ready' | 'error'>('loading')
@@ -207,10 +209,12 @@ export function useWorkbenchModals(deps: WorkbenchModalDeps): WorkbenchModals {
 
   const saveMembers = useCallback(async (input: { draft: MemberDraft; expectedVersion: number }): Promise<MemberSaveFailure | null> => {
     if (membersModal === null) return { kind: 'error', code: 'VALIDATION_ERROR' }
+    // 保存开始时的弹层账号（await 前捕获；await 之后读 state 可能已变）。
+    const savedAccountId = membersModal.accountId
     setMembersSaving(true)
     try {
       await hostAction('account.member.set', {
-        accountId: membersModal.accountId,
+        accountId: savedAccountId,
         expectedVersion: input.expectedVersion,
         directors: input.draft.directors,
         ...(input.draft.operator !== null ? { operator: input.draft.operator } : {}),
@@ -226,10 +230,13 @@ export function useWorkbenchModals(deps: WorkbenchModalDeps): WorkbenchModals {
     setMembersSaving(false)
     setMembersModal(null)
     notify(t('member.saved'), 'success')
-    await refreshAccounts()
+    // 收尾顺序固定（1214 实施单 §6.7）：刷新账号列表（返回 null = 失败，跳过
+    // 校准）→ 总览重查 → 以刷新得到的目录行校准筛选（与重查序号在同一次提交）。
+    const rows = await refreshAccounts()
     invalidateOverview()
+    if (rows !== null) applyOverviewFilters(previous => calibrateMemberFilters(previous, rows))
     return null
-  }, [invalidateOverview, membersModal, notify, refreshAccounts, t])
+  }, [applyOverviewFilters, invalidateOverview, membersModal, notify, refreshAccounts, t])
 
   const reloadMembers = useCallback(async (): Promise<boolean> => {
     // 以刷新的同步返回值为准：渲染提交时机不定，读 state/ref 会拿到旧目录。

@@ -1,7 +1,8 @@
 /**
  * 抖音工作台页面的组合 hook：UI 态 reducer（[workbench-ui.ts]）、四 machine
  * （[flows.ts]）的创建与订阅、挂载恢复/作品切号/批量轮询副作用、弹层与导出
- * （[use-workbench-modals.ts]，成员保存后经 overviewInvalidate 让总览重查）
+ * （[use-workbench-modals.ts]，成员保存后经 overviewInvalidate 与
+ * filtersCalibrate 让总览重查并校准筛选）
  * 与布局派生值（tabs、headerStatus、rangeLabel）。WorkbenchPage 只做 JSX 组
  * 合；数据流竞态守卫在 machine 里，本 hook 只做转发与镜像。
  * @module
@@ -79,6 +80,7 @@ export function useDouyinWorkbenchPage(props: WorkbenchPageProps) {
     accounts: ui.accounts,
     selectedAccountId: ui.selectedAccountId,
     invalidateOverview: () => { dispatch({ type: 'overviewInvalidate' }) },
+    applyOverviewFilters: update => { dispatch({ type: 'filtersCalibrate', update }) },
   })
 
   // ---- 批量采集轮询（machine 无内置定时器，页面持 setInterval 表；每拍经 flows.pollBatch 读取一次并喂回 batch machine，终态由 tick 收敛停表；非单飞） ----
@@ -204,7 +206,7 @@ export function useDouyinWorkbenchPage(props: WorkbenchPageProps) {
 
   const {
     tab, browser, accounts, accountsState, selectedAccountId, worksSort, worksPage,
-    overviewFilters, analysisAccountId, breakdownPrefill, visitedTabs,
+    overviewFilters, overviewRefreshSeq, analysisAccountId, breakdownPrefill, visitedTabs,
     interrupted, bannerDismissed, refreshing, refreshFailedParts, toast,
   } = ui
   const loginActive = loginSnap.login !== null && loginSnap.login.status === 'waiting'
@@ -262,7 +264,7 @@ export function useDouyinWorkbenchPage(props: WorkbenchPageProps) {
   return {
     t, localeTag, kitTranslate,
     tab, browser, accounts, accountsState, selectedAccountId, selectedAccount, activeAccountId,
-    worksSort, worksPage, overviewFilters, analysisAccountId, breakdownPrefill, visitedTabs,
+    worksSort, worksPage, overviewFilters, overviewRefreshSeq, analysisAccountId, breakdownPrefill, visitedTabs,
     interrupted, bannerDismissed, refreshing, refreshFailedParts, toast,
     loginActive, collectRecord, collectBusy, collectStartReason, batch, batchBusy, collectingAccountIds,
     browserBlocking, works, worksState, worksTotal, worksBusy, worksSummary,
