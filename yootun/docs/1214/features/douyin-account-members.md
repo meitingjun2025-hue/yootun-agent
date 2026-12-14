@@ -830,7 +830,7 @@ await hostAction('account.member.set', {
 
 | 位置 | 改动 |
 |---|---|
-| 总览排行表 | 删「负责人」列，原位置放「编导」列：`directors` 的花名用「、」连接；为空显示「—」；单元格最大宽度 160px，超出省略，悬浮显示完整名单（与账号名列同款的 `Tooltip onlyWhenClipped portal`）。单元格须为行内块且不换行（`.directorCell` 声明 `display: inline-block` 与 `white-space: nowrap`）：行内非替换元素上 `max-width` / `overflow` / `text-overflow` 都不适用，`onlyWhenClipped` 按 `scrollWidth > clientWidth` 判定会恒为未截断；`tests/source-conventions.test.ts` 以源文本断言守住这两条声明 |
+| 总览排行表 | 删「负责人」列，原位置放「编导」列：`directors` 的花名用「、」连接；为空显示「—」；单元格最大宽度 160px，超出省略，悬浮显示完整名单（与账号名列同款的 `Tooltip onlyWhenClipped portal`）。单元格须为行内块且不换行（`.directorCell` 声明 `display: inline-block` 与 `white-space: nowrap`）：行内非替换元素上 `max-width` / `overflow` / `text-overflow` 都不适用，`onlyWhenClipped` 按 `scrollWidth > clientWidth` 判定会恒为未截断；`tests/source-conventions.test.ts` 以源文本断言守住这两条声明。账号名列 `.accountNameCell` 是同一种不生效的写法，同步补这两条声明（§9 第 15 条） |
 | 分析页头部 | 原「负责人 {姓名}」一行改为成员行：`roleLinesOf` 的结果按「编导 张三、李四 · 运营 王五」拼接，只列已设置的角色；四项全空时不渲染该行 |
 | 作品页工具栏入口 | 文案：`hasAnyMember(selectedAccount.members)` 为真显示「编辑成员」，否则「未设置 · 设置成员」；未选中账号时禁用，规则不变 |
 | 账号侧栏 | 不改 |
@@ -1180,5 +1180,7 @@ demo 是静态 HTML 的近似还原，用来确认布局、层级与文案；真
 | 12 | 报表快照里的 `ownerName` 数据 | 保留。上线不重写任何已生成报表的存储结果，旧版本报表的账号行仍带生成当时的 `ownerName`；`workbench_douyin_report_get` 仍原样返回；上线后新生成或重新生成的版本也继续写入 `ownerName`。三层口径一致：存储里有、接口返回里有、界面不显示 |
 | 13 | 本地联调环境 | 已确认：tools 按仓库规定的方式启动（`uv run app`）；本地库允许执行迁移与造数 |
 | 14 | 总览入参的镜像范围 | 已确认：按方案 A，旧接口同源处理——`memberEmployeeId` 经 parity 契约同步到源域 `douyin_account_overview` 与 Agent 面 `yootun_douyin_account_overview_get`，并在 dev 基线的可选参数扩展名单登记；全局不变式 6 据此澄清 |
+| 15 | 账号名列的省略（独立 review 后追加） | 已确认：账号名列 `.accountNameCell` 与编导列是同一种不省略的写法，一并修复为 `display: inline-block` 加 `white-space: nowrap`；源文本守卫同时约束两个类 |
+| 16 | 界面联调的环境 | 已确认：在本机用隔离 `DSH_HOME` 的 Web 实例做；验证代码（profile 声明、overlay、playwright 脚本）与截图不进仓库，放 `/tmp` 与被 Git 忽略的 `.ui-review/`；Workbench MCP 指向本机 tools 实例，不连线上 |
 
 本单无待确认事项。

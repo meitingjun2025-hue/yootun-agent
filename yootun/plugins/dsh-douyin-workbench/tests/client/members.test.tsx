@@ -1180,6 +1180,23 @@ describe('总览编导列与成员筛选（W4c）', () => {
     view.unmount()
   })
 
+  it('有效成员筛选在目录到达后才带参（已知行为）：首查不带 memberEmployeeId，数据到达后守卫翻转发第二次带参查询并收敛', async () => {
+    const view = mountOverview({ ...DEFAULT_OVERVIEW_FILTERS, memberEmployeeId: 'd1' })
+    await waitFor(() => expect(overviewCalls()).not.toHaveLength(0))
+    const firstArgs = overviewCalls()[0]?.[1] as Record<string, unknown>
+    expect(
+      'memberEmployeeId' in firstArgs,
+      '首查应不带 memberEmployeeId：挂载时目录未到、memberInOptions 守卫为 false，buildArgs 剥掉该参数；这是筛选守卫的已知代价，不是缺陷',
+    ).toBe(false)
+    // 数据到达：守卫翻转为 true，buildArgs 变化 → 补发带参查询。
+    await waitFor(() => expect(lastOverviewArgs()).toMatchObject({ memberEmployeeId: 'd1' }))
+    // 收敛：稳定后恰好 2 次，不再追加第三次。
+    await waitFor(() => expect(overviewCalls()).toHaveLength(2))
+    await act(async () => { await Promise.resolve() })
+    expect(overviewCalls()).toHaveLength(2)
+    view.unmount()
+  })
+
   it('切换成员：已选账号在新成员范围内保留，不在则清空', async () => {
     const view = mountOverview()
     await screen.findByRole('table', { name: en['overview.rank.title'] })

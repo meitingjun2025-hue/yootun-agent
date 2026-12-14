@@ -911,10 +911,13 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 总览排行表账号名列单元格：行内块 + 不换行，最大宽度与省略才生效；超宽账号名悬浮显示完整名称。 */
 .accountNameCell {
+  display: inline-block;
   max-width: 200px;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 总览排行表编导列单元格：行内块 + 不换行，最大宽度与省略才生效；超宽名单悬浮显示完整名单。 */
