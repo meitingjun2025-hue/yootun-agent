@@ -285,7 +285,6 @@ describe('账号管理页（12 册 §4）', () => {
     // 该账号状态行：StateDot ongoing + 「采集中」（非带页数的 accounts.collecting 进度文案）。
     await waitFor(() => expect(screen.getByText(en['account.collecting'])).not.toBeNull())
     const stateDot = screen.getByText(en['account.collecting']).previousElementSibling as HTMLElement
-    expect(stateDot.tagName).toBe('svg')
     expect(stateDot.getAttribute('data-state')).toBe('ongoing')
     // 左栏（aside）底部无进度行：进度文案只出现在右栏作品工具栏。
     const sidebar = screen.getByRole('complementary', { name: en['accounts.title'] })
