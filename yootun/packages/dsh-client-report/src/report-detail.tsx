@@ -4,22 +4,24 @@
  * 互动口径/作品口径/标注说明 + QualityBar）+ KPI 行（kit KpiCard 六卡，变化
  * 说明经 footnote，涨红跌绿 token 不变）+ 趋势图（kit ChartFrame 业务问题标题
  * + 只读 ChartLegend 双系列 + 柱线 marks，缺采断开不补零，末位深色）+ 账号表
- * （「—*」无快照口径；数据不带负责人时不渲染该列；指标列按注入列渲染，缺省
- * 六列与包内表头文案）+ 作品卡（按插件声明的
+ * （「—*」无快照口径；任一账号行带成员快照才渲染成员列，编导花名悬停出官方
+ * HoverCard 四行成员浮层，全部账号行无快照的旧版本报表两列都不渲染；指标列
+ * 按注入列渲染，缺省六列与包内表头文案）+ 作品卡（按插件声明的
  * {@link ReportWorkLayout} 渲染主行/次要行/进度条，平台特有内容经
  * `renderWorkExtra` 注入）+ 异常列表 + AI 洞察三列（事实/推断/建议 + 展开完整
  * 依据 details）+ 数据不足态（信号清单 + 重新生成）+ 加载骨架（KPI 数值骨架 +
  * 趋势图形骨架 + 账号表行骨架）。
  * @module
  */
+import { Fragment } from 'react'
 import type { ReactNode } from 'react'
-import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, HoverCard, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { ChartFrame, ChartLegend, DataCard, DataState, KpiCard } from '@yootun/dsh-client-ui-kit'
 import { formatCount, formatDateTime, formatPercent, shiftDay } from './format.ts'
 import css from './report.module.css'
 import { ReportComboChart } from './report-chart.tsx'
 import type { ReportTranslate } from './locales.ts'
-import type { ReportDetail, ReportMetric, ReportWork } from './schema.ts'
+import type { ReportAccountRow, ReportDetail, ReportMembers, ReportMetric, ReportWork } from './schema.ts'
 import type { ReportAccountColumn, ReportWorkLayout } from './report-page.tsx'
 
 /** 缺省账号明细指标列键（现行六列；表头文案取包内词典 `report.col.<key>`）。 */
@@ -45,6 +47,50 @@ export function missingReasonText(reason: string | null, t: ReportTranslate): st
   if (reason === 'not_collected') return t('report.missing.not_collected')
   if (reason === 'no_data') return t('report.missing.no_data')
   return reason ?? t('report.missing.no_data')
+}
+
+/** 成员快照的一个角色行；`value` 为 `null` 表示该角色未设置。 */
+export interface ReportMemberRow {
+  key: 'director' | 'operator' | 'shooter' | 'editor'
+  label: string
+  value: string | null
+}
+
+/**
+ * 成员快照的固定四行（顺序编导、运营、拍摄、剪辑；悬浮卡浮层与 HTML 导出
+ * 共用同一角色序与花名口径）：编导多人的花名用「、」连接，快照里取不到的
+ * 花名（`null` 位置）显示「未知成员」，编导为空数组时该行为未设置。
+ */
+export function memberRowsOf(members: ReportMembers, t: ReportTranslate): ReportMemberRow[] {
+  const directors = members.directors.length > 0
+    ? members.directors.map(name => name ?? t('report.member.unknown')).join('、')
+    : null
+  return [
+    { key: 'director', label: t('report.member.role.director'), value: directors },
+    { key: 'operator', label: t('report.member.role.operator'), value: members.operator },
+    { key: 'shooter', label: t('report.member.role.shooter'), value: members.shooter },
+    { key: 'editor', label: t('report.member.role.editor'), value: members.editor },
+  ]
+}
+
+/** 成员单元格的编导文本（悬浮卡 anchor；编导为空显示「—」）。 */
+export function memberAnchorText(members: ReportMembers, t: ReportTranslate): string {
+  return memberRowsOf(members, t)[0]?.value ?? '—'
+}
+
+/** 成员单元格的导出文本：四行「角色 花名」用「；」连接，未设置的角色写「—」。 */
+export function memberExportText(members: ReportMembers, t: ReportTranslate): string {
+  return memberRowsOf(members, t).map(row => `${row.label} ${row.value ?? '—'}`).join('；')
+}
+
+/**
+ * 账号表是否输出成员列：任一账号行带成员快照才输出（页面表与 HTML 导出共用
+ * 同一开关）。全部账号行都没有快照时不输出成员列，也不输出历史的负责人列。
+ * @param accounts - 报表账号行。
+ * @returns 存在带成员快照的账号行时为 true。
+ */
+export function hasMemberSnapshot(accounts: ReadonlyArray<ReportAccountRow>): boolean {
+  return accounts.some(row => row.members !== null)
 }
 
 /**
@@ -119,9 +165,8 @@ export function ReportDetailBody(props: {
   const baseLine = weekly
     ? t('report.header.baseWeekly', { from: shiftDay(start, -7), to: shiftDay(start, -1) })
     : t('report.header.baseDaily', { day: shiftDay(start, -1) })
-  // 负责人列随数据有无渲染：全部账号行都没有 ownerName 时不渲染该列（抖音
-  // 数据带该字段，9 列不变；无负责人数据的投影为 8 列）。
-  const hasOwnerColumn = data.accounts.some(row => row.ownerName !== null)
+  // 成员列随快照有无渲染（本功能上线前生成的旧版本报表没有快照）。
+  const hasMemberColumn = hasMemberSnapshot(data.accounts)
   // 指标列按注入列渲染（缺省六列）；netFans 列带符号。
   const columns = accountColumnsOf(props.accountColumns, t)
   return (
@@ -194,7 +239,7 @@ export function ReportDetailBody(props: {
           <table className={css.dataTable} aria-label={t('report.col.account')}>
             <thead>
               <tr>
-                {[t('report.col.account'), ...(hasOwnerColumn ? [t('report.col.owner')] : []), t('report.col.fans'), ...columns.map(column => column.label)].map(label => <th key={label} scope='col'>{label}</th>)}
+                {[t('report.col.account'), ...(hasMemberColumn ? [t('report.col.member')] : []), t('report.col.fans'), ...columns.map(column => column.label)].map(label => <th key={label} scope='col'>{label}</th>)}
               </tr>
             </thead>
             <tbody>
@@ -205,7 +250,7 @@ export function ReportDetailBody(props: {
                     {row.sessionStatus === 'expired' && <Tag tone='warning'>{t('report.mark.expired')}</Tag>}
                     {row.marks.map(mark => <span key={mark} className={css.reportMark}>{mark}</span>)}
                   </td>
-                  {hasOwnerColumn && <td>{row.ownerName ?? '—'}</td>}
+                  {hasMemberColumn && <td>{row.members === null ? '—' : <MemberCell members={row.members} t={t} />}</td>}
                   <td className={css.cellNum}>{formatCount(row.fanCount, props.locale)}</td>
                   {columns.map(column => {
                     const value = row.metrics[column.key] ?? null
@@ -309,6 +354,34 @@ export function ReportDetailBody(props: {
         </DataCard>
       )}
     </div>
+  )
+}
+
+/**
+ * 成员单元格：编导花名文本外包官方 HoverCard（compact，`surface="theme"` 跟随
+ * 应用明暗，悬停约 500ms 后出现），浮层固定编导/运营/拍摄/剪辑四行，未设置的
+ * 角色显示「未设置」。只做鼠标悬停展示，锚点是普通文本。四个角色全部为空的
+ * 账号不挂浮层，单元格只显示「—」。
+ */
+function MemberCell(props: { members: ReportMembers; t: ReportTranslate }): ReactNode {
+  const t = props.t
+  const rows = memberRowsOf(props.members, t)
+  if (!rows.some(row => row.value !== null)) return memberAnchorText(props.members, t)
+  return (
+    <HoverCard
+      anchor={memberAnchorText(props.members, t)}
+      surface='theme'
+      content={
+        <div className={css.memberCard}>
+          {rows.map(row => (
+            <Fragment key={row.key}>
+              <span>{row.label}</span>
+              <span>{row.value ?? t('report.member.unset')}</span>
+            </Fragment>
+          ))}
+        </div>
+      }
+    />
   )
 }
 

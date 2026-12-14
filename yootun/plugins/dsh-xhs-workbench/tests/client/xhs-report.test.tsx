@@ -131,7 +131,7 @@ describe('T9 报表 tab 与注入值', () => {
   it('账号明细 8 列按注入值渲染（label 词典构造、数据按 §2.6 键读取）', async () => {
     await openReportDetail()
     const headers = [...accountTable().querySelectorAll('thead th')].map(th => th.textContent)
-    // 账号 + 现有粉丝（ownerName 恒 null → 负责人列不渲染）+ 注入 8 列。
+    // 账号 + 现有粉丝（账号行无成员快照 → 成员列不渲染）+ 注入 8 列。
     expect(headers).toEqual([
       reportEn['report.col.account'], reportEn['report.col.fans'],
       t('col.impDelta'), t('col.viewDelta'), reportEn['report.col.netFans'], reportEn['report.col.publishes'],

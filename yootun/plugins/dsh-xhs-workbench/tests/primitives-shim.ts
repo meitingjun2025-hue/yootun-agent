@@ -5,6 +5,7 @@
  */
 export { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
 export { Checkbox } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Checkbox.tsx'
+export { HoverCard } from '@deepseek-ai/dsh-client-ui-primitives/src/client/HoverCard.tsx'
 export { Input } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Input.tsx'
 export { MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives/src/client/markdown/MarkdownText.tsx'
 export { Menu } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Menu.tsx'

@@ -32,7 +32,7 @@ export interface ReportWorkLayout {
   progress?: { key: string; kind: 'percent'; label: string }
 }
 
-/** 账号明细表的一个指标列（列序即注入序，跟在账号 / 负责人 / 现有粉丝之后）。 */
+/** 账号明细表的一个指标列（列序即注入序，跟在账号 / 成员 / 现有粉丝之后）。 */
 export interface ReportAccountColumn {
   /** `ReportAccountRow.metrics` 的指标键；键为 `netFans` 的列带符号渲染。 */
   key: string
@@ -60,7 +60,7 @@ export interface ReportPageProps {
   work: ReportWorkLayout
   /** 作品卡的扩展区；视频号用它渲染流量来源与最大流失点，抖音不传。 */
   renderWorkExtra?: ((work: ReportWork) => ReactNode) | undefined
-  /** 账号明细表的指标列（账号 / 负责人 / 现有粉丝 三列之后）。缺省为现行的
+  /** 账号明细表的指标列（账号 / 成员 / 现有粉丝 三列之后）。缺省为现行的
    *  plays / netFans / publishes / likes / comments / shares 六列与包内文案。 */
   accountColumns?: ReadonlyArray<ReportAccountColumn> | undefined
   /** 平台口径文案覆盖：键为包内 ReportLocaleKey，值覆盖该语言的词典项。

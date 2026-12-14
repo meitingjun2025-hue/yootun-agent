@@ -1,12 +1,13 @@
 /**
- * 报表 HTML 导出的序列化（上移自抖音工作台 `ReportPage.tsx`，产出不变）：
- * 自包含单文件（token 解析内联 + details 全展开 + 语义类名 dyr-*）。源码层
- * 零字面色值——颜色在运行时经 {@linkcode resolveToken} 解析内联，未解析回退
- * CSS 系统色。
+ * 报表 HTML 导出的序列化（上移自抖音工作台 `ReportPage.tsx`）：自包含单文件
+ * （token 解析内联 + details 全展开 + 语义类名 dyr-*）。账号表的成员列与页面
+ * 共用同一列开关（任一账号行带成员快照才输出；旧版本报表既无成员列也无历史
+ * 负责人列）。源码层零字面色值——颜色在运行时经 {@linkcode resolveToken} 解析
+ * 内联，未解析回退 CSS 系统色。
  * @module
  */
 import { formatCount, formatDateTime, shiftDay } from './format.ts'
-import { accountColumnsOf, periodTitle } from './report-detail.tsx'
+import { accountColumnsOf, hasMemberSnapshot, memberExportText, periodTitle } from './report-detail.tsx'
 import type { ReportDetail } from './schema.ts'
 import type { ReportAccountColumn } from './report-page.tsx'
 import type { ReportTranslate } from './locales.ts'
@@ -74,15 +75,17 @@ export function serializeReportHtml(detail: ReportDetail, t: ReportTranslate, lo
     lines.push('</tbody></table>')
     lines.push(`<h3>${esc(detail.reportType === 'weekly' ? t('report.accounts.weekly', { from: detail.periodStart ?? '', to: shiftDay(detail.periodEnd ?? '', -1) }) : t('report.accounts.daily', { day: detail.periodStart ?? '' }))}</h3>`)
     const columns = accountColumnsOf(accountColumns, t)
+    // 成员列与页面表同一列开关。
+    const hasMemberColumn = hasMemberSnapshot(data.accounts)
     lines.push('<table><thead><tr>')
-    for (const label of [t('report.col.account'), t('report.col.owner'), t('report.col.fans'), ...columns.map(column => column.label)]) {
+    for (const label of [t('report.col.account'), ...(hasMemberColumn ? [t('report.col.member')] : []), t('report.col.fans'), ...columns.map(column => column.label)]) {
       lines.push(`<th>${esc(label)}</th>`)
     }
     lines.push('</tr></thead><tbody>')
     for (const row of data.accounts) {
       const cells = [
         esc(row.nickname ?? row.accountId),
-        esc(row.ownerName ?? '—'),
+        ...(hasMemberColumn ? [esc(row.members === null ? '—' : memberExportText(row.members, t))] : []),
         formatCount(row.fanCount, locale),
         ...columns.map(column => {
           const value = row.metrics[column.key] ?? null

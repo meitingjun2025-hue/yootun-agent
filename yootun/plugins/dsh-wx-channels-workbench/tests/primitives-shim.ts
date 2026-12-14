@@ -4,6 +4,7 @@
  * @module
  */
 export { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
+export { HoverCard } from '@deepseek-ai/dsh-client-ui-primitives/src/client/HoverCard.tsx'
 export { Input } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Input.tsx'
 export { StateDot } from '@deepseek-ai/dsh-client-ui-primitives/src/client/StateDot.tsx'
 export { Tag } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Tag.tsx'

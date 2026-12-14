@@ -39,7 +39,7 @@ W3 依赖 W2 部署到测试环境或本地 tools 实例可达；W0 与 W1、W2 
 | W2 | 待开始 | — | — |
 | W3 | 已验收 | 2026-12-14 | yootun-agent `feat/douyin-account-members`，2026-12-14 |
 | W4 | 待开始 | — | — |
-| W5 | 待开始 | — | — |
+| W5 | 已验收 | 2026-12-14 | yootun-agent `feat/douyin-account-members`，2026-12-14 |
 | W6 | 待开始 | — | — |
 
 ### 0.3 全局不变式（违反即返工）
@@ -438,8 +438,9 @@ memberEmployeeId: Annotated[str | None, Field(min_length=1, max_length=64)] = No
 | `yootun/plugins/dsh-douyin-workbench/tests/route.test.ts`、`tests/host.test.ts`、`tests/d2.test.ts` | 数量与顺序断言 57 → 59；成员投影；新 action 校验 | 是 | §7.2 |
 | `yootun/plugins/dsh-douyin-workbench/tests/members.test.ts`（新）、`tests/client/members.test.tsx`（新） | handler 透传与目录白名单投影；弹层、筛选、展示的组件测试 | 是 | §7.2 |
 | `yootun/plugins/dsh-douyin-workbench/tests/client/douyin-client.test.tsx`、`tests/client/douyin-parity.test.tsx` | 负责人相关断言随行为变更；修正 parity 文件头注释里不存在的「owner 组」描述 | 是 | 行为变更需同步测试 |
+| `yootun/plugins/dsh-xhs-workbench/tests/client/xhs-report.test.tsx` | 一行注释同步（无成员快照的报表不渲染成员列） | 是 | 共享包列规则变更的注释伴随更新 |
 | `yootun/plugins/dsh-douyin-workbench/package.json` | `test` 脚本增 `node --test tests/members.test.ts` | 是 | 测试接线门禁 |
-| `yootun/packages/dsh-client-report/src/report-detail.tsx`、`report-export.ts`、`schema.ts`、`locales.ts` | 「账号负责人」列换成「成员」列：类型与读取器、单元格与悬浮卡、HTML 导出、词典键 | 是 | §6.10 |
+| `yootun/packages/dsh-client-report/src/report-detail.tsx`、`report-export.ts`、`schema.ts`、`locales.ts`、`report-page.tsx`、`report.module.css` | 「账号负责人」列换成「成员」列：类型与读取器、单元格与悬浮卡、HTML 导出、词典键；`report-page.tsx` 同步注释，`report.module.css` 增成员浮层的两列样式 | 是 | §6.10 |
 | `yootun/packages/dsh-client-report/tests/primitives-shim.ts`、三个工作台的 `tests/primitives-shim.ts` | 各增一行，转导出官方 `HoverCard` | 是 | 共享包引入 `HoverCard` 后测试解析需要（F20） |
 | `yootun/packages/dsh-client-report/tests/report-client.test.tsx` | 负责人列相关 4 处断言改为成员列的渲染、悬浮内容、旧版本不渲染与导出 | 是 | 行为变更需同步测试 |
 | `yootun/packages/dsh-client-ui-kit`、`yootun/packages/dsh-client-workbench-machines` | 不改 | 否 | D11：官方 `Menu` 已支持多选 |
@@ -883,7 +884,7 @@ export interface ReportMembers {
 
 - `ReportAccountRow` 删除 `ownerName`，新增 `members: ReportMembers | null`。读取器 `readReportMembers(value)`：`directors` 是数组且每项为字符串或 `null`，三个单值为字符串或 `null`；任一不符整体返回 `null`。
 - 读取路径不变：`payload.data.report.resultJson.data.accounts[]`。
-- 列的渲染规则：`data.accounts.some(row => row.members !== null)` 为真才渲染「成员」列。全部账号行都没有 `members`（本单上线前生成的旧版本报表）时不渲染该列，旧版本的 `ownerName` 也不再显示。小红书与视频号的报表没有该键，账号表不变。
+- 列的渲染规则：任一账号行 `members !== null` 才渲染「成员」列；该开关由共享包的 `hasMemberSnapshot(accounts)` 单点定义，页面表与 HTML 导出共用。全部账号行都没有 `members`（本单上线前生成的旧版本报表）时不渲染该列，旧版本的 `ownerName` 也不再显示。小红书与视频号的报表没有该键，账号表不变。
 - 单元格文本：`directors` 的花名用「、」连接，`null` 位置显示「未知成员」；编导为空显示「—」。
 
 #### 6.10.3 悬浮卡
@@ -903,7 +904,7 @@ export interface ReportMembers {
 
 #### 6.10.4 HTML 导出
 
-导出是静态文件，没有悬浮。「成员」列显示四个角色的花名，未设置的角色写「—」，角色之间用「；」分隔（待确认，见 §9）：
+导出是静态文件，没有悬浮。「成员」列显示四个角色的花名，未设置的角色写「—」，角色之间用「；」分隔（§9 第 10 条已确认）：
 
 ```text
 编导 导演甲、导演乙；运营 运营甲；拍摄 —；剪辑 剪辑甲
@@ -1106,7 +1107,7 @@ pnpm run lint
 
 ### 7.3 本地联调与测试数据
 
-拓扑：本机 tools 实例加本地库，yootun-agent 桌面或 Web 指向本地实例。数据库与实例的连接方式、凭据一律不写入文档。
+拓扑：本机 tools 实例加本地库，yootun-agent 桌面或 Web 指向本地实例。tools 按仓库规定的方式启动（`uv run app`，即 `pyproject.toml` 的 `[project.scripts]`）；本地库允许执行迁移与造数（§9 第 13 条）。数据库与实例的连接方式、凭据一律不写入文档。
 
 员工测试数据（最小集，全部为化名；经系统管理页「员工信息」新增，或由需求方把 CI 员工表备份到测试机）：
 
@@ -1170,5 +1171,6 @@ demo 是静态 HTML 的近似还原，用来确认布局、层级与文案；真
 | 10 | HTML 导出的成员列 | 已确认：四个角色的花名都写出来，未设置的角色写「—」 |
 | 11 | 上线是否清空现有 `owner_name` | 不会。迁移只加列、不碰 `owner_*` 三列；新写工具只写成员列；本期界面没有编辑主理人的入口。迁移测试锁定三列逐行不变（§7.1） |
 | 12 | 报表快照里的 `ownerName` 数据 | 保留。上线不重写任何已生成报表的存储结果，旧版本报表的账号行仍带生成当时的 `ownerName`；`workbench_douyin_report_get` 仍原样返回；上线后新生成或重新生成的版本也继续写入 `ownerName`。三层口径一致：存储里有、接口返回里有、界面不显示 |
+| 13 | 本地联调环境 | 已确认：tools 按仓库规定的方式启动（`uv run app`）；本地库允许执行迁移与造数 |
 
 本单无待确认事项。
