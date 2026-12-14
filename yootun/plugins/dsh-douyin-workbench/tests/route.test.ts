@@ -1,5 +1,5 @@
 /**
- * 路由安全层测试（node --test，结构化假 req/res）：57 项契约与 required 模型、
+ * 路由安全层测试（node --test，结构化假 req/res）：59 项契约与 required 模型、
  * 未知 action/字段拒绝、类型/长度/数值/数组边界、trim 不截断（超长拒绝）、
  * objectArray 逐项契约、十进制整数、来源信任判定、体上限、malformed JSON、
  * 稳定响应头。运行：`node --test tests/route.test.ts`。
@@ -45,9 +45,9 @@ function rowUpdateBase(extra: Record<string, unknown> = {}): Record<string, unkn
   return { accountId: 'a', rowId: 1, expectedVersion: 1, confirm: true, idempotencyKey: 'douyin:publish_schedule_update:1:0f8f1c9e1a2b4c3d8e4f5a6b7c8d9e0f', shootingStatus: false, published: false, publishPlatforms: ['xhs'], ...extra }
 }
 
-test('契约规模：ACTION_SCHEMAS 与 ACTION_TOOL_MAP 各精确 57 项且键一致', () => {
-  assert.equal(Object.keys(ACTION_SCHEMAS).length, 57)
-  assert.equal(Object.keys(ACTION_TOOL_MAP).length, 57)
+test('契约规模：ACTION_SCHEMAS 与 ACTION_TOOL_MAP 各精确 59 项且键一致', () => {
+  assert.equal(Object.keys(ACTION_SCHEMAS).length, 59)
+  assert.equal(Object.keys(ACTION_TOOL_MAP).length, 59)
   assert.deepEqual(Object.keys(ACTION_SCHEMAS).sort(), Object.keys(ACTION_TOOL_MAP).sort())
   for (const [action, schema] of Object.entries(ACTION_SCHEMAS)) {
     assert.ok(schema.fields !== undefined, `${action} 缺 fields`)
@@ -486,4 +486,69 @@ test('幂等键绑定段对抗性测试：正则元字符与冒号绑定值按�
     error instanceof DouyinError && error.code === 'INVALID_IDEMPOTENCY_KEY', 'rec:2 键应拒绝')
   const recColon = validateActionArgs('gene.update', { recordId: 'rec:1', idempotencyKey: `douyin:vv_gene_upd:rec:1:${hex32}` })
   assert.equal(recColon.idempotencyKey, `douyin:vv_gene_upd:rec:1:${hex32}`, 'rec:1 完整前缀精确匹配通过')
+})
+
+test('employee.list：无入参 action 带任何字段都被拒（1214 实施单 §6.5）', () => {
+  assert.deepEqual(validateActionArgs('employee.list', {}), {})
+  assert.throws(() => validateActionArgs('employee.list', { accountId: 'a' }), (error: unknown) =>
+    error instanceof DouyinError && error.code === 'DOUYIN_ROUTE_INVALID_REQUEST')
+  assert.throws(() => validateActionArgs('employee.list', { department: '新媒体部' }), (error: unknown) =>
+    error instanceof DouyinError && error.code === 'DOUYIN_ROUTE_INVALID_REQUEST')
+})
+
+test('account.member.set：required/未知字段/expectedVersion=0/负数与小数拒绝（1214 实施单 §6.5）', () => {
+  const hex32 = '0f8f1c9e1a2b4c3d8e4f5a6b7c8d9e0f'
+  const base = { accountId: 'acc-1', expectedVersion: 0, directors: ['e-1'], idempotencyKey: `douyin:account_member_set:${hex32}` }
+  // 缺任一必填被拒。
+  for (const key of Object.keys(base)) {
+    const partial = { ...base }
+    delete (partial as Record<string, unknown>)[key]
+    assert.throws(() => validateActionArgs('account.member.set', partial), new RegExp(`missing required field "${key}"`), `缺 ${key} 应拒绝`)
+  }
+  // 未知字段被拒。
+  assert.throws(() => validateActionArgs('account.member.set', { ...base, department: '新媒体部' }), /unknown field "department"/)
+  // expectedVersion：0 通过（显式 min:0），负数与小数拒绝。
+  assert.equal(validateActionArgs('account.member.set', base).expectedVersion, 0)
+  assert.throws(() => validateActionArgs('account.member.set', { ...base, expectedVersion: -1 }), /out of range/)
+  assert.throws(() => validateActionArgs('account.member.set', { ...base, expectedVersion: 1.5 }), /must be an integer/)
+  assert.equal(validateActionArgs('account.member.set', { ...base, expectedVersion: '0' }).expectedVersion, 0, '十进制字符串 0 通过')
+})
+
+test('account.member.set：directors 数组边界、空串项丢弃、单值角色长度（1214 实施单 §6.5）', () => {
+  const hex32 = '0f8f1c9e1a2b4c3d8e4f5a6b7c8d9e0f'
+  const base = { accountId: 'acc-1', expectedVersion: 0, idempotencyKey: `douyin:account_member_set:${hex32}` }
+  // 空数组通过（全量清空编导是合法语义）；6 项被拒。
+  assert.deepEqual(validateActionArgs('account.member.set', { ...base, directors: [] }).directors, [])
+  assert.throws(() => validateActionArgs('account.member.set', { ...base, directors: ['e-1', 'e-2', 'e-3', 'e-4', 'e-5', 'e-6'] }), /exceeds 5 items/)
+  // 空串项被丢弃（与全量替换语义一致）。
+  assert.deepEqual(validateActionArgs('account.member.set', { ...base, directors: ['  ', 'e-1'] }).directors, ['e-1'])
+  // 重复项不去重：由服务层判 MEMBER_DUPLICATE，路由原样透传。
+  assert.deepEqual(validateActionArgs('account.member.set', { ...base, directors: ['e-1', 'e-1'] }).directors, ['e-1', 'e-1'])
+  // 单值角色：64 字符通过、65 字符拒绝。
+  assert.equal(validateActionArgs('account.member.set', { ...base, directors: [], operator: 'o'.repeat(64) }).operator, 'o'.repeat(64))
+  assert.throws(() => validateActionArgs('account.member.set', { ...base, directors: [], operator: 'o'.repeat(65) }), /exceeds 64 characters/)
+  assert.throws(() => validateActionArgs('account.member.set', { ...base, directors: [], shooter: 's'.repeat(65) }), /exceeds 64 characters/)
+  assert.throws(() => validateActionArgs('account.member.set', { ...base, directors: [], editor: 'e'.repeat(65) }), /exceeds 64 characters/)
+})
+
+test('account.member.set：幂等键模板非法与合法两种后缀形态（1214 实施单 §6.5）', () => {
+  const hex32 = '0f8f1c9e1a2b4c3d8e4f5a6b7c8d9e0f'
+  const std = '0f8f1c9e-1a2b-4c3d-8e4f-5a6b7c8d9e0f'
+  const base = { accountId: 'acc-1', expectedVersion: 0, directors: [] }
+  // 非法：段前缀错、后缀形态错。
+  assert.throws(() => validateActionArgs('account.member.set', { ...base, idempotencyKey: `douyin:account_owner_set:${hex32}` }), (error: unknown) =>
+    error instanceof DouyinError && error.code === 'INVALID_IDEMPOTENCY_KEY')
+  assert.throws(() => validateActionArgs('account.member.set', { ...base, idempotencyKey: 'douyin:account_member_set:not-a-uuid' }), (error: unknown) =>
+    error instanceof DouyinError && error.code === 'INVALID_IDEMPOTENCY_KEY')
+  // 合法：32 位 hex 与标准 UUID 两形态。
+  assert.equal(validateActionArgs('account.member.set', { ...base, idempotencyKey: `douyin:account_member_set:${hex32}` }).idempotencyKey, `douyin:account_member_set:${hex32}`)
+  assert.equal(validateActionArgs('account.member.set', { ...base, idempotencyKey: `douyin:account_member_set:${std}` }).idempotencyKey, `douyin:account_member_set:${std}`)
+})
+
+test('overview.get：memberEmployeeId 接受并透传，超过 64 字符拒绝（1214 实施单 §2.6）', () => {
+  assert.equal(validateActionArgs('overview.get', { memberEmployeeId: 'e-dir-a' }).memberEmployeeId, 'e-dir-a')
+  assert.throws(() => validateActionArgs('overview.get', { memberEmployeeId: 'e'.repeat(65) }), /exceeds 64 characters/)
+  assert.equal(validateActionArgs('overview.get', { memberEmployeeId: 'e'.repeat(64) }).memberEmployeeId, 'e'.repeat(64))
+  // 64 字符上限为新增，既有参数不受影响。
+  assert.equal(validateActionArgs('overview.get', { ownerName: '张三' }).ownerName, '张三')
 })

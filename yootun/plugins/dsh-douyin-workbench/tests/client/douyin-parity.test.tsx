@@ -21,9 +21,9 @@
  *   18 码全表（「发布排期看板」组与本文件 schedule 组）
  * - §5 AI 报表：列表/详情双态 + 状态五态 + 版本 + 重新生成确认同键 + HTML 导出
  *   （「AI 报表页」组）
- * - §6 负责人/投流弹层：≤128/trim 空拒绝、六字段校验分键、recordId 重挂载、
- *   PROMOTION_ALREADY_EXISTS 自动转更新（本文件 promotion/owner 组 + client
- *   组 Esc 回归）
+ * - §6 投流弹层：六字段校验分键、recordId 重挂载、PROMOTION_ALREADY_EXISTS
+ *   自动转更新（本文件投流逐项校验组 + client 组 Esc 回归）；负责人弹层已由
+ *   账号成员弹层替换（members.test.tsx「账号成员弹层」组），owner 入口测试不再存在
  * - §7 采集入口与登录扫码流：2s/1.5s 轮询、乐观运行态、宿主重启丢 record 清
  *   乐观态（client 组「运行中按钮 aria-busy」；真机扫码链路为遗留）
  * - §8 按钮语义层级：主=primary、次=ghost/toolbar、危险=dangerButton error

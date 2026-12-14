@@ -64,6 +64,10 @@ const SERVER_DOUYIN_ERROR_CODE_VALUES = [
   'SCHEDULE_ROW_NOT_FOUND',
   'SCHEDULE_ROW_CONFLICT',
   'SCHEDULE_VALIDATION_ERROR',
+  // 1214 实施单 §2.7：账号成员写入（EMPLOYEE_NOT_FOUND 复用 HR 域已有码）。
+  'EMPLOYEE_NOT_FOUND',
+  'MEMBER_DUPLICATE',
+  'MEMBER_LIMIT_EXCEEDED',
 ] as const
 
 export const SERVER_DOUYIN_ERROR_CODES = Object.freeze([...SERVER_DOUYIN_ERROR_CODE_VALUES])
@@ -101,7 +105,7 @@ const SERVER_VIRAL_ERROR_CODE_VALUES = [
 
 export const SERVER_VIRAL_ERROR_CODES = Object.freeze([...SERVER_VIRAL_ERROR_CODE_VALUES])
 
-/** 服务端公共码（确认/校验/幂等；分册 15 §6 冻结）。 */
+/** 服务端公共码（确认/校验/幂等；分册 15 §6 冻结；CONCURRENT_MODIFICATION 为 1214 实施单 §2.7 增）。 */
 const SERVER_COMMON_ERROR_CODE_VALUES = [
   'INVALID_IDEMPOTENCY_KEY',
   'IDEMPOTENCY_KEY_REQUIRED',
@@ -110,6 +114,7 @@ const SERVER_COMMON_ERROR_CODE_VALUES = [
   'IDEMPOTENCY_CONFLICT',
   'IDEMPOTENCY_IN_PROGRESS',
   'IDEMPOTENCY_OUTCOME_UNKNOWN',
+  'CONCURRENT_MODIFICATION',
 ] as const
 
 export const SERVER_COMMON_ERROR_CODES = Object.freeze([...SERVER_COMMON_ERROR_CODE_VALUES])
@@ -250,9 +255,16 @@ export function serverCodeOf(error: unknown): string | undefined {
 /**
  * Normalize any thrown cause into a stable code（旧 index.js 顶层 catch 口径）：
  * errors carrying a whitelisted `code`（DouyinError / 本地失败）project it;
- * Chrome/driver missing project by class name; Workbench business failures
- * project their server code（when whitelisted）; everything else collapses to
- * the legacy tool-call fallback `douyin_operation_request_failed`.
+ * Chrome/driver missing project by class name; Workbench failures project the
+ * server code from their payload envelope first（when whitelisted）, then fall
+ * back to the error's own whitelisted `code`（transport projections）; an
+ * unknown server code stays masked behind the connector's own generic code;
+ * everything else collapses to the legacy tool-call fallback
+ * `douyin_operation_request_failed`. 顺序依据：连接器对工具业务失败抛出的
+ * WorkbenchMcpError 自身 `code` 是通用码 `workbench_call_failed`，服务端业务
+ * 码在 `payload.error.code` 里——先看自身码会让业务码被通用码挡住，永远透不出；
+ * 传输类投影（tool_unavailable、超时、取消等）不带 payload，经自身码原样投影，
+ * 行为不受影响。
  * @param error - anything thrown.
  * @returns one of {@link STABLE_ERROR_CODES}.
  */
@@ -262,11 +274,12 @@ export function safeCode(error: unknown): StableErrorCode {
   if (name === 'ChromeMissingError') return 'GOOGLE_CHROME_MISSING'
   if (name === 'DriverMissingError') return 'PLAYWRIGHT_DRIVER_MISSING'
   if (name === 'BrowserLaunchTimeoutError') return 'browser_launch_timeout'
+  // envelope 稳定码投影按全量稳定码集合判白（服务端业务码 + workbench 传输码）；
+  // 白名单外的服务端内部码不透出，落到自身码 workbench_call_failed。
+  const server = serverCodeOf(error)
+  if (server !== undefined && (STABLE_ERROR_CODES as readonly string[]).includes(server)) return server as StableErrorCode
   const direct = error instanceof Error ? (error as Error & { code?: unknown }).code : undefined
   if (typeof direct === 'string' && (STABLE_ERROR_CODES as readonly string[]).includes(direct)) return direct as StableErrorCode
-  const server = serverCodeOf(error)
-  // envelope 稳定码投影按全量稳定码集合判白（服务端业务码 + workbench 传输码）。
-  if (server !== undefined && (STABLE_ERROR_CODES as readonly string[]).includes(server)) return server as StableErrorCode
   return 'douyin_operation_request_failed'
 }
 

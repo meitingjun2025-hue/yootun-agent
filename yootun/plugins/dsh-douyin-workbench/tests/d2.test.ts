@@ -211,3 +211,32 @@ test('collectOutcomeStatus：ready + 服务端 partial / 列表不完整 → par
   assert.equal(collectOutcomeStatus({ status: 'collect_failed', runStatus: null, listComplete: false }), 'failed')
   assert.equal(collectOutcomeStatus({ status: 'ingest_failed', runStatus: 'completed', listComplete: true }), 'failed')
 })
+
+test('projectAccounts 的 members：远端覆盖本地、缺键/畸形为 null，ownerName 投影不变（1214 实施单 §6.5）', async () => {
+  const { projectAccounts } = await import('../src/handlers.ts')
+  const local = [{ accountId: 'acc-1', nickname: '本地名' }]
+  const remote = [
+    { account_id: 'acc-1', nickname: '远端名', owner_name: '张三', members: { version: 2, directors: [{ employeeId: 'e-1', displayName: '导演甲' }], operator: { employeeId: 'e-2', displayName: null }, shooter: null, editor: null } },
+    { account_id: 'acc-2', owner_name: '李四' },
+    { account_id: 'acc-3', members: { version: -1, directors: [] } },
+    { account_id: 'acc-4', members: { version: 1, directors: 'not-an-array' } },
+    { account_id: 'acc-5', members: { version: 1, directors: [], operator: { employeeId: 'e-2' } } },
+  ]
+  const { accounts } = projectAccounts(local, remote)
+  const byId = new Map(accounts.map(row => [row.accountId, row]))
+  // 远端覆盖本地（与 ownerName 同口径）。
+  assert.deepEqual(byId.get('acc-1')?.members, { version: 2, directors: [{ employeeId: 'e-1', displayName: '导演甲' }], operator: { employeeId: 'e-2', displayName: null }, shooter: null, editor: null })
+  // 本地无远端行：null。
+  const localOnly = projectAccounts([{ accountId: 'solo' }], [])
+  assert.equal((localOnly.accounts[0] as Record<string, unknown>).members, null)
+  // 远端缺键：null。
+  assert.equal(byId.get('acc-2')?.members, null)
+  // 畸形远端值：整体为 null，不抛错。
+  assert.equal(byId.get('acc-3')?.members, null, 'version 负数 → null')
+  assert.equal(byId.get('acc-4')?.members, null, 'directors 非数组 → null')
+  assert.equal(byId.get('acc-5')?.members, null, '单值项结构不符 → null')
+  // ownerName 投影与改前逐字相等。
+  assert.equal(byId.get('acc-1')?.ownerName, '张三')
+  assert.equal(byId.get('acc-2')?.ownerName, '李四')
+  assert.equal((localOnly.accounts[0] as Record<string, unknown>).ownerName, null)
+})

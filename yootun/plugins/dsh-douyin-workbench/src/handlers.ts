@@ -14,6 +14,7 @@ import { isStableCode, safeCode, DouyinError, type StableErrorCode } from './err
 import { accountRemoveIdempotencyKey, accountSaveIdempotencyKey } from './idempotency.ts'
 import { createProfileLocks, type ProfileLocks } from '@yootun/dsh-workbench-host-kit'
 import { DEFAULT_DISPOSE_BUDGET_MS, createTaskRegistry, type TaskRegistry } from './lifecycle.ts'
+import { MEMBER_DEPARTMENT, readEmployeeOptions, readMembersPayload } from './members.ts'
 import { readRuns, recoverInterruptedRuns, removeAccountRuns, updateRun, type RunRecord } from './runs.ts'
 import {
   isPendingAccountId, launchChromeSession, loginWithQrCode, promotePendingAccount,
@@ -100,10 +101,10 @@ export interface DouyinHandlerDeps {
 }
 
 /** 从 Workbench face 构建直接调用通道（handlers 用；caller 前缀校验已在 workbench.ts；signal 原样透传）。 */
-function callerOf(face: { callTool(caller: 'douyin-workbench', domain: 'douyin' | 'viral', name: string, args: unknown, signal?: AbortSignal): Promise<{ structuredContent: unknown; content: unknown }> }) {
+function callerOf(face: { callTool(caller: 'douyin-workbench', domain: 'douyin' | 'viral' | 'hr', name: string, args: unknown, signal?: AbortSignal): Promise<{ structuredContent: unknown; content: unknown }> }) {
   return async (tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<{ structuredContent: unknown; content: unknown }> => {
-    const domain = tool.startsWith('workbench_douyin_') ? 'douyin' : tool.startsWith('workbench_viral_') ? 'viral' : undefined
-    if (domain === undefined) throw new DouyinError('DOUYIN_TOOL_UNAVAILABLE', `tool "${tool}" is outside the douyin/viral groups`)
+    const domain = tool.startsWith('workbench_douyin_') ? 'douyin' : tool.startsWith('workbench_viral_') ? 'viral' : tool.startsWith('workbench_hr_') ? 'hr' : undefined
+    if (domain === undefined) throw new DouyinError('DOUYIN_TOOL_UNAVAILABLE', `tool "${tool}" is outside the douyin/viral/hr groups`)
     return face.callTool('douyin-workbench', domain, tool, args, signal)
   }
 }
@@ -193,7 +194,7 @@ export function createHandlerDeps(options: {
   return deps
 }
 
-/** 账号行投影（旧 projectAccounts 合并语义；墓碑过滤、本地优先）。 */
+/** 账号行投影（旧 projectAccounts 合并语义；墓碑过滤、本地优先；members 经 wire 校验）。 */
 export function projectAccounts(local: { accountId: string; nickname?: string | undefined; avatar?: string | undefined; fanCount?: number | undefined; sessionStatus?: string | undefined; sessionCheckedAt?: string | undefined }[], remote: Record<string, unknown>[]): { accounts: Record<string, unknown>[]; remoteError: string | null } {
   const merged = new Map<string, Record<string, unknown>>()
   for (const item of local) {
@@ -206,6 +207,7 @@ export function projectAccounts(local: { accountId: string; nickname?: string | 
       sessionCheckedAt: item.sessionCheckedAt ?? null,
       lastCollectedAt: null,
       ownerName: null,
+      members: null,
       deleteState: 'none',
       local: true,
       isPending: isPendingAccountId(item.accountId),
@@ -217,6 +219,7 @@ export function projectAccounts(local: { accountId: string; nickname?: string | 
     // 墓碑行不进可用列表（remote_deleted 是远端删除残留）。
     if (row.delete_state === 'remote_deleted') continue
     const ownerName = typeof row.owner_name === 'string' && row.owner_name.trim() !== '' ? row.owner_name.trim().slice(0, 128) : null
+    const members = readMembersPayload(row.members)
     const existing = merged.get(accountId)
     if (existing === undefined) {
       merged.set(accountId, {
@@ -228,6 +231,7 @@ export function projectAccounts(local: { accountId: string; nickname?: string | 
         sessionCheckedAt: typeof row.session_checked_at === 'string' && row.session_checked_at !== '' ? row.session_checked_at : null,
         lastCollectedAt: typeof row.last_collected_at === 'string' && row.last_collected_at !== '' ? row.last_collected_at : null,
         ownerName,
+        members,
         deleteState: typeof row.delete_state === 'string' && row.delete_state !== '' ? row.delete_state : 'none',
         local: false,
         isPending: isPendingAccountId(accountId),
@@ -241,6 +245,7 @@ export function projectAccounts(local: { accountId: string; nickname?: string | 
     existing.sessionCheckedAt = existing.sessionCheckedAt ?? (typeof row.session_checked_at === 'string' && row.session_checked_at !== '' ? row.session_checked_at : null)
     existing.lastCollectedAt = typeof row.last_collected_at === 'string' && row.last_collected_at !== '' ? row.last_collected_at : null
     existing.ownerName = ownerName
+    existing.members = members
     existing.deleteState = typeof row.delete_state === 'string' && row.delete_state !== '' ? row.delete_state : 'none'
   }
   return { accounts: [...merged.values()].sort((a, b) => String(a.accountId).localeCompare(String(b.accountId))), remoteError: null }
@@ -480,7 +485,7 @@ export async function completeLoginAfterSuccess(
   }
 }
 
-/** 全量 action 处理器表（57 项：分册 15 §3 的 56 项 + collect.running）。 */
+/** 全量 action 处理器表（59 项：分册 15 §3 的 56 项 + collect.running + employee.list / account.member.set）。 */
 export function buildDouyinHandlers(deps: DouyinHandlerDeps, controllers: {
   collect: ReturnType<typeof createCollectController>
   batch: ReturnType<typeof createBatchCollectController>
@@ -821,7 +826,7 @@ export function buildDouyinHandlers(deps: DouyinHandlerDeps, controllers: {
     }, { prefix: 'douyin-export', fallback: 'douyin-export.xlsx', ...(signal !== undefined ? { signal } : {}) }),
 
     'overview.get': async (args, signal) => {
-      const toolArgs = definedArgs(args, ['accountIds', 'publishFrom', 'publishTo', 'ownerName', 'sort', 'topN', 'hotType', 'cursor', 'limit', 'ruleVersion'])
+      const toolArgs = definedArgs(args, ['accountIds', 'publishFrom', 'publishTo', 'ownerName', 'memberEmployeeId', 'sort', 'topN', 'hotType', 'cursor', 'limit', 'ruleVersion'])
       const outcome = await deps.callTool('workbench_douyin_account_overview', toolArgs, signal)
       return { status: 'ready', overview: outcome.structuredContent }
     },
@@ -928,6 +933,23 @@ export function buildDouyinHandlers(deps: DouyinHandlerDeps, controllers: {
     'account.owner.set': async (args, signal) => passthrough('workbench_douyin_account_owner_set', {
       accountId: await resolveAccountAlias(asString(args, 'accountId'), deps.root),
       ownerName: asString(args, 'ownerName'),
+      idempotencyKey: asString(args, 'idempotencyKey'),
+    }, signal),
+
+    // ---- 1214 实施单 §6.5：员工目录与账号成员 ----
+
+    'employee.list': async (_args, signal) => {
+      const outcome = await deps.callTool('workbench_hr_employee_list', { department: MEMBER_DEPARTMENT }, signal)
+      return { status: 'ready', employees: readEmployeeOptions(outcome.structuredContent) }
+    },
+
+    'account.member.set': async (args, signal) => passthrough('workbench_douyin_account_member_set', {
+      accountId: await resolveAccountAlias(asString(args, 'accountId'), deps.root),
+      expectedVersion: args.expectedVersion as number,
+      directors: Array.isArray(args.directors) ? args.directors : [],
+      ...(args.operator !== undefined ? { operator: args.operator } : {}),
+      ...(args.shooter !== undefined ? { shooter: args.shooter } : {}),
+      ...(args.editor !== undefined ? { editor: args.editor } : {}),
       idempotencyKey: asString(args, 'idempotencyKey'),
     }, signal),
 

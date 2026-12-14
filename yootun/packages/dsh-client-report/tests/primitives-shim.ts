@@ -6,6 +6,7 @@
  */
 export { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
 export type { ButtonVariant } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
+export { HoverCard } from '@deepseek-ai/dsh-client-ui-primitives/src/client/HoverCard.tsx'
 export { Menu } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Menu.tsx'
 export { RiskConfirmation } from '@deepseek-ai/dsh-client-ui-primitives/src/client/RiskConfirmation.tsx'
 export { SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives/src/client/SegmentedControl.tsx'

@@ -88,11 +88,24 @@ export interface ReportWork {
   extra: Readonly<Record<string, unknown>>
 }
 
-/** 报表账号行（指标键由服务端给出，各平台键集不同；无 `ownerName` 数据的投影见页面渲染规则）。 */
+/**
+ * 报表账号行的成员快照（生成时刻的展示投影，只存花名文本，不含员工 ID 与
+ * 版本号）；`directors` 里的 `null` 是快照时花名取不到的占位。旧版本报表的
+ * 账号行只有 `ownerName` 键，投影为 `null`。
+ */
+export interface ReportMembers {
+  directors: (string | null)[]
+  operator: string | null
+  shooter: string | null
+  editor: string | null
+}
+
+/** 报表账号行（指标键由服务端给出，各平台键集不同）。 */
 export interface ReportAccountRow {
   accountId: string
   nickname: string | null
-  ownerName: string | null
+  /** 成员快照；旧版本报表没有该键，投影为 `null`（页面不渲染成员列，也不渲染历史负责人列）。 */
+  members: ReportMembers | null
   sessionStatus: string | null
   fanCount: number | null
   eachAvailable: boolean
@@ -166,6 +179,30 @@ export function readReportList(payload: Record<string, unknown>): { items: Repor
   return { items, nextCursor: textOf(data.nextCursor) }
 }
 
+/**
+ * 成员快照读取：`directors` 是数组且每项为字符串或 `null`；`operator` /
+ * `shooter` / `editor` 三个单值为字符串或 `null`（缺键按不符处理）；任一不符
+ * 整体返回 `null`（旧版本报表没有该键，同样落到 `null`）。旧版本账号行仍带
+ * `ownerName` 键，本读取器不读它，界面不显示。
+ */
+export function readReportMembers(value: unknown): ReportMembers | null {
+  const record = recordOf(value)
+  if (record === undefined || !Array.isArray(record.directors)) return null
+  const directors: (string | null)[] = []
+  for (const item of record.directors) {
+    if (item === null) directors.push(null)
+    else if (typeof item === 'string') directors.push(item)
+    else return null
+  }
+  const name = (entry: unknown): string | null | undefined =>
+    entry === null || typeof entry === 'string' ? entry : undefined
+  const operator = name(record.operator)
+  const shooter = name(record.shooter)
+  const editor = name(record.editor)
+  if (operator === undefined || shooter === undefined || editor === undefined) return null
+  return { directors, operator, shooter, editor }
+}
+
 /** report.get → 详情投影。 */
 export function readReportDetail(payload: Record<string, unknown>): ReportDetail {
   const data = recordOf(payload.data) ?? {}
@@ -237,7 +274,7 @@ export function readReportDetail(payload: Record<string, unknown>): ReportDetail
         return {
           accountId: textOf(record.accountId) ?? '',
           nickname: textOf(record.nickname),
-          ownerName: textOf(record.ownerName),
+          members: readReportMembers(record.members),
           sessionStatus: textOf(record.sessionStatus),
           fanCount: numberOf(record.fanCount),
           eachAvailable: record.eachAvailable !== false,

@@ -2,7 +2,7 @@
  * 报表页组件测试（jsdom，附录 B P1–P16 与 2.8「详情加载态」）：直接渲染 ReportPage 并注入
  * mock 的 request；mock 返回的服务端行字段参照抖音既有用例的 Host 投影形态。
  * 断言覆盖：空态与状态五态、详情各状态与轮询、缺采口径、作品卡 work 配置与
- * 扩展区、负责人列随数据有无、重新生成确认与幂等键、HTML 导出、语言切换、
+ * 扩展区、成员列随快照有无与悬浮卡、重新生成确认与幂等键、HTML 导出、语言切换、
  * 错误文案全部来自 errorText、导出失败走本包词典。
  * @module
  */
@@ -12,7 +12,8 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { ReportPage, type ReportPageProps, type ReportWorkLayout } from '../src/report-page.tsx'
 import { zh, en, type ReportLocaleKey } from '../src/locales.ts'
-import type { ReportWork } from '../src/schema.ts'
+import { memberAnchorText, memberExportText, memberRowsOf } from '../src/report-detail.tsx'
+import { readReportMembers, type ReportWork } from '../src/schema.ts'
 
 afterEach(() => {
   cleanup()
@@ -322,27 +323,145 @@ describe('P4 作品卡按 work 配置渲染', () => {
   })
 })
 
-describe('P5 负责人列随数据有无渲染', () => {
-  it('账号行带 ownerName：渲染负责人列（9 列）', async () => {
-    const request = vi.fn()
-    await openDetail(request, detailPayload())
-    const table = screen.getAllByRole('table').find(element => element.textContent.includes(t('report.col.fans'))) as HTMLElement
-    const headers = [...table.querySelectorAll('thead th')].map(th => th.textContent)
-    expect(headers).toContain(t('report.col.owner'))
+describe('P5 成员列随快照有无渲染', () => {
+  /** 覆盖成员快照的账号行（其余字段与缺省详情正文同构；ownerName 保留旧键）。 */
+  const membersBody = (members: unknown) => ({
+    ...detailBody,
+    accounts: [{ accountId: 'acc-1', nickname: '账号一', ownerName: '张三', members, sessionStatus: 'ok', fanCount: 100, eachAvailable: true, marks: [], metrics: { plays: 10, netFans: 1, publishes: 1, likes: 2, comments: 0, shares: 0 } }],
   })
 
-  it('账号行都没有 ownerName：不渲染负责人列', async () => {
+  it('账号行带 members：渲染成员列，单元格显示编导花名（多人「、」连接；旧 ownerName 键不再显示）', async () => {
     const request = vi.fn()
-    const body = {
-      ...detailBody,
-      accounts: [{ accountId: 'acc-1', nickname: '账号一', ownerName: null, sessionStatus: 'ok', fanCount: 100, eachAvailable: true, marks: [], metrics: { plays: 10, netFans: 1, publishes: 1, likes: 2, comments: 0, shares: 0 } }],
+    await openDetail(request, detailPayload({}, membersBody({ directors: ['导演甲', '导演乙'], operator: '运营甲', shooter: null, editor: null })))
+    const headers = [...accountTable().querySelectorAll('thead th')].map(th => th.textContent)
+    expect(headers).toEqual([
+      t('report.col.account'), t('report.col.member'), t('report.col.fans'),
+      t('report.col.plays'), t('report.col.netFans'), t('report.col.publishes'),
+      t('report.col.likes'), t('report.col.comments'), t('report.col.shares'),
+    ])
+    const cells = [...accountTable().querySelectorAll('tbody td')].map(td => td.textContent)
+    expect(cells).toEqual(['账号一', '导演甲、导演乙', '100', '10', '+1', '1', '2', '0', '0'])
+    // 旧版本负责人键的值「张三」不渲染。
+    expect(accountTable().textContent).not.toContain('张三')
+    expect(accountTable().textContent).not.toContain('账号负责人')
+  })
+
+  it('directors 为空数组：单元格显示「—」（运营仍挂悬浮卡）', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const request = vi.fn()
+      await openDetail(request, detailPayload({}, membersBody({ directors: [], operator: '运营甲', shooter: null, editor: null })))
+      const cells = [...accountTable().querySelectorAll('tbody td')].map(td => td.textContent)
+      expect(cells[1]).toBe('—')
+      // 编导空但运营已设置：悬停仍出现四行浮层（编导空与未设置角色都显示「未设置」）。
+      const anchor = accountTable().querySelectorAll('tbody td')[1]?.querySelector('span') as HTMLElement
+      fireEvent.pointerOver(anchor)
+      await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+      const card = screen.getAllByText('未设置')[0]?.closest('div') as HTMLElement
+      const spans = [...card.children] as HTMLElement[]
+      expect(spans.map(span => span.textContent)).toEqual([
+        '编导', '未设置',
+        '运营', '运营甲',
+        '拍摄', '未设置',
+        '剪辑', '未设置',
+      ])
+    } finally {
+      vi.useRealTimers()
     }
-    await openDetail(request, detailPayload({}, body))
-    const table = screen.getAllByRole('table').find(element => element.textContent.includes(t('report.col.fans'))) as HTMLElement
-    const headers = [...table.querySelectorAll('thead th')].map(th => th.textContent)
-    expect(headers).not.toContain(t('report.col.owner'))
-    expect(table.querySelectorAll('tbody tr')).toHaveLength(1)
-    expect(table.querySelectorAll('tbody td')).toHaveLength(headers.length)
+  })
+
+  it('directors 含 null：该位置显示「未知成员」', async () => {
+    const request = vi.fn()
+    await openDetail(request, detailPayload({}, membersBody({ directors: ['导演甲', null], operator: null, shooter: null, editor: null })))
+    const cells = [...accountTable().querySelectorAll('tbody td')].map(td => td.textContent)
+    expect(cells[1]).toBe('导演甲、未知成员')
+  })
+
+  it('全部账号行都没有 members：不渲染成员列也不渲染「账号负责人」（旧版本报表带 ownerName 键也不显示）', async () => {
+    const request = vi.fn()
+    // 缺省 detailBody 的账号行只带旧 ownerName 键，没有 members。
+    await openDetail(request, detailPayload())
+    const headers = [...accountTable().querySelectorAll('thead th')].map(th => th.textContent)
+    expect(headers).not.toContain(t('report.col.member'))
+    expect(headers).not.toContain('账号负责人')
+    // 数据里的「张三」仍不渲染。
+    expect(accountTable().textContent).not.toContain('张三')
+    expect(accountTable().querySelectorAll('tbody td')).toHaveLength(headers.length)
+  })
+
+  it('悬浮卡：悬停编导文本出现四行浮层（编导/运营/拍摄/剪辑），未设置显示「未设置」、null 花名显示「未知成员」', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const request = vi.fn()
+      await openDetail(request, detailPayload({}, membersBody({ directors: ['导演甲', null], operator: '运营甲', shooter: null, editor: '剪辑甲' })))
+      // 悬停前的页面不含浮层内容。
+      expect(screen.queryByText('未设置')).toBeNull()
+      fireEvent.pointerOver(screen.getByText('导演甲、未知成员', { selector: 'span' }))
+      await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+      // 浮层固定四行、顺序编导/运营/拍摄/剪辑（grid 内 label 与 value 交替的 8 个 span）。
+      const card = screen.getByText('未设置').closest('div') as HTMLElement
+      expect(card.className).toMatch(/memberCard/u)
+      const spans = [...card.children] as HTMLElement[]
+      expect(spans.map(span => span.textContent)).toEqual([
+        '编导', '导演甲、未知成员',
+        '运营', '运营甲',
+        '拍摄', '未设置',
+        '剪辑', '剪辑甲',
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('四个角色全部为空：单元格只显示「—」，不挂悬浮卡', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const request = vi.fn()
+      await openDetail(request, detailPayload({}, membersBody({ directors: [], operator: null, shooter: null, editor: null })))
+      const memberTd = accountTable().querySelectorAll('tbody td')[1] as HTMLElement
+      expect(memberTd.textContent).toBe('—')
+      fireEvent.pointerOver(memberTd)
+      await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+      expect(screen.queryByText('编导')).toBeNull()
+      expect(screen.queryByText('未设置')).toBeNull()
+      expect(document.querySelector('[class*="memberCard"]')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('readReportMembers：合法与畸形矩阵（缺键、directors 非数组、项为数字、单值为数字）', () => {
+    expect(readReportMembers({ directors: ['甲', null], operator: '乙', shooter: null, editor: '丙' })).toEqual({ directors: ['甲', null], operator: '乙', shooter: null, editor: '丙' })
+    expect(readReportMembers({ directors: [], operator: null, shooter: null, editor: null })).toEqual({ directors: [], operator: null, shooter: null, editor: null })
+    // 非对象与缺键整体 null。
+    expect(readReportMembers(undefined)).toBeNull()
+    expect(readReportMembers(null)).toBeNull()
+    expect(readReportMembers('快照')).toBeNull()
+    expect(readReportMembers({})).toBeNull()
+    expect(readReportMembers({ directors: ['甲'] })).toBeNull()
+    expect(readReportMembers({ directors: [], operator: '乙' })).toBeNull()
+    // directors 非数组、项为数字、单值为数字均不符。
+    expect(readReportMembers({ directors: '甲', operator: null, shooter: null, editor: null })).toBeNull()
+    expect(readReportMembers({ directors: [1], operator: null, shooter: null, editor: null })).toBeNull()
+    expect(readReportMembers({ directors: ['甲'], operator: 1, shooter: null, editor: null })).toBeNull()
+    expect(readReportMembers({ directors: ['甲'], operator: null, shooter: null, editor: 2 })).toBeNull()
+    // 未知键忽略。
+    expect(readReportMembers({ directors: [], operator: null, shooter: null, editor: null, extra: 'x' })).toEqual({ directors: [], operator: null, shooter: null, editor: null })
+  })
+
+  it('成员文案纯函数：悬浮四行与导出文本按同一角色序构造', () => {
+    const t2 = (key: ReportLocaleKey): string => zh[key]
+    const members = { directors: ['导演甲', null], operator: '运营甲', shooter: null, editor: '剪辑甲' }
+    expect(memberRowsOf(members, t2).map(row => [row.key, row.value])).toEqual([
+      ['director', '导演甲、未知成员'],
+      ['operator', '运营甲'],
+      ['shooter', null],
+      ['editor', '剪辑甲'],
+    ])
+    expect(memberAnchorText(members, t2)).toBe('导演甲、未知成员')
+    expect(memberAnchorText({ directors: [], operator: '运营甲', shooter: null, editor: null }, t2)).toBe('—')
+    expect(memberExportText(members, t2)).toBe('编导 导演甲、未知成员；运营 运营甲；拍摄 —；剪辑 剪辑甲')
+    expect(memberExportText({ directors: [], operator: null, shooter: null, editor: null }, t2)).toBe('编导 —；运营 —；拍摄 —；剪辑 —')
   })
 })
 
@@ -388,6 +507,45 @@ describe('P7 HTML 导出', () => {
     expect(anchor.download).toBe('测试运营日报_2026-11-20.html')
     clickSpy.mockRestore()
   })
+
+  it('成员列导出：四个角色全写（多人「、」、未设置「—」、null 花名「未知成员」），全空账号不设特例', async () => {
+    const createObjectURL = vi.fn((blob: Blob) => `blob:mock-${blob.size}`)
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: createObjectURL })
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const request = vi.fn()
+    const body = {
+      ...detailBody,
+      accounts: [
+        { accountId: 'acc-1', nickname: '账号一', ownerName: '张三', members: { directors: ['导演甲', '导演乙'], operator: '运营甲', shooter: null, editor: '剪辑甲' }, sessionStatus: 'ok', fanCount: 100, eachAvailable: true, marks: [], metrics: { plays: 10, netFans: 1, publishes: 1, likes: 2, comments: 0, shares: 0 } },
+        { accountId: 'acc-2', nickname: '账号二', ownerName: null, members: { directors: ['导演丙', null], operator: null, shooter: '拍摄甲', editor: null }, sessionStatus: 'ok', fanCount: 80, eachAvailable: true, marks: [], metrics: { plays: 5, netFans: 0, publishes: 0, likes: 1, comments: 0, shares: 0 } },
+        { accountId: 'acc-3', nickname: '账号三', ownerName: null, members: { directors: [], operator: null, shooter: null, editor: null }, sessionStatus: 'ok', fanCount: 60, eachAvailable: true, marks: [], metrics: { plays: 1, netFans: 0, publishes: 0, likes: 0, comments: 0, shares: 0 } },
+      ],
+    }
+    await openDetail(request, detailPayload({}, body))
+    fireEvent.click(screen.getByRole('button', { name: t('report.exportHtml') }))
+    const html = await (createObjectURL.mock.calls[0]?.[0] as Blob).text()
+    // 表头与三个账号的成员单元格文本。
+    expect(html).toContain('<th>成员</th>')
+    expect(html).toContain('<td>编导 导演甲、导演乙；运营 运营甲；拍摄 —；剪辑 剪辑甲</td>')
+    expect(html).toContain('<td>编导 导演丙、未知成员；运营 —；拍摄 拍摄甲；剪辑 —</td>')
+    expect(html).toContain('<td>编导 —；运营 —；拍摄 —；剪辑 —</td>')
+    // 导出不再含负责人列。
+    expect(html).not.toContain('账号负责人')
+  })
+
+  it('无 members 的旧版本报表导出：不含成员列也不含负责人列', async () => {
+    const createObjectURL = vi.fn((blob: Blob) => `blob:mock-${blob.size}`)
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: createObjectURL })
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const request = vi.fn()
+    await openDetail(request, detailPayload())
+    fireEvent.click(screen.getByRole('button', { name: t('report.exportHtml') }))
+    const html = await (createObjectURL.mock.calls[0]?.[0] as Blob).text()
+    expect(html).not.toContain('<th>成员</th>')
+    expect(html).not.toContain('账号负责人')
+    // 数据里的 ownerName 值不导出。
+    expect(html).not.toContain('张三')
+  })
 })
 
 describe('P8 语言切换', () => {
@@ -407,6 +565,20 @@ describe('P8 语言切换', () => {
     await vi.waitFor(() => expect(screen.getAllByText('12K').length).toBeGreaterThan(0))
     expect(screen.getByText(/vs yesterday ▲8\.5%/u)).not.toBeNull()
     enView.unmount()
+  })
+
+  it('词典 zh 与 en 键集一致；负责人列键已删除，成员键齐备', () => {
+    expect(Object.keys(en).sort()).toEqual(Object.keys(zh).sort())
+    // 负责人列键已删除（键名不落字面量，避免全仓键名检索残留）。
+    expect(Object.keys(zh).filter(key => key.includes('col.owner'))).toEqual([])
+    expect(zh['report.col.member']).toBe('成员')
+    expect(en['report.col.member']).toBe('Member')
+    expect(zh['report.member.unset']).toBe('未设置')
+    expect(en['report.member.unset']).toBe('Not set')
+    expect(zh['report.member.unknown']).toBe('未知成员')
+    expect(en['report.member.unknown']).toBe('Unknown member')
+    expect(zh['report.member.role.director']).toBe('编导')
+    expect(en['report.member.role.shooter']).toBe('Videographer')
   })
 })
 
@@ -652,18 +824,18 @@ function accountTable(): HTMLElement {
 }
 
 describe('T1 缺省账号明细六列与表头不变（抖音 / 视频号路径）', () => {
-  it('不传 accountColumns：表头为缺省九列序列，单元格按现行口径渲染', async () => {
+  it('不传 accountColumns：无成员快照时表头为账号 + 现有粉丝 + 缺省六列（旧 ownerName 键不渲染）', async () => {
     const request = vi.fn()
     await openDetail(request, detailPayload())
     const headers = [...accountTable().querySelectorAll('thead th')].map(th => th.textContent)
     expect(headers).toEqual([
-      t('report.col.account'), t('report.col.owner'), t('report.col.fans'),
+      t('report.col.account'), t('report.col.fans'),
       t('report.col.plays'), t('report.col.netFans'), t('report.col.publishes'),
       t('report.col.likes'), t('report.col.comments'), t('report.col.shares'),
     ])
     const cells = [...accountTable().querySelectorAll('tbody td')].map(td => td.textContent)
     // 现行口径：粉丝计数（≥1 万走 compact）、六指标数值、netFans 带符号。
-    expect(cells).toEqual(['账号一会话过期3 天未发布', '张三', '1.2万', '1.2万', '+30', '1', '10', '2', '3'])
+    expect(cells).toEqual(['账号一会话过期3 天未发布', '1.2万', '1.2万', '+30', '1', '10', '2', '3'])
   })
 })
 
@@ -690,7 +862,7 @@ describe('T2 自定义 accountColumns 渲染', () => {
     const headers = [...accountTable().querySelectorAll('thead th')].map(th => th.textContent)
     expect(headers).toEqual([t('report.col.account'), t('report.col.fans'), ...xhsColumns.map(column => column.label)])
     const cells = [...accountTable().querySelectorAll('tbody td')].map(td => td.textContent)
-    // ownerName 全空 → 负责人列不渲染（规则不变）；comments 缺采 → 「—*」；
+    // 无成员快照 → 成员列不渲染；comments 缺采 → 「—*」；
     // netFans 负数「−12」、点赞正数照常计数（不带 +）；计数 ≥1 万走 compact。
     expect(cells).toEqual(['账号一', '1.2万', '5,000', '3,000', '−12', '2', '30', '8', '—*', '5'])
   })

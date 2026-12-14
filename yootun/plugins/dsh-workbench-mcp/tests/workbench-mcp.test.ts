@@ -91,7 +91,7 @@ test('CALLER_DOMAINS 结构：caller 域值精确，viral 仅 douyin-workbench �
   assert.deepEqual(Object.keys(CALLER_DOMAINS), ['wx-workbench', 'xhs-workbench', 'douyin-workbench', 'media-upload', 'hr-workbench', 'im-bots', 'sysmgmt-workbench', 'workbench-access', 'im-weixin-video'])
   assert.deepEqual(CALLER_DOMAINS['wx-workbench'], ['wx'])
   assert.deepEqual(CALLER_DOMAINS['xhs-workbench'], ['xhs'])
-  assert.deepEqual(CALLER_DOMAINS['douyin-workbench'], ['douyin', 'viral'])
+  assert.deepEqual(CALLER_DOMAINS['douyin-workbench'], ['douyin', 'viral', 'hr'])
   assert.deepEqual(CALLER_DOMAINS['media-upload'], ['tos'])
   assert.deepEqual(CALLER_DOMAINS['hr-workbench'], ['hr'])
   assert.deepEqual(CALLER_DOMAINS['im-bots'], ['im'])
@@ -109,9 +109,15 @@ test('CALLER_DOMAINS 结构：caller 域值精确，viral 仅 douyin-workbench �
   for (const caller of ['wx-workbench', 'xhs-workbench', 'media-upload'] as const) {
     assert.equal(isAllowedFor(caller, 'workbench_viral_rewrite_rules_list'), false, `${caller} 不得触达 viral`)
   }
-  // hr 域仅 hr-workbench 可达（域级放行结构，hr-comptime-ledger 实施单 §3.4）。
+  // hr 域仅 hr-workbench 与 douyin-workbench 可达（域级放行结构，
+  // hr-comptime-ledger 实施单 §3.4；douyin-workbench 的 hr 放行为 1214
+  // 实施单 §6.4：域级放行意味着抖音 Host 在连接器层可调用全部 workbench_hr_*，
+  // 但只有登记了 handler 的工具才可达——本单只登记 workbench_hr_employee_list
+  // 一个 handler，员工读详情与写操作在服务端另有 sysmgmt 角色保护）。
   assert.equal(isAllowedFor('hr-workbench', 'workbench_hr_comptime_summary_list'), true)
-  for (const caller of ['wx-workbench', 'xhs-workbench', 'douyin-workbench', 'media-upload'] as const) {
+  assert.equal(isAllowedFor('douyin-workbench', 'workbench_hr_employee_list'), true, '抖音 caller 可达员工目录（域级放行，非工具级）')
+  assert.equal(isAllowedFor('douyin-workbench', 'workbench_wx_account_list'), false, '抖音 caller 不得触达 wx；hr 之外的域仍不可达')
+  for (const caller of ['wx-workbench', 'xhs-workbench', 'media-upload'] as const) {
     assert.equal(isAllowedFor(caller, 'workbench_hr_comptime_summary_list'), false, `${caller} 不得触达 hr`)
   }
   // im 域仅 im-bots 可达：两个登记工具都过域门，其他 caller 一律拒绝。
@@ -247,7 +253,7 @@ test('tos authorize 只允许 media-upload', async () => {
   )
 })
 
-test('hr 域工具只允许 hr-workbench 调用方', async () => {
+test('hr 域工具允许 hr-workbench 与 douyin-workbench 调用方', async () => {
   const booted = await boot()
   const outcome = await booted.service.callTool('hr-workbench', 'hr', 'workbench_hr_comptime_summary_list', {})
   assert.deepEqual(outcome.structuredContent, { ok: true, tool: 'workbench_hr_comptime_summary_list' })
@@ -256,8 +262,13 @@ test('hr 域工具只允许 hr-workbench 调用方', async () => {
     'workbench_tool_denied',
     'hr-workbench 不可调 xhs',
   )
+  // 1214 实施单 §6.4：douyin-workbench 的 hr 放行是域级——域门对所有
+  // workbench_hr_* 一致放行，但只有登记了 Host handler 的工具才可达
+  // （本单只登记员工目录一个 handler）。
+  const douyinOutcome = await booted.service.callTool('douyin-workbench', 'hr', 'workbench_hr_comptime_ledger_list', {})
+  assert.deepEqual(douyinOutcome.structuredContent, { ok: true, tool: 'workbench_hr_comptime_ledger_list' })
   for (const [caller, domain] of [
-    ['wx-workbench', 'wx'], ['xhs-workbench', 'xhs'], ['douyin-workbench', 'douyin'], ['media-upload', 'tos'],
+    ['wx-workbench', 'wx'], ['xhs-workbench', 'xhs'], ['media-upload', 'tos'],
   ] as const) {
     await assertRejects(
       () => booted.service.callTool(caller, domain, 'workbench_hr_comptime_summary_list', {}),

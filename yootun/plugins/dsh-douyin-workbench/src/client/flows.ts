@@ -18,8 +18,8 @@ export interface DouyinFlowDeps {
   t: Translate
   /** 页面 toast。 */
   notify(text: string, tone?: 'success'): void
-  /** 账号列表刷新（登录终态与采集/批量终态后）。 */
-  refreshAccounts(): Promise<boolean>
+  /** 账号列表刷新（登录终态与采集/批量终态后；调用方不读返回值）。 */
+  refreshAccounts(): Promise<unknown>
   /** 单账号/批量启动成功：Host 已清启动中断摘要，页面横幅随之收起。 */
   onStarted(): void
   /** 中断摘要到达（2.5 横幅数据源）。 */

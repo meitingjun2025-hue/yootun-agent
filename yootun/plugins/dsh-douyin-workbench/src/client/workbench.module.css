@@ -911,10 +911,22 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 总览排行表账号名列单元格：行内块 + 不换行，最大宽度与省略才生效；超宽账号名悬浮显示完整名称。 */
 .accountNameCell {
+  display: inline-block;
   max-width: 200px;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 总览排行表编导列单元格：行内块 + 不换行，最大宽度与省略才生效；超宽名单悬浮显示完整名单。 */
+.directorCell {
+  display: inline-block;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tagRow {
@@ -3273,4 +3285,96 @@ a.matVideoTitle:hover {
   inset: 0;
   z-index: 39;
   background: var(--dsw-alias-mask-overlay, var(--dsw-alias-shadow-ambient));
+}
+
+/* 账号成员弹层（编导多选已选区、三列单选、目录状态与错误区） */
+
+.memberFieldHead {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.memberFieldLabel {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.memberSelectedRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.memberRemove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.memberRemove:hover:not(:disabled) {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.memberHint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.memberSingleGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.memberSingleField {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.memberSingleField .memberFieldLabel {
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.memberDirectoryNote {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.memberDirectoryEmpty {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px dashed var(--dsw-alias-border-selected);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-multi-select);
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.memberErrorBlock {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.memberErrorBlock .formError {
+  margin: 0;
 }

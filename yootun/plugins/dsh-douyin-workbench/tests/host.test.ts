@@ -51,7 +51,7 @@ test('ACTION_TOOL_MAP 对账：Host 侧远端绑定工具名全部通过 douyin-
   assert.ok(boundTools.size > 0, '存在远端绑定')
 })
 
-test('全量 57 个 action 精确实现；browser.status 投影不回传设备路径', async () => {
+test('全量 59 个 action 精确实现；browser.status 投影不回传设备路径', async () => {
   const { deps, cleanup } = await testDeps()
   try {
     const handlers = buildRouteHandlers(deps)
@@ -89,6 +89,8 @@ test('全量 57 个 action 精确实现；browser.status 投影不回传设备�
       'report.get',
       'report.regenerate',
       'account.owner.set',
+      'employee.list',
+      'account.member.set',
       'work.promotion.save',
       'breakdown.rewriteRules',
       'breakdown.archiveStart',
@@ -144,7 +146,7 @@ test('browser.status 无 Chrome 时给稳定安装提示且不抛错', async () 
   }
 })
 
-test('D8 基因库 5 个 action 全部实现，全量 57 项与 ACTION_SCHEMAS 键集对齐', async () => {
+test('D8 基因库 5 个 action 全部实现，全量 59 项与 ACTION_SCHEMAS 键集对齐', async () => {
   const { deps, cleanup } = await testDeps()
   try {
     const handlers = buildRouteHandlers(deps)
@@ -202,7 +204,7 @@ test('本地 action 零远端绑定；D1 未实现的远端 action 不产生任�
   }
 })
 
-test('Workbench caller：固定 caller、按工具前缀走 douyin/viral 分组', async () => {
+test('Workbench caller：固定 caller、按工具前缀走 douyin/viral/hr 分组', async () => {
   const fake = createFakeWorkbench({ outcomes: [{ structuredContent: { ok: true } }] })
   const caller = createWorkbenchCaller(fake.face)
   const outcome = await caller('workbench_douyin_publish_schedule_list', { accountId: 'a' })
@@ -213,13 +215,17 @@ test('Workbench caller：固定 caller、按工具前缀走 douyin/viral 分组'
   await createWorkbenchCaller(viral.face)('workbench_viral_knowledge_search', { query: 'x' })
   assert.equal(viral.calls[0]?.domain, 'viral')
   assert.equal(viral.calls[0]?.name, 'workbench_viral_knowledge_search')
+  const hr = createFakeWorkbench({ outcomes: [{ structuredContent: {} }] })
+  await createWorkbenchCaller(hr.face)('workbench_hr_employee_list', { department: '新媒体部' })
+  assert.equal(hr.calls[0]?.domain, 'hr', '员工目录走 hr 分组（1214 实施单 §6.4）')
+  assert.equal(hr.calls[0]?.name, 'workbench_hr_employee_list')
 })
 
-test('两分组之外的工具名拒绝（不伪造可用）', async () => {
+test('三分组之外的工具名拒绝（不伪造可用）', async () => {
   const fake = createFakeWorkbench()
   const caller = createWorkbenchCaller(fake.face)
-  await assert.rejects(() => caller('workbench_xhs_task_create', {}), /outside the douyin\/viral groups/)
-  await assert.rejects(() => caller('not-a-tool', {}), /outside the douyin\/viral groups/)
+  await assert.rejects(() => caller('workbench_xhs_task_create', {}), /outside the douyin\/viral\/hr groups/)
+  await assert.rejects(() => caller('not-a-tool', {}), /outside the douyin\/viral\/hr groups/)
   assert.equal(fake.calls.length, 0)
 })
 
