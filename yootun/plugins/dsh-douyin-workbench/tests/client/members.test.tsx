@@ -1,17 +1,26 @@
 /**
- * 账号成员 client 数据层测试（W4a；1214 实施单 §6.6）：members 投影读取器、
- * employee.list 选项读取器、members.ts 纯函数、与 Host 侧 readMembersPayload
- * 的同规则对拍、经 readAccounts / readOverview / readAnalysis 的真实投影、
- * 词典新增键与占位符契约。
+ * 账号成员 client 测试（W4a 数据层 + W4b 弹层；1214 实施单 §6.6 / §6.8 / §7.2）：
+ * members 投影读取器、employee.list 选项读取器、members.ts 纯函数、与 Host 侧
+ * readMembersPayload 的同规则对拍、经 readAccounts / readOverview / readAnalysis
+ * 的真实投影、词典新增键与占位符契约、成员弹层组件行为（编导多选与上限、三个
+ * 单选、目录状态、保存禁用矩阵、错误与冲突重载）、useWorkbenchModals 成员流
+ * （目录序号守卫、保存收尾、冲突重载）、作品页工具栏入口文案。
  * 运行：`npx vitest run`（tests/client/**，vitest 配置 include 覆盖）。
  * @module
  */
-// @vitest-environment node
-import { describe, expect, it } from 'vitest'
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, renderHook, act } from '@testing-library/react'
+import { createKitTranslate, en as kitEn, KitLocaleProvider } from '@yootun/dsh-client-ui-kit'
+import { MembersModal } from '../../src/client/MembersModal.tsx'
+import { WorkbenchPage } from '../../src/client/WorkbenchPage.tsx'
+import { WorksPanel } from '../../src/client/WorksPanel.tsx'
+import { useWorkbenchModals, type WorkbenchModalDeps } from '../../src/client/use-workbench-modals.ts'
+import { DEFAULT_WORK_SORT } from '../../src/client/format.ts'
 import {
   readAccounts, readAnalysis, readOverview,
   readEmployeeOptions, readMembers,
-  type AccountMembers, type CatalogEntry,
+  type AccountMembers, type AccountRow, type CatalogEntry, type EmployeeOption,
 } from '../../src/client/schema.ts'
 import {
   DIRECTOR_MAX, accountInMemberScope, draftOf, hasAnyMember,
@@ -19,7 +28,20 @@ import {
   type MemberDraft,
 } from '../../src/client/members.ts'
 import { readMembersPayload } from '../../src/members.ts'
-import { en, zh } from '../../src/client/locales.ts'
+import { en, zh, type DouyinLocaleKey } from '../../src/client/locales.ts'
+
+const apiMock = vi.hoisted(() => ({ hostAction: vi.fn() }))
+
+vi.mock('../../src/client/api.ts', () => apiMock)
+
+afterEach(cleanup)
+
+/** en 词典直取的翻译函数（与组件测试同构底盘）。 */
+const t = (key: DouyinLocaleKey, values?: Record<string, string | number>): string => {
+  const text = en[key] ?? key
+  if (values === undefined) return text
+  return text.replace(/\{(\w+)\}/gu, (_match, token: string) => String(values[token] ?? `{${token}}`))
+}
 
 /** 成员引用构造。 */
 const ref = (employeeId: string, displayName: string | null): { employeeId: string; displayName: string | null } => ({ employeeId, displayName })
@@ -27,6 +49,16 @@ const ref = (employeeId: string, displayName: string | null): { employeeId: stri
 /** 全键成员投影构造（缺省为空成员结构，version 3）。 */
 const membersOf = (overrides: Partial<AccountMembers> = {}): AccountMembers => ({
   version: 3, directors: [], operator: null, shooter: null, editor: null, ...overrides,
+})
+
+/** 员工目录选项构造。 */
+const employee = (employeeId: string, displayName: string): EmployeeOption =>
+  ({ employeeId, displayName, account: `${displayName}.a`, department: '新媒体部' })
+
+/** 带成员投影的账号行构造（其余字段取最小合法值）。 */
+const accountRowOf = (accountId: string, members: AccountMembers | null, nickname: string | null = null): AccountRow => ({
+  accountId, nickname, avatar: null, fanCount: 10, sessionStatus: 'ok', sessionCheckedAt: null,
+  lastCollectedAt: null, ownerName: null, members, deleteState: 'none', isPending: false,
 })
 
 /** 目录项构造（成员字段按需覆盖）。 */
@@ -360,6 +392,7 @@ describe('词典新增键（W4a）', () => {
     'member.role.shooter', 'member.role.editor', 'member.directorHint', 'member.directorAdd',
     'member.directorFull', 'member.remove', 'member.none', 'member.notInDirectory',
     'member.unknown', 'member.directoryLoading', 'member.directoryEmpty', 'member.saved',
+    'member.save', 'member.cancel', 'member.saving',
     'member.error.employeeNotFound', 'member.error.accountNotFound', 'member.error.conflict',
     'member.reload', 'member.reloadFailed', 'member.error.saveFailed', 'member.error.unreadable',
     'overview.filter.member', 'overview.member.all', 'overview.chip.member', 'overview.col.director',
@@ -381,5 +414,561 @@ describe('词典新增键（W4a）', () => {
     expect(tokens(zh['member.remove'])).toEqual(['name'])
     expect(tokens(en['overview.chip.member'])).toEqual(tokens(zh['overview.chip.member']))
     expect(tokens(zh['overview.chip.member'])).toEqual(['value'])
+  })
+})
+
+
+describe('账号成员弹层（W4b）', () => {
+  /** 弹层 props 底盘（onConfirm/onReload 默认成功；overrides 覆盖后仍为完整 props）。 */
+  const modalProps = (overrides: Partial<Parameters<typeof MembersModal>[0]> = {}): Parameters<typeof MembersModal>[0] => ({
+    t,
+    modal: { accountId: 'acc-1', accountName: '账号一', members: membersOf({ version: 2 }) },
+    employees: [employee('e1', '陈一'), employee('e2', '李四'), employee('e3', '王五')],
+    employeesState: 'ready',
+    onRetryEmployees: vi.fn(),
+    saving: false,
+    onConfirm: vi.fn(async () => null),
+    onReload: vi.fn(async () => true),
+    onClose: vi.fn(),
+    ...overrides,
+  })
+
+  const renderModal = (props: Parameters<typeof MembersModal>[0]) =>
+    render(<KitLocaleProvider value={createKitTranslate(kitEn)}><MembersModal {...props} /></KitLocaleProvider>)
+
+  const openDirectorMenu = (): void => {
+    fireEvent.click(screen.getByRole('button', { name: en['member.directorAdd'] }))
+  }
+
+  it('打开即渲染账号名称只读、编导区与三个单选；草稿未改动时保存禁用', () => {
+    renderModal(modalProps())
+    expect(screen.getByRole('dialog', { name: 'Account members' })).not.toBeNull()
+    const accountInput = screen.getByLabelText('Account name') as HTMLInputElement
+    expect(accountInput.value).toBe('账号一')
+    expect(accountInput.readOnly).toBe(true)
+    expect(screen.getByRole('button', { name: 'Operator' })).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Videographer' })).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Editor' })).not.toBeNull()
+    expect((screen.getByRole('button', { name: en['member.save'] }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('编导选两人：菜单选中不关闭、Tag 出现、载荷 draft.directors 顺序保留且未设置角色不出现', async () => {
+    const props = modalProps()
+    renderModal(props)
+    openDirectorMenu()
+    fireEvent.click(screen.getByRole('menuitem', { name: '陈一' }))
+    // 选中不关闭：菜单仍开着，可继续点选。
+    fireEvent.click(screen.getByRole('menuitem', { name: '李四' }))
+    // Tag 以内嵌移除按钮为标志（菜单开着时同名菜单项仍在列表里，不能按文本断言）。
+    expect(screen.getByRole('button', { name: 'Remove 陈一' })).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Remove 李四' })).not.toBeNull()
+    expect((screen.getByRole('button', { name: en['member.save'] }) as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: en['member.save'] }))
+    await waitFor(() => expect(props.onConfirm).toHaveBeenCalledTimes(1))
+    expect(props.onConfirm).toHaveBeenCalledWith({
+      draft: { directors: ['e1', 'e2'], operator: null, shooter: null, editor: null },
+      expectedVersion: 2,
+    })
+  })
+
+  it('选满 5 人：菜单首行出现上限说明、未选项置灰、添加按钮仍可点；移除一个后可再选', () => {
+    const five = ['e1', 'e2', 'e3', 'e4', 'e5'].map(id => ref(id, `名-${id}`))
+    renderModal(modalProps({
+      modal: { accountId: 'acc-1', accountName: '账号一', members: membersOf({ version: 4, directors: five }) },
+      employees: [...five.map(item => employee(item.employeeId, item.displayName ?? '')), employee('e6', '第六人')],
+    }))
+    expect(screen.getByRole('button', { name: 'Remove 名-e1' })).not.toBeNull()
+    openDirectorMenu()
+    expect(screen.getByText(en['member.directorFull'])).not.toBeNull()
+    expect((screen.getByRole('menuitem', { name: '第六人' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('menuitem', { name: '名-e1' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((screen.getByRole('button', { name: en['member.directorAdd'] }) as HTMLButtonElement).disabled).toBe(false)
+    // 已选项仍可取消（Tag 随之消失，菜单保持开着）。
+    fireEvent.click(screen.getByRole('menuitem', { name: '名-e1' }))
+    expect(screen.queryByRole('button', { name: 'Remove 名-e1' })).toBeNull()
+    // 未选项恢复可选。
+    fireEvent.click(screen.getByRole('menuitem', { name: '第六人' }))
+    expect(screen.getByRole('button', { name: 'Remove 第六人' })).not.toBeNull()
+  })
+
+  it('三个单选：选择替换、选「未设置」清空；当前值不在目录时关闭态显示花名并带提示，菜单里可再选到', () => {
+    const props = modalProps({
+      modal: { accountId: 'acc-1', accountName: '账号一', members: membersOf({ version: 2, operator: ref('e9', '陈九') }) },
+    })
+    renderModal(props)
+    const operatorButton = screen.getByRole('button', { name: 'Operator' })
+    expect(operatorButton.textContent).toContain('陈九')
+    expect(screen.getByText(en['member.notInDirectory'])).not.toBeNull()
+    fireEvent.click(operatorButton)
+    expect(screen.getByRole('menuitem', { name: en['member.none'] })).not.toBeNull()
+    fireEvent.click(screen.getByRole('menuitem', { name: '陈一' }))
+    const operatorAfter = screen.getByRole('button', { name: 'Operator' })
+    expect(operatorAfter.textContent).toContain('陈一')
+    expect(screen.queryByText(en['member.notInDirectory'])).toBeNull()
+    // 选「未设置」即清空。
+    fireEvent.click(operatorAfter)
+    fireEvent.click(screen.getByRole('menuitem', { name: en['member.none'] }))
+    expect(screen.getByRole('button', { name: 'Operator' }).textContent).toContain(en['member.none'])
+  })
+
+  it('目录状态三态：loading 文案、error 重试、空目录提示且移除已有编导后保存可用', () => {
+    const retry = vi.fn()
+    renderModal(modalProps({ employeesState: 'loading', onRetryEmployees: retry }))
+    expect(screen.getByText(en['member.directoryLoading'])).not.toBeNull()
+    cleanup()
+
+    renderModal(modalProps({ employeesState: 'error', onRetryEmployees: retry }))
+    expect(screen.getByText('Failed to load')).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(retry).toHaveBeenCalledTimes(1)
+    cleanup()
+
+    const props = modalProps({
+      employees: [],
+      modal: { accountId: 'acc-1', accountName: '账号一', members: membersOf({ version: 2, directors: [ref('e1', '陈一')] }) },
+    })
+    renderModal(props)
+    expect(screen.getByText(en['member.directoryEmpty'])).not.toBeNull()
+    expect((screen.getByRole('button', { name: en['member.save'] }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: `Remove 陈一` }))
+    expect((screen.getByRole('button', { name: en['member.save'] }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('已选但不在目录中的编导：Tag 保留可移除并带提示；花名 null 显示「未知成员」', () => {
+    renderModal(modalProps({
+      modal: { accountId: 'acc-1', accountName: '账号一', members: membersOf({ version: 2, directors: [ref('e1', '陈一'), ref('e9', null)] }) },
+      employees: [employee('e1', '陈一')],
+    }))
+    expect(screen.getByText('Unknown member')).not.toBeNull()
+    expect(screen.getByText(`「Unknown member」${en['member.notInDirectory']}`)).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Unknown member' }))
+    expect(screen.queryByText('Unknown member')).toBeNull()
+    expect(screen.queryByText(en['member.notInDirectory'])).toBeNull()
+  })
+
+  it('目录未就绪时不显示「不在目录」提示（避免把已选项误报为已调离）', () => {
+    renderModal(modalProps({
+      employees: [],
+      employeesState: 'loading',
+      modal: { accountId: 'acc-1', accountName: '账号一', members: membersOf({ version: 2, directors: [ref('e1', '陈一')] }) },
+    }))
+    expect(screen.queryByText(en['member.notInDirectory'])).toBeNull()
+    expect(screen.getByText('陈一')).not.toBeNull()
+  })
+
+  it('保存业务失败 EMPLOYEE_NOT_FOUND：弹层与草稿保留、显示对应文案并重载一次人员目录', async () => {
+    const retry = vi.fn()
+    const props = modalProps({ onRetryEmployees: retry, onConfirm: vi.fn(async () => ({ kind: 'error' as const, code: 'EMPLOYEE_NOT_FOUND' })) })
+    renderModal(props)
+    openDirectorMenu()
+    fireEvent.click(screen.getByRole('menuitem', { name: '陈一' }))
+    fireEvent.click(screen.getByRole('button', { name: en['member.save'] }))
+    await waitFor(() => expect(screen.getByText(en['member.error.employeeNotFound'])).not.toBeNull())
+    expect(retry).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('button', { name: 'Remove 陈一' })).not.toBeNull()
+    expect(screen.getByRole('dialog', { name: 'Account members' })).not.toBeNull()
+  })
+
+  it('保存失败按错误码分文案：重复与超限走 reason 键，其余走通用保存失败', async () => {
+    const props = modalProps({ onConfirm: vi.fn(async () => ({ kind: 'error' as const, code: 'MEMBER_DUPLICATE' })) })
+    renderModal(props)
+    openDirectorMenu()
+    fireEvent.click(screen.getByRole('menuitem', { name: '陈一' }))
+    fireEvent.click(screen.getByRole('button', { name: en['member.save'] }))
+    await waitFor(() => expect(screen.getByText(en['reason.MEMBER_DUPLICATE'])).not.toBeNull())
+    cleanup()
+
+    const fallback = modalProps({ onConfirm: vi.fn(async () => ({ kind: 'error' as const, code: 'IDEMPOTENCY_CONFLICT' })) })
+    renderModal(fallback)
+    openDirectorMenu()
+    fireEvent.click(screen.getByRole('menuitem', { name: '陈一' }))
+    fireEvent.click(screen.getByRole('button', { name: en['member.save'] }))
+    await waitFor(() => expect(screen.getByText(en['member.error.saveFailed'])).not.toBeNull())
+  })
+
+  it('冲突：显示冲突文案与「重新加载」、保存禁用；重载失败保持冲突态', async () => {
+    const props = modalProps({
+      onConfirm: vi.fn(async () => ({ kind: 'conflict' as const })),
+      onReload: vi.fn(async () => false),
+    })
+    renderModal(props)
+    openDirectorMenu()
+    fireEvent.click(screen.getByRole('menuitem', { name: '陈一' }))
+    fireEvent.click(screen.getByRole('button', { name: en['member.save'] }))
+    await waitFor(() => expect(screen.getByText(en['member.error.conflict'])).not.toBeNull())
+    expect((screen.getByRole('button', { name: en['member.save'] }) as HTMLButtonElement).disabled).toBe(true)
+    // 重载失败：reloadFailed 文案出现，冲突文案与草稿保留，保存仍禁用。
+    fireEvent.click(screen.getByRole('button', { name: en['member.reload'] }))
+    await waitFor(() => expect(screen.getByText(en['member.reloadFailed'])).not.toBeNull())
+    expect(screen.getByText(en['member.error.conflict'])).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Remove 陈一' })).not.toBeNull()
+    expect((screen.getByRole('button', { name: en['member.save'] }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('冲突重载成功：弹层的编导与版本按最新成员重置，冲突提示清空，保存回到禁用', async () => {
+    const props = modalProps({ onConfirm: vi.fn(async () => ({ kind: 'conflict' as const })) })
+    const view = renderModal(props)
+    openDirectorMenu()
+    fireEvent.click(screen.getByRole('menuitem', { name: '陈一' }))
+    fireEvent.click(screen.getByRole('button', { name: en['member.save'] }))
+    await waitFor(() => expect(screen.getByText(en['member.error.conflict'])).not.toBeNull())
+    // 页面更新 modal.members（引用变化）→ 草稿、版本重置，冲突提示清空。
+    const reloaded = membersOf({ version: 5, directors: [ref('e2', '李四')] })
+    view.rerender(<KitLocaleProvider value={createKitTranslate(kitEn)}><MembersModal {...props} modal={{ accountId: 'acc-1', accountName: '账号一', members: reloaded }} /></KitLocaleProvider>)
+    await waitFor(() => expect(screen.queryByText(en['member.error.conflict'])).toBeNull())
+    expect(screen.getByRole('button', { name: 'Remove 李四' })).not.toBeNull()
+    expect(screen.queryByRole('button', { name: 'Remove 陈一' })).toBeNull()
+    expect((screen.getByRole('button', { name: en['member.save'] }) as HTMLButtonElement).disabled).toBe(true)
+    // 重置后的版本来自最新成员：再改草稿（移除李四）保存时 expectedVersion = 5。
+    fireEvent.click(screen.getByRole('button', { name: 'Remove 李四' }))
+    expect((screen.getByRole('button', { name: en['member.save'] }) as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: en['member.save'] }))
+    await waitFor(() => expect(props.onConfirm).toHaveBeenLastCalledWith(expect.objectContaining({ expectedVersion: 5 })))
+  })
+
+  it('重载成功但成员仍不可读：显示 unreadable 文案并保持保存禁用（不出现「重新加载」）', async () => {
+    const props = modalProps({ onConfirm: vi.fn(async () => ({ kind: 'conflict' as const })) })
+    const view = renderModal(props)
+    openDirectorMenu()
+    fireEvent.click(screen.getByRole('menuitem', { name: '陈一' }))
+    fireEvent.click(screen.getByRole('button', { name: en['member.save'] }))
+    await waitFor(() => expect(screen.getByText(en['member.error.conflict'])).not.toBeNull())
+    view.rerender(<KitLocaleProvider value={createKitTranslate(kitEn)}><MembersModal {...props} modal={{ accountId: 'acc-1', accountName: '账号一', members: null }} /></KitLocaleProvider>)
+    await waitFor(() => expect(screen.getByText(en['member.error.unreadable'])).not.toBeNull())
+    expect(screen.queryByRole('button', { name: en['member.reload'] })).toBeNull()
+    expect((screen.getByRole('button', { name: en['member.save'] }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('保存中 Esc / 遮罩 / 取消按钮都不关闭弹层；保存按钮呈「保存中…」并禁用', async () => {
+    const props = modalProps({ saving: true })
+    renderModal(props)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(props.onClose).not.toHaveBeenCalled()
+    const dialog = screen.getByRole('dialog', { name: 'Account members' })
+    const mask = dialog.previousElementSibling
+    expect(mask).not.toBeNull()
+    if (mask !== null) fireEvent.click(mask)
+    expect(props.onClose).not.toHaveBeenCalled()
+    expect((screen.getByRole('button', { name: en['member.cancel'] }) as HTMLButtonElement).disabled).toBe(true)
+    const saving = screen.getByRole('button', { name: en['member.saving'] }) as HTMLButtonElement
+    expect(saving.disabled).toBe(true)
+    expect(saving.getAttribute('aria-busy')).toBe('true')
+  })
+})
+
+describe('useWorkbenchModals 成员流（W4b）', () => {
+  it('openMembers 拉目录恰一次并写入 ready；关闭再打开重新拉取', async () => {
+    apiMock.hostAction.mockReset()
+    apiMock.hostAction.mockResolvedValue({ status: 'ready', employees: [employee('e1', '陈一'), employee('e2', '李四')] })
+    const depsBox = { current: {
+      t, notify: vi.fn(), refreshAccounts: vi.fn(async () => []),
+      accounts: [accountRowOf('acc-1', membersOf({ version: 2 }), '账号一')],
+      selectedAccountId: null, invalidateOverview: vi.fn(),
+    } as WorkbenchModalDeps }
+    const { result, rerender } = renderHook(() => useWorkbenchModals(depsBox.current))
+    act(() => { result.current.openMembers('acc-1') })
+    expect(result.current.membersModal).toEqual({ accountId: 'acc-1', accountName: '账号一', members: depsBox.current.accounts[0]?.members ?? null })
+    await waitFor(() => expect(result.current.employeesState).toBe('ready'))
+    expect(result.current.employees.map(option => option.employeeId)).toEqual(['e1', 'e2'])
+    expect(apiMock.hostAction.mock.calls.filter(([action]) => action === 'employee.list')).toHaveLength(1)
+    act(() => { result.current.closeMembers() })
+    expect(result.current.membersModal).toBeNull()
+    rerender()
+    act(() => { result.current.openMembers('acc-1') })
+    await waitFor(() => expect(result.current.employeesState).toBe('ready'))
+    expect(apiMock.hostAction.mock.calls.filter(([action]) => action === 'employee.list')).toHaveLength(2)
+  })
+
+  it('弹层关闭与切换账号后迟到的目录响应被丢弃（序号守卫）', async () => {
+    apiMock.hostAction.mockReset()
+    let resolveFirst: (value: unknown) => void = () => undefined
+    apiMock.hostAction.mockImplementationOnce(() => new Promise(resolve => { resolveFirst = resolve }))
+    const depsBox = { current: {
+      t, notify: vi.fn(), refreshAccounts: vi.fn(async () => []),
+      accounts: [accountRowOf('acc-1', null), accountRowOf('acc-2', null)],
+      selectedAccountId: null, invalidateOverview: vi.fn(),
+    } as WorkbenchModalDeps }
+    const { result, rerender } = renderHook(() => useWorkbenchModals(depsBox.current))
+    act(() => { result.current.openMembers('acc-1') })
+    act(() => { result.current.closeMembers() })
+    resolveFirst({ status: 'ready', employees: [employee('e9', '迟到者')] })
+    await act(async () => { await Promise.resolve() })
+    expect(result.current.employees).toEqual([])
+    expect(result.current.employeesState).toBe('loading')
+    expect(result.current.membersModal).toBeNull()
+
+    // 关闭后再打开另一账号：前一个账号的迟到响应不覆盖后一个的目录。
+    let resolveSlow: (value: unknown) => void = () => undefined
+    apiMock.hostAction.mockImplementationOnce(() => new Promise(resolve => { resolveSlow = resolve }))
+    act(() => { result.current.openMembers('acc-1') })
+    apiMock.hostAction.mockImplementationOnce(async () => ({ status: 'ready', employees: [employee('e2', '李四')] }))
+    act(() => { result.current.openMembers('acc-2') })
+    await waitFor(() => expect(result.current.employeesState).toBe('ready'))
+    expect(result.current.employees.map(option => option.employeeId)).toEqual(['e2'])
+    resolveSlow({ status: 'ready', employees: [employee('e9', '迟到者')] })
+    await act(async () => { await Promise.resolve() })
+    expect(result.current.employees.map(option => option.employeeId)).toEqual(['e2'])
+    rerender()
+  })
+
+  it('保存成功：载荷含 accountId/expectedVersion/有序 directors/幂等键前缀，被清空角色不出现；随后关弹层、toast、账号列表刷新、总览重查恰一次', async () => {
+    apiMock.hostAction.mockReset()
+    apiMock.hostAction.mockResolvedValue({ status: 'ready', employees: [employee('e1', '陈一'), employee('e2', '李四'), employee('e3', '王五')] })
+    const refreshAccounts = vi.fn(async () => [])
+    const invalidateOverview = vi.fn()
+    const notify = vi.fn()
+    const depsBox = { current: {
+      t, notify, refreshAccounts,
+      accounts: [accountRowOf('acc-1', membersOf({ version: 2 }), '账号一')],
+      selectedAccountId: null, invalidateOverview,
+    } as WorkbenchModalDeps }
+    const { result } = renderHook(() => useWorkbenchModals(depsBox.current))
+    act(() => { result.current.openMembers('acc-1') })
+    await waitFor(() => expect(result.current.employeesState).toBe('ready'))
+    apiMock.hostAction.mockImplementationOnce(async () => ({ status: 'ready', data: {} }))
+    let failure: unknown = 'not-run'
+    await act(async () => {
+      failure = await result.current.saveMembers({
+        draft: { directors: ['e2', 'e1'], operator: null, shooter: null, editor: 'e3' },
+        expectedVersion: 2,
+      })
+    })
+    expect(failure).toBeNull()
+    const setCall = apiMock.hostAction.mock.calls.find(([action]) => action === 'account.member.set')
+    expect(setCall?.[1]).toEqual({
+      accountId: 'acc-1',
+      expectedVersion: 2,
+      directors: ['e2', 'e1'],
+      editor: 'e3',
+      idempotencyKey: expect.stringMatching(/^douyin:account_member_set:[0-9a-f]{32}$/u),
+    })
+    expect(result.current.membersModal).toBeNull()
+    expect(refreshAccounts).toHaveBeenCalledTimes(1)
+    expect(invalidateOverview).toHaveBeenCalledTimes(1)
+    expect(notify).toHaveBeenCalledWith(en['member.saved'], 'success')
+  })
+
+  it('从未设置过成员的账号保存载荷 expectedVersion 为 0', async () => {
+    apiMock.hostAction.mockReset()
+    apiMock.hostAction.mockResolvedValue({ status: 'ready', employees: [employee('e1', '陈一')] })
+    const depsBox = { current: {
+      t, notify: vi.fn(), refreshAccounts: vi.fn(async () => []),
+      accounts: [accountRowOf('acc-2', null)],
+      selectedAccountId: null, invalidateOverview: vi.fn(),
+    } as WorkbenchModalDeps }
+    const { result } = renderHook(() => useWorkbenchModals(depsBox.current))
+    act(() => { result.current.openMembers('acc-2') })
+    await waitFor(() => expect(result.current.employeesState).toBe('ready'))
+    apiMock.hostAction.mockImplementationOnce(async () => ({ status: 'ready', data: {} }))
+    await act(async () => {
+      await result.current.saveMembers({ draft: { directors: ['e1'], operator: null, shooter: null, editor: null }, expectedVersion: 0 })
+    })
+    const setCall = apiMock.hostAction.mock.calls.find(([action]) => action === 'account.member.set')
+    expect(setCall?.[1]).toMatchObject({ accountId: 'acc-2', expectedVersion: 0 })
+  })
+
+  it('保存失败归一：CONCURRENT_MODIFICATION → conflict（弹层保留），其余错误码原样透传', async () => {
+    apiMock.hostAction.mockReset()
+    apiMock.hostAction.mockResolvedValue({ status: 'ready', employees: [] })
+    const depsBox = { current: {
+      t, notify: vi.fn(), refreshAccounts: vi.fn(async () => []),
+      accounts: [accountRowOf('acc-1', null)],
+      selectedAccountId: null, invalidateOverview: vi.fn(),
+    } as WorkbenchModalDeps }
+    const { result } = renderHook(() => useWorkbenchModals(depsBox.current))
+    act(() => { result.current.openMembers('acc-1') })
+    await waitFor(() => expect(result.current.employeesState).toBe('ready'))
+    apiMock.hostAction.mockImplementationOnce(async () => { throw new Error('CONCURRENT_MODIFICATION') })
+    let conflict: unknown = null
+    await act(async () => {
+      conflict = await result.current.saveMembers({ draft: { directors: [], operator: null, shooter: null, editor: null }, expectedVersion: 1 })
+    })
+    expect(conflict).toEqual({ kind: 'conflict' })
+    expect(result.current.membersModal).not.toBeNull()
+    apiMock.hostAction.mockImplementationOnce(async () => { throw new Error('EMPLOYEE_NOT_FOUND') })
+    let coded: unknown = null
+    await act(async () => {
+      coded = await result.current.saveMembers({ draft: { directors: [], operator: null, shooter: null, editor: null }, expectedVersion: 1 })
+    })
+    expect(coded).toEqual({ kind: 'error', code: 'EMPLOYEE_NOT_FOUND' })
+  })
+
+  it('reloadMembers 以刷新返回的最新目录为准（deps 目录保持旧值、不经渲染更新）', async () => {
+    apiMock.hostAction.mockReset()
+    apiMock.hostAction.mockResolvedValue({ status: 'ready', employees: [] })
+    // deps 持有旧目录行且全程不更新；refreshAccounts 直接返回新行（新成员、新版本）。
+    const fresh = accountRowOf('acc-1', membersOf({ version: 5, directors: [ref('e2', '李四')] }), '账号一')
+    const refreshAccounts = vi.fn(async () => [fresh])
+    const notify = vi.fn()
+    const depsBox = { current: {
+      t, notify, refreshAccounts,
+      accounts: [accountRowOf('acc-1', membersOf({ version: 2 }), '账号一')],
+      selectedAccountId: null, invalidateOverview: vi.fn(),
+    } as WorkbenchModalDeps }
+    const { result } = renderHook(() => useWorkbenchModals(depsBox.current))
+    act(() => { result.current.openMembers('acc-1') })
+    await waitFor(() => expect(result.current.employeesState).toBe('ready'))
+    await act(async () => { expect(await result.current.reloadMembers()).toBe(true) })
+    expect(result.current.membersModal?.members).toEqual(fresh.members)
+    expect(result.current.membersModal?.members?.version).toBe(5)
+    expect(notify).not.toHaveBeenCalled()
+  })
+
+  it('reloadMembers：刷新失败（null）→ 返回 false 且弹层保持打开', async () => {
+    apiMock.hostAction.mockReset()
+    apiMock.hostAction.mockResolvedValue({ status: 'ready', employees: [] })
+    const refreshAccounts = vi.fn(async (): Promise<AccountRow[] | null> => null)
+    const notify = vi.fn()
+    const depsBox = { current: {
+      t, notify, refreshAccounts,
+      accounts: [accountRowOf('acc-1', membersOf({ version: 2 }), '账号一')],
+      selectedAccountId: null, invalidateOverview: vi.fn(),
+    } as WorkbenchModalDeps }
+    const { result } = renderHook(() => useWorkbenchModals(depsBox.current))
+    act(() => { result.current.openMembers('acc-1') })
+    await waitFor(() => expect(result.current.employeesState).toBe('ready'))
+    await act(async () => { expect(await result.current.reloadMembers()).toBe(false) })
+    expect(result.current.membersModal).not.toBeNull()
+  })
+
+  it('reloadMembers：刷新返回的目录没有该账号 → 提示、关闭弹层、返回 false', async () => {
+    apiMock.hostAction.mockReset()
+    apiMock.hostAction.mockResolvedValue({ status: 'ready', employees: [] })
+    const refreshAccounts = vi.fn(async () => [])
+    const notify = vi.fn()
+    const depsBox = { current: {
+      t, notify, refreshAccounts,
+      accounts: [accountRowOf('acc-1', membersOf({ version: 2 }), '账号一')],
+      selectedAccountId: null, invalidateOverview: vi.fn(),
+    } as WorkbenchModalDeps }
+    const { result } = renderHook(() => useWorkbenchModals(depsBox.current))
+    act(() => { result.current.openMembers('acc-1') })
+    await waitFor(() => expect(result.current.employeesState).toBe('ready'))
+    await act(async () => { expect(await result.current.reloadMembers()).toBe(false) })
+    expect(notify).toHaveBeenCalledWith(en['member.error.accountNotFound'])
+    expect(result.current.membersModal).toBeNull()
+  })
+
+  it('closeMembers 在保存中不关闭；保存完成后可正常关闭', async () => {
+    apiMock.hostAction.mockReset()
+    apiMock.hostAction.mockResolvedValue({ status: 'ready', employees: [] })
+    const depsBox = { current: {
+      t, notify: vi.fn(), refreshAccounts: vi.fn(async () => []),
+      accounts: [accountRowOf('acc-1', null)],
+      selectedAccountId: null, invalidateOverview: vi.fn(),
+    } as WorkbenchModalDeps }
+    const { result } = renderHook(() => useWorkbenchModals(depsBox.current))
+    act(() => { result.current.openMembers('acc-1') })
+    await waitFor(() => expect(result.current.employeesState).toBe('ready'))
+    let resolveSave: (value: unknown) => void = () => undefined
+    apiMock.hostAction.mockImplementationOnce(() => new Promise(resolve => { resolveSave = resolve }))
+    let savePromise: Promise<unknown> = Promise.resolve(null)
+    await act(async () => {
+      savePromise = result.current.saveMembers({ draft: { directors: [], operator: null, shooter: null, editor: null }, expectedVersion: 0 })
+    })
+    act(() => { result.current.closeMembers() })
+    expect(result.current.membersModal).not.toBeNull()
+    resolveSave({ status: 'ready', data: {} })
+    await act(async () => { await savePromise })
+    expect(result.current.membersModal).toBeNull()
+    act(() => { result.current.closeMembers() })
+  })
+})
+
+describe('作品页工具栏成员入口（W4b）', () => {
+  const panelProps = (account: AccountRow | null): Parameters<typeof WorksPanel>[0] => ({
+    t,
+    localeTag: 'en',
+    accountId: account?.accountId ?? '',
+    account,
+    works: [],
+    worksState: 'ready',
+    worksSort: DEFAULT_WORK_SORT,
+    worksPage: 1,
+    worksTotal: 0,
+    worksSummary: null,
+    worksBusy: false,
+    onSortChange: () => undefined,
+    onPageChange: () => undefined,
+    onRetryWorks: () => undefined,
+    collectBusy: false,
+    collectRecord: null,
+    collectStartReason: null,
+    onStartCollect: () => undefined,
+    batchRunning: false,
+    browserBlocked: false,
+    refreshing: false,
+    refreshFailedParts: [],
+    onRefresh: () => undefined,
+    exporting: false,
+    onExport: () => undefined,
+    onOpenMembers: vi.fn(),
+    onOpenWork: () => undefined,
+  })
+
+  const renderPanel = (account: AccountRow | null): Parameters<typeof WorksPanel>[0] => {
+    const props = panelProps(account)
+    render(<KitLocaleProvider value={createKitTranslate(kitEn)}><WorksPanel {...props} /></KitLocaleProvider>)
+    return props
+  }
+
+  it('已设置成员显示「编辑成员」；未设置显示「未设置 · 设置成员」', () => {
+    renderPanel(accountRowOf('acc-1', membersOf({ operator: ref('e1', '陈一') })))
+    expect(screen.getByRole('button', { name: en['works.membersEdit'] })).not.toBeNull()
+    cleanup()
+    renderPanel(accountRowOf('acc-2', null))
+    expect(screen.getByRole('button', { name: `${en['works.membersUnset']} · ${en['works.membersAdd']}` })).not.toBeNull()
+  })
+
+  it('未选中账号时入口禁用；选中后点击触发 onOpenMembers', () => {
+    renderPanel(null)
+    const disabledEntry = screen.getByRole('button', { name: `${en['works.membersUnset']} · ${en['works.membersAdd']}` })
+    expect((disabledEntry as HTMLButtonElement).disabled).toBe(true)
+    cleanup()
+    const props = renderPanel(accountRowOf('acc-1', null, '账号一'))
+    const entry = screen.getByRole('button', { name: `${en['works.membersUnset']} · ${en['works.membersAdd']}` })
+    expect((entry as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(entry)
+    expect(props.onOpenMembers).toHaveBeenCalledTimes(1)
+  })
+})
+
+
+describe('账号成员保存整页收尾（W4b）', () => {
+  it('保存成功后弹层关闭、出现「账号成员已保存」toast，accounts.list 被重新拉取恰一次', async () => {
+    apiMock.hostAction.mockReset()
+    apiMock.hostAction.mockImplementation(async (action: string) => {
+      if (action === 'browser.status') return { status: 'ready', chromeAvailable: true, driverAvailable: true, platform: 'linux', hint: null }
+      if (action === 'accounts.list') return { status: 'ready', accounts: [accountRowOf('acc-1', null, '账号一')], remoteError: null }
+      if (action === 'works.list') {
+        return { status: 'ready', accountId: 'acc-1', works: [], total: 0, limit: 10, offset: 0, summary: { work_count: 0, play_count: null, fans_gain_count: null, completion_rate_pct: null, gap_count: 0 } }
+      }
+      if (action === 'collect.running') return { status: 'ready', collect: null, batchRunning: false }
+      if (action === 'collect.status') return { status: 'ready', collect: null }
+      if (action === 'collectAll.status') return { status: 'ready', batch: null }
+      if (action === 'employee.list') return { status: 'ready', employees: [employee('e1', '陈一')] }
+      if (action === 'account.member.set') return { status: 'ready', data: {} }
+      throw new Error(`unexpected action ${action}`)
+    })
+    const localeSnapshot = { active: 'en' }
+    render(<WorkbenchPage t={t} locale={{ subscribe: () => () => undefined, getSnapshot: () => localeSnapshot }} />)
+    const entry = await screen.findByRole('button', { name: `${en['works.membersUnset']} · ${en['works.membersAdd']}` })
+    fireEvent.click(entry)
+    await screen.findByRole('dialog', { name: 'Account members' })
+    // 等目录就绪后选一名编导（草稿改动解锁保存）。
+    await waitFor(() => expect((screen.getByRole('button', { name: en['member.directorAdd'] }) as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByRole('button', { name: en['member.directorAdd'] }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '陈一' }))
+    const setPayload = apiMock.hostAction.mock.calls.filter(([action]) => action === 'account.member.set')
+    expect(setPayload).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: en['member.save'] }))
+    // 收尾：关弹层 → toast → 账号列表刷新（accounts.list 第 2 次）。
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Account members' })).toBeNull())
+    expect(await screen.findByText(en['member.saved'])).not.toBeNull()
+    expect(apiMock.hostAction.mock.calls.filter(([action]) => action === 'accounts.list')).toHaveLength(2)
+    expect(apiMock.hostAction.mock.calls.filter(([action]) => action === 'employee.list')).toHaveLength(1)
+    const setCalls = apiMock.hostAction.mock.calls.filter(([action]) => action === 'account.member.set')
+    expect(setCalls).toHaveLength(1)
+    expect(setCalls[0]?.[1]).toMatchObject({ accountId: 'acc-1', expectedVersion: 0, directors: ['e1'] })
   })
 })

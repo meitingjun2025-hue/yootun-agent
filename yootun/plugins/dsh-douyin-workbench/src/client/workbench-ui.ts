@@ -69,6 +69,8 @@ export interface WorkbenchUiState {
   refreshing: boolean
   refreshFailedParts: string[]
   overviewFilters: OverviewFilters
+  /** 账号成员保存成功后加 1，供账号总览据此重查（总览的消费者在后续工单接入，本单只加字段与 action）。 */
+  overviewRefreshSeq: number
   analysisAccountId: string | null
   /** 素材看板「去拆解」跨 Tab 预填：切爆款拆解 Tab 并带入链接（不自动开始）。 */
   breakdownPrefill: string | null
@@ -95,6 +97,7 @@ export type WorkbenchUiAction =
   | { type: 'worksPage'; page: number }
   | { type: 'filters'; filters: OverviewFilters }
   | { type: 'filtersCalibrate'; update: (previous: OverviewFilters) => OverviewFilters }
+  | { type: 'overviewInvalidate' }
   | { type: 'analysis'; accountId: string | null }
   | { type: 'breakdownPrefill'; url: string | null }
   | { type: 'interrupted'; view: InterruptedView | null }
@@ -119,6 +122,7 @@ export function initialWorkbenchUi(): WorkbenchUiState {
     refreshing: false,
     refreshFailedParts: [],
     overviewFilters: DEFAULT_OVERVIEW_FILTERS,
+    overviewRefreshSeq: 0,
     analysisAccountId: null,
     breakdownPrefill: null,
     visitedTabs: ['works'],
@@ -173,6 +177,8 @@ export function workbenchReducer(state: WorkbenchUiState, action: WorkbenchUiAct
       return { ...state, overviewFilters: action.filters }
     case 'filtersCalibrate':
       return { ...state, overviewFilters: action.update(state.overviewFilters) }
+    case 'overviewInvalidate':
+      return { ...state, overviewRefreshSeq: state.overviewRefreshSeq + 1 }
     case 'analysis':
       return { ...state, analysisAccountId: action.accountId }
     case 'breakdownPrefill':

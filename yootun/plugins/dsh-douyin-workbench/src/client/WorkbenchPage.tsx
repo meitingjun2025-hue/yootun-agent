@@ -7,7 +7,7 @@
  * 不泄漏，open 状态保留待切回恢复）。布局与组合层：五条数据流（登录、单
  * 账号采集、批量采集、作品查询、挂载恢复）在 flows.ts 的四 machine 里，
  * 由 use-workbench-page.tsx 订阅并接线；弹层与导出在 use-workbench-modals.ts
- * （统一详情、负责人、投流、Excel）。AI 报表 Tab 由共享包
+ * （统一详情、账号成员、投流、Excel）。AI 报表 Tab 由共享包
  * `@yootun/dsh-client-report` 的 ReportPage 承载（请求与错误文案经本插件
  * 注入）。语言标签取 locale 座位的官方快照 active id（不再词典比对）；素材
  * 看板「去拆解」经 breakdownPrefill 跨页
@@ -26,7 +26,7 @@ import { AnalysisPage } from './AnalysisPage.tsx'
 import { BreakdownPage } from './BreakdownPage.tsx'
 import { GenePage } from './GenePage.tsx'
 import { MaterialPage } from './MaterialPage.tsx'
-import { OwnerModal } from './OwnerModal.tsx'
+import { MembersModal } from './MembersModal.tsx'
 import { OverviewPage } from './OverviewPage.tsx'
 import { PromotionModal } from './PromotionModal.tsx'
 import { SchedulePage } from './SchedulePage.tsx'
@@ -89,7 +89,8 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
     refreshAll, refreshAccounts, notify,
     setToast, setOverviewFilters, setSelectedAccountId, setAnalysisAccountId, setBreakdownPrefill, setBannerDismissed,
     detailTarget, detail, detailState, trendRows, openDetail, closeDetail, openHotWork,
-    ownerModal, setOwnerModal, ownerSaving, saveOwner, openPromotion, promotionModal, setPromotionModal, promotionSaving, savePromotion,
+    membersModal, employees, employeesState, openMembers, retryEmployees, closeMembers, membersSaving, saveMembers, reloadMembers,
+    openPromotion, promotionModal, setPromotionModal, promotionSaving, savePromotion,
     exporting, exportWorks,
   } = useDouyinWorkbenchPage(props)
   return (
@@ -206,13 +207,9 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
                     onRefresh={() => { refreshAll(activeAccountId) }}
                     exporting={exporting}
                     onExport={exportWorks}
-                    onOpenOwner={() => {
+                    onOpenMembers={() => {
                       if (selectedAccount === null) return
-                      setOwnerModal({
-                        accountId: selectedAccount.accountId,
-                        accountName: selectedAccount.nickname ?? selectedAccount.accountId,
-                        ownerName: selectedAccount.ownerName ?? '',
-                      })
+                      openMembers(selectedAccount.accountId)
                     }}
                     onOpenWork={openDetail}
                   />
@@ -297,8 +294,19 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
           onClose={closeDetail}
           onOpenPromotion={openPromotion}
         />
-        {ownerModal !== null && (
-          <OwnerModal t={t} modal={ownerModal} saving={ownerSaving} onConfirm={saveOwner} onClose={() => { setOwnerModal(null) }} />
+        {membersModal !== null && (
+          <MembersModal
+            key={membersModal.accountId}
+            t={t}
+            modal={membersModal}
+            employees={employees}
+            employeesState={employeesState}
+            onRetryEmployees={retryEmployees}
+            saving={membersSaving}
+            onConfirm={saveMembers}
+            onReload={reloadMembers}
+            onClose={closeMembers}
+          />
         )}
         {promotionModal !== null && (
           <PromotionModal

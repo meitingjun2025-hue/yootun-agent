@@ -1,6 +1,6 @@
 /**
  * 作品面板（账号作品页右侧，对齐旧工作台布局）：工具栏（采集本账号全部
- * primary / 负责人入口（未设置·新增 / 已设置·编辑）/ 刷新 / 导出 Excel
+ * primary / 成员入口（未设置·设置成员 / 编辑成员）/ 刷新 / 导出 Excel
  * ghost+icon / 上次采集）→ runBanner 三色 → 采集进度三态（role=status
  * aria-busy）→ KPI 行四卡（作品总数/播放合计/吸粉合计/完播率，值与状态全部
  * 来自 works.list 的 summary；卡片不重复列表的失败提示）→ 固定高度的
@@ -21,6 +21,7 @@ import {
   nextWorkSort, reasonText, safeHttpUrl, safeWorkUrl, type Translate,
   type WorkSortKey, type WorkSortState,
 } from './format.ts'
+import { hasAnyMember } from './members.ts'
 import css from './workbench.module.css'
 import type { AccountRow, CollectView } from './WorkbenchPage.tsx'
 import type { WorkRow, WorksSummary } from './schema.ts'
@@ -68,7 +69,7 @@ export interface WorksPanelProps {
   onRefresh: () => void
   exporting: boolean
   onExport: () => void
-  onOpenOwner: () => void
+  onOpenMembers: () => void
   onOpenWork: (accountId: string, row: WorkRow) => void
 }
 
@@ -143,10 +144,10 @@ export function WorksPanel(props: WorksPanelProps): ReactNode {
           >
             {running && collectHere ? t('works.collecting') : t('works.collect')}
           </Button>
-          <Button variant='ghost' size='sm' disabled={props.accountId === ''} onClick={props.onOpenOwner}>
-            {props.account?.ownerName != null && props.account.ownerName !== ''
-              ? `${props.account.ownerName} · ${t('works.ownerEdit')}`
-              : `${t('works.ownerNotSet')} · ${t('works.ownerAdd')}`}
+          <Button variant='ghost' size='sm' disabled={props.accountId === ''} onClick={props.onOpenMembers}>
+            {props.account !== null && hasAnyMember(props.account.members)
+              ? t('works.membersEdit')
+              : `${t('works.membersUnset')} · ${t('works.membersAdd')}`}
           </Button>
           <Button
             variant='ghost'

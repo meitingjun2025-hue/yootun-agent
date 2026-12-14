@@ -1,9 +1,9 @@
 /**
  * 抖音工作台页面的组合 hook：UI 态 reducer（[workbench-ui.ts]）、四 machine
  * （[flows.ts]）的创建与订阅、挂载恢复/作品切号/批量轮询副作用、弹层与导出
- * （[use-workbench-modals.ts]）与布局派生值（tabs、headerStatus、rangeLabel）。
- * WorkbenchPage 只做 JSX 组合；数据流竞态守卫在 machine 里，本 hook 只做
- * 转发与镜像。
+ * （[use-workbench-modals.ts]，成员保存后经 overviewInvalidate 让总览重查）
+ * 与布局派生值（tabs、headerStatus、rangeLabel）。WorkbenchPage 只做 JSX 组
+ * 合；数据流竞态守卫在 machine 里，本 hook 只做转发与镜像。
  * @module
  */
 import { useCallback, useEffect, useMemo, useReducer, useRef, useSyncExternalStore, type ReactNode } from 'react'
@@ -13,7 +13,7 @@ import { en as kitEn, zh as kitZh } from '@yootun/dsh-client-ui-kit'
 import { hostAction } from './api.ts'
 import css from './workbench.module.css'
 import { localeTagOf, reasonText, type Translate, type WorkSortState } from './format.ts'
-import { readAccounts, readBrowserState } from './schema.ts'
+import { readAccounts, readBrowserState, type AccountRow } from './schema.ts'
 import { createDouyinFlows, type DouyinFlows } from './flows.ts'
 import type { OverviewFilters } from './OverviewPage.tsx'
 import { useWorkbenchModals } from './use-workbench-modals.ts'
@@ -50,15 +50,15 @@ export function useDouyinWorkbenchPage(props: WorkbenchPageProps) {
   const notify = useCallback((text: string, tone: 'success' | undefined = undefined): void => {
     dispatch({ type: 'notify', text, tone })
   }, [])
-  /** @returns 账号列表是否刷新成功（stale 竞态让位不计失败）。 */
-  const refreshAccounts = useCallback(async (): Promise<boolean> => {
+  /** @returns 刷新得到的账号目录行；请求失败返回 null（同步 await 结果的消费者不依赖渲染时机）。 */
+  const refreshAccounts = useCallback(async (): Promise<AccountRow[] | null> => {
     try {
       const rows = readAccounts(await hostAction('accounts.list'))
       dispatch({ type: 'accountsLoaded', rows })
-      return true
+      return rows
     } catch {
       dispatch({ type: 'accountsFailed' })
-      return false
+      return null
     }
   }, [])
   const flows: DouyinFlows = useMemo(() => createDouyinFlows({
@@ -78,7 +78,7 @@ export function useDouyinWorkbenchPage(props: WorkbenchPageProps) {
     refreshAccounts,
     accounts: ui.accounts,
     selectedAccountId: ui.selectedAccountId,
-    applyOverviewFilters: update => { dispatch({ type: 'filtersCalibrate', update }) },
+    invalidateOverview: () => { dispatch({ type: 'overviewInvalidate' }) },
   })
 
   // ---- 批量采集轮询（machine 无内置定时器，页面持 setInterval 表；每拍经 flows.pollBatch 读取一次并喂回 batch machine，终态由 tick 收敛停表；非单飞） ----

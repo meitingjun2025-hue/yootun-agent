@@ -40,10 +40,10 @@ W4 原为一个工单，2026-12-14 按主控排程拆为 W4a、W4b、W4c 三个�
 |---|---|---|---|
 | W0 | 已验收 | 2026-12-14 | tools `feat/douyin-account-members`，2026-12-14 |
 | W1 | 已验收 | 2026-12-14 | tools `feat/douyin-account-members`，2026-12-14 |
-| W2 | 待开始 | — | — |
+| W2 | 已验收 | 2026-12-14 | tools `feat/douyin-account-members`，2026-12-14 |
 | W3 | 已验收 | 2026-12-14 | yootun-agent `feat/douyin-account-members`，2026-12-14 |
 | W4a | 已验收 | 2026-12-14 | yootun-agent `feat/douyin-account-members`，2026-12-14 |
-| W4b | 待开始 | — | — |
+| W4b | 已验收 | 2026-12-14 | yootun-agent `feat/douyin-account-members`，2026-12-14 |
 | W4c | 待开始 | — | — |
 | W5 | 已验收 | 2026-12-14 | yootun-agent `feat/douyin-account-members`，2026-12-14 |
 | W6 | 待开始 | — | — |
@@ -55,7 +55,7 @@ W4 原为一个工单，2026-12-14 按主控排程拆为 W4a、W4b、W4c 三个�
 3. 成员一律存 `employeeId`；任何位置不把花名当作成员标识存储。花名只出现在读投影（展示）与选择器选项中。
 4. 账号主理人（原 `owner`）零改动：`owner_name` / `owner_updated_by` / `owner_updated_at` 三列、索引 `ix_douyin_account_owner`、工具 `workbench_douyin_account_owner_set`、`account_payload.owner_name`、总览的 `ownerName` 入参与出参全部原样保留。
 5. 发布排期表零改动：`schedule.*` 四个 action、`shootingOwner` / `editingOwner` 两个行级文本控件、排期 4 个工具及其出参不动。
-6. Agent 面零改动：`dsh-managed-mcp` 的三张策略表与 `FORBIDDEN_SERVER_NAMES` 不动；本单不新增任何 `yootun_*` 工具，新工具不进普通会话。
+6. Agent 面零改动：`dsh-managed-mcp` 的三张策略表与 `FORBIDDEN_SERVER_NAMES` 不动；本单不新增任何 `yootun_*` 工具，新工具不进普通会话。既有工具的可选参数向后兼容扩展按 parity 契约同源镜像到源域与 Agent 面，并在 tools 的 dev 基线可选参数扩展名单登记（2026-12-14 需求方确认，§9 第 14 条）。
 7. 浏览器侧不持有凭证、不直连 MCP 网关；员工目录与成员写入都经本插件 Host 的同源路由。
 8. 文案 locale-owned：`zh` 为键集事实源，`en` 全量同步；组件内不写死中文。
 9. 不新增 `as unknown`、`any`、`@ts-ignore`、`@ts-nocheck`；`node yootun/scripts/typecheck-tests.mjs` 对改动包通过。
@@ -225,24 +225,11 @@ def workbench_douyin_account_member_set(
 ) -> dict[str, object]:
 ```
 
-输入 JSON Schema（入参模型继承既有 `CamelModel`，`additionalProperties=false`；未声明的键一律拒绝）：
+入参约束（`tools/list` 的 inputSchema 由工具签名生成；入参模型继承既有 `CamelModel`）：
 
-```json
-{
-  "type": "object",
-  "additionalProperties": false,
-  "required": ["accountId", "expectedVersion", "directors", "idempotencyKey"],
-  "properties": {
-    "accountId": { "type": "string", "minLength": 1, "maxLength": 80 },
-    "expectedVersion": { "type": "integer", "minimum": 0, "maximum": 2147483647 },
-    "directors": { "type": "array", "maxItems": 5, "items": { "type": "string", "minLength": 1, "maxLength": 64 } },
-    "operator": { "type": ["string", "null"], "minLength": 1, "maxLength": 64 },
-    "shooter": { "type": ["string", "null"], "minLength": 1, "maxLength": 64 },
-    "editor": { "type": ["string", "null"], "minLength": 1, "maxLength": 64 },
-    "idempotencyKey": { "type": "string", "minLength": 1, "maxLength": 128 }
-  }
-}
-```
+- 必填：`accountId`（1–80 字符）、`expectedVersion`（0 到 2147483647 的整数）、`directors`（字符串数组，最多 5 项，每项 1–64 字符）、`idempotencyKey`（1–128 字符）。
+- 可选：`operator` / `shooter` / `editor`（各为 1–64 字符串或 `null`，缺省 `null`，表示清空）。
+- 未声明的键一律拒绝：MCP 协议层按工具签名拒绝未知参数（`Unknown arguments for tool`），入参模型 `extra='forbid'` 二次兜底。schema 文本不输出 `additionalProperties`，可选参数呈 `anyOf`（字符串或 `null`）形态；本地实例 `tools/list` 已核对（§7.3）。
 
 语义：
 
@@ -307,8 +294,8 @@ def workbench_douyin_account_member_set(
 
 | 工具 | 位置 | 改动 |
 |---|---|---|
-| `workbench_douyin_account_list` | `services/douyin_operation/serializers.py` 的 `account_payload` | 增 `"members"`；花名映射由调用方批量查询后以关键字参数传入，`account_payload` 的全部调用点同步改 |
-| `workbench_douyin_account_overview` | `services/douyin_operation/overview.py` 的账号行投影与目录项查询 | 账号行增 `members`；目录的 `SELECT` 与 `GROUP BY` 增四个角色列与版本列，目录项增 `members` |
+| `workbench_douyin_account_list` | `services/douyin_operation/serializers.py` 的 `account_payload` | 增 `"members"`；花名映射由调用方批量查询后以关键字参数传入。`account_payload` 另有三处单账号调用（账号保存、会话状态上报的两个返回分支），这些响应同样带 `members` |
+| `workbench_douyin_account_overview` | `services/douyin_operation/overview.py` 的账号行投影与目录项查询 | 账号行增 `members`；目录的聚合查询与 `GROUP BY` 不改，拿到账号 ID 集合后批量投影，目录项增 `members`（§6.2） |
 | `workbench_douyin_account_analysis` | 复用总览账号行投影 | 自动获得；若该工具对行做了白名单式复制（建单时 `overview.py` 内有一处按 `row.get("ownerName")` 取值），同位置增 `members` |
 
 实施时以 `grep -n "owner_name" src/tools_dofe/services/douyin_operation` 的全部命中为清单，逐处判断是否输出账号行；`reports.py` 的 `build_report_data`（AI 报表）本期不增键。
@@ -337,7 +324,7 @@ memberEmployeeId: Annotated[str | None, Field(min_length=1, max_length=64)] = No
 - 命中条件四选一：`director_employee_ids` 包含该 ID，或 `operator_employee_id` / `shooter_employee_id` / `editor_employee_id` 等于该 ID（SQLAlchemy 对 JSONB 列用 `.contains([id])`，生成 `@>`）。
 - 目录项 `accountOptions[]` 与账号排行用同一口径过滤。
 - 不校验员工是否存在；员工不存在或无人挂此 ID 时返回空集。
-- `workbench_douyin_hot_work_list` 与 `workbench_douyin_overview_export` 不收该参数（与它们不收 `ownerName` 的现状一致）。
+- `workbench_douyin_hot_work_list` 与 `workbench_douyin_overview_export` 不收该参数（与它们不收 `ownerName` 的现状一致）。该入参按 parity 契约三面镜像：源域 `douyin_account_overview` 与 Agent 面 `yootun_douyin_account_overview_get` 同步增同款可选入参（做法与 `ownerName` 相同），并在 `tests/yootun/test_dev_baseline_parity.py` 的可选参数扩展名单登记。
 
 ### 2.7 错误码
 
@@ -351,7 +338,7 @@ memberEmployeeId: Annotated[str | None, Field(min_length=1, max_length=64)] = No
 | `INVALID_IDEMPOTENCY_KEY` `IDEMPOTENCY_KEY_REQUIRED` `IDEMPOTENCY_CONFLICT` `IDEMPOTENCY_IN_PROGRESS` `IDEMPOTENCY_OUTCOME_UNKNOWN` | 复用 | 幂等层 | 沿用通用保存失败文案 |
 | `VALIDATION_ERROR` | 复用 | 其他入参非法 | 通用保存失败文案 |
 
-新增的两个码需要登记进 tools 的错误码总表（契约文档 §6.4）与 yootun-agent 抖音插件的三张白名单（§6.5）。
+新增的两个码登记进 tools 契约文档的「账号成员」小节（`docs/1116/yootun-mcp.md` §4.2.1，该文档没有独立的错误码总表）与 yootun-agent 抖音插件的三张白名单（§6.5）。
 
 ### 2.8 幂等与写策略
 
@@ -399,10 +386,14 @@ memberEmployeeId: Annotated[str | None, Field(min_length=1, max_length=64)] = No
 | 位置 | 改动 | 必改 | 依据 |
 |---|---|---|---|
 | `tests/yootun/test_contract.py`、`tests/yootun/test_schema_parity.py` | W0：把过时计数断言修到与 `registry.py` 一致（已完成，2026-12-14）；W1：新增写工具后按 §6.3 的表同步 | 是 | F12；不修基线则本单的测试无法验证 |
+| `tests/yootun/` 另 5 个含工具计数的测试文件 | W1：把过时计数同步到实际值（建单时已红） | 是 | 全目录全绿是 W1 的完成定义 |
+| `tests/douyin_operation/test_report_member_snapshot.py`（新） | 报表账号行 `members` 快照 | 是 | §7.1 |
 | `alembic/versions/20261214_0103_douyin_account_members.py`（新） | §2.2 迁移 | 是 | 纯增量列 |
 | `src/tools_dofe/models/entities.py` | `DouyinAccountRecord` 增 7 个属性与 `CheckConstraint` | 是 | 与迁移一致 |
 | `src/tools_dofe/services/douyin_operation/constants.py` | 增 `MEMBER_DIRECTOR_MAX = 5`、`MEMBER_SET_KEY_PREFIX` | 是 | 上限与键模板单一来源 |
-| `src/tools_dofe/services/douyin_operation/schemas.py` | 增 `DouyinAccountMemberSetInput`；`DouyinAccountOverviewInput` 增 `member_employee_id` | 是 | §2.3、§2.6 |
+| `src/tools_dofe/services/douyin_operation/schemas.py` | 增 `DouyinAccountMemberSetInput` | 是 | §2.3 |
+| `src/tools_dofe/mcp/domains/douyin_operation/schemas.py`、`server.py` | `DouyinAccountOverviewInput` 增 `member_employee_id`；源域 `douyin_account_overview` 签名同步增 `memberEmployeeId`（parity 镜像） | 是 | §2.6 |
+| `src/tools_dofe/mcp/domains/yootun/agent/server.py` | Agent 面 `yootun_douyin_account_overview_get` 同步增 `memberEmployeeId`（parity 镜像） | 是 | §2.6 |
 | `src/tools_dofe/services/douyin_operation/common.py` | 增 `require_member_set_idempotency_key` | 是 | §2.8 |
 | `src/tools_dofe/services/douyin_operation/members.py`（新） | `set_account_members`、`project_members`、批量花名查询、成员筛选条件 | 是 | 业务逻辑独立成模块，便于单测 |
 | `src/tools_dofe/services/douyin_operation/serializers.py` | `account_payload` 增 `members`，调用点同步 | 是 | §2.4 |
@@ -411,6 +402,7 @@ memberEmployeeId: Annotated[str | None, Field(min_length=1, max_length=64)] = No
 | `src/tools_dofe/services/hr/comp_time/ledger.py` | `employee_list` 增 `department` 条件 | 是 | §2.5 |
 | `HrEmployeeListInput` 定义处（实施时 `grep -rn "class HrEmployeeListInput"`） | 增 `department` 可选字段 | 是 | §2.5 |
 | `src/tools_dofe/mcp/domains/yootun/workbench/server.py` | 写工具函数、注册与导出映射；总览与员工目录两个工具增参 | 是 | 工具入口 |
+| `tests/yootun/test_dev_baseline_parity.py` | 可选参数扩展名单登记 `douyin_account_overview` 的 `memberEmployeeId` | 是 | dev 基线红线对既有工具新增可选参数的登记通道 |
 | `src/tools_dofe/mcp/domains/yootun/registry.py` | `WORKBENCH_TOOLS` 增一项（紧跟 `workbench_douyin_account_owner_set`，源为空串）；风险表增一行；末尾断言 151 → 152 | 是 | 注册与计数 |
 | `src/tools_dofe/mcp/domains/yootun/policies.py` | 写工具策略清单增一行 | 是 | 写策略 |
 | `docs/1116/yootun-mcp.md` | §0.1 之后的历史叙述、§4.2（含报表账号行 `members`）、§4.10、§6.4 | 是 | 契约文档同步 |
@@ -437,6 +429,7 @@ memberEmployeeId: Annotated[str | None, Field(min_length=1, max_length=64)] = No
 | `yootun/plugins/dsh-douyin-workbench/src/client/MembersModal.tsx`（新） | 账号成员弹层（含编导多选复合件） | 是 | §6.8 |
 | `yootun/plugins/dsh-douyin-workbench/src/client/OwnerModal.tsx` | 删除 | 是 | 被 `MembersModal` 取代 |
 | `yootun/plugins/dsh-douyin-workbench/src/client/use-workbench-modals.ts` | 负责人弹层状态与保存流程替换为成员弹层；员工目录加载；保存后筛选校准 | 是 | §6.8 |
+| `yootun/plugins/dsh-douyin-workbench/src/client/flows.ts`、`use-workbench-page.tsx` | `refreshAccounts` 改为返回最新目录行（刷新后同步读取，不依赖渲染提交时机）；flows 的 deps 类型随之放宽 | 是 | 冲突重载与 §6.7 第 4 步都要读刷新后的目录 |
 | `yootun/plugins/dsh-douyin-workbench/src/client/WorkbenchPage.tsx`、`WorksPanel.tsx`、`AnalysisPage.tsx` | 入口改为「成员」；分析页成员行 | 是 | §6.9 |
 | `yootun/plugins/dsh-douyin-workbench/src/client/PromotionModal.tsx` | 三处借用 `owner.*` 的词典键换成投流弹层自有键 | 是 | F15；`owner.*` 键随旧弹层删除 |
 | `yootun/plugins/dsh-douyin-workbench/src/client/locales.ts` | §6.11 的增、改、删 | 是 | 文案 locale-owned |
@@ -470,13 +463,13 @@ memberEmployeeId: Annotated[str | None, Field(min_length=1, max_length=64)] = No
 
 ### 5.1 开发侧自动验收
 
-- [ ] tools W0：`uv run pytest tests/yootun/test_contract.py tests/yootun/test_schema_parity.py -q` 全绿，且 diff 不含任何工具或业务代码。
-- [ ] tools W1/W2：`uv run pytest tests/yootun/test_workbench_douyin_account_members.py tests/yootun/test_contract.py tests/yootun/test_schema_parity.py tests/yootun/test_workbench_hr_projection.py -q` 全绿；`uv run alembic upgrade head` 与 `downgrade -1` 各走通一次。
-- [ ] tools 本地实例 `tools/list`：`workbench_douyin_account_member_set` 可见，入参 schema 与 §2.3 逐字一致；`workbench_hr_employee_list` 入参含 `department`。
+- [x] tools W0：`uv run pytest tests/yootun/test_contract.py tests/yootun/test_schema_parity.py -q` 全绿，且 diff 不含任何工具或业务代码。
+- [x] tools W1/W2：`uv run pytest tests/yootun/test_workbench_douyin_account_members.py tests/yootun/test_contract.py tests/yootun/test_schema_parity.py tests/yootun/test_workbench_hr_projection.py -q` 全绿；`uv run alembic upgrade head` 与 `downgrade -1` 各走通一次。
+- [x] tools 本地实例 `tools/list`：`workbench_douyin_account_member_set` 可见，入参约束与 §2.3 一致（schema 文本形态见 §2.3）；`workbench_hr_employee_list` 入参含 `department`。
 - [ ] docker-helm：测试环境 `curl tools/list`，路由可达。
-- [ ] `pnpm --filter @yootun/dsh-workbench-mcp test`。
+- [x] `pnpm --filter @yootun/dsh-workbench-mcp test`。
 - [ ] `pnpm --filter @yootun/dsh-douyin-workbench test` 与 `build`。
-- [ ] `pnpm --filter @yootun/dsh-client-report test` 与 `build`。
+- [x] `pnpm --filter @yootun/dsh-client-report test` 与 `build`。
 - [ ] `node yootun/scripts/typecheck-tests.mjs --package dsh-douyin-workbench`、`--package dsh-client-report`、`--package dsh-workbench-mcp`。
 - [ ] `node yootun/scripts/self-test.mjs`、`node yootun/scripts/verify-plugin-runtime-bundle.mjs`、`pnpm run lint`。
 - [ ] 不 mock `api.ts` 的契约测试通过（§7.2 最后一条）。
@@ -559,7 +552,7 @@ def set_account_members(db: Session, *, input: DouyinAccountMemberSetInput) -> d
 
 ### 6.2 tools：读投影与筛选
 
-- `serializers.account_payload(record, *, member_names)`：增必填关键字参数 `member_names`，输出增 `"members": project_members_of(record, member_names)`。设为必填是为了让遗漏映射在类型检查暴露，而不是静默输出一堆 `displayName: null`。唯一调用方（账号列表）改为先取记录集合，再 `project_members_for` 或 `_display_names` 批量取花名，最后逐条序列化。
+- `serializers.account_payload(record, *, member_names)`：增必填关键字参数 `member_names`，输出增 `"members": project_members_of(record, member_names)`。设为必填是为了让遗漏映射在类型检查暴露，而不是静默输出一堆 `displayName: null`。调用点共四处：账号列表先取记录集合，用 `member_names_for_records` 一次批量取花名后逐条序列化；账号保存与会话状态上报的两个返回分支用 `member_names_for` 取单账号花名映射。
 - 总览账号行：在现有投影处增 `"members"`，花名来自同一批量查询。
 - 总览目录项 `accountOptions[]`：既有聚合查询（含 `GROUP BY`）不改；拿到账号 ID 集合后用 `project_members_for` 批量投影，避免把 JSONB 列放进聚合查询。
 - `_resolve_accounts(db, account_ids, *, owner_name=None, member_employee_id=None)`：增关键字参数；`member_employee_id` 非空时叠加 `stmt.where(member_condition(member_employee_id))`。
@@ -601,7 +594,7 @@ def set_account_members(db: Session, *, input: DouyinAccountMemberSetInput) -> d
 契约文档 `docs/1116/yootun-mcp.md`：
 
 - §0.1 之后的历史叙述段补一句：2026-12-14 起补入抖音账号成员 1 工具（Workbench 152），`workbench_hr_employee_list` 增可选入参 `department`（1214 实施单）。
-- §4.2 标题的「33 个」改「34 个」，工具清单增一行，并新增「账号成员（1214 实施单）」小节，逐字照搬 §2.3、§2.4、§2.6、§2.7。
+- §4.2 标题的「33 个」改「34 个」，工具清单增一行，并新增「账号成员（1214 实施单）」小节，逐字照搬 §2.3、§2.4、§2.6、§2.7；入参按 `tools/list` 的实际形态描述（§2.3）。
 - §4.10 的 `workbench_hr_employee_list` 行补 `department` 入参说明。
 - §6.4 错误模型增 `MEMBER_DUPLICATE`、`MEMBER_LIMIT_EXCEEDED`。
 
@@ -754,9 +747,9 @@ export function readEmployeeOptions(payload: Record<string, unknown>): EmployeeO
 保存成员成功后的处理顺序固定：
 
 1. 关闭弹层，toast「账号成员已保存」。
-2. `await refreshAccounts()` 刷新账号列表（作品页入口文案依赖它）。
+2. `await refreshAccounts()` 刷新账号列表（作品页入口文案依赖它）。该函数返回刷新得到的目录行，失败返回 `null`；刷新后的目录以这个同步返回值为准，不读 state 或 ref——渲染提交时机由调度器决定，`await` 之后读到的可能是旧目录。
 3. 让账号总览重查一次：新增 reducer 字段 `overviewRefreshSeq` 与 action `overviewInvalidate`，`saveMembers` 成功后派发；`OverviewPage` 的加载 effect 依赖该序号。原因：编导列直接显示在总览表里，而总览数据来自 `overview.get`，不随账号列表刷新；现有负责人保存流程只在筛选被校准改写时才间接触发重查，编导列会停留在旧值。
-4. 筛选校准：`refreshAccounts()` 成功时，用刷新后的账号目录判断——当前筛选成员已无人挂载则清空；已选账号不在目录或不在该成员范围则清空账号选择；本次保存的账号在新成员包含当前筛选成员时保留。`refreshAccounts()` 失败时跳过校准，避免基于陈旧目录误清空用户的筛选；第 3 步的总览重查照常触发。
+4. 筛选校准：用第 2 步返回的目录行判断——当前筛选成员已无人挂载则清空；已选账号不在目录或不在该成员范围则清空账号选择；本次保存的账号在新成员包含当前筛选成员时保留。返回 `null`（刷新失败）时跳过校准，避免基于陈旧目录误清空用户的筛选；第 3 步的总览重查照常触发。校准规则写成 `client/members.ts` 的纯函数，便于单测。
 
 ### 6.8 client：账号成员弹层
 
@@ -765,7 +758,7 @@ export function readEmployeeOptions(payload: Record<string, unknown>): EmployeeO
 新文件 `src/client/MembersModal.tsx`，删除 `OwnerModal.tsx`。`use-workbench-modals.ts` 里 `ownerModal` / `ownerSaving` / `saveOwner` 整体替换，接口如下：
 
 ```ts
-export interface MemberSaveFailure {
+export type MemberSaveFailure =
   kind: 'conflict'
 } | {
   kind: 'error'
@@ -799,7 +792,7 @@ Modal（标题「账号成员」，宽 520 档）
 ├─ 剪辑：同上
 ├─ 目录状态区：加载中文案 / 失败时 DataState error + 重试 / 空目录提示
 └─ 错误区：role="alert"（保存失败；冲突时另带「重新加载」按钮）
-页脚：取消（ghost sm，左） · 保存（primary sm，右；保存中 disabled + aria-busy + 「保存中…」）
+页脚：取消（ghost sm，左，`member.cancel`） · 保存（primary sm，右，`member.save`；保存中 disabled + aria-busy + 「保存中…」，`member.saving`）
 ```
 
 行为规则：
@@ -811,7 +804,8 @@ Modal（标题「账号成员」，宽 520 档）
 - 保存按钮禁用条件：保存中、目录未就绪、草稿与初值相同、冲突重载后仍读不到当前成员。
 - 提交：`onConfirm({ draft, expectedVersion })`。返回 `null` 由页面关闭弹层；返回 `{ kind: 'error', code }` 就地显示文案并保留草稿；返回 `{ kind: 'conflict' }` 显示冲突提示与「重新加载」。
 - 「重新加载」调 `onReload`：成功则用最新 `members` 重置草稿与版本；失败显示「重新加载失败，请稍后重试」；账号已不在列表时提示并关闭弹层。
-- Esc 与遮罩在保存中不关闭；关闭后焦点回到触发按钮（官方 Modal 承担）。打开后焦点进「添加编导」按钮。
+- Esc 与遮罩在保存中不关闭；关闭后焦点回到触发按钮（官方 Modal 承担）。打开时员工目录必在加载，「添加编导」按钮禁用而不可聚焦，初始焦点交给官方 Modal 的默认行为（弹层内第一个可聚焦元素）；不在目录就绪后抢焦点。
+- 三个单选按钮以角色名作可访问名称（`aria-label`），按钮内文字为当前值；重载失败时冲突文案与「重新加载失败…」同屏，「重新加载」可再试。页面挂载带 `key={accountId}`，切换账号必重挂载。
 - 不做未保存修改的关闭确认（§1.3）。
 
 `saveMembers`（`use-workbench-modals.ts`）：
@@ -965,6 +959,9 @@ export interface ReportMembers {
 | `member.reloadFailed` | 重新加载失败，请稍后重试 | Reload failed; retry later |
 | `member.error.saveFailed` | 保存失败，请稍后重试 | Save failed; retry later |
 | `member.error.unreadable` | 读不到当前成员，暂不能保存，请联系管理员 | Current members cannot be read; saving is unavailable, contact an administrator |
+| `member.save` | 保存 | Save |
+| `member.cancel` | 取消 | Cancel |
+| `member.saving` | 保存中… | Saving… |
 | `reason.EMPLOYEE_NOT_FOUND` | 所选人员不存在 | Selected person not found |
 | `reason.MEMBER_DUPLICATE` | 编导中有重复人员 | Directors contain duplicates |
 | `reason.MEMBER_LIMIT_EXCEEDED` | 编导最多 5 人 | Up to 5 directors |
@@ -1133,12 +1130,14 @@ pnpm run lint
 
 联调步骤：
 
-1. `workbench_hr_employee_list(department="新媒体部")` 只返回前 5 人。
+1. `workbench_hr_employee_list(department="新媒体部")` 返回的行部门全为新媒体部，包含 5 个化名，不含财务部与无部门的化名（本机库另有真实的新媒体部员工，不断言总数）。
 2. 抖音工作台打开成员弹层，可选人员恰为前 5 人。
 3. 账号甲设置：编导两人、运营一人；账号乙设置：拍摄、剪辑各一人，运营与账号甲同一人。
 4. 总览编导列显示正确；成员筛选选运营甲，只剩账号甲与账号乙。
 5. 用第二个窗口改账号甲的编导，回第一个窗口保存，出现冲突并能重载后保存。
 6. 报表详情与 HTML 导出无负责人列；排期表文本输入行为不变。
+
+联调记录（2026-12-14，tools 侧）：本机库 `0102 → 0103 → 0102 → 0103` 迁移往返走通，每一步既有 20 行账号的 owner 三列等逐行不变；`uv run app` 起本地实例后经 MCP Streamable HTTP 核对 `tools/list`（成员写工具必填集与各上限、员工目录含 `department`、总览三面入参镜像一致），并完成 25 项冒烟（部门过滤、写成员与同键重放、读回花名、四角色成员筛选含 `@>` 路径、分析页、六条错误路径、全量替换清空）。端到端界面联调在 client 工单完成后进行；化名数据（员工 7 行、账号 1 行）联调结束后清理。
 
 ### 7.4 UI demo 与实现的差异
 
@@ -1180,5 +1179,6 @@ demo 是静态 HTML 的近似还原，用来确认布局、层级与文案；真
 | 11 | 上线是否清空现有 `owner_name` | 不会。迁移只加列、不碰 `owner_*` 三列；新写工具只写成员列；本期界面没有编辑主理人的入口。迁移测试锁定三列逐行不变（§7.1） |
 | 12 | 报表快照里的 `ownerName` 数据 | 保留。上线不重写任何已生成报表的存储结果，旧版本报表的账号行仍带生成当时的 `ownerName`；`workbench_douyin_report_get` 仍原样返回；上线后新生成或重新生成的版本也继续写入 `ownerName`。三层口径一致：存储里有、接口返回里有、界面不显示 |
 | 13 | 本地联调环境 | 已确认：tools 按仓库规定的方式启动（`uv run app`）；本地库允许执行迁移与造数 |
+| 14 | 总览入参的镜像范围 | 已确认：按方案 A，旧接口同源处理——`memberEmployeeId` 经 parity 契约同步到源域 `douyin_account_overview` 与 Agent 面 `yootun_douyin_account_overview_get`，并在 dev 基线的可选参数扩展名单登记；全局不变式 6 据此澄清 |
 
 本单无待确认事项。
