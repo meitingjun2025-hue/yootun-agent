@@ -42,7 +42,7 @@ W4 原为一个工单，2026-12-14 按主控排程拆为 W4a、W4b、W4c 三个�
 | W1 | 已验收 | 2026-12-14 | tools `feat/douyin-account-members`，2026-12-14 |
 | W2 | 待开始 | — | — |
 | W3 | 已验收 | 2026-12-14 | yootun-agent `feat/douyin-account-members`，2026-12-14 |
-| W4a | 待开始 | — | — |
+| W4a | 已验收 | 2026-12-14 | yootun-agent `feat/douyin-account-members`，2026-12-14 |
 | W4b | 待开始 | — | — |
 | W4c | 待开始 | — | — |
 | W5 | 已验收 | 2026-12-14 | yootun-agent `feat/douyin-account-members`，2026-12-14 |
@@ -617,7 +617,7 @@ def set_account_members(db: Session, *, input: DouyinAccountMemberSetInput) -> d
 
 类型扩展两处：`src/workbench.ts` 的 `WorkbenchFace.callTool` 的 `domain` 改为 `'douyin' | 'viral' | 'hr'`；`src/route.ts` 的 `ActionToolBinding` 的 `domain` 同改。
 
-部门常量只出现一次，放在新模块 `src/members.ts`：
+部门常量在逻辑代码中只出现一次，放在新模块 `src/members.ts`（词典 `member.notInDirectory` 与 `member.directoryEmpty` 两条用户可见文案含部门名，属 locale-owned 文案事实源，不参与该对账；`tests/source-conventions.test.ts` 据此排除 `client/locales.ts`）：
 
 ```ts
 /** 账号成员可选人员的部门：与员工表 department 精确相等（需求方 2026-12-14 确认）。 */

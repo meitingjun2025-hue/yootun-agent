@@ -133,9 +133,9 @@ export function PromotionModal(props: PromotionModalProps): ReactNode {
       closeLabel={t('dialog.close')}
       footer={(
         <>
-          <Button variant='ghost' size='sm' disabled={props.saving} onClick={props.onClose}>{t('owner.cancel')}</Button>
+          <Button variant='ghost' size='sm' disabled={props.saving} onClick={props.onClose}>{t('promotion.cancel')}</Button>
           <Button variant='primary' size='sm' disabled={props.saving} aria-busy={props.saving || undefined} onClick={() => { void submit() }}>
-            {props.saving ? t('owner.saving') : t('owner.save')}
+            {props.saving ? t('promotion.saving') : t('promotion.save')}
           </Button>
         </>
       )}

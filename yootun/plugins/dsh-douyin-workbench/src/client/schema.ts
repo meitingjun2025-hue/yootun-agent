@@ -42,7 +42,118 @@ export function arrayOf(value: unknown): unknown[] {
   return Array.isArray(value) ? value : []
 }
 
-// ---- browser.status / accounts.list / 登录 / 采集 ----
+// ---- browser.status / accounts.list / 登录 / 采集 / 账号成员 ----
+
+/** 单个成员引用（displayName 为花名，只是展示快照）。 */
+export interface MemberRef {
+  /** 员工 ID（唯一标识）。 */
+  employeeId: string
+  /** 花名（员工行缺失时为 null）。 */
+  displayName: string | null
+}
+
+/** 账号成员投影（读工具账号行的 members 子对象；内部键为驼峰）。 */
+export interface AccountMembers {
+  /** 乐观锁版本（等于服务端 members_version，非负安全整数）。 */
+  version: number
+  /** 编导的有序引用列表（顺序等于存储顺序）。 */
+  directors: MemberRef[]
+  /** 运营（未设置为 null）。 */
+  operator: MemberRef | null
+  /** 拍摄（未设置为 null）。 */
+  shooter: MemberRef | null
+  /** 剪辑（未设置为 null）。 */
+  editor: MemberRef | null
+}
+
+/** 员工目录选项（employee.list 响应的白名单投影行）。 */
+export interface EmployeeOption {
+  /** 员工 ID。 */
+  employeeId: string
+  /** 花名（展示用）。 */
+  displayName: string
+  /** 登录账号（可空）。 */
+  account: string | null
+  /** 部门（可空自由文本）。 */
+  department: string | null
+}
+
+/**
+ * Whether one raw value is a valid member reference: an object whose
+ * `employeeId` is a non-empty string and whose `displayName` is a string or
+ * null.
+ */
+function isMemberRef(value: unknown): value is MemberRef {
+  const record = recordOf(value)
+  if (record === undefined) return false
+  const employeeId = record.employeeId
+  const displayName = record.displayName
+  return typeof employeeId === 'string' && employeeId !== '' && (typeof displayName === 'string' || displayName === null)
+}
+
+/**
+ * Read one single-value role slot: null and a valid ref pass through, a
+ * missing key or a malformed value returns undefined（由调用方归入结构不符）.
+ */
+function readMemberSlot(value: unknown): MemberRef | null | undefined {
+  if (value === undefined) return undefined
+  if (value === null) return null
+  return isMemberRef(value) ? value : undefined
+}
+
+/**
+ * 校验并投影一个 members 对象（与 Host 侧 readMembersPayload 同规则，各自
+ * 实现）：`version` 为非负安全整数，`directors` 为数组且每项满足成员引用
+ * 形态，三个单值角色同形或为 null；缺键与畸形同属结构不符。
+ * @param value - 账号行中的 members 原始值。
+ * @returns 投影结果；结构不符返回 null（读路径降级为「无成员数据」，不抛错）。
+ */
+export function readMembers(value: unknown): AccountMembers | null {
+  const record = recordOf(value)
+  if (record === undefined) return null
+  const version = record.version
+  if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 0) return null
+  const rawDirectors = record.directors
+  if (!Array.isArray(rawDirectors)) return null
+  const directors: MemberRef[] = []
+  for (const entry of rawDirectors) {
+    if (!isMemberRef(entry)) return null
+    directors.push(entry)
+  }
+  const operator = readMemberSlot(record.operator)
+  const shooter = readMemberSlot(record.shooter)
+  const editor = readMemberSlot(record.editor)
+  if (operator === undefined || shooter === undefined || editor === undefined) return null
+  return { version, directors, operator, shooter, editor }
+}
+
+/**
+ * 读 employee.list 响应的 employees 数组（Host 平铺响应）：保持服务端顺序，
+ * 每行只保留 employeeId / displayName / account / department 四键，角色、
+ * Key 掩码、可用余额、实名、部门路径等键不进入返回值。
+ * @param payload - employee.list 的 Host 响应载荷。
+ * @returns 目录选项列表（非数组载荷与无效行分别按空数组、丢弃处理）。
+ */
+export function readEmployeeOptions(payload: Record<string, unknown>): EmployeeOption[] {
+  const options: EmployeeOption[] = []
+  for (const entry of arrayOf(payload.employees)) {
+    const record = recordOf(entry)
+    if (record === undefined) continue
+    const employeeId = record.employeeId
+    const displayName = record.displayName
+    if (typeof employeeId !== 'string' || employeeId === '') continue
+    if (typeof displayName !== 'string') continue
+    const account = record.account
+    const department = record.department
+    options.push({
+      employeeId,
+      displayName,
+      account: typeof account === 'string' ? account : null,
+      department: typeof department === 'string' ? department : null,
+    })
+  }
+  return options
+}
 
 /** browser.status 五态（页面级）。 */
 export type BrowserState = 'loading' | 'available' | 'chrome_missing' | 'driver_missing' | 'api_error'
@@ -57,6 +168,8 @@ export interface AccountRow {
   sessionCheckedAt: string | null
   lastCollectedAt: string | null
   ownerName: string | null
+  /** 账号成员投影（来自账号行 members 子对象；读不出或缺失为 null）。 */
+  members: AccountMembers | null
   deleteState: string
   isPending: boolean
 }
@@ -135,6 +248,7 @@ export function readAccounts(payload: Record<string, unknown>): AccountRow[] {
       sessionCheckedAt: textOf(record.sessionCheckedAt),
       lastCollectedAt: textOf(record.lastCollectedAt),
       ownerName: textOf(record.ownerName),
+      members: readMembers(record.members),
       deleteState: textOf(record.deleteState) ?? 'none',
       isPending: booleanOf(record.isPending),
     })
@@ -538,6 +652,8 @@ export interface OverviewAccountRow {
   accountId: string
   nickname: string | null
   ownerName: string | null
+  /** 账号成员投影（来自账号行 members 子对象；读不出或缺失为 null）。 */
+  members: AccountMembers | null
   fanCount: number | null
   windowNetFansCount: number | null
   windowPlayCount: number | null
@@ -580,6 +696,8 @@ export interface CatalogEntry {
   nickname: string | null
   workCount: number
   ownerName: string | null
+  /** 账号成员投影（来自目录项 members 子对象；读不出或缺失为 null）。 */
+  members: AccountMembers | null
 }
 
 /** overview.get 投影。 */
@@ -609,6 +727,7 @@ export function readOverview(payload: Record<string, unknown>): OverviewData {
       accountId,
       nickname: textOf(record.nickname),
       ownerName: textOf(record.ownerName),
+      members: readMembers(record.members),
       fanCount: numberOf(record.fanCount),
       windowNetFansCount: numberOf(record.windowNetFansCount),
       windowPlayCount: numberOf(record.windowPlayCount),
@@ -634,6 +753,7 @@ export function readOverview(payload: Record<string, unknown>): OverviewData {
       nickname: textOf(record.nickname),
       workCount: numberOf(record.workCount) ?? 0,
       ownerName: textOf(record.ownerName),
+      members: readMembers(record.members),
     })
   }
   return {
@@ -702,6 +822,8 @@ export interface AnalysisData {
     accountId: string
     nickname: string | null
     ownerName: string | null
+    /** 账号成员投影（来自账号行 members 子对象；读不出或缺失为 null）。 */
+    members: AccountMembers | null
     fanCount: number | null
     lastCollectedAt: string | null
     sessionStatus: string
@@ -776,6 +898,7 @@ export function readAnalysis(payload: Record<string, unknown>): AnalysisData {
       accountId: textOf(accountRecord.accountId) ?? '',
       nickname: textOf(accountRecord.nickname),
       ownerName: textOf(accountRecord.ownerName),
+      members: readMembers(accountRecord.members),
       fanCount: numberOf(accountRecord.fanCount),
       lastCollectedAt: textOf(accountRecord.lastCollectedAt),
       sessionStatus: textOf(accountRecord.sessionStatus) ?? 'unknown',
