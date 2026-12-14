@@ -46,11 +46,11 @@ W4 原为一个工单，2026-12-14 按主控排程拆为 W4a、W4b、W4c 三个�
 | W3 | 已验收 | 2026-12-14 | yootun-agent `feat/douyin-account-members`，2026-12-14 |
 | W4a | 已验收 | 2026-12-14 | yootun-agent `feat/douyin-account-members`，2026-12-14 |
 | W4b | 已验收 | 2026-12-14 | yootun-agent `feat/douyin-account-members`，2026-12-14 |
-| W4c | 已验收（代码与测试）；明暗主题与三档宽度目检随 W6 端到端联调 | 2026-12-14 | yootun-agent `feat/douyin-account-members`，2026-12-14 |
+| W4c | 已验收（含明暗主题与三档宽度目检） | 2026-12-14 | yootun-agent `feat/douyin-account-members`，2026-12-14 |
 | W5 | 已验收 | 2026-12-14 | yootun-agent `feat/douyin-account-members`，2026-12-14 |
 | R1 | 已验收 | 2026-12-14 | tools 与 yootun-agent 的 `feat/douyin-account-members`，2026-12-14 |
 | R2 | 已验收 | 2026-12-14 | yootun-agent 的 `feat/douyin-account-members`，2026-12-14 |
-| W6 | 进行中 | — | 界面联调进行中 |
+| W6 | 开发侧已完成；真机验收、部署与合入由需求方执行 | 2026-12-14 | 两仓的 `feat/douyin-account-members`（本地提交，未推送），2026-12-14 |
 
 ### 0.3 全局不变式（违反即返工）
 
@@ -460,9 +460,9 @@ memberEmployeeId: Annotated[str | None, Field(min_length=1, max_length=64)] = No
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文） | 2026-12-14 | `main` | 实施单、当日索引与 UI demo 截图在需求方审查通过后提交并推送 |
-| tools 合入 `yootun` | | | 含 W0 基线修复、W1、W2 |
+| tools 合入 `yootun` | | | 含 W0 基线修复、W1、W2、R1（乐观锁补行锁）与契约文档两次补充 |
 | docker-helm 部署测试环境 | | | 无部署增量；只需部署 tools 新版本并 `curl tools/list` 核对 |
-| yootun-agent 合入 `main` | | | — |
+| yootun-agent 合入 `main` | | | 含 W3、W5、W4a–W4c、R1、R2（业务错误码经路由透出） |
 | 发版 | | | — |
 
 ## 5. 验收
@@ -474,12 +474,12 @@ memberEmployeeId: Annotated[str | None, Field(min_length=1, max_length=64)] = No
 - [x] tools 本地实例 `tools/list`：`workbench_douyin_account_member_set` 可见，入参约束与 §2.3 一致（schema 文本形态见 §2.3）；`workbench_hr_employee_list` 入参含 `department`。
 - [ ] docker-helm：测试环境 `curl tools/list`，路由可达。
 - [x] `pnpm --filter @yootun/dsh-workbench-mcp test`。
-- [ ] `pnpm --filter @yootun/dsh-douyin-workbench test` 与 `build`。
+- [x] `pnpm --filter @yootun/dsh-douyin-workbench test` 与 `build`。
 - [x] `pnpm --filter @yootun/dsh-client-report test` 与 `build`。
-- [ ] `node yootun/scripts/typecheck-tests.mjs --package dsh-douyin-workbench`、`--package dsh-client-report`、`--package dsh-workbench-mcp`。
-- [ ] `node yootun/scripts/self-test.mjs`、`node yootun/scripts/verify-plugin-runtime-bundle.mjs`、`pnpm run lint`。
-- [ ] 不 mock `api.ts` 的契约测试通过（§7.2 最后一条）。
-- [ ] 明暗主题与 640 / 880 / 1120 三档宽度目检；键盘路径（Tab 进弹层、菜单多选不关闭、Esc 关闭并回到触发按钮）。
+- [x] `node yootun/scripts/typecheck-tests.mjs --package dsh-douyin-workbench`、`--package dsh-client-report`、`--package dsh-workbench-mcp`。
+- [x] `node yootun/scripts/self-test.mjs`、`node yootun/scripts/verify-plugin-runtime-bundle.mjs`、`pnpm run lint`（闭包校验在 19 个 yootun 插件包目录下逐包运行）。
+- [x] 不 mock `api.ts` 的契约测试通过（§7.2 最后一条）。
+- [x] 明暗主题与 640 / 880 / 1120 三档宽度目检；键盘路径（Tab 进弹层、菜单多选不关闭、Esc 关闭并回到触发按钮）。
 - [ ] 实施单第 4 节回填完整。
 
 ### 5.2 真机验收（Windows 安装包，用户执行）
@@ -1152,7 +1152,22 @@ pnpm run lint
 5. 用第二个窗口改账号甲的编导，回第一个窗口保存，出现冲突并能重载后保存。
 6. 报表详情与 HTML 导出无负责人列；排期表文本输入行为不变。
 
-联调记录（2026-12-14，tools 侧）：本机库 `0102 → 0103 → 0102 → 0103` 迁移往返走通，每一步既有 20 行账号的 owner 三列等逐行不变；`uv run app` 起本地实例后经 MCP Streamable HTTP 核对 `tools/list`（成员写工具必填集与各上限、员工目录含 `department`、总览三面入参镜像一致），并完成 25 项冒烟（部门过滤、写成员与同键重放、读回花名、四角色成员筛选含 `@>` 路径、分析页、六条错误路径、全量替换清空）。端到端界面联调在 client 工单完成后进行；化名数据（员工 7 行、账号 1 行）联调结束后清理。
+联调记录（2026-12-14，tools 侧）：本机库 `0102 → 0103 → 0102 → 0103` 迁移往返走通，每一步既有 20 行账号的 owner 三列等逐行不变；`uv run app` 起本地实例后经 MCP Streamable HTTP 核对 `tools/list`（成员写工具必填集与各上限、员工目录含 `department`、总览三面入参镜像一致），并完成 25 项冒烟（部门过滤、写成员与同键重放、读回花名、四角色成员筛选含 `@>` 路径、分析页、六条错误路径、全量替换清空）。化名数据（员工 7 行、账号 1 行）在界面联调结束后一并清理。
+
+联调记录（2026-12-14，界面侧）：隔离 `DSH_HOME` 的 Web 实例（自定义 profile 组合 `dsh-base`、`dsh-web-app`、`dsh-im-bundle` 与 yootun bundle，中文界面），Workbench MCP 指向本机 tools，中间经一个只注入网关身份头的本地转发；操作者为化名员工「导演乙」（临时挂联调 Key 与新媒体部角色，可见视频号、小红书、抖音三个工作台）。另造化名账号乙与两个化名账号各 3 行窗口内作品，使总览表格有可渲染的行。逐步结果：
+
+1. 弹层可选人员与 `workbench_hr_employee_list(department="新媒体部")` 的返回逐项一致：含 5 个化名，不含财务部与无部门的化名。
+2. 账号甲设编导两人（含兼任）与运营一人，账号乙设拍摄与剪辑各一人且运营同账号甲：保存后出现「账号成员已保存」、弹层关闭、入口变为「编辑成员」；重新打开回填一致；取消不落库；编导满 5 人后其余选项置灰。
+3. 总览表头为「排名、账号、编导…」，无「负责人」列；账号甲显示「导演甲、运营甲」，无编导的账号显示「—」。成员筛选选项为「全部」加四个花名；选运营甲后表格只剩账号甲与账号乙，账号下拉随之收窄；切到导演甲只剩账号甲；清除 chip 恢复全部。
+4. 分析页头部成员行：账号甲「编导 导演甲、运营甲 · 运营 运营甲」；账号乙无编导，从「运营」起。
+5. 两窗口同时编辑：后保存者提示「账号成员已被他人修改，请重新加载后再保存」并可「重新加载」，重载后回填最新成员，再次保存成功。此场景暴露了工具业务错误码经路由未透出的既有缺陷，即工单 R2；修复后复验通过。
+6. 保存后筛选成员失联（筛选拍摄甲后清掉其唯一挂载）：筛选自动清空，切回总览只发一次不带参的查询。筛选仍有效时切回总览为首查不带参、目录到达后补一次带参查询（§6.13 第 5 条的已知代价，有用例锁定）。
+7. 键盘路径：Enter 打开弹层；Tab 16 次焦点始终在弹层内；菜单里连续选择不关闭；Esc 先关菜单并回到「添加编导」，再按关闭弹层并回到「编辑成员」。
+8. 旧版本报表的详情与 HTML 导出：账号明细表只有「账号、现有粉丝、播放增量、净增粉丝、发布、点赞、评论、分享」，无「成员」列也无「账号负责人」列。重新生成报表需要真实模型，新版本报表的成员列快照由 tools 与报表共享包的用例覆盖，端到端留真机验收。
+9. 排期表新增行后「拍摄负责人」「剪辑负责人」仍是文本输入；「新增行」会立即落一行草稿，联调产生的草稿已清理。
+10. 视觉矩阵：明暗 × 1120 / 880 / 640 × 五个视图（成员弹层、编导菜单、总览、成员菜单、分析页）共 30 张，文档与弹层均无横向溢出，控制台错误 0。最窄档侧栏折叠为图标栏，工作台入口按可访问名可达；工具栏「采集全部」按钮在该宽度被拉伸为通栏，是原有样式，不在本单范围。
+
+证据目录 `.ui-review/douyin-account-members/e2e/`（被 Git 忽略，不入库）。未覆盖：真实模型下的报表重新生成、扫码登录与采集、Windows 安装包（§5.2）。化名数据（员工 7 行、账号两行、作品 6 行、排期草稿 1 行）与联调身份已全部清理，本机库回到联调前（账号 20、员工 17、迁移 `0103`）。
 
 ### 7.4 UI demo 与实现的差异
 
@@ -1197,5 +1212,6 @@ demo 是静态 HTML 的近似还原，用来确认布局、层级与文案；真
 | 14 | 总览入参的镜像范围 | 已确认：按方案 A，旧接口同源处理——`memberEmployeeId` 经 parity 契约同步到源域 `douyin_account_overview` 与 Agent 面 `yootun_douyin_account_overview_get`，并在 dev 基线的可选参数扩展名单登记；全局不变式 6 据此澄清 |
 | 15 | 账号名列的省略（独立 review 后追加） | 已确认：账号名列 `.accountNameCell` 与编导列是同一种不省略的写法，一并修复为 `display: inline-block` 加 `white-space: nowrap`；源文本守卫同时约束两个类 |
 | 16 | 界面联调的环境 | 已确认：在本机用隔离 `DSH_HOME` 的 Web 实例做；验证代码（profile 声明、overlay、playwright 脚本）与截图不进仓库，放 `/tmp` 与被 Git 忽略的 `.ui-review/`；Workbench MCP 指向本机 tools 实例，不连线上 |
+| 17 | 工具业务错误码经路由未透出（界面联调发现） | 主控决定修复并告知：抖音工作台的 `safeCode` 先看错误自身的通用码，连接器带回的服务端业务码在真实链路上一直被归为「服务调用失败」（自 2026-11-24 起）；修复后所有经直通处理器的工具业务码开始按设计经路由透出（每个码都有对应文案，由类型门保证），成员保存的冲突提示与「重新加载」随之生效。工单 R2 |
 
 本单无待确认事项。
