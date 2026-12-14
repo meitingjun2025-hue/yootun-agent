@@ -35,7 +35,7 @@ W3 依赖 W2 部署到测试环境或本地 tools 实例可达；W0 与 W1、W2 
 | 工单 | 状态 | 验收日期 | 提交 |
 |---|---|---|---|
 | W0 | 已验收 | 2026-12-14 | tools `feat/douyin-account-members`，2026-12-14 |
-| W1 | 待开始 | — | — |
+| W1 | 已验收 | 2026-12-14 | tools `feat/douyin-account-members`，2026-12-14 |
 | W2 | 待开始 | — | — |
 | W3 | 已验收 | 2026-12-14 | yootun-agent `feat/douyin-account-members`，2026-12-14 |
 | W4 | 待开始 | — | — |
@@ -197,7 +197,7 @@ def upgrade() -> None:
     )
 ```
 
-`downgrade` 只删除本约束与 7 列。实体 `DouyinAccountRecord` 同步增对应属性，并在 `__table_args__` 加同一条 `CheckConstraint`。
+`downgrade` 只删除本约束与 7 列。实体 `DouyinAccountRecord` 同步增对应属性；CHECK 约束只在迁移里创建，`__table_args__` 不声明：表达式用 `jsonb_*` 函数，sqlite 测试基建从元数据 `create_all` 建表时无法解析，且本仓 SQLAlchemy 2.0 的 `CheckConstraint` 没有按方言分流的参数。应用层由入参模型 `maxItems` 与服务层兜底双重承担，数据库层约束由迁移在 PostgreSQL 上生效（迁移测试在临时库验证）。
 
 四个角色列都不声明外键：数组列无法声明外键，为保持四个并行角色的对称，存在性统一由服务层的一次查询校验（§2.3 第 5 步）；员工没有删除工具，不存在悬空引用的写入路径。
 
@@ -205,7 +205,7 @@ def upgrade() -> None:
 
 ### 2.3 `workbench_douyin_account_member_set` 逐字定义
 
-工具函数签名（沿用既有类型别名；`DouyinAccountId` 与 `DouyinIdempotencyKey` 取既有定义）：
+工具函数签名（沿用既有类型别名；`DouyinAccountId` 与 `DouyinIdempotencyKey` 取既有定义；`accountId` 上限随别名为 80）：
 
 ```python
 def workbench_douyin_account_member_set(
@@ -227,7 +227,7 @@ def workbench_douyin_account_member_set(
   "additionalProperties": false,
   "required": ["accountId", "expectedVersion", "directors", "idempotencyKey"],
   "properties": {
-    "accountId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "accountId": { "type": "string", "minLength": 1, "maxLength": 80 },
     "expectedVersion": { "type": "integer", "minimum": 0, "maximum": 2147483647 },
     "directors": { "type": "array", "maxItems": 5, "items": { "type": "string", "minLength": 1, "maxLength": 64 } },
     "operator": { "type": ["string", "null"], "minLength": 1, "maxLength": 64 },
@@ -570,9 +570,11 @@ def set_account_members(db: Session, *, input: DouyinAccountMemberSetInput) -> d
 | `registry.py` 的 `WORKBENCH_TOOLS` | 在 `workbench_douyin_account_owner_set` 之后增 `"workbench_douyin_account_member_set": ""` |
 | `registry.py` 风险表 | 增 `_write('workbench_douyin_account_member_set', risk=CapabilityRisk.low, confirm=False)` |
 | `registry.py` 末尾断言 | `len(WORKBENCH_TOOLS) == 151` 改为 `152` |
+| `registry.py` 的 `YOOTUN_MCP_TOOL_CATALOG` | `yootun-workbench` 清单紧跟 `workbench_douyin_account_owner_set` 增一行 |
 | `policies.py` 写工具清单 | 紧跟 `workbench_douyin_account_owner_set` 增一行 |
 | `workbench/server.py` 工具清单与导出映射 | 各增一行，位置同上 |
 | `workbench/server.py` 工具函数 | §6.1 |
+| `service_taxonomy.json` | `yootun.workbench-face` 的工具清单紧跟 `workbench_douyin_account_owner_set` 增一行（`test_yootun_taxonomy_assigns_every_tool_exactly_once` 要求每个工具恰归一类） |
 
 计数锁。W0 已于 2026-12-14 完成基线修复（`uv run pytest tests/yootun/test_contract.py tests/yootun/test_schema_parity.py -q` 194 项全绿）。下表「当前」一列是 W0 之后、本单增量之前的实际值，W1 按「本单增量后」一列修改；以实际断言为准逐处核对，不凭本表数字改：
 
@@ -588,7 +590,7 @@ def set_account_members(db: Session, *, input: DouyinAccountMemberSetInput) -> d
 | `test_schema_parity.py` parity 对数 | 164 | 不变（无源工具不进 parity 对） | — |
 | `test_schema_parity.py` 无源分解注释「197 = 164 + 33」 | 33（Agent 3 + Workbench 30） | 34（Agent 3 + Workbench 31），总数同步改 198 | W1 |
 
-含数字的测试函数名随断言一起改（W0 已改过一轮：`_197_tools`、`_151_tools`、`_46_tools`），W1 再改总数与 Workbench 两处。`registry.py` 内部还有几处与工具计数相关的过时注释（Workbench 149、总数 195 之类），W1 改同文件断言时一并校正到增量后的实际值。`test_contract.py` 里有一处把无源工具集合减去 HR 工具后做集合断言的用例，W1 核对新工具是否落入该集合并同步。
+含数字的测试函数名随断言一起改（W0 已改过一轮：`_197_tools`、`_151_tools`、`_46_tools`），W1 再改总数与 Workbench 两处。`registry.py` 内部还有几处与工具计数相关的过时注释（Workbench 149、总数 195 之类），W1 改同文件断言时一并校正到增量后的实际值。`test_contract.py` 里有一处把无源工具集合减去 HR 工具后做集合断言的用例，W1 核对新工具是否落入该集合并同步（新工具不属媒体生成，已从该集合排除并归 `workbench-face`）。`tests/yootun/` 全目录另有 5 个文件含工具总数或 Workbench 工具数的过时断言（建单时已红），W1 一并同步到实际值。
 
 契约文档 `docs/1116/yootun-mcp.md`：
 
