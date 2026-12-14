@@ -12,7 +12,7 @@
 |---|---|---|
 | tools.dofe.ai 开发者 | §1.1、§2 全部、§6.1–§6.3、§7.1 | W0、W1、W2 |
 | yootun-agent Host 开发者 | §1.1、§2.4–§2.7、§6.4、§6.5、§7.2 | W3 |
-| yootun-agent client 开发者 | §1.1、§6.6–§6.13、§6 各节引用的分画板 demo 小图、§7.2 | W4 |
+| yootun-agent client 开发者 | §1.1、§6.6–§6.13、§6 各节引用的分画板 demo 小图、§7.2 | W4a、W4b、W4c |
 | `@yootun/dsh-client-report` 开发者 | §6.10、§7.2 | W5 |
 | 联调与评审 | §0.3、§1 全部、§7.3、§8、§9 | W6 |
 
@@ -24,11 +24,15 @@
 | W1 | tools | 迁移、`douyin_account` 增列、成员服务层、写工具 `workbench_douyin_account_member_set`、注册与计数 | §7.1「写工具」组用例通过；`tools/list` 能看到新工具 |
 | W2 | tools | 读工具增键 `members`、`employee_list` 增参 `department`、总览筛选参数 `memberEmployeeId`、报表账号行 `members` 花名快照、契约文档 | §7.1「读与筛选」与「报表成员快照」两组用例通过；契约文档 §4.2 与 §4.10 同步 |
 | W3 | yootun-agent | 域门放行 `hr`、domain 类型、两个 Host action、`overview.get` 增参、稳定码登记 | `pnpm --filter @yootun/dsh-workbench-mcp test`、`pnpm --filter @yootun/dsh-douyin-workbench test` 的 host 组通过 |
-| W4 | yootun-agent | 账号成员弹层、总览「成员」筛选与编导列、分析页成员行、工具栏入口、词典 | client 组测试通过；明暗主题与三档宽度目检通过 |
+| W4a | yootun-agent | client 数据层：四个投影类型增 `members`、读取器、`client/members.ts` 纯函数、词典只增不删、`PromotionModal` 换自有词典键 | `pnpm --filter @yootun/dsh-douyin-workbench build` 与 `test` 通过，既有用例全绿 |
+| W4b | yootun-agent | 账号成员弹层（替换负责人弹层）、工具栏入口、员工目录加载与保存流程 | client 组测试通过 |
+| W4c | yootun-agent | 总览「成员」筛选与编导列、分析页成员行、保存后总览重查与筛选校准、删 `ownerName` 与旧词典键 | client 组测试通过；明暗主题与三档宽度目检通过 |
 | W5 | yootun-agent | 报表共享包：「账号负责人」列换成「成员」列（编导花名加悬浮完整成员），HTML 导出同步；四处测试垫片补 `HoverCard` | `pnpm --filter @yootun/dsh-client-report test` 与三个工作台的 client 测试通过 |
 | W6 | 三仓 | 本地联调、测试类型门禁、lint、打包闭包校验、真机验收 | §5 两张清单全部勾选，§4 回填完整 |
 
 W3 依赖 W2 部署到测试环境或本地 tools 实例可达；W0 与 W1、W2 同在 tools 特性分支上按序提交。
+
+W4 原为一个工单，2026-12-14 按主控排程拆为 W4a、W4b、W4c 三个串行子工单，每个的规模与 W3、W5 相当；W4a 只做加法（保留 `ownerName`、不删词典键），结束时编译与既有测试全绿，`ownerName` 与旧词典键在 W4c 随最后一个消费方一并删除。
 
 实施进度（每个工单验收通过后更新；提交只记分支与日期，不记提交标识）：
 
@@ -38,7 +42,9 @@ W3 依赖 W2 部署到测试环境或本地 tools 实例可达；W0 与 W1、W2 
 | W1 | 已验收 | 2026-12-14 | tools `feat/douyin-account-members`，2026-12-14 |
 | W2 | 待开始 | — | — |
 | W3 | 已验收 | 2026-12-14 | yootun-agent `feat/douyin-account-members`，2026-12-14 |
-| W4 | 待开始 | — | — |
+| W4a | 待开始 | — | — |
+| W4b | 待开始 | — | — |
+| W4c | 待开始 | — | — |
 | W5 | 已验收 | 2026-12-14 | yootun-agent `feat/douyin-account-members`，2026-12-14 |
 | W6 | 待开始 | — | — |
 
