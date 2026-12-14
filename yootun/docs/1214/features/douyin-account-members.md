@@ -34,7 +34,7 @@ W3 依赖 W2 部署到测试环境或本地 tools 实例可达；W0 与 W1、W2 
 
 | 工单 | 状态 | 验收日期 | 提交 |
 |---|---|---|---|
-| W0 | 待开始 | — | — |
+| W0 | 已验收 | 2026-12-14 | tools `feat/douyin-account-members`，2026-12-14 |
 | W1 | 待开始 | — | — |
 | W2 | 待开始 | — | — |
 | W3 | 待开始 | — | — |
@@ -98,7 +98,7 @@ D7 写侧不校验部门的理由：部门是会变动的组织属性，全量�
 | F9 | `passthrough` 的载荷形态是嵌套 `{ status: 'ready', data }`；`accounts.list` 是平铺 `{ status, accounts, remoteError }` | `plugins/dsh-douyin-workbench/src/handlers.ts` |
 | F10 | `ACTION_SCHEMAS` 与 `ACTION_TOOL_MAP` 各 57 项，`handlers` 键顺序被测试精确锁定 | `tests/route.test.ts`、`tests/host.test.ts` |
 | F11 | `REASON_KEYS: Record<StableErrorCode, DouyinLocaleKey>` 缺键即类型报错；`errors.ts` 有抖音、viral、公共三张服务端码白名单 | `src/client/format.ts`、`src/errors.ts` |
-| F12 | tools 计数锁：`registry.py` 断言 Agent 46、Workbench 151；`tests/yootun/test_contract.py` 仍断言总数 195 与 Workbench 149，建单时实测失败（实际 197）；`tests/yootun/test_schema_parity.py` 断言 parity 对 164、无源能力工具 28 | tools `registry.py` 与两份测试 |
+| F12 | tools 计数锁：`registry.py` 断言 Agent 46、Workbench 151；`tests/yootun/test_contract.py` 仍断言总数 195 与 Workbench 149，建单时实测失败（实际 197）；`tests/yootun/test_schema_parity.py` 断言 parity 对 164、无源能力工具 28（后者也是过时断言，派生值为 30，差额是 1209 单的两个配额工具）。W0 已于 2026-12-14 把两份测试的断言修到与 `registry.py` 一致 | tools `registry.py` 与两份测试 |
 | F13 | alembic 目录内最新迁移是 `20261209_0102`（其父为 `20261207_0101`）；目录内另有一份历史合并迁移 | tools `alembic/versions/` |
 | F14 | 报表共享包：详情表按 `hasOwnerColumn` 决定是否渲染负责人列，HTML 导出无条件输出该列，词典键 `report.col.owner`；测试有 4 处相关断言 | `packages/dsh-client-report/src/{report-detail,report-export}.tsx`、`tests/report-client.test.tsx` |
 | F15 | 投流弹层的取消、保存中、保存三个按钮复用了 `owner.cancel` / `owner.saving` / `owner.save` 词典键 | `src/client/PromotionModal.tsx` |
@@ -179,7 +179,7 @@ tools 契约文档对齐：`docs/1116/yootun-mcp.md` §4.2（抖音数据域清�
 | `members_updated_by` | `VARCHAR(128)` | 是 | — | 最后修改人（沿用 `resolve_actor_account` 口径） |
 | `members_updated_at` | `TIMESTAMPTZ` | 是 | — | 最后修改时间 |
 
-迁移文件 `alembic/versions/20261214_0103_douyin_account_members.py`：`revision = "20261214_0103"`；`down_revision` 取实施时 `uv run alembic heads` 的输出（建单时目录内最新为 `20261209_0102`；目录内另有一份历史合并迁移，动手前先确认只有一个 head）。编号若与并行分支冲突，以合入顺序靠后者改号并重定父节点。
+迁移文件 `alembic/versions/20261214_0103_douyin_account_members.py`：`revision = "20261214_0103"`；`down_revision = "20261209_0102"`（W0 验收时 `uv run alembic heads` 输出为单一 head `20261209_0102`；W1 动手前再跑一次确认仍是单 head，变了则以实际为准）。编号若与并行分支冲突，以合入顺序靠后者改号并重定父节点。
 
 ```python
 def upgrade() -> None:
@@ -392,7 +392,7 @@ memberEmployeeId: Annotated[str | None, Field(min_length=1, max_length=64)] = No
 
 | 位置 | 改动 | 必改 | 依据 |
 |---|---|---|---|
-| `tests/yootun/test_contract.py`、`tests/yootun/test_schema_parity.py` | W0：把过时计数断言修到与 `registry.py` 一致；W1/W2：按本单增量各加 1 | 是 | F12；不修基线则本单的测试无法验证 |
+| `tests/yootun/test_contract.py`、`tests/yootun/test_schema_parity.py` | W0：把过时计数断言修到与 `registry.py` 一致（已完成，2026-12-14）；W1：新增写工具后按 §6.3 的表同步 | 是 | F12；不修基线则本单的测试无法验证 |
 | `alembic/versions/20261214_0103_douyin_account_members.py`（新） | §2.2 迁移 | 是 | 纯增量列 |
 | `src/tools_dofe/models/entities.py` | `DouyinAccountRecord` 增 7 个属性与 `CheckConstraint` | 是 | 与迁移一致 |
 | `src/tools_dofe/services/douyin_operation/constants.py` | 增 `MEMBER_DIRECTOR_MAX = 5`、`MEMBER_SET_KEY_PREFIX` | 是 | 上限与键模板单一来源 |
@@ -572,19 +572,21 @@ def set_account_members(db: Session, *, input: DouyinAccountMemberSetInput) -> d
 | `workbench/server.py` 工具清单与导出映射 | 各增一行，位置同上 |
 | `workbench/server.py` 工具函数 | §6.1 |
 
-计数锁。建单时 `tests/yootun/test_contract.py` 的计数断言已落后于 `registry.py`（F12），按下表顺序处理；表内数字是建单时的观察值，实施时以实际断言为准逐处核对，不凭本表数字改：
+计数锁。W0 已于 2026-12-14 完成基线修复（`uv run pytest tests/yootun/test_contract.py tests/yootun/test_schema_parity.py -q` 194 项全绿）。下表「当前」一列是 W0 之后、本单增量之前的实际值，W1 按「本单增量后」一列修改；以实际断言为准逐处核对，不凭本表数字改：
 
-| 断言 | 建单时 | W0 修基线后 | 本单增量后 |
+| 断言 | 当前（W0 后） | 本单增量后 | 由哪个工单改 |
 |---|---|---|---|
-| `registry.py` `len(WORKBENCH_TOOLS)` | 151 | 不动 | 152 |
-| `test_contract.py` 工具总数（函数名含 `195`） | 195（失败，实际 197） | 197 | 198 |
-| `test_contract.py` Workbench 工具数（函数名含 `149`） | 149（过时） | 151 | 152 |
-| `test_contract.py` `len(names) == 298 + 195 + 5` | 过时 | 按实际 | 被加数再加 1 |
-| `test_contract.py` 读写工具计数 | 未核对 | 按实际 | 新增的是写工具，读计数不变；写计数若有断言则加 1 |
-| `test_schema_parity.py` `len(WORKBENCH_SOURCELESS_TOOLS)` | 28 | 核对 | 29 |
-| `test_schema_parity.py` parity 对数 | 164 | 核对 | 不变（无源工具不进 parity 对）；以实际为准 |
+| `registry.py` `len(WORKBENCH_TOOLS)` | 151 | 152 | W1 |
+| `registry.py` `len(AGENT_TOOLS)` | 46 | 不变 | — |
+| `test_contract.py` 工具总数（函数名 W0 已改为含 `197`） | 197 | 198 | W1 |
+| `test_contract.py` Workbench 工具数（函数名 W0 已改为含 `151`） | 151 | 152 | W1 |
+| `test_contract.py` `len(names) == 298 + 197 + 5` | `298 + 197 + 5` | `298 + 198 + 5` | W1 |
+| `test_contract.py` 读写工具计数 `39 + 76` | 未红，按实际不动 | 新增的是写工具，读计数不变 | W1 核对 |
+| `test_schema_parity.py` `len(WORKBENCH_SOURCELESS_TOOLS)` | 30（建单时记的 28 是过时断言） | 31 | W1 |
+| `test_schema_parity.py` parity 对数 | 164 | 不变（无源工具不进 parity 对） | — |
+| `test_schema_parity.py` 无源分解注释「197 = 164 + 33」 | 33（Agent 3 + Workbench 30） | 34（Agent 3 + Workbench 31），总数同步改 198 | W1 |
 
-两个测试函数名里的数字（`195`、`149`）与断言一起改，避免函数名继续说谎。`test_contract.py` 里有一处把无源工具集合减去 HR 工具后做集合断言的用例，实施时核对新工具是否落入该集合并同步。
+含数字的测试函数名随断言一起改（W0 已改过一轮：`_197_tools`、`_151_tools`、`_46_tools`），W1 再改总数与 Workbench 两处。`registry.py` 内部还有几处与工具计数相关的过时注释（Workbench 149、总数 195 之类），W1 改同文件断言时一并校正到增量后的实际值。`test_contract.py` 里有一处把无源工具集合减去 HR 工具后做集合断言的用例，W1 核对新工具是否落入该集合并同步。
 
 契约文档 `docs/1116/yootun-mcp.md`：
 
