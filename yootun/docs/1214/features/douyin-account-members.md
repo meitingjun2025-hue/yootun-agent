@@ -28,6 +28,7 @@
 | W4b | yootun-agent | 账号成员弹层（替换负责人弹层）、工具栏入口、员工目录加载与保存流程 | client 组测试通过 |
 | W4c | yootun-agent | 总览「成员」筛选与编导列、分析页成员行、保存后总览重查与筛选校准、删 `ownerName` 与旧词典键 | client 组测试通过；明暗主题与三档宽度目检通过 |
 | W5 | yootun-agent | 报表共享包：「账号负责人」列换成「成员」列（编导花名加悬浮完整成员），HTML 导出同步；四处测试垫片补 `HoverCard` | `pnpm --filter @yootun/dsh-client-report test` 与三个工作台的 client 测试通过 |
+| R1 | 两仓 | 独立 review 后的修复：成员写入的乐观锁补行锁并加确定性并发用例（tools）；账号名列省略、总览筛选挂载行为锁定（yootun-agent） | tools 三组 pytest 与 yootun-agent 抖音包五条命令通过；并发写入经真实 MCP 链路验证 |
 | W6 | 三仓 | 本地联调、测试类型门禁、lint、打包闭包校验、真机验收 | §5 两张清单全部勾选，§4 回填完整 |
 
 W3 依赖 W2 部署到测试环境或本地 tools 实例可达；W0 与 W1、W2 同在 tools 特性分支上按序提交。
@@ -46,7 +47,8 @@ W4 原为一个工单，2026-12-14 按主控排程拆为 W4a、W4b、W4c 三个�
 | W4b | 已验收 | 2026-12-14 | yootun-agent `feat/douyin-account-members`，2026-12-14 |
 | W4c | 已验收（代码与测试）；明暗主题与三档宽度目检随 W6 端到端联调 | 2026-12-14 | yootun-agent `feat/douyin-account-members`，2026-12-14 |
 | W5 | 已验收 | 2026-12-14 | yootun-agent `feat/douyin-account-members`，2026-12-14 |
-| W6 | 待开始 | — | — |
+| R1 | 已验收 | 2026-12-14 | tools 与 yootun-agent 的 `feat/douyin-account-members`，2026-12-14 |
+| W6 | 进行中 | — | 界面联调进行中 |
 
 ### 0.3 全局不变式（违反即返工）
 
@@ -229,6 +231,7 @@ def workbench_douyin_account_member_set(
 
 - 必填：`accountId`（1–80 字符）、`expectedVersion`（0 到 2147483647 的整数）、`directors`（字符串数组，最多 5 项，每项 1–64 字符）、`idempotencyKey`（1–128 字符）。
 - 可选：`operator` / `shooter` / `editor`（各为 1–64 字符串或 `null`，缺省 `null`，表示清空）。
+- 四个角色位的 `employeeId` 先去首尾空白再校验长度（入参模型 `strip_whitespace`）；`tools/list` 的 inputSchema 只体现长度约束。
 - 未声明的键一律拒绝：MCP 协议层按工具签名拒绝未知参数（`Unknown arguments for tool`），入参模型 `extra='forbid'` 二次兜底。schema 文本不输出 `additionalProperties`，可选参数呈 `anyOf`（字符串或 `null`）形态；本地实例 `tools/list` 已核对（§7.3）。
 
 语义：
@@ -334,7 +337,7 @@ memberEmployeeId: Annotated[str | None, Field(min_length=1, max_length=64)] = No
 | `EMPLOYEE_NOT_FOUND` | 复用（HR 域已有） | 任一 `employeeId` 在员工表不存在 | 提示「所选人员不存在，请重新选择」，并重载人员目录 |
 | `MEMBER_DUPLICATE` | 新增 | `directors` 含重复 ID | 提示「编导中有重复人员」；正常界面不会产生 |
 | `MEMBER_LIMIT_EXCEEDED` | 新增 | 编导超过 5 人 | 提示「编导最多 5 人」；正常界面不会产生 |
-| `CONCURRENT_MODIFICATION` | 复用（HR 域员工、角色与调休更新已有；抖音域此前无抛出点，排期行版本失配抛 `SCHEDULE_ROW_CONFLICT`） | `expectedVersion` 与当前版本不一致 | 提示已被他人修改，提供「重新加载」 |
+| `CONCURRENT_MODIFICATION` | 复用（HR 域员工、角色与调休更新已有；抖音域此前无抛出点，排期行版本失配抛 `SCHEDULE_ROW_CONFLICT`） | `expectedVersion` 与当前版本不一致；取行带行锁，版本比对与写入在同一把行锁下完成，并发保存只有先提交者成功 | 提示已被他人修改，提供「重新加载」 |
 | `INVALID_IDEMPOTENCY_KEY` `IDEMPOTENCY_KEY_REQUIRED` `IDEMPOTENCY_CONFLICT` `IDEMPOTENCY_IN_PROGRESS` `IDEMPOTENCY_OUTCOME_UNKNOWN` | 复用 | 幂等层 | 沿用通用保存失败文案 |
 | `VALIDATION_ERROR` | 复用 | 其他入参非法 | 通用保存失败文案 |
 
@@ -508,7 +511,13 @@ memberEmployeeId: Annotated[str | None, Field(min_length=1, max_length=64)] = No
 
 ```python
 def set_account_members(db: Session, *, input: DouyinAccountMemberSetInput) -> dict[str, object]:
-    record = db.get(DouyinAccountRecord, input.account_id)
+    # 行锁先于版本比对：版本检查与成员写入必须在同一把行锁下完成，
+    # 否则并发请求会同时读到同一版本、双双通过检查后互相覆盖。
+    record = db.scalar(
+        select(DouyinAccountRecord)
+        .where(DouyinAccountRecord.account_id == input.account_id)
+        .with_for_update()
+    )
     if record is None or record.delete_state != c.DELETE_STATE_NONE:
         raise BusinessError("The douyin account was not found.", error_code="ACCOUNT_NOT_FOUND")
     directors = list(input.directors)
@@ -1051,6 +1060,7 @@ uv run pytest tests/yootun/test_contract.py tests/yootun/test_schema_parity.py t
 - `directors` 6 项：经工具调用被入参模型拒绝且不落库；直接调用服务层返回 `MEMBER_LIMIT_EXCEEDED`。
 - 任一 `employeeId` 不存在：`EMPLOYEE_NOT_FOUND`，不落库。
 - `expectedVersion` 落后一位：`CONCURRENT_MODIFICATION`，不落库。
+- 并发保存（独立临时库，确定性编排）：连接 A 持账号行锁不提交时，另一会话的保存必须阻塞；A 把版本加 1 并提交后，被阻塞的保存返回 `CONCURRENT_MODIFICATION` 且成员列不被覆盖。去掉行锁本用例即红。
 - 校验顺序：账号不存在且版本不符时先报 `ACCOUNT_NOT_FOUND`；重复且员工不存在时先报 `MEMBER_DUPLICATE`。
 - 幂等：同键同参重放返回同形结果且版本只加 1；同键异参返回 `IDEMPOTENCY_CONFLICT`；键前缀错误返回 `INVALID_IDEMPOTENCY_KEY`。
 - 请求未声明字段被拒绝（`additionalProperties=false`）。
