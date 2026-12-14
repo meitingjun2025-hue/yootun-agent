@@ -8,8 +8,10 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { WorkbenchMcpError } from '@yootun/dsh-workbench-mcp'
 import { createRouteHandler, type RouteRequest, type RouteResponse } from '../src/route.ts'
 import { buildRouteHandlers, createDouyinHostDeps } from '../src/index.ts'
+import { safeCode } from '../src/errors.ts'
 import { MEMBER_DEPARTMENT, readEmployeeOptions, readMembersPayload } from '../src/members.ts'
 import { createFakeWorkbench, tempRoot, testDeps, type FakeWorkbenchCall } from './fakes.ts'
 import { routeAction } from './route-actions.ts'
@@ -252,4 +254,25 @@ test('契约：错误响应的码——工具不可用与成员冲突稳定透�
   } finally {
     await cleanup()
   }
+})
+
+test('契约：连接器真实 WorkbenchMcpError——业务码经 payload 投影、白名单外不泄露、传输类经自身 code', () => {
+  // 连接器 client.ts 业务失败分支的真实形态：自身 code 是通用码
+  // workbench_call_failed，服务端业务码在 payload.error.code（isError 结果的
+  // structuredContent）。safeCode 必须先读 payload 再看自身码，否则业务码
+  // 永远透不出（真机并发保存冲突显示通用「保存失败」的根因）。
+  const conflict = new WorkbenchMcpError(
+    'workbench_call_failed',
+    'workbench tool "workbench_douyin_account_member_set" reported a business failure',
+    { error: { code: 'CONCURRENT_MODIFICATION', message: 'account members modified concurrently', retryable: false, requestId: 'req-1' } },
+  )
+  assert.equal(safeCode(conflict), 'CONCURRENT_MODIFICATION', '服务端业务码经 payload 稳定透出')
+  // 业务码不在稳定码白名单：内部码不泄露，落连接器自身码 workbench_call_failed。
+  const internal = new WorkbenchMcpError('workbench_call_failed', 'business failure', {
+    error: { code: 'SOME_INTERNAL_CODE', message: 'internal detail' },
+  })
+  assert.equal(safeCode(internal), 'workbench_call_failed', '白名单外的服务端内部码不透出')
+  // 传输类抛点（工具未广播等门禁与超时/取消投影）：无 payload，自身 code 原样投影。
+  const transport = new WorkbenchMcpError('workbench_tool_unavailable', 'workbench tool "x" is not advertised by the workbench server')
+  assert.equal(safeCode(transport), 'workbench_tool_unavailable', '传输类码经自身 code 原样投影')
 })

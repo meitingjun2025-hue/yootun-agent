@@ -11,15 +11,29 @@ import { createDouyinHostDeps, type DouyinHostContext, type DouyinHandlerDeps } 
 import type { RouteRequest, RouteResponse } from '../src/route.ts'
 import type { WorkbenchFace } from '../src/workbench.ts'
 
-/** 带稳定码的 Workbench 业务失败（WorkbenchMcpError 形态：payload.error.code）。 */
+/**
+ * 按连接器真实投影形态模拟 WorkbenchMcpError（两类抛点，形态依据连接器
+ * `dsh-workbench-mcp` 的 client.ts 与 service 层）：
+ * - 传输类码（`workbench_` 前缀）：错误自身 `code` 等于该码、无 `payload`——
+ *   域门（`workbench_tool_denied`）、激活/凭据门禁（`workbench_not_activated`
+ *   / `workbench_credential_unavailable`）、工具未广播（`workbench_tool_unavailable`）
+ *   等门禁抛点与 client.ts 的超时/取消/传输投影均不带服务端 envelope；
+ * - 其余视为服务端业务码：错误自身 `code` 为通用码 `workbench_call_failed`，
+ *   `payload` 为 `{ error: { code, message } }`——client.ts 对工具 `isError:
+ *   true` 结果的业务失败分支（服务端业务码在 payload.error.code）。
+ */
 export class FakeWorkbenchError extends Error {
-  /** The server's stable envelope（Tools contract shape）. */
-  readonly payload: { error: { code: string } }
+  /** 连接器投影码：传输类为原码；业务失败统一为 `workbench_call_failed`。 */
+  readonly code: string
+  /** 服务端稳定 envelope（Tools contract shape）；仅业务失败携带。 */
+  readonly payload?: { error: { code: string; message: string } }
 
   constructor(code: string) {
-    super(JSON.stringify({ error: { code } }))
+    const transport = code.startsWith('workbench_')
+    super(transport ? code : `workbench tool reported a business failure (${code})`)
     this.name = 'WorkbenchMcpError'
-    this.payload = { error: { code } }
+    this.code = transport ? code : 'workbench_call_failed'
+    if (!transport) this.payload = { error: { code, message: 'business failure' } }
   }
 }
 

@@ -29,6 +29,7 @@
 | W4c | yootun-agent | 总览「成员」筛选与编导列、分析页成员行、保存后总览重查与筛选校准、删 `ownerName` 与旧词典键 | client 组测试通过；明暗主题与三档宽度目检通过 |
 | W5 | yootun-agent | 报表共享包：「账号负责人」列换成「成员」列（编导花名加悬浮完整成员），HTML 导出同步；四处测试垫片补 `HoverCard` | `pnpm --filter @yootun/dsh-client-report test` 与三个工作台的 client 测试通过 |
 | R1 | 两仓 | 独立 review 后的修复：成员写入的乐观锁补行锁并加确定性并发用例（tools）；账号名列省略、总览筛选挂载行为锁定（yootun-agent） | tools 三组 pytest 与 yootun-agent 抖音包五条命令通过；并发写入经真实 MCP 链路验证 |
+| R2 | yootun-agent | 端到端联调发现并修复：工具业务错误码经路由未透出（`safeCode` 先看错误自身的通用码）；测试夹具改为连接器两类真实抛点，并用连接器真实错误类加契约锁 | 抖音包五条命令与 workbench-mcp 测试通过；两窗口并发保存在真实链路复验，后保存者见冲突提示并可重新加载 |
 | W6 | 三仓 | 本地联调、测试类型门禁、lint、打包闭包校验、真机验收 | §5 两张清单全部勾选，§4 回填完整 |
 
 W3 依赖 W2 部署到测试环境或本地 tools 实例可达；W0 与 W1、W2 同在 tools 特性分支上按序提交。
@@ -48,6 +49,7 @@ W4 原为一个工单，2026-12-14 按主控排程拆为 W4a、W4b、W4c 三个�
 | W4c | 已验收（代码与测试）；明暗主题与三档宽度目检随 W6 端到端联调 | 2026-12-14 | yootun-agent `feat/douyin-account-members`，2026-12-14 |
 | W5 | 已验收 | 2026-12-14 | yootun-agent `feat/douyin-account-members`，2026-12-14 |
 | R1 | 已验收 | 2026-12-14 | tools 与 yootun-agent 的 `feat/douyin-account-members`，2026-12-14 |
+| R2 | 已验收 | 2026-12-14 | yootun-agent 的 `feat/douyin-account-members`，2026-12-14 |
 | W6 | 进行中 | — | 界面联调进行中 |
 
 ### 0.3 全局不变式（违反即返工）
@@ -425,6 +427,7 @@ memberEmployeeId: Annotated[str | None, Field(min_length=1, max_length=64)] = No
 | `yootun/plugins/dsh-douyin-workbench/src/members.ts`（新） | `MEMBER_DEPARTMENT` 常量、Host 侧成员与员工目录的读取校验 | 是 | wire 边界校验；部门字面量唯一出现处 |
 | `yootun/plugins/dsh-douyin-workbench/src/handlers.ts` | `projectAccounts` 增 `members`；新增 `employee.list` 与 `account.member.set` 两个 handler；`overview.get` 的键表增 `memberEmployeeId` | 是 | §6.5 |
 | `yootun/plugins/dsh-douyin-workbench/src/errors.ts` | 抖音码白名单增 `EMPLOYEE_NOT_FOUND` `MEMBER_DUPLICATE` `MEMBER_LIMIT_EXCEEDED`；公共码白名单增 `CONCURRENT_MODIFICATION` | 是 | §2.7 |
+| `yootun/plugins/dsh-douyin-workbench/src/errors.ts`（`safeCode`） | 先读错误 `payload` 里的服务端业务码，再看错误自身的码：连接器对工具业务失败抛出的 `WorkbenchMcpError` 自身码是通用码 `workbench_call_failed`，业务码在 `payload.error.code`；此前先看自身码，业务码永远透不出（既有缺陷，界面联调发现） | 是（联调修复） | §6.13 第 11 条 |
 | `yootun/plugins/dsh-douyin-workbench/src/client/format.ts` | `REASON_KEYS` 增四个新码的词条键 | 是 | F11 缺键即类型报错 |
 | `yootun/plugins/dsh-douyin-workbench/src/client/schema.ts` | 成员与员工选项类型、读取器；`AccountRow` `CatalogEntry` `OverviewAccountRow` `AnalysisData.account` 增 `members`、删 `ownerName` | 是 | §6.6 |
 | `yootun/plugins/dsh-douyin-workbench/src/client/members.ts`（新） | 纯函数：成员工具、筛选选项、成员行文案的拼接 | 是 | 可单测、无 React 依赖 |
@@ -1023,6 +1026,7 @@ export interface ReportMembers {
 8. Host 侧 `employee.list` 的响应只保留四个键，角色、Key 掩码、余额不进入浏览器。
 9. 域门放行的是 `hr` 域；本插件只登记一个 `hr` 工具的 handler，其余 `workbench_hr_*` 没有入口。
 10. 成员相关的所有纯逻辑放在 `members.ts`，组件只负责渲染与事件，便于 `node --test` 覆盖边界（空、满、重复、调离、花名为空）。
+11. 服务端业务错误码要经路由透出，`safeCode` 必须先读错误 `payload` 里的业务码、再看错误自身的码：连接器对工具业务失败抛出的 `WorkbenchMcpError` 自身码是通用码 `workbench_call_failed`，业务码在 `payload.error.code`；测试夹具按连接器两类真实抛点构造（传输类无 `payload`，业务失败带 `payload`）。
 
 ### 6.14 自创组件准入：编导多选复合件（插件局部）
 
@@ -1109,6 +1113,7 @@ pnpm run lint
 | `tests/d2.test.ts` | `projectAccounts` 的 `members`：远端覆盖本地、本地行与缺键时为 `null`、畸形远端值为 `null`；`ownerName` 投影与改前逐字相等 |
 | `tests/source-conventions.test.ts` | `MEMBER_DEPARTMENT` 在 `src/` 中只出现一次；client 的 `DIRECTOR_MAX` 与路由 `arrays.directors.maxItems` 相等 |
 | 不 mock `api.ts` 的契约测试（放 `tests/members.test.ts`） | 以 `buildRouteHandlers` 的真实返回形态驱动 `readEmployeeOptions` 与 `readMembers`，断言载荷读得到，并覆盖错误响应的码 |
+| 连接器真实错误形态的契约锁（放 `tests/members.test.ts`） | 用连接器包导出的真实 `WorkbenchMcpError` 构造业务失败、白名单外内部码、传输类三种形态，断言 `safeCode` 分别返回业务码、`workbench_call_failed`、传输码；路由级用例经夹具的真实形态断言 `account.member.set` 的冲突响应码 |
 
 抖音插件 client 组（vitest，`tests/client/`，新文件 `members.test.tsx`）：
 
