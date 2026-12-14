@@ -8,9 +8,9 @@
  * [kit](../../../packages/dsh-workbench-host-kit/src/route.ts) 承担，本模块只
  * 保留抖音的 action 契约、校验器与稳定码实例化。
  *
- * action 契约 = 分册 15 §3 冻结的全部 56 项 + `collect.running`；allowlist 内
- * 未实现项按 unknown_action 拒绝（fail loud，不做静默半实现；wx/xhs 模板同款
- * 口径）。
+ * action 契约 = 分册 15 §3 冻结的全部 56 项 + `collect.running` + 1214 实施单
+ * §6.5 的 `employee.list` / `account.member.set`；allowlist 内未实现项按
+ * unknown_action 拒绝（fail loud，不做静默半实现；wx/xhs 模板同款口径）。
  * @module
  */
 import { createActionRoute, type ActionHandler as KitActionHandler, type HandlerPayload as KitHandlerPayload, type RouteRequest, type RouteResponse } from '@yootun/dsh-workbench-host-kit'
@@ -79,8 +79,8 @@ const DEFAULT_ARRAY_MAX_ITEMS = 9
 const DEFAULT_ARRAY_ITEM_MAX = 128
 
 /**
- * Per-action input contracts：57 项（分册 15 §3 的 56 项 + `collect.running`；
- * 显式 allowlist；
+ * Per-action input contracts：59 项（分册 15 §3 的 56 项 + `collect.running` +
+ * `employee.list` / `account.member.set`；显式 allowlist；
  * 未知字段拒绝；长度/数值/数组边界就地拒绝，不静默截断数值越界）。
  */
 export const ACTION_SCHEMAS: Readonly<Record<string, ActionSchema>> = Object.freeze({
@@ -115,10 +115,10 @@ export const ACTION_SCHEMAS: Readonly<Record<string, ActionSchema>> = Object.fre
   'export': { required: ['accountId'], fields: { accountId: 'string' } },
   'overview.get': {
     fields: {
-      accountIds: 'stringArray', publishFrom: 'date', publishTo: 'date', ownerName: 'string', sort: 'string',
+      accountIds: 'stringArray', publishFrom: 'date', publishTo: 'date', ownerName: 'string', memberEmployeeId: 'string', sort: 'string',
       topN: 'integer', hotType: 'string', cursor: 'string', limit: 'integer', ruleVersion: 'string',
     },
-    limits: { sort: 32, hotType: 32, cursor: 512, ruleVersion: 32 },
+    limits: { sort: 32, hotType: 32, cursor: 512, ruleVersion: 32, memberEmployeeId: 64 },
     ranges: { topN: { min: 1, max: 10000 }, limit: { min: 1, max: 10000 } },
     enums: { sort: ['hot_count', 'hot_rate', 'median_play', 'total_play', 'engagement_rate'] },
     arrays: { accountIds: { maxItems: 200 } },
@@ -183,6 +183,19 @@ export const ACTION_SCHEMAS: Readonly<Record<string, ActionSchema>> = Object.fre
   'report.get': { required: ['reportId'], fields: { reportId: 'string' } },
   'report.regenerate': { required: ['reportId', 'idempotencyKey'], idempotency: { idempotencyKey: { segment: 'douyin:report_regenerate', boundField: 'reportId' } }, fields: { reportId: 'string', idempotencyKey: 'string' } },
   'account.owner.set': { required: ['accountId', 'ownerName', 'idempotencyKey'], idempotency: { idempotencyKey: { segment: 'douyin:account_owner_set' } }, fields: { accountId: 'string', ownerName: 'string', idempotencyKey: 'string' } },
+  // 员工目录只读（Host 固定传 MEMBER_DEPARTMENT，无入参）；成员写入全量替换
+  // 四角色，expectedVersion 显式 min:0（integer 缺省下限是 1，版本从 0 起）；
+  // directors 允许空数组、重复项由服务层判 MEMBER_DUPLICATE；三个单值角色
+  // 传空串时被校验器丢弃，等价于清空。
+  'employee.list': { fields: {} },
+  'account.member.set': {
+    required: ['accountId', 'expectedVersion', 'directors', 'idempotencyKey'],
+    idempotency: { idempotencyKey: { segment: 'douyin:account_member_set' } },
+    fields: { accountId: 'string', expectedVersion: 'integer', directors: 'stringArray', operator: 'string', shooter: 'string', editor: 'string', idempotencyKey: 'string' },
+    limits: { accountId: 128, operator: 64, shooter: 64, editor: 64 },
+    arrays: { directors: { maxItems: 5, itemMax: 64 } },
+    ranges: { expectedVersion: { min: 0, max: Number.MAX_SAFE_INTEGER } },
+  },
   'work.promotion.save': { required: ['accountId', 'workId', 'playCount', 'fansCount', 'costAmount', 'durationHours', 'idempotencyKey'], idempotency: { idempotencyKey: { segment: 'douyin:work_promotion_save' } },
     fields: {
       accountId: 'string', workId: 'string', playCount: 'integer', fansCount: 'integer', costAmount: 'decimal',
@@ -296,7 +309,7 @@ export const ACTION_SCHEMAS: Readonly<Record<string, ActionSchema>> = Object.fre
  */
 export type ActionToolBinding =
   | { kind: 'local' }
-  | { kind: 'remote'; domain: 'douyin' | 'viral'; tools: readonly string[] }
+  | { kind: 'remote'; domain: 'douyin' | 'viral' | 'hr'; tools: readonly string[] }
 
 /** Per-action remote/local bindings（collect 编排触达的工具集合全列）。 */
 export const ACTION_TOOL_MAP: Readonly<Record<string, ActionToolBinding>> = Object.freeze({
@@ -371,6 +384,8 @@ export const ACTION_TOOL_MAP: Readonly<Record<string, ActionToolBinding>> = Obje
   'report.get': { kind: 'remote', domain: 'douyin', tools: ['workbench_douyin_report_get'] },
   'report.regenerate': { kind: 'remote', domain: 'douyin', tools: ['workbench_douyin_report_regenerate'] },
   'account.owner.set': { kind: 'remote', domain: 'douyin', tools: ['workbench_douyin_account_owner_set'] },
+  'employee.list': { kind: 'remote', domain: 'hr', tools: ['workbench_hr_employee_list'] },
+  'account.member.set': { kind: 'remote', domain: 'douyin', tools: ['workbench_douyin_account_member_set'] },
   'work.promotion.save': { kind: 'remote', domain: 'douyin', tools: ['workbench_douyin_work_promotion_save'] },
   'schedule.list': { kind: 'remote', domain: 'douyin', tools: ['workbench_douyin_publish_schedule_list'] },
   'schedule.rowCreate': { kind: 'remote', domain: 'douyin', tools: ['workbench_douyin_publish_schedule_row_create'] },

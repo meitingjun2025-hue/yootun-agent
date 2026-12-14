@@ -43,3 +43,12 @@ test('本包 src/ 与 tests/ 无 unknown/never 类型断言（守卫式投影替
   }
   assert.deepEqual(offenders, [], '发现禁用断言，改为类型守卫或 schema 投影（recordOf 同款）')
 })
+
+test('MEMBER_DEPARTMENT 字面量在 src/ 中只出现一次（members.ts 单点定义；1214 实施单 §6.4）', () => {
+  const literal = '新媒体部'
+  const offenders = sourceFiles(join(ROOT, 'src'))
+    .map(path => ({ path, text: readFileSync(path, 'utf8') }))
+    .filter(file => file.text.includes(literal))
+    .map(file => file.path)
+  assert.deepEqual(offenders, [join(ROOT, 'src', 'members.ts')], '部门字面量只允许出现在 members.ts（消费方一律引 MEMBER_DEPARTMENT 常量）')
+})

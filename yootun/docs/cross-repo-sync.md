@@ -28,7 +28,7 @@
 export const CALLER_DOMAINS = {
   'wx-workbench':     ['wx'],
   'xhs-workbench':    ['xhs'],
-  'douyin-workbench': ['douyin', 'viral'],
+  'douyin-workbench': ['douyin', 'viral', 'hr'],
   'media-upload':     ['tos'],
 }
 ```

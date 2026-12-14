@@ -24,7 +24,7 @@ export const WORKBENCH_TOOL_PREFIX = 'workbench_'
 export const CALLER_DOMAINS: Readonly<Record<WorkbenchCaller, readonly WorkbenchDomain[]>> = Object.freeze({
   'wx-workbench': ['wx'],
   'xhs-workbench': ['xhs'],
-  'douyin-workbench': ['douyin', 'viral'],
+  'douyin-workbench': ['douyin', 'viral', 'hr'],
   'media-upload': ['tos'],
   'hr-workbench': ['hr'],
   'im-bots': ['im'],

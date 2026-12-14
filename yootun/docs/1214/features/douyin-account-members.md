@@ -37,7 +37,7 @@ W3 依赖 W2 部署到测试环境或本地 tools 实例可达；W0 与 W1、W2 
 | W0 | 已验收 | 2026-12-14 | tools `feat/douyin-account-members`，2026-12-14 |
 | W1 | 待开始 | — | — |
 | W2 | 待开始 | — | — |
-| W3 | 待开始 | — | — |
+| W3 | 已验收 | 2026-12-14 | yootun-agent `feat/douyin-account-members`，2026-12-14 |
 | W4 | 待开始 | — | — |
 | W5 | 待开始 | — | — |
 | W6 | 待开始 | — | — |
@@ -341,7 +341,7 @@ memberEmployeeId: Annotated[str | None, Field(min_length=1, max_length=64)] = No
 | `EMPLOYEE_NOT_FOUND` | 复用（HR 域已有） | 任一 `employeeId` 在员工表不存在 | 提示「所选人员不存在，请重新选择」，并重载人员目录 |
 | `MEMBER_DUPLICATE` | 新增 | `directors` 含重复 ID | 提示「编导中有重复人员」；正常界面不会产生 |
 | `MEMBER_LIMIT_EXCEEDED` | 新增 | 编导超过 5 人 | 提示「编导最多 5 人」；正常界面不会产生 |
-| `CONCURRENT_MODIFICATION` | 复用（排期行与员工更新已有） | `expectedVersion` 与当前版本不一致 | 提示已被他人修改，提供「重新加载」 |
+| `CONCURRENT_MODIFICATION` | 复用（HR 域员工、角色与调休更新已有；抖音域此前无抛出点，排期行版本失配抛 `SCHEDULE_ROW_CONFLICT`） | `expectedVersion` 与当前版本不一致 | 提示已被他人修改，提供「重新加载」 |
 | `INVALID_IDEMPOTENCY_KEY` `IDEMPOTENCY_KEY_REQUIRED` `IDEMPOTENCY_CONFLICT` `IDEMPOTENCY_IN_PROGRESS` `IDEMPOTENCY_OUTCOME_UNKNOWN` | 复用 | 幂等层 | 沿用通用保存失败文案 |
 | `VALIDATION_ERROR` | 复用 | 其他入参非法 | 通用保存失败文案 |
 
@@ -418,6 +418,7 @@ memberEmployeeId: Annotated[str | None, Field(min_length=1, max_length=64)] = No
 |---|---|---|---|
 | `yootun/plugins/dsh-workbench-mcp/src/whitelist.ts` | `CALLER_DOMAINS['douyin-workbench']` 改为 `['douyin', 'viral', 'hr']` | 是 | §2.5 的 `workbench_hr_*` 需经抖音 caller 可达 |
 | `yootun/plugins/dsh-workbench-mcp/tests/workbench-mcp.test.ts` | 更新抖音 caller 的域断言；补「可达员工目录、hr 域放行的是域不是工具」的说明性断言 | 是 | 域门变更需要测试 |
+| `yootun/docs/cross-repo-sync.md` | §2.1 的 `CALLER_DOMAINS` 示例中抖音 caller 的域同步为 `['douyin', 'viral', 'hr']` | 是 | 域门变更的文档伴随更新 |
 | `yootun/plugins/dsh-douyin-workbench/src/workbench.ts` | `WorkbenchFace.callTool` 的 `domain` 增 `'hr'` | 是 | F6 |
 | `yootun/plugins/dsh-douyin-workbench/src/route.ts` | `ActionToolBinding` 的 `domain` 增 `'hr'`；`ACTION_SCHEMAS` 与 `ACTION_TOOL_MAP` 各增 2 项；`overview.get` 增 `memberEmployeeId` | 是 | §6.5 |
 | `yootun/plugins/dsh-douyin-workbench/src/members.ts`（新） | `MEMBER_DEPARTMENT` 常量、Host 侧成员与员工目录的读取校验 | 是 | wire 边界校验；部门字面量唯一出现处 |
