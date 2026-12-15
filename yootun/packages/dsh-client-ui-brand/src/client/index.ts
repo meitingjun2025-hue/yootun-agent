@@ -1,5 +1,5 @@
 /** yootun 品牌占位：侧边栏品牌位（mark + 当前员工名）与会话首页 hero 层。 */
-import { createElement } from 'react'
+import { createElement, type ReactNode } from 'react'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
@@ -12,7 +12,7 @@ import { YootunMark, YootunName, type WorkbenchAccessStore } from './YootunMark.
 export const inject = ['slots']
 
 /**
- * 占用品牌 slot：hero 框层与 hero 品牌 mark、侧边栏 mark 与当前员工名（未解析时隐藏文字名）。
+ * 首页保留本地化品牌标语、框层和品牌头像，侧边栏显示品牌头像与已解析的员工名。
  * 声明感知注册：先声明 slot 所属包，再在各所属包就绪后注册占位组件。
  * @param ctx - Client root context.
  */
@@ -21,6 +21,12 @@ export function apply(ctx: ClientContext): void {
     name: 'conversation.hero.frame',
     id: 'yootun-hero',
   }, YootunHeroFrame))
+  // 仅覆盖账号问候层；会话组件提供的本地化标语和其他标题层仍由原组件渲染。
+  ctx.slots.inject('conversation.hero.headline', () => ctx.slots.register({
+    name: 'conversation.hero.headline',
+    id: 'account-greeting',
+    priority: -1,
+  }, ({ children }: { children: ReactNode }) => children))
   ctx.slots.inject('conversation.hero.brand.mark', () => ctx.slots.register({
     name: 'conversation.hero.brand.mark',
   }, YootunHeroMark))
