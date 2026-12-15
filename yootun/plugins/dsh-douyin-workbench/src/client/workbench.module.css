@@ -3287,7 +3287,12 @@ a.matVideoTitle:hover {
   background: var(--dsw-alias-mask-overlay, var(--dsw-alias-shadow-ambient));
 }
 
-/* 账号成员弹层（编导多选已选区、三列单选、目录状态与错误区） */
+/* 账号成员弹层（四行角色选择框、编导已选区、目录状态与错误区） */
+
+.membersDialog {
+  width: min(680px, 100%);
+  max-height: 100%;
+}
 
 .memberFieldHead {
   display: flex;
@@ -3332,22 +3337,38 @@ a.matVideoTitle:hover {
   color: var(--dsw-alias-label-secondary);
 }
 
-.memberSingleGrid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.memberSingleField {
+.memberRoleField {
   display: flex;
   flex-direction: column;
   gap: 4px;
   min-width: 0;
 }
 
-.memberSingleField .memberFieldLabel {
-  font-size: 12px;
-  line-height: 18px;
+/* 角色选择框：当前值文本占满行宽、尾部下拉箭头靠右。 */
+.memberSelectButton {
+  justify-content: space-between;
+  width: 100%;
+}
+
+.memberSelectText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.memberSelectCaret {
+  flex: none;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* 总览编导列悬浮卡：与 AI 报表成员浮层同款两列（角色 / 花名）。 */
+.memberCard {
+  display: grid;
+  grid-template-columns: max-content minmax(0, auto);
+  overflow-wrap: anywhere;
+  gap: 2px 14px;
+  justify-content: start;
 }
 
 .memberDirectoryNote {

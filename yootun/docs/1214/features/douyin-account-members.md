@@ -81,10 +81,10 @@ W4 原为一个工单，2026-12-14 按主控排程拆为 W4a、W4b、W4c 三个�
 | D5 | 发布排期表 | 本期不动，保持现状（行级「拍摄负责人」「剪辑负责人」仍是文本输入） |
 | D6 | 报表页 | 账号表「账号负责人」列换成「成员」列：单元格显示编导花名，鼠标悬停显示编导、运营、拍摄、剪辑的花名，只做鼠标悬停、不做键盘聚焦（2026-12-14 确认）；上线前生成的旧版本报表既不显示成员列也不显示账号负责人列（2026-12-14 确认）；数据是报表生成时的快照，重新生成读取新值（2026-12-14 第二轮确认，取代最初的「隐藏该列」） |
 | D7 | 可选人员范围 | 员工表 `department` 精确等于「新媒体部」；在读侧过滤；写侧不校验部门 |
-| D8 | 总览排行表 | 只把「负责人」列换成「编导」列；运营、拍摄、剪辑不进表格 |
+| D8 | 总览排行表 | 「负责人」列换成「编导」列；悬停查看四个角色，不新增其他列 |
 | D9 | 总览筛选 | 原「负责人」筛选换成一个「成员」下拉；选中某人，筛出其担任任一角色的账号 |
 | D10 | 存储形态 | 账号表分列存储（编导为 JSONB 数组，其余三列为字符串），不建关联表；出现按成员挂元数据的需求时再升级（2026-12-14 确认） |
-| D11 | 多选控件 | 直接用官方 `Menu` 的 `selectedIds` 多选与内置搜索，不新建 kit 组件；弹层内的选择复合件是插件局部场景层 |
+| D11 | 多选控件 | 直接用官方 `Menu` 的 `selectedIds` 多选，四个角色均不提供搜索，不新建 kit 组件；弹层内的选择复合件是插件局部场景层 |
 | D12 | 幂等键 | `douyin:account_member_set:{uuid}`，键内不嵌账号；同键异参由幂等层的请求哈希判冲突 |
 | D13 | 「成员」筛选的选项 | 只显示花名，不标注角色（2026-12-14 确认） |
 | D14 | 英文角色名 | Director / Operator / Videographer / Editor，只用于英文界面（2026-12-14 确认） |
@@ -487,11 +487,11 @@ memberEmployeeId: Annotated[str | None, Field(min_length=1, max_length=64)] = No
 前置：测试环境已部署 tools 新版本；员工表中「新媒体部」至少有 3 人（含 2 名编导人选）；抖音工作台至少有 2 个已完成过采集的账号。
 
 - [ ] 账号作品页选中账号后，工具栏按钮显示「未设置 · 设置成员」；点击打开「账号成员」弹层。
-- [ ] 弹层里编导、运营、拍摄、剪辑的可选项只有新媒体部员工，显示花名；其他部门与未填部门的员工不出现。
+- [ ] 四个角色分行显示，下拉列表不提供搜索，窗口较矮时仍可滚动选人并保存。可选项只有新媒体部员工，显示花名；其他部门与未填部门的员工不出现。
 - [ ] 编导选 2 人后仍可继续选；选到第 5 人后其余选项置灰，已选的可移除。
 - [ ] 运营、拍摄、剪辑各选 1 人，保存；弹层关闭，出现「账号成员已保存」。
 - [ ] 重新打开弹层，四个角色回填正确；把运营清空后保存，再打开运营为未设置。
-- [ ] 账号总览排行表显示「编导」列，多人全部列出；不再有「负责人」列。
+- [ ] 账号总览排行表显示「编导」列；悬停查看四个角色。只有其他成员时悬停「—」也能查看；没有成员时不显示浮层。
 - [ ] 总览筛选下拉为「成员」，选项只出现实际挂在账号上的人；选中某人后只剩其参与的账号，账号下拉联动收窄；清除后恢复。
 - [ ] 保存成员后，若当前筛选的成员已不在任何账号上，筛选自动清空并只发一次查询。
 - [ ] 分析页头部显示「编导 … · 运营 … · 拍摄 … · 剪辑 …」，只列已设置的角色。
@@ -791,17 +791,20 @@ export interface MembersModalProps {
 }
 ```
 
-组件结构（自上而下）：
+组件结构（自上而下；2026-12-15 需求方确认改版，见 §9 第 18 条）：
 
 ```text
-Modal（标题「账号成员」，宽 520 档）
+Modal（标题「账号成员」，宽度上限 680px，小屏收窄，内容区可滚动，页脚始终可见）
 ├─ 账号名称：只读 Input
-├─ 编导：label + hint「最多 5 人」
+├─ 编导行：label + hint「最多 5 人」
+│    ├─ 选择框：outline 按钮内已选花名「、」连接（空时「未设置」）+ 尾部下拉箭头
+│    │    （aria-haspopup="menu"；官方 Menu portal 渲染不被弹层裁切，与选择框
+│    │     同宽，最多 9 行可视、长列表滚动；无搜索）
 │    ├─ 已选区：每个已选一个官方 Tag，内含「移除 {花名}」按钮；不在目录中的已选项带提示
-│    └─ 「添加编导」按钮（outline sm，aria-haspopup="menu"）→ 官方 Menu（selectedIds 多选，选中不关闭）
-├─ 运营：单选（官方 Menu + outline sm 按钮），首项「未设置」
-├─ 拍摄：同上
-├─ 剪辑：同上
+│    └─ 菜单为 selectedIds 多选（勾选态、选中不关闭）
+├─ 运营行：选择框（官方 Menu 单选，首项「未设置」；同款箭头、portal、无搜索）
+├─ 拍摄行：同上
+├─ 剪辑行：同上
 ├─ 目录状态区：加载中文案 / 失败时 DataState error + 重试 / 空目录提示
 └─ 错误区：role="alert"（保存失败；冲突时另带「重新加载」按钮）
 页脚：取消（ghost sm，左，`member.cancel`） · 保存（primary sm，右，`member.save`；保存中 disabled + aria-busy + 「保存中…」，`member.saving`）
@@ -811,13 +814,13 @@ Modal（标题「账号成员」，宽 520 档）
 
 - 打开弹层时拉一次员工目录（`employee.list`），带序号守卫，迟到响应丢弃；每次打开都重新拉取，不缓存，保证新入职与调岗即时可见。
 - 草稿初值 `draftOf(modal.members)`，`expectedVersion` 取 `modal.members?.version ?? 0`。
-- 编导达到 5 人：菜单首行显示一条说明「已达上限 5 人，移除后可再添加」，未选项置灰；已选项仍可移除。「添加编导」按钮保持可点，让用户能看到为什么选不了。
+- 编导达到 5 人：菜单首行显示一条说明「已达上限 5 人，移除后可再添加」，未选项置灰；已选项仍可移除。编导选择框保持可点，让用户能看到为什么选不了。
 - 单选的当前值不在目录中（调岗）：关闭态仍显示该花名并带「不在新媒体部人员目录中」提示；选其他项即替换，「未设置」即清空。
 - 保存按钮禁用条件：保存中、目录未就绪、草稿与初值相同、冲突重载后仍读不到当前成员。
 - 提交：`onConfirm({ draft, expectedVersion })`。返回 `null` 由页面关闭弹层；返回 `{ kind: 'error', code }` 就地显示文案并保留草稿；返回 `{ kind: 'conflict' }` 显示冲突提示与「重新加载」。
 - 「重新加载」调 `onReload`：成功则用最新 `members` 重置草稿与版本；失败显示「重新加载失败，请稍后重试」；账号已不在列表时提示并关闭弹层。
-- Esc 与遮罩在保存中不关闭；关闭后焦点回到触发按钮（官方 Modal 承担）。打开时员工目录必在加载，「添加编导」按钮禁用而不可聚焦，初始焦点交给官方 Modal 的默认行为（弹层内第一个可聚焦元素）；不在目录就绪后抢焦点。
-- 三个单选按钮以角色名作可访问名称（`aria-label`），按钮内文字为当前值；重载失败时冲突文案与「重新加载失败…」同屏，「重新加载」可再试。页面挂载带 `key={accountId}`，切换账号必重挂载。
+- Esc 与遮罩在保存中不关闭；关闭后焦点回到触发按钮（官方 Modal 承担）。打开时员工目录必在加载，编导选择框禁用而不可聚焦，初始焦点交给官方 Modal 的默认行为（弹层内第一个可聚焦元素）；不在目录就绪后抢焦点。
+- 四个选择框以角色名作可访问名称（`aria-label`），按钮内文字为当前值；重载失败时冲突文案与「重新加载失败…」同屏，「重新加载」可再试。页面挂载带 `key={accountId}`，切换账号必重挂载。
 - 不做未保存修改的关闭确认（§1.3）。
 
 `saveMembers`（`use-workbench-modals.ts`）：
@@ -842,7 +845,7 @@ await hostAction('account.member.set', {
 
 | 位置 | 改动 |
 |---|---|
-| 总览排行表 | 删「负责人」列，原位置放「编导」列：`directors` 的花名用「、」连接；为空显示「—」；单元格最大宽度 160px，超出省略，悬浮显示完整名单（与账号名列同款的 `Tooltip onlyWhenClipped portal`）。单元格须为行内块且不换行（`.directorCell` 声明 `display: inline-block` 与 `white-space: nowrap`）：行内非替换元素上 `max-width` / `overflow` / `text-overflow` 都不适用，`onlyWhenClipped` 按 `scrollWidth > clientWidth` 判定会恒为未截断；`tests/source-conventions.test.ts` 以源文本断言守住这两条声明。账号名列 `.accountNameCell` 是同一种不生效的写法，同步补这两条声明（§9 第 15 条） |
+| 总览排行表 | 删「负责人」列，原位置放「编导」列：`directors` 的花名用「、」连接；为空显示「—」；单元格最大宽度 160px，超出省略（`.directorCell` 声明 `display: inline-block` 与 `white-space: nowrap`，`tests/source-conventions.test.ts` 以源文本断言守住）。悬浮卡与 AI 报表成员列同构（2026-12-15 需求方确认，§9 第 19 条）：编导花名文本外包官方 `HoverCard`（`surface="theme"`，非截断也可悬停），浮层固定编导/运营/拍摄/剪辑四行、未设置的角色显示「未设置」；无编导但有其他角色时锚文本「—」仍可悬停查看；四个角色全部为空或无成员数据（null）不挂浮层。原有表格交互不变 |
 | 分析页头部 | 原「负责人 {姓名}」一行改为成员行：`roleLinesOf` 的结果按「编导 张三、李四 · 运营 王五」拼接，只列已设置的角色；四项全空时不渲染该行 |
 | 作品页工具栏入口 | 文案：`hasAnyMember(selectedAccount.members)` 为真显示「编辑成员」，否则「未设置 · 设置成员」；未选中账号时禁用，规则不变 |
 | 账号侧栏 | 不改 |
@@ -955,7 +958,6 @@ export interface ReportMembers {
 | `member.role.shooter` | 拍摄 | Videographer |
 | `member.role.editor` | 剪辑 | Editor |
 | `member.directorHint` | 最多 5 人，可多选 | Up to 5 people |
-| `member.directorAdd` | 添加编导 | Add director |
 | `member.directorFull` | 已达上限 5 人，移除后可再添加 | Limit of 5 reached; remove one to add another |
 | `member.remove` | 移除{name} | Remove {name} |
 | `member.none` | 未设置 | Not set |
@@ -991,7 +993,7 @@ export interface ReportMembers {
 
 修改：无既有键改文案。
 
-删除：`owner.modalTitle` `owner.account` `owner.field` `owner.save` `owner.cancel` `owner.saving` `owner.saved` `owner.error.required` `owner.error.invalid` `owner.error.accountNotFound` `owner.error.saveFailed`、`overview.filter.owner` `overview.owner.all` `overview.chip.owner` `overview.col.owner`、`works.ownerLabel` `works.ownerNotSet` `works.ownerAdd` `works.ownerEdit`、`analysis.owner`。删除前逐键 grep 使用处，确认无引用。
+删除：`owner.modalTitle` `owner.account` `owner.field` `owner.save` `owner.cancel` `owner.saving` `owner.saved` `owner.error.required` `owner.error.invalid` `owner.error.accountNotFound` `owner.error.saveFailed`、`overview.filter.owner` `overview.owner.all` `overview.chip.owner` `overview.col.owner`、`works.ownerLabel` `works.ownerNotSet` `works.ownerAdd` `works.ownerEdit`、`analysis.owner`；2026-12-15 选择框改版后另删 `member.directorAdd`（zh 与 en，编导行不再有「添加编导」按钮）。删除前逐键 grep 使用处，确认无引用。
 
 保留：`reason.OWNER_NAME_REQUIRED` 与 `reason.OWNER_NAME_INVALID`。对应稳定码仍在 `errors.ts` 白名单内（主理人工具未下线），`REASON_KEYS` 缺键即类型报错。`schedule.col.assetLinkSub`（「编导和账号主理人确认」）文案不变。
 
@@ -1001,9 +1003,9 @@ export interface ReportMembers {
 
 | 状态 | 编导区 | 三个单选 | 目录状态区 | 保存按钮 | 错误区 |
 |---|---|---|---|---|---|
-| 目录加载中 | 已选可移除，不可添加 | 禁用 | 「正在加载人员目录…」 | 禁用 | 空 |
-| 目录加载失败 | 同上 | 禁用 | 错误态 + 重试 | 禁用 | 空 |
-| 目录为空 | 可移除，添加按钮打开后只有「暂无人员」说明 | 只有「未设置」 | 「新媒体部暂无人员…」 | 草稿有改动时可用 | 空 |
+| 目录加载中 | 已选可移除，不可添加 | 可清空或保留当前值 | 「正在加载人员目录…」 | 禁用 | 空 |
+| 目录加载失败 | 同上 | 可清空或保留当前值 | 错误态 + 重试 | 禁用 | 空 |
+| 目录为空 | 可移除，编导选择框打开后只有「暂无人员」说明 | 可清空或保留当前值 | 「新媒体部暂无人员…」 | 草稿有改动时可用 | 空 |
 | 目录就绪，草稿未改动 | 正常 | 正常 | 不显示 | 禁用 | 空 |
 | 目录就绪，草稿有改动 | 正常 | 正常 | 不显示 | 可用 | 空 |
 | 编导已满 5 人 | 未选项置灰，菜单首行说明上限；可移除 | 正常 | 不显示 | 有改动时可用 | 空 |
@@ -1034,13 +1036,13 @@ export interface ReportMembers {
 
 按 [plugin-ui-ux-standard.md](../../plugin-ui-ux-standard.md) 8.2 记录：
 
-1. 用户任务：在表单弹层里从一个限定目录选 1 到 5 个编导，随时可见已选名单并能移除。
-2. 官方盘点：官方 `Menu` 已提供多选勾选态、置灰与内置搜索，但没有「触发按钮 + 已选标签 + 上限」的表单复合形态；kit `FilterMenu` 是单选筛选件，不满足多选。
+1. 用户任务：在表单弹层里从一个限定目录选 1 到 5 个编导，随时可见已选名单并能移除（2026-12-15 改版：编导与其余三个角色同为「角色行 + 带下拉箭头的选择框」形态，四个角色都不带搜索）。
+2. 官方盘点：官方 `Menu` 已提供多选勾选态、置灰、portal 渲染与 `maxVisibleRows` 滚动视口，但没有「选择框按钮 + 已选标签 + 上限」的表单复合形态；kit `FilterMenu` 是单选筛选件，不满足多选。
 3. 归属判断：抖音插件局部场景层（`MembersModal` 内部）；上移触发条件是第二个插件需要同款「表单内多选」，届时移入 kit。
 4. 组合边界：`Menu` `Button` `Tag` `Tooltip` 必须是官方原子件；布局与间距用 CSS Modules，颜色只用官方 token 或 kit 的 `--yt-*` 语义变量。
 5. 状态契约：见 §6.12。
 6. 主题契约：不出现字面色值；Tag 用 `outline` 色调。
-7. 可达与适配：触发按钮带 `aria-haspopup="menu"` 与 `aria-expanded`；移除按钮的可访问名称为「移除 {花名}」；Tab 进入触发按钮，Enter 或方向键打开菜单，Esc 关闭菜单并回到触发按钮；640 / 880 / 1120 三档下已选标签自动换行；动效由官方 `Menu` 与 `Modal` 承担并自带 reduced-motion 守卫。
+7. 可达与适配：选择框带 `aria-haspopup="menu"` 与 `aria-expanded`，以角色名为可访问名称；移除按钮的可访问名称为「移除 {花名}」；Tab 进入选择框，Enter 打开菜单，方向键切换选项，Esc 关闭菜单并回到选择框；菜单经 `portal` 渲染不被弹层裁切、`minWidthFromAnchor` 与选择框同宽、最多 9 行可视，640 / 880 / 1120 三档下已选标签自动换行；动效由官方 `Menu` 与 `Modal` 承担并自带 reduced-motion 守卫。
 8. 测试证据：§7.2 的纯函数单测与组件测试，加明暗主题目检。
 
 ## 7. 测试计划
@@ -1213,5 +1215,7 @@ demo 是静态 HTML 的近似还原，用来确认布局、层级与文案；真
 | 15 | 账号名列的省略（独立 review 后追加） | 已确认：账号名列 `.accountNameCell` 与编导列是同一种不省略的写法，一并修复为 `display: inline-block` 加 `white-space: nowrap`；源文本守卫同时约束两个类 |
 | 16 | 界面联调的环境 | 已确认：在本机用隔离 `DSH_HOME` 的 Web 实例做；验证代码（profile 声明、overlay、playwright 脚本）与截图不进仓库，放 `/tmp` 与被 Git 忽略的 `.ui-review/`；Workbench MCP 指向本机 tools 实例，不连线上 |
 | 17 | 工具业务错误码经路由未透出（界面联调发现） | 主控决定修复并告知：抖音工作台的 `safeCode` 先看错误自身的通用码，连接器带回的服务端业务码在真实链路上一直被归为「服务调用失败」（自 2026-11-24 起）；修复后所有经直通处理器的工具业务码开始按设计经路由透出（每个码都有对应文案，由类型门保证），成员保存的冲突提示与「重新加载」随之生效。工单 R2 |
+| 18 | 成员弹层选择形态（2026-12-15 需求方确认） | 弹层加宽到约 680px 并适配小屏；编导、运营、拍摄、剪辑各一行「带下拉箭头的选择框」（官方 Menu portal 渲染不被弹层或视口裁切，与选择框同宽、最多 9 行可视、长列表滚动）；四个角色都不带搜索（含去掉编导多选的内置搜索），总览筛选等其他搜索不动；`member.directorAdd` 键随之删除。编导上限 5、单选、清空、兼任、保存与异常处理等业务规则不变 |
+| 19 | 总览编导列悬浮卡（2026-12-15 需求方确认） | 排行表仍只有编导列，单元格改与 AI 报表成员列同构的官方 `HoverCard`：非截断也可悬停，浮层显示编导、运营、拍摄、剪辑全部角色、缺项显示「未设置」；无编导但有其他角色时悬停「—」也能看；全部为空或无成员数据不显示浮层。长名省略与原有表格交互保留，报表与服务端不动 |
 
 本单无待确认事项。

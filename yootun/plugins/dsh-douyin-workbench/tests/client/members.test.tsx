@@ -3,10 +3,10 @@
  * §6.6–§6.9 / §7.2）：members 投影读取器、employee.list 选项读取器、members.ts
  * 纯函数（含保存后筛选校准）、与 Host 侧 readMembersPayload 的同规则对拍、经
  * readAccounts / readOverview / readAnalysis 的真实投影、词典增删键与占位符契
- * 约、成员弹层组件行为（编导多选与上限、三个单选、目录状态、保存禁用矩阵、
- * 错误与冲突重载）、useWorkbenchModals 成员流（目录序号守卫、保存收尾、冲突
- * 重载）、作品页工具栏入口文案、总览编导列与成员筛选、refreshSeq 重查、分析
- * 页成员行、保存后校准整页收尾。
+ * 约、成员弹层组件行为（四行角色选择框与编导多选上限、三个单选、下拉无搜索
+ * 与 portal 渲染、目录状态、保存禁用矩阵、错误与冲突重载）、useWorkbenchModals
+ * 成员流（目录序号守卫、保存收尾、冲突重载）、作品页工具栏入口文案、总览编导
+ * 列悬浮卡与成员筛选、refreshSeq 重查、分析页成员行、保存后校准整页收尾。
  * 运行：`npx vitest run`（tests/client/**，vitest 配置 include 覆盖）。
  * @module
  */
@@ -27,7 +27,7 @@ import {
 } from '../../src/client/schema.ts'
 import {
   DIRECTOR_MAX, accountInMemberScope, calibrateMemberFilters, draftOf, hasAnyMember,
-  isSameDraft, memberIdsOf, memberOptionsOf, roleLinesOf,
+  isSameDraft, memberCardRowsOf, memberIdsOf, memberOptionsOf, roleLinesOf,
   type MemberDraft,
 } from '../../src/client/members.ts'
 import { DEFAULT_OVERVIEW_FILTERS, OverviewPage, type OverviewFilters } from '../../src/client/OverviewPage.tsx'
@@ -211,6 +211,29 @@ describe('roleLinesOf', () => {
   it('null 成员数据与四角色全空均为空数组', () => {
     expect(roleLinesOf(null)).toEqual([])
     expect(roleLinesOf(membersOf())).toEqual([])
+  })
+})
+
+describe('memberCardRowsOf（总览编导列悬浮卡行）', () => {
+  it('固定四行：编导「、」连接、花名 null 替换为 unknownLabel、未设置角色为 null', () => {
+    const rows = memberCardRowsOf(
+      membersOf({ directors: [ref('d1', '陈一'), ref('d2', null)], operator: ref('o1', '王五') }),
+      '未知',
+    )
+    expect(rows.map(row => row.role)).toEqual(['director', 'operator', 'shooter', 'editor'])
+    expect(rows.map(row => row.text)).toEqual(['陈一、未知', '王五', null, null])
+  })
+
+  it('编导为空时保留其他角色；无成员数据或四项全空时各行均为 null', () => {
+    expect(memberCardRowsOf(membersOf({ operator: ref('o1', '王五') }), '未知').map(row => row.text))
+      .toEqual([null, '王五', null, null])
+    expect(memberCardRowsOf(null, '未知').map(row => row.text)).toEqual([null, null, null, null])
+    expect(memberCardRowsOf(membersOf(), '未知').map(row => row.text)).toEqual([null, null, null, null])
+  })
+
+  it('花名空串同缺失替换', () => {
+    expect(memberCardRowsOf(membersOf({ shooter: ref('s1', '') }), '未知').map(row => row.text))
+      .toEqual([null, null, '未知', null])
   })
 })
 
@@ -422,7 +445,7 @@ describe('members 经真实投影', () => {
 describe('词典新增键（W4a）', () => {
   const memberKeys = [
     'member.modalTitle', 'member.account', 'member.role.director', 'member.role.operator',
-    'member.role.shooter', 'member.role.editor', 'member.directorHint', 'member.directorAdd',
+    'member.role.shooter', 'member.role.editor', 'member.directorHint',
     'member.directorFull', 'member.remove', 'member.none', 'member.notInDirectory',
     'member.unknown', 'member.directoryLoading', 'member.directoryEmpty', 'member.saved',
     'member.save', 'member.cancel', 'member.saving',
@@ -467,6 +490,11 @@ describe('词典删除键（W4c）', () => {
     }
   })
 
+  it('编导选择框不使用独立的「添加编导」文案', () => {
+    expect('member.directorAdd' in zh).toBe(false)
+    expect('member.directorAdd' in en).toBe(false)
+  })
+
   it('reason.OWNER_NAME_REQUIRED 与 reason.OWNER_NAME_INVALID 保留（主理人稳定码仍在白名单）', () => {
     expect(zh['reason.OWNER_NAME_REQUIRED']).toBeDefined()
     expect(en['reason.OWNER_NAME_REQUIRED']).toBeDefined()
@@ -495,19 +523,34 @@ describe('账号成员弹层（W4b）', () => {
     render(<KitLocaleProvider value={createKitTranslate(kitEn)}><MembersModal {...props} /></KitLocaleProvider>)
 
   const openDirectorMenu = (): void => {
-    fireEvent.click(screen.getByRole('button', { name: en['member.directorAdd'] }))
+    fireEvent.click(screen.getByRole('button', { name: en['member.role.director'] }))
   }
 
-  it('打开即渲染账号名称只读、编导区与三个单选；草稿未改动时保存禁用', () => {
+  it('打开即渲染账号名称只读、四个角色选择框（当前值或「未设置」）；草稿未改动时保存禁用', () => {
     renderModal(modalProps())
     expect(screen.getByRole('dialog', { name: 'Account members' })).not.toBeNull()
     const accountInput = screen.getByLabelText('Account name') as HTMLInputElement
     expect(accountInput.value).toBe('账号一')
     expect(accountInput.readOnly).toBe(true)
+    // 四个角色各一行带下拉箭头的选择框：编导空显示「未设置」。
+    expect(screen.getByRole('button', { name: 'Director' }).textContent).toContain(en['member.none'])
     expect(screen.getByRole('button', { name: 'Operator' })).not.toBeNull()
     expect(screen.getByRole('button', { name: 'Videographer' })).not.toBeNull()
     expect(screen.getByRole('button', { name: 'Editor' })).not.toBeNull()
     expect((screen.getByRole('button', { name: en['member.save'] }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it.each(['Director', 'Operator', 'Videographer', 'Editor'])('%s 菜单不带搜索，并为 8 名员工与首行预留空间', role => {
+    const employees = Array.from({ length: 8 }, (_, i) => employee(`e${i}`, `员工${i}`))
+    renderModal(modalProps({ employees }))
+    const trigger = screen.getByRole('button', { name: role })
+    fireEvent.click(trigger)
+    const menu = screen.getByRole('menu')
+    expect(screen.getByRole('dialog').contains(menu)).toBe(false)
+    expect(menu.hasAttribute('data-match-anchor-width')).toBe(true)
+    expect(menu.style.getPropertyValue('--dsh-menu-visible-rows')).toBe('9')
+    expect(menu.querySelector('input')).toBeNull()
+    expect(screen.getByRole('menuitem', { name: '员工7' })).not.toBeNull()
   })
 
   it('编导选两人：菜单选中不关闭、Tag 出现、载荷 draft.directors 顺序保留且未设置角色不出现', async () => {
@@ -540,7 +583,7 @@ describe('账号成员弹层（W4b）', () => {
     expect(screen.getByText(en['member.directorFull'])).not.toBeNull()
     expect((screen.getByRole('menuitem', { name: '第六人' }) as HTMLButtonElement).disabled).toBe(true)
     expect((screen.getByRole('menuitem', { name: '名-e1' }) as HTMLButtonElement).disabled).toBe(false)
-    expect((screen.getByRole('button', { name: en['member.directorAdd'] }) as HTMLButtonElement).disabled).toBe(false)
+    expect((screen.getByRole('button', { name: en['member.role.director'] }) as HTMLButtonElement).disabled).toBe(false)
     // 已选项仍可取消（Tag 随之消失，菜单保持开着）。
     fireEvent.click(screen.getByRole('menuitem', { name: '名-e1' }))
     expect(screen.queryByRole('button', { name: 'Remove 名-e1' })).toBeNull()
@@ -611,7 +654,8 @@ describe('账号成员弹层（W4b）', () => {
       modal: { accountId: 'acc-1', accountName: '账号一', members: membersOf({ version: 2, directors: [ref('e1', '陈一')] }) },
     }))
     expect(screen.queryByText(en['member.notInDirectory'])).toBeNull()
-    expect(screen.getByText('陈一')).not.toBeNull()
+    // 编导选择框关闭态仍显示已选花名（Tag 内同名文本按角色选择框唯一定位）。
+    expect(screen.getByRole('button', { name: en['member.role.director'] }).textContent).toContain('陈一')
   })
 
   it('保存业务失败 EMPLOYEE_NOT_FOUND：弹层与草稿保留、显示对应文案并重载一次人员目录', async () => {
@@ -1044,8 +1088,8 @@ describe('账号成员保存整页收尾（W4b）', () => {
     fireEvent.click(entry)
     await screen.findByRole('dialog', { name: 'Account members' })
     // 等目录就绪后选一名编导（草稿改动解锁保存）。
-    await waitFor(() => expect((screen.getByRole('button', { name: en['member.directorAdd'] }) as HTMLButtonElement).disabled).toBe(false))
-    fireEvent.click(screen.getByRole('button', { name: en['member.directorAdd'] }))
+    await waitFor(() => expect((screen.getByRole('button', { name: en['member.role.director'] }) as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByRole('button', { name: en['member.role.director'] }))
     fireEvent.click(await screen.findByRole('menuitem', { name: '陈一' }))
     const setPayload = apiMock.hostAction.mock.calls.filter(([action]) => action === 'account.member.set')
     expect(setPayload).toHaveLength(0)
@@ -1127,9 +1171,77 @@ describe('总览编导列与成员筛选（W4c）', () => {
     expect(headers).not.toContain('Owner')
     const cells = [...rankTable.querySelectorAll('tbody tr')].map(row => row.querySelectorAll('td')[2]!.textContent)
     expect(cells).toEqual(['陈一、Unknown member', '—', '—'])
-    // 单元格有省略样式类（超宽省略 + 悬浮完整名单由 Tooltip 承担）。
+    // 单元格保留省略样式类（超宽省略仍由 .directorCell 承担）。
     expect(rankTable.querySelector('tbody td:nth-child(3) span')?.className).not.toBe('')
     view.unmount()
+  })
+
+  it.each([null, membersOf()])('成员数据为 %j 时，悬停超过展开延迟也不显示浮层', async members => {
+    apiMock.hostAction.mockResolvedValueOnce({
+      status: 'ready',
+      overview: { ...overviewReady.overview, accounts: [rankRow('acc-2', '账号二', members)] },
+    })
+    render(<OverviewHost initial={DEFAULT_OVERVIEW_FILTERS} refreshSeq={0} />)
+    const table = await screen.findByRole('table', { name: en['overview.rank.title'] })
+    const anchor = table.querySelector('tbody td:nth-child(3) span')!
+    expect(anchor.textContent).toBe('—')
+    vi.useFakeTimers()
+    try {
+      fireEvent.pointerOver(anchor)
+      await act(async () => { await vi.advanceTimersByTimeAsync(600) })
+      expect(document.querySelector('[class*="memberCard"]')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('编导列悬浮卡：悬停编导文本出现四行浮层（编导/运营/拍摄/剪辑），未设置角色显示「未设置」；非截断也可悬停', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const view = mountOverview()
+      const rankTable = await screen.findByRole('table', { name: en['overview.rank.title'] })
+      // 悬浮前页面不含浮层内容。
+      expect(screen.queryByText(en['member.none'])).toBeNull()
+      const anchor = [...rankTable.querySelectorAll('tbody tr')][0]?.querySelectorAll('td')[2]?.querySelector('span') as HTMLElement
+      fireEvent.pointerOver(anchor)
+      await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+      // 浮层固定四行、顺序编导/运营/拍摄/剪辑（grid 内 label 与 value 交替的 8 个 span）。
+      const card = screen.getAllByText(en['member.none'])[0]?.closest('div') as HTMLElement
+      expect(card.className).toMatch(/memberCard/u)
+      const spans = [...card.children] as HTMLElement[]
+      expect(spans.map(span => span.textContent)).toEqual([
+        'Director', '陈一、Unknown member',
+        'Operator', '王五',
+        'Videographer', 'Not set',
+        'Editor', 'Not set',
+      ])
+      view.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('编导列为空但运营已设置：锚文本「—」悬停仍出现四行浮层（缺项显示「未设置」）', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const view = mountOverview()
+      const rankTable = await screen.findByRole('table', { name: en['overview.rank.title'] })
+      const acc3Anchor = [...rankTable.querySelectorAll('tbody tr')][2]?.querySelectorAll('td')[2]?.querySelector('span') as HTMLElement
+      expect(acc3Anchor.textContent).toBe('—')
+      fireEvent.pointerOver(acc3Anchor)
+      await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+      const card = screen.getAllByText(en['member.none'])[0]?.closest('div') as HTMLElement
+      const spans = [...card.children] as HTMLElement[]
+      expect(spans.map(span => span.textContent)).toEqual([
+        'Director', 'Not set',
+        'Operator', '王五',
+        'Videographer', 'Not set',
+        'Editor', 'Not set',
+      ])
+      view.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('成员下拉：选项来自目录成员按花名排序、「全部」恒首、只显示花名（不标注角色）', async () => {

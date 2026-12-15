@@ -1,15 +1,11 @@
 /**
- * 账号成员弹层（Modal 表单，1214 实施单 §6.8 / §6.12 / §6.14）：账号名称只读
- * + 编导多选（官方 Menu selectedIds 勾选态、选中不关闭；满 5 人菜单首行说明、
- * 未选项置灰）+ 运营/拍摄/剪辑三个单选（Menu，首项「未设置」）+ 目录状态区
- * （加载中 / DataState error 重试 / 空目录提示）+ 错误区（role=alert；冲突另
- * 带「重新加载」）。冲突重载成功由页面更新 modal.members 触发草稿重置；
- * 重载后成员仍不可读时禁用保存，避免「保存 → 冲突 → 重载」循环。保存中
- * 不关闭（onClose 由组件在保存中短路）；焦点回归由官方 Modal 承担。
+ * 账号成员弹层：编导多选，其余角色单选。目录未就绪时禁止添加编导和保存。
+ * 冲突重载后按最新成员重置草稿；重载后成员仍不可读时禁用保存。
+ * 保存中不关闭，焦点回归由 Modal 承担。
  * @module
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Button, Input, Menu, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, IconChevronDownOutlineRegular, Input, Menu, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { DataState } from '@yootun/dsh-client-ui-kit'
 import { DIRECTOR_MAX, draftOf, isSameDraft, type MemberDraft } from './members.ts'
@@ -26,10 +22,16 @@ const MEMBER_ERROR_KEYS: Readonly<Record<string, 'member.error.accountNotFound' 
   MEMBER_LIMIT_EXCEEDED: 'reason.MEMBER_LIMIT_EXCEEDED',
 }
 
-/** 三个单值角色（渲染顺序固定为运营 → 拍摄 → 剪辑）。 */
+/** 单值角色（运营 → 拍摄 → 剪辑）。 */
 const SINGLE_ROLES = ['operator', 'shooter', 'editor'] as const
 
 type SingleRole = (typeof SINGLE_ROLES)[number]
+
+/** 全部角色（编导为多选，其余单选；渲染顺序固定为编导 → 运营 → 拍摄 → 剪辑）。 */
+type Role = 'director' | SingleRole
+
+/** 为 8 名员工和单选的「未设置」或编导上限提示预留空间。 */
+const MEMBER_MENU_VISIBLE_ROWS = 9
 
 /** 保存业务错误码 → 文案（未登记码走通用保存失败文案）。 */
 function memberErrorText(code: string, t: Translate): string {
@@ -45,7 +47,7 @@ export interface MembersModalProps {
   modal: { accountId: string; accountName: string; members: AccountMembers | null }
   /** 员工目录（employee.list 的白名单投影行）。 */
   employees: EmployeeOption[]
-  /** 目录加载态（未就绪时禁用添加与保存）。 */
+  /** 目录加载态（未就绪时禁用编导选择与保存）。 */
   employeesState: 'loading' | 'ready' | 'error'
   /** 目录失败重试（页面重新拉取 employee.list）。 */
   onRetryEmployees(): void
@@ -72,7 +74,6 @@ export function MembersModal(props: MembersModalProps): ReactNode {
   const [reloadFailed, setReloadFailed] = useState(false)
   const [reloadPending, setReloadPending] = useState(false)
   const [directorMenuOpen, setDirectorMenuOpen] = useState(false)
-  const [directorSearch, setDirectorSearch] = useState('')
   const [singleMenuOpen, setSingleMenuOpen] = useState<SingleRole | null>(null)
   const membersRef = useRef(props.modal.members)
 
@@ -145,6 +146,19 @@ export function MembersModal(props: MembersModalProps): ReactNode {
     setDraft(previous => ({ ...previous, [role]: employeeId === '' ? null : employeeId }))
   }
 
+  /** 编导菜单：目录为空时只有一条说明；已满 5 人时首行说明上限、未选项置灰。 */
+  const directorItems: MenuEntry[] = []
+  if (directoryEmpty) {
+    directorItems.push({ type: 'label', id: 'member-directory-empty', text: t('member.directoryEmpty') })
+  } else {
+    if (atLimit) directorItems.push({ type: 'label', id: 'member-director-limit', text: t('member.directorFull') })
+    for (const option of props.employees) {
+      const label = option.displayName === '' ? option.employeeId : option.displayName
+      const selected = draft.directors.includes(option.employeeId)
+      directorItems.push({ id: option.employeeId, label, disabled: atLimit && !selected })
+    }
+  }
+
   /** 单值角色菜单：首项「未设置」+ 目录员工；当前值不在目录时追加该项。 */
   const singleItems = (role: SingleRole): MenuEntry[] => {
     const items: MenuEntry[] = [{ id: '', label: t('member.none') }]
@@ -181,43 +195,39 @@ export function MembersModal(props: MembersModalProps): ReactNode {
     }
   }
 
-  const directorItems: MenuEntry[] = []
-  if (directoryEmpty) {
-    directorItems.push({ type: 'label', id: 'member-directory-empty', text: t('member.directoryEmpty') })
-  } else {
-    if (atLimit) directorItems.push({ type: 'label', id: 'member-director-limit', text: t('member.directorFull') })
-    const keyword = directorSearch.trim().toLowerCase()
-    for (const option of props.employees) {
-      const label = option.displayName === '' ? option.employeeId : option.displayName
-      if (keyword !== '' && !label.toLowerCase().includes(keyword)) continue
-      const selected = draft.directors.includes(option.employeeId)
-      directorItems.push({ id: option.employeeId, label, disabled: atLimit && !selected })
-    }
-  }
+  const directorsText = draft.directors.length === 0 ? t('member.none') : draft.directors.map(nameOf).join('、')
+
+  /** 角色选择框（四个角色同款：outline 按钮内当前值文本 + 尾部下拉箭头）。 */
+  const selectAnchor = (role: Role, text: string, open: boolean, onToggle: () => void, disabled: boolean): ReactNode => (
+    <Button
+      variant='outline'
+      size='sm'
+      className={css.memberSelectButton}
+      disabled={disabled}
+      aria-haspopup='menu'
+      aria-expanded={open}
+      aria-label={t(`member.role.${role}`)}
+      onClick={onToggle}
+    >
+      <span className={css.memberSelectText}>{text}</span>
+      <IconChevronDownOutlineRegular size={14} className={css.memberSelectCaret} />
+    </Button>
+  )
 
   const singleFields = SINGLE_ROLES.map(role => {
     const current = draft[role]
     const notInDirectory = directoryReady && current !== null
       && !props.employees.some(option => option.employeeId === current)
     return (
-      <div key={role} className={css.memberSingleField}>
+      <div key={role} className={css.memberRoleField}>
         <span className={css.memberFieldLabel}>{t(`member.role.${role}`)}</span>
         <Menu
           open={singleMenuOpen === role}
           onClose={() => { setSingleMenuOpen(previous => previous === role ? null : previous) }}
-          anchor={(
-            <Button
-              variant='outline'
-              size='sm'
-              disabled={props.saving}
-              aria-haspopup='menu'
-              aria-expanded={singleMenuOpen === role || undefined}
-              aria-label={t(`member.role.${role}`)}
-              onClick={() => { setSingleMenuOpen(previous => previous === role ? null : role) }}
-            >
-              {current === null ? t('member.none') : nameOf(current)}
-            </Button>
-          )}
+          portal
+          maxVisibleRows={MEMBER_MENU_VISIBLE_ROWS}
+          minWidthFromAnchor
+          anchor={selectAnchor(role, current === null ? t('member.none') : nameOf(current), singleMenuOpen === role, () => { setSingleMenuOpen(previous => previous === role ? null : role) }, props.saving)}
           items={singleItems(role)}
           selectedId={current ?? ''}
           onSelect={id => { selectSingle(role, id) }}
@@ -233,6 +243,8 @@ export function MembersModal(props: MembersModalProps): ReactNode {
       onClose={() => { if (!props.saving) props.onClose() }}
       title={t('member.modalTitle')}
       closeLabel={t('dialog.close')}
+      className={css.membersDialog as string}
+      contentClassName={css.detailContent as string}
       footer={(
         <>
           <Button variant='ghost' size='sm' disabled={props.saving} onClick={props.onClose}>{t('member.cancel')}</Button>
@@ -247,55 +259,47 @@ export function MembersModal(props: MembersModalProps): ReactNode {
           <span className={css.formLabel}>{t('member.account')}</span>
           <Input value={props.modal.accountName} readOnly aria-readonly='true' />
         </label>
-        <div className={css.formField}>
+        <div className={css.memberRoleField}>
           <div className={css.memberFieldHead}>
             <span className={css.memberFieldLabel}>{t('member.role.director')}</span>
             <span className={css.formLabel}>{t('member.directorHint')}</span>
           </div>
-          <div className={css.memberSelectedRow}>
-            {/* 弹层打开时目录必在加载、下方按钮禁用不可聚焦，初始焦点交给 Modal 默认行为。 */}
-            {draft.directors.map(id => (
-              <Tag key={id}>
-                {nameOf(id)}
-                <button
-                  type='button'
-                  className={css.memberRemove}
-                  aria-label={t('member.remove', { name: nameOf(id) })}
-                  disabled={props.saving}
-                  onClick={() => { removeDirector(id) }}
-                >
-                  ×
-                </button>
-              </Tag>
-            ))}
-            <Menu
-              open={directorMenuOpen}
-              onClose={() => { setDirectorMenuOpen(false) }}
-              anchor={(
-                <Button
-                  variant='outline'
-                  size='sm'
-                  disabled={props.saving || !directoryReady}
-                  aria-haspopup='menu'
-                  aria-expanded={directorMenuOpen || undefined}
-                  onClick={() => { setDirectorMenuOpen(previous => !previous) }}
-                >
-                  {t('member.directorAdd')}
-                </Button>
-              )}
-              items={directorItems}
-              selectedIds={draft.directors}
-              onSelect={toggleDirector}
-              search={{ label: t('src.search'), value: directorSearch, onChange: setDirectorSearch }}
-            />
-          </div>
+          <Menu
+            open={directorMenuOpen}
+            onClose={() => { setDirectorMenuOpen(false) }}
+            portal
+            maxVisibleRows={MEMBER_MENU_VISIBLE_ROWS}
+            minWidthFromAnchor
+            anchor={selectAnchor('director', directorsText, directorMenuOpen, () => { setDirectorMenuOpen(previous => !previous) }, props.saving || !directoryReady)}
+            items={directorItems}
+            selectedIds={draft.directors}
+            onSelect={toggleDirector}
+          />
+          {draft.directors.length > 0 && (
+            <div className={css.memberSelectedRow}>
+              {draft.directors.map(id => (
+                <Tag key={id}>
+                  {nameOf(id)}
+                  <button
+                    type='button'
+                    className={css.memberRemove}
+                    aria-label={t('member.remove', { name: nameOf(id) })}
+                    disabled={props.saving}
+                    onClick={() => { removeDirector(id) }}
+                  >
+                    ×
+                  </button>
+                </Tag>
+              ))}
+            </div>
+          )}
           {notInDirectoryIds.length > 0 && (
             <p className={css.memberHint}>
               {notInDirectoryIds.map(id => `「${nameOf(id)}」`).join('、')}{t('member.notInDirectory')}
             </p>
           )}
         </div>
-        <div className={css.memberSingleGrid}>{singleFields}</div>
+        {singleFields}
         {props.employeesState === 'loading' && (
           <p className={css.memberDirectoryNote} role='status'>{t('member.directoryLoading')}</p>
         )}

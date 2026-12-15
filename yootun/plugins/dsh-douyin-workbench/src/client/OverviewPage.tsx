@@ -10,15 +10,15 @@
  * refreshSeq 加 1 触发一次重查。
  * @module
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Button, StateDot, Tag, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Button, HoverCard, StateDot, Tag, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { ChartFrame, DataCard, DataState, FilterBar, FilterMenu, isOnInteractiveTarget, type FilterChip } from '@yootun/dsh-client-ui-kit'
 import { hostAction } from './api.ts'
 import {
   basisLines, fanDelta, formatCount, formatDateTime, formatPercent, hotLabelText,
   reasonText, shiftDay, type Translate,
 } from './format.ts'
-import { accountInMemberScope, memberOptionsOf } from './members.ts'
+import { accountInMemberScope, memberCardRowsOf, memberOptionsOf } from './members.ts'
 import css from './workbench.module.css'
 import { readOverview, type HotWorkRow, type OverviewAccountRow, type OverviewData } from './schema.ts'
 
@@ -483,13 +483,28 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
   )
 }
 
-/** 编导列单元格：花名「、」连接（null 与空串显示「未知成员」）；无成员数据或编导为空显示「—」；超宽省略并悬浮完整名单（与账号名列同款 Tooltip）。 */
+/** 无编导但有其他成员时，「—」仍可悬停查看四个角色。 */
 function DirectorCell(props: { members: OverviewAccountRow['members']; t: Translate }): ReactNode {
-  if (props.members === null || props.members.directors.length === 0) return <span>{'—'}</span>
-  const text = props.members.directors
-    .map(ref => ref.displayName !== null && ref.displayName !== '' ? ref.displayName : props.t('member.unknown'))
-    .join('、')
-  return <Tooltip label={text} onlyWhenClipped portal><span className={css.directorCell}>{text}</span></Tooltip>
+  const t = props.t
+  const rows = memberCardRowsOf(props.members, t('member.unknown'))
+  const anchorText = rows[0]?.text ?? '—'
+  if (!rows.some(row => row.text !== null)) return <span>{anchorText}</span>
+  return (
+    <HoverCard
+      anchor={<span className={css.directorCell}>{anchorText}</span>}
+      surface='theme'
+      content={(
+        <div className={css.memberCard}>
+          {rows.map(row => (
+            <Fragment key={row.role}>
+              <span>{t(`member.role.${row.role}`)}</span>
+              <span>{row.text ?? t('member.none')}</span>
+            </Fragment>
+          ))}
+        </div>
+      )}
+    />
+  )
 }
 
 /** 运营提醒（dataQuality 派生：会话过期/可疑空采集/超 7 天未采集；每账号 ≤3 条）。 */

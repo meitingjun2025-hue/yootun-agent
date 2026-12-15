@@ -171,6 +171,33 @@ export function roleLinesOf(members: AccountMembers | null): RoleLine[] {
   return lines
 }
 
+/** 总览悬浮卡中的角色与花名。未设置的角色保留一行。 */
+export interface MemberCardRow {
+  /** 角色标识。 */
+  role: MemberRole
+  /** 该角色的花名文本；未设置为 null。 */
+  text: string | null
+}
+
+/**
+ * 悬浮卡的固定四行，顺序编导、运营、拍摄、剪辑：编导花名用「、」连接，
+ * 花名缺失的位置替换为 `unknownLabel`；未设置的角色为 `null`。null 成员数据
+ * 与四个角色全空都产出全 `null` 四行（调用方据此不挂浮层）。
+ * @param members - 账号成员投影。
+ * @param unknownLabel - 花名缺失位置的替换文案。
+ * @returns 固定四行。
+ */
+export function memberCardRowsOf(members: AccountMembers | null, unknownLabel: string): MemberCardRow[] {
+  const nameOf = (ref: MemberRef): string => labelOf(ref) ?? unknownLabel
+  const directors = members?.directors ?? []
+  const rows: MemberCardRow[] = [{ role: 'director', text: directors.length === 0 ? null : directors.map(nameOf).join('、') }]
+  for (const role of SINGLE_ROLES) {
+    const ref = members?.[role] ?? null
+    rows.push({ role, text: ref === null ? null : nameOf(ref) })
+  }
+  return rows
+}
+
 /**
  * 保存成员成功后的总览筛选校准（1214 实施单 §6.7 第 4 步）：筛选成员已无人
  * 挂载则清空筛选与账号选择；否则已选账号不在刷新后的目录或不在该成员范围

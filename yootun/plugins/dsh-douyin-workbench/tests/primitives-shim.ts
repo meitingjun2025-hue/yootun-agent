@@ -6,6 +6,7 @@
 export { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
 export { Checkbox } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Checkbox.tsx'
 export { HoverCard } from '@deepseek-ai/dsh-client-ui-primitives/src/client/HoverCard.tsx'
+export { IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/src/client/icons/index.tsx'
 export { Input } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Input.tsx'
 export { Menu } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Menu.tsx'
 export { Modal } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Modal.tsx'
