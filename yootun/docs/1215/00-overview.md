@@ -4,4 +4,4 @@
 |---|---|---|
 | [企业首页标语](features/brand-home-headline.md) | 升级到 0.3.0-rc.2 后保留企业标语，不随官方账号登录状态切换 | 自动化与 Web 验证通过，桌面真机待验 |
 | [企业 TypeScript 编译入口](features/typescript-compiler.md) | 企业包构建和测试类型检查统一使用仓库编译器入口 | 构建、测试和仓库检查通过 |
-| [创作台 · 图片生成与本地图库](features/creative-workbench.md) · [验收](features/creative-workbench-acceptance.md) | Tools 统一调度 1–4 张，工作台与 Agent 同步支持批量；独立入口、员工权限及本机永久图库 | W0 契约与兼容样例已冻结，产品开发及联调待验 |
+| [创作台 · 图片生成与本地图库](features/creative-workbench.md) · [验收](features/creative-workbench-acceptance.md) | Tools 统一调度 1–4 张，工作台与 Agent 同步支持批量；独立入口、员工权限及本机永久图库 | W1 数据层已验收；两面批量未开放 |

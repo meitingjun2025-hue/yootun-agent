@@ -1,6 +1,6 @@
 # 创作台 · 图片生成与本地图库验收单
 
-状态：**产品未开发，以下用例全部待验** ｜ 创建：2026-12-15 ｜ [开发实施单](creative-workbench.md) · [跨仓流程](../../cross-repo-sync.md) · [工作台](assets/creative-workbench/studio.png) · [批量](assets/creative-workbench/batch-dark.png) · [图库](assets/creative-workbench/gallery.png)
+状态：**W1 数据层已验收，未列出通过证据的用例均待验** ｜ 创建：2026-12-15 ｜ [开发实施单](creative-workbench.md) · [跨仓流程](../../cross-repo-sync.md) · [工作台](assets/creative-workbench/studio.png) · [批量](assets/creative-workbench/batch-dark.png) · [图库](assets/creative-workbench/gallery.png)
 
 ## 1. 验收口径
 
@@ -38,12 +38,15 @@
 cd /home/ubuntu/projects/tools.dofe.ai
 uv run alembic heads
 uv run pytest -q -m 'not external' tests/media_generation/ \
+  --ignore=tests/media_generation/test_media_migration_0098.py \
   tests/yootun/test_media_generation_tools.py \
   tests/yootun/test_media_generation_workbench.py \
   tests/yootun/test_workbench_hr_admin.py \
   tests/yootun/test_workbench_hr_admin_access.py \
   tests/yootun/test_contract.py tests/yootun/test_schema_parity.py
 ```
+
+旧版 `test_media_migration_0098.py` 会单独创建和删除临时数据库，不在本次指定数据库的后续命令中执行。T01 由 `test_media_migration_0104.py` 在指定 PostgreSQL 库中新建独占 schema，执行与本次变更相关的旧迁移和 0104；不以此声称验证了完整空库迁移链。
 
 在 `tests/media_generation/` 内补批量受理、预算、仓储、运行、投影和对账覆盖，复用 `test_media_runtime_fake_channel.py`、`test_media_reconcile.py`、`test_media_budget.py`、`test_media_ai_usage.py` 的夹具。若 PostgreSQL 并发测试有额外入口，须在交付时补录实际命令和数据库类型。`tests/media_generation/test_external_ark.py` 还包含视频等外部请求，不属于本单默认命令，也不能用整文件代替最小图片付费验证。
 
@@ -80,7 +83,7 @@ git diff --check
 
 | 编号 | 操作与故障注入 | 通过标准 |
 |---|---|---|
-| T01 | 在获准的隔离迁移环境留旧任务与成功收据，执行后继迁移；写非法父子组合和重复序号 | 旧 ID、数据和投影不变；外键、唯一、范围与同空约束生效。有批次数据时不能无保护降级 |
+| T01 | 在获准的隔离迁移环境留旧任务与成功收据，执行后继迁移；写非法父子组合、未验证子项、重复原始载荷和重复序号 | 旧 ID、数据和投影不变；外键、唯一、范围与同空约束生效。存在批次或已验证员工单图时拒绝丢失数据或归属的降级 |
 | T02 | 创建四张并在插入第三行抛错；另跑完整成功事务 | 失败不留半批、无投递、预算未消耗；成功恰好一父四子、一个原始载荷、一个受理快照。列表、汇总及预算增 4 而非 1 或 5 |
 | T03 | 分别设置剩 3、剩 4、全局 0、员工 0；在业务日边界受理 | 剩 3 拒绝整批，剩 4 正好通过；全局 0 禁新受理，员工 0 沿原语义；同批不分裂到两个计数日 |
 | T04 | PostgreSQL 不同连接用屏障并发申请最后 4 个单位；再同时提交同一键 | 预算不会超发；同键只落一批，其余得到处理中或同一快照，不出现第二套子任务。记录最终行数与锁竞争结果 |
@@ -201,13 +204,37 @@ uv run ruff check tests/media_generation/test_media_image_compat_baseline.py
 
 主执行者复验发现，样例校验器把「运行中混排队」判成全排队，还允许失败或未知槽引用成功产物。修复后独立执行 `tests/media_generation/test_media_image_compat_baseline.py`，25 项通过；再枚举 2–4 张全部排队与运行组合、反转状态并注入两个非成功槽错误下标，共 58 个正反例通过。样例位于 Tools `tests/media_generation/fixtures/creative_batch_samples.json`。这些结果只证明基线和样例，不代表批量产品已通过 K/T 组验收。
 
-### 8.2 产品用例证据
+### 8.2 数据层复验（2026-12-15）
+
+主执行者在 Tools 根目录先执行 `uv run pytest -q tests/media_generation/test_media_migration_0104.py`。核对 `.env`、Alembic 配置、唯一后继版本和迁移前数据摘要后，使用 `alembic.command.upgrade` 升至 `20261215_0104`，核对外键、唯一键、批次检查约束与调度索引。升级后运行 `uv run pytest -q tests/media_generation/{test_media_migration_0104,test_media_repository,test_media_acceptance}.py`。未在共享业务表执行降级或插入测试批次。
+
+批次投影：使用 `tests/media_generation/test_media_batch_projection.py` 的输入构造器，倒序传入 2、3、4 张的所有七态组合。主执行者逐组独立核对聚合状态、成功下标顺序与模型往返，49 + 343 + 2401 = 2793 组通过。两轮修复后，错误产物、错误下标、计数与状态冲突、缺少必填键等 21 个反例均被拒绝。此处不包含真实 MCP 与 Host 联调，K03、K04 的端到端结论仍待验。
+
+主执行者执行 `uv run pytest -q -m 'not external' tests/media_generation/{test_media_batch_acceptance,test_media_batch_budget,test_media_budget,test_media_acceptance}.py`，114 项通过。另复用 `tests/media_generation/conftest.py::pg_batch_schema_engine`，在 `.env` 指定库的独占 schema 内，从 `src/tools_dofe/mcp/domains/yootun/media_operations.py` 直接受理，单独核对下表的行数、收据、摘要和投递记录。每条物理连接检查当前 schema 与搜索路径，投递替换为内存记录器，员工为合成数据。未连接 broker 或 Ark，不以重放时补投的消息数推断真实通道提交数或费用。
+
+编排层首轮修复后，执行以下受影响分片（不含另建数据库的旧迁移夹具，也不触发外部通道）。共 1052 项通过、4 项外部用例未选择。另在隔离 PostgreSQL 中注入缺失 ID、空白 ID、无持久化行、与父行数量不符的收据，四项均拒绝且未改收据或投递；提交后投递会话关闭抛错仍返回成功。仓储按批次读父行和四个子项共两次查询，不取通道请求原文、响应、用量，关闭会话后仍可聚合。此处计数不含先查单任务 ID 的入口查询。
+
+```sh
+uv run pytest -q -m 'not external' tests/media_generation/ --ignore=tests/media_generation/test_media_migration_0098.py tests/yootun/{test_media_generation_tools,test_media_generation_workbench,test_workbench_hr_admin,test_workbench_hr_admin_access,test_contract,test_schema_parity}.py --tb=short
+```
+
+第二轮修复后重跑同一分片，1059 项通过、4 项外部用例未选择。另用 0104 的隔离 schema 夹具标记 0097，执行 `test_media_migration_0098.py::test_columns_match_orm_and_spec`，确认实际 0098 旧表列集合与现有 ORM 的差异仅为 0104 新增的四列，未运行旧夹具的建库和删库操作。Tools 本阶段改动的 Python 文件均通过 `uv run ruff check`。
+
+主执行者在独占 PostgreSQL schema 中直接调用双面编排，使用合成员工解析结果与内存投递记录器。每面分别受理 1、2、3 张；保持原键和请求摘要，将两张快照换成三张或单张、将三张换成两张、在单张快照附加 `requestedCount: null`。两面共 8 次均返回 `IDEMPOTENCY_CONFLICT`，收据内容不变、无投递。恢复后 6 次正常重放均返回原 ID，仍为 12 个执行任务、4 个批次、6 张收据。
+
+### 8.3 产品用例证据
 
 逐条复制本表填写；一条只对应一个编号。不得填裸提交哈希，不得用「本地正常」替代计数或断言。
 
 | 用例 | 日期 / 执行人 | 客户端 / Tools / 部署版本 | 环境与前置 | 实际结果、证据位置 | 结论 / 缺陷 / 复验 |
 |---|---|---|---|---|---|
-| 待填 | — | — | — | — | 待验 |
+| `T01` | 2026-12-15 / 主执行者 | Tools `feat/creative-workbench`，0103 → 0104 | `.env` 指定 PostgreSQL；约束与降级仅在隔离 schema 验证 | 升级前迁移测试 23 项通过；实际升级后旧任务 19 条、媒体收据 19 条，逐行内容摘要一致。原列 32 → 36，历史行验证标记均为 false，批次表为空。迁移、仓储、受理回归 87 项通过 | 通过。未验证子项、重复载荷、降级丢失授权和升级后重跑问题已修复 |
+| `T02` | 2026-12-15 / 主执行者 | Tools `feat/creative-workbench` | Workbench 编排，四张、两张合成参考；第三条子项写入后抛错 | 失败后父、子、投递、当日受理数均为 0，未知结果收据保留；另一次成功为一父四子、一个成功快照，父行一份原文、子行均为 SQL NULL，列表、汇总及预算各增 4；只投子 ID | 数据层通过。投递后的实际执行归 T06–T12 |
+| `T03` | 2026-12-15 / 主执行者 | Tools `feat/creative-workbench` | Agent 编排，受理时钟固定在北京时间 23:59:59.999999 | 全局 0 或 3、员工 3 均整批拒绝，无任务和收据；全局 4 且员工 0 正好受理，父子时间一致，当日 4、次日 0 | 通过 |
+| `T04` | 2026-12-15 / 主执行者 | Tools `feat/creative-workbench` | 独立 PostgreSQL 后端连接各 2 条，屏障并发，每次申请 4 张 | 异键争全局最后 4 张或员工最后 4 张，均一方成功、另一方对应预算拒绝；额度足够时同键竞争，一方新建，另一方 `IDEMPOTENCY_IN_PROGRESS`。三组各留一父四子一张成功收据 | 通过。同 ID 重放亦属允许的竞争结果 |
+| `T05` | 2026-12-15 / 主执行者 | Tools `feat/creative-workbench` | 两面旧图片 handler 写收据、新编排显式传 1；批次另测故障与重放 | 两面各复用原单图 ID；改变模型、张数或参考顺序均冲突。预占后模拟退出返回处理中，插入异常再次调用返回结果未知。关闭批量后已受理快照仍可重放，无二次扣额；关闭时新建被拒后重新开启可以原键受理 | 通过。两轮异常收据和投递会话关闭故障均已复验，见 §8.2 |
+| `P02` | 2026-12-15 / 主执行者 | Tools `feat/creative-workbench` | 两面各创建单图、批次、子任务；Workbench 查询时员工解析为空，管理查看回调为真 | 六次查询均返回 `MEDIA_TASK_NOT_FOUND`；编排测试另覆盖无授权、未匹配员工和撤权后重放 | 编排部分通过；真实角色接线、面板和 Host 待验 |
+| `P03` | 2026-12-15 / 主执行者 | Tools `feat/creative-workbench` | 同组任务分别由同面本人、已解析的 Workbench 管理员查看；编排测试覆盖非本人和跨面访问 | 本人与管理员各六次返回目标 ID；普通员工跨账号读取被拒，管理查看不授予跨员工重放 | 编排部分通过；真实 MCP、Host 与个人图库待验 |
 
 每次批量另外记录：`面、测试批次别名、请求张数、MCP 创建次数、重放次数、执行行数、通道提交次数、在途峰值、成功/失败/未知数、已保存数、额度变化、真实费用是否已核实`。四张混合态没有结束前不以当前已保存数推断最终费用。记录删除前后的原件、缩略图、下载副本和其他槽摘要，不能只拍图库少一张的截图。
 
