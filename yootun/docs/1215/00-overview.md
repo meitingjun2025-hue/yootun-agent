@@ -4,3 +4,17 @@
 |---|---|---|
 | [企业首页标语](features/brand-home-headline.md) | 升级到 0.3.0-rc.2 后保留企业标语，不随官方账号登录状态切换 | 自动化与 Web 验证通过，桌面真机待验 |
 | [企业 TypeScript 编译入口](features/typescript-compiler.md) | 企业包构建和测试类型检查统一使用仓库编译器入口 | 构建、测试和仓库检查通过 |
+| [三仓可靠性修复：开发实施总单](features/yootun-reliability.md) · [总验收单](features/yootun-reliability-acceptance.md) | 19 项有效发现、六个优先交付单元、生命周期检查、旧功能回归与回退；F06 撤销 | 开发中，待主线程验收 |
+| [媒体任务排队截止](features/media-queue-deadline.md) | F01 · 超期领取拦截、对账与消费恢复 | 本地通过，停机恢复待授权演练 |
+| [微信视频编排与回复时延](features/weixin-video-orchestration.md) · [专项验收单](features/weixin-video-orchestration-acceptance.md) | F02、F08、F15 · 保留识图与纠正，收图、确认、生成、回执、重启恢复和固定回复时延单阶段验收 | 开发中，待主线程验收 |
+| [三平台报表再生成与轮询](features/report-regeneration.md) | F03、F09 · 跟踪实际受理版本，避免慢响应误报和导出错版 | 开发中，待主线程验收 |
+| [小红书仿写提交恢复与取消](features/xhs-rewrite-recovery.md) | F04、F11 · 复用原请求、按真实终态展示取消结果 | 开发中，待主线程验收 |
+| [IM 机器人登记与解绑顺序](features/im-binding-order.md) | F05 · 同目标顺序上报与结果核对 | 开发中，待主线程验收 |
+| [工作台连接换代与卸载](features/workbench-connection-lifecycle.md) | F07 · 隔离旧握手、刷新与在途调用 | 开发中，待主线程验收 |
+| [机器人额度调整键长度](features/quota-key-length.md) | 阶段 7 · F10 | 已登记，待验收 |
+| [激活及更换凭据恢复](features/activation-recovery.md) | 阶段 8 · F12 | 已登记，待验收 |
+| [报表投递次数与宽限](features/report-dispatch.md) | 阶段 9 · F13 | 已登记，待验收 |
+| [抖音成员与成功收据一致性](features/member-receipt.md) | 阶段 10 · F14 | 已登记，待验收 |
+| [兼容发布与消费健康核验](features/deployment-readiness.md) | 阶段 11 · F16、F17 | 已登记，待验收 |
+| [企业包行为测试与桌面打包门禁](features/desktop-behavior-gate.md) | 阶段 12 · F18 | 已登记，待验收 |
+| [目录说明、局部映射与共享队列](features/catalog-and-ownership.md) | 阶段 13 · F19、F20、LC06 | 已登记，待验收 |
