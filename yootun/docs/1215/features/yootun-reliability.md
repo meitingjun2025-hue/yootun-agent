@@ -205,6 +205,7 @@ LC06 若批准：先枚举同一状态根的所有构造和写入口，说明共
 | [阶段 8 · F12](activation-recovery.md) | 2026-12-16 | `feat/yootun-reliability` | 设置保存、重新打开、目录并发及移除本地通过；双身份真机待验 |
 | [阶段 9 · F13](report-dispatch.md) | 2026-12-16 | `feat/yootun-reliability` | T 三平台预占、宽限、领取与迁移，A 耗尽提示本地通过；真实队列未验 |
 | [阶段 10 · F14](member-receipt.md) | 2026-12-16 | `feat/yootun-reliability` | T 成员变更与成功收据原子提交，A 未决结果只读核对，本地通过；真实身份未验 |
+| [阶段 11 · F16、F17](deployment-readiness.md) | 2026-12-16 | `feat/yootun-reliability` | D 发布顺序、池与分页本地通过，A SDK 离线对照通过；真实消费、组合发布和回退未验 |
 | [阶段 12 · F18](desktop-behavior-gate.md) | 2026-12-16 | `feat/yootun-reliability` | 隔离候选 29 包逐项核对，失败、取消、漏包、零匹配均阻断；未触发远端打包 |
 | [阶段 13 · F19、F20、LC06](catalog-and-ownership.md) | 2026-12-16 | `feat/yootun-reliability` | 动态目录与局部映射本地通过；同根跨产物未串行，共同所有者待确认 |
 | tools 合入 `yootun` | 待定 | `feat/yootun-reliability` | 按编号和实际版本逐项填；未合入 |
