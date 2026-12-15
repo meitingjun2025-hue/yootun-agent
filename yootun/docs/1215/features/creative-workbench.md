@@ -1,6 +1,6 @@
 # 创作台 · 图片生成与本地图库实施单
 
-状态：设计草案，未开发 ｜ 创建：2026-12-15 ｜ [流程依据](../../cross-repo-sync.md) · [独立验收单](creative-workbench-acceptance.md) · [工作台 Demo](assets/creative-workbench/studio.png) · [四图 Demo](assets/creative-workbench/batch-dark.png) · [图库 Demo](assets/creative-workbench/gallery.png)
+状态：W0 契约与兼容基线已冻结，产品待开发 ｜ 创建：2026-12-15 ｜ [流程依据](../../cross-repo-sync.md) · [独立验收单](creative-workbench-acceptance.md) · [工作台 Demo](assets/creative-workbench/studio.png) · [四图 Demo](assets/creative-workbench/batch-dark.png) · [图库 Demo](assets/creative-workbench/gallery.png)
 
 **交付目标**：员工在独立创作台写一句描述即可生成一张图；需要四张时只改一次数量、只受理一次。普通会话也能经一次审批创建同样的批次。工作台的成功图片由本机 Host 自动保存，过了通道链接有效期仍能查看、继续创作或删除。
 
@@ -175,7 +175,7 @@ Tools 契约文档对齐：`/home/ubuntu/projects/tools.dofe.ai/docs/1116/yootun
 - 省略或显式 `count:1` 走单任务原 ID、原出参、原收据摘要，不要求旧客户端理解新增字段。仅 `N>1` 返回 `requestedCount` 和批次 ID（≤64 字符）。同键同参重放 `id`、时间、数量不变，`idempotentReplay:true`、`status:queued` 是受理快照，绝不能据此把已成功的画面回退到生成中。
 - `count` 不进入通道 body，不透传 `channel`、`confirm`、幂等键、本地标识和比例。批次共享同一份不可变通道请求，输出期望每个子任务恰好一个有效 `image`。无效、空、多于一个结果按 §2.5 分类，不静默扩张用户付费意图。
 - 现有幂等按 `operation + key_digest` 查找，单图摘要仍为 `{request: request.model_dump(mode="json"), confirm:true}`；仅 N>1 增加同级 `count`。不更改已有 operation 名、默认字段与空值序列化。两面 operation 不同，不承诺拿一个键跨面去重；禁止任一客户端失败后自动换面重发。
-- 写收据前完成身份与权限校验。成功重放在 `replay_transform` 返回任何信息、`after_commit` 再投递之前按保存的 ID 读取归属，非本人返回与冲突一致的安全错误；不能在重放后才过滤。旧记录没有稳定归属时走 §2.6 的兼容规则。重放不得新增任务、预算、通道调用或用量事件。
+- 写收据前解析员工并校验 Workbench 图片创建权限。批量开关与批量所需员工映射只在查找收据后的新建分支判断。成功重放在 `replay_transform` 返回任何信息、`after_commit` 再投递之前按保存的 ID 读取归属，非本人返回与冲突一致的安全错误；不能在重放后才过滤。旧记录没有稳定归属时走 §2.6 的兼容规则。重放不得新增任务、预算、通道调用或用量事件。
 
 ### 2.3 查询、序号和聚合
 
@@ -184,7 +184,7 @@ Tools 契约文档对齐：`/home/ubuntu/projects/tools.dofe.ai/docs/1116/yootun
 | 字段 | 批次读取规则 |
 |---|---|
 | `id,channel,kind,created_at,updated_at,createdBy,robotId` | 用原类型；`kind=image`，`robotId=null`，创建时间为批次受理时刻，更新时间取批次和子项的最大值，均为带时区 ISO 8601 |
-| `request,prompt,channel_status,result` | 复用原脱敏请求视图和本人可见的提示词；后两项为 `null`，不拼接多份全量通道结果。不得输出共享原始载荷或私有归属键 |
+| `request,prompt,channel_status,result` | 复用原脱敏请求视图和本人可见的提示词；后两项为 `null`，不拼接多份全量通道结果。不得输出共享原始载荷或内部身份校验标记 |
 | `requestedCount,succeededCount,failedCount,unknownCount` | 均为整数；`failedCount` 合计 `failed/cancelled/expired`，`unknown` 单算；未完成数为请求数减去后三者。字段含义是远端执行结果，不是本地已保存数 |
 | `items` | 长度始终为 N，按 `index:1..N` 升序且不重复。每项有 `index,status,outputIndex`；`status` 用原七态，成功时 `outputIndex` 为本次 `outputs` 的零基下标，其余为 `null`。失败/未知项含旧 `MediaTaskError`，其余省略 `error`。不向普通用户返回内部子任务 ID |
 | `outputs` | 只放成功图，按槽位升序，保持每项 `type,url,expires_at,size,width,height,format` 七键；允许原约定的空值。每个成功项恰好引用一个输出，无悬空和复用。URL 仅供本次取回，不是永久图库地址 |
@@ -241,7 +241,7 @@ Tools 契约文档对齐：`/home/ubuntu/projects/tools.dofe.ai/docs/1116/yootun
 |---|---|---|
 | 未确认、非法字段、越界 | `CONFIRMATION_REQUIRED`、`VALIDATION_ERROR` | 不创建、无额度、无通道调用；显示字段级修正建议 |
 | 模型或参数 | `MEDIA_MODEL_NOT_ALLOWED`、`MEDIA_PARAM_UNSUPPORTED_FOR_MODEL`、`MEDIA_CHANNEL_NOT_CONFIGURED` | 指出模型、组合或通道不可用；不静默替换 |
-| 权限 | 拟增 `CREATIVE_FORBIDDEN`；非本人资源统一 `MEDIA_TASK_NOT_FOUND` | 撤销界面访问，停止相关消费，不回传是否存在、提示词或 URL |
+| 权限 | 拟增 `CREATIVE_FORBIDDEN`（Workbench 图片创建缺少明确授权或两面新建批量未匹配员工）；非本人查询统一 `MEDIA_TASK_NOT_FOUND` | 撤销界面访问，停止相关消费，不回传是否存在、提示词或 URL |
 | 批量未开放 | 拟增 `MEDIA_BATCH_DISABLED` | 拒绝新的多张受理；不影响既有成功收据回放、查询与单张。客户端提示当前环境暂不支持批量 |
 | 预算不足 | `MEDIA_BUDGET_EXHAUSTED`、`MEDIA_ACTOR_BUDGET_EXHAUSTED` | 整批拒绝，不先受理部分张数；不伪称一定会扣款或退费 |
 | 幂等 | `IDEMPOTENCY_CONFLICT`、`IDEMPOTENCY_IN_PROGRESS`、`IDEMPOTENCY_OUTCOME_UNKNOWN` | 冲突停止；处理中提示核实，未知标明可能已受理。禁止改键自动生成 |
@@ -254,9 +254,9 @@ Tools 契约文档对齐：`/home/ubuntu/projects/tools.dofe.ai/docs/1116/yootun
 
 1. 角色工作台 ID 统一为 `creative`，在现有 `wx,xhs,douyin,hr,sysmgmt` 后追加；更新 Tools 的 HR 枚举、去重顺序、长度校验及本仓 `WorkbenchId`、系统管理枚举、词典、选择器、序列化与读取器。原有角色不自动加权，旧五项集合往返不变。可选上限取新集合长度；工具目录数量不得硬编码。
 2. `whileAllowed('creative', …)` 控制注册寿命，不是数据权限。当前共享可见性服务有兼容开放路径，`resolve_my_workbenches` 在无身份、未匹配、无角色、初始化等状态的语义不同。创作台必须同时取得可信 `employee.employeeId` 和明确 `creative` 授权；`provisioning` 无员工、旧服务无 employee、权限不可判定都不给个人图库或生成权。不要为创作台修改其他面板的兼容行为。
-3. 新 Workbench 生成在 Tools 服务端从网关解析员工和角色；先验权再受理/重放。普通 Agent 保留既有 Agent 身份及审批策略，不因没有侧栏权限而擅自禁用会话能力。新任务写入不可由入参指定的归属：优先 `employeeId`，Agent 无员工时只可使用经确认稳定且唯一的网关主体；匿名、共享占位值不能作为批次所有者，缺少可靠主体时拒绝批量。`createdBy` 继续为现有统计账号，不能只凭账号字符串、筛选参数或猜到 ID 就授予读取权。
-4. 新批次和其子任务、带归属的新单图在两面 get 都核验所有者和来源；普通 Agent 只查自己的 Agent 记录，创作台仅处理本机登记且归属匹配的 Workbench ID。系统管理有明确 `sysmgmt` 权限时保留管理职责，查询子任务仍返回旧结构。列表与汇总仅管理用途；核对服务端权限，不能只限制新批次而让无权调用者从列表、缩略图、旧子任务查询或幂等重放取回数据。
-5. **兼容门禁**：当前 get 按 ID 读，`created_by` 只是筛选。对历史无 owner 行，保留已批准的历史管理与原业务调用范围，不可按当前同名账号补录所有权，更不可自动导入图库。若对旧工具增加强制角色校验会改变使用中调用方行为，先列出受影响者、确认迁移或按[跨仓规则](../../cross-repo-sync.md)做版本化，未确认不得静默破坏原接口，也不得开放新数据。旧管理端可能滤掉 `creative` 再覆盖整组授权；启用首个新授权前必须完成管理端升级并阻断旧版写，不能依靠用户记住不要点保存。
+3. Workbench 图片创建和重放必须由 Tools 从网关身份解析到员工并确认 `creative`。两面新批次、子任务及已匹配员工的新单图以 `resolve_actor(db)` 返回的员工 `account` 写入 `created_by`，不接受客户端指定创建人。Agent 不要求 `creative`，保留会话审批；没有员工映射时不能创建批次，既有 Agent 单图保留兼容路径。网关回退标识仅用于原有追踪和限额，不是员工授权依据。
+4. 两面 get 和成功收据重放均核对新批次、子任务和已验证员工的新单图的来源及创建人。用服务端解析的当前员工 `account` 与持久化的 `created_by` 精确比较，不信任筛选参数。普通 Agent 只查本人 Agent 任务，创作台只处理本机登记且归属匹配的 Workbench ID。明确具备 `sysmgmt` 的管理员可在系统管理查看其他员工的任务详情；该例外不允许跨员工重放或读取本机图库。子任务详情仍返回原单任务结构。
+5. **兼容范围**：历史行不回填，不按同名账号推断归属，原查询逻辑不变，不自动导入图库。系统管理入口沿用现有权限；Tools 的 `workbench_media_tasks_list` / `workbench_media_tasks_summary` 不新增角色校验，`created_by` 仍只是筛选。创作台不调用这两个接口；现有接口仍可能返回跨员工的摘要和缩略图，不能把创作台隔离描述成整套 MCP 的全局隔离。旧管理端可能滤掉 `creative` 再覆盖整组授权；启用首个新授权前必须完成管理端升级并阻断旧版写。
 
 ### 2.7 Host 同源接口与前端读取
 
@@ -341,14 +341,14 @@ Tools 检查的通道 JSON 目前配置为 `25165824` 字节；不代表 Host、
 #### 3.3.1 数据库与旧记录
 
 - 本机已有 `alembic/versions/20261214_0103_douyin_account_members.py`，开发当日以 `uv run alembic heads` 为准，新建后继迁移，不改历史迁移。使用 `src/tools_dofe/models/entities.py` 中 `MediaGenerationTaskRecord` 的类型与约束风格。首版基线为**独立批次元数据 + N 行原执行任务**，父批次不占任务行、不进 worker、不额外计费。
-- 拟新增 `media_generation_image_batches`：`batch_id` 主键（64 字符内）、`face,owner_key,channel,model,created_by,requested_count,created_at` 和可清空 `channel_request_json`。`requested_count` 检查 2–4；`owner_key` 使用内部稳定主体标识与类型前缀，不存模型密钥或其哈希。批次只存一份可执行请求，脱敏查询字段取同一批的首条执行记录，状态与计数按需聚合，避免双写计数。
-- `media_generation_tasks` 新增可空 `batch_id` 外键、`batch_index`、`owner_key`；两批次字段必须同空或同非空且仅适用于图片，非空 `batch_index` 限 1–4，`UNIQUE(batch_id,batch_index)`，索引覆盖批内查询及并发扫描。旧行两列均空；新单图仅设置 owner。子行有独立 `task_id`、七态、`request_sent`、租约、通道请求 ID、用量、产物与错误；`request_json` 留脱敏视图，`channel_request_json` 为空，运行时经父键取一次载荷。在 `runtime.py` 同时改 `run_media_generation_step` 的缺载荷判定与 `_build_task_view` 的赋值来源：显式传入已解析载荷，不把共享原文临时赋回 ORM 子行，以免 flush 时写出 N 份。禁止级联删除任务台账。
-- 父子同事务插入且序号严格覆盖 `1..N`；事务内检查同一 owner、face、model、channel、请求摘要与数量。读到不一致报告内部故障，不猜测补行。新增字段先可空再加约束，测试旧单图、视频、管理查询及已有收据在迁移前后不变。已存在批次时禁止直接降表或丢失待执行请求。
+- 拟新增 `media_generation_image_batches`：`batch_id` 主键（64 字符内）、`face,channel,model,created_by,creator_verified,requested_count,created_at` 和可清空 `channel_request_json`。`requested_count` 检查 2–4，`creator_verified` 固定为 `true`；`created_by` 复用员工账号，不存模型密钥或其哈希。批次只存一份可执行请求，脱敏查询字段取同一批的首条执行记录，状态与计数按需聚合，避免双写计数。
+- `media_generation_tasks` 新增可空 `batch_id` 外键、`batch_index` 以及非空布尔标记 `creator_verified`（默认 `false`）；两批次字段必须同空或同非空且仅适用于图片，非空 `batch_index` 限 1–4，`UNIQUE(batch_id,batch_index)`，索引覆盖批内查询及并发扫描。旧行两列均空，不回填身份。已验证员工的新单图和批次子项标记为 `true`，批次子项必须已验证。历史行、视频和未匹配员工的兼容单图保持 `false`，不根据时间或账号格式推断。子行有独立 `task_id`、七态、`request_sent`、租约、通道请求 ID、用量、产物与错误；`request_json` 留脱敏视图，`channel_request_json` 为空，运行时经父键取一次载荷。在 `runtime.py` 同时改 `run_media_generation_step` 的缺载荷判定与 `_build_task_view` 的赋值来源：显式传入已解析载荷，不把共享原文临时赋回 ORM 子行，以免 flush 时写出 N 份。禁止级联删除任务台账。
+- 父子同事务插入且序号严格覆盖 `1..N`；事务内检查同一 `created_by`、face、model、channel、请求摘要与数量。读到不一致报告内部故障，不猜测补行。新增字段先可空再加约束，测试旧单图、视频、管理查询及已有收据在迁移前后不变。已存在批次时禁止直接降表或丢失待执行请求。
 
 #### 3.3.2 双面受理、预算与投递
 
 1. `agent/server.py`、`workbench/server.py` 当前各有 `_media_task_create_op`。将图片共用受理入口收拢到 `src/tools_dofe/mcp/domains/yootun/` 下一个共享模块或现有可复用模块；保留 operation 前缀、审计域、视频 `robotId` 和各面授权差异。两面共享 `count` 注解与 `media_output.py` 的输出类型，不能靠两个复制粘贴的 schema 保持一致。
-2. 权限与 `require_confirmation` 在幂等预占前。复用 `execute_idempotent_mutation`；它会先独立提交收据预占，不能误称预占与任务处于一个事务。只有已确认零写入的拒绝才能加入 `ACCEPTANCE_RETRIABLE_REJECTIONS`。增加冲突、处理中、预占后进程退出、成功后响应丢失测试；不通过清除未知收据解决重发。
+2. Workbench 图片创建权限与两面 `require_confirmation` 在幂等预占前。复用 `execute_idempotent_mutation`；它会先独立提交收据预占，不能误称预占与任务处于一个事务。只有已确认零写入的拒绝才能加入 `ACCEPTANCE_RETRIABLE_REJECTIONS`。增加冲突、处理中、预占后进程退出、成功后响应丢失测试；不通过清除未知收据解决重发。
 3. `acceptance.py` 只解析一次请求：通道、白名单、模型组合、提示词、序列化体积都在预算和插入前验证。生成 `request_to_channel_body` 和脱敏视图。N=1 继续用原插入路径；N>1 共享验证结果。通道层不认识批次数量。
 4. `budget.py` 的 `enforce_budget` 增 `units=1`；沿用 `media_day_bounds_utc` 与现有按日、按维度有序的 `pg_advisory_xact_lock`。在锁内按每个已启用维度判断 `accepted + units > limit`，相等可受理；全局 0 拒绝，员工与机器人 0 沿用未启用语义。用同一个受理时刻定位窗口并写 N 行，防跨零点分裂。预算查询和插入之间不能提交或放锁。视频仍为 1 单位，机器人视频配额逻辑不移入图片路径。
 5. 受理事务一次写完父、子和成功收据；任一插入失败整批回滚，不能发布。现有 `acceptance.py::publish_created_task` 只读 `response.id`，不能把批次 ID 直接扔给单图 worker。批次提交后的回调用独立短会话按可信持久 ID 找到尚 `queued` 子行逐条投到现有队列；消息仅含 `task_id`，不能把图片或提示词放进消息。重放只可补投未认领项，投递丢失由现有对账器恢复。提交已成功但投递失败不能向用户保证未受理。
@@ -369,7 +369,7 @@ Tools 检查的通道 JSON 目前配置为 `25165824` 字节；不代表 Host、
   → 结算 CAS、用量、清理；提交后唤醒下一项，定期对账兜底
 ```
 
-- 限额在 Tools 配置层显式校验。没有运维确认前以**假通道并发 1**验证最保守情形，不把该测试值写成线上账号承诺。若账号还有限频，按实际已确认的时间窗和限额在同一分布式准入点限制启动速率；并发数不能替代速率约束。限流不能靠 worker 内 `sleep`、阻塞 HTTP handler 或瞬时循环重投。
+- Tools 的账号图片并发上限默认 **2**，配置可调，必须是正整数。用假通道分别验证默认值 2 与串行值 1；默认值不是火山实际配额。若账号还有限频，按实际已确认的时间窗和限额在同一分布式准入点限制启动速率；并发数不能替代速率约束。限流不能靠 worker 内 `sleep`、阻塞 HTTP handler 或瞬时循环重投。
 - 无空位的行不能认领后退回 `queued`。可用新增 `dispatch_after` 或等价可持久扫描字段，不占用视频的 `next_poll_at`；`_reconcile_republish` 和主动唤醒都只处理到期行，带有界退避，进程重启可续。每次释放槽位后按队列顺序填满空位，消息乱序要能重新选到队首；重复投递在认领 CAS 收口。不能让闲置队首或一个大批次的失效消息永久堵塞后续任务。
 - 现有仓库配置图片请求 180 秒、worker 软/硬限 200/230 秒、租约 300 秒、排队 600 秒，**并发 1 的四张必须验证最后一张的排队预算**。按 `floor((N-1)/并发) × 单项占槽上界 + 调度余量` 核算空队列启动场景，叠加已有积压另测。配置不足时先调整受控参数或拒绝不可能完成的受理，不把四张打包成一个 230 秒 worker 作业。实际部署数值与 SLA 依测试环境回填。
 - `mark_task_sent` 须在持有有效认领、未发送且仍 running 时单次成功；标记更新失败、过租约或被回收就不发 HTTP。发送标记与回收并发时基于锁内新值或带 `request_sent` 条件的 CAS 定类，不用扫描时旧值。禁止 SDK/HTTP 客户端对非幂等生成自动重试。队列超时只结算仍 queued 的行；运行租约失效且未发送沿用 `failed`，已标记发送则 `unknown`，不重发。迟到成功不得覆盖已结算终态。
@@ -460,7 +460,7 @@ Tools 检查的通道 JSON 目前配置为 `25165824` 字节；不代表 Host、
 |---|---|---|
 | 真实账号可用模型、图片并发和频率 | Tools/运维记录批准的非敏感限额、别名、其他共用流量、各 worker 一致配置；用假通道验证容量和超时关系 | 不按 4 个并发上线；限制批量受理，保留旧单图能力 |
 | 真实网关体积、图片域及解码组件 | 测试环境走完整请求链，确认 §2.9 的最小限制、目标系统可安全解码缩略图、允许的下载来源和打包体积 | 不放开任意域；缺少安全解码支持时先确认依赖方案，不能跳过校验 |
-| 身份与旧版 | 核对网关稳定主体、旧版审批和角色写入、历史 get/list 调用方、管理端权限收紧影响 | 不发新授权；若确属破坏变更则按仓规另定版本迁移并补升级说明 |
+| 身份与旧版 | 核对网关员工映射、旧版审批和角色写入、历史 get/list 调用方及管理员跨员工详情 | 不发新授权；若确属破坏变更则按仓规另定版本迁移并补升级说明 |
 | 真实计费 | 需求方批准测试账号、张数、模型和费用上限；分别记录假通道与真通道结果 | 不调用真实 Ark；标「待验」，不把模拟结果当线上支持证明 |
 
 部署顺序：先扩表和兼容读取 → 全部媒体 worker 与对账器升级并排空旧消费者 → 部署两面 API 和 HR 枚举、批量写默认关闭 → 测试环境放行并实测 → 发布新管理端、审批和创作台 → 核实旧端无法误写权限或未提示数量，才对目标人群放行两面批量及 `creative` 角色。生产控制用 Tools 的显式受理配置或既有发布治理，仅阻断新 `N>1` 创建，不阻断已受理 ID 的 get、重放读取和结算；批量关闭时对新建返回拟增 `MEDIA_BATCH_DISABLED`，按确定零副作用拒绝处理，须在 W0 将此码登记到 §2.5 所列错误映射并覆盖双面测试；不能在查找旧收据前直接拦掉所有 N>1 请求。旧服务无 `count` 支持时不能自动去掉数量、循环下单或宣称支持。
@@ -497,7 +497,7 @@ Tools 检查的通道 JSON 目前配置为 `25165824` 字节；不代表 Host、
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
 | 文档（本文） | 2026-12-15 | `feat/creative-workbench` | 基于 `main` 的文档、独立验收单与 UI Demo 基线 |
-| Tools 契约冻结 | 待办 | `feat/creative-workbench` | 同步 §2，记录兼容决策与启用条件 |
+| W0 · Tools 契约冻结 | 2026-12-15 | `feat/creative-workbench` | 正式契约 §4.8.1、§4.10.1；员工账号与来源校验、历史查询和管理列表兼容、账号并发默认 2。见[开发前基线](creative-workbench-acceptance.md#81-开发前基线2026-12-15)，尚未上线 |
 | tools 合入 `yootun` | 待办 | `feat/creative-workbench` | 受理、调度、权限、测试；合入不代表上线 |
 | docker-helm 部署测试环境 | 待办 | 待核对 | 记录版本、日期、路由与 worker 验证，默认无部署仓改动 |
 | yootun-agent 合入 `main` | 待办 | `feat/creative-workbench` | 插件、系统管理、审批与验收证据 |
