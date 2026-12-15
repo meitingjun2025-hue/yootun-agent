@@ -3,7 +3,7 @@ import { useSyncExternalStore, useEffect, useState, type ReactNode } from 'react
 import { Button, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { AccessForm, type Translate } from './form.tsx'
 import { agentStatusPresentation, createAgentStatusPoller, documentVisibility, fetchAgentStatus } from './agent-status.ts'
-import { describeKeyConfigured, isAuthorized, removeAccess, type AccessForms, type CredentialsFace, type AccessSettings } from './logic.ts'
+import { isAuthorized, probeCredentialConfigured, removeAccess, type AccessForms, type CredentialsFace, type AccessSettings } from './logic.ts'
 import css from './access.module.css'
 
 /** settings.section slot 注入的组件面。 */
@@ -71,13 +71,23 @@ export function AccessSection(props: AccessSectionProps): ReactNode {
     forms.access.subscribe.bind(forms.access), forms.access.getSnapshot.bind(forms.access), forms.access.getSnapshot.bind(forms.access),
   )
   const settings: AccessSettings | undefined = accessSnapshot.status === 'ready' ? accessSnapshot.value : undefined
-  const [credentialConfigured, setCredentialConfigured] = useState(false)
+  // 凭据存在性三态：true/false 仅来自 describe 的明确应答；undefined（探测
+  // 等待、被拒、异常或缺目标）按「未核实」显示，不得读成确定未激活。
+  const [credentialConfigured, setCredentialConfigured] = useState<boolean | undefined>(undefined)
+  // 探测代次：展开「更换 Key」、保存尝试结束、移除尝试结束后重新读取凭据
+  // 存在性（失败或重开时按真实状态读回，凭据存在不证明是哪一把 Key）；
+  // 新探测启动即回到等待态，旧探测结果不再作为当前状态显示。
+  const [probeNonce, setProbeNonce] = useState(0)
+  const refreshProbe = (): void => {
+    setCredentialConfigured(undefined)
+    setProbeNonce(value => value + 1)
+  }
   useEffect(() => {
     let active = true
-    // describeKeyConfigured 内置 fail-closed（seam 失败或 rejection → 未配置）。
-    void describeKeyConfigured(props.credentials).then((value) => { if (active) setCredentialConfigured(value) })
+    // probeCredentialConfigured 的 undefined 传播进 isAuthorized 的未知态。
+    void probeCredentialConfigured(props.credentials).then((value) => { if (active) setCredentialConfigured(value) })
     return () => { active = false }
-  }, [props.credentials])
+  }, [props.credentials, probeNonce])
   const activated = isAuthorized(settings, credentialConfigured)
 
   const remove = async (): Promise<void> => {
@@ -96,6 +106,7 @@ export function AccessSection(props: AccessSectionProps): ReactNode {
       setError(t('removeError'))
     } finally {
       setBusy(false)
+      refreshProbe()
     }
   }
 
@@ -105,7 +116,7 @@ export function AccessSection(props: AccessSectionProps): ReactNode {
       <div className={css.row}>
         <span className={css.rowLabel}>{t('statusTitle')}</span>
         <span className={css.rowValue}>
-          {activated && settings !== undefined ? t('statusActive', { model: settings.modelId }) : t('statusInactive')}
+          {activated === true ? t('statusActive', { model: settings?.modelId ?? '' }) : activated === undefined ? t('statusUnknown') : t('statusInactive')}
         </span>
       </div>
       <AgentToolsRow t={t} />
@@ -116,14 +127,20 @@ export function AccessSection(props: AccessSectionProps): ReactNode {
               credentials={credentials}
               t={t}
               onboarding={false}
-              onConfigured={() => { setEditing(false) }}
+              onConfigured={(result) => {
+                setEditing(false)
+                // 目录未同步的准确提示保留在设置区块仍可见的区域：表单收起后
+                // 其内部提示随之消失，换 Key 已成功的报告不得掩盖未同步事实。
+                if (!result.catalogSynced) setError(t('catalogSyncFailed'))
+              }}
+              onSettled={refreshProbe}
             />
           )
         : (
             <>
               <div className={css.row}>
                 <span className={css.rowLabel}>{t('changeKey')}</span>
-                <Button size="sm" disabled={busy} onClick={() => { setEditing(true) }}>{t('changeKey')}</Button>
+                <Button size="sm" disabled={busy} onClick={() => { setEditing(true); setError(''); refreshProbe() }}>{t('changeKey')}</Button>
               </div>
               {confirmingRemove
                 ? (

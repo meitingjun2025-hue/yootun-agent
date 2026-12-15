@@ -12,10 +12,10 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { handleDofeModelsRequest, handleDofeValidateRequest, parseModelCatalog } from '../src/route.ts'
-import { accessFailureKey, existingProviderModels, gatePhase, GATE_UNKNOWN_FALLBACK_MS, isAuthorized, providerDeclaresModel, saveActivation, timeoutScheduler, type AccessForms, type AccessSettings, type CredentialsFace, type ProviderModelsSection } from '../src/client/logic.ts'
+import { accessFailureKey, activationFailureKey, existingProviderModels, gatePhase, GATE_UNKNOWN_FALLBACK_MS, isAuthorized, providerCatalogReadable, providerDeclaresModel, removeAccess, resumeActivation, saveActivation, timeoutScheduler, type AccessForms, type AccessSettings, type CredentialsFace, type ProviderModelsSection } from '../src/client/logic.ts'
 import { agentStatusPresentation, createAgentStatusPoller, parseAgentStatus, type AgentStatusPresentation, type AgentStatusView } from '../src/client/agent-status.ts'
 import { en, zh } from '../src/client/locales.ts'
-import { TENANT, TENANT_ID, VALIDATION_VERSION } from '../src/access-constants.ts'
+import { TENANT, TENANT_ID, VALIDATION_VERSION, ACCESS_CREDENTIAL_REF } from '../src/access-constants.ts'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
 
@@ -371,14 +371,15 @@ test('R1：models 路由同样的失败原因映射', async () => {
   )
 })
 
-/** 录制 mutate 调用的 ConfigForm 测试替身（结构化满足 ConfigForm 面）；result 为 'reject' 时模拟传输失败。 */
+/** 录制 mutate 调用的 ConfigForm 测试替身（结构化满足 ConfigForm 面）；result 为 'reject' 时模拟传输失败；status 覆写快照在服状态（缺省按 value 推导）。 */
 function recordingForm<T>(
   value: T | undefined, result: boolean | 'reject', events: string[], label: string,
+  status?: 'loading' | 'ready' | 'unavailable',
 ): ConfigForm<T> & { calls: SettingsPathOpView[][] } {
   const calls: SettingsPathOpView[][] = []
   return {
     calls,
-    getSnapshot: () => ({ status: value === undefined ? 'unavailable' : 'ready', value, base: undefined, user: undefined, revision: 1, writable: true }),
+    getSnapshot: () => ({ status: status ?? (value === undefined ? 'unavailable' : 'ready'), value, base: undefined, user: undefined, revision: 1, writable: true }),
     subscribe: () => () => {},
     mutate: async (ops) => {
       calls.push([...ops])
@@ -501,4 +502,247 @@ test('R4：新增三条文案 zh / en 成对且措辞与契约一致', () => {
   assert.ok(en.networkUnavailable.length > 0)
   assert.ok(en.catalogSyncFailed.length > 0)
   assert.ok(en.modelNotAvailable.length > 0)
+})
+
+/** 组装 AccessForms：三个表单由用例精确控制快照与写入结果（恢复序列需要逐分区配置）。 */
+function formsOf(
+  access: ConfigForm<AccessSettings>,
+  defaultModel: ConfigForm<{ provider: string; model: string }>,
+  models: ConfigForm<ProviderModelsSection> | undefined,
+): AccessForms {
+  return { access, defaultModel, models }
+}
+
+/** 授权分区就绪替身的默认值。 */
+function accessValue(modelId = 'picked'): AccessSettings {
+  return { setupComplete: true, validationVersion: Number(VALIDATION_VERSION), enabledPlugins: [], modelId }
+}
+
+/** 凭证 seam 替身：读回确认已配置（resume 的 credentialConfirmed 核实路径）。 */
+function configuredCredentials(events: string[]): CredentialsFace {
+  return {
+    describe: async () => ({ ok: true, value: { [ACCESS_CREDENTIAL_REF]: { configured: true } } }),
+    set: async () => { events.push('credential'); return { ok: true } },
+    unset: async () => { events.push('unset'); return { ok: true } },
+  }
+}
+
+test('R3：resumeActivation 目录步以「就绪列表覆盖实时目录」为跳过判据，只含所选模型不跳过', async () => {
+  const events: string[] = []
+  const models = recordingForm<ProviderModelsSection>(
+    { providers: { yootun: { models: [{ id: 'custom' }, { id: 'picked' }] } } }, true, events, 'catalog',
+  )
+  const outcome = await resumeActivation(
+    formsOf(
+      recordingForm<AccessSettings>(accessValue(), true, events, 'access'),
+      recordingForm<{ provider: string; model: string }>({ provider: 'yootun', model: 'picked' }, true, events, 'default-model'),
+      models,
+    ),
+    configuredCredentials(events), 'sk-key', 'picked',
+    [{ id: 'picked', name: 'picked' }, { id: 'added', name: 'added' }], true,
+  )
+  // 只含所选模型不算已同步：本次发现的 added 仍须并入（并集现有项在前、追加在后）。
+  assert.deepEqual(events, ['catalog'], '凭据读回确认存在且默认模型与授权已是目标 → 只有目录写入')
+  assert.equal(outcome.catalogSynced, true)
+  assert.deepEqual(outcome.catalog, [{ id: 'custom' }, { id: 'picked' }, { id: 'added' }])
+  assert.deepEqual(models.calls[0], [{ op: 'set', path: ['providers', 'yootun', 'models'], value: [{ id: 'custom' }, { id: 'picked' }, { id: 'added' }] }])
+  assert.equal(outcome.defaultModelWritten, true, '读回快照已是本次目标 → 不重写')
+  assert.equal(outcome.ok, true)
+})
+
+test('R3：resumeActivation 就绪列表已声明实时目录全部模型时跳过目录写入', async () => {
+  const events: string[] = []
+  const outcome = await resumeActivation(
+    formsOf(
+      recordingForm<AccessSettings>(accessValue(), true, events, 'access'),
+      recordingForm<{ provider: string; model: string }>({ provider: 'yootun', model: 'picked' }, true, events, 'default-model'),
+      recordingForm<ProviderModelsSection>({ providers: { yootun: { models: [{ id: 'picked' }, { id: 'added' }] } } }, true, events, 'catalog'),
+    ),
+    configuredCredentials(events), 'sk-key', 'picked',
+    [{ id: 'picked', name: 'picked' }, { id: 'added', name: 'added' }], true,
+  )
+  assert.deepEqual(events, [], '各步读回均已确认完成 → 零写入')
+  assert.equal(outcome.catalogSynced, true)
+  assert.equal(outcome.ok, true)
+})
+
+test('R3：resumeActivation 默认模型分区不再提供（unavailable 残留旧值）时不跳过写入，拒绝即不报成功', async () => {
+  const events: string[] = []
+  const outcome = await resumeActivation(
+    formsOf(
+      recordingForm<AccessSettings>(accessValue(), true, events, 'access'),
+      recordingForm<{ provider: string; model: string }>({ provider: 'yootun', model: 'picked' }, false, events, 'default-model', 'unavailable'),
+      recordingForm<ProviderModelsSection>({ providers: { yootun: { models: [{ id: 'picked' }, { id: 'added' }] } } }, true, events, 'catalog'),
+    ),
+    configuredCredentials(events), 'sk-key', 'picked',
+    [{ id: 'picked', name: 'picked' }, { id: 'added', name: 'added' }], true,
+  )
+  // 残留旧值与目标一致也不可信：写入被拒后按未写入报告，不得零写入报成功。
+  assert.deepEqual(events, ['default-model'])
+  assert.equal(outcome.ok, false)
+  assert.equal(outcome.defaultModelWritten, false)
+})
+
+test('R3：resumeActivation 授权分区 unavailable 残留旧值时不跳过授权写入', async () => {
+  const events: string[] = []
+  const outcome = await resumeActivation(
+    formsOf(
+      recordingForm<AccessSettings>(accessValue(), false, events, 'access', 'unavailable'),
+      recordingForm<{ provider: string; model: string }>({ provider: 'yootun', model: 'picked' }, true, events, 'default-model'),
+      recordingForm<ProviderModelsSection>({ providers: { yootun: { models: [{ id: 'picked' }, { id: 'added' }] } } }, true, events, 'catalog'),
+    ),
+    configuredCredentials(events), 'sk-key', 'picked',
+    [{ id: 'picked', name: 'picked' }, { id: 'added', name: 'added' }], true,
+  )
+  assert.deepEqual(events, ['access'], '默认模型读回就绪且已是目标可跳过；授权残留旧值不可信，仍须真实写授权')
+  assert.equal(outcome.ok, false)
+})
+
+test('R3：resumeActivation 目录有缺项且写入被拒、读回列表可读并确不含所选模型 → 停止不授权', async () => {
+  const events: string[] = []
+  const outcome = await resumeActivation(
+    formsOf(
+      recordingForm<AccessSettings>(accessValue('gateway-new'), true, events, 'access'),
+      recordingForm<{ provider: string; model: string }>({ provider: 'yootun', model: 'gateway-new' }, true, events, 'default-model'),
+      recordingForm<ProviderModelsSection>({ providers: { yootun: { models: [{ id: 'built-in' }] } } }, false, events, 'catalog'),
+    ),
+    configuredCredentials(events), 'sk-key', 'gateway-new',
+    [{ id: 'gateway-new', name: 'gateway-new' }], true,
+  )
+  assert.deepEqual(events, ['catalog'])
+  assert.equal(outcome.ok, false)
+  assert.equal(outcome.catalogSynced, false)
+})
+
+test('R3：resumeActivation 目录写失败但读回列表已声明所选模型 → 沿用兼容分支放行且不报已同步', async () => {
+  const events: string[] = []
+  const outcome = await resumeActivation(
+    formsOf(
+      recordingForm<AccessSettings>(accessValue(), true, events, 'access'),
+      recordingForm<{ provider: string; model: string }>({ provider: 'yootun', model: 'picked' }, true, events, 'default-model'),
+      recordingForm<ProviderModelsSection>({ providers: { yootun: { models: [{ id: 'picked' }] } } }, false, events, 'catalog'),
+    ),
+    configuredCredentials(events), 'sk-key', 'picked',
+    [{ id: 'picked', name: 'picked' }, { id: 'added', name: 'added' }], true,
+  )
+  assert.deepEqual(events, ['catalog'])
+  assert.equal(outcome.catalogSynced, false, 'added 未并入，不把缺项说成已同步')
+  assert.equal(outcome.ok, true, '所选模型已声明 → 授权可提交（provider 仍有静态目录兜底）')
+})
+
+test('R3：providerCatalogReadable 分区不再提供（unavailable 残留旧值）不算可读', () => {
+  const stale = recordingForm<ProviderModelsSection>({ providers: { yootun: { models: [{ id: 'a' }] } } }, true, [], 'catalog', 'unavailable')
+  assert.equal(providerCatalogReadable(formsWithModels(stale, [])), false)
+  const ready = recordingForm<ProviderModelsSection>({ providers: { yootun: { models: [{ id: 'a' }] } } }, true, [], 'catalog')
+  assert.equal(providerCatalogReadable(formsWithModels(ready, [])), true)
+  assert.equal(providerCatalogReadable(formsWithModels(undefined, [])), false)
+})
+
+test('R3：凭据写入响应丢失时按读回裁决——确认存在或读回失败为 unverified，确认不存在为 absent', async () => {
+  const lost = (): Error => new Error('lost response')
+  // set 抛错 + 读回确认已配置 → unverified：存在不证明是哪一把 Key，不得据此提交授权。
+  const confirmed = await saveActivation(
+    formsWithModels(undefined, []), {
+      describe: async () => ({ ok: true, value: { [ACCESS_CREDENTIAL_REF]: { configured: true } } }),
+      set: async () => { throw lost() },
+      unset: async () => ({ ok: true }),
+    }, 'sk-key', 'm', [{ id: 'm', name: 'm' }],
+  )
+  assert.equal(confirmed.credential, 'unverified')
+  assert.equal(confirmed.ok, false)
+
+  // set 抛错 + 读回被拒 → unverified：读回失败不能证明未写入。
+  const probeRefused = await saveActivation(
+    formsWithModels(undefined, []), {
+      describe: async () => ({ ok: false }),
+      set: async () => { throw lost() },
+      unset: async () => ({ ok: true }),
+    }, 'sk-key', 'm', [{ id: 'm', name: 'm' }],
+  )
+  assert.equal(probeRefused.credential, 'unverified')
+
+  // set 抛错 + 读回也抛错 → unverified：写入可能已提交，不得报告为确定未写入。
+  const doubleLost = await saveActivation(
+    formsWithModels(undefined, []), {
+      describe: async () => { throw lost() },
+      set: async () => { throw lost() },
+      unset: async () => ({ ok: true }),
+    }, 'sk-key', 'm', [{ id: 'm', name: 'm' }],
+  )
+  assert.equal(doubleLost.credential, 'unverified')
+
+  // set 抛错 + 读回确认未配置 → absent：可证明未写入，保留重试路径。
+  const probeAbsent = await saveActivation(
+    formsWithModels(undefined, []), {
+      describe: async () => ({ ok: true, value: { [ACCESS_CREDENTIAL_REF]: { configured: false } } }),
+      set: async () => { throw lost() },
+      unset: async () => ({ ok: true }),
+    }, 'sk-key', 'm', [{ id: 'm', name: 'm' }],
+  )
+  assert.equal(probeAbsent.credential, 'absent')
+
+  // set 返回失败（明确拒绝）不触发读回 → absent。
+  const refused = await saveActivation(
+    formsWithModels(undefined, []), {
+      describe: async () => { throw new Error('refused write must not probe') },
+      set: async () => ({ ok: false }),
+      unset: async () => ({ ok: true }),
+    }, 'sk-key', 'm', [{ id: 'm', name: 'm' }],
+  )
+  assert.equal(refused.credential, 'absent')
+})
+
+test('R4：失败结果按最靠前未完成阶段映射文案（含凭据未核实）', () => {
+  const base = { ok: false, credential: 'absent' as const, catalogSynced: false, defaultModelWritten: false, catalog: [] }
+  assert.equal(activationFailureKey({ ...base, credential: 'unverified' }), 'credentialUnverified')
+  assert.equal(activationFailureKey(base), 'saveCredentialFailed')
+  assert.equal(activationFailureKey({ ...base, credential: 'written' }), 'saveDefaultModelFailed')
+  assert.equal(activationFailureKey({ ...base, credential: 'written', defaultModelWritten: true }), 'saveAuthorizeFailed')
+})
+
+test('R3：removeAccess 撤授权失败（拒绝或 rejection）不删除凭据', async () => {
+  const refusedEvents: string[] = []
+  assert.equal(
+    await removeAccess(
+      { access: recordingForm<AccessSettings>(undefined, false, refusedEvents, 'access') },
+      fakeCredentials(refusedEvents),
+    ),
+    false,
+  )
+  assert.deepEqual(refusedEvents, ['access'], '撤授权被拒不进入删除凭据步')
+
+  const rejectingEvents: string[] = []
+  assert.equal(
+    await removeAccess(
+      { access: recordingForm<AccessSettings>(accessValue(), 'reject', rejectingEvents, 'access') },
+      fakeCredentials(rejectingEvents),
+    ),
+    false,
+  )
+  assert.deepEqual(rejectingEvents, ['access'], '撤授权传输 rejection 同样不触碰凭据')
+})
+
+test('R3：removeAccess 删除响应丢失时按读回裁决——确认已删除成功，仍在或读回失败按未确认报告', async () => {
+  const access = recordingForm<AccessSettings>(accessValue(), true, [], 'access')
+  const lost = (): Error => new Error('lost response')
+  const gone = await removeAccess({ access }, {
+    describe: async () => ({ ok: true, value: { [ACCESS_CREDENTIAL_REF]: { configured: false } } }),
+    set: async () => ({ ok: true }),
+    unset: async () => { throw lost() },
+  })
+  assert.equal(gone, true, '读回确认凭据已删除 → 移除完成')
+
+  const kept = await removeAccess({ access }, {
+    describe: async () => ({ ok: true, value: { [ACCESS_CREDENTIAL_REF]: { configured: true } } }),
+    set: async () => ({ ok: true }),
+    unset: async () => { throw lost() },
+  })
+  assert.equal(kept, false, '读回确认凭据仍在 → 不报告完成')
+
+  const unreadable = await removeAccess({ access }, {
+    describe: async () => { throw lost() },
+    set: async () => ({ ok: true }),
+    unset: async () => { throw lost() },
+  })
+  assert.equal(unreadable, false, '读回失败不能确认删除 → 按失败报告，保留重试路径')
 })
