@@ -52,10 +52,16 @@ export interface ToolListingClient {
   ): Promise<unknown>
 }
 
-/** 刷新路径只需要持有 client 与广播集合的对象；`WorkbenchConnection` 结构上满足。 */
+/** 刷新路径只需要持有 client、广播集合与单飞在途刷新的对象；`WorkbenchConnection` 结构上满足。 */
 export interface ToolListHolder {
   client: ToolListingClient
   toolNames: ReadonlySet<string>
+  /**
+   * 本连接的在途共享刷新（原始 Promise，非 `finally` 包装）；空闲为 `undefined`。
+   * 归连接实例所有：不同连接、不同服务实例互不共享，卸载一个服务不留模块级残留。
+   * 仅由 {@linkcode refreshToolNames} / {@linkcode startRefresh} 维护。
+   */
+  refreshInFlight: Promise<void> | undefined
 }
 
 type ListOptions = RequestOptions
@@ -138,6 +144,11 @@ export interface WorkbenchConnection {
    */
   toolNames: ReadonlySet<string>
   /**
+   * 本连接的在途共享刷新；空闲为 `undefined`。归属连接实例，不进模块级集合。
+   * 仅由 {@linkcode refreshToolNames} / {@linkcode startRefresh} 维护。
+   */
+  refreshInFlight: Promise<void> | undefined
+  /**
    * Wall-clock ms the caching service last stamped after a successful
    * `tools/list` (connect leaves it 0; the service stamps at open and after
    * each refresh) and the sole owner of the refresh-window decision.
@@ -192,28 +203,26 @@ export async function connectWorkbench(authorization: string, options: ConnectOp
     throw projectTransportFailure(error, 'workbench tools/list failed')
   }
   // refreshedAt 由缓存服务层盖章（open 成功后）；连接层不持有时钟语义。
-  return { client, toolNames: advertised, refreshedAt: 0 }
+  return { client, toolNames: advertised, refreshInFlight: undefined, refreshedAt: 0 }
 }
 
-/** 单飞在途刷新（按连接键控）：并发未广播调用共享同一次 `tools/list`。 */
-const refreshInFlight = new WeakMap<ToolListHolder, Promise<void>>()
-
 /**
- * Take the pending in-flight refresh or start one and register it in the
- * single-flight map. The map stores the raw refresh; the cleanup rides the
- * promise returned here, so that chain always has a consumer.
+ * Take the pending in-flight refresh or start one and register it on the
+ * connection（同连接单飞，归属连接实例而非模块级集合）. The connection stores
+ * the raw refresh; the cleanup rides the promise returned here, so that chain
+ * always has a consumer.
  * @param connection - the live connection to refresh.
  * @param timeoutMs - explicit refresh budget for a new refresh.
  * @param signal - cancellation of the caller this refresh is started for.
  * @returns the in-flight refresh when one is pending, else a newly started one.
  */
 function startRefresh(connection: ToolListHolder, timeoutMs: number, signal: AbortSignal | undefined): Promise<void> {
-  const pending = refreshInFlight.get(connection)
+  const pending = connection.refreshInFlight
   if (pending !== undefined) return pending
   const refresh = refreshToolNamesNow(connection, timeoutMs, signal)
-  refreshInFlight.set(connection, refresh)
+  connection.refreshInFlight = refresh
   return refresh.finally(() => {
-    if (refreshInFlight.get(connection) === refresh) refreshInFlight.delete(connection)
+    if (connection.refreshInFlight === refresh) connection.refreshInFlight = undefined
   })
 }
 
@@ -241,10 +250,14 @@ function startRefresh(connection: ToolListHolder, timeoutMs: number, signal: Abo
  * @param signal - caller cancellation.
  * @returns resolves once this caller holds a settled refresh of its own (initiated, joined, or retried).
  * @throws {WorkbenchMcpError} timeout / cancellation / transport projections.
+ *
+ * 写回语义：刷新结果只由未取消且预算未耗尽的持有方写回所属连接；发起方已取消
+ * 或预算信号已触发时，不理会中止信号的端口晚到的成功响应不覆盖广播集合（分别
+ * 投影取消与超时），失效连接的写回防护在缓存服务层（复核原连接后盖 `refreshedAt`）。
  */
 export function refreshToolNames(connection: ToolListHolder, timeoutMs: number, signal: AbortSignal | undefined): Promise<void> {
   const joinedAt = Date.now()
-  const pending = refreshInFlight.get(connection)
+  const pending = connection.refreshInFlight
   if (pending === undefined) return startRefresh(connection, timeoutMs, signal)
   return pending.catch((error: unknown) => {
     // 后到者自己已取消：共享刷新的错误原样抛出，不重试。
@@ -276,6 +289,10 @@ async function refreshToolNamesNow(connection: ToolListHolder, timeoutMs: number
     if (timeout.aborted) throw new WorkbenchMcpError('workbench_call_timeout', `workbench tools/list refresh timed out after ${String(timeoutMs)}ms`)
     throw projectTransportFailure(error, 'workbench tools/list refresh failed')
   }
+  // 写回前复核调用方取消与预算超时：不理会中止信号的端口晚到的成功响应不覆盖
+  // 广播集合，仍有效的等待方由 {@linkcode refreshToolNames} 决定是否按剩余预算补刷。
+  if (signal?.aborted === true) throw new WorkbenchMcpError('workbench_call_cancelled', 'workbench tools/list refresh cancelled by caller')
+  if (timeout.aborted) throw new WorkbenchMcpError('workbench_call_timeout', `workbench tools/list refresh timed out after ${String(timeoutMs)}ms`)
   connection.toolNames = names
 }
 
@@ -365,7 +382,11 @@ export async function callTool(
   }
 }
 
-/** Close a live connection, tolerating transport failures. */
+/**
+ * Close a live connection. A failed close rejects with the transport cause so
+ * the owning service can log a stable diagnostic; the service catches and
+ * never lets it mask the error that triggered the invalidation.
+ */
 export async function closeWorkbench(connection: WorkbenchConnection): Promise<void> {
-  await closeClient(connection.client)
+  await connection.client.close()
 }

@@ -10,7 +10,7 @@
 | [三平台报表再生成与轮询](features/report-regeneration.md) | F03、F09 · 跟踪实际受理版本，避免慢响应误报和导出错版 | 开发中，待主线程验收 |
 | [小红书仿写提交恢复与取消](features/xhs-rewrite-recovery.md) | F04、F11 · 复用原请求、按真实终态展示取消结果 | 开发中，待主线程验收 |
 | [IM 机器人登记与解绑顺序](features/im-binding-order.md) | F05 · 同目标顺序上报与结果核对 | 开发中，待主线程验收 |
-| [工作台连接换代与卸载](features/workbench-connection-lifecycle.md) | F07 · 隔离旧握手、刷新与在途调用 | 开发中，待主线程验收 |
+| [工作台连接换代与卸载](features/workbench-connection-lifecycle.md) | F07 · 隔离旧握手、刷新与在途调用 | 本地通过，真实双身份与断网恢复待验 |
 | [机器人额度调整键长度](features/quota-key-length.md) | 阶段 7 · F10 | 本地通过，真实网关和管理员真机待验 |
 | [激活及更换凭据恢复](features/activation-recovery.md) | 阶段 8 · F12 | 已登记，待验收 |
 | [报表投递次数与宽限](features/report-dispatch.md) | 阶段 9 · F13 | 已登记，待验收 |

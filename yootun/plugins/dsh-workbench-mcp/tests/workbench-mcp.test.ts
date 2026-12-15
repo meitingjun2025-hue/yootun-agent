@@ -2,20 +2,24 @@
  * Workbench 私有 MCP 连接器测试（node --test，真实 Cordis 组合 + 假 server）：
  * caller×domain 域级放行（结构、domainOf 解析、同域放行、跨域拒绝、未广播
  * 可用性、多广播形态）、Catalog 拒绝、超时/取消/网络/协议/业务错误分开投影、
- * credential 缓存失效、卸载无泄漏。
+ * credential 缓存失效、卸载无泄漏；连接换代与卸载的确定性交错（1215 实施单
+ * §4.1 初验场景：激活门禁与建连凭据解析挂起期间的卸载/换 Key、刷新中止或
+ * 预算超时后晚到成功不写回、换代产物关闭次数经 scoped mock 监测 Client.close
+ * 计数、调用预算耗尽投影）。等待一律用门闩与轮询，不用固定睡眠推断完成。
  * 运行：`pnpm --filter @yootun/dsh-workbench-mcp test`。
  */
 import assert from 'node:assert/strict'
-import { after, test } from 'node:test'
+import { once } from 'node:events'
+import { after, mock, test } from 'node:test'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { Context } from '@deepseek-ai/cordis'
 import { VALIDATION_VERSION } from '@yootun/dsh-client-ui-access/src/access-constants.ts'
-import WorkbenchMcp, { WorkbenchMcpError, classifyTransportError, serverErrorCodeOf, CALLER_DOMAINS, CATALOG_TOOL_NAMES, domainOf, isAllowedFor, WORKBENCH_TOOL_PREFIX, type WorkbenchCaller, type WorkbenchDomain } from '../src/index.ts'
+import WorkbenchMcp, { WorkbenchMcpError, classifyTransportError, serverErrorCodeOf, CALLER_DOMAINS, CATALOG_TOOL_NAMES, domainOf, isAllowedFor, WORKBENCH_TOOL_PREFIX, type WorkbenchCaller, type WorkbenchDomain, type WorkbenchErrorCode } from '../src/index.ts'
 import { ACCESS_CREDENTIAL_REF } from '../src/constants.ts'
 import { describeTransportError } from '../src/errors.ts'
 import { listToolNames, refreshToolNames, type ToolListingClient, type ToolListHolder } from '../src/client.ts'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
-import { startWorkbenchFixture, type WorkbenchFixture } from './fixture-workbench-server.ts'
+import { startWorkbenchFixture, type ObservedWorkbenchRequest, type WorkbenchFixture } from './fixture-workbench-server.ts'
 
 const ACTIVATED_SNAPSHOT = { setupComplete: true, validationVersion: Number(VALIDATION_VERSION) }
 /** 可控墙钟（K5 刷新窗口注入用）：初始为真实时刻，用例按需前拨。 */
@@ -47,7 +51,7 @@ interface Booted {
   emitCredentialUpdate(): void
 }
 
-async function boot(options: { access?: Record<string, unknown>; keyValue?: string | undefined; fixture?: WorkbenchFixture; clock?: boolean } = {}): Promise<Booted> {
+async function boot(options: { access?: Record<string, unknown>; keyValue?: string | undefined; fixture?: WorkbenchFixture; clock?: boolean; callTimeoutMs?: number } = {}): Promise<Booted> {
   const fixture = options.fixture ?? await startWorkbenchFixture()
   process.env.YOOTUN_WORKBENCH_MCP_URL = fixture.url
   const ctx = new Context()
@@ -59,7 +63,7 @@ async function boot(options: { access?: Record<string, unknown>; keyValue?: stri
   ctx.reflect.provide('credentials', {
     resolve: async () => keyValue === undefined ? undefined : { source: 'test' as const, value: keyValue },
   })
-  await ctx.plugin(options.clock === true ? ClockControlledWorkbenchMcp : WorkbenchMcp, { callTimeoutMs: 900 })
+  await ctx.plugin(options.clock === true ? ClockControlledWorkbenchMcp : WorkbenchMcp, { callTimeoutMs: options.callTimeoutMs ?? 900 })
   cleanups.push(async () => {
     await ctx.fiber.dispose()
     await fixture.close()
@@ -564,6 +568,8 @@ test('卸载中止 in-flight 且无后续连接', async () => {
   await booted.service.callTool('wx-workbench', 'wx', 'workbench_wx_work_list', {})
   const requestsBefore = booted.fixture.authorization.length
   const pending = booted.service.callTool('wx-workbench', 'wx', 'workbench_wx_collect_run_start', {})
+  // reject 发生在 dispose 等待期间、断言注册之前：预挂消费者防未处理拒绝。
+  pending.catch(() => undefined)
   // 等 tools/call 真正在途（服务端已收到）再卸载，避免启动竞态。
   const deadline = Date.now() + 5_000
   while (!booted.fixture.toolCalls.includes('workbench_wx_collect_run_start')) {
@@ -756,6 +762,22 @@ async function waitForRefreshArrival(fixture: WorkbenchFixture, baseline: number
   }
 }
 
+/** 等待观测请求中出现匹配的请求（fixture 端已收到，含被屏障挂起的），带超时上限。`fromIndex` 跳过基线之前的历史请求。 */
+async function waitForRequest(fixture: WorkbenchFixture, match: (request: ObservedWorkbenchRequest) => boolean, what: string, fromIndex = 0): Promise<ObservedWorkbenchRequest> {
+  const deadline = Date.now() + 5_000
+  for (;;) {
+    const found = fixture.requests.slice(fromIndex).find(match)
+    if (found !== undefined) return found
+    if (Date.now() > deadline) throw new Error(`fixture never received the request: ${what}`)
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+}
+
+/** 观测请求按形态过滤的辅助，测试断言用；`fromIndex` 只统计基线之后的窗口。 */
+function countRequests(fixture: WorkbenchFixture, match: (request: ObservedWorkbenchRequest) => boolean, fromIndex = 0): number {
+  return fixture.requests.slice(fromIndex).filter(match).length
+}
+
 test('K10：并发未广播调用——首发调用方取消刷新后，未取消的后到者以自己的结果收尾', async () => {
   const fixture = await startWorkbenchFixture()
   const booted = await boot({ fixture, clock: true })
@@ -790,6 +812,8 @@ test('K11：刷新在途时卸载 / 凭证更新，本次调用作废', async ()
     const baseline = fixture.authorization.length
     const toolCallsBaseline = fixture.toolCalls.length
     const pending = booted.service.callTool('wx-workbench', 'wx', 'workbench_wx_missing_a', {})
+    // reject 发生在 dispose 等待期间、断言注册之前：预挂消费者防未处理拒绝。
+    pending.catch(() => undefined)
     await waitForRefreshArrival(fixture, baseline)
     await booted.ctx.fiber.dispose()
     await assertRejects(() => pending, 'workbench_unavailable', '刷新在途卸载使本次调用作废')
@@ -958,7 +982,7 @@ test('refreshToolNames 集成路径：宽松取名翻页到顶的 workbench_prot
     endlessPages[index === 0 ? '' : `c${String(index)}`] = { tools: [{ name: `t${String(index)}` }], nextCursor: `c${String(index + 1)}` }
   }
   const { client } = fakeListClient({ pages: endlessPages })
-  const connection: ToolListHolder = { client, toolNames: new Set<string>() }
+  const connection: ToolListHolder = { client, toolNames: new Set<string>(), refreshInFlight: undefined }
   await assert.rejects(
     () => refreshToolNames(connection, 5_000, undefined),
     (error: unknown) => error instanceof WorkbenchMcpError && error.code === 'workbench_protocol_error',
@@ -1073,4 +1097,726 @@ test('sysmgmt-workbench caller 放行 hr / im / media 域工具', () => {
 test('workbench-access caller 放行 hr 域、拒绝跨域', () => {
   assert.equal(isAllowedFor('workbench-access', 'workbench_hr_comptime_summary_list'), true)
   assert.equal(isAllowedFor('workbench-access', 'workbench_douyin_accounts_list'), false)
+})
+
+// --- 连接换代与卸载（1215 实施单 WC/LC05）：可控交错回归 ---
+
+/**
+ * 刷新单飞的脚本化 `listTools`：首次调用挂起直到脚本放行（放行成功、注入稳定
+ * 错误、或等待方 signal 中止），后续调用立即成功。`request` 断言不应被触达——
+ * 刷新重试只走 `listTools`，脚本化的稳定错误不触发宽松取名。
+ */
+function scriptedRefreshClient(): {
+  client: ToolListingClient
+  started: () => number
+  settleFirst(outcome: { names?: string[]; error?: WorkbenchMcpError }): void
+} {
+  let startedCount = 0
+  const firstGate = Promise.withResolvers<{ names?: string[]; error?: WorkbenchMcpError }>()
+  const client: ToolListingClient = {
+    async listTools(_params, options) {
+      startedCount += 1
+      if (startedCount > 1) return { tools: [{ name: 'workbench_refresh_retry_ok' }] }
+      const signal = options?.signal
+      const abortGate = Promise.withResolvers<never>()
+      const onAbort = (): void => {
+        signal?.removeEventListener('abort', onAbort)
+        abortGate.reject(new DOMException('The operation was aborted', 'AbortError'))
+      }
+      if (signal?.aborted === true) onAbort()
+      else signal?.addEventListener('abort', onAbort, { once: true })
+      try {
+        const outcome = await Promise.race([firstGate.promise, abortGate.promise])
+        if (outcome.error !== undefined) throw outcome.error
+        return { tools: (outcome.names ?? []).map(name => ({ name })) }
+      } finally {
+        signal?.removeEventListener('abort', onAbort)
+      }
+    },
+    async request() { assert.fail('刷新重试只走 listTools，不应进入宽松取名') },
+  }
+  return {
+    client,
+    started: () => startedCount,
+    settleFirst: (outcome) => { firstGate.resolve(outcome) },
+  }
+}
+
+test('WC06：刷新单飞——首发取消/超时后加入者按剩余预算至多补一次只读刷新；已取消、无预算、传输失败不重试', async () => {
+  const newHolder = (client: ToolListingClient): ToolListHolder => ({ client, toolNames: new Set<string>(), refreshInFlight: undefined })
+  const isCode = (code: WorkbenchErrorCode) => (error: unknown): boolean => error instanceof WorkbenchMcpError && error.code === code
+  // (a) 首发取消：未取消的加入者补刷恰好一次并以补刷结果收尾。
+  {
+    const scripted = scriptedRefreshClient()
+    const holder = newHolder(scripted.client)
+    const starterController = new AbortController()
+    const starter = refreshToolNames(holder, 5_000, starterController.signal)
+    const joiner = refreshToolNames(holder, 5_000, undefined)
+    await new Promise(resolve => setTimeout(resolve, 10))
+    starterController.abort()
+    scripted.settleFirst({ names: ['workbench_refresh_late'] })
+    await assert.rejects(starter, isCode('workbench_call_cancelled'), '首发取消原样投影')
+    await joiner
+    assert.equal(scripted.started(), 2, '加入者恰好补刷一次')
+    assert.deepEqual([...holder.toolNames], ['workbench_refresh_retry_ok'], '补刷结果写回所属连接')
+  }
+  // (b) 首发超时：加入者补刷恰好一次。
+  {
+    const scripted = scriptedRefreshClient()
+    const holder = newHolder(scripted.client)
+    const starter = refreshToolNames(holder, 60, undefined)
+    // starter 在观察窗口（120ms 静置）内即 reject：预挂消费者防未处理拒绝。
+    starter.catch(() => undefined)
+    const joiner = refreshToolNames(holder, 5_000, undefined)
+    await new Promise(resolve => setTimeout(resolve, 120))
+    await assert.rejects(starter, isCode('workbench_call_timeout'), '首发超时原样投影')
+    await joiner
+    assert.equal(scripted.started(), 2, '加入者恰好补刷一次')
+  }
+  // (c) 已取消的加入者：共享失败原样抛出，不补刷。
+  {
+    const scripted = scriptedRefreshClient()
+    const holder = newHolder(scripted.client)
+    const joinerController = new AbortController()
+    const starter = refreshToolNames(holder, 5_000, undefined)
+    const joiner = refreshToolNames(holder, 5_000, joinerController.signal)
+    await new Promise(resolve => setTimeout(resolve, 10))
+    joinerController.abort()
+    scripted.settleFirst({ error: new WorkbenchMcpError('workbench_call_timeout', 'scripted starter timeout') })
+    await assert.rejects(starter, isCode('workbench_call_timeout'))
+    await assert.rejects(joiner, isCode('workbench_call_timeout'), '已取消的加入者原样收尾')
+    assert.equal(scripted.started(), 1, '已取消的加入者不触发补刷')
+  }
+  // (d) 无预算的加入者：剩余预算耗尽返回超时，不从满预算重跑。
+  {
+    const scripted = scriptedRefreshClient()
+    const holder = newHolder(scripted.client)
+    const starter = refreshToolNames(holder, 5_000, undefined)
+    const joiner = refreshToolNames(holder, 40, undefined)
+    await new Promise(resolve => setTimeout(resolve, 120))
+    scripted.settleFirst({ error: new WorkbenchMcpError('workbench_call_timeout', 'scripted starter timeout') })
+    await assert.rejects(joiner, isCode('workbench_call_timeout'), '剩余预算耗尽投影超时')
+    await assert.rejects(starter, isCode('workbench_call_timeout'))
+    assert.equal(scripted.started(), 1, '无预算不补刷')
+  }
+  // (e) 传输失败：所有等待者得到同一投影，不补刷。
+  {
+    const scripted = scriptedRefreshClient()
+    const holder = newHolder(scripted.client)
+    const starter = refreshToolNames(holder, 5_000, undefined)
+    const joiner = refreshToolNames(holder, 5_000, undefined)
+    await new Promise(resolve => setTimeout(resolve, 10))
+    scripted.settleFirst({ error: new WorkbenchMcpError('workbench_server_error', 'scripted transport failure') })
+    await assert.rejects(starter, isCode('workbench_server_error'))
+    await assert.rejects(joiner, isCode('workbench_server_error'), '传输失败原样投影')
+    assert.equal(scripted.started(), 1, '传输失败不补刷')
+  }
+})
+
+test('WC01：握手一暂停期间换 Key，握手二先成功；放行后旧产物恰好关闭一次，第二连接复用，无第三次握手', async () => {
+  const fixture = await startWorkbenchFixture()
+  const booted = await boot({ fixture, callTimeoutMs: 30_000 })
+  const service = booted.service
+  fixture.holdRequests(request => request.rpcMethod === 'initialize')
+  const stale = service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+  await waitForRequest(fixture, r => r.rpcMethod === 'initialize' && r.authorization === 'Bearer test-model-key', 'stale handshake')
+  booted.setKey('rotated-model-key')
+  booted.emitCredentialUpdate()
+  const fresh = service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+  await waitForRequest(fixture, r => r.rpcMethod === 'initialize' && r.authorization === 'Bearer rotated-model-key', 'fresh handshake')
+  // 握手二先成功：新连接完成握手并被本次调用复用。
+  fixture.releaseHeldRequests(r => r.authorization === 'Bearer rotated-model-key')
+  const freshOutcome = await fresh
+  assert.deepEqual(freshOutcome.structuredContent, { ok: true, tool: 'workbench_wx_account_list' })
+  // 放行握手一：旧 open 产物世代自检作废并自行关闭。
+  fixture.releaseHeldRequests()
+  await assertRejects(() => stale, 'workbench_unavailable', '过时握手产物被世代自检作废')
+  // stateless transport 的 close 不产生网络信号（无会话 DELETE）：旧产物终止由
+  // 「旧 key 请求序列不再增长」表达；误关第二连接会使后续调用重新握手，被
+  // 下方复用断言捕获。
+  const staleRequestCount = countRequests(fixture, r => r.authorization === 'Bearer test-model-key')
+  await new Promise(resolve => setTimeout(resolve, 200))
+  assert.equal(countRequests(fixture, r => r.rpcMethod === 'initialize'), 2, '恰好两次握手，无第三次')
+  assert.equal(countRequests(fixture, r => r.authorization === 'Bearer test-model-key'), staleRequestCount, '旧产物自检终止后不再产生请求')
+  assert.equal(countRequests(fixture, r => r.rpcMethod === 'tools/call' && r.authorization === 'Bearer test-model-key'), 0, '旧连接上零业务调用')
+  // 再调用复用第二连接：无新握手，仅 tools/call。
+  const replay = await service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+  assert.deepEqual(replay.structuredContent, { ok: true, tool: 'workbench_wx_account_list' })
+  assert.equal(countRequests(fixture, r => r.rpcMethod === 'initialize'), 2, '复用第二连接，无新握手')
+})
+
+test('WC02：握手一先结束，第三个调用加入仍在途的握手二，旧建连不清新状态，无第三次握手', async () => {
+  const fixture = await startWorkbenchFixture()
+  const booted = await boot({ fixture, callTimeoutMs: 30_000 })
+  const service = booted.service
+  fixture.holdRequests(request => request.rpcMethod === 'initialize')
+  const stale = service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+  await waitForRequest(fixture, r => r.rpcMethod === 'initialize' && r.authorization === 'Bearer test-model-key', 'stale handshake')
+  booted.setKey('rotated-model-key')
+  booted.emitCredentialUpdate()
+  const fresh = service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+  await waitForRequest(fixture, r => r.rpcMethod === 'initialize' && r.authorization === 'Bearer rotated-model-key', 'fresh handshake')
+  // 反序放行：先让握手一结束（旧 open 产物自检作废），握手二仍挂起在途。
+  fixture.releaseHeldRequests(r => r.authorization === 'Bearer test-model-key')
+  await assertRejects(() => stale, 'workbench_unavailable', '旧 open 产物自检作废')
+  // 第三个调用此刻发起：必须加入仍在途的握手二，而不是新建第三次握手。
+  const third = service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+  await new Promise(resolve => setTimeout(resolve, 200))
+  assert.equal(countRequests(fixture, r => r.rpcMethod === 'initialize'), 2, '旧建连收尾不清新状态，无第三次握手')
+  fixture.releaseHeldRequests()
+  const freshOutcome = await fresh
+  const thirdOutcome = await third
+  assert.deepEqual(freshOutcome.structuredContent, { ok: true, tool: 'workbench_wx_account_list' })
+  assert.deepEqual(thirdOutcome.structuredContent, { ok: true, tool: 'workbench_wx_account_list' })
+  assert.equal(countRequests(fixture, r => r.rpcMethod === 'tools/call' && r.authorization === 'Bearer rotated-model-key'), 2, '两个调用都由第二连接发出')
+})
+
+test('WC03：连续两次换 Key，最新一代先成功；过时产物自闭、过时失败不写新一代冷却', async () => {
+  const fixture = await startWorkbenchFixture()
+  const booted = await boot({ fixture, callTimeoutMs: 30_000 })
+  const service = booted.service
+  fixture.holdRequests(request => request.rpcMethod === 'initialize')
+  const first = service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+  await waitForRequest(fixture, r => r.rpcMethod === 'initialize' && r.authorization === 'Bearer test-model-key', 'handshake one')
+  booted.setKey('rotated-once')
+  booted.emitCredentialUpdate()
+  const second = service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+  await waitForRequest(fixture, r => r.rpcMethod === 'initialize' && r.authorization === 'Bearer rotated-once', 'handshake two')
+  booted.setKey('rotated-twice')
+  booted.emitCredentialUpdate()
+  const third = service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+  await waitForRequest(fixture, r => r.rpcMethod === 'initialize' && r.authorization === 'Bearer rotated-twice', 'handshake three')
+  // 最新一代（三）先成功。
+  fixture.releaseHeldRequests(r => r.authorization === 'Bearer rotated-twice')
+  assert.deepEqual((await third).structuredContent, { ok: true, tool: 'workbench_wx_account_list' })
+  // 二放行时注入 503：过时握手的失败只属于过时代，不写新一代冷却。
+  fixture.setFault(503)
+  fixture.releaseHeldRequests(r => r.authorization === 'Bearer rotated-once')
+  await assertRejects(() => second, 'workbench_server_error', '过时握手二以注入故障失败')
+  fixture.setFault(null)
+  // 一放行成功握手后仍被世代自检作废并自行关闭。
+  fixture.releaseHeldRequests(r => r.authorization === 'Bearer test-model-key')
+  await assertRejects(() => first, 'workbench_unavailable', '过时握手一产物自闭')
+  // 过时失败未污染冷却：换 Key 后立即建连（若被污染会复用 server_error 投影且不发请求）。
+  fixture.holdRequests(null)
+  booted.setKey('rotated-thrice')
+  booted.emitCredentialUpdate()
+  const fourth = await service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+  assert.deepEqual(fourth.structuredContent, { ok: true, tool: 'workbench_wx_account_list' })
+  assert.equal(countRequests(fixture, r => r.rpcMethod === 'initialize' && r.authorization === 'Bearer rotated-thrice'), 1, '过时失败未污染冷却：立即新握手')
+  // stateless close 无网络信号：过时产物终止由旧 key 请求序列不再增长表达。
+  const staleKeyRequests = countRequests(fixture, r => r.authorization === 'Bearer test-model-key' || r.authorization === 'Bearer rotated-once')
+  await new Promise(resolve => setTimeout(resolve, 200))
+  assert.equal(countRequests(fixture, r => r.authorization === 'Bearer test-model-key' || r.authorization === 'Bearer rotated-once'), staleKeyRequests, '过时产物终止后不再产生请求')
+  assert.equal(countRequests(fixture, r => r.rpcMethod === 'tools/call' && (r.authorization === 'Bearer test-model-key' || r.authorization === 'Bearer rotated-once')), 0, '过时连接零业务调用')
+})
+
+test('WC04：换 Key 后旧刷新被中止且不投影失效码，新一代连接不受影响；当前连接同类错误仅清当前代', async () => {
+  const fixture = await startWorkbenchFixture()
+  const booted = await boot({ fixture, clock: true, callTimeoutMs: 30_000 })
+  const service = booted.service
+  await service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+  clockMs += 61_000
+  fixture.holdRequests(r => r.rpcMethod === 'tools/list' && r.authorization === 'Bearer test-model-key')
+  const requestsBaseline = fixture.requests.length
+  const staleRefresh = service.callTool('wx-workbench', 'wx', 'workbench_wx_missing_a', {})
+  // staleRefresh 在下方 await fresh 的窗口内 reject、断言注册在后：预挂消费者。
+  staleRefresh.catch(() => undefined)
+  await waitForRequest(fixture, r => r.rpcMethod === 'tools/list' && r.authorization === 'Bearer test-model-key', 'stale refresh', requestsBaseline)
+  booted.setKey('rotated-model-key')
+  booted.emitCredentialUpdate()
+  const fresh = await service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+  assert.deepEqual(fresh.structuredContent, { ok: true, tool: 'workbench_wx_account_list' })
+  fixture.setFault(401)
+  fixture.releaseHeldRequests()
+  await assertRejects(() => staleRefresh, 'workbench_unavailable', '失效中的旧刷新作废，不投影失效码')
+  fixture.setFault(null)
+  fixture.holdRequests(null)
+  const initializesBefore = countRequests(fixture, r => r.rpcMethod === 'initialize')
+  assert.equal(initializesBefore, 2, '两条连接各握手一次')
+  const after = await service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+  assert.deepEqual(after.structuredContent, { ok: true, tool: 'workbench_wx_account_list' })
+  assert.equal(countRequests(fixture, r => r.rpcMethod === 'initialize'), initializesBefore, '旧刷新失败未使新一代失效')
+  // 当前连接同类错误：仅清当前代，下一次显式调用才重连。
+  fixture.setFault(401)
+  await assertRejects(
+    () => service.callTool('wx-workbench', 'wx', 'workbench_wx_work_list', {}),
+    'workbench_unauthorized',
+    '当前连接 401 原样投影',
+  )
+  fixture.setFault(null)
+  const reconnect = await service.callTool('wx-workbench', 'wx', 'workbench_wx_work_list', {})
+  assert.deepEqual(reconnect.structuredContent, { ok: true, tool: 'workbench_wx_work_list' })
+  assert.ok(countRequests(fixture, r => r.rpcMethod === 'initialize') > initializesBefore, '下一次显式调用重新握手')
+})
+
+test('WC05/LC05：两个服务实例并行刷新互不取消；卸载其一等待本代收尾且不影响另一实例', async () => {
+  const fixture = await startWorkbenchFixture()
+  process.env.YOOTUN_WORKBENCH_MCP_URL = fixture.url
+  const makeCtx = async (): Promise<Context> => {
+    const ctx = new Context()
+    ctx.reflect.provide('settings', { describe: () => [{ ns: 'yootun-access', value: ACTIVATED_SNAPSHOT }] })
+    ctx.reflect.provide('credentials', { resolve: async () => ({ source: 'test' as const, value: 'test-model-key' }) })
+    await ctx.plugin(ClockControlledWorkbenchMcp, { callTimeoutMs: 30_000 })
+    return ctx
+  }
+  const ctxA = await makeCtx()
+  const ctxB = await makeCtx()
+  const serviceA = ctxA.yootunWorkbench as InstanceType<typeof WorkbenchMcp>
+  const serviceB = ctxB.yootunWorkbench as InstanceType<typeof WorkbenchMcp>
+  try {
+    await serviceA.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+    await serviceB.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+    clockMs += 61_000
+    fixture.setRequestDelay(150)
+    const refreshBaseline = fixture.requests.length
+    const pendingA = serviceA.callTool('wx-workbench', 'wx', 'workbench_wx_missing_a', {})
+    // pendingA 在 dispose 等待期间 reject、断言注册在后：预挂消费者防未处理拒绝。
+    pendingA.catch(() => undefined)
+    const pendingB = serviceB.callTool('wx-workbench', 'wx', 'workbench_wx_missing_b', {})
+    // 等两条连接各自的刷新请求都到达（同连接单飞、异连接各一次；基线只数刷新）。
+    const deadline = Date.now() + 5_000
+    while (countRequests(fixture, r => r.rpcMethod === 'tools/list', refreshBaseline) < 2) {
+      if (Date.now() > deadline) throw new Error('parallel refreshes never reached the fixture')
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    await ctxA.fiber.dispose()
+    await assertRejects(() => pendingA, 'workbench_unavailable', '卸载使实例 A 的在途刷新调用作废且等待其收尾')
+    fixture.setRequestDelay(null)
+    // B 的刷新未被 A 的卸载取消：完整走完后工具仍缺失，投影未广播而非取消。
+    await assertRejects(() => pendingB, 'workbench_tool_unavailable', '实例 B 的刷新正常完成')
+    const initializesBefore = countRequests(fixture, r => r.rpcMethod === 'initialize')
+    const outcome = await serviceB.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+    assert.deepEqual(outcome.structuredContent, { ok: true, tool: 'workbench_wx_account_list' })
+    assert.equal(countRequests(fixture, r => r.rpcMethod === 'initialize'), initializesBefore, 'A 的卸载不影响 B 的连接')
+  } finally {
+    await ctxB.fiber.dispose().catch(() => undefined)
+    await fixture.close().catch(() => undefined)
+  }
+})
+
+test('WC07：握手挂起时卸载——在建握手被中止，dispose 不悬挂于挂起的握手', async () => {
+  const fixture = await startWorkbenchFixture()
+  const booted = await boot({ fixture, callTimeoutMs: 30_000 })
+  fixture.holdRequests(request => request.rpcMethod === 'initialize')
+  const pending = booted.service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+  await waitForRequest(fixture, r => r.rpcMethod === 'initialize' && r.authorization === 'Bearer test-model-key', 'held handshake')
+  const disposeStartedAt = Date.now()
+  await booted.ctx.fiber.dispose()
+  assert.ok(Date.now() - disposeStartedAt < 5_000, 'dispose 不悬挂于挂起的握手')
+  await assert.rejects(() => pending, '在建握手被中止后调用以稳定投影收尾')
+  await new Promise(resolve => setTimeout(resolve, 200))
+  assert.equal(countRequests(fixture, r => r.rpcMethod === 'initialize'), 1, '卸载后无新握手')
+  fixture.holdRequests(null)
+})
+
+test('WC07：失效收尾等待在建握手时卸载——中止握手后收尾完成，无重复关闭与未处理拒绝', async () => {
+  const unhandled: unknown[] = []
+  const onUnhandled = (reason: unknown): void => { unhandled.push(reason) }
+  process.on('unhandledRejection', onUnhandled)
+  try {
+    const fixture = await startWorkbenchFixture()
+    const booted = await boot({ fixture, callTimeoutMs: 30_000 })
+    await booted.service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+    fixture.holdRequests(request => request.rpcMethod === 'initialize')
+    // 第一次换 Key：摘掉缓存连接一；下一次调用开始在建握手二（被屏障挂起）。
+    booted.emitCredentialUpdate()
+    const pendingConnect = booted.service.callTool('wx-workbench', 'wx', 'workbench_wx_work_list', {})
+    // pendingConnect 在 dispose 中止握手时 reject、断言注册在后：预挂消费者。
+    pendingConnect.catch(() => undefined)
+    const requestsBaseline = fixture.requests.length
+    await waitForRequest(fixture, r => r.rpcMethod === 'initialize', 'held handshake two', requestsBaseline)
+    // 第二次换 Key：失效收尾停在在建握手二上；换代不中止旧握手，pendingConnect 保持等待。
+    booted.emitCredentialUpdate()
+    await new Promise(resolve => setTimeout(resolve, 100))
+    assert.equal(fixture.heldRequestCount(), 1, '失效收尾等待在建握手，握手二未被换 Key 中止')
+    assert.equal(countRequests(fixture, r => r.rpcMethod === 'initialize'), 2, '换代不中止旧握手，无第三次握手')
+    // 卸载中止全部在建握手促使其收尾：dispose 不悬挂于挂起的握手。
+    const disposeStartedAt = Date.now()
+    await booted.ctx.fiber.dispose()
+    assert.ok(Date.now() - disposeStartedAt < 5_000, 'dispose 不悬挂于挂起的握手')
+    await assert.rejects(() => pendingConnect, '在建握手被中止后调用以稳定投影收尾')
+    await assertRejects(
+      () => booted.service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {}),
+      'workbench_unavailable',
+      '卸载后拒绝新调用',
+    )
+  } finally {
+    process.off('unhandledRejection', onUnhandled)
+  }
+  assert.equal(unhandled.length, 0, `无未处理拒绝：${String(unhandled[0])}`)
+})
+
+test('WC08：在途写请求换 Key 后至多发出一次、不换新身份重发；恢复读取走新凭据', async () => {
+  const fixture = await startWorkbenchFixture()
+  const booted = await boot({ fixture })
+  const service = booted.service
+  await service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+  fixture.holdRequests(r => r.rpcMethod === 'tools/call')
+  const requestsBaseline = fixture.requests.length
+  const pendingWrite = service.callTool('media-upload', 'tos', 'workbench_tos_upload_commit', { filename: 'a.mp4', contentType: 'video/mp4', size: 3 })
+  await waitForRequest(fixture, r => r.rpcMethod === 'tools/call', 'in-flight write', requestsBaseline)
+  booted.setKey('rotated-model-key')
+  booted.emitCredentialUpdate()
+  await assertRejects(() => pendingWrite, 'workbench_call_cancelled', '在途写随换代被中止并如实投影取消')
+  assert.equal(countRequests(fixture, r => r.rpcMethod === 'tools/call', requestsBaseline), 1, '原写至多发出一次')
+  assert.equal(fixture.toolCalls.includes('workbench_tos_upload_commit'), false, '中止的写未到达业务处理器')
+  // 恢复读取：新凭据新建连接，不以新身份重发旧写。
+  fixture.holdRequests(null)
+  const outcome = await service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+  assert.deepEqual(outcome.structuredContent, { ok: true, tool: 'workbench_wx_account_list' })
+  assert.equal(countRequests(fixture, r => r.rpcMethod === 'tools/call' && r.authorization === 'Bearer rotated-model-key'), 1, '恢复读取恰好一次业务调用')
+  // 恢复读取携带 rotated key；窗口内旧 key 的业务调用仍只有原写那一条。
+  assert.equal(countRequests(fixture, r => r.rpcMethod === 'tools/call' && r.authorization === 'Bearer test-model-key', requestsBaseline), 1, '旧写不换身份重发')
+})
+
+test('WC08：在途写丢失响应后以超时收尾，连接保留，恢复读取不走重连', async () => {
+  const fixture = await startWorkbenchFixture()
+  const booted = await boot({ fixture })
+  const service = booted.service
+  await service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+  const initializesAfterConnect = countRequests(fixture, r => r.rpcMethod === 'initialize')
+  fixture.holdRequests(r => r.rpcMethod === 'tools/call')
+  const requestsBaseline = fixture.requests.length
+  const pendingWrite = service.callTool('media-upload', 'tos', 'workbench_tos_upload_commit', { filename: 'a.mp4', contentType: 'video/mp4', size: 3 })
+  await waitForRequest(fixture, r => r.rpcMethod === 'tools/call', 'in-flight write', requestsBaseline)
+  // 响应永远不来：调用以显式超时收尾，结果未知留给业务核对，不谎报成功或未提交。
+  await assertRejects(() => pendingWrite, 'workbench_call_timeout', '丢响应按显式超时投影')
+  assert.equal(countRequests(fixture, r => r.rpcMethod === 'tools/call', requestsBaseline), 1, '原写至多发出一次')
+  fixture.holdRequests(null)
+  const outcome = await service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+  assert.deepEqual(outcome.structuredContent, { ok: true, tool: 'workbench_wx_account_list' })
+  assert.equal(countRequests(fixture, r => r.rpcMethod === 'initialize'), initializesAfterConnect, '超时不失效连接：恢复读取无重连')
+})
+
+test('WC09：无关凭据引用通知不失效连接', async () => {
+  const booted = await boot()
+  await booted.service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+  const initializesBefore = countRequests(booted.fixture, r => r.rpcMethod === 'initialize')
+  booted.ctx.emit('credentials/reference-updated', credentialRef('unrelated_ref'))
+  const outcome = await booted.service.callTool('wx-workbench', 'wx', 'workbench_wx_work_list', {})
+  assert.deepEqual(outcome.structuredContent, { ok: true, tool: 'workbench_wx_work_list' })
+  assert.equal(countRequests(booted.fixture, r => r.rpcMethod === 'initialize'), initializesBefore, '无关引用更新不触发重连')
+})
+
+// --- 1215 实施单 §4.1 主线程初验场景：门禁/解析挂起期间的卸载与换 Key ---
+
+/** 推进数轮事件循环（宏任务与微任务混合）：供「未提前完成」类负向断言使用。 */
+async function spinEventLoop(rounds = 10): Promise<void> {
+  for (let round = 0; round < rounds; round += 1) await new Promise(resolve => setImmediate(resolve))
+}
+
+/** 轮询等待条件成立（带 5 秒上限），不用固定睡眠推断完成。 */
+async function waitForCondition(condition: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 5_000
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error(`condition never held: ${what}`)
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+}
+
+/** 可控凭据提供方的启动件：第 `holdOnResolve` 次 resolve 挂起在门闩上，放行后按当前 key 返回。 */
+interface GatedBoot {
+  service: InstanceType<typeof WorkbenchMcp>
+  fixture: WorkbenchFixture
+  ctx: Context
+  /** 第 `holdOnResolve` 次 resolve 到达时 resolve。 */
+  entered: Promise<void>
+  /** 放行挂起的 resolve。 */
+  release(): void
+  /** 轮换凭据值（下一次 resolve 起生效）。 */
+  setKey(value: string): void
+}
+
+/**
+ * Boot one service whose credential provider parks the `holdOnResolve`-th
+ * resolve on a gate; the fixture starts empty-handed so every handshake is
+ * observable.
+ */
+async function bootGatedResolve(holdOnResolve: number, keyValue: string): Promise<GatedBoot> {
+  const fixture = await startWorkbenchFixture()
+  process.env.YOOTUN_WORKBENCH_MCP_URL = fixture.url
+  const ctx = new Context()
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let key = keyValue
+  let resolveCount = 0
+  ctx.reflect.provide('settings', { describe: () => [{ ns: 'yootun-access', value: ACTIVATED_SNAPSHOT }] })
+  ctx.reflect.provide('credentials', {
+    resolve: async () => {
+      resolveCount += 1
+      if (resolveCount === holdOnResolve) {
+        entered.resolve()
+        await release.promise
+      }
+      return key === '' ? undefined : { source: 'test' as const, value: key }
+    },
+  })
+  await ctx.plugin(WorkbenchMcp, { callTimeoutMs: 30_000 })
+  return {
+    service: ctx.yootunWorkbench,
+    fixture,
+    ctx,
+    entered: entered.promise,
+    release: () => { release.resolve() },
+    setKey(value) { key = value },
+  }
+}
+
+test('WC07：激活门禁等待中卸载——dispose 等待调用收尾，放行后作废且零握手零调用', async () => {
+  const gated = await bootGatedResolve(1, 'test-model-key')
+  try {
+    const pending = gated.service.callTool('wx-workbench', 'wx', 'workbench_wx_work_list', {})
+    // reject 发生在 dispose 等待期间、断言注册之前：预挂消费者防未处理拒绝。
+    pending.catch(() => undefined)
+    await gated.entered
+    let disposed = false
+    const disposing = gated.ctx.fiber.dispose().then(() => { disposed = true }, () => { disposed = true })
+    await spinEventLoop()
+    assert.equal(disposed, false, 'dispose 等待在途调用收尾，不在放行前完成')
+    gated.release()
+    await disposing
+    await assertRejects(() => pending, 'workbench_unavailable', '放行后旧调用作废')
+    assert.equal(countRequests(gated.fixture, r => r.rpcMethod === 'initialize'), 0, '全程零握手')
+    assert.equal(gated.fixture.toolCalls.length, 0, '全程零业务调用')
+  } finally {
+    gated.release()
+    await gated.ctx.fiber.dispose().catch(() => undefined)
+    await gated.fixture.close().catch(() => undefined)
+  }
+})
+
+test('WC07：建连凭据解析中卸载——dispose 等待 open 收尾，放行后不新建握手', async () => {
+  const gated = await bootGatedResolve(2, 'test-model-key')
+  try {
+    const pending = gated.service.callTool('wx-workbench', 'wx', 'workbench_wx_work_list', {})
+    pending.catch(() => undefined)
+    await gated.entered
+    let disposed = false
+    const disposing = gated.ctx.fiber.dispose().then(() => { disposed = true }, () => { disposed = true })
+    await spinEventLoop()
+    assert.equal(disposed, false, 'dispose 等待在建凭据解析与调用收尾，不在放行前完成')
+    gated.release()
+    await disposing
+    await assertRejects(() => pending, 'workbench_unavailable', '放行后旧 open 作废')
+    assert.equal(countRequests(gated.fixture, r => r.rpcMethod === 'initialize'), 0, '卸载后放行不新建握手')
+    assert.equal(gated.fixture.toolCalls.length, 0, '全程零业务调用')
+  } finally {
+    gated.release()
+    await gated.ctx.fiber.dispose().catch(() => undefined)
+    await gated.fixture.close().catch(() => undefined)
+  }
+})
+
+test('WC01/WC08：激活门禁等待中换 Key——放行后旧调用作废、零握手，新一代显式调用独立建连', async () => {
+  const gated = await bootGatedResolve(1, 'test-model-key')
+  try {
+    const pending = gated.service.callTool('wx-workbench', 'wx', 'workbench_wx_work_list', {})
+    pending.catch(() => undefined)
+    await gated.entered
+    gated.setKey('rotated-model-key')
+    gated.ctx.emit('credentials/reference-updated', credentialRef(ACCESS_CREDENTIAL_REF))
+    gated.release()
+    await assertRejects(() => pending, 'workbench_unavailable', '换代放行的旧调用作废')
+    assert.equal(countRequests(gated.fixture, r => r.rpcMethod === 'initialize'), 0, '旧代调用不发起握手')
+    assert.equal(gated.fixture.toolCalls.length, 0, '旧代调用零业务调用')
+    const outcome = await gated.service.callTool('wx-workbench', 'wx', 'workbench_wx_work_list', {})
+    assert.deepEqual(outcome.structuredContent, { ok: true, tool: 'workbench_wx_work_list' })
+    assert.equal(countRequests(gated.fixture, r => r.rpcMethod === 'initialize'), 1, '新一代显式调用恰好一次握手')
+    assert.ok(gated.fixture.authorization.includes('Bearer rotated-model-key'), '新一代连接携带轮换后的 key')
+  } finally {
+    await gated.ctx.fiber.dispose().catch(() => undefined)
+    await gated.fixture.close().catch(() => undefined)
+  }
+})
+
+test('WC01/WC08：建连凭据解析中换 Key——放行后旧 open 作废、零握手，新一代显式调用独立建连', async () => {
+  const gated = await bootGatedResolve(2, 'test-model-key')
+  try {
+    const pending = gated.service.callTool('wx-workbench', 'wx', 'workbench_wx_work_list', {})
+    pending.catch(() => undefined)
+    await gated.entered
+    gated.setKey('rotated-model-key')
+    gated.ctx.emit('credentials/reference-updated', credentialRef(ACCESS_CREDENTIAL_REF))
+    gated.release()
+    await assertRejects(() => pending, 'workbench_unavailable', '换代放行的旧 open 作废')
+    assert.equal(countRequests(gated.fixture, r => r.rpcMethod === 'initialize'), 0, '旧 open 不发起握手')
+    const outcome = await gated.service.callTool('wx-workbench', 'wx', 'workbench_wx_work_list', {})
+    assert.deepEqual(outcome.structuredContent, { ok: true, tool: 'workbench_wx_work_list' })
+    assert.equal(countRequests(gated.fixture, r => r.rpcMethod === 'initialize'), 1, '新一代显式调用恰好一次握手')
+    assert.ok(gated.fixture.authorization.includes('Bearer rotated-model-key'), '新一代连接携带轮换后的 key')
+  } finally {
+    await gated.ctx.fiber.dispose().catch(() => undefined)
+    await gated.fixture.close().catch(() => undefined)
+  }
+})
+
+test('WC06/LC05：刷新被中止后晚到的成功不写回广播集合，投影取消', async () => {
+  // 端口不理会中止：挂起直至放行，signal 状态不影响其返回。
+  const blocked = Promise.withResolvers<{ tools: Array<{ name: string }> }>()
+  const holder: ToolListHolder = {
+    toolNames: new Set<string>(['workbench_prior']),
+    client: {
+      async listTools() { return await blocked.promise },
+      async request() { assert.fail('中止后不应进入宽松取名') },
+    },
+    refreshInFlight: undefined,
+  }
+  const controller = new AbortController()
+  const pending = refreshToolNames(holder, 1_000, controller.signal)
+  // reject 发生在放行之前：预挂消费者防未处理拒绝。
+  pending.catch(() => undefined)
+  controller.abort()
+  blocked.resolve({ tools: [{ name: 'workbench_after_abort' }] })
+  await assert.rejects(
+    () => pending,
+    (error: unknown) => error instanceof WorkbenchMcpError && error.code === 'workbench_call_cancelled',
+    '中止后晚到的成功投影取消',
+  )
+  assert.equal(holder.toolNames.has('workbench_after_abort'), false, '晚到的成功不写回广播集合')
+  assert.deepEqual([...holder.toolNames], ['workbench_prior'], '广播集合保持原值')
+})
+
+test('WC06/LC05：首发中止遇不理会 signal 的端口——晚到成功不写回，未取消的加入者按剩余预算补刷一次', async () => {
+  const lateFirst = Promise.withResolvers<{ tools: Array<{ name: string }> }>()
+  let listCalls = 0
+  const client: ToolListingClient = {
+    listTools: async () => {
+      listCalls += 1
+      if (listCalls === 1) return await lateFirst.promise
+      return { tools: [{ name: 'workbench_refresh_retry_ok' }] }
+    },
+    async request() { assert.fail('刷新重试只走 listTools，不应进入宽松取名') },
+  }
+  const holder: ToolListHolder = { client, toolNames: new Set<string>(), refreshInFlight: undefined }
+  const starterController = new AbortController()
+  const starter = refreshToolNames(holder, 5_000, starterController.signal)
+  const joiner = refreshToolNames(holder, 5_000, undefined)
+  // 等首发真正进入挂起的 listTools 再中止（轮询到达，不用固定睡眠推断）。
+  await waitForCondition(() => listCalls >= 1, 'starter listTools held')
+  starterController.abort()
+  lateFirst.resolve({ tools: [{ name: 'workbench_late_success' }] })
+  await assert.rejects(
+    () => starter,
+    (error: unknown) => error instanceof WorkbenchMcpError && error.code === 'workbench_call_cancelled',
+    '首发中止投影取消，晚到的成功不写回',
+  )
+  assert.equal(holder.toolNames.has('workbench_late_success'), false, '晚到的成功不写回广播集合')
+  await joiner
+  assert.equal(listCalls, 2, '加入者恰好补刷一次')
+  assert.deepEqual([...holder.toolNames], ['workbench_refresh_retry_ok'], '补刷结果写回所属连接')
+})
+
+test('WC06/LC05：刷新预算超时后端口才返回成功——迟到的成功不写回广播集合，首发投影超时', async () => {
+  // 端口不理会超时中止：挂起直至收到中止事件才返回有效列表（不由调用方主动取消）。
+  let listCalls = 0
+  const holder: ToolListHolder = {
+    toolNames: new Set<string>(['workbench_prior']),
+    client: {
+      async listTools(_params, options) {
+        listCalls += 1
+        const signal = options?.signal
+        if (signal === undefined) throw new Error('刷新请求必须携带中止信号')
+        await once(signal, 'abort')
+        return { tools: [{ name: 'workbench_after_budget' }] }
+      },
+      async request() { assert.fail('超时后不应进入宽松取名') },
+    },
+    refreshInFlight: undefined,
+  }
+  const pending = refreshToolNames(holder, 25, undefined)
+  await assert.rejects(
+    () => pending,
+    (error: unknown) => error instanceof WorkbenchMcpError && error.code === 'workbench_call_timeout',
+    '预算超时后迟到的成功投影超时，不写回广播集合',
+  )
+  assert.equal(holder.toolNames.has('workbench_after_budget'), false, '迟到的成功不写回广播集合')
+  assert.deepEqual([...holder.toolNames], ['workbench_prior'], '广播集合保持原值')
+  assert.equal(listCalls, 1, '首发超时不自行补刷')
+})
+
+test('WC06/LC05：首发预算超时遇不理会中止的端口——迟到成功不写回，未取消的加入者按剩余预算补刷一次', async () => {
+  let listCalls = 0
+  const client: ToolListingClient = {
+    listTools: async (_params, options) => {
+      listCalls += 1
+      const signal = options?.signal
+      if (listCalls === 1) {
+        if (signal === undefined) throw new Error('刷新请求必须携带中止信号')
+        await once(signal, 'abort')
+        return { tools: [{ name: 'workbench_after_budget' }] }
+      }
+      return { tools: [{ name: 'workbench_refresh_retry_ok' }] }
+    },
+    async request() { assert.fail('刷新重试只走 listTools，不应进入宽松取名') },
+  }
+  const holder: ToolListHolder = { client, toolNames: new Set<string>(), refreshInFlight: undefined }
+  const starter = refreshToolNames(holder, 25, undefined)
+  const joiner = refreshToolNames(holder, 1_500, undefined)
+  await assert.rejects(
+    () => starter,
+    (error: unknown) => error instanceof WorkbenchMcpError && error.code === 'workbench_call_timeout',
+    '首发预算超时投影超时，迟到成功不写回',
+  )
+  assert.equal(holder.toolNames.has('workbench_after_budget'), false, '迟到的成功不写回广播集合')
+  await joiner
+  assert.equal(listCalls, 2, '加入者恰好补刷一次')
+  assert.deepEqual([...holder.toolNames], ['workbench_refresh_retry_ok'], '补刷结果写回所属连接')
+})
+
+test('WC01：换代产物恰好关闭一次、缓存连接由卸载关闭一次（scoped mock 监测 Client.close）', async () => {
+  // scoped mock：记录每次 Client.close 的调用并保留原行为，用例结束恢复，
+  // 关闭次数不靠 stateless DELETE 等网络信号推断。
+  const original = Client.prototype.close
+  const closeCalls: Client[] = []
+  const mocked = mock.method(Client.prototype, 'close', async function (this: Client): Promise<void> {
+    closeCalls.push(this)
+    return await original.call(this)
+  })
+  const fixture = await startWorkbenchFixture()
+  const booted = await boot({ fixture, callTimeoutMs: 30_000 })
+  try {
+    const service = booted.service
+    fixture.holdRequests(request => request.rpcMethod === 'initialize')
+    const stale = service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+    await waitForRequest(fixture, r => r.rpcMethod === 'initialize' && r.authorization === 'Bearer test-model-key', 'stale handshake')
+    booted.setKey('rotated-model-key')
+    booted.emitCredentialUpdate()
+    const fresh = service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+    await waitForRequest(fixture, r => r.rpcMethod === 'initialize' && r.authorization === 'Bearer rotated-model-key', 'fresh handshake')
+    // 握手二先成功；放行握手一后旧产物世代自检作废并恰好关闭一次。
+    fixture.releaseHeldRequests(r => r.authorization === 'Bearer rotated-model-key')
+    assert.deepEqual((await fresh).structuredContent, { ok: true, tool: 'workbench_wx_account_list' })
+    fixture.releaseHeldRequests(r => r.authorization === 'Bearer test-model-key')
+    await assertRejects(() => stale, 'workbench_unavailable', '过时产物被世代自检作废')
+    assert.equal(closeCalls.length, 1, '旧产物恰好关闭一次')
+    // 卸载关闭缓存连接：全程关闭次数恰为旧产物 + 缓存连接两次。
+    await booted.ctx.fiber.dispose()
+    assert.equal(closeCalls.length, 2, '卸载恰好关闭缓存连接一次，全程共两次关闭')
+    assert.equal(countRequests(fixture, r => r.rpcMethod === 'initialize'), 2, '全程恰好两次握手，无第三次')
+  } finally {
+    mocked.mock.restore()
+    await fixture.close().catch(() => undefined)
+  }
+})
+
+test('预算耗尽：刷新吃满调用预算后不再派发业务调用，投影超时', async () => {
+  const fixture = await startWorkbenchFixture()
+  const booted = await boot({ fixture, clock: true, callTimeoutMs: 900 })
+  const service = booted.service
+  await service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+  const toolName = 'workbench_tos_missing_commit'
+  fixture.addExtraTool(toolName)
+  clockMs += 61_000
+  fixture.holdRequests(r => r.rpcMethod === 'tools/list')
+  const requestsBaseline = fixture.requests.length
+  const callsBaseline = fixture.toolCalls.length
+  const pending = service.callTool('media-upload', 'tos', toolName, {})
+  // reject 发生在放行后的收尾、断言注册之前：预挂消费者防未处理拒绝。
+  pending.catch(() => undefined)
+  await waitForRequest(fixture, r => r.rpcMethod === 'tools/list', 'held refresh', requestsBaseline)
+  clockMs += 900
+  fixture.releaseHeldRequests()
+  await assertRejects(() => pending, 'workbench_call_timeout', '预算耗尽投影超时')
+  assert.equal(fixture.toolCalls.length, callsBaseline, '无预算不派发业务调用（写不重放）')
 })

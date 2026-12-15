@@ -3,7 +3,9 @@
  * 三个工作台 Host 与媒体上传插件共享；不注册 `ctx.tools`，普通会话不可见。
  * 每次调用内部执行：caller×domain 域门 → 激活门禁 → credential 解析 → 连接
  * （serverName 校验）→ 服务端广播可用性检查 → tools/call（显式超时/取消）→
- * 稳定错误投影。凭证更新即失效连接缓存；卸载关闭全部连接与 in-flight 请求。
+ * 稳定错误投影。凭据更新即换代失效：旧连接、旧建连、该代刷新与调用只由本代
+ * 收尾中止并关闭恰好一次，新一代可独立完成握手并被后续调用复用；卸载等待
+ * 本代全部工作结束，返回时无悬挂 Promise、监听或可复活的连接。
  * @module @yootun/dsh-workbench-mcp
  */
 import { Service, type Context } from '@deepseek-ai/cordis'
@@ -12,7 +14,7 @@ import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { ACCESS_CREDENTIAL_REF } from './constants.ts'
 import { activationServices, isActivated } from './gate.ts'
-import { WorkbenchMcpError } from './errors.ts'
+import { WorkbenchMcpError, describeTransportError } from './errors.ts'
 import { callTool, closeWorkbench, connectWorkbench, refreshToolNames, type ToolCallOutcome, type WorkbenchConnection } from './client.ts'
 import { isAllowedFor, type WorkbenchCaller, type WorkbenchDomain } from './whitelist.ts'
 
@@ -84,11 +86,22 @@ export default class YootunWorkbenchMcp extends Service {
 
   private connection: WorkbenchConnection | undefined
   private connecting: Promise<WorkbenchConnection> | undefined
+  /**
+   * 全部在建握手的可控中止：凭据更新等换代不中止旧握手——产物由 open 的
+   * 世代自检作废；只有卸载据此中止，dispose 不悬挂于挂起的握手。握手 settle
+   * 后由 open 自行移除登记。
+   */
+  private readonly abortableHandshakes = new Set<AbortController>()
   /** 最近一次 open 失败的冷却记录；冷却期内 ensureConnection 直接复用其稳定投影。 */
   private openFailure: OpenFailure | undefined
   /** 世代号：每次 invalidate/teardown 递增，open 产物据此自检。 */
   private generation = 0
   private readonly inFlight = new Set<InFlight>()
+  /**
+   * 仍在收尾的失效流程（事件与调用失败触发）。收尾 Promise 与业务在途集合分开
+   * 跟踪：卸载等待至全部结束，`void` 不再隐藏未结束工作或未处理拒绝。
+   */
+  private readonly pendingInvalidations = new Set<Promise<void>>()
   private stopped = false
   /** 刷新窗口与剩余预算共用的墙钟；测试注入可控时钟，生产为 Date.now。 */
   private readonly now: () => number
@@ -106,18 +119,28 @@ export default class YootunWorkbenchMcp extends Service {
 
   /**
    * Track the credential namespace: any update invalidates the cached
-   * connection (next call re-resolves and reconnects). Teardown closes the
-   * connection and aborts every in-flight call.
+   * connection (next call re-resolves and reconnects). Teardown stops new
+   * work, aborts in-flight calls and in-progress handshakes, waits for the
+   * last user of each generation, and returns only with no pending
+   * invalidation tail, hanging promise, or revivable connection.
    */
   * [Service.init](): Generator<() => Promise<void> | void, void, void> {
     const owner = this.ctx
-    // Teardown 顺序：停新调用 → abort 已接调用 → 等 in-flight 稳定 settle →
-    // 关闭底层连接（dispose 的 Promise 在这一切完成后才 resolve）。
+    // Teardown 顺序：停新调用 → 换代失效（摘下本代资源、发出中止、等最后使用者
+    // settle、关闭本代连接）→ 等早先仍在收尾的失效流程全部结束。
     yield async () => {
       this.stopped = true
-      await this.invalidate()
+      // 卸载停一切在建握手（含已移交失效收尾等待的）：dispose 不悬挂于挂起的握手。
+      for (const controller of this.abortableHandshakes) controller.abort()
+      const own = this.invalidate()
+      // 卸载期间仍可能有事件触发的失效进入收尾：逐轮等待至集合清空。
+      while (this.pendingInvalidations.size > 0) {
+        await Promise.allSettled([...this.pendingInvalidations])
+      }
+      await own
     }
     owner.on('credentials/reference-updated', (ref) => {
+      // 只响应原受管引用；收尾由 pendingInvalidations 跟踪，卸载等待其结束。
       if (ref === ACCESS_CREDENTIAL_REF) void this.invalidate()
     })
   }
@@ -139,56 +162,73 @@ export default class YootunWorkbenchMcp extends Service {
    */
   async callTool(caller: WorkbenchCaller, _domain: WorkbenchDomain, name: string, args: unknown, signal?: AbortSignal): Promise<ToolCallOutcome> {
     if (this.stopped) throw new WorkbenchMcpError('workbench_unavailable', 'the workbench connector is disposed')
+    // 启动代次快照：在失效前启动的调用不得以新一代凭据换身份继续。
+    const generation = this.generation
     // 1. caller×domain 域门：名称形如 workbench_<domain>_<rest> 且 domain 属于
     //    caller 的域，否则拒绝、不发起调用。caller 运行时可能越出类型面（JS
     //    调用方），未知 caller 一并拒绝。
     if (!isAllowedFor(caller, name)) {
       throw new WorkbenchMcpError('workbench_tool_denied', `workbench tool "${name}" is outside ${caller}'s domains`)
     }
-    // 2. 激活门禁。
-    const activated = await isActivated(activationServices(this.ctx))
-    if (!activated) throw new WorkbenchMcpError('workbench_not_activated', 'yootun access is not activated')
-    // 3. 连接与缓存（credential 解析仅发生在连接建立时）。
-    const connection = await this.ensureConnection()
-    // 连接在途期间发生失效/卸载：本次调用作废，调用方带新状态重试。
-    if (this.stopped) throw new WorkbenchMcpError('workbench_unavailable', 'the workbench connector was disposed during connect')
-    // 本次调用的预算起点：刷新与调用共享同一份预算（剩余量递减）。
-    const startedAt = this.now()
-    const remainingBudget = (): number => Math.max(1, this.config.callTimeoutMs - (this.now() - startedAt))
-    // 4. 服务端广播可用性：通过域门但服务端未广播（未部署该版本或已移除）→
-    //    距上次成功 tools/list 满窗先刷一次再判定；窗口内已刷过的直接稳定投影，
-    //    不发 tools/call。刷新与调用走同一条失效规则（catch）。刷新在途时连接
-    //    被失效或插件卸载：本次调用以 workbench_unavailable 结束、不盖
-    //    refreshedAt、不发 tools/call（与 open() 的在途失效口径一致）。
-    const connectionStillCurrent = (): boolean => !this.stopped && this.connection === connection
-    try {
-      if (!connection.toolNames.has(name) && this.now() - connection.refreshedAt >= TOOL_LIST_REFRESH_INTERVAL_MS) {
-        await refreshToolNames(connection, remainingBudget(), signal)
-        if (!connectionStillCurrent()) throw new WorkbenchMcpError('workbench_unavailable', 'connection invalidated during tools/list refresh')
-        connection.refreshedAt = this.now()
-      }
-      if (!connection.toolNames.has(name)) {
-        throw new WorkbenchMcpError('workbench_tool_unavailable', `workbench tool "${name}" is not advertised by the workbench server`)
-      }
-    } catch (error: unknown) {
-      // 刷新在途的失效/卸载会把传输层失败换成不可信投影（多为 network_error）：
-      // 先作废本次调用，再走既有失效重连判定。
-      if (!connectionStillCurrent()) throw new WorkbenchMcpError('workbench_unavailable', 'connection invalidated during tools/list refresh')
-      this.invalidateAfterTransportRejection(error)
-      throw error
-    }
-    // 5. 调用：显式超时 + 调用方取消；鉴权失效与端点下线后失效连接缓存，下次
-    //    调用重连（写操作不自动重试，世代号自检保证在途 open 产物不进缓存）。
+    // 2. 在首个可异步等待的阶段（激活门禁）之前登记在途工作：换代失效与卸载
+    //    据此中止本调用并等待其收尾，卸载返回时本调用已结束。调用方个人取消
+    //    只进入 callerSignal，不回流该登记——不误伤共享握手与共享刷新。
     const settle = Promise.withResolvers<void>()
     const inFlight: InFlight = { controller: new AbortController(), done: settle.promise }
     this.inFlight.add(inFlight)
     const callerSignal = signal === undefined
       ? inFlight.controller.signal
       : AbortSignal.any([signal, inFlight.controller.signal])
+    let connection: WorkbenchConnection | undefined
     try {
+      // 3. 激活门禁；放行后先复核等待期间发生的换代/卸载——作废优先于激活
+      //    投影，旧代调用不得以新一代凭据继续，也不为其建连。
+      const activated = await isActivated(activationServices(this.ctx))
+      this.assertCallCurrent(generation, inFlight)
+      if (!activated) throw new WorkbenchMcpError('workbench_not_activated', 'yootun access is not activated')
+      // 4. 连接与缓存（credential 解析仅发生在连接建立时）。
+      connection = await this.ensureConnection()
+      // 建连等待后复核停止标记、原代与原连接：失效/卸载发生在途期间时本次调用
+      // 作废——已启动的旧请求不得静默换身份发送，调用方按最新凭据与状态重试。
+      this.assertCallCurrent(generation, inFlight)
+      if (this.connection !== connection) {
+        throw new WorkbenchMcpError('workbench_unavailable', 'the workbench connector was disposed during connect')
+      }
+      // 本次调用的预算起点：刷新与调用共享同一份预算（剩余量递减）；预算耗尽
+      // 投影超时，不再派发刷新或业务调用（已发出的写不重放）。
+      const startedAt = this.now()
+      const remainingBudget = (): number => {
+        const remaining = this.config.callTimeoutMs - (this.now() - startedAt)
+        if (remaining <= 0) throw new WorkbenchMcpError('workbench_call_timeout', `workbench call budget exhausted after ${String(this.config.callTimeoutMs)}ms`)
+        return remaining
+      }
+      const connectionStillCurrent = (): boolean => !this.stopped && this.connection === connection
+      // 5. 服务端广播可用性：通过域门但服务端未广播（未部署该版本或已移除）→
+      //    距上次成功 tools/list 满窗先刷一次再判定；窗口内已刷过的直接稳定投影，
+      //    不发 tools/call。
+      if (!connection.toolNames.has(name) && this.now() - connection.refreshedAt >= TOOL_LIST_REFRESH_INTERVAL_MS) {
+        try {
+          await refreshToolNames(connection, remainingBudget(), callerSignal)
+        } catch (error: unknown) {
+          // 刷新在途的失效/卸载会把传输层失败换成不可信投影（多为取消）：
+          // 作废本次调用，不盖 refreshedAt、不发 tools/call。
+          if (!connectionStillCurrent()) throw new WorkbenchMcpError('workbench_unavailable', 'connection invalidated during tools/list refresh')
+          throw error
+        }
+        // 刷新完成后复核原代/原连接：已失效则刷新结果不进当前代、本次调用作废。
+        if (!connectionStillCurrent()) throw new WorkbenchMcpError('workbench_unavailable', 'connection invalidated during tools/list refresh')
+        connection.refreshedAt = this.now()
+      }
+      if (!connection.toolNames.has(name)) {
+        throw new WorkbenchMcpError('workbench_tool_unavailable', `workbench tool "${name}" is not advertised by the workbench server`)
+      }
+      // 6. 调用：显式超时 + 调用方取消；鉴权失效与端点下线后失效连接缓存，下次
+      //    调用重连（写操作不自动重试，世代号自检保证在途 open 产物不进缓存）。
       return await callTool(connection, name, args, remainingBudget(), callerSignal)
     } catch (error: unknown) {
-      this.invalidateAfterTransportRejection(error)
+      // 失效码错误显式携带失败来源：仅当来源仍是当前缓存连接时才换代失效——
+      // 迟到的 401 / 404 / 410 按原调用失败处理，不使新一代连接失效。
+      this.invalidateAfterTransportRejection(error, connection)
       throw error
     } finally {
       this.inFlight.delete(inFlight)
@@ -197,42 +237,80 @@ export default class YootunWorkbenchMcp extends Service {
   }
 
   /**
-   * 鉴权失效与端点下线（404 / 410）后失效连接缓存，下一次调用重新连接
-   * （服务端为无状态 Streamable HTTP，重连无副作用；写操作不自动重试）。
-   * 连接阶段的刷新与调用共用本判定；世代号自检保证在途 open 产物不进缓存。
+   * 断言调用仍属于启动时的世代：激活门禁与建连等待之后的复核点。停机、世代
+   * 推进或换代中止任一成立即作废本次调用；调用方个人取消不进入该登记，不在
+   * 此判定。
    */
-  private invalidateAfterTransportRejection(error: unknown): void {
-    if (error instanceof WorkbenchMcpError
-      && (error.code === 'workbench_unauthorized'
-        || (error.code === 'workbench_protocol_error' && (error.status === 404 || error.status === 410)))) {
-      void this.invalidate()
+  private assertCallCurrent(generation: number, inFlight: InFlight): void {
+    if (this.stopped || generation !== this.generation || inFlight.controller.signal.aborted) {
+      throw new WorkbenchMcpError('workbench_unavailable', 'the workbench connector was invalidated during the call')
     }
   }
 
   /**
-   * Close the cached connection and abort in-flight calls; the next call
-   * reconnects. Bumping the generation also voids any in-flight `open()`:
-   * its product self-checks and closes itself instead of being cached.
+   * 鉴权失效与端点下线（404 / 410）后失效连接缓存，下一次调用重新连接
+   * （服务端为无状态 Streamable HTTP，重连无副作用；写操作不自动重试）。
+   * 显式接收失败来源：仅当来源仍是当前缓存连接时才换代——过时调用迟到的
+   * 401 / 404 / 410 按原调用失败处理，不使新一代连接失效；来源缺失（建连
+   * 之前失败）没有可失效的连接，不动作。
    */
-  private async invalidate(): Promise<void> {
+  private invalidateAfterTransportRejection(error: unknown, source: WorkbenchConnection | undefined): void {
+    if (!(error instanceof WorkbenchMcpError)) return
+    if (error.code !== 'workbench_unauthorized'
+      && !(error.code === 'workbench_protocol_error' && (error.status === 404 || error.status === 410))) return
+    if (source === undefined || this.stopped || this.connection !== source) return
+    void this.invalidate()
+  }
+
+  /**
+   * 换代失效：同步推进代次、截取本代资源快照（缓存连接、在建握手、在途调用）
+   * 并全部摘下、清冷却、发出中止，之后才进入异步收尾。摘下的资源由本代收尾
+   * 关闭恰好一次；等待期间新建的连接、握手与调用属于新一代，不再被本代触碰。
+   * 在建握手保留在 {@linkcode abortableHandshakes} 中，由卸载统一中止；换代
+   * 不中止旧握手，其产物由 open 的世代自检作废。同步段先于任何 `await` 完成，
+   * 事件触发方拿到的世代推进即刻生效。返回的 Promise 登记进
+   * {@linkcode pendingInvalidations}，卸载等待全部收尾结束。
+   */
+  private invalidate(): Promise<void> {
     this.generation += 1
     const current = this.connection
     const opening = this.connecting
+    const closing = [...this.inFlight]
     this.connection = undefined
     this.connecting = undefined
     // 失效（凭据更新 / 401、404 失效 / 卸载）意味着"下一次调用应立即重连"：冷却一并清零。
     this.openFailure = undefined
-    // 先中止已接调用并等它们稳定 settle，再关闭底层连接。
-    for (const entry of [...this.inFlight]) entry.controller.abort()
-    await Promise.allSettled([...this.inFlight].map(entry => entry.done))
-    if (current !== undefined) await closeWorkbench(current).catch(() => undefined)
-    // 在途 open 的产物自检关闭；这里再兜底等待其结束，避免卸载后悬挂。
-    if (opening !== undefined) await opening.catch(() => undefined)
-    const late = this.connection
-    if (late !== undefined && this.connecting === undefined) {
-      this.connection = undefined
-      await closeWorkbench(late).catch(() => undefined)
+    // 发出中止：已接调用（含其刷新段）。在建握手不在此中止——换代让旧握手
+    // 走完并由 open 的世代自检作废；只有卸载（stopped）中止全部在建握手。
+    // 收尾只等待快照，不再遍历共享集合，也不会等待之后新建的工作。
+    for (const entry of closing) entry.controller.abort()
+    const settled = this.finishInvalidation(current, opening, closing)
+    const tracked = settled.finally(() => {
+      this.pendingInvalidations.delete(tracked)
+    })
+    this.pendingInvalidations.add(tracked)
+    return tracked
+  }
+
+  /**
+   * 本代失效的异步收尾：等快照内的在途工作稳定 settle，再关闭本代缓存连接
+   * （在途 open 的产物由 open 的世代自检自行关闭，这里只兜底等待其结束）。
+   * 关闭失败记录稳定诊断（错误名与码），不遮盖触发失效的业务错误，也不外抛。
+   */
+  private async finishInvalidation(
+    current: WorkbenchConnection | undefined,
+    opening: Promise<WorkbenchConnection> | undefined,
+    closing: readonly InFlight[],
+  ): Promise<void> {
+    await Promise.allSettled(closing.map(entry => entry.done))
+    if (current !== undefined) {
+      try {
+        await closeWorkbench(current)
+      } catch (error: unknown) {
+        this.ctx.logger.warn(`yootun-workbench-mcp: workbench connection close failed: ${describeTransportError(error)}`)
+      }
     }
+    if (opening !== undefined) await opening.catch(() => undefined)
   }
 
   /**
@@ -247,9 +325,12 @@ export default class YootunWorkbenchMcp extends Service {
     const failure = this.openFailure
     if (failure !== undefined && this.now() - failure.at < failure.cooldownMs) throw failure.error
     if (this.connecting === undefined) {
-      this.connecting = this.open().finally(() => {
-        this.connecting = undefined
+      // attempt 记录实际赋给 this.connecting 的对象；收尾时只有仍是它才清空——
+      // 过时建连的收尾不清掉新一代仍在途的共享握手。
+      const attempt = this.open().finally(() => {
+        if (this.connecting === attempt) this.connecting = undefined
       })
+      this.connecting = attempt
     }
     return await this.connecting
   }
@@ -268,19 +349,35 @@ export default class YootunWorkbenchMcp extends Service {
       throw new WorkbenchMcpError('workbench_credential_unavailable', 'the credential provider failed to resolve MODELS_API_KEY')
     }
     if (resolved === undefined || resolved.value === '') throw new WorkbenchMcpError('workbench_not_activated', 'MODELS_API_KEY is not configured')
+    // 凭据解析等待后复核原代与停机：换代或卸载发生在解析在途期间时本 open
+    // 作废、不发起握手——新一代的连接由新一代的显式调用建立。
+    if (this.stopped || generation !== this.generation) {
+      throw new WorkbenchMcpError('workbench_unavailable', 'connection invalidated during open')
+    }
+    // 登记本代在建握手的可控中止：换代失效不中止（旧握手走完由世代自检作废）；
+    // 卸载据此统一中止，挂起的握手不阻塞 dispose。settle 后由本 open 自己移除。
+    const handshake = new AbortController()
+    this.abortableHandshakes.add(handshake)
     let connection: WorkbenchConnection
     try {
-      connection = await connectWorkbench(resolved.value, { timeoutMs: this.config.callTimeoutMs })
+      connection = await connectWorkbench(resolved.value, { timeoutMs: this.config.callTimeoutMs, signal: handshake.signal })
     } catch (error) {
       // 只有真正发起过握手的失败才计入冷却（见 recordOpenFailure），且只认当前世代：
       // 失效/卸载后在途的旧 open 不得污染新一代的冷却状态。
       if (generation === this.generation && !this.stopped) this.recordOpenFailure(error)
       throw error
+    } finally {
+      this.abortableHandshakes.delete(handshake)
     }
     // 握手成功：退避清零（哪怕本次产物随后因失效被关闭）；旧世代的产物不改当前状态。
     if (generation === this.generation) this.openFailure = undefined
     if (this.stopped || generation !== this.generation) {
-      await closeWorkbench(connection).catch(() => undefined)
+      // 过时产物在此自关恰好一次；关闭失败记录稳定诊断，不遮盖 unavailable 投影。
+      try {
+        await closeWorkbench(connection)
+      } catch (error: unknown) {
+        this.ctx.logger.warn(`yootun-workbench-mcp: stale connection close failed: ${describeTransportError(error)}`)
+      }
       throw new WorkbenchMcpError('workbench_unavailable', 'connection invalidated during open')
     }
     // 连接时的 tools/list 计入刷新窗口起点（用本服务的时钟，测试可注入）。

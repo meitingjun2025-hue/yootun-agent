@@ -32,10 +32,22 @@ export interface WorkbenchFixtureOptions {
   malformedEntries?: readonly unknown[]
 }
 
+/** 一个到达 fixture 的请求观测：交错测试据此区分握手、刷新、业务调用与会话关闭。 */
+export interface ObservedWorkbenchRequest {
+  /** HTTP 方法（POST / DELETE / GET）。 */
+  httpMethod: string
+  /** 请求体的 JSON-RPC `method`；DELETE/GET 或不可解析为 JSON-RPC 对象的体为 undefined。 */
+  rpcMethod: string | undefined
+  /** Authorization 头原值。 */
+  authorization: string | undefined
+}
+
 export interface WorkbenchFixture {
   url: string
   /** 每个请求的 Authorization 头（连接观测；也用作请求计数）。 */
   authorization: Array<string | undefined>
+  /** 到达 fixture 的每个请求（含被屏障挂起的），按到达顺序。 */
+  requests: ObservedWorkbenchRequest[]
   /** 到达 tools/call 的工具名。 */
   toolCalls: string[]
   /** 运行中向服务端新增一个广播工具（下一次请求起生效）。 */
@@ -44,6 +56,16 @@ export interface WorkbenchFixture {
   setFault: (status: number | null) => void
   /** 注入全请求延迟毫秒数（null 恢复立即分发；并发刷新观测用）。 */
   setRequestDelay: (ms: number | null) => void
+  /**
+   * 拦截后续匹配的请求并挂起（等待 {@linkcode releaseHeldRequests} 放行）；
+   * 传 null 解除拦截（已挂起的不受影响）。放行时按到达顺序 dispatch，
+   * 故障与延迟按放行时刻的状态生效。
+   */
+  holdRequests: (match: ((request: ObservedWorkbenchRequest) => boolean) | null) => void
+  /** 放行挂起请求；传 match 只放行匹配的，其余保持挂起。 */
+  releaseHeldRequests: (match?: (request: ObservedWorkbenchRequest) => boolean) => void
+  /** 当前仍挂起的请求数。 */
+  heldRequestCount: () => number
   close: () => Promise<void>
 }
 
@@ -166,16 +188,40 @@ function rewriteToolListResponse(response: ServerResponse, extras: readonly unkn
 }
 
 /**
+ * Parse one request body into its JSON-RPC object. The observation consumes
+ * the request stream, so the parsed object is also handed back to the MCP
+ * handler as its pre-parsed body（`toNodeHandler` 用它重建 content-length）；
+ * bodies without an object form (DELETE, GET streams, malformed JSON) return
+ * `undefined` and fall through to the handler's own stream read.
+ * @param body - the buffered request body.
+ * @returns the parsed JSON-RPC object, or `undefined` when the body is not one.
+ */
+function parseRpcBody(body: Buffer): { method?: unknown } | undefined {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(body.toString('utf8'))
+  } catch (_bodyIsNotJson: unknown) {
+    // DELETE / GET 流 / 非 JSON 体没有 RPC method；不是可诊断的失败。
+    return undefined
+  }
+  if (typeof parsed !== 'object' || parsed === null) return undefined
+  return parsed as { method?: unknown }
+}
+
+/**
  * Start the fake Workbench-face MCP server.
  * @param options - identity and extra-advertisement injection.
  * @returns the running fixture.
  */
 export async function startWorkbenchFixture(options: WorkbenchFixtureOptions = {}): Promise<WorkbenchFixture> {
   const authorization: Array<string | undefined> = []
+  const requests: ObservedWorkbenchRequest[] = []
   const toolCalls: string[] = []
   const extraTools = new Set<string>(options.extraTool !== undefined ? [options.extraTool] : [])
   let faultStatus: number | null = null
   let requestDelayMs: number | null = null
+  let holdMatch: ((request: ObservedWorkbenchRequest) => boolean) | null = null
+  const held: Array<{ request: ObservedWorkbenchRequest; dispatch(): void; destroy(): void }> = []
   const serverName = options.serverName ?? 'yootun-workbench'
   const malformedTool = options.malformedOutputSchemaTool
   const listExtras: unknown[] = []
@@ -217,20 +263,37 @@ export async function startWorkbenchFixture(options: WorkbenchFixtureOptions = {
   })
   const handle = toNodeHandler(handler)
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
-    authorization.push(request.headers.authorization)
-    if (listExtras.length > 0) rewriteToolListResponse(response, listExtras)
-    const dispatch = (): void => {
-      if (faultStatus !== null) {
-        // 网关形态故障：不带 MCP 语义的原始状态响应（含上游形态的响应体）。
-        response.writeHead(faultStatus, { 'content-type': 'text/plain' }).end('secret-upstream-body-must-not-leak')
+    const chunks: Buffer[] = []
+    request.on('data', (chunk: Buffer) => { chunks.push(chunk) })
+    request.on('end', () => {
+      const rpcBody = parseRpcBody(Buffer.concat(chunks))
+      const observed: ObservedWorkbenchRequest = {
+        httpMethod: request.method ?? '',
+        rpcMethod: typeof rpcBody?.method === 'string' ? rpcBody.method : undefined,
+        authorization: request.headers.authorization,
+      }
+      authorization.push(observed.authorization)
+      requests.push(observed)
+      const dispatch = (): void => {
+        if (listExtras.length > 0) rewriteToolListResponse(response, listExtras)
+        if (faultStatus !== null) {
+          // 网关形态故障：不带 MCP 语义的原始状态响应（含上游形态的响应体）。
+          response.writeHead(faultStatus, { 'content-type': 'text/plain' }).end('secret-upstream-body-must-not-leak')
+          return
+        }
+        // 请求体已被观测消费：以预解析体供给 handler，避免其再读已耗尽的流。
+        handle(request as NodeIncomingMessageLike, response, rpcBody).catch((error: unknown) => {
+          response.writeHead(500).end(String(error))
+        })
+      }
+      // 屏障命中的请求挂起等待放行；放行时按到达顺序 dispatch。
+      if (holdMatch !== null && holdMatch(observed)) {
+        held.push({ request: observed, dispatch, destroy: () => { response.destroy() } })
         return
       }
-      handle(request as NodeIncomingMessageLike, response).catch((error: unknown) => {
-        response.writeHead(500).end(String(error))
-      })
-    }
-    if (requestDelayMs !== null) setTimeout(dispatch, requestDelayMs)
-    else dispatch()
+      if (requestDelayMs !== null) setTimeout(dispatch, requestDelayMs)
+      else dispatch()
+    })
   })
   const listening = Promise.withResolvers<void>()
   server.listen(0, '127.0.0.1', listening.resolve)
@@ -240,11 +303,24 @@ export async function startWorkbenchFixture(options: WorkbenchFixtureOptions = {
   return {
     url: `http://127.0.0.1:${String(address.port)}/mcp`,
     authorization,
+    requests,
     toolCalls,
     addExtraTool: (name: string) => { extraTools.add(name) },
     setFault: (status: number | null) => { faultStatus = status },
     setRequestDelay: (ms: number | null) => { requestDelayMs = ms },
+    holdRequests: (match) => { holdMatch = match },
+    releaseHeldRequests: (match?: (request: ObservedWorkbenchRequest) => boolean) => {
+      const remaining: typeof held = []
+      for (const entry of held.splice(0)) {
+        if (match === undefined || match(entry.request)) entry.dispatch()
+        else remaining.push(entry)
+      }
+      held.push(...remaining)
+    },
+    heldRequestCount: () => held.length,
     close: async () => {
+      // 挂起的请求先销毁，否则其连接阻止 server.close 完成。
+      for (const entry of held.splice(0)) entry.destroy()
       await handler.close()
       await new Promise<void>((resolve, reject) => {
         server.close((error) => { if (error === undefined) resolve(); else reject(error) })
