@@ -20,5 +20,6 @@
   "scripts/AGENTS.md": { "target": 160, "ceiling": 160 },
   "snapshots/AGENTS.md": { "target": 550, "ceiling": 550 },
   "vendor/AGENTS.md": { "target": 180, "ceiling": 180 },
-  "website/AGENTS.md": { "target": 550, "ceiling": 550 }
+  "website/AGENTS.md": { "target": 550, "ceiling": 550 },
+  "yootun/AGENTS.md": { "target": 170, "ceiling": 170 }
 }
