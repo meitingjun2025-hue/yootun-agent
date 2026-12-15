@@ -32,7 +32,7 @@
   "scripts": {
     "generate": "node scripts/generate-access-constants.mjs",
     "bundle": "tsdown",
-    "build": "node scripts/generate-access-constants.mjs && tsc -p tsconfig.json && tsdown",
+    "build": "node scripts/generate-access-constants.mjs && tsc-compat -p tsconfig.json && tsdown",
     "test": "node --test tests/access.test.ts tests/provider-route-sync.test.ts tests/provider-route-sync.integration.test.ts && vitest run"
   },
   "license": "MIT",

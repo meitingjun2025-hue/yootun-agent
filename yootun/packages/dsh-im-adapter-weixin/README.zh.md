@@ -67,7 +67,7 @@ iLink 协议跟随 `dsh-im`（`@xmanrui/dsh-im` 的 `src/channels/weixin/*.mjs`�
 ## 命令
 
 ```sh
-pnpm --filter @yootun/cordis-plugin-im-adapter-weixin build   # tsc -p tsconfig.json && tsdown
+pnpm --filter @yootun/cordis-plugin-im-adapter-weixin build   # tsc-compat -p tsconfig.json && tsdown
 pnpm --filter @yootun/cordis-plugin-im-adapter-weixin test    # node --test tests/*.test.ts
 ```
 

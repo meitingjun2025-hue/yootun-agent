@@ -31,7 +31,7 @@
   ],
   "scripts": {
     "bundle": "tsdown",
-    "build": "tsc -p tsconfig.json && tsdown",
+    "build": "tsc-compat -p tsconfig.json && tsdown",
     "test": "vitest run"
   },
   "license": "MIT",

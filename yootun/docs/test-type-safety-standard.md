@@ -4,11 +4,13 @@
 
 本规范约束 yootun 分区全部测试与辅助文件的类型安全；门禁脚本是 `yootun/scripts/typecheck-tests.mjs`，本文写规则与处置流程。
 
-## 门禁是测试的唯一类型检查
+## 分区门禁覆盖全部测试
 
-官方 `pnpm run typecheck` 的两个聚合程序（`tsconfig.host.json`、`tsconfig.client.json`）不含 `yootun` 的测试文件，各包的 tsconfig 又只含 `src`：测试的类型检查只有这道门禁，漏跑即无检查。防的是「测试类型错误静默累积，运行时才炸」。
+官方 `pnpm run typecheck` 的两个聚合程序（`tsconfig.host.json`、`tsconfig.client.json`）不含 `yootun` 的测试文件。各包的 `tsconfig.json` 只检查 `src`。`dsh-workbench-host-kit` 的构建另行检查 `tests/types/tsconfig.json`，不能替代覆盖全部测试与辅助文件的分区门禁。
 
 提交前对改动的包各跑一次 `node yootun/scripts/typecheck-tests.mjs --package <包目录名>`；CI 在 `.github/workflows/yootun-desktop-package.yml` 的「Build yootun packages」之后全量运行。门禁必须排在构建之后：被引用项目要读已生成的声明文件。
+
+包构建和测试类型门禁遵循[仓库编译器选择规则](../../scripts/typescript-compiler.ts)。`DSH_TYPESCRIPT_COMPILER` 同时适用于两者；门禁的语法树检查始终使用根目录的 `typescript` API。
 
 ## 自动纳入
 

@@ -2,7 +2,7 @@
 
 本仓库对官方目录（`packages/` `vendor/` `apps/` `docs/` `scripts/` `.github/` `native/` `benchmarks/` `website/` `python/`，第 0 层）原则上零改动；允许触碰的仅限本登记簿所列第 2 层内联改动。红线：**任何官方文件改动必须先登记后动工**；每批结束时以 `git diff main --stat -- packages vendor apps docs scripts .github native benchmarks website python ':(exclude).github/workflows/yootun-*.yml'` 与本簿对账，官方目录 diff 中出现簿外条目即违规。对账口径：批次开发中用 `git diff main`（分支工作区相对 main 的批次增量）；第一步全部批次合入后按分册 5.1 以 `git diff master..main` 做第一步总对账。`.github/workflows/yootun-*.yml` 是总纲第 3 节架构图明列的自有 CI 新增文件（第 1 层），虽物理位于官方目录下但不属内联改动，对账命令中排除。
 
-初始清单按 `yootun/docs/1110/00-overview.md` 第五节 7 处预登记（2026-11-13），批次 5 经用户确认增补 #8；macOS 手动替换批次（2026-11-23）增补 #9；IM 接入批次（2026-11-30）增补 #12（#10/#11 为上游同步自检路径登记）；真机联调修复轮（2026-12-01）增补 #13；桌面打包闭包修复（2026-12-01）增补 #14；真机验证修复轮（2026-12-01）增补 #15；IM 出站文件放开轮（2026-12-02）增补 #16；上游 0.3.0-rc.1 同步（2026-12-13）增补 #17、#18；Windows 打包失败修复（2026-12-13）增补 #19；本文当前维护 #1–#19。同步策略详见 `yootun/docs/upstream-sync.md`。「落实」列按批次与日期定位（不记裸 commit hash）。
+初始清单按 `yootun/docs/1110/00-overview.md` 第五节 7 处预登记（2026-11-13），批次 5 经用户确认增补 #8；macOS 手动替换批次（2026-11-23）增补 #9；IM 接入批次（2026-11-30）增补 #12（#10/#11 为上游同步自检路径登记）；真机联调修复轮（2026-12-01）增补 #13；桌面打包闭包修复（2026-12-01）增补 #14；真机验证修复轮（2026-12-01）增补 #15；IM 出站文件放开轮（2026-12-02）增补 #16；上游 0.3.0-rc.1 同步（2026-12-13）增补 #17、#18；Windows 打包失败修复（2026-12-13）增补 #19；上游 0.3.0-rc.2 同步（2026-12-15）增补 #20；本文当前维护 #1–#20。同步策略详见 `yootun/docs/upstream-sync.md`。「落实」列按批次与日期定位（不记裸 commit hash）。
 
 | # | 文件 | 改动 | 状态 | 落实 | 同步策略 |
 |---|---|---|---|---|---|
@@ -26,7 +26,8 @@
 | 17 | `scripts/verify-no-nested-ternary.ts` + `scripts/verify-no-new-deprecated-api-uses.ts` | 上游 0.3.0 新增的两道全仓源码清单门禁按官方 compiler face 分析生产源码，`yootun/` 分区不在任何 face 内：嵌套三元门禁的 scan 跳过 `yootun/`（分区自有门禁：各包 `build` + `node yootun/scripts/typecheck-tests.mjs`），废弃 API 门禁的 `EXCLUDED_SOURCE_GLOBS` 追加 `yootun/**`。原因：上游要求「生产源码必须属于某个 compiler face」，而分区按迁移总纲不进官方 face；把 304 处既有嵌套三元与分区源码塞进官方 face 会把企业代码耦合进官方构建图 | 已落实 | 上游 0.3.0-rc.1 同步（2026-12-13，用户确认方案 A） | 重放（两处 glob 过滤）；上游为 workspace 外分区提供登记机制时以上游为准、注销本行 |
 | 18 | `apps/desktop/src/manual-install-mac-updater.ts`（14 处行内豁免注释）+ `apps/desktop/src/locale.ts` + `apps/desktop/src/main.ts`（各 1 处嵌套三元改写） | 上游 0.3.0 新增 `verify-typed-errors`（生产源码直接 `new Error` 需 HarnessError 或行内 `/* plain-error: reason */` 豁免）与 `verify-no-nested-ternary`（禁止新嵌套三元）。#9 的 macOS 手动更新器 14 处本地前置条件失败（manifest / 安装模式 / 解压路径 / bundle 布局与版本 / 下载取消 / Finder 揭示）按官方机制加行内豁免；#7 品牌文案改写引入的 2 处嵌套三元改为语句 | 已落实 | 上游 0.3.0-rc.1 同步（2026-12-13） | 重放（14 处行内注释 + 2 处语句化）；上游提供等效豁免或门禁改为可配置时以上游为准 |
 
-| 19 | `packages/experimental/app-cast/native/build.mjs`（`cl` 参数一行） | Windows 原生捕获助手（C++/WinRT）的编译加 `/D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS`：C++/WinRT 头内部包含 `<experimental/coroutine>`，MSVC 14.52（VS 18 Enterprise）把该废弃头从警告升级为 hard error（STL1011），打包在 `app-cast` 原生构建阶段失败。宏是微软在错误信息里给出的官方开关，只压制告警、不改语义 | 已落实 | Windows 打包失败修复（2026-12-13，用户确认方案 A） | 重放（一行宏）；上游改用 C++20 `<coroutine>` 或 MSVC 恢复该头时以官方为准、注销本行 |
+| 19 | `packages/computer-use/app-cast/native/build.mjs`（`cl` 参数一行） | Windows 原生捕获助手（C++/WinRT）的编译加 `/D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS`：C++/WinRT 头内部包含 `<experimental/coroutine>`，MSVC 14.52（VS 18 Enterprise）把该废弃头从警告升级为 hard error（STL1011），打包在 `app-cast` 原生构建阶段失败。宏是微软在错误信息里给出的官方开关，只压制告警、不改语义 | 已落实 | Windows 打包失败修复（2026-12-13，用户确认方案 A） | 重放（一行宏）；上游改用 C++20 `<coroutine>` 或 MSVC 恢复该头时以官方为准、注销本行 |
+| 20 | `scripts/doc-budgets.manifest.json` | 官方文档门禁逐一校验仓库中的 `AGENTS.md`。为 `yootun/AGENTS.md` 登记 170 词目标与上限，覆盖现有 153 词并保留至少 5% 余量，不排除企业分区 | 已落实 | 上游 0.3.0-rc.2 同步（2026-12-15） | 保留企业分区条目，按官方文档预算规则维护 |
 
 不改的官方面（明确排除，见 00-overview 第五节）：`PROFILE_TEMPLATES`（packages/util/official-bundles）、desktop-host 的 package.json、全部 `vendor/`、官方 workflow 文件。
 

@@ -44,7 +44,7 @@ kind: "package-reference"
 ## 命令
 
 ```sh
-pnpm --filter @yootun/dsh-im-weixin-setup build   # tsc -p tsconfig.json && tsdown
+pnpm --filter @yootun/dsh-im-weixin-setup build   # tsc-compat -p tsconfig.json && tsdown
 pnpm --filter @yootun/dsh-im-weixin-setup test    # node --test tests/*.test.ts
 ```
 

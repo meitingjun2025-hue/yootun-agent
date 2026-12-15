@@ -9,7 +9,7 @@
 | 目录 | 用途 | 填充批次 |
 |---|---|---|
 | `brand/` | 品牌输入单一来源：`brand.json`（名称/appId/feed/标题/租户常量/VALIDATION_VERSION 元数据）、`assets/`（app-icon 源图、sidebar-mark、hero-mark、wordmark）、`scripts/`（素材生成脚本） | 批次 3 |
-| `packages/dsh-client-ui-brand/` | 品牌前端包 `@yootun/dsh-client-ui-brand`：占官方品牌 slot（sidebar.brand、conversation.hero.frame） | 批次 3 |
+| `packages/dsh-client-ui-brand/` | 品牌前端包 `@yootun/dsh-client-ui-brand`：渲染侧栏品牌和首页头像，在 `conversation.hero.headline` 保留本地化标语，不随官方账号登录状态切换为问候语 | 批次 3 |
 | `packages/dsh-client-ui-access/` | 激活前端包 `@yootun/dsh-client-ui-access`：key 激活页 + 门禁 | 批次 4 |
 | `packages/dsh-workbench-host-kit/` | Host 侧共享库 `@yootun/dsh-workbench-host-kit`：同源路由信任判定与 action 分发、任务登记表、profile 锁、状态文件原子写与按 root 写队列、系统 Chrome 探测与浏览器生命周期；三工作台与 managed-mcp / media-upload 消费 | 2026-11-27（workbench-host-kit 单） |
 | `packages/dsh-client-workbench-machines/` | 纯 client 数据流包 `@yootun/dsh-client-workbench-machines`：登录、单账号采集、批量采集、作品查询四个 machine 的状态与竞态守卫（无 React/DOM）；插件以 `flows.ts` 适配层接入各自 Host action 投影，页面经 `useSyncExternalStore` 订阅 | 2026-11-27（client-workbench-hooks 单） |
@@ -35,7 +35,7 @@
 - [docs/inline-changes.md](docs/inline-changes.md) — 第 2 层内联改动登记簿：官方目录允许触碰的全部位置，先登记后动工；
 - [docs/upstream-sync.md](docs/upstream-sync.md) — 上游同步 SOP、官方 gate 波及结论、历次同步记录；
 - [docs/plugin-ui-ux-standard.md](docs/plugin-ui-ux-standard.md) — 后续业务插件的统一 UI/UX 规范：官方底盘、yootun 复合组件、插件场景层与助手 Dock / 图表模式。
-- [docs/test-type-safety-standard.md](docs/test-type-safety-standard.md) — 测试类型安全规范：测试的唯一类型检查是分区门禁 `scripts/typecheck-tests.mjs`（官方 typecheck 不含 yootun 测试），测试底盘写法、压制写法的禁用限用与基线、出错处置流程；测试文件须被包 `test` 脚本执行。
+- [docs/test-type-safety-standard.md](docs/test-type-safety-standard.md) — 测试类型安全规范：覆盖全部测试的类型检查是分区门禁 `scripts/typecheck-tests.mjs`（官方 typecheck 不含 yootun 测试），测试底盘写法、压制写法的禁用限用与基线、出错处置流程；测试文件须被包 `test` 脚本执行。
 - [docs/1110/](docs/1110/00-overview.md) — 第一步迁移分册（历史记录，按日期冻结）。其中 08 册（MCP 桌面接入契约）与 09 册（工作台迁移计划）的现行条款以 cross-repo-sync.md 为准，冲突处已在分册内标注调整日期。
 - [docs/1124/](docs/1124/00-overview.md)、[docs/1125/](docs/1125/00-overview.md)、[docs/1126/](docs/1126/00-overview.md)、[docs/1127/](docs/1127/00-overview.md)、[docs/1128/](docs/1128/00-overview.md)、[docs/1130/](docs/1130/00-overview.md)、[docs/1201/](docs/1201/00-overview.md)、[docs/1203/](docs/1203/00-overview.md)、[docs/1204/](docs/1204/00-overview.md)、[docs/1205/](docs/1205/00-overview.md)、[docs/1206/](docs/1206/00-overview.md)、[docs/1207/](docs/1207/00-overview.md) — 按建单日期存放的实施单索引；每天建单各开一个 `docs/<MMDD>/` 目录（规则见 [cross-repo-sync.md](docs/cross-repo-sync.md) 第四节）。
 
