@@ -197,6 +197,7 @@ LC06 若批准：先枚举同一状态根的所有构造和写入口，说明共
 |---|---|---|---|
 | 文档（总单、分项、验收） | 2026-12-15 | `feat/yootun-reliability` | 分支内随阶段维护 |
 | [阶段 1 · F01](media-queue-deadline.md) | 2026-12-15 | `feat/yootun-reliability` | T 认领与对账本地通过，A 旧客户端模拟回归、D 静态路由通过；未部署或暂停消费 |
+| [阶段 7 · F10](quota-key-length.md) | 2026-12-15 | `feat/yootun-reliability` | A 原构键、T 真实注册和指定库验证通过，D 仅离线解析；[数据库测试偏差](yootun-reliability-acceptance.md#12-执行前登记)单列 |
 | tools 合入 `yootun` | 待定 | `feat/yootun-reliability` | 按编号和实际版本逐项填；未合入 |
 | docker-helm 部署测试环境 | 待定 | `master`（目标） | 记录实际入口、镜像版本、迁移、消费者和探测；未部署 |
 | yootun-agent 合入 `main` | 待定 | `feat/yootun-reliability` | 分项填候选及结果；未合入 |

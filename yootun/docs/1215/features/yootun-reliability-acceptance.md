@@ -43,6 +43,8 @@ F06 已撤销。不得造同一微信 ID 多行绑定要求更改余额归属。
 
 2026-12-15 数据库预检：已核对应用解析目标与 `.env` 一致。随机独占 schema 内两条独立连接验证 `current_schemas(false)` 和表归属，屏障同步后对同一旧版本条件写入，受影响行数分别为 1 和 0。已删除本次探针表和空 schema 并复核不存在。此项只验证隔离与并发条件，不替代业务测试。
 
+**2026-12-15 测试范围偏差：** 主线程及开发侧对媒体目录的回归包含未标记为集成测试的 6 项旧迁移；开发侧绑定文件全跑也包含 2 项旧迁移。它们连接同一实例的管理库，按进程号建删独立测试库并在临时库运行迁移，不符合本次指定库限制。开发侧附加的 MCP 目录回归也包含使用固定名 `tool_dofe_test` 和随机 SDK 库的建删夹具，固定名称夹具会先删除同名库；没有运行前清单，无法排除原有同名测试库受影响。不能据此声称全程仅访问指定库或无影响。事后只读查询数据库目录：固定名和 SDK 模式均为零，媒体、绑定迁移模式各匹配一项，归属待核实，未连接或删除这两项。建议实例管理员对照运行窗口、审计与备份核查。上述越界测试不作为指定库验收证据。
+
 证据只保留匿名关联号、版本、摘要是否相同、状态、稳定错误码、数量、时间差和脱敏截图。禁存真实图片、车牌、联系人、二维码、完整请求、签名链接、密钥、凭据头、原始会话、提示词、模型思考及私有路径。需要判断原参相等时在测试进程内逐字段比较，报告仅写差异字段名。所有旧版复现使用独立构建，不切走或重置用户工作区。
 
 ## 2. 开发侧执行方法
@@ -101,7 +103,7 @@ git diff --check
 
 ### 2.3 T：领域、真实注册与数据库
 
-按组选择以下已存在的文件，新补用例也必须列入执行清单。先审夹具及其外部依赖。以下命令只覆盖首轮隔离验证，显式排除真实外部、迁移与指定 PostgreSQL 场景；**这些排除不等于验收豁免**。若文件调整，先用 `--collect-only` 核实实际命中和副作用，记录替代用例。未获准连接真实服务时不要执行相关集成用例。
+按组选择下列文件，先审 `conftest.py`、间接依赖及自动夹具。禁止直接跑整个 MCP 目录；扩展媒体回归必须加 `--ignore=tests/media_generation/test_media_migration_0098.py`。`-m` 不足以隔离迁移。执行前用 `--collect-only` 核对命中、`--setup-plan` 核对夹具，若出现 `mig_engine`、`_pg_engine`、`isolated_tool_dofe_db` 或其他建删库入口则停止。以下局部验证不代替指定库竞争测试。
 
 ```sh
 .venv/bin/python -m pytest -q -m 'not external and not integration' \
@@ -112,7 +114,8 @@ git diff --check
 .venv/bin/python -m pytest -q -m 'not external and not integration' \
   tests/reporting/test_kernel_flow.py tests/reporting/test_versions_period_start.py \
   tests/reporting/test_periods_prompt_schema.py tests/xhs_operation/test_workflow.py \
-  tests/yootun/test_workbench_im_bot_binding.py tests/im/test_bindings_video_quota.py
+  tests/yootun/test_workbench_im_bot_binding.py tests/im/test_bindings_video_quota.py \
+  -k 'not test_migration'
 .venv/bin/python -m pytest -q -m 'not external and not integration' \
   tests/mcp/test_idempotency.py tests/mcp/test_tool_list_schema_contract.py \
   tests/yootun/test_catalog_face.py tests/yootun/test_workbench_douyin_account_members.py \
@@ -370,6 +373,7 @@ RD 按[开发总单](yootun-reliability.md) §3.5 验证所有实际投递机会
 |---|---|---|---|---|---|---|
 | MQ01–MQ08，图片与视频 | T `feat/yootun-reliability`，指定 PostgreSQL 独占 schema | 超期执行先到仍提交；初版回滚虚计 | 期限相等可领取，超期不提交，回滚不虚计 | 重放同一视频只扣一次；通道模拟 | [截止与竞争记录](media-queue-deadline.md#41-主线程验收记录2026-12-15) | 本地通过，主线程，2026-12-15 |
 | MQ09，停机恢复 | 未部署 | 未测 | 需核实全部消费者版本和旧积压 | 未暂停、未外发 | [恢复步骤](media-queue-deadline.md#33-发布与回退) | 待授权，未执行 |
+| QK01–QK04，四档微信 ID | A 未改模板、T 分支、D 离线解析 | 129 字符起拒绝 | 去空白后 1–256 可用，257 拒绝 | 同参重放只记一笔，两个请求竞争一次余额只受理一个 | [额度联验](quota-key-length.md#42-主线程联验2026-12-15) | 本地通过，主线程，2026-12-15；真机未验 |
 | 待填 | 待填 | 待填 | 待填 | 不适用项说明原因 | 待填 | 未执行 |
 
 另附命令及退出码、命中与跳过数量、实际消费者清单、SDK 全页结果、真实模型样本、微信专项性能表、发版与回退演练记录。失败项写明复现步骤、影响、修复位置、负例、复验版本、复验人和结果。代码变更后旧证据按影响范围失效，不复用旧版成功结论。

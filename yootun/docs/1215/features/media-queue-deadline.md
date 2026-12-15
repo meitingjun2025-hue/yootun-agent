@@ -68,7 +68,7 @@ T `docs/1116/yootun-mcp.md` §3.2、§4.8：无新增工具和请求字段。保
 | MQ06 故障复验 | 主线程在同库独占 schema 分别为图片和视频创建排队 601、602 秒的两项任务。仅让同批第一次提交抛错，首轮各报告 1 项超时、1 项错误，新会话回读一项 `queued`、一项 `failed`。第二轮只终结余下一项，第三轮各计数为零。终态均为 `MEDIA_QUEUE_TIMEOUT`、未认领、未发出且请求体已清空，三轮均无补投；已复核本次 schema 清理 |
 | MQ07、MQ08 | 两种媒体的认领提交前故障均未调用通道，标记已发后租约超时变为 `unknown`，重复执行未重发。视频受理、超时、查询和同键重放共占用一次额度，真实数据库重新打开会话核对 |
 | T 返修复验 | 用初验命令复跑扩充后的 PostgreSQL 分册，20 项通过。核对应用连接与 T 的 `.env` 指向同一库，结束后本组随机 schema 残留为零。执行和轮询终结均只在提交成功后统计命中 |
-| T 回归 | `.venv/bin/python -m pytest -q -m 'not external and not integration' tests/media_generation/ tests/yootun/test_media_generation_tools.py tests/yootun/test_media_generation_workbench.py`：598 通过，1 个未启用的 PostgreSQL 模块另跑，4 项被过滤，60 条历史迁移弃用警告。`.venv/bin/ruff check src/tools_dofe/services/media_generation/ tests/media_generation/`、两个生产文件及两个新增测试的格式检查通过 |
+| T 回归 | `.venv/bin/python -m pytest -q -m 'not external and not integration' --ignore=tests/media_generation/test_media_migration_0098.py tests/media_generation/ tests/yootun/test_media_generation_tools.py tests/yootun/test_media_generation_workbench.py`：592 通过，1 个未启用的 PostgreSQL 模块另跑，4 项被过滤。原 598 项包含 6 项[不符合隔离范围的迁移测试](yootun-reliability-acceptance.md#12-执行前登记)，以本次重跑为准。`.venv/bin/ruff check src/tools_dofe/services/media_generation/ tests/media_generation/`、两个生产文件及两个新增测试的格式检查通过 |
 | 范围外信号 | Claude Code 补跑 `tests/mcp` 非外部、非集成分组，588 通过、7 失败；其基线对照报告相同失败，涉及工具清单、详情字段、目录快照、SDK 探测及抖音隔离。主线程未独立复核该组，不能据此签署 MCP 全量通过。一次旧迁移测试收集异常后续未复现 |
 | A、D 兼容 | 从 `main` 单独提取旧版微信视频包，在包目录执行 `node --test tests/generation-turn.test.ts tests/workflow-integration.test.ts tests/tools.test.ts`，34 项通过，外部依赖为假实现。D 的 `bash jenkins/check-yootun-mcp-routing.sh` 通过，静态核对执行、对账、部署均为 `tools.media_generation`；未据此推断线上消费者健康 |
 | MQ09 | 未授权暂停消费者、部署或进行真实外发。线上积压恢复、旧实例退出和真机联调未验证，不可据此放量 |
