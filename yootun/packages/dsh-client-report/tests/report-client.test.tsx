@@ -209,17 +209,19 @@ describe('P2 详情各状态', () => {
     }
   })
 
-  it('连续 5 次轮询失败后停轮并显示错误（文案经 errorText）', async () => {
+  it('连续 5 次轮询失败后进入「查询暂停」并保留正文；重试重建完整观察', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     errorText.mockClear()
     try {
       let getCalls = 0
+      let failing = true
       const request = vi.fn(async (action: string) => {
         if (action === 'report.get') {
           getCalls += 1
           // 首次加载返回 running 进入轮询；之后的轮询 tick 连续失败。
           if (getCalls === 1) return detailPayload({ status: 'running' }, null)
-          throw new Error('workbench_unavailable')
+          if (failing) throw new Error('workbench_unavailable')
+          return detailPayload()
         }
         if (action === 'report.list') return { status: 'ready', data: { items: [listRow('r-1', 'running', 1)], nextCursor: null } }
         throw new Error(`unexpected action ${action}`)
@@ -227,46 +229,38 @@ describe('P2 详情各状态', () => {
       render(<ReportPage {...pageProps(request)} />)
       fireEvent.click(await screen.findByRole('button', { name: t('report.view') }))
       await vi.waitFor(() => expect(request.mock.calls.filter(([action]) => action === 'report.get').length).toBe(1))
-      // 前 4 次失败静默；第 5 次失败停轮并进入错误态（与迁移前同构：请求级失败
-      // 由 DataState 的错误态呈现「加载失败 + 重试」，错误详情段不随 error 态渲染）。
+      // 前 4 次失败静默；第 5 次失败停止自动查询，显示「查询暂停」（不是生成
+      // 失败，不经 errorText），正文保留最后成功结果。
       for (let round = 0; round < 5; round += 1) {
         await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
       }
-      await vi.waitFor(() => expect(screen.getByText('加载失败')).not.toBeNull())
+      await vi.waitFor(() => expect(screen.getByText(new RegExp(t('report.pollPaused'), 'u'))).not.toBeNull())
       expect(errorText).not.toHaveBeenCalled()
       const settled = request.mock.calls.filter(([action]) => action === 'report.get').length
       await act(async () => { await vi.advanceTimersByTimeAsync(15000) })
       expect(request.mock.calls.filter(([action]) => action === 'report.get').length).toBe(settled)
+      // 重试重建完整观察（首读 + 轮询），不发写请求；成功后横幅消失。
+      failing = false
+      fireEvent.click(screen.getByRole('button', { name: t('report.retry') }))
+      await vi.waitFor(() => expect(request.mock.calls.filter(([action]) => action === 'report.get').length).toBe(settled + 1))
+      expect(screen.queryByText(new RegExp(t('report.pollPaused'), 'u'))).toBeNull()
+      const writes = request.mock.calls.filter(([action]) => action === 'report.regenerate')
+      expect(writes).toHaveLength(0)
     } finally {
       vi.useRealTimers()
     }
   })
 
-  it('注入 requestFailedCode 时：轮询 5 连败后 errorText 收到该兜底码', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
+  it('首次详情读取失败（非轮询）时：DataState 错误态经 errorText 展示兜底码', async () => {
     errorText.mockClear()
-    try {
-      let getCalls = 0
-      const request = vi.fn(async (action: string) => {
-        if (action === 'report.get') {
-          getCalls += 1
-          // 首次加载返回 running 进入轮询；之后的轮询 tick 抛非 Error 值。
-          if (getCalls === 1) return detailPayload({ status: 'running' }, null)
-          throw 'boom'
-        }
-        if (action === 'report.list') return { status: 'ready', data: { items: [listRow('r-1', 'running', 1)], nextCursor: null } }
-        throw new Error(`unexpected action ${action}`)
-      })
-      render(<ReportPage {...pageProps(request, { requestFailedCode: 'douyin_operation_request_failed' })} />)
-      fireEvent.click(await screen.findByRole('button', { name: t('report.view') }))
-      await vi.waitFor(() => expect(request.mock.calls.filter(([action]) => action === 'report.get').length).toBe(1))
-      for (let round = 0; round < 5; round += 1) {
-        await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
-      }
-      await vi.waitFor(() => expect(errorText).toHaveBeenCalledWith('douyin_operation_request_failed'))
-    } finally {
-      vi.useRealTimers()
-    }
+    const request = vi.fn(async (action: string) => {
+      if (action === 'report.list') return { status: 'ready', data: { items: [listRow('r-1', 'running', 1)], nextCursor: null } }
+      if (action === 'report.get') throw 'boom'
+      throw new Error(`unexpected action ${action}`)
+    })
+    render(<ReportPage {...pageProps(request, { requestFailedCode: 'douyin_operation_request_failed' })} />)
+    fireEvent.click(await screen.findByRole('button', { name: t('report.view') }))
+    await vi.waitFor(() => expect(errorText).toHaveBeenCalledWith('douyin_operation_request_failed'))
   })
 })
 
@@ -466,16 +460,19 @@ describe('P5 成员列随快照有无渲染', () => {
 })
 
 describe('P6 重新生成确认与幂等键', () => {
-  it('需要确认；取消不发起请求；确认后幂等键符合模板', async () => {
+  it('需要确认；取消不发起请求；确认后幂等键符合模板；文案不承诺版本加一', async () => {
     const request = vi.fn()
     const view = await openDetail(request, detailPayload())
     fireEvent.click(screen.getByRole('button', { name: t('report.regenerate') }))
-    expect((await screen.findAllByText(t('report.regenerateBody', { version: 2 })))).not.toBeNull()
+    // 确认文案说明「创建新版本或打开正在生成的版本」，不含版本号（不由前端猜）。
+    const bodyText = t('report.regenerateBody')
+    expect(bodyText.includes('v{')).toBe(false)
+    expect((await screen.findAllByText(bodyText))).not.toBeNull()
     fireEvent.click(screen.getByRole('button', { name: t('report.cancel') }))
     expect(request.mock.calls.filter(([action]) => action === 'report.regenerate')).toHaveLength(0)
     // 再次打开，勾选确认后提交；幂等键 = 前缀:reportId:32hex。
     fireEvent.click(screen.getByRole('button', { name: t('report.regenerate') }))
-    const checkbox = await screen.findByRole('checkbox', { name: t('report.regenerateBody', { version: 2 }) }) as HTMLInputElement
+    const checkbox = await screen.findByRole('checkbox', { name: bodyText }) as HTMLInputElement
     fireEvent.click(checkbox)
     await vi.waitFor(() => expect((checkbox as HTMLInputElement).checked).toBe(true))
     fireEvent.click(screen.getByRole('button', { name: t('report.regenerateConfirm') }))
@@ -679,7 +676,10 @@ describe('P11 重新生成提交中', () => {
       if (action === 'report.list') return { status: 'ready', data: { items: [listRow('r-1', 'succeeded', 1)], nextCursor: null } }
       if (action === 'report.get') return detailPayload()
       if (action === 'report.regenerate') {
-        return new Promise<Record<string, unknown>>(resolve => { release = () => resolve({ status: 'ready' }) })
+        // 受理可信目标（r-1 自身）：放行后页面打开目标详情，提交态解除。
+        return new Promise<Record<string, unknown>>(resolve => {
+          release = () => resolve({ status: 'ready', data: { reportId: 'r-1', version: 2, status: 'succeeded', reused: false, pollIntervalSeconds: 5 } })
+        })
       }
       throw new Error(`unexpected action ${action}`)
     })

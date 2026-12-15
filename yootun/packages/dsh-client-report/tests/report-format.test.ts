@@ -76,6 +76,8 @@ describe('P15 报表词典（zh 键集事实源，en 全量同步）', () => {
     const enT = createReportTranslate('en')
     expect(zhT('report.daily')).toBe('日报')
     expect(enT('report.daily')).toBe('Daily')
-    expect(zhT('report.regenerateBody', { version: 3 })).toBe('将基于当前已回补数据追加新版本 v3，旧版本保留。是否继续？')
+    // 再生成确认文案不承诺版本加一（不含版本占位）。
+    expect(zhT('report.regenerateBody')).toBe('将为该周期创建新版本，或打开同周期正在生成的版本；旧版本保留，本次结果以服务端实际创建或复用的版本为准。是否继续？')
+    expect(zhT('report.insufficient.rows', { count: 3 })).toBe('3 行/条')
   })
 })

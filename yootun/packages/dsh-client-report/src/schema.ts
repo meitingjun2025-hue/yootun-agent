@@ -43,6 +43,7 @@ function arrayOf(value: unknown): unknown[] {
 /** 报表列表行。 */
 export interface ReportListItem {
   reportId: string
+  /** 报告类型；行缺类型键时为 `''`（不得当 `daily` 参与同类型判定，主列表展示仍按日报渲染）。 */
   reportType: string
   periodStart: string | null
   periodEnd: string | null
@@ -150,18 +151,135 @@ export interface ReportDetail {
   } | null
 }
 
-/** report.list → 行数组 + nextCursor。 */
-export function readReportList(payload: Record<string, unknown>): { items: ReportListItem[]; nextCursor: string | null } {
+/** 服务端详情状态五态（轮询判定与身份读取共用）。 */
+export const REPORT_STATUSES = ['pending', 'running', 'succeeded', 'failed', 'insufficient'] as const
+
+/** 服务端详情状态五态之一的字符串字面量类型。 */
+export type ReportStatus = (typeof REPORT_STATUSES)[number]
+
+/** 详情载荷的严格身份：只有可信时页面才允许写入、导出或按状态轮询。 */
+export interface ReportIdentity {
+  /** 非空 reportId；缺失或空串为 null（坏包不得当成真实进度）。 */
+  reportId: string | null
+  /** 五态之一（pending/running/succeeded/failed/insufficient）；未知值或缺失为 null。 */
+  status: ReportStatus | null
+}
+
+/**
+ * 类型守卫：字符串是否为服务端详情状态五态之一（轮询判定与身份读取共用）。
+ */
+export function isReportStatus(value: string): value is ReportStatus {
+  return REPORT_STATUSES.some(status => status === value)
+}
+
+/**
+ * 详情载荷的严格身份读取（与 {@linkcode readReportDetail} 的宽松投影并行使用）：
+ * `readReportDetail` 为渲染补缺省值（reportId 空串、status 补 pending），轮询与
+ * 写入判定不能用补出来的值——身份不符或状态缺失时这里返回 null 字段，调用方
+ * 把该次读取记为不可信结果（既不当成功也不当 pending 继续轮询）。
+ */
+export function readReportIdentity(payload: Record<string, unknown>): ReportIdentity {
   const data = recordOf(payload.data) ?? {}
+  const report = recordOf(data.report) ?? data
+  const reportId = textOf(report.reportId)
+  const status = textOf(report.status)
+  return {
+    reportId,
+    status: status !== null && isReportStatus(status) ? status : null,
+  }
+}
+
+/** report.regenerate 的受理投影（§2：res.data 的既有映射字段）。 */
+export interface RegenerateAck {
+  /** 受理目标 ID；缺失、空串或与响应身份不一致时为 null（拿不到 ID 不认定未创建）。 */
+  reportId: string | null
+  /** 服务端给出的版本号；缺失为 null（不由前端加一）。 */
+  version: number | null
+  /** 受理时状态；缺失为 null（reused 不表示成功）。 */
+  status: string | null
+  /** 是否复用同周期在途任务。 */
+  reused: boolean
+  /** 服务端轮询建议（秒转毫秒）；缺失、非正数或非有限数为 null。 */
+  pollIntervalMs: number | null
+}
+
+/**
+ * 运行时 setTimeout 可设置的最大延迟毫秒（2^31 - 1）。超过该值的 delay 会被
+ * Node 与浏览器压成 1ms：轮询间隔超过它时必须回退缺省策略，避免热循环。
+ */
+const MAX_SETTABLE_TIMEOUT_MS = 2147483647
+
+/** 列表载荷坏页：`items` 键存在但不是数组；strict 读取下缺 `items`、损坏行与非字符串游标同样算坏页。与请求失败、无结果分开提示。 */
+export class ReportListBadPageError extends Error {
+  constructor() {
+    super('report_list_bad_page')
+    this.name = 'ReportListBadPageError'
+  }
+}
+
+/** report.list 的读取选项。 */
+export interface ReportListReadOptions {
+  /**
+   * 严格页读取（候选/版本核对分页）：`items` 键缺失、行缺身份（非对象或无
+   * reportId）与游标键非字符串都算坏页——核对场景丢弃不可信信息不得伪装成
+   * 「无结果」或更短的清单。缺省宽松：主列表沿用既有容错（缺 `items` 视为无
+   * 结果、损坏行剔除）。
+   */
+  strict?: boolean
+}
+
+/**
+ * report.regenerate 受理解析：区分「有可信目标」（reportId 非空）与「没有可信
+ * 目标」（格式损坏、缺失——不得虚构 pending）。可选展示字段缺失不丢已知 ID；
+ * 明确业务拒绝在请求层以异常传播，不进本读取器。轮询间隔秒转毫秒后不足 1ms
+ * （零间隔自旋）、换算溢出非有限、或超过运行时 setTimeout 可表达的延迟上限
+ * （超上限会被压成 1ms，形成热循环）的，均视为服务端未给有效建议，返回 null
+ * 由页面沿用既有轮询策略。
+ */
+export function readRegenerateAck(payload: Record<string, unknown>): RegenerateAck {
+  const data = recordOf(payload.data) ?? {}
+  const seconds = numberOf(data.pollIntervalSeconds)
+  const ms = seconds === null ? null : Math.round(seconds * 1000)
+  return {
+    reportId: textOf(data.reportId),
+    version: numberOf(data.version),
+    status: textOf(data.status),
+    reused: booleanOf(data.reused),
+    pollIntervalMs: ms !== null && Number.isFinite(ms) && ms >= 1 && ms <= MAX_SETTABLE_TIMEOUT_MS ? ms : null,
+  }
+}
+
+/**
+ * report.list → 行数组 + nextCursor。缺省宽松投影（主列表容错）：`items` 键
+ * 存在但不是数组时抛坏页错误，键缺失视为无结果，损坏行剔除。`strict: true`
+ * 用于候选/版本核对分页：缺 `items`、损坏行与非字符串游标都是坏页，见
+ * {@linkcode ReportListReadOptions.strict}。
+ */
+export function readReportList(payload: Record<string, unknown>, options?: ReportListReadOptions): { items: ReportListItem[]; nextCursor: string | null } {
+  const strict = options?.strict === true
+  const data = recordOf(payload.data) ?? {}
+  // 坏页与无结果分开：键存在但类型不对（如字符串）是载荷损坏，抛给调用方按
+  // 读取失败处理；键缺失时主列表沿用既有宽松投影（缺失视为无结果），strict 下
+  // 同样是损坏——「没有可信清单」不得伪装成空列表。
+  if (data.items === undefined ? strict : !Array.isArray(data.items)) throw new ReportListBadPageError()
+  // strict 下游标键存在但不是字符串（如数字/对象）同样是坏页：落给宽松投影会
+  // 被当成「无下一页」。
+  if (strict && data.nextCursor !== undefined && data.nextCursor !== null && typeof data.nextCursor !== 'string') throw new ReportListBadPageError()
   const items = arrayOf(data.items).map(entry => {
     const record = recordOf(entry)
-    if (record === undefined) return null
-    const reportId = textOf(record.reportId)
-    if (reportId === null) return null
+    const reportId = record === undefined ? null : textOf(record.reportId)
+    if (record === undefined || reportId === null) {
+      // strict 下行损坏（非对象或缺身份）整页算坏页：静默剔除会把清单伪装成
+      // 更短的可信清单。
+      if (strict) throw new ReportListBadPageError()
+      return null
+    }
     const coverage = recordOf(record.coverageSummary)
     return {
       reportId,
-      reportType: textOf(record.reportType) ?? 'daily',
+      // 缺类型键投影为空串：同类型判定（候选/版本清单复核）不能把补出来的
+      // 缺省值当服务端事实；主列表展示按非 weekly 渲染日报，行为不变。
+      reportType: textOf(record.reportType) ?? '',
       periodStart: textOf(record.periodStart),
       periodEnd: textOf(record.periodEnd),
       status: textOf(record.status) ?? 'pending',

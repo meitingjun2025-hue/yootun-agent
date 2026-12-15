@@ -1049,9 +1049,10 @@ describe('AI 报表页（parity 矩阵 §5）', () => {
     // 缺采账号 —* 口径 + QualityBar 缺采清单。
     expect(screen.getByText(/—\*/u)).not.toBeNull()
     expect(screen.getByText(new RegExp(reportEn['report.quality.missing'].replace('{list}', '.*'), 'u'))).not.toBeNull()
-    // 重新生成二次确认文案（v{next}）。
+    // 重新生成二次确认文案（不承诺版本加一：新建或复用由服务端受理决定）。
     fireEvent.click(screen.getByRole('button', { name: reportEn['report.regenerate'] }))
-    expect((await screen.findAllByText(reportT('report.regenerateBody', { version: 3 }))).length).toBeGreaterThan(0)
+    expect((await screen.findAllByText(reportT('report.regenerateBody'))).length).toBeGreaterThan(0)
+    expect(reportT('report.regenerateBody')).not.toContain('v{')
     expect(screen.getByRole('button', { name: reportEn['report.regenerateConfirm'] }).className).toMatch(/primary/u)
   })
 

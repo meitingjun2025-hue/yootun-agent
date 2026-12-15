@@ -10,8 +10,9 @@
 
 export { ReportPage, type ReportPageProps, type ReportWorkLayout, type ReportAccountColumn } from './report-page.tsx'
 export {
-  readReportList, readReportDetail,
+  readReportList, readReportDetail, readReportIdentity, readRegenerateAck, isReportStatus, REPORT_STATUSES,
   type ReportListItem, type ReportMetric, type ReportWork, type ReportAccountRow, type ReportDetail,
+  type ReportIdentity, type ReportStatus, type RegenerateAck,
 } from './schema.ts'
 export {
   NS, zh, en, REPORT_REASONS_ZH, REPORT_REASONS_EN, REPORT_ERROR_CODES,

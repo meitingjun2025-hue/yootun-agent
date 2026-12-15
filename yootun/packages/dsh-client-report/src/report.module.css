@@ -147,6 +147,15 @@
   outline-offset: 1px;
 }
 
+/* 待核对候选表容器：reportInsufficient 是 align-items: center 的纵向 flex，
+   子项宽度会收缩为内容宽度，宽表把容器撑到超出可视区两侧且自身不产生滚动条
+   （溢出被父层裁切，周期与操作列不可达）。约束宽度回到容器宽，溢出转为容器
+   内部横向滚动；主列表的 tableWrap 处于块级流中不受此影响，无需本约束。 */
+.verifyTableWrap {
+  width: 100%;
+  min-width: 0;
+}
+
 .cellNum {
   text-align: end;
   font-variant-numeric: tabular-nums;
