@@ -1418,10 +1418,10 @@ test('task.status / task.result / task.cancel：投影与版本数契约', async
   const root = await tempRoot()
   const workbench = createFakeWorkbench({ outcomes: [
     { structuredContent: { taskId: 'xhst-1', status: 'running', currentStep: 'copywriting', steps: [{ step: 'ingest', status: 'succeeded' }, { step: '', status: 'x' }, { step: 'asr', status: 'failed', errorCode: 'asr_failed', errorMessage: 'm'.repeat(600) }] } },
-    { structuredContent: { status: 'succeeded', versions: [
+    { structuredContent: { taskId: 'xhst-1', status: 'succeeded', versions: [
       { version: 'A', title: 't', body: 'b', tags: ['x'], coverCopy: 'c', leadGuide: 'l', issues: ['similarity_high'], pages: [{ pageIndex: 0, copy: 'p' }] },
     ] } },
-    { structuredContent: { status: 'cancel_requested' } },
+    { structuredContent: { taskId: 'xhst-1', status: 'cancel_requested' } },
   ] })
   const { deps } = await testDeps(root, { workbench: workbench.face })
   const handlers = buildRouteHandlers(deps)
@@ -1447,7 +1447,7 @@ test('task.status / task.result / task.cancel：投影与版本数契约', async
   assert.equal(noId.reason, 'task_id_required')
   const noKey = await handlers['task.cancel']!({ taskId: 'xhst-1' }) as Record<string, unknown>
   assert.equal(noKey.reason, 'idempotency_key_required')
-  const bad = createFakeWorkbench({ outcomes: [{ structuredContent: { status: 'succeeded', versions: [] } }] })
+  const bad = createFakeWorkbench({ outcomes: [{ structuredContent: { taskId: 'xhst-1', status: 'succeeded', versions: [] } }] })
   const deps2 = createXhsHostDeps({
     root, workbench: bad.face,
     browserStatusFn: async () => ({ chromeAvailable: true, driverAvailable: true, platform: 'linux' }),
@@ -1457,6 +1457,38 @@ test('task.status / task.result / task.cancel：投影与版本数契约', async
   const unavailable = await handlers2['task.result']!({ taskId: 'xhst-1' }) as Record<string, unknown>
   assert.equal(unavailable.reason, 'versions_unavailable')
   assert.equal(unavailable.taskId, 'xhst-1')
+  await rm(root, { recursive: true, force: true })
+})
+
+test('task.status / task.result / task.cancel：响应目标缺失或不一致拒绝，取消状态缺失不补造', async () => {
+  const root = await tempRoot()
+  // 真实 T 投影（get_task_projection / get_task_result / request_task_cancel 均含
+  // taskId）；缺失或不一致的目标不假成功，取消状态缺失回空由前端回查原任务。
+  const workbench = createFakeWorkbench({ outcomes: [
+    { structuredContent: { status: 'succeeded' } },
+    { structuredContent: { taskId: 'xhst-other', status: 'succeeded' } },
+    { structuredContent: { taskId: 'xhst-other', status: 'cancelled' } },
+    { structuredContent: { taskId: 'xhst-1', status: 'cancel_requested' } },
+    { structuredContent: { taskId: 'xhst-1' } },
+  ] })
+  const { deps } = await testDeps(root, { workbench: workbench.face })
+  const handlers = buildRouteHandlers(deps)
+  const statusNoId = await handlers['task.status']!({ taskId: 'xhst-1' }) as Record<string, unknown>
+  assert.equal(statusNoId.status, 'error')
+  assert.equal(statusNoId.reason, 'task_target_mismatch')
+  const resultForeign = await handlers['task.result']!({ taskId: 'xhst-1' }) as Record<string, unknown>
+  assert.equal(resultForeign.status, 'error')
+  assert.equal(resultForeign.reason, 'task_target_mismatch')
+  const cancelForeign = await handlers['task.cancel']!({ taskId: 'xhst-1', idempotencyKey: 'k-1' }) as Record<string, unknown>
+  assert.equal(cancelForeign.status, 'error')
+  assert.equal(cancelForeign.reason, 'task_target_mismatch')
+  const cancelOk = await handlers['task.cancel']!({ taskId: 'xhst-1', idempotencyKey: 'k-2' }) as Record<string, unknown>
+  assert.equal(cancelOk.status, 'ready')
+  assert.equal(cancelOk.taskId, 'xhst-1')
+  assert.equal(cancelOk.taskStatus, 'cancel_requested')
+  const cancelNoStatus = await handlers['task.cancel']!({ taskId: 'xhst-1', idempotencyKey: 'k-3' }) as Record<string, unknown>
+  assert.equal(cancelNoStatus.status, 'ready')
+  assert.equal(cancelNoStatus.taskStatus, '', '投影状态缺失不补造 cancel_requested')
   await rm(root, { recursive: true, force: true })
 })
 

@@ -6,6 +6,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorkbenchPage } from '../../src/client/WorkbenchPage.tsx'
+import { createRewriteStores } from '../../src/client/rewrite-stores.ts'
 import { en, type XhsLocaleKey } from '../../src/client/locales.ts'
 
 const apiMock = vi.hoisted(() => ({
@@ -52,7 +53,10 @@ async function defaultHostAction(action: string): Promise<Record<string, unknown
   throw new Error(`unexpected action ${action}`)
 }
 
+let stores: ReturnType<typeof createRewriteStores>
+
 beforeEach(() => {
+  stores = createRewriteStores()
   apiMock.hostAction.mockReset()
   apiMock.startUploadSession.mockReset()
   apiMock.sendUploadBytes.mockReset()
@@ -63,7 +67,7 @@ beforeEach(() => {
 const t = (key: XhsLocaleKey): string => en[key] ?? key
 
 async function renderHotboard(): Promise<void> {
-  render(<WorkbenchPage t={t} locale={locale} />)
+  render(<WorkbenchPage t={t} locale={locale} stores={stores} />)
   fireEvent.click(screen.getByRole('tab', { name: en['tab.hotboard'] }))
   await waitFor(() => expect(screen.getByRole('tablist', { name: en['hb.title'] })).not.toBeNull())
 }

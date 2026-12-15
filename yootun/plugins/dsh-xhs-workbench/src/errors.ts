@@ -154,6 +154,8 @@ const LOCAL_ERROR_CODE_VALUES = [
   'image_urls_required',
   'video_url_required',
   'task_id_required',
+  // 任务读/写响应的目标校验拒绝码（投影 taskId 缺失或与请求目标不一致）。
+  'task_target_mismatch',
   'versions_unavailable',
   'create_failed_no_task',
   'invalid_target',

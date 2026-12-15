@@ -17,6 +17,7 @@ import { zh, en, NS, type XhsLocaleKey } from './locales.ts'
 import './kit-styles.ts'
 import { WorkbenchIcon } from './WorkbenchIcon.tsx'
 import { WorkbenchPage, type WorkbenchLocale, type WorkbenchPageProps } from './WorkbenchPage.tsx'
+import { createRewriteStores } from './rewrite-stores.ts'
 
 export { HOST_PATH, UPLOAD_PICK_PATH, UPLOAD_START_PATH, UPLOAD_STATUS_PATH, hostAction, startUploadSession, sendUploadBytes, pollUploadStatus, type HostResponse } from './api.ts'
 export { NS, zh, en, type XhsLocaleKey } from './locales.ts'
@@ -41,7 +42,8 @@ export {
   type XhsBatchView, type XhsBatchItemView,
 } from './schema.ts'
 export { PortraitCards, type PortraitDimensions } from './PortraitCards.tsx'
-export { RewritePage } from './RewritePage.tsx'
+export { RewritePage, type RewritePageProps } from './RewritePage.tsx'
+export { createRewriteStores, type RewriteStores } from './rewrite-stores.ts'
 export { HotboardPage } from './HotboardPage.tsx'
 export { createHotboardHub, type HotboardMachine, type HotboardSnapshot, type HotboardSub, type HotboardFilters, type HotboardOverview, type HotboardRun, type HotboardSettings, type HotboardNoteDetail, type HotboardWriteResult } from './hotboard-machine.ts'
 export { EditableResult, type EditedCopy } from './EditableResult.tsx'
@@ -89,8 +91,16 @@ export function apply(ctx: ClientContext): void {
 
   const locale = createWorkbenchLocaleSeat(ctx.locale)
 
+  // 仿写页实例级存储：一个插件实例一份（跨页面开关保留，不跨实例共享）；
+  // 插件最终卸载 dispose 同步拒绝新工作、停轮询并释放对象 URL，中止本实例在途
+  // 本地传输后等待已接工作结算（卸载回调返回收尾 promise，框架卸载时等待）；
+  // 不取消已受理远端任务；新实例不接管旧内存键。
+  const rewrite = createRewriteStores()
+  ctx.effect(() => () => rewrite.dispose(), 'yootun-xhs-workbench: rewrite stores')
+
   const injected = (): WorkbenchPageProps => ({
     locale,
+    stores: rewrite,
     t: (key, values) => {
       const text = t(key)
       if (values === undefined) return text

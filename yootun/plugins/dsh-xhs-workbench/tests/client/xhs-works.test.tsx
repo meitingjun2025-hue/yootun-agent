@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorksPanel } from '../../src/client/WorksPanel.tsx'
 import { WorkDetailModal } from '../../src/client/WorkDetailModal.tsx'
 import { WorkbenchPage } from '../../src/client/WorkbenchPage.tsx'
+import { createRewriteStores } from '../../src/client/rewrite-stores.ts'
 import { getAccountsMachine } from '../../src/client/AccountSidebar.tsx'
 import type { AccountsMachine } from '../../src/client/accounts-machine.ts'
 import { DEFAULT_WORK_SORT, type WorkSortState } from '../../src/client/format.ts'
@@ -32,7 +33,10 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+let stores: ReturnType<typeof createRewriteStores>
+
 beforeEach(() => {
+  stores = createRewriteStores()
   apiMock.hostAction.mockReset()
   apiMock.startUploadSession.mockReset()
   apiMock.sendUploadBytes.mockReset()
@@ -624,7 +628,7 @@ describe('WorkbenchPage 五 tab 导航与详情取数（xhs-work-list §2.7；12
 
   it('五个 tab 顺序冻结（账号作品 / 账号总览 / 爆款仿写 / 车衣爆款看板 / 报表），默认选中账号作品', () => {
     mockHost()
-    render(<WorkbenchPage t={t} locale={locale} />)
+    render(<WorkbenchPage t={t} locale={locale} stores={stores} />)
     const navTabs = screen.getAllByRole('tab').filter(tab => tab.closest('[role="tablist"]')?.getAttribute('aria-label') === en.panel)
     expect(navTabs.map(tab => tab.textContent)).toEqual([
       en['tab.works'], en['tab.overview'], en['tab.rewrite'], en['tab.hotboard'], en['tab.report'],
@@ -634,14 +638,14 @@ describe('WorkbenchPage 五 tab 导航与详情取数（xhs-work-list §2.7；12
 
   it('默认账号作品页：左栏账号管理可达，右侧作品表格渲染所选账号数据', async () => {
     mockHost()
-    render(<WorkbenchPage t={t} locale={locale} />)
+    render(<WorkbenchPage t={t} locale={locale} stores={stores} />)
     await waitFor(() => expect(screen.getByRole('button', { name: en['accounts.add'] })).not.toBeNull())
     await waitFor(() => expect(screen.getByText('标题一')).not.toBeNull())
   })
 
   it('打开详情只发 work.detail 与 work.viewTrend（days: 7），不再请求 work.get / work.trend', async () => {
     mockHost()
-    render(<WorkbenchPage t={t} locale={locale} />)
+    render(<WorkbenchPage t={t} locale={locale} stores={stores} />)
     await waitFor(() => expect(screen.getByText('标题一')).not.toBeNull())
     fireEvent.click(screen.getByText('标题一'))
     const calls = apiMock.hostAction.mock.calls.map(call => call[0])
@@ -668,7 +672,7 @@ describe('WorkbenchPage 五 tab 导航与详情取数（xhs-work-list §2.7；12
       if (action === 'work.viewTrend') return { status: 'ready', data: { points: [{ day: '2026-11-27', viewCount: 10 }] } }
       throw new Error(`unexpected action ${action}`)
     })
-    render(<WorkbenchPage t={t} locale={locale} />)
+    render(<WorkbenchPage t={t} locale={locale} stores={stores} />)
     await waitFor(() => expect(screen.getByText('标题一')).not.toBeNull())
     fireEvent.click(screen.getByText('标题一'))
     const dialog = await screen.findByRole('dialog')
@@ -703,7 +707,7 @@ describe('WorkbenchPage 五 tab 导航与详情取数（xhs-work-list §2.7；12
     })
     // kit LineTrendChart 的宽度测量在 jsdom 无 ResizeObserver，注入空实现。
     vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} })
-    render(<WorkbenchPage t={t} locale={locale} />)
+    render(<WorkbenchPage t={t} locale={locale} stores={stores} />)
     await waitFor(() => expect(screen.getByText('标题一')).not.toBeNull())
     fireEvent.click(screen.getByText('标题一'))
     const dialogA = await screen.findByRole('dialog')
@@ -726,7 +730,7 @@ describe('WorkbenchPage 五 tab 导航与详情取数（xhs-work-list §2.7；12
 
   it('报表 tab 已启用：点击切换选中，五 tab 均无置灰提示（总览/报表两占位已接入解禁）', () => {
     mockHost()
-    render(<WorkbenchPage t={t} locale={locale} />)
+    render(<WorkbenchPage t={t} locale={locale} stores={stores} />)
     const reportTab = screen.getByRole('tab', { name: en['tab.report'] })
     expect(reportTab.getAttribute('aria-selected')).toBe('false')
     fireEvent.click(reportTab)

@@ -16,6 +16,7 @@ import type { AccountRow } from '../../src/client/accounts-machine.ts'
 import { OverviewPage, DEFAULT_OVERVIEW_FILTERS, type OverviewFilters } from '../../src/client/OverviewPage.tsx'
 import { PortraitCards } from '../../src/client/PortraitCards.tsx'
 import { WorkbenchPage } from '../../src/client/WorkbenchPage.tsx'
+import { createRewriteStores } from '../../src/client/rewrite-stores.ts'
 import { readAccountsOverview, readFansProfile } from '../../src/client/schema.ts'
 import { en, zh, type XhsLocaleKey } from '../../src/client/locales.ts'
 
@@ -32,7 +33,10 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+let stores: ReturnType<typeof createRewriteStores>
+
 beforeEach(() => {
+  stores = createRewriteStores()
   apiMock.hostAction.mockReset()
   apiMock.startUploadSession.mockReset()
   apiMock.sendUploadBytes.mockReset()
@@ -1080,7 +1084,7 @@ describe('趋势槽位与粉丝回退', () => {
 describe('WorkbenchPage 五 tab（总览与报表均已接入，全部可用）', () => {
   it('账号总览 tab 可切换：点击渲染 OverviewPage；报表 tab 同样已启用（无置灰提示）', async () => {
     mockOverview(OVERVIEW_RESPONSE)
-    render(<WorkbenchPage t={t} locale={locale} />)
+    render(<WorkbenchPage t={t} locale={locale} stores={stores} />)
     const navTabs = screen.getAllByRole('tab').filter(tab => tab.closest('[role="tablist"]')?.getAttribute('aria-label') === en.panel)
     expect(navTabs.map(tab => tab.textContent)).toEqual([
       en['tab.works'], en['tab.overview'], en['tab.rewrite'], en['tab.hotboard'], en['tab.report'],

@@ -8,7 +8,7 @@
 | [媒体任务排队截止](features/media-queue-deadline.md) | F01 · 超期领取拦截、对账与消费恢复 | 本地通过，停机恢复待授权演练 |
 | [微信视频编排与回复时延](features/weixin-video-orchestration.md) · [专项验收单](features/weixin-video-orchestration-acceptance.md) | F02、F08、F15 · 保留识图与纠正，收图、确认、生成、回执、重启恢复和固定回复时延单阶段验收 | 开发中，待主线程验收 |
 | [三平台报表再生成与轮询](features/report-regeneration.md) | F03、F09 · 跟踪实际受理版本，避免慢响应误报和导出错版 | 本地通过，三平台真机待验 |
-| [小红书仿写提交恢复与取消](features/xhs-rewrite-recovery.md) | F04、F11 · 复用原请求、按真实终态展示取消结果 | 开发中，待主线程验收 |
+| [小红书仿写提交恢复与取消](features/xhs-rewrite-recovery.md) | F04、F11 · 复用原请求、按真实终态展示取消结果 | 本地验收通过，待真机 |
 | [IM 机器人登记与解绑顺序](features/im-binding-order.md) | F05 · 同目标顺序上报与结果核对 | 开发中，待主线程验收 |
 | [工作台连接换代与卸载](features/workbench-connection-lifecycle.md) | F07 · 隔离旧握手、刷新与在途调用 | 本地通过，真实双身份与断网恢复待验 |
 | [机器人额度调整键长度](features/quota-key-length.md) | 阶段 7 · F10 | 本地通过，真实网关和管理员真机待验 |

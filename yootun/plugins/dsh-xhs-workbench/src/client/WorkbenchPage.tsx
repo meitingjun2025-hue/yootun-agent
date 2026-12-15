@@ -22,6 +22,7 @@ import { HotboardPage } from './HotboardPage.tsx'
 import { OverviewPage } from './OverviewPage.tsx'
 import { RewritePage } from './RewritePage.tsx'
 import { reportErrorText, type Translate } from './format.ts'
+import type { RewriteStores } from './rewrite-stores.ts'
 import { useXhsWorkbenchPage } from './use-workbench-page.tsx'
 import { WorkDetailModal } from './WorkDetailModal.tsx'
 import { WorksPanel } from './WorksPanel.tsx'
@@ -38,7 +39,12 @@ export interface WorkbenchLocale {
   getSnapshot(): { active: string }
 }
 
-export interface WorkbenchPageProps { t: Translate; locale: WorkbenchLocale }
+export interface WorkbenchPageProps {
+  t: Translate
+  locale: WorkbenchLocale
+  /** 插件实例级仿写存储（注入 RewritePage；跨页面开关保留，不跨实例共享）。 */
+  stores: RewriteStores
+}
 
 /**
  * 账号明细表的指标列（xhs-report-client 实施单 2.4，对应 result_json.data
@@ -253,7 +259,7 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
                 accounts={accountsSnap.accounts}
               />
             )}
-            {ui.tab === 'rewrite' && <RewritePage t={t} />}
+            {ui.tab === 'rewrite' && <RewritePage t={t} stores={props.stores} />}
             {ui.tab === 'hotboard' && <HotboardPage t={t} />}
             {ui.tab === 'report' && (
               <ReportPage

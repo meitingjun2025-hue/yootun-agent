@@ -48,6 +48,15 @@ export interface HostActionOptions {
   actionTimeouts?: Readonly<Record<string, number>> | undefined
 }
 
+/** Options for one Host action invocation. */
+export interface HostActionCallOptions {
+  /**
+   * Optional local abort signal: 与预算信号合成后送达 fetch，中止本次调用的本地
+   * 等待（如插件卸载收口）；不取消远端已受理的动作。不传时行为与从前一致。
+   */
+  signal?: AbortSignal | undefined
+}
+
 /** Default per-action budget (ms) when neither {@link HostActionOptions} entry covers the action. */
 const DEFAULT_TIMEOUT_MS = 30_000
 
@@ -77,18 +86,21 @@ function reasonOf(payload: HostResponse): string {
 export function createHostAction(
   path: string,
   options: HostActionOptions = {},
-): (action: string, args?: Record<string, unknown>) => Promise<HostResponse> {
-  return async (action: string, args: Record<string, unknown> = {}): Promise<HostResponse> => {
+): (action: string, args?: Record<string, unknown>, callOptions?: HostActionCallOptions) => Promise<HostResponse> {
+  return async (action: string, args: Record<string, unknown> = {}, callOptions?: HostActionCallOptions): Promise<HostResponse> => {
     const budget = options.actionTimeouts?.[action] ?? options.timeoutMs ?? DEFAULT_TIMEOUT_MS
     let payload: unknown
     try {
+      // 预算信号照旧；调用方传了外部中止信号时二者合成（先中止者生效）。
+      const timeout = AbortSignal.timeout(budget)
+      const signal = callOptions?.signal !== undefined ? AbortSignal.any([timeout, callOptions.signal]) : timeout
       const response = await fetch(path, {
         method: 'POST',
         credentials: 'same-origin',
         redirect: 'error',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ action, ...args }),
-        signal: AbortSignal.timeout(budget),
+        signal,
       })
       payload = await response.json()
     } catch {

@@ -602,6 +602,18 @@ async function callWorkbench(deps: XhsHostDeps, name: string, args: Record<strin
   return payload !== null && typeof payload === 'object' && !Array.isArray(payload) ? payload as Record<string, unknown> : {}
 }
 
+/**
+ * 任务读/写响应的目标校验：投影 taskId 缺失或与请求目标不一致返回 null，
+ * 调用方据此拒绝（不让错误目标的状态或版本冒充当前任务终态）。
+ * @param payload - Workbench 工具的 structuredContent 投影。
+ * @param taskId - 请求目标任务 ID。
+ * @returns 校验通过的响应任务 ID，或 null。
+ */
+function receiptTarget(payload: Record<string, unknown>, taskId: string): string | null {
+  const responseId = firstString(payload.taskId, payload.task_ref, payload.taskRef)
+  return responseId === taskId ? taskId : null
+}
+
 /** 写响应只保留受控字段（不透传服务端内部诊断字段；旧 index.js projectHotboardWrite
  * 同口径）：results 行级失败披露只放行 candidateId/ok/errorCode 三键、截 50 条防大响应；
  * run 只投影 runId/status。 */
@@ -1586,6 +1598,8 @@ export function buildRouteHandlers(deps: XhsHostDeps): Record<string, ActionHand
       const taskId = stringValue(args, 'taskId')
       if (taskId === '') return { status: 'error', reason: 'task_id_required' }
       const payload = await callWorkbench(deps, 'workbench_xhs_task_get', { taskId })
+      // 响应目标校验：投影 taskId 缺失或不等于请求目标一律拒绝（不假成功）。
+      if (receiptTarget(payload, taskId) === null) return { status: 'error', reason: 'task_target_mismatch' }
       return {
         status: 'ready',
         taskId,
@@ -1602,6 +1616,7 @@ export function buildRouteHandlers(deps: XhsHostDeps): Record<string, ActionHand
       const taskId = stringValue(args, 'taskId')
       if (taskId === '') return { status: 'error', reason: 'task_id_required' }
       const payload = await callWorkbench(deps, 'workbench_xhs_result_get', { taskId })
+      if (receiptTarget(payload, taskId) === null) return { status: 'error', reason: 'task_target_mismatch' }
       const taskStatus = firstString(payload.status) ?? 'unknown'
       const versions = projectVersions(payload.versions)
       // 契约（单版可编辑）：succeeded 必须返回 1-3 套文案；越界按读取失败处理，
@@ -1618,8 +1633,9 @@ export function buildRouteHandlers(deps: XhsHostDeps): Record<string, ActionHand
       const idempotencyKey = stringValue(args, 'idempotencyKey')
       if (idempotencyKey === '') return { status: 'error', reason: 'idempotency_key_required' }
       const payload = await callWorkbench(deps, 'workbench_xhs_task_cancel', { taskId, confirm: true, idempotencyKey })
-      // 服务端取消是「请求取消」：透传投影状态给前端（旧口径）。
-      return { status: 'ready', taskId, taskStatus: firstString(payload.status) ?? 'cancel_requested' }
+      if (receiptTarget(payload, taskId) === null) return { status: 'error', reason: 'task_target_mismatch' }
+      // 服务端取消是「请求取消」：透传投影状态；缺失不补造（前端回查原任务）。
+      return { status: 'ready', taskId, taskStatus: firstString(payload.status) ?? '' }
     },
 
     // 车衣爆款看板 settings 读/写对（D-3：UI 只读展示，settingsUpdate action 保留

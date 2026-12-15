@@ -7,6 +7,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorkbenchPage } from '../../src/client/WorkbenchPage.tsx'
+import { createRewriteStores } from '../../src/client/rewrite-stores.ts'
 import { PublishPanel } from '../../src/client/PublishPanel.tsx'
 import { en, type XhsLocaleKey } from '../../src/client/locales.ts'
 import type { CollectState } from '../../src/client/accounts-machine.ts'
@@ -24,7 +25,10 @@ afterEach(cleanup)
 const ACCOUNT_A = { accountId: 'acc-a', nickname: '甲', avatar: null, sessionStatus: 'ok', sessionCheckedAt: null, lastCollectedAt: '2026-11-20T10:00:00.000Z' }
 const ACCOUNT_B = { accountId: 'acc-b', nickname: '乙', avatar: null, sessionStatus: 'unknown', sessionCheckedAt: null, lastCollectedAt: null }
 
+let stores: ReturnType<typeof createRewriteStores>
+
 beforeEach(() => {
+  stores = createRewriteStores()
   apiMock.hostAction.mockReset()
   apiMock.startUploadSession.mockReset()
   apiMock.sendUploadBytes.mockReset()
@@ -55,7 +59,7 @@ const t = (key: XhsLocaleKey, values?: Record<string, string | number>): string 
 
 /** 五 tab 重组后账号管理栏并入默认「账号作品」页左栏：直接渲染即可达。 */
 async function renderAccounts(): Promise<void> {
-  render(<WorkbenchPage t={t} locale={locale} />)
+  render(<WorkbenchPage t={t} locale={locale} stores={stores} />)
   await waitFor(() => expect(screen.getByRole('button', { name: en['accounts.add'] })).not.toBeNull())
 }
 

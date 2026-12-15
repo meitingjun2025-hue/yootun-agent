@@ -10,6 +10,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorkbenchPage } from '../../src/client/WorkbenchPage.tsx'
+import { createRewriteStores } from '../../src/client/rewrite-stores.ts'
 import { en, type XhsLocaleKey } from '../../src/client/locales.ts'
 import { batchReasonKey } from '../../src/client/format.ts'
 import { readBatchStatus } from '../../src/client/schema.ts'
@@ -87,7 +88,10 @@ function callsOf(action: string): number {
   return apiMock.hostAction.mock.calls.filter(([name]) => name === action).length
 }
 
+let stores: ReturnType<typeof createRewriteStores>
+
 beforeEach(() => {
+  stores = createRewriteStores()
   vi.useFakeTimers()
   apiMock.hostAction.mockReset()
   apiMock.startUploadSession.mockReset()
@@ -170,7 +174,7 @@ describe('批量采集面板与挂载恢复', () => {
       if (action === 'collectAll.status') return { status: 'ready', batch: RUNNING_BATCH }
       throw new Error(`unexpected action ${action}`)
     })
-    render(<WorkbenchPage t={t} locale={locale} />)
+    render(<WorkbenchPage t={t} locale={locale} stores={stores} />)
     await flush()
     await flush()
     // 恢复后面板出现：探测进度行 + 并发数 + 计数行 + 取消按钮。
@@ -199,7 +203,7 @@ describe('批量采集面板与挂载恢复', () => {
       if (action === 'collectAll.status') throw new Error('host_unreachable')
       throw new Error(`unexpected action ${action}`)
     })
-    render(<WorkbenchPage t={t} locale={locale} />)
+    render(<WorkbenchPage t={t} locale={locale} stores={stores} />)
     await flush()
     await flush()
     // 面板无运行中投影；入口解锁（可采账号 + 浏览器可用 → 采集全部可点）。
@@ -223,7 +227,7 @@ describe('批量采集面板与挂载恢复', () => {
       if (action === 'collectAll.status') return { status: 'ready', batch: batchStatuses.shift() ?? {} }
       throw new Error(`unexpected action ${action}`)
     })
-    render(<WorkbenchPage t={t} locale={locale} />)
+    render(<WorkbenchPage t={t} locale={locale} stores={stores} />)
     await flush()
     await flush()
     // 运行中面板出现，入口禁用。
@@ -254,7 +258,7 @@ describe('批量采集面板与挂载恢复', () => {
       if (action === 'collectAll.cancel') return { status: 'ready', batch: RUNNING_BATCH }
       throw new Error(`unexpected action ${action}`)
     })
-    render(<WorkbenchPage t={t} locale={locale} />)
+    render(<WorkbenchPage t={t} locale={locale} stores={stores} />)
     await flush()
     await flush()
     fireEvent.click(screen.getByRole('button', { name: t('batch.cancel') }))
@@ -273,7 +277,7 @@ describe('批量采集面板与挂载恢复', () => {
       if (action === 'collectAll.status') return { status: 'ready', batch: RISK_PAUSED_BATCH }
       throw new Error(`unexpected action ${action}`)
     })
-    render(<WorkbenchPage t={t} locale={locale} />)
+    render(<WorkbenchPage t={t} locale={locale} stores={stores} />)
     await flush()
     await flush()
     expect(screen.getByText(t('batch.paused', { remaining: 1 }))).not.toBeNull()
@@ -295,7 +299,7 @@ describe('批量采集面板与挂载恢复', () => {
       if (action === 'collectAll.status') return { status: 'ready', batch: UNFINISHED_BATCH }
       throw new Error(`unexpected action ${action}`)
     })
-    render(<WorkbenchPage t={t} locale={locale} />)
+    render(<WorkbenchPage t={t} locale={locale} stores={stores} />)
     await flush()
     await flush()
     expect(screen.getByText(t('batch.summary.partial', { completed: 0, partial: 1, failed: 1, skipped: 1 }))).not.toBeNull()
@@ -321,7 +325,7 @@ describe('批量采集面板与挂载恢复', () => {
       }
       throw new Error(`unexpected action ${action}`)
     })
-    render(<WorkbenchPage t={t} locale={locale} />)
+    render(<WorkbenchPage t={t} locale={locale} stores={stores} />)
     const accountsBefore = callsOf('accounts.list')
     const worksBefore = callsOf('works.list')
     await flush()
@@ -351,7 +355,7 @@ describe('批量采集面板与挂载恢复', () => {
       if (action === 'collectAll.status') return { status: 'ready', batch: RUNNING_BATCH }
       throw new Error(`unexpected action ${action}`)
     })
-    render(<WorkbenchPage t={t} locale={locale} />)
+    render(<WorkbenchPage t={t} locale={locale} stores={stores} />)
     await flush()
     await flush()
     fireEvent.click(screen.getByRole('button', { name: t('accounts.collectAll') }) as HTMLButtonElement)
@@ -363,7 +367,7 @@ describe('批量采集面板与挂载恢复', () => {
     cleanup()
     failNextStart = true
     apiMock.hostAction.mockClear()
-    render(<WorkbenchPage t={t} locale={locale} />)
+    render(<WorkbenchPage t={t} locale={locale} stores={stores} />)
     await flush()
     await flush()
     fireEvent.click(screen.getByRole('button', { name: t('accounts.collectAll') }) as HTMLButtonElement)

@@ -35,6 +35,15 @@ export interface UploadStatusSnapshot {
   error?: string | undefined
 }
 
+/** Options for one upload-route invocation. */
+export interface UploadTransportCallOptions {
+  /**
+   * Optional local abort signal: 送达本次请求，中止本地传输等待（如插件卸载
+   * 收口）；不取消宿主侧已受理的上传。不传时请求形态与从前一致。
+   */
+  signal?: AbortSignal | undefined
+}
+
 /** uploadStart 头（media-upload routes.ts 契约）。 */
 const UPLOAD_ID_HEADER = 'x-yootun-upload-id'
 const FILENAME_HEADER = 'x-yootun-filename'
@@ -48,14 +57,17 @@ const SIZE_HEADER = 'x-yootun-size'
  * @returns the transport functions.
  */
 export function createUploadTransport(paths: UploadTransportPaths): {
-  startSession(kind: 'image' | 'video'): Promise<UploadSessionInfo | null>
-  sendBytes(input: { uploadId: string; file: unknown }): Promise<{ ok: boolean; error?: string }>
-  pollStatus(uploadId: string): Promise<UploadStatusSnapshot | null>
+  startSession(kind: 'image' | 'video', options?: UploadTransportCallOptions): Promise<UploadSessionInfo | null>
+  sendBytes(input: { uploadId: string; file: unknown }, options?: UploadTransportCallOptions): Promise<{ ok: boolean; error?: string }>
+  pollStatus(uploadId: string, options?: UploadTransportCallOptions): Promise<UploadStatusSnapshot | null>
 } {
-  /** uploadFetch：非 2xx/解析失败返回 null（machine 归一为稳定失败）。 */
-  async function uploadFetch(path: string, init: RequestInit): Promise<Record<string, unknown> | null> {
+  /**
+   * uploadFetch：非 2xx/解析失败返回 null（machine 归一为稳定失败）。
+   * @param signal - 可选中止信号；未传时不进请求 init（形态与从前一致）。
+   */
+  async function uploadFetch(path: string, init: RequestInit, signal?: AbortSignal | undefined): Promise<Record<string, unknown> | null> {
     try {
-      const response = await fetch(path, { credentials: 'same-origin', redirect: 'error', ...init })
+      const response = await fetch(path, { credentials: 'same-origin', redirect: 'error', ...init, ...(signal !== undefined ? { signal } : {}) })
       if (!response.ok) return null
       const payload: unknown = await response.json()
       return payload !== null && typeof payload === 'object' ? payload as Record<string, unknown> : null
@@ -66,12 +78,12 @@ export function createUploadTransport(paths: UploadTransportPaths): {
 
   return {
     /** pick-file：创建上传会话（uploadId/accept/maxBytes）。 */
-    async startSession(kind: 'image' | 'video'): Promise<UploadSessionInfo | null> {
+    async startSession(kind: 'image' | 'video', options?: UploadTransportCallOptions): Promise<UploadSessionInfo | null> {
       const payload = await uploadFetch(paths.pick, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ kind }),
-      })
+      }, options?.signal)
       if (payload === null || typeof payload.uploadId !== 'string' || payload.uploadId === '') return null
       const maxBytes = Number(payload.maxBytes)
       return {
@@ -85,9 +97,10 @@ export function createUploadTransport(paths: UploadTransportPaths): {
      * uploadStart：把浏览器 File 的字节流推给宿主暂存（头携带元信息，本地
      * 路径不存在）。拒绝响应体里的稳定错误码随结果返回，供卡片映射失败原因。
      */
-    async sendBytes(input: { uploadId: string; file: unknown }): Promise<{ ok: boolean; error?: string }> {
+    async sendBytes(input: { uploadId: string; file: unknown }, options?: UploadTransportCallOptions): Promise<{ ok: boolean; error?: string }> {
       if (!(typeof File === 'function' && input.file instanceof File)) return { ok: false }
       try {
+        const signal = options?.signal
         const response = await fetch(paths.start, {
           method: 'POST',
           credentials: 'same-origin',
@@ -99,6 +112,7 @@ export function createUploadTransport(paths: UploadTransportPaths): {
             [SIZE_HEADER]: String(input.file.size),
           },
           body: input.file,
+          ...(signal !== undefined ? { signal } : {}),
         })
         if (response.ok) return { ok: true }
         const payload: unknown = await response.json().catch(() => undefined)
@@ -112,12 +126,12 @@ export function createUploadTransport(paths: UploadTransportPaths): {
     },
 
     /** uploadStatus：进度轮询（waiting/uploading/done/failed/not_found + 受控字段）。 */
-    async pollStatus(uploadId: string): Promise<UploadStatusSnapshot | null> {
+    async pollStatus(uploadId: string, options?: UploadTransportCallOptions): Promise<UploadStatusSnapshot | null> {
       const payload = await uploadFetch(paths.status, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ uploadId }),
-      })
+      }, options?.signal)
       if (payload === null) return null
       const status = payload.status
       if (status !== 'waiting' && status !== 'uploading' && status !== 'done' && status !== 'failed' && status !== 'not_found') return null

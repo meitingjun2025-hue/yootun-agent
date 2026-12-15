@@ -10,6 +10,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorkbenchPage } from '../../src/client/WorkbenchPage.tsx'
+import { createRewriteStores } from '../../src/client/rewrite-stores.ts'
 import { en, type XhsLocaleKey } from '../../src/client/locales.ts'
 
 const apiMock = vi.hoisted(() => ({
@@ -84,7 +85,10 @@ async function advancePollCycle(): Promise<void> {
   await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
 }
 
+let stores: ReturnType<typeof createRewriteStores>
+
 beforeEach(() => {
+  stores = createRewriteStores()
   vi.useFakeTimers()
   apiMock.hostAction.mockReset()
   apiMock.startUploadSession.mockReset()
@@ -100,7 +104,7 @@ afterEach(() => {
 describe('采集终态收敛（lastCollect 投影 → 作品工具栏终态提示行与右栏失效）', () => {
   it('running → 轮询收敛 completed（带 result）：终态提示行显示入库作品数，works.list 失效重载', async () => {
     mockCollectFlow('col-done', { collectStatus: 'completed', error: null, result: COMPLETED_RESULT })
-    render(<WorkbenchPage t={t} locale={locale} />)
+    render(<WorkbenchPage t={t} locale={locale} stores={stores} />)
     await flush()
     await flush()
     const beforeCollect = worksListCalls()
@@ -142,7 +146,7 @@ describe('采集终态收敛（lastCollect 投影 → 作品工具栏终态提�
       if (action === 'collect.status') return { status: 'ready', collect: null }
       throw new Error(`unexpected action ${action}`)
     })
-    render(<WorkbenchPage t={t} locale={locale} />)
+    render(<WorkbenchPage t={t} locale={locale} stores={stores} />)
     await flush()
     await flush()
     fireEvent.click(screen.getByRole('button', { name: en['works.collect'] }))
@@ -168,7 +172,7 @@ describe('采集终态收敛（lastCollect 投影 → 作品工具栏终态提�
       if (action === 'collect.status') return { status: 'ready', collect: null }
       throw new Error(`unexpected action ${action}`)
     })
-    render(<WorkbenchPage t={t} locale={locale} />)
+    render(<WorkbenchPage t={t} locale={locale} stores={stores} />)
     await flush()
     await flush()
     fireEvent.click(screen.getByRole('button', { name: en['works.collect'] }))
@@ -185,7 +189,7 @@ describe('采集终态收敛（lastCollect 投影 → 作品工具栏终态提�
 
   it('running → 轮询收敛 failed：失败终态提示行显示，works.list 不失效重载', async () => {
     mockCollectFlow('col-fail', { collectStatus: 'failed', error: 'COLLECT_FAILED', result: null })
-    render(<WorkbenchPage t={t} locale={locale} />)
+    render(<WorkbenchPage t={t} locale={locale} stores={stores} />)
     await flush()
     await flush()
     // 前一用例遗留的 lastCollect 在本用例挂载时消耗一次失效；挂载稳定后取基线。
@@ -205,7 +209,7 @@ describe('采集终态收敛（lastCollect 投影 → 作品工具栏终态提�
 
   it('running → 轮询收敛 partial（带 result）：通知条为部分完成而非失败文案，终态提示行同口径，works.list 失效重载', async () => {
     mockCollectFlow('col-partial', { collectStatus: 'partial', error: null, result: COMPLETED_RESULT })
-    render(<WorkbenchPage t={t} locale={locale} />)
+    render(<WorkbenchPage t={t} locale={locale} stores={stores} />)
     await flush()
     await flush()
     // 前一用例遗留的 failed lastCollect 在本用例挂载时不触发失效；挂载稳定后取基线。
@@ -236,7 +240,7 @@ describe('采集终态收敛（lastCollect 投影 → 作品工具栏终态提�
       detailTotal: 5,
       detailStopReason: 'CAPTCHA_DETECTED',
     })
-    render(<WorkbenchPage t={t} locale={locale} />)
+    render(<WorkbenchPage t={t} locale={locale} stores={stores} />)
     await flush()
     await flush()
     fireEvent.click(screen.getByRole('button', { name: en['works.collect'] }))

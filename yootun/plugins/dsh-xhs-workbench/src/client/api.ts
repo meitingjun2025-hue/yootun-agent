@@ -9,7 +9,7 @@
 // 从 kit 叶子模块源码路径导入（非桶）：本文件同时被 xhs Host 侧图（accounts-machine）
 // 引用，桶导出会把组件与其样式表拖进宿主 bundle。
 import { createHostAction, type HostResponse } from '@yootun/dsh-client-ui-kit/src/host-action.ts'
-import { createUploadTransport } from '@yootun/dsh-client-ui-kit/src/upload-transport.ts'
+import { createUploadTransport, type UploadTransportCallOptions } from '@yootun/dsh-client-ui-kit/src/upload-transport.ts'
 import type { UploadStatusSnapshot } from '../upload-machine.ts'
 
 export const HOST_PATH = '/api/desktop/yootun/xhs-workbench'
@@ -40,28 +40,31 @@ const transport = createUploadTransport({ pick: UPLOAD_PICK_PATH, start: UPLOAD_
 /**
  * pick-file：创建上传会话（uploadId/accept/maxBytes）。
  * @param kind - 素材组（image/video）。
+ * @param options - 可选调用选项（本地中止信号；不传行为不变）。
  * @returns the session info, or null on any failure (machine 归一).
  */
-export async function startUploadSession(kind: 'image' | 'video'): Promise<{ uploadId: string; accept: string[]; maxBytes: number } | null> {
-  return transport.startSession(kind)
+export async function startUploadSession(kind: 'image' | 'video', options?: UploadTransportCallOptions): Promise<{ uploadId: string; accept: string[]; maxBytes: number } | null> {
+  return transport.startSession(kind, options)
 }
 
 /**
  * uploadStart：把浏览器 File 的字节流推给宿主暂存（kit sendBytes 的布尔包装，
  * 调用方签名不变；稳定错误码由承接卡片路径经 `{ ok, error }` 超集获取）。
  * @param input - 会话 uploadId 与调用方持有的 File。
+ * @param options - 可选调用选项（本地中止信号；不传行为不变）。
  * @returns true when accepted.
  */
-export async function sendUploadBytes(input: { uploadId: string; file: unknown }): Promise<boolean> {
-  const result = await transport.sendBytes(input)
+export async function sendUploadBytes(input: { uploadId: string; file: unknown }, options?: UploadTransportCallOptions): Promise<boolean> {
+  const result = await transport.sendBytes(input, options)
   return result.ok
 }
 
 /**
  * uploadStatus：进度轮询（waiting/uploading/done/failed/not_found + 受控字段）。
  * @param uploadId - the session id.
+ * @param options - 可选调用选项（本地中止信号；不传行为不变）。
  * @returns the snapshot, or null on transport/HTTP failure (machine 计暂态失败).
  */
-export async function pollUploadStatus(uploadId: string): Promise<UploadStatusSnapshot | null> {
-  return transport.pollStatus(uploadId)
+export async function pollUploadStatus(uploadId: string, options?: UploadTransportCallOptions): Promise<UploadStatusSnapshot | null> {
+  return transport.pollStatus(uploadId, options)
 }

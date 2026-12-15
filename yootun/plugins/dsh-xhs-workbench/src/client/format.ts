@@ -75,6 +75,7 @@ const REASON_KEYS: Readonly<Record<StableErrorCode, XhsLocaleKey>> = {
   'image_urls_required': 'reason.image_urls_required',
   'video_url_required': 'reason.video_url_required',
   'task_id_required': 'reason.task_id_required',
+  'task_target_mismatch': 'reason.task_target_mismatch',
   'versions_unavailable': 'reason.versions_unavailable',
   'create_failed_no_task': 'reason.create_failed_no_task',
   'invalid_target': 'reason.invalid_target',
@@ -225,7 +226,9 @@ export function issueKeys(issues: unknown): XhsLocaleKey[] {
 }
 
 /**
- * machine 错误键 → 文案键（createFailed/pollFailed 等 UI 级错误，非 Host 稳定码）。
+ * machine 错误键 → 文案键（createFailed/pollFailed 等 UI 级错误，非 Host 稳定
+ * 码）：createInProgress/Unknown/Conflict 直取既有 reason.* 词条（幂等三态的
+ * 可行动文案与稳定码词典同源），createPending 是提交结果待核对的 machine 级文案。
  * @param error - machine 错误键。
  * @param t - 页面翻译函数。
  * @returns 展示文案；未知键返回空串。
@@ -235,6 +238,10 @@ export function machineErrorText(error: string, t: Translate): string {
     pollFailed: 'error.machine.pollFailed',
     resultFailed: 'error.machine.resultFailed',
     createFailed: 'error.machine.createFailed',
+    createPending: 'error.machine.createPending',
+    createInProgress: 'reason.IDEMPOTENCY_IN_PROGRESS',
+    createUnknown: 'reason.IDEMPOTENCY_OUTCOME_UNKNOWN',
+    createConflict: 'reason.IDEMPOTENCY_CONFLICT',
     failed: 'error.task.stateFailed',
     cancelled: 'error.task.stateCancelled',
     cancelFailed: 'error.machine.cancelFailed',

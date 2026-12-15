@@ -542,9 +542,15 @@ describe('createHostAction', () => {
   /** A fetch that never settles and rejects only when the request signal aborts. */
   const hangingFetch = (): ReturnType<typeof vi.fn> =>
     vi.fn((_path: string, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
-      init.signal?.addEventListener('abort', () => {
+      const abort = (): void => {
         reject(new DOMException('The operation was aborted.', init.signal?.reason instanceof DOMException ? 'TimeoutError' : 'AbortError'))
-      })
+      }
+      // 已中止的信号不会再派发 abort 事件：真 fetch 对已中止信号立即 reject。
+      if (init.signal?.aborted === true) {
+        abort()
+        return
+      }
+      init.signal?.addEventListener('abort', abort, { once: true })
     }))
 
   afterEach(() => {
@@ -653,6 +659,36 @@ describe('createHostAction', () => {
     const otherPending = await Promise.race([other.then(() => 'settled'), new Promise(resolve => setTimeout(() => resolve('pending'), 60))])
     expect(otherPending).toBe('pending')
     await expect(Promise.race([other, new Promise(resolve => setTimeout(() => resolve('race-timeout'), 120))])).resolves.toBe('race-timeout')
+  })
+
+  it('T7: 外部中止信号与预算合成——外部 abort 即刻送达 fetch 并收敛 host_unreachable', async () => {
+    const fetchMock = hangingFetch()
+    vi.stubGlobal('fetch', fetchMock)
+    const call = createHostAction('/api/test', { timeoutMs: 30_000 })
+    const controller = new AbortController()
+    const pending = call('x.get', {}, { signal: controller.signal })
+    const stillPending = await Promise.race([pending.then(() => 'settled'), new Promise(resolve => setTimeout(() => resolve('pending'), 30))])
+    expect(stillPending).toBe('pending')
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ code: 'host_unreachable' })
+    // 合成信号已送达 fetch：外部 abort 转发到请求信号（传输方据此中止本地等待）。
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit
+    expect(init.signal?.aborted).toBe(true)
+  })
+
+  it('T8: 传外部信号不改变预算语义——预算到期仍收敛 host_unreachable', async () => {
+    vi.stubGlobal('fetch', hangingFetch())
+    const call = createHostAction('/api/test', { timeoutMs: 5_000, actionTimeouts: { 'x.probe': 60 } })
+    // 外部信号 60s 后才中止，远超 60ms 预算：预算先到，仍由预算收敛。
+    await expect(call('x.probe', {}, { signal: AbortSignal.timeout(60_000) })).rejects.toMatchObject({ code: 'host_unreachable' })
+  })
+
+  it('T9: 调用时信号已中止 → 立即 host_unreachable', async () => {
+    vi.stubGlobal('fetch', hangingFetch())
+    const call = createHostAction('/api/test')
+    const controller = new AbortController()
+    controller.abort()
+    await expect(call('x.get', {}, { signal: controller.signal })).rejects.toMatchObject({ code: 'host_unreachable' })
   })
 })
 

@@ -83,6 +83,8 @@ export interface UploadMachinePorts {
   clearSchedule?: ((id: unknown) => void) | undefined
   onChange?: (() => void) | undefined
   idFactory?: (() => string) | undefined
+  /** 对象 URL 释放（缺省 URL.revokeObjectURL；remove 与 dispose 逐素材调用）。 */
+  revokeUrl?: ((url: string) => void) | undefined
 }
 
 export interface UploadMachine {
@@ -90,6 +92,8 @@ export interface UploadMachine {
   remove(id: string): void
   stopAll(): void
   resume(): void
+  /** 插件最终卸载：停轮询、释放全部对象 URL 并清空素材；已受理上传不取消。 */
+  dispose(): void
   get(id: string): UploadAsset | null
   list(kind: 'image' | 'video'): UploadAsset[]
   hasUploading(kind: 'image' | 'video'): boolean
@@ -111,6 +115,9 @@ export function createUploadManager(ports: UploadMachinePorts): UploadMachine {
   const maxPollErrors = ports.maxPollErrors ?? 10
   const schedule = ports.schedule ?? ((fn: () => void) => setTimeout(fn, intervalMs))
   const clearSchedule = ports.clearSchedule ?? ((id: unknown) => clearTimeout(id as NodeJS.Timeout))
+  const revokeUrl = ports.revokeUrl ?? ((url: string) => {
+    if (globalThis.URL !== undefined && typeof globalThis.URL.revokeObjectURL === 'function') globalThis.URL.revokeObjectURL(url)
+  })
 
   /** @type {Map<string, UploadAsset>} assetId -> 素材对象 */
   const assets = new Map<string, UploadAsset>()
@@ -118,6 +125,8 @@ export function createUploadManager(ports: UploadMachinePorts): UploadMachine {
   const timers = new Map<string, unknown>()
   // 面板关闭（stopAll）后置位：挡住 in-flight 轮询回调把轮询「复活」。
   let suspended = false
+  // 插件最终卸载后置位：拒绝新上传，素材与预览 URL 已释放。
+  let disposed = false
   let seq = 0
   const nextId = (): string => {
     if (typeof ports.idFactory === 'function') return ports.idFactory()
@@ -125,7 +134,10 @@ export function createUploadManager(ports: UploadMachinePorts): UploadMachine {
     return `asset-${seq}-${Math.random().toString(36).slice(2, 8)}`
   }
 
-  const emit = (): void => ports.onChange?.()
+  // 卸载后的迟到回调不再发通知（失效订阅者不复活 UI）。
+  const emit = (): void => {
+    if (!disposed) ports.onChange?.()
+  }
   const list = (kind: 'image' | 'video'): UploadAsset[] => [...assets.values()].filter(asset => asset.kind === kind)
   const hasUploading = (kind: 'image' | 'video'): boolean => list(kind).some(asset => asset.status === 'uploading')
 
@@ -196,6 +208,30 @@ export function createUploadManager(ports: UploadMachinePorts): UploadMachine {
   }
 
   async function start(input: UploadAssetInput): Promise<UploadAsset> {
+    // 插件已卸载：拒绝新工作（不建会话、不推字节），素材按失败返回不入册；
+    // 预览 URL 不入册即无人释放，就地回收。
+    if (disposed) {
+      revokeUrl(input.previewUrl)
+      return {
+        id: `disposed-${++seq}`,
+        kind: input.kind,
+        name: input.name ?? '',
+        size: input.size ?? 0,
+        mime: input.mime ?? '',
+        status: 'failed',
+        attempt: 0,
+        progress: 0,
+        bytesWritten: 0,
+        bytesTotal: input.size ?? 0,
+        url: null,
+        error: 'uploadFailed',
+        receivedDone: false,
+        pollErrors: 0,
+        uploadId: null,
+        localPreviewUrl: input.previewUrl,
+        file: input.file,
+      }
+    }
     const id = nextId()
     const asset: UploadAsset = {
       id,
@@ -269,6 +305,9 @@ export function createUploadManager(ports: UploadMachinePorts): UploadMachine {
       clearSchedule(timer)
       timers.delete(id)
     }
+    const asset = assets.get(id)
+    // 素材移除后预览不再渲染：释放本实例的对象 URL 引用。
+    if (asset !== undefined && asset.localPreviewUrl !== '') revokeUrl(asset.localPreviewUrl)
     if (assets.delete(id)) emit()
   }
 
@@ -277,6 +316,17 @@ export function createUploadManager(ports: UploadMachinePorts): UploadMachine {
     suspended = true
     for (const timer of timers.values()) clearSchedule(timer)
     timers.clear()
+  }
+
+  /** 插件最终卸载：停轮询、释放全部对象 URL 并清空素材；已受理上传不取消，卸载后不再发通知。 */
+  function dispose(): void {
+    if (disposed) return
+    disposed = true
+    stopAll()
+    for (const asset of assets.values()) {
+      if (asset.localPreviewUrl !== '') revokeUrl(asset.localPreviewUrl)
+    }
+    assets.clear()
   }
 
   /** 重开面板：为仍在 uploading 且已有 uploadId 的素材恢复轮询。 */
@@ -294,6 +344,7 @@ export function createUploadManager(ports: UploadMachinePorts): UploadMachine {
     remove,
     stopAll,
     resume,
+    dispose,
     get: id => assets.get(id) ?? null,
     list,
     hasUploading,

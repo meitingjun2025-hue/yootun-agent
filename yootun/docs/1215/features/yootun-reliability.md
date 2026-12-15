@@ -198,6 +198,7 @@ LC06 若批准：先枚举同一状态根的所有构造和写入口，说明共
 | 文档（总单、分项、验收） | 2026-12-15 | `feat/yootun-reliability` | 分支内随阶段维护 |
 | [阶段 1 · F01](media-queue-deadline.md) | 2026-12-15 | `feat/yootun-reliability` | T 认领与对账本地通过，A 旧客户端模拟回归、D 静态路由通过；未部署或暂停消费 |
 | [阶段 3 · F03、F09](report-regeneration.md) | 2026-12-15 | `feat/yootun-reliability` | A 共享页和三平台消费回归、T 同库受理及分页联验通过；真实网关、模型和桌面端未验 |
+| [阶段 4 · F04、F11、LC04](xhs-rewrite-recovery.md) | 2026-12-16 | `feat/yootun-reliability` | A 仿写、上传、卸载和 T 同库重放取消通过；未调用模型、未发布 |
 | [阶段 6 · F07、LC05](workbench-connection-lifecycle.md) | 2026-12-15 | `feat/yootun-reliability` | A 换代、预算、旧调用和卸载本地通过；F12 的表单联测另记，未连接真实网关 |
 | [阶段 7 · F10](quota-key-length.md) | 2026-12-15 | `feat/yootun-reliability` | A 原构键、T 真实注册和指定库验证通过，D 仅离线解析；[数据库测试偏差](yootun-reliability-acceptance.md#12-执行前登记)单列 |
 | tools 合入 `yootun` | 待定 | `feat/yootun-reliability` | 按编号和实际版本逐项填；未合入 |

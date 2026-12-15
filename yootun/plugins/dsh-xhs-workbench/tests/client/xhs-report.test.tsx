@@ -9,10 +9,16 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorkbenchPage } from '../../src/client/WorkbenchPage.tsx'
+import { createRewriteStores } from '../../src/client/rewrite-stores.ts'
 import { en as reportEn } from '@yootun/dsh-client-report'
 import { en, zh } from '../../src/client/locales.ts'
 
-const apiMock = vi.hoisted(() => ({ hostAction: vi.fn() }))
+const apiMock = vi.hoisted(() => ({
+  hostAction: vi.fn(),
+  startUploadSession: vi.fn(),
+  sendUploadBytes: vi.fn(),
+  pollUploadStatus: vi.fn(),
+}))
 
 vi.mock('../../src/client/api.ts', () => apiMock)
 
@@ -22,8 +28,14 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+let stores: ReturnType<typeof createRewriteStores>
+
 beforeEach(() => {
+  stores = createRewriteStores()
   apiMock.hostAction.mockReset()
+  apiMock.startUploadSession.mockReset()
+  apiMock.sendUploadBytes.mockReset()
+  apiMock.pollUploadStatus.mockReset()
   apiMock.hostAction.mockImplementation(async (action: string) => {
     if (action === 'browser.status') return { status: 'ready', chromeAvailable: true, driverAvailable: true, platform: 'linux' }
     throw new Error(`unexpected action ${action}`)
@@ -102,7 +114,7 @@ function mockReportChain(detail: Record<string, unknown> = detailPayload()): voi
 /** 渲染工作台、进入报表 tab 并打开详情。 */
 async function openReportDetail(detail?: Record<string, unknown>): Promise<void> {
   mockReportChain(detail)
-  render(<WorkbenchPage t={t} locale={locale} />)
+  render(<WorkbenchPage t={t} locale={locale} stores={stores} />)
   fireEvent.click(screen.getByRole('tab', { name: en['tab.report'] }))
   fireEvent.click(await screen.findByRole('button', { name: reportEn['report.view'] }))
   await screen.findByText(reportEn['report.header.base'])
@@ -118,7 +130,7 @@ function accountTable(): HTMLElement {
 describe('T9 报表 tab 与注入值', () => {
   it('报表 tab 解禁可切换：reducer 放行、ReportPage 以 reportType=daily 拉列表', async () => {
     mockReportChain()
-    render(<WorkbenchPage t={t} locale={locale} />)
+    render(<WorkbenchPage t={t} locale={locale} stores={stores} />)
     const reportTab = screen.getByRole('tab', { name: en['tab.report'] })
     // 解禁后不再是置灰占位（无 title 提示包装）。
     expect(reportTab.querySelector('span[title]')).toBeNull()
@@ -170,7 +182,7 @@ describe('T9 报表 tab 与注入值', () => {
       if (action === 'report.regenerate') throw new Error('REPORT_TIMEOUT')
       throw new Error(`unexpected action ${action}`)
     })
-    render(<WorkbenchPage t={t} locale={locale} />)
+    render(<WorkbenchPage t={t} locale={locale} stores={stores} />)
     fireEvent.click(screen.getByRole('tab', { name: en['tab.report'] }))
     fireEvent.click(await screen.findByRole('button', { name: reportEn['report.view'] }))
     await screen.findByText(reportEn['report.header.base'])
@@ -204,7 +216,7 @@ describe('T9 报表 tab 与注入值', () => {
       if (action === 'browser.status') return { status: 'ready', chromeAvailable: true, driverAvailable: true, platform: 'linux' }
       throw 'boom'
     })
-    render(<WorkbenchPage t={t} locale={locale} />)
+    render(<WorkbenchPage t={t} locale={locale} stores={stores} />)
     fireEvent.click(screen.getByRole('tab', { name: en['tab.report'] }))
     // requestFailedCode → reportErrorText 无域内文案 → reason.* 统一映射。
     expect(await screen.findByText(`${t('reason.xhs_operation_request_failed')}（xhs_operation_request_failed）`)).not.toBeNull()

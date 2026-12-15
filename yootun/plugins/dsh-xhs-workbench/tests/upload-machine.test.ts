@@ -39,12 +39,14 @@ function makeManager(overrides: {
   sendBytes?: (input: { uploadId: string; file: unknown }) => Promise<boolean>
   pollStatus?: (input: { uploadId: string }) => Promise<UploadStatusSnapshot | null>
   onChange?: () => void
+  revokeUrl?: (url: string) => void
 } = {}) {
   const timers = fakeTimers()
   let seq = 0
   const sessions: Array<'image' | 'video'> = []
   const sends: Array<{ uploadId: string; file: unknown }> = []
   const polls: Array<{ uploadId: string }> = []
+  const revoked: string[] = []
   const manager = createUploadManager({
     startSession: overrides.startSession ?? (async kind => {
       sessions.push(kind)
@@ -62,8 +64,9 @@ function makeManager(overrides: {
     schedule: timers.schedule,
     clearSchedule: timers.clear,
     onChange: overrides.onChange ?? (() => {}),
+    revokeUrl: overrides.revokeUrl ?? ((url: string) => { revoked.push(url) }),
   })
-  return { manager, timers, sessions, sends, polls }
+  return { manager, timers, sessions, sends, polls, revoked }
 }
 
 test('start registers an uploading asset with caller preview and uploadId', async () => {
@@ -349,4 +352,60 @@ test('video re-selection replaces the previous asset via remove', async () => {
   manager.remove(first.id)
   assert.equal(manager.list('video').length, 1)
   assert.equal(manager.list('video')[0]?.id, second.id, '覆盖后只剩新视频')
+})
+
+test('remove releases the asset object URL; stopAll does not', async () => {
+  const { manager, revoked } = makeManager()
+  const asset = await manager.start(START_INPUT)
+  manager.stopAll()
+  assert.deepEqual(revoked, [], '面板关闭只停观察，不释放预览（素材仍在）')
+  manager.remove(asset.id)
+  assert.deepEqual(revoked, ['blob:asset-preview-1'], '素材移除释放对象 URL')
+})
+
+test('dispose stops polling, releases every object URL and rejects new starts', async () => {
+  // LC04：插件最终卸载——停轮询、释放本实例对象 URL、拒绝新工作。
+  const { manager, timers, revoked, sessions, sends } = makeManager()
+  const asset = await manager.start(START_INPUT)
+  await manager.start({ ...START_INPUT, kind: 'image', name: 'a.jpg', size: 2048, mime: 'image/jpeg', previewUrl: 'blob:asset-preview-2' })
+  assert.ok(timers.pending)
+  manager.dispose()
+  manager.dispose() // 幂等
+  assert.equal(timers.pending, false, '卸载停止全部轮询')
+  assert.deepEqual(revoked.sort(), ['blob:asset-preview-1', 'blob:asset-preview-2'], '全部对象 URL 已释放')
+  assert.equal(manager.size, 0, '素材引用清空')
+  const rejected = await manager.start({ ...START_INPUT, name: 'late.mp4' })
+  assert.equal(rejected.status, 'failed', '卸载后新上传按失败返回')
+  assert.equal(sessions.length, 2, '卸载后不建新会话')
+  assert.equal(sends.length, 2, '卸载后不推字节')
+  assert.equal(manager.get(asset.id), null)
+})
+
+test('dispose emits no notification and late rejections release caller previews', async () => {
+  // 卸载收尾不再发通知；卸载后拒绝的素材不入册，其预览 URL 就地回收。
+  let notifications = 0
+  const { manager, revoked } = makeManager({ onChange: () => { notifications++ } })
+  await manager.start(START_INPUT)
+  const before = notifications
+  manager.dispose()
+  assert.equal(notifications, before, '卸载收尾不发通知')
+  await manager.start({ ...START_INPUT, name: 'late.jpg', previewUrl: 'blob:late-preview' })
+  assert.deepEqual(revoked.includes('blob:late-preview'), true, '拒绝素材的预览 URL 已释放')
+  assert.equal(manager.size, 0)
+})
+
+test('dispose during an in-flight start drops the asset and keeps the preview released', async () => {
+  // 建会话挂起中卸载：会话回执后素材不入册（引用与 URL 已随卸载释放）。
+  let resolveSession: ((value: { uploadId: string; accept: string[]; maxBytes: number }) => void) | undefined
+  const { manager, revoked, sends } = makeManager({
+    startSession: () => new Promise(resolve => { resolveSession = resolve }),
+  })
+  const startPromise = manager.start(START_INPUT)
+  manager.dispose()
+  resolveSession?.({ uploadId: 'up-late', accept: ['mp4'], maxBytes: 500_000_000 })
+  const rejected = await startPromise
+  assert.equal(rejected.status, 'uploading', '会话回执后原素材对象按原状态返回（不入册）')
+  assert.equal(manager.size, 0, '在途素材卸载后不入册')
+  assert.deepEqual(revoked, ['blob:asset-preview-1'], '预览 URL 已随卸载释放')
+  assert.equal(sends.length, 0, '卸载后不推字节')
 })
