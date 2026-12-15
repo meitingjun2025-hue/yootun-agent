@@ -16,5 +16,5 @@
 | [报表投递次数与宽限](features/report-dispatch.md) | 阶段 9 · F13 | 三平台同库竞争、迁移与工作台提示本地通过，真实消费待验 |
 | [抖音成员与成功收据一致性](features/member-receipt.md) | 阶段 10 · F14 | 同库并发、事务回滚及客户端核对本地通过，真机待验 |
 | [兼容发布与消费健康核验](features/deployment-readiness.md) | 阶段 11 · F16、F17 | 已登记，待验收 |
-| [企业包行为测试与桌面打包门禁](features/desktop-behavior-gate.md) | 阶段 12 · F18 | 已登记，待验收 |
+| [企业包行为测试与桌面打包门禁](features/desktop-behavior-gate.md) | 阶段 12 · F18 | 隔离候选和失败对照通过，远端矩阵未验 |
 | [目录说明、局部映射与共享队列](features/catalog-and-ownership.md) | 阶段 13 · F19、F20、LC06 | 目录和映射本地通过，跨产物共享队列阻断 |

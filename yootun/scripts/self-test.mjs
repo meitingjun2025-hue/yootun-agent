@@ -6,7 +6,9 @@
  */
 
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
@@ -16,6 +18,31 @@ import { parseTestScript, parseVitestConfig, testWiringViolations, unwiredTestFi
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const brandRoot = join(repositoryRoot, 'yootun', 'brand')
 const brandConfig = JSON.parse(readFileSync(join(brandRoot, 'brand.json'), 'utf8'))
+// 门禁常量必须先于下方 --behavior-gate 分支初始化：分支在模块体顶部执行，
+// 门禁函数虽是提升的 function 声明，其函数体引用的 const 若声明在分支之后
+// 会命中暂时性死区（端到端夹具抓过）。
+const behaviorGateLogPrefix = '[behavior-gate]'
+const behaviorPackageAreas = ['packages', 'plugins']
+const behaviorConcurrencyDefault = 3
+const behaviorOutcomes = ['passed', 'failed', 'canceled-killed', 'canceled-not-run']
+
+// ---------------------------------------------------------------------------
+// F18 行为测试门禁入口（2026-12-16，docs/1215/features/desktop-behavior-gate.md /
+// 总单 §3.9）：`node yootun/scripts/self-test.mjs --behavior-gate` 在打包矩阵前的
+// Linux 作业里受控并发真实执行全部有 test 脚本的 @yootun/* 包（含非 dsh- 命名），
+// 记录应跑、实跑、跳过原因与逐包退出码；失败、取消或漏包以非零退出阻断打包。
+// 分支放在测试注册之前：gate 模式调度完即退出，不注册下方 node:test 用例；
+// 自检与 node --test 入口不带该标志，行为与历史一致（意外触发会被本文件的
+// 测试执行本身暴露——gate 分支会提前退出进程）。
+
+if (process.argv.includes('--behavior-gate')) {
+  try {
+    process.exit(await runBehaviorGate())
+  } catch (error) {
+    console.error(`[behavior-gate] ::error::门禁自身失败：${error instanceof Error ? error.stack : String(error)}`)
+    process.exit(1)
+  }
+}
 
 /** Count PowerShell grouping parentheses outside strings and comments. */
 function countPowerShellParentheses(source) {
@@ -606,4 +633,443 @@ test('yootun 各包的测试文件都接入 test 脚本', () => {
     [],
     '有测试文件未被包的 test 脚本执行，把它加进 package.json 的 test 脚本（node --test 段）或 vitest 的 include',
   )
+})
+
+// ---------------------------------------------------------------------------
+// F18 行为测试门禁的实现与护栏（2026-12-16）：枚举、受控并发调度与判定均为
+// 可导出的纯函数，注入假 runner 即可离线表驱动自测；对 workflow 的静态断言
+// 保证打包矩阵硬依赖 behavior 作业且不削弱取消语义。行为规范见
+// yootun/docs/1215/features/desktop-behavior-gate.md（总单 §3.9）。门禁运行
+// 时常量在文件顶部 --behavior-gate 分支之前声明（暂时性死区说明见彼处）。
+
+/** 解析受控并发数；`YOOTUN_BEHAVIOR_CONCURRENCY` 供 CI 按获准资源调整，非法值直接失败。 */
+export function resolveBehaviorConcurrency(override = process.env.YOOTUN_BEHAVIOR_CONCURRENCY) {
+  if (override === undefined || override === '') return behaviorConcurrencyDefault
+  const parsed = Number(override)
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    throw new Error(`YOOTUN_BEHAVIOR_CONCURRENCY 必须是正整数，实际：${String(override)}`)
+  }
+  return parsed
+}
+
+/**
+ * 按 yootun/{packages,plugins} 的实际工作区枚举 @yootun/* 包，按有无 `test`
+ * 脚本分为应跑（targets）与跳过（untested）；包清单损坏时抛出而非静默跳过。
+ */
+export function enumerateBehaviorTargets(root) {
+  const targets = []
+  const untested = []
+  for (const area of behaviorPackageAreas) {
+    let entries
+    try {
+      entries = readdirSync(join(root, 'yootun', area), { withFileTypes: true })
+    } catch (error) {
+      // 只有面目录不存在（夹具或未来布局变化）才按空目录处理；权限等其他读
+      // 失败照实抛出，不得静默当成空目录放行。
+      if (error?.code !== 'ENOENT') throw error
+      continue
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue
+      const manifestPath = join(root, 'yootun', area, entry.name, 'package.json')
+      let raw
+      try {
+        raw = readFileSync(manifestPath, 'utf8')
+      } catch (error) {
+        // 目录下没有 package.json 不是包目录；其余读失败（如清单是目录、权限）
+        // 照实抛出，不得静默当成非包目录跳过。
+        if (error?.code !== 'ENOENT') throw new Error(`行为门禁无法读取包清单 ${manifestPath}：${error instanceof Error ? error.message : String(error)}`)
+        continue
+      }
+      let manifest
+      try {
+        manifest = JSON.parse(raw)
+      } catch (error) {
+        throw new Error(`行为门禁无法解析包清单 ${manifestPath}：${error instanceof Error ? error.message : String(error)}`)
+      }
+      if (typeof manifest.name !== 'string' || !manifest.name.startsWith('@yootun/')) continue
+      const record = { name: manifest.name, dir: join('yootun', area, entry.name) }
+      if (typeof manifest.scripts?.test === 'string' && manifest.scripts.test.length > 0) targets.push(record)
+      else untested.push(record)
+    }
+  }
+  const byName = (left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0)
+  targets.sort(byName)
+  untested.sort(byName)
+  return { targets, untested }
+}
+
+/**
+ * 默认在途执行器：经 `pnpm --filter <name> run --fail-if-no-match test` 真实
+ * 执行一个包并收集退出状态。`--fail-if-no-match` 置于脚本名之前：包不在当前
+ * 工作区时 pnpm 的 "No projects matched the filters" 从退出 0 变为退出 1，
+ * 漏匹配与测试失败一样落在 failed 记录里阻断打包，不会被记成 passed 放行。
+ * 永不适约 reject，失败与 spawn 失败（如 pnpm 缺失）都落在记录里。
+ */
+export function runPnpmBehaviorTarget(target, { root, registerCancel, unregisterCancel, abortedState }) {
+  return new Promise((resolve) => {
+    const child = spawn('pnpm', ['--filter', target.name, 'run', '--fail-if-no-match', 'test'], {
+      cwd: root,
+      env: { ...process.env, CI: 'true' },
+      stdio: 'inherit',
+    })
+    let settled = false
+    const finish = (record) => {
+      if (settled) return
+      settled = true
+      unregisterCancel()
+      resolve({ ...target, ...record })
+    }
+    registerCancel(() => child.kill('SIGTERM'))
+    child.once('error', (error) => {
+      finish({
+        outcome: abortedState.aborted ? 'canceled-killed' : 'failed',
+        exitCode: null,
+        signal: null,
+        errorMessage: error instanceof Error ? error.message : String(error),
+      })
+    })
+    child.once('exit', (exitCode, signal) => {
+      if (exitCode === 0 && signal === null) finish({ outcome: 'passed', exitCode, signal })
+      else if (abortedState.aborted) finish({ outcome: 'canceled-killed', exitCode, signal })
+      else finish({ outcome: 'failed', exitCode, signal })
+    })
+  })
+}
+
+/**
+ * 以有界 worker 池执行全部应跑包：单包失败不中断其余包（--no-bail 语义）；
+ * abort() 终止在途包并停止调度，未调度包补记 canceled-not-run。返回
+ * `{ promise, abort }`，promise 产出逐包记录与取消标记。
+ */
+export function startBehaviorSuite({ root, targets, concurrency = resolveBehaviorConcurrency(), runTarget = runPnpmBehaviorTarget }) {
+  const abortedState = { aborted: false }
+  const cancelInFlight = new Map()
+  const records = []
+  let cursor = 0
+  const abort = () => {
+    if (abortedState.aborted) return
+    abortedState.aborted = true
+    for (const cancel of cancelInFlight.values()) cancel()
+  }
+  const runWorker = async () => {
+    while (!abortedState.aborted) {
+      const target = targets[cursor]
+      cursor += 1
+      if (target === undefined) return
+      records.push(await runTarget(target, {
+        root,
+        registerCancel: (cancel) => cancelInFlight.set(target.name, cancel),
+        unregisterCancel: () => cancelInFlight.delete(target.name),
+        abortedState,
+      }))
+    }
+  }
+  const promise = (async () => {
+    await Promise.all(Array.from({ length: Math.min(concurrency, targets.length) }, () => runWorker()))
+    // 池停止后清点没有执行记录的包：取消场景下它们是"未调度即取消"。
+    const recorded = new Set(records.map((record) => record.name))
+    for (const target of targets) {
+      if (!recorded.has(target.name)) records.push({ ...target, outcome: 'canceled-not-run' })
+    }
+    return { records, aborted: abortedState.aborted }
+  })()
+  return { promise, abort }
+}
+
+/** 门禁判定：应跑集合非空、逐包恰好一次且通过、全程无取消；任一不满足即阻断并给出原因。 */
+export function evaluateBehaviorGate({ targets, records, aborted }) {
+  const reasons = []
+  if (aborted) reasons.push('套件被取消')
+  if (targets.length === 0) reasons.push('零匹配：工作区没有带 test 脚本的 @yootun/* 包')
+  const failed = records.filter((record) => record.outcome === 'failed')
+  const canceled = records.filter((record) => record.outcome === 'canceled-killed' || record.outcome === 'canceled-not-run')
+  const executionCounts = new Map()
+  for (const record of records) {
+    if (!behaviorOutcomes.includes(record.outcome)) reasons.push(`未知结果形态 ${String(record.outcome)}（${record.name}）`)
+    executionCounts.set(record.name, (executionCounts.get(record.name) ?? 0) + 1)
+  }
+  for (const [name, count] of executionCounts) {
+    if (count > 1) reasons.push(`重复执行 ${name} ${count} 次`)
+  }
+  const missing = targets.filter((target) => !executionCounts.has(target.name))
+  for (const record of failed) {
+    reasons.push(`失败：${record.name} 退出码 ${String(record.exitCode)}${record.errorMessage === undefined ? '' : `（${record.errorMessage}）`}`)
+  }
+  for (const record of canceled) reasons.push(`取消：${record.name}（${record.outcome}）`)
+  for (const target of missing) reasons.push(`漏包：${target.name} 没有执行记录`)
+  return { ok: reasons.length === 0, reasons, failed, canceled, missing }
+}
+
+/** `--behavior-gate` CLI 主体：枚举 → 受控并发执行 → 逐包记录 → 判定，返回进程退出码。 */
+async function runBehaviorGate() {
+  const concurrency = resolveBehaviorConcurrency()
+  const { targets, untested } = enumerateBehaviorTargets(repositoryRoot)
+  const nonDshCount = targets.filter((target) => !target.name.includes('/dsh-')).length
+  console.log(`${behaviorGateLogPrefix} 应跑 ${targets.length} 包（非 dsh 命名 ${nonDshCount} 个），受控并发 ${concurrency}`)
+  for (const target of targets) console.log(`${behaviorGateLogPrefix} 应跑 ${target.name} (${target.dir})`)
+  for (const target of untested) console.log(`${behaviorGateLogPrefix} 跳过 ${target.name} (${target.dir})：package.json 没有 test 脚本`)
+  if (targets.length === 0) {
+    console.error(`${behaviorGateLogPrefix} ::error::零匹配：工作区没有带 test 脚本的 @yootun/* 包，阻断打包`)
+    return 1
+  }
+  const suite = startBehaviorSuite({ root: repositoryRoot, targets, concurrency })
+  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, suite.abort)
+  const { records, aborted } = await suite.promise
+  for (const record of records) {
+    const detail = record.errorMessage === undefined ? '' : `：${record.errorMessage}`
+    console.log(`${behaviorGateLogPrefix} 实跑 ${record.name} → ${record.outcome}（退出码 ${String(record.exitCode)}，信号 ${String(record.signal ?? '-')}）${detail}`)
+  }
+  const verdict = evaluateBehaviorGate({ targets, records, aborted })
+  if (verdict.ok) {
+    console.log(`${behaviorGateLogPrefix} 全部 ${targets.length} 包行为测试通过，放行打包矩阵`)
+    return 0
+  }
+  for (const reason of verdict.reasons) console.error(`${behaviorGateLogPrefix} ::error::${reason}`)
+  console.error(`${behaviorGateLogPrefix} 阻断打包：失败 ${verdict.failed.length}、取消 ${verdict.canceled.length}、漏包 ${verdict.missing.length}`)
+  return 1
+}
+
+// ---------------------------------------------------------------------------
+// F18 门禁的自测样例：枚举与判定按表驱动（含零匹配、失败、取消、漏包、未知
+// 形态各负例），调度器注入假 runner 验证并发上限、失败不中断与取消补记；
+// 真实 pnpm 夹具只含两个 node -e 脚本包，零网络零外发。workflow 静态断言
+// 与验收脚本同口径核对前置依赖、取消语义与候选绑定。
+
+function writeBehaviorFixturePackage(root, area, dirName, name, testScript) {
+  const packageDir = join(root, 'yootun', area, dirName)
+  mkdirSync(packageDir, { recursive: true })
+  const manifest = testScript === undefined ? { name } : { name, scripts: { test: testScript } }
+  writeFileSync(join(packageDir, 'package.json'), JSON.stringify(manifest))
+  return packageDir
+}
+
+function makeBehaviorFixtureRoot(label) {
+  return mkdtempSync(join(tmpdir(), `yootun-behavior-${label}-`))
+}
+
+test('打包矩阵硬依赖 Linux 行为测试作业且保留取消阻断语义（F18 CI01）', () => {
+  const workflow = readFileSync(join(repositoryRoot, '.github', 'workflows', 'yootun-desktop-package.yml'), 'utf8')
+  const behaviorStart = workflow.indexOf('  behavior-tests:\n')
+  const packageStart = workflow.indexOf('  package:\n')
+  assert.ok(behaviorStart !== -1, 'behavior-tests 作业存在')
+  assert.ok(packageStart !== -1, 'package 作业存在')
+  const behaviorBlock = workflow.slice(behaviorStart)
+  const packageBlock = workflow.slice(packageStart, behaviorStart)
+  // needs 硬依赖且无 job 级 if：needs 默认 success() 语义，前置失败、取消或
+  // 被跳过时打包矩阵不得继续（验收脚本 ci-graph 同口径：needs 非空、ubuntu 作业）。
+  assert.match(packageBlock, /  package:\n(    #[^\n]*\n)*    needs: \[behavior-tests\]\n    strategy:/u, 'needs 硬依赖 behavior-tests 且与 job 头相邻（之间不得插 job 级 if）')
+  assert.doesNotMatch(packageBlock, /^    if: /mu)
+  assert.match(behaviorBlock, /runs-on: ubuntu-/u)
+  assert.doesNotMatch(behaviorBlock, /continue-on-error/u)
+  // checkout 不钉 ref：与打包矩阵同一 github.sha 候选（验收器把缺省 ref 视为
+  // `${{ github.sha }}`；显式钉其他值会破坏候选绑定，在此禁止）。
+  assert.doesNotMatch(behaviorBlock, /^ +ref: /mu)
+  // 打包硬门不被门禁改动移除。
+  for (const stepName of ['Assert client brand environment', 'Validate packaging configuration and toolchain', 'Package unsigned installer', 'Upload unsigned artifacts']) {
+    assert.ok(workflow.includes(`- name: ${stepName}`), `打包硬门保留：${stepName}`)
+  }
+})
+
+test('行为门禁作业复用打包构建顺序且行为测试排在构建与类型门禁之后（F18 CI03）', () => {
+  const workflow = readFileSync(join(repositoryRoot, '.github', 'workflows', 'yootun-desktop-package.yml'), 'utf8')
+  const behaviorBlock = workflow.slice(workflow.indexOf('  behavior-tests:\n'))
+  const stepOrder = ['Install locked dependencies', 'Inject brand environment', 'Run yootun self-test', 'Build official artifacts', 'Build yootun packages', 'Run yootun test type gate', 'Run yootun behavior tests']
+  let cursor = 0
+  for (const stepName of stepOrder) {
+    const at = behaviorBlock.indexOf(`- name: ${stepName}`)
+    assert.ok(at > cursor, `behavior 作业步骤顺序：${stepName} 应出现在前一步之后`)
+    cursor = at
+  }
+  assert.match(behaviorBlock, /- name: Run yootun behavior tests\n[\s\S]*?\n *run: node yootun\/scripts\/self-test\.mjs --behavior-gate\n/u, '行为测试步骤运行 self-test.mjs 的 --behavior-gate 模式')
+})
+
+test('行为门禁枚举按 test 脚本划分并保留非 dsh 命名', () => {
+  const root = makeBehaviorFixtureRoot('enumerate')
+  try {
+    writeBehaviorFixturePackage(root, 'packages', 'alpha', '@yootun/dsh-alpha', 'vitest run')
+    writeBehaviorFixturePackage(root, 'packages', 'plain', '@yootun/cordis-plugin-plain', 'node --test tests/')
+    writeBehaviorFixturePackage(root, 'packages', 'no-tests', '@yootun/dsh-no-tests')
+    writeBehaviorFixturePackage(root, 'packages', 'foreign', '@other/dsh-foreign', 'vitest run')
+    writeBehaviorFixturePackage(root, 'plugins', 'plugin', '@yootun/dsh-plugin', 'vitest run')
+    mkdirSync(join(root, 'yootun', 'packages', 'not-a-package'), { recursive: true })
+    const { targets, untested } = enumerateBehaviorTargets(root)
+    assert.deepEqual(targets.map(target => target.name), ['@yootun/cordis-plugin-plain', '@yootun/dsh-alpha', '@yootun/dsh-plugin'], '只收 @yootun/* 且有 test 脚本的包（含非 dsh 命名），按名称稳定排序')
+    assert.deepEqual(untested.map(target => target.name), ['@yootun/dsh-no-tests'], '无 test 脚本的包落入跳过清单')
+    mkdirSync(join(root, 'yootun', 'packages', 'broken'), { recursive: true })
+    writeFileSync(join(root, 'yootun', 'packages', 'broken', 'package.json'), '{oops')
+    assert.throws(() => enumerateBehaviorTargets(root), /无法解析包清单/, '包清单损坏 fail loud，不得静默跳过')
+    const emptyRoot = makeBehaviorFixtureRoot('empty')
+    try {
+      mkdirSync(join(emptyRoot, 'yootun', 'packages'), { recursive: true })
+      assert.deepEqual(enumerateBehaviorTargets(emptyRoot).targets, [], '零匹配时应跑集合为空，由判定阻断')
+    } finally {
+      rmSync(emptyRoot, { recursive: true, force: true })
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('行为门禁对真实工作区枚举出非空应跑集合', () => {
+  const { targets, untested } = enumerateBehaviorTargets(repositoryRoot)
+  assert.ok(targets.length > 0, '真实工作区必须有应跑包，否则打包门禁会零匹配阻断')
+  assert.ok(targets.every(target => target.name.startsWith('@yootun/')), '应跑集合只含 @yootun/* 包')
+  assert.ok(targets.every(target => target.dir.startsWith(join('yootun', 'packages')) || target.dir.startsWith(join('yootun', 'plugins'))), '应跑集合只来自 yootun/{packages,plugins}')
+  assert.ok(untested.every(target => !targets.some(target_ => target_.name === target.name)), '应跑与跳过两个集合不相交')
+})
+
+test('行为套件受控并发执行且并发不超过上限（注入假 runner）', async () => {
+  const targets = Array.from({ length: 8 }, (_, index) => ({ name: `@yootun/pkg-${index}`, dir: `pkg-${index}` }))
+  let inFlight = 0
+  let maxInFlight = 0
+  const suite = startBehaviorSuite({
+    root: '/unused',
+    targets,
+    concurrency: 3,
+    runTarget: async (target) => {
+      inFlight += 1
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      await new Promise(resolve => setTimeout(resolve, 5))
+      inFlight -= 1
+      return { ...target, outcome: 'passed', exitCode: 0 }
+    },
+  })
+  const { records, aborted } = await suite.promise
+  assert.equal(aborted, false)
+  assert.equal(maxInFlight, 3, '并发顶到上限且不越界')
+  assert.deepEqual(records.map(record => record.outcome), Array.from({ length: 8 }, () => 'passed'))
+  assert.deepEqual(records.map(record => record.exitCode), Array.from({ length: 8 }, () => 0), '逐包记录退出码')
+})
+
+test('行为套件单包失败不中断其余包且判定阻断', async () => {
+  const targets = ['pkg-a', 'pkg-b', 'pkg-c'].map(name => ({ name: `@yootun/${name}`, dir: name }))
+  const executed = []
+  const suite = startBehaviorSuite({
+    root: '/unused',
+    targets,
+    concurrency: 1,
+    runTarget: async (target) => {
+      executed.push(target.name)
+      return target.name === '@yootun/pkg-b'
+        ? { ...target, outcome: 'failed', exitCode: 7 }
+        : { ...target, outcome: 'passed', exitCode: 0 }
+    },
+  })
+  const { records, aborted } = await suite.promise
+  assert.equal(aborted, false)
+  assert.deepEqual(executed, ['@yootun/pkg-a', '@yootun/pkg-b', '@yootun/pkg-c'], '失败后其余包仍然执行（--no-bail 语义）')
+  const verdict = evaluateBehaviorGate({ targets, records, aborted })
+  assert.equal(verdict.ok, false)
+  assert.deepEqual(verdict.failed.map(record => record.name), ['@yootun/pkg-b'])
+  assert.ok(verdict.reasons.some(reason => reason.includes('@yootun/pkg-b') && reason.includes('退出码 7')), `失败原因带包名与退出码：${JSON.stringify(verdict.reasons)}`)
+})
+
+test('行为套件取消时终止在途包并补记未调度包', async () => {
+  const targets = Array.from({ length: 4 }, (_, index) => ({ name: `@yootun/pkg-${index}`, dir: `pkg-${index}` }))
+  const suite = startBehaviorSuite({
+    root: '/unused',
+    targets,
+    concurrency: 2,
+    runTarget: (target, { registerCancel }) => new Promise(resolve => {
+      const timer = setTimeout(() => resolve({ ...target, outcome: 'passed', exitCode: 0 }), 10_000)
+      registerCancel(() => {
+        clearTimeout(timer)
+        resolve({ ...target, outcome: 'canceled-killed', exitCode: null, signal: 'SIGTERM' })
+      })
+    }),
+  })
+  await new Promise(resolve => setTimeout(resolve, 10))
+  suite.abort()
+  const { records, aborted } = await suite.promise
+  assert.equal(aborted, true)
+  assert.deepEqual(records.filter(record => record.outcome === 'canceled-killed').map(record => record.name), ['@yootun/pkg-0', '@yootun/pkg-1'], '在途包被终止并记录')
+  assert.deepEqual(records.filter(record => record.outcome === 'canceled-not-run').map(record => record.name), ['@yootun/pkg-2', '@yootun/pkg-3'], '未调度包补记取消')
+  const verdict = evaluateBehaviorGate({ targets, records, aborted })
+  assert.equal(verdict.ok, false, '取消必须阻断')
+  assert.ok(verdict.reasons.includes('套件被取消'))
+})
+
+test('行为门禁判定对失败、取消、漏包、零匹配与未知形态逐项阻断', () => {
+  const target = name => ({ name, dir: name })
+  const record = (name, outcome, extra = {}) => ({ name, outcome, ...extra })
+  const cases = [
+    { name: '全部通过放行', targets: [target('@yootun/a')], records: [record('@yootun/a', 'passed', { exitCode: 0 })], aborted: false, ok: true },
+    { name: '失败阻断', targets: [target('@yootun/a')], records: [record('@yootun/a', 'failed', { exitCode: 1 })], aborted: false, ok: false, pattern: /失败：@yootun\/a/u },
+    { name: '取消阻断', targets: [target('@yootun/a')], records: [record('@yootun/a', 'canceled-killed', { signal: 'SIGTERM' })], aborted: true, ok: false, pattern: /取消：@yootun\/a/u },
+    { name: '全局取消即使记录全绿也阻断', targets: [target('@yootun/a')], records: [record('@yootun/a', 'passed', { exitCode: 0 })], aborted: true, ok: false, pattern: /套件被取消/u },
+    { name: '漏包阻断', targets: [target('@yootun/a'), target('@yootun/b')], records: [record('@yootun/a', 'passed', { exitCode: 0 })], aborted: false, ok: false, pattern: /漏包：@yootun\/b/u },
+    { name: '零匹配阻断', targets: [], records: [], aborted: false, ok: false, pattern: /零匹配/u },
+    { name: '未知结果形态阻断', targets: [target('@yootun/a')], records: [record('@yootun/a', 'skipped')], aborted: false, ok: false, pattern: /未知结果形态/u },
+    { name: '重复执行阻断', targets: [target('@yootun/a')], records: [record('@yootun/a', 'passed', { exitCode: 0 }), record('@yootun/a', 'passed', { exitCode: 0 })], aborted: false, ok: false, pattern: /重复执行/u },
+  ]
+  for (const { name, targets, records, aborted, ok, pattern } of cases) {
+    const verdict = evaluateBehaviorGate({ targets, records, aborted })
+    assert.equal(verdict.ok, ok, `判定「${name}」期望 ok=${String(ok)}，原因：${JSON.stringify(verdict.reasons)}`)
+    if (!ok) assert.ok(verdict.reasons.some(reason => pattern.test(reason)), `「${name}」应给出匹配 ${String(pattern)} 的原因，实际：${JSON.stringify(verdict.reasons)}`)
+  }
+})
+
+test('行为套件对真实 pnpm 夹具收集逐包退出码（离线小夹具）', async () => {
+  if (process.platform === 'win32') return // spawn('pnpm') 在 Windows 需 .cmd 转发，夹具只在 POSIX 验证
+  const root = makeBehaviorFixtureRoot('pnpm')
+  try {
+    writeFileSync(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - yootun/packages/*\n')
+    writeBehaviorFixturePackage(root, 'packages', 'good', '@yootun/fixture-good', 'node -e "process.exit(0)"')
+    writeBehaviorFixturePackage(root, 'packages', 'bad', '@yootun/fixture-bad', 'node -e "process.exit(3)"')
+    const { targets } = enumerateBehaviorTargets(root)
+    assert.deepEqual(targets.map(target => target.name), ['@yootun/fixture-bad', '@yootun/fixture-good'])
+    const suite = startBehaviorSuite({ root, targets, concurrency: 2 })
+    const { records, aborted } = await suite.promise
+    assert.equal(aborted, false)
+    assert.deepEqual(records.find(record => record.name === '@yootun/fixture-good')?.outcome, 'passed', '真实 pnpm 成功包记录 passed')
+    const bad = records.find(record => record.name === '@yootun/fixture-bad')
+    assert.equal(bad?.outcome, 'failed', '真实 pnpm 失败包记录 failed')
+    assert.equal(bad?.exitCode, 3, '真实 pnpm 逐包收集退出码')
+    const verdict = evaluateBehaviorGate({ targets, records, aborted })
+    assert.equal(verdict.ok, false)
+    assert.deepEqual(verdict.failed.map(record => record.name), ['@yootun/fixture-bad'])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('行为套件对工作区外的包漏匹配阻断（真实 pnpm --fail-if-no-match）', async () => {
+  if (process.platform === 'win32') return // spawn('pnpm') 在 Windows 需 .cmd 转发，夹具只在 POSIX 验证
+  const root = makeBehaviorFixtureRoot('no-match')
+  try {
+    // 复刻 CI 反例形态（2026-12-16 验收夹具）：pnpm-workspace 只收 packages 面，
+    // 枚举仍会把 plugins 面的包列为应跑；其 test 脚本本身可以通过，缺的只是
+    // 工作区成员资格——历史 CLI 把 pnpm 漏匹配的退出 0 记成 passed 放行。
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'fixture', private: true }))
+    writeFileSync(join(root, 'pnpm-workspace.yaml'), 'verifyDepsBeforeRun: false\npackages:\n  - yootun/packages/*\n')
+    writeBehaviorFixturePackage(root, 'packages', 'normal', '@yootun/fixture-normal', 'node -e "process.exit(0)"')
+    writeBehaviorFixturePackage(root, 'plugins', 'absent', '@yootun/fixture-absent', 'node -e "process.exit(0)"')
+    const { targets } = enumerateBehaviorTargets(root)
+    assert.deepEqual(targets.map(target => target.name), ['@yootun/fixture-absent', '@yootun/fixture-normal'])
+    const suite = startBehaviorSuite({ root, targets, concurrency: 2 })
+    const { records, aborted } = await suite.promise
+    assert.equal(aborted, false)
+    const absent = records.find(record => record.name === '@yootun/fixture-absent')
+    assert.equal(absent?.outcome, 'failed', '工作区外漏匹配的包不得记录为 passed')
+    assert.equal(absent?.exitCode, 1, '--fail-if-no-match 让漏匹配以退出码 1 落记录')
+    assert.deepEqual(records.find(record => record.name === '@yootun/fixture-normal')?.outcome, 'passed', '工作区内正常包不受影响')
+    const verdict = evaluateBehaviorGate({ targets, records, aborted })
+    assert.equal(verdict.ok, false, '漏匹配必须阻断打包')
+    assert.deepEqual(verdict.failed.map(record => record.name), ['@yootun/fixture-absent'])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('行为门禁枚举对非 ENOENT 的清单读失败 fail loud', () => {
+  const root = makeBehaviorFixtureRoot('enum-unreadable')
+  try {
+    // 清单路径是目录：readFileSync 抛 EISDIR，不是「目录下没有 package.json」，
+    // 不得按非包目录静默跳过。
+    mkdirSync(join(root, 'yootun', 'packages', 'unreadable', 'package.json'), { recursive: true })
+    assert.throws(() => enumerateBehaviorTargets(root), /无法读取包清单/u)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })

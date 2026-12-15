@@ -34,6 +34,10 @@ concurrency:
 
 jobs:
   package:
+    # F18 CI01（docs/1215/features/desktop-behavior-gate.md）：硬依赖候选的
+    # Linux 行为测试门禁作业。无 job 级 if，即 needs 默认 success() 语义：
+    # 前置失败、取消或被跳过时打包矩阵不得继续。
+    needs: [behavior-tests]
     strategy:
       # 探路批次：一个平台失败不影响另一平台跑完，各自留下完整日志与时长数据。
       fail-fast: false
@@ -148,3 +152,52 @@ jobs:
             apps/desktop/.desktop-build/targets/${{ matrix.target-dir }}/unsigned-artifacts/*.yml
           if-no-files-found: error
           retention-days: 14
+
+  behavior-tests:
+    # F18 CI01/CI02（docs/1215/features/desktop-behavior-gate.md）：打包矩阵前的
+    # 候选行为测试门禁。按实际工作区枚举全部有 test 脚本的 @yootun/* 包（含非
+    # dsh- 命名），复用打包作业已验证的构建顺序（install → 品牌注入 → 自检 →
+    # 官方 artifacts → yootun 包构建 → 测试类型门禁）之后，受控并发真实执行
+    # 行为测试，记录应跑、实跑、跳过原因与逐包退出码；失败、取消、漏包或
+    # 零匹配都以非零退出阻断。checkout 不钉 ref，与打包矩阵同一 github.sha 候选。
+    runs-on: ubuntu-latest
+    # 只承载构建与测试，预算与打包链路解耦。
+    timeout-minutes: 120
+    env:
+      DSH_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5.0.0
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '^24.22.3'
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Inject brand environment
+        # 与打包作业同序列：构建期 DSH_CLIENT_* 内联进产物文案，行为测试应
+        # 面向与打包一致的候选产物而非无品牌产物。shell 固定 bash，理由同
+        # 打包作业（Windows pwsh 重定向差异不适用于本 Linux 作业，保持同文）。
+        shell: bash
+        run: node yootun/scripts/brand-environment.mjs >> "$GITHUB_ENV"
+      - name: Run yootun self-test
+        # 在行为测试前先拦截自有分区契约漂移，口径与打包作业一致。
+        run: node yootun/scripts/self-test.mjs
+      - name: Build official artifacts
+        # yootun 包的 tsc 引用官方包的 lib/types 产物，同打包作业先跑官方链。
+        run: pnpm run build:artifacts
+      - name: Build yootun packages
+        # 堆声明同打包作业：tsdown 为 dsh-im-weixin-video 生成类型声明峰值
+        # 超宿主默认堆，会在 JS 堆耗尽下退出。
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: pnpm --filter '@yootun/*' run build
+      - name: Run yootun test type gate
+        # 同打包作业：被引用项目要读已生成的声明文件，必须排在构建之后。
+        run: node yootun/scripts/typecheck-tests.mjs
+      - name: Run yootun behavior tests
+        # 受控并发（默认 3，可用 YOOTUN_BEHAVIOR_CONCURRENCY 按获准 CI 资源
+        # 调整）真实执行全部应跑包：门禁逐包经 pnpm --filter run test 调度并
+        # 收集退出码，失败、取消或漏包以非零退出阻断打包矩阵。
+        run: node yootun/scripts/self-test.mjs --behavior-gate
