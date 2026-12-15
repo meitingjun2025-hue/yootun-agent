@@ -149,6 +149,22 @@ export function isSameDraft(a: MemberDraft, b: MemberDraft): boolean {
 }
 
 /**
+ * 未知保存结果的核对判定（1215 F14 / 总单 §3.6.3）：刷新到的成员投影是否与
+ * 本次保存意图一致——四个角色全量相等（directors 保序、单值精确）且版本恰为
+ * 保存前版本 + 1。只凭角色相同不足以断言那张收据已成功；版本不同或成员数据
+ * 不可读都判不匹配，由调用方让用户刷新对比后再决定。
+ * @param members - 按原账号刷新得到的成员投影（可为 null）。
+ * @param draft - 本次保存提交的草稿。
+ * @param expectedVersion - 本次保存请求携带的保存前版本。
+ * @returns 匹配时为真。
+ */
+export function matchesSaveIntent(members: AccountMembers | null, draft: MemberDraft, expectedVersion: number): boolean {
+  if (members === null) return false
+  if (members.version !== expectedVersion + 1) return false
+  return isSameDraft(draftOf(members), draft)
+}
+
+/**
  * 已设置角色的展示行，顺序固定为编导、运营、拍摄、剪辑；四个角色全空或
  * 成员数据为 null 时返回空数组（调用方不渲染成员行）。
  * @param members - 账号成员投影。

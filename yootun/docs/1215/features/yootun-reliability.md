@@ -204,6 +204,7 @@ LC06 若批准：先枚举同一状态根的所有构造和写入口，说明共
 | [阶段 7 · F10](quota-key-length.md) | 2026-12-15 | `feat/yootun-reliability` | A 原构键、T 真实注册和指定库验证通过，D 仅离线解析；[数据库测试偏差](yootun-reliability-acceptance.md#12-执行前登记)单列 |
 | [阶段 8 · F12](activation-recovery.md) | 2026-12-16 | `feat/yootun-reliability` | 设置保存、重新打开、目录并发及移除本地通过；双身份真机待验 |
 | [阶段 9 · F13](report-dispatch.md) | 2026-12-16 | `feat/yootun-reliability` | T 三平台预占、宽限、领取与迁移，A 耗尽提示本地通过；真实队列未验 |
+| [阶段 10 · F14](member-receipt.md) | 2026-12-16 | `feat/yootun-reliability` | T 成员变更与成功收据原子提交，A 未决结果只读核对，本地通过；真实身份未验 |
 | tools 合入 `yootun` | 待定 | `feat/yootun-reliability` | 按编号和实际版本逐项填；未合入 |
 | docker-helm 部署测试环境 | 待定 | `master`（目标） | 记录实际入口、镜像版本、迁移、消费者和探测；未部署 |
 | yootun-agent 合入 `main` | 待定 | `feat/yootun-reliability` | 分项填候选及结果；未合入 |

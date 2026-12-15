@@ -5,8 +5,10 @@
  * readAccounts / readOverview / readAnalysis 的真实投影、词典增删键与占位符契
  * 约、成员弹层组件行为（四行角色选择框与编导多选上限、三个单选、下拉无搜索
  * 与 portal 渲染、目录状态、保存禁用矩阵、错误与冲突重载）、useWorkbenchModals
- * 成员流（目录序号守卫、保存收尾、冲突重载）、作品页工具栏入口文案、总览编导
- * 列悬浮卡与成员筛选、refreshSeq 重查、分析页成员行、保存后校准整页收尾。
+ * 成员流（目录序号守卫、保存收尾、冲突重载；未决结果默认核对——明确拒绝码
+ * 之外的错误一律先核对原账号成员与版本，保存锁保持到核对结束）、作品页工具栏
+ * 入口文案、总览编导列悬浮卡与成员筛选、refreshSeq 重查、分析页成员行、
+ * 保存后校准整页收尾。
  * 运行：`npx vitest run`（tests/client/**，vitest 配置 include 覆盖）。
  * @module
  */
@@ -27,7 +29,7 @@ import {
 } from '../../src/client/schema.ts'
 import {
   DIRECTOR_MAX, accountInMemberScope, calibrateMemberFilters, draftOf, hasAnyMember,
-  isSameDraft, memberCardRowsOf, memberIdsOf, memberOptionsOf, roleLinesOf,
+  isSameDraft, matchesSaveIntent, memberCardRowsOf, memberIdsOf, memberOptionsOf, roleLinesOf,
   type MemberDraft,
 } from '../../src/client/members.ts'
 import { DEFAULT_OVERVIEW_FILTERS, OverviewPage, type OverviewFilters } from '../../src/client/OverviewPage.tsx'
@@ -192,6 +194,38 @@ describe('isSameDraft', () => {
     expect(isSameDraft(base, { ...base, operator: null })).toBe(false)
     expect(isSameDraft(base, { ...base, shooter: 's1' })).toBe(false)
     expect(isSameDraft(base, { ...base, editor: null })).toBe(false)
+  })
+})
+
+describe('matchesSaveIntent（1215 F14 未知结果核对）', () => {
+  const draft: MemberDraft = { directors: ['d1', 'd2'], operator: 'o1', shooter: null, editor: null }
+
+  it('版本恰为保存前 +1 且四角色全量一致（directors 保序）为 true', () => {
+    const latest = membersOf({ version: 3, directors: [ref('d1', '陈一'), ref('d2', '李四')], operator: ref('o1', '王五') })
+    expect(matchesSaveIntent(latest, draft, 2)).toBe(true)
+  })
+
+  it('版本不是保存前 +1 即为 false——角色相同不足以断言收据成功', () => {
+    const latest = membersOf({ version: 3, directors: [ref('d1', '陈一'), ref('d2', '李四')], operator: ref('o1', '王五') })
+    expect(matchesSaveIntent(latest, draft, 3)).toBe(false)
+    expect(matchesSaveIntent(latest, draft, 1)).toBe(false)
+    expect(matchesSaveIntent(latest, draft, 0)).toBe(false)
+  })
+
+  it('版本 +1 但任一角色不同为 false（含 directors 顺序不同）', () => {
+    expect(matchesSaveIntent(
+      membersOf({ version: 3, directors: [ref('d2', '李四'), ref('d1', '陈一')], operator: ref('o1', '王五') }), draft, 2,
+    )).toBe(false)
+    expect(matchesSaveIntent(
+      membersOf({ version: 3, directors: [ref('d1', '陈一'), ref('d2', '李四')], shooter: ref('s1', '赵六') }), draft, 2,
+    )).toBe(false)
+  })
+
+  it('成员数据不可读为 false；清空意图与全空成员（版本 +1）匹配', () => {
+    expect(matchesSaveIntent(null, draft, 2)).toBe(false)
+    const emptyDraft: MemberDraft = { directors: [], operator: null, shooter: null, editor: null }
+    expect(matchesSaveIntent(membersOf({ version: 1 }), emptyDraft, 0)).toBe(true)
+    expect(matchesSaveIntent(membersOf({ version: 2, operator: ref('o1', '王五') }), emptyDraft, 1)).toBe(false)
   })
 })
 
@@ -451,6 +485,7 @@ describe('词典新增键（W4a）', () => {
     'member.unknown', 'member.directoryLoading', 'member.directoryEmpty', 'member.saved',
     'member.save', 'member.cancel', 'member.saving',
     'member.error.employeeNotFound', 'member.error.accountNotFound', 'member.error.conflict',
+    'member.error.unknownDiffers', 'member.error.unknownUnverified', 'member.reconciledSaved',
     'member.reload', 'member.reloadFailed', 'member.error.saveFailed', 'member.error.unreadable',
     'overview.filter.member', 'overview.member.all', 'overview.chip.member', 'overview.col.director',
     'works.membersUnset', 'works.membersAdd', 'works.membersEdit',
@@ -744,6 +779,41 @@ describe('账号成员弹层（W4b）', () => {
     expect((screen.getByRole('button', { name: en['member.save'] }) as HTMLButtonElement).disabled).toBe(true)
   })
 
+  it('保存结果未知且成员不一致：显示核对提示与「重新加载」、保存禁用；重载成功后草稿重置提示清空', async () => {
+    const props = modalProps({ onConfirm: vi.fn(async () => ({ kind: 'unknown' as const, reconciled: true })) })
+    const view = renderModal(props)
+    openDirectorMenu()
+    fireEvent.click(screen.getByRole('menuitem', { name: '陈一' }))
+    fireEvent.click(screen.getByRole('button', { name: en['member.save'] }))
+    await waitFor(() => expect(screen.getByText(en['member.error.unknownDiffers'])).not.toBeNull())
+    expect(screen.getByRole('button', { name: en['member.reload'] })).not.toBeNull()
+    expect((screen.getByRole('button', { name: en['member.save'] }) as HTMLButtonElement).disabled).toBe(true)
+    // 重载成功（页面换入最新成员）→ 草稿与版本重置，未知提示清空。
+    view.rerender(<KitLocaleProvider value={createKitTranslate(kitEn)}><MembersModal {...props} modal={{ accountId: 'acc-1', accountName: '账号一', members: membersOf({ version: 6, operator: ref('e2', '李四') }) }} /></KitLocaleProvider>)
+    await waitFor(() => expect(screen.queryByText(en['member.error.unknownDiffers'])).toBeNull())
+    expect(screen.getByRole('button', { name: 'Operator' }).textContent).toContain('李四')
+  })
+
+  it('保存结果未知且未能核对：显示未核对文案与「重新加载」，保存禁用', async () => {
+    const props = modalProps({ onConfirm: vi.fn(async () => ({ kind: 'unknown' as const, reconciled: false })) })
+    renderModal(props)
+    openDirectorMenu()
+    fireEvent.click(screen.getByRole('menuitem', { name: '陈一' }))
+    fireEvent.click(screen.getByRole('button', { name: en['member.save'] }))
+    await waitFor(() => expect(screen.getByText(en['member.error.unknownUnverified'])).not.toBeNull())
+    expect(screen.getByRole('button', { name: en['member.reload'] })).not.toBeNull()
+    expect((screen.getByRole('button', { name: en['member.save'] }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('防重入错误码走专属文案：上一次保存在进行中', async () => {
+    const props = modalProps({ onConfirm: vi.fn(async () => ({ kind: 'error' as const, code: 'MEMBER_SAVE_IN_PROGRESS' })) })
+    renderModal(props)
+    openDirectorMenu()
+    fireEvent.click(screen.getByRole('menuitem', { name: '陈一' }))
+    fireEvent.click(screen.getByRole('button', { name: en['member.save'] }))
+    await waitFor(() => expect(screen.getByText(en['reason.MEMBER_SAVE_IN_PROGRESS'])).not.toBeNull())
+  })
+
   it('保存中 Esc / 遮罩 / 取消按钮都不关闭弹层；保存按钮呈「保存中…」并禁用', async () => {
     const props = modalProps({ saving: true })
     renderModal(props)
@@ -982,6 +1052,323 @@ describe('useWorkbenchModals 成员流（W4b）', () => {
     await act(async () => { expect(await result.current.reloadMembers()).toBe(false) })
     expect(notify).toHaveBeenCalledWith(en['member.error.accountNotFound'])
     expect(result.current.membersModal).toBeNull()
+  })
+
+  it('保存结果未知（IDEMPOTENCY_OUTCOME_UNKNOWN）：先按原账号核对，成员与版本已匹配则按成功收尾且不再发起第二次保存', async () => {
+    apiMock.hostAction.mockReset()
+    apiMock.hostAction.mockResolvedValue({ status: 'ready', employees: [employee('e1', '陈一')] })
+    // 核对读到的最新事实：版本 +1、角色与本次保存意图一致（清空后的保存意图）。
+    const refreshed = [accountRowOf('acc-1', membersOf({ version: 1, operator: ref('e1', '陈一') }), '账号一')]
+    const refreshAccounts = vi.fn(async () => refreshed)
+    const invalidateOverview = vi.fn()
+    const applyOverviewFilters = vi.fn()
+    const notify = vi.fn()
+    const depsBox = { current: {
+      t, notify, refreshAccounts,
+      accounts: [accountRowOf('acc-1', membersOf({ version: 0 }), '账号一')],
+      selectedAccountId: null, invalidateOverview, applyOverviewFilters,
+    } as WorkbenchModalDeps }
+    const { result } = renderHook(() => useWorkbenchModals(depsBox.current))
+    act(() => { result.current.openMembers('acc-1') })
+    await waitFor(() => expect(result.current.employeesState).toBe('ready'))
+    apiMock.hostAction.mockImplementationOnce(async () => { throw new Error('IDEMPOTENCY_OUTCOME_UNKNOWN') })
+    let failure: unknown = 'not-run'
+    await act(async () => {
+      failure = await result.current.saveMembers({
+        draft: { directors: [], operator: 'e1', shooter: null, editor: null },
+        expectedVersion: 0,
+      })
+    })
+    // 已匹配展示最新事实：无失败返回（成功收尾），且不换键重发。
+    expect(failure).toBeNull()
+    expect(apiMock.hostAction.mock.calls.filter(([action]) => action === 'account.member.set')).toHaveLength(1)
+    expect(notify).toHaveBeenCalledWith(en['member.reconciledSaved'], 'success')
+    expect(result.current.membersModal).toBeNull()
+    expect(refreshAccounts).toHaveBeenCalledTimes(1)
+    expect(invalidateOverview).toHaveBeenCalledTimes(1)
+    expect(applyOverviewFilters).toHaveBeenCalledTimes(1)
+  })
+
+  it('保存结果未知且核对发现成员与本次保存不一致：返回 unknown 形态、弹层保留、不换键重发', async () => {
+    apiMock.hostAction.mockReset()
+    apiMock.hostAction.mockResolvedValue({ status: 'ready', employees: [employee('e1', '陈一')] })
+    // 云端是别人写入的不同成员（版本 +1 但角色不同）。
+    const refreshed = [accountRowOf('acc-1', membersOf({ version: 1, directors: [ref('e9', '陈九')] }), '账号一')]
+    const refreshAccounts = vi.fn(async () => refreshed)
+    const depsBox = { current: {
+      t, notify: vi.fn(), refreshAccounts,
+      accounts: [accountRowOf('acc-1', membersOf({ version: 0 }), '账号一')],
+      selectedAccountId: null, invalidateOverview: vi.fn(), applyOverviewFilters: vi.fn(),
+    } as WorkbenchModalDeps }
+    const { result } = renderHook(() => useWorkbenchModals(depsBox.current))
+    act(() => { result.current.openMembers('acc-1') })
+    await waitFor(() => expect(result.current.employeesState).toBe('ready'))
+    apiMock.hostAction.mockImplementationOnce(async () => { throw new Error('IDEMPOTENCY_OUTCOME_UNKNOWN') })
+    let failure: unknown = 'not-run'
+    await act(async () => {
+      failure = await result.current.saveMembers({
+        draft: { directors: ['e1'], operator: null, shooter: null, editor: null },
+        expectedVersion: 0,
+      })
+    })
+    expect(failure).toEqual({ kind: 'unknown', reconciled: true })
+    expect(apiMock.hostAction.mock.calls.filter(([action]) => action === 'account.member.set')).toHaveLength(1)
+    // 弹层保留原样（对比由人通过重新加载发起，不自动换入成员）。
+    expect(result.current.membersModal?.members?.version).toBe(0)
+  })
+
+  it('保存结果未知且核对失败（刷新为 null）：返回 unknown 未核对形态、弹层保留', async () => {
+    apiMock.hostAction.mockReset()
+    apiMock.hostAction.mockResolvedValue({ status: 'ready', employees: [] })
+    const refreshAccounts = vi.fn(async (): Promise<AccountRow[] | null> => null)
+    const depsBox = { current: {
+      t, notify: vi.fn(), refreshAccounts,
+      accounts: [accountRowOf('acc-1', membersOf({ version: 0 }), '账号一')],
+      selectedAccountId: null, invalidateOverview: vi.fn(), applyOverviewFilters: vi.fn(),
+    } as WorkbenchModalDeps }
+    const { result } = renderHook(() => useWorkbenchModals(depsBox.current))
+    act(() => { result.current.openMembers('acc-1') })
+    await waitFor(() => expect(result.current.employeesState).toBe('ready'))
+    apiMock.hostAction.mockImplementationOnce(async () => { throw new Error('IDEMPOTENCY_OUTCOME_UNKNOWN') })
+    let failure: unknown = 'not-run'
+    await act(async () => {
+      failure = await result.current.saveMembers({
+        draft: { directors: [], operator: null, shooter: null, editor: null },
+        expectedVersion: 0,
+      })
+    })
+    expect(failure).toEqual({ kind: 'unknown', reconciled: false })
+    expect(result.current.membersModal).not.toBeNull()
+    expect(apiMock.hostAction.mock.calls.filter(([action]) => action === 'account.member.set')).toHaveLength(1)
+  })
+
+  /** 保存流测试底盘：打开 acc-1 弹层、目录就绪（各用例自行覆写 account.member.set）。 */
+  const mountMemberSave = (overrides: {
+    refreshAccounts: () => Promise<AccountRow[] | null>
+    notify: (text: string, tone?: 'success') => void
+    invalidateOverview: () => void
+    applyOverviewFilters: (update: (previous: OverviewFilters) => OverviewFilters) => void
+  }) => {
+    apiMock.hostAction.mockReset()
+    apiMock.hostAction.mockResolvedValue({ status: 'ready', employees: [employee('e1', '陈一')] })
+    const depsBox = { current: {
+      t, notify: overrides.notify, refreshAccounts: overrides.refreshAccounts,
+      accounts: [accountRowOf('acc-1', membersOf({ version: 0 }), '账号一'), accountRowOf('acc-2', null, '账号二')],
+      selectedAccountId: null, invalidateOverview: overrides.invalidateOverview, applyOverviewFilters: overrides.applyOverviewFilters,
+    } as WorkbenchModalDeps }
+    const hook = renderHook(() => useWorkbenchModals(depsBox.current))
+    act(() => { hook.result.current.openMembers('acc-1') })
+    return hook
+  }
+
+  /** 已发出的 account.member.set 写调用次数。 */
+  const writeCount = (): number =>
+    apiMock.hostAction.mock.calls.filter(([action]) => action === 'account.member.set').length
+
+  it.each([
+    'host_unreachable', 'workbench_network_error', 'workbench_call_timeout', 'workbench_call_cancelled',
+    'workbench_protocol_error', 'workbench_call_failed', 'workbench_server_error', 'workbench_unavailable',
+    'douyin_operation_request_failed', 'IDEMPOTENCY_IN_PROGRESS', 'INTERNAL_ERROR', 'plugin_disposing',
+  ])('未决码 %s（默认口径）触发只读核对：云端不匹配返回 unknown、恰一次写、无成功收尾', async reason => {
+    // 云端是别人写入的不同成员（版本 +1 但角色不同）→ 核对不匹配。
+    const refreshAccounts = vi.fn(async () => [accountRowOf('acc-1', membersOf({ version: 1, directors: [ref('e9', '陈九')] }), '账号一')])
+    const notify = vi.fn()
+    const { result } = mountMemberSave({ refreshAccounts, notify, invalidateOverview: vi.fn(), applyOverviewFilters: vi.fn() })
+    await waitFor(() => expect(result.current.employeesState).toBe('ready'))
+    apiMock.hostAction.mockImplementationOnce(async () => { throw new Error(reason) })
+    let failure: unknown = 'not-run'
+    await act(async () => {
+      failure = await result.current.saveMembers({
+        draft: { directors: [], operator: 'e1', shooter: null, editor: null },
+        expectedVersion: 0,
+      })
+    })
+    expect(failure).toEqual({ kind: 'unknown', reconciled: true })
+    expect(refreshAccounts).toHaveBeenCalledTimes(1)
+    expect(writeCount()).toBe(1)
+    expect(notify).not.toHaveBeenCalled()
+    expect(result.current.membersModal?.accountId).toBe('acc-1')
+  })
+
+  it('传输类未决码（host_unreachable）核对到成员与版本已匹配：按成功收尾且不换键重发', async () => {
+    const refreshed = [accountRowOf('acc-1', membersOf({ version: 1, operator: ref('e1', '陈一') }), '账号一')]
+    const refreshAccounts = vi.fn(async () => refreshed)
+    const notify = vi.fn()
+    const invalidateOverview = vi.fn()
+    const applyOverviewFilters = vi.fn()
+    const { result } = mountMemberSave({ refreshAccounts, notify, invalidateOverview, applyOverviewFilters })
+    await waitFor(() => expect(result.current.employeesState).toBe('ready'))
+    apiMock.hostAction.mockImplementationOnce(async () => { throw new Error('host_unreachable') })
+    let failure: unknown = 'not-run'
+    await act(async () => {
+      failure = await result.current.saveMembers({
+        draft: { directors: [], operator: 'e1', shooter: null, editor: null },
+        expectedVersion: 0,
+      })
+    })
+    expect(failure).toBeNull()
+    expect(writeCount()).toBe(1)
+    expect(notify).toHaveBeenCalledWith(en['member.reconciledSaved'], 'success')
+    expect(result.current.membersModal).toBeNull()
+    expect(invalidateOverview).toHaveBeenCalledTimes(1)
+    expect(applyOverviewFilters).toHaveBeenCalledTimes(1)
+  })
+
+  it('核对读在途时再次保存被拒：不发第二次写，保存锁保持到核对结束', async () => {
+    const refreshed = [accountRowOf('acc-1', membersOf({ version: 1, operator: ref('e1', '陈一') }), '账号一')]
+    let resolveRefresh: (rows: AccountRow[]) => void = () => undefined
+    const refreshAccounts = vi.fn((): Promise<AccountRow[]> => new Promise(resolve => { resolveRefresh = resolve }))
+    const { result } = mountMemberSave({ refreshAccounts, notify: vi.fn(), invalidateOverview: vi.fn(), applyOverviewFilters: vi.fn() })
+    await waitFor(() => expect(result.current.employeesState).toBe('ready'))
+    apiMock.hostAction.mockImplementationOnce(async () => { throw new Error('IDEMPOTENCY_OUTCOME_UNKNOWN') })
+    let first: Promise<unknown> = Promise.resolve(null)
+    act(() => {
+      first = result.current.saveMembers({
+        draft: { directors: [], operator: 'e1', shooter: null, editor: null },
+        expectedVersion: 0,
+      })
+    })
+    // 核对读已发起且挂起：此窗口内 hook 层再保存必须被在途守卫拦下。
+    await waitFor(() => expect(refreshAccounts).toHaveBeenCalledTimes(1))
+    expect(result.current.membersSaving).toBe(true)
+    act(() => { result.current.closeMembers() })
+    expect(result.current.membersModal).not.toBeNull()
+    let busy: unknown = 'not-run'
+    await act(async () => {
+      busy = await result.current.saveMembers({
+        draft: { directors: [], operator: null, shooter: null, editor: null },
+        expectedVersion: 0,
+      })
+    })
+    expect(busy).toEqual({ kind: 'error', code: 'MEMBER_SAVE_IN_PROGRESS' })
+    expect(writeCount()).toBe(1)
+    resolveRefresh(refreshed)
+    await act(async () => { expect(await first).toBeNull() })
+    // 核对结束（匹配收尾）后仍只有第一次写。
+    expect(writeCount()).toBe(1)
+  })
+
+  it.each(['VALIDATION_ERROR', 'EMPLOYEE_NOT_FOUND'])('明确拒绝码 %s 不触发核对：刷新不发起、返回 error、恰一次写', async reason => {
+    const refreshAccounts = vi.fn(async (): Promise<AccountRow[] | null> => [])
+    const notify = vi.fn()
+    const { result } = mountMemberSave({ refreshAccounts, notify, invalidateOverview: vi.fn(), applyOverviewFilters: vi.fn() })
+    await waitFor(() => expect(result.current.employeesState).toBe('ready'))
+    apiMock.hostAction.mockImplementationOnce(async () => { throw new Error(reason) })
+    let failure: unknown = 'not-run'
+    await act(async () => {
+      failure = await result.current.saveMembers({
+        draft: { directors: [], operator: null, shooter: null, editor: null },
+        expectedVersion: 0,
+      })
+    })
+    expect(failure).toEqual({ kind: 'error', code: reason })
+    expect(refreshAccounts).not.toHaveBeenCalled()
+    expect(writeCount()).toBe(1)
+    expect(notify).not.toHaveBeenCalled()
+    expect(result.current.membersModal?.accountId).toBe('acc-1')
+  })
+
+  it('未决核对在途时切到另一账号、核对匹配：不关新弹层，成功收尾照做', async () => {
+    const refreshed = [accountRowOf('acc-1', membersOf({ version: 1, operator: ref('e1', '陈一') }), '账号一')]
+    let resolveRefresh: (rows: AccountRow[]) => void = () => undefined
+    const refreshAccounts = vi.fn((): Promise<AccountRow[]> => new Promise(resolve => { resolveRefresh = resolve }))
+    const notify = vi.fn()
+    const invalidateOverview = vi.fn()
+    const { result } = mountMemberSave({ refreshAccounts, notify, invalidateOverview, applyOverviewFilters: vi.fn() })
+    await waitFor(() => expect(result.current.employeesState).toBe('ready'))
+    apiMock.hostAction.mockImplementationOnce(async () => { throw new Error('host_unreachable') })
+    let first: Promise<unknown> = Promise.resolve(null)
+    act(() => {
+      first = result.current.saveMembers({
+        draft: { directors: [], operator: 'e1', shooter: null, editor: null },
+        expectedVersion: 0,
+      })
+    })
+    await waitFor(() => expect(refreshAccounts).toHaveBeenCalledTimes(1))
+    // 核对读在途时切到 acc-2 弹层；acc-1 的匹配收尾不得关闭 acc-2。
+    act(() => { result.current.openMembers('acc-2') })
+    resolveRefresh(refreshed)
+    await act(async () => { expect(await first).toBeNull() })
+    expect(notify).toHaveBeenCalledWith(en['member.reconciledSaved'], 'success')
+    expect(result.current.membersModal?.accountId).toBe('acc-2')
+    expect(invalidateOverview).toHaveBeenCalledTimes(1)
+  })
+
+  it('保存请求在途时再次保存被拒绝：不发出第二个保存请求', async () => {
+    apiMock.hostAction.mockReset()
+    apiMock.hostAction.mockResolvedValue({ status: 'ready', employees: [] })
+    const depsBox = { current: {
+      t, notify: vi.fn(), refreshAccounts: vi.fn(async () => []),
+      accounts: [accountRowOf('acc-1', null)],
+      selectedAccountId: null, invalidateOverview: vi.fn(), applyOverviewFilters: vi.fn(),
+    } as WorkbenchModalDeps }
+    const { result } = renderHook(() => useWorkbenchModals(depsBox.current))
+    act(() => { result.current.openMembers('acc-1') })
+    await waitFor(() => expect(result.current.employeesState).toBe('ready'))
+    let resolveSave: (value: unknown) => void = () => undefined
+    apiMock.hostAction.mockImplementationOnce(() => new Promise(resolve => { resolveSave = resolve }))
+    const firstSave = result.current.saveMembers({ draft: { directors: ['e1'], operator: null, shooter: null, editor: null }, expectedVersion: 0 })
+    let busy: unknown = 'not-run'
+    await act(async () => {
+      busy = await result.current.saveMembers({ draft: { directors: [], operator: null, shooter: null, editor: null }, expectedVersion: 0 })
+    })
+    expect(busy).toEqual({ kind: 'error', code: 'MEMBER_SAVE_IN_PROGRESS' })
+    resolveSave({ status: 'ready', data: {} })
+    await act(async () => { await firstSave })
+    expect(apiMock.hostAction.mock.calls.filter(([action]) => action === 'account.member.set')).toHaveLength(1)
+  })
+
+  it('保存成功响应在途时切到另一账号：旧保存不关闭新弹层，收尾刷新照做', async () => {
+    apiMock.hostAction.mockReset()
+    apiMock.hostAction.mockResolvedValue({ status: 'ready', employees: [] })
+    const refreshed = [accountRowOf('acc-2', membersOf({ version: 4 }), '账号二')]
+    const refreshAccounts = vi.fn(async () => refreshed)
+    const depsBox = { current: {
+      t, notify: vi.fn(), refreshAccounts,
+      accounts: [accountRowOf('acc-1', membersOf({ version: 0 }), '账号一'), accountRowOf('acc-2', null, '账号二')],
+      selectedAccountId: null, invalidateOverview: vi.fn(), applyOverviewFilters: vi.fn(),
+    } as WorkbenchModalDeps }
+    const { result } = renderHook(() => useWorkbenchModals(depsBox.current))
+    act(() => { result.current.openMembers('acc-1') })
+    await waitFor(() => expect(result.current.employeesState).toBe('ready'))
+    let resolveSave: (value: unknown) => void = () => undefined
+    apiMock.hostAction.mockImplementationOnce(() => new Promise(resolve => { resolveSave = resolve }))
+    const firstSave = result.current.saveMembers({ draft: { directors: [], operator: null, shooter: null, editor: null }, expectedVersion: 0 })
+    // 保存在途时切到 acc-2 弹层（编程路径；UI 遮罩下不会发生，守卫旧响应）。
+    act(() => { result.current.openMembers('acc-2') })
+    expect(result.current.membersModal?.accountId).toBe('acc-2')
+    resolveSave({ status: 'ready', data: {} })
+    let outcome: unknown = 'not-run'
+    await act(async () => { outcome = await firstSave })
+    expect(outcome).toBeNull()
+    // acc-2 弹层保留（不被 acc-1 的迟到成功关闭）。
+    expect(result.current.membersModal?.accountId).toBe('acc-2')
+    expect(refreshAccounts).toHaveBeenCalledTimes(1)
+  })
+
+  it('重新加载在途时切到另一账号：旧重载不把前一账号成员换入新弹层', async () => {
+    apiMock.hostAction.mockReset()
+    apiMock.hostAction.mockResolvedValue({ status: 'ready', employees: [] })
+    const acc1Fresh = accountRowOf('acc-1', membersOf({ version: 5, directors: [ref('e1', '陈一')] }), '账号一')
+    const refreshAccounts = vi.fn(async () => [acc1Fresh])
+    const depsBox = { current: {
+      t, notify: vi.fn(), refreshAccounts,
+      accounts: [accountRowOf('acc-1', membersOf({ version: 0 }), '账号一'), accountRowOf('acc-2', null, '账号二')],
+      selectedAccountId: null, invalidateOverview: vi.fn(), applyOverviewFilters: vi.fn(),
+    } as WorkbenchModalDeps }
+    const { result } = renderHook(() => useWorkbenchModals(depsBox.current))
+    act(() => { result.current.openMembers('acc-1') })
+    await waitFor(() => expect(result.current.employeesState).toBe('ready'))
+    let resolveReload: (value: AccountRow[]) => void = () => undefined
+    refreshAccounts.mockImplementationOnce(() => new Promise(resolve => { resolveReload = resolve }))
+    const pendingReload = result.current.reloadMembers()
+    // 重载在途时切到 acc-2。
+    act(() => { result.current.openMembers('acc-2') })
+    resolveReload([acc1Fresh])
+    await act(async () => { await pendingReload })
+    // acc-2 弹层不被换入 acc-1 的成员。
+    expect(result.current.membersModal?.accountId).toBe('acc-2')
+    expect(result.current.membersModal?.members).toBeNull()
   })
 
   it('closeMembers 在保存中不关闭；保存完成后可正常关闭', async () => {

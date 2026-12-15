@@ -14,7 +14,7 @@
 | [机器人额度调整键长度](features/quota-key-length.md) | 阶段 7 · F10 | 本地通过，真实网关和管理员真机待验 |
 | [激活及更换凭据恢复](features/activation-recovery.md) | 阶段 8 · F12 | 本地通过，双身份真机待验 |
 | [报表投递次数与宽限](features/report-dispatch.md) | 阶段 9 · F13 | 三平台同库竞争、迁移与工作台提示本地通过，真实消费待验 |
-| [抖音成员与成功收据一致性](features/member-receipt.md) | 阶段 10 · F14 | 已登记，待验收 |
+| [抖音成员与成功收据一致性](features/member-receipt.md) | 阶段 10 · F14 | 同库并发、事务回滚及客户端核对本地通过，真机待验 |
 | [兼容发布与消费健康核验](features/deployment-readiness.md) | 阶段 11 · F16、F17 | 已登记，待验收 |
 | [企业包行为测试与桌面打包门禁](features/desktop-behavior-gate.md) | 阶段 12 · F18 | 已登记，待验收 |
 | [目录说明、局部映射与共享队列](features/catalog-and-ownership.md) | 阶段 13 · F19、F20、LC06 | 已登记，待验收 |

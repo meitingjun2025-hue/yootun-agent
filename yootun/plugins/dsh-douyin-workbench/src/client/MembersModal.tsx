@@ -15,11 +15,12 @@ import type { MemberSaveFailure } from './use-workbench-modals.ts'
 import css from './workbench.module.css'
 
 /** 保存业务错误码 → 词典键（未登记码走通用保存失败文案）。 */
-const MEMBER_ERROR_KEYS: Readonly<Record<string, 'member.error.accountNotFound' | 'member.error.employeeNotFound' | 'reason.MEMBER_DUPLICATE' | 'reason.MEMBER_LIMIT_EXCEEDED'>> = {
+const MEMBER_ERROR_KEYS: Readonly<Record<string, 'member.error.accountNotFound' | 'member.error.employeeNotFound' | 'reason.MEMBER_DUPLICATE' | 'reason.MEMBER_LIMIT_EXCEEDED' | 'reason.MEMBER_SAVE_IN_PROGRESS'>> = {
   ACCOUNT_NOT_FOUND: 'member.error.accountNotFound',
   EMPLOYEE_NOT_FOUND: 'member.error.employeeNotFound',
   MEMBER_DUPLICATE: 'reason.MEMBER_DUPLICATE',
   MEMBER_LIMIT_EXCEEDED: 'reason.MEMBER_LIMIT_EXCEEDED',
+  MEMBER_SAVE_IN_PROGRESS: 'reason.MEMBER_SAVE_IN_PROGRESS',
 }
 
 /** 单值角色（运营 → 拍摄 → 剪辑）。 */
@@ -95,9 +96,9 @@ export function MembersModal(props: MembersModalProps): ReactNode {
   const directoryReady = props.employeesState === 'ready'
   const directoryEmpty = directoryReady && props.employees.length === 0
   const atLimit = draft.directors.length >= DIRECTOR_MAX
-  const conflictPendingReload = failure?.kind === 'conflict'
+  const blockingFailure = failure?.kind === 'conflict' || failure?.kind === 'unknown'
   const unreadable = reloaded && baseline === null
-  const saveDisabled = props.saving || !directoryReady || !dirty || conflictPendingReload || unreadable
+  const saveDisabled = props.saving || !directoryReady || !dirty || blockingFailure || unreadable
 
   // 花名解析：实时目录优先，成员投影快照兜底（已调离员工的展示名），缺失显示「未知成员」。
   const memberNames = useMemo(() => {
@@ -182,7 +183,7 @@ export function MembersModal(props: MembersModalProps): ReactNode {
       return
     }
     setFailure(result)
-    if (result.code === 'EMPLOYEE_NOT_FOUND') props.onRetryEmployees()
+    if (result.kind === 'error' && result.code === 'EMPLOYEE_NOT_FOUND') props.onRetryEmployees()
   }
 
   const reload = async (): Promise<void> => {
@@ -315,9 +316,15 @@ export function MembersModal(props: MembersModalProps): ReactNode {
           </div>
         ) : failure !== null && (
           <div className={css.memberErrorBlock} role='alert'>
-            {failure.kind === 'conflict' ? (
+            {failure.kind === 'conflict' || failure.kind === 'unknown' ? (
               <>
-                <p className={css.formError}>{t('member.error.conflict')}</p>
+                <p className={css.formError}>
+                  {failure.kind === 'conflict'
+                    ? t('member.error.conflict')
+                    : failure.reconciled
+                      ? t('member.error.unknownDiffers')
+                      : t('member.error.unknownUnverified')}
+                </p>
                 {reloadFailed && <p className={css.formError}>{t('member.reloadFailed')}</p>}
                 <Button variant='outline' size='sm' disabled={props.saving || reloadPending} onClick={() => { void reload() }}>
                   {t('member.reload')}
