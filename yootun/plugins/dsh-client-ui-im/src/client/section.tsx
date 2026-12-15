@@ -15,7 +15,8 @@ import { presetDisplayText } from '@deepseek-ai/dsh-agent-preset-registry/displa
 import type { BuiltInPresetCopyKey } from '@deepseek-ai/dsh-agent-preset-registry/types'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
-  botStatusPresentation, maskPrincipal, remainingCopy, setupStatePresentation,
+  botStatusPresentation, botVerificationKeys, maskPrincipal, orphanVerifications, orphanVerificationKey, remainingCopy, setupStatePresentation,
+  type BotVerificationKey,
   type ImSetupPoller, type ImStatusPoller,
 } from './status.ts'
 import {
@@ -279,8 +280,9 @@ export function ImSection(props: ImSectionProps): ReactNode {
   const [saveError, setSaveError] = useState(false)
   const formId = useId()
 
-  const platforms = snapshot.ready && snapshot.view !== undefined ? snapshot.view.platforms : []
-  const allBots = snapshot.ready && snapshot.view !== undefined ? snapshot.view.bots : []
+  const view = snapshot.ready && snapshot.view !== undefined ? snapshot.view : undefined
+  const platforms = view?.platforms ?? []
+  const allBots = view?.bots ?? []
   const bots = allBots.filter(bot => !removed.has(bot.id))
 
   // 平台 tab 的取值域：状态目录（目录序即平台序，含 setup 能力与 manual 声明）。
@@ -288,6 +290,13 @@ export function ImSection(props: ImSectionProps): ReactNode {
   const active = platformIds.includes(activePlatform) ? activePlatform : platformIds[0] ?? ''
   const platformBots = bots.filter(bot => bot.platform === active)
   const onlineCount = platformBots.filter(bot => bot.state === 'online').length
+
+  // 待核对提示（F05）：卡片内提示按 bot id 关联；目标已删除的孤儿行与降级
+  // 提示独立于机器人卡片，渲染在列表上方。孤儿行跟随当前平台 tab（与机器人
+  // 列表同口径）；降级提示全局渲染。
+  const cardHintsOf = (botId: string): BotVerificationKey[] => view === undefined ? [] : botVerificationKeys(view, botId)
+  const orphans = view === undefined ? [] : orphanVerifications(view).filter(row => row.platform === active)
+  const degraded = view?.bindingVerificationsDegraded === true
 
   /** 当前平台的目录条目（能力与绑定字段的数据源）。 */
   const activeEntry = platforms.find(entry => entry.id === active)
@@ -1126,6 +1135,15 @@ export function ImSection(props: ImSectionProps): ReactNode {
           表单内已有同一 error 的渲染）。 */}
       {error.length > 0 && !manualOpen ? <p className={css.notice} role="alert">{error}</p> : null}
 
+      {/* 待核对提示（F05）：孤儿行与降级提示独立于机器人卡片——目标记录已删除
+          的核对结果不能因为没有卡片而不提示，也不把异常伪装成离线或保存失败。 */}
+      {degraded ? <p className={css.notice} role="status">{t('verifyDegraded')}</p> : null}
+      {orphans.map(row => (
+        <p key={`${row.platform}:${row.action}:${row.recordedAt}`} className={css.notice} role="status">
+          {t(orphanVerificationKey(row), { platform: props.platformName(row.platform) })}
+        </p>
+      ))}
+
       {/* 标题与它下方的内容一致：平台没有机器人且空态卡被隐藏（接入表单打开
           或 attempt 进行中）时不渲染孤立的标题；未就绪、加载失败、有机器人时照常。 */}
       {!(snapshot.ready && snapshot.view !== undefined && platformBots.length === 0 && (manualOpen || setupFormOpen || attemptInView))
@@ -1183,6 +1201,9 @@ export function ImSection(props: ImSectionProps): ReactNode {
                                     </div>
                                   )
                                 : null}
+                              {cardHintsOf(bot.id).map(key => (
+                                <p key={key} className={css.hint} role="status">{t(key)}</p>
+                              ))}
                               {platforms.find(entry => entry.id === bot.platform)?.fields.some(field => !field.secret) === true
                                 ? configBlock(bot)
                                 : null}

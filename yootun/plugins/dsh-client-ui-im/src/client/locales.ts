@@ -120,6 +120,11 @@ export const zh = {
   'setupError.already_bound': '该微信账号已接入，无需重复接入；凭据失效请先解绑再重新扫码',
   'setupError.verify_code_blocked': '配对码多次错误，请重新生成二维码',
   'setupError.credentials_incomplete': '微信返回的凭据不完整，请重新扫码',
+  verifyPendingBind: '登记待核对：远端未确认本次登记；核对上报不影响已可用的聊天，请管理人员按最新状态核对',
+  verifyPendingUnbind: '解绑待核对：本机已解除登记但远端未确认，机器人可能仍在线；核对上报不影响已可用的聊天，请管理人员按最新状态核对',
+  verifyPendingOrphanBind: '{platform} 有一次登记未获远端确认，对应机器人状态待核对；核对上报不影响已可用的聊天，请管理人员按最新状态核对',
+  verifyPendingOrphanUnbind: '{platform} 有一次解绑未获远端确认，对应机器人状态待核对；核对上报不影响已可用的聊天，请管理人员按最新状态核对',
+  verifyDegraded: '登记核对记录不可用，无法逐项提示待核对状态；请管理人员按最新状态核对',
 } as const
 
 export type ImLocaleKey = keyof typeof zh
@@ -238,6 +243,11 @@ export const en: Record<ImLocaleKey, string> = {
   'setupError.already_bound': 'This WeChat account is already connected; unbind it first when its credentials fail',
   'setupError.verify_code_blocked': 'The pairing code failed too many times; generate a new QR code',
   'setupError.credentials_incomplete': 'WeChat returned incomplete credentials; scan again',
+  verifyPendingBind: 'Registration pending verification: the remote did not confirm it; reporting does not interrupt chat that already works, and an administrator should check the latest state',
+  verifyPendingUnbind: 'Unbinding pending verification: the local record is removed but the remote did not confirm it, so the bot may still be online; reporting does not interrupt chat that already works, and an administrator should check the latest state',
+  verifyPendingOrphanBind: 'One {platform} registration was never confirmed remotely and that bot\'s current state is unverified; reporting does not interrupt chat that already works, and an administrator should check the latest state',
+  verifyPendingOrphanUnbind: 'One {platform} unbinding was never confirmed remotely and that bot\'s current state is unverified; reporting does not interrupt chat that already works, and an administrator should check the latest state',
+  verifyDegraded: 'The verification records are unavailable, so per-item hints cannot be shown; an administrator should check the latest state',
 }
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {

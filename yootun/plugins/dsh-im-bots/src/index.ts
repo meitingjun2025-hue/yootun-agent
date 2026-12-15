@@ -13,6 +13,7 @@
  * @module @yootun/dsh-im-bots
  */
 import type { Context } from '@deepseek-ai/cordis'
+import { getOrCreateAnonymousUserId } from '@deepseek-ai/dsh-anonymous-user-id'
 import { mkdir, rename, stat } from 'node:fs/promises'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
@@ -30,11 +31,12 @@ import type { ImMessageEvent } from '@deepseek-ai/dsh-im'
 import type { Session } from '@deepseek-ai/cordis-plugin-im-core'
 import type { Bot } from '@deepseek-ai/cordis-plugin-im-core'
 import z from '@deepseek-ai/schemastery'
-import type { ImBotState, ImStatusResponse } from '@yootun/dsh-im-kit'
+import type { ImBotState } from '@yootun/dsh-im-kit'
 import type { ImRuleProvider, RouterComposition, RouterRule } from '@yootun/dsh-im-router'
 import { catalog, catalogPlatforms } from './catalog.ts'
 import { carriesImage, deliverWelcome as sendWelcome } from './welcome.ts'
-import { createBindingReporter } from './binding-report.ts'
+import { createBindingReporter, type ImBindingReportReservation } from './binding-report.ts'
+import { BindingVerificationLedger, targetDigestOf } from './binding-verify.ts'
 import {
   botWorkspaceDir, clearLatchedState, compositionOf, compositionOverridesOf, defaultWorkspaceDir, imHomeDir,
   isLegacyWorkspaceCwd, latchState, mutateRegistry, newBotId, principalOf, readRegistry, readRegistrySync, readState,
@@ -46,7 +48,7 @@ import {
   IM_BOTS_DELETE_PATH, IM_BOTS_PATH, IM_STATUS_PATH,
   InvalidRequestError,
   createImBotsDeleteRouteHandler, createImBotsRouteHandler, createImStatusRouteHandler,
-  type UpsertRequest,
+  type ImBindingVerificationNotice, type ImStatusSnapshot, type UpsertRequest,
 } from './routes.ts'
 import { projectBotState } from './status.ts'
 import {
@@ -251,9 +253,6 @@ export function apply(ctx: Context, config: Config): void {
     return next
   }
 
-  // 登记上报在写链之外启动；effect 负责中止在途调用并等待其 settle。
-  const bindingReports = createBindingReporter(ctx)
-
   const messageOf = (error: unknown): string => error instanceof Error ? error.message : String(error)
 
   /** The name of one unknown error value; credential-service error text may quote stored values, so only the name enters the log. */
@@ -266,6 +265,19 @@ export function apply(ctx: Context, config: Config): void {
   const warnWorkspaceGroup: WorkspaceGroupWarn = (message, error) => {
     ctx.logger.warn('yootun-im-bots: %s: %s', message, loggableError(error))
   }
+
+  // 绑定登记核对标记（F05）：本地提交成功、远端回执未核实的写操作落最小标记，
+  // 供设置页「登记待核对」提示与重启后的核对引导。随进程启动恢复（只提示，
+  // 不重放）；写降级置 degraded，日志只带稳定类别与可读消息，不含主键或请求体。
+  const ledger = new BindingVerificationLedger(dir, (message, error) => {
+    ctx.logger.error('%s: %s', message, loggableError(error))
+  })
+  // 启动恢复先行排队；写链内的预留沿 ledger 串行链排在恢复之后（重启加载与
+  // 新增写不竞争顺序）。
+  ledger.load()
+
+  // 登记上报在写链之外派发；预留（含请求体快照与待核对标记）发生在写链内。
+  const bindingReports = createBindingReporter(ctx, ledger)
 
   /** The serial chain every group registration and session attachment runs on, in queue order. */
   let groupChain: Promise<void> = Promise.resolve()
@@ -705,28 +717,51 @@ export function apply(ctx: Context, config: Config): void {
   // 覆写的原样回传（空覆写省略），endpoint 原样透传便于排障（ownerId 不透传），
   // workspaceDir 是部署生效的默认工作目录（覆写缺席时设置页工作区行的显示值；
   // 客户端无从得知 $DSH_HOME）。
-  const snapshot = (): ImStatusResponse => ({
-    schemaVersion: 1,
-    revision,
-    workspaceDir: defaults.cwd ?? defaultWorkspaceDir(),
-    platforms: catalogPlatforms(),
-    bots: [...runtimes.values()].map((runtime) => {
-      const overrides = compositionOverridesOf(runtime.record)
+  // bindingVerifications（F05）：待核对行按目标摘要关联到现存 bot 行；摘要与
+  // 上报同源（安装标识、平台、主体的三元组），其他安装身份留下的旧标记关联不
+  // 到当前卡片，按孤儿行展示。目标记录已删除的行不带 botId（设置页给独立于
+  // 机器人列表的核对提示）。只下发平台、动作、时间与 bot id，不下发主键、
+  // 摘要或请求体。
+  const snapshot = (): ImStatusSnapshot => {
+    const installId = getOrCreateAnonymousUserId()
+    const botByTarget = new Map([...runtimes.values()].map(runtime => {
+      const record = runtime.record
+      return [targetDigestOf(installId, record.platform, principalOf(record)), record.id] as const
+    }))
+    const verifications = ledger.project().map((row): ImBindingVerificationNotice => {
+      const botId = botByTarget.get(row.target)
       return {
-        id: runtime.record.id,
-        platform: runtime.record.platform,
-        label: runtime.record.label,
-        principal: principalOf(runtime.record),
-        enabled: runtime.record.enabled,
-        state: runtime.state,
-        defaultCwd: botWorkspaceDir(runtime.record, defaults),
-        ...(runtime.reason !== undefined ? { reason: runtime.reason } : {}),
-        ...(runtime.lastErrorAt !== undefined ? { lastErrorAt: runtime.lastErrorAt } : {}),
-        ...(overrides !== undefined ? { composition: overrides } : {}),
-        ...(runtime.record.endpoint !== undefined ? { endpoint: runtime.record.endpoint } : {}),
+        platform: row.platform,
+        action: row.action,
+        recordedAt: row.recordedAt,
+        ...(botId !== undefined ? { botId } : {}),
       }
-    }),
-  })
+    })
+    return {
+      schemaVersion: 1,
+      revision,
+      workspaceDir: defaults.cwd ?? defaultWorkspaceDir(),
+      platforms: catalogPlatforms(),
+      bots: [...runtimes.values()].map((runtime) => {
+        const overrides = compositionOverridesOf(runtime.record)
+        return {
+          id: runtime.record.id,
+          platform: runtime.record.platform,
+          label: runtime.record.label,
+          principal: principalOf(runtime.record),
+          enabled: runtime.record.enabled,
+          state: runtime.state,
+          defaultCwd: botWorkspaceDir(runtime.record, defaults),
+          ...(runtime.reason !== undefined ? { reason: runtime.reason } : {}),
+          ...(runtime.lastErrorAt !== undefined ? { lastErrorAt: runtime.lastErrorAt } : {}),
+          ...(overrides !== undefined ? { composition: overrides } : {}),
+          ...(runtime.record.endpoint !== undefined ? { endpoint: runtime.record.endpoint } : {}),
+        }
+      }),
+      ...(ledger.pending ? { bindingVerifications: verifications } : {}),
+      ...(ledger.degraded ? { bindingVerificationsDegraded: true } : {}),
+    }
+  }
 
   /**
    * The record an upsert addresses: by id when given, otherwise by platform +
@@ -851,10 +886,16 @@ export function apply(ctx: Context, config: Config): void {
    * Apply one upsert. The precheck, the credential writes, the registry commit
    * and the replaced-reference unset hold the write serial chain, so concurrent
    * upserts of one principal cannot both pass the precheck or overwrite each
-   * other's credential; the mount reload runs after the chain is released.
+   * other's credential. The binding report is reserved inside the chain right
+   * after the commit is durable (frozen body, pending verification mark, queue
+   * slot behind the target's tail); its dispatch waits for the mount reload. A
+   * failure of the post-commit steps that reservation precedes — the replaced
+   * credential's unset or the committed-record read-back — settles the report
+   * as definitely not sent, keeps its pending hint, and rethrows the original
+   * error; the commit itself stays durable.
    */
   const upsert = async (request: UpsertRequest): Promise<{ id: string }> => {
-    const runtime = await enqueueWrite(async (): Promise<BotRuntime> => {
+    const committed = await enqueueWrite(async (): Promise<{ runtime: BotRuntime; reservation: ImBindingReportReservation }> => {
       // 日志主体：id 优先；创建（尚无 id）以主键值标识。
       const subject = request.id ?? `(new, principal ${request.principal.value})`
       // 身份预检（读）：id 必须存在；换主键的更新必须携带新 secret（否则提交会落
@@ -884,6 +925,7 @@ export function apply(ctx: Context, config: Config): void {
         await credentialStep('storing the credential', subject, () => ctx.credentials.set(ref, secret))
       }
       let committedId = ''
+      let committedRecord: BotRecord | undefined
       try {
         await loggedStep('the registry commit', subject, () => mutateRegistry(dir, (draft) => {
           // 不变量兜底：平台 + 主键唯一。预检与提交同持写串行链，正常路径到不了这里；
@@ -909,6 +951,7 @@ export function apply(ctx: Context, config: Config): void {
               ownerId: request.ownerId,
             }
             draft.bots.push(record)
+            committedRecord = record
             committedId = record.id
             return
           }
@@ -927,6 +970,7 @@ export function apply(ctx: Context, config: Config): void {
           // 时不必带回这两个字段，也不把它们清空）。
           target.endpoint = request.endpoint ?? target.endpoint
           target.ownerId = request.ownerId ?? target.ownerId
+          committedRecord = target
           committedId = target.id
         }))
         revision += 1
@@ -941,36 +985,64 @@ export function apply(ctx: Context, config: Config): void {
         }
         throw error
       }
-      // 换引用的成功提交：旧引用的凭据随之解绑，不留孤儿 secret。
-      if (matched !== undefined && matched.secretRef !== ref) {
-        await credentialStep('unbinding the replaced credential reference', subject,
-          () => ctx.credentials.unset(matched.secretRef))
+      if (committedRecord === undefined) {
+        throw new Error(`yootun-im-bots: the registry commit of ${subject} produced no record`)
       }
-      // 内存与挂载同步：记录换新（挂载重载在出链之后，禁用 = 仅销毁）。
-      const record = await loggedStep('reading the committed record back', subject,
-        () => readRegistry(dir).then(latest => latest.bots.find(entry => entry.id === committedId)))
-      if (record === undefined) throw new Error(`yootun-im-bots: the committed record ${committedId} is not readable back`)
-      let runtime = runtimes.get(record.id)
-      if (runtime === undefined) {
-        runtime = { record, state: record.enabled ? 'connecting' : 'offline', welcomePending: request.secret !== undefined }
-        runtimes.set(record.id, runtime)
-      } else {
-        runtime.record = record
-        // 带新 secret 的更新是一次重新绑定：欢迎语按新绑定再发一次；设置页保存（不带 secret）不触发。
-        if (request.secret !== undefined) runtime.welcomePending = true
-      }
+      // 持久提交已确认、写链未释放：冻结上报请求体并预留队列槽位（挂载重载
+      // 之后才放行派发，本地提交顺序因此就是远端处理顺序）。预留紧随持久化
+      // 建立：其后的后置步骤（旧凭据解绑、提交回读）都可能失败，失败时本项
+      // 按明确未受理结算并保留待核对标记，原错误继续上抛。
+      const reservation = bindingReports.reserveBind(committedRecord)
       try {
-        await ensureWorkspaceDir(record)
+        // 换引用的成功提交：旧引用的凭据随之解绑，不留孤儿 secret。
+        if (matched !== undefined && matched.secretRef !== ref) {
+          await credentialStep('unbinding the replaced credential reference', subject,
+            () => ctx.credentials.unset(matched.secretRef))
+        }
+        // 内存与挂载同步：记录换新（挂载重载在出链之后，禁用 = 仅销毁）。
+        const record = await loggedStep('reading the committed record back', subject,
+          () => readRegistry(dir).then(latest => latest.bots.find(entry => entry.id === committedId)))
+        if (record === undefined) throw new Error(`yootun-im-bots: the committed record ${committedId} is not readable back`)
+        let runtime = runtimes.get(record.id)
+        if (runtime === undefined) {
+          runtime = { record, state: record.enabled ? 'connecting' : 'offline', welcomePending: request.secret !== undefined }
+          runtimes.set(record.id, runtime)
+        } else {
+          runtime.record = record
+          // 带新 secret 的更新是一次重新绑定：欢迎语按新绑定再发一次；设置页保存（不带 secret）不触发。
+          if (request.secret !== undefined) runtime.welcomePending = true
+        }
+        try {
+          await ensureWorkspaceDir(record)
+        } catch (error: unknown) {
+          logWorkspaceDirFailure('creating the workspace directory after upsert', record, error)
+        }
+        return { runtime, reservation }
       } catch (error: unknown) {
-        logWorkspaceDirFailure('creating the workspace directory after upsert', record, error)
+        // 后置步骤失败：本地提交保留真实结果；上报按明确未受理结算（标记保留
+        // 为「登记待核对」），不阻塞同目标后项，原错误继续上抛。
+        reservation.abandon()
+        throw error
       }
-      return runtime
     })
+    const runtime = committed.runtime
+    const reservation = committed.reservation
     // 分组登记不占适配器重载的关键路径：入组请求与本记录的登记同链串行，首条
     // 消息创建的会话不会抢在登记之前入组。
     queueWorkspaceGroups([runtime.record])
-    await loggedStep('the mount reload', runtime.record.id, () => reloadRuntime(runtime))
-    bindingReports.reportBind(runtime.record)
+    try {
+      await loggedStep('the mount reload', runtime.record.id, () => reloadRuntime(runtime))
+    } catch (error: unknown) {
+      // 重载自身失败：本地绑定保留真实结果，上报按明确未受理结算并保持待核对，
+      // 不回滚成功的绑定，也不阻塞同目标的后项。
+      reservation.abandon()
+      throw error
+    }
+    if (runtime.state === 'fatal') {
+      reservation.abandon()
+    } else {
+      reservation.release()
+    }
     return { id: runtime.record.id }
   }
 
@@ -978,10 +1050,16 @@ export function apply(ctx: Context, config: Config): void {
    * Apply one delete. The credential unset, the registry commit and the latched
    * state clear hold the write serial chain; the unmount runs after the chain
    * is released. A credential-unset failure keeps the record (the route
-   * converges to 500) — deletion resumes with a retry.
+   * converges to 500) — deletion resumes with a retry. The unbind report is
+   * reserved inside the chain right after the removal commit is durable, from
+   * the pre-deletion record (frozen body, pending verification mark, queue slot
+   * behind the target's tail); its dispatch waits for the mount teardown. A
+   * latched-state clear failure after that reservation settles the report as
+   * definitely not sent, keeps its pending hint, and rethrows the original
+   * error — the removal itself stays committed.
    */
   const remove = async (id: string): Promise<void> => {
-    const unmounted = await enqueueWrite(async (): Promise<BotRuntime | undefined> => {
+    const committed = await enqueueWrite(async (): Promise<{ runtime: BotRuntime; reservation: ImBindingReportReservation } | undefined> => {
       const runtime = runtimes.get(id)
       if (runtime === undefined) return undefined
       // 凭据先解绑（契约）：失败保留记录并上抛。
@@ -993,13 +1071,32 @@ export function apply(ctx: Context, config: Config): void {
       revision += 1
       runtimes.delete(id)
       delete latch.bots[id]
-      await loggedStep('clearing the latched state', id, () => clearLatchedState(dir, id))
-      return runtime
+      // 持久删除已确认、写链未释放：从删除前的原记录冻结解绑目标并预留队列
+      // 槽位（拆卸完成后才放行派发，本地提交顺序因此就是远端处理顺序）。预留
+      // 紧随持久化建立：其后的告警文件清理可能失败，失败时本项按明确未受理
+      // 结算并保留待核对标记，原错误继续上抛。
+      const reservation = bindingReports.reserveUnbind(runtime.record)
+      try {
+        await loggedStep('clearing the latched state', id, () => clearLatchedState(dir, id))
+      } catch (error: unknown) {
+        // 告警清理失败：本地删除保留真实结果；上报按明确未受理结算（标记保留
+        // 为「登记待核对」），不阻塞同目标后项，原错误继续上抛。
+        reservation.abandon()
+        throw error
+      }
+      return { runtime, reservation }
     })
-    if (unmounted === undefined) return
-    // 卸载在写链之外（挂载链），与 reloadRuntime 同口径。
-    await loggedStep('the mount teardown', id, () => enqueue(async () => { await unmountRuntime(unmounted) }))
-    bindingReports.reportUnbind(unmounted.record)
+    if (committed === undefined) return
+    try {
+      // 卸载在写链之外（挂载链），与 reloadRuntime 同口径。
+      await loggedStep('the mount teardown', id, () => enqueue(async () => { await unmountRuntime(committed.runtime) }))
+    } catch (error: unknown) {
+      // 拆卸自身失败：本地删除保留真实结果，上报按明确未受理结算并保持待核对，
+      // 不阻塞同目标的后项。
+      committed.reservation.abandon()
+      throw error
+    }
+    committed.reservation.release()
   }
 
   // 分组面随两个可选服务就绪后建立：工作区注册表的初始化要读完全部历史会话，

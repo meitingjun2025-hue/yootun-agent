@@ -110,10 +110,40 @@ function send(res: ImRouteResponse, code: number, payload: object): void {
   res.end(JSON.stringify(payload))
 }
 
+/**
+ * One pending binding verification projected for the settings page: the
+ * operation whose remote receipt is unverified. A row attached to a live bot
+ * carries its registry id; a row whose target record has been deleted carries
+ * none. The payload never carries the platform principal, the target digest,
+ * or any request-body field.
+ */
+export interface ImBindingVerificationNotice {
+  /** Registry id of the bot the pending write addresses; absent once its record is deleted. */
+  botId?: string
+  /** Platform id of the pending write. */
+  platform: string
+  /** The unverified operation. */
+  action: 'bind' | 'unbind'
+  /** ISO 8601 time the pending mark was recorded. */
+  recordedAt: string
+}
+
+/**
+ * The status payload with this plugin's binding-verification projection. The
+ * extra fields are optional wire additions: readers of the base
+ * {@linkcode ImStatusResponse} ignore them, and an older deployment omits them.
+ */
+export interface ImStatusSnapshot extends ImStatusResponse {
+  /** Pending binding verifications, oldest first; absent while none is pending. */
+  bindingVerifications?: ImBindingVerificationNotice[]
+  /** The verification marks are unreadable or unwritable; the per-item hints cannot be trusted. */
+  bindingVerificationsDegraded?: boolean
+}
+
 /** The snapshot source the GET route projects (the registry runtime's read face). */
 export interface ImStatusSnapshotSource {
   /** Build the current read-only status payload. */
-  snapshot(): ImStatusResponse
+  snapshot(): ImStatusSnapshot
 }
 
 /**

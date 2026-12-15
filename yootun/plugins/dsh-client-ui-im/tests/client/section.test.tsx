@@ -203,6 +203,45 @@ describe('平台 tab 与机器人卡', () => {
     expect(container.textContent).toContain('onlineCount')
   })
 
+  it('待核对提示按 bot 关联渲染在卡片内，孤儿与降级提示渲染在列表上方', () => {
+    const view: ImStatusView = {
+      ...STATUS_VIEW,
+      bindingVerifications: [
+        { botId: 'bot-1', platform: 'lark', action: 'bind', recordedAt: '2026-12-15T00:00:00.000Z' },
+        { botId: 'bot-1', platform: 'lark', action: 'unbind', recordedAt: '2026-12-15T00:01:00.000Z' },
+        { platform: 'wecom', action: 'unbind', recordedAt: '2026-12-15T00:02:00.000Z' },
+        { platform: 'lark', action: 'bind', recordedAt: '2026-12-15T00:03:00.000Z' },
+      ],
+      bindingVerificationsDegraded: true,
+    }
+    act(() => { root.render(<ImSection {...sectionProps({ createStatus: () => pollerOf(view) })} />) })
+    // 当前 tab（lark）：卡片内提示（bind + unbind 各一条）与 lark 孤儿行。
+    const cards = [...container.querySelectorAll('li')]
+    expect(cards).toHaveLength(1)
+    expect(cards[0]?.textContent).toContain('verifyPendingBind')
+    expect(cards[0]?.textContent).toContain('verifyPendingUnbind')
+    expect(container.textContent).toContain('verifyPendingOrphanBind')
+    // 其他平台的孤儿行不跨 tab 渲染。
+    expect(container.textContent).not.toContain('verifyPendingOrphanUnbind')
+    // 降级提示全局可见。
+    expect(container.textContent).toContain('verifyDegraded')
+
+    // 切到 wecom tab：只剩 wecom 孤儿行与降级提示，lark 卡片提示不跨平台出现。
+    const wecomTab = [...container.querySelectorAll('[role="tab"]')].find(node => node.getAttribute('aria-selected') === 'false')
+    act(() => { wecomTab?.dispatchEvent(new Event('click', { bubbles: true })) })
+    expect(container.textContent).toContain('verifyPendingOrphanUnbind')
+    expect(container.textContent).not.toContain('verifyPendingOrphanBind')
+    expect(container.textContent).toContain('verifyDegraded')
+  })
+
+  it('快照不带待核对字段时不渲染任何核对提示', () => {
+    act(() => { root.render(<ImSection {...sectionProps()} />) })
+    expect(container.textContent).not.toContain('verifyPendingBind')
+    expect(container.textContent).not.toContain('verifyPendingUnbind')
+    expect(container.textContent).not.toContain('verifyPendingOrphanBind')
+    expect(container.textContent).not.toContain('verifyDegraded')
+  })
+
   it('tab 计数徽标按平台统计机器人数量', () => {
     const view: ImStatusView = {
       ...STATUS_VIEW,
@@ -523,6 +562,26 @@ describe('字段标签词典', () => {
     expect(zh['manualButton.lark']).toBe('手动接入')
     expect(zh['manualButton.wecom']).toBe('手动接入机器人')
   })
+
+  it('核对提示不断言机器人已删除、不保证聊天可用，说明上报不妨碍已可用的聊天并指引核对', async () => {
+    const { zh, en } = await import('../../src/client/locales.ts')
+    const keys = ['verifyPendingBind', 'verifyPendingUnbind', 'verifyPendingOrphanBind', 'verifyPendingOrphanUnbind'] as const
+    for (const key of keys) {
+      // 未决记录只证明某次登记或解绑未获确认：不推断机器人已删除（孤儿行也
+      // 只是关联不上卡片），不推断一定可聊天或不可用。
+      expect(zh[key]).not.toContain('已删除')
+      expect(en[key]).not.toContain('deleted')
+      // 说明的对象是上报本身：核对上报不妨碍本已可用的聊天。
+      expect(zh[key]).toContain('核对上报不影响已可用的聊天')
+      expect(en[key]).toContain('reporting does not interrupt chat that already works')
+      // 指引管理人员核对最新状态。
+      expect(zh[key]).toContain('按最新状态核对')
+      expect(en[key]).toContain('check the latest state')
+    }
+    // 解绑待核对与「在线」徽章可并存：明确机器人可能仍在线。
+    expect(zh.verifyPendingUnbind).toContain('可能仍在线')
+    expect(en.verifyPendingUnbind).toContain('may still be online')
+  })
 })
 
 describe('parseImStatus / parseImSetup wire 校验', () => {
@@ -545,5 +604,37 @@ describe('parseImStatus / parseImSetup wire 校验', () => {
     expect(parseImSetup({ ...SETUP_VIEW, attempt: { platform: 'lark', mode: 'create', state: 'error', error: { code: 'unknown_code', message: 'x' } } })).toBeUndefined()
     expect(parseImSetup(SETUP_VIEW)).toBeDefined()
     expect(parseImSetup({ ...SETUP_VIEW, attempt: attemptOf({ state: 'qr_ready', qrUrl: 'https://x' }) })).toBeDefined()
+  })
+
+  it('待核对行：合法行保留（botId 可选），畸形行丢弃而不拒绝负载（辅助信息降级）', async () => {
+    const { parseImStatus } = await import('../../src/client/routes.ts')
+    const ok = parseImStatus({
+      ...STATUS_VIEW,
+      bindingVerifications: [
+        { botId: 'bot-1', platform: 'lark', action: 'bind', recordedAt: '2026-12-15T00:00:00.000Z' },
+        { platform: 'wecom', action: 'unbind', recordedAt: '2026-12-15T01:00:00.000Z' },
+      ],
+    })
+    expect(ok?.bindingVerifications).toHaveLength(2)
+    expect(ok?.bindingVerifications?.[0]).toEqual({ botId: 'bot-1', platform: 'lark', action: 'bind', recordedAt: '2026-12-15T00:00:00.000Z' })
+    expect(ok?.bindingVerifications?.[1]?.botId).toBeUndefined()
+    // 畸形行（动作词表外、缺平台、空时间、坏 botId）逐行丢弃；可用行照常投影。
+    const partial = parseImStatus({
+      ...STATUS_VIEW,
+      bindingVerifications: [
+        { platform: 'lark', action: 'rebind', recordedAt: 'x' },
+        { action: 'bind', recordedAt: 'x' },
+        { platform: 'lark', action: 'bind', recordedAt: '' },
+        { platform: 'lark', action: 'bind', recordedAt: 'x', botId: 7 },
+        { platform: 'lark', action: 'bind', recordedAt: 'x' },
+      ],
+    })
+    expect(partial?.bindingVerifications).toHaveLength(1)
+    expect(partial).toBeDefined()
+    // 字段整体缺失或形态畸形：不携带提示，主列表不受影响。
+    expect(parseImStatus({ ...STATUS_VIEW, bindingVerifications: 'nope' })?.bindingVerifications).toBeUndefined()
+    expect(parseImStatus(STATUS_VIEW)?.bindingVerifications).toBeUndefined()
+    expect(parseImStatus({ ...STATUS_VIEW, bindingVerificationsDegraded: true })?.bindingVerificationsDegraded).toBe(true)
+    expect(parseImStatus({ ...STATUS_VIEW, bindingVerificationsDegraded: 'yes' })?.bindingVerificationsDegraded).toBeUndefined()
   })
 })

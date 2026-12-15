@@ -143,9 +143,12 @@ export class FakeCredentialStore {
   setDelayMs = 0
   /** Awaited by `set` so a test can mutate the registry after the precheck. */
   setBarrier?: Promise<void> | undefined
+  /** Awaited by every `resolve` before it answers (holds a mount reload mid-chain). */
+  resolveBarrier?: Promise<void> | undefined
 
   /** Whether the store ever saw a `set` for one reference. */
   async resolve(ref: CredentialRef): Promise<ResolvedCredential | undefined> {
+    if (this.resolveBarrier !== undefined) await this.resolveBarrier
     const value = this.values.get(String(ref))
     return value === undefined ? undefined : { value, source: 'store' }
   }
@@ -205,6 +208,8 @@ export class FakeWorkbenchConnector {
   settledCalls = 0
   /** Scripted stable errors, consumed in call order (after the call is captured). */
   readonly failures: unknown[] = []
+  /** Scripted structured outputs, consumed in call order; absent falls back to `{}`. */
+  readonly replies: unknown[] = []
   /** Signals observed at the time each call accepted its script. */
   readonly signals: Array<AbortSignal | undefined> = []
   #settle: Array<() => void> = []
@@ -225,11 +230,12 @@ export class FakeWorkbenchConnector {
     this.calls.push({ caller, domain, name, args, signal })
     this.done.push(promise)
     const failure = this.failures.shift()
+    const reply = this.replies.shift()
     const settle = (): void => {
       const index = this.#settle.indexOf(settle)
       if (index >= 0) this.#settle.splice(index, 1)
       this.settledCalls += 1
-      if (failure === undefined) resolve({ structuredContent: {}, content: [] })
+      if (failure === undefined) resolve({ structuredContent: reply ?? {}, content: [] })
       else reject(failure)
     }
     this.#settle.push(settle)
@@ -250,10 +256,16 @@ export class FakeWorkbenchConnector {
     this.failures.push(error)
   }
 
+  /** Script the structured output of the next accepted call (consumed in call order). */
+  replyNext(payload: unknown): void {
+    this.replies.push(payload)
+  }
+
   /** Clear captured calls after a test has asserted their values. */
   clear(): void {
     this.calls.length = 0
     this.done.length = 0
+    this.replies.length = 0
   }
 }
 

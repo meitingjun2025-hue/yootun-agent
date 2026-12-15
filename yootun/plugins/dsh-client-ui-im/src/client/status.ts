@@ -6,7 +6,7 @@
  * @module
  */
 import type { StateDotState } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { ACTIVE_SETUP_STATES, fetchImSetup, fetchImStatus, IM_SETUP_ROUTE_PATH, type ImBotStateView, type ImSetupView, type ImStatusView } from './routes.ts'
+import { ACTIVE_SETUP_STATES, fetchImSetup, fetchImStatus, IM_SETUP_ROUTE_PATH, type BindingVerificationNoticeView, type ImBotStateView, type ImSetupView, type ImStatusView } from './routes.ts'
 import type { ImLocaleKey } from './locales.ts'
 
 /** 轮询器的 useSyncExternalStore 快照（引用稳定）。 */
@@ -339,6 +339,42 @@ export function setupStatePresentation(attempt: NonNullable<ImSetupView['attempt
 export function maskPrincipal(principal: string): string {
   if (principal.length <= 12) return principal
   return `${principal.slice(0, 7)}••••${principal.slice(-4)}`
+}
+
+/** 待核对提示的卡片内文案键（按操作区分）。 */
+export type BotVerificationKey = 'verifyPendingBind' | 'verifyPendingUnbind'
+
+/**
+ * Project the pending-verification hints of one bot row onto their copy keys,
+ * oldest first. A bot with no pending write reads as an empty list.
+ * @param view - the status view carrying the pending rows.
+ * @param botId - the registry id of the bot card.
+ * @returns the copy keys in projection order.
+ */
+export function botVerificationKeys(view: Pick<ImStatusView, 'bindingVerifications'>, botId: string): BotVerificationKey[] {
+  return (view.bindingVerifications ?? [])
+    .filter(row => row.botId === botId)
+    .map(row => row.action === 'bind' ? 'verifyPendingBind' as const : 'verifyPendingUnbind' as const)
+}
+
+/**
+ * The pending-verification rows whose target record no longer exists: they
+ * cannot attach to a bot card, so the section renders them above the list as
+ * platform-addressed hints.
+ * @param view - the status view carrying the pending rows.
+ * @returns the orphan rows, oldest first.
+ */
+export function orphanVerifications(view: Pick<ImStatusView, 'bindingVerifications'>): BindingVerificationNoticeView[] {
+  return (view.bindingVerifications ?? []).filter(row => row.botId === undefined)
+}
+
+/**
+ * 孤儿待核对行的文案键：按操作区分顶层提示词条。
+ * @param row - the orphan row.
+ * @returns the copy key of the platform-addressed hint.
+ */
+export function orphanVerificationKey(row: BindingVerificationNoticeView): ImLocaleKey {
+  return row.action === 'bind' ? 'verifyPendingOrphanBind' : 'verifyPendingOrphanUnbind'
 }
 
 /** 二维码倒计时的文案投影：词典键与词条参数（分钟或秒）。 */

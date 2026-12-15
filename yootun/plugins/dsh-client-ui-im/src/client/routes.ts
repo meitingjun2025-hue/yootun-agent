@@ -53,6 +53,18 @@ export interface ImPlatformSetupView {
   label: 'required' | 'optional'
 }
 
+/** 一条待核对登记的客户端投影（状态路由 `bindingVerifications[]` 行）。 */
+export interface BindingVerificationNoticeView {
+  /** 待核对写指向的机器人注册表 id；目标记录已删除的行省略。 */
+  botId?: string
+  /** 待核对写的平台 id。 */
+  platform: string
+  /** 未获远端回执的操作。 */
+  action: 'bind' | 'unbind'
+  /** 待核对标记的落盘时间（ISO 8601）。 */
+  recordedAt: string
+}
+
 /** 状态路由 200 响应的客户端投影（wire 解析产物）。 */
 export interface ImStatusView {
   /** Wire format version. */
@@ -87,6 +99,13 @@ export interface ImStatusView {
     /** 绑定时间平台返回的接入点；无则省略（排障用，客户端不据其分支）。 */
     endpoint?: string
   }[]
+  /**
+   * 待核对的登记写（旧服务端响应缺席；核对提示是辅助信息，畸形的行被丢弃而
+   * 不拒绝整个负载——机器人列表与接入动作不因提示字段受损）。
+   */
+  bindingVerifications?: BindingVerificationNoticeView[]
+  /** 核对标记落盘不可用，逐项提示不可信（读侧给通用核对引导）。 */
+  bindingVerificationsDegraded?: boolean
 }
 
 /** 状态封闭取值（与 host 半 ImBotState 同集）。 */
@@ -100,7 +119,7 @@ export type ImBotStateView = 'online' | 'connecting' | 'offline' | 'displaced' |
  */
 export function parseImStatus(value: unknown): ImStatusView | undefined {
   if (typeof value !== 'object' || value === null) return undefined
-  const record = value as { schemaVersion?: unknown; revision?: unknown; workspaceDir?: unknown; platforms?: unknown; bots?: unknown }
+  const record = value as { schemaVersion?: unknown; revision?: unknown; workspaceDir?: unknown; platforms?: unknown; bots?: unknown; bindingVerifications?: unknown; bindingVerificationsDegraded?: unknown }
   if (record.schemaVersion !== 1 || !Array.isArray(record.platforms) || !Array.isArray(record.bots)) return undefined
   const platforms: ImStatusView['platforms'] = []
   for (const entry of record.platforms) {
@@ -151,7 +170,36 @@ export function parseImStatus(value: unknown): ImStatusView | undefined {
     ...(typeof record.workspaceDir === 'string' ? { workspaceDir: record.workspaceDir } : {}),
     platforms,
     bots,
+    ...parseVerificationNotices(record.bindingVerifications),
+    ...(record.bindingVerificationsDegraded === true ? { bindingVerificationsDegraded: true } : {}),
   }
+}
+
+/**
+ * Parse the pending-verification rows off a status payload. The hints are
+ * auxiliary: a malformed field or row is dropped instead of rejecting the
+ * payload, so the bot list and the setup actions keep working.
+ * @param value - the unknown `bindingVerifications` value.
+ * @returns the object holding the usable rows, or `{}` when none is usable.
+ */
+function parseVerificationNotices(value: unknown): { bindingVerifications?: BindingVerificationNoticeView[] } {
+  if (!Array.isArray(value)) return {}
+  const notices: BindingVerificationNoticeView[] = []
+  for (const entry of value) {
+    if (typeof entry !== 'object' || entry === null) continue
+    const row = entry as Record<string, unknown>
+    if (typeof row.platform !== 'string' || row.platform.length === 0) continue
+    if (row.action !== 'bind' && row.action !== 'unbind') continue
+    if (typeof row.recordedAt !== 'string' || row.recordedAt.length === 0) continue
+    if (row.botId !== undefined && (typeof row.botId !== 'string' || row.botId.length === 0)) continue
+    notices.push({
+      platform: row.platform,
+      action: row.action,
+      recordedAt: row.recordedAt,
+      ...(typeof row.botId === 'string' ? { botId: row.botId } : {}),
+    })
+  }
+  return notices.length > 0 ? { bindingVerifications: notices } : {}
 }
 
 /**

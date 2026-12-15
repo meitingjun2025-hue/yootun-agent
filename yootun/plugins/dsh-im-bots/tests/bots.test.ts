@@ -12,13 +12,15 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { Status, h, type Bot } from '@deepseek-ai/cordis-plugin-im-core'
 import { FakeAdapter, createTextMode } from '@deepseek-ai/cordis-plugin-im-core/testing'
+import { getOrCreateAnonymousUserId } from '@deepseek-ai/dsh-anonymous-user-id'
 import { catalog, catalogPlatforms, type CatalogEntry } from '../src/catalog.ts'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import type { ImChatKey, ImMessageEvent, ImMessageKey, ImOutcome, ImSourceId } from '@deepseek-ai/dsh-im'
-import { registryPath, readState, secretRefOf } from '../src/registry.ts'
+import { readRegistry, registryPath, readState, secretRefOf, statePath } from '../src/registry.ts'
 import { IM_BOTS_DELETE_PATH, IM_BOTS_PATH, IM_STATUS_PATH } from '../src/routes.ts'
+import { WorkbenchMcpError } from '@yootun/dsh-workbench-mcp'
 import {
-  RouteResponse, boot, latestPlatform, openLatest, routeRequest, waitFor,
+  FakeWorkbenchConnector, RouteResponse, boot, latestPlatform, openLatest, routeRequest, waitFor,
 } from './support/host.ts'
 
 /** The principal → secret credential reference of the default test binding. */
@@ -1317,5 +1319,367 @@ test('a binding without an owner never receives a welcome, and a preset without 
     }
   } finally {
     catalog.weixin = original
+  }
+})
+
+test('an unbind committed before a re-bind of the same principal dispatches in commit order', async () => {
+  const fake = new FakeWorkbenchConnector()
+  const harness = await boot({
+    records: [{ botId: 'aibot_order' }],
+    secrets: { [REF]: 'stored-secret' },
+    workbench: fake,
+  })
+  try {
+    const removed = await callRoute(harness, IM_BOTS_DELETE_PATH, { id: 'bot-w1' })
+    assert.equal(removed.code, 200)
+    const unbindCall = await waitFor(() => fake.calls.at(0))
+    assert.equal(unbindCall.name, 'workbench_im_bot_unbind')
+    // 解绑在途（挂起）时同主键重新绑定：拆卸先具备派发条件，登记后提交。
+    const created = await callRoute(harness, IM_BOTS_PATH, {
+      platform: 'wecom', botId: 'aibot_order', secret: 'tok-2', label: 'Order', enabled: true,
+    })
+    assert.equal(created.code, 200)
+    await settle()
+    assert.equal(fake.calls.length, 1, 'the bind waits behind the unsettled unbind of the same triple')
+    fake.complete()
+    await waitFor(() => fake.calls.length === 2)
+    assert.equal(fake.calls[1]?.name, 'workbench_im_bot_bind', 'the later-committed bind dispatches second, not on wall clock')
+    fake.clear()
+    await settle()
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a mount failure after the commit releases the queue and leaves no hint once the unbind confirms', async () => {
+  const fake = new FakeWorkbenchConnector()
+  const harness = await boot({ workbench: fake })
+  // 解绑回执明确 removed:true：唯一能被派发的 unbind 确认后整键收敛。
+  fake.replyNext({ removed: true })
+  let releaseMount: () => void = () => {}
+  harness.credentials.resolveBarrier = new Promise<void>(resolve => { releaseMount = resolve })
+  try {
+    // 登记挂在慢挂载（凭据解析屏障）上；解绑随写链提交并先完成拆卸。
+    const created = callRoute(harness, IM_BOTS_PATH, {
+      platform: 'wecom', botId: 'aibot_order', secret: 'tok', label: 'Order', enabled: true,
+    })
+    await settle()
+    assert.equal(fake.calls.length, 0, 'the bind waits behind its mount reload')
+    const botId = (JSON.parse(await statusBody(harness)) as { bots: { id: string }[] }).bots[0]?.id
+    assert.ok(botId !== undefined)
+    const route = callRoute(harness, IM_BOTS_DELETE_PATH, { id: botId })
+    await settle()
+    assert.equal(fake.calls.length, 0, 'nothing dispatches while the bind gate is closed')
+    releaseMount()
+    // 凭据已被解绑删除：登记的挂载以 fatal 收场（真实语义），上报按明确未受理
+    // 结算、不上 wire；解绑不受阻并确认收敛。
+    const [createdReply, removed] = await Promise.all([created, route])
+    assert.equal(createdReply.code, 200)
+    assert.equal(removed.code, 200)
+    await waitFor(() => fake.calls.length >= 1)
+    assert.equal(fake.calls[0]?.name, 'workbench_im_bot_unbind', 'the abandoned bind never reaches the wire; the unbind is not held hostage')
+    fake.complete()
+    await waitFor(async () => (JSON.parse(await statusBody(harness)) as { bindingVerifications?: unknown[] }).bindingVerifications === undefined)
+    fake.clear()
+    await settle()
+  } finally {
+    releaseMount()
+    await harness.close()
+  }
+})
+
+test('a definite bind refusal never blocks the unbind behind it', async () => {
+  const fake = new FakeWorkbenchConnector()
+  fake.failNext(new WorkbenchMcpError('workbench_tool_unavailable', 'the tool is not advertised'))
+  const harness = await boot({ workbench: fake })
+  try {
+    const created = await callRoute(harness, IM_BOTS_PATH, {
+      platform: 'wecom', botId: 'aibot_refused', secret: 'tok', label: 'Refused', enabled: false,
+    })
+    assert.equal(created.code, 200)
+    const bindCall = await waitFor(() => fake.calls.at(0))
+    assert.equal(bindCall.name, 'workbench_im_bot_bind')
+    const done = fake.done.at(0)
+    assert.ok(done !== undefined)
+    await assert.rejects(() => done, (error: unknown) => error instanceof WorkbenchMcpError)
+    const botId = (JSON.parse(await statusBody(harness)) as { bots: { id: string }[] }).bots[0]?.id
+    assert.ok(botId !== undefined)
+    const removed = await callRoute(harness, IM_BOTS_DELETE_PATH, { id: botId })
+    assert.equal(removed.code, 200)
+    const unbindCall = await waitFor(() => fake.calls.at(1))
+    assert.equal(unbindCall.name, 'workbench_im_bot_unbind', 'the refused bind does not hold the queue')
+    fake.complete()
+    await waitFor(async () => {
+      const payload = JSON.parse(await statusBody(harness)) as { bindingVerifications?: { action: string }[] }
+      return payload.bindingVerifications?.some(row => row.action === 'bind')
+    })
+    fake.clear()
+    await settle()
+  } finally {
+    await harness.close()
+  }
+})
+
+test('an in-flight unbind report does not delay the delete response', async () => {
+  const fake = new FakeWorkbenchConnector()
+  const harness = await boot({
+    records: [{ botId: 'aibot_demo' }],
+    secrets: { [REF]: 'stored-secret' },
+    workbench: fake,
+  })
+  try {
+    const removed = await callRoute(harness, IM_BOTS_DELETE_PATH, { id: 'bot-w1' })
+    assert.equal(removed.code, 200)
+    const call = await waitFor(() => fake.calls.at(0))
+    assert.equal(call.name, 'workbench_im_bot_unbind')
+    assert.equal(fake.settledCalls, 0, 'the delete answered while the unbind report is still on the wire')
+    fake.complete()
+    await fake.done.at(0)
+    fake.clear()
+    await settle()
+  } finally {
+    await harness.close()
+  }
+})
+
+test('an unreadable verification mirror projects the degraded flag on the status route', async () => {
+  const harness = await boot({
+    records: [{ botId: 'aibot_demo' }],
+    secrets: { [REF]: 'stored-secret' },
+    beforeRegistry: async () => {
+      const { writeFile } = await import('node:fs/promises')
+      const { imHomeDir } = await import('../src/registry.ts')
+      const home = imHomeDir()
+      await mkdir(home, { recursive: true })
+      await writeFile(join(home, 'binding-verifications.json'), 'not json')
+    },
+  })
+  try {
+    // ledger.load() 的文件读取在插件加载后异步落定，轮询投影。
+    await waitFor(async () => (JSON.parse(await statusBody(harness)) as { bindingVerificationsDegraded?: boolean }).bindingVerificationsDegraded === true)
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a later successful bind of one target keeps an earlier unknown bind pending', async () => {
+  const fake = new FakeWorkbenchConnector()
+  fake.failNext(new WorkbenchMcpError('workbench_call_timeout', 'no response'))
+  const harness = await boot({ workbench: fake })
+  try {
+    const created = await callRoute(harness, IM_BOTS_PATH, {
+      platform: 'wecom', botId: 'aibot_late', secret: 'tok-1', label: 'First', enabled: false,
+    })
+    assert.equal(created.code, 200)
+    const createdId = (JSON.parse(created.body) as { bot: { id: string } }).bot.id
+    const first = await waitFor(() => fake.calls.at(0))
+    if (!('botLabel' in first.args)) assert.fail('the first report is not a bind body')
+    assert.equal(first.args.botLabel, 'First')
+    const firstDone = fake.done.at(0)
+    assert.ok(firstDone !== undefined)
+    await assert.rejects(() => firstDone, (error: unknown) => error instanceof WorkbenchMcpError)
+    await settle()
+    const before = JSON.parse(await statusBody(harness)) as { bindingVerifications?: { action: string }[] }
+    assert.equal(before.bindingVerifications?.length, 1, 'the timed-out bind stays pending')
+    // 同一安装身份同主键改名称与启用状态再绑定：T 端 upsert 覆盖名称、接入点、
+    // 时间与启用状态，前一次可能更晚落库覆盖新值，后一次成功不能清前一次的未知。
+    fake.replyNext({ binding: { installId: getOrCreateAnonymousUserId(), platform: 'wecom', appId: 'aibot_late' } })
+    const updated = await callRoute(harness, IM_BOTS_PATH, {
+      id: createdId, platform: 'wecom', botId: 'aibot_late', secret: 'tok-1', label: 'Renamed', enabled: true,
+    })
+    assert.equal(updated.code, 200)
+    const second = await waitFor(() => fake.calls.at(1))
+    if (!('botLabel' in second.args)) assert.fail('the second report is not a bind body')
+    assert.equal(second.args.botLabel, 'Renamed')
+    fake.complete()
+    await fake.done.at(1)
+    await settle()
+    const after = JSON.parse(await statusBody(harness)) as { bindingVerifications?: { action: string }[] }
+    assert.equal(after.bindingVerifications?.length, 1, 'the earlier unknown bind stays pending behind the later success')
+    assert.equal(after.bindingVerifications?.[0]?.action, 'bind')
+    fake.clear()
+    await settle()
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a bind under a new installation identity never settles the previous unknown of the same principal', async () => {
+  const fake = new FakeWorkbenchConnector()
+  fake.failNext(new WorkbenchMcpError('workbench_call_timeout', 'no response'))
+  const harness = await boot({ workbench: fake })
+  try {
+    const created = await callRoute(harness, IM_BOTS_PATH, {
+      platform: 'wecom', botId: 'aibot_swap', secret: 'tok-1', label: 'First', enabled: false,
+    })
+    assert.equal(created.code, 200)
+    const createdId = (JSON.parse(created.body) as { bot: { id: string } }).bot.id
+    const first = await waitFor(() => fake.calls.at(0))
+    if (!('installId' in first.args)) assert.fail('the first report is not a bind body')
+    const firstInstallId = first.args.installId
+    const firstDone = fake.done.at(0)
+    assert.ok(firstDone !== undefined)
+    await assert.rejects(() => firstDone, (error: unknown) => error instanceof WorkbenchMcpError)
+    await settle()
+    const before = JSON.parse(await statusBody(harness)) as { bindingVerifications?: { action: string }[] }
+    assert.equal(before.bindingVerifications?.length, 1, 'the timed-out bind stays pending')
+    // 更换安装身份（新匿名 id 主目录）后同平台同主键再绑定并确认：目标摘要含
+    // 安装标识，新身份的回执不是旧身份的回执，旧身份的未知保持待核对，且不
+    // 关联到当前记录（孤儿行按平台展示）。
+    const swap = await mkdtemp(join(tmpdir(), 'yootun-im-install-swap-'))
+    process.env.DSH_HOME = swap
+    try {
+      fake.replyNext({ binding: { installId: getOrCreateAnonymousUserId(), platform: 'wecom', appId: 'aibot_swap' } })
+      const updated = await callRoute(harness, IM_BOTS_PATH, {
+        id: createdId, platform: 'wecom', botId: 'aibot_swap', secret: 'tok-2', label: 'Renamed', enabled: false,
+      })
+      assert.equal(updated.code, 200)
+      const second = await waitFor(() => fake.calls.at(1))
+      if (!('installId' in second.args)) assert.fail('the second report is not a bind body')
+      assert.notEqual(second.args.installId, firstInstallId, 'the swapped home mints another installation identity')
+      fake.complete()
+      await fake.done.at(1)
+      await settle()
+      const after = JSON.parse(await statusBody(harness)) as { bindingVerifications?: { action: string; botId?: string }[] }
+      assert.equal(after.bindingVerifications?.length, 1, 'the previous identity stays pending on its own target')
+      assert.equal(after.bindingVerifications?.[0]?.action, 'bind')
+      assert.equal(after.bindingVerifications?.[0]?.botId, undefined, 'another identity\'s mark does not attach to the current record')
+      fake.clear()
+      await settle()
+    } finally {
+      await rm(swap, { recursive: true, force: true })
+    }
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a delete whose latched-state clear fails after the registry removal keeps the unbind hint', async () => {
+  const fake = new FakeWorkbenchConnector()
+  const harness = await boot({
+    records: [{ botId: 'aibot_demo', enabled: false }],
+    secrets: { [REF]: 'stored-secret' },
+    workbench: fake,
+    // 注册表删除会成功，但紧随其后的告警文件清理读损坏的 state.json 抛错。
+    beforeRegistry: async () => {
+      const { writeFile } = await import('node:fs/promises')
+      const { imHomeDir } = await import('../src/registry.ts')
+      const home = imHomeDir()
+      await mkdir(home, { recursive: true })
+      await writeFile(statePath(home), '{')
+    },
+  })
+  try {
+    const removed = await callRoute(harness, IM_BOTS_DELETE_PATH, { id: 'bot-w1' })
+    assert.equal(removed.code, 500, 'the post-commit failure keeps its original 500')
+    const registry = await readRegistry(harness.home)
+    assert.equal(registry.bots.length, 0, 'the registry removal stays committed')
+    const status = JSON.parse(await statusBody(harness)) as { bindingVerifications?: { action: string }[] }
+    assert.equal(status.bindingVerifications?.length, 1, 'the committed-but-unreported unbind keeps a pending hint')
+    assert.equal(status.bindingVerifications?.[0]?.action, 'unbind')
+    assert.equal(fake.calls.length, 0, 'the failed post-commit step never dispatches its report')
+    await settle()
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a principal swap whose replaced-credential unset fails keeps the bind hint', async () => {
+  const fake = new FakeWorkbenchConnector()
+  const harness = await boot({
+    records: [{ botId: 'aibot_demo', enabled: false }],
+    secrets: { [REF]: 'synthetic' },
+    workbench: fake,
+  })
+  try {
+    // 新主体已持久提交，随后解绑旧引用凭据的步骤抛错。
+    harness.credentials.failUnset = new Error('synthetic post-commit failure')
+    const updated = await callRoute(harness, IM_BOTS_PATH, {
+      id: 'bot-w1', platform: 'wecom', botId: 'aibot_next', secret: 'synthetic-next', label: 'After', enabled: false,
+    })
+    assert.equal(updated.code, 500, 'the post-commit failure keeps its original 500')
+    const registry = await readRegistry(harness.home)
+    assert.equal(registry.bots[0]?.botId, 'aibot_next', 'the swap stays committed')
+    const status = JSON.parse(await statusBody(harness)) as { bindingVerifications?: { action: string }[] }
+    assert.equal(status.bindingVerifications?.length, 1, 'the committed-but-unreported bind keeps a pending hint')
+    assert.equal(status.bindingVerifications?.[0]?.action, 'bind')
+    assert.equal(fake.calls.length, 0, 'the failed post-commit step never dispatches its report')
+    await settle()
+  } finally {
+    await harness.close()
+  }
+})
+
+test('a converged unknown unbind no longer blocks a later removed:false convergence', async () => {
+  const fake = new FakeWorkbenchConnector()
+  const harness = await boot({ workbench: fake })
+  const confirmedBind = (): void => {
+    fake.replyNext({ binding: { installId: getOrCreateAnonymousUserId(), platform: 'wecom', appId: 'aibot_conv' } })
+  }
+  try {
+    // 第一轮：登记确认 → 解绑超时（结局未知，标记保留）。
+    confirmedBind()
+    const created1 = await callRoute(harness, IM_BOTS_PATH, {
+      platform: 'wecom', botId: 'aibot_conv', secret: 'tok-1', label: 'One', enabled: false,
+    })
+    assert.equal(created1.code, 200)
+    const id1 = (JSON.parse(created1.body) as { bot: { id: string } }).bot.id
+    await waitFor(() => fake.calls.at(0))
+    fake.complete()
+    await fake.done.at(0)
+    fake.failNext(new WorkbenchMcpError('workbench_call_timeout', 'no response'))
+    const removed1 = await callRoute(harness, IM_BOTS_DELETE_PATH, { id: id1 })
+    assert.equal(removed1.code, 200)
+    await waitFor(() => fake.calls.length === 2)
+    const unbindDone = fake.done.at(1)
+    assert.ok(unbindDone !== undefined)
+    await assert.rejects(() => unbindDone, (error: unknown) => error instanceof WorkbenchMcpError)
+    await settle()
+    const stuck = JSON.parse(await statusBody(harness)) as { bindingVerifications?: { action: string }[] }
+    assert.equal(stuck.bindingVerifications?.length, 1, 'the timed-out unbind stays pending')
+    assert.equal(stuck.bindingVerifications?.[0]?.action, 'unbind')
+    // 第二轮：同主键重绑确认 → 解绑明确删除。present 的解绑随清更早 unbind——
+    // 无论未知解绑何时落库，删除之后再删除结果都是不存在，它就此收敛。
+    confirmedBind()
+    const created2 = await callRoute(harness, IM_BOTS_PATH, {
+      platform: 'wecom', botId: 'aibot_conv', secret: 'tok-2', label: 'Two', enabled: false,
+    })
+    assert.equal(created2.code, 200)
+    const id2 = (JSON.parse(created2.body) as { bot: { id: string } }).bot.id
+    await waitFor(() => fake.calls.length === 3)
+    fake.complete()
+    await fake.done.at(2)
+    fake.replyNext({ removed: true })
+    const removed2 = await callRoute(harness, IM_BOTS_DELETE_PATH, { id: id2 })
+    assert.equal(removed2.code, 200)
+    await waitFor(() => fake.calls.length === 4)
+    fake.complete()
+    await fake.done.at(3)
+    await settle()
+    const cleared = JSON.parse(await statusBody(harness)) as { bindingVerifications?: unknown[] }
+    assert.equal(cleared.bindingVerifications, undefined, 'the settled unknown unbind leaves no hint behind')
+    // 第三轮：再绑确认 → 解绑回执 removed:false。已收敛的未知解绑不再阻断整键收敛。
+    confirmedBind()
+    const created3 = await callRoute(harness, IM_BOTS_PATH, {
+      platform: 'wecom', botId: 'aibot_conv', secret: 'tok-3', label: 'Three', enabled: false,
+    })
+    assert.equal(created3.code, 200)
+    const id3 = (JSON.parse(created3.body) as { bot: { id: string } }).bot.id
+    await waitFor(() => fake.calls.length === 5)
+    fake.complete()
+    await fake.done.at(4)
+    fake.replyNext({ removed: false })
+    const removed3 = await callRoute(harness, IM_BOTS_DELETE_PATH, { id: id3 })
+    assert.equal(removed3.code, 200)
+    await waitFor(() => fake.calls.length === 6)
+    fake.complete()
+    await fake.done.at(5)
+    await settle()
+    const after = JSON.parse(await statusBody(harness)) as { bindingVerifications?: unknown[] }
+    assert.equal(after.bindingVerifications, undefined, 'the earlier unknown unbind is settled, so removed:false converges the target')
+    fake.clear()
+    await settle()
+  } finally {
+    await harness.close()
   }
 })
