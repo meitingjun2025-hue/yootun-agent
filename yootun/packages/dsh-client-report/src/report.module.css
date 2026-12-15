@@ -313,9 +313,17 @@
   font-weight: 500;
 }
 
+/* HoverCard 按文字宽度定位，避免锚点延伸到单元格右缘。 */
+.memberCell > * {
+  width: fit-content;
+}
+
 /* 成员悬浮卡浮层：角色标签列 + 花名列两列对齐（浮层容器样式归官方 HoverCard）。 */
 .memberCard {
   display: grid;
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
   grid-template-columns: auto auto;
   gap: 2px 14px;
   justify-content: start;

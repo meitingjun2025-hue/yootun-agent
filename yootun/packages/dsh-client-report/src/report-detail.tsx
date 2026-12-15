@@ -250,7 +250,7 @@ export function ReportDetailBody(props: {
                     {row.sessionStatus === 'expired' && <Tag tone='warning'>{t('report.mark.expired')}</Tag>}
                     {row.marks.map(mark => <span key={mark} className={css.reportMark}>{mark}</span>)}
                   </td>
-                  {hasMemberColumn && <td>{row.members === null ? '—' : <MemberCell members={row.members} t={t} />}</td>}
+                  {hasMemberColumn && <td className={css.memberCell}>{row.members === null ? '—' : <MemberCell members={row.members} t={t} />}</td>}
                   <td className={css.cellNum}>{formatCount(row.fanCount, props.locale)}</td>
                   {columns.map(column => {
                     const value = row.metrics[column.key] ?? null

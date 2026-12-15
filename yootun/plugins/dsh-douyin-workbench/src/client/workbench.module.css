@@ -3373,9 +3373,17 @@ a.matVideoTitle:hover {
   color: var(--dsw-alias-label-secondary);
 }
 
+/* HoverCard 按文字宽度定位，避免锚点延伸到单元格右缘。 */
+.memberCell > * {
+  width: fit-content;
+}
+
 /* 总览编导列悬浮卡：与 AI 报表成员浮层同款两列（角色 / 花名）。 */
 .memberCard {
   display: grid;
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
   grid-template-columns: max-content minmax(0, auto);
   overflow-wrap: anywhere;
   gap: 2px 14px;

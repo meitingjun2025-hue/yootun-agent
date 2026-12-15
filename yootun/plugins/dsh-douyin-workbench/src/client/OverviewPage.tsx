@@ -356,7 +356,7 @@ export function OverviewPage(props: OverviewPageProps): ReactNode {
                           {account.sessionStatus === 'expired' && <Tag tone='danger'>{t('overview.tag.expired')}</Tag>}
                           {account.suspiciousEmptyCollect && <Tag tone='warning'>{t('overview.tag.suspicious')}</Tag>}
                         </td>
-                        <td><DirectorCell members={account.members} t={t} /></td>
+                        <td className={css.memberCell}><DirectorCell members={account.members} t={t} /></td>
                         <td className={css.cellNum}>{formatCount(account.fanCount, props.localeTag)}</td>
                         <td className={css.cellNum}>{deltaNode(account.windowNetFansCount, props.localeTag)}</td>
                         <td className={css.cellNum}>{formatCount(account.windowPlayCount, props.localeTag)}</td>
