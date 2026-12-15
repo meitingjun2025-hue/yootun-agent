@@ -3344,10 +3344,21 @@ a.matVideoTitle:hover {
   min-width: 0;
 }
 
-/* 角色选择框：当前值文本占满行宽、尾部下拉箭头靠右。 */
+/* 菜单以外层元素为定位锚点，选择框和菜单从它取宽度。 */
+.memberSelectAnchor {
+  align-self: flex-start;
+  width: min(316px, 100%);
+}
+
+/* 角色选择框：当前值文本占满锚宽、尾部下拉箭头靠右。 */
 .memberSelectButton {
   justify-content: space-between;
   width: 100%;
+}
+
+/* 覆盖 Menu 的 max-content 宽度，避免长花名撑宽列表。 */
+.memberSelectMenu.memberSelectMenu {
+  width: anchor-size(width);
 }
 
 .memberSelectText {

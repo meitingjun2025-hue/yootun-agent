@@ -34,6 +34,7 @@ import { DEFAULT_OVERVIEW_FILTERS, OverviewPage, type OverviewFilters } from '..
 import { AnalysisPage } from '../../src/client/AnalysisPage.tsx'
 import { readMembersPayload } from '../../src/members.ts'
 import { en, zh, type DouyinLocaleKey } from '../../src/client/locales.ts'
+import memberCss from '../../src/client/workbench.module.css'
 
 const apiMock = vi.hoisted(() => ({ hostAction: vi.fn() }))
 
@@ -551,6 +552,8 @@ describe('账号成员弹层（W4b）', () => {
     expect(menu.style.getPropertyValue('--dsh-menu-visible-rows')).toBe('9')
     expect(menu.querySelector('input')).toBeNull()
     expect(screen.getByRole('menuitem', { name: '员工7' })).not.toBeNull()
+    expect(trigger.parentElement?.className).toContain(memberCss.memberSelectAnchor)
+    expect(menu.className).toContain(memberCss.memberSelectMenu)
   })
 
   it('编导选两人：菜单选中不关闭、Tag 出现、载荷 draft.directors 顺序保留且未设置角色不出现', async () => {

@@ -1131,6 +1131,16 @@ describe('布局契约（14 册 §3 / §5；2026-11-27 真机验收调整）', (
   })
 })
 
+describe('成员弹层角色选择框宽度', () => {
+  const cssText = readFileSync(join(process.cwd(), 'src', 'client', 'workbench.module.css'), 'utf8')
+
+  it('选择框左对齐且不超过 316px，展开菜单跟随选择框宽度', () => {
+    expect(cssText).toMatch(/\.memberSelectAnchor\s*\{[^}]*width:\s*min\(316px, 100%\)/u)
+    expect(cssText).toMatch(/\.memberSelectAnchor\s*\{[^}]*align-self:\s*flex-start/u)
+    expect(cssText).toMatch(/\.memberSelectMenu\s*\{[^}]*width:\s*anchor-size\(width\)/u)
+  })
+})
+
 describe('按钮语义与状态样式（parity 矩阵 §8）', () => {
   const cssText = readFileSync(join(process.cwd(), 'src', 'client', 'workbench.module.css'), 'utf8')
 

@@ -227,6 +227,8 @@ export function MembersModal(props: MembersModalProps): ReactNode {
           portal
           maxVisibleRows={MEMBER_MENU_VISIBLE_ROWS}
           minWidthFromAnchor
+          className={css.memberSelectAnchor}
+          listClassName={css.memberSelectMenu}
           anchor={selectAnchor(role, current === null ? t('member.none') : nameOf(current), singleMenuOpen === role, () => { setSingleMenuOpen(previous => previous === role ? null : role) }, props.saving)}
           items={singleItems(role)}
           selectedId={current ?? ''}
@@ -270,6 +272,8 @@ export function MembersModal(props: MembersModalProps): ReactNode {
             portal
             maxVisibleRows={MEMBER_MENU_VISIBLE_ROWS}
             minWidthFromAnchor
+            className={css.memberSelectAnchor}
+            listClassName={css.memberSelectMenu}
             anchor={selectAnchor('director', directorsText, directorMenuOpen, () => { setDirectorMenuOpen(previous => !previous) }, props.saving || !directoryReady)}
             items={directorItems}
             selectedIds={draft.directors}
