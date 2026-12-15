@@ -60,6 +60,8 @@
 
 `pnpm --filter @yootun/dsh-client-ui-access build`、`test`（Node 56 项、组件 26 项）与定向 oxlint 通过。使用已提交基线叠加该包、IM 登记两包和共享报表，在隔离副本运行 `node yootun/scripts/typecheck-tests.mjs`，选中上述四包、IM 路由和企微适配器，67 文件通过。并行微信视频改动未包括在这次类型结论中。连接换代见[连接验收](workbench-connection-lifecycle.md#43-主线程本地验收2026-12-15)，未使用真实身份。
 
+2026-12-16 补验：`pnpm run verify-empty-catch` 指出目录写入的捕获块未命名错误、保护范围过大。将静态操作列表移出，仅捕获实际写入异常，仍由写后读回裁决。主线程重跑该门禁、13 项故障注入、6 项真实控制器联验及包测试（56 项 Node、26 项组件），均通过。
+
 ## 5. 验收
 
 ### 5.1 开发侧自动验收

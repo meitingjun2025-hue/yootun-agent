@@ -174,12 +174,12 @@ async function syncProviderCatalog(forms: AccessForms, catalog: readonly Gateway
   const readable = snapshot.status === 'ready' && snapshot.value !== undefined
   const merged = mergeModelLists(readable ? existingProviderModels(forms) : [], catalog)
   if (!readable) return { committed: false, merged }
+  const ops = [
+    { op: 'set', path: ['providers', 'yootun', 'models'], value: merged },
+  ] satisfies SettingsPathOpView[]
   try {
-    const ops = [
-      { op: 'set', path: ['providers', 'yootun', 'models'], value: merged },
-    ] satisfies SettingsPathOpView[]
     if (await forms.models.mutate(ops, snapshot.revision)) return { committed: true, merged }
-  } catch {
+  } catch (_error) {
     // 响应丢失形态：写入可能已提交，落读回裁决；不重写（重写会把读取时的
     // 旧列表覆盖在并发提交的新目录上）。
   }
