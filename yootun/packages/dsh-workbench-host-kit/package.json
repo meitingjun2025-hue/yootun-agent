@@ -21,7 +21,7 @@
     "src"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json && tsc -p tests/types/tsconfig.json && tsdown",
+    "build": "tsc-compat -p tsconfig.json && tsc-compat -p tests/types/tsconfig.json && tsdown",
     "test": "node --test tests/*.test.ts"
   },
   "license": "MIT",

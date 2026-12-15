@@ -33,7 +33,7 @@
 | `test:coverage` | 否 | vitest include 硬编码 `packages/*/*/src/**`；yootun 源码与测试均不进官方覆盖门禁（也不被官方测试跑——自有测试自带自跑） |
 | `hygiene`（publint/package-deps/runtime-closure/node-next 等） | 部分 | 多数 leaf gate 的 glob 只含 `packages/*/*`、`vendor/*`、`apps/*`；全仓清单类 gate 见下一行 |
 | `hygiene` 中的全仓清单 gate（`verify-no-unknown-casts`、`verify-cordis-root`） | 是 | 两者经 `listInventorySources` 扫描全仓受跟踪源码，含 `yootun/`：`as unknown` 断言与 Cordis 根上下文读取分别对照 `scripts/no-unknown-casts.baseline.json` 与 `scripts/cordis-root.baseline.json`，只减不增。`verify-cordis-root` 为官方 0.2.2-rc.3 之后新增，2026-11-23 同步复核时补记本行；`verify-client-packages` 的 `/client` 引用拼写规则同样扫到 yootun 源码，仓内引用官方 client 包必须带 `/client`（2026-11-29 同步适配 53 处后补记本行） |
-| `hygiene` 中的 `verify-typescript-compiler` | 是 | 检查工作区包脚本及源码中的编译器调用。企业包的 `tsc` 命令和测试类型检查脚本的直接调用不符合官方统一入口要求；该检查与类型检查结果不同。 |
+| `hygiene` 中的 `verify-typescript-compiler` | 是 | 企业包构建使用 `tsc-compat`，测试类型门禁从 `scripts/typescript-compiler.ts` 选择并启动编译器。该检查验证调用入口，不替代类型检查。 |
 | `doc-sync` | 部分 | `verify-doc-budgets` 校验全部受跟踪的 `AGENTS.md`，企业分区预算见[内联改动登记簿](inline-changes.md)第 20 项。md-links/md-wrap 的 pattern 不含 `yootun/docs/**`（yootun 文档不进文档站）；但 `verify-translation-pairing` 把任何路径下名为 README.md 的文件纳入双语配对 scope，`verify-repository-references` 扫全仓文本禁止本仓库裸 commit hash。处置：分区导航命名 OVERVIEW.md、文档引用官方版本用版本号/日期而非 hash |
 | `duplication` | 否 | jscpd 只扫 `packages scripts` |
 | `constraints` | 部分 | workspace 成员协议检查覆盖所有 pnpm-workspace 成员：@yootun 包依赖官方 workspace 成员时必须写 `workspace:*` 协议。发布类 manifest 规则不扫 yootun |
@@ -53,7 +53,7 @@
 | 2026-12-13 | 官方 0.2.3-alpha.3 → 0.3.0-rc.1 | `chore/sync-upstream-0.3.0-rc.1`（本地 `--no-ff` 合并 `master`；`main` 未动，待维护者确认合入） | 有漂移：hygiene 新增 `verify-typed-errors` / `verify-no-nested-ternary` / `verify-no-new-deprecated-api-uses` 三道清单门禁，第三节补记；登记簿增补 #17（两道门禁排除 `yootun/`）与 #18（#9 的 14 处行内豁免 + #7 的 2 处嵌套三元语句化） | 13 个文本冲突文件全按预演解法落地。三处 P0 适配：① 官方 `dsh-im` 移除 `Config.sources`（准入规则改 `ctx.im.sources.provide`）、`im-bundle` 删除静态 `im-feishu` 行并新增 `im-connector*` 四行——产品 patch 删 `im.sources`、通配来源 `yootun-all` 改由 `yootun-im-bots` 加载时经 effect 注册、`im-feishu` 覆盖行改 insert 行、官方连接器四行整组 disabled；② `ctx.remote.session.modelCatalog()` → `ctx.remote.models.catalog()`；③ `SessionStore` 拆包至 `dsh-session-store`、`Session.create` / `ctx.sessions.create` 移除——6 个 IM 夹具改 `dsh-session-store` + `dsh-session-data-persisted` + `createLiveSession`（另 `managed-mcp` / `media-upload` 共 8 个包补 `dsh-session-data-persisted`），`AgentLoop` 去掉已移除的 `{agents:[]}`。测试夹具的三处时序/装配修正：准入规则必须在适配器投递前注册（上游在 inspect 阶段丢弃无规则消息，不进入等待队列）；`PersistedSessionDataService` 必须先于 `SessionProjectionRegistry`（0.3.0 起硬依赖 `ctx.sessionData`，缺失会让 tools 连锁不可用）。设置页「消息渠道」改名「IM机器人」（用户需求）。`vendor/im/README` 的自有 adapter-lark 补丁条目因上游占用 I15/I16 重编号为 I17。设置页改名与两处行为变更用例改写见提交说明 |
 | 2026-12-15 | 官方 0.3.0-rc.1 → 0.3.0-rc.2 | `chore/sync-upstream-0.3.0-rc.2`（本地，不合回 `main`） | `verify-doc-budgets` 新增全仓 `AGENTS.md` 预算要求，见登记簿 #20；补记已有编译入口检查 | 3 个桌面打包冲突文件：采用 pi-ai 1.10.0 和 Web 组合的电脑操作依赖，保留 IM 与企业包、两项 Markdown 共享补丁。Windows 编译参数随 `app-cast` 迁移（#19）。[企业首页标语](1215/features/brand-home-headline.md)保持不变。图片请求和电脑操作开关沿用上游默认设置。 |
 
-本次在 Linux x64 上完成冻结安装、官方构建、29 个企业包构建及测试、企业测试类型检查、文档检查、lint 和 Linux 桌面打包预检。企业组合测试连续三次通过。`hygiene` 的 34 项检查中 33 项通过；同一检查器在同步前的 `main` 和同步分支均报告 31 处相同的编译入口问题。Windows 和 macOS 打包预检分别要求对应系统的构建机，仍需在目标平台验证安装升级和真实业务链路。
+本次在 Linux x64 上完成冻结安装、官方构建、29 个企业包构建及测试、企业测试类型检查、文档检查、lint 和 Linux 桌面打包预检。企业组合测试连续三次通过。同步时，`main` 和同步分支均报告 31 处相同的编译入口问题；同步分支[统一企业编译入口](1215/features/typescript-compiler.md)后，`hygiene` 的 34 项检查全部通过。Windows 和 macOS 打包预检分别要求对应系统的构建机，仍需在目标平台验证安装升级和真实业务链路。
 
 ## 附录 A：批次 1 gate 实测记录（2026-11-13）
 

@@ -1,8 +1,7 @@
 /**
- * yootun 测试类型门禁：按官方聚合程序的方式，对 yootun 的测试与辅助文件做一次
- * `tsc -b`，并做基于语法分析的文本检查。官方的两个聚合程序（tsconfig.host.json、
- * tsconfig.client.json）不含 yootun，各包的 tsconfig 又只含 src，yootun 的测试
- * 此前没有任何类型检查。规则全文见 docs/test-type-safety-standard.md。
+ * yootun 测试类型门禁：用仓库所选编译器的构建模式（`-b`）检查测试与辅助文件，
+ * 用 TypeScript API 检查语法树。官方聚合程序（tsconfig.host.json、tsconfig.client.json）
+ * 不含 yootun，各包的 tsconfig 又只含 src。规则全文见 docs/test-type-safety-standard.md。
  *
  * 聚合配置与模块增强载体文件每次运行时生成、不落库：references 取官方两个聚合的
  * 并集再加 yootun 各包项目，被引用项目的源码一律重定向到已生成的声明文件；paths
@@ -51,6 +50,7 @@ import { spawnSync } from 'node:child_process'
 import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript'
+import { implementationArgs, resolveCommandCompiler } from '../../scripts/typescript-compiler.ts'
 import { TEST_FILE_NAME, testWiringViolations } from './test-wiring.mjs'
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -329,8 +329,8 @@ function writeAggregateConfig(fileName, projects, include) {
 }
 
 /** 运行 tsc；verbose 时原样输出，否则返回标准输出供汇总。 */
-function runTsc(configPath, verbose) {
-  const result = spawnSync(process.execPath, [join(repositoryRoot, 'node_modules', 'typescript', 'bin', 'tsc'), '-b', configPath], {
+function runTsc(compiler, configPath, verbose) {
+  const result = spawnSync(process.execPath, implementationArgs(compiler, ['-b', configPath]), {
     cwd: repositoryRoot,
     encoding: 'utf8',
     maxBuffer: 256 * 1024 * 1024,
@@ -438,6 +438,7 @@ function run(options) {
       return
     }
   }
+  const compiler = resolveCommandCompiler()
   const selected = options.packageNames.length === 0 ? [...projects.values()] : options.packageNames.map(name => projects.get(name))
   const sources = selected.flatMap(testSourcesOf)
   const declarations = cssDeclarations(projects)
@@ -460,7 +461,7 @@ function run(options) {
     if (review.tightened) process.stdout.write(`${PREFIX}${project.dirName} 的压制写法基线已收紧\n`)
   }
   // 聚合类型检查。
-  const { passed, stdout } = runTsc(writeAggregateConfig(configFileName, projects, include), options.verbose)
+  const { passed, stdout } = runTsc(compiler, writeAggregateConfig(configFileName, projects, include), options.verbose)
   const errors = collectTypeErrors(stdout)
 
   process.stdout.write(`${PREFIX}${String(include.length)} 个文件（测试与辅助 ${String(sources.length)}，CSS Modules 声明 ${String(declarations.length)}）\n`)

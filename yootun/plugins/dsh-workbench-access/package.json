@@ -13,7 +13,7 @@
   },
   "files": ["lib/index.js", "lib/client.js", "lib/types/**/*.d.ts", "lib/types/**/*.d.ts.map", "lib/**/*.js.map", "src"],
   "scripts": {
-    "build": "tsc -p tsconfig.json && tsdown && node ../../scripts/verify-plugin-runtime-bundle.mjs",
+    "build": "tsc-compat -p tsconfig.json && tsdown && node ../../scripts/verify-plugin-runtime-bundle.mjs",
     "test": "node --test tests/route.test.ts tests/service.test.ts tests/client-apply.test.ts"
   },
   "license": "MIT",

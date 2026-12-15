@@ -1,6 +1,6 @@
 /**
  * 路由响应类型层检查（实施单 workbench-host-kit H4；无运行时断言，随包
- * `build` 的 `tsc -p tests/types/tsconfig.json` 执行）：handler 返回未登记
+ * `build` 的 `tsc-compat -p tests/types/tsconfig.json` 执行）：handler 返回未登记
  * reason 码在 tsc 下报错（`@ts-expect-error` 未命中会反过来报错），已登记码
  * 与成功词汇正常通过。
  */

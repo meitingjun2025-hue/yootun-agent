@@ -21,7 +21,7 @@ This package is the plain-text output renderer slot (id `yootun-text`) of the yo
 ## Commands
 
 ```sh
-pnpm --filter @yootun/dsh-im-output-text build   # tsc -p tsconfig.json && tsdown
+pnpm --filter @yootun/dsh-im-output-text build   # tsc-compat -p tsconfig.json && tsdown
 pnpm --filter @yootun/dsh-im-output-text test    # node --test tests/*.test.ts
 ```
 

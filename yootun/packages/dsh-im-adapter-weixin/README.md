@@ -67,7 +67,7 @@ The iLink protocol follows the reference implementation in `dsh-im` (`src/channe
 ## Commands
 
 ```sh
-pnpm --filter @yootun/cordis-plugin-im-adapter-weixin build   # tsc -p tsconfig.json && tsdown
+pnpm --filter @yootun/cordis-plugin-im-adapter-weixin build   # tsc-compat -p tsconfig.json && tsdown
 pnpm --filter @yootun/cordis-plugin-im-adapter-weixin test    # node --test tests/*.test.ts
 ```
 

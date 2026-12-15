@@ -25,7 +25,7 @@
     "src"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json && tsdown && node tests/client/verify-bundle-stylesheets.mjs && node ../../scripts/verify-plugin-runtime-bundle.mjs",
+    "build": "tsc-compat -p tsconfig.json && tsdown && node tests/client/verify-bundle-stylesheets.mjs && node ../../scripts/verify-plugin-runtime-bundle.mjs",
     "test": "node --test tests/host.test.ts && node --test tests/workbench-ui.test.ts && vitest run"
   },
   "license": "MIT",

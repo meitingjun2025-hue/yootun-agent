@@ -21,7 +21,7 @@ kind: "package-reference"
 ## 命令
 
 ```sh
-pnpm --filter @yootun/dsh-im-output-text build   # tsc -p tsconfig.json && tsdown
+pnpm --filter @yootun/dsh-im-output-text build   # tsc-compat -p tsconfig.json && tsdown
 pnpm --filter @yootun/dsh-im-output-text test    # node --test tests/*.test.ts
 ```
 

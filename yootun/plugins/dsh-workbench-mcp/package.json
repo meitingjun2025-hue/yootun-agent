@@ -21,7 +21,7 @@
     "src"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json && tsdown && node ../../scripts/verify-plugin-runtime-bundle.mjs",
+    "build": "tsc-compat -p tsconfig.json && tsdown && node ../../scripts/verify-plugin-runtime-bundle.mjs",
     "test": "node --test tests/workbench-mcp.test.ts"
   },
   "license": "MIT",
