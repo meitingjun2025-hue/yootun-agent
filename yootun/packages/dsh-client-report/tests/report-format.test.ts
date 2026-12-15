@@ -71,6 +71,15 @@ describe('P15 报表词典（zh 键集事实源，en 全量同步）', () => {
     expect(Object.keys(REPORT_REASONS_EN).sort()).toEqual([...reasonKeys].sort())
   })
 
+  it('REPORT_ENQUEUE_FAILED 是耗尽终态：不承诺自动重投，引导核对版本并按需手动重新生成', () => {
+    for (const text of [REPORT_REASONS_ZH['report.error.REPORT_ENQUEUE_FAILED'], REPORT_REASONS_EN['report.error.REPORT_ENQUEUE_FAILED']]) {
+      expect(text).not.toMatch(/自动重投|将.*重试|automatically|will retry/u)
+      expect(text).toMatch(/耗尽|exhausted/u)
+      expect(text).toMatch(/核对|Check the version state/u)
+      expect(text).toMatch(/重新生成|regenerate/u)
+    }
+  })
+
   it('createReportTranslate 按语言选择词典并插值 {token}', () => {
     const zhT = createReportTranslate('zh')
     const enT = createReportTranslate('en')
