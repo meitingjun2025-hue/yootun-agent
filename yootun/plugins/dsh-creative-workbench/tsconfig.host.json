@@ -24,7 +24,8 @@
     "src/host/runs.ts",
     "src/host/protocol.ts",
     "src/host/route.ts",
-    "src/host/tracker.ts"
+    "src/host/tracker.ts",
+    "src/host/files.ts"
   ],
   "references": [
     { "path": "../../../vendor/cordis" },
