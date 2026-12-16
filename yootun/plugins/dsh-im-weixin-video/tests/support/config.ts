@@ -80,6 +80,16 @@ export function validPolicyRoleConfig(): Config {
 }
 
 /**
+ * 创建关闭宿主编排的 policy 角色配置；旧基线测试用它回到旧模型编排工具集。
+ * @returns 可直接传给插件 `apply` 的 policy 配置。
+ */
+export function legacyPolicyRoleConfig(): Config {
+  const base = validPolicyRoleConfig()
+  if (base.role !== 'policy') throw new Error('unreachable')
+  return { ...base, orchestration: false }
+}
+
+/**
  * 创建一个通过 schema 与交叉校验的 tools 配置。
  * @returns 可直接传给工作流解析器与工具装配的配置。
  */
@@ -89,8 +99,9 @@ export function validConfig(): ToolsConfig {
     versions: [carAdVersion()],
     defaultVersion: 'car-ad',
     staging: { dir: '', ttlMs: 7200000, maxBytes: 10485760 },
-    wait: { minSeconds: 1, maxSeconds: 30, pollIntervalSeconds: 10, maxPolls: 36 },
+    wait: { minSeconds: 1, maxSeconds: 30, pollIntervalSeconds: 10, maxPolls: 36, continuationIntervalSeconds: 30, continuationMaxPolls: 6 },
     send: { maxBytes: 10485760, timeoutMs: 120000 },
+    generation: { channel: 'ark', model: 'doubao-seedance-2-0-mini-260615' },
   }
 }
 

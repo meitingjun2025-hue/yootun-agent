@@ -6,6 +6,13 @@
 import z from '@deepseek-ai/schemastery'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 
+/**
+ * 轮询间隔可取的最大整秒数：换算成毫秒后不得超过 Node 定时器可表达的最大延迟
+ * （2147483647 毫秒）。配置校验与冻结预算的持久化校验共用同一口径，超过即拒
+ * 绝，不在恢复时把超长延迟交给计时器溢出成 1ms 提前查询。
+ */
+export const MAX_POLL_INTERVAL_SECONDS = 2_147_483
+
 /** 一个工作流步骤；顺序与提示词中的「图N」一致。 */
 export interface WorkflowStep {
   /** 配置内稳定键，例如 scene 或 front。 */
@@ -66,6 +73,30 @@ export interface WaitConfig {
   pollIntervalSeconds: number
   /** 默认轮询次数上限。 */
   maxPolls: number
+  /** 首段用尽后的续查间隔；缺省时解析阶段收敛到 `[pollIntervalSeconds, maxSeconds]`。 */
+  continuationIntervalSeconds?: number
+  /** 续查次数上限；缺省时解析阶段取 {@link WaitConfig.continuationIntervalSeconds} 的建议值口径。 */
+  continuationMaxPolls?: number
+}
+
+/** 视频任务创建通道与模型；由宿主写入创建请求，不得由对话模型提供。 */
+export interface GenerationTargetConfig {
+  /** 服务端生成通道。 */
+  channel: string
+  /** 服务端模型名；与聊天模型无关。 */
+  model: string
+}
+
+/** 恢复记录保留设置；根级 policy 角色消费。 */
+export interface RecoveryConfig {
+  /** 一条生成记录的最长保留时间。 */
+  recordTtlMs: number
+  /** 未受理原请求载荷的最长保留时间；不得长于 recordTtlMs。 */
+  requestTtlMs: number
+  /** 过期清扫周期。 */
+  sweepIntervalMs: number
+  /** 单会话最多保留的记录数；容量满时先清可清记录，否则拒绝新写。 */
+  maxRecordsPerSession: number
 }
 
 /** 视频下载与发送配置；W1 只声明契约，W3 消费。 */
@@ -100,8 +131,12 @@ export interface PolicyConfig {
   role: 'policy'
   /** 专用 preset 与审批目标设置。 */
   approval: ApprovalConfig
+  /** 宿主编排开关；缺省启用。关闭时 tools 角色保持旧模型编排工具，仅供旧基线测试。 */
+  orchestration?: boolean
   /** 多图静默收集设置。 */
   collect: CollectConfig
+  /** 恢复记录保留设置；schema 缺省填推荐值，手装配置缺席时装配层回落同一组默认。 */
+  recovery?: RecoveryConfig | undefined
 }
 
 /** 专用 preset 内 tools 角色配置。 */
@@ -118,10 +153,33 @@ export interface ToolsConfig {
   wait: WaitConfig
   /** 视频发送设置。 */
   send: SendConfig
+  /** 创建通道与模型；由宿主冻结进创建请求。 */
+  generation: GenerationTargetConfig
 }
 
 /** 插件解析后的配置。 */
 export type Config = PolicyConfig | ToolsConfig
+
+/** 解析完成后的等待配置：续查两成员已由 {@link assertConfig} 补齐运行值。 */
+export interface ResolvedWait extends Omit<WaitConfig, 'continuationIntervalSeconds' | 'continuationMaxPolls'> {
+  /** 首段用尽后的续查间隔。 */
+  continuationIntervalSeconds: number
+  /** 续查次数上限。 */
+  continuationMaxPolls: number
+}
+
+/**
+ * 返回续查参数已补齐的等待配置；`assertConfig` 之后就绪，缺席说明调用顺序错误。
+ * @param config - 已通过 {@link assertConfig} 的 tools 配置。
+ * @returns 续查成员为确定值的等待配置。
+ */
+export function resolvedWaitOf(config: ToolsConfig): ResolvedWait {
+  const { continuationIntervalSeconds, continuationMaxPolls } = config.wait
+  if (continuationIntervalSeconds === undefined || continuationMaxPolls === undefined) {
+    throw new Error('yootun-im-weixin-video: wait continuation settings must be resolved before use')
+  }
+  return { ...config.wait, continuationIntervalSeconds, continuationMaxPolls }
+}
 
 function positiveInteger(): ReturnType<typeof z.natural> {
   return z.natural().min(1)
@@ -133,11 +191,19 @@ const policySchema = z.object({
     preset: z.string().min(1).default('yootun-weixin-video'),
     toolName: z.string().min(1).default('mcp__yootun-agent__yootun_video_task_create'),
   }).required(),
+  // 宿主编排开关；缺省 true。旧基线测试显式传 false 回到旧模型编排工具。
+  orchestration: z.boolean().default(true),
   collect: z.object({
     windowMs: z.number().step(1).min(500).max(10_000).default(2_500),
     maxItems: z.number().step(1).min(5).max(9).default(9),
     judgeTimeoutMs: z.number().step(1).min(10_000).max(600_000).default(90_000),
   }).default({ windowMs: 2_500, maxItems: 9, judgeTimeoutMs: 90_000 }),
+  recovery: z.object({
+    recordTtlMs: positiveInteger().role('ms').default(86_400_000),
+    requestTtlMs: positiveInteger().role('ms').default(7_200_000),
+    sweepIntervalMs: positiveInteger().role('ms').default(60_000),
+    maxRecordsPerSession: positiveInteger().default(32),
+  }).default({ recordTtlMs: 86_400_000, requestTtlMs: 7_200_000, sweepIntervalMs: 60_000, maxRecordsPerSession: 32 }),
 }).description('微信多图生视频策略设置')
 
 const toolsSchema = z.object({
@@ -171,6 +237,9 @@ const toolsSchema = z.object({
     maxSeconds: positiveInteger().default(30),
     pollIntervalSeconds: positiveInteger().default(10),
     maxPolls: positiveInteger().default(36),
+    // 续查两成员保持可选：缺省与显式提供的校验路径不同，由 assertToolsConfig 区分。
+    continuationIntervalSeconds: positiveInteger(),
+    continuationMaxPolls: positiveInteger(),
   }).default({
     minSeconds: 1,
     maxSeconds: 30,
@@ -181,15 +250,22 @@ const toolsSchema = z.object({
     maxBytes: positiveInteger().default(10485760),
     timeoutMs: positiveInteger().role('ms').default(120000),
   }).default({ maxBytes: 10485760, timeoutMs: 120000 }),
+  generation: z.object({
+    channel: z.string().min(1).default('ark'),
+    model: z.string().min(1).default('doubao-seedance-2-0-mini-260615'),
+  }).default({ channel: 'ark', model: 'doubao-seedance-2-0-mini-260615' }),
 }).description('微信多图生视频工作流设置')
 
 /** 插件 Config schema；字段级越界在加载期由 schemastery 拒绝。 */
 export const Config = z.union([policySchema, toolsSchema]).description('微信多图生视频插件角色设置')
 
 /**
- * 校验 Config schema 表达不了的字段级枚举与交叉关系；在插件 apply 首行调用。
- * @param config - 已由 {@link Config} 解析的配置。
- * @throws 当 policy 审批目标为空、duration 不是 -1 或 4–15、默认版本缺失、版本 id 重复、提示词模板只有空白或等待范围交叉非法时。
+ * 校验 Config schema 表达不了的字段级枚举与交叉关系，并把 tools 角色的可选续查
+ * 参数解析为运行值；在插件 apply 首行调用。
+ * 续查间隔缺省时把建议值 30 秒约束到 `[pollIntervalSeconds, maxSeconds]`（旧配置
+ * 可加载），显式提供但越界则加载即报错，不在运行时默默修正。
+ * @param config - 已由 {@link Config} 解析的配置；tools 角色的可选续查成员就地补齐。
+ * @throws 当 policy 审批目标为空、恢复保留期交叉非法、duration 不是 -1 或 4–15、默认版本缺失、版本 id 重复、提示词模板只有空白，或等待范围、轮询总预算与定时器可表达延迟的交叉校验失败时。
  */
 export function assertConfig(config: Config): void {
   switch (config.role) {
@@ -198,6 +274,7 @@ export function assertConfig(config: Config): void {
         throw new Error('yootun-im-weixin-video: approval.preset and approval.toolName must not be blank')
       }
       assertCollectConfig(config.collect)
+      assertRecoveryConfig(config.recovery)
       return
     }
     case 'tools': {
@@ -205,6 +282,22 @@ export function assertConfig(config: Config): void {
       return
     }
     default: assertNever(config)
+  }
+}
+
+/**
+ * 校验恢复记录保留设置的交叉关系。
+ * @param recovery - policy 配置中的恢复设置。
+ * @returns nothing。
+ * @throws 当原请求保留期长于记录期时。
+ */
+function assertRecoveryConfig(recovery: RecoveryConfig | undefined): void {
+  if (recovery === undefined) return
+  if (recovery.requestTtlMs > recovery.recordTtlMs) {
+    throw new Error('yootun-im-weixin-video: recovery.requestTtlMs must not exceed recovery.recordTtlMs')
+  }
+  if (recovery.maxRecordsPerSession < 1) {
+    throw new Error('yootun-im-weixin-video: recovery.maxRecordsPerSession must be a positive integer')
   }
 }
 
@@ -276,5 +369,27 @@ function assertToolsConfig(config: ToolsConfig): void {
   }
   if (config.wait.pollIntervalSeconds < config.wait.minSeconds || config.wait.pollIntervalSeconds > config.wait.maxSeconds) {
     throw new Error('yootun-im-weixin-video: wait.pollIntervalSeconds must be within wait.minSeconds and wait.maxSeconds')
+  }
+  if (config.wait.pollIntervalSeconds > MAX_POLL_INTERVAL_SECONDS) {
+    throw new Error(`yootun-im-weixin-video: wait.pollIntervalSeconds ${config.wait.pollIntervalSeconds} must not exceed ${MAX_POLL_INTERVAL_SECONDS} seconds (the maximum delay a timer can express)`)
+  }
+  const { continuationIntervalSeconds, continuationMaxPolls } = config.wait
+  if (continuationIntervalSeconds === undefined) {
+    // 旧配置未给续查间隔：解析阶段把建议值 30 秒约束进当前等待界限。首段
+    // 间隔已在上方限界，缺省值不会超过定时器可表达延迟。
+    config.wait.continuationIntervalSeconds = Math.min(Math.max(30, config.wait.pollIntervalSeconds), config.wait.maxSeconds)
+  } else if (continuationIntervalSeconds < config.wait.pollIntervalSeconds || continuationIntervalSeconds > config.wait.maxSeconds) {
+    throw new Error('yootun-im-weixin-video: wait.continuationIntervalSeconds must be within wait.pollIntervalSeconds and wait.maxSeconds')
+  } else if (continuationIntervalSeconds > MAX_POLL_INTERVAL_SECONDS) {
+    throw new Error(`yootun-im-weixin-video: wait.continuationIntervalSeconds ${continuationIntervalSeconds} must not exceed ${MAX_POLL_INTERVAL_SECONDS} seconds (the maximum delay a timer can express)`)
+  }
+  if (continuationMaxPolls === undefined) {
+    // 缺省续查 6 次与显式提供同一口径：两段合计仍受轮询总预算约束。
+    if (config.wait.maxPolls + 6 > 10_000) {
+      throw new Error('yootun-im-weixin-video: wait.maxPolls plus wait.continuationMaxPolls must stay within the polling budget')
+    }
+    config.wait.continuationMaxPolls = 6
+  } else if (config.wait.maxPolls + continuationMaxPolls > 10_000) {
+    throw new Error('yootun-im-weixin-video: wait.maxPolls plus wait.continuationMaxPolls must stay within the polling budget')
   }
 }

@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { assertConfig, Config, type CollectConfig } from '../src/config.ts'
+import { assertConfig, Config, type CollectConfig, type ToolsConfig, resolvedWaitOf } from '../src/config.ts'
 import { carAdVersion, validConfig, validPolicyConfig } from './support/config.ts'
 
 /** Config schema 的输入形状。 */
@@ -131,4 +131,41 @@ test('config schema rejects an example image address that is not https', () => {
   for (const address of ['http://example.test/guide.png', 'example.test/guide.png', 'https://']) {
     assert.throws(() => parseConfig(input(address)), /exampleImageUrl/u)
   }
+})
+
+/** 把 tools 配置的等待预算改成指定形状（保留合法的显式续查成员）。 */
+function configWithWait(wait: Partial<ToolsConfig['wait']>): ToolsConfig {
+  return { ...validConfig(), wait: { ...validConfig().wait, ...wait } }
+}
+
+/** 构造缺省续查成员的等待预算输入：走解析阶段「缺省补齐」路径。 */
+function configWithDefaultContinuation(wait: { maxSeconds?: number; pollIntervalSeconds?: number; maxPolls?: number; continuationIntervalSeconds?: number }): ToolsConfig {
+  const base = validConfig().wait
+  return { ...validConfig(), wait: { minSeconds: base.minSeconds, maxSeconds: base.maxSeconds, pollIntervalSeconds: base.pollIntervalSeconds, maxPolls: base.maxPolls, ...wait } }
+}
+
+test('缺省续查次数与显式提供同一口径：两段合计同受轮询总预算约束', () => {
+  // 9994 + 缺省 6 = 10000：恰好用满预算可加载。
+  const boundary = configWithDefaultContinuation({ maxPolls: 9994 })
+  assertConfig(boundary)
+  assert.equal(boundary.wait.continuationMaxPolls, 6)
+  // 缺省续查 6 次与显式 6 次同一口径：9995 + 6 超出总预算即拒绝。
+  assert.throws(() => assertConfig(configWithDefaultContinuation({ maxPolls: 9995 })), /polling budget/u)
+  assert.throws(() => assertConfig(configWithWait({ maxPolls: 9995, continuationMaxPolls: 6 })), /polling budget/u)
+})
+
+test('轮询间隔不得超过定时器可表达的最大延迟', () => {
+  const boundary = configWithDefaultContinuation({ maxSeconds: 2_147_483, pollIntervalSeconds: 2_147_483 })
+  assertConfig(boundary)
+  assert.equal(resolvedWaitOf(boundary).continuationIntervalSeconds, 2_147_483)
+  assert.throws(() => assertConfig(configWithDefaultContinuation({ maxSeconds: 2_147_484, pollIntervalSeconds: 2_147_484 })), /must not exceed 2147483 seconds/u)
+  assert.throws(() => assertConfig(configWithDefaultContinuation({ maxSeconds: 2_147_484, continuationIntervalSeconds: 2_147_484 })), /must not exceed 2147483 seconds/u)
+})
+
+test('旧默认 maxSeconds=10 的配置保持可加载：缺省续查间隔收敛到上界', () => {
+  const config = configWithDefaultContinuation({ maxSeconds: 10, pollIntervalSeconds: 10 })
+  assertConfig(config)
+  const resolved = resolvedWaitOf(config)
+  assert.equal(resolved.continuationIntervalSeconds, 10)
+  assert.equal(resolved.continuationMaxPolls, 6)
 })
