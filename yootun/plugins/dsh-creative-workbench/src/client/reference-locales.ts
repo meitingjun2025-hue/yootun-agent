@@ -1,0 +1,76 @@
+/**
+ * 创作台参考条单元 locale 词典（ReferenceStrip / 参考草稿场景件；与页面词典
+ * `./locales.ts` 键集互不重叠，全部以 `ref.` 前缀命名）：zh 为键集事实源，
+ * en 全量同步（plugin-ui-ux §七）；英文 sentence case。接线方把两本词典按
+ * 对象展开合并后注册（`{ ...pageZh, ...refZh }` / en 同法），传入组件的
+ * translate 函数键集只增不减，与本单元的 {@linkcode RefTranslate} 兼容
+ * （参数逆变）。拒绝原因按稳定码映射文案，按原因聚合计数播报，绝不直出
+ * 原始错误文本；发送说明按实施单 §1.4 表述发送目的与本机保存范围。
+ * @module
+ */
+
+/** 参考条单元 zh 词典（键集事实源）。 */
+export const refZh = {
+  'ref.label': '参考图',
+  'ref.count': '{count} / {max}',
+  'ref.galleryPick': '从图库选择',
+  'ref.add': '添加参考图',
+  'ref.addMore': '添加参考图',
+  'ref.empty': '可选，添加后按图创作',
+  'ref.itemFile': '第 {index} 张，本机文件 {name}',
+  'ref.itemGallery': '第 {index} 张，图库作品',
+  'ref.removeItem': '移除第 {index} 张',
+  'ref.moveBackward': '前移第 {index} 张',
+  'ref.moveForward': '后移第 {index} 张',
+  'ref.reading': '读取中',
+  'ref.thumbLoading': '正在加载缩略图',
+  'ref.thumbFailed': '缩略图加载失败',
+  'ref.galleryMissing': '该参考图对应的图库作品已被删除，请移除',
+  'ref.sendNotice': '参考图会随本次生成请求一起发送，生成的作品保存到本机图库',
+  'ref.blockReading': '参考图读取中，完成前无法生成',
+  'ref.blockFailed': '{count} 张参考图读取失败，请先移除它们',
+  'ref.noticeAdded': '已添加 {count} 张参考图',
+  'ref.noticeOverLimit': '{count} 张超出参考图上限',
+  'ref.noticeDuplicate': '{count} 张与已有参考图重复',
+  'ref.noticeFormat': '{count} 张不是支持的 PNG/JPEG 图片',
+  'ref.noticeEmpty': '{count} 张是空文件',
+  'ref.noticeTooLarge': '{count} 张超过单张大小限制',
+  'ref.noticeTooManyPixels': '{count} 张超过像素上限',
+  'ref.noticeUndecodable': '{count} 张无法作为图片读取',
+} satisfies Record<string, string>
+
+/** 参考条单元词典键集。 */
+export type RefLocaleKey = keyof typeof refZh
+
+/** 参考条单元 en 词典（与 zh 键集全量同步）。 */
+export const refEn: Record<RefLocaleKey, string> = {
+  'ref.label': 'References',
+  'ref.count': '{count} / {max}',
+  'ref.galleryPick': 'Choose from gallery',
+  'ref.add': 'Add reference images',
+  'ref.addMore': 'Add reference images',
+  'ref.empty': 'Optional; add images to create from them',
+  'ref.itemFile': 'Image {index}, local file {name}',
+  'ref.itemGallery': 'Image {index}, gallery asset',
+  'ref.removeItem': 'Remove image {index}',
+  'ref.moveBackward': 'Move image {index} earlier',
+  'ref.moveForward': 'Move image {index} later',
+  'ref.reading': 'Reading',
+  'ref.thumbLoading': 'Loading thumbnail',
+  'ref.thumbFailed': 'Thumbnail failed to load',
+  'ref.galleryMissing': 'The gallery asset behind this reference was deleted. Remove it.',
+  'ref.sendNotice': 'References are sent with this generation request; the result is saved to the local gallery.',
+  'ref.blockReading': 'References are still being read; generation stays disabled until they finish',
+  'ref.blockFailed': '{count} reference images failed to load. Remove them first.',
+  'ref.noticeAdded': 'Added {count} reference images',
+  'ref.noticeOverLimit': '{count} images exceed the reference limit',
+  'ref.noticeDuplicate': '{count} images duplicate existing references',
+  'ref.noticeFormat': '{count} images are not supported PNG/JPEG files',
+  'ref.noticeEmpty': '{count} images are empty files',
+  'ref.noticeTooLarge': '{count} images exceed the per-image size limit',
+  'ref.noticeTooManyPixels': '{count} images exceed the pixel limit',
+  'ref.noticeUndecodable': '{count} images could not be read as images',
+}
+
+/** 参考条单元翻译函数形态（slots inject 传入；带参数替换）。 */
+export type RefTranslate = (key: RefLocaleKey, values?: Record<string, string | number>) => string

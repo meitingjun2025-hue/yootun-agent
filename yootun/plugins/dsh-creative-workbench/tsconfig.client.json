@@ -26,6 +26,10 @@
     "src/client/DeleteAssetDialog.tsx",
     "src/client/detail-locales.ts",
     "src/client/use-asset-detail.ts",
+    "src/client/reference-locales.ts",
+    "src/client/references.ts",
+    "src/client/use-references.ts",
+    "src/client/ReferenceStrip.tsx",
     "src/css-modules.d.ts",
     "src/constants.ts"
   ],
