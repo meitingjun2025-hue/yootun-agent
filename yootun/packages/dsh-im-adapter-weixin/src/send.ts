@@ -125,6 +125,20 @@ function clientIdOf(): string {
 }
 
 /**
+ * Invoke one send-observer callback, absorbing its failures: the observer only
+ * reads, so a throwing callback drops that timing point while the send itself
+ * and its receipt stay untouched. The diagnostic names the hook and the error
+ * kind only — no payload text, no user identity.
+ */
+function observeSendPoint(hook: keyof WeixinSendObserver, notify: () => void): void {
+  try {
+    notify()
+  } catch (observerFailed) {
+    console.warn(`weixin send observer ${hook} failed (${observerFailed instanceof Error ? observerFailed.name : typeof observerFailed}); the timing point is dropped`)
+  }
+}
+
+/**
  * Publish one serialized payload (design spec §5.7): direct chats only, the
  * context token from the referrer or the runtime state, every platform call
  * through the per-user serial queue and token buckets, the typing indicator
@@ -149,12 +163,16 @@ export async function sendPayload(bot: WeixinBot, payload: unknown, target: Targ
   const referrer = readWeixinReferrer(target.referrer)
   const contextToken = referrer?.contextToken ?? bot.state?.contextTokenFor(userId)
   const clientId = clientIdOf()
+  const observer = bot.sendGate.sendObserver
   bot.typing.suspend(userId)
   try {
+    observeSendPoint('onGateEnter', () => observer?.onGateEnter(userId, clientId))
     await bot.sendGate.run(`user:${userId}`, async () => {
+      observeSendPoint('onGateAdmit', () => observer?.onGateAdmit(userId, clientId))
       // 最终发送步骤不重试（设计规格 4.4 / 5.7）：文本的重试在 api.sendText 内
       // （仅 network-error）；媒体的 sendMessageWithMedia 一次发出。
       if (body.kind === 'text') {
+        observeSendPoint('onApiStart', () => observer?.onApiStart(userId, clientId, 'text'))
         return await bot.api.sendText({
           toUserId: userId,
           text: body.text,
@@ -163,6 +181,7 @@ export async function sendPayload(bot: WeixinBot, payload: unknown, target: Targ
         }, ctx.options.signal)
       }
       const media = mediaObjectOf(body.media)
+      observeSendPoint('onApiStart', () => observer?.onApiStart(userId, clientId, body.kind))
       return await bot.api.sendMessageWithMedia({
         toUserId: userId,
         clientId,
@@ -185,6 +204,40 @@ export async function sendPayload(bot: WeixinBot, payload: unknown, target: Targ
       ...(contextToken !== undefined ? { contextToken } : {}),
     } satisfies WeixinReferrer,
   }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Send-stage timing seam (实施单 §3.1：仅在既有信号无法测量时增可选计时观察点)
+
+/**
+ * One send's in-adapter timing points, for latency benchmarking only. The
+ * observer never influences behavior: production gates carry none, a registered
+ * observer only reads (the caller timestamps each callback), and a throwing
+ * callback drops only its timing point — the send and its receipt are untouched.
+ */
+export interface WeixinSendObserver {
+  /**
+   * The send entered `sendGate.run` (the per-user queue).
+   * @param userId - the platform user key the queue buckets by.
+   * @param clientId - the client id this send carries.
+   * @returns nothing。
+   */
+  onGateEnter(userId: string, clientId: string): void
+  /**
+   * The send obtained a queue slot and both tokens (the task starts).
+   * @param userId - the platform user key the queue buckets by.
+   * @param clientId - the client id this send carries.
+   * @returns nothing。
+   */
+  onGateAdmit(userId: string, clientId: string): void
+  /**
+   * The adapter is about to call the platform API (`sendText`/`sendMessageWithMedia`).
+   * @param userId - the platform user key the queue buckets by.
+   * @param clientId - the client id this send carries.
+   * @param kind - the payload kind about to go out.
+   * @returns nothing。
+   */
+  onApiStart(userId: string, clientId: string, kind: WeixinPayload['kind']): void
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -213,6 +266,13 @@ export class SendGate {
   private readonly gates = new Map<string, UserGate>()
   private readonly rate: { perMinute: number; perHour: number; maxQueued: number; queueTimeoutMs: number }
   private readonly clock: () => number
+  /**
+   * In-adapter timing observer of the sends running through this gate
+   * (`gate_enter` / `gate_admit` / `api_start`, keyed by client id). A latency
+   * benchmark attaches one to the bot it boots; production gates keep it
+   * unset, and the observer only reads — it never influences the send.
+   */
+  sendObserver: WeixinSendObserver | undefined = undefined
 
   constructor(
     rate: { perMinute: number; perHour: number; maxQueued: number; queueTimeoutMs: number },

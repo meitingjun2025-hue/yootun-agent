@@ -24,7 +24,7 @@ export { WeixinPollClient } from './poll.ts'
 export { WeixinState, type WeixinStateOptions } from './state.ts'
 export {
   asPayload, noopTypingSeam, readWeixinReferrer, SendGate, sendPayload,
-  type WeixinPayload, type WeixinTypingSeam,
+  type WeixinPayload, type WeixinSendObserver, type WeixinTypingSeam,
 } from './send.ts'
 export { decodeEvent } from './decode.ts'
 export { type WeixinReferrer } from './decode.ts'

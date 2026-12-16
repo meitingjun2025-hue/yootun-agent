@@ -9,7 +9,8 @@
  * `published: 'unknown'` 报告；HTTP 200 + 业务码在真实发送路径被识别
  * （`-2` → permission、`-14` → fatal）；发送前后输入状态挂点被调用。`SendGate`
  * 单元（注入时钟，确定性）：按用户串行、分钟桶第 N 次排队、预计等待超
- * `queueTimeoutMs` 拒 rate-limit、`maxQueued` 超限拒绝、空闲 gate 回收。运行：
+ * `queueTimeoutMs` 拒 rate-limit、`maxQueued` 超限拒绝、空闲 gate 回收。观测缝
+ * 回调抛错只丢时点，不阻止发送、不改变发送次数。运行：
  * `pnpm --filter @yootun/cordis-plugin-im-adapter-weixin test`。
  */
 import assert from 'node:assert/strict'
@@ -23,7 +24,7 @@ import { PlatformError, Satori, type SendContext, type Target } from '@deepseek-
 import WeixinBot from '../src/index.ts'
 import { Config, WEIXIN_DEFAULT_BASE_URL, type WeixinConfig } from '../src/config.ts'
 import { WeixinApi } from '../src/api.ts'
-import { SendGate, type WeixinTypingSeam } from '../src/send.ts'
+import { SendGate, type WeixinSendObserver, type WeixinTypingSeam } from '../src/send.ts'
 import type { WeixinReferrer } from '../src/decode.ts'
 import { WeixinApiError, WEIXIN_STALE_TOKEN_MESSAGE } from '../src/errors.ts'
 import { FakeWeixinPlatform } from './support/fake-weixin-platform.ts'
@@ -478,4 +479,74 @@ test('SendGate bounds the real wait by the enqueue-time timeout', async () => {
   // 第二次要等一整分钟（或超时）：queueTimeoutMs 120（注入时钟每 tick 50ms，真实等待由时钟判定）。
   await assert.rejects(gate.run('u1', async () => 'second'),
     (error: unknown): boolean => PlatformError.is(error) && error.kind === 'rate-limit')
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// 发送阶段计时观测缝（实施单 §3.1 的可选观察点）：门控进入、获得资格与适配器
+// 发起三个时点按 client id 顺序回调，缺省无观测且不影响发送行为。
+
+test('the send-gate observer records gate_enter, gate_admit and api_start per send', async () => {
+  const booted = await boot()
+  try {
+    const events: string[] = []
+    booted.bot.sendGate.sendObserver = {
+      onGateEnter: (_userId, clientId) => { events.push(`enter:${clientId}`) },
+      onGateAdmit: (_userId, clientId) => { events.push(`admit:${clientId}`) },
+      onApiStart: (_userId, clientId, kind) => { events.push(`api:${kind}:${clientId}`) },
+    }
+    const part = await booted.bot.sendPayload({ kind: 'text', text: '观测正文' }, targetOf('user_u1'), sendContext())
+    assert.deepEqual(events, [`enter:${part.id}`, `admit:${part.id}`, `api:text:${part.id}`],
+      '三个时点按序回调且携带同一次发送的 client id')
+    assert.equal(booted.platform.sends.length, 1, '观测不改变发送行为')
+
+    // 媒体载荷的发起时点携带 file 种类。
+    events.length = 0
+    const media = JSON.stringify({ encryptQueryParam: 'p', aesKey: 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6' })
+    const filePart = await booted.bot.sendPayload({ kind: 'file', media, name: 'v.mp4', size: 8 }, targetOf('user_u1'), sendContext())
+    assert.deepEqual(events, [`enter:${filePart.id}`, `admit:${filePart.id}`, `api:file:${filePart.id}`])
+
+    // 置空观测面后发送不再回调：生产缺省零开销。
+    booted.bot.sendGate.sendObserver = undefined
+    events.length = 0
+    await booted.bot.sendPayload({ kind: 'text', text: '未观测正文' }, targetOf('user_u1'), sendContext())
+    assert.deepEqual(events, [])
+    assert.equal(booted.platform.sends.length, 3, '未观测发送照常到达平台')
+  } finally {
+    await shutdown(booted)
+  }
+})
+
+test('a throwing send-observer callback drops the timing point but never blocks the send', async () => {
+  // 媒体对象形态与三步上传产出一致（encryptQueryParam + 32 位 hex 的 aesKey）。
+  const media = JSON.stringify({ encryptQueryParam: 'p', aesKey: 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6' })
+  for (const kind of ['text', 'file'] as const) {
+    for (const hook of ['onGateEnter', 'onGateAdmit', 'onApiStart'] as const) {
+      const booted = await boot()
+      try {
+        const observer: WeixinSendObserver = {
+          onGateEnter: () => {},
+          onGateAdmit: () => {},
+          onApiStart: () => {},
+        }
+        let called = false
+        const throwing = (): never => {
+          called = true
+          throw new Error('metric sink unavailable')
+        }
+        if (hook === 'onGateEnter') observer.onGateEnter = throwing
+        else if (hook === 'onGateAdmit') observer.onGateAdmit = throwing
+        else observer.onApiStart = throwing
+        booted.bot.sendGate.sendObserver = observer
+        const payload = kind === 'text'
+          ? { kind: 'text' as const, text: '观测正文' }
+          : { kind: 'file' as const, name: 'synthetic.mp4', size: 8, media }
+        const part = await booted.bot.sendPayload(payload, targetOf('user_u1'), sendContext())
+        assert.ok(called, `${kind} ${hook} was invoked and threw`)
+        assert.equal(part.kind, kind, 'the send settles with its own receipt')
+        assert.equal(booted.platform.sends.length, 1, `${kind} ${hook} 抛错后平台仍恰好收到一次真实发送`)
+      } finally {
+        await shutdown(booted)
+      }
+    }
+  }
 })
