@@ -23,7 +23,8 @@
   ],
   "scripts": {
     "build": "tsc-compat -p tsconfig.json && tsdown && node ../../scripts/verify-plugin-runtime-bundle.mjs",
-    "test": "node --test tests/*.test.ts"
+    "test": "node --test tests/*.test.ts",
+    "bench:latency": "node tests/weixin-latency-bench.ts"
   },
   "license": "MIT",
   "peerDependencies": {
@@ -58,6 +59,7 @@
     "@deepseek-ai/dsh-session-projection": "workspace:*",
     "@deepseek-ai/dsh-session-store": "workspace:*",
     "@deepseek-ai/dsh-storage": "workspace:*",
+    "@deepseek-ai/dsh-storage-json": "workspace:*",
     "@deepseek-ai/dsh-system-prompt": "workspace:*",
     "@deepseek-ai/dsh-tool-testkit": "workspace:*",
     "@deepseek-ai/dsh-user-approval": "workspace:*",
