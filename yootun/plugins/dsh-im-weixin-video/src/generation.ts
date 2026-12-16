@@ -1212,7 +1212,9 @@ export class WeixinVideoOps {
    * 完整严格的信封；错误文本里出现的业务码与未知夹带一律不参与分类。生成中
    * 通知与兜底句按受理入口锁定的出站身份投递：创建返回前后身份变化、关闭或
    * 卸载排空都不再发送任何目标，受理 id 与等待状态照常保存，不吞已可信的
-   * 受理事实。受理落盘同时冻结受理时刻的轮询预算值拷贝，配置热更与重启重建
+   * 受理事实。生成通知的观测分段以生成回执确认可用的时刻为计时起点，受理
+   * 落盘、发送前落盘与 `im.send` 全程计入；同键重放与兜底句沿用同一锁定值。
+   * 受理落盘同时冻结受理时刻的轮询预算值拷贝，配置热更与重启重建
    * 不改变该意图的查询节奏；等待配置未注入时不写冻结预算。
    * @param operation - 派发时的意图记录。
    * @param result - 内部创建工具的 canonical 结果。
@@ -1255,6 +1257,10 @@ export class WeixinVideoOps {
     // 受理事实的快照在首次结算时取值：首次持久化失败后的补存必须用同一份受理
     // 时刻、首次到期点与预算值拷贝，不重取当前时钟与已热更的配置。
     const acceptedAt = this.#now()
+    // 业务 ready 锁定在生成回执确认可用的时刻：其后的受理落盘、通知分件的发送
+    // 前落盘与 im.send 全程计入 generating_notice 分段；同键重放的进度交付与兜
+    // 底句沿用同一锁定值，首次与补交的计时起点一致（实施单 §4.42）。
+    const readyAtMs = this.#observer?.now()
     const firstDueAt = this.#firstDueAtOf(acceptedAt)
     const pollBudget = pollBudgetOf(this.#wait)
     const receiptApply = (current: OperationRecord): OperationRecord => ({
@@ -1290,7 +1296,7 @@ export class WeixinVideoOps {
       // 同键重放返回的受理快照：任务早已受理，可能已推进甚至终态。不以旧
       // queued 快照发送「正在生成」，先对原 ID 只读核对一次，按真实进度或终态
       // 交付；受理事实照常保留，不恢复付费写资格。
-      await this.#deliverReplayedAcceptance(record, identity)
+      await this.#deliverReplayedAcceptance(record, identity, readyAtMs)
       return { ok: true, reused: false, record, reply: '' }
     }
     this.#poller.schedule(record)
@@ -1302,6 +1308,8 @@ export class WeixinVideoOps {
         generatingNoticeText(record.quotaBalance),
         1,
         LatencyScenes.generatingNotice,
+        undefined,
+        readyAtMs,
       )
       if (notice.status === 'failed') {
         // 通知失败不撤销受理；兜底句携带同一份锁定身份，身份漂移后不追发新目标。
@@ -1311,6 +1319,8 @@ export class WeixinVideoOps {
           NOTICE_UNDELIVERED_TEXT,
           2,
           LatencyScenes.generatingNotice,
+          undefined,
+          readyAtMs,
         )
         void fallback
       }
@@ -1326,9 +1336,11 @@ export class WeixinVideoOps {
    * 通知，也不恢复付费写资格。
    * @param record - 受理落盘后的记录。
    * @param identity - 受理入口锁定的出站身份。
+   * @param readyAtMs - 生成回执确认可用时锁定的业务就绪时刻；进度交付的分段以
+   *   它为起点，与首次受理的计时起点一致。
    * @returns nothing。
    */
-  async #deliverReplayedAcceptance(record: OperationRecord, identity: DeliveryIdentity): Promise<void> {
+  async #deliverReplayedAcceptance(record: OperationRecord, identity: DeliveryIdentity, readyAtMs: number | undefined): Promise<void> {
     // 手动查询不消耗冻结预算；在途任务随后按受理快照续排后台轮询。
     const latest = await this.#poller.pollNow(record.operationId)
     // 只读期间资格可能已失效：身份漂移后不再补发任何说明，记录保留供人工核对。
@@ -1338,13 +1350,13 @@ export class WeixinVideoOps {
       // 核对没成功：受理事实已保存，如实说明进度待核对；按剩余冻结预算续排
       // 后台查询，让「稍后会自动再试」的说明与实际排程一致。
       this.#poller.schedule(latest ?? record)
-      await this.delivery.publishTextPart(owner, 'generating_notice', QUERY_ERROR_TEXT, 1, LatencyScenes.generatingNotice)
+      await this.delivery.publishTextPart(owner, 'generating_notice', QUERY_ERROR_TEXT, 1, LatencyScenes.generatingNotice, undefined, readyAtMs)
       return
     }
     if (latest.wait.terminal === undefined) {
       // 仍在途：按真实进度说明一次；续排后台轮询按受理快照的到期点继续。
       this.#poller.schedule(latest)
-      await this.delivery.publishTextPart(owner, 'generating_notice', STILL_RUNNING_TEXT, 1, LatencyScenes.generatingNotice)
+      await this.delivery.publishTextPart(owner, 'generating_notice', STILL_RUNNING_TEXT, 1, LatencyScenes.generatingNotice, undefined, readyAtMs)
     }
   }
 

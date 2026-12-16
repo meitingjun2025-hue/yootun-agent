@@ -798,6 +798,63 @@ test('分段观测：汇总两条分别记录正文与确认行场景，正文�
   await failingLedger.dispose()
 })
 
+test('分段观测：调用方锁定的就绪时刻成为样本起点，缺省仍按分段入口计时', async () => {
+  let tick = 1000
+  const clock = (): number => { tick += 10; return tick }
+  const host = hostOf([confirmedReceipt('client-locked')])
+  const samples: LatencySample[] = []
+  const observer = new LatencyObserver({ record: sample => samples.push(sample) }, clock)
+  const ledger = new DeliveryLedger(host, Date.now, observer)
+  // 锁定值早于分段入口：锁定与入口之间的业务落盘（受理落盘等）应计入分段。
+  const lockedAt = observer.now() - 40
+  const outcome = await ledger.publishTextPart(OWNER, 'summary_body', 'text', 1, LatencyScenes.progress, undefined, lockedAt)
+  assert.equal(outcome.status, 'confirmed')
+  assert.equal(samples.length, 1)
+  const locked = samples[0]
+  assert.ok(locked !== undefined)
+  assert.equal(locked.readyAt, lockedAt, '锁定时刻成为样本起点')
+  assert.ok((locked.imSendAt ?? 0) > locked.readyAt, '锁定起点早于发起发送')
+  assert.ok((locked.receiptAt ?? 0) >= (locked.imSendAt ?? 0), '时点顺序保持单调')
+  await ledger.dispose()
+
+  // 缺省（不传锁定时刻）保持现状：样本起点即分段入口的时钟读数。
+  const defaultSamples: LatencySample[] = []
+  let defaultTick = 2000
+  const defaultClock = (): number => { defaultTick += 10; return defaultTick }
+  const defaultLedger = new DeliveryLedger(
+    hostOf([confirmedReceipt('client-default')]),
+    Date.now,
+    new LatencyObserver({ record: sample => defaultSamples.push(sample) }, defaultClock),
+  )
+  await defaultLedger.publishTextPart(OWNER, 'summary_body', 'text', 1, LatencyScenes.progress)
+  assert.equal(defaultSamples.length, 1)
+  assert.equal(defaultSamples[0]?.readyAt, 2010, '缺省起点为分段入口的时钟读数')
+  await defaultLedger.dispose()
+})
+
+test('分段观测：锁定的就绪时刻覆盖发送前落盘等待', async () => {
+  const host = hostOf([confirmedReceipt('client-persist')])
+  const samples: LatencySample[] = []
+  const observer = new LatencyObserver({ record: sample => samples.push(sample) })
+  const sink: DeliveryPartSink = {
+    persist: async () => {
+      await new Promise(resolve => setTimeout(resolve, 50))
+      return true
+    },
+  }
+  const ledger = new DeliveryLedger(host, Date.now, observer, sink)
+  const lockedAt = observer.now()
+  const outcome = await ledger.publishTextPart(OWNER, 'summary_body', 'text', 1, LatencyScenes.progress, undefined, lockedAt)
+  assert.equal(outcome.status, 'confirmed')
+  assert.equal(samples.length, 1)
+  const sample = samples[0]
+  assert.ok(sample !== undefined)
+  assert.equal(sample.readyAt, lockedAt, '样本起点为锁定时刻')
+  const covered = (sample.imSendAt ?? 0) - sample.readyAt
+  assert.ok(covered >= 45, `发送前落盘等待计入分段：${covered.toFixed(2)}ms`)
+  await ledger.dispose()
+})
+
 /** 排空账本内部的微任务链。 */
 async function drain(): Promise<void> {
   for (let i = 0; i < 10; i += 1) await new Promise(resolve => setImmediate(resolve))

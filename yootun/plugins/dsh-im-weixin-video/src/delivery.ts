@@ -250,15 +250,18 @@ export class DeliveryLedger {
    * @param preSendRecheck - 发送前的收图窗口复核；在预占落盘返回后的最后异步
    *   间隙调用，返回 false 时该件停在 `sending` 待核对，不发送。去重命中与在
    *   途合并不产生真实发送，不复核。
+   * @param readyAtMs - 调用方在业务事实确定时刻预取的单调毫秒读数（观测器的
+   *   `now`）；传入时分段以它为起点，其前的业务落盘等待计入分段。缺省以分段
+   *   入口为起点。
    * @returns 分件结算。
    */
-  publishTextPart(owner: PartOwner, kind: DeliveryPartKind, text: string, attempt = 1, scene?: string, preSendRecheck?: () => Promise<boolean> | boolean): Promise<PartOutcome> {
-    // 调用方在业务事实确定后立即进入本函数：分段起点即本调用入口，发送前的
-    // 落盘、排队与发送都计入分段（实施单 §3.11）；去重命中不结算分段，不产生
-    // 样本。
+  publishTextPart(owner: PartOwner, kind: DeliveryPartKind, text: string, attempt = 1, scene?: string, preSendRecheck?: () => Promise<boolean> | boolean, readyAtMs?: number): Promise<PartOutcome> {
+    // 调用方在业务事实确定后立即进入本函数：分段起点为调用方锁定的就绪时刻
+    // （`readyAtMs`），缺省即本调用入口；发送前的落盘、排队与发送都计入分段
+    // （实施单 §3.11）；去重命中不结算分段，不产生样本。
     const locked = owner.identity ?? this.#identityOf(String(owner.sessionId))
     const sendOperationId = sendOperationIdOf(owner.ownerKey, kind, attempt)
-    const segment = this.#observer?.begin(sendOperationId, scene ?? kind)
+    const segment = this.#observer?.begin(sendOperationId, scene ?? kind, readyAtMs)
     const chat = locked.chat
     return this.#dispatchPart({ ...owner, identity: locked }, kind, attempt, payloadDigestOf(text), locked, id => {
       const receipt = chat === undefined

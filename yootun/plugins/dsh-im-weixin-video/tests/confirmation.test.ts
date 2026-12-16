@@ -19,6 +19,7 @@ import { INNER_GET_TOOL, WeixinVideoOps, type ConfirmOutcome, type InnerExecutor
 import type { PollClock } from '../src/polling.ts'
 import { sendOperationIdOf, sessionOwnershipOf, type BeginOperationInput, type OperationPersister, type OperationRecord } from '../src/operation-store.ts'
 import type { DeliveryHost } from '../src/delivery.ts'
+import { LatencyScenes, type LatencySample, type LatencySink } from '../src/timing.ts'
 import type { ToolsConfig } from '../src/config.ts'
 import { validConfig } from './support/config.ts'
 
@@ -106,6 +107,8 @@ async function fixtureOf(options: {
   persister?: OperationPersister
   /** 可注入的轮询假时钟；验证自动到期行为的场景提供。 */
   pollClock?: PollClock
+  /** 可注入的时延观测汇聚面；验证受理与发送分段计时的场景提供。 */
+  latencySink?: LatencySink
 } = {}): Promise<Fixture & { readonly files: { url: string; name: string }[] }> {
   const stagingDir = await mkdtemp(join(tmpdir(), 'video-confirm-'))
   const host = deliveryHostOf()
@@ -114,6 +117,7 @@ async function fixtureOf(options: {
   const restoreFetch = installFetchDouble()
   const ops = new WeixinVideoOps(host, {
     ...(options.persister === undefined ? {} : { persister: options.persister }),
+    ...(options.latencySink === undefined ? {} : { latencySink: options.latencySink }),
     recordTtlMs: 3_600_000,
     maxRecordsPerSession: 8,
     wait: { minSeconds: 1, maxSeconds: 30, pollIntervalSeconds: 10, maxPolls: 36, continuationIntervalSeconds: 30, continuationMaxPolls: 6 },
@@ -3329,6 +3333,151 @@ test('执行面接入的续跑纳入卸载排空：dispose 等待在途收场，
     await drained
     const texts = fixture.host.texts.slice(textsBefore).map(entry => JSON.stringify(entry.content))
     assert.equal(texts.length, 0, '卸载中止后不再投递')
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// 生成通知分段的业务就绪计时：ready 锁定在生成回执确认可用的时刻，受理落盘、
+// 通知分件的发送前落盘与 im.send 全程计入；首次受理、兜底补发与同键重放一致。
+
+/** 受理成功的创建回执；与默认执行面脚本同形。 */
+function acceptedCreationResult(): ToolExecutionResult {
+  return {
+    isError: false,
+    value: {
+      structuredContent: {
+        id: 'task-1',
+        kind: 'video',
+        channel: 'ark',
+        status: 'queued',
+        created_at: '2026-12-15T00:00:00Z',
+        idempotentReplay: false,
+        robotId: 'bot-1',
+      },
+      content: [],
+    },
+    content: [],
+  } as ToolExecutionResult
+}
+
+/** 同键重放的受理快照回执；告知 T 已受理原任务。 */
+function replayedAcceptanceResult(): ToolExecutionResult {
+  return {
+    isError: false,
+    value: {
+      structuredContent: {
+        id: 'task-1',
+        kind: 'video',
+        channel: 'ark',
+        status: 'queued',
+        created_at: '2026-12-15T00:00:00Z',
+        idempotentReplay: true,
+        robotId: 'bot-1',
+      },
+      content: [],
+    },
+    content: [],
+  } as ToolExecutionResult
+}
+
+test('生成通知分段覆盖受理落盘等待：ready 锁定在生成回执确认可用时刻', async () => {
+  const samples: LatencySample[] = []
+  let readyAt = Number.NaN
+  let putBeginAt = Number.NaN
+  let issuedAt = Number.NaN
+  let delayed = false
+  const fixture = await fixtureOf({
+    latencySink: { record: sample => samples.push(sample) },
+    persister: {
+      loadAll: async () => [],
+      remove: async () => {},
+      put: async record => {
+        if (!delayed && record.phase === 'accepted' && record.parts.length === 0) {
+          delayed = true
+          putBeginAt = performance.now()
+          await new Promise(resolve => setTimeout(resolve, 50))
+        }
+      },
+    },
+    executorResult: () => {
+      readyAt = performance.now()
+      return acceptedCreationResult()
+    },
+  })
+  try {
+    const originalSend = fixture.host.im.send
+    fixture.host.im.send = async (...args: Parameters<typeof originalSend>): Promise<ImSendResult> => {
+      issuedAt = performance.now()
+      return originalSend(...args)
+    }
+    registerConfirmation(fixture, 1)
+    const outcome = await confirmOf(fixture, 1)
+    assert.ok(outcome.ok)
+    assert.equal(fixture.host.texts.length, 1)
+    assert.equal(delayed, true, '受理落盘延迟已注入')
+    assert.equal(samples.length, 1)
+    const sample = samples[0]
+    assert.ok(sample !== undefined)
+    assert.equal(sample.scene, LatencyScenes.generatingNotice)
+    assert.ok(sample.readyAt <= putBeginAt, `锁定时刻不晚于受理落盘开始：${sample.readyAt.toFixed(2)} <= ${putBeginAt.toFixed(2)}`)
+    const measured = (sample.imSendAt ?? 0) - sample.readyAt
+    assert.ok(measured >= 45, `分段覆盖受理落盘等待：${measured.toFixed(2)}ms`)
+    const actual = issuedAt - readyAt
+    assert.ok(Math.abs(measured - actual) < 30, `样本与真实窗口一致：${measured.toFixed(2)} vs ${actual.toFixed(2)}`)
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('生成通知分段：兜底句与首条锁定同一业务就绪时刻', async () => {
+  const samples: LatencySample[] = []
+  const fixture = await fixtureOf({ latencySink: { record: sample => samples.push(sample) } })
+  try {
+    fixture.host.im.send = async (): Promise<ImSendResult> =>
+      samples.length === 0 ? { status: 'failed', error: 'refused' } : { status: 'confirmed' }
+    registerConfirmation(fixture, 1)
+    const outcome = await confirmOf(fixture, 1)
+    assert.ok(outcome.ok)
+    assert.equal(samples.length, 2, '首条明确未发后补发兜底句，两段各一条分段')
+    const first = samples[0]
+    const fallback = samples[1]
+    assert.ok(first !== undefined && fallback !== undefined)
+    assert.equal(first.receiptStatus, 'failed', '首条明确未发')
+    assert.equal(fallback.receiptStatus, 'confirmed', '兜底句送达')
+    assert.notEqual(first.correlationId, fallback.correlationId, '首条与兜底句是不同分件')
+    assert.equal(fallback.readyAt, first.readyAt, '兜底句锁定与首条同一业务就绪时刻')
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('同键重放受理的分段同样锁定生成回执确认可用时刻', async () => {
+  const samples: LatencySample[] = []
+  let pollBeganAt = Number.NaN
+  const fixture = await fixtureOf({
+    latencySink: { record: sample => samples.push(sample) },
+    executorResult: replayedAcceptanceResult,
+    taskGetResult: () => {
+      pollBeganAt = performance.now()
+      return {
+        isError: false,
+        value: { structuredContent: { id: 'task-1', kind: 'video', robotId: 'bot-1', status: 'running' }, content: [] },
+        content: [],
+      } as ToolExecutionResult
+    },
+  })
+  try {
+    registerConfirmation(fixture, 1)
+    const outcome = await confirmOf(fixture, 1)
+    assert.ok(outcome.ok)
+    assert.equal(fixture.host.texts.length, 1, '重放受理只发真实进度一句')
+    assert.equal(samples.length, 1)
+    const sample = samples[0]
+    assert.ok(sample !== undefined)
+    assert.equal(sample.scene, LatencyScenes.generatingNotice)
+    assert.ok(sample.readyAt <= pollBeganAt, `锁定时刻不晚于重放只读核对：${sample.readyAt.toFixed(2)} <= ${pollBeganAt.toFixed(2)}`)
   } finally {
     await fixture.cleanup()
   }

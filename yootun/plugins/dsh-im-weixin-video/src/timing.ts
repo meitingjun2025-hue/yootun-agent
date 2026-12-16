@@ -87,13 +87,25 @@ export class LatencyObserver {
   }
 
   /**
+   * 读取当前单调毫秒读数；业务事实确定的时刻调用它预取，之后作为 `begin` 的
+   * `readyAt` 传入，使其后的业务落盘等待计入分段。
+   * @returns 当前单调毫秒读数。
+   */
+  now(): number {
+    return this.#clock()
+  }
+
+  /**
    * 开始一个分段；`readyAt` 是业务事实已可确定的时刻。
    * @param correlationId - 匿名关联号。
    * @param scene - 场景名。
+   * @param readyAt - 业务就绪时刻的单调毫秒读数；调用方在业务事实确定的时刻预
+   *   取。缺省为本次 begin 的时钟读数。业务落盘（受理落盘等）发生在预取与
+   *   begin 之间时，用预取值使分段覆盖落盘等待。
    * @returns 可补齐时点并收场的分段。
    */
-  begin(correlationId: string, scene: string): LatencySegment {
-    return new LatencySegment(this.#sink, this.#clock, { correlationId, scene, readyAt: this.#clock() })
+  begin(correlationId: string, scene: string, readyAt?: number): LatencySegment {
+    return new LatencySegment(this.#sink, this.#clock, { correlationId, scene, readyAt: readyAt ?? this.#clock() })
   }
 }
 
