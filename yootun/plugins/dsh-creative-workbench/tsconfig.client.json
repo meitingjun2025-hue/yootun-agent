@@ -30,6 +30,10 @@
     "src/client/references.ts",
     "src/client/use-references.ts",
     "src/client/ReferenceStrip.tsx",
+    "src/client/gallery-locales.ts",
+    "src/client/use-gallery.ts",
+    "src/client/GalleryGrid.tsx",
+    "src/client/GalleryPage.tsx",
     "src/css-modules.d.ts",
     "src/constants.ts"
   ],
