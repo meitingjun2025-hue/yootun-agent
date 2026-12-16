@@ -6,14 +6,35 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { FsTargetKey, FsVersion } from '@deepseek-ai/dsh-fs'
-import type { ImChatKey, ImSendOptions, ImSendResult } from '@deepseek-ai/dsh-im'
+import type { ImBinding, ImChatKey, ImSendOptions, ImSendResult, ImSessionRecord } from '@deepseek-ai/dsh-im'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { Fragment } from '@deepseek-ai/cordis-plugin-im-core'
-import { safeDisplayName, sendVideoFromUrl, type SandboxExecutionPolicy, type SendVideoContext } from '../src/send-video.ts'
+import type { VideoSendContext } from '../src/generation.ts'
+import { safeDisplayName, sendVideoFromUrl, sendVideoPublishChecked, type SandboxExecutionPolicy, type SendVideoContext } from '../src/send-video.ts'
 import { MediaWorkflowError } from '../src/errors.ts'
 
 /** Fake workspace Agent containing only the identity consumed by this plugin. */
 const chat = brandString<ImChatKey>('bot:chat|c')
 const agent = { session: { id: 'session-1' } }
+
+/** 编排方的发布复核面：发送时刻的会话记录、分件去重 id 与身份复核。 */
+function publishContextOf(options: { readonly canSend?: () => boolean; readonly chatKey?: ImChatKey; readonly bindings?: ImBinding[] } = {}): VideoSendContext {
+  const session: ImSessionRecord = {
+    sessionId: brandString<SessionId>('session-1'),
+    key: 'conversation:test',
+    owner: 'test',
+    composition: { agentPreset: 'yootun-weixin-video', provider: 'test', model: 'test', cwd: '/workspace' },
+    bindings: options.bindings ?? [{ chat: options.chatKey ?? chat, writable: true, home: true }],
+    generation: 1,
+    createdAt: 1,
+    lastActiveAt: 1,
+  }
+  return {
+    session,
+    operationId: 'owner:video_file:1',
+    canSend: options.canSend ?? (() => true),
+  }
+}
 
 /** One recorded local write. */
 interface FakeWrite {
@@ -224,4 +245,97 @@ test('safeDisplayName preserves Unicode names, video extensions and bounded base
   assert.ok(cleaned !== undefined)
   assert.equal(cleaned.length, 64)
   assert.ok(cleaned.endsWith('.mp4'))
+})
+
+const publishLimits = { maxBytes: 1024 * 1024, timeoutMs: 1000 }
+
+test('sendVideoPublishChecked 发布时携带复核会话与分件去重 id，发往复核会话的主绑定', async () => {
+  const host = new FakeVideoHost()
+  const transport = async (): Promise<Response> => new Response(new Uint8Array(8), { headers: { 'content-type': 'video/mp4' } })
+  const result = await sendVideoPublishChecked(host.context(), publishContextOf(), 'https://videos.example.test/file', undefined, agent, undefined, {
+    ...publishLimits,
+    fetch: transport,
+  })
+  assert.deepEqual(result, { status: 'confirmed' })
+  const send = host.sends[0]
+  assert.ok(send !== undefined)
+  const options = send.options as ImSendOptions | undefined
+  assert.equal(options?.session, 'session-1', '文件发送必须携带复核会话 id')
+  assert.equal(options?.operationId, 'owner:video_file:1', '文件发送必须携带分件去重 id')
+  assert.equal(options?.signal instanceof AbortSignal, true, '发送沿用取消信号')
+})
+
+test('sendVideoPublishChecked 发布复核不通过时不发布，按明确未发返回 failed', async () => {
+  const host = new FakeVideoHost()
+  const transport = async (): Promise<Response> => new Response(new Uint8Array(8), { headers: { 'content-type': 'video/mp4' } })
+  const result = await sendVideoPublishChecked(host.context(), publishContextOf({ canSend: () => false }), 'https://videos.example.test/file', undefined, agent, undefined, {
+    ...publishLimits,
+    fetch: transport,
+  })
+  assert.equal(result.status, 'failed', '身份复核失败是明确未发，编排方可凭链接兜底')
+  assert.equal(host.sends.length, 0, '复核不通过不得发布文件')
+  assert.equal(host.writes.length, 1, '已下载的文件已写入工作区')
+})
+
+test('sendVideoPublishChecked 复核会话多条可写主并存时不发布，按明确未发返回 failed', async () => {
+  const host = new FakeVideoHost()
+  const transport = async (): Promise<Response> => new Response(new Uint8Array(8), { headers: { 'content-type': 'video/mp4' } })
+  const result = await sendVideoPublishChecked(host.context(), publishContextOf({
+    bindings: [
+      { chat, writable: true, home: true },
+      { chat: brandString<ImChatKey>('bot:chat|other'), writable: true, home: true },
+    ],
+  }), 'https://videos.example.test/file', undefined, agent, undefined, {
+    ...publishLimits,
+    fetch: transport,
+  })
+  assert.equal(result.status, 'failed', '多主并存不凭空选定发送目标')
+  assert.match(result.error ?? '', /home/iu, '原因类别支撑编排方归因')
+  assert.equal(host.sends.length, 0, '多主并存不得发布文件')
+  assert.equal(host.writes.length, 1, '已下载的文件已写入工作区')
+})
+
+test('sendVideoPublishChecked 下载与超限失败发生在发布前，按明确未发返回 failed', async () => {
+  const refused = new FakeVideoHost()
+  const refusedResult = await sendVideoPublishChecked(refused.context(), publishContextOf(), 'https://videos.example.test/file', undefined, agent, undefined, {
+    ...publishLimits,
+    fetch: async (): Promise<Response> => { throw new Error('network reset') },
+  })
+  assert.equal(refusedResult.status, 'failed')
+  assert.match(refusedResult.error ?? '', /download/iu, '下载失败的原因类别支撑链接兜底文案')
+  assert.equal(refused.sends.length, 0)
+  const large = new FakeVideoHost()
+  const largeResult = await sendVideoPublishChecked(large.context(), publishContextOf(), 'https://videos.example.test/file', undefined, agent, undefined, {
+    maxBytes: 4,
+    timeoutMs: 1000,
+    fetch: async (): Promise<Response> => new Response(new Uint8Array(16), { headers: { 'content-type': 'video/mp4' } }),
+  })
+  assert.equal(largeResult.status, 'failed')
+  assert.match(largeResult.error ?? '', /too large/iu, '超限的原因类别支撑链接兜底文案')
+  assert.equal(large.sends.length, 0, '超限发生在发布前，不得触碰平台')
+})
+
+test('sendVideoPublishChecked 发布端抛错按结果不明返回，不当未发也不悬空异常', async () => {
+  const host = new FakeVideoHost()
+  host.sendImplementation = async (): Promise<ImSendResult> => { throw new Error('send aborted mid-publish') }
+  const transport = async (): Promise<Response> => new Response(new Uint8Array(8), { headers: { 'content-type': 'video/mp4' } })
+  const result = await sendVideoPublishChecked(host.context(), publishContextOf(), 'https://videos.example.test/file', undefined, agent, undefined, {
+    ...publishLimits,
+    fetch: transport,
+  })
+  assert.equal(result.status, 'uncertain', '发布中的异常没有可信回执，请求可能已到平台')
+  assert.equal(host.writes.length, 1)
+})
+
+test('sendVideoPublishChecked 原样透传平台回执，不把拒绝与不明收敛成异常', async () => {
+  for (const status of ['failed', 'uncertain', 'partial'] as const) {
+    const host = new FakeVideoHost()
+    host.sendImplementation = async (): Promise<ImSendResult> => ({ status, error: 'platform said no' })
+    const transport = async (): Promise<Response> => new Response(new Uint8Array(8), { headers: { 'content-type': 'video/mp4' } })
+    const result = await sendVideoPublishChecked(host.context(), publishContextOf(), 'https://videos.example.test/file', undefined, agent, undefined, {
+      ...publishLimits,
+      fetch: transport,
+    })
+    assert.deepEqual(result, { status, error: 'platform said no' }, `${status} 回执必须原样交分件账本结算`)
+  }
 })
