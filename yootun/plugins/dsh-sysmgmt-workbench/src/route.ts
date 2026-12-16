@@ -16,8 +16,8 @@ export interface ActionSchema {
   ranges?: Readonly<Record<string, { min?: number; max?: number }>>
 }
 
-/** 工作台 id 封闭枚举（与 tools HrWorkbenchId 逐一对应）。 */
-export const WORKBENCH_IDS: readonly string[] = Object.freeze(['wx', 'xhs', 'douyin', 'hr', 'sysmgmt'])
+/** 工作台 id 封闭枚举（与 tools HrWorkbenchId 逐一对应；creative 为末位）。 */
+export const WORKBENCH_IDS: readonly string[] = Object.freeze(['wx', 'xhs', 'douyin', 'hr', 'sysmgmt', 'creative'])
 export const ROLE_CODE_PATTERN = /^[a-z][a-z0-9_]{1,63}$/u
 
 const EMPLOYEE_WRITE_FIELDS = {
@@ -53,14 +53,14 @@ export const ACTION_SCHEMAS: Readonly<Record<string, ActionSchema>> = Object.fre
     fields: { code: 'string', ...ROLE_WRITE_FIELDS, idempotencyKey: 'string' },
     limits: { code: 64, ...ROLE_WRITE_LIMITS },
     enums: { ...ROLE_WRITE_ENUMS, code: [] as readonly string[] },  // code 的正则校验在下方 validate 内单独做
-    ranges: { workbenches: { max: 5 } },
+    ranges: { workbenches: { max: WORKBENCH_IDS.length } },
   },
   'role.update': {
     required: ['roleId', 'expectedVersion', 'name', 'workbenches', 'idempotencyKey'],
     fields: { roleId: 'string', expectedVersion: 'integer', ...ROLE_WRITE_FIELDS, idempotencyKey: 'string' },
     limits: { roleId: 64, ...ROLE_WRITE_LIMITS },
     enums: ROLE_WRITE_ENUMS,
-    ranges: { expectedVersion: { min: 0, max: Number.MAX_SAFE_INTEGER }, workbenches: { max: 5 } },
+    ranges: { expectedVersion: { min: 0, max: Number.MAX_SAFE_INTEGER }, workbenches: { max: WORKBENCH_IDS.length } },
   },
   'role.delete': { required: ['roleId', 'expectedVersion', 'idempotencyKey'], fields: { roleId: 'string', expectedVersion: 'integer', idempotencyKey: 'string' }, limits: { roleId: 64, idempotencyKey: 128 }, ranges: { expectedVersion: { min: 0, max: Number.MAX_SAFE_INTEGER } } },
   'binding.list': { fields: {} },
@@ -118,7 +118,7 @@ export const ACTION_TOOL_MAP: Readonly<Record<string, ActionToolBinding>> = Obje
   'media.get': { kind: 'remote', domain: 'media', tools: ['workbench_media_task_get'] },
 })
 
-/** 校验：HR 的 string / boolean / integer 三种照抄，新增 stringList（去重、枚举、上限）；code 正则单独校验。 */
+/** 校验：HR 的 string / boolean / integer 三种照抄，新增 stringList（枚举、去重、trim 空项跳过；长度上限按 trim/去重前的原始数组判定）；code 正则单独校验。 */
 export function validateActionArgs(action: string, body: Record<string, unknown>): ActionArgs {
   const schema = ACTION_SCHEMAS[action]
   if (schema === undefined) throw new SysmgmtError('SYSMGMT_ROUTE_UNKNOWN_ACTION', `unknown action ${action}`)
@@ -153,6 +153,9 @@ export function validateActionArgs(action: string, body: Record<string, unknown>
     }
     if (kind === 'stringList') {
       if (!Array.isArray(value)) throw new SysmgmtError('SYSMGMT_ROUTE_INVALID_REQUEST', `field "${key}" must be an array`)
+      // 上限按原始数组判定（与 Tools 列表 Field max_length 同口径），trim/去重不改变可放行的原始长度。
+      const max = schema.ranges?.[key]?.max
+      if (max !== undefined && value.length > max) throw new SysmgmtError('SYSMGMT_ROUTE_INVALID_REQUEST', `field "${key}" has too many items`)
       const allowed = schema.enums?.[key]
       const seen = new Set<string>()
       const out: string[] = []
@@ -163,8 +166,6 @@ export function validateActionArgs(action: string, body: Record<string, unknown>
         if (allowed !== undefined && !allowed.includes(text)) throw new SysmgmtError('SYSMGMT_ROUTE_INVALID_REQUEST', `field "${key}" has a value outside the enum`)
         if (!seen.has(text)) { seen.add(text); out.push(text) }
       }
-      const max = schema.ranges?.[key]?.max
-      if (max !== undefined && out.length > max) throw new SysmgmtError('SYSMGMT_ROUTE_INVALID_REQUEST', `field "${key}" has too many items`)
       args[key] = out; continue
     }
     if (typeof value !== 'string') throw new SysmgmtError('SYSMGMT_ROUTE_INVALID_REQUEST', `field "${key}" must be a string`)
