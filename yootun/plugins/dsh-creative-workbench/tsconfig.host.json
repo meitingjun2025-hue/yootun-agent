@@ -14,6 +14,8 @@
     "src/host/model.ts",
     "src/host/partition.ts",
     "src/host/errors.ts",
+    "src/host/writer-lock.ts",
+    "src/host/store.ts",
     "src/host/catalog.ts",
     "src/host/references.ts",
     "src/host/projection.ts",
