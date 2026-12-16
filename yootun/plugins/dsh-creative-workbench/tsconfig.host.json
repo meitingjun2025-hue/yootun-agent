@@ -13,7 +13,9 @@
     "src/host/ids.ts",
     "src/host/model.ts",
     "src/host/partition.ts",
-    "src/host/errors.ts"
+    "src/host/errors.ts",
+    "src/host/catalog.ts",
+    "src/host/references.ts"
   ],
   "references": [
     { "path": "../../../vendor/cordis" },
