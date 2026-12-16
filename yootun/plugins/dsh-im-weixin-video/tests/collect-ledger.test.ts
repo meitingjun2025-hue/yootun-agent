@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { setImmediate as turn } from 'node:timers/promises'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { h } from '@deepseek-ai/cordis-plugin-im-core'
 import type { ImChat, ImChatKey, ImMessage, ImMessageKey, ImSourceId } from '@deepseek-ai/dsh-im'
@@ -99,7 +100,12 @@ class LedgerHarness {
   readonly notices: Array<{ chat: string; text: string; session: SessionId }> = []
   readonly ledger: CollectLedger
   failNextDelivery = false
+  /** 挂起全部判定投递的门闩。 */
   gate?: Promise<void>
+  /** 仅挂起看门狗重投的门闩。 */
+  retryGate?: Promise<void>
+  /** 挂起超时通知的门闩。 */
+  noticeGate?: Promise<void>
 
   constructor(options: Partial<{ windowMs: number; maxItems: number; judgeTimeoutMs: number }> = {}) {
     this.ledger = new CollectLedger({
@@ -113,10 +119,12 @@ class LedgerHarness {
           throw new Error('delivery rejected')
         }
         this.deliveries.push({ sessionId, round, signalText, trigger, retry })
+        if (retry) await this.retryGate
         await this.gate
       },
       send: async (chat, text, session) => {
         this.notices.push({ chat: String(chat), text, session })
+        await this.noticeGate
       },
     })
   }
@@ -459,10 +467,94 @@ test('clear and dispose release every timer and empty flushes remove idle entrie
   harness.ledger.clear(SESSION_A)
   assert.equal(harness.ledger.pendingCount(SESSION_A), 0)
   assert.equal(harness.clock.size, 1)
-  harness.ledger.dispose()
+  await harness.ledger.dispose()
   assert.equal(harness.clock.size, 0)
   assert.equal(harness.ledger.peekRound(SESSION_B), undefined)
   harness.ledger.record(SESSION_B, imageMessage(3).chat.key, [], imageMessage(3))
   assert.equal(await harness.ledger.flush(SESSION_B), false)
   assert.equal(harness.ledger.pendingCount(SESSION_B), 0)
+})
+
+test('dispose waits for a pending initial judge delivery before returning', async () => {
+  const harness = new LedgerHarness()
+  let release: (() => void) | undefined
+  const gate = new Promise<void>(resolve => { release = resolve })
+  harness.gate = gate
+  harness.ledger.record(SESSION_A, imageMessage(1).chat.key, ['1.1'], imageMessage(1))
+  const advanced = harness.clock.advance(10)
+  let done = false
+  const stopping = harness.ledger.dispose().then(() => { done = true })
+  await turn()
+  assert.equal(done, false)
+  release?.()
+  await stopping
+  await advanced
+  assert.equal(harness.clock.size, 0)
+  assert.equal(harness.ledger.peekRound(SESSION_A), undefined)
+})
+
+test('dispose waits for a pending watchdog retry before returning', async () => {
+  const harness = new LedgerHarness()
+  let release: (() => void) | undefined
+  const gate = new Promise<void>(resolve => { release = resolve })
+  harness.retryGate = gate
+  harness.ledger.record(SESSION_A, imageMessage(1).chat.key, ['1.1'], imageMessage(1))
+  await harness.clock.advance(10)
+  const advanced = harness.clock.advance(100)
+  let done = false
+  const stopping = harness.ledger.dispose().then(() => { done = true })
+  await turn()
+  assert.equal(done, false)
+  release?.()
+  await stopping
+  await advanced
+  assert.equal(harness.clock.size, 0)
+})
+
+test('dispose waits for a pending timeout notice before returning', async () => {
+  const harness = new LedgerHarness()
+  let release: (() => void) | undefined
+  const gate = new Promise<void>(resolve => { release = resolve })
+  harness.noticeGate = gate
+  harness.ledger.record(SESSION_A, imageMessage(1).chat.key, ['1.1'], imageMessage(1))
+  await harness.clock.advance(10)
+  await harness.clock.advance(100)
+  const advanced = harness.clock.advance(100)
+  assert.equal(harness.notices.length, 1)
+  let done = false
+  const stopping = harness.ledger.dispose().then(() => { done = true })
+  await turn()
+  assert.equal(done, false)
+  release?.()
+  await stopping
+  await advanced
+  assert.equal(harness.clock.size, 0)
+  assert.equal(harness.ledger.peekRound(SESSION_A), undefined)
+})
+
+test('releasing a stale retry after its round was cleared does not revive the watchdog', async () => {
+  const harness = new LedgerHarness()
+  let release: (() => void) | undefined
+  const gate = new Promise<void>(resolve => { release = resolve })
+  harness.retryGate = gate
+  harness.ledger.record(SESSION_A, imageMessage(1).chat.key, ['1.1'], imageMessage(1))
+  await harness.clock.advance(10)
+  const advanced = harness.clock.advance(100)
+  harness.ledger.clear(SESSION_A)
+  harness.ledger.record(SESSION_A, imageMessage(2).chat.key, ['2.1'], imageMessage(2))
+  release?.()
+  await turn()
+  await advanced
+  assert.equal(harness.clock.size, 1)
+  assert.deepEqual(harness.ledger.pendingIds(SESSION_A), ['2.1'])
+  assert.equal(await harness.ledger.dispose().then(() => harness.clock.size), 0)
+})
+
+test('record after dispose is rejected and schedules no timer', async () => {
+  const harness = new LedgerHarness()
+  await harness.ledger.dispose()
+  harness.ledger.record(SESSION_A, imageMessage(1).chat.key, ['1.1'], imageMessage(1))
+  assert.equal(harness.ledger.pendingCount(SESSION_A), 0)
+  assert.equal(harness.clock.size, 0)
+  assert.equal(await harness.ledger.flush(SESSION_A), false)
 })

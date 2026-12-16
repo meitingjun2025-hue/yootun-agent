@@ -123,6 +123,10 @@ export function judgeSignalOf(round: CollectRound): string {
 export class CollectLedger {
   private readonly options: CollectLedgerOptions
   private readonly sessions = new Map<SessionId, SessionCollect>()
+  /** 已接收、尚未结算的投递与通知；dispose 等待它们全部结束后返回。 */
+  private readonly flights = new Set<Promise<unknown>>()
+  /** 插件卸载标记；置位后拒绝新登记，异步回调不再删除轮次、发送通知或续排定时器。 */
+  private disposed = false
 
   /**
    * 创建收集账本；所有定时器与宿主投递依赖都由配置显式注入。
@@ -134,6 +138,7 @@ export class CollectLedger {
 
   /**
    * 登记图片消息中的媒体 id，并启动或重置静默窗口；达到上限时立即冲刷。
+   * 账本卸载后拒绝新登记，不排任何定时器。
    * @param sessionId - 托管会话 id。
    * @param chat - 图片所属聊天。
    * @param ids - 本条消息渲染出的媒体 id。
@@ -141,6 +146,7 @@ export class CollectLedger {
    * @returns nothing。
    */
   record(sessionId: SessionId, chat: ImChatKey, ids: readonly string[], message: ImMessage): void {
+    if (this.disposed) return
     const entry = this.entryOf(sessionId, chat)
     if (entry.pending.length === 0 && entry.rounds.length === 0) entry.recent.clear()
     for (const id of ids) {
@@ -183,18 +189,36 @@ export class CollectLedger {
     for (const id of round.ids) entry.recent.add(id)
     const hadRounds = entry.rounds.length > 1
     try {
-      await this.options.deliver(sessionId, round, judgeSignalOf(round), entry.trigger, false)
+      await this.track(this.options.deliver(sessionId, round, judgeSignalOf(round), entry.trigger, false))
     } catch (error: unknown) {
+      // 投递失败发生在异步返回之后：只有账本未卸载、条目仍是当前条目且该轮仍在
+      // 队列时才能撤销；此间新图或新轮次的登记不受旧失败影响。
+      if (!this.stillOwns(sessionId, entry, round)) return false
       this.removeRound(entry, round)
       this.warn('collect delivery failed', error)
       this.deleteIfEmpty(sessionId, entry)
       return false
     }
+    if (!this.stillOwns(sessionId, entry, round)) return true
     if (!hadRounds) {
       entry.retries = 0
       this.armWatchdog(sessionId, entry)
     }
     return true
+  }
+
+  /**
+   * 判断一次异步返回之后，账本仍拥有该会话条目且该轮次仍在队列里；卸载、条目
+   * 被清空重建或该轮已被消费都视为不再拥有。
+   * @param sessionId - 托管会话 id。
+   * @param entry - 发起异步操作时的条目对象。
+   * @param round - 发起异步操作时的轮次。
+   * @returns 仍拥有时为 true。
+   */
+  private stillOwns(sessionId: SessionId, entry: SessionCollect, round: CollectRound): boolean {
+    return !this.disposed
+      && this.sessions.get(sessionId) === entry
+      && entry.rounds.includes(round)
   }
 
   /**
@@ -265,11 +289,29 @@ export class CollectLedger {
   }
 
   /**
-   * 释放所有会话的定时器并清空账本；插件卸载时调用。
-   * @returns nothing。
+   * 释放所有会话的定时器并清空账本；插件卸载时调用。置位后拒绝新登记，所有
+   * 在途异步回调不再续排定时器、删除轮次或发送通知；返回前等待已接收的投递
+   * 与通知全部结算。装配层负责在卸载中 await 本返回值。
+   * @returns 全部在途投递与通知结算后 resolve。
    */
-  dispose(): void {
+  async dispose(): Promise<void> {
+    this.disposed = true
     for (const sessionId of [...this.sessions.keys()]) this.clear(sessionId)
+    await Promise.allSettled([...this.flights])
+  }
+
+  /**
+   * 登记一次在途投递或通知供 dispose 排空；结算后自动移出，拒绝结果不外泄。
+   * @param operation - 在途异步工作。
+   * @returns 原 Promise，供调用方按结果分支。
+   */
+  private track<T>(operation: Promise<T>): Promise<T> {
+    this.flights.add(operation)
+    void operation.then(
+      () => { this.flights.delete(operation) },
+      () => { this.flights.delete(operation) },
+    )
+    return operation
   }
 
   /** 取会话条目；不存在时创建空条目并沿用本次聊天键。 */
@@ -298,7 +340,7 @@ export class CollectLedger {
 
   /** 到期后重投队首轮次一次；仍失败或未消费时放弃并通知聊天。 */
   private async onWatchdog(sessionId: SessionId, entry: SessionCollect): Promise<void> {
-    if (this.sessions.get(sessionId) !== entry) return
+    if (this.disposed || this.sessions.get(sessionId) !== entry) return
     const handle = entry.watchdog
     entry.watchdog = undefined
     if (handle !== undefined) this.options.clock.clearTimer(handle)
@@ -307,10 +349,13 @@ export class CollectLedger {
     if (entry.retries === 0) {
       entry.retries = 1
       try {
-        await this.options.deliver(sessionId, round, judgeSignalOf(round), entry.trigger, true)
+        await this.track(this.options.deliver(sessionId, round, judgeSignalOf(round), entry.trigger, true))
       } catch (error: unknown) {
-        this.removeRound(entry, round)
-        entry.retries = 0
+        // 重投失败发生在异步返回之后：先核对所有权，不删新登记的轮次。
+        if (this.stillOwns(sessionId, entry, round)) {
+          this.removeRound(entry, round)
+          entry.retries = 0
+        }
         this.warn('collect retry delivery failed', error)
       }
       this.settleWatchdogState(sessionId, entry)
@@ -319,15 +364,19 @@ export class CollectLedger {
     this.removeRound(entry, round)
     entry.retries = 0
     try {
-      await this.options.send(entry.chat, '图片已收到，但自动整理没有完成，请重新发送图片', sessionId)
+      await this.track(this.options.send(entry.chat, '图片已收到，但自动整理没有完成，请重新发送图片', sessionId))
     } catch (error: unknown) {
       this.warn('collect timeout notice failed', error)
     }
     this.settleWatchdogState(sessionId, entry)
   }
 
-  /** 根据剩余轮次与窗口恢复或释放看门狗，并清理完全空闲的条目。 */
+  /**
+   * 根据剩余轮次与窗口恢复或释放看门狗，并清理完全空闲的条目；卸载后或条目已
+   * 被清空重建时不再为旧条目续排，避免旧投递结束复活已释放轮次的看门狗。
+   */
   private settleWatchdogState(sessionId: SessionId, entry: SessionCollect): void {
+    if (this.disposed || this.sessions.get(sessionId) !== entry) return
     if (entry.rounds.length > 0) {
       this.armWatchdog(sessionId, entry)
       return
