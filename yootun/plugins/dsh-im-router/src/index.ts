@@ -3,8 +3,8 @@
  * 之后）监听 `im/message`，把消息投递进第一条命中规则指定的托管会话；未命中按
  * `fallback` 处置——`ignore` 短路为 `ignored`（宿主默认分派器与后置监听器都看不
  * 到），`default-dispatch` 才 `next()` 委托。会话键、composition 与投递方式都来
- * 自规则配置（设计规格 7.1）。会话创建之后、投递之前询问可选的投递前钩子，
- * `collect` 时以 `inject` 静默投递。
+ * 自规则配置（设计规格 7.1）。会话创建之后同步登记可选的到达钩子，再询问可选的
+ * 投递前钩子（其 await 不先于登记），`collect` 时以 `inject` 静默投递。
  * @module @yootun/dsh-im-router
  */
 import type { Context } from '@deepseek-ai/cordis'
@@ -153,6 +153,12 @@ interface OptionalIntakePolicy {
    * @param message - the delivered message.
    */
   intakeCollected?: IntakeCollected
+  /**
+   * 登记一条投递前的入站到达事实（可选钩子）：命中专用 preset 时返回登记句柄，
+   * 投递成功补全、失败撤销；只撤销本次预占。非本 preset 或未启用编排返回
+   * undefined，路由保持原行为。
+   */
+  intakeArrival?: (session: IntakeSession, message: ImMessage) => { complete(): void; revoke(): void } | undefined
 }
 
 /**
@@ -161,10 +167,14 @@ interface OptionalIntakePolicy {
  * @param ctx - host plugin context.
  * @returns the required intake members, or undefined when the service or either member is absent.
  */
-function intakePolicyOf(ctx: Context): IntakePolicy | undefined {
+function intakePolicyOf(ctx: Context): (IntakePolicy & { intakeArrival?: OptionalIntakePolicy['intakeArrival'] }) | undefined {
   const policy: OptionalIntakePolicy | undefined = ctx.get('yootunImPresetPolicy')
   return policy?.intakeModeFor !== undefined && policy.intakeCollected !== undefined
-    ? { intakeModeFor: policy.intakeModeFor, intakeCollected: policy.intakeCollected }
+    ? {
+      intakeModeFor: policy.intakeModeFor,
+      intakeCollected: policy.intakeCollected,
+      ...(policy.intakeArrival === undefined ? {} : { intakeArrival: policy.intakeArrival }),
+    }
     : undefined
 }
 
@@ -283,11 +293,13 @@ function sessionKeyOf(rule: RouterRule, event: ImMessageEvent): string {
 }
 
 /**
- * Route one message through its matched rule: ensure the hosted session, consult the optional intake
- * policy, deliver the message with an `<im-chat>` header, and answer with the handled outcome. A
- * `collect` verdict delivers silently with `inject` and records the message only after delivery
- * succeeds; a `deliver` verdict or no policy preserves the rule's configured mode. Hook failures take
- * the existing routing-failure path because the call is inside this function's `try`.
+ * Route one message through its matched rule: ensure the hosted session, register the arrival with
+ * the optional intake policy synchronously (before the awaited intake verdict yields the event loop),
+ * deliver the message with an `<im-chat>` header, and answer with the handled outcome. A `collect`
+ * verdict delivers silently with `inject` and records the message only after delivery succeeds; a
+ * `deliver` verdict or no policy preserves the rule's configured mode. Verdict and delivery failures
+ * revoke this one arrival reservation; hook failures take the existing routing-failure path because
+ * the call is inside this function's `try`.
  * @param ctx - host plugin context.
  * @param rule - the matched rule.
  * @param event - the admitted message.
@@ -308,16 +320,28 @@ async function route(ctx: Context, rule: RouterRule, event: ImMessageEvent, loca
       meta: { ruleId: rule.id },
     })
     const intake = intakePolicyOf(ctx)
-    const verdict = intake === undefined
-      ? undefined
-      : await intake.intakeModeFor({ sessionId: record.sessionId, agentPreset: record.composition.agentPreset }, message)
-    await event.deliver(record.sessionId, {
-      mode: verdict === 'collect' ? 'inject' : rule.delivery,
-      header: `<im-chat key="${chat.key}" source="${event.source.id}" type="${chat.ref.type}" user="${message.sender.id}" />`,
-      // 消息自带的媒体随投递进入会话（下载与准入仍由 im 的 media 配置把关，
-      // `satori:` 内部资源按接收 bot 的路由放行）。
-      media: true,
-    })
+    // 到达登记在会话 ensure 之后同步完成，先于收集裁决的 await：该 await 会冲刷
+    // 事件循环，让并发入站先登记而本消息丢失到达顺序。登记挂在与收集裁决同一份
+    // 策略装配面上；裁决失败或投递失败只撤销本次预占，成功补全，不影响其他重投
+    // 已成功的登记。钩子缺席（非本 preset 或未启用编排）保持原投递行为。
+    const arrivalHandle = intake?.intakeArrival?.({ sessionId: record.sessionId, agentPreset: record.composition.agentPreset }, message)
+    let verdict: 'collect' | 'deliver' | undefined
+    try {
+      verdict = intake === undefined
+        ? undefined
+        : await intake.intakeModeFor({ sessionId: record.sessionId, agentPreset: record.composition.agentPreset }, message)
+      await event.deliver(record.sessionId, {
+        mode: verdict === 'collect' ? 'inject' : rule.delivery,
+        header: `<im-chat key="${chat.key}" source="${event.source.id}" type="${chat.ref.type}" user="${message.sender.id}" />`,
+        // 消息自带的媒体随投递进入会话（下载与准入仍由 im 的 media 配置把关，
+        // `satori:` 内部资源按接收 bot 的路由放行）。
+        media: true,
+      })
+    } catch (deliveryError: unknown) {
+      arrivalHandle?.revoke()
+      throw deliveryError
+    }
+    arrivalHandle?.complete()
     if (intake !== undefined && verdict === 'collect') await intake.intakeCollected(record.sessionId, message)
     return { kind: 'handled', by: 'yootun-im-router', sessions: [record.sessionId] }
   } catch (error: unknown) {

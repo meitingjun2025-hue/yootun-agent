@@ -6,8 +6,9 @@
  * `never` 审批策略且落在 permission-presets 初始钉之后（真实 ApprovalService +
  * PermissionPresetService 装配，真机联调修复轮 4）：非托管 agent 与 `ask` 零动作，
  * 跨重启 resume 补钉一次且不重复。
- * 投递前钩子：会话 ensure 后先询问记录型 `yootunImPresetPolicy` 替身，
- * 覆盖 collect 的 inject 静默投递与登记、deliver 逐字基线、钩子内投递顺序、
+ * 投递前钩子：会话 ensure 后先同步登记到达（先于询问的 await 冲刷），再询问
+ * 记录型 `yootunImPresetPolicy` 替身，覆盖 collect 的 inject 静默投递与登记、
+ * deliver 逐字基线、钩子内投递顺序、裁决或投递失败只撤销本次到达预占、
  * 钩子失败保持 pending 与未命中不调用。
  * 运行：`pnpm --filter @yootun/dsh-im-router test`。
  */
@@ -307,6 +308,173 @@ test('an intake hook failure is answered and leaves the message pending', async 
     const state = harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))
     assert.equal(state?.outcome, undefined)
     assert.ok(harness.ctx.im.sessions.get(conversationKey('chat-1')) !== undefined)
+  } finally {
+    await harness.close()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// 到达登记：与 intake 策略同一装配面；只有完整 intake 策略在场时才登记。登记在
+// 会话 ensure 之后同步发生，先于裁决询问的 await 冲刷（并发入站不得抢先登记），
+// 裁决或投递失败只撤销本次预占，钩子自身失败走既有路由失败路径。
+
+/** Router's structural intake-policy face including the optional arrival hook. */
+type IntakePolicyWithArrival = IntakePolicy & {
+  intakeArrival?(session: IntakeSession, message: ImMessage): { complete(): void; revoke(): void }
+}
+
+test('到达登记与 intake 策略同一对象：登记先于裁决询问，成功后补全，不再撤销', async () => {
+  const harness = await bootRouter()
+  try {
+    const order: string[] = []
+    const hook: IntakePolicyWithArrival = {
+      async intakeModeFor() {
+        order.push('mode')
+        return 'deliver'
+      },
+      async intakeCollected() {},
+      intakeArrival() {
+        order.push('arrive')
+        return { complete: () => { order.push('complete') }, revoke: () => { order.push('revoke') } }
+      },
+    }
+    installIntakePolicy(harness.ctx, hook)
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: '你好', self: true })
+    await waitFor(() => harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))?.outcome !== undefined)
+    await waitFor(() => order.includes('complete'))
+    assert.deepEqual(order, ['arrive', 'mode', 'complete'], '登记在裁决询问之前完成（await 会冲刷事件循环），成功后只补全一次')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('收集裁决失败撤销本次到达预占并走既有路由失败路径', async () => {
+  const harness = await bootRouter()
+  try {
+    const events: string[] = []
+    const hook: IntakePolicyWithArrival = {
+      async intakeModeFor() {
+        throw new Error('offline flush')
+      },
+      async intakeCollected() {},
+      intakeArrival() {
+        events.push('arrive')
+        return { complete: () => { events.push('complete') }, revoke: () => { events.push('revoke') } }
+      },
+    }
+    installIntakePolicy(harness.ctx, hook)
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: '你好', self: true })
+    const reply = await waitFor(() => harness.fake.calls('send').find(operation => !operation.error
+      && JSON.stringify(operation.payload ?? {}).includes('消息未能进入会话')))
+    assert.ok(JSON.stringify(reply.payload).includes('offline flush'))
+    assert.deepEqual(events, ['arrive', 'revoke'], '裁决失败只撤销本次预占，无补全')
+    const state = harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))
+    assert.equal(state?.outcome, undefined)
+  } finally {
+    await harness.close()
+  }
+})
+
+test('投递失败撤销本次到达预占：会话在询问期间被重置，deliver 抛出后走失败路径', async () => {
+  const harness = await bootRouter()
+  try {
+    const events: string[] = []
+    const hook: IntakePolicyWithArrival = {
+      async intakeModeFor(_session, message) {
+        // 在挂起的询问中重置会话：随后 deliver 的投递意图因旧代次已退役被拒绝，
+        // 这条真实宿主路径让 event.deliver 本身抛错（reset 竞态语义）。
+        await harness.ctx.im.sessions.reset(conversationKey('chat-1'), 'reset while asking')
+        assert.ok(message.key.length > 0)
+        return 'deliver'
+      },
+      async intakeCollected() {},
+      intakeArrival() {
+        events.push('arrive')
+        return { complete: () => { events.push('complete') }, revoke: () => { events.push('revoke') } }
+      },
+    }
+    installIntakePolicy(harness.ctx, hook)
+    // deliver 的错误在 im 宿主的 dispatch 中被记录为 pending，不冒泡到平台接收；
+    // 失败证据是失败回复、到达预占被撤销和未结算的消息。
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: '你好', self: true })
+    await waitFor(() => events.includes('revoke'))
+    assert.deepEqual(events, ['arrive', 'revoke'], '投递失败只撤销本次预占，无补全')
+    const reply = await waitFor(() => harness.fake.calls('send').find(operation => !operation.error
+      && JSON.stringify(operation.payload ?? {}).includes('消息未能进入会话')))
+    assert.ok(reply !== undefined)
+    const state = harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))
+    assert.equal(state?.outcome, undefined, '失败投递的消息保持 pending，不结算结果')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('缺少完整 intake 策略时不发生到达登记', async () => {
+  // 到达登记挂在完整 intake 装配面上；只有到达钩子的部分策略不触发登记，
+  // 也不得绕过统一的策略装配面单独解析。
+  const harness = await bootRouter()
+  try {
+    let arrivals = 0
+    const partial = { intakeArrival: () => { arrivals += 1; return { complete: () => undefined, revoke: () => undefined } } }
+    const name: string = 'yootunImPresetPolicy'
+    harness.ctx.provide(name, partial)
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: '你好', self: true })
+    await waitFor(() => harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))?.outcome !== undefined)
+    await new Promise(resolve => setTimeout(resolve, 25))
+    assert.equal(arrivals, 0, '部分策略的到达钩子不被路由调用')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('collect 路径的到达预占在静默注入成功后补全，收图登记随后', async () => {
+  const harness = await bootRouter({ delivery: 'followup' })
+  try {
+    const order: string[] = []
+    const hook: IntakePolicyWithArrival = {
+      async intakeModeFor() {
+        order.push('mode')
+        return 'collect'
+      },
+      async intakeCollected() {
+        order.push('collected')
+      },
+      intakeArrival() {
+        order.push('arrive')
+        return { complete: () => { order.push('complete') }, revoke: () => { order.push('revoke') } }
+      },
+    }
+    installIntakePolicy(harness.ctx, hook)
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'group', text: '[图片 #12.1]', self: true })
+    await waitFor(() => order.includes('collected'))
+    assert.deepEqual(order, ['arrive', 'mode', 'complete', 'collected'],
+      '登记先于裁决；注入成功后先补全到达预占，收图登记随后（保留原顺序）')
+    assert.equal(harness.model.requests.length, 0, 'inject collection did not wake the model')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('到达登记钩子失败走既有路由失败路径', async () => {
+  const harness = await bootRouter()
+  const hook: IntakePolicyWithArrival = {
+    async intakeModeFor() {
+      return 'deliver'
+    },
+    async intakeCollected() {},
+    intakeArrival() {
+      throw new Error('arrival failed')
+    },
+  }
+  installIntakePolicy(harness.ctx, hook)
+  try {
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'direct', text: '你好' })
+    const reply = await waitFor(() => harness.fake.calls('send').find(operation => !operation.error
+      && JSON.stringify(operation.payload ?? {}).includes('消息未能进入会话')))
+    assert.ok(reply !== undefined)
+    assert.ok(JSON.stringify(reply.payload).includes('arrival failed'))
+    const state = harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))
+    assert.equal(state?.outcome, undefined)
   } finally {
     await harness.close()
   }
