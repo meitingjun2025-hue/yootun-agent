@@ -229,8 +229,10 @@ export interface CreativeGalleryStore {
   registerRun(input: NewRunInput): Promise<RegisterRunResult>
   /**
    * 原子更新一个 run：`apply` 收当前 run 返回草稿，守卫校验迁移表与
-   * `remoteId` 单写后写回（updatedAt 与 run.revision 自动维护）。未知 runId
-   * 抛 `CREATIVE_STORE_RUN_NOT_FOUND`。
+   * `remoteId` 单写后写回（updatedAt 与 run.revision 自动维护）。回调原样
+   * 返回当前 run 即真 no-op：不写盘，updatedAt 与 run.revision 原样（排队
+   * 窗口内的自我抑制据此保持磁盘与代次原状）。未知 runId 抛
+   * `CREATIVE_STORE_RUN_NOT_FOUND`。
    */
   updateRun(runId: RunId, apply: (run: GalleryRun) => GalleryRun): Promise<GalleryRun>
   /**
@@ -461,7 +463,11 @@ export async function openCreativeGalleryStore(layout: EmployeeRootLayout, optio
     async updateRun(runId, apply): Promise<GalleryRun> {
       const updated = await write((index) => {
         const run = runOf(index, runId)
-        const guarded = guardRunTransition(run, apply(run), now)
+        const drafted = apply(run)
+        // 回调原样返回当前 run 即真 no-op：不进守卫、不动时间戳与 revision、
+        // 不写盘（排队窗口内的自我抑制据此保持磁盘与代次原状）。
+        if (drafted === run) return index
+        const guarded = guardRunTransition(run, drafted, now)
         return replaceRun(index, guarded)
       })
       return runOf(updated, runId)

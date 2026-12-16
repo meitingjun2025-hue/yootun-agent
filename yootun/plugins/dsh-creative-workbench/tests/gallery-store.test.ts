@@ -4,7 +4,8 @@
  * 并发登记恰好一次新建、重启后同意图重放、`remoteId` 单写守卫、phase/save/
  * remote 三张迁移表、`reserveAsset → commitAsset` 写入顺序与迟到保存拒绝、
  * 收藏值语义、删除两段事务与幂等收敛、空历史清理、写失败不覆盖（只读目录
- * 注入）、坏索引停写、受控恢复（staging 清理、孤儿隔离、续删与 fetching 清
+ * 注入）、坏索引停写、updateRun 回调原引用真 no-op（不写盘、revision 不动）、
+ * 受控恢复（staging 清理、孤儿隔离、续删与 fetching 清
  * 单）、同员工根双实例互斥、关闭排空（队列屏障下迟到写被隔离、已开始的写
  * 落盘后才释放锁、并发 dispose 同等完成）。全部使用合成临时根并有界清理。
  * 运行：`node --test tests/gallery-store.test.ts`。
@@ -294,6 +295,31 @@ test('updateRun：未知 runId → CREATIVE_STORE_RUN_NOT_FOUND', async () => {
   const { store, dispose } = await makeStore()
   try {
     await assertCode(store.updateRun(newRunId(), (draft) => draft), 'CREATIVE_STORE_RUN_NOT_FOUND')
+  } finally {
+    await dispose()
+  }
+})
+
+test('updateRun 回调原引用是真 no-op：不写盘、updatedAt 与 revision 不动；内容相同的新对象仍按变更落盘', async () => {
+  const { store, layout, dispose } = await makeStore()
+  try {
+    const run = await store.registerRun(newRunInput())
+    await store.updateRun(run.run.runId, (draft) => ({ ...draft, phase: 'tracking', remoteId: REMOTE_ID }))
+    const before = store.readIndex()
+    const runBefore = store.findRun(run.run.runId)
+    const diskBefore = await readFile(layout.indexFile, 'utf8')
+    // 回调原样返回当前 run：真 no-op（排队窗口内的自我抑制据此保持磁盘原状）。
+    const noop = await store.updateRun(run.run.runId, (draft) => draft)
+    assert.equal(noop, runBefore)
+    assert.equal(store.readIndex(), before, 'an identity callback must not rewrite the index')
+    assert.equal(store.findRun(run.run.runId)?.revision, runBefore?.revision)
+    assert.equal(store.findRun(run.run.runId)?.updatedAt, runBefore?.updatedAt)
+    assert.equal(await readFile(layout.indexFile, 'utf8'), diskBefore)
+    // 免写以引用相等为准：内容相同的新对象仍是一次变更。
+    const copied = await store.updateRun(run.run.runId, (draft) => ({ ...draft }))
+    assert.ok(copied.revision > (runBefore?.revision ?? 0))
+    assert.equal(store.readIndex().revision, before.revision + 1)
+    assert.notEqual(store.readIndex(), before)
   } finally {
     await dispose()
   }

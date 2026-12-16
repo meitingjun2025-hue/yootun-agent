@@ -23,7 +23,8 @@
     "src/host/gallery.ts",
     "src/host/runs.ts",
     "src/host/protocol.ts",
-    "src/host/route.ts"
+    "src/host/route.ts",
+    "src/host/tracker.ts"
   ],
   "references": [
     { "path": "../../../vendor/cordis" },
