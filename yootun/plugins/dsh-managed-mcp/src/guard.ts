@@ -11,13 +11,16 @@
 /** One agent tool's session policy class. */
 export type AgentToolClass = 'read' | 'task-write' | 'schedule-write' | 'unknown'
 
+/** Agent 面图片创建工具（外层可带 `count`，guard 据此数量化审批文案）。 */
+export const IMAGE_TASK_CREATE_TOOL = 'yootun_image_task_create'
+
 /** Task-type writes and model-fee incurring tools: always `ask` in sessions. */
 const TASK_WRITE_TOOLS: ReadonlySet<string> = new Set([
   'yootun_xhs_creative_task_start',
   'yootun_xhs_creative_task_retry',
   'yootun_xhs_creative_task_cancel',
   // 媒体生成
-  'yootun_image_task_create',
+  IMAGE_TASK_CREATE_TOOL,
   'yootun_video_task_create',
 ])
 

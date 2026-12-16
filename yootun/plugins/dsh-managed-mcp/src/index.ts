@@ -11,6 +11,8 @@
  * 3. 注册 `tools/pre-execute` guard：读工具允许、任务型写与发布排期写 ask、
  *    未分类 yootun 工具 ask（三类审批均交人工确认，卡片文案见 locales.ts）、
  *    Workbench/Catalog 面 deny（会话权限边界 = 挂载清单之外的纵深防御）。
+ *    图片创建按冻结入参的顶层 `count` 数量化审批文案（只读收窄，不改写入
+ *    参），非法张数在审批前拒绝。
  * @module @yootun/dsh-managed-mcp
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -19,8 +21,9 @@ import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { PreToolDecision } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { AGENT_SERVER_NAME, FORBIDDEN_SERVER_NAMES, MCP_TOOL_PREFIX, STATUS_PATH } from './constants.ts'
-import { classifyAgentTool } from './guard.ts'
-import { askDecision } from './locales.ts'
+import { classifyAgentTool, IMAGE_TASK_CREATE_TOOL } from './guard.ts'
+import { resolveImageTaskCount } from './image-count.ts'
+import { askDecision, imageCountDenial, imageTaskAskDecision } from './locales.ts'
 import { createAgentStatusRouteHandler } from './status-route.ts'
 import { createSupervisor, type AgentSupervisor } from './supervisor.ts'
 
@@ -54,12 +57,16 @@ export { permitted, createAgentStatusRouteHandler, MAX_BODY_BYTES, type StatusRo
  * Agent reads flow through, task writes, schedule writes and unclassified
  * yootun tools ask for human confirmation (card text per locale), and the
  * Workbench/Catalog faces are refused outright. Non-yootun MCP tools and
- * native tools are untouched.
- * @param exec - the pending tool execution.
+ * native tools are untouched. The image-create tool additionally narrows the
+ * frozen top-level `count` of the parsed arguments — read-only, never
+ * rewritten — so its card states the requested image count and an illegal
+ * count fails loudly instead of passing as 1. Classification still reads
+ * only the name; the arguments never reach {@link classifyAgentTool}.
+ * @param exec - the pending tool execution (name plus frozen parsed arguments).
  * @param next - allow-delegation continuation.
  * @returns the pre-execute decision.
  */
-async function sessionGuard(exec: { name: string }, next: () => Promise<PreToolDecision>): Promise<PreToolDecision> {
+async function sessionGuard(exec: { readonly name: string; readonly arguments: unknown }, next: () => Promise<PreToolDecision>): Promise<PreToolDecision> {
   if (!exec.name.startsWith(MCP_TOOL_PREFIX)) return next()
   const rest = exec.name.slice(MCP_TOOL_PREFIX.length)
   const separator = rest.indexOf('__')
@@ -71,6 +78,11 @@ async function sessionGuard(exec: { name: string }, next: () => Promise<PreToolD
     const rawName = rest.slice(separator + 2)
     const toolClass = classifyAgentTool(rawName)
     if (toolClass === 'read') return next()
+    if (rawName === IMAGE_TASK_CREATE_TOOL) {
+      const resolved = resolveImageTaskCount(exec.arguments)
+      if (!resolved.ok) return imageCountDenial(rawName, resolved.violation)
+      return imageTaskAskDecision(rawName, resolved.count)
+    }
     return askDecision(toolClass, rawName)
   }
   if (FORBIDDEN_SERVER_NAMES.has(normalized)) {
