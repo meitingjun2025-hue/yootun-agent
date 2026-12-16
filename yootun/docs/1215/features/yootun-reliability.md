@@ -1,6 +1,6 @@
 # Yootun 三仓可靠性修复：开发实施总单
 
-状态：分阶段开发中，未发布 ｜ 创建：2026-12-15 ｜ [总验收单](yootun-reliability-acceptance.md) ｜ [跨仓流程](../../cross-repo-sync.md) ｜ [当日索引](../00-overview.md)
+状态：隔离联调与真机分项已验，未发布 ｜ 创建：2026-12-15 ｜ [总验收单](yootun-reliability-acceptance.md) ｜ [跨仓流程](../../cross-repo-sync.md) ｜ [当日索引](../00-overview.md)
 
 ## 1. 范围
 
@@ -197,14 +197,14 @@ LC06 若批准：先枚举同一状态根的所有构造和写入口，说明共
 |---|---|---|---|
 | 文档（总单、分项、验收） | 2026-12-15 | `feat/yootun-reliability` | 分支内随阶段维护 |
 | [阶段 1 · F01](media-queue-deadline.md) | 2026-12-15 | `feat/yootun-reliability` | T 认领与对账本地通过，A 旧客户端模拟回归、D 静态路由通过；未部署或暂停消费 |
-| [阶段 2 · F02、F08、F15](weixin-video-orchestration.md) | 2026-12-16 | `feat/yootun-reliability` | A 已分批提交微信视频宿主编排、预设、交付、草稿恢复、会话撤权与清扫防重。工具入口 25 项及视频整包 760 项通过；完整时延、官方快照和外部验收仍待完成，见专项 §4.46 |
-| [阶段 3 · F03、F09](report-regeneration.md) | 2026-12-15 | `feat/yootun-reliability` | A 共享页和三平台消费回归、T 同库受理及分页联验通过；真实网关、模型和桌面端未验 |
-| [阶段 4 · F04、F11、LC04](xhs-rewrite-recovery.md) | 2026-12-16 | `feat/yootun-reliability` | A 仿写、上传、卸载和 T 同库重放取消通过；未调用模型、未发布 |
-| [阶段 5 · F05](im-binding-order.md) | 2026-12-16 | `feat/yootun-reliability` | 本地顺序、重启核对、三平台同库登记通过；未扫码或真实外发 |
+| [阶段 2 · F02、F08、F15](weixin-video-orchestration.md) | 2026-12-16 | `feat/yootun-reliability` | A 已分批提交微信视频宿主编排、预设、交付、草稿恢复、会话撤权与清扫防重。视频整包 767 项、十类离线时延通过；微信实测见专项 §4.53，M08 回放受限 |
+| [阶段 3 · F03、F09](report-regeneration.md) | 2026-12-15 | `feat/yootun-reliability` | A 共享页和三平台消费回归、T 同库受理及分页联验通过；隔离 Web 三平台打开与重新生成通过，桌面端未单独验证 |
+| [阶段 4 · F04、F11、LC04](xhs-rewrite-recovery.md) | 2026-12-16 | `feat/yootun-reliability` | A 仿写、上传、卸载和 T 同库重放取消通过；隔离 Web 重新提交仿写通过，未发布 |
+| [阶段 5 · F05](im-binding-order.md) | 2026-12-16 | `feat/yootun-reliability` | 本地顺序、重启核对、三平台同库登记通过；飞书完整真机流程、微信聊天及解绑重绑通过，企微未单独确认 |
 | [阶段 6 · F07、LC05](workbench-connection-lifecycle.md) | 2026-12-15 | `feat/yootun-reliability` | A 换代、预算、旧调用和卸载本地通过；F12 的表单联测另记，未连接真实网关 |
 | [阶段 7 · F10](quota-key-length.md) | 2026-12-15 | `feat/yootun-reliability` | A 原构键、T 真实注册和指定库验证通过，D 仅离线解析；[数据库测试偏差](yootun-reliability-acceptance.md#12-执行前登记)单列 |
 | [阶段 8 · F12](activation-recovery.md) | 2026-12-16 | `feat/yootun-reliability` | 设置保存、重新打开、目录并发及移除本地通过；双身份真机待验 |
-| [阶段 9 · F13](report-dispatch.md) | 2026-12-16 | `feat/yootun-reliability` | T 三平台预占、宽限、领取与迁移，A 耗尽提示本地通过；真实队列未验 |
+| [阶段 9 · F13](report-dispatch.md) | 2026-12-16 | `feat/yootun-reliability` | T 三平台预占、宽限、领取与迁移，A 耗尽提示本地通过；本地迁移和报表 Worker 联调通过，生产队列未验 |
 | [阶段 10 · F14](member-receipt.md) | 2026-12-16 | `feat/yootun-reliability` | T 成员变更与成功收据原子提交，A 未决结果只读核对，本地通过；真实身份未验 |
 | [阶段 11 · F16、F17](deployment-readiness.md) | 2026-12-16 | `feat/yootun-reliability` | D 发布顺序、池与分页本地通过，A SDK 离线对照通过；真实消费、组合发布和回退未验 |
 | [阶段 12 · F18](desktop-behavior-gate.md) | 2026-12-16 | `feat/yootun-reliability` | 隔离候选 29 包逐项核对，失败、取消、漏包、零匹配均阻断；未触发远端打包 |
