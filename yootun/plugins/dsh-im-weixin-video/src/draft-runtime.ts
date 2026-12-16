@@ -8,6 +8,7 @@
  * 迟到的旧保存不覆盖新版本。清除按当前会话当前代次定位行键，旧代次与新稿
  * 不受影响。恢复按会话合并：启动批量恢复与首次工具访问共享同一结算，进程内
  * 成功恢复至多一次；重置即作废该会话的恢复资格，进行中的恢复在采纳前复核。
+ * 同会话保存与清除共用一条按请求顺序的会话队列，清除不得越过先入队的保存。
  * 全链可等待；卸载排空在途恢复、保存与清除后再关闭草稿持久化面。读入失败或
  * 介质写失败按存储故障拒绝，不当成空草稿也不盲写介质。
  * @module
@@ -117,8 +118,8 @@ export class WeixinVideoDraftRuntime {
   readonly #inFlight = new Set<Promise<unknown>>()
   /** 按会话合并的恢复结算；成功保留（进程内至多恢复一次），失败移除可重试。 */
   readonly #restores = new Map<string, Promise<DraftRestoreResult>>()
-  /** 同会话保存的排队链尾；后续保存在前一次之后按序执行。 */
-  readonly #saveTails = new Map<string, Promise<unknown>>()
+  /** 同会话保存与清除的排队链尾；两类操作在前一次之后按请求顺序执行。 */
+  readonly #opTails = new Map<string, Promise<unknown>>()
   /** 已被重置作废的会话；进行中的恢复在采纳前复核。 */
   readonly #invalidated = new Set<string>()
   /** 首次读入的共享结算；失败留在结算上，端口按存储故障拒绝。 */
@@ -212,21 +213,23 @@ export class WeixinVideoDraftRuntime {
     // 卸载前已调用的保存标记为随排空落地：排队链尾的执行晚于 dispose 调用
     // 时仍照常保存，卸载排空等待该链尾。
     const liveness = this.#disposed ? 'disposed' : 'live'
-    const previous = this.#saveTails.get(sessionId) ?? Promise.resolve()
-    const promise = previous.then(() => this.#track(() => this.#saveOnce(sessionId, liveness)))
-    this.#saveTails.set(sessionId, promise.then(() => undefined, () => undefined))
-    return promise
+    return this.#enqueue(sessionId, () => this.#track(() => this.#saveOnce(sessionId, liveness)))
   }
 
   /**
    * 清除一个会话当前代次的持久化草稿行：行键按当前会话记录的代次定位，旧
    * 代次的行不受影响；行缺席幂等成功，坏行由持久化面的既有治理拒绝并保留
-   * 原行。会话记录缺席或返回记录不是原会话本身时不删行。
+   * 原行。会话记录缺席或返回记录不是原会话本身时不删行。同会话清除排在保
+   * 存队列之后按请求顺序执行，不越过先入队的保存；卸载前已调用的清除随卸
+   * 载排空执行，卸载后的新调用拒绝。
    * @param sessionId - 托管会话 id。
    * @returns 清除结果。
    */
   clear(sessionId: string): Promise<DraftClearResult> {
-    return this.#track(() => this.#clearOnce(sessionId))
+    // 卸载前已调用的清除标记为随排空落地：清除若越队执行，会把先入队保存
+    // 刚落的行留在介质上。
+    const liveness = this.#disposed ? 'disposed' : 'live'
+    return this.#enqueue(sessionId, () => this.#track(() => this.#clearOnce(sessionId, liveness)))
   }
 
   /**
@@ -242,22 +245,22 @@ export class WeixinVideoDraftRuntime {
   }
 
   /**
-   * 卸载：停止接新调用，等待全部在途恢复、保存与清除连同卸载前已调用的保存
-   * 链尾收场后关闭草稿持久化面（排空挂起写入）。多次调用共享同一次排空。
+   * 卸载：停止接新调用，等待全部在途恢复、保存与清除连同卸载前已调用的会话
+   * 操作链尾收场后关闭草稿持久化面（排空挂起写入）。多次调用共享同一次排空。
    * @returns 排空结算。
    */
   dispose(): Promise<void> {
     this.#disposed = true
     this.#restores.clear()
-    const saveTails = [...this.#saveTails.values()]
-    this.#saveTails.clear()
-    this.#disposeSettled ??= this.#drain(saveTails)
+    const opTails = [...this.#opTails.values()]
+    this.#opTails.clear()
+    this.#disposeSettled ??= this.#drain(opTails)
     return this.#disposeSettled
   }
 
-  /** 执行唯一一次卸载排空；在途工作与保存链尾收场后再关闭持久化面。 */
-  async #drain(saveTails: readonly Promise<unknown>[]): Promise<void> {
-    const pending = [...this.#inFlight, ...saveTails]
+  /** 执行唯一一次卸载排空；在途工作与会话操作链尾收场后再关闭持久化面。 */
+  async #drain(opTails: readonly Promise<unknown>[]): Promise<void> {
+    const pending = [...this.#inFlight, ...opTails]
     if (pending.length > 0) await Promise.allSettled(pending)
     await this.#persister.dispose()
   }
@@ -272,6 +275,25 @@ export class WeixinVideoDraftRuntime {
     const promise = work()
     this.#inFlight.add(promise)
     return promise.finally(() => { this.#inFlight.delete(promise) })
+  }
+
+  /**
+   * 把一次保存或清除挂到会话操作队列的尾部：同会话的操作按请求顺序执行，清
+   * 除不得越过先入队的保存。链尾结算后自清理——仅当它仍是当前条目时移除，
+   * 已完成的链尾不无界留存；后继操作入队后由后继条目自清，不同会话互不影响。
+   * @param sessionId - 托管会话 id。
+   * @param work - 要执行的队列主体。
+   * @returns 主体的结算。
+   */
+  #enqueue<T>(sessionId: string, work: () => Promise<T>): Promise<T> {
+    const previous = this.#opTails.get(sessionId) ?? Promise.resolve()
+    const promise = previous.then(work)
+    const tail = promise.then(() => undefined, () => undefined)
+    this.#opTails.set(sessionId, tail)
+    void tail.then(() => {
+      if (this.#opTails.get(sessionId) === tail) this.#opTails.delete(sessionId)
+    })
+    return promise
   }
 
   /** 读入是否已就绪：读入失败后为 false。卸载检查由各入口的存活裁决负责。 */
@@ -352,8 +374,8 @@ export class WeixinVideoDraftRuntime {
   }
 
   /** 清除的主体：按当前代次定位行键并交持久化面按既有坏行治理删除。 */
-  async #clearOnce(sessionId: string): Promise<DraftClearResult> {
-    if (this.#disposed) return { ok: false, reason: 'unavailable' }
+  async #clearOnce(sessionId: string, liveness: 'live' | 'disposed'): Promise<DraftClearResult> {
+    if (this.#disposed && liveness !== 'live') return { ok: false, reason: 'unavailable' }
     if (!await this.#loadReady()) return { ok: false, reason: 'storage' }
     const session = this.#sessionRecordOf?.(sessionId)
     if (session === undefined || String(session.sessionId) !== sessionId) return { ok: false, reason: 'identity' }

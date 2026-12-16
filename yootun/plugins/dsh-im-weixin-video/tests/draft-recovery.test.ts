@@ -997,6 +997,109 @@ test('运行时卸载：等待在途保存落地后关闭，之后的调用全�
   }
 })
 
+test('运行时排队：同会话保存与清除按请求顺序排空，清除删掉刚落的行', async () => {
+  const fixture = runtimeFixtureOf()
+  try {
+    fixture.drafts.of(RUNTIME_SESSION)
+    fixture.drafts.assignOrdinals(RUNTIME_SESSION, ['1.1'])
+    const saving = fixture.runtime.save(RUNTIME_SESSION)
+    const clearing = fixture.runtime.clear(RUNTIME_SESSION)
+    const [saveOutcome, clearOutcome] = await Promise.all([saving, clearing])
+    assert.ok(saveOutcome.ok, `保存应成功：${JSON.stringify(saveOutcome)}`)
+    assert.ok(clearOutcome.ok, `清除应成功：${JSON.stringify(clearOutcome)}`)
+    assert.equal(fixture.rows.size, 0, '清除排在保存之后时必须删掉刚落的行，不得残留')
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('运行时排队：卸载排空已接纳的保存与清除后再关闭，行不残留', async () => {
+  const fixture = runtimeFixtureOf()
+  try {
+    fixture.drafts.of(RUNTIME_SESSION)
+    fixture.drafts.assignOrdinals(RUNTIME_SESSION, ['1.1'])
+    const saving = fixture.runtime.save(RUNTIME_SESSION)
+    const clearing = fixture.runtime.clear(RUNTIME_SESSION)
+    const disposing = fixture.runtime.dispose()
+    const [saveOutcome, clearOutcome] = await Promise.all([saving, clearing, disposing])
+    assert.ok(saveOutcome.ok, '卸载前已接纳的保存随排空落地')
+    assert.ok(clearOutcome.ok, '卸载前已接纳的清除随排空执行')
+    assert.equal(fixture.rows.size, 0, '卸载排空完成后行不残留')
+    const lateSave = await fixture.runtime.save(RUNTIME_SESSION)
+    assert.equal(lateSave.ok, false, '卸载后不再保存')
+    if (!lateSave.ok) assert.equal(lateSave.reason, 'unavailable')
+    const lateClear = await fixture.runtime.clear(RUNTIME_SESSION)
+    assert.equal(lateClear.ok, false, '卸载后不再清除')
+    if (!lateClear.ok) assert.equal(lateClear.reason, 'unavailable')
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('运行时排队：先清除后保存按请求顺序执行，保存仍落盘', async () => {
+  const fixture = runtimeFixtureOf()
+  try {
+    fixture.drafts.of(RUNTIME_SESSION)
+    fixture.drafts.assignOrdinals(RUNTIME_SESSION, ['1.1'])
+    const clearing = fixture.runtime.clear(RUNTIME_SESSION)
+    const saving = fixture.runtime.save(RUNTIME_SESSION)
+    const [clearOutcome, saveOutcome] = await Promise.all([clearing, saving])
+    assert.ok(clearOutcome.ok, '行缺席的清除幂等成功')
+    assert.ok(saveOutcome.ok, '排在清除之后的保存仍落盘')
+    assert.equal(fixture.rows.size, 1, '按请求顺序：清除先执行，其后保存落盘')
+    assert.ok(fixture.rows.has(draftRowKeyOfRuntime(RUNTIME_SESSION, 1)))
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('运行时排队：排队间隙换代，清除按执行时刻代次定位不跨代删旧行', async () => {
+  const fixture = runtimeFixtureOf()
+  try {
+    const record = await seedRuntimeDraft(fixture)
+    fixture.drafts.of(RUNTIME_SESSION)
+    fixture.drafts.assignOrdinals(RUNTIME_SESSION, ['1.1'])
+    let release: (() => void) | undefined
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const originalPut = fixture.persister.put.bind(fixture.persister)
+    fixture.persister.put = async record => {
+      await gate
+      await originalPut(record)
+    }
+    const saving = fixture.runtime.save(RUNTIME_SESSION)
+    fixture.setSession(runtimeSessionRecordOf({ generation: 2 }))
+    const clearing = fixture.runtime.clear(RUNTIME_SESSION)
+    release?.()
+    const [saveOutcome, clearOutcome] = await Promise.all([saving, clearing])
+    assert.ok(saveOutcome.ok, `换代后已接纳的保存按执行时刻身份落地：${JSON.stringify(saveOutcome)}`)
+    assert.ok(clearOutcome.ok, '清除按执行时刻代次定位，新代次行缺席幂等成功')
+    assert.equal(fixture.rows.size, 1, '同会话排空后只剩旧代次行')
+    assert.equal(fixture.rows.get(draftRowKeyOfRuntime(RUNTIME_SESSION, 1))?.payload, JSON.stringify(record), '旧代次行不跨代删除，逐字节保留')
+    assert.equal(fixture.rows.has(draftRowKeyOfRuntime(RUNTIME_SESSION, 2)), false, '新代次的保存行随其后的清除删掉')
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('运行时排队：排队间隙身份漂移，保存按执行时刻归属复核拒绝', async () => {
+  const fixture = runtimeFixtureOf()
+  try {
+    const record = await seedRuntimeDraft(fixture)
+    fixture.drafts.of(RUNTIME_SESSION)
+    fixture.drafts.assignOrdinals(RUNTIME_SESSION, ['1.1'])
+    const saving = fixture.runtime.save(RUNTIME_SESSION)
+    // 保存入队后、执行前所有者漂移：执行时刻归属复核按漂移后身份核对既有行，
+    // 材料不一致即拒绝，不给新所有者保存旧稿。
+    fixture.setSession(runtimeSessionRecordOf({ owner: 'owner-b' }))
+    const outcome = await saving
+    assert.equal(outcome.ok, false, '排队间隙漂移后保存按执行时刻归属复核拒绝')
+    if (!outcome.ok) assert.equal(outcome.reason, 'identity')
+    assert.equal(fixture.rows.get(draftRowKeyOfRuntime(RUNTIME_SESSION, 1))?.payload, JSON.stringify(record), '原行逐字节保留，未被新归属覆盖')
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
 /** 运行时测试用的草稿行键；与持久化面的派生一致。 */
 function draftRowKeyOfRuntime(sessionId: string, generation: number): string {
   return `draft:${encodeURIComponent(sessionId)}:${generation}`
