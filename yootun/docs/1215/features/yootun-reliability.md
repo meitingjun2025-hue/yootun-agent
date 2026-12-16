@@ -197,7 +197,7 @@ LC06 若批准：先枚举同一状态根的所有构造和写入口，说明共
 |---|---|---|---|
 | 文档（总单、分项、验收） | 2026-12-15 | `feat/yootun-reliability` | 分支内随阶段维护 |
 | [阶段 1 · F01](media-queue-deadline.md) | 2026-12-15 | `feat/yootun-reliability` | T 认领与对账本地通过，A 旧客户端模拟回归、D 静态路由通过；未部署或暂停消费 |
-| [阶段 2 · F02、F08、F15](weixin-video-orchestration.md) | 2026-12-16 | `feat/yootun-reliability` | A 已分批提交入站、素材校验、账本、分件、草稿存储、生成轮询和视频发送。受理后草稿恢复、多次清扫后重入、手查收尾和业务时延等仍待验收，见专项 §4.43 |
+| [阶段 2 · F02、F08、F15](weixin-video-orchestration.md) | 2026-12-16 | `feat/yootun-reliability` | A 已分批提交入站、素材校验、账本、分件、草稿存储、生成轮询、视频发送和生成通知计时。受理后重开通过；草稿清空顺序、多次清扫后重入、手查收尾等仍待验收，见专项 §4.44 |
 | [阶段 3 · F03、F09](report-regeneration.md) | 2026-12-15 | `feat/yootun-reliability` | A 共享页和三平台消费回归、T 同库受理及分页联验通过；真实网关、模型和桌面端未验 |
 | [阶段 4 · F04、F11、LC04](xhs-rewrite-recovery.md) | 2026-12-16 | `feat/yootun-reliability` | A 仿写、上传、卸载和 T 同库重放取消通过；未调用模型、未发布 |
 | [阶段 5 · F05](im-binding-order.md) | 2026-12-16 | `feat/yootun-reliability` | 本地顺序、重启核对、三平台同库登记通过；未扫码或真实外发 |
