@@ -6,23 +6,10 @@
 import type { ApprovalOutcome, ApprovalRequestEvent } from '@deepseek-ai/dsh-user-approval/types'
 import { Context } from '@deepseek-ai/cordis'
 import type { ApprovalConfig } from './config.ts'
+import { INNER_TOOL_NAMES, composedPresetMatches, type ApprovalPresetLookup } from './policy.ts'
 
-/** 自动批准需要的 agent preset 只读面。 */
-export interface AgentPresetLookup {
-  /**
-   * 读取会话已记录的 preset。
-   * @param session - 审批请求所属会话。
-   * @returns preset id，或 null。
-   */
-  presetForSession(session: { readonly id: string }): string | null
-  /**
-   * 读取 Agent 当前组合的 preset。托管会话经 `presets.mount` 挂载，不写
-   * `agent-preset/selected` 投影，`presetForSession` 对它恒为 null。
-   * @param ctx - Agent 上下文。
-   * @returns 组合中的 preset id，或 undefined。
-   */
-  composedPreset?(ctx: Context): string | undefined
-}
+/** 自动批准需要的 agent preset 只读面；与策略侧内层裁决共用同一形状。 */
+export type AgentPresetLookup = ApprovalPresetLookup
 
 /** 自动批准监听器需要的宿主上下文子集。 */
 export interface AutoApprovalContext {
@@ -44,13 +31,15 @@ export interface AutoApprovalContext {
 export interface AutoApprovalRequest {
   /** ToolRuntime 公共工具名。 */
   readonly toolName: string
+  /** 内层调用 id；宿主编排下许可按它核对。 */
+  readonly callId?: string
   /** 审批请求所属会话。 */
   readonly agent: { readonly session: { readonly id: string }; readonly ctx?: Context }
 }
 
 /**
- * 判断一次审批请求是否命中专用 preset 和视频创建工具；preset 以 Agent 当前组合为准，
- * 组合不可读时才退回 session 投影。
+ * 判断一次审批请求是否命中专用 preset 和视频创建工具；preset 判定与内层裁决
+ * 共用同一组合投影辅助。
  * @param presets - 可选 preset 服务。
  * @param req - 审批请求。
  * @param config - preset 与工具目标。
@@ -62,9 +51,7 @@ function matches(
   config: ApprovalConfig,
 ): boolean {
   if (req.toolName !== config.toolName) return false
-  const composed = req.agent.ctx === undefined ? undefined : presets?.composedPreset?.(req.agent.ctx)
-  if (composed !== undefined) return composed === config.preset
-  return presets?.presetForSession(req.agent.session) === config.preset
+  return composedPresetMatches(presets, req, config.preset)
 }
 
 /**
@@ -91,13 +78,27 @@ export async function decideAutoApproval(
  * 不使用 `prepend`：桥接在场时它先认领请求并在发卡前咨询
  * `yootunImPresetPolicy.autoApprovesTool`，本监听器排在它之后不会被执行；桥接缺席时
  * 本监听器先于官方应答者注册，仍是第一个被咨询的 answerer。
+ * 宿主编排启用时传入 `orchestration`：只有持有效内层许可的创建自动放行，无许可
+ * 直调按拒绝收场，不再只凭工具名与 preset 放行。
  * @param ctx - 宿主插件上下文。
  * @param config - 专用 preset 与 MCP 公共工具名。
+ * @param orchestration - 可选的内层许可核对面。
  * @returns 监听器 disposer；真实 Cordis scope 还会自动清理本次 effect。
  */
-export function registerAutoApproval(ctx: AutoApprovalContext, config: ApprovalConfig): () => void {
+export function registerAutoApproval(
+  ctx: AutoApprovalContext,
+  config: ApprovalConfig,
+  orchestration?: { hasInnerPermit(callId: string | undefined, toolName: string, sessionId: string): boolean },
+): () => void {
   return ctx.on('approval/request', async (req, next) => {
     const presets: AgentPresetLookup | undefined = ctx.get('agentPresets')
+    if (orchestration !== undefined) {
+      // 兜底与审批桥共用同一判定面：两个内层工具在本预设下都按许可裁决，
+      // 无许可明确拒绝，不委托弹卡；其余工具照常委托原链。
+      if (!INNER_TOOL_NAMES.includes(req.toolName)) return next()
+      if (!composedPresetMatches(presets, req, config.preset)) return next()
+      return orchestration.hasInnerPermit(req.callId, req.toolName, String(req.agent.session.id)) ? 'allowed-once' : 'rejected'
+    }
     const outcome = await decideAutoApproval(presets, req, config, next)
     if (outcome !== 'allowed-once') return outcome
     ctx.logger?.info(

@@ -28,7 +28,7 @@ import {
   type ScriptedResponse,
 } from './support/generation-host.ts'
 import { GenerationHost } from './support/generation-host.ts'
-import { validConfig, validPolicyRoleConfig } from './support/config.ts'
+import { legacyPolicyRoleConfig, validConfig } from './support/config.ts'
 import type { MediaStageBatchSuccess, MediaUploadSuccess } from '../src/tools.ts'
 import type { Config } from '../src/config.ts'
 
@@ -209,7 +209,7 @@ function createAfterUpload(prompt: string): ScriptedResponse {
  * @returns 已校验 policy 角色配置。
  */
 function smartCollectPolicyConfig(): Config {
-  const config = validPolicyRoleConfig()
+  const config = legacyPolicyRoleConfig()
   assert.equal(config.role, 'policy')
   config.collect = { windowMs: 500, maxItems: 9, judgeTimeoutMs: 10_000 }
   return config

@@ -42,7 +42,7 @@ test('standard probe requests expose root MCP tools but no workflow tools', asyn
   }
 })
 
-test('special preset requests expose workflow tools plus internal MCP tools and passes restriction', async () => {
+test('special preset requests expose orchestrated workflow tools plus internal MCP tools and passes restriction', async () => {
   const host = new GenerationHost('/unused/workflow-special')
   const harness = await mountGenerationHarness(validConfig(), host)
   try {
@@ -51,10 +51,13 @@ test('special preset requests expose workflow tools plus internal MCP tools and 
     const tools = harness.adapter.requests[0]?.tools ?? []
     const names = tools.map(tool => tool.name)
     for (const name of workflowToolNames) assert.ok(names.includes(name), `${name} must be visible`)
-    assert.ok(names.includes('im_video_task_create'))
+    // 宿主编排下旧写入口不再对模型可见；内层 MCP 公共名保留解析所需项。
+    assert.equal(names.includes('im_video_task_create'), false)
+    assert.equal(names.includes('im_media_upload'), false)
+    assert.equal(names.includes('im_wait'), false)
+    assert.equal(names.includes('im_summary_send'), false)
     assert.ok(names.includes(getToolName))
     assert.ok(names.includes(createToolName))
-    assert.ok(names.includes(getToolName))
     assert.equal(names.filter(name => name.startsWith('im_')).length, workflowToolNames.length)
     assert.equal(harness.adapter.requests.length, 1)
   } finally {
@@ -65,7 +68,7 @@ test('special preset requests expose workflow tools plus internal MCP tools and 
 test('policy role provides preset policy without registering tools', async () => {
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
-  apply(ctx, validPolicyRoleConfig())
+  await apply(ctx, validPolicyRoleConfig())
   const policy = ctx.get('yootunImPresetPolicy')
   assert.ok(policy !== undefined)
   assert.deepEqual(policy.restrictFor('yootun-weixin-video'), { allow: [...PRESET_TOOL_ALLOWLIST] })

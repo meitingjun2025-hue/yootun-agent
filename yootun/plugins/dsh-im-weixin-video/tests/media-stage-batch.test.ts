@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
+import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { h } from '@deepseek-ai/cordis-plugin-im-core'
 import { ImError } from '@deepseek-ai/dsh-im'
 import type { ImChat, ImChatKey, ImMediaFileItem, ImMessage, ImMessageKey, ImSessionRecord, ImSourceId } from '@deepseek-ai/dsh-im'
@@ -18,14 +19,21 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import { FsTargetKey, FsVersion } from '@deepseek-ai/dsh-fs'
 import { CollectLedger, type CollectClock, type TimerHandle } from '../src/collect.ts'
 import { MediaWorkflowError } from '../src/errors.ts'
+import { payloadDigestOf } from '../src/operation-store.ts'
 import { readStaged, removeStaged, sessionDigest, StagingIndex } from '../src/stage.ts'
-import type { ImPresetPolicy } from '../src/policy.ts'
+// 编排夹具别名：与本文件被验收脚本拼接时的尾部 import（原名）互不冲突。
+import { WeixinVideoOps as OrchestrationOps } from '../src/generation.ts'
+import { resolveWorkflow as resolveWorkflowOf } from '../src/workflow.ts'
+import { frozenSpecOf as frozenSpecAlias } from '../src/draft.ts'
+import type { CollectWindowFacts, ImPresetPolicy } from '../src/policy.ts'
 import { yootunImPresetPolicy } from '../src/policy.ts'
 import {
   runMediaReset,
   runMediaUpload,
   runMediaStageBatch,
+  runVideoReply as runReplyTool,
   runWorkflowSelect,
+  runWorkflowSpec as runSpecTool,
   SessionAngleMaps,
   SessionWorkflowSelections,
   workflowTools,
@@ -39,6 +47,15 @@ import { carAdVersion, validConfig, validMultiVersionConfig, validPolicyConfig }
 const SESSION = brandString<SessionId>('media-batch-session')
 const SESSION_B = brandString<SessionId>('media-batch-session-b')
 const CHAT = brandString<ImChatKey>('weixin:bot|media-chat')
+
+/** 编排夹具的安静窗口事实：无在途、无待判、无未结轮次，核对不因窗口阻断。 */
+const QUIET_COLLECT_WINDOW: CollectWindowFacts = {
+  inFlightIds: [],
+  pendingCount: 0,
+  pendingIds: [],
+  roundOpen: false,
+  quiet: true,
+}
 
 /** 不启动真实定时器的时钟；用例只显式登记或冲刷。 */
 class NoTimeClock implements CollectClock {
@@ -200,6 +217,138 @@ function execOf(withAgent = true, sessionId = SESSION): { agent?: { session: { i
   return {
     ...(withAgent ? { agent: { session: { id: sessionId } } } : {}),
     signal: new AbortController().signal,
+  }
+}
+
+/** 编排夹具：真实草稿账本与可编程 IM 回执挂在 BatchHarness 上。 */
+interface OrchestrationFixture {
+  /** 宿主编排根服务。 */
+  readonly ops: OrchestrationOps
+  /** 带编排根服务与可编程发送面的工具宿主；批量与只读工具都用它执行。 */
+  readonly host: MediaToolHost
+  /** 每次 IM 发送的完整载荷序列化。 */
+  readonly sends: string[]
+  /** `concludeTurn` 的调用记录。 */
+  readonly concludes: string[]
+  /** 覆盖下一次 IM 发送的平台回执。 */
+  setReceipt(status: 'confirmed' | 'failed' | 'uncertain'): void
+  /** 覆盖每次发送回执前执行的钩子；用于在发送途中推进草稿版本。 */
+  setSendHook(hook: (() => Promise<void>) | undefined): void
+  /** 覆盖收图窗口事实；undefined 时窗口面缺席，核对跳过窗口检查。 */
+  setCollectWindow(facts: CollectWindowFacts | undefined): void
+}
+
+/**
+ * 给 BatchHarness 挂上宿主编排根服务与可编程发送面。
+ * @param harness - 批量工具测试宿主。
+ * @param config - 工作流配置；模板解析面使用它。
+ * @returns 编排夹具。
+ */
+async function orchestrate(harness: BatchHarness, config: Parameters<typeof resolveWorkflowOf>[0] = validConfig()): Promise<OrchestrationFixture> {
+  const sends: string[] = []
+  let receipt: { status: 'confirmed' | 'failed' | 'uncertain' } = { status: 'confirmed' }
+  let hook: (() => Promise<void>) | undefined
+  let collectWindow: CollectWindowFacts | undefined
+  const im = {
+    ...harness.host.im,
+    send: async (_chat: unknown, content: unknown) => {
+      sends.push(JSON.stringify(content))
+      await hook?.()
+      return receipt
+    },
+  }
+  const ops = new OrchestrationOps({ im }, { recordTtlMs: 60_000, maxRecordsPerSession: 16, agentPreset: 'yootun-weixin-video' })
+  await ops.load()
+  ops.provideFaces({
+    sessionRecordOf: id => harness.sessionRecords.get(id),
+    workflowOf: versionId => resolveWorkflowOf(config, versionId),
+  })
+  const baseCollect = harness.host.collect
+  const host: MediaToolHost = {
+    ...harness.host,
+    im,
+    ops,
+    collect: {
+      ...baseCollect,
+      // 账本窗口面缺席时按安静事实兜底：收图面声明要求返回事实本体，不返回 undefined。
+      collectWindowOf: sessionId => collectWindow ?? baseCollect?.collectWindowOf?.(sessionId) ?? QUIET_COLLECT_WINDOW,
+    },
+  }
+  return {
+    ops,
+    host,
+    sends,
+    concludes: [],
+    setReceipt: status => { receipt = { status } },
+    setSendHook: value => { hook = value },
+    setCollectWindow: facts => { collectWindow = facts },
+  }
+}
+
+/**
+ * 编排批量调用的独占执行上下文：本轮边界、唯一声明与已消费 relay 消息。
+ * @param concludes - `concludeTurn` 的调用记录。
+ * @param sessionId - 托管会话 id。
+ * @returns 带真实事件窗口的执行上下文。
+ */
+function orchestratedExecOf(concludes: string[], sessionId = SESSION): {
+  agent: { session: { id: string; seq: number; readEvents: () => Promise<readonly unknown[]> } }
+  signal: AbortSignal
+  callId: ToolCallId
+  concludeTurn: () => void
+} {
+  const callId = brandString<ToolCallId>('orchestrated-call')
+  const block = { type: 'tool-call', name: 'im_media_stage_batch', id: callId, arguments: '{}' }
+  const events = [
+    { type: 'turn/start', data: { turn: 1 }, seq: 1, surfaceOp: 'append' },
+    { type: 'step/start', data: { turn: 1, step: 1 }, seq: 2, surfaceOp: 'append' },
+    { type: 'user/message', data: { role: 'user', id: 'probe', source: { kind: 'im', form: 'relay' }, content: [{ type: 'text', text: '合成归类' }] }, seq: 3, surfaceOp: 'append' },
+    { type: 'assistant/message', data: { turn: 1, step: 1, stream: [], message: { role: 'assistant', content: [block] } }, seq: 4, surfaceOp: 'append' },
+    { type: 'tool/call', data: { turn: 1, step: 1, callId, name: 'im_media_stage_batch', arguments: '{}' }, seq: 5, surfaceOp: 'append' },
+  ]
+  return {
+    agent: { session: { id: sessionId, seq: events.length, readEvents: async () => events } },
+    signal: new AbortController().signal,
+    callId,
+    concludeTurn: () => { concludes.push('end') },
+  }
+}
+
+/**
+ * 与 {@link orchestratedExecOf} 同形但批次形状可编程的执行上下文。
+ * @param concludes - `concludeTurn` 的调用记录。
+ * @param calls - 本批次声明的工具调用 id；第一个是本次执行的调用。
+ * @param options - `text` 注入整轮正文；`bounded` 为 false 时事件窗口没有本轮边界。
+ * @returns 可编程形状的执行上下文。
+ */
+function shapedExecOf(
+  concludes: string[],
+  calls: readonly string[],
+  options: { readonly text?: string; readonly bounded?: boolean } = {},
+): {
+  agent: { session: { id: string; seq: number; readEvents: () => Promise<readonly unknown[]> } }
+  signal: AbortSignal
+  callId: ToolCallId
+  concludeTurn: () => void
+} {
+  const callId = brandString<ToolCallId>(calls[0] ?? 'shaped-call')
+  const blocks: Record<string, unknown>[] = calls.map(id => ({ type: 'tool-call', id, name: 'im_media_stage_batch', arguments: '{}' }))
+  if (options.text !== undefined) blocks.unshift({ type: 'text', text: options.text })
+  const events: unknown[] = options.bounded === false
+    ? [
+        { type: 'step/start', data: { turn: 1, step: 1 }, seq: 1, surfaceOp: 'append' },
+        { type: 'assistant/message', data: { turn: 1, step: 1, stream: [], message: { role: 'assistant', content: blocks } }, seq: 2, surfaceOp: 'append' },
+      ]
+    : [
+        { type: 'turn/start', data: { turn: 1 }, seq: 1, surfaceOp: 'append' },
+        { type: 'step/start', data: { turn: 1, step: 1 }, seq: 2, surfaceOp: 'append' },
+        { type: 'assistant/message', data: { turn: 1, step: 1, stream: [], message: { role: 'assistant', content: blocks } }, seq: 3, surfaceOp: 'append' },
+      ]
+  return {
+    agent: { session: { id: SESSION, seq: events.length, readEvents: async () => events } },
+    signal: new AbortController().signal,
+    callId,
+    concludeTurn: () => { concludes.push('end') },
   }
 }
 
@@ -527,17 +676,26 @@ test('deferred removal deletes an old occupant that migration no longer referenc
   }
 })
 
-test('a judge round reports only ids omitted from both items and unassigned', async () => {
+test('a partially judged round stays open until the omitted ids are processed', async () => {
   const harness = await BatchHarness.create()
+  const fixture = await orchestrate(harness)
   try {
     await harness.openRound(['1.1', '2.1', '3.1'])
-    const result = assertBatchSuccess(await runMediaStageBatch(harness.host, validConfig(), {
+    const result = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
       items: [{ id: '1.1', angle: 'scene' }],
       unassigned: [{ id: '2.1', looksLike: 'engine bay' }],
-    }, execOf()))
+      reply: 'continue',
+    }, orchestratedExecOf(fixture.concludes)))
     assert.deepEqual(result.unprocessed, ['3.1'])
-    assert.equal(harness.ledger.peekRound(SESSION), undefined)
+    assert.equal(harness.ledger.peekRound(SESSION)?.roundId !== undefined, true, 'unprocessed 非空时轮次保留，不能提前结轮')
+    const rest = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [{ id: '3.1', angle: 'front' }],
+      reply: 'continue',
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.deepEqual(rest.unprocessed, [], '已提交过的 id 不再计入遗漏')
+    assert.equal(harness.ledger.peekRound(SESSION), undefined, '本轮全部结算后仅消费一次')
   } finally {
+    await fixture.ops.dispose()
     await harness.dispose()
   }
 })
@@ -654,7 +812,7 @@ test('two sessions sharing one tools host keep angle mappings isolated', async (
       return args.filename.replace(/^image-/, '').replace(/\.[a-z]+$/u, '')
     }), secondStagedIds)
 
-    assert.deepEqual(await runMediaReset(harness.host, {}, execOf(true, SESSION_B)), { ok: true, cleared: 3 })
+    assert.deepEqual(await runMediaReset(harness.host, validConfig(), {}, execOf(true, SESSION_B)), { ok: true, cleared: 3 })
     const afterReset = assertBatchSuccess(await runMediaStageBatch(harness.host, validConfig(), {}, execOf(true, SESSION)))
     assert.deepEqual(afterReset.staged, first.staged)
     assert.deepEqual(afterReset.missing, [])
@@ -784,14 +942,14 @@ test('reset removes mapped files, clears the map and collect state, and is repea
         },
       },
     }
-    assert.deepEqual(await runMediaReset(host, {}, execOf()), { ok: true, cleared: 2 })
+    assert.deepEqual(await runMediaReset(host, validConfig(), {}, execOf()), { ok: true, cleared: 2 })
     assert.equal(host.angles.of(SESSION).size, 0)
     assert.deepEqual(clearedSessions, [SESSION])
     assert.equal(harness.ledger.peekRound(SESSION), undefined)
     assert.equal(harness.ledger.isRecent(SESSION, '3.1'), false)
     await assertStagedMissing(harness.root, sceneId)
     await assertStagedMissing(harness.root, frontId)
-    assert.deepEqual(await runMediaReset(host, {}, execOf()), { ok: true, cleared: 0 })
+    assert.deepEqual(await runMediaReset(host, validConfig(), {}, execOf()), { ok: true, cleared: 0 })
   } finally {
     await harness.dispose()
   }
@@ -965,7 +1123,7 @@ test('reset logs one removal failure and still clears the remaining slot and map
     const sessionDir = join(harness.root, sessionDigest(SESSION))
     await rm(join(sessionDir, `${blockedId}.bin`), { force: true })
     await mkdir(join(sessionDir, `${blockedId}.bin`))
-    assert.deepEqual(await runMediaReset(harness.host, {}, execOf()), { ok: true, cleared: 2 })
+    assert.deepEqual(await runMediaReset(harness.host, validConfig(), {}, execOf()), { ok: true, cleared: 2 })
     assert.equal(harness.host.angles.of(SESSION).size, 0)
     assert.equal(harness.warnings.length, 1)
     assert.match(harness.warnings[0] ?? '', /staged removal failed/u)
@@ -1097,5 +1255,929 @@ test('removeStaged uses the 10, 20 and 40 millisecond retry schedule before fail
   } finally {
     await chmod(join(harness.root, sessionDigest(SESSION)), 0o700).catch(() => undefined)
     await harness.dispose()
+  }
+})
+
+/** 编排路径共用的五角度清单（展示号 1–5）。 */
+const ORCHESTRATED_ITEMS = [
+  { id: '1.1', angle: 'cabin' },
+  { id: '2.1', angle: 'side' },
+  { id: '3.1', angle: 'front' },
+  { id: '4.1', angle: 'rear' },
+  { id: '5.1', angle: 'scene' },
+] as const
+
+test('an id outside the judged round rejects the whole batch without writes', async () => {
+  for (const orchestrated of [false, true] as const) {
+    const harness = await BatchHarness.create()
+    const fixture = orchestrated ? await orchestrate(harness) : undefined
+    try {
+      await harness.openRound(['1.1', '2.1'])
+      const before = harness.ledger.peekRound(SESSION)
+      const host = fixture?.host ?? harness.host
+      const result = await runMediaStageBatch(host, validConfig(), {
+        items: [{ id: '93.1', angle: 'front' }],
+      }, orchestrated ? orchestratedExecOf([]) : execOf())
+      assert.equal(result.ok, false, '判图轮次中的未登记 id 不能当有来源媒体写入')
+      if (!result.ok) assert.equal(result.error.code, 'workflow_invalid')
+      assert.equal(host.angles.of(SESSION).size, 0, '整批零写入')
+      assert.deepEqual(await stagedFileNames(harness.root), [], '不产生暂存文件')
+      assert.deepEqual(harness.ledger.peekRound(SESSION), before, '轮次保留，等待重新归类')
+      assert.equal(harness.ledger.isRecent(SESSION, '93.1'), false)
+    } finally {
+      await fixture?.ops.dispose()
+      await harness.dispose()
+    }
+  }
+})
+
+test('registered round ids and recently seen images stay writable in later corrections', async () => {
+  const harness = await BatchHarness.create()
+  const fixture = await orchestrate(harness)
+  try {
+    await harness.openRound(['1.1', '2.1'])
+    const first = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [
+        { id: '1.1', angle: 'front' },
+        { id: '2.1', angle: 'side' },
+      ],
+      reply: 'continue',
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.ok(first.ok)
+    // 本轮已结算后，最近周期内的图仍可作为纠正来源。
+    const correction = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [{ id: '1.1', angle: 'scene' }],
+      override: [{ angle: 'scene', id: '1.1' }],
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.ok(correction.ok)
+    assert.equal(correction.staged.scene !== undefined, true)
+  } finally {
+    await fixture.ops.dispose()
+    await harness.dispose()
+  }
+})
+
+test('an empty orchestrated query returns the snapshot without granting display', async () => {
+  const harness = await BatchHarness.create()
+  const fixture = await orchestrate(harness)
+  try {
+    await harness.openRound(ORCHESTRATED_ITEMS.map(item => item.id))
+    const fill = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [...ORCHESTRATED_ITEMS],
+      reply: 'continue',
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.ok(fill.ok)
+    const draft = fixture.ops.drafts.of(SESSION)
+    assert.equal(fixture.sends.length, 0, 'continue 只回传事实，不发送')
+    assert.equal(draft.shownRevision, undefined, 'continue 不授予展示资格')
+    assert.equal(fixture.concludes.length, 0)
+    const query = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [],
+      reply: 'direct',
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.ok(query.ok)
+    assert.equal(fixture.sends.length, 0, '空查询不发送')
+    assert.equal(draft.shownRevision, undefined, '空查询不授予展示资格')
+    assert.equal(fixture.concludes.length, 0, '空查询不结束回合')
+    assert.ok(query.snapshot !== undefined, '空查询返回整份快照')
+    assert.equal(query.snapshot?.revision, draft.revision)
+    assert.equal(query.snapshot?.versionId, 'car-ad')
+    assert.equal(query.snapshot?.pendingConfirmation, false)
+    assert.deepEqual(Object.values(query.snapshot?.staged ?? {}).sort(), [1, 2, 3, 4, 5])
+    assert.equal(query.snapshot?.ready, true, '齐槽且无未决项时标记可展示')
+  } finally {
+    await fixture.ops.dispose()
+    await harness.dispose()
+  }
+})
+
+test('continue and omitted reply hand the checklist back to the model without sending', async () => {
+  for (const reply of ['continue', undefined] as const) {
+    const harness = await BatchHarness.create()
+    const fixture = await orchestrate(harness)
+    try {
+      await harness.openRound(ORCHESTRATED_ITEMS.map(item => item.id))
+      const result = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+        items: [...ORCHESTRATED_ITEMS],
+        ...(reply === undefined ? {} : { reply }),
+      }, orchestratedExecOf(fixture.concludes)))
+      assert.ok(result.ok)
+      assert.equal(fixture.sends.length, 0, `${reply ?? '省略 reply'} 不发送缺口或汇总`)
+      assert.equal(fixture.concludes.length, 0)
+      const draft = fixture.ops.drafts.of(SESSION)
+      assert.equal(draft.shownRevision, undefined, `${reply ?? '省略 reply'} 不授予展示资格`)
+    } finally {
+      await fixture.ops.dispose()
+      await harness.dispose()
+    }
+  }
+})
+
+test('a direct full submission publishes the checklist as two parts and marks it shown', async () => {
+  const harness = await BatchHarness.create()
+  const fixture = await orchestrate(harness)
+  try {
+    await harness.openRound(ORCHESTRATED_ITEMS.map(item => item.id))
+    const result = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [...ORCHESTRATED_ITEMS],
+      reply: 'direct',
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.ok(result.ok)
+    assert.equal(fixture.sends.length, 2, '正文与确认行两件独立发送')
+    const draft = fixture.ops.drafts.of(SESSION)
+    assert.equal(draft.shownRevision, draft.revision, '两件都确认后记展示资格')
+    // 展示授权在授予展示资格的同一时刻锁定：原身份与原稿原版本，进程内不落持久化。
+    const authority = fixture.ops.arrivals.displayedAuthorityOf(SESSION)
+    assert.ok(authority !== undefined, '完整展示后记录展示授权锁定')
+    assert.equal(authority.draftId, draft.draftId, '锁定绑定展示时的草稿身份')
+    assert.equal(authority.revision, draft.revision, '锁定绑定展示时的版本')
+    assert.equal(authority.generation, 1, '锁定固化展示时的托管会话代次')
+    assert.equal(authority.chat, CHAT, '锁定固化展示时的唯一可写主聊天')
+    assert.equal(authority.botId, 'bot', '锁定固化展示时的机器人 id')
+    assert.deepEqual(authority.ownership, {
+      ownerDigest: payloadDigestOf('test'),
+      cwdDigest: payloadDigestOf('/workspace'),
+      keyDigest: payloadDigestOf('conversation:weixin:bot|media-chat'),
+      agentPreset: 'yootun-weixin-video',
+    }, '锁定固化展示时的归属材料摘要')
+    assert.equal(fixture.concludes.length, 1, '独占 direct 在送达后结束回合')
+  } finally {
+    await fixture.ops.dispose()
+    await harness.dispose()
+  }
+})
+
+test('a content change mid-flight stops the confirm line and grants no display', async () => {
+  const harness = await BatchHarness.create()
+  const fixture = await orchestrate(harness)
+  try {
+    // 第一件发出后、确认行发送前内容变更：正文后的同版本复核不再继续确认行，
+    // 半份汇总不构成展示，迟到的旧回执也不能把新版本标成已展示。
+    fixture.setSendHook(async () => {
+      if (fixture.sends.length === 1) fixture.ops.drafts.bump(SESSION)
+    })
+    await harness.openRound(ORCHESTRATED_ITEMS.map(item => item.id))
+    const result = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [...ORCHESTRATED_ITEMS],
+      reply: 'direct',
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.ok(result.ok)
+    assert.equal(fixture.sends.length, 1, `同版本复核不通过后确认行不得继续发送:${fixture.sends.length}`)
+    const draft = fixture.ops.drafts.of(SESSION)
+    assert.equal(draft.revision > 1, true, '变更已递增版本')
+    assert.equal(draft.shownRevision, undefined, '旧版回执不能把新版本标成已展示')
+    assert.equal(fixture.concludes.length, 0, '不完整的汇总不结束回合')
+  } finally {
+    await fixture.ops.dispose()
+    await harness.dispose()
+  }
+})
+
+test('the spec snapshot carries candidates, unused images, ordinals and the template', async () => {
+  const harness = await BatchHarness.create()
+  const fixture = await orchestrate(harness)
+  try {
+    const ids = [...ORCHESTRATED_ITEMS.map(item => item.id), '6.1', '7.1']
+    await harness.openRound(ids)
+    const result = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [
+        { id: '1.1', angle: 'cabin' },
+        { id: '2.1', angle: 'side' },
+        { id: '3.1', angle: 'front' },
+        { id: '4.1', angle: 'side' },
+        { id: '5.1', angle: 'rear' },
+        { id: '6.1', angle: 'scene' },
+      ],
+      unassigned: [{ id: '7.1', looksLike: '发动机舱' }],
+      reply: 'continue',
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.ok(result.ok)
+    assert.equal(result.conflicts.some(conflict => conflict.reason === 'batch'), true)
+    const spec = await runSpecTool(validConfig(), fixture.host, orchestratedExecOf(fixture.concludes))
+    assert.ok(spec.ok)
+    const snapshot = JSON.stringify(spec.snapshot)
+    assert.ok(snapshot.includes('发动机舱'), '快照带未用图的模型画面描述')
+    assert.ok(snapshot.includes('2.1') && snapshot.includes('4.1'), '快照带候选媒体 id')
+    assert.ok(snapshot.includes('"versionId":"car-ad"'), '快照带模板状态')
+    assert.ok(snapshot.includes('"ordinals"') || snapshot.includes('ordinal'), '快照带展示号')
+    if (!spec.ok) return
+    assert.deepEqual(spec.snapshot?.candidates, [{ angle: 'side', ids: [{ id: '2.1', ordinal: 2 }, { id: '4.1', ordinal: 4 }] }])
+    assert.deepEqual(spec.snapshot?.unassigned, [{ id: '7.1', ordinal: 7, looksLike: '发动机舱' }])
+    assert.equal(spec.snapshot?.ready, false, '候选未决时不可确认')
+  } finally {
+    await fixture.ops.dispose()
+    await harness.dispose()
+  }
+})
+
+test('a replacement image drops its related notice and clears the angle failure', async () => {
+  const harness = await BatchHarness.create()
+  const fixture = await orchestrate(harness)
+  try {
+    harness.programMedia('5.1', { skipped: 'expired' })
+    await harness.openRound(['5.1'])
+    const first = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [{ id: '5.1', angle: 'rear' }],
+      notices: [{ ids: ['5.1'], text: '第 5 张车型不一致，请核对' }],
+      reply: 'continue',
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.deepEqual(first.failed, [{ id: '5.1', angle: 'rear', code: 'media_expired' }])
+    const draft = fixture.ops.drafts.of(SESSION)
+    assert.equal(draft.failed.has(1), true, '失败图按入站展示号保留说明')
+    assert.deepEqual(draft.notices, ['第 5 张车型不一致，请核对'])
+    // 用户按原车尾补发新图：旧失败说明与关联提醒随替换失效。
+    await harness.openRound(['8.1'])
+    const second = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [{ id: '8.1', angle: 'rear' }],
+      reply: 'continue',
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.ok(second.ok)
+    assert.equal(draft.failed.has(1), false, '角度被新图占据后旧失败说明失效')
+    assert.deepEqual(draft.notices, [], '换掉相关图后关联提醒移除')
+    // 其余提醒保留：新图带新提醒时旧文案不复活、不误删他人。
+    await harness.openRound(['9.1'])
+    const third = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [{ id: '9.1', angle: 'front' }],
+      notices: [{ ids: ['9.1'], text: '第 9 张徽标不同，请核对' }],
+      reply: 'continue',
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.ok(third.ok)
+    assert.deepEqual(draft.notices, ['第 9 张徽标不同，请核对'])
+  } finally {
+    await fixture.ops.dispose()
+    await harness.dispose()
+  }
+})
+
+test('replacing an occupant invalidates the deleted staging entry while this round stays usable', async () => {
+  const harness = await BatchHarness.create()
+  const fixture = await orchestrate(harness)
+  try {
+    await harness.openRound(['1.1', '2.1'])
+    const first = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [{ id: '1.1', angle: 'front' }],
+      reply: 'continue',
+    }, orchestratedExecOf(fixture.concludes)))
+    const firstId = first.staged.front
+    assert.ok(firstId !== undefined)
+    await harness.openRound(['2.1'])
+    const second = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [{ id: '2.1', angle: 'front' }],
+      reply: 'continue',
+    }, orchestratedExecOf(fixture.concludes)))
+    const secondId = second.staged.front
+    assert.ok(secondId !== undefined && secondId !== firstId)
+    await assertStagedMissing(harness.root, firstId)
+    assert.equal(harness.host.staging.index?.ownedIds.has(firstId), false, '被删除的暂存项已同步失效索引所有权')
+    // 本轮授权保留：被腾出的图仍可纠正回来。
+    const restore = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [{ id: '1.1', angle: 'front' }],
+      override: [{ angle: 'front', id: '1.1' }],
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.ok(restore.ok)
+    const restoredId = restore.staged.front
+    assert.ok(restoredId !== undefined && restoredId !== firstId && restoredId !== secondId, '重新暂存产生新文件')
+    await readStaged(harness.root, restoredId, 1_000_000)
+  } finally {
+    await fixture.ops.dispose()
+    await harness.dispose()
+  }
+})
+
+test('a hot-swapped template invalidates the shown summary of the same version', async () => {
+  const harness = await BatchHarness.create()
+  const fixture = await orchestrate(harness)
+  try {
+    await harness.openRound(ORCHESTRATED_ITEMS.map(item => item.id))
+    const fill = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [...ORCHESTRATED_ITEMS],
+      reply: 'direct',
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.ok(fill.ok)
+    const draft = fixture.ops.drafts.of(SESSION)
+    assert.equal(draft.shownRevision, draft.revision)
+    // 同版本热更参数：未确认的旧汇总失效，新展示与冻结规格一致。
+    const hot = {
+      ...validConfig(),
+      versions: validConfig().versions.map(version => version.id === 'car-ad'
+        ? { ...version, defaults: { ...version.defaults, duration: 20 } }
+        : version),
+    }
+    fixture.ops.provideFaces({
+      sessionRecordOf: id => harness.sessionRecords.get(id),
+      workflowOf: versionId => resolveWorkflowOf(hot, versionId),
+    })
+    await harness.openRound(['1.1'])
+    const touched = assertBatchSuccess(await runMediaStageBatch(fixture.host, hot, {
+      items: [{ id: '1.1', angle: 'cabin' }],
+      override: [{ angle: 'cabin', id: '1.1' }],
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.ok(touched.ok)
+    assert.equal(draft.shownRevision, undefined, '热更后旧汇总不再视为已展示')
+    const workflow = resolveWorkflowOf(hot, 'car-ad')
+    const frozen = frozenSpecAlias(draft, workflow)
+    assert.equal(frozen.defaults.duration, 20, '随后的确认冻结与当前配置一致')
+  } finally {
+    await fixture.ops.dispose()
+    await harness.dispose()
+  }
+})
+
+test('occupied slots keep their image until an explicit override replaces it', async () => {
+  const harness = await BatchHarness.create()
+  const fixture = await orchestrate(harness)
+  try {
+    await harness.openRound(['1.1', '2.1'])
+    const first = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [
+        { id: '1.1', angle: 'front' },
+        { id: '2.1', angle: 'side' },
+      ],
+      reply: 'continue',
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.ok(first.ok)
+    // 用户明确把 2.1 挪到前视图：side 腾空，1.1 被替换出 front。
+    const moved = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [{ id: '2.1', angle: 'front' }],
+      override: [{ angle: 'front', id: '2.1' }],
+      reply: 'continue',
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.ok(moved.ok)
+    // 新的收集周期：旧图 1.1 失去本轮新图资格，3.1 占据侧视图。
+    await harness.openRound(['3.1'])
+    const next = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [{ id: '3.1', angle: 'side' }],
+      reply: 'continue',
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.ok(next.ok)
+    // 未获授权的旧图重复 items：occupied 冲突，不覆盖既有槽位。
+    const repeated = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [{ id: '1.1', angle: 'side' }],
+      reply: 'continue',
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.deepEqual(repeated.conflicts, [{ angle: 'side', reason: 'occupied', ids: ['1.1'], current: '3.1' }])
+    assert.equal(repeated.staged.side, next.staged.side)
+    // 明确纠正带 override：替换生效。
+    const chosen = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [{ id: '1.1', angle: 'side' }],
+      override: [{ angle: 'side', id: '1.1' }],
+      reply: 'continue',
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.ok(chosen.ok)
+    assert.notEqual(chosen.staged.side, next.staged.side)
+    // 与 items 不匹配的 override 整批拒绝。
+    const mismatched = await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [{ id: '3.1', angle: 'front' }],
+      override: [{ angle: 'front', id: '1.1' }],
+    }, orchestratedExecOf(fixture.concludes))
+    assert.equal(mismatched.ok, false)
+  } finally {
+    await fixture.ops.dispose()
+    await harness.dispose()
+  }
+})
+
+test('旧上传路径在暂存读取加上传全程占用引用，失败与成功都对称释放', async () => {
+  const harness = await BatchHarness.create()
+  try {
+    const staged = await runMediaStageBatch(harness.host, validConfig(), { items: [{ id: '1.1', angle: 'cabin' }] }, execOf())
+    assert.ok(staged.ok)
+    const stagedId = staged.staged.cabin
+    assert.ok(typeof stagedId === 'string')
+    const index = harness.host.staging.index
+    assert.ok(index !== undefined)
+    const trace: string[] = []
+    const originalOccupy = index.occupy.bind(index)
+    const originalVacate = index.vacate.bind(index)
+    index.occupy = (id: string) => {
+      trace.push(`occupy:${id}`)
+      originalOccupy(id)
+    }
+    index.vacate = (id: string) => {
+      trace.push(`vacate:${id}`)
+      originalVacate(id)
+    }
+    const uploadHost: MediaToolHost = { ...harness.host, upload: { fetch: async () => new Response(null, { status: 201 }) } }
+    const upload = await runMediaUpload(uploadHost, { stagedIds: [stagedId] }, execOf())
+    assert.ok(upload.ok)
+    assert.deepEqual(trace, [`occupy:${stagedId}`, `vacate:${stagedId}`], '上传前后占用与释放必须对称成对')
+    assert.equal(index.occupied(stagedId), false, '成功上传后引用重新可被回收')
+    // 失败路径：不存在的暂存 id 在占用前就按稳定错误拒绝（工具不抛出）。
+    trace.length = 0
+    // 失败路径：占用先于暂存读取登记，读取失败也必须走 finally 对称释放。
+    trace.length = 0
+    const missing = await runMediaUpload(harness.host, { stagedIds: ['missing-staged-id'] }, execOf())
+    assert.equal(missing.ok, false)
+    if (!missing.ok) assert.equal(missing.error.code, 'staged_not_found')
+    assert.deepEqual(trace, ['occupy:missing-staged-id', 'vacate:missing-staged-id'], '读取失败后占用对称释放')
+    assert.equal(index.occupied('missing-staged-id'), false)
+    // 授权读取失败路径：同样对称释放，不留下占用痕迹。
+    trace.length = 0
+    const failed = await runMediaUpload(harness.host, { stagedIds: [`${stagedId}-vanished`] }, execOf())
+    assert.equal(failed.ok, false)
+    if (!failed.ok) assert.equal(failed.error.code, 'staged_not_found')
+    assert.deepEqual(trace, [`occupy:${stagedId}-vanished`, `vacate:${stagedId}-vanished`], '读取或上传失败后占用必须对称释放')
+    assert.equal(index.occupied(`${stagedId}-vanished`), false, '失败上传后引用重新可被回收')
+  } finally {
+    await harness.dispose()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// Direct summary identity checks: the checklist is bound to the session identity
+// captured at orchestration entry. A mid-flight rebinding or generation change
+// stops the remaining parts, and a change after the final receipt neither grants
+// display nor concludes the turn.
+
+import type { ImSendResult } from '@deepseek-ai/dsh-im'
+
+test('a direct summary stops delivering the confirm line after the home binding moves mid-flight', async () => {
+  const harness = await BatchHarness.create()
+  const fixture = await orchestrate(harness)
+  try {
+    await harness.openRound(ORCHESTRATED_ITEMS.map(item => item.id))
+    fixture.setSendHook(async () => {
+      if (fixture.sends.length === 1) {
+        harness.sessionRecords.set(SESSION, { ...sessionRecord(), bindings: [{ chat: brandString<ImChatKey>('weixin:bot|moved'), writable: true, home: true }] })
+      }
+    })
+    const result = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [...ORCHESTRATED_ITEMS],
+      reply: 'direct',
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.ok(result.ok)
+    assert.equal(fixture.sends.length, 1, `换绑后确认行不得再向任何聊天发送:${fixture.sends.length}`)
+    const draft = fixture.ops.drafts.of(SESSION)
+    assert.equal(draft.shownRevision, undefined, '不完整的汇总不记展示资格')
+    assert.equal(fixture.ops.arrivals.displayedAuthorityOf(SESSION), undefined, '换绑后的不完整汇总不记录展示授权')
+    assert.equal(fixture.concludes.length, 0, '未确认完整交付不结束回合')
+  } finally {
+    await fixture.ops.dispose()
+    await harness.dispose()
+  }
+})
+
+test('a direct summary stops delivering the confirm line after the session generation advances mid-flight', async () => {
+  const harness = await BatchHarness.create()
+  const fixture = await orchestrate(harness)
+  try {
+    await harness.openRound(ORCHESTRATED_ITEMS.map(item => item.id))
+    fixture.setSendHook(async () => {
+      if (fixture.sends.length === 1) harness.sessionRecords.set(SESSION, { ...sessionRecord(), generation: 2 })
+    })
+    const result = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [...ORCHESTRATED_ITEMS],
+      reply: 'direct',
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.ok(result.ok)
+    assert.equal(fixture.sends.length, 1, `换代后确认行不得再发送:${fixture.sends.length}`)
+    const draft = fixture.ops.drafts.of(SESSION)
+    assert.equal(draft.shownRevision, undefined, '换代后旧结果不得记为新身份的展示资格')
+    assert.equal(fixture.ops.arrivals.displayedAuthorityOf(SESSION), undefined, '换代后的不完整汇总不记录展示授权')
+    assert.equal(fixture.concludes.length, 0)
+  } finally {
+    await fixture.ops.dispose()
+    await harness.dispose()
+  }
+})
+
+test('a generation change after the final receipt keeps both parts sent but grants no display', async () => {
+  const harness = await BatchHarness.create()
+  const fixture = await orchestrate(harness)
+  try {
+    await harness.openRound(ORCHESTRATED_ITEMS.map(item => item.id))
+    fixture.setSendHook(async () => {
+      if (fixture.sends.length === 2) harness.sessionRecords.set(SESSION, { ...sessionRecord(), generation: 2 })
+    })
+    const result = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [...ORCHESTRATED_ITEMS],
+      reply: 'direct',
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.ok(result.ok)
+    assert.equal(fixture.sends.length, 2, '两件都在换代前发出,发送事实保持')
+    const draft = fixture.ops.drafts.of(SESSION)
+    assert.equal(draft.shownRevision, undefined, '最终回执后换代不得把旧结果当新身份的展示授权')
+    assert.equal(fixture.ops.arrivals.displayedAuthorityOf(SESSION), undefined, '收场身份漂移后不得记录展示授权')
+    assert.equal(fixture.concludes.length, 0, '身份漂移后不得用旧结果结束回合')
+  } finally {
+    await fixture.ops.dispose()
+    await harness.dispose()
+  }
+})
+
+test('a fresh draft identity of the same version resends the summary with distinct operation ids', async () => {
+  // 每轮独立草稿账本:同一会话同一版本、不同草稿身份。旧回执键若不含草稿身份,
+  // 平台侧按 operationId 去重会吞掉第二份汇总,这里断言两轮键互不相交。
+  const sendRound = async (): Promise<{ readonly operationIds: readonly string[]; dispose(): Promise<void> }> => {
+    const harness = await BatchHarness.create()
+    const operationIds: string[] = []
+    const im = {
+      ...harness.host.im,
+      send: async (_chat: ImChatKey, _content: unknown, options?: { readonly operationId?: string }): Promise<ImSendResult> => {
+        operationIds.push(options?.operationId ?? '')
+        return { status: 'confirmed' }
+      },
+    }
+    const ops = new OrchestrationOps({ im }, { recordTtlMs: 60_000, maxRecordsPerSession: 16, agentPreset: 'yootun-weixin-video' })
+    await ops.load()
+    ops.provideFaces({
+      sessionRecordOf: id => harness.sessionRecords.get(id),
+      workflowOf: versionId => resolveWorkflowOf(validConfig(), versionId),
+    })
+    const host: MediaToolHost = { ...harness.host, im, ops }
+    const release = async (): Promise<void> => {
+      await ops.dispose()
+      await harness.dispose()
+    }
+    try {
+      await harness.openRound(ORCHESTRATED_ITEMS.map(item => item.id))
+      const result = assertBatchSuccess(await runMediaStageBatch(host, validConfig(), {
+        items: [...ORCHESTRATED_ITEMS],
+        reply: 'direct',
+      }, orchestratedExecOf([])))
+      assert.ok(result.ok)
+      const draft = ops.drafts.of(SESSION)
+      assert.equal(draft.shownRevision, draft.revision, '每轮完整汇总都记本轮展示资格')
+      assert.equal(operationIds.length, 2, '每轮实际发送正文与确认行两件')
+      return { operationIds, dispose: release }
+    } catch (error: unknown) {
+      await release()
+      throw error
+    }
+  }
+  const first = await sendRound()
+  const second = await sendRound()
+  try {
+    for (const id of second.operationIds) {
+      assert.equal(first.operationIds.includes(id), false, `新草稿身份不得复用旧 IM 回执键:${id}`)
+    }
+  } finally {
+    await first.dispose()
+    await second.dispose()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// current 的统一展示资格：未判完轮次、未决候选、已说明的未用图与模板或冻结配置
+// 热更分别决定宿主发一件缺口还是两件核对单、是否授展示与是否收尾。
+
+test('pending judgement keeps the checklist ungranted and sends one accurate gap', async () => {
+  const harness = await BatchHarness.create()
+  const fixture = await orchestrate(harness)
+  try {
+    await harness.openRound([...ORCHESTRATED_ITEMS.map(item => item.id), '7.1'])
+    const batch = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [...ORCHESTRATED_ITEMS],
+      reply: 'continue',
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.ok(batch.ok)
+    assert.deepEqual(batch.unprocessed, ['7.1'], '有一张图未归类时轮次不结清')
+    const reply = await runReplyTool(fixture.host, validConfig(), { action: 'current', reply: 'direct' }, orchestratedExecOf(fixture.concludes))
+    assert.ok(reply.ok)
+    assert.equal(fixture.sends.length, 1, '判图未结清时只发一件缺口')
+    const sent = fixture.sends.at(-1) ?? ''
+    assert.ok(sent.includes('目前的整理进度'), '缺口件列出当前整理进度')
+    assert.ok(sent.includes('1 张图片在识别中'), '缺口件如实说明仍待归类的图片')
+    assert.equal(sent.includes('回复【确认】'), false, '缺口件不带确认行')
+    const draft = fixture.ops.drafts.of(SESSION)
+    assert.equal(draft.shownRevision, undefined, '判图未结清不授展示资格')
+    assert.equal(fixture.concludes.length, 1, 'direct 独占的缺口件在送达后收尾')
+  } finally {
+    await fixture.ops.dispose()
+    await harness.dispose()
+  }
+})
+
+test('an explained unused image does not block the checklist and ships with the summary', async () => {
+  const harness = await BatchHarness.create()
+  const fixture = await orchestrate(harness)
+  try {
+    await harness.openRound([...ORCHESTRATED_ITEMS.map(item => item.id), '7.1'])
+    const batch = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [...ORCHESTRATED_ITEMS],
+      unassigned: [{ id: '7.1', looksLike: '发动机舱' }],
+      reply: 'continue',
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.ok(batch.ok)
+    assert.equal(fixture.sends.length, 0)
+    const reply = await runReplyTool(fixture.host, validConfig(), { action: 'current', reply: 'direct' }, orchestratedExecOf(fixture.concludes))
+    assert.ok(reply.ok)
+    assert.equal(fixture.sends.length, 2, '已说明的未用图不阻断，宿主发完整核对单两件')
+    const body = fixture.sends.at(0) ?? ''
+    assert.ok(body.includes('5 个角度都收齐了'), '正文按齐图汇总渲染')
+    assert.ok(body.includes('发动机舱'), '未用图的画面说明随核对单展示')
+    assert.equal((fixture.sends.at(-1) ?? '').includes('回复【确认】'), true, '确认行单独成件')
+    const draft = fixture.ops.drafts.of(SESSION)
+    assert.equal(draft.shownRevision, draft.revision, '两件同版确证后授展示资格')
+    assert.equal(fixture.concludes.length, 1, 'direct 独占的核对单在送达后收尾')
+  } finally {
+    await fixture.ops.dispose()
+    await harness.dispose()
+  }
+})
+
+test('unresolved candidates keep the summary ungranted and list their ordinals', async () => {
+  const harness = await BatchHarness.create()
+  const fixture = await orchestrate(harness)
+  try {
+    await harness.openRound([...ORCHESTRATED_ITEMS.map(item => item.id), '6.1'])
+    const batch = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [...ORCHESTRATED_ITEMS, { id: '6.1', angle: 'side' }],
+      reply: 'continue',
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.ok(batch.ok)
+    assert.equal(batch.conflicts.some(conflict => conflict.reason === 'batch'), true, '同角度两张候选等待选择')
+    const reply = await runReplyTool(fixture.host, validConfig(), { action: 'current', reply: 'direct' }, orchestratedExecOf(fixture.concludes))
+    assert.ok(reply.ok)
+    assert.equal(fixture.sends.length, 1, '候选未决时只发一件缺口')
+    const sent = fixture.sends.at(-1) ?? ''
+    assert.ok(sent.includes('候选'), '缺口件列出到手候选')
+    assert.ok(sent.includes('第 2、6 张'), '候选行带全部候选的展示号')
+    assert.equal(sent.includes('回复【确认】'), false, '缺口件不带确认行')
+    const draft = fixture.ops.drafts.of(SESSION)
+    assert.equal(draft.shownRevision, undefined, '候选未决不授展示资格')
+    assert.equal(fixture.concludes.length, 1)
+  } finally {
+    await fixture.ops.dispose()
+    await harness.dispose()
+  }
+})
+
+test('a mixed batch keeps current unsent even for continue', async () => {
+  const harness = await BatchHarness.create()
+  const fixture = await orchestrate(harness)
+  try {
+    await harness.openRound(ORCHESTRATED_ITEMS.map(item => item.id))
+    const batch = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [...ORCHESTRATED_ITEMS],
+      reply: 'continue',
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.ok(batch.ok)
+    // 同批声明两次工具调用：current 的 direct 与 continue 都不发送。
+    const callIds = ['mixed-a', 'mixed-b']
+    const blocks = callIds.map(id => ({ type: 'tool-call', name: 'im_video_reply', id, arguments: '{}' }))
+    const events = [
+      { type: 'turn/start', data: { turn: 1 }, seq: 1, surfaceOp: 'append' },
+      { type: 'step/start', data: { turn: 1, step: 1 }, seq: 2, surfaceOp: 'append' },
+      { type: 'assistant/message', data: { turn: 1, step: 1, stream: [], message: { role: 'assistant', content: blocks } }, seq: 3, surfaceOp: 'append' },
+      { type: 'tool/call', data: { turn: 1, step: 1, callId: 'mixed-a', name: 'im_video_reply', arguments: '{}' }, seq: 4, surfaceOp: 'append' },
+    ]
+    // 与 orchestratedExecOf 同形的双声明执行上下文：批内混排时 current 的
+    // direct 与 continue 都按降级处理。
+    const mixedExec: {
+      agent: { session: { id: string; seq: number; readEvents: () => Promise<readonly unknown[]> } }
+      signal: AbortSignal
+      callId: ToolCallId
+      concludeTurn: () => void
+    } = {
+      agent: { session: { id: SESSION, seq: events.length, readEvents: async () => events } },
+      signal: new AbortController().signal,
+      callId: brandString<ToolCallId>('mixed-a'),
+      concludeTurn: () => { fixture.concludes.push('end') },
+    }
+    for (const reply of ['direct', 'continue'] as const) {
+      const replyResult = await runReplyTool(fixture.host, validConfig(), { action: 'current', reply }, mixedExec)
+      assert.ok(replyResult.ok)
+      assert.equal(fixture.sends.length, 0, `混批时 ${reply} 不发送`)
+      assert.equal(fixture.concludes.length, 0, `混批时 ${reply} 不收尾`)
+      assert.equal(fixture.ops.drafts.of(SESSION).shownRevision, undefined, `混批时 ${reply} 不授展示资格`)
+    }
+  } finally {
+    await fixture.ops.dispose()
+    await harness.dispose()
+  }
+})
+
+test('a hot-swapped frozen model invalidates the shown summary before confirming again', async () => {
+  const harness = await BatchHarness.create()
+  const fixture = await orchestrate(harness)
+  try {
+    await harness.openRound(ORCHESTRATED_ITEMS.map(item => item.id))
+    const batch = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [...ORCHESTRATED_ITEMS],
+      reply: 'direct',
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.ok(batch.ok)
+    const draft = fixture.ops.drafts.of(SESSION)
+    assert.equal(draft.shownRevision, draft.revision, '齐图 direct 先按原配置展示')
+    // 冻结模型热更：同一模板的旧汇总失效，current 只发一件重新核对说明。
+    const hotConfig = { ...validConfig(), generation: { channel: 'ark', model: 'doubao-seedance-hot' } }
+    const revisionBefore = draft.revision
+    const reply = await runReplyTool(fixture.host, hotConfig, { action: 'current', reply: 'direct' }, orchestratedExecOf(fixture.concludes))
+    assert.ok(reply.ok)
+    assert.equal(fixture.sends.length, 3, '热更后只补发一件失效说明')
+    assert.equal((fixture.sends.at(-1) ?? '').includes('回复【确认】'), false, '失效说明不带确认行')
+    assert.equal(draft.revision, revisionBefore + 1, '热更递增版本')
+    assert.equal(draft.shownRevision, undefined, '热更撤销旧版展示资格，重新核对后才接受确认')
+  } finally {
+    await fixture.ops.dispose()
+    await harness.dispose()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// 批量 direct 后置的批次形状与中途复核：整轮已有正文、混批或丢证时批量后置不得
+// 发送也不授展示；正文已发而收图窗口不静时确认行不再继续，末件回执后窗口不静
+// 不授予展示资格。
+
+test('a mixed batch keeps the direct checklist unsent and ungranted', async () => {
+  const harness = await BatchHarness.create()
+  const fixture = await orchestrate(harness)
+  try {
+    await harness.openRound(ORCHESTRATED_ITEMS.map(item => item.id))
+    const result = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [...ORCHESTRATED_ITEMS],
+      reply: 'direct',
+    }, shapedExecOf(fixture.concludes, ['batch-a', 'probe-b'])))
+    assert.ok(result.ok)
+    assert.equal(fixture.sends.length, 0, `混批时批量 direct 后置不得发送:${fixture.sends.length}`)
+    assert.equal(fixture.ops.drafts.of(SESSION).shownRevision, undefined, '混批时不授予展示资格')
+    assert.equal(fixture.concludes.length, 0, '混批时不结束回合')
+  } finally {
+    await fixture.ops.dispose()
+    await harness.dispose()
+  }
+})
+
+test('a turn that already carries text keeps the direct checklist unsent and ungranted', async () => {
+  const harness = await BatchHarness.create()
+  const fixture = await orchestrate(harness)
+  try {
+    await harness.openRound(ORCHESTRATED_ITEMS.map(item => item.id))
+    const result = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [...ORCHESTRATED_ITEMS],
+      reply: 'direct',
+    }, shapedExecOf(fixture.concludes, ['batch-a'], { text: '收到，我先把图整理好。' })))
+    assert.ok(result.ok)
+    assert.equal(fixture.sends.length, 0, `整轮已有正文时批量 direct 后置不得发送:${fixture.sends.length}`)
+    assert.equal(fixture.ops.drafts.of(SESSION).shownRevision, undefined, '整轮已有正文时不授予展示资格')
+    assert.equal(fixture.concludes.length, 0, '整轮已有正文时不结束回合')
+  } finally {
+    await fixture.ops.dispose()
+    await harness.dispose()
+  }
+})
+
+test('a batch without a turn boundary keeps the direct checklist unsent and ungranted', async () => {
+  const harness = await BatchHarness.create()
+  const fixture = await orchestrate(harness)
+  try {
+    await harness.openRound(ORCHESTRATED_ITEMS.map(item => item.id))
+    const result = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [...ORCHESTRATED_ITEMS],
+      reply: 'direct',
+    }, shapedExecOf(fixture.concludes, ['batch-a'], { bounded: false })))
+    assert.ok(result.ok)
+    assert.equal(fixture.sends.length, 0, `丢证时批量 direct 后置不得发送:${fixture.sends.length}`)
+    assert.equal(fixture.ops.drafts.of(SESSION).shownRevision, undefined, '丢证时不授予展示资格')
+    assert.equal(fixture.concludes.length, 0, '丢证时不结束回合')
+  } finally {
+    await fixture.ops.dispose()
+    await harness.dispose()
+  }
+})
+
+test('a late image in the collect window stops the confirm line after the body', async () => {
+  const harness = await BatchHarness.create()
+  const fixture = await orchestrate(harness)
+  try {
+    await harness.openRound(ORCHESTRATED_ITEMS.map(item => item.id))
+    fixture.setCollectWindow({ inFlightIds: [], pendingCount: 0, pendingIds: [], roundOpen: false, quiet: true })
+    fixture.setSendHook(async () => {
+      if (fixture.sends.length === 1) {
+        fixture.setCollectWindow({ inFlightIds: ['6.1'], pendingCount: 1, pendingIds: ['6.1'], roundOpen: false, quiet: false })
+      }
+    })
+    const result = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [...ORCHESTRATED_ITEMS],
+      reply: 'direct',
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.ok(result.ok)
+    assert.equal(fixture.sends.length, 1, `收图窗口不静时确认行不得继续发送:${fixture.sends.length}`)
+    assert.equal(fixture.ops.drafts.of(SESSION).shownRevision, undefined, '窗口不静时不授予展示资格')
+    assert.equal(fixture.concludes.length, 0, '不完整的汇总不结束回合')
+  } finally {
+    await fixture.ops.dispose()
+    await harness.dispose()
+  }
+})
+
+test('a late image after the final receipt keeps both parts sent but grants no display', async () => {
+  const harness = await BatchHarness.create()
+  const fixture = await orchestrate(harness)
+  try {
+    await harness.openRound(ORCHESTRATED_ITEMS.map(item => item.id))
+    fixture.setCollectWindow({ inFlightIds: [], pendingCount: 0, pendingIds: [], roundOpen: false, quiet: true })
+    fixture.setSendHook(async () => {
+      if (fixture.sends.length === 2) {
+        fixture.setCollectWindow({ inFlightIds: ['6.1'], pendingCount: 1, pendingIds: ['6.1'], roundOpen: false, quiet: false })
+      }
+    })
+    const result = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [...ORCHESTRATED_ITEMS],
+      reply: 'direct',
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.ok(result.ok)
+    assert.equal(fixture.sends.length, 2, '两件都在新图入窗前发出,发送事实保持')
+    assert.equal(fixture.ops.drafts.of(SESSION).shownRevision, undefined, '末件回执后窗口不静不得授予展示资格')
+    assert.equal(fixture.concludes.length, 0, '未授展示不结束回合')
+  } finally {
+    await fixture.ops.dispose()
+    await harness.dispose()
+  }
+})
+
+test('an in-flight image before the first send keeps the checklist unsent with an accurate gap', async () => {
+  const harness = await BatchHarness.create()
+  const fixture = await orchestrate(harness)
+  try {
+    await harness.openRound(ORCHESTRATED_ITEMS.map(item => item.id))
+    // 第六张图在批量判图前已在途：正式核对单不初发，缺口如实说明收取中的张数。
+    fixture.setCollectWindow({ inFlightIds: ['6.1'], pendingCount: 0, pendingIds: [], roundOpen: false, quiet: false })
+    const result = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [...ORCHESTRATED_ITEMS],
+      reply: 'direct',
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.ok(result.ok)
+    assert.equal(fixture.sends.length, 1, `在途图片未静时只发一件缺口:${fixture.sends.length}`)
+    const sent = fixture.sends[0] ?? ''
+    assert.ok(!sent.includes('个角度都收齐了'), '在途图片未静时不得宣称已收齐')
+    assert.ok(sent.includes('还有 1 张图片在收取中'), `缺口须如实说明在途张数:${sent.slice(0, 200)}`)
+    assert.equal(result.snapshot?.ready, false, '在途图片让 snapshot.ready 为 false')
+    assert.equal(fixture.ops.drafts.of(SESSION).shownRevision, undefined, '窗口未静不授予展示资格')
+  } finally {
+    await fixture.ops.dispose()
+    await harness.dispose()
+  }
+})
+
+test('a pending image before the first send keeps the checklist unsent with an accurate gap', async () => {
+  const harness = await BatchHarness.create()
+  const fixture = await orchestrate(harness)
+  try {
+    await harness.openRound(ORCHESTRATED_ITEMS.map(item => item.id))
+    // 第六张图已投递但未判定：待判不算已齐，缺口说明等待判定的张数。
+    fixture.setCollectWindow({ inFlightIds: [], pendingCount: 1, pendingIds: ['6.1'], roundOpen: false, quiet: false })
+    const result = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [...ORCHESTRATED_ITEMS],
+      reply: 'direct',
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.ok(result.ok)
+    assert.equal(fixture.sends.length, 1, `待判定图片未静时只发一件缺口:${fixture.sends.length}`)
+    const sent = fixture.sends[0] ?? ''
+    assert.ok(!sent.includes('个角度都收齐了'), '待判定图片未静时不得宣称已收齐')
+    assert.ok(sent.includes('还有 1 张图片等待判定'), `缺口须如实说明待判张数:${sent.slice(0, 200)}`)
+    assert.equal(result.snapshot?.ready, false, '待判定图片让 snapshot.ready 为 false')
+    assert.equal(fixture.ops.drafts.of(SESSION).shownRevision, undefined, '窗口未静不授予展示资格')
+  } finally {
+    await fixture.ops.dispose()
+    await harness.dispose()
+  }
+})
+
+test('占用中的暂存项在重置、换模板与显式替换时不被删除或失效', async () => {
+  for (const action of ['reset', 'select', 'replace'] as const) {
+    for (const held of [false, true] as const) {
+      const harness = await BatchHarness.create()
+      try {
+        const index = harness.host.staging.index
+        assert.ok(index !== undefined, '本测试需要独立索引')
+        const config = validMultiVersionConfig()
+        const first = assertBatchSuccess(await runMediaStageBatch(harness.host, config, { items: [{ id: '1.1', angle: 'front' }] }, execOf()))
+        const staged = first.staged.front
+        assert.ok(staged !== undefined, '首轮必须暂存成功')
+        assert.ok(index.ownedIds.has(staged))
+        if (held) index.occupy(staged)
+        if (action === 'reset') {
+          const result = await runMediaReset(harness.host, config, {}, execOf())
+          assert.ok(result.ok, `${action} 应成功`)
+        }
+        if (action === 'select') {
+          const result = await runWorkflowSelect(harness.host, config, { version: 'car-ad-10s' }, execOf())
+          assert.ok(result.ok, `${action} 应成功`)
+        }
+        if (action === 'replace') {
+          await harness.openRound(['2.1'])
+          const second = assertBatchSuccess(await runMediaStageBatch(harness.host, config, {
+            items: [{ id: '2.1', angle: 'front' }],
+            override: [{ id: '2.1', angle: 'front' }],
+          }, execOf()))
+          assert.ok(second.staged.front !== undefined && second.staged.front !== staged, '显式替换必须换新暂存')
+        }
+        if (held) {
+          // 占用中的引用：读取与上传可能正在进行，删除会打断持有方；文件保留给
+          // 后续过期清扫，索引所有权同步保留。
+          await readStaged(harness.root, staged, 1_000_000)
+          assert.ok(index.ownedIds.has(staged), `${action} 不得把占用中的暂存项移出索引`)
+          index.vacate(staged)
+        } else {
+          // 空闲对照：无引用旧项照常回收并失效索引。
+          await assertStagedMissing(harness.root, staged)
+          assert.equal(index.ownedIds.has(staged), false, `${action} 空闲旧项应失效索引`)
+        }
+      } finally {
+        await harness.dispose()
+      }
+    }
   }
 })

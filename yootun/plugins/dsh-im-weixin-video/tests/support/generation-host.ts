@@ -31,8 +31,8 @@ import AgentPresetRegistry, { type PresetDefinition } from '@deepseek-ai/dsh-age
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import ApprovalService, { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import { apply as applyWeixinVideoPlugin } from '../../src/index.ts'
-import { PRESET_TOOL_ALLOWLIST } from '../../src/policy.ts'
 import type { Config, ToolsConfig } from '../../src/config.ts'
+import type { OperationEnvelope } from '../../src/recovery.ts'
 import { validPolicyRoleConfig } from './config.ts'
 
 /** 结构化假件使用的聊天键。 */
@@ -227,6 +227,7 @@ export class GenerationHost {
       },
       sessions: {
         of: (sessionId: string) => host.sessionRecords.get(sessionId),
+        get: (keyOrId: string) => host.sessionRecords.get(String(keyOrId)),
         deliver: async (sessionId: unknown, delivery: ImDelivery): Promise<void> => {
           const target = host.boundAgents.get(String(sessionId))
           assert.ok(target !== undefined, 'delivery arrived before bindAgent')
@@ -308,6 +309,88 @@ function presetToolsEntryUrl(): string {
 }
 
 /**
+ * 合成的操作存储域：内存行、事件序列与可选写入门闩，只实现生产持久化面用到
+ * 的 `entries`/`put`/`delete` 与 `close`。仅测试使用；跨实例与落盘语义由真实
+ * JSON 后端的验收脚本覆盖。
+ */
+export class SyntheticOperationDomain {
+  /** 域表 `sessions` 的内存行。 */
+  readonly rows = new Map<string, OperationEnvelope>()
+  /** 按发生顺序记录的介质事件：`entries`/`write`/`written`/`close`。 */
+  readonly events: string[] = []
+  /** 测试注入的挂起点：`put` 进入后、落地前等待。 */
+  putGate?: () => Promise<void>
+  /** 域是否已关闭。 */
+  closed = false
+
+  /** 返回 `sessions` 表替身；句柄稳定，与生产域的表句柄语义一致。 */
+  table(): {
+    entries: () => IterableIterator<[string, OperationEnvelope]>
+    get: (key: string) => OperationEnvelope | undefined
+    put: (key: string, value: OperationEnvelope) => Promise<void>
+    delete: (key: string) => Promise<boolean>
+  } {
+    return {
+      entries: () => {
+        this.events.push('entries')
+        return this.rows.entries()
+      },
+      get: key => this.rows.get(key),
+      put: async (key, value) => {
+        this.events.push('write')
+        if (this.putGate !== undefined) await this.putGate()
+        this.rows.set(key, value)
+        this.events.push('written')
+      },
+      delete: async key => {
+        const existed = this.rows.delete(key)
+        return existed
+      },
+    }
+  }
+
+  /** 关闭域；幂等，只记录一次 `close` 事件。 */
+  async close(): Promise<void> {
+    if (this.closed) return
+    this.closed = true
+    this.events.push('close')
+  }
+}
+
+/**
+ * 以合成域提供 `storageDomain` 服务：`open` 直接返回预建域，供装配层与恢复面
+ * 在无官方存储栈的测试环境运行。服务名经宽签名通道注入，值仍满足生产调用面
+ * 的成员契约。
+ * @param ctx - 测试持有的根上下文。
+ * @param domain - 预建的合成域。
+ * @returns nothing。
+ */
+export function provideSyntheticDomain(ctx: Context, domain: SyntheticOperationDomain): void {
+  const facility = { open: async () => domain }
+  // Cordis 为类型面之外的服务名保留宽签名通道；合成替身经它注入。
+  const serviceName: string = 'storageDomain'
+  ctx.provide(serviceName, facility)
+}
+
+/**
+ * 在宿主编排装配期间把 `$DSH_HOME` 临时指向给定目录，使操作存储域的写主凭据
+ * 落在测试专属目录；装配完成后恢复原值。
+ * @param home - 临时主目录。
+ * @param run - 在该主目录下执行的装配工作。
+ * @returns 装配工作的结果。
+ */
+export async function withTestDshHome<T>(home: string, run: () => Promise<T>): Promise<T> {
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  try {
+    return await run()
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+  }
+}
+
+/**
  * Mount the real preset registry and register the special tools preset plus an
  * empty standard probe preset.
  * @param ctx - test-owned root context.
@@ -350,7 +433,23 @@ async function openAgent(ctx: Context, agentPreset: string, id: string, workspac
     agentOptions: { provider: 'mock', model: 'mock' },
     setup: async (agentCtx) => {
       await presets.mount(agentCtx, agentPreset)
-      if (agentPreset === presetId) agentCtx.tools.restrict({ allow: [...PRESET_TOOL_ALLOWLIST] })
+      // 与生产 dsh-im-bots 同口径：限制集来自策略服务当前命中的白名单。preset
+      // 插件的 inject 回调注册工具是异步完成的；并发负载下它可能晚于本语句，
+      // 因此对「继承集中尚缺白名单成员」的 restrict 做有界重试。
+      if (agentPreset === presetId) {
+        const restriction = agentCtx.get('yootunImPresetPolicy')?.restrictFor(agentPreset)
+        if (restriction !== undefined) {
+          for (let attempt = 0; ; attempt += 1) {
+            try {
+              agentCtx.tools.restrict(restriction)
+              break
+            } catch (error: unknown) {
+              if (attempt >= 200 || !/unknown inherited tools/u.test(String(error))) throw error
+              await new Promise(resolve => setTimeout(resolve, 5))
+            }
+          }
+        }
+      }
     },
     meta: { cwd: workspace, agentPreset },
   })
@@ -518,7 +617,12 @@ export async function mountGenerationHarness(
   ctx.provide('im', host.imService())
   ctx.provide('yootunWorkbench', host.workbenchService())
   const restoreFetch = installFetchDouble(host)
-  applyWeixinVideoPlugin(ctx, options.policyConfig ?? validPolicyRoleConfig())
+  // 合法域装配：操作账本持久化经合成域替身；写主凭据落在测试专属目录。
+  provideSyntheticDomain(ctx, new SyntheticOperationDomain())
+  const leaseRoot = await mkdtemp(join(tmpdir(), 'weixin-video-writer-'))
+  await withTestDshHome(leaseRoot, async () => {
+    await applyWeixinVideoPlugin(ctx, options.policyConfig ?? validPolicyRoleConfig())
+  })
   const mcpTools = [
     defineTool({
       name: createToolName,
@@ -572,6 +676,7 @@ export async function mountGenerationHarness(
       await disposePresets()
       restoreFetch()
       await Promise.all(workspaces.map(workspace => rm(workspace, { recursive: true, force: true })))
+      await rm(leaseRoot, { recursive: true, force: true })
     },
   }
 }
@@ -595,7 +700,11 @@ export async function mountProbeHarness(
   ctx.provide('im', host.imService())
   ctx.provide('yootunWorkbench', host.workbenchService())
   const restoreFetch = installFetchDouble(host)
-  applyWeixinVideoPlugin(ctx, options.policyConfig ?? validPolicyRoleConfig())
+  provideSyntheticDomain(ctx, new SyntheticOperationDomain())
+  const leaseRoot = await mkdtemp(join(tmpdir(), 'weixin-video-writer-'))
+  await withTestDshHome(leaseRoot, async () => {
+    await applyWeixinVideoPlugin(ctx, options.policyConfig ?? validPolicyRoleConfig())
+  })
   for (const toolName of [createToolName, getToolName]) {
     ctx.tools.register(defineTool({
       name: toolName,
@@ -620,6 +729,7 @@ export async function mountProbeHarness(
     await disposePresets()
     restoreFetch()
     await rm(workspace, { recursive: true, force: true })
+    await rm(leaseRoot, { recursive: true, force: true })
   } }
 }
 
@@ -650,16 +760,17 @@ export async function runAgentTurn(harness: GenerationHarness, agent: Agent, tex
  * Create and clean one generation-flow harness.
  * @param config - tools-role plugin configuration.
  * @param id - stable agent/session identity.
+ * @param options - optional mount options forwarded to the harness.
  * @returns host, harness and cleanup.
  */
-export async function createGenerationFixture(config: ToolsConfig, id = 'generation'): Promise<{
+export async function createGenerationFixture(config: ToolsConfig, id = 'generation', options: MountGenerationOptions = {}): Promise<{
   host: GenerationHost
   harness: GenerationHarness
   cleanup: () => Promise<void>
 }> {
   const root = await mkdtemp(join(tmpdir(), 'workflow-generation-'))
   const host = new GenerationHost(root)
-  const harness = await mountGenerationHarness(config, host, id)
+  const harness = await mountGenerationHarness(config, host, id, options)
   return {
     host,
     harness,

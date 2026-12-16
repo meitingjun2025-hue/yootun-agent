@@ -17,7 +17,7 @@ import {
   toolCalls,
   type GenerationHarness,
 } from './support/generation-host.ts'
-import { validConfig } from './support/config.ts'
+import { legacyPolicyRoleConfig, validConfig } from './support/config.ts'
 
 function mediaIdAt(step: number): string {
   const mediaId = mediaIds[step]
@@ -183,7 +183,7 @@ test('five single-image rounds collect, summarize and one confirmation generates
   config.wait = { ...config.wait, pollIntervalSeconds: 1 }
   const prompt = config.versions[0]?.promptTemplate ?? ''
   assert.ok(prompt !== '')
-  const { host, harness, cleanup } = await createGenerationFixture(config, 'collection-happy')
+  const { host, harness, cleanup } = await createGenerationFixture(config, 'collection-happy', { policyConfig: legacyPolicyRoleConfig() })
   try {
     appendFirstRound(harness, mediaIdAt(0), ackText(0, 1))
     await runRound(harness, '[图片 #12.1]')
@@ -230,7 +230,7 @@ test('cancel after collection uploads nothing and creates no video task', async 
   config.wait = { ...config.wait, pollIntervalSeconds: 1 }
   const prompt = config.versions[0]?.promptTemplate ?? ''
   assert.ok(prompt !== '')
-  const { host, harness, cleanup } = await createGenerationFixture(config, 'collection-cancel')
+  const { host, harness, cleanup } = await createGenerationFixture(config, 'collection-cancel', { policyConfig: legacyPolicyRoleConfig() })
   try {
     appendFirstRound(harness, mediaIdAt(0), ackText(0, 1))
     await runRound(harness, `[图片 #${mediaIdAt(0)}]`)
@@ -259,7 +259,7 @@ test('restaging image three replaces its staged id before upload', async () => {
   config.wait = { ...config.wait, pollIntervalSeconds: 1 }
   const prompt = config.versions[0]?.promptTemplate ?? ''
   assert.ok(prompt !== '')
-  const { host, harness, cleanup } = await createGenerationFixture(config, 'collection-replace')
+  const { host, harness, cleanup } = await createGenerationFixture(config, 'collection-replace', { policyConfig: legacyPolicyRoleConfig() })
   try {
     appendFirstRound(harness, mediaIdAt(0), ackText(0, 1))
     await runRound(harness, `[图片 #${mediaIdAt(0)}]`)
@@ -313,7 +313,7 @@ test('five images in one round stage in order and confirm into one generation tu
   config.wait = { ...config.wait, pollIntervalSeconds: 1 }
   const prompt = config.versions[0]?.promptTemplate ?? ''
   assert.ok(prompt !== '')
-  const { host, harness, cleanup } = await createGenerationFixture(config, 'collection-bulk')
+  const { host, harness, cleanup } = await createGenerationFixture(config, 'collection-bulk', { policyConfig: legacyPolicyRoleConfig() })
   try {
     harness.adapter.script.push(
       toolCall('spec', 'im_workflow_spec', {}),
@@ -348,7 +348,7 @@ test('changed parameters before confirmation reach create and keep the prompt ve
   config.wait = { ...config.wait, pollIntervalSeconds: 1 }
   const prompt = config.versions[0]?.promptTemplate ?? ''
   assert.ok(prompt !== '')
-  const { host, harness, cleanup } = await createGenerationFixture(config, 'collection-change')
+  const { host, harness, cleanup } = await createGenerationFixture(config, 'collection-change', { policyConfig: legacyPolicyRoleConfig() })
   try {
     appendFirstRound(harness, mediaIdAt(0), ackText(0, 1))
     await runRound(harness, `[图片 #${mediaIdAt(0)}]`)
@@ -395,7 +395,7 @@ test('cancel after completed generation is a no-op and reports the task complete
   config.wait = { ...config.wait, pollIntervalSeconds: 1 }
   const prompt = config.versions[0]?.promptTemplate ?? ''
   assert.ok(prompt !== '')
-  const { host, harness, cleanup } = await createGenerationFixture(config, 'cancel-completed')
+  const { host, harness, cleanup } = await createGenerationFixture(config, 'cancel-completed', { policyConfig: legacyPolicyRoleConfig() })
   try {
     appendFirstRound(harness, mediaIdAt(0), ackText(0, 1))
     await runRound(harness, `[图片 #${mediaIdAt(0)}]`)
@@ -434,7 +434,7 @@ test('cancel after a timed-out generation reports the task cannot be cancelled',
   config.wait = { ...config.wait, pollIntervalSeconds: 1, maxPolls: 2 }
   const prompt = config.versions[0]?.promptTemplate ?? ''
   assert.ok(prompt !== '')
-  const { host, harness, cleanup } = await createGenerationFixture(config, 'cancel-timeout')
+  const { host, harness, cleanup } = await createGenerationFixture(config, 'cancel-timeout', { policyConfig: legacyPolicyRoleConfig() })
   try {
     appendFirstRound(harness, mediaIdAt(0), ackText(0, 1))
     await runRound(harness, `[图片 #${mediaIdAt(0)}]`)
@@ -484,7 +484,7 @@ test('regeneration after failure reuses staged ids and creates a new idempotency
   config.wait = { ...config.wait, pollIntervalSeconds: 1 }
   const prompt = config.versions[0]?.promptTemplate ?? ''
   assert.ok(prompt !== '')
-  const { host, harness, cleanup } = await createGenerationFixture(config, 'regenerate-failed')
+  const { host, harness, cleanup } = await createGenerationFixture(config, 'regenerate-failed', { policyConfig: legacyPolicyRoleConfig() })
   try {
     appendFirstRound(harness, mediaIdAt(0), ackText(0, 1))
     await runRound(harness, `[图片 #${mediaIdAt(0)}]`)

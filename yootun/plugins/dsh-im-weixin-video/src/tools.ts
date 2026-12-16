@@ -13,7 +13,7 @@ import type { ContentBlock, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import type { ImApi, ImBinding, ImChatKey, ImMediaFileItem, ImSessionRecord } from '@deepseek-ai/dsh-im'
+import type { ImApi, ImBinding, ImChatKey, ImMediaFileItem, ImMessage, ImSessionRecord } from '@deepseek-ai/dsh-im'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { ToolBatchInput, ToolBatchResult, ToolExecutionResult, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { ToolsConfig } from './config.ts'
@@ -21,12 +21,28 @@ import { MediaWorkflowError, messageOf, type MediaWorkflowErrorCode } from './er
 import { createFailureReply, failureCodeOf } from './failure-reasons.ts'
 import type { ResolvedWorkflow, WorkflowVersionChoice } from './workflow.ts'
 import { listWorkflowVersions, resolveWorkflow } from './workflow.ts'
-import { removeStaged, stageMedia, StagingIndex, type StagingLimits } from './stage.ts'
+import { readStaged, removeStaged, stageMedia, StagingIndex, type StagingLimits } from './stage.ts'
 import type { CollectRound } from './collect.ts'
 import { uploadStaged } from './upload.ts'
 import type { TosPutOptions, TosWorkbenchFace } from './tos-shared.ts'
-import { sendVideoFromUrl, type SandboxExecutionPolicy, type SendVideoLimits } from './send-video.ts'
+import { sendVideoFromUrl, sendVideoPublishChecked, type SandboxExecutionPolicy, type SendVideoLimits } from './send-video.ts'
 import { waitSeconds, type WaitLimits } from './wait.ts'
+import { WeixinVideoOps, draftOwnerKeyOf, type InnerExecutor } from './generation.ts'
+import { type DeliveryIdentity, type PartOutcome } from './delivery.ts'
+import { LatencyScenes } from './timing.ts'
+import { sessionOwnershipOf, type DeliveryPartKind, type OperationOwnership, type OperationRecord } from './operation-store.ts'
+import { isReadyForSummary, renderSummaryOf, type SessionDraft } from './draft.ts'
+import type { DraftRecoveryPorts } from './draft-recovery.ts'
+import { exclusiveBatchOf, readTurnEvidence, type TurnEvidence } from './turn-evidence.ts'
+import { homeChatUserOf, sessionIdentityOf, soleWritableHomeChatOf, type ArrivalRecord, type RelayClaimRejection } from './intake.ts'
+import type { CollectWindowFacts } from './policy.ts'
+import {
+  DISPATCH_NOT_CANCELLABLE_TEXT,
+  DRAFT_CANCELLED_TEXT,
+  GUIDE_TEXT,
+  missingListText,
+  SUMMARY_CONFIRM_LINE,
+} from './replies.ts'
 
 /** 内部创建视频任务的 MCP 公共工具名。 */
 export const MCP_VIDEO_TASK_CREATE_TOOL = 'mcp__yootun-agent__yootun_video_task_create'
@@ -88,6 +104,36 @@ export interface WorkflowSpecSuccess {
   }
   /** 配置内全部可选版本，供模型向用户列出模板。 */
   versions: WorkflowVersionChoice[]
+  /** 宿主编排下的精简草稿状态；旧装配缺席。 */
+  snapshot?: DraftSnapshot
+}
+
+/** 草稿整份快照：候选、未用图、失败图与展示号都可回指，模型据此继续判图。 */
+export interface DraftSnapshot {
+  /** 草稿内容版本。 */
+  revision: number
+  /** 已完整展示的版本。 */
+  shownRevision?: number
+  /** 当前生效模板 id（未显式选择时为默认版本）。 */
+  versionId: string
+  /** 已整理角度到展示号的映射。 */
+  staged: Record<string, number>
+  /** 已选槽位，带可回指媒体 id 与展示号。 */
+  slots: { angle: string; mediaId: string; ordinal: number }[]
+  /** 尚缺角度。 */
+  missing: string[]
+  /** 同角度多候选；候选未决时不可确认。 */
+  candidates: { angle: string; ids: { id: string; ordinal: number }[] }[]
+  /** 未使用图片与模型画面描述。 */
+  unassigned: { id: string; ordinal: number; looksLike: string }[]
+  /** 读取失败图片的展示号。 */
+  failed: { ordinal: number }[]
+  /** 车型/车色/徽标一致性提醒。 */
+  notices: string[]
+  /** 是否已有等待确认的展示版本。 */
+  pendingConfirmation: boolean
+  /** 能否进入汇总展示；false 时看 missing/candidates/unassigned/failed 找阻断原因。 */
+  ready: boolean
 }
 
 /** `im_video_prompt` 的成功输出。 */
@@ -209,6 +255,8 @@ export interface MediaCollectFace {
   isRecentCollect?(sessionId: SessionId, mediaId: string): boolean
   /** 丢弃未判定轮次与新图记录。 */
   clearCollect?(sessionId: SessionId): void
+  /** 同步读取一个会话的收图窗口事实；编排根服务未挂时缺席。 */
+  collectWindowOf?(sessionId: SessionId): CollectWindowFacts
 }
 
 /** 批量暂存中的候选冲突。 */
@@ -249,6 +297,8 @@ export interface MediaStageBatchSuccess {
   readonly unprocessed: string[]
   /** 逐项暂存失败。 */
   readonly failed: MediaStageBatchFailure[]
+  /** 宿主编排下的整份草稿快照；旧装配缺席。 */
+  readonly snapshot?: DraftSnapshot
 }
 
 /** `im_media_stage_batch` 的稳定错误；只有入参结构非法。 */
@@ -380,7 +430,13 @@ export interface MediaToolHost {
   /** IM 会话与媒体读取面。 */
   readonly im: {
     readonly send: ImApi['send']
-    readonly sessions: { of(sessionId: string): ImSessionRecord | undefined }
+    readonly sessions: {
+      of(sessionId: string): ImSessionRecord | undefined
+      /** 按稳定键或会话 id 的精确读取；缺席时回退到 `of` 并复核返回记录。 */
+      get?(sessionId: string): ImSessionRecord | undefined
+      /** 本轮实际被认领的触发消息；确认资格按它的原始键核对。 */
+      trigger?(sessionId: SessionId): ImMessage | undefined
+    }
     readonly media: { readFile(chat: ImChatKey, id: string, signal?: AbortSignal): Promise<ImMediaFileItem> }
   }
   /** Workbench TOS 上传面。 */
@@ -413,6 +469,12 @@ export interface MediaToolHost {
    */
   sandboxPolicyOf?(session: Session): SandboxExecutionPolicy | undefined
   /**
+   * 按托管会话 id 解析当前代的执行 Agent；生产装配来自 `im.sessions.agent`。后台
+   * 交付在发送时刻解析当前代，避免闭包持有最后一次工具调用的旧 Agent；缺席或
+   * 解析失败时交付回退到接线当次的执行 Agent。
+   */
+  readonly agentOf?: (sessionId: string) => Promise<Agent | undefined>
+  /**
    * 每个会话上一次送达生成中提示的时间戳；同一会话在去重窗口内重复调用不再重发。
    * 生产装配时创建，测试可注入以覆盖去重行为。
    */
@@ -427,6 +489,11 @@ export interface MediaToolHost {
    * 生产装配时创建，测试可注入以覆盖去重行为。
    */
   readonly summarySent?: Map<string, { at: number; text: string }>
+  /**
+   * 宿主编排根服务；生产装配经根级 policy 角色提供，旧基线装配缺席。缺席时本
+   * preset 保持旧模型编排工具集，确认、上传与轮询仍由模型驱动。
+   */
+  readonly ops?: WeixinVideoOps
 }
 
 /** 已由插件装配的暂存宿主参数。 */
@@ -456,8 +523,17 @@ export function mediaToolHostOf(
     throw new Error('yootun-im-weixin-video: the mounted filesystem confines writes, so ctx.sandboxPolicy is required.')
   }
   const collect = scope.get('yootunImPresetPolicy')
+  const ops = scope.get('yootunWeixinVideoOps')
   return {
-    im: scope.im,
+    im: {
+      send: scope.im.send,
+      sessions: {
+        of: (sessionId: string) => scope.im.sessions.of(brandString<SessionId>(sessionId)),
+        get: (sessionId: string) => scope.im.sessions.get(brandString<SessionId>(sessionId)),
+        trigger: (sessionId: SessionId) => scope.im.sessions.trigger?.(sessionId),
+      },
+      media: scope.im.media,
+    },
     workbench: scope.yootunWorkbench,
     fs: scope.fs,
     workspaceDirectory: (agent, signal) => scope.workingDirectory.ensure(agent, signal),
@@ -477,6 +553,15 @@ export function mediaToolHostOf(
     noticeSentAt: new Map(),
     noticeBalance: new Map(),
     summarySent: new Map(),
+    ...(ops === undefined ? {} : { ops }),
+    agentOf: async (sessionId: string) => {
+      try {
+        return await scope.im.sessions.agent(brandString<SessionId>(sessionId))
+      } catch {
+        // 会话未打开或已被换代：交付回落接线当次的执行 Agent。
+        return undefined
+      }
+    },
     ...(policyService === undefined ? {} : { sandboxPolicyOf: (session: Session) => policyService.resolve({ session }) }),
   }
 }
@@ -508,6 +593,40 @@ export function currentBotIdOf(record: ImSessionRecord | undefined): string | un
 }
 
 /**
+ * 精确读取原会话记录并复核返回的会话 id：优先精确读取面（`sessions.get`，不
+ * 沿会话链遍历），回退到链式读取面（`sessions.of`）；返回记录的会话 id 必须与
+ * 请求的原 id 一致，链式解析借到的父记录与其他会话的记录一律不采信。
+ * @param host - 工具宿主面。
+ * @param sessionId - 原托管会话 id。
+ * @returns 复核通过的会话记录；没有可核实的原会话时为 undefined。
+ */
+function exactSessionRecordOf(host: MediaToolHost, sessionId: string): ImSessionRecord | undefined {
+  const record = host.im.sessions.get?.(sessionId) ?? host.im.sessions.of(sessionId)
+  return record !== undefined && String(record.sessionId) === sessionId ? record : undefined
+}
+
+/**
+ * 从宿主会话记录固化一次编排入口的出站身份，口径与分件账本的现场锁定一致。
+ * 说明与通知都以这份锁定身份投递：读取证据与查询结算的 await 不得重新选择
+ * 投递目标，身份漂移后不向任何目标发送。
+ * @param record - 入口读取的宿主会话记录；缺席时身份全空，任何发送都会被
+ *   账本按无主聊天拒绝。
+ * @returns 出站身份的值拷贝。
+ */
+function outboundIdentityOf(record: ImSessionRecord | undefined): DeliveryIdentity {
+  if (record === undefined) return { sessionId: undefined, generation: undefined, chat: undefined, ownership: undefined }
+  const composition = record.composition
+  return {
+    sessionId: String(record.sessionId),
+    generation: record.generation,
+    chat: record.bindings.find(binding => binding.home === true && binding.writable)?.chat,
+    ownership: record.owner === undefined || record.key === undefined || composition?.cwd === undefined || composition?.agentPreset === undefined
+      ? undefined
+      : sessionOwnershipOf(record),
+  }
+}
+
+/**
  * 内部批量调用一个已解析的 MCP 工具，并返回其唯一的执行结果。
  * @param tools - preset scope 继承的 ToolRuntime 批量执行面。
  * @param exec - 外层包装工具执行上下文。
@@ -523,19 +642,7 @@ async function executeInnerTool(
   name: string,
   args: Record<string, unknown>,
 ): Promise<ToolExecutionResult> {
-  const batch = await tools.execute({
-    calls: [{
-      type: 'tool-call',
-      id: brandString<ToolCallId>(`${String(callId)}:video-create`),
-      name,
-      arguments: JSON.stringify(args),
-    }],
-    agent,
-    signal,
-  })
-  const result = batch.results[0]?.result
-  if (result === undefined) throw new MediaWorkflowError('workflow_invalid', 'MCP tool batch returned no result')
-  return result
+  return executeInnerToolWithId(tools, agent, signal, `${String(callId)}:video-create`, name, args)
 }
 
 /**
@@ -593,11 +700,11 @@ function createFailureError(code: string | undefined): JsonValue {
 }
 
 /**
- * 判断一个 JSON 值是否是普通 JSON 对象。
+ * 判断一个 JSON 值是否是普通 JSON 对象；也接受会话尾部窗口等来源的 unknown 值。
  * @param value - MCP canonical 载荷中的节点；读取可能缺席的成员时为 undefined。
  * @returns 该节点可作为键到 JSON 值的记录读取时为 true。
  */
-function isJsonObject(value: JsonValue | undefined): value is Record<string, JsonValue> {
+function isJsonObject(value: JsonValue | unknown): value is Record<string, JsonValue> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
@@ -738,6 +845,82 @@ const workflowVersionListValue = {
   },
 } as const
 
+/** 草稿快照的输出 schema；`im_workflow_spec` 与批量工具结果共用。 */
+const draftSnapshotOutput = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    revision: { type: 'integer', required: true },
+    shownRevision: { type: 'integer' },
+    versionId: { type: 'string', required: true, description: 'Currently effective template id.' },
+    staged: { type: 'object', required: true, additionalProperties: true },
+    slots: {
+      type: 'array',
+      required: true,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          angle: { type: 'string', required: true },
+          mediaId: { type: 'string', required: true },
+          ordinal: { type: 'integer', required: true },
+        },
+      },
+    },
+    missing: { type: 'array', required: true, items: { type: 'string' } },
+    candidates: {
+      type: 'array',
+      required: true,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          angle: { type: 'string', required: true },
+          ids: {
+            type: 'array',
+            required: true,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                id: { type: 'string', required: true },
+                ordinal: { type: 'integer', required: true },
+              },
+            },
+          },
+        },
+      },
+    },
+    unassigned: {
+      type: 'array',
+      required: true,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          id: { type: 'string', required: true },
+          ordinal: { type: 'integer', required: true },
+          looksLike: { type: 'string', required: true },
+        },
+      },
+    },
+    failed: {
+      type: 'array',
+      required: true,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          ordinal: { type: 'integer', required: true },
+        },
+      },
+    },
+    notices: { type: 'array', required: true, items: { type: 'string' } },
+    pendingConfirmation: { type: 'boolean', required: true },
+    ready: { type: 'boolean', required: true, description: 'Whether the draft can enter the summary review right now.' },
+  },
+} as const
+
 /** `im_workflow_spec` 的输出 schema。 */
 const workflowSpecOutput = {
   oneOf: [
@@ -748,6 +931,85 @@ const workflowSpecOutput = {
         ok: { type: 'boolean', const: true, required: true },
         version: workflowVersionValue,
         versions: workflowVersionListValue,
+        snapshot: draftSnapshotOutput,
+      },
+    },
+    workflowErrorValue,
+  ],
+} as const
+
+/** `im_video_reply` 的输出 schema。 */
+const videoReplyOutput = {
+  oneOf: [
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        ok: { type: 'boolean', const: true, required: true },
+        action: {
+          required: true,
+          oneOf: [
+            { type: 'string', const: 'guide' },
+            { type: 'string', const: 'current' },
+            { type: 'string', const: 'progress' },
+            { type: 'string', const: 'resend' },
+            { type: 'string', const: 'new_draft' },
+          ],
+        },
+        outcome: {
+          required: true,
+          oneOf: [
+            { type: 'string', const: 'sent' },
+            { type: 'string', const: 'none' },
+            { type: 'string', const: 'clarify' },
+            { type: 'string', const: 'refused' },
+          ],
+        },
+        sent: { type: 'array', required: true, items: { type: 'string' } },
+        note: { type: 'string', description: 'Verified facts for you to answer from; empty when the host already replied.' },
+      },
+    },
+    workflowErrorValue,
+  ],
+} as const
+
+/** `im_video_generate` 的输出 schema。 */
+const videoGenerateOutput = {
+  oneOf: [
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        ok: { type: 'boolean', const: true, required: true },
+        action: {
+          required: true,
+          oneOf: [
+            { type: 'string', const: 'confirm' },
+            { type: 'string', const: 'retry_original' },
+          ],
+        },
+        outcome: {
+          required: true,
+          oneOf: [
+            { type: 'string', const: 'accepted' },
+            { type: 'string', const: 'reused' },
+            { type: 'string', const: 'rejected' },
+            { type: 'string', const: 'uncertain' },
+            { type: 'string', const: 'refused' },
+          ],
+        },
+        delivery: {
+          required: true,
+          oneOf: [
+            { type: 'string', const: 'not_sent' },
+            { type: 'string', const: 'confirmed' },
+            { type: 'string', const: 'failed' },
+            { type: 'string', const: 'uncertain' },
+            { type: 'string', const: 'already_sent' },
+          ],
+        },
+        sent: { type: 'array', required: true, items: { type: 'string' } },
+        note: { type: 'string', description: 'Verified facts for you to answer from; empty when the host already replied.' },
       },
     },
     workflowErrorValue,
@@ -841,6 +1103,22 @@ const mediaStageBatchParameters = {
       },
     },
   },
+  notices: {
+    type: 'array',
+    description: 'Visual reminders tied to specific images, such as a mismatching badge or color.',
+    items: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        ids: { type: 'array', required: true, items: { type: 'string' } },
+        text: { type: 'string', required: true, description: 'What the user should double-check, written for the user.' },
+      },
+    },
+  },
+  reply: {
+    type: 'string',
+    description: 'direct asks the host to send the standard reply and finish the turn; continue keeps the turn open for your explanation.',
+  },
 } as const
 
 /** `im_media_stage_batch` 的稳定错误 schema。 */
@@ -911,6 +1189,7 @@ const mediaStageBatchOutput = {
           },
         },
         unprocessed: { type: 'array', required: true, items: { type: 'string' } },
+        snapshot: { ...draftSnapshotOutput, description: 'Full draft snapshot after this batch; absent in legacy assemblies.' },
         failed: {
           type: 'array',
           required: true,
@@ -1240,7 +1519,7 @@ interface MutableMediaStageBatchConflict {
 }
 
 /** 入参里允许出现的批量工具字段。 */
-const MEDIA_STAGE_BATCH_KEYS = new Set(['items', 'unassigned', 'override'])
+const MEDIA_STAGE_BATCH_KEYS = new Set(['items', 'unassigned', 'override', 'notices', 'reply'])
 
 /** `seq.index` 媒体 id 形态；前导 `#` 只允许一个。 */
 const MEDIA_ID_PATTERN = /^#?(\d+\.\d+)$/
@@ -1261,11 +1540,28 @@ function isUnknownObject(value: unknown): value is Record<string, unknown> {
  * @returns 缺省时的空数组。
  * @throws {MediaWorkflowError} 字段存在但不是数组时为 `workflow_invalid`。
  */
-function batchArrayOf(args: Record<string, unknown>, key: 'items' | 'unassigned' | 'override'): readonly unknown[] {
+function batchArrayOf(args: Record<string, unknown>, key: 'items' | 'unassigned' | 'override' | 'notices'): readonly unknown[] {
   const value = args[key]
   if (value === undefined) return []
   if (!Array.isArray(value)) throw new MediaWorkflowError('workflow_invalid', `batch ${key} is not an array`)
   return value
+}
+
+/** 本轮回复模式：`direct` 请求宿主发送并结束，`continue` 让模型继续回答。 */
+export type ReplyMode = 'direct' | 'continue'
+
+/**
+ * 解析工具入参的回复模式；缺省 `continue`，历史只读调用不产生新副作用。
+ * @param args - 工具入参。
+ * @param allowed - 入参允许的全部字段；reply 是其中之一才读取。
+ * @returns 解析出的回复模式。
+ * @throws {MediaWorkflowError} 值不是 direct/continue 时为 `workflow_invalid`。
+ */
+function replyModeOf(args: Record<string, unknown>, allowed: readonly string[]): ReplyMode {
+  if (!allowed.includes('reply') || args.reply === undefined) return 'continue'
+  if (args.reply === 'direct') return 'direct'
+  if (args.reply === 'continue') return 'continue'
+  throw new MediaWorkflowError('workflow_invalid', 'reply must be direct or continue')
 }
 
 /**
@@ -1300,20 +1596,29 @@ function batchStringField(value: unknown, allowed: readonly string[], key: strin
   return field
 }
 
+/** 模型提交的一条视觉提醒：关联图片 id 与面向用户的说明。 */
+export interface MediaStageBatchNotice {
+  /** 关联图片媒体 id。 */
+  readonly ids: readonly string[]
+  /** 需要用户核对的说明。 */
+  readonly text: string
+}
+
 /**
  * 校验并把批量工具入参归一化为服务端提交结构。
  * @param args - registry 校验后的入参；对象根开放性由这里收紧。
- * @param config - 已校验的工具配置。
- * @returns 角度候选与未归属候选。
+ * @param stepKeys - 当前版本的全部角度 key。
+ * @returns 角度候选、未归属候选、视觉提醒与回复模式。
  * @throws {MediaWorkflowError} 任一结构或语义不合法时为 `workflow_invalid`。
  */
 function parseMediaStageBatchArgs(
-  args: { items?: unknown; unassigned?: unknown; override?: unknown },
+  args: { items?: unknown; unassigned?: unknown; override?: unknown; notices?: unknown; reply?: unknown },
   stepKeys: ReadonlySet<string>,
-): { items: MediaStageBatchItem[]; unassigned: MediaStageBatchUnassigned[] } {
+): { items: MediaStageBatchItem[]; unassigned: MediaStageBatchUnassigned[]; notices: MediaStageBatchNotice[]; reply: ReplyMode } {
   if (Object.keys(args).some(key => !MEDIA_STAGE_BATCH_KEYS.has(key))) {
     throw new MediaWorkflowError('workflow_invalid', 'media stage batch received unexpected input')
   }
+  const reply = replyModeOf(args, [...MEDIA_STAGE_BATCH_KEYS])
   const rawItems = batchArrayOf(args, 'items')
   const rawUnassigned = batchArrayOf(args, 'unassigned')
   const rawOverride = batchArrayOf(args, 'override')
@@ -1348,7 +1653,20 @@ function parseMediaStageBatchArgs(
       }
     }
   }
-  return { items, unassigned }
+  const notices: MediaStageBatchNotice[] = []
+  for (const raw of batchArrayOf(args, 'notices')) {
+    if (!isUnknownObject(raw)) throw new MediaWorkflowError('workflow_invalid', 'batch notice is not an object')
+    if (Object.keys(raw).some(candidate => candidate !== 'ids' && candidate !== 'text')) {
+      throw new MediaWorkflowError('workflow_invalid', 'batch notice received unexpected input')
+    }
+    const rawIds = raw.ids
+    if (!Array.isArray(rawIds) || rawIds.length === 0) throw new MediaWorkflowError('workflow_invalid', 'batch notice ids must be a non-empty array')
+    const noticeIds = rawIds.map(id => batchMediaIdOf(id))
+    const text = raw.text
+    if (typeof text !== 'string' || text.trim() === '') throw new MediaWorkflowError('workflow_invalid', 'batch notice text is empty')
+    notices.push({ ids: noticeIds, text })
+  }
+  return { items, unassigned, notices, reply }
 }
 
 /**
@@ -1362,8 +1680,12 @@ function warnStagedRemoval(host: MediaToolHost, error: unknown): void {
 }
 
 /**
- * 删除整批映射更新后已无任何角度引用的旧暂存项。
- * 迁移中的 stagedId 仍被新角度引用，因此在这里被跳过。
+ * 删除整批映射更新后已无任何角度引用的旧暂存项；删除成功后同步失效进程内
+ * 索引，避免后续命中返回已被删除的标识。本轮授权不受影响：同图重新提交按
+ * 新文件重新落盘。
+ * 迁移中的 stagedId 仍被新角度引用，因此在这里被跳过；活动占用中的 stagedId
+ * 也跳过——读取或上传可能正在进行，删除会打断持有方，释放后由下一次过期
+ * 清扫或卸载清理回收。
  * @param host - 工具宿主面。
  * @param angles - 当前会话的角度映射。
  * @param stagedIds - 本批替换或腾空过的候选 stagedId。
@@ -1377,8 +1699,10 @@ async function removeUnreferencedStaged(
   for (const stagedId of stagedIds) {
     const referenced = [...angles.values()].some(slot => slot.stagedId === stagedId)
     if (referenced) continue
+    if (host.staging.index?.occupied(stagedId) === true) continue
     try {
       await removeStaged(host.staging.dir, stagedId)
+      host.staging.index?.invalidate(stagedId)
     } catch (error: unknown) {
       warnStagedRemoval(host, error)
     }
@@ -1391,6 +1715,538 @@ async function removeUnreferencedStaged(
  */
 function mediaStageBatchFailure(): MediaStageBatchError {
   return { ok: false, error: { code: 'workflow_invalid', message: messageOf('workflow_invalid') } }
+}
+
+/** 会话草稿与角度映射变更前的槽位快照；用于判断一次批量提交是否改变内容。 */
+function slotFingerprintOf(angles: ReadonlyMap<string, AngleSlot>): string {
+  return [...angles.entries()].map(([angle, slot]) => `${angle}:${slot.mediaId}`).sort().join('|')
+}
+
+/**
+ * 把批量提交后的角度映射同步进会话草稿：分配展示号、镜像槽位、记录未用图、
+ * 失败图与提醒；候选、失败说明与关联提醒随替换失效；内容或模板指纹有变化时
+ * 递增版本并撤销展示资格（热更使未提交的旧汇总失效，已派发请求保留原样）。
+ * @param ops - 宿主编排根服务。
+ * @param sessionId - 托管会话 id。
+ * @param workflow - 当前解析后的工作流。
+ * @param generation - 参与指纹的冻结通道与模型配置。
+ * @param angles - 批量提交后的角度映射。
+ * @param slotsBefore - 提交前的角度映射快照。
+ * @param parsed - 本批归一化入参。
+ * @param result - 本批成功投影。
+ * @param fingerprintBefore - 提交前的槽位快照。
+ */
+function syncDraftOf(
+  ops: WeixinVideoOps,
+  sessionId: string,
+  workflow: ResolvedWorkflow,
+  generation: ToolsConfig['generation'],
+  angles: ReadonlyMap<string, AngleSlot>,
+  slotsBefore: ReadonlyMap<string, AngleSlot>,
+  parsed: { items: MediaStageBatchItem[]; unassigned: MediaStageBatchUnassigned[]; notices: MediaStageBatchNotice[] },
+  result: MediaStageBatchSuccess,
+  fingerprintBefore: string,
+): void {
+  const draft = ops.drafts.of(sessionId)
+  draft.candidates ??= new Map()
+  draft.noticeRefs ??= new Map()
+  draft.failedByAngle ??= new Map()
+  const changed = slotFingerprintOf(angles) !== fingerprintBefore
+  for (const item of parsed.unassigned) {
+    if (!draft.ordinals.has(item.id)) continue
+    if (!isDraftSlotted(draft, item.id)) draft.unassigned.set(item.id, item.looksLike)
+  }
+  for (const step of workflow.steps) {
+    const slot = angles.get(step.key)
+    if (slot === undefined) {
+      draft.slots.delete(step.key)
+      continue
+    }
+    const before = slotsBefore.get(step.key)
+    const ordinal = draft.ordinals.get(slot.mediaId)
+    if (ordinal === undefined) continue
+    draft.slots.set(step.key, { mediaId: slot.mediaId, ordinal, stagedId: slot.stagedId })
+    if (before === undefined || before.mediaId === slot.mediaId) continue
+    // 槽位被新图占据：旧占位者的提醒与失败说明随替换失效。
+    ops.drafts.dropNoticeReferences(sessionId, before.mediaId)
+    const beforeOrdinal = draft.ordinals.get(before.mediaId)
+    if (beforeOrdinal !== undefined) draft.failed.delete(beforeOrdinal)
+    draft.failedByAngle.delete(step.key)
+  }
+  // 角度被新图占据后，该角度此前失败图的展示号说明与关联提醒一并失效。
+  for (const step of workflow.steps) {
+    if (!draft.slots.has(step.key)) continue
+    const failedOrdinal = draft.failedByAngle.get(step.key)
+    if (failedOrdinal === undefined) continue
+    draft.failed.delete(failedOrdinal)
+    draft.failedByAngle.delete(step.key)
+    for (const [mediaId, ordinal] of draft.ordinals) {
+      if (ordinal === failedOrdinal) {
+        ops.drafts.dropNoticeReferences(sessionId, mediaId)
+        break
+      }
+    }
+  }
+  for (const failure of result.failed) {
+    const ordinal = draft.ordinals.get(failure.id)
+    if (ordinal === undefined) continue
+    draft.failed.add(ordinal)
+    draft.failedByAngle.set(failure.angle, ordinal)
+  }
+  // 成功暂存清掉该图自己的失败说明。
+  for (const item of parsed.items) {
+    if (result.failed.some(failure => failure.id === item.id)) continue
+    const ordinal = draft.ordinals.get(item.id)
+    if (ordinal === undefined) continue
+    draft.failed.delete(ordinal)
+    for (const [angle, value] of draft.failedByAngle) {
+      if (value === ordinal) draft.failedByAngle.delete(angle)
+    }
+  }
+  for (const notice of parsed.notices) {
+    if (draft.notices.includes(notice.text)) continue
+    draft.notices.push(notice.text)
+    for (const id of notice.ids) {
+      const existing = draft.noticeRefs.get(id) ?? []
+      draft.noticeRefs.set(id, existing.includes(notice.text) ? existing : [...existing, notice.text])
+    }
+  }
+  // 候选随本批冲突刷新；角度已有槽位或候选已入槽时候选解决。
+  for (const conflict of result.conflicts.filter(item => item.reason === 'batch')) {
+    draft.candidates.set(conflict.angle, [...conflict.ids])
+  }
+  for (const [angle, ids] of draft.candidates) {
+    if (draft.slots.has(angle)) {
+      draft.candidates.delete(angle)
+      continue
+    }
+    const remaining = ids.filter(id => !isDraftSlotted(draft, id))
+    if (remaining.length === 0) draft.candidates.delete(angle)
+    else draft.candidates.set(angle, remaining)
+  }
+  // 模板与冻结配置热更（参数、角度、提示词、文案、通道与模型）使未提交的旧汇总失效。
+  const digest = specFingerprintOf(workflow, generation)
+  const templateChanged = draft.specDigest !== undefined && draft.specDigest !== digest
+  draft.specDigest = digest
+  if (changed || templateChanged) ops.drafts.bump(sessionId)
+}
+
+/** 判断一个媒体 id 是否被草稿槽位占用。 */
+function isDraftSlotted(draft: { slots: ReadonlyMap<string, { mediaId: string }> }, mediaId: string): boolean {
+  return [...draft.slots.values()].some(slot => slot.mediaId === mediaId)
+}
+
+/**
+ * 编排后置：按同步后的草稿决定发送缺口清单或汇总核对单；两条汇总分件由宿主
+ * 按分件协议发送，正文与确认行都确认后才按发送时的版本记展示资格——发送途中
+ * 的内容变更让迟到回执无法把新版本标成已展示。整轮已有正文、混批或丢证时即
+ * 使 `direct` 也降级为与 `continue` 相同的不发送不授展示，事实经批量结果交回
+ * 模型；`continue` 与缺省 reply 只把事实交回模型，宿主不发送也不授展示；空批
+ * 量查询不发送、不授展示。完整资格与 snapshot.ready、current、确认共用统一
+ * 结论：未决候选、失败图与未结清的判图输入都只发一件缺口清单，已说明的未用图
+ * 随完整核对单一起展示；初发前按统一资格核定（含收图窗口 quiet），在途或待判
+ * 定的图片让正文以缺口事实发出，不报已齐。正文回执后、确认行发送前与授展示
+ * 之前各复核一次同草稿同版本与收图窗口，窗口不静时不再继续确认行或授予展示。
+ * @param host - 工具宿主面。
+ * @param config - 已校验的工具配置。
+ * @param sessionId - 托管会话 id。
+ * @param workflow - 当前解析后的工作流。
+ * @param result - 本批成功投影。
+ * @param isEmptySubmission - 本批是否为空查询。
+ * @param reply - 本批回复模式。
+ * @param exclusive - 本批是否为独占的末次工具批次。
+ * @returns 发送的正文类别；`none` 表示本批没有发送。
+ */
+async function orchestratedPostlude(
+  host: MediaToolHost,
+  config: ToolsConfig,
+  sessionId: string,
+  workflow: ResolvedWorkflow,
+  result: MediaStageBatchSuccess,
+  isEmptySubmission: boolean,
+  reply: ReplyMode,
+  exclusive: boolean,
+): Promise<'summary' | 'missing' | 'none'> {
+  const ops = host.ops
+  if (ops === undefined) return 'none'
+  // continue 与历史只读调用不新增发送：核对单与缺口清单交给模型转述。
+  if (reply !== 'direct') return 'none'
+  // 混批、丢证或整轮已有正文时 direct 降级：与 continue 同样不发送、不授展示。
+  if (!exclusive) return 'none'
+  const draft = ops.drafts.of(sessionId)
+  // 发送前捕获草稿身份与版本：owner 与展示资格都绑定发送时的草稿。
+  const revisionBefore = draft.revision
+  const draftId = draft.draftId
+  if (result.unprocessed.length > 0 || result.failed.length > 0) return 'none'
+  // 空查询只回传状态，不发送也不授予展示。
+  if (isEmptySubmission) return 'none'
+  const blocked = result.conflicts.some(conflict => conflict.reason !== 'batch')
+  // 展示资格与 snapshot.ready、current、确认共用统一结论：模板与冻结配置未热更、
+  // 判图输入已结清（本批未结清的提交记在 processedIds）、没有失败图与未决候选、
+  // 全槽已占。已说明的未用图不阻断，随完整核对单正文一起展示。
+  const { ready, window } = summaryEligibilityOf(host, config, ops, sessionId, workflow)
+  if (!ready || blocked || draft.shownRevision === draft.revision) {
+    const unassignedNotes = [...draft.unassigned.entries()]
+      .filter(([id]) => !isDraftSlotted(draft, id))
+      .map(([id, looksLike]): PictureNoteShape => ({ ordinal: draft.ordinals.get(id) ?? 0, looksLike }))
+    let body = missingListText({
+      slots: slotLinesOf(draft, workflow),
+      missing: workflow.steps
+        .filter(step => !draft.slots.has(step.key))
+        .map(step => ({ label: step.label, hint: step.hint })),
+      candidates: candidateNotesOf(draft, workflow),
+      unused: unassignedNotes,
+      failed: [...draft.failed].map((ordinal): PictureNoteShape => ({ ordinal, looksLike: '读取失败' })),
+      notices: draft.notices,
+    })
+    // 收图窗口未静（在途或待判定图片）时缺口正文如实说明，不冒充完整进度。
+    const progress = collectWindowProgressLineOf(window)
+    if (progress !== undefined) body = `${body}\n· ${progress}`
+    const ownerKey = actionOwnerKeyOf(sessionId, revisionBefore, draftId, 'missing')
+    const outcome = await ops.delivery.publishTextPart(
+      { ownerKey, sessionId },
+      'summary_body',
+      body,
+      nextAttemptOf(ops, ownerKey),
+      LatencyScenes.missingList,
+    )
+    if (deliveredOf(outcome)) return 'missing'
+    return 'none'
+  }
+  const { body, confirmLine } = renderSummaryOf(draft, workflow)
+  const owner = { ownerKey: summaryOwnerKeyOf(sessionId, revisionBefore, draftId), sessionId }
+  const recheck = summaryRecheckOf(host, config, ops, sessionId, workflow, revisionBefore, draftId)
+  const outcome = await ops.delivery.publishSummary(owner, body, confirmLine, { body: LatencyScenes.summaryBody, confirm: LatencyScenes.summaryConfirm }, undefined, recheck)
+  // 正文与确认行都确认送达（或已有确证的去重命中）、收场身份未漂移，且末件回
+  // 执后复核仍通过（同草稿同版本、收图窗口已静、资格未变），才按发送时草稿记
+  // 展示资格；换绑或换代后的迟到回执不把旧结果当新身份的展示授权。
+  const delivered = outcome.identityStable && deliveredOf(outcome.body) && deliveredOf(outcome.confirm) && await recheck()
+  if (delivered) {
+    ops.drafts.markShown(sessionId, revisionBefore)
+    // 授予展示资格的同一结算点锁定展示授权：登记与消费按这份锁定核对归属。
+    markDisplayedAuthorityOf(ops, host, sessionId, draftId, revisionBefore)
+  }
+  // 只有正文与确认行都已确认送达（或已有确证）才把本批视为已交付汇总。
+  return delivered ? 'summary' : 'none'
+}
+
+/** 汇总与缺口文案共用的图片说明形状。 */
+interface PictureNoteShape {
+  /** 展示号。 */
+  readonly ordinal: number
+  /** 画面描述。 */
+  readonly looksLike: string
+}
+
+/** 从草稿按 steps 顺序渲染已整理槽位行。 */
+function slotLinesOf(draft: { slots: ReadonlyMap<string, { ordinal: number }> }, workflow: ResolvedWorkflow) {
+  return workflow.steps
+    .filter(step => draft.slots.has(step.key))
+    .map((step, index) => ({
+      index: index + 1,
+      label: step.label,
+      ordinal: draft.slots.get(step.key)?.ordinal ?? 0,
+    }))
+}
+
+/**
+ * 按当前草稿构造整份快照；`im_workflow_spec` 与批量工具结果共用。只读，
+ * 不产生副作用；候选、未用图、失败图与已选槽位都带可回指的媒体 id 与展示号。
+ * `ready` 是与批量后置、`current`、确认一致的统一展示资格结论。
+ * @param ops - 宿主编排根服务。
+ * @param sessionId - 托管会话 id。
+ * @param workflow - 当前解析后的工作流。
+ * @param eligibility - 统一资格结论；由调用方按当前宿主面与配置核对。
+ * @returns 草稿快照。
+ */
+function draftSnapshotOf(
+  ops: WeixinVideoOps,
+  sessionId: string,
+  workflow: ResolvedWorkflow,
+  eligibility: { ready: boolean },
+): DraftSnapshot {
+  const draft = ops.drafts.of(sessionId)
+  const staged: Record<string, number> = {}
+  const slots: DraftSnapshot['slots'] = []
+  for (const step of workflow.steps) {
+    const slot = draft.slots.get(step.key)
+    if (slot === undefined) continue
+    staged[step.key] = slot.ordinal
+    slots.push({ angle: step.key, mediaId: slot.mediaId, ordinal: slot.ordinal })
+  }
+  const candidates = [...(draft.candidates ?? new Map<string, readonly string[]>()).entries()]
+    .filter(([, ids]) => ids.length > 0)
+    .map(([angle, ids]) => ({
+      angle,
+      ids: ids.map(id => ({ id, ordinal: draft.ordinals.get(id) ?? 0 })),
+    }))
+    .sort((left, right) => workflow.steps.findIndex(step => step.key === left.angle) - workflow.steps.findIndex(step => step.key === right.angle))
+  return {
+    revision: draft.revision,
+    ...(draft.shownRevision === undefined ? {} : { shownRevision: draft.shownRevision }),
+    versionId: workflow.version.id,
+    staged,
+    slots,
+    missing: workflow.steps.filter(step => !draft.slots.has(step.key)).map(step => step.key),
+    candidates,
+    unassigned: [...draft.unassigned.entries()].map(([id, looksLike]) => ({
+      id,
+      ordinal: draft.ordinals.get(id) ?? 0,
+      looksLike,
+    })),
+    failed: [...draft.failed].map(ordinal => ({ ordinal })),
+    notices: [...draft.notices],
+    pendingConfirmation: draft.shownRevision === draft.revision,
+    ready: eligibility.ready,
+  }
+}
+
+/**
+ * 计算一个已解析工作流的模板与冻结配置指纹；配置热更（参数、角度、提示词、
+ * 文案、生成通道与模型）后指纹变化，未提交的旧汇总随之失效，随后的确认冻结
+ * 与当前配置保持一致。导出供测试夹具构造与批量归类一致的草稿指纹。
+ * @param workflow - 已解析工作流。
+ * @param generation - 冻结进创建请求的通道与模型配置。
+ * @returns 稳定指纹串。
+ */
+export function specFingerprintOf(workflow: ResolvedWorkflow, generation: ToolsConfig['generation']): string {
+  return JSON.stringify([
+    workflow.version.id,
+    workflow.steps.map(step => [step.key, step.label, step.hint]),
+    workflow.defaults,
+    workflow.prompt,
+    generation.channel,
+    generation.model,
+  ])
+}
+
+/**
+ * 读取会话未结清的判图输入：本判图轮次内已有提交但轮次未结清，或收图账本仍有
+ * 已投递待判定的轮次。两种状态下素材还在变化，不授展示资格。
+ * @param host - 工具宿主面。
+ * @param ops - 宿主编排根服务。
+ * @param sessionId - 托管会话 id。
+ * @returns `pending` 为仍有待判定图片；`unjudgedCount` 是本轮尚无归类结论的张数，
+ * 轮次已不可考时为 undefined。
+ */
+function pendingJudgementOf(
+  host: MediaToolHost,
+  ops: WeixinVideoOps,
+  sessionId: string,
+): { pending: boolean; unjudgedCount: number | undefined } {
+  const draft = ops.drafts.of(sessionId)
+  const round = host.collect?.collectRoundOf?.(brandString<SessionId>(sessionId))
+  if (round === undefined) {
+    return { pending: (draft.processedIds?.size ?? 0) > 0, unjudgedCount: undefined }
+  }
+  const settled = (id: string): boolean =>
+    draft.processedIds?.has(id) === true
+    || [...draft.slots.values()].some(slot => slot.mediaId === id)
+    || draft.unassigned.has(id)
+    || [...(draft.candidates?.values() ?? [])].some(ids => ids.includes(id))
+  return { pending: true, unjudgedCount: round.ids.filter(id => !settled(id)).length }
+}
+
+/**
+ * 汇总展示资格的统一核对：模板与冻结配置指纹一致、判图输入已结清、收图窗口已
+ * 静、草稿满足 {@link isReadyForSummary}。在途、待判或未注入成功的图片都让窗
+ * 口不静，正式核对单不授资格。批量后置、`snapshot.ready`、`current` 与确认共
+ * 用同一份结论，避免各入口口径漂移。收图窗口面缺席时跳过窗口检查，保持无窗
+ * 口面装配的既有行为。
+ * @param host - 工具宿主面。
+ * @param config - 已校验的工具配置。
+ * @param ops - 宿主编排根服务。
+ * @param sessionId - 托管会话 id。
+ * @param workflow - 当前解析后的工作流。
+ * @returns 资格结论与其不成立的独立原因。
+ */
+function summaryEligibilityOf(
+  host: MediaToolHost,
+  config: ToolsConfig,
+  ops: WeixinVideoOps,
+  sessionId: string,
+  workflow: ResolvedWorkflow,
+): { ready: boolean; pendingJudgement: boolean; unjudgedCount: number | undefined; specDigestChanged: boolean; window: CollectWindowFacts | undefined } {
+  const draft = ops.drafts.of(sessionId)
+  const specDigestChanged = draft.specDigest !== undefined && draft.specDigest !== specFingerprintOf(workflow, config.generation)
+  const judgement = pendingJudgementOf(host, ops, sessionId)
+  const window = host.collect?.collectWindowOf?.(brandString<SessionId>(sessionId))
+  const windowQuiet = window === undefined || window.quiet
+  return {
+    ready: windowQuiet && !specDigestChanged && !judgement.pending && isReadyForSummary(draft, workflow),
+    pendingJudgement: judgement.pending,
+    unjudgedCount: judgement.unjudgedCount,
+    specDigestChanged,
+    window,
+  }
+}
+
+/**
+ * 构造一次汇总编排的中途复核：正文与确认行之间、授展示之前各自调用。核对草稿
+ * 仍是发送时锁定的同一草稿同一版本、收图窗口已静、且与批量后置、`current`、
+ * 确认共用的统一资格结论仍然成立；收图窗口面缺席时跳过窗口检查。任何一项漂移
+ * 都不得继续确认行或授予展示。
+ * @param host - 工具宿主面。
+ * @param config - 已校验的工具配置。
+ * @param ops - 宿主编排根服务。
+ * @param sessionId - 托管会话 id。
+ * @param workflow - 当前解析后的工作流。
+ * @param revision - 编排入口锁定的草稿版本。
+ * @param draftId - 编排入口锁定的草稿身份。
+ * @returns 复核通过为 true 的异步判定。
+ */
+function summaryRecheckOf(
+  host: MediaToolHost,
+  config: ToolsConfig,
+  ops: WeixinVideoOps,
+  sessionId: string,
+  workflow: ResolvedWorkflow,
+  revision: number,
+  draftId: string,
+): () => Promise<boolean> {
+  return async () => {
+    const draft = ops.drafts.of(sessionId)
+    if (draft.draftId !== draftId || draft.revision !== revision) return false
+    const window = host.collect?.collectWindowOf?.(brandString<SessionId>(sessionId))
+    if (window !== undefined && !window.quiet) return false
+    return summaryEligibilityOf(host, config, ops, sessionId, workflow).ready
+  }
+}
+
+/** 缺口清单里一个角度的候选行：模板标签与候选图的展示号。 */
+interface CandidateNoteShape {
+  /** 模板角度标签。 */
+  readonly label: string
+  /** 候选图的展示号，按提交顺序。 */
+  readonly ordinals: number[]
+}
+
+/**
+ * 从草稿候选构造缺口清单的候选行；展示号可回指「您发的第 k 张」。
+ * @param draft - 会话草稿。
+ * @param workflow - 当前解析后的工作流。
+ * @returns 按 steps 顺序排列的候选行。
+ */
+function candidateNotesOf(draft: SessionDraft, workflow: ResolvedWorkflow): CandidateNoteShape[] {
+  return [...(draft.candidates ?? new Map<string, readonly string[]>()).entries()]
+    .filter(([, ids]) => ids.length > 0)
+    .map(([angle, ids]) => ({
+      label: workflow.steps.find(step => step.key === angle)?.label ?? angle,
+      ordinals: ids.map(id => draft.ordinals.get(id) ?? 0).filter(ordinal => ordinal > 0),
+    }))
+    .filter(note => note.ordinals.length > 0)
+    .sort((left, right) => {
+      const leftKey = workflow.steps.find(step => step.label === left.label)?.index ?? Number.MAX_SAFE_INTEGER
+      const rightKey = workflow.steps.find(step => step.label === right.label)?.index ?? Number.MAX_SAFE_INTEGER
+      return leftKey - rightKey
+    })
+}
+
+/**
+ * 按收图窗口事实构造缺口正文的进度说明：在途与待判定图片各给准确张数。窗口已
+ * 静或面缺席时为 undefined，缺口正文不附进度行。
+ * @param window - 收图窗口事实快照。
+ * @returns 一句进度说明；无需说明时为 undefined。
+ */
+function collectWindowProgressLineOf(window: CollectWindowFacts | undefined): string | undefined {
+  if (window === undefined || window.quiet) return undefined
+  if (window.inFlightIds.length > 0) return `还有 ${window.inFlightIds.length} 张图片在收取中，收齐后我会把完整清单发给您`
+  if (window.pendingCount > 0) return `还有 ${window.pendingCount} 张图片等待判定，判定完成后我会把完整清单发给您`
+  return '本轮收图还没有完成，稍后我会把完整清单发给您'
+}
+
+/**
+ * 按当前草稿构造缺口或核对单正文；`im_video_reply` 的 `current` 动作使用。
+ * `ready` 来自 {@link summaryEligibilityOf} 的统一资格：完整时渲染核对单正文
+ * （已展示的版本也渲染同一正文，current 重显按新分件尝试重新发送当前版），
+ * 不完整时渲染一件含候选展示号、未用图与失败图的准确缺口，判图未结清或收图
+ * 窗口未静时如实说明仍在处理的图片，不冒充完整清单。
+ * @param ops - 宿主编排根服务。
+ * @param sessionId - 托管会话 id。
+ * @param workflow - 当前解析后的工作流。
+ * @param ready - 统一资格结论。
+ * @param judgement - 判图事实：`pending` 为判图输入未结清；`unjudgedCount` 是
+ *   尚无归类结论的张数，轮次已不可考时为 undefined。
+ * @param window - 收图窗口事实；判图未结清时判图说明优先，窗口面缺席按已静处理。
+ * @returns 正文。
+ */
+function currentTextOf(
+  ops: WeixinVideoOps,
+  sessionId: string,
+  workflow: ResolvedWorkflow,
+  ready: boolean,
+  judgement: { pending: boolean; unjudgedCount: number | undefined },
+  window: CollectWindowFacts | undefined,
+): string {
+  const draft = ops.drafts.of(sessionId)
+  if (ready) {
+    return renderSummaryOf(draft, workflow).body
+  }
+  const body = missingListText({
+    slots: slotLinesOf(draft, workflow),
+    missing: workflow.steps
+      .filter(step => !draft.slots.has(step.key))
+      .map(step => ({ label: step.label, hint: step.hint })),
+    candidates: candidateNotesOf(draft, workflow),
+    unused: [...draft.unassigned.entries()]
+      .filter(([id]) => !isDraftSlotted(draft, id))
+      .map(([id, looksLike]): PictureNoteShape => ({ ordinal: draft.ordinals.get(id) ?? 0, looksLike })),
+    failed: [...draft.failed].map((ordinal): PictureNoteShape => ({ ordinal, looksLike: '读取失败' })),
+    notices: draft.notices,
+  })
+  if (judgement.pending) {
+    if (judgement.unjudgedCount === undefined) {
+      // 判图轮次已不可考（如超时被收走）但仍有提交未结清：只说明判图未完成，
+      // 不报具体张数，也不冒充完整清单。
+      return `${body}\n· 本轮判图还没有完成，稍后我会把完整清单发给您`
+    }
+    if (judgement.unjudgedCount === 0) return body
+    return `${body}\n· 本轮还有 ${judgement.unjudgedCount} 张图片在识别中，归类完成后我会把完整清单发给您`
+  }
+  const progress = collectWindowProgressLineOf(window)
+  return progress === undefined ? body : `${body}\n· ${progress}`
+}
+
+/** 会话的内部执行面：把宿主批量执行面包装成协调器可调用的单调用入口。 */
+function innerExecutorOf(host: MediaToolHost, agent: Agent): InnerExecutor {
+  const tools = host.tools
+  if (tools === undefined) throw new MediaWorkflowError('workflow_invalid', 'MCP tool execution service is unavailable')
+  return {
+    execute: (callId, toolName, args, signal) => executeInnerToolWithId(tools, agent, signal, callId, toolName, args),
+  }
+}
+
+/**
+ * 按调用 id 执行一个内部 MCP 工具；许可的绑定与消费都以同一个 id 进行。
+ * @param tools - preset scope 继承的批量执行面。
+ * @param agent - 当前托管 Agent。
+ * @param signal - 取消信号。
+ * @param callId - 完整内层调用 id。
+ * @param name - 内部工具公共名。
+ * @param args - 已含 robotId 的服务端参数。
+ * @returns 内部工具的 canonical 执行结果。
+ */
+async function executeInnerToolWithId(
+  tools: NonNullable<MediaToolHost['tools']>,
+  agent: Agent,
+  signal: AbortSignal,
+  callId: string,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<ToolExecutionResult> {
+  const batch = await tools.execute({
+    calls: [{
+      type: 'tool-call',
+      id: brandString<ToolCallId>(callId),
+      name,
+      arguments: JSON.stringify(args),
+    }],
+    agent,
+    signal,
+  })
+  const result = batch.results[0]?.result
+  if (result === undefined) throw new MediaWorkflowError('workflow_invalid', 'MCP tool batch returned no result')
+  return result
 }
 
 /**
@@ -1464,19 +2320,40 @@ function currentWorkflowOf(host: MediaToolHost, config: ToolsConfig, sessionId: 
 export async function runMediaStageBatch(
   host: MediaToolHost,
   config: ToolsConfig,
-  args: { items?: unknown; unassigned?: unknown; override?: unknown },
-  exec: MediaExecutionContext,
+  args: { items?: unknown; unassigned?: unknown; override?: unknown; notices?: unknown; reply?: unknown },
+  exec: MediaExecutionContext & { readonly concludeTurn?: () => void; readonly callId?: string },
 ): Promise<MediaStageBatchSuccess | MediaStageBatchError> {
   try {
     if (exec.agent === undefined) throw new MediaWorkflowError('workflow_invalid', 'media stage batch has no agent')
     const sessionId = exec.agent.session.id
     const collectSessionId = brandString<SessionId>(sessionId)
+    // 首个工具访问先等草稿恢复结算：整理以恢复稿为起点，不在恢复在途时读写新稿。
+    await ensureDraftReady(host, config, sessionId)
     const workflow = currentWorkflowOf(host, config, sessionId)
     const angles = sessionAnglesOf(host, sessionId)
     const chat = homeChatOf(host, exec, 'workflow_invalid')
     const submission = parseMediaStageBatchArgs(args, new Set(workflow.steps.map(step => step.key)))
     const round = host.collect?.collectRoundOf?.(collectSessionId)
+    const orchestrated = host.ops !== undefined
+    const fingerprintBefore = orchestrated ? slotFingerprintOf(angles) : ''
+    const slotsBefore = orchestrated ? new Map(angles) : new Map<string, AngleSlot>()
+    if (orchestrated && round !== undefined) {
+      // 展示号按真实入站顺序在本批对账前分配；跨批纠正复用原映射。
+      host.ops?.drafts.assignOrdinals(sessionId, round.ids)
+    }
     const isEmptySubmission = submission.items.length === 0 && submission.unassigned.length === 0
+    if (round !== undefined && !isEmptySubmission) {
+      // 判图轮次中的写入必须有来源：本轮清单、已入槽素材或最近周期的图；未登记
+      // id 整批拒绝，零写入且轮次保留（实施单 §2.3 无来源媒体禁止）。
+      const known = (id: string): boolean =>
+        round.ids.includes(id)
+        || [...angles.values()].some(slot => slot.mediaId === id)
+        || host.collect?.isRecentCollect?.(collectSessionId, id) === true
+      const unknownId = [...submission.items, ...submission.unassigned].find(item => !known(item.id))
+      if (unknownId !== undefined) {
+        throw new MediaWorkflowError('workflow_invalid', 'batch contains media ids outside the judged round')
+      }
+    }
     const conflicts: MutableMediaStageBatchConflict[] = []
     const conflicted = new Set<MediaStageBatchItem>()
     if (!isEmptySubmission) {
@@ -1549,12 +2426,30 @@ export async function runMediaStageBatch(
       ...submission.unassigned.map(item => item.id),
       ...conflicts.flatMap(conflict => [...conflict.ids]),
     ])
+    const draftBook = orchestrated ? host.ops?.drafts : undefined
+    const draftForRound = draftBook === undefined ? undefined : draftBook.of(sessionId)
+    if (draftForRound !== undefined && draftForRound.processedIds === undefined) draftForRound.processedIds = new Set()
+    const settledIds = draftForRound?.processedIds
+    // 本轮清单中此前批次的已提交项不再计入遗漏：已入槽素材两装配通用，候选、
+    // 未归属与失败图的跨批记忆由编排草稿持有。
+    const settledBySlots = (id: string): boolean => [...angles.values()].some(slot => slot.mediaId === id)
+    const settledByDraft = (id: string): boolean =>
+      settledIds?.has(id) === true
+      || draftForRound?.unassigned.has(id) === true
+      || [...draftForRound?.candidates?.values() ?? []].some(ids => ids.includes(id))
     const unprocessed = round === undefined || isEmptySubmission
       ? []
-      : round.ids.filter(id => !processedIds.has(id))
-    if (round !== undefined && !isEmptySubmission) host.collect?.settleCollectRound?.(collectSessionId, round.roundId)
+      : round.ids.filter(id => !processedIds.has(id) && !settledBySlots(id) && !settledByDraft(id))
+    // 本轮清单全部结算才消费轮次；unprocessed 非空时继续判图，不提前结轮。
+    if (round !== undefined && !isEmptySubmission) {
+      for (const id of processedIds) settledIds?.add(id)
+    }
+    if (round !== undefined && !isEmptySubmission && unprocessed.length === 0) {
+      settledIds?.clear()
+      host.collect?.settleCollectRound?.(collectSessionId, round.roundId)
+    }
     const projection = stageProjectionOf(workflow, angles)
-    return {
+    const result: MediaStageBatchSuccess = {
       ok: true,
       staged: projection.staged,
       missing: projection.missing,
@@ -1563,13 +2458,30 @@ export async function runMediaStageBatch(
       unprocessed,
       failed,
     }
+    if (orchestrated && host.ops !== undefined) {
+      syncDraftOf(host.ops, sessionId, workflow, config.generation, angles, slotsBefore, submission, result, fingerprintBefore)
+      // 内容变更、候选与待判刷新后衔接持久化：按同会话尾链落地，失败已由运行
+      // 时脱敏告警，内存稿保留。
+      queueDraftSave(host, sessionId)
+      const evidence = await readTurnEvidence(exec.agent.session)
+      const exclusive = exclusiveBatchOf(evidence, exec.callId === undefined ? undefined : String(exec.callId))
+      const sentKind = await orchestratedPostlude(host, config, sessionId, workflow, result, isEmptySubmission, submission.reply, exclusive)
+      if (submission.reply === 'direct' && sentKind !== 'none' && result.unprocessed.length === 0) {
+        // 独占 direct：清单已确认送达且本批没有其他调用与正文时才收尾。
+        await concludeAfterDelivered(exec, evidence, true)
+      }
+      return { ...result, snapshot: draftSnapshotOf(host.ops, sessionId, workflow, summaryEligibilityOf(host, config, host.ops, sessionId, workflow)) }
+    }
+    return result
   } catch {
     return mediaStageBatchFailure()
   }
 }
 
 /**
- * 清空一个会话的角度映射与暂存文件；单个文件删除失败只记告警，不阻断其余清理。
+ * 清空一个会话的角度映射与暂存文件；删除成功后同步失效进程内索引。单个文件
+ * 删除失败只记告警，不阻断其余清理。活动占用中的暂存项不删除也不失效：释放
+ * 后由下一次过期清扫或卸载清理回收。
  * @param host - 工具宿主面。
  * @param sessionId - 托管会话 id。
  * @returns 被清空的角度数。
@@ -1577,8 +2489,10 @@ export async function runMediaStageBatch(
 async function clearSessionAngles(host: MediaToolHost, sessionId: string): Promise<number> {
   const angles = sessionAnglesOf(host, sessionId)
   for (const slot of angles.values()) {
+    if (host.staging.index?.occupied(slot.stagedId) === true) continue
     try {
       await removeStaged(host.staging.dir, slot.stagedId)
+      host.staging.index?.invalidate(slot.stagedId)
     } catch (error: unknown) {
       warnStagedRemoval(host, error)
     }
@@ -1590,25 +2504,64 @@ async function clearSessionAngles(host: MediaToolHost, sessionId: string): Promi
 
 /**
  * 清空一个会话的角度映射、暂存文件与未判定收集轮次。
- * 单个文件删除失败只记告警，不阻断其余清理。
+ * 单个文件删除失败只记告警，不阻断其余清理。宿主编排下按取消意图处理可取消
+ * 草稿；已派发的意图返回真实状态，不能撤销远端，也不清创建记录。
  * @param host - 工具宿主面。
- * @param args - registry 校验后的入参；必须为空对象。
+ * @param config - 已校验的工具配置；清空前的草稿恢复结算按它核对暂存与模板。
+ * @param args - registry 校验后的入参；只接受可选 `reply`。
  * @param exec - 工具执行上下文。
  * @returns 成功清空的项数，或唯一的 `workflow_invalid` 稳定错误。
  */
 export async function runMediaReset(
   host: MediaToolHost,
+  config: ToolsConfig,
   args: Record<string, unknown>,
-  exec: MediaExecutionContext,
+  exec: MediaExecutionContext & { readonly concludeTurn?: () => void; readonly callId?: string },
 ): Promise<MediaResetSuccess | MediaResetError> {
   try {
-    if (Object.keys(args).length > 0) throw new MediaWorkflowError('workflow_invalid', 'media reset received unexpected input')
+    const reply = replyModeOf(args, ['reply'])
+    if (Object.keys(args).some(key => key !== 'reply')) throw new MediaWorkflowError('workflow_invalid', 'media reset received unexpected input')
     if (exec.agent === undefined) throw new MediaWorkflowError('workflow_invalid', 'media reset has no agent')
     const sessionId = brandString<SessionId>(exec.agent.session.id)
     recycleSessionState(host, exec.agent.session.id)
     homeChatOf(host, exec, 'workflow_invalid')
+    // 清空前先等草稿恢复就绪：恢复在途时清空会被采纳的恢复稿复活，先等结算
+    // 再重置。
+    await ensureDraftReady(host, config, exec.agent.session.id)
+    const ops = host.ops
+    let dispatched = false
+    if (ops !== undefined) {
+      const open = ops.store.openOf(sessionId)
+      dispatched = open !== undefined && ['dispatching', 'accepted', 'uncertain'].includes(open.phase)
+    }
     const cleared = await clearSessionAngles(host, exec.agent.session.id)
     host.collect?.clearCollect?.(sessionId)
+    if (ops !== undefined) {
+      // 作废恢复资格后重置：在途恢复在采纳前复核作废标记，已清空的稿不被复活；
+      // 持久化草稿行按尾链清除，行缺席幂等成功。
+      ops.draftRuntime?.invalidate(sessionId)
+      ops.drafts.reset(sessionId)
+      queueDraftClear(host, sessionId)
+      if (!dispatched) {
+        // 只清可取消草稿；创建记录与受理任务不受重置影响。
+        for (const record of ops.store.ofSession(sessionId)) {
+          if (['claimed', 'uploading', 'prepared'].includes(record.phase)) {
+            await ops.store.mutate(record.operationId, ['claimed', 'uploading', 'prepared'], current => ({ ...current, phase: 'rejected' }))
+          }
+        }
+      }
+      if (reply === 'direct') {
+        // 取消确认只在独占批次以动作分件发送：混批、丢证或有正文时降级为
+        // continue；确认送达才收尾，重复取消各自发送。
+        const evidence = await readTurnEvidence(exec.agent.session)
+        if (exclusiveBatchOf(evidence, exec.callId === undefined ? undefined : String(exec.callId))) {
+          const text = dispatched ? DISPATCH_NOT_CANCELLABLE_TEXT : DRAFT_CANCELLED_TEXT
+          const draft = ops.drafts.of(sessionId)
+          const outcome = await publishActionText(ops, sessionId, draft.revision, draft.draftId, 'reset_notice', text, LatencyScenes.cancel)
+          await concludeAfterDelivered(exec, evidence, deliveredOf(outcome))
+        }
+      }
+    }
     return { ok: true, cleared }
   } catch {
     return { ok: false, error: { code: 'workflow_invalid', message: messageOf('workflow_invalid') } }
@@ -1627,10 +2580,11 @@ export async function runMediaReset(
 export async function runWorkflowSelect(
   host: MediaToolHost,
   config: ToolsConfig,
-  args: { version?: unknown },
-  exec: MediaExecutionContext,
+  args: { version?: unknown; reply?: unknown },
+  exec: MediaExecutionContext & { readonly concludeTurn?: () => void; readonly callId?: string },
 ): Promise<WorkflowSelectSuccess | WorkflowSelectError> {
   try {
+    const reply = replyModeOf(args, ['version', 'reply'])
     if (exec.agent === undefined) throw new MediaWorkflowError('workflow_invalid', 'workflow select has no agent')
     const versionId = args.version
     if (typeof versionId !== 'string' || versionId.trim() === '') {
@@ -1642,12 +2596,36 @@ export async function runWorkflowSelect(
     recycleSessionState(host, exec.agent.session.id)
     homeChatOf(host, exec, 'workflow_invalid')
     const sessionId = brandString<SessionId>(exec.agent.session.id)
+    // 切换前先等草稿恢复就绪：恢复稿的模板选择参与换版裁决，不覆盖在途恢复。
+    await ensureDraftReady(host, config, exec.agent.session.id)
     const current = host.selections.of(exec.agent.session.id) ?? config.defaultVersion
-    if (current !== version.id) {
+    const switched = current !== version.id
+    if (switched) {
       await clearSessionAngles(host, exec.agent.session.id)
       host.collect?.clearCollect?.(sessionId)
+      // 真正换版：清空当前草稿和未判定轮次，建立新草稿与新编号域；作废恢复资
+      // 格并按尾链清除持久化草稿行，防在途恢复或重启复活旧模板的旧稿。
+      host.ops?.draftRuntime?.invalidate(sessionId)
+      host.ops?.drafts.reset(sessionId)
+      queueDraftClear(host, sessionId)
     }
     host.selections.set(exec.agent.session.id, version.id)
+    if (host.ops !== undefined) {
+      // 草稿记录真实选择的模板：冻结规格与展示都按它解析，不再回落默认版本。
+      const draft = host.ops.drafts.of(sessionId)
+      draft.versionId = version.id
+      draft.specDigest = specFingerprintOf(workflow, config.generation)
+    }
+    if (host.ops !== undefined && reply === 'direct') {
+      // 换版指引只在独占批次以动作分件发送：混批、丢证或有正文时降级为
+      // continue；确认送达才收尾，重复换版各自发送。
+      const evidence = await readTurnEvidence(exec.agent.session)
+      if (exclusiveBatchOf(evidence, exec.callId === undefined ? undefined : String(exec.callId))) {
+        const draft = host.ops.drafts.of(sessionId)
+        const outcome = await publishActionText(host.ops, sessionId, draft.revision, draft.draftId, 'guide', GUIDE_TEXT, 'guide')
+        await concludeAfterDelivered(exec, evidence, deliveredOf(outcome))
+      }
+    }
     return {
       ok: true,
       version: { id: workflow.version.id, name: workflow.version.name, steps: workflow.steps, defaults: workflow.defaults },
@@ -1677,13 +2655,25 @@ export async function runMediaUpload(
       throw new MediaWorkflowError('upload_failed')
     }
     if (values.some(id => typeof id !== 'string' || id.trim() === '')) throw new MediaWorkflowError('upload_failed')
-    const batch = await uploadStaged(host.staging.dir, values, host.staging.ttlMs, host.workbench, exec.signal, {
-      ...host.upload,
-      onFailure: (stage, detail) => {
-        host.staging.logger?.warn(`yootun-im-weixin-video: media upload failed at ${stage}: ${detail}`)
-      },
-    })
-    return { ok: true, items: batch.items }
+    // 暂存读取加上传全程占用引用：与编排派发路径同一保护，读取或上传失败时
+    // `finally` 对称释放，避免并发清扫删除正在读取的文件。
+    const index = host.staging.index
+    if (index !== undefined) {
+      for (const id of values) index.occupy(id)
+    }
+    try {
+      const batch = await uploadStaged(host.staging.dir, values, host.staging.ttlMs, host.workbench, exec.signal, {
+        ...host.upload,
+        onFailure: (stage, detail) => {
+          host.staging.logger?.warn(`yootun-im-weixin-video: media upload failed at ${stage}: ${detail}`)
+        },
+      })
+      return { ok: true, items: batch.items }
+    } finally {
+      if (index !== undefined) {
+        for (const id of values) index.vacate(id)
+      }
+    }
   } catch (error: unknown) {
     return failureOf(error)
   }
@@ -1850,10 +2840,14 @@ export async function runWorkflowSpec(
     const workflow: ResolvedWorkflow = host === undefined
       ? resolveWorkflow(config)
       : currentWorkflowOf(host, config, exec.agent?.session.id)
+    const ops = host?.ops
     return {
       ok: true,
       version: { id: workflow.version.id, name: workflow.version.name, steps: workflow.steps, defaults: workflow.defaults },
       versions: listWorkflowVersions(config),
+      ...(ops !== undefined && exec.agent !== undefined && host !== undefined
+        ? { snapshot: draftSnapshotOf(ops, exec.agent.session.id, workflow, summaryEligibilityOf(host, config, ops, exec.agent.session.id, workflow)) }
+        : {}),
     }
   } catch (error: unknown) {
     return readFailureOf(error)
@@ -1882,6 +2876,1102 @@ export async function runWorkflowPrompt(
     return { ok: true, prompt: workflow.prompt }
   } catch (error: unknown) {
     return readFailureOf(error)
+  }
+}
+
+/** `im_video_reply` 的稳定结果。 */
+export interface VideoReplySuccess {
+  /** 成功标记。 */
+  readonly ok: true
+  /** 执行的动作。 */
+  readonly action: 'guide' | 'current' | 'progress' | 'resend' | 'new_draft'
+  /** 动作结果。 */
+  readonly outcome: 'sent' | 'none' | 'clarify' | 'refused'
+  /** 已由宿主发送的消息类别；未发送时为空数组。 */
+  readonly sent: string[]
+  /** 需要模型继续回答的事实；direct 收尾时为空。 */
+  readonly note?: string
+}
+
+/** `im_video_generate` 的稳定结果。 */
+export interface VideoGenerateSuccess {
+  /** 成功标记。 */
+  readonly ok: true
+  /** 执行的动作。 */
+  readonly action: 'confirm' | 'retry_original'
+  /** 动作结果：受理、复用既有意图、业务拒绝、结果不明或资格不成立。 */
+  readonly outcome: 'accepted' | 'reused' | 'rejected' | 'uncertain' | 'refused'
+  /** 交付状态。 */
+  readonly delivery: 'not_sent' | 'confirmed' | 'failed' | 'uncertain' | 'already_sent'
+  /** 已由宿主发送的消息类别。 */
+  readonly sent: string[]
+  /** 需要模型继续回答的事实；direct 收尾时为空。 */
+  readonly note?: string
+}
+
+/** 工具执行可见的会话读取面；生产 Session 提供，最小测试面只有 id。 */
+export interface TurnEventWindow {
+  /** 会话 id。 */
+  readonly id: string
+  /** 日志长度；尾部窗口从此倒退。 */
+  readonly seq?: number
+  /** 尾部事件读取；生产 Session 提供，缺席时证据不足，不发送固定回复也不收尾。 */
+  readEvents?(fromSeq?: number, toSeqExclusive?: number): Promise<readonly unknown[]>
+}
+
+/** 动作分件尝试号的查询上限；实际序列远短于此。 */
+const MAX_PART_ATTEMPT = 64
+
+/**
+ * 在真实受控交付后结束回合；独占批次裁决不允许时保持继续路径，把结果交给
+ * 模型。裁决使用发送前读取的同一份本轮证据：发送不产生 assistant 事件，快照
+ * 在发送后仍然成立。
+ * @param exec - 工具执行上下文。
+ * @param evidence - 发送前读取的本轮证据。
+ * @param delivered - 本次的固定回复或文件是否确认送达。
+ */
+async function concludeAfterDelivered<AgentType extends { readonly session: TurnEventWindow }>(
+  exec: MediaExecutionContext<AgentType> & { readonly concludeTurn?: () => void; readonly callId?: string },
+  evidence: TurnEvidence | undefined,
+  delivered: boolean,
+): Promise<void> {
+  if (!delivered || !exclusiveBatchOf(evidence, exec.callId === undefined ? undefined : String(exec.callId))) return
+  exec.concludeTurn?.()
+}
+
+/** 授权认领被拒绝时给模型的可行动说明；说明本轮缺什么证据以及下一步。 */
+const AUTHORITY_REJECTION_TEXT: Record<RelayClaimRejection, string> = {
+  empty_evidence: '本轮没有读到已进入对话的真实用户消息，无法核实授权；请重新发送你的要求。',
+  not_relay: '本轮的消息不是微信平台入站，不能作为授权；请直接在聊天里重新发送。',
+  unknown_message: '本轮消费的消息没有对应的入站登记，不能作为授权；请重新发送你的要求。',
+  ambiguous: '本轮混入了多条相互矛盾或未登记的消息，无法确认哪一条是授权；请分开逐条发送。',
+  superseded: '已有更新的消息待处理；请等最新的消息处理完后再确认。',
+  not_admitted: '上一条消息还没有确认送达；请稍后重试。',
+  non_textual: '图片或系统消息不能作为授权；请用文字回复。',
+  sender_mismatch: '消息发送者与会话归属不一致，无法授权；请从原聊天重新发送。',
+  chat_mismatch: '消息来自非主聊天，无法授权；请从原聊天重新发送。',
+  already_consumed: '这条消息已经使用过，不能重复授权；请重新发送新的要求。',
+  authority_missing: '这条消息登记时没有取得核对单的展示授权，不能作为操作依据；请回复「current」重新核对后再确认。',
+  authority_drifted: '展示之后会话归属发生了变化，之前的展示授权不能再使用；请回复「current」重新核对后再确认。',
+}
+
+/** 确认授权成立但草稿身份已漂移的拒绝说明：登记与当前草稿不再是同一份。 */
+const CONFIRM_STALE_DRAFT_TEXT = '整理结果已经更新，请以最新一条核对单为准重新确认。'
+
+/** 模板或冻结配置热更使旧汇总失效的拒绝说明。 */
+const CONFIRM_HOTSWAP_TEXT = '模板或生成参数已更新，之前的整理结果已失效；请回复「current」重新核对后再确认。'
+
+/** 候选、未判完输入或在途图片等未决事实的拒绝说明。 */
+const CONFIRM_UNSETTLED_TEXT = '还有图片没有整理完，请等最新清单核对完成后再确认。'
+
+/**
+ * 用当前轮已消费的 relay 用户消息认领一次动作授权：按精确会话记录核对原主
+ * 聊天、发送者与更新入站，再核对登记携带的展示授权与当前身份的一致性，返回
+ * 本轮授权消息的原始键与认领的到达登记。借到的父记录、双主并存、无展示授权
+ * 或登记后身份漂移都拒绝；认领失败时返回可行动说明，调用方不得进入任何写端口。
+ * @param ops - 宿主编排根服务。
+ * @param host - 工具宿主面。
+ * @param sessionId - 托管会话 id。
+ * @param evidence - 发送前读取的本轮证据。
+ * @returns 授权消息键与到达登记，或带说明的拒绝。
+ */
+async function claimActionAuthority(
+  ops: WeixinVideoOps,
+  host: MediaToolHost,
+  sessionId: string,
+  evidence: TurnEvidence | undefined,
+): Promise<{ ok: true; messageKey: string; arrival: ArrivalRecord } | { ok: false; reply: string }> {
+  // 消费按精确记录核对：`sessions.of` 沿委派链借到的父记录不承载本会话身份，
+  // 不用于授权核对。唯一可写主聊天不可考（双主并存或没有主绑定）时同样拒绝。
+  const record = exactSessionRecordOf(host, sessionId)
+  const homeChat = soleWritableHomeChatOf(record)
+  if (record === undefined || homeChat === undefined) {
+    return { ok: false, reply: '暂时无法核实当前微信会话归属，请稍后在原聊天重试。' }
+  }
+  // 认领发送者以所有权记录的原聊天键为准：真实私聊键 `weixin:<bot>|user:<id>`
+  // 的原用户来自键本身，与登记面、被消费的 relay 各自独立，触发消息缺席或被
+  // 替换都不影响原人实际消费的登记的可用性；不读最新触发消息，也不以当前发
+  // 送者自证。合成键解析不出原用户段时回落触发消息的发送者，仍缺席即没有可
+  // 核实的发送者身份。
+  const senderId = homeChatUserOf(homeChat) ?? host.im.sessions.trigger?.(brandString<SessionId>(sessionId))?.sender.id
+  if (senderId === undefined) {
+    return { ok: false, reply: AUTHORITY_REJECTION_TEXT.empty_evidence }
+  }
+  const claim = ops.arrivals.claimArrival(sessionId, {
+    events: evidence?.consumedMessages ?? [],
+    homeChat,
+    senderId,
+    authority: sessionIdentityOf(record),
+  })
+  if (claim.outcome === 'rejected') return { ok: false, reply: AUTHORITY_REJECTION_TEXT[claim.reason] }
+  return { ok: true, messageKey: claim.record.messageKey, arrival: claim.record }
+}
+
+/**
+ * 展示完成后锁定本次展示授权：按精确会话记录固化原身份（代次、唯一可写主聊天
+ * 与机器人、归属材料摘要）同原稿原版本一起记录，供到达登记与动作消费按同一
+ * 派生核对。借父、双主或归属不全时不产生授权——无精确记录不可赋权；锁定只存
+ * 进程内，不落持久化。调用方须在展示资格成立与收场身份复核通过的同一结算点
+ * 调用，不跨 await 重读身份。
+ * @param ops - 宿主编排根服务。
+ * @param host - 工具宿主面。
+ * @param sessionId - 托管会话 id。
+ * @param draftId - 展示时的草稿身份。
+ * @param revision - 展示授予的版本。
+ * @returns nothing。
+ */
+function markDisplayedAuthorityOf(
+  ops: WeixinVideoOps,
+  host: MediaToolHost,
+  sessionId: string,
+  draftId: string,
+  revision: number,
+): void {
+  const identity = sessionIdentityOf(exactSessionRecordOf(host, sessionId))
+  if (identity.generation === undefined || identity.chat === undefined || identity.botId === undefined || identity.ownership === undefined) return
+  ops.arrivals.markDisplayed(sessionId, {
+    draftId,
+    revision,
+    generation: identity.generation,
+    chat: identity.chat,
+    botId: identity.botId,
+    ownership: identity.ownership,
+  })
+}
+
+/**
+ * 冻结占用前的确认资格复核：授权登记之后草稿或环境的变化让旧确认失去对象。
+ * 同版异稿与到达后的会话换代按登记字段复核；模板指纹、候选、未判完输入、失败
+ * 图按与汇总展示资格共用的统一结论复核；收图窗口不静按窗口事实复核，窗口面缺
+ * 席时跳过。未决事实只在展示资格成立时才在此拒绝——未展示的草稿由确认端口的
+ * 展示资格核对先拒绝，拒绝理由指向先完成核对而不是素材未定。任一项成立都在
+ * 上传前拒绝。
+ * @param eligibility - 统一资格结论。
+ * @param window - 当前收图窗口事实；窗口面缺席时为 undefined。
+ * @param arrival - 本轮认领的到达登记。
+ * @param draft - 当前会话草稿。
+ * @param record - 精确会话记录；缺席时跳过代次核对。
+ * @returns 拒绝说明；资格成立时为 undefined。
+ */
+function confirmationBlockOf(
+  eligibility: { ready: boolean; specDigestChanged: boolean; pendingJudgement: boolean },
+  window: CollectWindowFacts | undefined,
+  arrival: ArrivalRecord,
+  draft: SessionDraft,
+  record: ImSessionRecord | undefined,
+): string | undefined {
+  if (arrival.draftId !== undefined && arrival.draftId !== draft.draftId) return CONFIRM_STALE_DRAFT_TEXT
+  if (arrival.generation !== undefined && record !== undefined && arrival.generation !== record.generation) return CONFIRM_STALE_DRAFT_TEXT
+  if (draft.shownRevision !== draft.revision) return undefined
+  if (eligibility.specDigestChanged) return CONFIRM_HOTSWAP_TEXT
+  if (eligibility.pendingJudgement) return CONFIRM_UNSETTLED_TEXT
+  if (window !== undefined && !window.quiet) return CONFIRM_UNSETTLED_TEXT
+  if (!eligibility.ready) return CONFIRM_UNSETTLED_TEXT
+  return undefined
+}
+
+/**
+ * 一个草稿的汇总分件归属键：绑定会话、版本与草稿身份。同一草稿内的重入按回执
+ * 去重；重置或恢复出的不同草稿即使落在同一版本号也各持独立键，不共用旧 IM 回
+ * 执行。键只进本地分件账本与发送 id 摘要，草稿 id 不以明文到达平台。
+ * @param sessionId - 托管会话 id。
+ * @param revision - 发送时锁定的草稿版本。
+ * @param draftId - 发送时锁定的草稿身份。
+ * @returns 稳定归属键。
+ */
+function summaryOwnerKeyOf(sessionId: string, revision: number, draftId: string): string {
+  return `${draftOwnerKeyOf(sessionId, revision)}|${draftId}`
+}
+
+/** 一个动作分件的归属键：同一草稿身份下按动作分段，不同动作互不去重。 */
+function actionOwnerKeyOf(sessionId: string, revision: number, draftId: string, action: string): string {
+  return `${summaryOwnerKeyOf(sessionId, revision, draftId)}|${action}`
+}
+
+/**
+ * 查询一个 owner 与分件种类的下一个可用尝试号；已结算尝试不重用，用户新一次
+ * 主动动作总是新分件尝试，同尝试的在途与重入仍由分件账本合并。
+ * @param ops - 宿主编排根服务。
+ * @param ownerKey - 动作分件归属键。
+ * @returns 最小的未登记尝试号。
+ */
+function nextAttemptOf(ops: WeixinVideoOps, ownerKey: string, kind: DeliveryPartKind = 'summary_body'): number {
+  for (let attempt = 1; attempt <= MAX_PART_ATTEMPT; attempt += 1) {
+    if (ops.delivery.partOf(ownerKey, kind, attempt) === undefined) return attempt
+  }
+  return MAX_PART_ATTEMPT
+}
+
+/**
+ * 把一条固定回复作为动作分件发送；动作键绑定发送时的草稿身份与版本，递增尝试
+ * 号保证不同动作互不去重、同动作的新内容不冲突。提供入口锁定身份时按它投递，
+ * 身份漂移后不再发送任何目标。
+ * @param ops - 宿主编排根服务。
+ * @param sessionId - 托管会话 id。
+ * @param revision - 发送时锁定的草稿版本。
+ * @param draftId - 发送时锁定的草稿身份。
+ * @param action - 动作分段名。
+ * @param text - 完整文本。
+ * @param scene - 时延观测场景名；缺省按分件种类记录。
+ * @param identity - 编排入口锁定的出站身份；缺席时由分件账本现场锁定。
+ * @returns 分件结算。
+ */
+function publishActionText(
+  ops: WeixinVideoOps,
+  sessionId: string,
+  revision: number,
+  draftId: string,
+  action: string,
+  text: string,
+  scene?: string,
+  identity?: DeliveryIdentity,
+): Promise<PartOutcome> {
+  const ownerKey = actionOwnerKeyOf(sessionId, revision, draftId, action)
+  const attempt = nextAttemptOf(ops, ownerKey)
+  return ops.delivery.publishTextPart({ ownerKey, sessionId, ...(identity === undefined ? {} : { identity }) }, 'summary_body', text, attempt, scene)
+}
+
+/**
+ * 判定一次分件结算是否构成已确认交付；去重命中的原回执同样是已有确证。
+ * @param outcome - 分件结算。
+ * @returns 已确认送达或已有确证时为 true。
+ */
+function deliveredOf(outcome: PartOutcome): boolean {
+  return outcome.status === 'confirmed' || outcome.status === 'already_sent'
+}
+
+/**
+ * 以递增尝试号编排汇总两件：派发顺序、补发规则与身份复核全部走分件账本的统一
+ * 编排，不旁路。每次调用都取新的尝试号，用户主动重显不会命中原回执去重；载荷
+ * 冲突不改号补发，合并版已确认重入按两件已发诚实投影。`recheck` 在正文回执后、
+ * 确认行发送前调用，草稿或收图窗口漂移时确认行不再继续。
+ * @param ops - 宿主编排根服务。
+ * @param ownerKey - 草稿分件归属键。
+ * @param sessionId - 托管会话 id。
+ * @param body - 汇总正文（不含确认行）。
+ * @param confirmLine - 确认行。
+ * @param scenes - 正文与确认行的观测场景名。
+ * @param recheck - 正文已发后的中途复核；缺席时不复核。
+ * @returns 正文与确认行的最终状态与收场身份复核结论。
+ */
+function publishReviewSummary(
+  ops: WeixinVideoOps,
+  ownerKey: string,
+  sessionId: string,
+  body: string,
+  confirmLine: string,
+  scenes?: { body?: string; confirm?: string },
+  recheck?: () => Promise<boolean> | boolean,
+): Promise<{ body: PartOutcome; confirm: PartOutcome; identityStable: boolean }> {
+  const nextOf = (kind: DeliveryPartKind): number => nextAttemptOf(ops, ownerKey, kind)
+  return ops.delivery.publishSummary({ ownerKey, sessionId }, body, confirmLine, scenes, {
+    body: () => nextOf('summary_body'),
+    confirm: () => nextOf('summary_confirm'),
+    retry: () => nextOf('summary_confirm'),
+    merged: () => nextOf('merged_summary'),
+  }, recheck)
+}
+
+/** 任务短标识的形态：`t` 加从 1 起的序号。 */
+const TARGET_REF_PATTERN = /^t([1-9]\d*)$/u
+
+/**
+ * 读取入参中的任务短标识；缺席为 undefined，形态非法按模型输入错误拒绝。
+ * @param args - 已校验字段集合内的工具入参。
+ * @returns 短标识；未提供时为 undefined。
+ * @throws {MediaWorkflowError} 形态不是字符串或不是 `t<N>` 时为 `workflow_invalid`。
+ */
+function targetRefValueOf(args: { readonly targetRef?: unknown }): string | undefined {
+  const ref = args.targetRef
+  if (ref === undefined) return undefined
+  if (typeof ref !== 'string' || TARGET_REF_PATTERN.test(ref.trim()) === false) {
+    throw new MediaWorkflowError('workflow_invalid', 'video reply targetRef must be a t-number from the task list')
+  }
+  return ref.trim()
+}
+
+/**
+ * 在一份任务记录列表内把短标识解析回意图 id；只接受当前列表中的序号，不接收
+ * 服务端 id，映射天然验证归属。
+ * @param records - 当前类别的任务记录，按受理先后。
+ * @param ref - 模型提供的短标识。
+ * @returns 意图 id；越界或未知时为 undefined。
+ */
+function targetOperationIdOf(records: readonly OperationRecord[], ref: string): string | undefined {
+  const match = TARGET_REF_PATTERN.exec(ref)
+  const index = match === null ? Number.NaN : Number(match[1]) - 1
+  return Number.isInteger(index) && index >= 0 && index < records.length ? records[index]?.operationId : undefined
+}
+
+/**
+ * 比较两份归属材料摘要是否逐项一致：任一成分不同即身份不符。
+ * @param left - 操作记录受理时固化的归属材料。
+ * @param right - 当前会话记录按同一派生重算的归属材料。
+ * @returns 全部成分一致时为 true。
+ */
+function operationOwnershipEqualsOf(left: OperationOwnership, right: OperationOwnership): boolean {
+  return left.ownerDigest === right.ownerDigest
+    && left.cwdDigest === right.cwdDigest
+    && left.keyDigest === right.keyDigest
+    && left.agentPreset === right.agentPreset
+}
+
+/**
+ * 渲染多目标任务的选择列表：会话内短标识、模板与受理时间，不含任何服务端 id。
+ * @param records - 当前类别的任务记录，按受理先后。
+ * @param verb - 动作词（「查询」「补发」等）。
+ * @returns 多行中文列表。
+ */
+function taskListTextOf(records: readonly OperationRecord[], verb: string): string {
+  const now = Date.now()
+  const lines = records.map((record, index) => {
+    const minutes = Math.floor((now - record.wait.acceptedAt) / 60_000)
+    const timing = minutes > 0 ? `，约 ${minutes} 分钟前受理` : ''
+    return `· t${index + 1}：${record.spec.versionId}${timing}，回复「${verb} t${index + 1}」选择这一条`
+  })
+  return ['当前有多个任务，请先说明对象：', ...lines].join('\n')
+}
+
+/**
+ * 读取受理通知分件的确认事实；首条失败只认受限补发的结算，不把在途或不明的
+ * 回执当成已送达。
+ * @param ops - 宿主编排根服务。
+ * @param operationId - 意图 id。
+ * @returns 通知已确认送达时为 true。
+ */
+function noticeDeliveredOf(ops: WeixinVideoOps, operationId: string): boolean {
+  const first = ops.delivery.partOf(operationId, 'generating_notice', 1)
+  if (first === undefined) return false
+  if (first.state === 'confirmed') return true
+  if (first.state === 'failed') return ops.delivery.partOf(operationId, 'generating_notice', 2)?.state === 'confirmed'
+  return false
+}
+
+/**
+ * 读取一条已终态意图的终态通知确认事实：终态说明分件已确认送达，或发送明确
+ * 失败后给的链接兜底已确认送达。文件送达不明的待核对说明按它自己的结算为准，
+ * 在途或不明的回执不算已通知。
+ * @param ops - 宿主编排根服务。
+ * @param operationId - 意图 id。
+ * @returns 终态通知已确认送达时为 true。
+ */
+function terminalReceiptDeliveredOf(ops: WeixinVideoOps, operationId: string): boolean {
+  const receipt = ops.delivery.partOf(operationId, 'video_receipt', 1)
+  if (receipt?.state === 'confirmed') return true
+  return ops.delivery.partOf(operationId, 'video_link', 1)?.state === 'confirmed'
+}
+
+/**
+ * 把一个托管 Agent 的内部执行面接线给根服务；后台创建与查询经该执行面受控调
+ * 用。工具执行入口与启动恢复接线共用；执行上下文持有完整 Agent，因此无窄化。
+ * @param host - 工具宿主面。
+ * @param agent - 托管 Agent。
+ * @returns nothing。
+ */
+export function attachInnerExecutor(host: MediaToolHost, agent: Agent): void {
+  const ops = host.ops
+  if (ops === undefined || host.tools === undefined) return
+  ops.attachExecutor(String(agent.session.id), innerExecutorOf(host, agent))
+}
+
+/** 接线会话的宿主面：会话记录、工作流解析、上传与文件发送的注入面。 */
+function ensureOpsFaces<AgentType extends { readonly session: TurnEventWindow }>(
+  host: MediaToolHost,
+  config: ToolsConfig,
+  exec: MediaExecutionContext<AgentType>,
+): void {
+  if (exec.agent === undefined) return
+  ensureOpsFacesForAgent(host, config, exec.agent)
+}
+
+/**
+ * 提交当前内存草稿的保存；草稿运行时缺席（未接入持久化面）时零动作。同会话
+ * 排队与卸载排空由草稿运行时统一执行，工具只负责提交并保持失败可见。
+ * @param host - 工具宿主面。
+ * @param sessionId - 托管会话 id。
+ * @returns nothing。
+ */
+function queueDraftSave(host: MediaToolHost, sessionId: string): void {
+  const runtime = host.ops?.draftRuntime
+  if (runtime === undefined) return
+  void runtime.save(sessionId).then(
+    outcome => { if (!outcome.ok) host.staging.logger?.warn(`yootun-im-weixin-video: draft save failed: ${outcome.reason}`) },
+    error => { host.staging.logger?.warn(`yootun-im-weixin-video: draft save failed: ${error instanceof Error ? error.name : 'UnknownError'}`) },
+  )
+}
+
+/**
+ * 提交当前代次持久化草稿行的清除；草稿运行时缺席（未接入持久化面）时零动作。
+ * 同会话排队与卸载排空由草稿运行时统一执行，工具只负责提交并保持失败可见。
+ * @param host - 工具宿主面。
+ * @param sessionId - 托管会话 id。
+ * @returns nothing。
+ */
+function queueDraftClear(host: MediaToolHost, sessionId: string): void {
+  const runtime = host.ops?.draftRuntime
+  if (runtime === undefined) return
+  void runtime.clear(sessionId).then(
+    outcome => { if (!outcome.ok) host.staging.logger?.warn(`yootun-im-weixin-video: draft clear failed: ${outcome.reason}`) },
+    error => { host.staging.logger?.warn(`yootun-im-weixin-video: draft clear failed: ${error instanceof Error ? error.name : 'UnknownError'}`) },
+  )
+}
+
+/**
+ * 构造草稿恢复的暂存与模板核对端口：暂存按生产同口径读文件并核对幂等键的
+ * 聊天键与媒体 id 段（行无主聊天证据时只按可读性核对），模板按 tools 配置
+ * 解析当前步骤键，版本不在配置内时无法核对。
+ * @param host - 工具宿主面。
+ * @param config - 已校验的工具配置。
+ * @returns 恢复核对端口。
+ */
+function draftRecoveryPortsOf(host: MediaToolHost, config: ToolsConfig): DraftRecoveryPorts {
+  return {
+    stagedReadable: async (stagedId, media) => {
+      try {
+        const staged = await readStaged(host.staging.dir, stagedId, host.staging.ttlMs)
+        if (media === undefined || media.chat === undefined) return true
+        const [chat, mediaId] = staged.meta.idempotencyKey.split('\0')
+        return chat === media.chat && mediaId === media.mediaId
+      } catch {
+        return false
+      }
+    },
+    versionSteps: versionId => {
+      try {
+        return resolveWorkflow(config, versionId).steps.map(step => step.key)
+      } catch {
+        return undefined
+      }
+    },
+  }
+}
+
+/**
+ * 把一份恢复采纳的草稿投影进宿主内存状态：角度映射按恢复稿的槽位重建，模板
+ * 选择按恢复稿的版本重建。展示序号与下一展示号由草稿账本持有，不投影；展示
+ * 资格已随采纳撤销，不恢复旧授权。
+ * @param host - 工具宿主面。
+ * @param sessionId - 托管会话 id。
+ * @param draft - 恢复采纳的草稿。
+ * @returns nothing。
+ */
+function adoptDraftIntoHost(host: MediaToolHost, sessionId: string, draft: SessionDraft): void {
+  const angles = host.angles.of(sessionId)
+  angles.clear()
+  for (const [angle, slot] of draft.slots) angles.set(angle, { stagedId: slot.stagedId, mediaId: slot.mediaId })
+  if (draft.versionId !== undefined) host.selections.set(sessionId, draft.versionId)
+}
+
+/**
+ * 等一个会话的持久化草稿恢复结算并就绪：启动恢复与首次工具访问共享同一恢复
+ * 结论，进程内成功至多一次。本进程内已有草稿活动的会话不触发恢复——恢复稿
+ * 不得覆盖进程内新整理；恢复采纳换成持久化稿的原草稿身份时，把恢复稿投影进
+ * 宿主内存状态（至多投影一次）。
+ * @param host - 工具宿主面。
+ * @param config - 已校验的工具配置。
+ * @param sessionId - 托管会话 id。
+ * @returns nothing；草稿运行时缺席（未接入持久化面）时零动作。
+ */
+export async function ensureDraftReady(host: MediaToolHost, config: ToolsConfig, sessionId: string): Promise<void> {
+  const ops = host.ops
+  const runtime = ops?.draftRuntime
+  if (ops === undefined || runtime === undefined) return
+  // 活跃 = 槽位、展示号、未用图、提醒、失败说明、失败角度、候选或待判任一非
+  // 空；空稿不挡恢复（恢复失败留下的空稿允许重试）。
+  const current = ops.drafts.of(sessionId)
+  const active = current.slots.size > 0 || current.ordinals.size > 0 || current.unassigned.size > 0
+    || current.notices.length > 0 || current.failed.size > 0
+    || (current.candidates?.size ?? 0) > 0 || (current.processedIds?.size ?? 0) > 0
+    || (current.noticeRefs?.size ?? 0) > 0 || (current.failedByAngle?.size ?? 0) > 0
+  if (active) return
+  // 恢复前记录内存稿身份：空稿的随机身份与恢复稿的持久化身份不同，恢复采纳
+  // 后据此判断本次调用是否需要投影。
+  const before = current.draftId
+  const result = await runtime.restore(sessionId, draftRecoveryPortsOf(host, config))
+  const draft = ops.drafts.of(sessionId)
+  if (!result.ok || draft.draftId === before) return
+  adoptDraftIntoHost(host, sessionId, draft)
+}
+
+/**
+ * 确认移除失效图后同步旧角度表：按恢复核对端口逐槽复核暂存可读与归属，失效
+ * 槽位从角度映射删除，防止后续批量整理以角度映射为权威把失效图镜像回草稿。
+ * @param host - 工具宿主面。
+ * @param config - 已校验的工具配置。
+ * @param sessionId - 托管会话 id。
+ * @returns nothing。
+ */
+async function dropInvalidatedAngles(host: MediaToolHost, config: ToolsConfig, sessionId: string): Promise<void> {
+  const angles = host.angles.of(sessionId)
+  if (angles.size === 0) return
+  const chat = homeBindingOf(exactSessionRecordOf(host, sessionId))?.chat
+  const ports = draftRecoveryPortsOf(host, config)
+  for (const [angle, slot] of [...angles.entries()]) {
+    const readable = await ports.stagedReadable(slot.stagedId, {
+      mediaId: slot.mediaId,
+      ...(chat === undefined ? {} : { chat: String(chat) }),
+    })
+    if (!readable) angles.delete(angle)
+  }
+}
+
+/**
+ * 按一个托管 Agent 接线会话的宿主面：会话记录、工作流解析、上传与文件发送的
+ * 注入面。工具执行入口与启动恢复接线共用同一构造，恢复路径没有执行上下文。
+ * 接线只读取会话 id，参数只要求该窄面；完整 Agent 的执行面由 attachInnerExecutor
+ * 单独接线。接线完成即触发该会话的草稿恢复：启动恢复不依赖新消息或工具，首
+ * 个工具经同一恢复结算就绪。
+ * @param host - 工具宿主面。
+ * @param config - 已校验的工具配置。
+ * @param agent - 托管 Agent；只要求携带会话 id 的窄面。
+ * @returns nothing。
+ */
+export function ensureOpsFacesForAgent(host: MediaToolHost, config: ToolsConfig, agent: { readonly session: { readonly id: string } }): void {
+  const ops = host.ops
+  if (ops === undefined) return
+  const sessionId = agent.session.id
+  const home = homeBindingOf(exactSessionRecordOf(host, sessionId))
+  const chat = home?.chat
+  ops.provideFaces({
+    // 会话记录按原 id 精确读取并复核返回的会话 id：任何会话接入后该读取面对
+    // 原会话仍然精确，不沿会话链借用父记录。
+    sessionRecordOf: id => exactSessionRecordOf(host, id),
+    workflowOf: versionId => {
+      try {
+        return resolveWorkflow(config, versionId)
+      } catch {
+        return undefined
+      }
+    },
+    workbenchOf: () => host.workbench,
+    ...(() => {
+      const uploadOptions = host.upload
+      return uploadOptions === undefined ? {} : { uploadOptionsOf: () => uploadOptions }
+    })(),
+    sendVideoOf: chat === undefined || host.agentOf === undefined
+      ? () => undefined
+      : (id) => {
+        // 发送目标、会话归属与分件去重 id 都以编排方复核会话（VideoSendContext）
+        // 为准，不重新解析目标，避免下载期间换代换绑后把文件投递到新聊天。
+        return async (url, name, context) => {
+          let current: Agent | undefined
+          try { current = await host.agentOf?.(id) } catch { current = undefined }
+          if (current === undefined) return { status: 'failed', error: 'video send has no current generation agent' }
+          return sendVideoPublishChecked(host, context, url, name, current, ops.backgroundSignal, host.send, host.sandboxPolicyOf?.(current.session))
+        }
+      },
+  })
+  // 接线完成即触发草稿恢复：与操作续查并行，不互等；恢复在途时首个工具经
+  // ensureDraftReady 共享同一结算后继续。
+  void ensureDraftReady(host, config, sessionId)
+}
+
+/**
+ * 固定回复编排入口：指引、当前账本、进度、补发与另做一条。查询与补发不创建
+ * 远端任务；`new_draft` 另做一条建立待核对草稿，不继承旧确认。
+ * @param host - 工具宿主面。
+ * @param config - 已校验的工具配置。
+ * @param args - registry 校验后的入参。
+ * @param exec - 工具执行上下文。
+ * @returns 稳定结果或唯一的 `workflow_invalid` 稳定错误。
+ */
+export async function runVideoReply<AgentType extends { readonly session: TurnEventWindow }>(
+  host: MediaToolHost,
+  config: ToolsConfig,
+  args: { action?: unknown; reply?: unknown; source?: unknown; targetRef?: unknown },
+  exec: MediaExecutionContext<AgentType> & { readonly concludeTurn?: () => void; readonly callId?: ToolCallId },
+): Promise<VideoReplySuccess | WorkflowToolError<'workflow_invalid'>> {
+  try {
+    const allowed = ['action', 'reply', 'source', 'targetRef']
+    const reply = replyModeOf(args, allowed)
+    if (Object.keys(args).some(key => !allowed.includes(key))) throw new MediaWorkflowError('workflow_invalid', 'video reply received unexpected input')
+    const action = args.action
+    if (action !== 'guide' && action !== 'current' && action !== 'progress' && action !== 'resend' && action !== 'new_draft') {
+      throw new MediaWorkflowError('workflow_invalid', 'video reply action is unknown')
+    }
+    if (exec.agent === undefined) throw new MediaWorkflowError('workflow_invalid', 'video reply has no agent')
+    const ops = host.ops
+    if (ops === undefined) throw new MediaWorkflowError('workflow_invalid', 'orchestration is not mounted')
+    const session = exec.agent.session
+    const sessionId = session.id
+    const workflow = currentWorkflowOf(host, config, sessionId)
+    // 首个工具访问先等草稿恢复结算：current 投影与 new_draft 都以恢复稿为起点。
+    await ensureDraftReady(host, config, sessionId)
+    ensureOpsFaces(host, config, exec)
+    // 入口锁定出站身份：读取证据与查询结算的 await 不得重新选择投递目标。
+    const identity = outboundIdentityOf(exactSessionRecordOf(host, sessionId))
+    // 发送前读取一次本轮证据：独占裁决与入站认领共用同一份快照。
+    const evidence = await readTurnEvidence(session)
+    const exclusive = exclusiveBatchOf(evidence, exec.callId === undefined ? undefined : String(exec.callId))
+    // direct 固定回复只在独占批次发送：混批、丢证、其他调用或有正文时降级为
+    // continue，内容经 note 交回模型回答，不发送、不收尾。独占时以动作分件发送，
+    // 确认送达（含已有确证的去重命中）且裁决允许才结束回合，不谎报未发生的发送。
+    const sendDirect = async (actionSegment: string, text: string, sentKind: string): Promise<{ outcome: 'sent' | 'none' | 'degraded'; sent: string[] }> => {
+      if (reply !== 'direct') return { outcome: 'none', sent: [] }
+      if (!exclusive) return { outcome: 'degraded', sent: [] }
+      const draft = ops.drafts.of(sessionId)
+      const outcome = await publishActionText(ops, sessionId, draft.revision, draft.draftId, actionSegment, text, actionSegment, identity)
+      const delivered = deliveredOf(outcome)
+      await concludeAfterDelivered(exec, evidence, delivered)
+      return { outcome: delivered ? 'sent' : 'none', sent: delivered ? [sentKind] : [] }
+    }
+    // 固定回复的统一投影：宿主已发送时报 sent；降级或 continue 时把原文交回模型。
+    const fixedReply = (sent: { outcome: 'sent' | 'none' | 'degraded'; sent: string[] }, text: string): { sent: string[]; note?: string } => {
+      const note = reply !== 'direct' || sent.outcome === 'degraded' ? text : undefined
+      return { sent: sent.sent, ...(note === undefined ? {} : { note }) }
+    }
+    const replyOutcomeOf = (sent: { readonly outcome: 'sent' | 'none' | 'degraded' }): 'sent' | 'none' => (sent.outcome === 'sent' ? 'sent' : 'none')
+    // 多目标任务未指明对象时只列短标识，不默选任何目标；选择提示文本由调用方拼好。
+    const targetListReply = async (sentKind: string, text: string): Promise<VideoReplySuccess> => {
+      const sent = await sendDirect('target_list', text, sentKind)
+      if (reply !== 'direct') return { ok: true, action, outcome: 'clarify', sent: [], note: text }
+      return { ok: true, action, outcome: sent.outcome === 'sent' ? 'sent' : 'clarify', sent: sent.sent, ...(sent.outcome === 'degraded' ? { note: text } : {}) }
+    }
+    // new_draft 无法确定可复用快照时的澄清：不动现稿，direct 独占时发送说明，
+    // 否则把澄清事实交回模型。
+    const clarifyNewDraft = async (text: string): Promise<VideoReplySuccess> => {
+      const sent = await sendDirect('new_draft', text, 'notice')
+      if (reply !== 'direct') return { ok: true, action, outcome: 'clarify', sent: [], note: text }
+      return { ok: true, action, outcome: sent.outcome === 'sent' ? 'sent' : 'clarify', sent: sent.sent, ...(sent.outcome === 'degraded' ? { note: text } : {}) }
+    }
+    switch (action) {
+      case 'guide': {
+        const sent = await sendDirect('guide', GUIDE_TEXT, 'guide')
+        return { ok: true, action, outcome: replyOutcomeOf(sent), ...fixedReply(sent, GUIDE_TEXT) }
+      }
+      case 'current': {
+        const draft = ops.drafts.of(sessionId)
+        const eligibility = summaryEligibilityOf(host, config, ops, sessionId, workflow)
+        // 模板或冻结配置（含生成通道与模型）热更使未提交的旧汇总失效：撤销展示
+        // 资格并递增版本，随后只发一件准确缺口，重新核对后才接受确认。
+        if (eligibility.specDigestChanged) {
+          ops.drafts.bump(sessionId)
+          draft.specDigest = specFingerprintOf(workflow, config.generation)
+        }
+        const text = currentTextOf(ops, sessionId, workflow, eligibility.ready, { pending: eligibility.pendingJudgement, unjudgedCount: eligibility.unjudgedCount }, eligibility.window)
+        // 发送一律要求独占批次：混批、丢证或有正文时 direct 与 continue 都不发送，
+        // 也不把任何正文交给模型拼发；等本轮处理完成后单独调用。
+        if (!exclusive) {
+          return {
+            ok: true,
+            action,
+            outcome: 'none',
+            sent: [],
+            note: '本轮还有其他工具操作一起执行，正式核对单未发送；请等本轮处理完成后单独调用 current（direct）重新发送，不要自行拼发正式汇总。',
+          }
+        }
+        if (!eligibility.ready) {
+          // 缺口只是一件事实：direct 独占时宿主发一件准确缺口并收尾（无确认行、
+          // 不授展示）；continue 只把缺口事实交回模型补答，不发送。
+          if (reply !== 'direct') {
+            return { ok: true, action, outcome: 'none', sent: [], note: text }
+          }
+          const sent = await sendDirect('current', text, 'current')
+          return {
+            ok: true,
+            action,
+            outcome: sent.outcome === 'sent' ? 'sent' : 'none',
+            sent: sent.sent,
+            ...(sent.outcome === 'sent' ? {} : { note: text }),
+          }
+        }
+        // 正式核对单两件独立，只由程序发送；continue 也发送但轮次继续，模型只补
+        // 剩余问题。齐图且独占时才发送；两件同版确证才授展示。
+        const revisionBefore = draft.revision
+        const ownerKey = summaryOwnerKeyOf(sessionId, revisionBefore, draft.draftId)
+        const recheck = summaryRecheckOf(host, config, ops, sessionId, workflow, revisionBefore, draft.draftId)
+        const outcome = await publishReviewSummary(ops, ownerKey, sessionId, text, SUMMARY_CONFIRM_LINE, { body: LatencyScenes.summaryBody, confirm: LatencyScenes.summaryConfirm }, recheck)
+        // 两件都确认送达（或已有确证）、收场身份未漂移，且末件回执后复核仍通过
+        // （同草稿同版本、收图窗口已静、资格未变）才记展示资格；换绑或换代后的
+        // 迟到回执不把旧结果当新身份的展示授权，也不结束回合。
+        const delivered = outcome.identityStable && deliveredOf(outcome.body) && deliveredOf(outcome.confirm) && await recheck()
+        if (delivered) {
+          ops.drafts.markShown(sessionId, revisionBefore)
+          // 授予展示资格的同一结算点锁定展示授权：登记与消费按这份锁定核对归属。
+          markDisplayedAuthorityOf(ops, host, sessionId, draft.draftId, revisionBefore)
+        }
+        if (reply === 'direct') await concludeAfterDelivered(exec, evidence, delivered)
+        const sentKinds = delivered ? ['current'] : []
+        if (reply !== 'direct') {
+          return {
+            ok: true,
+            action,
+            outcome: delivered ? 'sent' : 'none',
+            sent: sentKinds,
+            note: delivered
+              ? '核对单已由程序发送；请回答用户的其余问题，不要重复核对单内容。'
+              : '核对单未能确认送达；请在下一轮单独调用 current（direct）重新发送。',
+          }
+        }
+        return {
+          ok: true,
+          action,
+          outcome: delivered ? 'sent' : 'none',
+          sent: sentKinds,
+          ...(delivered ? {} : { note: '核对单未能确认送达；请在下一轮单独调用 current（direct）重新发送。' }),
+        }
+      }
+      case 'progress': {
+        const ref = targetRefValueOf(args)
+        const targets = ops.store.ofSession(sessionId).filter(record => record.taskId !== undefined && record.wait.terminal === undefined)
+        // 一次实际查询并等待其结算后按最新事实投影：加不加 targetRef 都只
+        // await progressAfterPoll 一次，查询挂起期间不先发旧进度；查询把目标
+        // 推进终态时终态回执已由后台按分件协议投递，主动进度不再重复同一份
+        // 事实，只收束本轮。
+        const progressReply = async (target: string | undefined): Promise<VideoReplySuccess> => {
+          const settledId = target ?? (targets.length === 1 ? targets[0]?.operationId : undefined)
+          const text = target === undefined
+            ? await ops.progressAfterPoll(sessionId, Date.now())
+            : await ops.progressAfterPoll(sessionId, Date.now(), target)
+          const settled = settledId === undefined ? undefined : ops.store.of(settledId)
+          if (settled !== undefined && settled.wait.terminal !== undefined) {
+            // 查询把目标推进终态后，终态回执已由后台按分件协议投递，主动进度不
+            // 再重复同一份事实，也不增发：direct 只在终态通知确认送达后收束本轮
+            // （文件送达不明时以待核对说明的结算为准），否则把投影交回模型补答；
+            // continue 总保留补答。
+            if (reply === 'direct' && terminalReceiptDeliveredOf(ops, settled.operationId)) {
+              await concludeAfterDelivered(exec, evidence, true)
+              return { ok: true, action, outcome: 'none', sent: [] }
+            }
+            return { ok: true, action, outcome: 'none', sent: [], note: text }
+          }
+          const sent = await sendDirect('progress', text, 'progress')
+          return { ok: true, action, outcome: replyOutcomeOf(sent), ...fixedReply(sent, text) }
+        }
+        if (ref !== undefined) {
+          const target = targetOperationIdOf(targets, ref)
+          if (target === undefined) {
+            return await targetListReply('progress', `任务编号 ${ref} 不在当前任务里。${taskListTextOf(targets, '查进度')}`)
+          }
+          return await progressReply(target)
+        }
+        if (targets.length > 1) {
+          return await targetListReply('progress', taskListTextOf(targets, '查进度'))
+        }
+        return await progressReply(undefined)
+      }
+      case 'resend': {
+        const ref = targetRefValueOf(args)
+        const targets = ops.store.ofSession(sessionId).filter(record =>
+          record.phase === 'accepted' && record.wait.terminal?.status === 'succeeded' && record.archivedAt === undefined)
+        let target: string | undefined
+        if (ref !== undefined) {
+          target = targetOperationIdOf(targets, ref)
+          if (target === undefined) {
+            return await targetListReply('resend', `任务编号 ${ref} 不在当前任务里。${taskListTextOf(targets, '补发视频')}`)
+          }
+        } else if (targets.length > 1) {
+          return await targetListReply('resend', taskListTextOf(targets, '补发视频'))
+        }
+        // 混批、丢证或有正文时不补发：与批内其他调用一起执行可能重复投递。
+        if (!exclusive) {
+          const text = '本轮还有其他工具操作一起执行；为避免与其他请求混淆，已暂停本次操作。请等本轮处理完成后重新提出。'
+          const sent = await sendDirect('resend_notice', text, 'notice')
+          return { ok: true, action, outcome: 'refused', ...fixedReply(sent, text) }
+        }
+        // 进入补发端口前认领并一次性消费本轮授权：没有本轮真实入站授权、授权
+        // 已被消费或已被更新入站替换时，不触发任何补发。
+        const authority = await claimActionAuthority(ops, host, sessionId, evidence)
+        if (!authority.ok) {
+          const sent = await sendDirect('resend_notice', authority.reply, 'notice')
+          return { ok: true, action, outcome: 'refused', ...fixedReply(sent, authority.reply) }
+        }
+        if (ops.arrivals.consume(sessionId, authority.messageKey) === undefined) {
+          const notice = AUTHORITY_REJECTION_TEXT.already_consumed
+          const sent = await sendDirect('resend_notice', notice, 'notice')
+          return { ok: true, action, outcome: 'refused', ...fixedReply(sent, notice) }
+        }
+        const result = target === undefined
+          ? await ops.resendOriginal(sessionId)
+          : await ops.resendOriginal(sessionId, target)
+        if (result.sent) {
+          // 文件分件已在补发内部按分件协议确认送达；此处只投影事实并收尾。
+          if (reply === 'direct') await concludeAfterDelivered(exec, evidence, true)
+          return { ok: true, action, outcome: 'sent', sent: ['video_file'], ...(reply === 'direct' ? {} : { note: result.reply }) }
+        }
+        const sent = await sendDirect('resend_notice', result.reply, 'notice')
+        return { ok: true, action, outcome: 'refused', ...fixedReply(sent, result.reply) }
+      }
+      case 'new_draft': {
+        const source = args.source
+        if (source !== 'fresh' && source !== 'previous') {
+          throw new MediaWorkflowError('workflow_invalid', 'new_draft requires source fresh or previous')
+        }
+        if (source === 'fresh') {
+          // 作废恢复资格后重置：新草稿从空开始，在途恢复与持久化行都不复活旧稿；
+          // 宿主角度映射与新稿同步清空，不留旧槽位。
+          ops.draftRuntime?.invalidate(sessionId)
+          ops.drafts.reset(sessionId)
+          host.collect?.clearCollect?.(brandString<SessionId>(sessionId))
+          host.angles.of(sessionId).clear()
+          queueDraftClear(host, sessionId)
+          const sent = await sendDirect('new_draft', GUIDE_TEXT, 'guide')
+          return { ok: true, action, outcome: replyOutcomeOf(sent), ...fixedReply(sent, '已开始一份新草稿，等待用户发送图片。') }
+        }
+        // previous：按 targetRef 或唯一已完结记录确定原快照；无效、越界或多目标
+        // 未指明都澄清，不动现稿。
+        const ref = targetRefValueOf(args)
+        const completed = ops.store.ofSession(sessionId)
+          .filter(record => record.phase === 'accepted' && record.wait.terminal?.status === 'succeeded')
+        if (completed.length === 0) {
+          return await clarifyNewDraft('还没有可以复用的原快照，先完成一次生成后再说「另做一条」。')
+        }
+        let previous: OperationRecord | undefined
+        if (ref !== undefined) {
+          const matched = targetOperationIdOf(completed, ref)
+          if (matched === undefined) {
+            return await clarifyNewDraft(`任务编号 ${ref} 不在可复用的原快照里。${taskListTextOf(completed, '另做一条')}`)
+          }
+          previous = ops.store.of(matched)
+        } else if (completed.length > 1) {
+          return await clarifyNewDraft(`可复用的原快照不唯一，请先说明沿用哪一次。${taskListTextOf(completed, '另做一条')}`)
+        } else {
+          previous = completed[0]
+        }
+        // 原快照必须属于当前会话身份：代次与归属材料摘要逐项一致才允许复制，
+        // 旧记录没有归属材料时同样不复制。
+        const record = exactSessionRecordOf(host, sessionId)
+        const ownership = record === undefined ? undefined : sessionOwnershipOf(record)
+        if (previous === undefined || record === undefined || ownership === undefined
+          || previous.generation !== record.generation
+          || previous.ownership === undefined
+          || !operationOwnershipEqualsOf(previous.ownership, ownership)) {
+          return await clarifyNewDraft('原快照的身份已无法核实，不能自动沿用它的素材；请重新发送图片。')
+        }
+        // 原模板必须仍是当前配置里的版本：模板已下线时素材整理口径不再成立。
+        let snapshotWorkflow: ResolvedWorkflow
+        try {
+          snapshotWorkflow = resolveWorkflow(config, previous.spec.versionId)
+        } catch {
+          return await clarifyNewDraft('原快照的模板已不存在，不能自动沿用它的素材；请重新发送图片。')
+        }
+        // 逐项核实暂存归属与时效：仍可读且幂等键聊天段与原记录主聊天一致才复制，
+        // 原媒体 id 从已核实元数据取回；失效项直接跳过，新稿只缺对应角度。
+        const copied: { angle: string; ordinal: number; stagedId: string; mediaId: string }[] = []
+        for (const media of previous.spec.orderedMedia) {
+          try {
+            const staged = await readStaged(host.staging.dir, media.stagedId, host.staging.ttlMs)
+            const [chat, mediaId] = staged.meta.idempotencyKey.split('\0')
+            if (mediaId === undefined || mediaId === '') continue
+            if (chat !== previous.homeChat) continue
+            copied.push({ angle: media.angle, ordinal: media.ordinal, stagedId: media.stagedId, mediaId })
+          } catch {
+            // 失效素材不复制：新稿只缺对应角度，其余照常。
+          }
+        }
+        // 复制是新稿的首个内容版本：换新稿身份、接续原编号域、不继承展示资格、
+        // 不创建任何远端任务；宿主角度映射与模板选择按新稿重建。
+        ops.drafts.reset(sessionId)
+        const draft = ops.drafts.of(sessionId)
+        let maxOrdinal = 0
+        for (const item of copied) {
+          draft.ordinals.set(item.mediaId, item.ordinal)
+          draft.slots.set(item.angle, { mediaId: item.mediaId, ordinal: item.ordinal, stagedId: item.stagedId })
+          if (item.ordinal > maxOrdinal) maxOrdinal = item.ordinal
+        }
+        if (maxOrdinal > 0) draft.nextOrdinal = maxOrdinal + 1
+        draft.versionId = snapshotWorkflow.version.id
+        draft.specDigest = specFingerprintOf(snapshotWorkflow, config.generation)
+        ops.drafts.bump(sessionId)
+        const angles = host.angles.of(sessionId)
+        angles.clear()
+        for (const [angle, slot] of draft.slots) angles.set(angle, { stagedId: slot.stagedId, mediaId: slot.mediaId })
+        host.selections.set(sessionId, snapshotWorkflow.version.id)
+        queueDraftSave(host, sessionId)
+        const sent = await sendDirect('new_draft', '已按上一次的图片建立新草稿；请核对新的整理结果后再确认。', 'notice')
+        return { ok: true, action, outcome: replyOutcomeOf(sent), ...fixedReply(sent, '已按上一次的图片建立新草稿，等待重新核对。') }
+      }
+      default: throw new MediaWorkflowError('workflow_invalid', 'video reply action is unknown')
+    }
+  } catch (error: unknown) {
+    if (error instanceof MediaWorkflowError && error.code === 'workflow_invalid') {
+      return { ok: false, error: { code: 'workflow_invalid', message: messageOf('workflow_invalid') } }
+    }
+    return { ok: false, error: { code: 'workflow_invalid', message: messageOf('workflow_invalid') } }
+  }
+}
+
+/**
+ * 真实确认与原操作重试的唯一入口：消费当前真实入站消息，冻结已展示版本并
+ * 受控创建。重复确认返回原意图；资格不成立时不付费。
+ * @param host - 工具宿主面。
+ * @param config - 已校验的工具配置。
+ * @param args - registry 校验后的入参。
+ * @param exec - 工具执行上下文。
+ * @returns 稳定结果或唯一的 `workflow_invalid` 稳定错误。
+ */
+export async function runVideoGenerate<AgentType extends { readonly session: TurnEventWindow }>(
+  host: MediaToolHost,
+  config: ToolsConfig,
+  args: { action?: unknown; reply?: unknown; targetRef?: unknown },
+  exec: MediaExecutionContext<AgentType> & { readonly concludeTurn?: () => void; readonly callId?: ToolCallId },
+): Promise<VideoGenerateSuccess | WorkflowToolError<'workflow_invalid'>> {
+  try {
+    const allowed = ['action', 'reply', 'targetRef']
+    const reply = replyModeOf(args, allowed)
+    if (Object.keys(args).some(key => !allowed.includes(key))) {
+      throw new MediaWorkflowError('workflow_invalid', 'video generate received unexpected input')
+    }
+    const action = args.action
+    if (action !== 'confirm' && action !== 'retry_original') {
+      throw new MediaWorkflowError('workflow_invalid', 'video generate action is unknown')
+    }
+    if (exec.agent === undefined) throw new MediaWorkflowError('workflow_invalid', 'video generate has no agent')
+    const ops = host.ops
+    if (ops === undefined) throw new MediaWorkflowError('workflow_invalid', 'orchestration is not mounted')
+    const session = exec.agent.session
+    const sessionId = session.id
+    // 确认资格按恢复后的草稿核对：先等恢复结算，不在恢复在途时冻结占用。
+    await ensureDraftReady(host, config, sessionId)
+    ensureOpsFaces(host, config, exec)
+    // 入口锁定出站身份：读取证据与受控确认的 await 不得重新选择投递目标；身份
+    // 漂移后拒绝说明、结果不明与失败兜底都不发往任何目标。
+    const identity = outboundIdentityOf(exactSessionRecordOf(host, sessionId))
+    // 发送前读取一次本轮证据：独占裁决与入站认领共用同一份快照。混批、丢证、
+    // 其他调用或有正文时本调用降级为 continue，不发送、不付费、不收尾。
+    const evidence = await readTurnEvidence(session)
+    const exclusive = exclusiveBatchOf(evidence, exec.callId === undefined ? undefined : String(exec.callId))
+    // direct 说明文本以动作分件发送；只有独占批次才发送，只有确认送达（或已有
+    // 确证）才结束回合，发送失败或回执不明时不谎报已通知。
+    const replyNotice = async (actionSegment: string, text: string, scene?: string): Promise<{ delivery: VideoGenerateSuccess['delivery']; sent: string[]; degraded: boolean }> => {
+      if (reply !== 'direct') return { delivery: 'not_sent', sent: [], degraded: false }
+      if (!exclusive) return { delivery: 'not_sent', sent: [], degraded: true }
+      const draft = ops.drafts.of(sessionId)
+      const outcome = await publishActionText(ops, sessionId, draft.revision, draft.draftId, actionSegment, text, scene, identity)
+      const delivered = deliveredOf(outcome)
+      await concludeAfterDelivered(exec, evidence, delivered)
+      return { delivery: delivered ? 'confirmed' : outcome.status === 'failed' ? 'failed' : 'uncertain', sent: delivered ? ['notice'] : [], degraded: false }
+    }
+    // direct 已由宿主发送时不重复带 note；降级或 continue 时把原文交回模型。
+    const noteOf = (text: string, degraded: boolean): { note?: string } => {
+      return reply !== 'direct' || degraded ? { note: text } : {}
+    }
+    if (action === 'retry_original') {
+      // 同键同参补交的可证条件由账本持有（结果不明、未归档、原请求载荷在保留窗
+      // 内、身份未变、至多一次在途）；模型面只提供列表短标识，资格不成立不写入。
+      // 混批、丢证或有正文时不执行补交：与批内其他调用一起写入可能重复付费。
+      if (!exclusive) {
+        const text = '本轮还有其他工具操作一起执行；为避免与其他请求混淆，已暂停本次操作。请等本轮处理完成后重新提出。'
+        const notice = await replyNotice('retry_notice', text)
+        return { ok: true, action, outcome: 'refused', delivery: notice.delivery, sent: notice.sent, ...noteOf(text, notice.degraded) }
+      }
+      const ref = targetRefValueOf(args)
+      const targets = ops.store.ofSession(sessionId).filter(record =>
+        record.phase === 'uncertain' && record.archivedAt === undefined && record.replay !== undefined && record.replay.until > Date.now())
+      let target: string | undefined
+      if (ref !== undefined) {
+        target = targetOperationIdOf(targets, ref)
+        if (target === undefined) {
+          const text = `任务编号 ${ref} 不在可重试的原提交里，请先核对任务状态。`
+          const notice = await replyNotice('retry_notice', text)
+          return { ok: true, action, outcome: 'refused', delivery: notice.delivery, sent: notice.sent, ...noteOf(text, notice.degraded) }
+        }
+      }
+      // 进入补交端口前认领并一次性消费本轮授权：没有本轮真实入站授权时用户对
+      // 原提交的重试要求无法核实，不写入；每次授权至多一次补交。
+      const authority = await claimActionAuthority(ops, host, sessionId, evidence)
+      if (!authority.ok) {
+        const notice = await replyNotice('retry_notice', authority.reply)
+        return { ok: true, action, outcome: 'refused', delivery: notice.delivery, sent: notice.sent, ...noteOf(authority.reply, notice.degraded) }
+      }
+      if (ops.arrivals.consume(sessionId, authority.messageKey) === undefined) {
+        const notice = await replyNotice('retry_notice', AUTHORITY_REJECTION_TEXT.already_consumed)
+        return { ok: true, action, outcome: 'refused', delivery: notice.delivery, sent: notice.sent, ...noteOf(AUTHORITY_REJECTION_TEXT.already_consumed, notice.degraded) }
+      }
+      // 补交走本次工具执行的原取消信号与本次已认领的到达登记：登记以变量结构
+      // 随 options 传入，编排侧在下一轮接收 arrival 后用它复核本次授权；当前
+      // 签名按结构兼容接受，不在此重复补交资格判断。
+      const replayOptions: { target?: string; signal: AbortSignal; arrival: ArrivalRecord } =
+        target === undefined
+          ? { signal: exec.signal, arrival: authority.arrival }
+          : { target, signal: exec.signal, arrival: authority.arrival }
+      const result = await ops.retryOriginalSubmission(sessionId, replayOptions)
+      if (result.ok) {
+        const delivered = noticeDeliveredOf(ops, result.record.operationId)
+        if (reply === 'direct') await concludeAfterDelivered(exec, evidence, true)
+        return { ok: true, action, outcome: 'accepted', delivery: delivered ? 'confirmed' : 'uncertain', sent: delivered ? ['generating_notice'] : [] }
+      }
+      const resultOutcome = result.reason === 'rejected'
+        ? 'rejected'
+        : ['uncertain', 'idempotency', 'storage'].includes(result.reason) ? 'uncertain' : 'refused'
+      const notice = await replyNotice('retry_notice', result.reply)
+      return { ok: true, action, outcome: resultOutcome, delivery: notice.delivery, sent: notice.sent, ...noteOf(result.reply, notice.degraded) }
+    }
+    // 混批、丢证或有正文时不确认：确认与批内其他调用并跑可能重复占用生成次数。
+    if (!exclusive) {
+      const noticeText = '本轮还有其他工具操作一起执行；为避免与其他请求混淆，已暂停本次确认。请等本轮处理完成后重新确认。'
+      const sent = await replyNotice('confirm_refusal', noticeText)
+      return { ok: true, action, outcome: 'refused', delivery: sent.delivery, sent: sent.sent, ...noteOf(noticeText, sent.degraded) }
+    }
+    // 确认授权来自本轮实际被消费的用户消息：认领核对原主聊天、发送者、更新入
+    // 站与登记资格，不借最新触发消息猜确认对象；认领失败不进入确认端口。
+    const authority = await claimActionAuthority(ops, host, sessionId, evidence)
+    if (!authority.ok) {
+      const sent = await replyNotice('confirm_refusal', authority.reply)
+      return { ok: true, action, outcome: 'refused', delivery: sent.delivery, sent: sent.sent, ...noteOf(authority.reply, sent.degraded) }
+    }
+    // 授权成立后、冻结占用之前复核登记与草稿的一致性：同版异稿、到达后的会话
+    // 换代、模板或冻结配置热更、未决候选、未判完输入、失败图与在途图片都在上传
+    // 前拒绝；核对与汇总展示资格共用同一份统一结论，不凭登记之后的状态放行。
+    const confirmDraft = ops.drafts.of(sessionId)
+    const confirmWorkflow = currentWorkflowOf(host, config, sessionId)
+    const confirmEligibility = summaryEligibilityOf(host, config, ops, sessionId, confirmWorkflow)
+    const confirmWindow = host.collect?.collectWindowOf?.(brandString<SessionId>(sessionId))
+    const blocker = confirmationBlockOf(confirmEligibility, confirmWindow, authority.arrival, confirmDraft, exactSessionRecordOf(host, sessionId))
+    if (blocker !== undefined) {
+      const sent = await replyNotice('confirm_refusal', blocker)
+      return { ok: true, action, outcome: 'refused', delivery: sent.delivery, sent: sent.sent, ...noteOf(blocker, sent.degraded) }
+    }
+    const outcome = await ops.confirm(
+      {
+        sessionId,
+        messageKey: authority.messageKey,
+        revision: ops.drafts.of(sessionId).revision,
+        config,
+        staging: { dir: host.staging.dir, ttlMs: host.staging.ttlMs, ...(host.staging.index === undefined ? {} : { index: host.staging.index }) },
+      },
+      { callId: String(exec.callId), signal: exec.signal },
+    )
+    if (outcome.ok) {
+      if (outcome.reused) {
+        // 重复确认返回原意图的实际进度说明，不再发受理通知；direct 由宿主发送。
+        const notice = await replyNotice('confirm_reply', outcome.reply)
+        return { ok: true, action, outcome: 'reused', delivery: notice.delivery, sent: notice.sent, ...noteOf(outcome.reply, notice.degraded) }
+      }
+      // 新受理：受理通知已在受控确认内部发送；已持久化受理并交给后台才收尾。
+      // 草稿随受理保存：重开后草稿槽位与展示号可恢复，重复确认由受理意图的
+      // 确认键防护，不靠清稿。
+      queueDraftSave(host, sessionId)
+      const delivered = noticeDeliveredOf(ops, outcome.record.operationId)
+      if (reply === 'direct') await concludeAfterDelivered(exec, evidence, true)
+      return {
+        ok: true,
+        action,
+        outcome: 'accepted',
+        delivery: delivered ? 'confirmed' : 'uncertain',
+        sent: delivered ? ['generating_notice'] : [],
+        note: '已受理并进入后台等待',
+      }
+    }
+    if (outcome.reason === 'cancelled') {
+      // 执行信号已中止：创建请求未发出，轮次收场为中止——不发送任何说明文本，
+      // 不结束回合，也不把中止冒充为上传失败或结果不明。
+      return { ok: true, action, outcome: 'refused', delivery: 'not_sent', sent: [] }
+    }
+    if (outcome.reason === 'staged_invalid') {
+      // 确认已移除失效图（草稿槽位随预检结论删除并推进版本）：同步旧角度表，
+      // 防止后续批量整理以角度映射为权威把失效图镜像回草稿；按尾链持久化保存
+      // 移除后的稿。
+      await dropInvalidatedAngles(host, config, sessionId)
+      queueDraftSave(host, sessionId)
+    }
+    const refusal = outcome.reason === 'rejected'
+      ? 'rejected'
+      : ['uncertain', 'idempotency', 'storage'].includes(outcome.reason) ? 'uncertain' : 'refused'
+    const notice = await replyNotice('confirm_reply', outcome.reply, outcome.reason === 'rejected' ? LatencyScenes.rejection : undefined)
+    return { ok: true, action, outcome: refusal, delivery: notice.delivery, sent: notice.sent, ...noteOf(outcome.reply, notice.degraded) }
+  } catch {
+    return { ok: false, error: { code: 'workflow_invalid', message: messageOf('workflow_invalid') } }
   }
 }
 
@@ -1914,6 +4004,77 @@ export function workflowTools(config: ToolsConfig, host?: MediaToolHost): ToolDe
     }),
   ]
   if (host === undefined) return readOnlyTools
+  if (host.ops !== undefined) {
+    // 宿主编排：确认、上传、轮询与交付由插件持有；模型面只保留六个工作流工具，
+    // 旧写入口不再注册。
+    return [
+      ...readOnlyTools,
+      defineTool({
+        name: 'im_media_stage_batch',
+        description: 'Stage submitted images into server-owned angle slots and return gaps and conflicts; an empty call is a query. The host sends the checklist or gap list itself.',
+        parameters: mediaStageBatchParameters,
+        output: { schema: mediaStageBatchOutput, render },
+        isConcurrencySafe: () => false,
+        execute: (args, exec) => runMediaStageBatch(host, config, args, exec),
+      }),
+      defineTool({
+        name: 'im_media_reset',
+        description: 'Cancel a cancellable draft at the user request; a dispatched task cannot be cancelled and the result reports its real state.',
+        parameters: {
+          reply: { type: 'string', description: 'direct asks the host to send the standard reply and finish the turn.' },
+        },
+        output: { schema: mediaResetOutput, render },
+        isConcurrencySafe: () => false,
+        execute: (args, exec) => runMediaReset(host, config, args, exec),
+      }),
+      defineTool({
+        name: 'im_workflow_select',
+        description: 'Select one configured workflow version for this session; switching to a different version clears staged images and pending collect rounds first.',
+        parameters: {
+          version: { type: 'string', required: true, description: 'Version id from the versions list of im_workflow_spec.' },
+          reply: { type: 'string', description: 'direct asks the host to send the text guide and finish the turn.' },
+        },
+        output: { schema: workflowSelectOutput, render },
+        isConcurrencySafe: () => false,
+        execute: (args, exec) => runWorkflowSelect(host, config, args, exec),
+      }),
+      defineTool({
+        name: 'im_video_reply',
+        description: 'Guide, current checklist, task progress, resend of the finished video, or a fresh draft. Read-only for progress and resend; new_draft starts another draft.',
+        parameters: {
+          action: {
+            type: 'string',
+            required: true,
+            description: 'One of guide, current, progress, resend, new_draft.',
+          },
+          reply: { type: 'string', description: 'direct asks the host to send the standard reply and finish the turn.' },
+          source: { type: 'string', description: 'For new_draft only: fresh starts from new photos, previous reuses the only finished snapshot.' },
+          targetRef: { type: 'string', description: 'Optional in-session target from the task list when several finished tasks exist.' },
+        },
+        output: { schema: videoReplyOutput, render },
+        isConcurrencySafe: () => false,
+        execute: (args, exec) => {
+          if (exec.agent !== undefined) attachInnerExecutor(host, exec.agent)
+          return runVideoReply(host, config, args, exec)
+        },
+      }),
+      defineTool({
+        name: 'im_video_generate',
+        description: 'Confirm the currently shown checklist to start one paid generation, or retry the original submission only when the user explicitly accepts the cost risk after an uncertain result.',
+        parameters: {
+          action: { type: 'string', required: true, description: 'confirm or retry_original.' },
+          reply: { type: 'string', description: 'direct asks the host to send the standard reply and finish the turn.' },
+          targetRef: { type: 'string', description: 'For retry_original only: in-session t-number from the task list when several uncertain submissions exist.' },
+        },
+        output: { schema: videoGenerateOutput, render },
+        isConcurrencySafe: () => false,
+        execute: (args, exec) => {
+          if (exec.agent !== undefined) attachInnerExecutor(host, exec.agent)
+          return runVideoGenerate(host, config, args, exec)
+        },
+      }),
+    ]
+  }
   const tools = [
     ...readOnlyTools,
     defineTool({
@@ -1938,7 +4099,7 @@ export function workflowTools(config: ToolsConfig, host?: MediaToolHost): ToolDe
       parameters: emptyParameters,
       output: { schema: mediaResetOutput, render },
       isConcurrencySafe: () => false,
-      execute: (args, exec) => runMediaReset(host, args, exec),
+      execute: (args, exec) => runMediaReset(host, config, args, exec),
     }),
     defineTool({
       name: 'im_workflow_select',

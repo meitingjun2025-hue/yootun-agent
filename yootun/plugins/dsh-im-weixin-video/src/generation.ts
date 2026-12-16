@@ -193,6 +193,11 @@ export interface InnerExecutor {
   execute(callId: string, toolName: string, args: Record<string, unknown>, signal: AbortSignal): Promise<ToolExecutionResult>
 }
 
+/** Agent 生命周期事件披露的最小身份面：会话 id 与引用同一性。 */
+export interface AgentIdentity {
+  readonly session: { readonly id: string }
+}
+
 /**
  * 参数摘要：稳定序列化后取哈希，供许可核对真实参数。
  * @param args - 工具参数。
@@ -299,6 +304,8 @@ export class WeixinVideoOps {
   /** 共用的卸载排空；多次 dispose 调用等待同一次收场。 */
   #disposeSettled?: Promise<void>
   readonly #executors = new Map<string, InnerExecutor>()
+  /** 会话 → 当前活跃 Agent 的精确登记；dispose 裁决用它核对原 Agent 身份。 */
+  readonly #agents = new Map<string, AgentIdentity>()
   /** 无新消息启动恢复的接线面；tools 角色挂载后注册。 */
   #resumeFace: WeixinVideoResumeFace | undefined
   /** 接线面首次注册即 resolve；驱动经 {@link WeixinVideoOps.whenResumeFaceReady} 等待。 */
@@ -480,6 +487,32 @@ export class WeixinVideoOps {
   }
 
   /**
+   * 登记一个 Agent 生命周期事件披露的身份：会话 id → 当前活跃 Agent。同一会话
+   * 的新 Agent 接替时覆盖旧登记；{@link agentDisposed} 用登记引用核对事件里的
+   * Agent 是否仍是本会话的原 Agent，迟到的旧事件不误伤同 ID 新一代。
+   * @param agent - `agent/created` 事件披露的 Agent。
+   * @returns nothing。
+   */
+  trackAgent(agent: AgentIdentity): void {
+    this.#agents.set(String(agent.session.id), agent)
+  }
+
+  /**
+   * 一个 Agent 离开注册表的收场：仅当它仍是本会话登记的原 Agent 时按原会话
+   * 摘执行面、撤全部未用许可并停止轮询（{@link detachExecutor} 同一收场）；
+   * 同 ID 新一代或其他会话的登记不匹配时零动作。持久化记录保留，正常重开不
+   * 受影响。
+   * @param agent - `agent/disposed` 事件披露的 Agent。
+   * @returns nothing。
+   */
+  agentDisposed(agent: AgentIdentity): void {
+    const sessionId = String(agent.session.id)
+    if (this.#agents.get(sessionId) !== agent) return
+    this.#agents.delete(sessionId)
+    this.detachExecutor(sessionId)
+  }
+
+  /**
    * 手动查询一次原任务；到限暂停的意图允许单次查询。目标缺席且有多个进行中
    * 任务时不猜对象。原会话已退役或身份（代次、归属材料、唯一可写主聊天）漂移
    * 时不读取旧任务，`identityChanged` 置位。
@@ -524,7 +557,9 @@ export class WeixinVideoOps {
     this.drafts.reset(sessionId)
     this.arrivals.drop(sessionId)
     const clearing = this.draftRuntime?.clear(sessionId)
-    if (clearing !== undefined) this.#inFlight.add(clearing)
+    // 清除登记为在途并在结算后移除：卸载排空等待它收场，完成的 promise 不残
+    // 留在在途集合里。
+    if (clearing !== undefined) void this.#track(() => clearing)
   }
 
   /**
@@ -547,6 +582,7 @@ export class WeixinVideoOps {
     this.#background.abort()
     await this.#poller.dispose()
     this.#executors.clear()
+    this.#agents.clear()
     this.drafts.dispose()
     // 在途工作先于账本释放收场：受理存储写、通知与分件结算都要在分件账本与
     // 存储账本仍然存活时完成，收场写入才不会丢失。
@@ -1637,13 +1673,22 @@ export class WeixinVideoOps {
 
   /**
    * 注册无新消息启动恢复的接线面；重复注册以最后一次为准。tools 角色挂载后
-   * 调用，等待中的 {@link WeixinVideoOps.whenResumeFaceReady} 随即放行。
+   * 调用，等待中的 {@link WeixinVideoOps.whenResumeFaceReady} 随即放行。注册
+   * 可逆：返回的注销函数清掉本 face 且只清本 face——先注册的注销不影响后
+   * 注册者，注销后 {@link WeixinVideoOps.resumeSession} 放弃接线并告警。tools
+   * scope 销毁时调用注销，不留指向已卸载 scope 服务的失效引用。
    * @param face - tools 角色的恢复接线面。
-   * @returns nothing。
+   * @returns 本 face 的幂等注销函数。
    */
-  provideResumeFace(face: WeixinVideoResumeFace): void {
+  provideResumeFace(face: WeixinVideoResumeFace): () => void {
     this.#resumeFace = face
     this.#resumeFaceReady.resolve()
+    let active = true
+    return () => {
+      if (!active) return
+      active = false
+      if (this.#resumeFace === face) this.#resumeFace = undefined
+    }
   }
 
   /**
