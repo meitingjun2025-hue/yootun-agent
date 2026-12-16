@@ -27,10 +27,11 @@
     "src/host/tracker.ts",
     "src/host/files.ts",
     "src/host/download.ts",
-    "src/host/codec.ts",
     "src/host/config.ts",
+    "src/host/codec.ts",
+    "src/host/lifecycle.ts",
     "src/host/handlers.ts",
-    "src/host/lifecycle.ts"
+    "src/host/assembly.ts"
   ],
   "references": [
     { "path": "../../../vendor/cordis" },

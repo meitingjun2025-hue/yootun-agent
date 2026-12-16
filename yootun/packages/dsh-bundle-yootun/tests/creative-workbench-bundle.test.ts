@@ -25,6 +25,7 @@ import { Context } from '@deepseek-ai/cordis'
 import Include, { parseEntryYaml, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { NS, PANEL_ID, PANEL_ORDER, WORKBENCH_ID } from '@yootun/dsh-creative-workbench/src/constants.ts'
+import { FILE_ROUTE_PATH, ROUTE_PATH } from '@yootun/dsh-creative-workbench/src/host/route.ts'
 import * as AccessPlugin from '@yootun/dsh-workbench-access/src/index.ts'
 import * as CreativePlugin from '@yootun/dsh-creative-workbench/src/index.ts'
 import type { CreativeAccessService } from '@yootun/dsh-creative-workbench/src/index.ts'
@@ -280,6 +281,9 @@ test('真实装配：access 同源路由与创作台 Host 服务就绪，解析�
     // access 行先装配：同源 resolve 路由经假 webServer 登记（「连接器与 access
     // 就绪后的同级工作台区」的行为面）。
     assert.equal(routes.has('/api/desktop/yootun/workbench-access'), true, 'access 路由已注册')
+    // 创作台两个同源 exact 路由（action 与受控二进制）随插件装配登记。
+    assert.equal(routes.has(ROUTE_PATH), true, '创作台 action 路由已注册')
+    assert.equal(routes.has(FILE_ROUTE_PATH), true, '创作台文件路由已注册')
 
     // 创作台 Host 服务授权就绪：严格解析走合成连接器的真实消费面。
     await waitFor(() => service.state.getSnapshot().phase === 'authorized')
@@ -361,6 +365,8 @@ test('卸载清理：失效退订、路由撤销、服务停用且失效事件�
 
   assert.equal(connector.invalidateListeners.size, 0, '卸载后失效订阅已退订')
   assert.equal(routes.has('/api/desktop/yootun/workbench-access'), false, 'access 路由已随装配撤销')
+  assert.equal(routes.has(ROUTE_PATH), false, '创作台 action 路由已随装配撤销')
+  assert.equal(routes.has(FILE_ROUTE_PATH), false, '创作台文件路由已随装配撤销')
   assert.equal(service.current(), null, '卸载后无票据')
   connector.fireInvalidate()
   await tick()

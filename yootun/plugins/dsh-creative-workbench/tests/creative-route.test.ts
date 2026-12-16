@@ -2,9 +2,10 @@
  * 同源路由测试（node --test，真实 HTTP 回环 + 隔离临时目录 + 合成数据）：
  * action 路由与文件路由的拒绝矩阵（错误方法、跨源、非环回、未知 action、
  * 伪字段、未知字段、缺必填、类型/枚举/越界、ID 格式、体上限、非 JSON）、
- * 合法请求的封闭窄化与 handler 注入、授权绑定（无票据拒绝、handler 抛错
- * 收敛、等待后换人不交付旧结果）、文件路由的成功头与安全下载名、写流前的
- * 稳定 JSON 拒绝（身份、未知作品、删除中、缺件、跨员工）、客户端中断的句
+ * 合法请求的封闭窄化与按票选取注入（工厂收到 verify 的原票；选取抛稳定码
+ * 两路由一致投影且 handler/租约不运行）、授权绑定（无票据拒绝、handler 抛
+ * 错收敛、等待后换人不交付旧结果）、文件路由的成功头与安全下载名、写流前
+ * 的稳定 JSON 拒绝（身份、未知作品、删除中、缺件、跨员工）、客户端中断的句
  * 柄释放与关闭失败的异常消费。不联网、不含真实个人数据。
  * 运行：`node --test tests/creative-route.test.ts`。
  */
@@ -90,12 +91,16 @@ async function makeServer(options: {
   readonly access?: FakeAccess
   readonly maxBodyBytes?: number
   readonly closeFailure?: boolean
+  /** 按票选取工厂抛稳定码错误（装配层会话选取失败的确定性形态）。 */
+  readonly selectionFailure?: 'action' | 'file'
   /** 租约真实打开后的同步注入点（等待期间换人等时序的确定性制造）。 */
   readonly onLeaseOpened?: (() => void) | undefined
 } = {}): Promise<{
   url: string
   access: FakeAccess
   calls: RecordedCall[]
+  /** 按票选取工厂按序收到的开工原票（actions 与文件读取共用记录）。 */
+  selectedTickets: CreativeAccessTicket[]
   handlers: {
     readonly record: CreativeRouteHandlers
     set(action: keyof CreativeRouteHandlers, handler: CreativeRouteHandlers[keyof CreativeRouteHandlers]): void
@@ -110,6 +115,8 @@ async function makeServer(options: {
   const access = options.access ?? new FakeAccess()
   const gallery = await openCreativeGallery(dir, access.employeeId)
   const calls: RecordedCall[] = []
+  /** 按票选取工厂收到的原票（断言路由把 verify 的原票交给工厂）。 */
+  const selectedTickets: CreativeAccessTicket[] = []
   const okPayload = { status: 'ok' } as const
 
   const record = {
@@ -161,29 +168,41 @@ async function makeServer(options: {
 
   const leaseClose = { calls: 0 }
   const diagnostics: string[] = []
+  /** 装配层会话选取失败的稳定拒绝（kit 按白名单投影为 200 业务错误）。 */
+  const selectionRejected = (): never => {
+    throw Object.assign(new Error('session no longer available'), { code: 'CREATIVE_ACCESS_UNAVAILABLE' })
+  }
   const actionDeps: CreativeActionRouteDeps = {
     access,
-    handlers: wrappedHandlers,
+    handlers: (ticket) => {
+      if (options.selectionFailure === 'action') selectionRejected()
+      selectedTickets.push(ticket)
+      return wrappedHandlers
+    },
     maxBodyBytes: options.maxBodyBytes ?? 256 * 1024,
   }
   const fileDeps: CreativeFileRouteDeps = {
     access,
-    files: {
-      // 真实图库租约接口外只包观测与故障注入：句柄与释放语义不变。
-      async openRead(assetId, variant) {
-        const lease = await gallery.openRead(assetId, variant)
-        options.onLeaseOpened?.()
-        leaseClose.calls += 1
-        return {
-          ...lease,
-          close: async () => {
-            if (options.closeFailure === true) {
-              throw new CreativeStoreError('CREATIVE_STORE_IO', 'injected lease close failure')
-            }
-            await lease.close()
-          },
-        }
-      },
+    files: (ticket) => {
+      if (options.selectionFailure === 'file') selectionRejected()
+      selectedTickets.push(ticket)
+      return {
+        // 真实图库租约接口外只包观测与故障注入：句柄与释放语义不变。
+        async openRead(assetId, variant) {
+          const lease = await gallery.openRead(assetId, variant)
+          options.onLeaseOpened?.()
+          leaseClose.calls += 1
+          return {
+            ...lease,
+            close: async () => {
+              if (options.closeFailure === true) {
+                throw new CreativeStoreError('CREATIVE_STORE_IO', 'injected lease close failure')
+              }
+              await lease.close()
+            },
+          }
+        },
+      }
     },
     onDiagnostic: (message: string) => { diagnostics.push(message) },
   }
@@ -206,6 +225,7 @@ async function makeServer(options: {
     url: origin,
     access,
     calls,
+    selectedTickets,
     handlers: {
       record,
       set: (action, handler) => {
@@ -358,7 +378,7 @@ test('A4 非环回远端 403（handler 直调注入假远端）', async () => {
     const responded: Array<{ status: number; payload: Record<string, unknown> }> = []
     const handler = createCreativeRouteHandler(() => server.url, {
       access: server.access,
-      handlers: server.handlers.record,
+      handlers: () => server.handlers.record,
       maxBodyBytes: 64 * 1024,
     })
     await handler(
@@ -527,6 +547,12 @@ test('C1 合法 bootstrap：handler 收到封闭空参，响应原样透传', as
     assert.equal(server.calls.length, 1)
     assert.deepEqual(server.calls[0]?.args, { action: 'bootstrap' })
     assert.equal(server.access.verifyCount, 1)
+    // 按票选取：工厂收到的是开工 verify 的原票（同员工同代次、选取时仍现行）。
+    const selected = server.selectedTickets[0]
+    assert.ok(selected !== undefined)
+    assert.equal(selected.employeeId, server.access.employeeId)
+    assert.equal(selected.generation, server.access.generation)
+    assert.equal(selected.isCurrent(), true)
   } finally {
     await server.close()
   }
@@ -664,6 +690,28 @@ test('C7 handler 返回 error payload 时原样透传（结构化逐项失败可
     assert.deepEqual(result.payload, { status: 'error', reason: 'CREATIVE_INPUT_INVALID', failures: [{ index: 0, reason: 'duplicate' }] })
   } finally {
     await server.close()
+  }
+})
+
+test('C8 按票选取工厂抛稳定码：两路由一致投影为 200 业务错误', async () => {
+  const actionServer = await makeServer({ selectionFailure: 'action' })
+  try {
+    const result = await post(actionServer.url, ROUTE_PATH, { action: 'bootstrap' })
+    assert.equal(result.status, 200)
+    assert.deepEqual(result.payload, { status: 'error', reason: 'CREATIVE_ACCESS_UNAVAILABLE' })
+    assert.equal(actionServer.calls.length, 0, '选取拒绝时业务 handler 不运行')
+    const fileServer = await makeServer({ selectionFailure: 'file' })
+    try {
+      const assetId = await seedAsset(fileServer.gallery)
+      const fileResult = await post(fileServer.url, FILE_ROUTE_PATH, { assetId, variant: 'thumb' })
+      assert.deepEqual(fileResult.payload, { status: 'error', reason: 'CREATIVE_ACCESS_UNAVAILABLE' })
+      assert.equal(fileResult.headers['content-type'], 'application/json; charset=utf-8')
+      assert.equal(fileServer.leaseCloseCalls(), 0, '选取拒绝时租约未打开')
+    } finally {
+      await fileServer.close()
+    }
+  } finally {
+    await actionServer.close()
   }
 })
 

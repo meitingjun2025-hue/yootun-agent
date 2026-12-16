@@ -2,14 +2,14 @@
  * Host 半装配测试（node --test）：真实 `resolveCreativeEmployee` 消费面经假连接
  * （caller/domain/工具名对账、restricted 授权、兼容开放不授予、不可判定与畸形载
  * 荷）、provide 唯一服务（`Context.yootunCreativeAccess` 由生产入口正式声明）、
- * 连接器失效接线、插件卸载释放。
+ * 连接器失效接线、两个同源路由经 webServer 门面注册与卸载撤销、插件卸载释放。
  * 运行：`node --test tests/host.test.ts`。
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import type { ConnectorInvalidationReason } from '@yootun/dsh-workbench-mcp'
-import { apply, inject, name, type CreativeAccessService } from '../src/index.ts'
+import { apply, inject, name, FILE_ROUTE_PATH, ROUTE_PATH, type CreativeAccessService, type CreativeHostContext } from '../src/index.ts'
 
 /** AccessResolution 的 employee 形状（与 tools 网关解析投影同构）。 */
 interface FakeEmployee {
@@ -48,17 +48,37 @@ async function tick(): Promise<void> {
   await new Promise<void>((resolve) => { setImmediate(resolve) })
 }
 
-/** Boot 一个真实 Cordis Context：provide 假连接器并 apply 插件。 */
-function bootConnector(payload: unknown, rejection?: unknown): { ctx: Context; connector: FakeConnector; service: CreativeAccessService } {
+/** Boot 一个真实 Cordis Context：provide 假连接器并经结构化门面 apply 插件。 */
+function bootConnector(payload: unknown, rejection?: unknown): {
+  ctx: Context
+  connector: FakeConnector
+  service: CreativeAccessService
+  /** 经 webServer 门面登记的 exact 路由（卸载后应清空）。 */
+  routes: Map<string, unknown>
+} {
   const ctx = new Context()
   const connector = new FakeConnector()
   connector.payload = payload
   connector.rejection = rejection
   ctx.provide('yootunWorkbench', connector)
-  apply(ctx)
+  const routes = new Map<string, unknown>()
+  const host: CreativeHostContext = {
+    webServer: {
+      getOrigin: () => 'http://127.0.0.1:0',
+      register: (input) => {
+        routes.set(input.path, input.handler)
+        return () => { routes.delete(input.path) }
+      },
+    },
+    yootunWorkbench: connector,
+    logger: { warn: () => {} },
+    provide: (service, value) => { ctx.provide(service, value) },
+    effect: (fn, effectName) => ctx.effect(fn, effectName),
+  }
+  apply(host)
   const service: CreativeAccessService | undefined = ctx.get('yootunCreativeAccess')
   if (service === undefined) throw new Error('yootunCreativeAccess was not provided')
-  return { ctx, connector, service }
+  return { ctx, connector, service, routes }
 }
 
 /** 真实 tools 授权投影形态：restricted + ok + 明确 creative。 */
@@ -70,9 +90,17 @@ const grantedPayload = (employeeId: string): unknown => ({
   workbenches: ['wx', 'creative'],
 })
 
-test('插件名与注入面：仅依赖连接器，无 webServer', () => {
+test('插件名与注入面：webServer + 连接器，两个同源 exact 路由经门面登记', () => {
   assert.equal(name, 'yootun-creative-workbench')
-  assert.deepEqual(inject, ['yootunWorkbench'])
+  assert.deepEqual(inject, ['webServer', 'yootunWorkbench'])
+  const boot = bootConnector(grantedPayload('emp-1'))
+  try {
+    assert.ok(boot.routes.has(ROUTE_PATH), 'action 路由已注册')
+    assert.ok(boot.routes.has(FILE_ROUTE_PATH), '文件路由已注册')
+    assert.equal(boot.routes.size, 2, '恰好两个同源地址')
+  } finally {
+    void boot.ctx.fiber.dispose()
+  }
 })
 
 test('真实 resolveCreativeEmployee 接线：restricted + creative 落 authorized', async () => {
@@ -191,13 +219,15 @@ test('连接器失效原因原样转发：credential 同步作废并立即快速
   }
 })
 
-test('插件卸载：退订连接器失效，服务停用', async () => {
-  const { ctx, connector, service } = bootConnector(grantedPayload('emp-1'))
+test('插件卸载：退订连接器失效，服务停用，两个同源路由撤销', async () => {
+  const { ctx, connector, service, routes } = bootConnector(grantedPayload('emp-1'))
   await tick()
   assert.equal(connector.invalidateListeners.size, 1)
+  assert.equal(routes.size, 2)
   await ctx.fiber.dispose()
   assert.equal(connector.invalidateListeners.size, 0, '卸载后失效订阅已退订')
   assert.equal(service.current(), null, '卸载后无票据')
+  assert.equal(routes.size, 0, '卸载后两个同源路由均已撤销')
   connector.fireInvalidate('credential')
   await tick()
   assert.equal(connector.calls.length, 1, '卸载后失效事件不触发新解析')

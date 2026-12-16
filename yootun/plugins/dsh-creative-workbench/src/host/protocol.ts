@@ -39,13 +39,19 @@ export const ROUTE_CODE_PREFIX = 'CREATIVE_ROUTE_'
 /**
  * 插件稳定错误码白名单（实施单 §2.7）：路由响应 `reason` 只允许出现本表码
  * 值。收录路由两码、授权、输入域（catalog/references）、存储域（store）与
- * 图库域（gallery/runs/files）的对外投影码；白名单外的原始异常一律收敛为
- * `CREATIVE_ROUTE_INVALID_REQUEST`，原始消息与内部细节不透传。
+ * 图库域（gallery/runs/files）的对外投影码，以及装配层付费动作前置检查的两
+ * 码（部署未批准下载来源与批量受理默认关闭，均在登记与任何通道调用之前拒
+ * 绝）；白名单外的原始异常一律收敛为 `CREATIVE_ROUTE_INVALID_REQUEST`，原始
+ * 消息与内部细节不透传。
  */
 export const STABLE_ERROR_CODES = Object.freeze([
   'CREATIVE_ROUTE_INVALID_REQUEST',
   'CREATIVE_ROUTE_PAYLOAD_TOO_LARGE',
   'CREATIVE_ACCESS_UNAVAILABLE',
+  /** 部署未批准任何下载来源：产物无法按承诺保存本机，创建在付费调用前拒绝。 */
+  'CREATIVE_CREATION_UNAVAILABLE',
+  /** 部署批量受理关闭（默认）：多张意图在本地受理前拒绝，零登记零调用。 */
+  'CREATIVE_BATCH_DISABLED',
   'CREATIVE_INPUT_INVALID',
   'CREATIVE_INPUT_TOO_LARGE',
   'CREATIVE_INPUT_UNDECODABLE',

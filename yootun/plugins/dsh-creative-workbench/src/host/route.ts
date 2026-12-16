@@ -3,12 +3,16 @@
  * 体积与 action 白名单防线之上，为每个 action 绑定授权代次——开工前经注入的
  * {@linkcode CreativeRouteAccess} 即时领票，结果交付前复核票据；等待期间换人
  * （代次递增）或撤权的旧操作一律以稳定 `CREATIVE_ACCESS_UNAVAILABLE` 结束，
- * 旧结果绝不跟随新连接交付。业务 handlers 是纯注入面（{@linkcode
- * CreativeRouteHandlers}），本模块不做任何业务裁决、不知道员工根与上游地址。
- * 二进制路由（`POST .../file`）消费真实图库租约接口：写流前完成身份与所有权
- * 校验并返回稳定 JSON；成功以当前变体实际字节数、真实 MIME、no-store 与
- * nosniff 头流式返回，`download` 变体附租约派生的安全文件名；客户端中断中止
- * 流并释放句柄；租约释放失败被消费为内部诊断，绝不成为 unhandled rejection。
+ * 旧结果绝不跟随新连接交付。业务 handlers 与文件读取源是**按调用票据选取**的
+ * 注入面（{@linkcode CreativeHandlerSelection} / {@linkcode
+ * CreativeFileSourceSelection}）：路由把开工 verify 签发的原票交给注入工厂，
+ * 由装配层按该票打开对应员工代次的会话——路由层与工厂之间绝不重取当前授权，
+ * 因此等待期间的换人不可能让旧请求跟随新身份执行。本模块不做任何业务裁决、
+ * 不知道员工根与上游地址。二进制路由（`POST .../file`）消费真实图库租约接口：
+ * 写流前完成身份与所有权校验并返回稳定 JSON；成功以当前变体实际字节数、真实
+ * MIME、no-store 与 nosniff 头流式返回，`download` 变体附租约派生的安全文件
+ * 名；客户端中断中止流并释放句柄；租约释放失败被消费为内部诊断，绝不成为
+ * unhandled rejection。
  * @module
  */
 import {
@@ -21,6 +25,7 @@ import {
   type RouteRequest,
   type RouteResponse,
 } from '@yootun/dsh-workbench-host-kit'
+import type { CreativeAccessTicket } from '../identity.ts'
 import { isAssetId, type AssetId } from './ids.ts'
 import type { GalleryFileVariant, GalleryReadLease } from './gallery.ts'
 import {
@@ -67,12 +72,24 @@ function isGalleryVariant(value: unknown): value is GalleryFileVariant {
   return typeof value === 'string' && (FILE_VARIANTS as readonly string[]).includes(value)
 }
 
+/**
+ * 按调用票据选取业务 handlers 的工厂：入参是开工 verify 签发的**原票**，工厂
+ * 据此打开（或合并）该票对应员工代次的会话并返回绑定该会话的 handlers。工厂
+ * 内部不得重取当前授权——等待期间换人时原票已失效，工厂应以其自有口径拒绝
+ * （抛稳定码错误），旧请求绝不跟随新身份执行。选取失败的稳定拒绝由 kit 经
+ * `safeCode` 投影为响应。
+ */
+export type CreativeHandlerSelection = (ticket: CreativeAccessTicket) => CreativeRouteHandlers | Promise<CreativeRouteHandlers>
+
+/** 按调用票据选取受控读取源的工厂（与 handlers 同一原票口径）。 */
+export type CreativeFileSourceSelection = (ticket: CreativeAccessTicket) => CreativeFileSource | Promise<CreativeFileSource>
+
 /** action 路由的依赖注入面。 */
 export interface CreativeActionRouteDeps {
   /** 敏感动作的授权缝（生产为 `CreativeAccessService`，结构兼容）。 */
   readonly access: CreativeRouteAccess
-  /** 后续业务 handlers（按 10 action 封闭注入）。 */
-  readonly handlers: CreativeRouteHandlers
+  /** 按原票选取业务 handlers 的工厂（10 action 封闭分发表由工厂按会话组装）。 */
+  readonly handlers: CreativeHandlerSelection
   /** action 请求体字节上限（来自插件 Config；正整数，装配期校验）。 */
   readonly maxBodyBytes: number
 }
@@ -81,8 +98,8 @@ export interface CreativeActionRouteDeps {
 export interface CreativeFileRouteDeps {
   /** 读取开工前的授权缝（与 action 路由同一口径）。 */
   readonly access: CreativeRouteAccess
-  /** 受控读取源（装配绑定当前员工图库的真实租约接口）。 */
-  readonly files: CreativeFileSource
+  /** 按原票选取受控读取源的工厂（归属校验在租约内完成）。 */
+  readonly files: CreativeFileSourceSelection
   /** 内部诊断缝：句柄释放失败等非请求失败的事实；缺省静默。 */
   readonly onDiagnostic?: ((message: string) => void) | undefined
 }
@@ -131,11 +148,11 @@ function sendStableError(res: CreativeFileRouteResponse, error: unknown): void {
   sendJson(res, status, { status: 'error', reason })
 }
 
-/** 把强类型 handlers 包装成带代次绑定的 kit 分发表。 */
-function bindHandlers(handlers: CreativeRouteHandlers, access: CreativeRouteAccess): Record<string, KitActionHandler<'ok', StableErrorCode, ValidatedActionArgs>> {
+/** 把按票选取工厂包装成带代次绑定的 kit 分发表。 */
+function bindHandlers(selectHandlers: CreativeHandlerSelection, access: CreativeRouteAccess): Record<string, KitActionHandler<'ok', StableErrorCode, ValidatedActionArgs>> {
   const accessUnavailable = (): CreativeHandlerPayload => ({ status: 'error', reason: 'CREATIVE_ACCESS_UNAVAILABLE' })
   /** 按判别键分发到强类型 handler（联合自动收窄，无断言）。 */
-  const invoke = async (args: ValidatedActionArgs): Promise<CreativeHandlerPayload> => {
+  const invoke = async (handlers: CreativeRouteHandlers, args: ValidatedActionArgs): Promise<CreativeHandlerPayload> => {
     switch (args.action) {
       case 'bootstrap': return handlers.bootstrap()
       case 'create': return handlers.create(args)
@@ -154,7 +171,9 @@ function bindHandlers(handlers: CreativeRouteHandlers, access: CreativeRouteAcce
     bound[action] = async (args) => {
       const ticket = await access.verify()
       if (ticket === null) return accessUnavailable()
-      const payload = await invoke(args)
+      // 按开工原票选取 handlers：装配层据此打开该票的员工代次会话（选取失败
+      // 的稳定拒绝由 kit 按白名单投影；绝不重取当前授权跟随换人）。
+      const payload = await invoke(await selectHandlers(ticket), args)
       // 结果交付前复核发起票据：等待期间代次变化（换员工/撤权/卸载）的旧操作
       // 不得把本人结果交给新连接。
       if (!ticket.isCurrent()) return accessUnavailable()
@@ -233,7 +252,10 @@ export function createCreativeFileRouteHandler(expectedOrigin: () => string, dep
     }
     let lease: GalleryReadLease
     try {
-      lease = await deps.files.openRead(assetId, variant)
+      // 按开工原票选取受控读取源：装配层据此打开该票员工代次的图库租约接口
+      // （绝不重取当前授权跟随换人）。
+      const files = await deps.files(ticket)
+      lease = await files.openRead(assetId, variant)
     } catch (error: unknown) {
       // 归属、删除标记与缺件都在租约内裁决：写流前的稳定 JSON，绝不泄露存在性之外的事实。
       sendStableError(res, error)
@@ -255,8 +277,11 @@ export function createCreativeFileRouteHandler(expectedOrigin: () => string, dep
         res.setHeader('content-disposition', `attachment; filename="${lease.downloadName}"`)
       }
       const stream = lease.handle.createReadStream({ autoClose: false })
-      // 手动背压泵：write 的 false 返回暂停读，drain 恢复；句柄关闭仍由租约统一负责
-      // （autoClose:false），完成、客户端中断与读错误都只触发一次收尾。
+      // 手动背压泵：write 的 false 返回暂停读，drain 恢复；句柄关闭由租约统一
+      // 负责（autoClose:false，消费完成后流不再有 close 事件）。流消费完成
+      // （end）即显式结束响应：keep-alive 连接据此复用、租约在 finally 释放——
+      // 遗漏 end 会让 Content-Length 到齐而响应不结束，租约被占用直到收尾预算
+      // 强制关闭。完成、客户端中断与读错误都只触发一次收尾。
       await new Promise<void>((resolve) => {
         let settled = false
         const done = (): void => { if (!settled) { settled = true; resolve() } }
@@ -270,6 +295,9 @@ export function createCreativeFileRouteHandler(expectedOrigin: () => string, dep
         stream.on('error', () => {
           if (!res.writableEnded) res.destroy()
           done()
+        })
+        stream.on('end', () => {
+          if (!res.writableEnded) res.end()
         })
         stream.on('close', done)
         stream.on('data', (chunk) => {
