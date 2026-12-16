@@ -1,0 +1,4 @@
+version: 1
+scenario: batch-query-advance
+profile: headless
+recording: authored

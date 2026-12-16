@@ -1,0 +1,4 @@
+version: 1
+scenario: image-count-guard
+profile: headless
+recording: authored

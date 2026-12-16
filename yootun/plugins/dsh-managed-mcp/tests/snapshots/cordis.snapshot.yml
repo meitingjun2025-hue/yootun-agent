@@ -1,0 +1,83 @@
+# managed-mcp 分区快照场景的共享回放组合补丁（在官方 headless profile 之上）。
+# 模型脚本来自各场景的 committed session JSONL（llm-replay，无密钥）；官方
+# llm/title/inventory 行禁用，持久化保持未压缩以便快照收割。企业激活门禁的
+# 合法测试注入：YOOTUN_AGENT_MCP_URL 指向本地假 MCP（constants.ts 声明的测试
+# 专用覆盖），yootun-access namespace 由 fixtures/access-settings.mjs 以同一
+# entry id 暴露，MODELS_API_KEY 经官方 credentials-local 的环境分层解析。
+# 审批策略保持默认 ask，fixtures/approval-answerer.mjs 按场景脚本应答。
+
+- id: llm-deepseek
+  disabled: true
+
+- id: session-title-llm
+  disabled: true
+
+- id: plugin-package-inventory-deepseek
+  disabled: true
+
+# 门禁输入的服务面：本组合没有 profileContext 语义（headless 一次性任务），
+# 官方 settings/config-editor 按 base bundle 条件在此缺席，credentials-local
+# 也被 headless bundle 禁用；显式禁用后由 fixtures/gate-services.mjs 提供
+# settings 与 credentials 的组合装配替身（MODELS_API_KEY 走驱动注入的合成值）。
+- id: settings
+  disabled: true
+
+- id: config-editor
+  disabled: true
+
+- id: credentials
+  disabled: true
+
+# 录制回放日志不收投递回执事件（官方 default 快照组合同口径）。
+- id: session-log-deepseek
+  config:
+    enabled: false
+
+- id: session-persistence-jsonl
+  name: '@deepseek-ai/dsh-session-persistence-jsonl'
+  config:
+    root: !!js dshHomePath('sessions')
+    compression: none
+
+- id: sandbox
+  name: '@deepseek-ai/dsh-sandbox-local'
+  config:
+    runnerCommand:
+      - bash
+      - -c
+      - while [ "$1" != "--" ]; do shift; done; shift; exec "$@"
+      - passthrough-runner
+    runnerFailureSignatures:
+      - 'passthrough-runner: profile rejected'
+
+- id: agent-default-model
+  config:
+    provider: !!js process.env.DSH_SNAPSHOT_PROVIDER
+    model: !!js process.env.DSH_SNAPSHOT_MODEL
+
+- insert:
+    # 激活门禁的合成输入：settings 已激活快照 + MODELS_API_KEY 合成凭证
+    # （headless 组合不装载官方 settings/credentials 服务，见上方禁用行）。
+    - id: yootun-managed-mcp-gate-services
+      name: './fixtures/gate-services.mjs'
+
+    # Agent 面管理插件本体（源码平面）：guard、supervisor、状态路由都在被测路径上。
+    - id: yootun-managed-mcp
+      name: '../../src/index.ts'
+
+    # 脚本化审批应答：真实 approval 服务与审计对照常运行。
+    - id: yootun-approval-answerer
+      name: './fixtures/approval-answerer.mjs'
+      config:
+        decisions: !!js (process.env.YOOTUN_APPROVAL_DECISIONS ?? '')
+
+    # 无密钥模型回放（providers 目录须覆盖录制 header 的 config 选择）。
+    - id: llm-replay
+      name: '@deepseek-ai/dsh-llm-replay'
+      config:
+        providers:
+          - id: deepseek-official
+            name: DeepSeek
+            models:
+              - id: deepseek-v4-flash
+              - id: deepseek-v4-pro
