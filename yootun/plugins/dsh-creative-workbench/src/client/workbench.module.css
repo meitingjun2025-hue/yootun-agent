@@ -1,0 +1,609 @@
+/* 创作台首屏局部样式（1215 实施单 §1.2 画板 A/F、§1.6 复合交互规范；视觉全部
+   官方 token，容器名 yootun-kit-page 与 kit 页面壳共享）。三栏 208 / 1fr /
+   336，卡片 R20 背景低对比；断点对齐验收单 V02：≤1119 收起近史栏、≤879 预览
+   与表单堆叠、≤639 单列收紧并把关键触达提到 44px。悬停增强只在精确指针。 */
+
+.tabsRow {
+  padding-top: 12px;
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+
+.tabsRow [role='tablist'] {
+  min-width: max-content;
+}
+
+.tabsRow [role='tab'] {
+  white-space: nowrap;
+}
+
+/* 头部「+ 新建创作」内部排列。 */
+.newAction {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 页面级单行提示（身份确认中）。 */
+.noticeLine {
+  margin: 0;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* bootstrap 加载失败：就地错误块 + 重试（保留可见原因）。 */
+.loadError {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 24px;
+}
+
+.loadErrorTitle {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+
+.loadErrorDetail {
+  margin: 0;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* ---------------------------------------------------------------- 三栏布局 */
+
+.workbenchGrid {
+  display: grid;
+  grid-template-columns: 208px minmax(0, 1fr) 336px;
+  gap: 20px;
+  align-items: start;
+  min-width: 0;
+}
+
+.paneTitle {
+  margin: 0 0 12px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+
+/* ---------------------------------------------------------------- 近史左栏 */
+
+.historyPane {
+  min-width: 0;
+}
+
+.historyEmpty {
+  margin: 0;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.historyList {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.historyDayLabel {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.historyItems {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.historyItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px;
+  border-radius: var(--dsw-radius-md);
+}
+
+/* 封面槽：缩略图二进制读取由后续单元接入；已保存行渲染中性占位，进行态
+   行不渲染图槽。 */
+.historyCover {
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.historyNoCover {
+  display: none;
+}
+
+.historyBody {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.historyTitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.historyMeta {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------------- 预览中栏 */
+
+.previewPane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.previewCard {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: 360px;
+  padding: 16px;
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.previewEmpty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+}
+
+.previewEmptyTitle {
+  margin: 4px 0 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+
+.previewEmptyDetail {
+  margin: 0;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* 已受理 run 的状态行（生成中 / 汇总 / 中断恢复）。 */
+.runState {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.runNotice {
+  margin: 0;
+  font-size: 13px;
+  color: var(--dsw-alias-state-warn-label);
+}
+
+/* ---------------------------------------------------------------- 表单右栏 */
+
+.formCard {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 16px;
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fieldHead {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.fieldLabel {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.fieldHead .fieldLabel {
+  margin-inline-end: auto;
+}
+
+.countText {
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.countDanger {
+  font-size: 12px;
+  color: var(--dsw-alias-state-error-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.fieldDanger {
+  margin: 0;
+  font-size: 12px;
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.fieldHint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--dsw-alias-state-warn-label);
+}
+
+/* 提示词：局部 textarea（长文本按规范用多行输入），Enter 换行不提交。 */
+.promptTextarea {
+  box-sizing: border-box;
+  min-height: 96px;
+  padding: 8px 10px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.promptTextarea:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: -1px;
+}
+
+/* 参考图空态（A 单元接入选择交互前的如实空态框）。 */
+.referencesEmpty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-height: 48px;
+  padding: 8px 10px;
+  border: 1px dashed var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+}
+
+.referencesEmptyIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-xs);
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 14px;
+  line-height: 1;
+}
+
+.referencesEmptyText {
+  font-size: 13px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.galleryPick {
+  flex-shrink: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  color: var(--dsw-alias-brand-text);
+  cursor: pointer;
+}
+
+.galleryPick:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+/* 模型：多模型下拉 / 单模型只读名称 / 无可用模型提示。 */
+.modelSolo {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+  font-size: 13px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.modelUnavailable {
+  margin: 0;
+  font-size: 13px;
+  color: var(--dsw-alias-state-warn-label);
+}
+
+.selectField {
+  box-sizing: border-box;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+}
+
+.selectField:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: -1px;
+}
+
+.selectField:disabled {
+  opacity: 0.6;
+}
+
+.fieldPair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* 数量单选组：1–4 分段胶囊；原生 radio 保留选中语义与键盘路径。 */
+.countGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  min-width: 0;
+}
+
+.countRow {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.countOption {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  border-radius: var(--dsw-radius-xs);
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+.countOption input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.countOption[data-checked] {
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+
+.countOption input:focus-visible + span {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: 1px;
+  border-radius: var(--dsw-radius-xs);
+}
+
+/* 更多设置折叠。 */
+.advancedRow {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+  padding-top: 12px;
+  min-width: 0;
+}
+
+.advancedToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 4px 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+
+.advancedCaret {
+  display: inline-block;
+  font-size: 10px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.advancedCaret[data-open] {
+  transform: rotate(90deg);
+}
+
+.advancedPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* 失败就地呈现（保留输入；不再弹窗）。 */
+.formError {
+  margin: 0;
+  font-size: 13px;
+  color: var(--dsw-alias-state-error-primary);
+}
+
+/* 结果未确认（unverified）：警示文案 + 核实按钮并排，禁止直接重新生成。 */
+.unverifiedRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.formWarn {
+  margin: 0;
+  font-size: 13px;
+  color: var(--dsw-alias-state-warn-label);
+}
+
+.formHint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--dsw-alias-state-warn-label);
+}
+
+.costNotice {
+  margin: 0;
+  font-size: 12px;
+  text-align: center;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.submitButton {
+  width: 100%;
+}
+
+/* ---------------------------------------------------------------- 图库占位 */
+
+.galleryNotice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  padding: 48px 16px;
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-bg-layer-2);
+  text-align: center;
+}
+
+.galleryNoticeTitle {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+
+.galleryNoticeDetail {
+  margin: 0;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* ------------------------------------------------------------- 容器断点 */
+
+/* ≤1119：近史收起（紧凑历史的浮层入口由 G 单元接入）。 */
+@container yootun-kit-page (max-width: 1119px) {
+  .workbenchGrid {
+    grid-template-columns: minmax(0, 1fr) 336px;
+  }
+
+  .historyPane {
+    display: none;
+  }
+}
+
+/* ≤879：预览与表单上下堆叠，页面保持一个主滚动区。 */
+@container yootun-kit-page (max-width: 879px) {
+  .workbenchGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .previewCard {
+    min-height: 280px;
+  }
+}
+
+/* ≤639：单列收紧、关键触达至少 44×44。 */
+@container yootun-kit-page (max-width: 639px) {
+  .previewCard {
+    min-height: 220px;
+    padding: 12px;
+  }
+
+  .formCard {
+    padding: 12px;
+  }
+
+  .fieldPair {
+    grid-template-columns: 1fr;
+  }
+
+  .countOption {
+    min-height: 40px;
+  }
+
+  .selectField {
+    height: 44px;
+  }
+
+  .submitButton {
+    min-height: 44px;
+  }
+}
+
+/* 悬停增强只在精确指针；触摸端保持常显入口。 */
+@media (hover: hover) {
+  .historyItem:hover {
+    background: var(--dsw-alias-bg-layer-1);
+  }
+
+  .galleryPick:hover:not(:disabled) {
+    text-decoration: underline;
+  }
+
+  .advancedToggle:hover {
+    color: var(--dsw-alias-label-primary);
+  }
+}

@@ -345,7 +345,7 @@ describe('创作台可见性接入门禁', () => {
     expect(access.gateDisposers).toHaveLength(0)
   })
 
-  it('页面身份读面：授权员工与未解析分别渲染', () => {
+  it('页面身份读面：员工快照未解析时呈现确认提示且不加载业务数据', () => {
     const listeners = new Set<() => void>()
     const seatSnapshot: { active: string } = { active: 'zh' }
     const seat: WorkbenchLocale = {
@@ -360,17 +360,15 @@ describe('创作台可见性接入门禁', () => {
       if (values === undefined) return text
       return text.replace(/\{(\w+)\}/gu, (match, token: string) => values[token] === undefined ? match : String(values[token]))
     }
-    const employee: AccessEmployeeObservable = {
-      getSnapshot: () => ALICE,
-      subscribe: () => () => undefined,
-    }
-    const { unmount } = render(<WorkbenchPage locale={seat} t={t} employee={employee} />)
-    expect(screen.getByText('甲')).toBeDefined()
-    expect(screen.getByText('账号 E-emp-1')).toBeDefined()
+    // 未解析（null 快照）与缺省读面同样按「正在确认身份」呈现；该状态不发起
+    // bootstrap 请求（真实加载链路由首屏行为测试在 fetch 层拦截验证）。
+    const empty: AccessEmployeeObservable = { getSnapshot: () => null, subscribe: () => () => undefined }
+    const { unmount } = render(<WorkbenchPage locale={seat} t={t} employee={empty} />)
+    expect(screen.getByText(zh['state.identity'])).toBeDefined()
+    expect(screen.queryByText(zh['state.loading'])).toBeNull()
     unmount()
 
-    const empty: AccessEmployeeObservable = { getSnapshot: () => null, subscribe: () => () => undefined }
-    render(<WorkbenchPage locale={seat} t={t} employee={empty} />)
-    expect(screen.getByText(zh['identity.resolving'])).toBeDefined()
+    render(<WorkbenchPage locale={seat} t={t} />)
+    expect(screen.getByText(zh['state.identity'])).toBeDefined()
   })
 })
