@@ -1,6 +1,6 @@
 # 创作台 · 图片生成与本地图库验收单
 
-状态：**W4 权限、装配与审批已通过本地验收，W5 Host 与本机图库开发中；W3 在 W6 后执行，仍需隔离环境与部署许可；未列出通过证据的用例均待验** ｜ 创建：2026-12-15 ｜ [开发实施单](creative-workbench.md) · [跨仓流程](../../cross-repo-sync.md) · [工作台](assets/creative-workbench/studio.png) · [批量](assets/creative-workbench/batch-dark.png) · [图库](assets/creative-workbench/gallery.png)
+状态：**W5 正在验收本机服务与图库，W6 已开始开发首屏、参考图与逐张预览；W3 在 W6 后执行，仍需隔离环境与部署许可；未列出通过证据的用例均待验** ｜ 创建：2026-12-15 ｜ [开发实施单](creative-workbench.md) · [跨仓流程](../../cross-repo-sync.md) · [工作台](assets/creative-workbench/studio.png) · [批量](assets/creative-workbench/batch-dark.png) · [图库](assets/creative-workbench/gallery.png)
 
 ## 1. 验收口径
 
@@ -503,3 +503,9 @@ W2 联合回归：主执行者在 Tools 根目录运行 §3.1 的 pytest 命令�
 - 第二张作品的详情和收藏可读，确认删除后图库剩两张，期间没有重新生成。另一个意图并发提交时模拟连接器中断，只有一次新增创建调用，按批次编号读取到结果不明。换员工后近期批次和图库均为空，关闭后订阅归零。
 
 另经 Cordis 入口验证，客户端在默认关闭和仅允许单张两种部署下分别收到 `CREATIVE_CREATION_UNAVAILABLE` 和 `CREATIVE_BATCH_DISABLED`，均没有媒体调用。此项覆盖客户端读取器，不包含页面渲染、浏览器交互或真实网关。
+
+### 8.19 文件连接复用与员工隔离（2026-12-16）
+
+在本机回环服务上，用同一条 HTTP 连接依次读取四组缩略图、原图和下载副本。图片来自本机合成的 96×64 PNG 和对应的 24×16 缩略图。12 次响应均与对应文件逐字节相同，服务端记录到 12 次响应结束、12 次路由返回，打开的 12 个图库读取句柄均已关闭。
+
+另经插件入口读取员工甲的原图，切换到员工乙后，读取甲的作品返回 `CREATIVE_ASSET_NOT_FOUND`，读取乙自己的作品成功。此项覆盖正常传输结束和切换员工；浏览器长列表滚动、对象 URL 回收与真机文件占用仍待验。
