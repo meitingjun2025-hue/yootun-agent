@@ -14,6 +14,8 @@ export interface WaitLimits {
   now?: () => number
   /** 测试注入 timer 工厂；缺省使用 `setTimeout` 并调用 `unref()`。 */
   scheduleTimeout?: (callback: () => void, ms: number) => { unref(): void }
+  /** 测试注入的句柄清除；缺省使用 `clearTimeout`。已执行句柄的清除必须无副作用。 */
+  clearTimeout?: (timer: { unref(): void }) => void
 }
 
 /** 成功等待的结果。 */
@@ -50,16 +52,25 @@ export async function waitSeconds(seconds: number, signal: AbortSignal | undefin
     const timer = setTimeout(callback, ms)
     return timer
   })
+  const clear = limits.clearTimeout ?? ((timer: { unref(): void }): void => {
+    // 缺省清除只接真实 setTimeout 句柄；注入句柄按 Node 语义清除无副作用。
+    clearTimeout(timer as NodeJS.Timeout)
+  })
   const startedAt = now()
   return new Promise<WaitedResult>((resolve, reject) => {
     let timer: { unref(): void } | undefined
+    let settled = false
     const onAbort = (): void => {
-      if (timer === undefined) return
+      if (settled) return
+      settled = true
+      if (timer !== undefined) clear(timer)
       signal?.removeEventListener('abort', onAbort)
       reject(new MediaWorkflowError('wait_aborted'))
     }
     const onTimeout = (): void => {
-      if (signal?.aborted === true) return
+      if (settled) return
+      settled = true
+      if (timer !== undefined) clear(timer)
       signal?.removeEventListener('abort', onAbort)
       resolve({ waitedMs: now() - startedAt })
     }

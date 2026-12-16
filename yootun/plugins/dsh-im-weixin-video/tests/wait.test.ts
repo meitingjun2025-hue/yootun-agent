@@ -70,12 +70,96 @@ test('waitSeconds aborts before the timer fires and leaves no scheduled timer', 
 test('waitSeconds rejects immediately for an already-aborted signal', async () => {
   const controller = new AbortController()
   controller.abort()
+  let scheduled = false
   await rejectsWaitCode(
     waitSeconds(1, controller.signal, {
       minSeconds: 1,
       maxSeconds: 30,
-      scheduleTimeout: () => ({ unref: () => undefined }),
+      scheduleTimeout: () => {
+        scheduled = true
+        return { unref: () => undefined }
+      },
     }),
     'wait_aborted',
   )
+  assert.equal(scheduled, false)
+})
+
+test('aborting a running wait clears the scheduled handle so no timer stays live', async () => {
+  const controller = new AbortController()
+  const live = new Set<{ unref(): void }>()
+  let cleared = 0
+  const pending = waitSeconds(10, controller.signal, {
+    minSeconds: 1,
+    maxSeconds: 30,
+    scheduleTimeout: (_callback, ms) => {
+      assert.equal(ms, 10_000)
+      const timer = { unref: (): void => undefined }
+      live.add(timer)
+      return timer
+    },
+    clearTimeout: timer => {
+      assert.equal(live.has(timer), true)
+      live.delete(timer)
+      cleared += 1
+    },
+  })
+  controller.abort()
+  await rejectsWaitCode(pending, 'wait_aborted')
+  assert.equal(cleared, 1)
+  assert.equal(live.size, 0)
+})
+
+test('a completed wait also clears its handle so the clock bookkeeping returns to zero', async () => {
+  const live = new Set<{ unref(): void }>()
+  const result = await waitSeconds(30, undefined, {
+    minSeconds: 1,
+    maxSeconds: 30,
+    now: () => 2000,
+    scheduleTimeout: callback => {
+      const timer = { unref: (): void => undefined }
+      live.add(timer)
+      queueMicrotask(callback)
+      return timer
+    },
+    clearTimeout: timer => { live.delete(timer) },
+  })
+  assert.deepEqual(result, { waitedMs: 0 })
+  assert.equal(live.size, 0)
+})
+
+test('a fired timer and a simultaneous abort settle exactly once', async () => {
+  // 到期回调先结算，随后的中止不再改写结果，也不产生第二次清除。
+  const completed = new AbortController()
+  let fireCompleted: (() => void) | undefined
+  const completions = waitSeconds(5, completed.signal, {
+    minSeconds: 1,
+    maxSeconds: 30,
+    now: () => 0,
+    scheduleTimeout: callback => {
+      fireCompleted = callback
+      return { unref: (): void => undefined }
+    },
+    clearTimeout: () => undefined,
+  })
+  fireCompleted?.()
+  completed.abort()
+  assert.deepEqual(await completions, { waitedMs: 0 })
+
+  // 中止先结算，迟到的到期回调不再结算。
+  const aborted = new AbortController()
+  let fireAborted: (() => void) | undefined
+  const rejections = waitSeconds(5, aborted.signal, {
+    minSeconds: 1,
+    maxSeconds: 30,
+    scheduleTimeout: callback => {
+      fireAborted = callback
+      return { unref: (): void => undefined }
+    },
+    clearTimeout: () => undefined,
+  })
+  aborted.abort()
+  await rejectsWaitCode(rejections, 'wait_aborted')
+  fireAborted?.()
+  await Promise.resolve()
 })
