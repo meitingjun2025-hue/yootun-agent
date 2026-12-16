@@ -8,6 +8,8 @@
   },
   "files": [
     "src/client/index.ts",
+    "src/client/api.ts",
+    "src/client/schema.ts",
     "src/client/kit-styles.ts",
     "src/client/locales.ts",
     "src/client/WorkbenchIcon.tsx",
