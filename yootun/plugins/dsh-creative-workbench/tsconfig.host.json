@@ -29,7 +29,8 @@
     "src/host/download.ts",
     "src/host/codec.ts",
     "src/host/config.ts",
-    "src/host/handlers.ts"
+    "src/host/handlers.ts",
+    "src/host/lifecycle.ts"
   ],
   "references": [
     { "path": "../../../vendor/cordis" },
