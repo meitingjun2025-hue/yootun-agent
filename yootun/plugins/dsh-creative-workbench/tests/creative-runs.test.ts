@@ -4,7 +4,10 @@
  * 投影（信封拒绝、未发出、结果不明、协议破坏有无可信 ID）、旧端数量不符的
  * 槽位保全、已知 ID 写入失败只补写不重发（retryPersistRemoteId 与同意图重放
  * 两条补写路径）、授权票据全链绑定（登记前不可用、写盘后失效、受理返回时
- * 失效不落盘）、dispose 隔离迟到受理、预算超限整体拒绝、索引无 Base64；
+ * 失效不落盘）、dispose 隔离迟到受理、屏障连接器下的并发在途取消（dispose
+ * 取消全部在途创建且先完成者不抹掉其余项、失效通知取消当时代次全部在途、
+ * 取消不重发、编号保全与恢复补写、dispose 释放失效订阅）、预算超限整体拒绝、
+ * 索引无 Base64；
  * 首次复核屏障期间凭证切换换人与服务关闭一律拒绝（零登记零创建）、幂等键是
  * 意图的稳定映射（同意图恒同键、异意图独立、不含员工或提示词）、补写编号
  * 绑定授权（复核不可用拒绝迟到落盘、恢复后补写不重发）与复核期间关闭拒绝
@@ -70,6 +73,9 @@ interface RecordedCall {
 
 type ConnectorStep = (calls: readonly RecordedCall[]) => Promise<ToolCallOutcome>
 
+/** 屏障连接器的进入/放行闸。 */
+type ConnectorGate = ReturnType<typeof Promise.withResolvers<void>>
+
 /** 内存连接器替身：记录调用并按队列弹步响应；空队列即挂起（模拟在途）。 */
 function fakeConnector(): { face: CreativeMediaConnector; calls: RecordedCall[]; enqueue(step: ConnectorStep): void } {
   const calls: RecordedCall[] = []
@@ -88,6 +94,55 @@ function fakeConnector(): { face: CreativeMediaConnector; calls: RecordedCall[];
   }
 }
 
+/**
+ * 屏障连接器替身：每个 tools/call 进入即登记 signal 并挂在自己的放行闸上；
+ * 进入信号与放行都是显式 promise（确定性屏障，并发在途场景不靠时序运气）。
+ * 缺省放行返回受理快照，可按调用位置注入任意步（含抛错）。
+ */
+function gatedConnector(): {
+  face: CreativeMediaConnector
+  calls: RecordedCall[]
+  /** 等到第 index（0 起）个调用已进入连接器。 */
+  entered(index: number): Promise<void>
+  /** 放行已进入的调用：缺省全部，可指定单个位置并注入响应步。 */
+  release(options?: { readonly index?: number; readonly step?: ConnectorStep }): void
+} {
+  const calls: RecordedCall[] = []
+  const enteredGates: ConnectorGate[] = []
+  const releaseGates: ConnectorGate[] = []
+  const steps: Array<ConnectorStep | undefined> = []
+  const gateAt = (gates: ConnectorGate[], index: number): ConnectorGate => {
+    const existing = gates[index]
+    if (existing !== undefined) return existing
+    const gate = Promise.withResolvers<void>()
+    gates[index] = gate
+    return gate
+  }
+  return {
+    face: {
+      async callTool(caller, domain, name, args, signal) {
+        const index = calls.length
+        calls.push({ caller, domain, name, args, signal })
+        gateAt(enteredGates, index).resolve()
+        await gateAt(releaseGates, index).promise
+        const step = steps[index]
+        if (step === undefined) return { structuredContent: acceptancePayload(REMOTE_A), content: null }
+        return step(calls)
+      },
+    },
+    calls,
+    entered: (index) => gateAt(enteredGates, index).promise,
+    release(options = {}) {
+      if (options.step !== undefined && options.index !== undefined) steps[options.index] = options.step
+      if (options.index === undefined) {
+        for (const gate of releaseGates) gate.resolve()
+        return
+      }
+      gateAt(releaseGates, options.index).resolve()
+    },
+  }
+}
+
 /** 内存授权替身：默认已授权（employee-001、代次 1）；verify 可注入受控序列。 */
 function fakeAccess(initialEmployee = 'employee-001'): {
   service: CreativeAccessService
@@ -98,6 +153,8 @@ function fakeAccess(initialEmployee = 'employee-001'): {
   dispose(): void
   enqueueVerify(result: () => CreativeAccessTicket | null | Promise<CreativeAccessTicket | null>): void
   notifyInvalidate(): void
+  /** 当前失效订阅数（断言 dispose 释放订阅用）。 */
+  invalidateListenerCount(): number
 } {
   let authorized = true
   let employeeId = initialEmployee
@@ -141,6 +198,7 @@ function fakeAccess(initialEmployee = 'employee-001'): {
     dispose() { disposed = true },
     enqueueVerify(result) { verifyQueue.push(result) },
     notifyInvalidate() { for (const listener of [...listeners]) listener() },
+    invalidateListenerCount: () => listeners.size,
   }
 }
 
@@ -209,50 +267,78 @@ function submitCommand(overrides: Partial<SubmitIntentCommand> = {}): SubmitInte
   }
 }
 
-/** 测试脚手架：真实临时 store + 内存连接器/授权替身 + 创建服务。 */
-interface Harness {
+/** 测试脚手架的装配产物（真实临时 store、授权替身、创建服务与受理记录）。 */
+interface HarnessParts {
   readonly dir: string
   readonly layout: ReturnType<typeof employeeRootLayout>
   readonly store: CreativeGalleryStore
-  readonly connector: ReturnType<typeof fakeConnector>
   readonly access: ReturnType<typeof fakeAccess>
   readonly service: ReturnType<typeof createCreativeRunService>
   readonly accepted: RunId[]
+}
+
+/** 装配脚手架：真实临时 store + 注入连接器 + 授权替身 + 创建服务。 */
+async function assembleHarness(connectorFace: CreativeMediaConnector, budget: CreativeRequestBudget = BUDGET): Promise<HarnessParts> {
+  const dir = await mkdtemp(join(tmpdir(), 'creative-runs-'))
+  const layout = employeeRootLayout(dir, 'employee-001')
+  const store = await openCreativeGalleryStore(layout)
+  const access = fakeAccess('employee-001')
+  const accepted: RunId[] = []
+  const service = createCreativeRunService({
+    store,
+    connector: connectorFace,
+    access: access.service,
+    budget,
+    onAccepted: (runId) => { accepted.push(runId) },
+  })
+  return { dir, layout, store, access, service, accepted }
+}
+
+/** 清理脚手架：dispose 服务与 store、恢复权限并删除临时目录。 */
+async function teardownHarness(parts: Pick<HarnessParts, 'dir' | 'service' | 'store'>): Promise<void> {
+  parts.service.dispose()
+  await parts.store.dispose()
+  await chmod(parts.dir, 0o700).catch(() => undefined)
+  await rm(parts.dir, { recursive: true, force: true })
+}
+
+/** 测试脚手架：真实临时 store + 内存连接器/授权替身 + 创建服务。 */
+interface Harness extends HarnessParts {
+  readonly connector: ReturnType<typeof fakeConnector>
   submit(overrides?: Partial<SubmitIntentCommand>): Promise<SubmitIntentOutcome>
   cleanup(): Promise<void>
 }
 
 async function makeHarness(budget: CreativeRequestBudget = BUDGET): Promise<Harness> {
-  const dir = await mkdtemp(join(tmpdir(), 'creative-runs-'))
-  const layout = employeeRootLayout(dir, 'employee-001')
-  const store = await openCreativeGalleryStore(layout)
   const connector = fakeConnector()
-  const access = fakeAccess('employee-001')
-  const accepted: RunId[] = []
-  const service = createCreativeRunService({
-    store,
-    connector: connector.face,
-    access: access.service,
-    budget,
-    onAccepted: (runId) => { accepted.push(runId) },
-  })
+  const parts = await assembleHarness(connector.face, budget)
   return {
-    dir,
-    layout,
-    store,
+    ...parts,
     connector,
-    access,
-    service,
-    accepted,
     submit(overrides = {}) {
-      return service.submitIntent(submitCommand(overrides))
+      return parts.service.submitIntent(submitCommand(overrides))
     },
-    cleanup: async () => {
-      service.dispose()
-      await store.dispose()
-      await chmod(dir, 0o700).catch(() => undefined)
-      await rm(dir, { recursive: true, force: true })
+    cleanup: () => teardownHarness(parts),
+  }
+}
+
+/** 屏障脚手架：真实临时 store + 屏障连接器 + 授权替身 + 创建服务。 */
+interface GatedHarness extends HarnessParts {
+  readonly connector: ReturnType<typeof gatedConnector>
+  submit(overrides?: Partial<SubmitIntentCommand>): Promise<SubmitIntentOutcome>
+  cleanup(): Promise<void>
+}
+
+async function makeGatedHarness(): Promise<GatedHarness> {
+  const connector = gatedConnector()
+  const parts = await assembleHarness(connector.face)
+  return {
+    ...parts,
+    connector,
+    submit(overrides = {}) {
+      return parts.service.submitIntent(submitCommand(overrides))
     },
+    cleanup: () => teardownHarness(parts),
   }
 }
 
@@ -616,6 +702,126 @@ test('dispose 隔离迟到受理：abort 在途调用、结果不落盘、此后
     assert.equal(run?.remoteId, null)
     await assertSubmissionCode(h.submit(), 'CREATIVE_SUBMISSION_DISPOSED')
     assert.equal(h.connector.calls.length, 1)
+  } finally {
+    await h.cleanup()
+  }
+})
+
+test('dispose 取消全部在途创建：并发两项的 signal 全部 aborted、不重发、受理不落盘', async () => {
+  const h = await makeGatedHarness()
+  try {
+    const submissions = [
+      h.submit({ intentId: newIntentId() }),
+      h.submit({ intentId: newIntentId() }),
+    ] as const
+    // 确定性屏障：两个创建调用都已进入连接器再关闭，不依赖时序运气。
+    await h.connector.entered(0)
+    await h.connector.entered(1)
+    const signals = h.connector.calls.map((call) => call.signal)
+    assert.equal(signals.length, 2)
+    h.service.dispose()
+    assert.deepEqual(
+      signals.map((signal) => signal?.aborted),
+      [true, true],
+      'dispose must abort every in-flight create, not just the last one',
+    )
+    assert.equal(h.connector.calls.length, 2, 'dispose must not re-issue the create call')
+    h.connector.release()
+    const outcomes = await Promise.all(submissions)
+    assert.deepEqual(outcomes.map((outcome) => outcome.kind), ['access-lost', 'access-lost'])
+    for (const outcome of outcomes) {
+      if (outcome.kind !== 'access-lost') continue
+      assert.equal(outcome.remoteId, REMOTE_A, 'a late acceptance keeps its id preserved')
+      assert.equal(outcome.run.phase, 'submitting', 'the dispose guard keeps the run untouched')
+    }
+    const runs = h.store.readIndex().runs
+    assert.equal(runs.length, 2)
+    for (const run of runs) assert.equal(run.remoteId, null, 'a late acceptance after dispose must not write the index')
+  } finally {
+    await h.cleanup()
+  }
+})
+
+test('先完成的创建不抹掉其余在途：一项受理落盘后 dispose 仍取消其余两项', async () => {
+  const h = await makeGatedHarness()
+  try {
+    const submissions = [
+      h.submit({ intentId: newIntentId() }),
+      h.submit({ intentId: newIntentId() }),
+      h.submit({ intentId: newIntentId() }),
+    ] as const
+    await h.connector.entered(0)
+    await h.connector.entered(1)
+    await h.connector.entered(2)
+    // 只放行第一项：它完成后只把自己移出在途集合，不得抹掉其余两项的取消登记。
+    h.connector.release({ index: 0 })
+    const finished = await submissions[0]
+    assert.equal(finished.kind, 'accepted')
+    if (finished.kind !== 'accepted') return
+    assert.equal(finished.run.remoteId, REMOTE_A)
+    assert.deepEqual(h.accepted, [finished.run.runId])
+    h.service.dispose()
+    assert.equal(h.connector.calls[1]?.signal?.aborted, true, 'dispose must still abort the second in-flight create')
+    assert.equal(h.connector.calls[2]?.signal?.aborted, true, 'dispose must still abort the third in-flight create')
+    h.connector.release()
+    const rest = await Promise.all([submissions[1], submissions[2]])
+    assert.deepEqual(rest.map((outcome) => outcome.kind), ['access-lost', 'access-lost'])
+    assert.equal(h.connector.calls.length, 3, 'dispose must not re-issue any create call')
+  } finally {
+    await h.cleanup()
+  }
+})
+
+test('失效通知取消当时代次全部在途创建：signal 全部 aborted、编号保全、恢复后可补写、dispose 释放订阅', async () => {
+  const h = await makeGatedHarness()
+  try {
+    const submissions = [
+      h.submit({ intentId: newIntentId() }),
+      h.submit({ intentId: newIntentId() }),
+    ] as const
+    await h.connector.entered(0)
+    await h.connector.entered(1)
+    // 凭证换代后同步失效通知：当时代次的全部在途创建立即取消。
+    h.access.bumpGeneration()
+    h.access.notifyInvalidate()
+    assert.deepEqual(
+      h.connector.calls.map((call) => call.signal?.aborted),
+      [true, true],
+      'the invalidation must abort every in-flight create of the voided generation',
+    )
+    assert.equal(h.connector.calls.length, 2, 'cancellation must not re-issue the create call')
+    // 放行：一项迟到受理（编号保全），另一项按真实连接器的取消形态返回结果不明。
+    h.connector.release({ index: 0 })
+    h.connector.release({
+      index: 1,
+      step: async () => { throw new WorkbenchMcpError('workbench_call_cancelled', 'workbench call cancelled by caller') },
+    })
+    const outcomes = await Promise.all(submissions)
+    const [preserved, cancelled] = outcomes
+    if (preserved?.kind !== 'access-lost' || cancelled?.kind !== 'access-lost') {
+      throw new Error(`expected access-lost outcomes, got ${outcomes.map((outcome) => outcome.kind).join(',')}`)
+    }
+    assert.equal(preserved.remoteId, REMOTE_A, 'the accepted id stays preserved in memory across invalidation')
+    assert.equal(preserved.run.phase, 'submitting')
+    assert.equal(cancelled.remoteId, null, 'a cancelled call is outcome-unknown, never a fabricated failure')
+    assert.equal(cancelled.run.phase, 'submitting')
+    const runs = h.store.readIndex().runs
+    assert.equal(runs.length, 2)
+    for (const run of runs) {
+      assert.equal(run.phase, 'submitting', 'invalidation must not settle a run into a definite failure')
+      assert.equal(run.remoteId, null, 'a stale ticket must not write the index')
+    }
+    // 同一员工恢复有效代次后补写保全的编号：只写 ID，绝不重发创建。
+    const retried = await h.service.retryPersistRemoteId(preserved.run.runId)
+    assert.equal(retried?.kind, 'accepted')
+    if (retried?.kind !== 'accepted') return
+    assert.equal(retried.run.remoteId, REMOTE_A)
+    assert.equal(h.connector.calls.length, 2, 'the retry must persist the known id, never re-issue the create')
+    assert.deepEqual(h.accepted, [retried.run.runId])
+    // 关闭释放失效订阅：退订后再次通知不再触达本服务。
+    h.service.dispose()
+    assert.equal(h.access.invalidateListenerCount(), 0, 'dispose must release the invalidation subscription')
+    h.access.notifyInvalidate()
   } finally {
     await h.cleanup()
   }

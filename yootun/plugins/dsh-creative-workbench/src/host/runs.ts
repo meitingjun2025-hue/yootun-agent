@@ -14,7 +14,9 @@
  * 权代次），开工前与每次异步等待之后 verify 并复核服务存活、原票 `isCurrent`
  * 与新旧票据代次、员工一致；复核发现换人即确定拒绝（零登记零发送），失效后
  * 拒绝迟到落盘——写盘护栏在 store 队列内自我抑制，`onAccepted` 只在票据仍
- * 有效时携带该票据通知（跟踪单元据此绑定同一授权代次）。意图到 MCP 幂等键
+ * 有效时携带该票据通知（跟踪单元据此绑定同一授权代次）。失效通知与关闭同步
+ * 取消全部在途创建——先完成的项不抹掉其余项，被取消的请求按结果未知收口、
+ * 绝不重发。意图到 MCP 幂等键
  * 是稳定映射（实施单 §3.5「创建流程」）：键取客户端随机 `intentId` 本身
  * （一次意图一个随机键），同意图恒同键、不携带员工账号或提示词、不同意图相
  * 互独立。全部状态在工厂闭包内（模块顶层无可变状态）；本模块只经 store
@@ -132,7 +134,7 @@ export interface CreativeRunService {
    * 绝不重发创建；run 不在可补写状态或内存没有待补写编号时返回 null。
    */
   retryPersistRemoteId(runId: RunId): Promise<SubmitIntentOutcome | null>
-  /** 关闭：abort 在途创建并清空待补写编号；此后一切提交与补写立即拒绝。 */
+  /** 关闭：abort 全部在途创建（先完成者不抹掉其余项）并清空待补写编号；此后一切提交与补写立即拒绝。 */
   dispose(): void
 }
 
@@ -145,7 +147,8 @@ export function createCreativeRunService(deps: CreativeRunServiceDeps): Creative
   let disposed = false
   /** 已受理但未持久化的编号（写盘失败或票据失效保全；绝不据此重发创建）。 */
   const unpersisted = new Map<RunId, ImageCreateAcceptance>()
-  let inFlightCreate: AbortController | null = null
+  /** 在途创建：取消控制器绑定其提交的原票，先完成者只移除自己，绝不抹掉其余在途。 */
+  const inFlightCreates = new Map<AbortController, CreativeAccessTicket>()
 
   /**
    * 把 run 落到确定终态（rejected/submissionUnknown）并给全槽写稳定码。写盘
@@ -225,6 +228,17 @@ export function createCreativeRunService(deps: CreativeRunServiceDeps): Creative
   function ticketStillValid(ticket: CreativeAccessTicket): boolean {
     return !disposed && ticket.isCurrent()
   }
+
+  /**
+   * 授权失效通知的同步响应：abort 全部票据已作废的在途创建（当时代次的每一
+   * 项；先完成的项已自行移除、不相互抹除）。被取消的请求此后按结果未知收口，
+   * 绝不重发；编号保全与写盘护栏不受影响。
+   */
+  const unsubscribeInvalidate = deps.access.onInvalidate(() => {
+    for (const [controller, ticket] of inFlightCreates) {
+      if (!ticket.isCurrent()) controller.abort()
+    }
+  })
 
   /** 受理结果投影：确定拒绝、结果不明、协议破坏与受理各归其位。 */
   async function settleSubmission(run: GalleryRun, ticket: CreativeAccessTicket, outcome: ImageCreateOutcome): Promise<SubmitIntentOutcome> {
@@ -351,12 +365,12 @@ export function createCreativeRunService(deps: CreativeRunServiceDeps): Creative
       }
       // 恰一次创建：无论结果如何不再发起第二次 tools/call。
       const controller = new AbortController()
-      inFlightCreate = controller
+      inFlightCreates.set(controller, ticket)
       let outcome: ImageCreateOutcome
       try {
         outcome = await createImageTask(deps.connector, { request: requestJson, count: command.count, idempotencyKey }, controller.signal)
       } finally {
-        inFlightCreate = null
+        inFlightCreates.delete(controller)
       }
       return settleSubmission(run, ticket, outcome)
     },
@@ -383,8 +397,9 @@ export function createCreativeRunService(deps: CreativeRunServiceDeps): Creative
     dispose(): void {
       disposed = true
       unpersisted.clear()
-      inFlightCreate?.abort()
-      inFlightCreate = null
+      for (const controller of inFlightCreates.keys()) controller.abort()
+      inFlightCreates.clear()
+      unsubscribeInvalidate()
     },
   }
 }
