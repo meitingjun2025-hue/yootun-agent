@@ -11,10 +11,12 @@ import {
   requestDigestOf,
   sendOperationIdOf,
   payloadDigestOf,
+  tombstoneRowKeyOf,
   type FrozenSpec,
   type OperationPersister,
   type OperationPhase,
   type OperationRecord,
+  type OperationTombstone,
   type PollBudget,
 } from '../src/operation-store.ts'
 
@@ -40,10 +42,10 @@ function memoryPersister(): OperationPersister & { readonly records: Map<string,
 }
 
 /** 创建无持久化的账本与登记入参。 */
-function beginInputOf(overrides: Partial<{ sessionId: string; revision: number; messageKey: string; draftId: string }> = {}) {
+function beginInputOf(overrides: Partial<{ sessionId: string; generation: number; revision: number; messageKey: string; draftId: string }> = {}) {
   return {
     sessionId: overrides.sessionId ?? 'session-1',
-    generation: 1,
+    generation: overrides.generation ?? 1,
     revision: overrides.revision ?? 1,
     ...(overrides.draftId === undefined ? {} : { draftId: overrides.draftId }),
     confirmationMessageKey: overrides.messageKey ?? 'msg-1',
@@ -1474,4 +1476,259 @@ test('冷启动对账把派发前旧行与终局旧行的残留键和载荷尽�
   // 隔离坏行不被对账改写。
   assert.equal(JSON.stringify(mediumRows.get('corrupt-row')), JSON.stringify({ schemaVersion: 99 }))
   second.dispose()
+})
+
+/**
+ * 测试假件的清扫防重摘要结构；与生产摘要载荷同形。摘要不含明文会话、确认键
+ * 或稿号：身份只以按作用域派生的摘要出现。
+ */
+type TombstoneSeed = OperationTombstone
+
+/** 创建带摘要读写面的持久化假件；摘要行以生产派生行键寻址且永不被删除。 */
+function tombstonePersisterOf(): OperationPersister & {
+  readonly records: Map<string, OperationRecord>
+  readonly tombstones: Map<string, TombstoneSeed>
+  /** 置真后摘要写入按介质失败处理；恢复置假后可重试。 */
+  breakTombstoneWrites: boolean
+} {
+  const records = new Map<string, OperationRecord>()
+  const tombstones = new Map<string, TombstoneSeed>()
+  const persister = {
+    records,
+    tombstones,
+    breakTombstoneWrites: false,
+    loadAll: async () => [...records.values()],
+    put: async (record: OperationRecord) => { records.set(record.operationId, structuredClone(record)) },
+    remove: async (operationId: string) => { records.delete(operationId) },
+    putTombstone: async (tombstone: TombstoneSeed) => {
+      if (persister.breakTombstoneWrites) throw new Error('tombstone offline')
+      tombstones.set(tombstoneRowKeyOf(tombstone), structuredClone(tombstone))
+    },
+    loadTombstones: async () => [...tombstones.values()],
+  }
+  return persister
+}
+
+/** 把一笔记录推进到已受理并写终态成功。 */
+async function seedSucceededOf(store: OperationStore, overrides: Parameters<typeof beginInputOf>[0]): Promise<void> {
+  const opened = await store.begin(beginInputOf(overrides))
+  assert.ok(opened.ok)
+  if (!opened.ok) return
+  await advanceTo(store, opened.record.operationId, 'accepted')
+  const settled = await store.mutate(opened.record.operationId, ['accepted'], current => ({
+    ...current,
+    wait: { ...current.wait, status: 'terminal' as const, terminal: { status: 'succeeded' as const } },
+  }))
+  assert.ok(settled.ok)
+}
+
+test('终局记录过保留期清扫后保留防重摘要：受理终局同稿不再登记，另一稿、新版本与拒绝修正照常', async () => {
+  let now = 1_000_000
+  const store = new OperationStore({ recordTtlMs: 1_000, maxRecordsPerSession: 8, now: () => now })
+  // 已受理取得终态的记录与明确拒绝的记录各一条；保留期过后清扫清除。
+  await seedSucceededOf(store, { draftId: 'draft-a', revision: 2, messageKey: 'msg-1' })
+  const refused = await store.begin(beginInputOf({ draftId: 'draft-b', revision: 2, messageKey: 'msg-2' }))
+  assert.ok(refused.ok)
+  if (!refused.ok) return
+  await store.mutate(refused.record.operationId, ['claimed'], current => ({ ...current, phase: 'rejected', stopReason: 'user_refused' }))
+  now += 2_000
+  assert.equal(await store.sweep(), 2)
+  assert.equal(store.all().length, 0)
+  // 受理终局的同稿同版：换一条真实消息再确认也不得重新登记付费意图。
+  const sameDraftAgain = await store.begin(beginInputOf({ draftId: 'draft-a', revision: 2, messageKey: 'msg-9' }))
+  assert.ok(!sameDraftAgain.ok, '受理终局清扫后同稿同版新消息不得重新登记')
+  // 两类旧确认键都不得换稿或换版重复用（全新稿号避免撞上新登记的开放意图）。
+  const acceptedKeyMoved = await store.begin(beginInputOf({ draftId: 'draft-d', revision: 2, messageKey: 'msg-1' }))
+  assert.ok(!acceptedKeyMoved.ok, '受理记录的旧确认键不得移给另一稿')
+  const refusedKeyMoved = await store.begin(beginInputOf({ draftId: 'draft-d', revision: 2, messageKey: 'msg-2' }))
+  assert.ok(!refusedKeyMoved.ok, '拒绝记录的旧确认键不得移给另一稿')
+  const refusedKeyOtherRevision = await store.begin(beginInputOf({ draftId: 'draft-a', revision: 3, messageKey: 'msg-2' }))
+  assert.ok(!refusedKeyOtherRevision.ok, '拒绝记录的旧确认键不得移给另一版本')
+  // 明确不同稿的同版新消息、同稿推进的新版本不受摘要影响。
+  const otherDraft = await store.begin(beginInputOf({ draftId: 'draft-c', revision: 2, messageKey: 'msg-10' }))
+  assert.ok(otherDraft.ok && otherDraft.reused === false, '另一稿同版新消息照常登记')
+  const nextRevision = await store.begin(beginInputOf({ draftId: 'draft-a', revision: 3, messageKey: 'msg-11' }))
+  assert.ok(nextRevision.ok && nextRevision.reused === false, '同稿新版本照常登记')
+  // 明确拒绝的同稿同版：新消息修正后可重新确认。
+  const corrected = await store.begin(beginInputOf({ draftId: 'draft-b', revision: 2, messageKey: 'msg-12' }))
+  assert.ok(corrected.ok && corrected.reused === false, '明确拒绝清扫后新消息可重新确认')
+  // 其他会话与其他代次不受摘要影响。
+  const otherSession = await store.begin(beginInputOf({ sessionId: 'session-2', draftId: 'draft-a', revision: 2, messageKey: 'msg-13' }))
+  assert.ok(otherSession.ok && otherSession.reused === false, '其他会话不受影响')
+  const otherGeneration = await store.begin(beginInputOf({ generation: 2, draftId: 'draft-a', revision: 2, messageKey: 'msg-14' }))
+  assert.ok(otherGeneration.ok && otherGeneration.reused === false, '其他代次不受影响')
+  // 时间再推进与重复清扫不得解除任何一类防重：过期不能把旧确认变成新授权。
+  // 矩阵放行的五条新登记按保留期归档（防重由归档记录继续承担），不入摘要。
+  now += 10_000
+  assert.equal(await store.sweep(), 5)
+  const stillBlocked = await store.begin(beginInputOf({ draftId: 'draft-a', revision: 2, messageKey: 'msg-15' }))
+  assert.ok(!stillBlocked.ok, '受理终局同稿同版防重不随时间推进与重复清扫解除')
+  const keyStillBlocked = await store.begin(beginInputOf({ draftId: 'draft-e', revision: 2, messageKey: 'msg-1' }))
+  assert.ok(!keyStillBlocked.ok, '旧确认键防重不随时间推进与重复清扫解除')
+  const freshDraftStillOpen = await store.begin(beginInputOf({ draftId: 'draft-f', revision: 2, messageKey: 'msg-17' }))
+  assert.ok(freshDraftStillOpen.ok && freshDraftStillOpen.reused === false, '同版异稿新键照常放行')
+  store.dispose()
+})
+
+test('清扫防重摘要随介质保留：行不可逆且无明文，账本重开读回后同稿防重与键移用同口径', async () => {
+  let now = 1_000_000
+  const persister = tombstonePersisterOf()
+  const store = new OperationStore({ persister, recordTtlMs: 1_000, maxRecordsPerSession: 8, now: () => now })
+  await seedSucceededOf(store, { draftId: 'draft-a', revision: 2, messageKey: 'msg-1' })
+  const refused = await store.begin(beginInputOf({ draftId: 'draft-b', revision: 2, messageKey: 'msg-2' }))
+  assert.ok(refused.ok)
+  if (!refused.ok) return
+  await store.mutate(refused.record.operationId, ['claimed'], current => ({ ...current, phase: 'rejected', stopReason: 'user_refused' }))
+  now += 2_000
+  await store.sweep()
+  store.dispose()
+  // 介质上原操作行已删除；受理终局留稿摘要与键摘要各一行，拒绝只留键摘要。
+  assert.equal(persister.records.size, 0)
+  assert.equal(persister.tombstones.size, 3)
+  const scopes = [...persister.tombstones.values()].map(seed => seed.scope).sort()
+  assert.deepEqual(scopes, ['accepted-draft', 'message-key', 'message-key'])
+  // 摘要行不可逆且无明文：会话、确认键、稿号、规格、归属材料、幂等键与补交载荷都不在摘要里，
+  // 身份只以按作用域派生的稳定摘要出现，且没有按时间解除防重的字段。
+  for (const seed of persister.tombstones.values()) {
+    const payload = JSON.stringify(seed)
+    assert.equal(payload.includes('session-1'), false, '摘要行不得含明文会话 id')
+    assert.equal(payload.includes('msg-1') || payload.includes('msg-2'), false, '摘要行不得含明文确认键')
+    assert.equal(payload.includes('draft-a') || payload.includes('draft-b'), false, '摘要行不得含明文稿号')
+    for (const field of ['sessionId', 'confirmationMessageKey', 'draftId', 'spec', 'ownership', 'idempotencyKey', 'replay', 'retainedUntil'] as const) {
+      assert.equal(field in seed, false, `摘要行不得保留 ${field}`)
+    }
+    assert.equal(seed.schemaVersion, 1)
+    assert.equal(seed.kind, 'yootun-weixin-video.tombstone')
+    assert.equal(seed.sessionDigest, payloadDigestOf('session-1'), '会话身份按摘要派生')
+    assert.equal(seed.generation, 1)
+    assert.equal(seed.sweptAt, now)
+  }
+  const acceptedSeeds = [...persister.tombstones.values()].filter(seed => seed.scope === 'accepted-draft')
+  assert.equal(acceptedSeeds.length, 1)
+  assert.equal(acceptedSeeds[0]?.revision, 2)
+  assert.equal(acceptedSeeds[0]?.draftDigest, payloadDigestOf('draft-a'), '稿身份按摘要派生')
+  const keySeeds = [...persister.tombstones.values()].filter(seed => seed.scope === 'message-key').map(seed => seed.keyDigest).sort()
+  assert.deepEqual(keySeeds, [payloadDigestOf('msg-1'), payloadDigestOf('msg-2')].sort(), '两类终局记录的确认键各留键摘要')
+  // 重开账本读回摘要：受理终局同稿同版仍被拦，键不可移用，另一稿与拒绝修正放行；
+  // 读回后再推进时刻防重同样不解除。
+  now += 100_000
+  const reopened = new OperationStore({ persister, recordTtlMs: 1_000, maxRecordsPerSession: 8, now: () => now })
+  const summary = await reopened.load()
+  assert.equal(summary.loaded, 0)
+  const sameDraftAgain = await reopened.begin(beginInputOf({ draftId: 'draft-a', revision: 2, messageKey: 'msg-9' }))
+  assert.ok(!sameDraftAgain.ok, '重开后受理终局同稿同版不得重新登记')
+  const keyMoved = await reopened.begin(beginInputOf({ draftId: 'draft-c', revision: 2, messageKey: 'msg-1' }))
+  assert.ok(!keyMoved.ok, '重开后旧确认键不得移给另一稿')
+  const otherDraft = await reopened.begin(beginInputOf({ draftId: 'draft-c', revision: 2, messageKey: 'msg-3' }))
+  assert.ok(otherDraft.ok && otherDraft.reused === false, '重开后另一稿照常登记')
+  const corrected = await reopened.begin(beginInputOf({ draftId: 'draft-b', revision: 2, messageKey: 'msg-4' }))
+  assert.ok(corrected.ok && corrected.reused === false, '重开后拒绝修正放行')
+  reopened.dispose()
+})
+
+test('无稿号旧记录的受理摘要保守匹配：同版本全部确认被拦，新版本与其他代次照常', async () => {
+  let now = 1_000_000
+  const persister = tombstonePersisterOf()
+  const store = new OperationStore({ persister, recordTtlMs: 1_000, maxRecordsPerSession: 8, now: () => now })
+  // 旧格式记录：只有展示版本，无草稿 id。
+  await seedSucceededOf(store, { revision: 2, messageKey: 'msg-1' })
+  now += 2_000
+  assert.equal(await store.sweep(), 1)
+  const acceptedSeeds = [...persister.tombstones.values()].filter(seed => seed.scope === 'accepted-draft')
+  assert.equal(acceptedSeeds.length, 1)
+  assert.equal(acceptedSeeds[0]?.draftDigest, undefined, '无稿号记录的稿摘要不带稿依据')
+  // 同版本无论带哪一稿号或沿用旧调用格式，都被保守拦下。
+  const withDraft = await store.begin(beginInputOf({ draftId: 'draft-x', revision: 2, messageKey: 'msg-9' }))
+  assert.ok(!withDraft.ok, '无稿号受理摘要保守拦同版本带稿号的确认')
+  const withoutDraft = await store.begin(beginInputOf({ revision: 2, messageKey: 'msg-10' }))
+  assert.ok(!withoutDraft.ok, '无稿号受理摘要拦同版本无稿号的确认')
+  // 新版本、其他代次与其他会话照常放行。
+  const nextRevision = await store.begin(beginInputOf({ draftId: 'draft-x', revision: 3, messageKey: 'msg-11' }))
+  assert.ok(nextRevision.ok && nextRevision.reused === false, '新版本照常登记')
+  const otherGeneration = await store.begin(beginInputOf({ draftId: 'draft-x', revision: 2, messageKey: 'msg-12', generation: 2 }))
+  assert.ok(otherGeneration.ok && otherGeneration.reused === false, '其他代次照常登记')
+  const otherSession = await store.begin(beginInputOf({ draftId: 'draft-x', revision: 2, messageKey: 'msg-13', sessionId: 'session-2' }))
+  assert.ok(otherSession.ok && otherSession.reused === false, '其他会话照常登记')
+  store.dispose()
+})
+
+test('有稿号的受理摘要拦住无稿号的旧调用：同一版本不得借旧格式绕过同稿防重', async () => {
+  let now = 1_000_000
+  const persister = tombstonePersisterOf()
+  const store = new OperationStore({ persister, recordTtlMs: 1_000, maxRecordsPerSession: 8, now: () => now })
+  await seedSucceededOf(store, { draftId: 'draft-a', revision: 2, messageKey: 'msg-1' })
+  now += 2_000
+  await store.sweep()
+  const legacy = await store.begin(beginInputOf({ revision: 2, messageKey: 'msg-9' }))
+  assert.ok(!legacy.ok, '有稿号的受理摘要保守拦同版本无稿号的确认')
+  store.dispose()
+})
+
+test('防重摘要不随保留期解除：时间推进与重复清扫后同稿同版与键移用仍拦', async () => {
+  let now = 1_000_000
+  const persister = tombstonePersisterOf()
+  const store = new OperationStore({ persister, recordTtlMs: 1_000, maxRecordsPerSession: 8, now: () => now })
+  await seedSucceededOf(store, { draftId: 'draft-a', revision: 2, messageKey: 'msg-1' })
+  now += 2_000
+  await store.sweep()
+  // 清扫后同稿同版被拦。
+  const blocked = await store.begin(beginInputOf({ draftId: 'draft-a', revision: 2, messageKey: 'msg-9' }))
+  assert.ok(!blocked.ok, '清扫后同稿同版不得重新登记')
+  // 摘要没有按时间的解除口：远超旧摘要时长地推进并重复清扫，防重与介质行都原样保留。
+  now += 10_000
+  assert.equal(await store.sweep(), 0)
+  assert.equal(persister.tombstones.size, 2, '摘要行不随清扫删除')
+  assert.equal(store.all().length, 0)
+  const stillBlocked = await store.begin(beginInputOf({ draftId: 'draft-a', revision: 2, messageKey: 'msg-10' }))
+  assert.ok(!stillBlocked.ok, '时间推进与重复清扫不得解除受理终局的同稿防重')
+  const keyStillBlocked = await store.begin(beginInputOf({ draftId: 'draft-c', revision: 2, messageKey: 'msg-1' }))
+  assert.ok(!keyStillBlocked.ok, '时间推进与重复清扫不得解除旧确认键防重')
+  const freshDraft = await store.begin(beginInputOf({ draftId: 'draft-d', revision: 2, messageKey: 'msg-11' }))
+  assert.ok(freshDraft.ok && freshDraft.reused === false, '同版异稿新键照常放行')
+  store.dispose()
+})
+
+test('介质摘要读回后防重继续：重开账本与时刻推进都不解除', async () => {
+  let now = 1_000_000
+  const persister = tombstonePersisterOf()
+  const store = new OperationStore({ persister, recordTtlMs: 1_000, maxRecordsPerSession: 8, now: () => now })
+  await seedSucceededOf(store, { draftId: 'draft-a', revision: 2, messageKey: 'msg-1' })
+  now += 2_000
+  await store.sweep()
+  assert.equal(persister.tombstones.size, 2)
+  store.dispose()
+  // 摘要行永久留在介质：大幅推进时刻后重开，读回的摘要继续拦截同稿确认与键移用。
+  now += 100_000
+  const reopened = new OperationStore({ persister, recordTtlMs: 1_000, maxRecordsPerSession: 8, now: () => now })
+  const summary = await reopened.load()
+  assert.equal(summary.loaded, 0)
+  const blocked = await reopened.begin(beginInputOf({ draftId: 'draft-a', revision: 2, messageKey: 'msg-9' }))
+  assert.ok(!blocked.ok, '读回的介质摘要继续拦截同稿确认')
+  const keyMoved = await reopened.begin(beginInputOf({ draftId: 'draft-c', revision: 2, messageKey: 'msg-1' }))
+  assert.ok(!keyMoved.ok, '读回的介质摘要继续拦截键移用')
+  const otherDraft = await reopened.begin(beginInputOf({ draftId: 'draft-c', revision: 2, messageKey: 'msg-10' }))
+  assert.ok(otherDraft.ok && otherDraft.reused === false, '同版异稿新键照常放行')
+  reopened.dispose()
+})
+
+test('清扫的摘要写入失败时记录两侧保留并抛出；恢复后重试完成', async () => {
+  let now = 1_000_000
+  const persister = tombstonePersisterOf()
+  persister.breakTombstoneWrites = true
+  const store = new OperationStore({ persister, recordTtlMs: 1_000, maxRecordsPerSession: 8, now: () => now })
+  const opened = await store.begin(beginInputOf({ draftId: 'draft-a', revision: 2, messageKey: 'msg-1' }))
+  assert.ok(opened.ok)
+  if (!opened.ok) return
+  await store.mutate(opened.record.operationId, ['claimed'], current => ({ ...current, phase: 'rejected', stopReason: 'user_refused' }))
+  now += 2_000
+  await assert.rejects(() => store.sweep(), /tombstone offline/, '摘要写失败必须原样暴露，不得静默')
+  // 摘要未落盘时原记录两侧都保留，防重由既有记录语义继续承担。
+  assert.ok(store.of(opened.record.operationId) !== undefined, '摘要失败时记录不得从内存移除')
+  assert.ok(persister.records.has(opened.record.operationId), '摘要失败时介质行保留')
+  persister.breakTombstoneWrites = false
+  assert.equal(await store.sweep(), 1)
+  assert.equal(store.of(opened.record.operationId), undefined)
+  assert.equal(persister.records.size, 0)
+  assert.equal(persister.tombstones.size, 1)
+  store.dispose()
 })

@@ -10,10 +10,17 @@
  * 最小草稿身份成为墓碑——同一草稿的确认不再登记新的付费意图：能核实草稿
  * id 的坏行只隔离它自己的草稿，稿号损坏或缺席的坏行保守覆盖同会话同代次同
  * 版本的全部确认；坏行能核实的确认消息键同样成为键墓碑，同会话同代次不得
- * 把该键移给另一稿或另一版本。其他会话、其他代次与其他草稿不受影响。持久化面报告域级未知状态
- * （介质状态不可核实）时账本停写整个域并回调宿主，普通可重试写失败仅按
- * 本次失败处理；清扫的介质写失败保留记录待重试并原样暴露。持久化经可注入
- * 的 persister；缺席时账本只存活于进程，跨重启不自动创建。
+ * 把该键移给另一稿或另一版本。其他会话、其他代次与其他草稿不受影响。终局
+ * 记录过保留期清除时留存不可逆的最小防重摘要：按各自作用域对会话、代次、确
+ * 认消息键或受理后的原稿与版本派生稳定摘要行——已受理取得终态的同稿同版确
+ * 认不再登记付费意图，明确拒绝的同稿由新消息修正，两类旧确认消息键不得换稿
+ * 或换版重复用。摘要行与载荷都不含明文会话、确认键、稿号、业务载荷或凭据，
+ * 没有按时间解除防重的字段，保持到该行被人工明确处置；原操作、载荷、身份材
+ * 料与重放依据照常随记录删除，不进入摘要；记录保留期因此可以短于暂存与原稿
+ * 的有效期。持久化面报告域级未知状态（介质状态不可核实）时账本停写整个域并
+ * 回调宿主，普通可重试写失败仅按本次失败处理；清扫的介质写失败保留记录待重
+ * 试并原样暴露。持久化经可注入的 persister；缺席时账本只存活于进程，跨重启
+ * 不自动创建。
  * @module
  */
 import { randomUUID } from 'node:crypto'
@@ -353,6 +360,148 @@ export const operationRecordSchema = z.object({
   }
 })
 
+/** 清扫防重摘要的持久化格式版本。 */
+export const TOMBSTONE_SCHEMA_VERSION = 1
+
+/** 清扫防重摘要的载荷判别标识；操作行与草稿行载荷都不携带。 */
+export const TOMBSTONE_KIND = 'yootun-weixin-video.tombstone'
+
+/** 摘要的 64 位十六进制摘要字段口径。 */
+const tombstoneDigestSchema = z.string().regex(/^[0-9a-f]{64}$/u)
+
+/**
+ * 消费键摘要：同会话同代次的一条确认消息键已被一条终局记录消费。受理与明确
+ * 拒绝的记录都留一行——该键不得再次消费，也不得换稿或换版重复用。
+ */
+export interface MessageKeyTombstone {
+  /** 持久化格式版本。 */
+  readonly schemaVersion: typeof TOMBSTONE_SCHEMA_VERSION
+  /** 载荷判别标识。 */
+  readonly kind: typeof TOMBSTONE_KIND
+  /** 作用域判别。 */
+  readonly scope: 'message-key'
+  /** 会话 id 摘要。 */
+  readonly sessionDigest: string
+  /** 会话代次。 */
+  readonly generation: number
+  /** 确认消息键摘要。 */
+  readonly keyDigest: string
+  /** 清扫时刻。 */
+  readonly sweptAt: number
+}
+
+/**
+ * 受理稿摘要：同会话同代次的同一稿同一版已受理取得终态。只有受理终局的记录
+ * 留一行——该稿该版的新确认不再登记付费意图；明确拒绝不留稿摘要，由新消息
+ * 修正。稿 id 缺席表示旧记录无草稿依据：摘要保守覆盖同会话同代次同版本的
+ * 全部确认。
+ */
+export interface AcceptedDraftTombstone {
+  /** 持久化格式版本。 */
+  readonly schemaVersion: typeof TOMBSTONE_SCHEMA_VERSION
+  /** 载荷判别标识。 */
+  readonly kind: typeof TOMBSTONE_KIND
+  /** 作用域判别。 */
+  readonly scope: 'accepted-draft'
+  /** 会话 id 摘要。 */
+  readonly sessionDigest: string
+  /** 会话代次。 */
+  readonly generation: number
+  /** 确认时草稿版本。 */
+  readonly revision: number
+  /** 稿 id 摘要；缺席表示旧记录无草稿依据，保守覆盖同版本全部确认。 */
+  readonly draftDigest?: string | undefined
+  /** 清扫时刻。 */
+  readonly sweptAt: number
+}
+
+/**
+ * 终局记录过保留期清除后留存的不可逆防重摘要。按各自作用域对会话、代次、确
+ * 认消息键或原稿与版本派生稳定摘要，行与载荷都不含明文会话、确认键、稿号、
+ * 业务载荷或凭据；没有按时间解除防重的字段——摘要持续阻止旧确认重入，直到
+ * 该行被人工明确处置。
+ */
+export type OperationTombstone = MessageKeyTombstone | AcceptedDraftTombstone
+
+/** 清扫防重摘要的持久化 schema；摘要行读入时逐行校验，损坏行按坏行隔离。 */
+export const operationTombstoneSchema = z.discriminatedUnion('scope', [
+  z.object({
+    schemaVersion: z.literal(TOMBSTONE_SCHEMA_VERSION),
+    kind: z.literal(TOMBSTONE_KIND),
+    scope: z.literal('message-key'),
+    sessionDigest: tombstoneDigestSchema,
+    generation: z.number().int().min(0),
+    keyDigest: tombstoneDigestSchema,
+    sweptAt: z.number(),
+  }),
+  z.object({
+    schemaVersion: z.literal(TOMBSTONE_SCHEMA_VERSION),
+    kind: z.literal(TOMBSTONE_KIND),
+    scope: z.literal('accepted-draft'),
+    sessionDigest: tombstoneDigestSchema,
+    generation: z.number().int().min(0),
+    revision: z.number().int().min(1),
+    draftDigest: tombstoneDigestSchema.optional(),
+    sweptAt: z.number(),
+  }),
+])
+
+/**
+ * 判断一个解析后的载荷是否为清扫防重摘要：操作行载荷不携带摘要判别标识，
+ * 摘要载荷带 `confirmationMessageKey` 键也不会被草稿面判定为草稿行。
+ * @param raw - 载荷解析结果。
+ * @returns 该载荷应归摘要治理时为 true。
+ */
+export function isTombstonePayloadOf(raw: unknown): boolean {
+  return isJsonObject(raw) && raw.kind === TOMBSTONE_KIND
+}
+
+/**
+ * 清扫防重摘要行的存储键：由摘要自身的作用域材料派生，与操作行的意图 id、
+ * 草稿行的派生键键域互斥。同一作用域材料的摘要行键唯一，重复登记按同键覆盖；
+ * 行键与载荷都不含明文会话、确认键或稿号。
+ * @param tombstone - 防重摘要。
+ * @returns 稳定摘要行键。
+ */
+export function tombstoneRowKeyOf(tombstone: OperationTombstone): string {
+  const material = tombstone.scope === 'message-key'
+    ? `${tombstone.sessionDigest}\u0000${tombstone.generation}\u0000${tombstone.keyDigest}`
+    : `${tombstone.sessionDigest}\u0000${tombstone.generation}\u0000${tombstone.revision}\u0000${tombstone.draftDigest ?? ''}`
+  return `tombstone:${tombstone.scope}:${createHash('sha256').update(material).digest('hex')}`
+}
+
+/**
+ * 终局记录的防重摘要：消费键摘要必有；受理取得终态的记录追加受理稿摘要。
+ * 身份只以按作用域派生的稳定摘要进入摘要，其余操作内容不进入摘要。
+ * @param record - 待清除的终局记录。
+ * @param now - 清扫时刻。
+ * @returns 防重摘要行。
+ */
+function tombstonesOf(record: OperationRecord, now: number): OperationTombstone[] {
+  const tombstones: OperationTombstone[] = [{
+    schemaVersion: TOMBSTONE_SCHEMA_VERSION,
+    kind: TOMBSTONE_KIND,
+    scope: 'message-key',
+    sessionDigest: payloadDigestOf(record.sessionId),
+    generation: record.generation,
+    keyDigest: payloadDigestOf(record.confirmationMessageKey),
+    sweptAt: now,
+  }]
+  if (record.phase === 'accepted') {
+    tombstones.push({
+      schemaVersion: TOMBSTONE_SCHEMA_VERSION,
+      kind: TOMBSTONE_KIND,
+      scope: 'accepted-draft',
+      sessionDigest: payloadDigestOf(record.sessionId),
+      generation: record.generation,
+      revision: record.revision,
+      ...(record.draftId === undefined ? {} : { draftDigest: payloadDigestOf(record.draftId) }),
+      sweptAt: now,
+    })
+  }
+  return tombstones
+}
+
 /** 被隔离坏行能核实的最小草稿身份；账本据它阻止同一草稿重新登记付费意图。 */
 export interface IsolatedDraft {
   /** 托管会话 id。 */
@@ -385,6 +534,17 @@ export interface OperationPersister {
   put(record: OperationRecord): Promise<void>
   /** 删除一条记录。 */
   remove(operationId: string): Promise<void>
+  /**
+   * 写入或覆盖一条清扫防重摘要；同一作用域材料至多一条摘要，重复写按派生行键
+   * 覆盖。摘要不因时间到期删除。缺席表示该面不承载摘要：账本只在进程内存保
+   * 留摘要。
+   */
+  putTombstone?(tombstone: OperationTombstone): Promise<void>
+  /**
+   * 读入全部清扫防重摘要；只反映最近一次 {@link OperationPersister.loadAll}
+   * 的介质内容，缺席表示该面不承载摘要。
+   */
+  loadTombstones?(): Promise<readonly OperationTombstone[]>
 }
 
 /** 账本配置。 */
@@ -701,6 +861,8 @@ export class OperationStore {
   readonly #isolatedDrafts = new Set<IsolatedDraft>()
   /** 被隔离坏行能核实的确认消息键；该键在同会话同代次的再消费在坏行处置前被拒。 */
   readonly #isolatedKeys = new Set<IsolatedMessageKey>()
+  /** 终局记录清除后留存的不可逆防重摘要；键为派生行键，不随时间到期删除。 */
+  readonly #tombstones = new Map<string, OperationTombstone>()
   /** 冷启动对账待回写的记录 id：载入归一化与终局清理结论尚未持久化到介质。 */
   readonly #staleOnDisk = new Set<string>()
   /** 持久化面已报告域级未知状态：整个域停写，直到进程重启重新打开介质。 */
@@ -769,6 +931,10 @@ export class OperationStore {
     // 持久化面自行隔离的坏行不经过上面的逐行校验：隔离身份由该面显式上报。
     for (const draft of persister.isolatedDrafts?.() ?? []) this.#isolatedDrafts.add(draft)
     for (const key of persister.isolatedMessageKeys?.() ?? []) this.#isolatedKeys.add(key)
+    // 清扫防重摘要读回内存：摘要不可逆、没有按时间的解除口，全部装入。
+    for (const tombstone of await persister.loadTombstones?.() ?? []) {
+      this.#tombstones.set(tombstoneRowKeyOf(tombstone), tombstone)
+    }
     return { loaded, isolated }
   }
 
@@ -781,7 +947,10 @@ export class OperationStore {
    * 不能给另一稿或另一版本再开意图。同草稿已被坏行隔离（墓碑）时拒绝登记，
    * 稿号损坏的坏行墓碑保守覆盖同版本的全部确认；坏行能核实的确认消息键同样
    * 建立键墓碑，不得移给另一稿或另一版本：坏行代表的付费意图待人工处置，不
-   * 得当空状态重新登记。
+   * 得当空状态重新登记。终局记录过保留期清除后由不可逆的防重摘要延续同一口
+   * 径：已受理取得终态的同稿同版新确认不再登记，两类旧确认消息键不得换稿或
+   * 换版重复用，明确拒绝的同稿由新消息修正；摘要不随时间到期解除，同版异稿、
+   * 新版本、新代次与新会话照常放行。
    * @param input - 新意图的最小事实与冻结规格。
    * @returns 新占用或既有意图；持久化失败时账本不含该记录。
    */
@@ -794,16 +963,23 @@ export class OperationStore {
       if (this.#blockedByIsolatedKeyOf(input)) {
         return { ok: false as const, reason: 'persist_failed' as const }
       }
+      if (this.#blockedByAcceptedTombstoneOf(input)) {
+        // 受理终局记录已过保留期清除：同稿同版的新确认按摘要防重，不再登记付费意图。
+        return { ok: false as const, reason: 'persist_failed' as const }
+      }
       const existing = this.#findOpenByDraft(input)
       if (existing !== undefined) return { ok: true as const, reused: true as const, record: existing }
       // 该确认消息键已被同代次的一条记录消费过（含已拒绝与已归档的行）：同一
       // 条消息只能消费一次，不得再给另一稿或另一版本开新意图。终局清除后键
-      // 历史随之消失，不为已删除记录保留无界键表，清扫后同稿防重入由草稿存
-      // 储层负责。
+      // 历史由摘要延续，不为已删除记录保留无界键表。
       const consumed = this.ofSession(input.sessionId).find(record =>
         record.generation === input.generation
         && record.confirmationMessageKey === input.confirmationMessageKey)
       if (consumed !== undefined) return { ok: false as const, reason: 'persist_failed' as const }
+      if (this.#blockedByConsumedTombstoneKeyOf(input)) {
+        // 终局记录清除后键历史由摘要延续：同会话同代次的旧确认键不得换稿或换版重复用。
+        return { ok: false as const, reason: 'persist_failed' as const }
+      }
       if (!this.#hasCapacity(input.sessionId)) {
         // 容量满先清可清记录，不挤掉未决项；仍满则拒绝新写。当前任务已持有
         // 会话队列，直接清扫本会话，不再次入队。清扫失败不阻断登记判断：容
@@ -958,12 +1134,13 @@ export class OperationStore {
   }
 
   /**
-   * 清扫超过保留期的记录：终局记录（明确拒绝、已受理且取得终态）到期清除；
-   * 未决记录到期归档——停止自动动作、去除幂等键与冻结原文等重放材料，保留
-   * 阻止旧确认重入及人工核对所需的最小状态；在途且未到期的记录按重放窗口独
-   * 立收场：无受理 ID 的不确定记录补交资格终止即归档，其余只清除原请求载荷。
-   * 每轮清扫先把冷启动对账待回写的记录持久化到介质。清扫按会话进入单写队列
-   * 执行；一个会话的介质写失败保留该行并汇总抛出，不阻断其他会话。
+   * 清扫超过保留期的记录：终局记录（明确拒绝、已受理且取得终态）到期清除，
+   * 清除前留存不可逆的最小防重摘要；未决记录到期归档——停止自动动作、去除
+   * 幂等键与冻结原文等重放材料，保留阻止旧确认重入及人工核对所需的最小状
+   * 态；在途且未到期的记录按重放窗口独立收场：无受理 ID 的不确定记录补交资
+   * 格终止即归档，其余只清除原请求载荷。防重摘要没有按时间的解除口，不在清
+   * 扫中删除。每轮清扫先把冷启动对账待回写的记录持久化到介质。清扫按会话进
+   * 入单写队列执行；一个会话的介质写失败保留该行并汇总抛出，不阻断其他会话。
    * @returns 清除或归档的记录数。
    * @throws 任一会话的介质写入或删除失败时原样抛出该错误。
    */
@@ -1042,6 +1219,42 @@ export class OperationStore {
     return false
   }
 
+  /**
+   * 判断一次确认是否落在受理稿摘要上：同会话摘要、同代次与同展示版本，且不
+   * 能证明是另一稿。摘要缺稿依据（旧记录）或本次确认缺稿 id（旧调用）任一
+   * 成立时保守视为同一稿；摘要在则该稿该版不再登记付费意图，与其他稿号、新
+   * 版本、其他代次与其他会话无关。
+   */
+  #blockedByAcceptedTombstoneOf(input: DraftIdentity & { readonly sessionId: string }): boolean {
+    const sessionDigest = payloadDigestOf(input.sessionId)
+    for (const tombstone of this.#tombstones.values()) {
+      if (tombstone.scope !== 'accepted-draft') continue
+      if (tombstone.sessionDigest !== sessionDigest || tombstone.generation !== input.generation) continue
+      if (tombstone.revision !== input.revision) continue
+      // 任一侧缺少稿依据都无法证明是另一稿：保守阻塞，不放宽旧行为。
+      if (tombstone.draftDigest === undefined || input.draftId === undefined) return true
+      if (tombstone.draftDigest === payloadDigestOf(input.draftId)) return true
+    }
+    return false
+  }
+
+  /**
+   * 判断一次确认的消息键是否已被终局清除的记录消费过：同会话摘要、同代次的
+   * 同确认键不得再次消费，也不得换稿或换版重复用。受理与明确拒绝的记录都留
+   * 键摘要，防重不随时间解除。
+   */
+  #blockedByConsumedTombstoneKeyOf(input: { readonly sessionId: string; readonly generation: number; readonly confirmationMessageKey: string }): boolean {
+    const sessionDigest = payloadDigestOf(input.sessionId)
+    const keyDigest = payloadDigestOf(input.confirmationMessageKey)
+    for (const tombstone of this.#tombstones.values()) {
+      if (tombstone.scope !== 'message-key') continue
+      if (tombstone.sessionDigest === sessionDigest && tombstone.generation === input.generation && tombstone.keyDigest === keyDigest) {
+        return true
+      }
+    }
+    return false
+  }
+
   /** 判断会话容量是否允许新写；容量满先数未终局记录，仍超则拒绝。 */
   #hasCapacity(sessionId: string): boolean {
     const records = this.ofSession(sessionId)
@@ -1052,8 +1265,9 @@ export class OperationStore {
   /**
    * 在会话单写队列内执行清扫；调用方必须已持有该会话的队列（公开 sweep 经
    * `#enqueue` 进入，容量路径在 begin 的队列任务内直接调用）。介质写入或删除
-   * 失败时保留内存记录并原样抛出——不先从内存移除，可重试；调用方决定失败
-   * 是汇总暴露（清扫）还是独立容纳（容量清扫）。
+   * 失败时保留内存记录并原样抛出——不先从内存移除，可重试；终局清除前的摘
+   * 要写入失败同样保留原记录。调用方决定失败是汇总暴露（清扫）还是独立容纳
+   * （容量清扫）。
    */
   async #sweepSession(sessionId: string, filter: ((record: OperationRecord) => boolean) | undefined, now = this.#now()): Promise<number> {
     if (this.#disposed) return 0
@@ -1087,7 +1301,9 @@ export class OperationStore {
         continue
       }
       if (record.phase === 'rejected' || (record.phase === 'accepted' && record.wait.terminal !== undefined)) {
-        // 终局记录到期清除：先删介质再收内存，删除失败时两侧都保留待重试。
+        // 终局记录到期清除：先留存不可逆的最小防重摘要，再删介质、收内存；
+        // 摘要或删除失败时两侧都保留待重试。
+        await this.#persistTombstonesForSweepOf(record, now)
         await this.#options.persister?.remove(record.operationId)
         this.#records.delete(record.operationId)
         count += 1
@@ -1131,6 +1347,23 @@ export class OperationStore {
     if (persister === undefined) return
     await persister.put(record)
     this.#staleOnDisk.delete(record.operationId)
+  }
+
+  /**
+   * 清扫路径的摘要持久化：逐行先写介质再落内存，任一行失败原样抛出由调用方
+   * 按会话容纳（记录保留待重试；重试重写全部行，同键覆盖幂等）；无持久化面
+   * 或该面不承载摘要时只落进程内存。
+   * @param record - 待清除的终局记录。
+   * @param now - 清扫时刻。
+   * @returns nothing。
+   * @throws 持久化面的错误原样传播。
+   */
+  async #persistTombstonesForSweepOf(record: OperationRecord, now: number): Promise<void> {
+    const tombstones = tombstonesOf(record, now)
+    for (const tombstone of tombstones) {
+      await this.#options.persister?.putTombstone?.(tombstone)
+      this.#tombstones.set(tombstoneRowKeyOf(tombstone), tombstone)
+    }
   }
 
   /**

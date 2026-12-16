@@ -1,15 +1,17 @@
 /**
  * 生成记录的持久化与启动恢复：`yootun_weixin_video` 存储域版本 1、表
- * `sessions`。同一张表承载两类记录：操作行以意图 id 为键，草稿行以
- * `sessionId + generation` 派生键寻址（见 {@link draftRowKeyOf}），两个键域
- * 结构互斥。域行保存带版本的序列化信封，业务载荷由持久化面逐行按版本严格
- * 解析：载荷损坏或版本未知、或行键与载荷意图 id 不一致的行留住原行、不进
- * 入账本（标记不可写）；草稿载荷行透传给草稿持久化面治理，操作面不告警、
- * 不建立墓碑——判别只看载荷结构，不按键前缀，挪位行不因落键而逃出隔离。
- * 信封本身损坏或后端报告 `unknown-state` 时域打开整体失败，装配层停止创建
- * 与自动交付（付费事实不得 backup-and-skip 后当作不存在），普通会话不受影
- * 响。打开域之前先经文件写主凭据确立同根唯一写主：取得与自愈都在仅争用期
- * 间存在的独占接管锁内整段进行，发布在锁内进行、锁被占用时在锁外按文件身
+ * `sessions`。同一张表承载三类记录：操作行以意图 id 为键，草稿行以
+ * `sessionId + generation` 派生键寻址（见 {@link draftRowKeyOf}），终局清扫
+ * 的防重摘要行以摘要自身作用域材料的派生键寻址（见 {@link tombstoneRowKeyOf}），
+ * 三个键域结构互斥。域行保存带版本的序列化信封，业务载荷由持久化面逐行按版
+ * 本严格解析：载荷损坏或版本未知、或行键与载荷意图 id 不一致的行留住原行、
+ * 不进入账本（标记不可写）；草稿载荷行透传给草稿持久化面治理，操作面不告
+ * 警、不建立墓碑；防重摘要行与派生行键一致的读回账本延续清扫后的不可逆同稿
+ * 与键防重，载荷损坏或与行键不一致的摘要行走坏行隔离——判别只看载荷结构，
+ * 不按键前缀，挪位行不因落键而逃出隔离。信封本身损坏或后端报告 `unknown-state` 时域打开整体失败，装配层停止
+ * 创建与自动交付（付费事实不得 backup-and-skip 后当作不存在），普通会话不
+ * 受影响。打开域之前先经文件写主凭据确立同根唯一写主：取得与自愈都在仅争用
+ * 期间存在的独占接管锁内整段进行，发布在锁内进行、锁被占用时在锁外按文件身
  * 份兜底，放锁无法核实锁文件身份时残件滞留并原样报错，拿不到凭据的实例不
  * 得产生创建等副作用。接管锁残件一律不自动接管（移走再重建会在锁路径上留
  * 下第三者可趁虚进入临界区的空缺窗口），须人工确认后移除；凭据死残件在锁
@@ -27,7 +29,7 @@ import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { defineDomain, domainTable, type Domain } from '@deepseek-ai/dsh-storage-domain'
 import z from 'zod'
 import { createDraftPersister, OPERATION_ENVELOPE_FORMAT, OPERATION_ENVELOPE_VERSION, isDraftPayloadOf, rowDigestOf, type DraftPersister, type OperationEnvelope } from './draft-store.ts'
-import { draftIdentityOf, isolatedMessageKeyOf, operationRecordSchema, ownershipMatchesOf, type IsolatedDraft, type IsolatedMessageKey, type OperationPersister, type OperationRecord } from './operation-store.ts'
+import { draftIdentityOf, isolatedMessageKeyOf, isTombstonePayloadOf, operationRecordSchema, operationTombstoneSchema, ownershipMatchesOf, tombstoneRowKeyOf, type IsolatedDraft, type IsolatedMessageKey, type OperationPersister, type OperationRecord, type OperationTombstone } from './operation-store.ts'
 
 /** 存储域行的外层信封；内层业务载荷序列化在 `payload` 里，逐行再按版本解析。 */
 export type { OperationEnvelope } from './draft-store.ts'
@@ -406,8 +408,11 @@ export interface OperationDomainOptions {
  * 不一致的行被隔离（留住原行并告警，不进入账本也不被改写），能核实最小草
  * 稿身份的经 `isolatedDrafts`、能核实确认消息键的经 `isolatedMessageKeys`
  * 上报账本建立墓碑，其余行照常加载；草稿载荷行透传给草稿持久化面，操作面
- * 不告警、不建立墓碑。草稿面按 `sessionId + generation` 派生键读写草稿行，
- * 经 {@link OpenedOperationDomain.draftPersister} 供启动恢复与内容变更使用。
+ * 不告警、不建立墓碑；健康且与派生行键一致的清扫防重摘要行经 `loadTombstones`
+ * 读回账本延续清除后的不可逆防重，载荷损坏或挪位的摘要行按坏行隔离。草稿面
+ * 按 `sessionId + generation`
+ * 派生键读写草稿行，经 {@link OpenedOperationDomain.draftPersister} 供启动
+ * 恢复与内容变更使用。
  * @param ctx - 持有 `storageDomain` 服务的宿主上下文。
  * @param options - 写主凭据目录等可选装配参数。
  * @returns 两个持久化面、已打开的域与写主凭据；被隔离的行经日志告警。
@@ -438,6 +443,9 @@ export async function openOperationPersister(ctx: Context, options: OperationDom
   // 防止同一确认在坏行待人工处置期间重新登记付费意图或把已消费的键移给另一稿。
   const isolated: IsolatedDraft[] = []
   const isolatedKeys: IsolatedMessageKey[] = []
+  // 最近一次读入中的健康清扫防重摘要；账本读入时装回内存，延续终局清除后的
+  // 同稿与键防重到摘要保留期结束。
+  const tombstones: OperationTombstone[] = []
   return {
     domain,
     lease,
@@ -447,6 +455,7 @@ export async function openOperationPersister(ctx: Context, options: OperationDom
         const records: OperationRecord[] = []
         isolated.length = 0
         isolatedKeys.length = 0
+        tombstones.length = 0
         for (const [key, envelope] of table.entries()) {
           let raw: unknown
           try {
@@ -458,6 +467,28 @@ export async function openOperationPersister(ctx: Context, options: OperationDom
           }
           const parsed = operationRecordSchema.safeParse(raw)
           if (!parsed.success) {
+            if (isTombstonePayloadOf(raw)) {
+              // 清扫防重摘要行：健康且与行键一致的载荷读回防重，不判为坏操作
+              // 行、不告警。摘要行键由载荷的作用域材料派生：载荷校验通过而行
+              // 键不一致的行是挪位或改写，按坏行隔离。载荷损坏的摘要行走坏行
+              // 隔离；新格式摘要行不含明文身份，无身份可上报，原行保留待人工
+              // 处置——同一作用域材料的后续终局摘要按行键覆盖它，不产生放行。
+              const tombstone = operationTombstoneSchema.safeParse(raw)
+              if (tombstone.success) {
+                if (tombstoneRowKeyOf(tombstone.data) === key) {
+                  tombstones.push(tombstone.data)
+                  continue
+                }
+                ctx.logger.warn(`yootun-im-weixin-video: tombstone row ${rowDigestOf(key)} carries a misattributed tombstone payload; the row is kept unwritable`)
+                continue
+              }
+              ctx.logger.warn(`yootun-im-weixin-video: tombstone row ${rowDigestOf(key)} failed payload validation; the row is kept unwritable`)
+              const draft = draftIdentityOf(raw)
+              if (draft !== undefined) isolated.push(draft)
+              const messageKey = isolatedMessageKeyOf(raw)
+              if (messageKey !== undefined) isolatedKeys.push(messageKey)
+              continue
+            }
             // 草稿载荷行归草稿持久化面治理：操作面不告警、不建立墓碑。判别
             // 只看载荷结构，不看行键——挪到草稿键上的坏操作行仍走下方行键
             // 隔离，不得因落键被排除出稿号与确认键隔离。
@@ -490,6 +521,11 @@ export async function openOperationPersister(ctx: Context, options: OperationDom
       },
       isolatedDrafts: () => isolated,
       isolatedMessageKeys: () => isolatedKeys,
+      loadTombstones: async () => tombstones,
+      putTombstone: async tombstone => {
+        const envelope: OperationEnvelope = { format: OPERATION_ENVELOPE_FORMAT, version: OPERATION_ENVELOPE_VERSION, payload: JSON.stringify(tombstone) }
+        await table.put(tombstoneRowKeyOf(tombstone), envelope)
+      },
       put: async record => {
         const envelope: OperationEnvelope = { format: OPERATION_ENVELOPE_FORMAT, version: OPERATION_ENVELOPE_VERSION, payload: JSON.stringify(record) }
         await table.put(record.operationId, envelope)
