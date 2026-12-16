@@ -22,7 +22,8 @@
  * @module
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { Button, SegmentedTabs, StateDot, type SegmentedTab } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { createPortal } from 'react-dom'
+import { Button, IconCloseOutlineRegular, SegmentedTabs, StateDot, type SegmentedTab } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { DataState, KitLocaleProvider, PluginHeader, PluginPageShell, createKitTranslate } from '@yootun/dsh-client-ui-kit'
 import { en as kitEn, zh as kitZh } from '@yootun/dsh-client-ui-kit'
 import type { AccessEmployee } from '@yootun/dsh-workbench-access'
@@ -40,6 +41,7 @@ import type {
   CreativeRun,
   CreativeRunId,
   CreativeRunSettings,
+  CreativeRunSummary,
 } from './schema.ts'
 import { RATIOS } from './schema.ts'
 import { CreationForm } from './CreationForm.tsx'
@@ -160,6 +162,8 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
   /** 图库详情收藏成功后的列表刷新代次（key 重挂载 GalleryPage）。 */
   const [galleryEpoch, setGalleryEpoch] = useState(0)
   const [notice, setNotice] = useState<{ readonly id: number; readonly text: string } | null>(null)
+  /** 紧凑历史浮层（≤1119 历史栏收起时的入口；≥1120 隐藏入口，浮层同样可用）。 */
+  const [historyOpen, setHistoryOpen] = useState(false)
   /** 历史 run 强制重读代次（删除后刷新预览引用）。 */
   const [historyReadKey, setHistoryReadKey] = useState(0)
   const noticeSeqRef = useRef(0)
@@ -177,6 +181,7 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
     setPickerSelected(new Set())
     setPendingApply(null)
     setRegenRun(null)
+    setHistoryOpen(false)
     setFavoriteMirror(new Map())
     setFavoritePendingIds(new Set())
     historyCache.clear()
@@ -339,6 +344,7 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
     setPickerSelected(new Set())
     setPendingApply(null)
     setRegenRun(null)
+    setHistoryOpen(false)
   }
 
   /** 打开图库参考选择（容量已满时入口不可达；防御性再查）。 */
@@ -411,15 +417,26 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
                         <section className={css.previewPane} aria-label={t('preview.title')}>
                           <div className={css.previewHead}>
                             <h2 className={css.paneTitle}>{t('preview.title')}</h2>
-                            {previewTarget !== 'active' && (
+                            <div className={css.previewHeadActions}>
+                              {previewTarget !== 'active' && (
+                                <button
+                                  type='button'
+                                  className={css.backToActive}
+                                  onClick={() => { setPreviewTarget('active') }}
+                                >
+                                  {t('action.backToActive')}
+                                </button>
+                              )}
+                              {/* ≤1119（容器查询控制可见性）历史栏收起时的紧凑入口；≥1120 隐藏。 */}
                               <button
                                 type='button'
-                                className={css.backToActive}
-                                onClick={() => { setPreviewTarget('active') }}
+                                className={css.historyButton}
+                                aria-expanded={historyOpen}
+                                onClick={() => { setHistoryOpen(value => !value) }}
                               >
-                                {t('action.backToActive')}
+                                {t('history.openPanel')}
                               </button>
-                            )}
+                            </div>
                           </div>
                           <div className={css.previewCard}>
                             {previewTarget === 'active'
@@ -475,6 +492,18 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
           {notice === null ? '' : notice.text}
         </p>
       </PluginPageShell>
+      {historyOpen && (
+        <HistoryPopover
+          t={t}
+          runs={state.recent}
+          activeRunId={previewTarget === 'active' ? null : previewTarget}
+          onSelect={runId => {
+            setPreviewTarget(runId)
+            setHistoryOpen(false)
+          }}
+          onClose={() => { setHistoryOpen(false) }}
+        />
+      )}
       {detail !== null && bootstrap !== null && (
         <AssetDetail
           t={t}
@@ -702,4 +731,96 @@ function RunStatus(props: { t: WorkbenchTranslate; run: CreativeRun; onResume: (
 /** 未提供 employee 读面时的常量快照。 */
 function returnNullSnapshot(): AccessEmployee | null {
   return null
+}
+
+/**
+ * 紧凑历史浮层（画板 G；§1.6：880–1119 历史由标题按钮打开）：portal 层承载
+ * {@linkcode RecentRuns}，选择后由页面关闭浮层并切换预览。焦点：打开聚焦关
+ * 闭按钮、关闭回触发器；Esc 与遮罩只关闭；Tab 层内循环（与各场景件的层内
+ * 循环同法，场景件各自持有，暂不抽公共件）。
+ */
+function HistoryPopover(props: {
+  t: WorkbenchTranslate
+  runs: readonly CreativeRunSummary[]
+  activeRunId: CreativeRunId | null
+  onSelect(runId: CreativeRunId): void
+  onClose(): void
+}): ReactNode {
+  const { t, runs, activeRunId, onSelect, onClose } = props
+  const dialogRef = useRef<HTMLDivElement | null>(null)
+  const closeRef = useRef<HTMLButtonElement | null>(null)
+
+  // 焦点进出只随挂载执行一次：打开前元素（历史按钮）在关闭（含卸载）时恢复。
+  useEffect(() => {
+    const restore = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    closeRef.current?.focus()
+    return () => { restore?.focus() }
+  }, [])
+
+  // 键盘：Esc 与 Tab 由本层独占消费。
+  useEffect(() => {
+    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
+      if (event.defaultPrevented) return
+      if (event.key === 'Escape') {
+        event.stopPropagation()
+        onClose()
+        return
+      }
+      if (event.key === 'Tab') cycleFocusWithin(dialogRef.current, event)
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => { window.removeEventListener('keydown', onKeyDown, true) }
+  }, [onClose])
+
+  return createPortal(
+    <div
+      ref={dialogRef}
+      className={css.historyLayer}
+      role='dialog'
+      aria-modal='true'
+      aria-label={t('history.openPanel')}
+    >
+      <div className={css.historyMask} aria-hidden='true' data-testid='history-mask' onMouseDown={onClose} />
+      <div className={css.historyCard}>
+        <div className={css.historyHead}>
+          <h2 className={css.historyCardTitle}>{t('history.openPanel')}</h2>
+          <button
+            ref={closeRef}
+            type='button'
+            className={css.historyClose}
+            aria-label={t('history.closePanel')}
+            onClick={onClose}
+          >
+            <IconCloseOutlineRegular size={16} />
+          </button>
+        </div>
+        <div className={css.historyCardBody}>
+          <RecentRuns t={t} runs={runs} activeRunId={activeRunId} onSelect={onSelect} />
+        </div>
+      </div>
+    </div>,
+    document.body,
+  )
+}
+
+/**
+ * 在容器内循环移动 Tab 焦点（Shift 反向）；容器缺失或无可聚焦控件时放行默认
+ * 行为。与各场景件的层内循环同法（场景件各自持有，暂不抽公共件）。
+ * @param container - the dialog container element.
+ * @param event - the Tab keydown to consume when cycling.
+ */
+function cycleFocusWithin(container: HTMLElement | null, event: globalThis.KeyboardEvent): void {
+  const focusable = container === null
+    ? []
+    : Array.from(container.querySelectorAll<HTMLElement>('button:not([disabled])'))
+  if (focusable.length === 0) return
+  const current = document.activeElement instanceof HTMLElement ? focusable.indexOf(document.activeElement) : -1
+  event.preventDefault()
+  if (event.shiftKey) {
+    const previous = current <= 0 ? focusable.length - 1 : current - 1
+    focusable[previous]?.focus()
+    return
+  }
+  const next = current === focusable.length - 1 || current < 0 ? 0 : current + 1
+  focusable[next]?.focus()
 }

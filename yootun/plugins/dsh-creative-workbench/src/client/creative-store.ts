@@ -303,7 +303,7 @@ export class CreativeWorkbenchStore {
   #bootstrap: CreativeBootstrapState = { kind: 'loading' }
   #recent: readonly CreativeRunSummary[] = []
   #draft: CreativeDraft | null = null
-  #submit: CreativeSubmitState = { kind: 'idle' }
+  #submitState: CreativeSubmitState = { kind: 'idle' }
   #retrySavePending = new Set<string>()
   /** 上次受理成功的草稿快照（覆盖确认的 dirty 判定基准；新建创作清空）。 */
   #lastSubmitted: LastSubmittedSnapshot | null = null
@@ -404,7 +404,7 @@ export class CreativeWorkbenchStore {
       bootstrap: this.#bootstrap,
       recent: this.#recent,
       draft: this.#draft,
-      submit: this.#submit,
+      submit: this.#submitState,
       retrySavePending: this.#retrySavePending,
       refs: {
         items: this.#refItems,
@@ -440,7 +440,7 @@ export class CreativeWorkbenchStore {
     this.#bootstrap = { kind: 'loading' }
     this.#recent = []
     this.#draft = null
-    this.#submit = { kind: 'idle' }
+    this.#submitState = { kind: 'idle' }
     this.#retrySavePending = new Set()
     this.#commit()
     if (nextEmployeeId !== null) this.#loadBootstrap()
@@ -454,7 +454,7 @@ export class CreativeWorkbenchStore {
         this.#bootstrap = { kind: 'ready', data }
         this.#recent = data.recent
         this.#draft = creativeDraftOf(data)
-        this.#submit = { kind: 'idle' }
+        this.#submitState = { kind: 'idle' }
         this.#commit()
       },
       error => {
@@ -490,13 +490,13 @@ export class CreativeWorkbenchStore {
 
   /** 重新读取当前提交 run 的投影（删除后刷新槽位引用；失败保留原快照）。 */
   async #refreshActiveRun(): Promise<void> {
-    if (this.#submit.kind !== 'run') return
-    const runId = this.#submit.run.runId
+    if (this.#submitState.kind !== 'run') return
+    const runId = this.#submitState.run.runId
     const seq = this.#seq.current
     try {
       const run = await fetchCreativeRun(runId)
-      if (this.#seq.current !== seq || this.#submit.kind !== 'run' || this.#submit.run.runId !== runId) return
-      this.#submit = { kind: 'run', run }
+      if (this.#seq.current !== seq || this.#submitState.kind !== 'run' || this.#submitState.run.runId !== runId) return
+      this.#submitState = { kind: 'run', run }
       this.#commit()
     } catch {
       // 保留当前快照；进行态轮询会继续推进。
@@ -556,7 +556,7 @@ export class CreativeWorkbenchStore {
     if (this.#bootstrap.kind === 'ready') {
       this.#draft = creativeDraftOf(this.#bootstrap.data)
     }
-    this.#submit = { kind: 'idle' }
+    this.#submitState = { kind: 'idle' }
     this.#commit()
   }
 
@@ -830,7 +830,7 @@ export class CreativeWorkbenchStore {
       try {
         const run = await fetchCreativeRun(runId)
         if (this.#seq.current !== seq) return
-        this.#submit = { kind: 'run', run }
+        this.#submitState = { kind: 'run', run }
         this.#commit()
         if (this.#isTrackingComplete(run)) {
           this.#reloadRecent()
@@ -848,13 +848,13 @@ export class CreativeWorkbenchStore {
 
   /** 创建响应丢失后的本机核查：查到即恢复跟踪；核查失败进 `unverified`。 */
   #verifyOutcome(intentId: CreativeIntentId, seq: number): void {
-    this.#submit = { kind: 'verifying', intentId }
+    this.#submitState = { kind: 'verifying', intentId }
     this.#commit()
     const runId = runIdFromIntentId(intentId)
     void fetchCreativeRun(runId).then(
       run => {
         if (this.#seq.current !== seq) return
-        this.#submit = { kind: 'run', run }
+        this.#submitState = { kind: 'run', run }
         this.#commit()
         if (!this.#isTrackingComplete(run)) {
           this.#pollTimer = setTimeout(() => { this.#pollRun(runId, seq) }, this.#pollIntervalMs)
@@ -864,7 +864,7 @@ export class CreativeWorkbenchStore {
       },
       error => {
         if (this.#seq.current !== seq) return
-        this.#submit = { kind: 'unverified', intentId, failure: failureOf(error) }
+        this.#submitState = { kind: 'unverified', intentId, failure: failureOf(error) }
         this.#commit()
       },
     )
@@ -896,8 +896,8 @@ export class CreativeWorkbenchStore {
   /** 提交守卫（与表单主按钮禁用判定同源）：在途、结果未确认、未完成的 run
    * 或参考草稿未就绪都拒绝新意图。 */
   #isSubmitBlocked(): boolean {
-    if (this.#submit.kind === 'pending' || this.#submit.kind === 'verifying' || this.#submit.kind === 'unverified') return true
-    if (this.#submit.kind === 'run' && !this.#isTrackingComplete(this.#submit.run)) return true
+    if (this.#submitState.kind === 'pending' || this.#submitState.kind === 'verifying' || this.#submitState.kind === 'unverified') return true
+    if (this.#submitState.kind === 'run' && !this.#isTrackingComplete(this.#submitState.run)) return true
     return this.#refItems.some(item => item.phase !== 'ready')
   }
 
@@ -959,7 +959,7 @@ export class CreativeWorkbenchStore {
     const intentId = newCreativeIntentId()
     const seq = this.#seq.current + 1
     this.#seq.current = seq
-    this.#submit = { kind: 'pending' }
+    this.#submitState = { kind: 'pending' }
     this.#commit()
     // 点击时冻结参数快照；此刻才把参考草稿编码为有序 references（§1.4 提交
     // 才转 dataUri）。组装失败是本地状态异常（入口守卫已挡）：按内部错误落态。
@@ -970,7 +970,7 @@ export class CreativeWorkbenchStore {
         void submitCreativeSnapshot(input).then(
           outcome => {
             if (this.#seq.current !== seq) return
-            this.#submit = { kind: 'run', run: outcome.run }
+            this.#submitState = { kind: 'run', run: outcome.run }
             this.#lastSubmitted = {
               prompt: snapshot.prompt,
               modelId: snapshot.modelId,
@@ -999,36 +999,36 @@ export class CreativeWorkbenchStore {
               this.#verifyOutcome(intentId, seq)
               return
             }
-            this.#submit = { kind: 'failed', failure }
+            this.#submitState = { kind: 'failed', failure }
             this.#commit()
           },
         )
       },
       () => {
         if (this.#seq.current !== seq) return
-        this.#submit = { kind: 'failed', failure: { code: 'internal_error', detail: undefined } }
+        this.#submitState = { kind: 'failed', failure: { code: 'internal_error', detail: undefined } }
         this.#commit()
       },
     )
   }
 
   #verify(): void {
-    if (this.#submit.kind !== 'unverified') return
+    if (this.#submitState.kind !== 'unverified') return
     const seq = this.#seq.current + 1
     this.#seq.current = seq
-    this.#verifyOutcome(this.#submit.intentId, seq)
+    this.#verifyOutcome(this.#submitState.intentId, seq)
   }
 
   #resumeQuery(): void {
-    if (this.#submit.kind !== 'run') return
-    if (this.#submit.run.phase !== 'paused') return
-    const runId = this.#submit.run.runId
+    if (this.#submitState.kind !== 'run') return
+    if (this.#submitState.run.phase !== 'paused') return
+    const runId = this.#submitState.run.runId
     const seq = this.#seq.current + 1
     this.#seq.current = seq
     void resumeCreativeQuery(runId).then(
       run => {
         if (this.#seq.current !== seq) return
-        this.#submit = { kind: 'run', run }
+        this.#submitState = { kind: 'run', run }
         this.#commit()
         if (!this.#isTrackingComplete(run)) {
           this.#pollTimer = setTimeout(() => { this.#pollRun(runId, seq) }, this.#pollIntervalMs)
@@ -1043,8 +1043,8 @@ export class CreativeWorkbenchStore {
 
   /** 对当前 run 的保存失败槽重试取回同一产物（§1.5：无新费用，同槽单飞）。 */
   async #retrySave(runId: CreativeRunId, index: number): Promise<void> {
-    if (this.#submit.kind !== 'run' || this.#submit.run.runId !== runId) return
-    const slot = this.#submit.run.slots.find(candidate => candidate.index === index)
+    if (this.#submitState.kind !== 'run' || this.#submitState.run.runId !== runId) return
+    const slot = this.#submitState.run.slots.find(candidate => candidate.index === index)
     if (slot === undefined || slot.remote !== 'succeeded' || slot.save !== 'failed') return
     const slotKey = `${runId}:${String(index)}`
     if (this.#retrySavePending.has(slotKey)) return
@@ -1054,8 +1054,8 @@ export class CreativeWorkbenchStore {
     this.#commit()
     try {
       const retried = await retryCreativeSave(runId, index)
-      if (this.#seq.current !== seq || this.#submit.kind !== 'run' || this.#submit.run.runId !== runId) return
-      this.#submit = { kind: 'run', run: mergeSlot(this.#submit.run, retried) }
+      if (this.#seq.current !== seq || this.#submitState.kind !== 'run' || this.#submitState.run.runId !== runId) return
+      this.#submitState = { kind: 'run', run: mergeSlot(this.#submitState.run, retried) }
       this.#commit()
     } catch {
       // 重试失败保留 saveFailed 槽与入口（不伪装成功）。

@@ -586,9 +586,117 @@
   color: var(--dsw-alias-label-secondary);
 }
 
+/* ---------------------------------------------------------------- 紧凑历史 */
+
+.previewHeadActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 历史入口只在 ≤1119（历史栏收起）显示；≥1120 三栏常驻，入口退出 a11y 树。 */
+.historyButton {
+  display: none;
+  flex-shrink: 0;
+  align-items: center;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-md);
+  background: none;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.historyButton[aria-expanded='true'] {
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+}
+
+.historyButton:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: 1px;
+}
+
+.historyLayer {
+  position: fixed;
+  inset: var(--dsh-frame-chrome-top, 0px) 0 0 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.historyMask {
+  position: absolute;
+  inset: 0;
+  background: var(--dsw-alias-bg-mask-2);
+}
+
+.historyCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(340px, 100%);
+  max-height: min(480px, calc(100vh - 32px));
+  border-radius: var(--dsw-radius-xl, 20px);
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 24%);
+}
+
+.historyHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 16px 10px;
+}
+
+.historyCardTitle {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+.historyClose {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  min-height: 32px;
+  border: none;
+  border-radius: var(--dsw-radius-md);
+  background: none;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+
+.historyCardBody {
+  min-height: 0;
+  padding: 0 16px 14px;
+  overflow-y: auto;
+}
+
+.historyClose:focus-visible,
+.historyButton:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: 1px;
+}
+
+/* 悬停增强只在精确指针；触摸端保持常显入口。 */
+@media (hover: hover) {
+  .historyButton:hover {
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
 /* ------------------------------------------------------------- 容器断点 */
 
-/* ≤1119：近史收起（紧凑历史的浮层入口由 G 单元接入）。 */
+/* ≤1119：近史栏收起为预览标题旁的按钮（画板 G），浮层承载近史。 */
 @container yootun-kit-page (max-width: 1119px) {
   .workbenchGrid {
     grid-template-columns: minmax(0, 1fr) 336px;
@@ -596,6 +704,10 @@
 
   .historyPane {
     display: none;
+  }
+
+  .historyButton {
+    display: inline-flex;
   }
 }
 
@@ -626,7 +738,7 @@
   }
 
   .countOption {
-    min-height: 40px;
+    min-height: 44px;
   }
 
   .selectField {
@@ -634,6 +746,18 @@
   }
 
   .submitButton {
+    min-height: 44px;
+  }
+
+  .historyButton,
+  .backToActive {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .formCard button {
+    /* 参考条场景件按钮（添加、移动、移除、图库选择）在窄面板的触达兜底：
+       视觉尺寸归场景件，触达基线由页面容器断点保证。 */
     min-height: 44px;
   }
 }

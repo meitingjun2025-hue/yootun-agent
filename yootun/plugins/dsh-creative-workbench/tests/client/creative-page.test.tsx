@@ -425,6 +425,48 @@ describe('创作台页面组合行为', () => {
     expect((screen.getByPlaceholderText(zh['form.promptPlaceholder']) as HTMLTextAreaElement).value).toBe('甲的新草稿')
   })
 
+  it('紧凑历史：预览标题旁按钮打开浮层，选择后关闭浮层并切换预览；Esc 关闭', async () => {
+    const seat = new EmployeeSeat()
+    respond = request => {
+      const body = request.body as { action: string; runId?: string }
+      switch (body.action) {
+        case 'bootstrap': return okEnvelopeOf({ ...BOOTSTRAP_WIRE, recent: [{
+          runId: RUN_ID,
+          createdAt: '2026-12-16T08:32:00Z',
+          updatedAt: '2026-12-16T08:33:00Z',
+          phase: 'settled',
+          requestedCount: 1,
+          title: '高山湖泊与白帆',
+          cover: null,
+        }] })
+        case 'run': return okEnvelopeOf({ run: runWireOf('settled', [slotWire(1, 'succeeded', 'saved', ASSET_ID)]) })
+        default: throw new Error(`unexpected action: ${String(body.action)}`)
+      }
+    }
+    const store = mountPage(seat)
+    render(<WorkbenchPage locale={LOCALE_SEAT} t={translate} employee={seat} store={store} />)
+    await screen.findByText(zh['form.prompt'])
+    // 入口按钮常驻 DOM（可见性由容器查询控制，jsdom 只验语义）。
+    const toggle = screen.getByRole('button', { name: zh['history.openPanel'] })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    const popover = screen.getByRole('dialog', { name: zh['history.openPanel'] })
+    // 浮层内近史行选择：关闭浮层、run 请求落到所选 runId、预览切换。
+    fireEvent.click(within(popover).getByRole('button', { name: /高山湖泊与白帆/u }))
+    await waitFor(() => {
+      expect(actionCalls('run').some(call => call['runId'] === RUN_ID)).toBe(true)
+    })
+    expect(screen.queryByRole('dialog', { name: zh['history.openPanel'] })).toBeNull()
+    expect(screen.getByText(translate('result.slotSaved'))).toBeDefined()
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    // 再次打开后 Esc 关闭（焦点回触发器语义由层组件 effect 承担）。
+    fireEvent.click(toggle)
+    expect(screen.getByRole('dialog', { name: zh['history.openPanel'] })).toBeDefined()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: zh['history.openPanel'] })).toBeNull()
+  })
+
   it('保存失败重试：retrySave 取回同一产物并更新槽位显示', async () => {
     const seat = new EmployeeSeat()
     respond = request => {
