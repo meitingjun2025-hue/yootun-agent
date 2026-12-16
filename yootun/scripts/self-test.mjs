@@ -1,16 +1,17 @@
 /**
  * yootun 分区自有自检（node --test，不进官方 vitest scope）：品牌单一来源结构、
  * bundle patch 层序、生成产物规格、品牌环境出口、测试类型门禁的文本检查用例、
- * 测试入口接线的用例。
+ * 测试入口接线的用例、测试类型门禁的聚合器 references 展开用例。
  * 运行：`node --test yootun/scripts/self-test.mjs`。
  */
 
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { reviewFileText } from './typecheck-tests.mjs'
+import { aggregateReferenceTargetsOf, reviewFileText } from './typecheck-tests.mjs'
 import { parseTestScript, parseVitestConfig, testWiringViolations, unwiredTestFiles } from './test-wiring.mjs'
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -606,4 +607,133 @@ test('yootun 各包的测试文件都接入 test 脚本', () => {
     [],
     '有测试文件未被包的 test 脚本执行，把它加进 package.json 的 test 脚本（node --test 段）或 vitest 的 include',
   )
+})
+
+// ---------------------------------------------------------------------------
+// 测试类型门禁的聚合器 references 展开用例（2026-12-16）：typecheck-tests.mjs
+// 导出的 aggregateReferenceTargetsOf 区分普通包与无源 solution 根；solution 根
+// 递归展开为其 references 指向的真正编译面（两面都保留），展开不出编译面时
+// 回退引用项目目录、由 tsc 报真实错误。无源以显式清空 files/include 为准：
+// 省略按 tsc 默认口径算有源，extends 继承出的源码也按解析后的输入清单算有源。
+// 合成配置写在临时目录，测后清理。
+
+/** 在临时目录里写一组合成 tsconfig（键相对工作区根），返回工作区根，测后清理。 */
+function syntheticWorkspace(testContext, files) {
+  const root = mkdtempSync(join(tmpdir(), 'yootun-self-test-'))
+  testContext.after(() => rmSync(root, { recursive: true, force: true }))
+  for (const [name, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, name)), { recursive: true })
+    writeFileSync(join(root, name), content)
+  }
+  return root
+}
+
+test('聚合器对普通包保持引用项目目录的原语义且不进入其 references', t => {
+  const root = syntheticWorkspace(t, {
+    'pkg/tsconfig.json': '{"include":["src"],"references":[{"path":"../dep"}]}',
+    'pkg/src/index.ts': 'export {}\n',
+    'dep/tsconfig.json': '{"files":["index.ts"]}',
+  })
+  assert.deepEqual(aggregateReferenceTargetsOf({ dir: join(root, 'pkg') }), [join(root, 'pkg')])
+})
+
+test('聚合器把无源 solution 根展开为两面编译面且两面都保留', t => {
+  const root = syntheticWorkspace(t, {
+    'pkg/tsconfig.json': '{"files":[],"references":[{"path":"./tsconfig.host.json"},{"path":"./tsconfig.client.json"}]}',
+    'pkg/tsconfig.host.json': '{"files":["src/index.ts"]}',
+    'pkg/tsconfig.client.json': '{"files":["src/client/index.ts"]}',
+  })
+  assert.deepEqual(
+    aggregateReferenceTargetsOf({ dir: join(root, 'pkg') }),
+    [join(root, 'pkg', 'tsconfig.host.json'), join(root, 'pkg', 'tsconfig.client.json')],
+  )
+})
+
+test('聚合器展开目录引用并递归穿过套娃 solution 根，同一面只收集一次', t => {
+  const root = syntheticWorkspace(t, {
+    'pkg/tsconfig.json': '{"files":[],"references":[{"path":"../nested"},{"path":"../face-a"}]}',
+    'nested/tsconfig.json': '{"files":[],"references":[{"path":"../face-a/tsconfig.json"},{"path":"../face-b"}]}',
+    'face-a/tsconfig.json': '{"include":["src"]}',
+    'face-b/tsconfig.json': '{"files":["index.ts"]}',
+  })
+  assert.deepEqual(
+    aggregateReferenceTargetsOf({ dir: join(root, 'pkg') }),
+    [join(root, 'face-a', 'tsconfig.json'), join(root, 'face-b', 'tsconfig.json')],
+  )
+})
+
+test('聚合器对展开不出编译面的无源配置回退项目目录', t => {
+  const root = syntheticWorkspace(t, {
+    'empty/tsconfig.json': '{"files":[]}',
+    'ring-a/tsconfig.json': '{"files":[],"references":[{"path":"../ring-b"}]}',
+    'ring-b/tsconfig.json': '{"files":[],"references":[{"path":"../ring-a"}]}',
+    'self/tsconfig.json': '{"files":[],"references":[{"path":"."}]}',
+  })
+  assert.deepEqual(aggregateReferenceTargetsOf({ dir: join(root, 'empty') }), [join(root, 'empty')])
+  assert.deepEqual(aggregateReferenceTargetsOf({ dir: join(root, 'ring-a') }), [join(root, 'ring-a')])
+  assert.deepEqual(aggregateReferenceTargetsOf({ dir: join(root, 'self') }), [join(root, 'self')])
+})
+
+test('聚合器不把省略 files/include 的有源包当 solution 根（tsc 默认包含目录源码）', t => {
+  const root = syntheticWorkspace(t, {
+    'pkg/tsconfig.json': '{"compilerOptions":{"composite":true},"references":[{"path":"./dep"}]}',
+    'pkg/entry.ts': 'export {}\n',
+    'dep/tsconfig.json': '{"files":["index.ts"]}',
+  })
+  assert.deepEqual(aggregateReferenceTargetsOf({ dir: join(root, 'pkg') }), [join(root, 'pkg')])
+})
+
+test('聚合器不把 extends 继承出源码的有源包当 solution 根', t => {
+  const root = syntheticWorkspace(t, {
+    'pkg/tsconfig.json': '{"extends":"./base.json","references":[{"path":"./dep"}]}',
+    'pkg/base.json': '{"include":["entry.ts"]}',
+    'pkg/entry.ts': 'export {}\n',
+    'dep/tsconfig.json': '{"files":["index.ts"]}',
+  })
+  assert.deepEqual(aggregateReferenceTargetsOf({ dir: join(root, 'pkg') }), [join(root, 'pkg')])
+})
+
+test('聚合器按继承结果复判显式 files 空：继承出 include 源码则保留项目目录', t => {
+  const root = syntheticWorkspace(t, {
+    'pkg/tsconfig.json': '{"files":[],"extends":"./base.json","references":[{"path":"./dep"}]}',
+    'pkg/base.json': '{"include":["entry.ts"]}',
+    'pkg/entry.ts': 'export {}\n',
+    'dep/tsconfig.json': '{"files":["index.ts"]}',
+  })
+  assert.deepEqual(aggregateReferenceTargetsOf({ dir: join(root, 'pkg') }), [join(root, 'pkg')])
+})
+
+test('聚合器对显式空且继承后仍无源的根照常展开为真正编译面', t => {
+  const root = syntheticWorkspace(t, {
+    'pkg/tsconfig.json': '{"files":[],"extends":"./base.json","references":[{"path":"./face"}]}',
+    'pkg/base.json': '{"compilerOptions":{"strict":true}}',
+    'pkg/face/tsconfig.json': '{"files":["index.ts"]}',
+  })
+  assert.deepEqual(aggregateReferenceTargetsOf({ dir: join(root, 'pkg') }), [join(root, 'pkg', 'face', 'tsconfig.json')])
+})
+
+test('聚合器对显式 include 空的 solution 根照常展开', t => {
+  const root = syntheticWorkspace(t, {
+    'pkg/tsconfig.json': '{"include":[],"references":[{"path":"./face"}]}',
+    'pkg/face/tsconfig.json': '{"files":["index.ts"]}',
+  })
+  assert.deepEqual(aggregateReferenceTargetsOf({ dir: join(root, 'pkg') }), [join(root, 'pkg', 'face', 'tsconfig.json')])
+})
+
+test('聚合器对继承解析失败的显式空候选保守保留项目目录，错误交给 tsc 报出', t => {
+  const root = syntheticWorkspace(t, {
+    'pkg/tsconfig.json': '{"files":[],"extends":"./missing.json","references":[{"path":"./dep"}]}',
+    'dep/tsconfig.json': '{"files":["index.ts"]}',
+  })
+  assert.deepEqual(aggregateReferenceTargetsOf({ dir: join(root, 'pkg') }), [join(root, 'pkg')])
+})
+
+test('真实仓库：创作台 solution 根展开为两面，普通包保持目录', () => {
+  const creative = join(repositoryRoot, 'yootun', 'plugins', 'dsh-creative-workbench')
+  assert.deepEqual(aggregateReferenceTargetsOf({ dir: creative }), [
+    join(creative, 'tsconfig.host.json'),
+    join(creative, 'tsconfig.client.json'),
+  ])
+  const sysmgmt = join(repositoryRoot, 'yootun', 'plugins', 'dsh-sysmgmt-workbench')
+  assert.deepEqual(aggregateReferenceTargetsOf({ dir: sysmgmt }), [sysmgmt])
 })
