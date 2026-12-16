@@ -26563,6 +26563,9 @@ importers:
       '@deepseek-ai/dsh-scope':
         specifier: workspace:*
         version: link:../../../packages/core/scope
+      '@deepseek-ai/dsh-storage-domain':
+        specifier: workspace:*
+        version: link:../../../packages/storage/storage-domain
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../../packages/core/tools
@@ -26579,6 +26582,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
+      '@deepseek-ai/cordis-plugin-http':
+        specifier: workspace:~
+        version: link:../../../vendor/http
       '@deepseek-ai/cordis-plugin-loader':
         specifier: workspace:~
         version: link:../../../vendor/loader
@@ -26606,6 +26612,9 @@ importers:
       '@deepseek-ai/dsh-llm':
         specifier: workspace:*
         version: link:../../../packages/llm/llm
+      '@deepseek-ai/dsh-llm-retry':
+        specifier: workspace:*
+        version: link:../../../packages/llm/llm-retry
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../../packages/core/session
@@ -26618,6 +26627,9 @@ importers:
       '@deepseek-ai/dsh-session-store':
         specifier: workspace:*
         version: link:../../../packages/core/session-store
+      '@deepseek-ai/dsh-storage':
+        specifier: workspace:*
+        version: link:../../../packages/storage/storage
       '@deepseek-ai/dsh-system-prompt':
         specifier: workspace:*
         version: link:../../../packages/core/system-prompt
@@ -26630,6 +26642,9 @@ importers:
       '@deepseek-ai/dsh-working-directory':
         specifier: workspace:*
         version: link:../../../packages/session/working-directory
+      '@yootun/cordis-plugin-im-adapter-weixin':
+        specifier: workspace:*
+        version: link:../../packages/dsh-im-adapter-weixin
       '@yootun/dsh-workbench-mcp':
         specifier: workspace:*
         version: link:../dsh-workbench-mcp
