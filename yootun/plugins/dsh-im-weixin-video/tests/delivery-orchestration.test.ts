@@ -855,6 +855,55 @@ test('分段观测：锁定的就绪时刻覆盖发送前落盘等待', async ()
   await ledger.dispose()
 })
 
+test('分段观测：正文确认结算写入计入确认行分段，确认行发送不早于写入完成', async () => {
+  const host = hostOf([confirmedReceipt('client-body'), confirmedReceipt('client-confirm')])
+  const samples: LatencySample[] = []
+  const observer = new LatencyObserver({ record: sample => samples.push(sample) })
+  const persists: { kind: DeliveryPart['kind']; state: DeliveryPart['state'] }[] = []
+  let bodyConfirmedBeganAt = Number.NaN
+  let bodyConfirmedEndedAt = Number.NaN
+  const sink: DeliveryPartSink = {
+    persist: async (_ownerKey, part) => {
+      persists.push({ kind: part.kind, state: part.state })
+      if (part.kind === 'summary_body' && part.state === 'confirmed') {
+        // 可控屏障挂在正文确认回执的结算写入上：挂起窗口由真实单调钟实测，
+        // 断言只用实测窗口，不依赖具体毫秒值。
+        bodyConfirmedBeganAt = observer.now()
+        await new Promise(resolve => setTimeout(resolve, 30))
+        bodyConfirmedEndedAt = observer.now()
+      }
+      return true
+    },
+  }
+  const ledger = new DeliveryLedger(host, Date.now, observer, sink)
+  const outcome = await ledger.publishSummary(OWNER, BODY, CONFIRM, { body: LatencyScenes.summaryBody, confirm: LatencyScenes.summaryConfirm })
+  assert.equal(outcome.body.status, 'confirmed')
+  assert.equal(outcome.confirm.status, 'confirmed')
+  assert.equal(host.calls.length, 2, '正文与确认行各真实发送一次，不重复')
+  assert.deepEqual(persists, [
+    { kind: 'summary_body', state: 'sending' },
+    { kind: 'summary_body', state: 'confirmed' },
+    { kind: 'summary_confirm', state: 'sending' },
+    { kind: 'summary_confirm', state: 'confirmed' },
+  ], '正文 sending→confirmed 结算完整落在确认行 sending 之前')
+  assert.deepEqual(samples.map(sample => sample.scene), [LatencyScenes.summaryBody, LatencyScenes.summaryConfirm], '正文与确认行各一条分段样本')
+  const body = samples[0]
+  const confirm = samples[1]
+  assert.ok(body !== undefined && confirm !== undefined)
+  assert.ok(body.imSendAt !== undefined, '正文样本必须带实际发送时点')
+  const confirmSendAt = confirm.imSendAt
+  assert.ok(confirmSendAt !== undefined, '确认行样本必须带实际发送时点')
+  // 红测判定（验收单 §4.1 确认行口径）：正文确认回执的结算写入起点不早于确认行
+  // readyAt——确认行起点锁定在上一件平台回执取得时，其后的确认落盘等待计入
+  // 确认行分段，不得移到起点之前；确认行实际发送必须在正文结算写入完成之后。
+  assert.ok(confirm.readyAt <= bodyConfirmedBeganAt, `确认行起点不晚于正文确认结算写入开始：${confirm.readyAt.toFixed(2)} <= ${bodyConfirmedBeganAt.toFixed(2)}`)
+  assert.ok(confirmSendAt >= bodyConfirmedEndedAt, `确认行发送不早于正文确认结算写入完成：${confirmSendAt.toFixed(2)} >= ${bodyConfirmedEndedAt.toFixed(2)}`)
+  const covered = confirmSendAt - confirm.readyAt
+  const injected = bodyConfirmedEndedAt - bodyConfirmedBeganAt
+  assert.ok(covered >= injected, `注入的结算写入等待计入确认行分段：${covered.toFixed(2)} >= ${injected.toFixed(2)}`)
+  await ledger.dispose()
+})
+
 /** 排空账本内部的微任务链。 */
 async function drain(): Promise<void> {
   for (let i = 0; i < 10; i += 1) await new Promise(resolve => setImmediate(resolve))

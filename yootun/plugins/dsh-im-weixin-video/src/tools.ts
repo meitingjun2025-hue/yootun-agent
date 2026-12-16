@@ -1885,7 +1885,11 @@ async function orchestratedPostlude(
   // 判图输入已结清（本批未结清的提交记在 processedIds）、没有失败图与未决候选、
   // 全槽已占。已说明的未用图不阻断，随完整核对单正文一起展示。
   const { ready, window } = summaryEligibilityOf(host, config, ops, sessionId, workflow)
+  // 最后一项必要判断已得到：其后的归类、渲染、归属键构造与发送编排都计入分段，
+  // 缺口与汇总两条从同一判断时刻起算（验收单 §4.1）。
+  const readyAtMs = ops.delivery.observerNowMs()
   if (!ready || blocked || draft.shownRevision === draft.revision) {
+    const candidateNotes = candidateNotesOf(draft, workflow)
     const unassignedNotes = [...draft.unassigned.entries()]
       .filter(([id]) => !isDraftSlotted(draft, id))
       .map(([id, looksLike]): PictureNoteShape => ({ ordinal: draft.ordinals.get(id) ?? 0, looksLike }))
@@ -1894,7 +1898,7 @@ async function orchestratedPostlude(
       missing: workflow.steps
         .filter(step => !draft.slots.has(step.key))
         .map(step => ({ label: step.label, hint: step.hint })),
-      candidates: candidateNotesOf(draft, workflow),
+      candidates: candidateNotes,
       unused: unassignedNotes,
       failed: [...draft.failed].map((ordinal): PictureNoteShape => ({ ordinal, looksLike: '读取失败' })),
       notices: draft.notices,
@@ -1908,7 +1912,9 @@ async function orchestratedPostlude(
       'summary_body',
       body,
       nextAttemptOf(ops, ownerKey),
-      LatencyScenes.missingList,
+      candidateNotes.length > 0 ? LatencyScenes.candidateList : LatencyScenes.missingList,
+      undefined,
+      readyAtMs,
     )
     if (deliveredOf(outcome)) return 'missing'
     return 'none'
@@ -1916,7 +1922,7 @@ async function orchestratedPostlude(
   const { body, confirmLine } = renderSummaryOf(draft, workflow)
   const owner = { ownerKey: summaryOwnerKeyOf(sessionId, revisionBefore, draftId), sessionId }
   const recheck = summaryRecheckOf(host, config, ops, sessionId, workflow, revisionBefore, draftId)
-  const outcome = await ops.delivery.publishSummary(owner, body, confirmLine, { body: LatencyScenes.summaryBody, confirm: LatencyScenes.summaryConfirm }, undefined, recheck)
+  const outcome = await ops.delivery.publishSummary(owner, body, confirmLine, { body: LatencyScenes.summaryBody, confirm: LatencyScenes.summaryConfirm }, undefined, recheck, readyAtMs)
   // 正文与确认行都确认送达（或已有确证的去重命中）、收场身份未漂移，且末件回
   // 执后复核仍通过（同草稿同版本、收图窗口已静、资格未变），才按发送时草稿记
   // 展示资格；换绑或换代后的迟到回执不把旧结果当新身份的展示授权。
@@ -2557,7 +2563,8 @@ export async function runMediaReset(
         if (exclusiveBatchOf(evidence, exec.callId === undefined ? undefined : String(exec.callId))) {
           const text = dispatched ? DISPATCH_NOT_CANCELLABLE_TEXT : DRAFT_CANCELLED_TEXT
           const draft = ops.drafts.of(sessionId)
-          const outcome = await publishActionText(ops, sessionId, draft.revision, draft.draftId, 'reset_notice', text, LatencyScenes.cancel)
+          // 取消事实（在途不可取消或草稿已取消）已确定：观测分段从这里起算。
+          const outcome = await publishActionText(ops, sessionId, draft.revision, draft.draftId, 'reset_notice', text, LatencyScenes.cancel, undefined, ops.delivery.observerNowMs())
           await concludeAfterDelivered(exec, evidence, deliveredOf(outcome))
         }
       }
@@ -3114,6 +3121,7 @@ function nextAttemptOf(ops: WeixinVideoOps, ownerKey: string, kind: DeliveryPart
  * @param text - 完整文本。
  * @param scene - 时延观测场景名；缺省按分件种类记录。
  * @param identity - 编排入口锁定的出站身份；缺席时由分件账本现场锁定。
+ * @param readyAtMs - 业务事实确定时刻预取的单调毫秒读数；传入时分段以它为起点。
  * @returns 分件结算。
  */
 function publishActionText(
@@ -3125,10 +3133,11 @@ function publishActionText(
   text: string,
   scene?: string,
   identity?: DeliveryIdentity,
+  readyAtMs?: number,
 ): Promise<PartOutcome> {
   const ownerKey = actionOwnerKeyOf(sessionId, revision, draftId, action)
   const attempt = nextAttemptOf(ops, ownerKey)
-  return ops.delivery.publishTextPart({ ownerKey, sessionId, ...(identity === undefined ? {} : { identity }) }, 'summary_body', text, attempt, scene)
+  return ops.delivery.publishTextPart({ ownerKey, sessionId, ...(identity === undefined ? {} : { identity }) }, 'summary_body', text, attempt, scene, undefined, readyAtMs)
 }
 
 /**
@@ -3152,6 +3161,8 @@ function deliveredOf(outcome: PartOutcome): boolean {
  * @param confirmLine - 确认行。
  * @param scenes - 正文与确认行的观测场景名。
  * @param recheck - 正文已发后的中途复核；缺席时不复核。
+ * @param readyAtMs - `ReviewSpec` 确定时刻预取的单调毫秒读数；正文首件的分段以
+ *   它为起点。
  * @returns 正文与确认行的最终状态与收场身份复核结论。
  */
 function publishReviewSummary(
@@ -3162,6 +3173,7 @@ function publishReviewSummary(
   confirmLine: string,
   scenes?: { body?: string; confirm?: string },
   recheck?: () => Promise<boolean> | boolean,
+  readyAtMs?: number,
 ): Promise<{ body: PartOutcome; confirm: PartOutcome; identityStable: boolean }> {
   const nextOf = (kind: DeliveryPartKind): number => nextAttemptOf(ops, ownerKey, kind)
   return ops.delivery.publishSummary({ ownerKey, sessionId }, body, confirmLine, scenes, {
@@ -3169,7 +3181,7 @@ function publishReviewSummary(
     confirm: () => nextOf('summary_confirm'),
     retry: () => nextOf('summary_confirm'),
     merged: () => nextOf('merged_summary'),
-  }, recheck)
+  }, recheck, readyAtMs)
 }
 
 /** 任务短标识的形态：`t` 加从 1 起的序号。 */
@@ -3506,11 +3518,11 @@ export async function runVideoReply<AgentType extends { readonly session: TurnEv
     // direct 固定回复只在独占批次发送：混批、丢证、其他调用或有正文时降级为
     // continue，内容经 note 交回模型回答，不发送、不收尾。独占时以动作分件发送，
     // 确认送达（含已有确证的去重命中）且裁决允许才结束回合，不谎报未发生的发送。
-    const sendDirect = async (actionSegment: string, text: string, sentKind: string): Promise<{ outcome: 'sent' | 'none' | 'degraded'; sent: string[] }> => {
+    const sendDirect = async (actionSegment: string, text: string, sentKind: string, readyAtMs?: number): Promise<{ outcome: 'sent' | 'none' | 'degraded'; sent: string[] }> => {
       if (reply !== 'direct') return { outcome: 'none', sent: [] }
       if (!exclusive) return { outcome: 'degraded', sent: [] }
       const draft = ops.drafts.of(sessionId)
-      const outcome = await publishActionText(ops, sessionId, draft.revision, draft.draftId, actionSegment, text, actionSegment, identity)
+      const outcome = await publishActionText(ops, sessionId, draft.revision, draft.draftId, actionSegment, text, actionSegment, identity, readyAtMs)
       const delivered = deliveredOf(outcome)
       await concludeAfterDelivered(exec, evidence, delivered)
       return { outcome: delivered ? 'sent' : 'none', sent: delivered ? [sentKind] : [] }
@@ -3548,6 +3560,9 @@ export async function runVideoReply<AgentType extends { readonly session: TurnEv
           ops.drafts.bump(sessionId)
           draft.specDigest = specFingerprintOf(workflow, config.generation)
         }
+        // 统一资格结论已得到：缺口与汇总两条的观测分段都从这里起算，其后的文案
+        // 投影、归属键构造与发送编排计入分段（验收单 §4.1）。
+        const readyAtMs = ops.delivery.observerNowMs()
         const text = currentTextOf(ops, sessionId, workflow, eligibility.ready, { pending: eligibility.pendingJudgement, unjudgedCount: eligibility.unjudgedCount }, eligibility.window)
         // 发送一律要求独占批次：混批、丢证或有正文时 direct 与 continue 都不发送，
         // 也不把任何正文交给模型拼发；等本轮处理完成后单独调用。
@@ -3566,7 +3581,7 @@ export async function runVideoReply<AgentType extends { readonly session: TurnEv
           if (reply !== 'direct') {
             return { ok: true, action, outcome: 'none', sent: [], note: text }
           }
-          const sent = await sendDirect('current', text, 'current')
+          const sent = await sendDirect('current', text, 'current', readyAtMs)
           return {
             ok: true,
             action,
@@ -3580,7 +3595,7 @@ export async function runVideoReply<AgentType extends { readonly session: TurnEv
         const revisionBefore = draft.revision
         const ownerKey = summaryOwnerKeyOf(sessionId, revisionBefore, draft.draftId)
         const recheck = summaryRecheckOf(host, config, ops, sessionId, workflow, revisionBefore, draft.draftId)
-        const outcome = await publishReviewSummary(ops, ownerKey, sessionId, text, SUMMARY_CONFIRM_LINE, { body: LatencyScenes.summaryBody, confirm: LatencyScenes.summaryConfirm }, recheck)
+        const outcome = await publishReviewSummary(ops, ownerKey, sessionId, text, SUMMARY_CONFIRM_LINE, { body: LatencyScenes.summaryBody, confirm: LatencyScenes.summaryConfirm }, recheck, readyAtMs)
         // 两件都确认送达（或已有确证）、收场身份未漂移，且末件回执后复核仍通过
         // （同草稿同版本、收图窗口已静、资格未变）才记展示资格；换绑或换代后的
         // 迟到回执不把旧结果当新身份的展示授权，也不结束回合。
@@ -3635,7 +3650,8 @@ export async function runVideoReply<AgentType extends { readonly session: TurnEv
             }
             return { ok: true, action, outcome: 'none', sent: [], note: text }
           }
-          const sent = await sendDirect('progress', text, 'progress')
+          // 可判定的在途进度已取得：进度分段的观测从这里起算，发送编排计入分段。
+          const sent = await sendDirect('progress', text, 'progress', ops.delivery.observerNowMs())
           return { ok: true, action, outcome: replyOutcomeOf(sent), ...fixedReply(sent, text) }
         }
         if (ref !== undefined) {
@@ -3833,11 +3849,11 @@ export async function runVideoGenerate<AgentType extends { readonly session: Tur
     const exclusive = exclusiveBatchOf(evidence, exec.callId === undefined ? undefined : String(exec.callId))
     // direct 说明文本以动作分件发送；只有独占批次才发送，只有确认送达（或已有
     // 确证）才结束回合，发送失败或回执不明时不谎报已通知。
-    const replyNotice = async (actionSegment: string, text: string, scene?: string): Promise<{ delivery: VideoGenerateSuccess['delivery']; sent: string[]; degraded: boolean }> => {
+    const replyNotice = async (actionSegment: string, text: string, scene?: string, readyAtMs?: number): Promise<{ delivery: VideoGenerateSuccess['delivery']; sent: string[]; degraded: boolean }> => {
       if (reply !== 'direct') return { delivery: 'not_sent', sent: [], degraded: false }
       if (!exclusive) return { delivery: 'not_sent', sent: [], degraded: true }
       const draft = ops.drafts.of(sessionId)
-      const outcome = await publishActionText(ops, sessionId, draft.revision, draft.draftId, actionSegment, text, scene, identity)
+      const outcome = await publishActionText(ops, sessionId, draft.revision, draft.draftId, actionSegment, text, scene, identity, readyAtMs)
       const delivered = deliveredOf(outcome)
       await concludeAfterDelivered(exec, evidence, delivered)
       return { delivery: delivered ? 'confirmed' : outcome.status === 'failed' ? 'failed' : 'uncertain', sent: delivered ? ['notice'] : [], degraded: false }
@@ -3968,7 +3984,11 @@ export async function runVideoGenerate<AgentType extends { readonly session: Tur
     const refusal = outcome.reason === 'rejected'
       ? 'rejected'
       : ['uncertain', 'idempotency', 'storage'].includes(outcome.reason) ? 'uncertain' : 'refused'
-    const notice = await replyNotice('confirm_reply', outcome.reply, outcome.reason === 'rejected' ? LatencyScenes.rejection : undefined)
+    // 可判定的拒绝或不明结果已返回：观测分段从创建编排结算起算，其后的说明
+    // 文案发送计入分段（验收单 §4.1 受理/拒绝口径）。明确拒绝用编排侧在
+    // rejected 写回之前锁定的读数，拒绝落盘等待计入分段；其余结果沿用本次
+    // 结算返回的读数。
+    const notice = await replyNotice('confirm_reply', outcome.reply, outcome.reason === 'rejected' ? LatencyScenes.rejection : undefined, outcome.readyAtMs ?? ops.delivery.observerNowMs())
     return { ok: true, action, outcome: refusal, delivery: notice.delivery, sent: notice.sent, ...noteOf(outcome.reply, notice.degraded) }
   } catch {
     return { ok: false, error: { code: 'workflow_invalid', message: messageOf('workflow_invalid') } }

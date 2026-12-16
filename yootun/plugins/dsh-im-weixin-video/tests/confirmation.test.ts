@@ -21,6 +21,17 @@ import { sendOperationIdOf, sessionOwnershipOf, type BeginOperationInput, type O
 import type { DeliveryHost } from '../src/delivery.ts'
 import { LatencyScenes, type LatencySample, type LatencySink } from '../src/timing.ts'
 import type { ToolsConfig } from '../src/config.ts'
+import { relayUserMessageIdOf, sessionIdentityOf } from '../src/intake.ts'
+import {
+  runVideoGenerate,
+  SessionAngleMaps,
+  SessionWorkflowSelections,
+  specFingerprintOf,
+  type MediaToolHost,
+  type TurnEventWindow,
+} from '../src/tools.ts'
+import { FsTargetKey, FsVersion } from '@deepseek-ai/dsh-fs'
+import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { validConfig } from './support/config.ts'
 
 const CONFIG: ToolsConfig = validConfig()
@@ -3478,6 +3489,325 @@ test('同键重放受理的分段同样锁定生成回执确认可用时刻', as
     assert.ok(sample !== undefined)
     assert.equal(sample.scene, LatencyScenes.generatingNotice)
     assert.ok(sample.readyAt <= pollBeganAt, `锁定时刻不晚于重放只读核对：${sample.readyAt.toFixed(2)} <= ${pollBeganAt.toFixed(2)}`)
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// 明确拒绝说明的分段计时走外层工具入口（`runVideoGenerate`）：拒绝说明由工具层的
+// 生产分支发出。验收单 §4.1 受理/拒绝口径：`ready` 锁定在收到可判定结果（创建回
+// 执）时，其后的拒绝写回落盘等待计入分段，不得移到起点之前；发送不早于落盘完成。
+
+/** 外层确认工具夹具：齐五角真实暂存、已展示已授权、内层创建脚本可注入。 */
+async function toolConfirmFixtureOf(options: {
+  latencySink?: LatencySink
+  persister?: OperationPersister
+  executorResult?: () => ToolExecutionResult | Promise<ToolExecutionResult>
+} = {}): Promise<{
+  ops: WeixinVideoOps
+  host: MediaToolHost
+  calls: { name: string; args: Record<string, unknown> }[]
+  texts: { content: unknown; options: unknown }[]
+  stagingDir: string
+  /** 登记带展示授权的确认到达并补全；返回 relay 消息 id 供本轮事件构造。 */
+  admitConfirmation(): string
+  cleanup(): Promise<void>
+}> {
+  const stagingDir = await mkdtemp(join(tmpdir(), 'video-confirm-tool-'))
+  const delivery = deliveryHostOf()
+  const calls: { name: string; args: Record<string, unknown> }[] = []
+  const restoreFetch = installFetchDouble()
+  const ops = new WeixinVideoOps(delivery, {
+    ...(options.persister === undefined ? {} : { persister: options.persister }),
+    ...(options.latencySink === undefined ? {} : { latencySink: options.latencySink }),
+    recordTtlMs: 3_600_000,
+    maxRecordsPerSession: 8,
+    wait: { minSeconds: 1, maxSeconds: 30, pollIntervalSeconds: 10, maxPolls: 36, continuationIntervalSeconds: 30, continuationMaxPolls: 6 },
+    generation: CONFIG.generation,
+  })
+  const index = new StagingIndex()
+  for (const [position, angle] of ANGLES.entries()) {
+    const staged = await stageMedia({ im: { media: { readFile: async (): Promise<ImMediaFileItem> => ({
+      ref: { message: brandString<ImMessageKey>(`m-${position}`), chat: CHAT, seq: position + 1, index: 1, kind: 'image', src: `https://media.test/${position}.png`, name: `${position}.png` },
+      mime: 'image/png',
+      bytes: 3,
+      data: new Uint8Array([1, 2, 3]),
+    }) } } }, CHAT, `${position + 1}.1`, new AbortController().signal, {
+      dir: stagingDir, maxBytes: 10485760, ttlMs: 7_200_000, sessionId: SESSION, index,
+    })
+    const filling = ops.drafts.of(SESSION)
+    filling.ordinals.set(`${position + 1}.1`, position + 1)
+    filling.slots.set(angle, { mediaId: `${position + 1}.1`, ordinal: position + 1, stagedId: staged.stagedId })
+  }
+  const draft = ops.drafts.of(SESSION)
+  draft.specDigest = specFingerprintOf(WORKFLOW, CONFIG.generation)
+  draft.shownRevision = draft.revision
+  const record = sessionRecordOf()
+  const identity = sessionIdentityOf(record)
+  if (identity.generation === undefined || identity.chat === undefined || identity.botId === undefined || identity.ownership === undefined) {
+    throw new Error('fixture session record lacks complete identity')
+  }
+  ops.arrivals.markDisplayed(SESSION, {
+    draftId: draft.draftId,
+    revision: draft.revision,
+    generation: identity.generation,
+    chat: identity.chat,
+    botId: identity.botId,
+    ownership: identity.ownership,
+  })
+  const executor: InnerExecutor = {
+    execute: async (_callId, toolName, args) => {
+      calls.push({ name: toolName, args })
+      const scripted = options.executorResult
+      if (scripted !== undefined) return scripted()
+      throw new Error(`unexpected inner call: ${toolName}`)
+    },
+  }
+  ops.attachExecutor(SESSION, executor)
+  // 合成主聊天键解析不出原用户段，认领发送者回落本轮触发消息；登记时保存它。
+  let triggerMessage: ImMessage | undefined
+  const host: MediaToolHost = {
+    ops,
+    im: {
+      send: delivery.im.send,
+      sessions: {
+        of: delivery.im.sessions.of,
+        get: delivery.im.sessions.get,
+        trigger: (id: SessionId) => (String(id) === SESSION ? triggerMessage : undefined),
+      },
+      media: { readFile: async (): Promise<ImMediaFileItem> => {
+        throw new Error('media reads are unused in tool confirm tests')
+      } },
+    },
+    workbench: { callTool: async () => ({
+      structuredContent: {
+        method: 'PUT',
+        url: tosUrl,
+        headers: { 'content-type': 'image/png' },
+        publicUrl,
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        maxBytes: 1024 * 1024,
+      },
+      content: [],
+    }) },
+    angles: new SessionAngleMaps(),
+    selections: new SessionWorkflowSelections(),
+    staging: { dir: stagingDir, maxBytes: 10485760, ttlMs: 7_200_000 },
+    fs: {
+      resolve: async (path, fsOptions) => ({ targetKey: FsTargetKey(path), displayPath: `${fsOptions?.cwd ?? ''}/${path}` }),
+      writeBytes: async (_target, data) => ({ operation: 'create', version: FsVersion(`v-${data.byteLength}`) }),
+      fileUrl: target => `file://${target.displayPath}`,
+    },
+    workspaceDirectory: async () => '/workspace',
+    wait: { minSeconds: 1, maxSeconds: 30 },
+    send: { maxBytes: 10_485_760, timeoutMs: 120_000 },
+  }
+  return {
+    ops,
+    host,
+    calls,
+    texts: delivery.texts,
+    stagingDir,
+    admitConfirmation: () => {
+      const current = ops.drafts.of(SESSION)
+      const messageKey = `user-confirm-${current.draftId}`
+      const message: ImMessage = {
+        key: brandString<ImMessageKey>(messageKey),
+        seq: 1,
+        chat: { key: CHAT, bot: 'bot-1', ref: { id: 'chat', type: 'direct' }, source: brandString<ImSourceId>('weixin') },
+        sender: { id: 'user', self: false },
+        content: h('message', h.text('确认')),
+        text: '确认',
+        mentions: { self: false, all: false, users: [] },
+        addressed: true,
+        time: 1,
+        via: 'platform',
+      }
+      ops.arrivals.register(SESSION, message, current.shownRevision, {
+        draftId: current.draftId,
+        generation: identity.generation,
+        homeChat: identity.chat,
+        botId: identity.botId,
+        ownership: identity.ownership,
+      }).complete()
+      triggerMessage = message
+      return relayUserMessageIdOf(SESSION, messageKey)
+    },
+    cleanup: async () => {
+      await ops.dispose()
+      restoreFetch()
+      await rm(stagingDir, { recursive: true, force: true })
+    },
+  }
+}
+
+/** 独占批次的本轮事件形状：本轮边界加唯一声明的工具调用与 relay 消费证据，无正文。 */
+function exclusiveConfirmEvents(relayId: string): readonly unknown[] {
+  return [
+    { type: 'turn/start', data: { turn: 1 }, seq: 1, surfaceOp: 'append' },
+    { type: 'user/message', data: { source: { kind: 'im', form: 'relay' }, id: relayId, role: 'user', content: [{ type: 'text', text: '确认' }] }, seq: 2, surfaceOp: 'append' },
+    { type: 'assistant/message', data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'tool-call', id: 'call-1', name: 'im_video_reply', arguments: '{}' }] }, stream: [] }, seq: 3, surfaceOp: 'append' },
+  ]
+}
+
+/** 外层确认的执行上下文；`readEvents` 返回带 relay 证据的独占批次事件。 */
+function confirmExecOf(
+  relayId: string,
+): {
+  agent: { session: { readonly id: string } & Partial<Pick<TurnEventWindow, 'seq' | 'readEvents'>> }
+  signal: AbortSignal
+  callId: ToolCallId
+  concludeTurn: () => void
+} {
+  const events = exclusiveConfirmEvents(relayId)
+  return {
+    agent: { session: { id: SESSION, seq: events.length, readEvents: async () => events } },
+    signal: new AbortController().signal,
+    callId: brandString<ToolCallId>('call-1'),
+    concludeTurn: () => {},
+  }
+}
+
+test('明确拒绝说明的分段覆盖拒绝落盘等待：ready 锁定在创建回执可判定时刻', async () => {
+  const samples: LatencySample[] = []
+  const entered = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<void>()
+  let rejectedPersistBeganAt = Number.NaN
+  let rejectedPersistEndedAt = Number.NaN
+  let delayed = false
+  const fixture = await toolConfirmFixtureOf({
+    latencySink: { record: sample => samples.push(sample) },
+    persister: {
+      loadAll: async () => [],
+      remove: async () => {},
+      put: async record => {
+        if (!delayed && record.phase === 'rejected') {
+          delayed = true
+          rejectedPersistBeganAt = performance.now()
+          entered.resolve()
+          await gate.promise
+          rejectedPersistEndedAt = performance.now()
+        }
+      },
+    },
+    executorResult: () => ({
+      isError: true,
+      error: { message: 'MEDIA_ROBOT_QUOTA_EXHAUSTED — robot quota exhausted', info: { name: 'mcp', code: 'MEDIA_ROBOT_QUOTA_EXHAUSTED' } },
+      content: [],
+    } as ToolExecutionResult),
+  })
+  try {
+    const relayId = fixture.admitConfirmation()
+    const pending = runVideoGenerate(fixture.host, CONFIG, { action: 'confirm', reply: 'direct' }, confirmExecOf(relayId))
+    await entered.promise
+    // 屏障挂起一段真实窗口：落盘等待有实质长度，时序证据不靠毫秒阈值判定。
+    await new Promise(resolve => setTimeout(resolve, 30))
+    assert.equal(fixture.texts.length, 0, '拒绝写回落盘未完成时不得先发说明')
+    gate.resolve()
+    const result = await pending
+    assert.ok(result.ok)
+    assert.equal(result.outcome, 'rejected', '明确拒绝按拒绝收场')
+    assert.equal(fixture.calls.length, 1, '拒绝不产生第二次内层调用')
+    assert.equal(fixture.texts.length, 1, '拒绝说明经工具层真实发出一条')
+    assert.match(JSON.stringify(fixture.texts[0]?.content), /生成次数已用完/)
+    assert.equal(fixture.ops.store.ofSession(SESSION).at(-1)?.phase, 'rejected')
+    assert.equal(samples.length, 1)
+    const sample = samples[0]
+    assert.ok(sample !== undefined)
+    assert.equal(sample.scene, LatencyScenes.rejection)
+    // 红测判定：ready 锁定不晚于拒绝写回落盘开始——持久化等待计入分段，不得移到起点之前。
+    assert.ok(sample.readyAt <= rejectedPersistBeganAt, `锁定时刻不晚于拒绝写回落盘开始：${sample.readyAt.toFixed(2)} <= ${rejectedPersistBeganAt.toFixed(2)}`)
+    // 发送不早于落盘完成：落盘未结束前不发说明。
+    assert.ok(sample.imSendAt !== undefined, '已确认发送的样本必须包含实际发送时点')
+    assert.ok(sample.imSendAt >= rejectedPersistEndedAt, `发送不早于落盘完成：${sample.imSendAt.toFixed(2)} >= ${rejectedPersistEndedAt.toFixed(2)}`)
+  } finally {
+    gate.resolve()
+    await fixture.cleanup()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// 文件收尾的分段计时走终态续跑交付（`#deliverTerminal`）：收尾 `ready` 锁定在文件
+// 回执取得时刻，其后文件确认事实的结算落盘等待计入收尾分段，不得移到起点之前；
+// 收尾实际发送必须在写入完成之后（验收单 §4.1 文件收尾口径）。
+
+test('文件收尾分段覆盖文件确认结算写入等待：ready 锁定在文件回执取得时刻', async () => {
+  const samples: LatencySample[] = []
+  let fileConfirmedBeganAt = Number.NaN
+  let fileConfirmedEndedAt = Number.NaN
+  let delayed = false
+  const rows = new Map<string, OperationRecord>()
+  const taskSucceeded: ToolExecutionResult = {
+    isError: false,
+    value: {
+      structuredContent: { id: 'task-1', kind: 'video', robotId: 'bot-1', status: 'succeeded', outputs: [{ type: 'video', url: 'https://media.example.test/film.mp4', expires_at: null }] },
+      content: [],
+    },
+    content: [],
+  }
+  const fixture = await fixtureOf({
+    latencySink: { record: sample => samples.push(sample) },
+    persister: {
+      loadAll: async () => [...rows.values()],
+      remove: async id => { rows.delete(id) },
+      put: async record => {
+        rows.set(record.operationId, structuredClone(record))
+        if (!delayed && record.parts.some(part => part.kind === 'video_file' && part.state === 'confirmed')) {
+          // 可控屏障挂在文件确认事实的结算写回上：挂起窗口由真实单调钟实测，
+          // 断言只用实测窗口，不依赖具体毫秒值。
+          delayed = true
+          fileConfirmedBeganAt = performance.now()
+          await new Promise(resolve => setTimeout(resolve, 30))
+          fileConfirmedEndedAt = performance.now()
+        }
+      },
+    },
+    taskGetResult: () => taskSucceeded,
+    sendVideoReceipt: { status: 'confirmed' },
+  })
+  try {
+    registerConfirmation(fixture, 1)
+    const outcome = await confirmOf(fixture, 1)
+    assert.ok(outcome.ok)
+    assert.equal(fixture.host.texts.length, 1, '受理通知已发一条')
+    const record = fixture.ops.store.ofSession(SESSION)[0]
+    assert.ok(record?.taskId === 'task-1')
+    const marked = await fixture.ops.store.mutate(record.operationId, ['accepted'], current => ({
+      ...current,
+      wait: { ...current.wait, status: 'terminal' as const, terminal: { status: 'succeeded' as const } },
+    }))
+    assert.ok(marked.ok)
+    // 重新登记执行面触发终态续跑交付：文件经真实发送链发出，回执确认结算后发收尾。
+    fixture.ops.attachExecutor(SESSION, {
+      execute: async (_callId, toolName) => {
+        if (toolName === INNER_GET_TOOL) return taskSucceeded
+        throw new Error('unexpected inner create in terminal delivery')
+      },
+    })
+    // 有界等待后台交付把文件确认结算与收尾分段跑完：等待真实异步完成，不靠
+    // 固定 sleep 对齐时序。
+    const deadline = performance.now() + 10_000
+    const settled = (): boolean =>
+      rows.get(record.operationId)?.parts.find(item => item.kind === 'video_receipt')?.state === 'confirmed'
+    while (!settled() && !samples.some(sample => sample.scene === LatencyScenes.fileReceipt) && performance.now() < deadline) {
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    const receiptSample = samples.find(sample => sample.scene === LatencyScenes.fileReceipt)
+    assert.ok(receiptSample !== undefined, '文件收尾分段样本已产生')
+    assert.equal(fixture.files.length, 1, '文件恰好发送一次，不重复')
+    assert.equal(fixture.host.texts.length, 2, '受理通知与收尾各一条，无重复文本')
+    assert.equal(rows.get(record.operationId)?.parts.find(item => item.kind === 'video_receipt')?.state, 'confirmed', '收尾分件结算落盘已确认')
+    // 红测判定（验收单 §4.1 文件收尾口径）：文件已确认的结算写入起点不早于收尾
+    // readyAt——收尾起点锁定在文件回执取得时，其后的确认落盘等待计入收尾分段，
+    // 不得移到起点之前；收尾实际发送必须在写入完成之后。
+    assert.ok(receiptSample.readyAt <= fileConfirmedBeganAt, `收尾起点不晚于文件确认结算写入开始：${receiptSample.readyAt.toFixed(2)} <= ${fileConfirmedBeganAt.toFixed(2)}`)
+    const receiptSendAt = receiptSample.imSendAt
+    assert.ok(receiptSendAt !== undefined, '已发送收尾的样本必须带实际发送时点')
+    assert.ok(receiptSendAt >= fileConfirmedEndedAt, `收尾发送不早于文件确认结算写入完成：${receiptSendAt.toFixed(2)} >= ${fileConfirmedEndedAt.toFixed(2)}`)
+    const covered = receiptSendAt - receiptSample.readyAt
+    const injected = fileConfirmedEndedAt - fileConfirmedBeganAt
+    assert.ok(covered >= injected, `注入的结算写入等待计入收尾分段：${covered.toFixed(2)} >= ${injected.toFixed(2)}`)
   } finally {
     await fixture.cleanup()
   }

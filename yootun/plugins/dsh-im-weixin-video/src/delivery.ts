@@ -200,6 +200,16 @@ export class DeliveryLedger {
   }
 
   /**
+   * 读取分段观测器的当前单调毫秒读数；业务分支在事实确定时刻预取它作为
+   * `publishTextPart` / `publishSummary` 的分段起点。观测面缺席时为 undefined，
+   * 调用方按缺省起点（分段入口）计时。
+   * @returns 单调毫秒读数；观测面缺席时为 undefined。
+   */
+  observerNowMs(): number | undefined {
+    return this.#observer?.now()
+  }
+
+  /**
    * 向会话可写主绑定发送一条纯文本固定回复；与既有底层发送策略、限频一致。
    * 直发不接受指定聊天：携带 `chat` 的调用按发送失败返回，不触碰平台；没有
    * 可写主绑定时同样按发送失败返回。在途发送登记进排空集合，卸载等待其收场；
@@ -253,9 +263,12 @@ export class DeliveryLedger {
    * @param readyAtMs - 调用方在业务事实确定时刻预取的单调毫秒读数（观测器的
    *   `now`）；传入时分段以它为起点，其前的业务落盘等待计入分段。缺省以分段
    *   入口为起点。
+   * @param onConfirmedReceipt - 本件平台确认回执取得时刻（结算落盘之前）的一次
+   *   回调；携带观测器当前读数，观测面缺席为 undefined。调用方用它锁定下一件
+   *   的分段起点，不改变本件的发送与结算。
    * @returns 分件结算。
    */
-  publishTextPart(owner: PartOwner, kind: DeliveryPartKind, text: string, attempt = 1, scene?: string, preSendRecheck?: () => Promise<boolean> | boolean, readyAtMs?: number): Promise<PartOutcome> {
+  publishTextPart(owner: PartOwner, kind: DeliveryPartKind, text: string, attempt = 1, scene?: string, preSendRecheck?: () => Promise<boolean> | boolean, readyAtMs?: number, onConfirmedReceipt?: (readyAtMs: number | undefined) => void): Promise<PartOutcome> {
     // 调用方在业务事实确定后立即进入本函数：分段起点为调用方锁定的就绪时刻
     // （`readyAtMs`），缺省即本调用入口；发送前的落盘、排队与发送都计入分段
     // （实施单 §3.11）；去重命中不结算分段，不产生样本。
@@ -277,7 +290,7 @@ export class DeliveryLedger {
           throw error
         },
       )
-    }, preSendRecheck)
+    }, preSendRecheck, onConfirmedReceipt)
   }
 
   /**
@@ -304,6 +317,8 @@ export class DeliveryLedger {
    * @param attempts - 尝试号计划；缺省为判图汇总的固定计划。
    * @param recheck - 件间与每件发送前的中途复核；返回 false 时不派发后续件、
    *   不补发、不发合并版，已预占分件停在 `sending` 待核对。
+   * @param readyAtMs - 调用方在 `ReviewSpec` 确定时刻预取的单调毫秒读数；正文
+   *   首件的分段以它为起点，其后的渲染外计与编排等待计入分段。补发不沿用。
    * @returns 正文与确认行的最终状态与收场身份复核结论。
    */
   async publishSummary(
@@ -313,13 +328,14 @@ export class DeliveryLedger {
     scenes?: { body?: string; confirm?: string },
     attempts: SummaryAttemptPlan = FIXED_SUMMARY_ATTEMPTS,
     recheck?: () => Promise<boolean> | boolean,
+    readyAtMs?: number,
   ): Promise<{ body: PartOutcome; confirm: PartOutcome; identityStable: boolean }> {
     const sessionId = String(owner.sessionId)
     const locked = owner.identity ?? this.#identityOf(sessionId)
     const ownerLocked: PartOwner = { ...owner, identity: locked }
     const drift = this.#entryDriftOf(owner.ownerKey, sessionId, locked)
     const parts = drift === undefined
-      ? await this.#publishSummaryParts(ownerLocked, body, confirmLine, scenes, attempts, recheck)
+      ? await this.#publishSummaryParts(ownerLocked, body, confirmLine, scenes, attempts, recheck, readyAtMs)
       : { body: { status: 'failed' as const, reason: drift }, confirm: { status: 'failed' as const, reason: drift } }
     // 收场复核:入口身份与当前一致且没有归属身份冲突,本次编排才可授展示。
     return { ...parts, identityStable: drift === undefined && sameIdentityOf(locked, this.#identityOf(sessionId)) }
@@ -333,15 +349,21 @@ export class DeliveryLedger {
     scenes: { body?: string; confirm?: string } | undefined,
     attempts: SummaryAttemptPlan,
     recheck: (() => Promise<boolean> | boolean) | undefined,
+    readyAtMs?: number,
   ): Promise<{ body: PartOutcome; confirm: PartOutcome }> {
-    const bodyOutcome = await this.publishTextPart(owner, 'summary_body', body, attempts.body(), scenes?.body, recheck)
+    // 确认行的业务就绪锁定在上一正文确认回执取得时（结算落盘之前）：正文确认
+    // 的结算落盘等待由此计入确认行分段（验收单 §4.1）。正文未按确认回执收场
+    // （去重已发、明确未发走合并版）时保持回执返回后的首次读数。
+    let confirmedReceiptReadyAtMs: number | undefined
+    const bodyOutcome = await this.publishTextPart(owner, 'summary_body', body, attempts.body(), scenes?.body, recheck, readyAtMs, readyAtMsOf => { confirmedReceiptReadyAtMs = readyAtMsOf })
     if (bodyOutcome.status === 'confirmed' || bodyOutcome.status === 'already_sent') {
+      const confirmReadyAtMs = confirmedReceiptReadyAtMs ?? this.#observer?.now()
       // 正文回执与确认行之间草稿或收图窗口可能已变化：复核不通过时确认行不再
       // 继续，半份汇总不得冒充完整核对单，也不构成展示授权。
       if (await recheck?.() === false) {
         return { body: bodyOutcome, confirm: { status: 'failed', reason: SUMMARY_RECHECK_REASON } }
       }
-      const confirm = await this.publishTextPart(owner, 'summary_confirm', confirmLine, attempts.confirm(), scenes?.confirm, recheck)
+      const confirm = await this.publishTextPart(owner, 'summary_confirm', confirmLine, attempts.confirm(), scenes?.confirm, recheck, confirmReadyAtMs)
       if (confirm.status === 'failed' && confirm.reason !== PAYLOAD_CONFLICT_REASON) {
         // 只补发一次确认行；载荷冲突不改号再发，正文保持已发布事实，不再重发正文。
         // 补发前再复核一次：初发确认行回执期间窗口或草稿可能已变化，漂移后不补发。
@@ -455,7 +477,7 @@ export class DeliveryLedger {
   }
 
   /** 分件发送的公共路径：身份复核 → 同步预占 → 去重与在途合并 → 发送前落盘 → 窗口复核 → 复核目标与卸载状态 → 发送 → 结算落盘。 */
-  async #dispatchPart(owner: PartOwner, kind: DeliveryPartKind, attempt: number, digest: string, locked: DeliveryIdentity, send: (sendOperationId: string) => Promise<ImSendResult>, preSendRecheck?: () => Promise<boolean> | boolean): Promise<PartOutcome> {
+  async #dispatchPart(owner: PartOwner, kind: DeliveryPartKind, attempt: number, digest: string, locked: DeliveryIdentity, send: (sendOperationId: string) => Promise<ImSendResult>, preSendRecheck?: () => Promise<boolean> | boolean, onConfirmedReceipt?: (readyAtMs: number | undefined) => void): Promise<PartOutcome> {
     const sendOperationId = sendOperationIdOf(owner.ownerKey, kind, attempt)
     if (this.#disposed) return { status: 'failed', reason: 'ledger_disposed' }
     // 编排入口锁定的身份已漂移：不再投递任何目标，也不把旧结果给新身份；
@@ -484,7 +506,7 @@ export class DeliveryLedger {
     this.#noteAttempt(owner.ownerKey, kind, attempt)
     const merged = Promise.withResolvers<PartOutcome>()
     this.#inflight.set(sendOperationId, merged.promise)
-    const execution = this.#runPart(owner, planned, locked, send, preSendRecheck)
+    const execution = this.#runPart(owner, planned, locked, send, preSendRecheck, onConfirmedReceipt)
     this.#pending.add(execution)
     // 在途编排按「全量收场为不明」实现，不会拒绝；拒绝分支仅在收场保证被破坏
     // 时把合并调用者也收场为不明，避免悬挂。
@@ -508,8 +530,8 @@ export class DeliveryLedger {
     if (this.#inflight.get(sendOperationId) === merged) this.#inflight.delete(sendOperationId)
   }
 
-  /** 一次分件的完整编排：发送前落盘 → 窗口复核 → 复核锁定身份与卸载状态 → 未被拦截才发送 → 回执结算；窗口复核是发送前最后一个 await，身份与卸载状态在其后同步复核，不因彼此的 await 漂移。 */
-  async #runPart(owner: PartOwner, planned: DeliveryPart, locked: DeliveryIdentity, send: (sendOperationId: string) => Promise<ImSendResult>, preSendRecheck?: () => Promise<boolean> | boolean): Promise<PartOutcome> {
+  /** 一次分件的完整编排：发送前落盘 → 窗口复核 → 复核锁定身份与卸载状态 → 未被拦截才发送 → 回执取得（先于结算落盘通知调用方）→ 回执结算；窗口复核是发送前最后一个 await，身份与卸载状态在其后同步复核，不因彼此的 await 漂移。 */
+  async #runPart(owner: PartOwner, planned: DeliveryPart, locked: DeliveryIdentity, send: (sendOperationId: string) => Promise<ImSendResult>, preSendRecheck?: () => Promise<boolean> | boolean, onConfirmedReceipt?: (readyAtMs: number | undefined) => void): Promise<PartOutcome> {
     try {
       if (!await this.#persist(owner.ownerKey, planned)) {
         // 发送前落盘失败：回滚预占并阻止发送，宁可待核对不可中断后重复投递。
@@ -536,6 +558,9 @@ export class DeliveryLedger {
         return { status: 'uncertain', reason: 'ledger_disposed' }
       }
       const receipt = await send(planned.sendOperationId)
+      // 确认回执已取得：先于结算落盘把观测器读数交给调用方，结算落盘等待由此
+      // 计入接收端的下一段分段起点（验收单 §4.1）；去重与在途合并不经过这里。
+      if (receipt.status === 'confirmed') onConfirmedReceipt?.(this.#observer?.now())
       return await this.#settle(owner, planned, receipt)
     } catch {
       // 无回执或结算中断：结果未知，按待核对收场；不把异常当发送失败上抛，原文不进结果。

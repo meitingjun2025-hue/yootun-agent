@@ -180,6 +180,17 @@ export interface VideoSendContext {
   canSend(): boolean
 }
 
+/** 一次文件发送的内部结算：分件结算与收尾分段的锁定起点读数。 */
+interface VideoFileSendResult {
+  /** 文件分件结算。 */
+  readonly outcome: PartOutcome
+  /**
+   * 确认回执取得时刻（确认事实结算落盘之前）锁定的收尾分段起点单调毫秒读数；
+   * 观测面缺席或回执非确认时为 undefined，调用方按缺省起点计时。
+   */
+  readonly confirmedReceiptReadyAtMs: number | undefined
+}
+
 /** 会话的内部执行面：由工具宿主在执行期登记，持有 preset scope 的批量执行面。 */
 export interface InnerExecutor {
   /**
@@ -388,7 +399,10 @@ export class WeixinVideoOps {
       // 发读请求，也不消耗预算。
       query: async (taskId, signal, record) => this.#queryTask(taskId, signal, record),
       verifyRead: record => this.#sessionIdentityOf(record),
-      onTerminal: async (record, terminal, videoUrl) => { await this.#deliverTerminal(record, terminal, videoUrl) },
+      // 可判定终态时刻的单调读数：轮询器在终态落盘前取值并随回调传入，终态文
+      // 字与文件收尾的分段由此覆盖终态落盘等待（验收单 §4.1）。
+      observerNowMs: () => this.#observer?.now(),
+      onTerminal: async (record, terminal, videoUrl, readyAtMs) => { await this.#deliverTerminal(record, terminal, videoUrl, readyAtMs) },
       onAttention: async (record, kind) => { await this.#notifyAttention(record, kind) },
       ...(options.pollClock === undefined ? {} : { clock: options.pollClock }),
       ...(options.now === undefined ? {} : { now: options.now }),
@@ -771,7 +785,7 @@ export class WeixinVideoOps {
     if (url === undefined) return { sent: false, reply: VIDEO_UNAVAILABLE_TEXT }
     const attempt = this.delivery.lastAttemptOf(record.operationId, 'video_file') + 1
     const sent = await this.#sendVideoFile(record, url, attempt)
-    return sent.status === 'confirmed'
+    return sent.outcome.status === 'confirmed'
       ? { sent: true, reply: videoReceiptText(undefined) }
       : { sent: false, reply: '视频没有发送成功；请稍后再要求补发。' }
   }
@@ -1273,9 +1287,13 @@ export class WeixinVideoOps {
       }
       if (isZeroSideEffectRejection(code)) {
         // 明确零副作用拒绝（仅 T 受理事务前拒绝九码）：不轮询、不发送生成中通知；
-        // 受理资格随重放载荷一起释放。
+        // 受理资格随重放载荷一起释放。拒绝说明的分段起点锁定在拿到可判定结果、
+        // rejected 写回之前的时刻：其后的拒绝落盘等待计入分段（验收单 §4.1 受
+        // 理/拒绝口径）。读数经内部 ConfirmOutcome 透传给工具层，不进模型可见
+        // 结果。
+        const readyAtMs = this.#observer?.now()
         await this.store.mutate(operation.operationId, ['dispatching'], current => ({ ...current, phase: 'rejected', replay: undefined }))
-        return { ok: false, reason: 'rejected', reply: createFailureReply(code) }
+        return { ok: false, reason: 'rejected', ...(readyAtMs === undefined ? {} : { readyAtMs }), reply: createFailureReply(code) }
       }
       // 限流与载荷缺席也会出现在受理后的执行结果，加上包装码、超时与未知错误，
       // 都不能证明零副作用：按结果不明收场，停止自动写入；原请求载荷保留供具备
@@ -1437,26 +1455,37 @@ export class WeixinVideoOps {
    * 链接确认只记链接交付。每个会等待的动作（产物查询、文件发送）返回后都紧贴
    * 复核资格：下载、查询或发送期间换代、停止或失去原主时，不再补寄任何收尾、
    * 链接或说明，记录保留供人工核对。
+   * @param record - 终态落盘成功后的记录快照。
+   * @param terminal - 已落盘的终态。
+   * @param videoUrl - succeeded 时的有效视频产物地址；其余终态为 undefined。
+   * @param readyAtMs - 轮询器在取得可判定终态、终态落盘前锁定的单调毫秒读数；
+   *   重开续跑没有读数时缺席，按入口时刻起算。
    */
   async #deliverTerminal(
     record: OperationRecord,
     terminal: NonNullable<OperationRecord['wait']['terminal']>,
     videoUrl: string | undefined,
+    readyAtMs?: number,
   ): Promise<void> {
+    // 可判定的任务终态已取得：终态文字与文件收尾的观测都从这里起算，其后的
+    // 资格复核、产物核对与发送编排计入分段（验收单 §4.1）。后台轮询传入终态
+    // 落盘前锁定的读数，终态写回落盘等待计入分段；重开续跑没有读数时按入口
+    // 时刻起算。
+    const terminalReadyAtMs = readyAtMs ?? this.#observer?.now()
     if (!this.#sessionIdentityOf(record)) {
       this.#options.logger?.warn(`yootun-im-weixin-video: terminal delivery for ${record.operationId} stopped; session identity changed`)
       return
     }
     const owner = { ownerKey: record.operationId, sessionId: record.sessionId }
     if (terminal.status !== 'succeeded') {
-      await this.delivery.publishTextPart(owner, 'video_receipt', taskTerminalText(terminal.status, terminal.reason), 1, LatencyScenes.terminalText)
+      await this.delivery.publishTextPart(owner, 'video_receipt', taskTerminalText(terminal.status, terminal.reason), 1, LatencyScenes.terminalText, undefined, terminalReadyAtMs)
       return
     }
     const filePart = this.delivery.partOf(record.operationId, 'video_file', 1)
     if (filePart?.state === 'confirmed') {
       // 文件已交付：只补未发起的收尾；重复终态不再重发。
       const elapsedMinutes = Math.floor((this.#now() - record.wait.acceptedAt) / 60_000)
-      await this.delivery.publishTextPart(owner, 'video_receipt', videoReceiptText(elapsedMinutes > 0 ? elapsedMinutes : undefined), 1, LatencyScenes.fileReceipt)
+      await this.delivery.publishTextPart(owner, 'video_receipt', videoReceiptText(elapsedMinutes > 0 ? elapsedMinutes : undefined), 1, LatencyScenes.fileReceipt, undefined, terminalReadyAtMs)
       return
     }
     if (filePart !== undefined && (filePart.state === 'sending' || filePart.state === 'uncertain' || filePart.state === 'partial' || filePart.state === 'failed')) {
@@ -1467,44 +1496,47 @@ export class WeixinVideoOps {
         const url = await this.#verifiedVideoUrl(record)
         if (!this.#sessionIdentityOf(record)) return
         if (url === undefined) {
-          await this.delivery.publishTextPart(owner, 'video_receipt', VIDEO_UNAVAILABLE_TEXT, 1, LatencyScenes.terminalText)
+          await this.delivery.publishTextPart(owner, 'video_receipt', VIDEO_UNAVAILABLE_TEXT, 1, LatencyScenes.terminalText, undefined, terminalReadyAtMs)
           return
         }
         await this.delivery.publishTextPart(owner, 'video_link', videoLinkFallbackText(linkCauseOf(filePart.reason), url))
         return
       }
-      await this.delivery.publishTextPart(owner, 'video_receipt', DELIVERY_UNCERTAIN_TEXT, 1, LatencyScenes.terminalText)
+      await this.delivery.publishTextPart(owner, 'video_receipt', DELIVERY_UNCERTAIN_TEXT, 1, LatencyScenes.terminalText, undefined, terminalReadyAtMs)
       return
     }
     const url = videoUrl ?? await this.#verifiedVideoUrl(record)
     if (!this.#sessionIdentityOf(record)) return
     if (url === undefined) {
-      await this.delivery.publishTextPart(owner, 'video_receipt', VIDEO_UNAVAILABLE_TEXT, 1, LatencyScenes.terminalText)
+      await this.delivery.publishTextPart(owner, 'video_receipt', VIDEO_UNAVAILABLE_TEXT, 1, LatencyScenes.terminalText, undefined, terminalReadyAtMs)
       return
     }
     const sent = await this.#sendVideoFile(record, url, 1)
     // 文件发送期间资格可能已失效：不再补寄收尾、链接或待核对说明。
     if (!this.#sessionIdentityOf(record)) return
-    if (sent.status === 'confirmed') {
+    if (sent.outcome.status === 'confirmed') {
+      // 文件回执确认落地：收尾分段的观测锁定在回执取得时刻（发送路径在确认事
+      // 实结算落盘前取值），其后的确认落盘等待、时长换算与发送编排计入分段
+      // （验收单 §4.1 文件收尾口径）。
       const elapsedMinutes = Math.floor((this.#now() - record.wait.acceptedAt) / 60_000)
-      await this.delivery.publishTextPart(owner, 'video_receipt', videoReceiptText(elapsedMinutes > 0 ? elapsedMinutes : undefined), 1, LatencyScenes.fileReceipt)
+      await this.delivery.publishTextPart(owner, 'video_receipt', videoReceiptText(elapsedMinutes > 0 ? elapsedMinutes : undefined), 1, LatencyScenes.fileReceipt, undefined, sent.confirmedReceiptReadyAtMs)
       return
     }
-    if (sent.status === 'failed') {
+    if (sent.outcome.status === 'failed') {
       // 发送明确失败需给链接前重新核对原任务：下载或发布期间地址可能已到期，
       // 或原任务已更新地址。按当前时刻重选产物，仍有效才给链接，过期不发失效
       // 地址，决不沿用发送时的旧地址。
       const fresh = await this.#verifiedVideoUrl(record)
       if (!this.#sessionIdentityOf(record)) return
       if (fresh === undefined) {
-        await this.delivery.publishTextPart(owner, 'video_receipt', VIDEO_UNAVAILABLE_TEXT, 1, LatencyScenes.terminalText)
+        await this.delivery.publishTextPart(owner, 'video_receipt', VIDEO_UNAVAILABLE_TEXT, 1, LatencyScenes.terminalText, undefined, terminalReadyAtMs)
         return
       }
-      await this.delivery.publishTextPart(owner, 'video_link', videoLinkFallbackText(linkCauseOf(sent.reason), fresh))
+      await this.delivery.publishTextPart(owner, 'video_link', videoLinkFallbackText(linkCauseOf(sent.outcome.reason), fresh))
       return
     }
     // partial / uncertain：记待核对，不自动再发文件或链接。
-    await this.delivery.publishTextPart(owner, 'video_receipt', DELIVERY_UNCERTAIN_TEXT, 1, LatencyScenes.terminalText)
+    await this.delivery.publishTextPart(owner, 'video_receipt', DELIVERY_UNCERTAIN_TEXT, 1, LatencyScenes.terminalText, undefined, terminalReadyAtMs)
   }
 
   /**
@@ -1537,32 +1569,37 @@ export class WeixinVideoOps {
    * 会话身份与可写主聊天、登记 `sending` 分件并落盘，落盘失败不发送；落盘与
    * 实际发送之间复核最新归属——换绑、换代、换所有者或工作区后不再发起，已
    * 落盘的发送按明确未发结算。发布端抛错按结果不明结算，不悬空拒绝。回执交
-   * 分件账本结算。发送分段计入观测。
+   * 分件账本结算。发送分段计入观测；确认回执取得时刻（结算落盘之前）锁定收
+   * 尾分段起点，随返回值透传给终态交付。
+   * @param record - 目标操作记录。
+   * @param url - 已核对有效的视频产物地址。
+   * @param attempt - 文件分件尝试号。
+   * @returns 文件分件结算与确认回执时刻锁定的收尾分段起点。
    */
-  async #sendVideoFile(record: OperationRecord, url: string, attempt: number): Promise<PartOutcome> {
+  async #sendVideoFile(record: OperationRecord, url: string, attempt: number): Promise<VideoFileSendResult> {
     const owner = { ownerKey: record.operationId, sessionId: record.sessionId }
     const sendVideo = this.#sendVideoOf(record.sessionId)
     if (sendVideo === undefined || !this.#ready) {
-      return { status: 'failed', reason: 'video_send_unavailable' }
+      return { outcome: { status: 'failed', reason: 'video_send_unavailable' }, confirmedReceiptReadyAtMs: undefined }
     }
     const session = this.#sessionRecordLookup?.(record.sessionId)
     const home = session === undefined ? undefined : soleHomeBindingOf(session)
     if (home === undefined || home.chat !== record.homeChat) {
-      return { status: 'failed', reason: 'no_writable_home' }
+      return { outcome: { status: 'failed', reason: 'no_writable_home' }, confirmedReceiptReadyAtMs: undefined }
     }
     const name = `video-${record.operationId.slice(0, 8)}.mp4`
     const sendOperationId = sendOperationIdOf(record.operationId, 'video_file', attempt)
     const begun = await this.delivery.beginPart(owner, 'video_file', attempt, payloadDigestOf(`${url}|${name}`))
     if (!begun.ok) {
-      if (begun.reason === 'already_sent') return { status: 'already_sent' }
+      if (begun.reason === 'already_sent') return { outcome: { status: 'already_sent' }, confirmedReceiptReadyAtMs: undefined }
       // 分件未落盘不发送：宁可待核对，不可中断后重复投递。
-      return { status: 'uncertain', reason: `delivery_not_recorded:${begun.reason}` }
+      return { outcome: { status: 'uncertain', reason: `delivery_not_recorded:${begun.reason}` }, confirmedReceiptReadyAtMs: undefined }
     }
     // `sending` 已落盘、尚未发起发送：再核对一次最新归属，任何变化都不得投递。
     const sessionNow = this.#sessionRecordLookup?.(record.sessionId)
     if (sessionNow === undefined || !this.#sessionIdentityOf(record)) {
       await this.delivery.settlePart(owner, 'video_file', attempt, { status: 'failed', error: 'session_identity_changed' })
-      return { status: 'failed', reason: 'session_identity_changed' }
+      return { outcome: { status: 'failed', reason: 'session_identity_changed' }, confirmedReceiptReadyAtMs: undefined }
     }
     const segment = this.#observer?.begin(sendOperationId, 'video_file')
     segment?.markSend()
@@ -1576,10 +1613,13 @@ export class WeixinVideoOps {
     } catch {
       // 发布端抛错：请求可能已到平台，结果不明；按待核对结算，不悬空、不改发。
       segment?.settleReceipt('uncertain')
-      return this.delivery.settlePart(owner, 'video_file', attempt, { status: 'uncertain', error: 'send_interrupted' })
+      return { outcome: await this.delivery.settlePart(owner, 'video_file', attempt, { status: 'uncertain', error: 'send_interrupted' }), confirmedReceiptReadyAtMs: undefined }
     }
     segment?.settleReceipt(receipt.status)
-    return this.delivery.settlePart(owner, 'video_file', attempt, receipt)
+    // 文件回执取得时刻锁定收尾分段起点（确认事实结算落盘之前）：其后的结算
+    // 落盘等待计入收尾分段，不移到起点之后（验收单 §4.1 文件收尾口径）。
+    const confirmedReceiptReadyAtMs = receipt.status === 'confirmed' ? this.#observer?.now() : undefined
+    return { outcome: await this.delivery.settlePart(owner, 'video_file', attempt, receipt), confirmedReceiptReadyAtMs }
   }
 
   /** 后台事件通知：仍在生成、到限暂停与查询异常各自独立去重；身份变化后不再投递。 */
@@ -1776,7 +1816,17 @@ export class WeixinVideoOps {
 /** 一次确认的稳定结果。 */
 export type ConfirmOutcome =
   | { readonly ok: true; readonly reused: boolean; readonly record: OperationRecord; readonly reply: string }
-  | { readonly ok: false; readonly reason: 'no_authority' | 'identity' | 'stale' | 'not_shown' | 'draft_incomplete' | 'storage' | 'upload' | 'cancelled' | 'rejected' | 'uncertain' | 'idempotency' | 'staged_invalid'; readonly reply: string }
+  | {
+    readonly ok: false
+    readonly reason: 'no_authority' | 'identity' | 'stale' | 'not_shown' | 'draft_incomplete' | 'storage' | 'upload' | 'cancelled' | 'rejected' | 'uncertain' | 'idempotency' | 'staged_invalid'
+    /**
+     * 明确拒绝时在拿到可判定结果、rejected 写回之前锁定的分段起点单调毫秒读数；
+     * 工具层用它让拒绝说明的分段覆盖拒绝落盘等待（验收单 §4.1）。内部观测值，
+     * 不进模型可见结果；缺席时调用方按结算返回时刻起算。
+     */
+    readonly readyAtMs?: number
+    readonly reply: string
+  }
 
 /** 原键原参补交的稳定结果；资格不成立或再次不明时都不自动重写。 */
 export type RetryOriginalOutcome =

@@ -17,7 +17,9 @@ import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ImChatKey, ImMediaFileItem, ImMessage, ImMessageKey, ImSendResult, ImSessionRecord, ImSourceId } from '@deepseek-ai/dsh-im'
 import { INNER_GET_TOOL, WeixinVideoOps } from '../src/generation.ts'
 import { relayUserMessageIdOf, sessionIdentityOf } from '../src/intake.ts'
-import { sessionOwnershipOf } from '../src/operation-store.ts'
+import { sessionOwnershipOf, type OperationPersister } from '../src/operation-store.ts'
+import type { PollClock } from '../src/polling.ts'
+import { LatencyScenes, type LatencySample, type LatencySink } from '../src/timing.ts'
 import { resolveWorkflow } from '../src/workflow.ts'
 import {
   runMediaReset,
@@ -90,7 +92,14 @@ interface Fixture {
   dispose(): Promise<void>
 }
 
-async function fixture(): Promise<Fixture> {
+async function fixture(options: {
+  /** 可注入的时延观测汇聚面；验证发送分段计时的场景提供。 */
+  latencySink?: LatencySink
+  /** 可注入的内存持久化面；需要核对操作记录落盘时序的场景提供。 */
+  persister?: OperationPersister
+  /** 可注入的轮询假时钟；验证后台轮询推进的场景提供，账本时刻随之对齐。 */
+  pollClock?: PollClock & { readonly now: () => number }
+} = {}): Promise<Fixture> {
   const calls: string[] = []
   const sentTexts: string[] = []
   const records = new Map<string, ImSessionRecord>()
@@ -117,8 +126,11 @@ async function fixture(): Promise<Fixture> {
     recordTtlMs: 10_000,
     maxRecordsPerSession: 16,
     agentPreset: 'yootun-weixin-video',
-    now: () => clock,
+    ...(options.pollClock === undefined ? { now: () => clock } : { now: options.pollClock.now }),
     wait: { minSeconds: 1, maxSeconds: 30, pollIntervalSeconds: 10, maxPolls: 36, continuationIntervalSeconds: 30, continuationMaxPolls: 6 },
+    ...(options.persister === undefined ? {} : { persister: options.persister }),
+    ...(options.pollClock === undefined ? {} : { pollClock: options.pollClock }),
+    ...(options.latencySink === undefined ? {} : { latencySink: options.latencySink }),
   })
   await ops.load()
   ops.provideFaces({
@@ -1511,6 +1523,109 @@ test('progress 在 continue 模式下保留补答，不结束回合', async () =
     assert.equal(f.calls.includes('conclude'), false, 'continue 模式不收束本轮')
     assert.ok(result.note !== undefined && result.note !== '', 'continue 把终态事实交回模型补答')
   } finally {
+    await f.dispose()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// 终态失败说明的分段计时走真实后台轮询：挂载恢复排程自动查询，查询返回可判定
+// 失败终态后先写回账本落盘，再由终态交付管线发出终态文字。验收单 §4.1 终态口径：
+// `ready` 锁定在已取得可判定任务结果时，其后的终态写回落盘等待计入分段，不得移
+// 到起点之前；发送不早于落盘完成。
+
+/** 可手动推进的轮询假时钟；tick 把注入时刻推进到到期回调的延迟处。 */
+class ManualPollClock implements PollClock {
+  readonly pending = new Map<unknown, { at: number; callback: () => void }>()
+  #seq = 0
+  #nowMs = 1_700_000_000_000
+
+  /** 注入轮询器的当前时刻；仅随 tick 前进，不随真实时间流动。 */
+  readonly now = (): number => this.#nowMs
+
+  setTimer(callback: () => void, ms: number): unknown {
+    const handle = ++this.#seq
+    this.pending.set(handle, { at: Math.max(0, ms), callback })
+    return handle
+  }
+
+  clearTimer(handle: unknown): void {
+    this.pending.delete(handle)
+  }
+
+  /** 触发一个到期回调，并把注入时刻推进相应的延迟；到点判断由此才能成立。 */
+  tick(): boolean {
+    const first = [...this.pending.entries()].at(0)
+    if (first === undefined) return false
+    this.pending.delete(first[0])
+    this.#nowMs += first[1].at
+    first[1].callback()
+    return true
+  }
+}
+
+/** 排空等待一次真实发送落地；步数上限防挂起。 */
+async function waitForSendOf(f: Fixture): Promise<void> {
+  for (let round = 0; round < 500 && f.calls.filter(call => call === 'send').length === 0; round += 1) {
+    await new Promise(resolve => setImmediate(resolve))
+  }
+}
+
+test('终态失败说明的分段覆盖终态落盘等待：ready 锁定在轮询可判定终态时刻', async () => {
+  const samples: LatencySample[] = []
+  const entered = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<void>()
+  let terminalPersistBeganAt = Number.NaN
+  let terminalPersistEndedAt = Number.NaN
+  let delayed = false
+  const clock = new ManualPollClock()
+  const f = await fixture({
+    pollClock: clock,
+    latencySink: { record: sample => samples.push(sample) },
+    persister: {
+      loadAll: async () => [],
+      remove: async () => {},
+      put: async record => {
+        if (!delayed && record.wait.terminal?.status === 'failed') {
+          delayed = true
+          terminalPersistBeganAt = performance.now()
+          entered.resolve()
+          await gate.promise
+          terminalPersistEndedAt = performance.now()
+        }
+      },
+    },
+  })
+  try {
+    await seedTask(f, 'task-1')
+    // 挂载即恢复观察（生产 attachExecutor 同一路径）：按受理快照续排后台首查。
+    f.ops.attachExecutor('session-1', {
+      execute: async (_callId, toolName) => {
+        if (toolName !== INNER_GET_TOOL) throw new Error('unexpected inner call')
+        return { isError: false, value: { structuredContent: { id: 'task-1', kind: 'video', robotId: 'bot-1', status: 'failed', error: { code: 'MEDIA_TASK_CANCELLED' } }, content: [] }, content: [] }
+      },
+    })
+    assert.equal(clock.tick(), true, '挂载恢复已排首查计时器')
+    await entered.promise
+    // 屏障挂起一段真实窗口：落盘等待有实质长度，时序证据不靠毫秒阈值判定。
+    await new Promise(resolve => setTimeout(resolve, 30))
+    assert.equal(f.calls.filter(call => call === 'send').length, 0, '终态写回落盘未完成时不得先发说明')
+    gate.resolve()
+    await waitForSendOf(f)
+    assert.equal(f.calls.filter(call => call === 'send').length, 1, '终态说明由后台终态交付真实发出一条')
+    assert.ok((f.sentTexts.at(-1) ?? '').includes('视频生成失败'), '终态说明携带真实失败原因')
+    assert.equal(f.ops.store.ofSession('session-1').at(-1)?.wait.terminal?.status, 'failed')
+    assert.equal(samples.length, 1)
+    const sample = samples[0]
+    assert.ok(sample !== undefined)
+    assert.equal(sample.scene, LatencyScenes.terminalText)
+    assert.equal(sample.receiptStatus, 'confirmed')
+    // 红测判定：ready 锁定不晚于终态写回落盘开始——持久化等待计入分段，不得移到起点之前。
+    assert.ok(sample.readyAt <= terminalPersistBeganAt, `锁定时刻不晚于终态写回落盘开始：${sample.readyAt.toFixed(2)} <= ${terminalPersistBeganAt.toFixed(2)}`)
+    // 发送不早于落盘完成：落盘未结束前不发说明。
+    assert.ok(sample.imSendAt !== undefined, '已确认发送的样本必须包含实际发送时点')
+    assert.ok(sample.imSendAt >= terminalPersistEndedAt, `发送不早于落盘完成：${sample.imSendAt.toFixed(2)} >= ${terminalPersistEndedAt.toFixed(2)}`)
+  } finally {
+    gate.resolve()
     await f.dispose()
   }
 })
