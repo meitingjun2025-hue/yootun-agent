@@ -2,7 +2,8 @@
  * 受监管轮询：到时才查、预算持久化推进、终态不回退、手动查询与在途合并、
  * 查询失败占预算、到限暂停后允许单次手动查询；取消后重新登记不结算旧结果并
  * 按剩余预算恢复续排，回调抛错无游离拒绝且告警脱敏，远期到期分段等待，
- * 冻结预算在运行配置缺席时独立续排。
+ * 冻结预算在运行配置缺席时独立续排。终态就绪时刻在可判定终态时、终态落盘
+ * 之前读取单调毫秒并随终态回调交付，写回挂起不后移起点。
  * 运行：`pnpm --filter @yootun/dsh-im-weixin-video test`。
  */
 import assert from 'node:assert/strict'
@@ -1214,6 +1215,147 @@ test('到期读前核实原身份：漂移后不发读请求、不占预算并�
   await drain()
   assert.equal(queries.length, 1)
   assert.equal(store.of(record.operationId)?.wait.fastUsed, 1)
+  await poller.dispose()
+  store.dispose()
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// 终态就绪时刻（验收单 §4.1：终态文字用已取得可判定任务结果时）：轮询层在查询
+// 结果可判定终态时、任何终态落盘与等待之前读取单调毫秒，作为终态回调的第四个
+// 参数交接收端；终态写回落盘挂起不后移起点，先落盘成功才通知的顺序不变。
+
+/** 只对含终态的写入生效的事件钩子账本；非终态写入是预算与受理推进，不进事件。 */
+function terminalPutPersister(onTerminalPut: () => void | Promise<void>): OperationPersister {
+  return {
+    loadAll: async () => [],
+    put: async record => {
+      if (record.wait.terminal !== undefined) await onTerminalPut()
+    },
+    remove: async () => {},
+  }
+}
+
+test('正常终态：就绪时刻在终态落盘前取，终态回调按落盘成功、通知的顺序携带它', async () => {
+  const events: string[] = []
+  let monoMs = 900
+  const store = await storeOf('task-1', 3_600_000, undefined, undefined, terminalPutPersister(() => {
+    events.push('persist-enter')
+    monoMs += 250
+    events.push('persist-exit')
+  }))
+  const calls: { readyAtMs: number | undefined; videoUrl: string | undefined; operationId: string }[] = []
+  const clock = new ManualClock()
+  const poller = new SupervisedPoller({
+    store,
+    wait: () => WAIT,
+    query: async () => ({ id: 'task-1', kind: 'video', robotId: 'bot-1', status: 'succeeded', outputs: [{ type: 'video', url: 'https://v.test/f.mp4' }] }),
+    onTerminal: async (record, _terminal, videoUrl, readyAtMs) => {
+      events.push('on-terminal')
+      calls.push({ readyAtMs, videoUrl, operationId: record.operationId })
+    },
+    onAttention: async () => undefined,
+    clock,
+    now: clock.now,
+    observerNowMs: () => {
+      events.push('observe-ready')
+      return monoMs
+    },
+  })
+  const record = store.all()[0]
+  assert.ok(record !== undefined)
+  poller.schedule(record)
+  assert.equal(await clock.tick(), true)
+  await drain()
+  // 时点顺序：判定终态取就绪时刻，之后才终态落盘，落盘成功后才通知；观测钟恰好读一次。
+  assert.deepEqual(events, ['observe-ready', 'persist-enter', 'persist-exit', 'on-terminal'])
+  assert.equal(store.of(record.operationId)?.wait.terminal?.status, 'succeeded')
+  const call = calls[0]
+  assert.ok(call !== undefined)
+  assert.equal(call.readyAtMs, 900, 'readyAtMs is the pre-persist reading')
+  assert.equal(call.videoUrl, 'https://v.test/f.mp4')
+  assert.equal(call.operationId, record.operationId)
+  await poller.dispose()
+  store.dispose()
+})
+
+test('写回挂起不后移就绪时刻：挂起期间不通知，放行后携带挂起前取的读数', async () => {
+  const entered = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<void>()
+  const events: string[] = []
+  let monoMs = 900
+  let onTerminalAtMs = Number.NaN
+  const store = await storeOf('task-1', 3_600_000, undefined, undefined, terminalPutPersister(async () => {
+    events.push('persist-enter')
+    entered.resolve()
+    await gate.promise
+    monoMs += 250
+    events.push('persist-exit')
+  }))
+  const calls: { readyAtMs: number | undefined }[] = []
+  const clock = new ManualClock()
+  const poller = new SupervisedPoller({
+    store,
+    wait: () => WAIT,
+    query: async () => ({ id: 'task-1', kind: 'video', robotId: 'bot-1', status: 'failed', outputs: [], errorCode: 'MEDIA_TASK_CANCELLED' }),
+    onTerminal: async (_record, _terminal, _videoUrl, readyAtMs) => {
+      events.push('on-terminal')
+      onTerminalAtMs = monoMs
+      calls.push({ readyAtMs })
+    },
+    onAttention: async () => undefined,
+    clock,
+    now: clock.now,
+    observerNowMs: () => {
+      events.push('observe-ready')
+      return monoMs
+    },
+  })
+  const record = store.all()[0]
+  assert.ok(record !== undefined)
+  poller.schedule(record)
+  assert.equal(await clock.tick(), true)
+  // 屏障：终态写入挂起期间就绪时刻已取、通知未发生。
+  await entered.promise
+  assert.deepEqual(events, ['observe-ready', 'persist-enter'])
+  assert.equal(calls.length, 0)
+  gate.resolve()
+  await drain()
+  assert.deepEqual(events, ['observe-ready', 'persist-enter', 'persist-exit', 'on-terminal'])
+  assert.equal(store.of(record.operationId)?.wait.terminal?.status, 'failed')
+  const call = calls[0]
+  assert.ok(call !== undefined)
+  assert.equal(call.readyAtMs, 900, 'readyAtMs was taken before the persist wait')
+  assert.equal(onTerminalAtMs - (call.readyAtMs ?? Number.NaN), 250, 'segment covers the suspended persist wait')
+  await poller.dispose()
+  store.dispose()
+})
+
+test('观测钟缺席或返回 undefined 时回退真实单调毫秒，不借轮询调度假钟', async () => {
+  const store = await storeOf()
+  const clock = new ManualClock()
+  const readyAts: (number | undefined)[] = []
+  const poller = new SupervisedPoller({
+    store,
+    wait: () => WAIT,
+    query: async () => ({ id: 'task-1', kind: 'video', robotId: 'bot-1', status: 'failed', outputs: [], errorCode: 'MEDIA_TASK_CANCELLED' }),
+    onTerminal: async (_record, _terminal, _videoUrl, readyAtMs) => {
+      readyAts.push(readyAtMs)
+    },
+    onAttention: async () => undefined,
+    clock,
+    now: clock.now,
+    observerNowMs: () => undefined,
+  })
+  const record = store.all()[0]
+  assert.ok(record !== undefined)
+  poller.schedule(record)
+  assert.equal(await clock.tick(), true)
+  await drain()
+  assert.equal(readyAts.length, 1)
+  const readyAtMs = readyAts[0]
+  assert.ok(typeof readyAtMs === 'number' && Number.isFinite(readyAtMs), 'fallback yields a real monotonic reading')
+  // 时基判别：进程单调钟与轮询调度假钟（epoch 毫秒）相差约 1.7e12，60 秒窗口内不混淆。
+  assert.ok(Math.abs(readyAtMs - performance.now()) < 60_000, `fallback uses performance.now, got ${String(readyAtMs)}`)
   await poller.dispose()
   store.dispose()
 })

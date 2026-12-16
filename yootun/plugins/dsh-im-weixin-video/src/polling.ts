@@ -10,7 +10,8 @@
  * 消后重新登记恢复观察时旧查询排空，剩余预算由续排继续；此时发起的手动查询
  * 排空失活旧在途后补读一次，不占自动预算，再次取消与卸载都不触发补读。下次
  * 到期时间晚于定时器可表达延迟时分段等待，不溢出成 1ms 提前查询。实际读前按
- * 注入的身份核实拦截退役或漂移的原身份，不发读请求也不占预算。终态与通知回
+ * 注入的身份核实拦截退役或漂移的原身份，不发读请求也不占预算。可判定终态时
+ * 先取单调就绪读数再落盘，读数随终态回调交付接收端计时延分段起点。终态与通知回
  * 调抛错只有脱敏告警，不产生游离 rejection；运行时保留到在途查询与通知收场，
  * 卸载等待全部在途工作排空。轮询不请求聊天模型，也不持有任何工具执行的取消
  * 信号。
@@ -67,14 +68,27 @@ export interface SupervisedPollerOptions {
    * 核对归属，不按任务 id 反查（不同会话不得借用同一任务 id）。
    */
   readonly query: (taskId: string, signal: AbortSignal, record: OperationRecord) => Promise<MediaTaskView>
-  /** 终态回调；交付与收尾在这里发生，结算完成前卸载等待它。 */
-  readonly onTerminal: (record: OperationRecord, terminal: NonNullable<OperationRecord['wait']['terminal']>, videoUrl: string | undefined) => Promise<void>
+  /**
+   * 终态回调；交付与收尾在这里发生，结算完成前卸载等待它。
+   * @param record - 终态落盘成功后的记录快照。
+   * @param terminal - 已落盘的终态。
+   * @param videoUrl - succeeded 时的有效视频产物地址；其余终态为 undefined。
+   * @param readyAtMs - 取得可判定终态时的单调毫秒读数，先于终态落盘与回调内
+   *   的任何等待；供回复时延分段把落盘等待计入起点（验收单 §4.1 终态口径）。
+   */
+  readonly onTerminal: (record: OperationRecord, terminal: NonNullable<OperationRecord['wait']['terminal']>, videoUrl: string | undefined, readyAtMs: number) => Promise<void>
   /** 需要用户知道的后台事件回调（仍在生成、到限暂停、查询异常）；实现负责发送通知。 */
   readonly onAttention: (record: OperationRecord, kind: 'still_running' | 'poll_limit' | 'query_error') => Promise<void>
   /** 可注入时钟；生产用宿主定时器。 */
   readonly clock?: PollClock
   /** 测试注入时钟。 */
   readonly now?: () => number
+  /**
+   * 读取可判定终态时刻的单调毫秒读数；`onTerminal` 的 `readyAtMs` 取自这里。
+   * 返回 undefined 视为缺席，回退进程单调钟（`performance.now`）。与 `now` 的
+   * 调度时钟不同时基：读数只供时延分段观测，不参与调度与持久化。
+   */
+  readonly observerNowMs?: () => number | undefined
   /**
    * 发起一次只读查询前对记录快照的原身份核实；返回 false 时不发读请求、不占
    * 预算，并停止该意图的自动观察。缺席时视为通过。
@@ -387,6 +401,9 @@ export class SupervisedPoller {
       await this.#settleBudget(operationId, runtime, epoch, reason, 'success')
       return
     }
+    // 可判定终态已取得：就绪读数先于终态落盘与回调内的任何等待，写回落盘等待
+    // 由此计入接收端的时延分段起点。
+    const readyAtMs = this.#observerNowMs()
     const terminal = { status: view.status, ...(view.errorCode === undefined ? {} : { reason: view.errorCode }) } as const
     const videoUrl = view.status === 'succeeded' ? videoOutputOf(view.outputs, this.#now()) : undefined
     const settled = await this.#options.store.mutate(operationId, ['accepted'], current => ({
@@ -397,7 +414,7 @@ export class SupervisedPoller {
     if (!this.#active(operationId, runtime, epoch)) return
     // 终态回调在调度状态释放之前等待收场：卸载等待在途回调；回调抛错只有
     // 脱敏告警，不产生游离拒绝，之后照常释放调度状态。
-    if (settled.ok) await this.#finishTerminalQuietly(operationId, settled.record, terminal, videoUrl)
+    if (settled.ok) await this.#finishTerminalQuietly(operationId, settled.record, terminal, videoUrl, readyAtMs)
     this.cancel(operationId)
   }
 
@@ -479,9 +496,9 @@ export class SupervisedPoller {
    * 等待终态交付回调收场；回调抛错只有脱敏告警，不产生游离 rejection，调用方
    * 照常继续收场路径。
    */
-  async #finishTerminalQuietly(operationId: string, record: OperationRecord, terminal: NonNullable<OperationRecord['wait']['terminal']>, videoUrl: string | undefined): Promise<void> {
+  async #finishTerminalQuietly(operationId: string, record: OperationRecord, terminal: NonNullable<OperationRecord['wait']['terminal']>, videoUrl: string | undefined, readyAtMs: number): Promise<void> {
     try {
-      await this.#options.onTerminal(record, terminal, videoUrl)
+      await this.#options.onTerminal(record, terminal, videoUrl, readyAtMs)
     } catch (error: unknown) {
       this.#warnCallbackFailure(operationId, 'terminal delivery', error)
     }
@@ -504,6 +521,11 @@ export class SupervisedPoller {
 
   #now(): number {
     return this.#options.now?.() ?? Date.now()
+  }
+
+  /** 可判定终态时刻的单调毫秒读数；注入缺席或返回 undefined 时用进程单调钟。 */
+  #observerNowMs(): number {
+    return this.#options.observerNowMs?.() ?? performance.now()
   }
 }
 
