@@ -65,9 +65,9 @@ function appendixFence(
   return document.slice(contentStart, closing).replace(/^\r?\n/u, '')
 }
 
-/** 读取运行时 persona 的唯一实施单来源：1211 体验优化实施单附录 D（全文随该单修订）。 */
+/** 读取运行时 persona 的唯一实施单来源：1215 编排实施单 §3.12（全文随该单修订）。 */
 function personaPrefix(): string {
-  return appendixFence('## 附录 D：persona 全文', 'yootun/docs/1211/features/weixin-video-experience-refinement.md')
+  return appendixFence('### 3.12 预设角色指令全文（拟定）', 'yootun/docs/1215/features/weixin-video-orchestration.md')
 }
 
 test('专用 preset 行先于根级 policy 行插入', () => {
@@ -95,7 +95,7 @@ test('根级行只挂 policy 且审批目标指向专用 preset', () => {
   assert.equal('send' in config, false)
 })
 
-test('根级 policy 持有收集账本且 tools 角色不重复持有', () => {
+test('根级 policy 持有收集账本、恢复保留设置且 tools 角色不重复持有', () => {
   const config = plugin?.config
   assert.ok(config !== undefined)
   assert.deepEqual(config.collect, {
@@ -103,10 +103,17 @@ test('根级 policy 持有收集账本且 tools 角色不重复持有', () => {
     maxItems: 9,
     judgeTimeoutMs: 90000,
   })
+  assert.deepEqual(config.recovery, {
+    recordTtlMs: 86400000,
+    requestTtlMs: 7200000,
+    sweepIntervalMs: 60000,
+    maxRecordsPerSession: 32,
+  })
   const tools = preset?.config?.plugins?.find(entry => entry.id === 'yootun-im-weixin-video-tools')
   const toolsConfig = tools?.config
   assert.ok(toolsConfig !== undefined)
   assert.equal('collect' in toolsConfig, false)
+  assert.equal('recovery' in toolsConfig, false)
 })
 
 test('preset 行挂 persona 与 tools 且 tools 配置完整', () => {
@@ -128,8 +135,9 @@ test('preset 行挂 persona 与 tools 且 tools 配置完整', () => {
   assert.equal(personaPrefixText.replace(/\n$/u, ''), personaPrefix())
   assert.equal(tools.config?.defaultVersion, 'car-ad')
   assert.deepEqual(tools.config?.staging, { ttlMs: 7200000, maxBytes: 10485760 })
-  assert.deepEqual(tools.config?.wait, { pollIntervalSeconds: 10, maxPolls: 36 })
+  assert.deepEqual(tools.config?.wait, { pollIntervalSeconds: 10, maxPolls: 36, continuationIntervalSeconds: 30, continuationMaxPolls: 6 })
   assert.deepEqual(tools.config?.send, { maxBytes: 10485760, timeoutMs: 120000 })
+  assert.deepEqual(tools.config?.generation, { channel: 'ark', model: 'doubao-seedance-2-0-mini-260615' })
 })
 
 test('提示词逐字取自附录 C 且步骤与默认参数符合实施单', () => {
@@ -238,20 +246,22 @@ test('两个模板的提示词都含车牌约束，模板 1 不写死车辆特�
   for (const step of first?.steps ?? []) assert.doesNotMatch(step.hint ?? '', hardcoded)
 })
 
-test('persona 以含「确认」为触发并把汇总与确认提示分成两条消息', () => {
+test('persona 宿主编排语义与旧模型编排指令不残留', () => {
   const persona = personaPrefix()
   for (const sentence of [
-    '先调用 im_summary_send({ text })',
-    '回复【确认】开始生成；回复【取消】放弃',
-    '用户消息含「确认」即视为确认',
-    '取消 > 修改参数或换图 > 确认',
-    '任务提交后收到含「确认」的消息：不重复创建任务',
-    '最终回复改为完整汇总正文加上面这一行',
+    '先读懂本次消息和上下文',
+    '收到判图信号后，逐张查看信号列出的图片',
+    '理解整句话，不按一个词触发生成',
+    '单独调用 im_video_generate，action 为 confirm',
+    '只有用户了解可能产生费用并明确要求重试原提交时，才可请求 retry_original',
+    '将 reply 设为 direct',
+    '不自行拼正式汇总、链接、费用或任务状态',
+    '不要直接上传、创建远端任务、等待、轮询或发送文件',
   ]) {
     assert.ok(persona.includes(sentence), `persona 缺少：${sentence}`)
   }
-  // 触发词放宽后，旧的单人触发写法与旧的生成中描述不得残留。
-  for (const stale of ['回复「确认生成」开始', '「视频生成中」提示', '请稍后回复「确认生成」重试']) {
+  // 旧模型编排的工具与流程指令不得残留：确认、上传、轮询与发送已由宿主持有。
+  for (const stale of ['im_summary_send', 'im_media_upload', 'im_generating_notice', 'im_video_task_create', 'im_send_video_from_url', 'im_wait', 'im_guide_image', 'idempotencyKey', 'promptTemplate']) {
     assert.equal(persona.includes(stale), false, `persona 残留旧写法：${stale}`)
   }
 })
@@ -302,21 +312,14 @@ test('插件包可解析、导出面完整且 bundle 依赖声明该包', () => 
   assert.equal(implementationManifestText.includes('"name": "@yootun/dsh-im-weixin-video"'), true)
 })
 
-test('preset 策略白名单包含全部工作流宿主工具与既有 MCP 公共名', () => {
+test('preset 策略白名单是宿主编排的六个工具加内层 MCP 公共名', () => {
   assert.deepEqual(PRESET_TOOL_ALLOWLIST, [
     'im_workflow_spec',
     'im_workflow_select',
-    'im_video_prompt',
-    'im_media_stage',
     'im_media_stage_batch',
     'im_media_reset',
-    'im_media_upload',
-    'im_generating_notice',
-    'im_summary_send',
-    'im_guide_image',
-    'im_wait',
-    'im_send_video_from_url',
-    'im_video_task_create',
+    'im_video_reply',
+    'im_video_generate',
     'mcp__yootun-agent__yootun_video_task_create',
     'mcp__yootun-agent__yootun_media_task_get',
   ])
