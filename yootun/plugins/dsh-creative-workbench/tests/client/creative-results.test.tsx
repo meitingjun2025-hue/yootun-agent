@@ -184,14 +184,32 @@ function translateOf(dictionary: Record<ResultLocaleKey, string>): (key: ResultL
 const tZh = translateOf(resultZh)
 
 /**
- * 在 act 内等待一轮宏任务，让「fetch → blob → 对象 URL → setState」链在
- * React 的更新语义内落地（React 19 下 act 外异步更新依赖调度器宏任务，
- * `waitFor` 的 asyncWrapper 会拦住它们，不能用等待加载态）。
+ * flushLoad 的冲刷轮次上界：一轮宏任务边界即让在排微任务链（fetch 恢复 →
+ * blob 消费 → setState）全部走完，轮次只给 React 调度器留节拍余量；它是
+ * 等待的上界，不是时长假设，超界抛出最后一次的真实断言错误。
  */
-async function flushLoad(ms = 50): Promise<void> {
-  await act(async () => {
-    await new Promise(resolve => { setTimeout(resolve, ms) })
-  })
+const LOAD_FLUSH_ROUNDS = 20
+
+/**
+ * 在 act 内等待「fetch → blob → 对象 URL → setState」链落定到 `until` 断言
+ * 的状态：每轮冲刷一个宏任务边界（事件循环保证该边界前排队的微任务链在此
+ * 之前全部完成）再探查一次，`until` 通过即返回。React 19 下 act 外异步更新
+ * 依赖调度器节拍，冲刷必须留在 act 边界之间；固定 sleep 以时长充当条件，在
+ * CI 负载下会间歇失败，这里的等待条件就是状态本身。
+ */
+async function flushLoad(until: () => void): Promise<void> {
+  for (let round = 0; ; round += 1) {
+    await act(async () => {
+      await new Promise(resolve => { setTimeout(resolve, 0) })
+    })
+    try {
+      until()
+      return
+    } catch (error) {
+      if (round >= LOAD_FLUSH_ROUNDS) throw error
+      // 未到期望状态：继续下一轮冲刷后再探查。
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -296,8 +314,7 @@ describe('创作台结果网格', () => {
     queuePngBytes()
     const views = renderGrid(mixedBatchRun())
     // 记录槽 1 的缩略图地址，rerender 后核对未变。
-    await flushLoad()
-    expect(slotCard(1).querySelector('img')).not.toBeNull()
+    await flushLoad(() => expect(slotCard(1).querySelector('img')).not.toBeNull())
     const firstSlotImage = slotCard(1).querySelector('img')
     const firstImageSrc = firstSlotImage?.getAttribute('src')
     const updated = mixedBatchRun().slots.map(entry =>
@@ -310,8 +327,7 @@ describe('创作台结果网格', () => {
     expect(within(slotCard(4)).getByText(resultZh['result.slotFailedRateLimited'])).toBeDefined()
     // 槽 1 的缩略图不被重渲染覆盖（复用同一 DOM 节点）。
     expect(cards[0]?.querySelector('img')?.getAttribute('src')).toBe(firstImageSrc)
-    await flushLoad()
-    expect(slotCard(2).querySelector('img')).not.toBeNull()
+    await flushLoad(() => expect(slotCard(2).querySelector('img')).not.toBeNull())
   })
 
   it('一、二、三张各自声明数量，三张不造第四个生成中', () => {
@@ -402,8 +418,7 @@ describe('创作台结果网格', () => {
     const actions = recordedActions()
     renderGrid(runOf('settled', [slotOf(1, 'succeeded', 'saved', ASSET_ONE)]), actions)
     // alt='' 的装饰图不进可访问性树，断言走 DOM 查询。
-    await flushLoad()
-    expect(slotCard(1).querySelector('img')).not.toBeNull()
+    await flushLoad(() => expect(slotCard(1).querySelector('img')).not.toBeNull())
     expect(fileRequests).toEqual([{ assetId: ASSET_ONE, variant: 'thumb' }])
     expect(slotCard(1).querySelector('img')?.getAttribute('src')).toBe('blob:creative-1')
     fireEvent.click(within(slotCard(1)).getByRole('button', { name: resultZh['result.actionDetail'] }))
@@ -417,16 +432,17 @@ describe('创作台结果网格', () => {
       slotOf(1, 'succeeded', 'saved', ASSET_ONE),
       slotOf(2, 'succeeded', 'saved', ASSET_TWO),
     ]))
-    await flushLoad()
-    expect(within(slotCard(1)).getByText(resultZh['result.imageLoadFailed'])).toBeDefined()
-    expect(slotCard(2).querySelector('img')).not.toBeNull()
+    await flushLoad(() => {
+      expect(within(slotCard(1)).getByText(resultZh['result.imageLoadFailed'])).toBeDefined()
+      expect(slotCard(2).querySelector('img')).not.toBeNull()
+    })
     expect(revokedUrls, '失败路径不遗留对象 URL').toEqual([])
   })
 
   it('已保存槽点击图片打开预览层（放大查看入口）', async () => {
     queuePngBytes()
     renderGrid(runOf('settled', [slotOf(1, 'succeeded', 'saved', ASSET_ONE)]))
-    await flushLoad()
+    await flushLoad(() => expect(slotCard(1).querySelector('img')).not.toBeNull())
     fireEvent.click(screen.getByRole('button', { name: resultZh['result.openPreview'].replace('{index}', '1') }))
     expect(screen.getByRole('dialog', { name: resultZh['result.previewDialog'] })).toBeDefined()
   })
@@ -463,8 +479,7 @@ describe('创作台受控图片加载', () => {
   it('加载成功交付对象 URL，卸载时释放', async () => {
     queuePngBytes()
     const { unmount } = render(<ImageProbe assetId={ASSET_ONE} variant='original' />)
-    await flushLoad()
-    expect(document.querySelector('[data-kind="ready"]')).not.toBeNull()
+    await flushLoad(() => expect(document.querySelector('[data-kind="ready"]')).not.toBeNull())
     expect(fileRequests).toEqual([{ assetId: ASSET_ONE, variant: 'original' }])
     const url = lastBlobUrl()
     unmount()
@@ -474,22 +489,19 @@ describe('创作台受控图片加载', () => {
   it('失败收敛为稳定码落态，不产生对象 URL', async () => {
     queueFileError('CREATIVE_ASSET_NOT_FOUND')
     render(<ImageProbe assetId={ASSET_ONE} variant='thumb' />)
-    await flushLoad()
-    expect(document.querySelector('[data-kind="failed"]')).not.toBeNull()
+    await flushLoad(() => expect(document.querySelector('[data-kind="failed"]')).not.toBeNull())
     expect((URL.createObjectURL as ReturnType<typeof vi.fn>)).not.toHaveBeenCalled()
   })
 
   it('换作品先释放旧 URL 再加载新图', async () => {
     queuePngBytes()
     const { rerender } = render(<ImageProbe assetId={ASSET_ONE} variant='thumb' />)
-    await flushLoad()
-    expect(document.querySelector('[data-kind="ready"]')).not.toBeNull()
+    await flushLoad(() => expect(document.querySelector('[data-kind="ready"]')).not.toBeNull())
     const firstUrl = lastBlobUrl()
     queuePngBytes()
     rerender(<ImageProbe assetId={ASSET_TWO} variant='thumb' />)
-    await flushLoad()
+    await flushLoad(() => expect(document.querySelector('[data-kind="ready"]')).not.toBeNull())
     expect(revokedUrls).toEqual([firstUrl])
-    expect(document.querySelector('[data-kind="ready"]')).not.toBeNull()
     expect(lastBlobUrl()).not.toBe(firstUrl)
   })
 
@@ -500,12 +512,13 @@ describe('创作台受控图片加载', () => {
     const { rerender } = render(<ImageProbe assetId={ASSET_ONE} variant='thumb' />)
     queuePngBytes()
     rerender(<ImageProbe assetId={ASSET_TWO} variant='thumb' />)
-    await flushLoad()
-    expect(document.querySelector('[data-kind="ready"]')).not.toBeNull()
+    await flushLoad(() => expect(document.querySelector('[data-kind="ready"]')).not.toBeNull())
     const secondUrl = lastBlobUrl()
     releaseFirst?.()
-    // 放行后清空微任务链与一轮宏任务，让迟到响应走完整个生命周期。
-    await new Promise(resolve => { setTimeout(resolve, 10) })
+    // 让出一轮宏任务：事件循环保证该边界前，迟到响应排队的微任务链（fetch
+    // 恢复 → blob 消费 → 代次检查）全部走完；act 包裹使代次检查失效的回归
+    // 更新也在此提交、被下方断言捕捉。不依赖固定时长。
+    await act(async () => { await new Promise(resolve => { setTimeout(resolve, 0) }) })
     const node = document.querySelector('[data-kind="ready"]')
     expect(node?.getAttribute('data-url')).toBe(secondUrl)
     expect(lastBlobUrl(), '迟到响应不创建新的对象 URL').toBe(secondUrl)
@@ -573,13 +586,11 @@ describe('创作台预览层', () => {
         : <button type='button' onClick={() => { setOpen(true) }}>重开</button>
     }
     const view = render(<RetryHarness />)
-    await flushLoad()
-    expect(screen.getByText(resultZh['result.previewLoadFailed'])).toBeDefined()
+    await flushLoad(() => expect(screen.getByText(resultZh['result.previewLoadFailed'])).toBeDefined())
     expect(revokedUrls, '失败路径不遗留对象 URL').toEqual([])
     queuePngBytes()
     fireEvent.click(screen.getByRole('button', { name: resultZh['result.previewRetry'] }))
-    await flushLoad()
-    expect(screen.getByRole('dialog', { name: resultZh['result.previewDialog'] }).getAttribute('data-load')).toBe('ready')
+    await flushLoad(() => expect(screen.getByRole('dialog', { name: resultZh['result.previewDialog'] }).getAttribute('data-load')).toBe('ready'))
     view.unmount()
   })
 
@@ -599,8 +610,7 @@ describe('创作台预览层', () => {
     }
     render(<StaticPreview />)
     const dialog = () => screen.getByRole('dialog', { name: resultZh['result.previewDialog'] })
-    await flushLoad()
-    expect(dialog().getAttribute('data-load')).toBe('ready')
+    await flushLoad(() => expect(dialog().getAttribute('data-load')).toBe('ready'))
     expect(dialog().getAttribute('data-zoom-mode')).toBe('fit')
 
     fireEvent.click(within(dialog()).getByRole('button', { name: resultZh['result.previewActual'] }))
@@ -635,8 +645,7 @@ describe('创作台预览层', () => {
     }
     render(<div><button type='button'>页面外按钮</button><StaticPreview /></div>)
     const dialog = () => screen.getByRole('dialog', { name: resultZh['result.previewDialog'] })
-    await flushLoad()
-    expect(dialog().getAttribute('data-load')).toBe('ready')
+    await flushLoad(() => expect(dialog().getAttribute('data-load')).toBe('ready'))
     const controls = within(dialog()).getAllByRole('button')
     // fireEvent.focus 只派发事件不移动焦点，用 DOM focus() 置于最后一个控件。
     controls[controls.length - 1]?.focus()
@@ -653,8 +662,7 @@ describe('创作台预览层', () => {
     render(<PreviewHarness onOpenDetail={assetId => { openedAssets.push(assetId) }} />)
     fireEvent.click(screen.getByRole('button', { name: '打开预览' }))
     const dialog = () => screen.getByRole('dialog', { name: resultZh['result.previewDialog'] })
-    await flushLoad()
-    expect(dialog().getAttribute('data-load')).toBe('ready')
+    await flushLoad(() => expect(dialog().getAttribute('data-load')).toBe('ready'))
     fireEvent.click(within(dialog()).getByRole('button', { name: resultZh['result.actionDetail'] }))
     expect(openedAssets).toEqual([ASSET_ONE])
     expect(screen.queryByRole('dialog')).toBeNull()
@@ -668,8 +676,9 @@ describe('创作台预览层', () => {
     fireEvent.click(screen.getByRole('button', { name: '打开预览' }))
     fireEvent.click(within(screen.getByRole('dialog', { name: resultZh['result.previewDialog'] })).getByRole('button', { name: resultZh['result.previewClose'] }))
     releaseOriginal?.()
-    // 在 act 内放行一轮宏任务，让迟到响应走完整个生命周期再断言。
-    await act(async () => { await new Promise(resolve => { setTimeout(resolve, 20) }) })
+    // 在 act 内让出一轮宏任务：事件循环保证该边界前，迟到响应排队的微任务链
+    // （fetch 恢复 → blob 消费 → 代次检查）全部走完再断言；不依赖固定时长。
+    await act(async () => { await new Promise(resolve => { setTimeout(resolve, 0) }) })
     expect(createObjectURL, '关闭后在途响应不创建对象 URL').not.toHaveBeenCalled()
     expect(document.querySelector('[data-load="ready"]')).toBeNull()
     view.unmount()
@@ -680,8 +689,7 @@ describe('创作台预览层', () => {
     render(<PreviewHarness />)
     fireEvent.click(screen.getByRole('button', { name: '打开预览' }))
     const dialog = () => screen.getByRole('dialog', { name: resultZh['result.previewDialog'] })
-    await flushLoad()
-    expect(dialog().getAttribute('data-load')).toBe('ready')
+    await flushLoad(() => expect(dialog().getAttribute('data-load')).toBe('ready'))
     const url = lastBlobUrl()
     fireEvent.click(within(dialog()).getByRole('button', { name: resultZh['result.previewClose'] }))
     expect(revokedUrls).toEqual([url])
