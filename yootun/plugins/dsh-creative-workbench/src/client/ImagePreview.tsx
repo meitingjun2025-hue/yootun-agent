@@ -15,7 +15,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { IconCloseOutlineRegular, IconLoadingOutlineRegular, IconWarningTriangleOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/src/client/icons/index.tsx'
+import { IconCloseOutlineRegular, IconLoadingOutlineRegular, IconWarningTriangleOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { CreativeAssetId } from './schema.ts'
 import type { ResultSlotRef } from './ResultGrid.tsx'
 import type { ResultTranslate } from './result-locales.ts'

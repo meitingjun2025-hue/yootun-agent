@@ -1,0 +1,1096 @@
+/**
+ * 创作台注册周期状态 store（实施单 §1.3.7、§3.7 流程层）：草稿、参考草稿、
+ * 单意图提交与本机 run 短轮询活在插件注册周期（`whileAllowed` 注册回调内创建
+ * 的实例），不随中央面板卸载重挂载丢失；面板只是 store 的订阅者。实例释放
+ *（撤权 / 换员工注销再注册 / 插件卸载）即清空草稿、取消计时器并回收全部对象
+ * URL——「切员工清空」由同一机制承载，不落浏览器持久存储。
+ *
+ * 职责分界——
+ * - bootstrap 读取三态与近史；生成意图守卫、快照冻结与失败归一（§1.3.3）。
+ * - 参考草稿（§1.4）：本地选择 / 拖放 / 粘贴 / 图库引用同一有序草稿；预算与
+ *   去重逐项聚合，顺序由插入顺序冻结；行为与 `use-references.ts` 对应（该
+ *   hook 的单元测试继续守护同一语义，本类是它在注册周期的宿主形态）。
+ * - 轮询只读本机 `run` 投影，不新建远端轮询；查询失败保留原相位（§3.5）。
+ * - 保存重试：仅对当前 run 的 `saveFailed` 槽取回同一产物（§1.5，无新费用）。
+ * @module
+ */
+import { fetchCreativeFile, fetchCreativeRecent, retryCreativeSave } from './api.ts'
+import {
+  fetchCreativeRun,
+  resumeCreativeQuery,
+  failureOf,
+  loadCreativeBootstrap,
+  creativeInputOf,
+  runIdFromIntentId,
+  submitCreativeSnapshot,
+  type CreativeFailure,
+  type CreativeIntentSnapshot,
+} from './flows.ts'
+import {
+  classifyFileOf,
+  decodeImageDefault,
+  digestHexOf,
+  referenceArgsOf,
+  type DecodedImage,
+  type ReferenceAddResult,
+  type ReferenceImageDecoder,
+  type ReferenceItem,
+  type ReferenceSource,
+  type ReferenceThumbState,
+} from './references.ts'
+import {
+  newCreativeIntentId,
+  RATIOS,
+  type CreativeAssetId,
+  type CreativeBootstrap,
+  type CreativeIntentId,
+  type CreativeModelOption,
+  type CreativeRatio,
+  type CreativeReferenceArg,
+  type CreativeRun,
+  type CreativeRunId,
+  type CreativeRunSlot,
+  type CreativeRunSummary,
+  type CreativeSlotCount,
+  type ImageBackground,
+  type ImageOptimizeMode,
+  type ImageOutputFormat,
+  type ImageResolution,
+} from './schema.ts'
+
+/** 挂载后首次 run 轮询前的等待（本机投影短轮询；Host 侧另有查询预算）。 */
+const DEFAULT_POLL_INTERVAL_MS = 3_000
+
+/** 内存草稿（F 默认值在 bootstrap 就绪时初始化；`advancedOpen` 是纯 UI 态）。 */
+export interface CreativeDraft {
+  prompt: string
+  modelId: string
+  /** `null` = 自动比例。 */
+  ratio: CreativeRatio | null
+  resolution: ImageResolution
+  count: CreativeSlotCount
+  format: ImageOutputFormat
+  background: ImageBackground
+  optimize: ImageOptimizeMode
+  advancedOpen: boolean
+}
+
+/** bootstrap 读取三态。 */
+export type CreativeBootstrapState =
+  | { kind: 'loading' }
+  | { kind: 'ready'; data: CreativeBootstrap }
+  | { kind: 'failed'; failure: CreativeFailure }
+
+/** 提交与跟踪状态：`verifying` 是创建响应丢失后的本机核查；`unverified` 是
+ * 核查也未确认的结果未知态（禁新键重发）；`failed` 仅承载 Host 响应已明确
+ * 到达的前置拒绝（可修正后重提）。 */
+export type CreativeSubmitState =
+  | { kind: 'idle' }
+  | { kind: 'pending' }
+  | { kind: 'verifying'; intentId: CreativeIntentId }
+  | { kind: 'unverified'; intentId: CreativeIntentId; failure: CreativeFailure }
+  | { kind: 'failed'; failure: CreativeFailure }
+  | { kind: 'run'; run: CreativeRun }
+
+/** 参考草稿投影（`use-references.ts` 的 ReferenceDraftState 同形再声明：
+ * 事实源在 `references.ts` 的类型之上，避免页面类型反依赖 hook 文件）。 */
+export interface CreativeRefDraftState {
+  readonly items: readonly ReferenceItem[]
+  /** 解析中（`reading`）项数；大于 0 时禁止提交。 */
+  readonly pendingCount: number
+  /** 图库删除失败项数；大于 0 时禁止提交（§1.5）。 */
+  readonly blockedCount: number
+  /** `pendingCount > 0 || blockedCount > 0`。 */
+  readonly submitBlocked: boolean
+  /** 阻断原因（`reading` 优先）；未阻断为 `null`。 */
+  readonly blockReason: 'reading' | 'failed' | null
+  /** 最近一次批量添加结果（播报区只读一次；无记录为 `null`）。 */
+  readonly lastResult: ReferenceAddResult | null
+}
+
+/** store 对外快照（组件经 useSyncExternalStore 读取；引用变化驱动渲染）。 */
+export interface CreativeWorkbenchState {
+  readonly bootstrap: CreativeBootstrapState
+  readonly recent: readonly CreativeRunSummary[]
+  readonly draft: CreativeDraft | null
+  readonly submit: CreativeSubmitState
+  readonly refs: CreativeRefDraftState
+  /** 保存重试在途的槽位键（`runId:index`；按钮防重）。 */
+  readonly retrySavePending: ReadonlySet<string>
+}
+
+/** store 动作面（组件保持纯展示；全部引用稳定）。 */
+export interface CreativeWorkbenchActions {
+  /** 更新提示词原文（不 trim；提交时去空白）。 */
+  setPrompt(text: string): void
+  /** 切换模型：兼容值保留，不兼容的档位与高级值重置为该模型默认。 */
+  setModel(modelId: string): void
+  setRatio(ratio: CreativeRatio | null): void
+  setResolution(resolution: ImageResolution): void
+  /** 设置数量；超出协议域的值不生效（表单按 `maxCount` 约束）。 */
+  setCount(count: number): void
+  setFormat(format: ImageOutputFormat): void
+  /** 设置背景；透明与 JPEG 不组合（§1.4），必要时回退输出格式。 */
+  setBackground(background: ImageBackground): void
+  setOptimize(optimize: ImageOptimizeMode): void
+  toggleAdvanced(): void
+  /** 新建创作：清空表单、参考草稿与提交显示，恢复 F 默认值（不删历史）。 */
+  resetDraft(): void
+  /** 重新加载 bootstrap（错误重试入口）。 */
+  reloadBootstrap(): void
+  /** 重新读取近史第一页（删除作品后刷新封面引用）。 */
+  reloadRecent(): void
+  /** 重新读取当前提交 run 的投影（删除后刷新槽位引用；不影响轮询节律）。 */
+  refreshActiveRun(): void
+  /** 恢复查询中断的 run（同一 runId 只读恢复；不补发 create）。 */
+  resumeQuery(): void
+  /** 对结果未确认（unverified）的意图再次核查本机登记；不补发 create。 */
+  verify(): void
+  /** 以当前草稿与参考草稿发起一次生成意图（单意图守卫在入口）。 */
+  submit(): void
+  /** 对当前 run 的保存失败槽重试取回同一产物（同槽在途时无操作）。 */
+  retrySave(runId: CreativeRunId, index: number): void
+  /**
+   * 按既有 run 的提示词与参数新建一次 1 张生成（U04：新意图、新键、新额度；
+   * 原批次不改写）。参考图带上当前草稿的就绪参考；调用前由确认层核对参考
+   * 可用性（不可用时走回填路径，本动作不隐式切成文生图）。
+   * @param run - the settled run to regenerate one image from.
+   */
+  regenerateOne(run: CreativeRun): void
+  /**
+   * 当前草稿是否含有异于上次提交的未保存编辑（复用参数 / 继续创作的覆盖确
+   * 认判定，§1.3.6）。无上次提交时，非空提示词或任一参考即视为未保存编辑。
+   */
+  isDraftDirty(): boolean
+  /** 追加本机图片文件（选择、拖入、粘贴共用入口），按调用顺序入列。 */
+  addReferenceFiles(files: readonly File[]): void
+  /** 追加图库作品引用（图库选择回调接线），按调用顺序入列。 */
+  addGalleryReferences(assetIds: readonly CreativeAssetId[]): void
+  /** 移除一项参考（解析中移除即取消：迟到结果不再落地）。 */
+  removeReference(key: string): void
+  /** 前移（`-1`）或后移（`1`）一项参考；越界方向无效。 */
+  moveReference(key: string, direction: -1 | 1): void
+  /** 图库删除联动：被引用作品的项转失败并阻止提交（§1.5）。 */
+  markGalleryReferenceDeleted(assetId: CreativeAssetId): void
+  /** 清空参考草稿并回收资源（复用参数 / 继续创作的替换前清理）。 */
+  resetReferences(): void
+  /**
+   * 组装 create 发送输入的有序 `references`；此刻才编码本机文件 dataUri。
+   * @throws {ReferenceAssemblyError} 存在未就绪项时（不隐式丢参考）。
+   */
+  toReferenceArgs(): Promise<readonly CreativeReferenceArg[]>
+}
+
+// ---------------------------------------------------------------------------
+// 参考草稿批处理（与 use-references.ts 同一编排：顺序由插入冻结，乱序完成
+// 不重排；全部回调携带代次序号，迟到结果不落地、不创建 URL）。
+// ---------------------------------------------------------------------------
+
+/** 上次受理成功的草稿快照（提交受理时冻结；不含参考内容，只记张数）。 */
+interface LastSubmittedSnapshot {
+  readonly prompt: string
+  readonly modelId: string
+  readonly ratio: CreativeRatio | null
+  readonly resolution: ImageResolution
+  readonly count: CreativeSlotCount
+  readonly format: ImageOutputFormat
+  readonly background: ImageBackground
+  readonly optimize: ImageOptimizeMode
+  readonly referenceCount: number
+}
+
+/** 参考批处理的单条目（稳定键 + 内存来源）。 */
+interface RefBatchEntry {
+  readonly key: string
+  readonly source: ReferenceSource
+}
+
+/** 一批的拒绝计数（按首次出现顺序输出为稳定拒绝组）。 */
+type RefRejectionCounts = Map<ReferenceAddResult['rejected'][number]['code'], number>
+
+/** 空的 `reading` 文件占位项。 */
+function readingFileItemOf(entry: RefBatchEntry): ReferenceItem {
+  if (entry.source.kind !== 'file') throw new Error('reading item requires a file source')
+  return {
+    key: entry.key,
+    kind: 'file',
+    phase: 'reading',
+    name: entry.source.file.name,
+    assetId: null,
+    previewUrl: null,
+    thumbState: 'none',
+    width: null,
+    height: null,
+    hasAlpha: null,
+    bytes: entry.source.file.size,
+    errorCode: null,
+  }
+}
+
+/** 登记即就绪的图库引用项（缩略图状态独立加载）。 */
+function readyGalleryItemOf(entry: RefBatchEntry): ReferenceItem {
+  if (entry.source.kind !== 'gallery') throw new Error('gallery item requires a gallery source')
+  return {
+    key: entry.key,
+    kind: 'gallery',
+    phase: 'ready',
+    name: '',
+    assetId: entry.source.assetId,
+    previewUrl: null,
+    thumbState: 'loading',
+    width: null,
+    height: null,
+    hasAlpha: null,
+    bytes: null,
+    errorCode: null,
+  }
+}
+
+/** 一个本机文件的内容摘要；读取失败按解码失败拒绝（返回 `null`）。 */
+async function digestOfRefFile(source: ReferenceSource): Promise<string | null> {
+  if (source.kind !== 'file') return null
+  try {
+    return await digestHexOf(new Uint8Array(await source.file.arrayBuffer()))
+  } catch {
+    return null
+  }
+}
+
+/** 拒绝计数 → 拒绝组（按首次出现顺序）。 */
+function refGroupsOf(counts: RefRejectionCounts): ReferenceAddResult['rejected'] {
+  return [...counts].map(([code, count]) => ({ code, count }))
+}
+
+// ---------------------------------------------------------------------------
+// store 主体。
+// ---------------------------------------------------------------------------
+
+/** hook 消费的员工读面结构（与 WorkbenchPage 的 EmployeeObservable 同构）。 */
+export interface StoreEmployee {
+  /** 员工读面变化通知；返回退订函数。 */
+  subscribe(listener: () => void): () => void
+  /** 当前员工投影；未解析为 `null`。 */
+  getSnapshot(): { readonly employeeId: string } | null
+}
+
+/** store 构造注入面。 */
+export interface CreativeWorkbenchStoreOptions {
+  /** 员工读面；换人 / 失联快照清空触发全量重置（与页面同源订阅）。 */
+  readonly employee: StoreEmployee | null | undefined
+  /** run 短轮询间隔（毫秒）；测试注入，生产走缺省值。 */
+  readonly pollIntervalMs?: number | undefined
+  /** 图片解码器；缺省 `decodeImageDefault`（浏览器实现）。 */
+  readonly decodeImage?: ReferenceImageDecoder | undefined
+}
+
+/**
+ * 注册周期状态控制器：见模块文档。同一员工面板往返共享同一实例；实例方法
+ * 全部引用稳定（构造期绑定），快照引用仅在状态变化时更换。
+ */
+export class CreativeWorkbenchStore {
+  readonly #employee: StoreEmployee | null | undefined
+  readonly #pollIntervalMs: number
+  readonly #decode: ReferenceImageDecoder
+  readonly #listeners = new Set<() => void>()
+  /** 员工代次镜像：换人 / 失联清空触发全量重置。 */
+  #employeeId: string | null
+  readonly #unsubscribeEmployee: () => void
+
+  /** 全局请求代次：换人 / 提交 / 核查 / 恢复递增，使在途响应失效。 */
+  readonly #seq = { current: 0 }
+  #pollTimer: ReturnType<typeof setTimeout> | null = null
+
+  #bootstrap: CreativeBootstrapState = { kind: 'loading' }
+  #recent: readonly CreativeRunSummary[] = []
+  #draft: CreativeDraft | null = null
+  #submit: CreativeSubmitState = { kind: 'idle' }
+  #retrySavePending = new Set<string>()
+  /** 上次受理成功的草稿快照（覆盖确认的 dirty 判定基准；新建创作清空）。 */
+  #lastSubmitted: LastSubmittedSnapshot | null = null
+
+  // 参考草稿内存（含 `File` 对象与对象 URL；仅本实例生命周期，不持久化）。
+  #refItems: readonly ReferenceItem[] = []
+  #refLastResult: ReferenceAddResult | null = null
+  readonly #refSources = new Map<string, ReferenceSource>()
+  readonly #refDigests = new Map<string, string>()
+  readonly #refUrls = new Set<string>()
+  #refNextKey = 0
+
+  #snapshot: CreativeWorkbenchState
+
+  constructor(options: CreativeWorkbenchStoreOptions) {
+    this.#employee = options.employee
+    this.#pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS
+    this.#decode = options.decodeImage ?? decodeImageDefault
+    this.#employeeId = options.employee?.getSnapshot()?.employeeId ?? null
+    this.#snapshot = this.#deriveSnapshot()
+    // 员工代次轴：换人 / 失联快照清空 → 取消轮询、递增代次、全量重置并重载。
+    this.#unsubscribeEmployee = options.employee?.subscribe(() => {
+      const next = this.#employee?.getSnapshot()?.employeeId ?? null
+      if (next === this.#employeeId) return
+      this.#resetForEmployee(next)
+    }) ?? (() => undefined)
+    if (this.#employeeId !== null) this.#loadBootstrap()
+  }
+
+  // -- 对外快照 ---------------------------------------------------------------
+
+  /** 订阅快照变化；返回退订函数。 */
+  subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener)
+    return () => { this.#listeners.delete(listener) }
+  }
+
+  /** 当前快照（两次变化之间引用稳定；useSyncExternalStore 直读）。 */
+  getSnapshot = (): CreativeWorkbenchState => {
+    return this.#snapshot
+  }
+
+  /** 当前动作面（引用稳定；组件可直接解构）。 */
+  readonly actions: CreativeWorkbenchActions = {
+    setPrompt: text => { this.#patchDraft({ prompt: text }) },
+    setModel: modelId => { this.#setModel(modelId) },
+    setRatio: ratio => { this.#patchDraft({ ratio }) },
+    setResolution: resolution => { this.#patchDraft({ resolution }) },
+    setCount: count => { this.#setCount(count) },
+    setFormat: format => { this.#patchDraft({ format }) },
+    setBackground: background => { this.#setBackground(background) },
+    setOptimize: optimize => { this.#patchDraft({ optimize }) },
+    toggleAdvanced: () => {
+      if (this.#draft !== null) this.#patchDraft({ advancedOpen: !this.#draft.advancedOpen })
+    },
+    resetDraft: () => { this.#resetDraft() },
+    reloadBootstrap: () => { this.#reloadBootstrap() },
+    reloadRecent: () => { this.#reloadRecent() },
+    refreshActiveRun: () => { void this.#refreshActiveRun() },
+    resumeQuery: () => { this.#resumeQuery() },
+    verify: () => { this.#verify() },
+    submit: () => { this.#submitDraft() },
+    regenerateOne: run => { this.#regenerateOne(run) },
+    isDraftDirty: () => this.#isDraftDirty(),
+    retrySave: (runId, index) => { void this.#retrySave(runId, index) },
+    addReferenceFiles: files => { this.#addReferenceFiles(files) },
+    addGalleryReferences: assetIds => { this.#addGalleryReferences(assetIds) },
+    removeReference: key => { this.#removeReference(key) },
+    moveReference: (key, direction) => { this.#moveReference(key, direction) },
+    markGalleryReferenceDeleted: assetId => { this.#markGalleryReferenceDeleted(assetId) },
+    resetReferences: () => {
+      this.#releaseAllRefs()
+      this.#commit()
+    },
+    toReferenceArgs: () => referenceArgsOf(this.#refItems, this.#refSources),
+  }
+
+  // -- 释放 -------------------------------------------------------------------
+
+  /**
+   * 释放实例：取消轮询计时器、退订员工读面、递增代次使全部在途响应失效，并
+   * 回收全部参考对象 URL 与内存来源（撤权 / 换人 / 插件卸载路径共用）。
+   */
+  dispose(): void {
+    this.#clearPollTimer()
+    this.#unsubscribeEmployee()
+    this.#seq.current += 1
+    this.#releaseAllRefs()
+    this.#listeners.clear()
+  }
+
+  // -- 内部：快照派生与提交广播 -------------------------------------------------
+
+  #deriveSnapshot(): CreativeWorkbenchState {
+    const pendingCount = this.#refItems.filter(item => item.phase === 'reading').length
+    const blockedCount = this.#refItems.filter(item => item.phase === 'failed').length
+    return {
+      bootstrap: this.#bootstrap,
+      recent: this.#recent,
+      draft: this.#draft,
+      submit: this.#submit,
+      retrySavePending: this.#retrySavePending,
+      refs: {
+        items: this.#refItems,
+        pendingCount,
+        blockedCount,
+        submitBlocked: pendingCount > 0 || blockedCount > 0,
+        blockReason: pendingCount > 0 ? 'reading' : blockedCount > 0 ? 'failed' : null,
+        lastResult: this.#refLastResult,
+      },
+    }
+  }
+
+  #commit(): void {
+    this.#snapshot = this.#deriveSnapshot()
+    for (const listener of [...this.#listeners]) listener()
+  }
+
+  #clearPollTimer(): void {
+    if (this.#pollTimer !== null) {
+      clearTimeout(this.#pollTimer)
+      this.#pollTimer = null
+    }
+  }
+
+  // -- 员工代次轴 ---------------------------------------------------------------
+
+  /** 换人 / 失联：清空全部状态并重载 bootstrap（在途响应由代次序号失效）。 */
+  #resetForEmployee(nextEmployeeId: string | null): void {
+    this.#clearPollTimer()
+    this.#seq.current += 1
+    this.#employeeId = nextEmployeeId
+    this.#releaseAllRefs()
+    this.#bootstrap = { kind: 'loading' }
+    this.#recent = []
+    this.#draft = null
+    this.#submit = { kind: 'idle' }
+    this.#retrySavePending = new Set()
+    this.#commit()
+    if (nextEmployeeId !== null) this.#loadBootstrap()
+  }
+
+  #loadBootstrap(): void {
+    const seq = this.#seq.current
+    void loadCreativeBootstrap().then(
+      data => {
+        if (this.#seq.current !== seq) return
+        this.#bootstrap = { kind: 'ready', data }
+        this.#recent = data.recent
+        this.#draft = creativeDraftOf(data)
+        this.#submit = { kind: 'idle' }
+        this.#commit()
+      },
+      error => {
+        if (this.#seq.current !== seq) return
+        this.#bootstrap = { kind: 'failed', failure: failureOf(error) }
+        this.#commit()
+      },
+    )
+  }
+
+  #reloadBootstrap(): void {
+    if (this.#employeeId === null) return
+    this.#clearPollTimer()
+    this.#seq.current += 1
+    this.#bootstrap = { kind: 'loading' }
+    this.#commit()
+    this.#loadBootstrap()
+  }
+
+  /** 重新读取近史第一页（失败保留当前列表，不打断页面）。 */
+  #reloadRecent(): void {
+    if (this.#employeeId === null) return
+    const seq = this.#seq.current
+    void fetchCreativeRecent({}).then(
+      page => {
+        if (this.#seq.current !== seq) return
+        this.#recent = page.runs
+        this.#commit()
+      },
+      () => undefined,
+    )
+  }
+
+  /** 重新读取当前提交 run 的投影（删除后刷新槽位引用；失败保留原快照）。 */
+  async #refreshActiveRun(): Promise<void> {
+    if (this.#submit.kind !== 'run') return
+    const runId = this.#submit.run.runId
+    const seq = this.#seq.current
+    try {
+      const run = await fetchCreativeRun(runId)
+      if (this.#seq.current !== seq || this.#submit.kind !== 'run' || this.#submit.run.runId !== runId) return
+      this.#submit = { kind: 'run', run }
+      this.#commit()
+    } catch {
+      // 保留当前快照；进行态轮询会继续推进。
+    }
+  }
+
+  // -- 草稿 -------------------------------------------------------------------
+
+  #patchDraft(patch: Partial<CreativeDraft>): void {
+    if (this.#draft === null) return
+    this.#draft = { ...this.#draft, ...patch }
+    this.#commit()
+  }
+
+  #setModel(modelId: string): void {
+    if (this.#bootstrap.kind !== 'ready' || this.#draft === null) return
+    const model = modelOptionOf(this.#bootstrap.data, modelId)
+    if (model === undefined) return
+    const draft = this.#draft
+    this.#patchDraft({
+      modelId,
+      // 兼容值保留；不兼容值重置为该模型默认（§1.4）。
+      resolution: model.sizeTiers.includes(draft.resolution)
+        ? draft.resolution
+        : (model.sizeTiers.includes(this.#bootstrap.data.defaults.resolution)
+          ? this.#bootstrap.data.defaults.resolution
+          : model.sizeTiers[0] ?? this.#bootstrap.data.defaults.resolution),
+      format: model.outputFormats.includes(draft.format) ? draft.format : model.defaultOutputFormat,
+      background: model.backgrounds.includes(draft.background) ? draft.background : model.defaultBackground,
+      optimize: model.optimizeModes.includes(draft.optimize) ? draft.optimize : model.defaultOptimizeMode,
+    })
+  }
+
+  #setCount(count: number): void {
+    // 协议域 1–4 之外不生效（批量关闭时表单只渲染 1）。
+    if (count !== 1 && count !== 2 && count !== 3 && count !== 4) return
+    this.#patchDraft({ count })
+  }
+
+  #setBackground(background: ImageBackground): void {
+    if (this.#bootstrap.kind !== 'ready' || this.#draft === null) return
+    const model = modelOptionOf(this.#bootstrap.data, this.#draft.modelId)
+    // 透明与 JPEG 不组合：切到透明时把 JPEG 回退为该模型的 PNG 默认（§1.4）。
+    if (background === 'transparent' && this.#draft.format === 'jpeg' && model?.outputFormats.includes('png') === true) {
+      this.#patchDraft({ background, format: 'png' })
+      return
+    }
+    this.#patchDraft({ background })
+  }
+
+  /** 新建创作：清空表单与参考草稿、恢复 F 默认值并回到空闲（清本机轮询；
+  * 已受理任务由 Host 继续保存，近史与历史仍可查看）。 */
+  #resetDraft(): void {
+    this.#clearPollTimer()
+    this.#releaseAllRefs()
+    this.#lastSubmitted = null
+    if (this.#bootstrap.kind === 'ready') {
+      this.#draft = creativeDraftOf(this.#bootstrap.data)
+    }
+    this.#submit = { kind: 'idle' }
+    this.#commit()
+  }
+
+  // -- 参考草稿：内部状态更新 ---------------------------------------------------
+
+  #setRefItems(update: (current: readonly ReferenceItem[]) => readonly ReferenceItem[]): void {
+    this.#refItems = update(this.#refItems)
+  }
+
+  #patchRefThumb(key: string, patch: { readonly thumbState: ReferenceThumbState; readonly previewUrl?: string }): void {
+    this.#setRefItems(current => current.map(item => item.key === key ? { ...item, ...patch } : item))
+    this.#commit()
+  }
+
+  /** 清空参考草稿并回收全部资源（新建创作 / 换人 / 释放共用）。 */
+  #releaseAllRefs(): void {
+    for (const item of this.#refItems) this.#releaseRefItem(item)
+    this.#refItems = []
+    this.#refLastResult = null
+  }
+
+  /** 把占位项从列表移除并聚合拒绝原因（不创建任何 URL）。 */
+  #rejectRefEntry(entry: RefBatchEntry, code: ReferenceAddResult['rejected'][number]['code'], counts: RefRejectionCounts): void {
+    this.#refSources.delete(entry.key)
+    this.#refDigests.delete(entry.key)
+    this.#setRefItems(current => current.filter(item => item.key !== entry.key))
+    counts.set(code, (counts.get(code) ?? 0) + 1)
+  }
+
+  /** 在册对象 URL 创建（登记回收集合）。 */
+  #createRefPreviewUrl(blob: Blob): string {
+    const url = URL.createObjectURL(blob)
+    this.#refUrls.add(url)
+    return url
+  }
+
+  /** 在册对象 URL 回收（未登记的 URL 不动）。 */
+  #revokeRefPreviewUrl(url: string): void {
+    if (this.#refUrls.delete(url)) URL.revokeObjectURL(url)
+  }
+
+  /** 释放单项资源（预览 URL、内存来源与摘要）。 */
+  #releaseRefItem(item: ReferenceItem): void {
+    if (item.previewUrl !== null) this.#revokeRefPreviewUrl(item.previewUrl)
+    this.#refSources.delete(item.key)
+    this.#refDigests.delete(item.key)
+  }
+
+  /**
+   * 一次图库引用缩略图的受控读取：失败只标 `thumbState`（引用登记即就绪，可
+   * 提交）；迟到或项已移除时不落地、不创建 URL。经同一受控文件路由（同源）。
+   */
+  async #loadRefGalleryThumb(entry: RefBatchEntry, seq: number): Promise<void> {
+    if (entry.source.kind !== 'gallery') return
+    let blob: Blob
+    try {
+      blob = (await fetchCreativeFile(entry.source.assetId, 'thumb')).blob
+    } catch {
+      if (this.#seq.current !== seq) return
+      this.#patchRefThumb(entry.key, { thumbState: 'failed' })
+      return
+    }
+    if (this.#seq.current !== seq) return
+    // 先核对项存在，再创建对象 URL：迟到回调不产生任何资源。
+    if (!this.#refItems.some(item => item.key === entry.key)) return
+    const previewUrl = this.#createRefPreviewUrl(blob)
+    this.#patchRefThumb(entry.key, { thumbState: 'loaded', previewUrl })
+  }
+
+  #addReferenceFiles(files: readonly File[]): void {
+    const seq = this.#seq.current
+    const rejected: RefRejectionCounts = new Map()
+    const accepted: File[] = []
+    if (this.#bootstrap.kind !== 'ready') return
+    const limits = this.#bootstrap.data.limits
+    const capacity = Math.max(0, limits.maxReferences - this.#refItems.length)
+    for (const file of files) {
+      const precheck = classifyFileOf(file, limits)
+      if (precheck !== null) {
+        rejected.set(precheck, (rejected.get(precheck) ?? 0) + 1)
+        continue
+      }
+      if (accepted.length >= capacity) {
+        rejected.set('over_limit', (rejected.get('over_limit') ?? 0) + 1)
+        continue
+      }
+      accepted.push(file)
+    }
+    if (accepted.length === 0) {
+      if (rejected.size > 0) {
+        this.#refLastResult = { addedCount: 0, rejected: refGroupsOf(rejected) }
+        this.#commit()
+      }
+      return
+    }
+    // 按调用顺序插入 reading 占位：用户顺序在此冻结，异步只填充投影。
+    const entries: RefBatchEntry[] = accepted.map(file => {
+      const key = `file-${String(this.#refNextKey++)}`
+      this.#refSources.set(key, { kind: 'file', file })
+      return { key, source: { kind: 'file', file } }
+    })
+    this.#setRefItems(current => [...current, ...entries.map(readingFileItemOf)])
+    this.#commit()
+    void this.#runRefFileBatch(entries, seq, rejected)
+  }
+
+  /** 一批本机文件的完整处理（顺序读摘要 → 去重 → 并行解码；聚合一次播报）。 */
+  async #runRefFileBatch(entries: readonly RefBatchEntry[], seq: number, precheckRejected: RefRejectionCounts): Promise<void> {
+    const digests: (string | null)[] = []
+    for (const entry of entries) {
+      digests.push(await digestOfRefFile(entry.source))
+    }
+    if (this.#seq.current !== seq) return
+    // 已有就绪文件项的摘要 + 本批先前幸存者构成重复判定集合。
+    const kept = new Set<string>()
+    for (const item of this.#refItems) {
+      const digest = this.#refDigests.get(item.key)
+      if (item.kind === 'file' && digest !== undefined) kept.add(digest)
+    }
+    const failures: RefRejectionCounts = new Map()
+    const survivors: RefBatchEntry[] = []
+    for (const [index, entry] of entries.entries()) {
+      const digest = digests[index]
+      if (digest === null || digest === undefined) {
+        this.#rejectRefEntry(entry, 'undecodable', failures)
+        continue
+      }
+      if (kept.has(digest)) {
+        this.#rejectRefEntry(entry, 'duplicate', failures)
+        continue
+      }
+      kept.add(digest)
+      this.#refDigests.set(entry.key, digest)
+      survivors.push(entry)
+    }
+    let addedCount = 0
+    const outcomes = await Promise.all(survivors.map(entry => this.#settleRefDecode(entry, seq)))
+    for (const outcome of outcomes) {
+      if (outcome === 'ready') addedCount += 1
+      else if (outcome !== 'late') failures.set(outcome, (failures.get(outcome) ?? 0) + 1)
+    }
+    if (this.#seq.current !== seq) return
+    const merged: RefRejectionCounts = new Map(failures)
+    for (const [code, count] of precheckRejected) merged.set(code, (merged.get(code) ?? 0) + count)
+    if (addedCount === 0 && merged.size === 0) return
+    this.#refLastResult = { addedCount, rejected: refGroupsOf(merged) }
+    this.#commit()
+  }
+
+  /** 解码一条幸存项并落地投影：`ready` 就绪、`late` 代次失效、其余为失败码。 */
+  async #settleRefDecode(entry: RefBatchEntry, seq: number): Promise<'ready' | 'late' | ReferenceAddResult['rejected'][number]['code']> {
+    const source = entry.source
+    if (source.kind !== 'file') return 'late'
+    let decoded: DecodedImage
+    try {
+      decoded = await this.#decode(source.file)
+    } catch {
+      this.#rejectRefEntry(entry, 'undecodable', new Map())
+      this.#commit()
+      return 'undecodable'
+    }
+    if (this.#seq.current !== seq) return 'late'
+    if (this.#bootstrap.kind === 'ready' && decoded.width * decoded.height > this.#bootstrap.data.limits.maxDecodedPixels) {
+      this.#rejectRefEntry(entry, 'too_many_pixels', new Map())
+      this.#commit()
+      return 'too_many_pixels'
+    }
+    // 先核对代次与项存在，再创建对象 URL：迟到回调不产生任何资源。
+    if (!this.#refItems.some(item => item.key === entry.key)) return 'late'
+    const previewUrl = this.#createRefPreviewUrl(source.file)
+    this.#setRefItems(current => current.map(item => item.key === entry.key
+      ? {
+          ...item,
+          phase: 'ready',
+          previewUrl,
+          width: decoded.width,
+          height: decoded.height,
+          hasAlpha: decoded.hasAlpha,
+          bytes: source.file.size,
+        }
+      : item))
+    this.#commit()
+    return 'ready'
+  }
+
+  #addGalleryReferences(assetIds: readonly CreativeAssetId[]): void {
+    const seq = this.#seq.current
+    const rejected: RefRejectionCounts = new Map()
+    if (this.#bootstrap.kind !== 'ready') return
+    const maxReferences = this.#bootstrap.data.limits.maxReferences
+    const existing = new Set(this.#refItems.filter(item => item.kind === 'gallery').map(item => item.assetId))
+    let capacity = Math.max(0, maxReferences - this.#refItems.length)
+    const accepted: CreativeAssetId[] = []
+    for (const assetId of assetIds) {
+      if (existing.has(assetId)) {
+        rejected.set('duplicate', (rejected.get('duplicate') ?? 0) + 1)
+        continue
+      }
+      if (capacity <= 0) {
+        rejected.set('over_limit', (rejected.get('over_limit') ?? 0) + 1)
+        continue
+      }
+      capacity -= 1
+      existing.add(assetId)
+      accepted.push(assetId)
+    }
+    if (rejected.size > 0) {
+      this.#refLastResult = { addedCount: accepted.length, rejected: refGroupsOf(rejected) }
+    }
+    if (accepted.length === 0) {
+      this.#commit()
+      return
+    }
+    // 登记即就绪（提交只送 assetId）；缩略图异步补预览，失败不影响提交。
+    const entries: RefBatchEntry[] = accepted.map(assetId => {
+      const key = `gallery:${assetId}`
+      this.#refSources.set(key, { kind: 'gallery', assetId })
+      return { key, source: { kind: 'gallery', assetId } }
+    })
+    this.#setRefItems(current => [...current, ...entries.map(readyGalleryItemOf)])
+    this.#commit()
+    for (const entry of entries) {
+      void this.#loadRefGalleryThumb(entry, seq)
+    }
+  }
+
+  #removeReference(key: string): void {
+    const target = this.#refItems.find(item => item.key === key)
+    if (target === undefined) return
+    this.#releaseRefItem(target)
+    this.#setRefItems(current => current.filter(item => item.key !== key))
+    this.#commit()
+  }
+
+  #moveReference(key: string, direction: -1 | 1): void {
+    const current = this.#refItems
+    const index = current.findIndex(item => item.key === key)
+    const target = index + direction
+    if (index < 0 || target < 0 || target >= current.length) return
+    const next = [...current]
+    const moved = next[index]
+    if (moved === undefined) return
+    next.splice(index, 1)
+    next.splice(target, 0, moved)
+    this.#refItems = next
+    this.#commit()
+  }
+
+  /** 图库删除联动：被引用作品的项转失败并阻止提交（§1.5）。 */
+  #markGalleryReferenceDeleted(assetId: CreativeAssetId): void {
+    const target = this.#refItems.find(item => item.kind === 'gallery' && item.assetId === assetId)
+    if (target === undefined || target.phase !== 'ready') return
+    if (target.previewUrl !== null) this.#revokeRefPreviewUrl(target.previewUrl)
+    this.#setRefItems(current => current.map(item => item.key === target.key
+      ? { ...item, phase: 'failed', previewUrl: null, thumbState: 'none', errorCode: 'gallery_missing' }
+      : item))
+    this.#commit()
+  }
+
+  // -- 提交与跟踪 ---------------------------------------------------------------
+
+  /** 本机跟踪是否完成：远端活动未完成；`settled` 后仍要等保存落定。 */
+  #isTrackingComplete(run: CreativeRun): boolean {
+    if (run.phase === 'submitting' || run.phase === 'tracking') return false
+    if (run.phase === 'rejected' || run.phase === 'submissionUnknown') return true
+    return !run.slots.some(slot => slot.remote === 'succeeded' && (slot.save === 'none' || slot.save === 'fetching'))
+  }
+
+  #pollRun(runId: CreativeRunId, seq: number): void {
+    void (async () => {
+      try {
+        const run = await fetchCreativeRun(runId)
+        if (this.#seq.current !== seq) return
+        this.#submit = { kind: 'run', run }
+        this.#commit()
+        if (this.#isTrackingComplete(run)) {
+          this.#reloadRecent()
+          return
+        }
+      } catch {
+        // 单次查询失败不断言远端结果：保留原相位，按预算继续短轮询（Host 侧
+        // 有查询预算并会进入 paused；页面在 paused 给重新查询入口）。
+        if (this.#seq.current !== seq) return
+      }
+      if (this.#seq.current !== seq) return
+      this.#pollTimer = setTimeout(() => { this.#pollRun(runId, seq) }, this.#pollIntervalMs)
+    })()
+  }
+
+  /** 创建响应丢失后的本机核查：查到即恢复跟踪；核查失败进 `unverified`。 */
+  #verifyOutcome(intentId: CreativeIntentId, seq: number): void {
+    this.#submit = { kind: 'verifying', intentId }
+    this.#commit()
+    const runId = runIdFromIntentId(intentId)
+    void fetchCreativeRun(runId).then(
+      run => {
+        if (this.#seq.current !== seq) return
+        this.#submit = { kind: 'run', run }
+        this.#commit()
+        if (!this.#isTrackingComplete(run)) {
+          this.#pollTimer = setTimeout(() => { this.#pollRun(runId, seq) }, this.#pollIntervalMs)
+        } else {
+          this.#reloadRecent()
+        }
+      },
+      error => {
+        if (this.#seq.current !== seq) return
+        this.#submit = { kind: 'unverified', intentId, failure: failureOf(error) }
+        this.#commit()
+      },
+    )
+  }
+
+  #submitDraft(): void {
+    if (this.#bootstrap.kind !== 'ready' || this.#draft === null) return
+    // 单意图守卫：在途（pending/verifying）、结果未确认（unverified，先核实）
+    // 与未完成的 run 都不接受重复生成（§1.3.3）；参考草稿未就绪同样拒绝。
+    if (this.#isSubmitBlocked()) return
+    const prompt = this.#draft.prompt.trim()
+    if (prompt === '' || [...prompt].length > this.#bootstrap.data.limits.promptMaxCodepoints) return
+    const model = modelOptionOf(this.#bootstrap.data, this.#draft.modelId)
+    if (model === undefined || !this.#bootstrap.data.limits.creationEnabled) return
+    const draft = this.#draft
+    const snapshot: CreativeIntentSnapshot = {
+      prompt,
+      modelId: draft.modelId,
+      ratio: draft.ratio,
+      resolution: draft.resolution,
+      count: draft.count,
+      format: draft.format,
+      background: draft.background,
+      optimize: draft.optimize,
+    }
+    this.#submitSnapshot(snapshot, model)
+  }
+
+  /** 提交守卫（与表单主按钮禁用判定同源）：在途、结果未确认、未完成的 run
+   * 或参考草稿未就绪都拒绝新意图。 */
+  #isSubmitBlocked(): boolean {
+    if (this.#submit.kind === 'pending' || this.#submit.kind === 'verifying' || this.#submit.kind === 'unverified') return true
+    if (this.#submit.kind === 'run' && !this.#isTrackingComplete(this.#submit.run)) return true
+    return this.#refItems.some(item => item.phase !== 'ready')
+  }
+
+  /**
+   * 按既有 run 的提示词与参数新建一次 1 张生成（U04：新意图、新键、新额度；
+   * 原批次不改写）。参考图带上当前草稿的就绪参考（调用前由确认层核对：原批
+   * 有参考而草稿无就绪项时走回填路径，不隐式切成文生图）。
+   */
+  #regenerateOne(run: CreativeRun): void {
+    if (this.#bootstrap.kind !== 'ready') return
+    if (this.#isSubmitBlocked()) return
+    const model = modelOptionOf(this.#bootstrap.data, run.settings.model)
+    if (model === undefined || !this.#bootstrap.data.limits.creationEnabled) return
+    const ratio = run.settings.ratio !== null && RATIOS.includes(run.settings.ratio as CreativeRatio)
+      ? (run.settings.ratio as CreativeRatio)
+      : null
+    const snapshot: CreativeIntentSnapshot = {
+      prompt: run.prompt,
+      modelId: model.modelId,
+      ratio,
+      resolution: model.sizeTiers.includes(run.settings.resolution)
+        ? run.settings.resolution
+        : model.sizeTiers[0] ?? this.#bootstrap.data.defaults.resolution,
+      count: 1,
+      format: model.outputFormats.includes(run.settings.outputFormat)
+        ? run.settings.outputFormat
+        : model.defaultOutputFormat,
+      background: model.backgrounds.includes(run.settings.background)
+        ? run.settings.background
+        : model.defaultBackground,
+      optimize: model.optimizeModes.includes(run.settings.optimizeMode)
+        ? run.settings.optimizeMode
+        : model.defaultOptimizeMode,
+    }
+    this.#submitSnapshot(snapshot, model)
+  }
+
+  /** 草稿是否含异于上次提交的未保存编辑（覆盖确认判定；§1.3.6）。 */
+  #isDraftDirty(): boolean {
+    if (this.#draft === null) return false
+    const draft = this.#draft
+    const referenceCount = this.#refItems.length
+    const last = this.#lastSubmitted
+    if (last === null) return draft.prompt.trim() !== '' || referenceCount > 0
+    return draft.prompt.trim() !== last.prompt
+      || draft.modelId !== last.modelId
+      || draft.ratio !== last.ratio
+      || draft.resolution !== last.resolution
+      || draft.count !== last.count
+      || draft.format !== last.format
+      || draft.background !== last.background
+      || draft.optimize !== last.optimize
+      || referenceCount !== last.referenceCount
+  }
+
+  /** 受理一次冻结快照（唯一提交管线）：此刻组装有序参考、发一次 create、
+   * 受理后进入轮询并在成功时记录 dirty 判定基准。 */
+  #submitSnapshot(snapshot: CreativeIntentSnapshot, model: CreativeModelOption): void {
+    const intentId = newCreativeIntentId()
+    const seq = this.#seq.current + 1
+    this.#seq.current = seq
+    this.#submit = { kind: 'pending' }
+    this.#commit()
+    // 点击时冻结参数快照；此刻才把参考草稿编码为有序 references（§1.4 提交
+    // 才转 dataUri）。组装失败是本地状态异常（入口守卫已挡）：按内部错误落态。
+    void this.actions.toReferenceArgs().then(
+      references => {
+        if (this.#seq.current !== seq) return
+        const input = creativeInputOf(intentId, snapshot, model, references)
+        void submitCreativeSnapshot(input).then(
+          outcome => {
+            if (this.#seq.current !== seq) return
+            this.#submit = { kind: 'run', run: outcome.run }
+            this.#lastSubmitted = {
+              prompt: snapshot.prompt,
+              modelId: snapshot.modelId,
+              ratio: snapshot.ratio,
+              resolution: snapshot.resolution,
+              count: snapshot.count,
+              format: snapshot.format,
+              background: snapshot.background,
+              optimize: snapshot.optimize,
+              referenceCount: references.length,
+            }
+            this.#commit()
+            if (!this.#isTrackingComplete(outcome.run)) {
+              this.#pollTimer = setTimeout(() => { this.#pollRun(outcome.run.runId, seq) }, this.#pollIntervalMs)
+            } else {
+              this.#reloadRecent()
+            }
+          },
+          error => {
+            if (this.#seq.current !== seq) return
+            const failure = failureOf(error)
+            // 传输失败（超时/断网/非 JSON）与成功载荷协议破坏都不判负：请求已
+            // 发出而受理状态不明，按同一意图核查本机登记；其余稳定失败码是
+            // Host 响应已明确到达的前置拒绝（零写入），可修正后按新意图重提。
+            if (failure.code === 'host_unreachable' || failure.code === 'creative_protocol_invalid') {
+              this.#verifyOutcome(intentId, seq)
+              return
+            }
+            this.#submit = { kind: 'failed', failure }
+            this.#commit()
+          },
+        )
+      },
+      () => {
+        if (this.#seq.current !== seq) return
+        this.#submit = { kind: 'failed', failure: { code: 'internal_error', detail: undefined } }
+        this.#commit()
+      },
+    )
+  }
+
+  #verify(): void {
+    if (this.#submit.kind !== 'unverified') return
+    const seq = this.#seq.current + 1
+    this.#seq.current = seq
+    this.#verifyOutcome(this.#submit.intentId, seq)
+  }
+
+  #resumeQuery(): void {
+    if (this.#submit.kind !== 'run') return
+    if (this.#submit.run.phase !== 'paused') return
+    const runId = this.#submit.run.runId
+    const seq = this.#seq.current + 1
+    this.#seq.current = seq
+    void resumeCreativeQuery(runId).then(
+      run => {
+        if (this.#seq.current !== seq) return
+        this.#submit = { kind: 'run', run }
+        this.#commit()
+        if (!this.#isTrackingComplete(run)) {
+          this.#pollTimer = setTimeout(() => { this.#pollRun(runId, seq) }, this.#pollIntervalMs)
+        } else {
+          this.#reloadRecent()
+        }
+      },
+      // 恢复失败保留 paused 相位与入口，不打断页面。
+      () => undefined,
+    )
+  }
+
+  /** 对当前 run 的保存失败槽重试取回同一产物（§1.5：无新费用，同槽单飞）。 */
+  async #retrySave(runId: CreativeRunId, index: number): Promise<void> {
+    if (this.#submit.kind !== 'run' || this.#submit.run.runId !== runId) return
+    const slot = this.#submit.run.slots.find(candidate => candidate.index === index)
+    if (slot === undefined || slot.remote !== 'succeeded' || slot.save !== 'failed') return
+    const slotKey = `${runId}:${String(index)}`
+    if (this.#retrySavePending.has(slotKey)) return
+    const seq = this.#seq.current
+    this.#retrySavePending = new Set(this.#retrySavePending)
+    this.#retrySavePending.add(slotKey)
+    this.#commit()
+    try {
+      const retried = await retryCreativeSave(runId, index)
+      if (this.#seq.current !== seq || this.#submit.kind !== 'run' || this.#submit.run.runId !== runId) return
+      this.#submit = { kind: 'run', run: mergeSlot(this.#submit.run, retried) }
+      this.#commit()
+    } catch {
+      // 重试失败保留 saveFailed 槽与入口（不伪装成功）。
+    } finally {
+      if (this.#seq.current === seq) {
+        this.#retrySavePending = new Set(this.#retrySavePending)
+        this.#retrySavePending.delete(slotKey)
+        this.#commit()
+      }
+    }
+  }
+}
+
+/** 把重试后的槽位合并回 run 投影（槽位键是 `index`；其余槽不动）。 */
+function mergeSlot(run: CreativeRun, slot: CreativeRunSlot): CreativeRun {
+  return { ...run, slots: run.slots.map(candidate => candidate.index === slot.index ? slot : candidate) }
+}
+
+/** 由 bootstrap 默认值构造 F 首屏草稿（数量恒 1；比例自动）。 */
+function creativeDraftOf(data: CreativeBootstrap): CreativeDraft {
+  const model = modelOptionOf(data, data.defaults.modelId)
+  return {
+    prompt: '',
+    modelId: data.defaults.modelId,
+    ratio: data.defaults.ratio,
+    resolution: data.defaults.resolution,
+    count: data.defaults.count,
+    format: model?.defaultOutputFormat ?? 'png',
+    background: model?.defaultBackground ?? 'auto',
+    optimize: model?.defaultOptimizeMode ?? 'standard',
+    advancedOpen: false,
+  }
+}
+
+/** 按模型 ID 读取档案；缺失（bootstrap 后目录变化）返回 `undefined`。 */
+function modelOptionOf(data: CreativeBootstrap, modelId: string): CreativeModelOption | undefined {
+  return data.models.find(model => model.modelId === modelId)
+}

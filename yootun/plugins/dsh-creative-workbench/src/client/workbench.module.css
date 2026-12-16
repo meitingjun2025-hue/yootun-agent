@@ -111,13 +111,32 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+  width: 100%;
   padding: 6px;
+  border: none;
   border-radius: var(--dsw-radius-md);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
-/* 封面槽：缩略图二进制读取由后续单元接入；已保存行渲染中性占位，进行态
+.historyItem:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: 1px;
+}
+
+.historyItem[data-active] {
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+/* 封面槽：缩略图经受控二进制读取（thumb 变体）；失败行以标题提示，进行态
    行不渲染图槽。 */
 .historyCover {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
   box-sizing: border-box;
   width: 40px;
@@ -125,6 +144,32 @@
   border: 1px solid var(--dsw-alias-border-l1);
   border-radius: var(--dsw-radius-sm);
   background: var(--dsw-alias-bg-layer-2);
+  object-fit: cover;
+}
+
+.historyCover[data-failed='true'] {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 10px;
+}
+
+.historyCoverSpin {
+  display: inline-flex;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.historyDayItem {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.historyVisuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 
 .historyNoCover {
@@ -591,6 +636,264 @@
   .submitButton {
     min-height: 44px;
   }
+}
+
+/* ---------------------------------------------------------------- 结果与层 */
+
+.previewHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.backToActive {
+  flex-shrink: 0;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-md);
+  background: none;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.backToActive:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: 1px;
+}
+
+.activeRun {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+}
+
+.historyFailed {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.announce {
+  min-height: 1em;
+  margin: 0;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* 页面级确认层（覆盖草稿 / 重新生成一张）。 */
+
+.confirmLayer {
+  position: fixed;
+  inset: var(--dsh-frame-chrome-top, 0px) 0 0 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.confirmMask {
+  position: absolute;
+  inset: 0;
+  background: var(--dsw-alias-bg-mask-2);
+}
+
+.confirmCard {
+  position: relative;
+  box-sizing: border-box;
+  width: min(400px, 100%);
+  padding: 16px;
+  border-radius: var(--dsw-radius-xl, 20px);
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 24%);
+}
+
+.confirmHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.confirmTitle {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+.confirmClose {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  min-height: 32px;
+  border: none;
+  border-radius: var(--dsw-radius-md);
+  background: none;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+
+.confirmBody {
+  margin: 10px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+}
+
+.confirmFooter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+.confirmPrimary,
+.confirmSecondary {
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: var(--dsw-radius-md);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.confirmPrimary {
+  border: none;
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-label-primary-foreground);
+}
+
+.confirmSecondary {
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: none;
+  color: var(--dsw-alias-label-primary);
+}
+
+.confirmPrimary:focus-visible,
+.confirmSecondary:focus-visible,
+.backToActive:focus-visible,
+.pickerClose:focus-visible,
+.pickerConfirm:focus-visible,
+.pickerCancel:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: 1px;
+}
+
+/* 图库参考选择弹层。 */
+
+.pickerLayer {
+  position: fixed;
+  inset: var(--dsh-frame-chrome-top, 0px) 0 0 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.pickerMask {
+  position: absolute;
+  inset: 0;
+  background: var(--dsw-alias-bg-mask-2);
+}
+
+.pickerCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(720px, 100%);
+  max-height: min(560px, calc(100vh - 32px));
+  border-radius: var(--dsw-radius-xl, 20px);
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 24%);
+}
+
+.pickerHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 16px 10px;
+}
+
+.pickerTitle {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+.pickerClose {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  min-height: 32px;
+  border: none;
+  border-radius: var(--dsw-radius-md);
+  background: none;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+
+.pickerBody {
+  min-height: 0;
+  padding: 0 16px;
+  overflow-y: auto;
+}
+
+.pickerFooter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px 14px;
+}
+
+.pickerCount {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.pickerConfirm,
+.pickerCancel {
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: var(--dsw-radius-md);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.pickerConfirm {
+  border: none;
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-label-primary-foreground);
+}
+
+.pickerConfirm:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.pickerCancel {
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: none;
+  color: var(--dsw-alias-label-primary);
 }
 
 /* 悬停增强只在精确指针；触摸端保持常显入口。 */

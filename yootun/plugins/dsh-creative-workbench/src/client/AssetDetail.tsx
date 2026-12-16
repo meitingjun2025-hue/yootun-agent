@@ -27,7 +27,7 @@ import {
   IconCloseOutlineRegular,
   IconLoadingOutlineRegular,
   IconWarningTriangleOutlineRegular,
-} from '@deepseek-ai/dsh-client-ui-primitives/src/client/icons/index.tsx'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
   deleteCreativeAsset,
   fetchCreativeFile,

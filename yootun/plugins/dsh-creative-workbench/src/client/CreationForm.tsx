@@ -1,65 +1,104 @@
 /**
  * 创作台表单（画板 A/F 右栏；§1.3 最短操作、§1.4 模型与高级项）：提示词、
- * 参考图空态、模型、比例、分辨率、数量单选组与「更多设置」折叠。表单保持
- * 纯展示：值与动作全部来自 {@linkcode CreativeController}。约束呈现——
+ * 参考条（{@linkcode ReferenceStrip} 受控接入）、模型、比例、分辨率、数量单
+ * 选组与「更多设置」折叠。表单保持纯展示：值与动作全部来自注册周期 store 的
+ * 控制器（{@linkcode CreativeWorkbenchActions}）。约束呈现——
  *
  * - 只有一个可选项的选择器不渲染（§1.1）：单模型显示只读名称，单输出格式 /
  *   背景 / 优化模式的高级选择器整行隐藏。
  * - 透明与 JPEG 不组合：透明时禁选 JPEG，且模型要求参考图时给可见提示。
- * - 提交禁用给可见原因：空白是初态自然禁用（画板 F），超限与创建关闭有文案。
+ * - 提交禁用给可见原因：空白是初态自然禁用（画板 F）；超限、参考图解析中 /
+ *   删除失败、创建关闭各有文案。参考草稿状态由 store 派生，与主按钮守卫
+ *   （`actions.submit` 入口）同一判定源，按钮状态与守卫一致。
  * - 费用提示常驻按钮旁（§1.3.1）；失败就地呈现并保留全部输入。
+ * - `focusToken` 变化时聚焦提示词（复用参数 / 继续创作回填后，§1.3.6）。
  * @module
  */
-import { useId, type ReactNode } from 'react'
+import { useId, useEffect, useRef, type ReactNode } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
   CreativeBootstrap,
   CreativeRatio,
-  CreativeSlotCount,
   ImageBackground,
   ImageOptimizeMode,
   ImageOutputFormat,
   ImageResolution,
 } from './schema.ts'
+import type { CreativeSlotCount } from './schema.ts'
 import { failureMessageOf } from './flows.ts'
-import type { Translate } from './locales.ts'
-import type { CreativeController, CreativeDraft, CreativeSubmitState } from './use-creative.ts'
+import type { CreativeLocaleKey, Translate } from './locales.ts'
+import type { RefTranslate } from './reference-locales.ts'
+import { ReferenceStrip } from './ReferenceStrip.tsx'
+import type {
+  CreativeRefDraftState,
+  CreativeSubmitState,
+  CreativeWorkbenchActions,
+} from './creative-store.ts'
 import css from './workbench.module.css'
 
 export interface CreationFormProps {
+  /** 页面 translate（键集含页面词典；提示词与状态文案）。 */
   t: Translate
+  /** 参考条单元 translate（键集含 ref.*；接线方传合并后的 translate）。 */
+  refT: RefTranslate
   bootstrap: CreativeBootstrap
-  draft: CreativeDraft
+  draft: CreativeDraftShape
   submit: CreativeSubmitState
-  actions: CreativeController['actions']
+  /** 参考草稿投影（store 派生；与提交守卫同一判定源）。 */
+  refs: CreativeRefDraftState
+  /** 保存重试在途集合之外的动作面（含参考动作与提交）。 */
+  actions: CreativeWorkbenchActions
+  /** 打开图库参考选择弹层（页面级弹层，不在表单内实现）。 */
+  onGalleryPick(): void
+  /** 变化时聚焦提示词（回填草稿后的焦点引导；值本身无语义）。 */
+  focusToken: number
+}
+
+/** 草稿投影（creative-store 的 CreativeDraft 结构面；避免再导出整包类型）。 */
+interface CreativeDraftShape {
+  prompt: string
+  modelId: string
+  ratio: CreativeRatio | null
+  resolution: ImageResolution
+  count: CreativeSlotCount
+  format: ImageOutputFormat
+  background: ImageBackground
+  optimize: ImageOptimizeMode
+  advancedOpen: boolean
 }
 
 /**
  * Render the creation form card.
- * @param props.t - page translate helper.
- * @param props.bootstrap - the loaded bootstrap projection.
- * @param props.draft - the in-memory draft.
- * @param props.submit - the submission state.
- * @param props.actions - the controller actions.
+ * @param props - the controlled props documented on {@linkcode CreationFormProps}.
  * @returns the form element.
  */
 export function CreationForm(props: CreationFormProps): ReactNode {
-  const { t, bootstrap, draft, submit, actions } = props
+  const { t, refT, bootstrap, draft, submit, refs, actions, onGalleryPick, focusToken } = props
   const idBase = useId()
   const promptId = `${idBase}-prompt`
   const countName = `${idBase}-count`
+  const promptRef = useRef<HTMLTextAreaElement | null>(null)
+  const firstFocus = useRef(true)
+  useEffect(() => {
+    // 初次挂载不抢焦点（画板 F 只在回填路径聚焦提示词）。
+    if (firstFocus.current) {
+      firstFocus.current = false
+      return
+    }
+    promptRef.current?.focus()
+  }, [focusToken])
   const model = bootstrap.models.find(option => option.modelId === draft.modelId)
   const codepoints = [...draft.prompt].length
   const overLimit = codepoints > bootstrap.limits.promptMaxCodepoints
   const creationClosed = !bootstrap.limits.creationEnabled
   const noModel = model === undefined
   // pending 与 verifying（响应丢失核查中）同属在途；unverified 是结果未知态，
-  // 禁止直接重新生成（先核实），二者都禁用主按钮。
+  // 禁止直接重新生成（先核实），二者都禁用主按钮。参考草稿解析中或含图库删
+  // 除失败项时同样禁止提交（§1.3.2），阻断原因由参考条给可见文字。
   const inFlight = submit.kind === 'pending' || submit.kind === 'verifying'
   const unverified = submit.kind === 'unverified'
-  // 参考图解析中、规格组合冲突等禁用项由 A 单元接入；首屏除超限、无模型与
-  // 部署关闭外只要求非空提示词。
-  const canSubmit = !inFlight && !unverified && !overLimit && !creationClosed && !noModel && draft.prompt.trim() !== ''
+  const canSubmit = !inFlight && !unverified && !overLimit && !creationClosed && !noModel
+    && !refs.submitBlocked && draft.prompt.trim() !== ''
   return (
     <form className={css.formCard} onSubmit={event => { event.preventDefault(); actions.submit() }}>
       <div className={css.field}>
@@ -71,6 +110,7 @@ export function CreationForm(props: CreationFormProps): ReactNode {
         </div>
         <textarea
           id={promptId}
+          ref={promptRef}
           className={css.promptTextarea}
           value={draft.prompt}
           placeholder={t('form.promptPlaceholder')}
@@ -91,26 +131,17 @@ export function CreationForm(props: CreationFormProps): ReactNode {
         )}
       </div>
 
-      <div className={css.field}>
-        <div className={css.fieldHead}>
-          <span className={css.fieldLabel}>{t('form.references')}</span>
-          <span className={css.countText}>
-            {t('form.referencesCount', { count: 0, max: bootstrap.limits.maxReferences })}
-          </span>
-          <button
-            type='button'
-            className={css.galleryPick}
-            disabled
-            title={t('form.referencesLater')}
-          >
-            {t('form.galleryPick')}
-          </button>
-        </div>
-        <div className={css.referencesEmpty} aria-hidden='true'>
-          <span className={css.referencesEmptyIcon}>+</span>
-          <span className={css.referencesEmptyText}>{t('form.referencesEmpty')}</span>
-        </div>
-      </div>
+      <ReferenceStrip
+        t={refT}
+        items={refs.items}
+        maxReferences={bootstrap.limits.maxReferences}
+        result={refs.lastResult}
+        blockReason={refs.blockReason}
+        onAddFiles={actions.addReferenceFiles}
+        onGalleryPick={onGalleryPick}
+        onRemove={actions.removeReference}
+        onMove={actions.moveReference}
+      />
 
       <div className={css.field}>
         <span className={css.fieldLabel} id={`${idBase}-model-label`}>{t('form.model')}</span>
@@ -298,3 +329,6 @@ function SelectField(props: {
 function countOptionsOf(maxCount: 1 | 4): readonly CreativeSlotCount[] {
   return maxCount === 1 ? [1] : [1, 2, 3, 4]
 }
+
+/** 供页面组合 t 键集的窄化别名（仅文档用途，保持与 locale 键集一致）。 */
+export type { CreativeLocaleKey }

@@ -1,10 +1,11 @@
 /**
  * 创作台 client 薄编排（实施单 §3.7 读取器 → 流程 → 组件）：bootstrap 读取、
  * 生成意图组装与失败归一。本模块不持有状态；一次意图的随机 `intentId` 由
- * schema 的 `newCreativeIntentId` 生成，参考图（A 单元）之外的首屏恒送空
- * references。与模型档案默认值相同的可选高级键不出现在发送体上（api.ts 的
- * `createArgsOf` 只在显式提供时携带）；业务校验（码点、模型目录、规格组合）
- * 在 Host 登记前裁决，本层不重复实现。失败保持可区分：
+ * schema 的 `newCreativeIntentId` 生成，有序 `references` 由提交方在提交时刻
+ * 组装后传入（本机文件此刻才编码 dataUri，图库只送 assetId）。与模型档案
+ * 默认值相同的可选高级键不出现在发送体上（api.ts 的 `createArgsOf` 只在
+ * 显式提供时携带）；业务校验（码点、模型目录、规格组合）在 Host 登记前裁
+ * 决，本层不重复实现。失败保持可区分：
  *
  * | 情形 | 归一 |
  * |---|---|
@@ -23,6 +24,7 @@ import {
   type CreativeIntentId,
   type CreativeModelOption,
   type CreativeRatio,
+  type CreativeReferenceArg,
   type CreativeRunId,
   type ImageBackground,
   type ImageOptimizeMode,
@@ -136,13 +138,15 @@ export interface CreativeIntentSnapshot {
 /**
  * 表单快照 → create 发送输入：`intentId` 由调用方按一次意图生成；可选高级键
  * 与模型档案默认值相同时省略（发送体最小化），`ratio`/`resolution`/`count`/
- * `references` 恒传。首屏（F）无参考图，恒送空数组；参考图由 A 单元接入。
+ * `references` 恒传。`references` 是提交时刻组装的有序参考（本机文件此刻才
+ * 编码 dataUri、图库只送 assetId）；无参考为空数组（§1.4：0 张省略语义）。
  * @param intentId - one random id per user intent.
  * @param snapshot - the frozen form snapshot.
  * @param model - the selected model's option row (default-value omission).
+ * @param references - the ordered wire references assembled at submit time.
  * @returns the create wire input.
  */
-export function creativeInputOf(intentId: CreativeIntentId, snapshot: CreativeIntentSnapshot, model: CreativeModelOption): CreativeCreateInput {
+export function creativeInputOf(intentId: CreativeIntentId, snapshot: CreativeIntentSnapshot, model: CreativeModelOption, references: readonly CreativeReferenceArg[]): CreativeCreateInput {
   return {
     intentId,
     prompt: snapshot.prompt,
@@ -153,7 +157,7 @@ export function creativeInputOf(intentId: CreativeIntentId, snapshot: CreativeIn
     ...(snapshot.format === model.defaultOutputFormat ? {} : { format: snapshot.format }),
     ...(snapshot.background === model.defaultBackground ? {} : { background: snapshot.background }),
     ...(snapshot.optimize === model.defaultOptimizeMode ? {} : { optimize: snapshot.optimize }),
-    references: [],
+    references,
   }
 }
 

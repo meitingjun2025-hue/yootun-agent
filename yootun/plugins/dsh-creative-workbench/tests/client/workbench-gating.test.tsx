@@ -19,8 +19,13 @@ import {
 } from '@yootun/dsh-workbench-access/src/client/service.ts'
 import { render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
+import { CreativeWorkbenchStore } from '../../src/client/creative-store.ts'
+import { refZh } from '../../src/client/reference-locales.ts'
+import { resultZh } from '../../src/client/result-locales.ts'
+import { galleryZh } from '../../src/client/gallery-locales.ts'
+import { detailZh } from '../../src/client/detail-locales.ts'
 import { apply, NS, PANEL_ID, PANEL_ORDER, WORKBENCH_ID, zh } from '../../src/client/index.ts'
-import { WorkbenchPage, type WorkbenchLocale } from '../../src/client/WorkbenchPage.tsx'
+import { WorkbenchPage, type WorkbenchLocale, type WorkbenchTranslate } from '../../src/client/WorkbenchPage.tsx'
 
 /** fake slots 记录的一条注册（只保留 apply 实际设置的字段）。 */
 interface FakeRegistrationOptions {
@@ -289,7 +294,7 @@ describe('创作台可见性接入门禁', () => {
     expect(WORKBENCH_ID).toBe('creative')
     expect(PANEL_ID).toBe('creative-workbench')
     expect(PANEL_ID.slice(0, -'-workbench'.length)).toBe(WORKBENCH_ID)
-    expect(access.subscriptions.size, 'whileCreativeAllowed 两轴共用一条 sync 订阅').toBe(1)
+    expect(access.subscriptions.size, 'whileCreativeAllowed 一条 sync 订阅 + 注册周期 store 的员工订阅').toBe(2)
   })
 
   it('撤权与失联注销，恢复授权后重新注册', () => {
@@ -335,7 +340,7 @@ describe('创作台可见性接入门禁', () => {
     apply(ctx)
     access.setRestricted(['creative'], ALICE)
     expect(access.gateDisposers).toHaveLength(1)
-    expect(access.subscriptions.size).toBe(1)
+    expect(access.subscriptions.size, 'gating 一条 + 注册周期 store 一条').toBe(2)
 
     for (const dispose of [...access.gateDisposers].reverse()) dispose()
 
@@ -355,20 +360,26 @@ describe('创作台可见性接入门禁', () => {
       },
       getSnapshot: () => seatSnapshot,
     }
-    const t = (key: keyof typeof zh, values?: Record<string, string | number>): string => {
-      const text = zh[key]
+    const mergedZh: Record<string, string> = { ...zh, ...refZh, ...resultZh, ...galleryZh, ...detailZh }
+    const t: WorkbenchTranslate = (key, values) => {
+      const text = mergedZh[key]
+      if (text === undefined) throw new Error(`unexpected locale key: ${key}`)
       if (values === undefined) return text
       return text.replace(/\{(\w+)\}/gu, (match, token: string) => values[token] === undefined ? match : String(values[token]))
     }
     // 未解析（null 快照）与缺省读面同样按「正在确认身份」呈现；该状态不发起
     // bootstrap 请求（真实加载链路由首屏行为测试在 fetch 层拦截验证）。
     const empty: AccessEmployeeObservable = { getSnapshot: () => null, subscribe: () => () => undefined }
-    const { unmount } = render(<WorkbenchPage locale={seat} t={t} employee={empty} />)
+    const store = new CreativeWorkbenchStore({ employee: empty })
+    const { unmount } = render(<WorkbenchPage locale={seat} t={t} employee={empty} store={store} />)
     expect(screen.getByText(zh['state.identity'])).toBeDefined()
     expect(screen.queryByText(zh['state.loading'])).toBeNull()
     unmount()
+    store.dispose()
 
-    render(<WorkbenchPage locale={seat} t={t} />)
+    const storeB = new CreativeWorkbenchStore({ employee: empty })
+    render(<WorkbenchPage locale={seat} t={t} store={storeB} />)
     expect(screen.getByText(zh['state.identity'])).toBeDefined()
+    storeB.dispose()
   })
 })

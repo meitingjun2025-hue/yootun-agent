@@ -17,7 +17,7 @@
  * @module
  */
 import { useState, type ReactNode } from 'react'
-import { IconLoadingOutlineRegular, IconWarningTriangleOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/src/client/icons/index.tsx'
+import { IconLoadingOutlineRegular, IconWarningTriangleOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { CreativeAssetId, CreativeRun, CreativeRunSlot } from './schema.ts'
 import { resultFailureKeyOf, type ResultLocaleKey, type ResultTranslate } from './result-locales.ts'
 import { ImagePreview } from './ImagePreview.tsx'

@@ -1,29 +1,38 @@
 /**
  * 创作台近史栏（画板 A/F 左栏；§1.3.4）：按受理时间倒序分天，一批一行；标题
- * 取 Host 安全截断的摘要标题，附时间与张数；封面取首个已保存槽位——缩略图的
- * 受控二进制读取与对象 URL 生命周期由 A/C 单元接入，本单元对有封面的行渲染
- * 中性占位块，无封面行不渲染图槽（进行态/失败本就没有封面）。行是信息展示，
- * 不承担「选历史改预览」的选择交互（A 单元接入），因此不是按钮、无空操作。
+ * 取 Host 安全截断的摘要标题，附时间与张数；封面取首个已保存槽位，经受控
+ * 二进制读取（`useCreativeImage` 的 `thumb` 变体；对象 URL 生命周期归 hook），
+ * 无封面行不渲染图槽（进行态/失败本就没有封面）。行是选择入口——选历史只改
+ * 预览，不覆盖当前草稿（§1.3.4 / U07）；当前预览的行以选中语义（`data-active`
+ * + aria-current）表达。行内时间与状态是信息展示，不是按钮。
  * @module
  */
-import type { ReactNode } from 'react'
-import type { CreativeRunSummary } from './schema.ts'
+import { type ReactNode } from 'react'
+import { IconLoadingOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { CreativeCover, CreativeRunId, CreativeRunSummary } from './schema.ts'
 import type { Translate } from './locales.ts'
+import { useCreativeImage } from './use-creative-image.ts'
 import css from './workbench.module.css'
 
 export interface RecentRunsProps {
   t: Translate
   runs: readonly CreativeRunSummary[]
+  /** 当前预览的 run（选中语义）；`null` 为跟随当前批次。 */
+  activeRunId: CreativeRunId | null
+  /** 选择一条历史（只改预览；调用方负责读取 run 投影）。 */
+  onSelect(runId: CreativeRunId): void
 }
 
 /**
- * Render the recent-runs pane: day-grouped summaries or the F empty state.
+ * Render the recent-runs pane: day-grouped selectable rows or the F empty state.
  * @param props.t - page translate helper.
  * @param props.runs - the local recent summaries, newest first.
+ * @param props.activeRunId - the run currently shown in the preview pane.
+ * @param props.onSelect - row selection callback (preview only, never overwrites the draft).
  * @returns the pane element.
  */
 export function RecentRuns(props: RecentRunsProps): ReactNode {
-  const { t, runs } = props
+  const { t, runs, activeRunId, onSelect } = props
   if (runs.length === 0) {
     return (
       <div className={css.historyPane}>
@@ -43,16 +52,27 @@ export function RecentRuns(props: RecentRunsProps): ReactNode {
             <p className={css.historyDayLabel}>{group.label}</p>
             <ul className={css.historyItems}>
               {group.runs.map(run => (
-                <li key={run.runId} className={css.historyItem}>
-                  <span className={run.cover === null ? css.historyNoCover : css.historyCover} aria-hidden='true' />
-                  <span className={css.historyBody}>
-                    <span className={css.historyTitle} title={run.title}>{run.title}</span>
-                    <span className={css.historyMeta}>
-                      {formatTime(run.createdAt)}
-                      <span aria-hidden='true'> · </span>
-                      {t('history.countUnit', { count: run.requestedCount })}
+                <li key={run.runId} className={css.historyDayItem}>
+                  <button
+                    type='button'
+                    className={css.historyItem}
+                    data-active={run.runId === activeRunId || undefined}
+                    aria-current={run.runId === activeRunId ? 'true' : undefined}
+                    onClick={() => { onSelect(run.runId) }}
+                  >
+                    <RunCover t={t} cover={run.cover} />
+                    <span className={css.historyBody}>
+                      <span className={css.historyTitle} title={run.title}>{run.title}</span>
+                      <span className={css.historyMeta}>
+                        {formatTime(run.createdAt)}
+                        <span aria-hidden='true'> · </span>
+                        {t('history.countUnit', { count: run.requestedCount })}
+                      </span>
                     </span>
-                  </span>
+                    <span className={css.historyVisuallyHidden}>
+                      {t('history.open', { title: run.title, time: formatTime(run.createdAt), count: run.requestedCount })}
+                    </span>
+                  </button>
                 </li>
               ))}
             </ul>
@@ -61,6 +81,22 @@ export function RecentRuns(props: RecentRunsProps): ReactNode {
       </div>
     </div>
   )
+}
+
+/** 行内封面：有封面的行受控读取缩略图（失败文字可辨），无封面行无图槽。 */
+function RunCover(props: { t: Translate; cover: CreativeCover | null }): ReactNode {
+  const { t, cover } = props
+  const state = useCreativeImage({ assetId: cover?.assetId ?? null, variant: 'thumb' })
+  if (cover === null) return <span className={css.historyNoCover} aria-hidden='true' />
+  if (state.kind === 'ready') return <img className={css.historyCover} src={state.url} alt='' decoding='async' />
+  if (state.kind === 'loading') {
+    return (
+      <span className={css.historyCover} aria-hidden='true'>
+        <span className={css.historyCoverSpin}><IconLoadingOutlineRegular size={12} /></span>
+      </span>
+    )
+  }
+  return <span className={css.historyCover} data-failed='true' title={t('history.coverFailed')} aria-hidden='true' />
 }
 
 interface DayGroup {

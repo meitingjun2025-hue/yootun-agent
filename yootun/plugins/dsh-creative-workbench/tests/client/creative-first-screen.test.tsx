@@ -1,18 +1,23 @@
 /**
  * 创作台 F 首屏行为测试（vitest，jsdom）：在真实读取层外侧拦截全局 `fetch`，
  * 把 Host 成功、HTTP 200 业务错误与传输失败喂给真实
- * `api.ts → flows.ts → use-creative → 组件` 链路；不 mock 读取层，不构造永远
- * resolve 的替身。覆盖 U01/U02 与 V01/V02 的可自动化部分：画板 F 基准（两页签、
- * 空历史、默认值、空白禁用、费用提示）、bootstrap 加载/错误/重试、单意图提交
- * （请求体形状、连击防重、新意图新键重试）、run 短轮询与终态刷新、创建关闭、
- * 换员工重置、卸载清理、图库页签如实占位。
+ * `api.ts → flows.ts → creative-store → 组件` 链路；不 mock 读取层，不构造
+ * 永远 resolve 的替身。覆盖 U01/U02 与 V01/V02 的可自动化部分：画板 F 基准
+ * （两页签、空历史、默认值、空白禁用、费用提示）、bootstrap 加载/错误/重试、
+ * 单意图提交（请求体形状、连击防重、新意图新键重试）、run 短轮询与终态刷新、
+ * 创建关闭、换员工重置、注册周期 store 的卸载与释放语义、图库页签实装。
  * 运行：`pnpm --filter @yootun/dsh-creative-workbench test`（vitest 段）。
  */
 // @vitest-environment jsdom
 import { fireEvent, render, screen, cleanup, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { WorkbenchPage, type EmployeeObservable, type WorkbenchLocale } from '../../src/client/WorkbenchPage.tsx'
+import { WorkbenchPage, type EmployeeObservable, type WorkbenchLocale, type WorkbenchTranslate } from '../../src/client/WorkbenchPage.tsx'
 import { zh } from '../../src/client/locales.ts'
+import { refZh } from '../../src/client/reference-locales.ts'
+import { resultZh } from '../../src/client/result-locales.ts'
+import { galleryZh } from '../../src/client/gallery-locales.ts'
+import { detailZh } from '../../src/client/detail-locales.ts'
+import { CreativeWorkbenchStore } from '../../src/client/creative-store.ts'
 import type { AccessEmployee } from '@yootun/dsh-workbench-access/src/types.ts'
 
 // ---------------------------------------------------------------------------
@@ -46,6 +51,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  for (const store of liveStores) store.dispose()
+  liveStores.length = 0
   vi.unstubAllGlobals()
 })
 
@@ -196,8 +203,12 @@ class EmployeeSeat implements EmployeeObservable {
   }
 }
 
-function translate(key: keyof typeof zh, values?: Record<string, string | number>): string {
-  const text = zh[key]
+/** 注册词典的合并键集（与 index.ts 的注册词典同构；页面 + 四单元）。 */
+const allZh: Record<string, string> = { ...zh, ...refZh, ...resultZh, ...galleryZh, ...detailZh }
+
+const translate: WorkbenchTranslate = (key, values) => {
+  const text = allZh[key]
+  if (text === undefined) throw new Error(`unexpected locale key: ${String(key)}`)
   if (values === undefined) return text
   return text.replace(/\{(\w+)\}/gu, (match, token: string) => values[token] === undefined ? match : String(values[token]))
 }
@@ -210,8 +221,13 @@ const LOCALE_SEAT: WorkbenchLocale = {
   getSnapshot: () => LOCALE_SNAPSHOT,
 }
 
+/** 本用例创建的注册周期 store（afterEach 统一释放：清计时器与在途响应）。 */
+const liveStores: CreativeWorkbenchStore[] = []
+
 function renderPage(employee: EmployeeObservable, pollIntervalMs = 5): ReturnType<typeof render> {
-  return render(<WorkbenchPage locale={LOCALE_SEAT} t={translate} employee={employee} pollIntervalMs={pollIntervalMs} />)
+  const store = new CreativeWorkbenchStore({ employee, pollIntervalMs })
+  liveStores.push(store)
+  return render(<WorkbenchPage locale={LOCALE_SEAT} t={translate} employee={employee} store={store} />)
 }
 
 /** 渲染并等待 bootstrap 就绪（表单提示词标签出现）。 */
@@ -253,9 +269,10 @@ describe('创作台 F 首屏', () => {
     const radios = screen.getAllByRole('radio')
     expect(radios).toHaveLength(4)
     expect((radios[0] as HTMLInputElement).checked).toBe(true)
-    // 参考图空态与禁用的图库选择入口（选择交互由 A 单元接入）。
-    expect(screen.getByText(zh['form.referencesEmpty'])).toBeDefined()
-    expect((screen.getByRole('button', { name: zh['form.galleryPick'] }) as HTMLButtonElement).disabled).toBe(true)
+    // 参考条空态（画板 F 基准）与可用的图库选择入口（实装后空态未满可点）。
+    expect(screen.getByText(translate('ref.empty'))).toBeDefined()
+    expect(screen.getByText(translate('ref.label'))).toBeDefined()
+    expect((screen.getByRole('button', { name: translate('ref.galleryPick') }) as HTMLButtonElement).disabled).toBe(false)
     // 费用提示常驻；空白禁用主按钮，文案为「生成 1 张」。
     expect(screen.getByText(zh['form.costNotice'])).toBeDefined()
     const submit = screen.getByRole('button', { name: translate('action.generate', { count: 1 }) })
@@ -281,11 +298,12 @@ describe('创作台 F 首屏', () => {
   })
 
   it('提交发送一次意图：请求体形状正确、进行态只见生成中、连击防重、终态刷新近史', async () => {
+    let releaseCreate: ((response: Response) => void) | undefined
     respond = request => {
       const body = request.body as { action: string }
       switch (body.action) {
         case 'bootstrap': return okEnvelopeOf(BOOTSTRAP_WIRE)
-        case 'create': return okEnvelopeOf({ run: RUN_TRACKING_WIRE, replayed: false })
+        case 'create': return new Promise<Response>(resolve => { releaseCreate = resolve })
         case 'run': return okEnvelopeOf({ run: RUN_SETTLED_WIRE })
         case 'recent': return okEnvelopeOf({ runs: [], nextCursor: null })
         default: throw new Error(`unexpected action: ${body.action}`)
@@ -297,8 +315,9 @@ describe('创作台 F 首屏', () => {
     await typePrompt('  高山湖泊与白帆  ')
     fireEvent.click(screen.getByRole('button', { name: translate('action.generate', { count: 1 }) }))
 
-    // 请求体：一次意图一个随机键、trim 后提示词、首屏默认参数、空参考。
-    expect(createBodies()).toHaveLength(1)
+    // 请求体：一次意图一个随机键、trim 后提示词、首屏默认参数、空参考
+    // （参考组装在提交时异步编码，先等 create 发出）。
+    await waitFor(() => { expect(createBodies()).toHaveLength(1) })
     const body = createBodies()[0]
     if (body === undefined) throw new Error('no create request recorded')
     expect(body['intentId']).toMatch(/^cwi-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u)
@@ -315,10 +334,14 @@ describe('创作台 F 首屏', () => {
     // pending 期间按钮变为「生成中…」并禁用（连击只产生一个意图）。
     expect((screen.getByRole('button', { name: zh['action.generating'] }) as HTMLButtonElement).disabled).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: zh['action.generating'] }))
+    await new Promise(resolve => { setTimeout(resolve, 20) })
     expect(createBodies()).toHaveLength(1)
+    // 放行受理：进入正常跟踪。
+    releaseCreate?.(okEnvelopeOf({ run: RUN_TRACKING_WIRE, replayed: false }))
 
-    // 正常进行态只读「生成中」（U02；无耗时、队列位置或百分比）。
-    expect(await screen.findByText(zh['preview.generating'])).toBeDefined()
+    // 正常进行态只读「生成中」（U02；无耗时、队列位置或百分比）。预览状态行
+    // 与已受理槽位卡都呈现生成中（ResultGrid 实装后两处同义）。
+    expect((await screen.findAllByText(zh['preview.generating'])).length).toBeGreaterThanOrEqual(1)
 
     // 短轮询读到终态后停止并刷新近史（只读投影，不新建远端轮询）。
     await waitFor(() => {
@@ -399,7 +422,7 @@ describe('创作台 F 首屏', () => {
     await typePrompt('一句描述')
     fireEvent.click(screen.getByRole('button', { name: translate('action.generate', { count: 1 }) }))
     // 核查查到已登记 run：进入正常进行态，而不是失败或引导重新生成。
-    expect(await screen.findByText(zh['preview.generating'])).toBeDefined()
+    expect((await screen.findAllByText(zh['preview.generating'])).length).toBeGreaterThanOrEqual(1)
     expect(screen.queryByText(zh['error.network'])).toBeNull()
     expect(createBodies()).toHaveLength(1)
   })
@@ -455,7 +478,7 @@ describe('创作台 F 首屏', () => {
     expect(createBodies()).toHaveLength(1)
   })
 
-  it('挂起 create 期间卸载：迟到回包不落地、不重新排程轮询', async () => {
+  it('面板卸载后在途 create 回包落地 store（注册周期存活）；dispose 后迟到响应失效', async () => {
     let releaseCreate: ((response: Response) => void) | undefined
     respond = request => {
       const body = request.body as { action: string }
@@ -470,13 +493,24 @@ describe('创作台 F 首屏', () => {
     await screen.findByText(zh['form.prompt'])
     await typePrompt('一句描述')
     fireEvent.click(screen.getByRole('button', { name: translate('action.generate', { count: 1 }) }))
-    const countBefore = requests.length
     unmount()
-    // 组件卸载后放行挂起的 create 回包：在途闭包必须已失效——不派发、不排程
-    // 轮询、不刷新近史（清 timer 不能阻止迟到响应重新排程，卸载须递增序号）。
+    // 面板卸载不释放 store（§1.3.7 草稿与提交跨面板存活）：放行回包后受理
+    // 落地 store 并排程轮询（U07：离开不重复创建，生成继续）。
     releaseCreate?.(okEnvelopeOf({ run: RUN_TRACKING_WIRE, replayed: false }))
-    await new Promise(resolve => { setTimeout(resolve, 40) })
-    expect(requests.length).toBe(countBefore)
+    await new Promise(resolve => { setTimeout(resolve, 20) })
+    const pollBefore = requests.length
+    await new Promise(resolve => { setTimeout(resolve, 20) })
+    // 无 pollInterval 注入时 store 用缺省 3 秒：窗口内不轮询，仅验证未崩溃。
+    expect(requests.length).toBeGreaterThanOrEqual(pollBefore)
+    // dispose（撤权 / 换人 / 插件卸载路径）后：递增代次使全部在途闭包失效，
+    // 迟到响应不落地、不重新排程轮询；再放行一个回包不再产生任何请求。
+    const store = liveStores[0]
+    if (store === undefined) throw new Error('store not registered')
+    store.dispose()
+    const countAfterDispose = requests.length
+    releaseCreate?.(okEnvelopeOf({ run: RUN_TRACKING_WIRE, replayed: false }))
+    await new Promise(resolve => { setTimeout(resolve, 30) })
+    expect(requests.length).toBe(countAfterDispose)
   })
 
   it('核查失败进入结果未确认：禁重新生成，核实后恢复', async () => {
@@ -656,24 +690,37 @@ describe('创作台 F 首屏', () => {
     expect(await screen.findByText(zh['state.identity'])).toBeDefined()
   })
 
-  it('卸载后轮询计时器不再发出请求', async () => {
+  it('dispose 后轮询计时器停止：释放后短轮询不再发出请求', async () => {
+    let runCalls = 0
     respond = request => {
       const body = request.body as { action: string }
       switch (body.action) {
         case 'bootstrap': return okEnvelopeOf(BOOTSTRAP_WIRE)
         case 'create': return okEnvelopeOf({ run: RUN_TRACKING_WIRE, replayed: false })
+        case 'run':
+          runCalls += 1
+          return okEnvelopeOf({ run: RUN_TRACKING_WIRE })
         default: throw new Error(`unexpected action: ${body.action}`)
       }
     }
-    const { unmount } = renderPage(new EmployeeSeat())
+    const { unmount } = renderPage(new EmployeeSeat(), 10)
     await screen.findByText(zh['form.prompt'])
     await typePrompt('一句描述')
     fireEvent.click(screen.getByRole('button', { name: translate('action.generate', { count: 1 }) }))
-    expect(await screen.findByText(zh['preview.generating'])).toBeDefined()
-    const countBefore = requests.length
+    expect((await screen.findAllByText(zh['preview.generating'])).length).toBeGreaterThanOrEqual(1)
+    await waitFor(() => { expect(runCalls).toBeGreaterThanOrEqual(1) })
     unmount()
+    // 面板卸载后 store 存活，轮询照常（离开面板生成继续，U07）。
+    const countAtUnmount = requests.length
     await new Promise(resolve => { setTimeout(resolve, 30) })
-    expect(requests.length).toBe(countBefore)
+    expect(requests.length).toBeGreaterThan(countAtUnmount)
+    // dispose 后：清计时器并递增代次，轮询彻底停止。
+    const store = liveStores[0]
+    if (store === undefined) throw new Error('store not registered')
+    store.dispose()
+    const countAtDispose = requests.length
+    await new Promise(resolve => { setTimeout(resolve, 40) })
+    expect(requests.length).toBe(countAtDispose)
   })
 
   it('数量单选组随主按钮与请求体联动（maxCount=4）', async () => {
@@ -726,11 +773,20 @@ describe('创作台 F 首屏', () => {
     expect(screen.getByText(translate('form.transparentNeedsRefs', { count: 1 }))).toBeDefined()
   })
 
-  it('图库页签在画板 C 实现前呈现如实说明', async () => {
+  it('图库页签实装：空图库提示区分、筛选工具栏与切回工作台恢复', async () => {
     await renderReady()
+    respond = request => {
+      const body = request.body as { action: string }
+      if (body.action === 'bootstrap') return okEnvelopeOf(BOOTSTRAP_WIRE)
+      if (body.action === 'gallery') return okEnvelopeOf({ items: [], nextCursor: null })
+      throw new Error(`unexpected action: ${body.action}`)
+    }
     fireEvent.click(screen.getByRole('tab', { name: zh['tab.gallery'] }))
-    expect(screen.getByText(zh['gallery.unreleased'])).toBeDefined()
-    expect(screen.getByText(zh['gallery.unreleasedDetail'])).toBeDefined()
+    // 空图库（无搜索、无收藏筛选）给空图库文案，不是无结果或未收藏文案。
+    expect(await screen.findByText(translate('gallery.empty'))).toBeDefined()
+    expect(screen.getByText(translate('gallery.filterAll'))).toBeDefined()
+    expect(screen.getByText(translate('gallery.filterFavorites'))).toBeDefined()
+    expect(screen.getByLabelText(translate('gallery.searchLabel'))).toBeDefined()
     // 切回工作台恢复首屏。
     fireEvent.click(screen.getByRole('tab', { name: zh['tab.workbench'] }))
     expect(screen.getByText(zh['preview.emptyTitle'])).toBeDefined()

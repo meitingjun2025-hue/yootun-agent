@@ -1,10 +1,13 @@
 /**
  * 创作台 client 半：root `main` 中央面板 + `sidebar.panellist` 入口
  * （plugin-ui-ux §2.1：一个业务域一个面板、locale-aware 名称、order）。词典
- * zh 为键集事实源；页面组件经 ctx.effect 注册并在卸载时释放。
+ * 为页面词典与参考条 / 结果 / 图库 / 详情四个单元词典的合并集（zh / en 各自
+ * 对象展开，键集互不重叠）；页面组件经 ctx.effect 注册并在卸载时释放。
  * 注册寿命绑定 `ctx.yootunWorkbenchAccess.whileAllowed('creative')` 的严格判定
  * （1215 实施单 §2.6.2）：unknown / 不可用 / 兼容开放 / 无可信员工一律不注册，
- * 同角色换人先注销再注册；员工读面经 employee observable 保留给页面渲染。
+ * 同角色换人先注销再注册——注册回调内创建的 {@linkcode CreativeWorkbenchStore}
+ * 随之重建，即「切员工清空草稿」（§1.3.7：草稿跨面板重挂载存活一个注册周期）；
+ * 员工读面经 employee observable 保留给页面渲染。
  * @module
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
@@ -15,20 +18,38 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import { NS, PANEL_ID, PANEL_ORDER, WORKBENCH_ID } from '../constants.ts'
-import { zh, en, type CreativeLocaleKey } from './locales.ts'
+import { zh, en } from './locales.ts'
+import { refZh, refEn } from './reference-locales.ts'
+import { resultZh, resultEn } from './result-locales.ts'
+import { galleryZh, galleryEn } from './gallery-locales.ts'
+import { detailZh, detailEn } from './detail-locales.ts'
+import { CreativeWorkbenchStore } from './creative-store.ts'
 import './kit-styles.ts'
 import { WorkbenchIcon } from './WorkbenchIcon.tsx'
-import { WorkbenchPage, type WorkbenchLocale, type WorkbenchPageProps } from './WorkbenchPage.tsx'
+import { WorkbenchPage, type MergedLocaleKey, type WorkbenchLocale, type WorkbenchPageProps, type WorkbenchTranslate } from './WorkbenchPage.tsx'
 
 export { NS, zh, en, type CreativeLocaleKey } from './locales.ts'
+export { refZh, refEn, type RefLocaleKey } from './reference-locales.ts'
+export { resultZh, resultEn, type ResultLocaleKey } from './result-locales.ts'
+export { galleryZh, galleryEn, type GalleryLocaleKey } from './gallery-locales.ts'
+export { detailZh, detailEn, type DetailLocaleKey } from './detail-locales.ts'
+export { CreativeWorkbenchStore, type CreativeWorkbenchState, type CreativeWorkbenchActions } from './creative-store.ts'
 export { PANEL_ID, PANEL_ORDER, WORKBENCH_ID } from '../constants.ts'
 export { WorkbenchIcon } from './WorkbenchIcon.tsx'
-export { WorkbenchPage, type EmployeeObservable, type WorkbenchLocale, type WorkbenchPageProps } from './WorkbenchPage.tsx'
+export {
+  WorkbenchPage,
+  type EmployeeObservable,
+  type MergedLocaleKey,
+  type WorkbenchLocale,
+  type WorkbenchPageProps,
+  type WorkbenchTranslate,
+} from './WorkbenchPage.tsx'
 
+/** 合并后的注册词典（键集 = 页面 + 四单元；zh / en 全量同步）。 */
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
-    /** 创作台文案。 */
-    'yootun.creativeWorkbench': CreativeLocaleKey
+    /** 创作台文案（页面与四单元合并键集）。 */
+    'yootun.creativeWorkbench': MergedLocaleKey
   }
 }
 
@@ -49,35 +70,45 @@ export function createWorkbenchLocaleSeat(face: { subscribe(fn: () => void): () 
   }
 }
 
+/** 注册词典（zh / en 合并对象；键集 = 页面 + 四单元，互不重叠）。 */
+const mergedDictionaries = {
+  zh: { ...zh, ...refZh, ...resultZh, ...galleryZh, ...detailZh } satisfies Record<MergedLocaleKey, string>,
+  en: { ...en, ...refEn, ...resultEn, ...galleryEn, ...detailEn } satisfies Record<MergedLocaleKey, string>,
+}
+
 /**
  * Mount the central panel and the sidebar entry.
  * @param ctx - the browser plugin context.
  */
 export function apply(ctx: ClientContext): void {
   const t = ctx.locale.bind(NS)
-  ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'yootun-creative-workbench: dictionaries')
+  ctx.effect(() => ctx.locale.register(NS, mergedDictionaries), 'yootun-creative-workbench: dictionaries')
 
   const locale = createWorkbenchLocaleSeat(ctx.locale)
 
-  const injected = (): WorkbenchPageProps => ({
+  const injected = (store: CreativeWorkbenchStore): WorkbenchPageProps => ({
     locale,
-    t: (key, values) => {
+    t: ((key: MergedLocaleKey, values?: Record<string, string | number>): string => {
       const text = t(key)
       if (values === undefined) return text
       return text.replace(/\{(\w+)\}/gu, (match, token: string) => {
         const value = values[token]
         return value === undefined ? match : String(value)
       })
-    },
+    }) satisfies WorkbenchTranslate,
     employee: ctx.yootunWorkbenchAccess.employee,
+    store,
   })
 
   const registerPanels = (): (() => void) => {
+    // 注册周期 store：面板卸载重挂载共享同一实例；本注册被撤销（撤权 / 换人
+    // / 插件卸载）时释放——清计时器、退订员工读面并回收全部对象 URL。
+    const store = new CreativeWorkbenchStore({ employee: ctx.yootunWorkbenchAccess.employee })
     const withdrawMain = ctx.slots.inject('main', () => ctx.slots.register({
       name: 'main',
       key: PANEL_ID,
       locale: NS,
-      inject: injected,
+      inject: () => injected(store),
     }, WorkbenchPage))
     const withdrawEntry = ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
       name: 'sidebar.panellist',
@@ -89,6 +120,7 @@ export function apply(ctx: ClientContext): void {
     return () => {
       withdrawEntry()
       withdrawMain()
+      store.dispose()
     }
   }
   ctx.effect(() => ctx.yootunWorkbenchAccess.whileAllowed(WORKBENCH_ID, registerPanels), 'yootun-creative-workbench: main + panellist')

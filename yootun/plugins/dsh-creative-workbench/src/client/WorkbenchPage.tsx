@@ -1,24 +1,68 @@
 /**
- * 创作台页面（画板 A/F 三栏首屏）：企业页面壳 + 头部（新建创作）+ 工作台 /
- * 图库两页签。bootstrap 加载、错误与重试由页面级状态呈现；工作台页签为近史、
- * 预览与表单三栏（容器查询断点：≤1119 收起近史栏，≤879 预览与表单堆叠），
- * 图库页签在画板 C 实现前只呈现如实说明（不渲染模拟作品）。状态与轮询来自
- * {@linkcode useCreative}：员工读面（与注册寿命共用同一通知轴）驱动代次隔离，
- * 换人 / 卸载由 hook 清理在途请求与轮询计时器。
+ * 创作台页面（画板 A/B/C/D/E/F 的页面编排）：企业页面壳 + 头部（新建创作）+
+ * 工作台 / 图库两页签。业务状态活在注册周期 store（{@linkcode CreativeWorkbenchStore}
+ * 由插槽接线方传入，面板卸载重挂载不丢）；本组件只持有随面板生命周期的 UI
+ * 态——页签、预览目标（当前批次 / 选中的历史）、详情与选择弹层、确认层、
+ * 收藏镜像与页面级播报。接线职责——
+ *
+ * - 预览栏：active 目标渲染当前提交 run（状态行 + {@linkcode ResultGrid} 逐
+ *   槽）；历史目标渲染选中 run 的只读投影，异步返回不抢走正在查看的历史
+ *   （§1.3.4 / U07），并有「回到当前批次」入口。
+ * - 近史：{@linkcode RecentRuns} 行选择只改预览目标，不覆盖草稿。
+ * - 表单：{@linkcode CreationForm} 参考条受控接入；「从图库选择」打开
+ *   {@linkcode GalleryPickerDialog}，确认后按选中顺序交给 store 入列。
+ * - 图库页签：{@linkcode GalleryPage} 实装（浏览模式）；删除经失效源同步列
+ *   表，联动近史刷新、草稿引用失败标记与预览 run 重读（§1.5 / U12）。
+ * - 详情：{@linkcode AssetDetail}（gallery / result 两个来源）；复用参数与
+ *   继续创作经覆盖确认后回填草稿（数量 1、回到工作台、聚焦提示词、绝不自
+ *   动生成，§1.3.6 / U10）；详情层收藏走页面级镜像写，成功后图库列表刷新。
+ * - 明确失败槽「重新生成 1 张」经确认层：新意图、新键、新额度（U04）；原批
+ *   参考无法找回时回填草稿要求重新选择，不隐式切成文生图。
+ * - 换员工 / 失联：store 代次轴清空业务状态，本组件同步关闭全部 UI 层。
  * @module
  */
-import { useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Button, SegmentedTabs, StateDot, type SegmentedTab } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { DataState, KitLocaleProvider, PluginHeader, PluginPageShell, createKitTranslate } from '@yootun/dsh-client-ui-kit'
 import { en as kitEn, zh as kitZh } from '@yootun/dsh-client-ui-kit'
 import type { AccessEmployee } from '@yootun/dsh-workbench-access'
+import { setCreativeFavorite, fetchCreativeRun } from './api.ts'
 import { failureMessageOf } from './flows.ts'
 import type { CreativeLocaleKey } from './locales.ts'
-import type { CreativeRun } from './schema.ts'
+import type { GalleryLocaleKey } from './gallery-locales.ts'
+import type { DetailLocaleKey } from './detail-locales.ts'
+import type { RefLocaleKey } from './reference-locales.ts'
+import type { ResultLocaleKey } from './result-locales.ts'
+import type { GalleryInvalidationSource } from './use-gallery.ts'
+import type {
+  CreativeAssetId,
+  CreativeRatio,
+  CreativeRun,
+  CreativeRunId,
+  CreativeRunSettings,
+} from './schema.ts'
+import { RATIOS } from './schema.ts'
 import { CreationForm } from './CreationForm.tsx'
 import { RecentRuns } from './RecentRuns.tsx'
-import { useCreative } from './use-creative.ts'
+import { ResultGrid, type ResultSlotRef } from './ResultGrid.tsx'
+import { GalleryPage } from './GalleryPage.tsx'
+import { AssetDetail } from './AssetDetail.tsx'
+import { GalleryPickerDialog } from './GalleryPickerDialog.tsx'
+import { PageConfirmDialog } from './PageConfirmDialog.tsx'
+import { CreativeWorkbenchStore, useCreative } from './use-creative.ts'
 import css from './workbench.module.css'
+
+/** 页面合并键集（页面词典 + 四个单元词典；接线时注册合并词典）。 */
+export type MergedLocaleKey =
+  | CreativeLocaleKey
+  | GalleryLocaleKey
+  | DetailLocaleKey
+  | RefLocaleKey
+  | ResultLocaleKey
+
+/** 页面与单元组件共用的 translate 形态（键集为合并集合；单元的窄键集视图
+ * 经参数逆变兼容，无需逐组件转换）。 */
+export type WorkbenchTranslate = (key: MergedLocaleKey, values?: Record<string, string | number>) => string
 
 /** locale 服务的订阅座位（官方 LocaleFace 的 subscribe/getSnapshot 投影）。 */
 export interface WorkbenchLocale {
@@ -38,15 +82,24 @@ export interface EmployeeObservable {
 
 export interface WorkbenchPageProps {
   locale: WorkbenchLocale
-  t: (key: CreativeLocaleKey, values?: Record<string, string | number>) => string
+  t: WorkbenchTranslate
   /** 员工读面；缺省（测试替身未提供）与未解析同样按「正在确认身份」呈现。 */
   employee?: EmployeeObservable | undefined
-  /** run 短轮询间隔（毫秒）；测试注入，生产走 hook 缺省值。 */
-  pollIntervalMs?: number | undefined
+  /** 注册周期 store（插槽接线方创建并传入；必传，页面不自建业务状态）。 */
+  store: CreativeWorkbenchStore
 }
 
 /** 页签值（画板 §1.1：只开放工作台与图库两个页签）。 */
 type WorkbenchTab = 'workbench' | 'gallery'
+
+/** 预览目标：`active` 跟随当前提交 run；否则是显式选中的历史 runId。 */
+type PreviewTarget = 'active' | CreativeRunId
+
+/** 待应用的详情回填（复用参数 / 继续创作；覆盖确认后执行）。 */
+interface PendingApply {
+  readonly kind: 'reuse' | 'continue'
+  readonly asset: { readonly assetId: CreativeAssetId; readonly prompt: string; readonly settings: CreativeRunSettings }
+}
 
 /** locale 缺省时未订阅员工读面的常量退订。 */
 function subscribeNone(): () => void {
@@ -58,14 +111,28 @@ function localeTagOf(active: string): 'zh' | 'en' {
   return active.startsWith('zh') ? 'zh' : 'en'
 }
 
+/** 页面持有的删除失效源（订阅面给 GalleryPage；emit 由删除完成路径调用）。 */
+function createInvalidationSource(): GalleryInvalidationSource & { emit(assetId: CreativeAssetId): void } {
+  const listeners = new Set<(assetId: CreativeAssetId) => void>()
+  return {
+    subscribe: listener => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    emit: assetId => {
+      for (const listener of [...listeners]) listener(assetId)
+    },
+  }
+}
+
 /**
- * Render the creative-workbench first screen: shell, header with New creation,
- * the two tabs, and the F three-pane workbench (recent, preview, form) or the
- * honest gallery notice.
+ * Render the creative-workbench page: shell, header with New creation, the two
+ * tabs, and the wired workbench / gallery panes plus the detail, picker and
+ * confirm layers.
  * @param props.locale - the locale seat.
- * @param props.t - the plugin translate helper.
+ * @param props.t - the merged-dictionary translate helper.
  * @param props.employee - the trusted employee read face, when provided.
- * @param props.pollIntervalMs - run poll interval override for tests.
+ * @param props.store - the registration-lifetime workbench store.
  * @returns the page region element.
  */
 export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
@@ -76,13 +143,229 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
   )
   const t = props.t
   const kitTranslate = localeTagOf(locale.active) === 'zh' ? createKitTranslate(kitZh) : createKitTranslate(kitEn)
-  const { state, actions } = useCreative({ employee: props.employee ?? null, pollIntervalMs: props.pollIntervalMs })
+  const { state, actions } = useCreative(props.store)
+  const employeeId = employee?.employeeId ?? null
+
+  // -- 面板级 UI 态（不跨面板重挂载存活） ---------------------------------------
   const [tab, setTab] = useState<WorkbenchTab>('workbench')
+  const [previewTarget, setPreviewTarget] = useState<PreviewTarget>('active')
+  const [detail, setDetail] = useState<{ assetId: CreativeAssetId; source: 'gallery' | 'result' } | null>(null)
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [pickerSelected, setPickerSelected] = useState<ReadonlySet<CreativeAssetId>>(new Set())
+  const [pendingApply, setPendingApply] = useState<PendingApply | null>(null)
+  const [regenRun, setRegenRun] = useState<CreativeRun | null>(null)
+  const [focusToken, setFocusToken] = useState(0)
+  const [favoriteMirror, setFavoriteMirror] = useState<ReadonlyMap<CreativeAssetId, boolean>>(new Map())
+  const [favoritePendingIds, setFavoritePendingIds] = useState<ReadonlySet<CreativeAssetId>>(new Set())
+  /** 图库详情收藏成功后的列表刷新代次（key 重挂载 GalleryPage）。 */
+  const [galleryEpoch, setGalleryEpoch] = useState(0)
+  const [notice, setNotice] = useState<{ readonly id: number; readonly text: string } | null>(null)
+  /** 历史 run 强制重读代次（删除后刷新预览引用）。 */
+  const [historyReadKey, setHistoryReadKey] = useState(0)
+  const noticeSeqRef = useRef(0)
+  const invalidationsRef = useRef<GalleryInvalidationSource & { emit(assetId: CreativeAssetId): void } | null>(null)
+  if (invalidationsRef.current === null) invalidationsRef.current = createInvalidationSource()
+  const invalidations = invalidationsRef.current
+  const historyCacheRef = useRef(new Map<CreativeRunId, CreativeRun>())
+  const historyCache = historyCacheRef.current
+
+  // 换员工 / 失联：store 已按代次重置业务状态；页面同步关闭全部 UI 层并清缓存。
+  useEffect(() => {
+    setPreviewTarget('active')
+    setDetail(null)
+    setPickerOpen(false)
+    setPickerSelected(new Set())
+    setPendingApply(null)
+    setRegenRun(null)
+    setFavoriteMirror(new Map())
+    setFavoritePendingIds(new Set())
+    historyCache.clear()
+  }, [employeeId, historyCache])
+
+  const bootstrap = state.bootstrap.kind === 'ready' ? state.bootstrap.data : null
+  const ready = bootstrap !== null && state.draft !== null
+
+  /** 提交动作包装：发起生成即把预览切回当前批次（用户刚发起的意图优先）。 */
+  const wrappedActions = useMemo(() => ({
+    ...actions,
+    submit: (): void => {
+      setPreviewTarget('active')
+      actions.submit()
+    },
+  }), [actions])
+
+  /**
+   * 把一次既有 run 的参数回填进草稿（复用参数 / 继续创作 / 参考回填共用）：
+   * 模型不在目录时保留当前模型（表单给不可用提示）；档位与高级值按模型档案
+   * 校验，不兼容值保留当前值；透明与 JPEG 冲突按 store 同一规则回退格式。
+   * 数量恒重置 1。
+   */
+  const applyRunSettings = (settings: CreativeRunSettings): void => {
+    if (bootstrap === null || state.draft === null) return
+    const model = bootstrap.models.find(option => option.modelId === settings.model)
+    if (model !== undefined) actions.setModel(model.modelId)
+    if (settings.ratio !== null && RATIOS.includes(settings.ratio as CreativeRatio)) {
+      actions.setRatio(settings.ratio as CreativeRatio)
+    } else {
+      actions.setRatio(null)
+    }
+    if (model !== undefined && model.sizeTiers.includes(settings.resolution)) {
+      actions.setResolution(settings.resolution)
+    }
+    // 背景不在当前模型档案时落模型默认；透明与 JPEG 不组合：回填 transparent
+    // 时 store 已把 JPEG 回退为 PNG，此处按同一规则推演最终背景再回填格式。
+    const backgroundAfter = model !== undefined && model.backgrounds.includes(settings.background)
+      ? settings.background
+      : model?.defaultBackground ?? settings.background
+    actions.setBackground(backgroundAfter)
+    const formatBefore = state.draft.format
+    const formatFallback = backgroundAfter === 'transparent'
+      && formatBefore === 'jpeg'
+      && model?.outputFormats.includes('png') === true
+    if (!formatFallback && model?.outputFormats.includes(settings.outputFormat) === true) {
+      // 回填 jpeg 而背景最终为 transparent：跳过（保持 PNG，§1.4 不组合）。
+      if (!(settings.outputFormat === 'jpeg' && backgroundAfter === 'transparent')) {
+        actions.setFormat(settings.outputFormat)
+      }
+    }
+    if (model?.optimizeModes.includes(settings.optimizeMode) === true) {
+      actions.setOptimize(settings.optimizeMode)
+    }
+    actions.setCount(1)
+  }
+
+  /** 执行待应用的详情回填（覆盖确认接受或草稿干净时直达）。 */
+  const applyPending = (pending: PendingApply): void => {
+    applyRunSettings(pending.asset.settings)
+    actions.setPrompt(pending.asset.prompt)
+    actions.resetReferences()
+    if (pending.kind === 'continue') actions.addGalleryReferences([pending.asset.assetId])
+    setTab('workbench')
+    setPreviewTarget('active')
+    setFocusToken(value => value + 1)
+    setDetail(null)
+  }
+
+  /** 复用参数 / 继续创作入口：草稿有未保存编辑先确认覆盖，取消原样保留。 */
+  const requestApply = (kind: 'reuse' | 'continue', asset: PendingApply['asset']): void => {
+    if (actions.isDraftDirty()) {
+      setPendingApply({ kind, asset })
+      return
+    }
+    applyPending({ kind, asset })
+  }
+
+  /** 打开重新生成确认（确定失败槽；run 来自当前预览目标）。 */
+  const openRegenerate = (run: CreativeRun): void => {
+    setRegenRun(run)
+  }
+
+  /** 重新生成确认接受：原批参考无法找回时回填草稿要求重选，否则直接新建。 */
+  const confirmRegenerate = (): void => {
+    if (regenRun === null) return
+    const run = regenRun
+    setRegenRun(null)
+    setPreviewTarget('active')
+    const readyRefs = state.refs.items.filter(item => item.phase === 'ready').length
+    if (run.referenceCount > 0 && readyRefs === 0) {
+      applyRunSettings(run.settings)
+      actions.setPrompt(run.prompt)
+      setFocusToken(value => value + 1)
+      setTab('workbench')
+      return
+    }
+    actions.regenerateOne(run)
+  }
+
+  /** 详情层收藏（页面级镜像写；失败回滚并播报一次）。 */
+  const toggleFavorite = (assetId: CreativeAssetId, target: boolean): void => {
+    if (favoritePendingIds.has(assetId)) return
+    const previous = favoriteMirror.get(assetId)
+    const nextMirror = new Map(favoriteMirror)
+    nextMirror.set(assetId, target)
+    setFavoriteMirror(nextMirror)
+    const nextPending = new Set(favoritePendingIds)
+    nextPending.add(assetId)
+    setFavoritePendingIds(nextPending)
+    void setCreativeFavorite(assetId, target).then(
+      result => {
+        setFavoriteMirror(current => new Map(current).set(assetId, result.favorite))
+        setFavoritePendingIds(current => {
+          const next = new Set(current)
+          next.delete(assetId)
+          return next
+        })
+        // 图库打开的详情收藏成功后刷新图库列表（列表值与 Host 对齐）。
+        if (detail?.source === 'gallery' && detail.assetId === assetId) setGalleryEpoch(value => value + 1)
+      },
+      () => {
+        setFavoriteMirror(current => {
+          const next = new Map(current)
+          if (previous === undefined) next.delete(assetId)
+          else next.set(assetId, previous)
+          return next
+        })
+        setFavoritePendingIds(current => {
+          const next = new Set(current)
+          next.delete(assetId)
+          return next
+        })
+        noticeSeqRef.current += 1
+        setNotice({ id: noticeSeqRef.current, text: t('favorite.failed') })
+      },
+    )
+  }
+
+  /** 删除完成联动：图库列表移除、草稿引用失败标记、近史与预览 run 刷新。 */
+  const onAssetDeleted = (assetId: CreativeAssetId): void => {
+    invalidations.emit(assetId)
+    actions.markGalleryReferenceDeleted(assetId)
+    actions.reloadRecent()
+    actions.refreshActiveRun()
+    if (previewTarget !== 'active') setHistoryReadKey(value => value + 1)
+    setFavoriteMirror(current => {
+      const next = new Map(current)
+      next.delete(assetId)
+      return next
+    })
+  }
+
+  /** 新建创作：清空草稿与选中态并恢复默认；弹层全部关闭，预览回当前批次。 */
+  const onNewCreation = (): void => {
+    actions.resetDraft()
+    setPreviewTarget('active')
+    setDetail(null)
+    setPickerOpen(false)
+    setPickerSelected(new Set())
+    setPendingApply(null)
+    setRegenRun(null)
+  }
+
+  /** 打开图库参考选择（容量已满时入口不可达；防御性再查）。 */
+  const openPicker = (): void => {
+    if (bootstrap === null || state.refs.items.length >= bootstrap.limits.maxReferences) return
+    setPickerSelected(new Set())
+    setPickerOpen(true)
+  }
+
+  /** 选择确认：按选中顺序交给 store 入列（超限组由 store 逐项聚合拒绝）。 */
+  const confirmPicker = (): void => {
+    if (pickerSelected.size === 0) return
+    actions.addGalleryReferences([...pickerSelected])
+    setPickerOpen(false)
+    setPickerSelected(new Set())
+  }
+
+  /** 删除后对历史预览的强制重读（忽略缓存；同一 runId 再次触发 effect）。 */
+  const reloadReadKey = (): void => {
+    setHistoryReadKey(value => value + 1)
+  }
+
   const tabs: readonly [SegmentedTab<WorkbenchTab>, SegmentedTab<WorkbenchTab>] = [
     { value: 'workbench', label: t('tab.workbench'), id: 'creative-workbench-tab-workbench', panelId: 'creative-workbench-panel-workbench' },
     { value: 'gallery', label: t('tab.gallery'), id: 'creative-workbench-tab-gallery', panelId: 'creative-workbench-panel-gallery' },
   ]
-  const ready = state.bootstrap.kind === 'ready' && state.draft !== null
+
   return (
     <KitLocaleProvider value={kitTranslate}>
       <PluginPageShell
@@ -91,7 +374,7 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
           <PluginHeader
             title={t('panel')}
             primaryAction={(
-              <Button variant='outline' disabled={!ready} onClick={() => { actions.resetDraft() }}>
+              <Button variant='outline' disabled={!ready} onClick={onNewCreation}>
                 <span className={css.newAction}>
                   <span aria-hidden='true'>+</span>
                   {t('action.new')}
@@ -119,44 +402,258 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
               : state.bootstrap.kind === 'ready' && state.draft !== null && (tab === 'workbench'
                   ? (
                       <div className={css.workbenchGrid}>
-                        <RecentRuns t={t} runs={state.recent} />
+                        <RecentRuns
+                          t={t}
+                          runs={state.recent}
+                          activeRunId={previewTarget === 'active' ? null : previewTarget}
+                          onSelect={runId => { setPreviewTarget(runId) }}
+                        />
                         <section className={css.previewPane} aria-label={t('preview.title')}>
-                          <h2 className={css.paneTitle}>{t('preview.title')}</h2>
+                          <div className={css.previewHead}>
+                            <h2 className={css.paneTitle}>{t('preview.title')}</h2>
+                            {previewTarget !== 'active' && (
+                              <button
+                                type='button'
+                                className={css.backToActive}
+                                onClick={() => { setPreviewTarget('active') }}
+                              >
+                                {t('action.backToActive')}
+                              </button>
+                            )}
+                          </div>
                           <div className={css.previewCard}>
-                            {state.submit.kind === 'run'
-                              ? <RunStatus t={t} run={state.submit.run} onResume={() => { actions.resumeQuery() }} />
+                            {previewTarget === 'active'
+                              ? (
+                                  <ActivePreview
+                                    t={t}
+                                    submit={state.submit}
+                                    onResume={() => { actions.resumeQuery() }}
+                                    onRetrySave={slot => { actions.retrySave(slot.runId, slot.index) }}
+                                    onRegenerate={openRegenerate}
+                                    onOpenAsset={assetId => { setDetail({ assetId, source: 'result' }) }}
+                                  />
+                                )
                               : (
-                                  <div className={css.previewEmpty}>
-                                    <p className={css.previewEmptyTitle}>{t('preview.emptyTitle')}</p>
-                                    <p className={css.previewEmptyDetail}>{t('preview.emptyDetail')}</p>
-                                  </div>
+                                  <HistoryPreview
+                                    key={previewTarget}
+                                    t={t}
+                                    runId={previewTarget}
+                                    cache={historyCache}
+                                    readKey={historyReadKey}
+                                    onRetry={reloadReadKey}
+                                    onRetrySave={slot => { actions.retrySave(slot.runId, slot.index) }}
+                                    onRegenerate={openRegenerate}
+                                    onOpenAsset={assetId => { setDetail({ assetId, source: 'result' }) }}
+                                  />
                                 )}
                           </div>
                         </section>
                         <CreationForm
                           t={t}
+                          refT={t}
                           bootstrap={state.bootstrap.data}
                           draft={state.draft}
                           submit={state.submit}
-                          actions={actions}
+                          refs={state.refs}
+                          actions={wrappedActions}
+                          onGalleryPick={openPicker}
+                          focusToken={focusToken}
                         />
                       </div>
                     )
                   : (
-                      <div className={css.galleryNotice}>
-                        <p className={css.galleryNoticeTitle}>{t('gallery.unreleased')}</p>
-                        <p className={css.galleryNoticeDetail}>{t('gallery.unreleasedDetail')}</p>
-                      </div>
+                      <GalleryPage
+                        key={galleryEpoch}
+                        t={t}
+                        employee={props.employee}
+                        invalidations={invalidations}
+                        onOpenDetail={assetId => { setDetail({ assetId, source: 'gallery' }) }}
+                      />
                     ))}
+        {/* 页面级异步结论播报（收藏失败等；礼貌播报、只读一次）。 */}
+        <p className={css.announce} role='status' aria-live='polite'>
+          {notice === null ? '' : notice.text}
+        </p>
       </PluginPageShell>
+      {detail !== null && bootstrap !== null && (
+        <AssetDetail
+          t={t}
+          previewT={t}
+          assetId={detail.assetId}
+          models={bootstrap.models}
+          favorite={favoriteMirror.get(detail.assetId)}
+          favoritePending={favoritePendingIds.has(detail.assetId)}
+          onToggleFavorite={toggleFavorite}
+          onReuse={asset => { requestApply('reuse', { assetId: asset.assetId, prompt: asset.prompt, settings: asset.settings }) }}
+          onContinue={asset => { requestApply('continue', { assetId: asset.assetId, prompt: asset.prompt, settings: asset.settings }) }}
+          onDeleted={onAssetDeleted}
+          onClose={() => { setDetail(null) }}
+        />
+      )}
+      {pendingApply !== null && (
+        <PageConfirmDialog
+          t={t}
+          title={t('confirm.overwriteTitle')}
+          body={t('confirm.overwriteBody')}
+          confirmLabel={t('confirm.overwriteAccept')}
+          onConfirm={() => {
+            const pending = pendingApply
+            setPendingApply(null)
+            if (pending !== null) applyPending(pending)
+          }}
+          onCancel={() => { setPendingApply(null) }}
+        />
+      )}
+      {regenRun !== null && (
+        <PageConfirmDialog
+          t={t}
+          title={t('confirm.regenerateTitle')}
+          body={regenBodyOf(t, regenRun, state.refs.items.some(item => item.phase === 'ready'))}
+          confirmLabel={t('confirm.regenerateAccept')}
+          onConfirm={confirmRegenerate}
+          onCancel={() => { setRegenRun(null) }}
+        />
+      )}
+      {pickerOpen && bootstrap !== null && (
+        <GalleryPickerDialog
+          t={t}
+          galleryT={t}
+          employee={props.employee}
+          maxSelectable={Math.max(0, bootstrap.limits.maxReferences - state.refs.items.length)}
+          selected={pickerSelected}
+          onToggle={assetId => {
+            setPickerSelected(current => {
+              const next = new Set(current)
+              if (next.has(assetId)) next.delete(assetId)
+              else next.add(assetId)
+              return next
+            })
+          }}
+          onConfirm={confirmPicker}
+          onCancel={() => { setPickerOpen(false) }}
+        />
+      )}
     </KitLocaleProvider>
+  )
+}
+
+/** 重新生成确认的正文：原批带参考而草稿无就绪参考时给回填说明，否则给新建
+ * 一张的额度说明（同一确认层，动作语义在正文区分）。 */
+function regenBodyOf(
+  t: WorkbenchTranslate,
+  run: CreativeRun,
+  hasReadyRefs: boolean,
+): string {
+  if (run.referenceCount > 0 && !hasReadyRefs) return t('confirm.regenerateRefsBody')
+  const title = firstLineOf(run.prompt)
+  return t('confirm.regenerateBody', { title })
+}
+
+/** 提示词首行安全截断（确认正文引用；与 Host 近史标题同法）。 */
+function firstLineOf(prompt: string): string {
+  const line = prompt.split('\n').find(candidate => candidate.trim() !== '') ?? ''
+  const codepoints = Array.from(line.trim())
+  return codepoints.length <= 40 ? line.trim() : `${codepoints.slice(0, 40).join('')}…`
+}
+
+/** 当前批次预览：run 态渲染状态行与逐槽网格；其余呈空态或未决提示。 */
+function ActivePreview(props: {
+  t: WorkbenchTranslate
+  submit: ReturnType<typeof useCreative>['state']['submit']
+  onResume(): void
+  onRetrySave(slot: ResultSlotRef): void
+  onRegenerate(run: CreativeRun): void
+  onOpenAsset(assetId: CreativeAssetId): void
+}): ReactNode {
+  const { t, submit, onResume, onRetrySave, onRegenerate, onOpenAsset } = props
+  if (submit.kind !== 'run') {
+    return (
+      <div className={css.previewEmpty}>
+        <p className={css.previewEmptyTitle}>{t('preview.emptyTitle')}</p>
+        <p className={css.previewEmptyDetail}>{t('preview.emptyDetail')}</p>
+      </div>
+    )
+  }
+  const run = submit.run
+  return (
+    <div className={css.activeRun}>
+      <RunStatus t={t} run={run} onResume={onResume} />
+      <ResultGrid
+        t={t}
+        run={run}
+        onRetrySave={onRetrySave}
+        onRegenerate={() => { onRegenerate(run) }}
+        onOpenAsset={assetId => { onOpenAsset(assetId) }}
+      />
+    </div>
+  )
+}
+
+/** 历史批次预览：只读投影（缓存 + 强制重读代次）；异步返回不抢走历史。 */
+function HistoryPreview(props: {
+  t: WorkbenchTranslate
+  runId: CreativeRunId
+  cache: Map<CreativeRunId, CreativeRun>
+  readKey: number
+  onRetry(): void
+  onRetrySave(slot: ResultSlotRef): void
+  onRegenerate(run: CreativeRun): void
+  onOpenAsset(assetId: CreativeAssetId): void
+}): ReactNode {
+  const { t, runId, cache, readKey, onRetry, onRetrySave, onRegenerate, onOpenAsset } = props
+  const cached = readKey === 0 ? cache.get(runId) : undefined
+  const [run, setRun] = useState<CreativeRun | null>(cached ?? null)
+  const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>(cached !== undefined ? 'ready' : 'loading')
+  useEffect(() => {
+    let cancelled = false
+    const hit = readKey === 0 ? cache.get(runId) : undefined
+    if (hit !== undefined) {
+      setRun(hit)
+      setStatus('ready')
+      return undefined
+    }
+    setStatus('loading')
+    void fetchCreativeRun(runId).then(
+      next => {
+        if (cancelled) return
+        cache.set(runId, next)
+        setRun(next)
+        setStatus('ready')
+      },
+      () => {
+        if (cancelled) return
+        setStatus('failed')
+      },
+    )
+    return () => { cancelled = true }
+  }, [cache, readKey, runId])
+  if (status === 'loading') return <p className={css.runNotice} role='status'>{t('preview.loading')}</p>
+  if (status === 'failed' || run === null) {
+    return (
+      <div className={css.historyFailed}>
+        <p className={css.runNotice} role='alert'>{t('preview.loadFailed')}</p>
+        <Button variant='outline' size='sm' onClick={onRetry}>{t('action.retry')}</Button>
+      </div>
+    )
+  }
+  return (
+    <div className={css.activeRun}>
+      <RunStatus t={t} run={run} onResume={() => undefined} />
+      <ResultGrid
+        t={t}
+        run={run}
+        onRetrySave={onRetrySave}
+        onRegenerate={() => { onRegenerate(run) }}
+        onOpenAsset={assetId => { onOpenAsset(assetId) }}
+      />
+    </div>
   )
 }
 
 /** 已受理 run 的状态卡（正常进行态只读「生成中」；§1.3.3）。确定未受理按
  * 槽位稳定码区分呈现（未激活 / 未广播 / 权限…），不统称未受理；`settled`
  * 只是远端结束——成功槽仍在保存（none/fetching）时呈现「生成成功，保存中」。 */
-function RunStatus(props: { t: (key: CreativeLocaleKey, values?: Record<string, string | number>) => string; run: CreativeRun; onResume: () => void }): ReactNode {
+function RunStatus(props: { t: WorkbenchTranslate; run: CreativeRun; onResume: () => void }): ReactNode {
   const { t, run, onResume } = props
   if (run.phase === 'submitting' || run.phase === 'tracking') {
     return (
