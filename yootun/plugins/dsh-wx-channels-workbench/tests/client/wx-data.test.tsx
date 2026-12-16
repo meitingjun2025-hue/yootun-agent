@@ -92,7 +92,7 @@ const ACCOUNT = {
   feedCount: 12,
   followerTotalCount: 66,
   sessionStatus: 'ok',
-  sessionCheckedAt: '2026-11-18T10:00:00.000Z',
+  sessionCheckedAt: new Date('2026-11-18T18:00:00').toISOString(),
   lastCollectedAt: null,
   deleteState: 'none',
   isPending: false,
@@ -100,12 +100,14 @@ const ACCOUNT = {
   localCredentialsMissing: false,
 }
 
+const latestCollectedAt = new Date('2026-11-19T00:04:00').toISOString()
+
 const WORKS = {
   // 服务端分页与聚合出参（tools 真实 schema：total / gap_count /
   // latest_collected_at / completion_rate_pct 在载荷顶层）。
   total: 2,
   gap_count: 1,
-  latest_collected_at: '2026-11-18T16:04:00.000Z',
+  latest_collected_at: latestCollectedAt,
   completion_rate_pct: 41.2,
   works: [
     {
@@ -127,8 +129,8 @@ const WORKS = {
       wecom_link_click_uv: 4,
       wecom_contact_add_count: 2,
       wecom_contact_add_uv: 1,
-      publish_time: '2026-11-17T08:00:00.000Z',
-      latest_collected_at: '2026-11-18T16:04:00.000Z',
+      publish_time: new Date('2026-11-17T16:00:00').toISOString(),
+      latest_collected_at: latestCollectedAt,
       data_gap: { traffic_source: { reason: 'not_exposed' } },
     },
     { work_id: 'w-101', title: '第二条', play_count: 7, like_count: null, publish_time: null, data_gap: null },
