@@ -1,6 +1,6 @@
 # 创作台 · 图片生成与本地图库实施单
 
-状态：W2 Tools 执行层已验收，W3 待确认隔离测试环境与部署许可；批量未开放 ｜ 创建：2026-12-15 ｜ [流程依据](../../cross-repo-sync.md) · [独立验收单](creative-workbench-acceptance.md) · [工作台 Demo](assets/creative-workbench/studio.png) · [四图 Demo](assets/creative-workbench/batch-dark.png) · [图库 Demo](assets/creative-workbench/gallery.png)
+状态：W4 权限、装配与审批已通过本地验收，下一阶段为 W5 Host 与本机图库；W3 在 W6 后执行，仍需隔离环境与部署许可；批量未开放 ｜ 创建：2026-12-15 ｜ [流程依据](../../cross-repo-sync.md) · [独立验收单](creative-workbench-acceptance.md) · [工作台 Demo](assets/creative-workbench/studio.png) · [四图 Demo](assets/creative-workbench/batch-dark.png) · [图库 Demo](assets/creative-workbench/gallery.png)
 
 **交付目标**：员工在独立创作台写一句描述即可生成一张图；需要四张时只改一次数量、只受理一次。普通会话也能经一次审批创建同样的批次。工作台的成功图片由本机 Host 自动保存，过了通道链接有效期仍能查看、继续创作或删除。
 
@@ -253,7 +253,7 @@ Tools 契约文档对齐：`/home/ubuntu/projects/tools.dofe.ai/docs/1116/yootun
 ### 2.6 权限与旧版本兼容
 
 1. 角色工作台 ID 统一为 `creative`，在现有 `wx,xhs,douyin,hr,sysmgmt` 后追加；更新 Tools 的 HR 枚举、去重顺序、长度校验及本仓 `WorkbenchId`、系统管理枚举、词典、选择器、序列化与读取器。原有角色不自动加权，旧五项集合往返不变。可选上限取新集合长度；工具目录数量不得硬编码。
-2. `whileAllowed('creative', …)` 控制注册寿命，不是数据权限。当前共享可见性服务有兼容开放路径，`resolve_my_workbenches` 在无身份、未匹配、无角色、初始化等状态的语义不同。创作台必须同时取得可信 `employee.employeeId` 和明确 `creative` 授权；`provisioning` 无员工、旧服务无 employee、权限不可判定都不给个人图库或生成权。不要为创作台修改其他面板的兼容行为。
+2. `whileAllowed('creative', …)` 控制注册寿命，不是数据权限。当前共享可见性服务有兼容开放路径，`resolve_my_workbenches` 在无身份、未匹配、无角色、初始化等状态的语义不同。创作台必须同时取得可信 `employee.employeeId` 和明确 `creative` 授权；`provisioning` 无员工、旧服务无 employee、权限不可判定都不给个人图库或生成权。同源授权解析只信任 HTTP 200 且 `status:ready` 的响应。账号和显示名只作展示，不能代替员工 ID；非字符串展示值不能直接交给页面渲染。不要为创作台修改其他面板的兼容行为。
 3. Workbench 图片创建和重放必须由 Tools 从网关身份解析到员工并确认 `creative`。两面新批次、子任务及已匹配员工的新单图以 `resolve_actor(db)` 返回的员工 `account` 写入 `created_by`，不接受客户端指定创建人。Agent 不要求 `creative`，保留会话审批；没有员工映射时不能创建批次，既有 Agent 单图保留兼容路径。网关回退标识仅用于原有追踪和限额，不是员工授权依据。
 4. 两面 get 和成功收据重放均核对新批次、子任务和已验证员工的新单图的来源及创建人。用服务端解析的当前员工 `account` 与持久化的 `created_by` 精确比较，不信任筛选参数。普通 Agent 只查本人 Agent 任务，创作台只处理本机登记且归属匹配的 Workbench ID。明确具备 `sysmgmt` 的管理员可在系统管理查看其他员工的任务详情；该例外不允许跨员工重放或读取本机图库。子任务详情仍返回原单任务结构。
 5. **兼容范围**：历史行不回填，不按同名账号推断归属，原查询逻辑不变，不自动导入图库。系统管理入口沿用现有权限；Tools 的 `workbench_media_tasks_list` / `workbench_media_tasks_summary` 不新增角色校验，`created_by` 仍只是筛选。创作台不调用这两个接口；现有接口仍可能返回跨员工的摘要和缩略图，不能把创作台隔离描述成整套 MCP 的全局隔离。
@@ -316,7 +316,9 @@ Tools 检查的通道 JSON 目前配置为 `25165824` 字节；不代表 Host、
 | tools.dofe.ai | `src/tools_dofe/services/hr/admin/access.py`、`src/tools_dofe/services/hr/admin/roles.py`、`src/tools_dofe/mcp/domains/yootun/workbench/schemas.py`、`src/tools_dofe/services/identity/actor.py` | 扩 ID、最大长度、授权，复用员工解析 | 前三者必改，身份解析只复用 | §2.6 |
 | docker-helm.dofe.ai | `runtime/mcp-gateway/route-registry.yml`、`runtime/mcp-gateway/default.conf.template`、`nginx/`、`docker-compose.yml` | 部署并确认路由、请求体、媒体 worker 与调度器 | 默认不改 | 复用 `/mcp/tools/yootun/v1/agent`、`/mcp/tools/yootun/v1/workbench` 和 `tools.media_generation`；无新 URL、队列或凭证 |
 | yootun-agent | `yootun/plugins/dsh-creative-workbench/`（新增） | 独立插件、Host、Client、本机图库、测试 | 是 | 方案 B |
-| yootun-agent | `yootun/plugins/dsh-workbench-mcp/src/whitelist.ts`、`yootun/plugins/dsh-workbench-access/src/`、`yootun/plugins/dsh-sysmgmt-workbench/src/` | 图片域、caller、权限、系统管理角色编辑 | 是 | 本仓原来有 `media`，没有 `image` |
+| yootun-agent | `yootun/packages/dsh-client-ui-kit/src/host-action.ts`、`yootun/plugins/dsh-workbench-access/src/client/` | 授权解析取得实际 HTTP 状态，拒绝与授权载荷矛盾的响应；不改变其他调用方的默认处理 | 是 | 非成功响应不能成为创作台授权依据 |
+| yootun-agent | `yootun/scripts/typecheck-tests.mjs`、`yootun/scripts/self-test.mjs` | 识别只组织编译面的方案入口，聚合检查引用实际 Host 和 Client 子项目；普通包沿用原入口 | 是 | 新插件按编译面拆分，不能把无源根作为可编译项目 |
+| yootun-agent | `yootun/plugins/dsh-workbench-mcp/src/whitelist.ts`、`yootun/plugins/dsh-workbench-mcp/src/index.ts`、`yootun/plugins/dsh-workbench-access/src/`、`yootun/plugins/dsh-sysmgmt-workbench/src/` | 图片域、caller、权限、系统管理角色编辑 | 是 | 本仓原来有 `media`，没有 `image` |
 | yootun-agent | `yootun/plugins/dsh-managed-mcp/src/` | 会话生成审批数量、费用提示、中英词典 | 是 | 2A，不改读写分类 |
 | yootun-agent | `yootun/packages/dsh-bundle-yootun/cordis.patch.yml`、`yootun/packages/dsh-bundle-yootun/package.json`、`pnpm-lock.yaml` | 装配插件、工作区依赖、按仓库机制刷新锁文件 | 是 | 插件能从真实企业组合启动 |
 | yootun-agent | `yootun/OVERVIEW.md`、`yootun/docs/1110/08-plugin-mcp.md`、`yootun/docs/1110/05-ui-ux.md` | 实现时补导航、域与审批说明；视觉通则已覆盖，场景件规范见 §1.6 | 前两项随实现；视觉通则不改 | 一处维护事实，不复制枚举表 |
@@ -324,15 +326,17 @@ Tools 检查的通道 JSON 目前配置为 `25165824` 字节；不代表 Host、
 
 ### 3.2 实施顺序与每步退出条件
 
+2026-12-16 确认按 W0 → W1 → W2 → W4 → W5 → W6 → W3 → W7 执行，保留阶段编号和全部验收项。W4–W6 用隔离的本机组合与假通道验证；真实网关、部署、真机和付费结果单独取证。W3 的 D03 需同时具备创作台、会话审批和 Host 重启恢复能力。
+
 | 阶段 | 先做什么 | 退出条件（对应[验收单](creative-workbench-acceptance.md)） |
 |---|---|---|
 | W0 · 冻结 | 核对三仓规范、基线测试、部署限额、授权兼容及 migration heads；同步 §2，先固定单图/视频旧样例与批量新样例 | K01–K05 的预期明确；未决定的权限/版本问题有结论，付费开关默认关闭 |
 | W1 · Tools 数据 | 先写迁移、原子预算和幂等的失败用例，再接受理、归属、共享请求和聚合读取 | T01–T05 与 P02、P03 的数据库及编排部分；P01 的角色枚举与授权接线在 W2 验，管理端、Host 及个人图库按 W4–W6 验 |
 | W2 · Tools 执行 | 假通道接入实际 worker、并发闸门、对账、清理、用量；接两面 MCP 和角色枚举 | T06–T12、K01–K05、P04 的 Tools 兼容性部分；真实 PostgreSQL 多连接验证，不以 SQLite 替代并发证明。P04 的管理端升级确认在生产首次授权前完成 |
-| W3 · 测试部署 | 迁移、worker、调度器、API 顺序切换；用测试环境真实 `tools/list` 和无费用样例验证 | D01–D04；旧单图、视频仍能用，新批次在测试可用，生产未发放 `creative` 授权 |
-| W4 · Agent 基建 | 域门与身份服务、系统管理、Agent 审批，插件装配但未放量 | P01–P05、A01–A04；无授权不能触达本机文件和远端写 |
+| W4 · Agent 基建 | 域门与身份服务、系统管理、Agent 审批，插件装配但未放量 | P01–P05、A01–A04 的本地身份、角色、装配和审批路径；无授权不开放创作台。文件与在途任务隔离在 W5 验，界面清理在 W6 验，部署后会话及网关联调在 W3/W7 验，P04 上线确认仍为发布前置条件 |
 | W5 · Host | 本机索引、文件事务、输入、创建、查询、恢复、资源回收及同源二进制 | H01–H12，先验证故障注入，再接 UI |
 | W6 · UI | 按 F → A → B → C → D/E → G/H/I 实现；中英词典、实际 API 读取器、可达性 | U01–U12、V01–V05，真实 Host 到 Client 链路通过 |
+| W3 · 测试部署 | 迁移、worker、调度器、API 顺序切换；用测试环境真实 `tools/list` 和无费用样例验证 | D01–D04；旧单图、视频仍能用，新批次在测试可用，生产未发放 `creative` 授权 |
 | W7 · 联调与放量 | 隔离测试数据、三仓联调、桌面真机、主执行者验收、获批后最小真通道验证及回滚演练 | 第 5 节与独立验收单有证据；未通过则停在当前阶段，不用 Demo 替代产品验收 |
 
 ### 3.3 Tools 实现细则
@@ -386,7 +390,7 @@ Tools 检查的通道 JSON 目前配置为 `25165824` 字节；不代表 Host、
 4. `yootun/plugins/dsh-workbench-access/src/types.ts` 更新类型与运行时有序集合；自 `src/route.ts` 抽取可由 Host 调用的**严格解析**函数，在 `src/index.ts` 导出，沿用 `workbench-access` caller 调 `workbench_hr_access_my_workbenches`，不要从浏览器回传 employee 或让 Host HTTP 自调。保持原 `resolve` 路由对其他插件的兼容投影，创作台不把其错误降级的 `unrestricted` 当授权。核对 `src/client/service.ts` 的刷新、旧响应丢弃、撤销和同角色换员工通知。
 5. `yootun/plugins/dsh-sysmgmt-workbench/src/route.ts` 校准枚举和 role create/update 的长度上限；查 `src/client/format.ts`、`locales.ts`、`RoleDialog.tsx`、`RolesPage.tsx`、`schema.ts` 的标签、顺序与读写。`MediaTasksPage.tsx`、`MediaTaskDetailDialog.tsx` 保持原单任务语义，只回归，不加入父批次计数。Tools 同步 `WORKBENCH_IDS`、`WORKBENCH_ORDER`、`HrWorkbenchId` 以及两个 `max_length`。
 6. 新插件 `src/client/index.ts` 对照 `yootun/plugins/dsh-douyin-workbench/src/client/index.ts` 的 locale seat、`ctx.effect`、`whileAllowed`、`main` 与 `sidebar.panellist`。`PANEL_ID='creative-workbench'`、`WORKBENCH_ID='creative'`，沿已有最大顺位 54 后追加 `PANEL_ORDER=55`，和角色数组一致，不改原面板排序。保留本地化名称，保证同名不同 ID 不误注册。
-7. 凭证切换、员工 ID 变化、明确撤权均使原授权代次失效。创建、读文件、删除、写入、轮询返回等每个敏感动作校验本人和代次；结合连接器失效通知与有界刷新，按员工合并同时进行的授权解析，失联时暂停访问而不是回到共享目录。不跨凭证复用缓存或在新连接下继续上一员工的请求。停止后台下载与旧订阅，清空视图、内存草稿、对象 URL，不删除其磁盘作品；同一员工恢复授权后才续查。
+7. 凭证切换、员工 ID 变化、明确撤权均使原授权代次失效。创建、读文件、删除、写入、轮询返回等每个敏感动作均须绑定发起时的员工与授权代次。严格复核后检查原票据仍有效，且复核结果与原员工、原代次一致；若复核发现换人，新票据仅供新身份发起的操作使用。结合连接器失效通知与有界刷新，按员工合并同时进行的授权解析，失联时暂停访问而不是回到共享目录。不跨凭证复用缓存或在新连接下继续上一员工的请求。停止后台下载与旧订阅，清空视图、内存草稿、对象 URL，不删除其磁盘作品；同一员工恢复授权后才续查。
 
 ### 3.5 Host：按文件交付与恢复
 
@@ -450,7 +454,7 @@ Tools 检查的通道 JSON 目前配置为 `25165824` 字节；不代表 Host、
 ### 3.8 Agent 面：同一任务，不同入口
 
 - Tools `src/tools_dofe/mcp/domains/yootun/agent/server.py` 的图片 create/get 说明及参数描述随正式契约更新：同一描述要四张用一次 `count:4`；多提示词不是此参数；默认一张。使用返回 ID 查询，`queued/running` 可含已有结果；终态按 §2.3 判断，未知或混合结果不可整批补发。提示有效期，不能声称自动进入本机图库；避免在模型工具描述中塞入 Workbench 内部术语、临时链接或完整 Base64 示例。
-- `yootun/plugins/dsh-managed-mcp/src/guard.ts` 现有 `yootun_image_task_create` 属于 `task-write`，`yootun_media_task_get` 属于 `read`，分类仍只看名称。`src/index.ts::sessionGuard` 目前只声明 `name`；可从 `packages/core/tools/src/contracts.ts` 的 `ToolExecution.arguments:unknown` 只读收窄**顶层** `count`，不改写入参，不把审批参数传给分类函数。验证正式 MCP 工具注册后的真实调用形态；字段缺省显示 1，非法值不能伪显示 1，拒绝或给出明确校验错误。
+- `yootun/plugins/dsh-managed-mcp/src/guard.ts` 现有 `yootun_image_task_create` 属于 `task-write`，`yootun_media_task_get` 属于 `read`，分类仍只看名称。`src/index.ts::sessionGuard` 从 `packages/core/tools/src/contracts.ts` 的 `ToolExecution.arguments:unknown` 只读收窄**顶层** `count`，不改写入参，不把审批参数传给分类函数。验证正式 MCP 工具注册后的真实调用形态；字段缺省显示 1，非法值不能伪显示 1，拒绝或给出明确校验错误。
 - `src/locales.ts` 在图片写入分支增中英文等价文案，例如「本次将生成 4 张图片，按受理张数占用额度，可能产生模型费用」。`reason` 继续英文，`displayReason` 中英成对。只展示必要数量与费用风险，不拼接完整请求。用户拒绝零调用；一次审批通过只放行本次一条 create，查询不反复审批。其他任务审批、普通工具委派、Workbench/Catalog 拒绝策略保持。
 - 会话读到结果时按槽位说明成功、确定未成功、未知数量，不把暂时性查询错误解释成付费失败；新一次生成必须重新审批。新增模型可见说明及结果要能从既有会话记录重建，更新无密钥录制回放；不新增隐藏的会话注入、Session 事件或另一套审批卡。普通会话的工具参数/结果遵从现有持久化语义，**不能把工作台的 Base64 送入普通会话**，也不能承诺会话中主动提供的内容不进会话历史。
 - 重点测试 `yootun/plugins/dsh-managed-mcp/tests/managed-mcp.test.ts` 和 `tests/fixture-agent-server.ts`，覆盖真实工具注册、审批、批准/拒绝、只读与多轮查询；假服务不能绕开 `tools/pre-execute`。旧客户端会动态看到新工具描述但可能只有通用费用提示；未满足数量审批要求前不得在生产提前开放批量。
@@ -494,6 +498,8 @@ Tools 检查的通道 JSON 目前配置为 `25165824` 字节；不代表 Host、
 | `/home/ubuntu/personal/projects/dsh-image-gen/src/index.ts` | 约 716 行 `generate_images` 的对话批量 | 原版多提示词流程不等于本单 `count`；本单复用现有 Agent MCP |
 
 ## 4. 状态回填
+
+2026-12-16：W4 本地验收通过。创作台入口、角色授权、员工切换、会话图片审批和无密钥回放的证据见[验收单 §8.6](creative-workbench-acceptance.md#86-主仓权限装配与审批复验2026-12-16)。本机文件、重启恢复与图库在 W5 验收；批量尚未开放。
 
 | 节点 | 日期 | 分支 | 备注 |
 |---|---|---|---|
