@@ -258,7 +258,7 @@ function executedIntentsOf(content: string): Array<{ name: string; arguments: un
     const data = asRecord(record.data)
     if (data === undefined || typeof data.callId !== 'string' || failedCallIds.has(data.callId)) return []
     if (typeof data.name !== 'string' || typeof data.arguments !== 'string') return []
-    return [{ name: data.name, arguments: JSON.parse(data.arguments) as unknown }]
+    return [{ name: data.name, arguments: JSON.parse(data.arguments) }]
   })
 }
 
@@ -458,7 +458,7 @@ function payloadOf(message: Record<string, unknown>): unknown {
   if (first === undefined || first.type !== 'text' || typeof first.text !== 'string') {
     throw new Error('tool/result carries no JSON text block')
   }
-  return JSON.parse(first.text) as unknown
+  return JSON.parse(first.text)
 }
 
 /** The headless final-answer text: last assistant message's text blocks joined. */

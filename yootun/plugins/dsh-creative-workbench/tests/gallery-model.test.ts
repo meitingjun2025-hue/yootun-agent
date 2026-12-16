@@ -140,7 +140,7 @@ test('意图摘要校验：64 位小写 hex', () => {
 test('空索引往返：解析结果深等且字段只读', () => {
   const parsed = parseGalleryIndex(baseIndex())
   assert.deepEqual(parsed, baseIndex())
-  const again = parseGalleryIndex(JSON.parse(JSON.stringify(parsed)) as unknown)
+  const again = parseGalleryIndex(JSON.parse(JSON.stringify(parsed)))
   assert.deepEqual(again, parsed)
   assert.ok(Object.isFrozen(parsed))
 })
