@@ -49,10 +49,44 @@ export interface BotRecord {
   ownerId?: string | undefined
 }
 
+/** 仅记录本次绑定创建的工作区和确认归属的会话代次。 */
+export interface BotOwnership {
+  id: string
+  platform: string
+  principal: string
+  workspaceId?: string
+  sessions: { sessionId: string; generation: number }[]
+  pending: boolean
+}
+
+function parseOwnership(value: unknown): BotOwnership {
+  if (!value || typeof value !== 'object' || !('id' in value) || typeof value.id !== 'string' || !value.id
+    || !('platform' in value) || typeof value.platform !== 'string' || !value.platform
+    || !('principal' in value) || typeof value.principal !== 'string' || !value.principal || value.principal.includes('|')
+    || !('pending' in value) || typeof value.pending !== 'boolean'
+    || !('sessions' in value) || !Array.isArray(value.sessions)
+    || ('workspaceId' in value && (typeof value.workspaceId !== 'string' || !value.workspaceId))) {
+    throw new Error('yootun-im-bots: invalid bot ownership in bots.json')
+  }
+  const sessions = value.sessions.map((entry: unknown) => {
+    if (!entry || typeof entry !== 'object' || !('sessionId' in entry) || typeof entry.sessionId !== 'string'
+      || !/^im-[a-f0-9]{32}$/.test(entry.sessionId) || !('generation' in entry) || typeof entry.generation !== 'number'
+      || !Number.isSafeInteger(entry.generation) || entry.generation < 0) {
+      throw new Error('yootun-im-bots: invalid conversation generation in bots.json')
+    }
+    return { sessionId: entry.sessionId, generation: entry.generation }
+  })
+  return {
+    id: value.id, platform: value.platform, principal: value.principal, pending: value.pending, sessions,
+    ...('workspaceId' in value && typeof value.workspaceId === 'string' ? { workspaceId: value.workspaceId } : {}),
+  }
+}
+
 /** The `bots.json` document. */
 export interface RegistryFile {
   schemaVersion: typeof REGISTRY_VERSION
   bots: BotRecord[]
+  ownership?: BotOwnership[]
 }
 
 /** Latched alarm state of one bot (`state.json` 只落 displaced 与 fatal）。 */
@@ -427,7 +461,13 @@ export function parseRegistry(raw: string): RegistryFile {
       ownerId: optionalField(value.ownerId, 'ownerId', OWNER_ID_MAX_LENGTH, value.id),
     })
   }
-  return { schemaVersion: REGISTRY_VERSION, bots }
+  if (document.ownership === undefined) return { schemaVersion: REGISTRY_VERSION, bots }
+  if (!Array.isArray(document.ownership)) throw new Error('yootun-im-bots: invalid ownership list in bots.json')
+  const ownership = document.ownership.map(parseOwnership)
+  if (new Set(ownership.map(entry => entry.id)).size !== ownership.length) {
+    throw new Error('yootun-im-bots: repeated ownership id in bots.json')
+  }
+  return { schemaVersion: REGISTRY_VERSION, bots, ownership }
 }
 
 /**

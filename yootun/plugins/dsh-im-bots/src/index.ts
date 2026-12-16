@@ -22,7 +22,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 // Type-only: pulls the `sessionPersistence` service declaration (ctx.get, optional read).
-import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
+import type {} from '@deepseek-ai/dsh-session-persistence'
 // Type-only: pulls the `workspaceRegistry` service declaration (ctx.get, optional read).
 import type {} from '@deepseek-ai/dsh-workspace'
 import type { SessionHeader, SessionId } from '@deepseek-ai/dsh-session/types'
@@ -41,7 +41,7 @@ import {
   botWorkspaceDir, clearLatchedState, compositionOf, compositionOverridesOf, defaultWorkspaceDir, imHomeDir,
   isLegacyWorkspaceCwd, latchState, mutateRegistry, newBotId, principalOf, readRegistry, readRegistrySync, readState,
   legacyWorkspaceDir, safeDirName, secretRefOf, statePath,
-  type BotRecord, type CompositionDefaults, type LatchedState, type RegistryFile, type StateFile,
+  type BotOwnership, type BotRecord, type CompositionDefaults, type LatchedState, type RegistryFile, type StateFile,
   mergeRestriction,
 } from './registry.ts'
 import {
@@ -51,9 +51,10 @@ import {
   type ImBindingVerificationNotice, type ImStatusSnapshot, type UpsertRequest,
 } from './routes.ts'
 import { projectBotState } from './status.ts'
+import { archiveBotGroup, ownerOfReset, recordOwnership, retireConversations, type BotGroups as GroupFace } from './unbind-workspace.ts'
 import {
   attachHostedSession, ensureWorkspaceGroup, workspaceGroupTitle,
-  type CanonicalPaths, type WorkspaceGroupRegistry, type WorkspaceGroupWarn,
+  type CanonicalPaths, type WorkspaceGroupWarn,
 } from './workspace-group.ts'
 
 /** The validated upsert request type, re-exported for the service's consumers. */
@@ -167,17 +168,6 @@ interface BotRuntime {
   welcomePending?: boolean | undefined
 }
 
-/**
- * The sidebar-group face: installed once the workspace registry and the session
- * persistence are both active. A composition without either keeps no face.
- */
-interface GroupFace {
-  /** The workspace registry the group logic reads and writes. */
-  readonly registry: WorkspaceGroupRegistry
-  /** The stored-session listing the adoption of existing sessions reads. */
-  readonly snapshots: Pick<SessionPersistence, 'list'>
-}
-
 /** Whether a state latches into the state file (设计规格 §10：displaced / fatal 落盘). */
 function isLatched(state: ImBotState): state is 'displaced' | 'fatal' {
   return state === 'displaced' || state === 'fatal'
@@ -242,10 +232,8 @@ export function apply(ctx: Context, config: Config): void {
     return next
   }
 
-  // 写串行链：upsert / remove 的「预检 → 凭据 → 注册表提交 → 换引用解绑」整段
-  // 独占执行，堵住并发同主键 upsert 互相覆盖凭据的竞态。与挂载链分开——
-  // reloadRuntime 自身会入挂载链，本链若持有挂载链再等它会死锁（index.ts 已有
-  // 同类注释）；挂载重载在出链之后调用。
+  // 解绑完成会话换代和分组回收后才放行下一次写入。目录迁移本身要入写链，
+  // 所以外部写请求在入链之前等待启动目录就绪。
   let writeChain: Promise<unknown> = Promise.resolve()
   const enqueueWrite = <T>(task: () => Promise<T>): Promise<T> => {
     const next = writeChain.then(task, task)
@@ -330,15 +318,14 @@ export function apply(ctx: Context, config: Config): void {
    * are read once per call; an unreadable listing still registers the groups.
    * One record's failure leaves the others untouched, and a disposed plugin
    * stops before its next record.
-   * @param registry - The workspace registry.
-   * @param snapshots - The stored-session listing.
+   * @param face - 工作区注册表、会话快照与本次挂载的登记记录。
    * @param records - The registry records to register groups for.
    */
   const registerWorkspaceGroups = async (
-    registry: WorkspaceGroupRegistry,
-    snapshots: GroupFace['snapshots'],
+    face: GroupFace,
     records: readonly BotRecord[],
   ): Promise<void> => {
+    const { registry, snapshots } = face
     let stored: readonly SessionHeader[]
     try {
       stored = (await snapshots.list()).map(snapshot => snapshot.header)
@@ -351,7 +338,7 @@ export function apply(ctx: Context, config: Config): void {
     for (const record of records) {
       if (disposing) return
       // 自定义工作目录可能就是用户自己的工作区：不登记、不改名。
-      if (record.composition?.cwd !== undefined) continue
+      if (record.composition?.cwd !== undefined || runtimes.get(record.id)?.record !== record) continue
       const entry = catalog[record.platform]
       if (entry === undefined) continue
       const directory = botWorkspaceDir(record, defaults)
@@ -361,6 +348,7 @@ export function apply(ctx: Context, config: Config): void {
           stored,
           directory,
           title: workspaceGroupTitle(entry.groupLabel, record.label),
+          onCreated: workspace => mutateRegistry(dir, file => recordOwnership(file, record, { workspaceId: workspace.id })),
           canonical,
           warn: warnWorkspaceGroup,
         })
@@ -379,7 +367,7 @@ export function apply(ctx: Context, config: Config): void {
   const queueWorkspaceGroups = (records: readonly BotRecord[]): void => {
     const face = groupFace
     if (face === undefined || records.length === 0) return
-    enqueueGroup(() => registerWorkspaceGroups(face.registry, face.snapshots, records))
+    enqueueGroup(() => registerWorkspaceGroups(face, records))
   }
 
   /**
@@ -537,12 +525,26 @@ export function apply(ctx: Context, config: Config): void {
   // 否则模型会对同一条消息再回一遍模板与指引。带图片的消息照常委托，图片不丢。
   // 路由监听器命中规则后直接认领消息、不再委托，普通注册排在它之后就收不到这条
   // 消息，所以本监听器前置注册。
+  const inbound = new Map<string, Set<Promise<void>>>()
+  const closing = new Set<string>()
   ctx.inject(['im'], (scope) => {
     scope.on('im/message', async (event, next) => {
+      const bot = event.bot.id
+      if (closing.has(bot)) return { kind: 'ignored' as const, reason: 'Bot is being unbound' }
       if (welcomeOnInbound(event) && !carriesImage(event.message.content)) {
         return { kind: 'handled' as const, by: 'yootun-im-bots: welcome' }
       }
-      return await next()
+      const active = inbound.get(bot) ?? new Set<Promise<void>>()
+      inbound.set(bot, active)
+      const done = Promise.withResolvers<void>()
+      active.add(done.promise)
+      try {
+        return await next()
+      } finally {
+        done.resolve()
+        active.delete(done.promise)
+        if (!active.size) inbound.delete(bot)
+      }
     }, { prepend: true })
   })
 
@@ -550,7 +552,7 @@ export function apply(ctx: Context, config: Config): void {
   const mountRuntime = (runtime: BotRuntime, secret: string): Promise<void> => enqueue(async () => {
     // 同链先卸旧挂载：重载与换 secret 的旧适配器不会与新适配器并存。
     await unmountRuntime(runtime)
-    if (disposing) return
+    if (disposing || runtimes.get(runtime.record.id) !== runtime) return
     const entry = catalog[runtime.record.platform]
     if (entry === undefined) {
       failRuntime(runtime, new Error(`yootun-im-bots: platform ${JSON.stringify(runtime.record.platform)} is not in the adapter catalog`))
@@ -895,12 +897,18 @@ export function apply(ctx: Context, config: Config): void {
    * error; the commit itself stays durable.
    */
   const upsert = async (request: UpsertRequest): Promise<{ id: string }> => {
+    await bootDirsReady
     const committed = await enqueueWrite(async (): Promise<{ runtime: BotRuntime; reservation: ImBindingReportReservation }> => {
       // 日志主体：id 优先；创建（尚无 id）以主键值标识。
       const subject = request.id ?? `(new, principal ${request.principal.value})`
       // 身份预检（读）：id 必须存在；换主键的更新必须携带新 secret（否则提交会落
       // 一个解析不到的 secretRef）；平台 + 主键不得命中其他 id 的记录（重绑同主键就地更新）。
       const file = await loggedStep('the upsert precheck read', subject, () => readRegistry(dir))
+      for (const owner of file.ownership ?? []) {
+        if (owner.pending && owner.platform === request.platform && owner.principal === request.principal.value) {
+          await finishUnbind(owner)
+        }
+      }
       const matched = matchRecord(file, request)
       if (request.id !== undefined && matched === undefined) {
         throw new InvalidRequestError(`no bot record carries id ${JSON.stringify(request.id)}`)
@@ -957,6 +965,9 @@ export function apply(ctx: Context, config: Config): void {
           }
           if (request.id !== undefined && target.id !== request.id) {
             throw new InvalidRequestError(`id ${JSON.stringify(request.id)} no longer addresses its record`)
+          }
+          if (target.platform !== request.platform || principalOf(target) !== request.principal.value) {
+            if (draft.ownership) draft.ownership = draft.ownership.filter(owner => owner.id !== target.id)
           }
           target.platform = request.platform
           target.appId = request.principal.key === 'appId' ? request.principal.value : undefined
@@ -1046,10 +1057,35 @@ export function apply(ctx: Context, config: Config): void {
     return { id: runtime.record.id }
   }
 
+  ctx.on('im/session/reset', (session, reason) => {
+    if (disposing || reason === 'yootun-im-bots:unbind') return
+    const record = ownerOfReset(session, [...runtimes.values()].map(runtime => runtime.record))
+    if (!record) return
+    enqueueGroup(() => mutateRegistry(dir, file => recordOwnership(file, record, { sessions: [session] })))
+  })
+
+  const finishUnbind = async (owner: BotOwnership): Promise<void> => {
+    const peers = [...runtimes.values()].map(peer => peer.record)
+    const retired = await loggedStep('retiring the unbound bot conversations', owner.id,
+      () => retireConversations(ctx.im.sessions, owner, peers))
+    if (!retired) throw new Error('Cannot verify the unbound bot identity')
+    await groupChain
+    const face = groupFace
+    if (disposing) throw new Error('Bot registry is stopping')
+    if (face) {
+      await loggedStep('archiving the unbound bot conversations', owner.id,
+        () => archiveBotGroup(face, owner, peers, defaults, retired))
+    } else if (owner.workspaceId || retired.size > 0) {
+      throw new Error('Workspace service is not ready to archive bot conversations')
+    }
+    await mutateRegistry(dir, file => {
+      if (file.ownership) file.ownership = file.ownership.filter(row => row.id !== owner.id)
+    })
+  }
+
   /**
-   * Apply one delete. The credential unset, the registry commit and the latched
-   * state clear hold the write serial chain; the unmount runs after the chain
-   * is released. A credential-unset failure keeps the record (the route
+   * 解绑写链覆盖拆卸、旧会话换代与分组移除，避免同身份重绑定接管旧会话。
+   * A credential-unset failure keeps the record (the route
    * converges to 500) — deletion resumes with a retry. The unbind report is
    * reserved inside the chain right after the removal commit is durable, from
    * the pre-deletion record (frozen body, pending verification mark, queue slot
@@ -1059,44 +1095,57 @@ export function apply(ctx: Context, config: Config): void {
    * error — the removal itself stays committed.
    */
   const remove = async (id: string): Promise<void> => {
-    const committed = await enqueueWrite(async (): Promise<{ runtime: BotRuntime; reservation: ImBindingReportReservation } | undefined> => {
+    await bootDirsReady
+    await enqueueWrite(async () => {
       const runtime = runtimes.get(id)
-      if (runtime === undefined) return undefined
+      if (runtime === undefined) {
+        const owner = (await readRegistry(dir)).ownership?.find(row => row.id === id && row.pending)
+        if (owner) await finishUnbind(owner)
+        return
+      }
+      await groupChain
       // 凭据先解绑（契约）：失败保留记录并上抛。
       await credentialStep('unbinding the credential', id, () => ctx.credentials.unset(runtime.record.secretRef))
-      await loggedStep('the registry removal', id, () => mutateRegistry(dir, (draft) => {
-        const index = draft.bots.findIndex(record => record.id === id)
-        if (index >= 0) draft.bots.splice(index, 1)
-      }))
-      revision += 1
-      runtimes.delete(id)
-      delete latch.bots[id]
-      // 持久删除已确认、写链未释放：从删除前的原记录冻结解绑目标并预留队列
-      // 槽位（拆卸完成后才放行派发，本地提交顺序因此就是远端处理顺序）。预留
-      // 紧随持久化建立：其后的告警文件清理可能失败，失败时本项按明确未受理
-      // 结算并保留待核对标记，原错误继续上抛。
-      const reservation = bindingReports.reserveUnbind(runtime.record)
+      const bot = catalog[runtime.record.platform]?.botId(principalOf(runtime.record))
+      if (bot) closing.add(bot)
       try {
-        await loggedStep('clearing the latched state', id, () => clearLatchedState(dir, id))
-      } catch (error: unknown) {
-        // 告警清理失败：本地删除保留真实结果；上报按明确未受理结算（标记保留
-        // 为「登记待核对」），不阻塞同目标后项，原错误继续上抛。
-        reservation.abandon()
-        throw error
+        if (bot) await Promise.all(inbound.get(bot) ?? [])
+        await groupChain
+        await commitUnbind(id, runtime)
+      } finally {
+        if (bot) closing.delete(bot)
       }
-      return { runtime, reservation }
     })
-    if (committed === undefined) return
+  }
+
+  const commitUnbind = async (id: string, runtime: BotRuntime): Promise<void> => {
+    let pending: BotOwnership | undefined
+    await loggedStep('the registry removal', id, () => mutateRegistry(dir, (draft) => {
+      recordOwnership(draft, runtime.record, { sessions: ctx.im.sessions.list({ owner: 'yootun-im-router' }), unbind: true })
+      pending = draft.ownership?.find(row => row.id === id && row.pending)
+      if (!pending && draft.ownership) draft.ownership = draft.ownership.filter(row => row.id !== id)
+      const index = draft.bots.findIndex(record => record.id === id)
+      if (index >= 0) draft.bots.splice(index, 1)
+    }))
+    revision += 1
+    runtimes.delete(id)
+    delete latch.bots[id]
+    // 持久删除已确认、写链未释放：从删除前的原记录冻结解绑目标并预留队列
+    // 槽位（拆卸完成后才放行派发，本地提交顺序因此就是远端处理顺序）。预留
+    // 紧随持久化建立：其后的告警文件清理可能失败，失败时本项按明确未受理
+    // 结算并保留待核对标记，原错误继续上抛。
+    const reservation = bindingReports.reserveUnbind(runtime.record)
     try {
-      // 卸载在写链之外（挂载链），与 reloadRuntime 同口径。
-      await loggedStep('the mount teardown', id, () => enqueue(async () => { await unmountRuntime(committed.runtime) }))
+      await loggedStep('the mount teardown', id, () => enqueue(() => unmountRuntime(runtime)))
+      await loggedStep('clearing the latched state', id, () => clearLatchedState(dir, id))
     } catch (error: unknown) {
-      // 拆卸自身失败：本地删除保留真实结果，上报按明确未受理结算并保持待核对，
-      // 不阻塞同目标的后项。
-      committed.reservation.abandon()
+      // 告警清理失败：本地删除保留真实结果；上报按明确未受理结算（标记保留
+      // 为「登记待核对」），不阻塞同目标后项，原错误继续上抛。
+      reservation.abandon()
       throw error
     }
-    committed.reservation.release()
+    reservation.release()
+    if (pending) await finishUnbind(pending)
   }
 
   // 分组面随两个可选服务就绪后建立：工作区注册表的初始化要读完全部历史会话，
@@ -1114,13 +1163,24 @@ export function apply(ctx: Context, config: Config): void {
       // 抢在目录存在之前登记会因目录缺失失败，而这一次运行不会再登记。
       await bootDirsReady
       await registerWorkspaceGroups(
-        face.registry, face.snapshots, [...runtimes.values()].map(runtime => runtime.record),
+        face, [...runtimes.values()].map(runtime => runtime.record),
       )
       // 全部处理完再清空：服务在处理途中失活时，尚未处理的请求留给下一个分组面。
       for (const [sessionId, cwd] of awaitingGroups) {
         await attachHostedSession({ registry: face.registry, sessionId, cwd, warn: warnWorkspaceGroup })
       }
       awaitingGroups.clear()
+      void enqueueWrite(async () => {
+        if (disposing || groupFace !== face) return
+        for (const owner of (await readRegistry(dir)).ownership ?? []) {
+          if (!owner.pending) continue
+          await finishUnbind(owner).catch((error: unknown) => {
+            ctx.logger.warn('yootun-im-bots: pending conversation cleanup failed: %s', loggableError(error))
+          })
+        }
+      }).catch((error: unknown) => {
+        ctx.logger.warn('yootun-im-bots: reading pending conversation cleanup failed: %s', loggableError(error))
+      })
     })
     scope.effect(() => () => {
       if (groupFace === face) groupFace = undefined
@@ -1177,9 +1237,12 @@ export function apply(ctx: Context, config: Config): void {
         runtime.lastErrorAt = latched.lastErrorAt
       }
     }
-    await migrateLegacyWorkspaces()
-    await createBootWorkspaceDirs()
-    bootDirsReadyResolve()
+    try {
+      await migrateLegacyWorkspaces()
+      await createBootWorkspaceDirs()
+    } finally {
+      bootDirsReadyResolve()
+    }
     for (const runtime of [...runtimes.values()]) {
       if (!runtime.record.enabled) continue
       void reloadRuntime(runtime).catch((error: unknown) => {

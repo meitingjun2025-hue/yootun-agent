@@ -18,6 +18,7 @@
  * 注册表、会话快照与告警回调由调用方注入，本模块不读 `ctx`。
  * @module
  */
+import { randomUUID } from 'node:crypto'
 import { basename, parse } from 'node:path'
 import type { SessionHeader, SessionId } from '@deepseek-ai/dsh-session/types'
 import { realpathNormalize, type Workspace, type WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
@@ -110,11 +111,21 @@ export async function ensureWorkspaceGroup(input: {
   title: string
   canonical: CanonicalPaths
   warn: WorkspaceGroupWarn
+  onCreated?: (workspace: Workspace) => Promise<void>
 }): Promise<void> {
   const { registry, stored, directory, title, canonical, warn } = input
   const existing = await registry.resolveByPath(directory)
   if (existing === undefined) {
-    const created = await registry.create(directory, title)
+    const marker = input.onCreated ? `${title} · ${randomUUID()}` : title
+    const created = await registry.create(directory, marker)
+    if (created.title !== marker) {
+      await adoptStoredSessions(created, stored, canonical, warn)
+      return
+    }
+    if (input.onCreated) {
+      await created.setTitle(title)
+      await input.onCreated(created)
+    }
     await registry.insertBefore(created.id)
     await adoptStoredSessions(created, stored, canonical, warn)
     return
