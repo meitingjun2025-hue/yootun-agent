@@ -9,13 +9,13 @@
  */
 
 /** One Workbench tool group; a caller may only reach its allowed domains. */
-export type WorkbenchDomain = 'wx' | 'xhs' | 'douyin' | 'viral' | 'tos' | 'hr' | 'im' | 'media'
+export type WorkbenchDomain = 'wx' | 'xhs' | 'douyin' | 'viral' | 'tos' | 'hr' | 'im' | 'media' | 'image'
 
 /** The in-process caller identities; each Host passes its own, never another's. */
-export type WorkbenchCaller = 'wx-workbench' | 'xhs-workbench' | 'douyin-workbench' | 'media-upload' | 'hr-workbench' | 'im-bots' | 'sysmgmt-workbench' | 'workbench-access' | 'im-weixin-video'
+export type WorkbenchCaller = 'wx-workbench' | 'xhs-workbench' | 'douyin-workbench' | 'media-upload' | 'hr-workbench' | 'im-bots' | 'sysmgmt-workbench' | 'workbench-access' | 'im-weixin-video' | 'creative-workbench'
 
 /** All legal domains; mirrors the {@link WorkbenchDomain} union for name parsing. */
-const DOMAINS: readonly WorkbenchDomain[] = ['wx', 'xhs', 'douyin', 'viral', 'tos', 'hr', 'im', 'media']
+const DOMAINS: readonly WorkbenchDomain[] = ['wx', 'xhs', 'douyin', 'viral', 'tos', 'hr', 'im', 'media', 'image']
 
 /** Mandatory name prefix of every Workbench-face tool. */
 export const WORKBENCH_TOOL_PREFIX = 'workbench_'
@@ -31,6 +31,9 @@ export const CALLER_DOMAINS: Readonly<Record<WorkbenchCaller, readonly Workbench
   'sysmgmt-workbench': ['hr', 'im', 'media'],
   'workbench-access': ['hr'],
   'im-weixin-video': ['tos'],
+  // 创作台（1215 实施单 §3.4）：仅图片创建（image）与媒体查询（media）；
+  // 不给 hr / tos / video，不给现有 caller 放宽域。
+  'creative-workbench': ['image', 'media'],
 })
 
 /** Catalog 面 yootun_business_* 元工具永远不满足 Workbench 域门（测试对照用）。 */

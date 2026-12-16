@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createAccessService, INITIAL_STATE, isAllowed, reduce, RETRY_DELAYS_MS, whileAllowed, type AccessObservable } from '../src/client/service.ts'
+import { createAccessService, INITIAL_STATE, isAllowed, isCreativeAllowed, reduce, RETRY_DELAYS_MS, whileAllowed, whileCreativeAllowed, type AccessEmployeeObservable, type AccessObservable } from '../src/client/service.ts'
 import type { AccessEmployee, AccessResolution, WorkbenchAccessState, WorkbenchId } from '../src/types.ts'
 
 /** 让已触发的定时器回调里的 await 跑完（setTimeout 被 mock 时 setImmediate 仍真实）。 */
@@ -32,6 +32,31 @@ function observable(initial: WorkbenchAccessState = INITIAL_STATE): AccessObserv
       snapshot = state
       for (const listener of listeners) listener()
     },
+  }
+}
+
+/** 员工读面假件：快照可替换并通知（结构与服务的 employee observable 相同）。 */
+function employeeObservable(initial: AccessEmployee | null = null): AccessEmployeeObservable & { set(employee: AccessEmployee | null): void } {
+  let snapshot = initial
+  const listeners = new Set<() => void>()
+  return {
+    getSnapshot: () => snapshot,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    set(employee) {
+      snapshot = employee
+      for (const listener of listeners) listener()
+    },
+  }
+}
+
+/** 注册寿命观测：记录 register / dispose 顺序。 */
+function lifecycle(order: string[], label: string): () => () => void {
+  return () => {
+    order.push(`register:${label}`)
+    return () => { order.push(`dispose:${label}`) }
   }
 }
 
@@ -393,4 +418,167 @@ test('dispose：丢弃在途结果并清空订阅', async () => {
   assert.equal(notifications, 0)
   await service.refresh()
   assert.equal(fetches, 1, 'dispose 后 refresh 不再发起解析')
+})
+
+// --- creative 工作台：严格判定与员工代次绑定（1215 创作台实施单 §2.6.2/§3.4.7） ---
+
+test('isCreativeAllowed：仅 restricted 明确含 creative 且存在可信员工', () => {
+  const employee: AccessEmployee = { employeeId: 'e1', account: 'a1', displayName: '员工一' }
+  assert.equal(isCreativeAllowed(INITIAL_STATE, employee), false, 'unknown 严格拒绝')
+  assert.equal(isCreativeAllowed({ status: 'unrestricted', allowed: null, reason: 'provisioning' }, employee), false, '兼容开放不授予')
+  assert.equal(isCreativeAllowed({ status: 'unavailable', allowed: null, reason: 'offline' }, employee), false, '不可用不授予')
+  assert.equal(isCreativeAllowed({ status: 'restricted', allowed: ['hr'], reason: 'ok' }, employee), false, '角色无 creative')
+  assert.equal(isCreativeAllowed({ status: 'restricted', allowed: ['hr', 'creative'], reason: 'ok' }, employee), true)
+  assert.equal(isCreativeAllowed({ status: 'restricted', allowed: ['hr', 'creative'], reason: 'ok' }, null), false, '无可信员工')
+  assert.equal(isCreativeAllowed({ status: 'unavailable', allowed: ['creative'], reason: 'offline' }, employee), false, 'unavailable 沿用的集合也不授予')
+})
+
+test('creative：服务严格拒绝 unknown / 不可用 / 兼容开放 / 无员工，旧面板 fail-open 不变', async () => {
+  let answer: AccessResolution = resolution('restricted', ['hr', 'creative'], 'ok')
+  const employee: AccessEmployee = { employeeId: 'e1', account: 'a1', displayName: '员工一' }
+  const withEmployee = (): AccessResolution => ({ ...answer, employee })
+  const service = createAccessService(async () => withEmployee(), () => undefined)
+  // unknown：creative 严格拒绝；旧面板 fail-open 允许。
+  assert.equal(service.isAllowed('creative'), false)
+  assert.equal(service.isAllowed('hr'), true)
+  // restricted 含 creative + 员工：允许。
+  await service.refresh()
+  assert.equal(service.isAllowed('creative'), true)
+  // 撤 creative 后拒绝，hr 不受影响。
+  answer = resolution('restricted', ['hr'], 'ok')
+  await service.refresh()
+  assert.equal(service.isAllowed('creative'), false)
+  assert.equal(service.isAllowed('hr'), true)
+  // 兼容开放（provisioning）：creative 拒绝，旧面板允许。
+  answer = resolution('unrestricted', null, 'provisioning')
+  await service.refresh()
+  assert.equal(service.isAllowed('creative'), false)
+  assert.equal(service.isAllowed('hr'), true)
+  service.dispose()
+})
+
+test('creative：注册寿命严格绑定授权与员工', async () => {
+  let answer: AccessResolution = { mode: 'restricted', workbenches: ['hr', 'creative'], reason: 'ok', employee: { employeeId: 'e1', account: 'a1', displayName: '员工一' } }
+  const service = createAccessService(async () => answer, () => undefined)
+  await service.refresh()
+  const order: string[] = []
+  const stop = service.whileAllowed('creative', lifecycle(order, 'creative'))
+  assert.deepEqual(order, ['register:creative'])
+  // 撤权（restricted 不含 creative）→ 注销。
+  answer = { mode: 'restricted', workbenches: ['hr'], reason: 'ok', employee: { employeeId: 'e1', account: 'a1', displayName: '员工一' } }
+  await service.refresh()
+  assert.deepEqual(order, ['register:creative', 'dispose:creative'])
+  // 恢复授权 → 重注册。
+  answer = { mode: 'restricted', workbenches: ['hr', 'creative'], reason: 'ok', employee: { employeeId: 'e1', account: 'a1', displayName: '员工一' } }
+  await service.refresh()
+  assert.deepEqual(order, ['register:creative', 'dispose:creative', 'register:creative'])
+  stop()
+  assert.deepEqual(order, ['register:creative', 'dispose:creative', 'register:creative', 'dispose:creative'])
+  service.dispose()
+})
+
+test('creative：凭证变化同步撤销员工与注册，迟到结果不恢复', async () => {
+  const resolvers: Array<(value: AccessResolution) => void> = []
+  const service = createAccessService(
+    () => new Promise<AccessResolution>(resolve => { resolvers.push(resolve) }),
+    () => undefined,
+  )
+  const E1: AccessEmployee = { employeeId: 'e1', account: 'a1', displayName: '员工一' }
+  const E2: AccessEmployee = { employeeId: 'e2', account: 'a2', displayName: '员工二' }
+  const first = service.refresh()
+  resolvers[0]?.({ mode: 'restricted', workbenches: ['hr', 'creative'], reason: 'ok', employee: E1 })
+  await first
+  const order: string[] = []
+  const stop = service.whileAllowed('creative', lifecycle(order, 'creative'))
+  assert.deepEqual(order, ['register:creative'])
+  // 旧凭证解析在途时凭证变化：撤销必须同步发生（await 之前）。
+  const stale = service.refresh()
+  const rotated = service.refresh({ afterCredentialChange: true })
+  assert.equal(service.employee?.getSnapshot(), null, '换凭证同步撤销员工读面')
+  assert.deepEqual(order, ['register:creative', 'dispose:creative'], 'creative 注册同步注销')
+  // 旧凭证的迟到结果（甲、creative 在位）不恢复任何状态。
+  resolvers[1]?.({ mode: 'restricted', workbenches: ['hr', 'creative'], reason: 'ok', employee: E1 })
+  await stale
+  assert.equal(service.employee?.getSnapshot(), null, '迟到结果不恢复员工')
+  assert.deepEqual(order, ['register:creative', 'dispose:creative'], '迟到结果不重注册')
+  // 新凭证解析：乙、授权仍在 → 重注册。
+  resolvers[2]?.({ mode: 'restricted', workbenches: ['hr', 'creative'], reason: 'ok', employee: E2 })
+  await rotated
+  assert.deepEqual(service.employee?.getSnapshot(), E2)
+  assert.deepEqual(order, ['register:creative', 'dispose:creative', 'register:creative'], '新员工重新注册')
+  stop()
+  service.dispose()
+})
+
+test('creative：凭证变化后解析失败（unavailable）保持撤销，旧面板不受员工撤销影响', async () => {
+  let answer: AccessResolution = { mode: 'restricted', workbenches: ['hr', 'creative'], reason: 'ok', employee: { employeeId: 'e1', account: 'a1', displayName: '员工一' } }
+  const service = createAccessService(async () => answer, () => undefined)
+  await service.refresh()
+  const order: string[] = []
+  const stopCreative = service.whileAllowed('creative', lifecycle(order, 'creative'))
+  const stopHr = service.whileAllowed('hr', lifecycle(order, 'hr'))
+  assert.deepEqual(order, ['register:creative', 'register:hr'])
+  answer = { mode: 'unavailable', workbenches: null, reason: 'network' }
+  await service.refresh({ afterCredentialChange: true })
+  // creative 因员工同步撤销而注销；旧面板 hr 的 fail-open 判定不含员工，保持注册。
+  assert.equal(service.employee?.getSnapshot(), null)
+  assert.deepEqual(order, ['register:creative', 'register:hr', 'dispose:creative'])
+  assert.equal(service.isAllowed('hr'), true, 'unavailable 沿用 restricted 快照，旧面板不受影响')
+  // 同一员工恢复授权后 creative 重注册（unavailable 沿用集合 + 员工恢复）。
+  answer = { mode: 'restricted', workbenches: ['hr', 'creative'], reason: 'ok', employee: { employeeId: 'e1', account: 'a1', displayName: '员工一' } }
+  await service.refresh()
+  assert.deepEqual(order, ['register:creative', 'register:hr', 'dispose:creative', 'register:creative'])
+  stopCreative()
+  stopHr()
+  service.dispose()
+})
+
+test('creative：同角色员工切换先注销再注册', async () => {
+  const E1: AccessEmployee = { employeeId: 'e1', account: 'a1', displayName: '员工一' }
+  const E2: AccessEmployee = { employeeId: 'e2', account: 'a2', displayName: '员工二' }
+  let employee: AccessEmployee = E1
+  const service = createAccessService(
+    async () => ({ mode: 'restricted', workbenches: ['hr', 'creative'], reason: 'ok', employee }),
+    () => undefined,
+  )
+  await service.refresh()
+  const order: string[] = []
+  const stop = service.whileAllowed('creative', lifecycle(order, 'creative'))
+  assert.deepEqual(order, ['register:creative'])
+  employee = E2
+  await service.refresh()
+  assert.deepEqual(order, ['register:creative', 'dispose:creative', 'register:creative'], '员工切换注销后再注册')
+  assert.deepEqual(service.employee?.getSnapshot(), E2)
+  stop()
+  service.dispose()
+})
+
+test('whileCreativeAllowed：员工身份参与注册寿命，退订幂等', () => {
+  const state = observable({ status: 'restricted', allowed: ['creative'], reason: 'ok' })
+  const employee = employeeObservable({ employeeId: 'e1', account: 'a1', displayName: '员工一' })
+  const order: string[] = []
+  const stop = whileCreativeAllowed(state, employee, lifecycle(order, 'creative'))
+  assert.deepEqual(order, ['register:creative'])
+  // 同一员工内容不变：不重挂。
+  employee.set({ employeeId: 'e1', account: 'a1', displayName: '员工一' })
+  assert.deepEqual(order, ['register:creative'])
+  // 员工切换 → 注销再注册。
+  employee.set({ employeeId: 'e2', account: 'a2', displayName: '员工二' })
+  assert.deepEqual(order, ['register:creative', 'dispose:creative', 'register:creative'])
+  // 员工清空 → 注销。
+  employee.set(null)
+  assert.deepEqual(order, ['register:creative', 'dispose:creative', 'register:creative', 'dispose:creative'])
+  // 授权撤除后员工恢复 → 不注册（严格判定仍拒绝）。
+  state.set({ status: 'restricted', allowed: ['hr'], reason: 'ok' })
+  employee.set({ employeeId: 'e2', account: 'a2', displayName: '员工二' })
+  assert.equal(order.length, 4, '无 creative 集合不注册')
+  // 重新授权 → 注册；unknown → 严格拒绝注销。
+  state.set({ status: 'restricted', allowed: ['creative'], reason: 'ok' })
+  assert.equal(order.length, 5)
+  state.set(INITIAL_STATE)
+  assert.equal(order.length, 6, 'unknown 严格拒绝注销')
+  stop()
+  assert.equal(order.length, 6, '退订时无在途注册，不再重复 dispose')
+  stop()
+  assert.equal(order.length, 6, '重复退订无副作用')
 })

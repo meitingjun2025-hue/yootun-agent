@@ -65,6 +65,7 @@ const FIXTURE_TOOLS: Readonly<Record<WorkbenchDomain, readonly string[]>> = Obje
   hr: ['workbench_hr_comptime_summary_list', 'workbench_hr_comptime_ledger_list'],
   im: ['workbench_im_bot_bind', 'workbench_im_bot_unbind'],
   media: ['workbench_media_tasks_list', 'workbench_media_tasks_summary', 'workbench_media_task_get'],
+  image: ['workbench_image_task_create'],
 })
 
 /**
@@ -245,6 +246,9 @@ export async function startWorkbenchFixture(options: WorkbenchFixtureOptions = {
     setFault: (status: number | null) => { faultStatus = status },
     setRequestDelay: (ms: number | null) => { requestDelayMs = ms },
     close: async () => {
+      // 缺陷复现类用例可能留下未关闭的泄漏连接（旧世代产物覆盖缓存）：先强制断开，
+      // 避免 handler/server 的关闭等待活动连接而挂起；正常关闭的用例不受影响。
+      server.closeAllConnections()
       await handler.close()
       await new Promise<void>((resolve, reject) => {
         server.close((error) => { if (error === undefined) resolve(); else reject(error) })

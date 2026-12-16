@@ -17,6 +17,12 @@ import { callTool, closeWorkbench, connectWorkbench, refreshToolNames, type Tool
 import { isAllowedFor, type WorkbenchCaller, type WorkbenchDomain } from './whitelist.ts'
 
 export { WorkbenchMcpError, classifyTransportError, serverErrorCodeOf, type WorkbenchErrorCode } from './errors.ts'
+
+/**
+ * 连接器失效原因（1215 创作台实施单 §3.4.7）：订阅方按原因分流处置——凭证换代
+ * 立即复核、传输失效有界退避、卸载不重连。
+ */
+export type ConnectorInvalidationReason = 'credential' | 'transport' | 'dispose'
 export { workbenchUrl, WORKBENCH_SERVER_NAME, ACCESS_CREDENTIAL_REF, ACCESS_NAMESPACE } from './constants.ts'
 export {
   CALLER_DOMAINS, CATALOG_TOOL_NAMES, domainOf, isAllowedFor, WORKBENCH_TOOL_PREFIX,
@@ -90,6 +96,8 @@ export default class YootunWorkbenchMcp extends Service {
   private generation = 0
   private readonly inFlight = new Set<InFlight>()
   private stopped = false
+  /** 连接失效订阅者：凭证换代、传输失效与卸载时同步通知（见 {@linkcode onInvalidate}）。 */
+  private readonly invalidateListeners = new Set<(reason: ConnectorInvalidationReason) => void>()
   /** 刷新窗口与剩余预算共用的墙钟；测试注入可控时钟，生产为 Date.now。 */
   private readonly now: () => number
 
@@ -115,10 +123,10 @@ export default class YootunWorkbenchMcp extends Service {
     // 关闭底层连接（dispose 的 Promise 在这一切完成后才 resolve）。
     yield async () => {
       this.stopped = true
-      await this.invalidate()
+      await this.invalidate('dispose')
     }
     owner.on('credentials/reference-updated', (ref) => {
-      if (ref === ACCESS_CREDENTIAL_REF) void this.invalidate()
+      if (ref === ACCESS_CREDENTIAL_REF) void this.invalidate('credential')
     })
   }
 
@@ -145,13 +153,18 @@ export default class YootunWorkbenchMcp extends Service {
     if (!isAllowedFor(caller, name)) {
       throw new WorkbenchMcpError('workbench_tool_denied', `workbench tool "${name}" is outside ${caller}'s domains`)
     }
-    // 2. 激活门禁。
+    // 2. 激活门禁。调用先绑定世代：激活解析与连接建立之间发生的凭证换代/卸载
+    //    使本次调用作废（不依赖调用方 signal），旧调用不得进入换代后的新连接。
+    const generation = this.generation
     const activated = await isActivated(activationServices(this.ctx))
     if (!activated) throw new WorkbenchMcpError('workbench_not_activated', 'yootun access is not activated')
+    if (this.stopped || generation !== this.generation) {
+      throw new WorkbenchMcpError('workbench_unavailable', 'the workbench connector was invalidated during activation')
+    }
     // 3. 连接与缓存（credential 解析仅发生在连接建立时）。
     const connection = await this.ensureConnection()
     // 连接在途期间发生失效/卸载：本次调用作废，调用方带新状态重试。
-    if (this.stopped) throw new WorkbenchMcpError('workbench_unavailable', 'the workbench connector was disposed during connect')
+    if (this.stopped || generation !== this.generation) throw new WorkbenchMcpError('workbench_unavailable', 'the workbench connector was disposed during connect')
     // 本次调用的预算起点：刷新与调用共享同一份预算（剩余量递减）。
     const startedAt = this.now()
     const remainingBudget = (): number => Math.max(1, this.config.callTimeoutMs - (this.now() - startedAt))
@@ -188,7 +201,9 @@ export default class YootunWorkbenchMcp extends Service {
     try {
       return await callTool(connection, name, args, remainingBudget(), callerSignal)
     } catch (error: unknown) {
-      this.invalidateAfterTransportRejection(error)
+      // 只有当连接仍是本次调用绑定的当前缓存时才由本调用驱动失效；旧世代调用
+      // 迟到的传输失败不得失效换代后的新连接（那次失效已由当次失效流程完成）。
+      if (connectionStillCurrent()) this.invalidateAfterTransportRejection(error)
       throw error
     } finally {
       this.inFlight.delete(inFlight)
@@ -205,7 +220,35 @@ export default class YootunWorkbenchMcp extends Service {
     if (error instanceof WorkbenchMcpError
       && (error.code === 'workbench_unauthorized'
         || (error.code === 'workbench_protocol_error' && (error.status === 404 || error.status === 410)))) {
-      void this.invalidate()
+      void this.invalidate('transport')
+    }
+  }
+
+  /**
+   * Subscribe to connection invalidation: credential rotation, a
+   * transport-driven invalidation (401, or 404/410 on a cached connection),
+   * and dispose each notify synchronously with the invalidation reason —
+   * during `invalidate()`'s synchronous prefix, before any reconnect can start
+   * and while the in-flight calls it aborts are still pending. Consumers use
+   * this to void the current authorization generation at the same moment the
+   * connector does (创作台 实施单 §3.4.7)，并按原因分流后续处置（凭证换代快速
+   * 复核、传输失效有界退避、卸载不重连），确保在途调用不会跨连接误发送。
+   * @param listener - the callback to invoke on every invalidation with its reason.
+   * @returns the unsubscribe function; idempotent, safe after dispose.
+   */
+  onInvalidate(listener: (reason: ConnectorInvalidationReason) => void): () => void {
+    this.invalidateListeners.add(listener)
+    return () => { this.invalidateListeners.delete(listener) }
+  }
+
+  /** Notify invalidation subscribers synchronously; a throwing listener cannot skip the others. */
+  private notifyInvalidate(reason: ConnectorInvalidationReason): void {
+    for (const listener of [...this.invalidateListeners]) {
+      try {
+        listener(reason)
+      } catch (_listenerFailed: unknown) {
+        // 订阅者回调异常不阻断失效流程与其余订阅者；由订阅者自行保证可重入。
+      }
     }
   }
 
@@ -213,9 +256,12 @@ export default class YootunWorkbenchMcp extends Service {
    * Close the cached connection and abort in-flight calls; the next call
    * reconnects. Bumping the generation also voids any in-flight `open()`:
    * its product self-checks and closes itself instead of being cached.
+   * @param reason - the invalidation cause delivered to subscribers.
    */
-  private async invalidate(): Promise<void> {
+  private async invalidate(reason: ConnectorInvalidationReason): Promise<void> {
     this.generation += 1
+    // 同步段先通知订阅者（带失效原因）：撤销发生在此刻，早于 abort、早于任何新连接。
+    this.notifyInvalidate(reason)
     const current = this.connection
     const opening = this.connecting
     this.connection = undefined
@@ -226,13 +272,9 @@ export default class YootunWorkbenchMcp extends Service {
     for (const entry of [...this.inFlight]) entry.controller.abort()
     await Promise.allSettled([...this.inFlight].map(entry => entry.done))
     if (current !== undefined) await closeWorkbench(current).catch(() => undefined)
-    // 在途 open 的产物自检关闭；这里再兜底等待其结束，避免卸载后悬挂。
+    // 在途 open 等其结束即可，不再兜底关连接：其世代自检负责关闭过期产物；本失效
+    // 之后新世代建立的连接（等待期间新调用可重建）不属于本次失效，不得关闭。
     if (opening !== undefined) await opening.catch(() => undefined)
-    const late = this.connection
-    if (late !== undefined && this.connecting === undefined) {
-      this.connection = undefined
-      await closeWorkbench(late).catch(() => undefined)
-    }
   }
 
   /**
@@ -247,16 +289,21 @@ export default class YootunWorkbenchMcp extends Service {
     const failure = this.openFailure
     if (failure !== undefined && this.now() - failure.at < failure.cooldownMs) throw failure.error
     if (this.connecting === undefined) {
-      this.connecting = this.open().finally(() => {
-        this.connecting = undefined
-      })
+      const opening = this.open()
+      this.connecting = opening
+      // 收尾只清自己发起的 pending：失效清空后新世代已登记的 connecting 不被旧
+      // open 的结束误清（否则后续调用会重复建连）。拒绝由 `await this.connecting`
+      // 的调用方消费，这里只承接 finally-promise 自身的未处理拒绝。
+      void opening.finally(() => {
+        if (this.connecting === opening) this.connecting = undefined
+      }).catch(() => undefined)
     }
     return await this.connecting
   }
 
   /** Resolve the credential, connect, and cache the validated connection. */
   private async open(): Promise<WorkbenchConnection> {
-    // 世代快照：open 在途发生失效/卸载时，产物自检关闭而不是进入缓存。
+    // 世代快照：open 在途发生失效/卸载时，解析返回后与产物落缓存前各自自检。
     const generation = this.generation
     const { credentials } = activationServices(this.ctx)
     if (credentials === undefined) throw new WorkbenchMcpError('workbench_not_activated', 'no credentials provider in this composition')
@@ -266,6 +313,10 @@ export default class YootunWorkbenchMcp extends Service {
     } catch {
       // provider 存储层异常：稳定投影，原始错误不进入 message。
       throw new WorkbenchMcpError('workbench_credential_unavailable', 'the credential provider failed to resolve MODELS_API_KEY')
+    }
+    // 解析返回即自检：解析在途发生换代/卸载时，旧身份不得再发起握手。
+    if (this.stopped || generation !== this.generation) {
+      throw new WorkbenchMcpError('workbench_unavailable', 'connection invalidated during open')
     }
     if (resolved === undefined || resolved.value === '') throw new WorkbenchMcpError('workbench_not_activated', 'MODELS_API_KEY is not configured')
     let connection: WorkbenchConnection
