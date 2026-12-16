@@ -1,0 +1,33 @@
+{
+  "extends": "../../../tsconfig.base.client.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types",
+    "tsBuildInfoFile": "lib/tsconfig.client.tsbuildinfo",
+    "types": ["client-build-environment", "client-assets"]
+  },
+  "files": [
+    "src/client/index.ts",
+    "src/client/kit-styles.ts",
+    "src/client/locales.ts",
+    "src/client/WorkbenchIcon.tsx",
+    "src/client/WorkbenchPage.tsx",
+    "src/css-modules.d.ts",
+    "src/constants.ts"
+  ],
+  "references": [
+    { "path": "../../../vendor/cordis" },
+    { "path": "../../../packages/client/locale/tsconfig.client.json" },
+    { "path": "../../../packages/client/ui-primitives" },
+    { "path": "../../../packages/client/ui-slots" },
+    { "path": "../../../packages/client/ui-layout" },
+    { "path": "../../../packages/client/ui-renderer" },
+    { "path": "../../../packages/client/ui-sidebar" }
+  ]
+  // 显式 files 而非目录 include：目录 include 下 cordis 声明产物里
+  // `declare module './context.ts'`（ctx.effect 等成员）不再绑定（TS 5.9.3，
+  // TS2576），显式文件清单绑定正常。新增 client 源文件须同步此清单。
+  // @yootun/dsh-client-ui-kit 与 @yootun/dsh-workbench-access 不进 references：
+  // 经 node_modules symlink 解析到各自已构建的 lib/types（与系统管理/抖音同
+  // 口径），避免 rootDir/outDir 相对路径重写不安全（TS2878）。
+}

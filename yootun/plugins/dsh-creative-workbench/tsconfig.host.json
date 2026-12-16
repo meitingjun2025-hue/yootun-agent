@@ -1,0 +1,21 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types",
+    "tsBuildInfoFile": "lib/tsconfig.host.tsbuildinfo",
+    "types": ["node"]
+  },
+  "files": [
+    "src/index.ts",
+    "src/identity.ts",
+    "src/constants.ts"
+  ],
+  "references": [
+    { "path": "../../../vendor/cordis" },
+    { "path": "../../../packages/client/ui-layout" }
+  ]
+  // @yootun/dsh-workbench-access 与 @yootun/dsh-workbench-mcp 不进 references：
+  // 经 node_modules symlink 解析到各自已构建的 lib/types（与其他工作台插件同
+  // 口径）。ui-layout 供 constants.ts 的 MainPanelId 品牌类型消费。
+}
