@@ -24,6 +24,14 @@ export type MediaWorkflowErrorCode =
   | 'video_too_large'
   | 'download_failed'
   | 'send_refused'
+  | 'stale_revision'
+  | 'confirmation_required'
+  | 'identity_changed'
+  | 'draft_incomplete'
+  | 'task_ambiguous'
+  | 'storage_unavailable'
+  | 'submission_uncertain'
+  | 'delivery_uncertain'
 
 /** 每个错误码对应的模型可见静态短句；静态文案不含内部路径、URL 或提示词全文。 */
 const MESSAGES: Readonly<Record<MediaWorkflowErrorCode, string>> = Object.freeze({
@@ -45,6 +53,14 @@ const MESSAGES: Readonly<Record<MediaWorkflowErrorCode, string>> = Object.freeze
   video_too_large: 'The video exceeds the configured size limit.',
   download_failed: 'The video could not be downloaded.',
   send_refused: 'The video could not be sent.',
+  stale_revision: 'The confirmation no longer matches the current draft.',
+  confirmation_required: 'The user must confirm the shown summary first.',
+  identity_changed: 'The session identity no longer matches the original operation.',
+  draft_incomplete: 'The draft is missing required media.',
+  task_ambiguous: 'The target task could not be identified uniquely.',
+  storage_unavailable: 'The operation store is unavailable.',
+  submission_uncertain: 'Whether the submission reached the server is unknown.',
+  delivery_uncertain: 'Whether the delivery reached the user is unknown.',
 })
 
 /**

@@ -80,7 +80,13 @@ interface IndexEntry {
 export class StagingIndex {
   private readonly entries = new Map<string, IndexEntry>()
   private readonly flights = new Map<string, Promise<StagedMedia>>()
+  /** 每个暂存项的活动占用计数；读取或上传期间大于 0，清扫与卸载不得回收。 */
+  private readonly occupants = new Map<string, number>()
   private readonly onPut: (() => void) | undefined
+  /** 关闭后拒绝新的暂存写入；已开始的写入照常结算。 */
+  #closed = false
+  /** 本索引成功创建过的全部 stagedId；卸载清理按它认定自有项，不触碰其他实例的文件。 */
+  readonly ownedIds = new Set<string>()
 
   /**
    * 创建索引；生产装配可登记写入后节流清理回调。
@@ -115,6 +121,7 @@ export class StagingIndex {
    */
   put(key: string, entry: IndexEntry): void {
     this.entries.set(key, entry)
+    this.ownedIds.add(entry.stagedId)
     this.onPut?.()
   }
 
@@ -128,12 +135,62 @@ export class StagingIndex {
   }
 
   /**
+   * 失效一个 stagedId 的全部索引痕迹：幂等条目与所有权登记同步移除。清扫或卸载
+   * 回收文件后调用，避免后续命中返回已被删除的标识。
+   * @param stagedId - 已被回收的暂存标识。
+   * @returns nothing。
+   */
+  invalidate(stagedId: string): void {
+    for (const [key, entry] of this.entries) {
+      if (entry.stagedId === stagedId) this.entries.delete(key)
+    }
+    this.ownedIds.delete(stagedId)
+  }
+
+  /**
+   * 登记一次活动占用；占用期间清扫与卸载不回收该项，读取与上传结束后必须
+   * {@link StagingIndex.vacate}。
+   * @param stagedId - 服务端生成的标识。
+   * @returns nothing。
+   */
+  occupy(stagedId: string): void {
+    this.occupants.set(stagedId, (this.occupants.get(stagedId) ?? 0) + 1)
+  }
+
+  /**
+   * 释放一次活动占用；计数归零后该项重新可被回收。
+   * @param stagedId - 服务端生成的标识。
+   * @returns nothing。
+   */
+  vacate(stagedId: string): void {
+    const remaining = (this.occupants.get(stagedId) ?? 0) - 1
+    if (remaining <= 0) this.occupants.delete(stagedId)
+    else this.occupants.set(stagedId, remaining)
+  }
+
+  /** 一个暂存项是否存在活动占用。 */
+  occupied(stagedId: string): boolean {
+    return this.occupants.has(stagedId)
+  }
+
+  /**
+   * 关闭索引：之后的暂存写入立即拒绝，已开始的写入照常结算。受控卸载先关闭
+   * 再排空，保证卸载返回后不再有新文件落盘。
+   * @returns nothing。
+   */
+  close(): void {
+    this.#closed = true
+  }
+
+  /**
    * 合并同一 chat + media id 的并发读取。
    * @param key - chat 与媒体 id 组成的进行中键。
    * @param operation - 首个调用发起的暂存操作。
    * @returns 合并后的暂存结果。
+   * @throws {MediaWorkflowError} 索引已关闭时为 `stage_failed`；新写入在卸载期被拒绝。
    */
   async flight(key: string, operation: () => Promise<StagedMedia>): Promise<StagedMedia> {
+    if (this.#closed) throw new MediaWorkflowError('stage_failed', 'staging is shutting down; new staging writes are rejected')
     const existing = this.flights.get(key)
     if (existing !== undefined) return existing
     const pending = operation().finally(() => {
@@ -142,10 +199,139 @@ export class StagingIndex {
     this.flights.set(key, pending)
     return pending
   }
+
+  /**
+   * 等待当前全部在途写入结算，期间成功登记的 stagedId 进入 {@link StagingIndex.ownedIds}。
+   * 受控卸载在回收文件前调用，保证最后一次写入不被遗留成孤儿；等待期间新开始
+   * 的写入不被等待。
+   * @returns 全部在途写入结算后 resolve。
+   */
+  async drain(): Promise<void> {
+    while (this.flights.size > 0) {
+      await Promise.allSettled([...this.flights.values()])
+    }
+  }
 }
 
 /** 插件进程共享的默认幂等索引。 */
 export const defaultStagingIndex = new StagingIndex()
+
+/** 写入后节流清扫的装配默认间隔。 */
+const SWEEP_THROTTLE_MS = 60_000
+
+/** 受管暂存生命周期的装配参数。 */
+export interface ManagedStagingOptions {
+  /** 暂存根目录。 */
+  readonly root: string
+  /** 过期 TTL；沿用 `age > ttlMs` 过期语义。 */
+  readonly ttlMs: number
+  /** 可注入告警日志。 */
+  readonly logger?: { warn(message: string): void }
+  /** 两次清扫的最小间隔毫秒；缺省 60 秒。 */
+  readonly throttleMs?: number
+}
+
+/**
+ * 绑定一个 {@link StagingIndex} 的受管暂存生命周期：写入成功后按节流窗口清扫，
+ * 同一时刻至多一个清扫在跑。受控关闭先拒绝新写入，再排空在途清扫与在途写入，
+ * 最后回收「已过期且无活动占用的自有项」：未过期的自有项保留在磁盘上，重启后
+ * 新一代按持久化记录中的原 stagedId 继续读取；共享根目录下其他实例的文件与
+ * 活动占用中的项不触碰，根目录不递归删除。被回收的项同步失效索引。
+ */
+export class ManagedStaging {
+  /** 工具共享的幂等索引与所有权登记。 */
+  readonly index: StagingIndex
+  /** 暂存根目录。 */
+  readonly root: string
+  /** 收敛后的告警日志。 */
+  readonly logger: { warn(message: string): void } | undefined
+  readonly #ttlMs: number
+  readonly #throttleMs: number
+  #timer: ReturnType<typeof setTimeout> | undefined = undefined
+  #lastSweepAt = 0
+  #sweep: Promise<void> = Promise.resolve()
+  /** 受控关闭已请求；此后写入回调不再排定时器或触发清扫。 */
+  #stopping = false
+
+  /**
+   * 创建受管暂存；写入成功回调挂到索引上，调用 {@link ManagedStaging.start} 后
+   * 才开始清扫。
+   * @param options - 根目录、TTL、日志与节流间隔。
+   */
+  constructor(options: ManagedStagingOptions) {
+    this.root = options.root
+    this.#ttlMs = options.ttlMs
+    this.#throttleMs = options.throttleMs ?? SWEEP_THROTTLE_MS
+    this.logger = options.logger
+    this.index = new StagingIndex({ onPut: () => { this.#scheduleSweep() } })
+  }
+
+  /** 启动后台清扫并登记写入后节流回调。 */
+  start(): void {
+    void this.sweep()
+  }
+
+  /**
+   * 运行一次过期清扫；同一时刻至多一个清扫在跑，后到的排在前一个结算之后。
+   * 只回收「自有且无活动占用」的过期项，回收的项同步失效索引；单条删除失败
+   * 记告警并保留该项，下一次清扫重试，不中断其余条目。
+   * @returns 本轮清扫结算后 resolve（失败记告警，不抛出）。
+   */
+  sweep(): Promise<void> {
+    const next = this.#sweep
+      .then(() => sweepStaging(
+        this.root,
+        this.#ttlMs,
+        Date.now,
+        stagedId => this.index.ownedIds.has(stagedId) && !this.index.occupied(stagedId),
+        stagedId => this.index.invalidate(stagedId),
+        (stagedId, error) => {
+          this.logger?.warn(`yootun-im-weixin-video: staged removal failed (${error instanceof Error ? error.name : 'UnknownError'}) at ${stagedId}`)
+        },
+      ))
+      .catch((error: unknown) => {
+        this.logger?.warn(`yootun-im-weixin-video: staging sweep failed: ${error instanceof Error ? error.name : 'UnknownError'}`)
+      })
+      .then(() => undefined)
+    this.#sweep = next
+    this.#lastSweepAt = Date.now()
+    return next
+  }
+
+  /**
+   * 受控关闭：拒绝新的暂存写入，停止调度并排空在途清扫与在途写入，再按过期与
+   * 占用判定回收自有项。排空期间结算的写入不再排节流定时器，返回后无本实例
+   * 排定的清扫。未过期的自有项保留给重启恢复；占用中的项即使过期也保留，由
+   * 持有方 vacate 后的下一次清扫回收。
+   * @returns 关闭与回收结算后 resolve。
+   */
+  async shutdown(): Promise<void> {
+    this.index.close()
+    this.#stopping = true
+    if (this.#timer !== undefined) {
+      clearTimeout(this.#timer)
+      this.#timer = undefined
+    }
+    await this.#sweep
+    await this.index.drain()
+    await this.sweep()
+  }
+
+  /** 写入成功后的节流清扫入口；受控关闭请求后不再排定时器或触发清扫。 */
+  #scheduleSweep(): void {
+    if (this.#stopping) return
+    const remaining = Math.max(0, this.#throttleMs - (Date.now() - this.#lastSweepAt))
+    if (remaining > 0) {
+      this.#timer ??= setTimeout(() => {
+        this.#timer = undefined
+        void this.sweep()
+      }, remaining)
+      this.#timer.unref()
+      return
+    }
+    void this.sweep()
+  }
+}
 
 /**
  * 等待一次删除重试。
@@ -322,12 +508,29 @@ export async function readStaged(dir: string, stagedId: string, ttlMs: number, n
 
 /**
  * 只删除旁路元数据创建时间已过 TTL 的项；孤儿 `.bin` 留给卸载清理，避免误删。
+ * 共享根目录下提供 `owns` 时只回收该判定认领的项（本实例创建的文件），其他实例
+ * 的过期文件保留给其拥有者，不按目录或文件年龄认定所有权。每个候选项先按完整
+ * 布局核对归属：文件名必须是合法 stagedId 形态、所在目录名等于其会话摘要前缀、
+ * 元数据可解析且其 stagedId 与文件名一致；任一不符的项归属不可核实，保留不动，
+ * 半写入的 `.tmp` 与旧格式元数据因此一并保留。每个被回收的项在文件删除后回调
+ * `onRemoved`，调用方借此同步失效进程内索引；单条删除失败回调 `onFailure` 后
+ * 继续处理其余条目，失败项的元数据保留，下一次清扫重试。
  * @param dir - 暂存根目录。
- * @param ttlMs - TTL。
+ * @param ttlMs - TTL；沿用原 `age > ttlMs` 过期语义。
  * @param now - 测试注入时钟。
+ * @param owns - 可选的所有权判定；缺席时保持单实例行为，清扫全部过期项。
+ * @param onRemoved - 可选的回收回调；参数是刚被删除的 stagedId。
+ * @param onFailure - 可选的单条删除失败回调；参数是失败项的 stagedId 与错误。
  * @returns 删除的 stagedId 数量。
  */
-export async function sweepStaging(dir: string, ttlMs: number, now: () => number = Date.now): Promise<number> {
+export async function sweepStaging(
+  dir: string,
+  ttlMs: number,
+  now: () => number = Date.now,
+  owns?: (stagedId: string) => boolean,
+  onRemoved?: (stagedId: string) => void,
+  onFailure?: (stagedId: string, error: unknown) => void,
+): Promise<number> {
   let removed = 0
   let sessions: string[]
   try {
@@ -345,12 +548,21 @@ export async function sweepStaging(dir: string, ttlMs: number, now: () => number
     }
     for (const file of files.filter(name => name.endsWith('.json'))) {
       const stagedId = file.slice(0, -'.json'.length)
+      if (!STAGED_ID_PATTERN.test(stagedId) || stagedId.slice(0, 16) !== session) continue
       const meta = await readFile(join(sessionDir, file), 'utf8')
         .then(parseMetadata)
         .catch(() => undefined)
-      if (meta === undefined || now() - meta.createdAt <= ttlMs) continue
-      await rm(join(sessionDir, `${stagedId}.bin`), { force: true })
-      await rm(join(sessionDir, file), { force: true })
+      if (meta === undefined || meta.stagedId !== stagedId) continue
+      if (now() - meta.createdAt <= ttlMs) continue
+      if (owns !== undefined && !owns(stagedId)) continue
+      try {
+        await rm(join(sessionDir, `${stagedId}.bin`), { force: true })
+        await rm(join(sessionDir, file), { force: true })
+      } catch (error: unknown) {
+        onFailure?.(stagedId, error)
+        continue
+      }
+      onRemoved?.(stagedId)
       removed += 1
     }
   }

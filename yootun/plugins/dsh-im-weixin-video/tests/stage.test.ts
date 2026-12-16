@@ -8,6 +8,7 @@ import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { setImmediate as turn } from 'node:timers/promises'
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import type { ImChatKey } from '@deepseek-ai/dsh-im'
 import { createHash, randomUUID } from 'node:crypto'
@@ -296,4 +297,85 @@ test('sweepStaging removes only items whose metadata has passed TTL', async () =
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test('sweepStaging with owns keeps expired items owned by another instance on the same root', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'video-stage-owned-'))
+  try {
+    const media = fakeMedia({ value: imageItem() })
+    const ownIndex = new StagingIndex()
+    const otherIndex = new StagingIndex()
+    const own = await stageMedia(media.context, chat, '12.1', undefined, {
+      dir: root,
+      maxBytes: 10,
+      ttlMs: 100,
+      sessionId: session,
+      now: () => 100,
+      index: ownIndex,
+    })
+    const other = await stageMedia(media.context, chat, '12.2', undefined, {
+      dir: root,
+      maxBytes: 10,
+      ttlMs: 100,
+      sessionId: session,
+      now: () => 100,
+      index: otherIndex,
+    })
+    const removed = await sweepStaging(root, 100, () => 300, stagedId => ownIndex.ownedIds.has(stagedId))
+    assert.equal(removed, 1)
+    await rejectsWithCode(readStaged(root, own.stagedId, 100, () => 300), 'staged_not_found')
+    const kept = await readStaged(root, other.stagedId, 100, () => 150)
+    assert.equal(kept.meta.stagedId, other.stagedId)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('drain waits for in-flight writes and registers their staged ids as owned', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'video-stage-drain-'))
+  try {
+    let release: (() => void) | undefined
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const context = {
+      im: {
+        media: {
+          readFile: async () => {
+            await gate
+            return imageItem()
+          },
+        },
+      },
+    }
+    const index = new StagingIndex()
+    const pending = stageMedia(context, chat, '12.1', undefined, {
+      dir: root,
+      maxBytes: 10,
+      ttlMs: 1000,
+      sessionId: session,
+      now: () => 1000,
+      index,
+    })
+    let drained = false
+    const draining = index.drain().then(() => { drained = true })
+    await turn()
+    assert.equal(drained, false)
+    release?.()
+    const staged = await pending
+    await draining
+    assert.equal(drained, true)
+    assert.equal(index.ownedIds.has(staged.stagedId), true)
+    const read = await readStaged(root, staged.stagedId, 1000, () => 1000)
+    assert.equal(read.meta.stagedId, staged.stagedId)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('drain resolves immediately when no write is in flight', async () => {
+  const index = new StagingIndex()
+  let drained = false
+  const draining = index.drain().then(() => { drained = true })
+  await turn()
+  assert.equal(drained, true)
+  await draining
 })

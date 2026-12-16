@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { ToolCallOutcome } from '@yootun/dsh-workbench-mcp'
-import { uploadStaged } from '../src/upload.ts'
+import { inspectStagedSelection, uploadStaged, uploadVerifiedStaged } from '../src/upload.ts'
 import type { TosWorkbenchFace } from '../src/tos-shared.ts'
 import { MediaWorkflowError } from '../src/errors.ts'
 import { createHash } from 'node:crypto'
@@ -126,19 +126,28 @@ async function rejectsUploadCode(promise: Promise<unknown>, code: string): Promi
  * @param root - staging root.
  * @param bytes - plaintext bytes.
  * @param contentType - image MIME.
+ * @param createdAt - creation timestamp.
+ * @param ownership - chat and media id recorded in the idempotency key.
  * @returns its stagedId.
  */
-async function stagedFixture(root: string, bytes: Uint8Array, contentType = 'image/png', createdAt = Date.now()): Promise<string> {
+async function stagedFixture(
+  root: string,
+  bytes: Uint8Array,
+  contentType = 'image/png',
+  createdAt = Date.now(),
+  ownership = { chat: 'weixin:bot-1|chat-1', mediaId: '1.1' },
+): Promise<string> {
   const stagedId = `${sessionDigest('session-1')}-${crypto.randomUUID()}`
   const dir = join(root, stagedId.slice(0, 16))
   await mkdir(dir, { recursive: true, mode: 0o700 })
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
   const metadata = {
     stagedId,
     contentType,
-    sha256: createHash('sha256').update(bytes).digest('hex'),
+    sha256,
     size: bytes.byteLength,
     createdAt,
-    idempotencyKey: `fixture\0${stagedId}`,
+    idempotencyKey: `${ownership.chat}\0${ownership.mediaId}\0${sha256}`,
   }
   await writeFile(join(dir, `${stagedId}.bin`), bytes, { mode: 0o600 })
   await writeFile(join(dir, `${stagedId}.json`), `${JSON.stringify(metadata)}\n`, 'utf8')
@@ -490,6 +499,128 @@ test('a PUT transport error retries and a final failure stays upload_failed', as
       uploadStaged(root, [id], 1000, workbench, undefined, { fetch: exhausted.implementation, maxAttempts: 1 }),
       'upload_failed',
     )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+/** 本会话冻结所选的标准期望。 */
+function expectationOf(stagedId: string, overrides: Partial<{ chat: string; mediaId: string; sessionId: string }> = {}) {
+  return {
+    stagedId,
+    chat: overrides.chat ?? 'weixin:bot-1|chat-1',
+    mediaId: overrides.mediaId ?? '1.1',
+    sessionId: overrides.sessionId ?? 'session-1',
+  }
+}
+
+test('inspectStagedSelection splits foreign refs, wrong media, corruption and expiry from valid items', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'video-upload-inspect-'))
+  try {
+    const good = await stagedFixture(root, new Uint8Array([1, 2, 3]))
+    const wrongMedia = await stagedFixture(root, new Uint8Array([4]), 'image/png', Date.now(), { chat: 'weixin:bot-1|chat-1', mediaId: '2.1' })
+    const corrupted = await stagedFixture(root, new Uint8Array([5, 5, 5]))
+    const expired = await stagedFixture(root, new Uint8Array([6]), 'image/png', Date.now() - 5000)
+    const missing = await stagedFixture(root, new Uint8Array([7]))
+    await rm(join(root, missing.slice(0, 16), `${missing}.bin`))
+    // 同会话错引用：front 槽位借用 side 图的暂存标识，文件完好但归属不符。
+    const expectations = [
+      expectationOf(good),
+      expectationOf(wrongMedia, { mediaId: '3.1' }),
+      expectationOf(corrupted),
+      expectationOf(expired),
+      expectationOf(missing),
+    ]
+    await writeFile(join(root, corrupted.slice(0, 16), `${corrupted}.bin`), new Uint8Array([8, 8, 8]))
+    const inspected = await inspectStagedSelection(root, expectations, 1000)
+    assert.deepEqual(inspected.invalid.map(item => [item.stagedId, item.code]), [
+      [wrongMedia, 'staged_not_found'],
+      [corrupted, 'stage_failed'],
+      [expired, 'staged_expired'],
+      [missing, 'staged_not_found'],
+    ])
+    assert.equal(inspected.valid.length, 1)
+    const valid = inspected.valid[0]
+    assert.ok(valid !== undefined)
+    assert.equal(valid.expectation.stagedId, good)
+    assert.deepEqual([...valid.bytes], [1, 2, 3])
+    assert.equal(valid.contentType, 'image/png')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('inspectStagedSelection rejects a staged id minted for another session', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'video-upload-foreign-'))
+  try {
+    const foreignDir = await mkdir(join(root, sessionDigest('another-session')), { recursive: true })
+    assert.ok(foreignDir !== undefined)
+    // 直接写入另一会话摘要目录下的合法暂存项：文件完好，但会话归属不符。
+    const foreignId = `${sessionDigest('another-session')}-${crypto.randomUUID()}`
+    const bytes = new Uint8Array([7, 8, 9])
+    const sha256 = createHash('sha256').update(bytes).digest('hex')
+    await writeFile(join(foreignDir, `${foreignId}.bin`), bytes, { mode: 0o600 })
+    await writeFile(join(foreignDir, `${foreignId}.json`), `${JSON.stringify({
+      stagedId: foreignId,
+      contentType: 'image/png',
+      sha256,
+      size: bytes.byteLength,
+      createdAt: Date.now(),
+      idempotencyKey: `weixin:bot-9|chat-9\0${'9.1'}\0${sha256}`,
+    })}\n`, 'utf8')
+    const inspected = await inspectStagedSelection(root, [expectationOf(foreignId)], 1000)
+    assert.deepEqual(inspected.valid, [])
+    assert.deepEqual(inspected.invalid, [{ stagedId: foreignId, code: 'staged_not_found' }])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('inspectStagedSelection refuses an aborted signal and an out-of-range batch', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'video-upload-abort-'))
+  try {
+    const controller = new AbortController()
+    controller.abort()
+    await rejectsUploadCode(inspectStagedSelection(root, [], 1000), 'upload_failed')
+    await rejectsUploadCode(
+      inspectStagedSelection(root, [expectationOf(`${sessionDigest('session-1')}-${crypto.randomUUID()}`)], 1000, controller.signal),
+      'upload_failed',
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('uploadVerifiedStaged uploads exactly the inspected items in order', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'video-upload-verified-'))
+  try {
+    const ids: string[] = []
+    for (let index = 0; index < 3; index += 1) {
+      ids.push(await stagedFixture(root, new Uint8Array(index + 1), 'image/png', Date.now(), { chat: 'weixin:bot-1|chat-1', mediaId: `${index + 1}.1` }))
+    }
+    const inspected = await inspectStagedSelection(root, ids.map((id, index) => expectationOf(id, { mediaId: `${index + 1}.1` })), 1000)
+    assert.equal(inspected.valid.length, 3)
+    assert.equal(inspected.invalid.length, 0)
+    const workbench = new FakeWorkbench((_ordinal, call) => authorization({
+      contentType: String(call.args.contentType),
+      size: Number(call.args.size),
+    }))
+    const transport = new FakeFetch(Array.from({ length: 3 }, () => () => new Response(null, { status: 201 })))
+    const result = await uploadVerifiedStaged(inspected.valid, workbench, undefined, { fetch: transport.implementation, retryDelayMs: 0 })
+    assert.deepEqual(result.items.map(item => item.stagedId), ids)
+    assert.ok(!JSON.stringify(result).includes('presigned-put'))
+    for (const [index, call] of transport.calls.entries()) {
+      assert.equal(call.body.size, index + 1)
+      const headers = new Headers(call.headers)
+      assert.equal(headers.get('content-type'), 'image/png')
+    }
+    // 失效分箱存在时上传面只接受有效项：全失效批次拒绝授权，不发出任何 PUT。
+    const allInvalid = await inspectStagedSelection(root, [expectationOf(`${sessionDigest('session-1')}-${crypto.randomUUID()}`)], 1000)
+    await rejectsUploadCode(
+      uploadVerifiedStaged(allInvalid.valid, workbench, undefined, { fetch: transport.implementation, retryDelayMs: 0 }),
+      'upload_failed',
+    )
+    assert.equal(transport.calls.length, 3)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
