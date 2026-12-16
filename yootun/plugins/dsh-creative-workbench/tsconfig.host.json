@@ -19,7 +19,8 @@
     "src/host/catalog.ts",
     "src/host/references.ts",
     "src/host/projection.ts",
-    "src/host/media.ts"
+    "src/host/media.ts",
+    "src/host/gallery.ts"
   ],
   "references": [
     { "path": "../../../vendor/cordis" },
