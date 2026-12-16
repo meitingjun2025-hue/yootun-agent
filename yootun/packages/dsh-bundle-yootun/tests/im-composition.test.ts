@@ -629,12 +629,26 @@ test('the feishu setup scan persists the binding through yootunImBots and the pr
       }
     }, 20_000)
 
-    // 状态机终态：succeeded，快照不再携带二维码。
-    const snapshot = await callRoute(setup, '/api/desktop/yootun/im/setup', 'GET')
-    assert.equal(snapshot.code, 200)
-    const view = JSON.parse(snapshot.body) as { attempt: { state: string; qrUrl?: string } | null }
-    assert.equal(view.attempt?.state, 'succeeded')
-    assert.equal(view.attempt?.qrUrl, undefined)
+    // 状态机终态：succeeded，快照不再携带二维码。注册表 upsert 在 saving 态内
+    // 执行（注册表文件出现早于回调 resolve 与 succeeded 落定），GET 必须轮询到
+    // 终态才断言；失败终态立即报错并携带快照。
+    const settleDeadline = Date.now() + 15_000
+    for (;;) {
+      const snapshot = await callRoute(setup, '/api/desktop/yootun/im/setup', 'GET')
+      assert.equal(snapshot.code, 200)
+      const view = JSON.parse(snapshot.body) as { attempt: { state: string; qrUrl?: string } | null }
+      if (view.attempt?.state === 'succeeded') {
+        assert.equal(view.attempt?.qrUrl, undefined)
+        break
+      }
+      if (['expired', 'cancelled', 'error'].includes(view.attempt?.state ?? '')) {
+        assert.fail(`the feishu setup attempt failed instead of succeeding: ${snapshot.body}`)
+      }
+      if (Date.now() > settleDeadline) {
+        assert.fail(`the feishu setup attempt never settled (last state ${view.attempt?.state}): ${snapshot.body}`)
+      }
+      await new Promise(resolve => setTimeout(resolve, 25))
+    }
 
     // 凭据按引用名落在假 store；secret 不出现在注册表文件。
     assert.equal(setup.credentials.get(SCAN_REF), 'scan-secret-1')
