@@ -27,7 +27,8 @@
     "src/host/tracker.ts",
     "src/host/files.ts",
     "src/host/download.ts",
-    "src/host/codec.ts"
+    "src/host/codec.ts",
+    "src/host/config.ts"
   ],
   "references": [
     { "path": "../../../vendor/cordis" },
