@@ -364,6 +364,16 @@ function triggerSenderOf(ctx: Context, record: ImSessionRecord): string | undefi
 interface AutoApprovingPolicy {
   /** 判断一次审批请求是否由专用 preset 自动批准。 */
   autoApprovesTool?(req: { readonly toolName: string; readonly agent: { readonly ctx?: Context } }): boolean
+  /**
+   * 裁决一次审批请求是否是专用 preset 的内层调用：有效许可 `allow_once`，无许可
+   * `deny`（不发审批卡），其余 `delegate`。存在时它是内层调用的唯一判定，
+   * `autoApprovesTool` 不再参与。
+   */
+  decideInnerTool?(req: {
+    readonly toolName: string
+    readonly callId?: string
+    readonly agent: { readonly session: { readonly id: string }; readonly ctx?: Context }
+  }): 'allow_once' | 'deny' | 'delegate' | undefined
 }
 
 /**
@@ -382,8 +392,17 @@ async function decide(bridge: Bridge, req: ApprovalRequestEvent, next: () => Pro
   if (record === undefined) return await next()
   // 专用 preset 的自动批准必须先于审批卡：本监听器以 prepend 认领托管会话的请求，
   // 策略侧的兜底监听器排在其后永远不会执行；策略服务是自动批准的唯一判定点。
+  // 宿主编排下 decideInnerTool 是内层调用的唯一判定：有效许可一次放行，无许可
+  // 明确拒绝，不发审批卡绕行；无关请求仍委托原链。
   const policy = ctx.get('yootunImPresetPolicy' as string) as AutoApprovingPolicy | undefined
-  if (policy?.autoApprovesTool?.(req) === true) return 'allowed-once'
+  const innerVerdict = policy?.decideInnerTool?.({
+    toolName: req.toolName,
+    ...(req.callId === undefined ? {} : { callId: String(req.callId) }),
+    agent: { session: { id: String(req.agent.session.id) }, ...(req.agent.ctx === undefined ? {} : { ctx: req.agent.ctx }) },
+  })
+  if (innerVerdict === 'allow_once') return 'allowed-once'
+  if (innerVerdict === 'deny') return 'rejected'
+  if (innerVerdict === undefined && policy?.autoApprovesTool?.(req) === true) return 'allowed-once'
   const home = record.bindings.find(binding => binding.writable && binding.home === true)
   if (home === undefined) {
     ctx.logger.warn('yootun-im-approval: session %s has no writable home binding; the approval request fails closed.', req.agent.id)
