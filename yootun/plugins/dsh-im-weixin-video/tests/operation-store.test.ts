@@ -1488,21 +1488,36 @@ type TombstoneSeed = OperationTombstone
 function tombstonePersisterOf(): OperationPersister & {
   readonly records: Map<string, OperationRecord>
   readonly tombstones: Map<string, TombstoneSeed>
+  /** 预置坏摘要行：派生行键到不可解析原文；loadTombstones 不读回，仅按行键上报。 */
+  readonly brokenTombstones: Map<string, string>
+  /** 面上报的坏摘要行实际派生键；模拟 loadAll 时的坏行收集。 */
+  readonly isolatedBadKeys: string[]
+  /** putTombstone 的实际写入键序列；账本跳过坏行键时不得出现。 */
+  readonly tombstoneWrites: string[]
   /** 置真后摘要写入按介质失败处理；恢复置假后可重试。 */
   breakTombstoneWrites: boolean
 } {
   const records = new Map<string, OperationRecord>()
   const tombstones = new Map<string, TombstoneSeed>()
+  const brokenTombstones = new Map<string, string>()
+  const isolatedBadKeys: string[] = []
+  const tombstoneWrites: string[] = []
   const persister = {
     records,
     tombstones,
+    brokenTombstones,
+    isolatedBadKeys,
+    tombstoneWrites,
     breakTombstoneWrites: false,
     loadAll: async () => [...records.values()],
+    isolatedTombstoneKeys: () => isolatedBadKeys,
     put: async (record: OperationRecord) => { records.set(record.operationId, structuredClone(record)) },
     remove: async (operationId: string) => { records.delete(operationId) },
     putTombstone: async (tombstone: TombstoneSeed) => {
       if (persister.breakTombstoneWrites) throw new Error('tombstone offline')
-      tombstones.set(tombstoneRowKeyOf(tombstone), structuredClone(tombstone))
+      const rowKey = tombstoneRowKeyOf(tombstone)
+      tombstoneWrites.push(rowKey)
+      tombstones.set(rowKey, structuredClone(tombstone))
     },
     loadTombstones: async () => [...tombstones.values()],
   }
@@ -1730,5 +1745,85 @@ test('清扫的摘要写入失败时记录两侧保留并抛出；恢复后重�
   assert.equal(store.of(opened.record.operationId), undefined)
   assert.equal(persister.records.size, 0)
   assert.equal(persister.tombstones.size, 1)
+  store.dispose()
+})
+
+test('坏摘要行键按实际派生键精确防重：旧确认键与原稿被拦，无关材料照常放行', async () => {
+  const persister = tombstonePersisterOf()
+  const store = new OperationStore({ persister, recordTtlMs: 1_000, maxRecordsPerSession: 8 })
+  // 持久化面只上报坏摘要行的实际表行键：损坏或挪位载荷声称的身份不可信，账本
+  // 按行键材料派生精确匹配，不保守扩大。
+  persister.isolatedBadKeys.push(
+    tombstoneRowKeyOf({ schemaVersion: 1, kind: 'yootun-weixin-video.tombstone', scope: 'message-key', sessionDigest: payloadDigestOf('session-1'), generation: 1, keyDigest: payloadDigestOf('msg-1'), sweptAt: 0 }),
+    tombstoneRowKeyOf({ schemaVersion: 1, kind: 'yootun-weixin-video.tombstone', scope: 'accepted-draft', sessionDigest: payloadDigestOf('session-1'), generation: 1, revision: 2, draftDigest: payloadDigestOf('draft-a'), sweptAt: 0 }),
+  )
+  await store.load()
+  // 旧确认键不得换稿或换版重复用；原稿同版不得重新登记。
+  const keyMoved = await store.begin(beginInputOf({ draftId: 'draft-b', revision: 2, messageKey: 'msg-1' }))
+  assert.ok(!keyMoved.ok, '坏键摘要行的旧确认键不得换稿重复用')
+  const keyOtherRevision = await store.begin(beginInputOf({ draftId: 'draft-b', revision: 3, messageKey: 'msg-1' }))
+  assert.ok(!keyOtherRevision.ok, '坏键摘要行的旧确认键不得换版重复用')
+  const sameDraft = await store.begin(beginInputOf({ draftId: 'draft-a', revision: 2, messageKey: 'msg-9' }))
+  assert.ok(!sameDraft.ok, '坏稿摘要行的同稿同版不得重新登记')
+  // 精确匹配不扩大：无稿号确认派生不出受理稿精确键。先放行并立即明确拒绝，
+  // 避免无稿号开放意图与后续确认产生保守复用。
+  const withoutDraft = await store.begin(beginInputOf({ revision: 2, messageKey: 'msg-10' }))
+  assert.ok(withoutDraft.ok && withoutDraft.reused === false, '无稿号确认不受带稿号坏行键影响')
+  if (!withoutDraft.ok) return
+  const refused = await store.mutate(withoutDraft.record.operationId, ['claimed'], current => ({ ...current, phase: 'rejected', stopReason: 'user_refused' }))
+  assert.ok(refused.ok)
+  const otherDraft = await store.begin(beginInputOf({ draftId: 'draft-c', revision: 2, messageKey: 'msg-11' }))
+  assert.ok(otherDraft.ok && otherDraft.reused === false, '另一稿新键照常登记')
+  const nextRevision = await store.begin(beginInputOf({ draftId: 'draft-a', revision: 3, messageKey: 'msg-12' }))
+  assert.ok(nextRevision.ok && nextRevision.reused === false, '同稿新版本照常登记')
+  const otherGeneration = await store.begin(beginInputOf({ draftId: 'draft-a', revision: 2, messageKey: 'msg-13', generation: 2 }))
+  assert.ok(otherGeneration.ok && otherGeneration.reused === false, '其他代次照常登记')
+  const otherSession = await store.begin(beginInputOf({ draftId: 'draft-a', revision: 2, messageKey: 'msg-14', sessionId: 'session-2' }))
+  assert.ok(otherSession.ok && otherSession.reused === false, '其他会话照常登记')
+  store.dispose()
+})
+
+test('清扫写摘要跳过坏摘要行键：原行保留不覆盖，无关材料照常写，再次清扫仍保留', async () => {
+  let now = 1_000_000
+  // 先在独立账本上把一笔记录推进到受理终态，再把终态记录直接放进持久化面：
+  // 坏行与活记录同材料的组合只能来自此前进程的遗留，不得经本次 begin 重建。
+  const seed = await (async () => {
+    const scratch = new OperationStore({ recordTtlMs: 3_600_000, maxRecordsPerSession: 8 })
+    await seedSucceededOf(scratch, { draftId: 'draft-a', revision: 2, messageKey: 'msg-1' })
+    const record = scratch.all()[0]
+    assert.ok(record !== undefined)
+    scratch.dispose()
+    return record
+  })()
+  const stale = { ...structuredClone(seed), createdAt: 1_000_000, updatedAt: 1_000_000 }
+  const persister = tombstonePersisterOf()
+  persister.records.set(stale.operationId, stale)
+  // 介质上同材料键已有坏摘要行（载荷损坏待人工处置），面在 load 时按行键上报。
+  const damagedRowKey = tombstoneRowKeyOf({ schemaVersion: 1, kind: 'yootun-weixin-video.tombstone', scope: 'message-key', sessionDigest: payloadDigestOf('session-1'), generation: 1, keyDigest: payloadDigestOf('msg-1'), sweptAt: 0 })
+  const damagedOriginal = '{"broken":'
+  persister.brokenTombstones.set(damagedRowKey, damagedOriginal)
+  persister.isolatedBadKeys.push(damagedRowKey)
+  const store = new OperationStore({ persister, recordTtlMs: 1_000, maxRecordsPerSession: 8, now: () => now })
+  const summary = await store.load()
+  assert.equal(summary.loaded, 1)
+  now += 2_000
+  assert.equal(await store.sweep(), 1)
+  // 同键摘要写被跳过：坏行原文保留，健康摘要表不含该键；draft-a 材料的受理
+  // 稿摘要键不撞坏行，照常写入。
+  const acceptedWriteKey = tombstoneRowKeyOf({ schemaVersion: 1, kind: 'yootun-weixin-video.tombstone', scope: 'accepted-draft', sessionDigest: payloadDigestOf('session-1'), generation: 1, revision: 2, draftDigest: payloadDigestOf('draft-a'), sweptAt: 0 })
+  assert.deepEqual(persister.tombstoneWrites, [acceptedWriteKey], '被跳过坏行键不得出现在摘要写入里')
+  assert.equal(persister.brokenTombstones.get(damagedRowKey), damagedOriginal, '坏摘要行原文不得被清扫覆盖')
+  assert.equal(persister.tombstones.has(damagedRowKey), false, '坏行键上不得写入健康摘要')
+  assert.equal(persister.tombstones.has(acceptedWriteKey), true, '无关材料的受理稿摘要照常写入')
+  // 清扫后旧确认键与同稿同版防重继续：坏行键集合在账本生命周期内持续生效。
+  const keyMoved = await store.begin(beginInputOf({ draftId: 'draft-c', revision: 2, messageKey: 'msg-1' }))
+  assert.ok(!keyMoved.ok, '清扫后旧确认键不得移给另一稿')
+  const sameDraftAgain = await store.begin(beginInputOf({ draftId: 'draft-a', revision: 2, messageKey: 'msg-9' }))
+  assert.ok(!sameDraftAgain.ok, '清扫后同稿同版不得重新登记')
+  // 再次清扫：坏行原文仍保留，跳过行的键仍不出现在摘要写入里。
+  now += 10_000
+  assert.equal(await store.sweep(), 0)
+  assert.equal(persister.brokenTombstones.get(damagedRowKey), damagedOriginal, '再次清扫不得覆盖坏摘要行原文')
+  assert.deepEqual(persister.tombstoneWrites, [acceptedWriteKey], '再次清扫不得重写坏行键')
   store.dispose()
 })

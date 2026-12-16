@@ -8,7 +8,8 @@
  * 不进入账本（标记不可写）；草稿载荷行透传给草稿持久化面治理，操作面不告
  * 警、不建立墓碑；防重摘要行与派生行键一致的读回账本延续清扫后的不可逆同稿
  * 与键防重，载荷损坏或与行键不一致的摘要行走坏行隔离——判别只看载荷结构，
- * 不按键前缀，挪位行不因落键而逃出隔离。信封本身损坏或后端报告 `unknown-state` 时域打开整体失败，装配层停止
+ * 不按键前缀，挪位行不因落键而逃出隔离；落键是摘要键域格式的坏行按实际行键
+ * 上报账本，坏行材料对应的确认被精确拦截，清扫摘要也不得覆盖坏行原文。信封本身损坏或后端报告 `unknown-state` 时域打开整体失败，装配层停止
  * 创建与自动交付（付费事实不得 backup-and-skip 后当作不存在），普通会话不
  * 受影响。打开域之前先经文件写主凭据确立同根唯一写主：取得与自愈都在仅争用
  * 期间存在的独占接管锁内整段进行，发布在锁内进行、锁被占用时在锁外按文件身
@@ -29,7 +30,7 @@ import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { defineDomain, domainTable, type Domain } from '@deepseek-ai/dsh-storage-domain'
 import z from 'zod'
 import { createDraftPersister, OPERATION_ENVELOPE_FORMAT, OPERATION_ENVELOPE_VERSION, isDraftPayloadOf, rowDigestOf, type DraftPersister, type OperationEnvelope } from './draft-store.ts'
-import { draftIdentityOf, isolatedMessageKeyOf, isTombstonePayloadOf, operationRecordSchema, operationTombstoneSchema, ownershipMatchesOf, tombstoneRowKeyOf, type IsolatedDraft, type IsolatedMessageKey, type OperationPersister, type OperationRecord, type OperationTombstone } from './operation-store.ts'
+import { draftIdentityOf, isolatedMessageKeyOf, isTombstonePayloadOf, isTombstoneRowKeyShapeOf, operationRecordSchema, operationTombstoneSchema, ownershipMatchesOf, tombstoneRowKeyOf, type IsolatedDraft, type IsolatedMessageKey, type OperationPersister, type OperationRecord, type OperationTombstone } from './operation-store.ts'
 
 /** 存储域行的外层信封；内层业务载荷序列化在 `payload` 里，逐行再按版本解析。 */
 export type { OperationEnvelope } from './draft-store.ts'
@@ -409,8 +410,9 @@ export interface OperationDomainOptions {
  * 稿身份的经 `isolatedDrafts`、能核实确认消息键的经 `isolatedMessageKeys`
  * 上报账本建立墓碑，其余行照常加载；草稿载荷行透传给草稿持久化面，操作面
  * 不告警、不建立墓碑；健康且与派生行键一致的清扫防重摘要行经 `loadTombstones`
- * 读回账本延续清除后的不可逆防重，载荷损坏或挪位的摘要行按坏行隔离。草稿面
- * 按 `sessionId + generation`
+ * 读回账本延续清除后的不可逆防重，载荷损坏或挪位的摘要行按坏行隔离，落键为
+ * 摘要键域格式的坏行经 `isolatedTombstoneKeys` 按实际行键上报账本精确防重。
+ * 草稿面按 `sessionId + generation`
  * 派生键读写草稿行，经 {@link OpenedOperationDomain.draftPersister} 供启动
  * 恢复与内容变更使用。
  * @param ctx - 持有 `storageDomain` 服务的宿主上下文。
@@ -443,6 +445,9 @@ export async function openOperationPersister(ctx: Context, options: OperationDom
   // 防止同一确认在坏行待人工处置期间重新登记付费意图或把已消费的键移给另一稿。
   const isolated: IsolatedDraft[] = []
   const isolatedKeys: IsolatedMessageKey[] = []
+  // 最近一次读入中坏摘要行的实际派生行键；坏行载荷声称的身份不可采信，账本按
+  // 行键精确防重并阻止清扫摘要覆盖坏行原文。
+  const isolatedTombstoneKeys: string[] = []
   // 最近一次读入中的健康清扫防重摘要；账本读入时装回内存，延续终局清除后的
   // 同稿与键防重到摘要保留期结束。
   const tombstones: OperationTombstone[] = []
@@ -455,6 +460,7 @@ export async function openOperationPersister(ctx: Context, options: OperationDom
         const records: OperationRecord[] = []
         isolated.length = 0
         isolatedKeys.length = 0
+        isolatedTombstoneKeys.length = 0
         tombstones.length = 0
         for (const [key, envelope] of table.entries()) {
           let raw: unknown
@@ -462,6 +468,9 @@ export async function openOperationPersister(ctx: Context, options: OperationDom
             raw = JSON.parse(envelope.payload)
           } catch {
             // 信封在原行保留；载荷不可解析即无身份可核实，只按行键摘要隔离报告。
+            // 落在摘要键域的行按实际行键锚定防重材料：坏行待人工处置期间同材料
+            // 确认不得重新登记，清扫摘要也不得覆盖原行。
+            if (isTombstoneRowKeyShapeOf(key)) isolatedTombstoneKeys.push(key)
             ctx.logger.warn(`yootun-im-weixin-video: operation row ${rowDigestOf(key)} has an unparsable payload; the row is kept unwritable`)
             continue
           }
@@ -470,9 +479,10 @@ export async function openOperationPersister(ctx: Context, options: OperationDom
             if (isTombstonePayloadOf(raw)) {
               // 清扫防重摘要行：健康且与行键一致的载荷读回防重，不判为坏操作
               // 行、不告警。摘要行键由载荷的作用域材料派生：载荷校验通过而行
-              // 键不一致的行是挪位或改写，按坏行隔离。载荷损坏的摘要行走坏行
-              // 隔离；新格式摘要行不含明文身份，无身份可上报，原行保留待人工
-              // 处置——同一作用域材料的后续终局摘要按行键覆盖它，不产生放行。
+              // 键不一致的行是挪位或改写，按坏行隔离。载荷损坏或挪位的摘要行
+              // 声称的身份不可采信，落键是摘要键域格式时按实际行键上报坏行键，
+              // 同材料确认在坏行待人工处置期间不得重新登记；新格式摘要行不含
+              // 明文身份，无身份可上报，原行保留待人工处置，清扫摘要不得覆盖。
               const tombstone = operationTombstoneSchema.safeParse(raw)
               if (tombstone.success) {
                 if (tombstoneRowKeyOf(tombstone.data) === key) {
@@ -480,9 +490,11 @@ export async function openOperationPersister(ctx: Context, options: OperationDom
                   continue
                 }
                 ctx.logger.warn(`yootun-im-weixin-video: tombstone row ${rowDigestOf(key)} carries a misattributed tombstone payload; the row is kept unwritable`)
+                if (isTombstoneRowKeyShapeOf(key)) isolatedTombstoneKeys.push(key)
                 continue
               }
               ctx.logger.warn(`yootun-im-weixin-video: tombstone row ${rowDigestOf(key)} failed payload validation; the row is kept unwritable`)
+              if (isTombstoneRowKeyShapeOf(key)) isolatedTombstoneKeys.push(key)
               const draft = draftIdentityOf(raw)
               if (draft !== undefined) isolated.push(draft)
               const messageKey = isolatedMessageKeyOf(raw)
@@ -521,6 +533,7 @@ export async function openOperationPersister(ctx: Context, options: OperationDom
       },
       isolatedDrafts: () => isolated,
       isolatedMessageKeys: () => isolatedKeys,
+      isolatedTombstoneKeys: () => isolatedTombstoneKeys,
       loadTombstones: async () => tombstones,
       putTombstone: async tombstone => {
         const envelope: OperationEnvelope = { format: OPERATION_ENVELOPE_FORMAT, version: OPERATION_ENVELOPE_VERSION, payload: JSON.stringify(tombstone) }
