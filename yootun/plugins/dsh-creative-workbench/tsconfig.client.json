@@ -22,6 +22,10 @@
     "src/client/ResultGrid.tsx",
     "src/client/result-locales.ts",
     "src/client/use-creative-image.ts",
+    "src/client/AssetDetail.tsx",
+    "src/client/DeleteAssetDialog.tsx",
+    "src/client/detail-locales.ts",
+    "src/client/use-asset-detail.ts",
     "src/css-modules.d.ts",
     "src/constants.ts"
   ],
