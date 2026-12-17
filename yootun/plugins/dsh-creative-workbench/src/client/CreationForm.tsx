@@ -1,8 +1,10 @@
 /**
- * 创作台表单（画板 A/F 右栏；§1.3 最短操作、§1.4 模型与高级项）：提示词、
- * 参考条（{@linkcode ReferenceStrip} 受控接入）、模型、比例、分辨率、数量单
- * 选组与「更多设置」折叠。表单保持纯展示：值与动作全部来自注册周期 store 的
- * 控制器（{@linkcode CreativeWorkbenchActions}）。约束呈现——
+ * 创作台表单（画板 A/F 右栏；§1.3 最短操作、§1.4 模型与高级项）：参考条
+ * （{@linkcode ReferenceStrip} 受控接入，可选无星标）、提示词（必填星标 +
+ * aria-required，UX-05——上传区在提示词之前，键盘顺序与视觉顺序一致）、
+ * 模型、比例、分辨率、数量单选组与「更多设置」折叠。表单保持纯展示：值与
+ * 动作全部来自注册周期 store 的控制器（{@linkcode CreativeWorkbenchActions}）。
+ * 约束呈现——
  *
  * - 只有一个可选项的选择器不渲染（§1.1）：单模型显示只读名称，单输出格式 /
  *   背景 / 优化模式的高级选择器整行隐藏。
@@ -14,7 +16,7 @@
  * - `focusToken` 变化时聚焦提示词（复用参数 / 继续创作回填后，§1.3.6）。
  * @module
  */
-import { useId, useEffect, useRef, type ReactNode } from 'react'
+import { useId, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
   CreativeBootstrap,
@@ -81,6 +83,7 @@ export function CreationForm(props: CreationFormProps): ReactNode {
   const promptId = `${idBase}-prompt`
   const countName = `${idBase}-count`
   const promptRef = useRef<HTMLTextAreaElement | null>(null)
+  const [modelChange, setModelChange] = useState<Pick<CreativeDraftShape, 'modelId' | 'resolution' | 'format' | 'background' | 'optimize'> | null>(null)
   const firstFocus = useRef(true)
   useEffect(() => {
     // 初次挂载不抢焦点（画板 F 只在回填路径聚焦提示词）。
@@ -88,9 +91,18 @@ export function CreationForm(props: CreationFormProps): ReactNode {
       firstFocus.current = false
       return
     }
+    setModelChange(null)
     promptRef.current?.focus()
   }, [focusToken])
   const model = bootstrap.models.find(option => option.modelId === draft.modelId)
+  // 以实际落地的参数说明模型切换结果，默认值仍由 store 决定。
+  const resets: string[] = []
+  if (modelChange?.modelId === draft.modelId && model !== undefined) {
+    if (!model.sizeTiers.includes(modelChange.resolution)) resets.push(`${t('form.resolution')} ${modelChange.resolution} → ${draft.resolution}`)
+    if (!model.outputFormats.includes(modelChange.format)) resets.push(t('form.format'))
+    if (!model.backgrounds.includes(modelChange.background)) resets.push(t('form.background'))
+    if (!model.optimizeModes.includes(modelChange.optimize)) resets.push(t('form.optimize'))
+  }
   const codepoints = [...draft.prompt].length
   const overLimit = codepoints > bootstrap.limits.promptMaxCodepoints
   const creationClosed = !bootstrap.limits.creationEnabled
@@ -105,9 +117,27 @@ export function CreationForm(props: CreationFormProps): ReactNode {
   const trackingBlocked = submitBlockReason === 'tracking'
   return (
     <form className={css.formCard} onSubmit={event => { event.preventDefault(); actions.submit() }}>
+      {/* UX-05：参考图上传区（可选，无星标）在提示词之前——虚线投放区、点击、
+          拖放、粘贴与图库选择四入口同序；键盘顺序随 DOM 与视觉顺序一致。 */}
+      <ReferenceStrip
+        t={refT}
+        items={refs.items}
+        maxReferences={bootstrap.limits.maxReferences}
+        result={refs.lastResult}
+        blockReason={refs.blockReason}
+        onAddFiles={actions.addReferenceFiles}
+        onGalleryPick={onGalleryPick}
+        onRemove={actions.removeReference}
+        onMove={actions.moveReference}
+      />
+
       <div className={css.field}>
         <div className={css.fieldHead}>
-          <label className={css.fieldLabel} htmlFor={promptId}>{t('form.prompt')}</label>
+          <label className={css.fieldLabel} htmlFor={promptId}>
+            {t('form.prompt')}
+            {/* 必填星标只是装饰：无障碍必填语义由 textarea 的 aria-required 承载。 */}
+            <span className={css.requiredMark} aria-hidden='true'>*</span>
+          </label>
           <span className={overLimit ? css.countDanger : css.countText}>
             {t('form.promptCount', { count: codepoints, max: bootstrap.limits.promptMaxCodepoints })}
           </span>
@@ -119,6 +149,7 @@ export function CreationForm(props: CreationFormProps): ReactNode {
           value={draft.prompt}
           placeholder={t('form.promptPlaceholder')}
           rows={4}
+          aria-required='true'
           onChange={event => { actions.setPrompt(event.target.value) }}
           onKeyDown={event => {
             // Ctrl/Cmd+Enter 与主按钮走同一入口；输入法合成中不触发（§1.3.2）。
@@ -135,18 +166,6 @@ export function CreationForm(props: CreationFormProps): ReactNode {
         )}
       </div>
 
-      <ReferenceStrip
-        t={refT}
-        items={refs.items}
-        maxReferences={bootstrap.limits.maxReferences}
-        result={refs.lastResult}
-        blockReason={refs.blockReason}
-        onAddFiles={actions.addReferenceFiles}
-        onGalleryPick={onGalleryPick}
-        onRemove={actions.removeReference}
-        onMove={actions.moveReference}
-      />
-
       <div className={css.field}>
         <span className={css.fieldLabel} id={`${idBase}-model-label`}>{t('form.model')}</span>
         {model === undefined
@@ -157,7 +176,12 @@ export function CreationForm(props: CreationFormProps): ReactNode {
                   className={css.selectField}
                   aria-labelledby={`${idBase}-model-label`}
                   value={draft.modelId}
-                  onChange={event => { actions.setModel(event.target.value) }}
+                  onChange={event => {
+                    const modelId = event.target.value
+                    const { resolution, format, background, optimize } = draft
+                    setModelChange({ modelId, resolution, format, background, optimize })
+                    actions.setModel(modelId)
+                  }}
                 >
                   {bootstrap.models.map(option => (
                     <option key={option.modelId} value={option.modelId}>{option.displayName}</option>
@@ -165,6 +189,11 @@ export function CreationForm(props: CreationFormProps): ReactNode {
                 </select>
               )
             : <p className={css.modelSolo}>{model.displayName}</p>}
+        {resets.length > 0 && (
+          <p className={css.fieldHint} role='status'>
+            {t('form.modelResets', { fields: resets.join(' · ') })}
+          </p>
+        )}
       </div>
 
       <div className={css.fieldPair}>
@@ -189,7 +218,7 @@ export function CreationForm(props: CreationFormProps): ReactNode {
             className={css.selectField}
             value={draft.resolution}
             disabled={model === undefined}
-            onChange={event => { actions.setResolution(event.target.value as ImageResolution) }}
+            onChange={event => { setModelChange(null); actions.setResolution(event.target.value as ImageResolution) }}
           >
             {(model?.sizeTiers ?? []).map(tier => (
               <option key={tier} value={tier}>{tier}</option>

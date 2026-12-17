@@ -17,10 +17,11 @@
   gap: 8px;
 }
 
+/* 区块标题（UX-05：加深加粗，与表单字段标题同风格；可选区块不佩戴星标）。 */
 .label {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
 }
 
 .head .label {

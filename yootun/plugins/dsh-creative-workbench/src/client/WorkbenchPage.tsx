@@ -1,9 +1,10 @@
 /**
- * 创作台页面（画板 A/B/C/D/E/F 的页面编排）：企业页面壳 + 头部（新建创作）+
- * 工作台 / 图库两页签。业务状态活在注册周期 store（{@linkcode CreativeWorkbenchStore}
- * 由插槽接线方传入，面板卸载重挂载不丢）；本组件只持有随面板生命周期的 UI
- * 态——页签、预览目标（当前批次 / 选中的历史）、总览 / 单图画布两视图、
- * 详情与选择弹层、确认层、收藏镜像与页面级播报。接线职责——
+ * 创作台页面（画板 A/B/C/D/E/F 的页面编排）：企业页面壳 + 头部（标题、页签
+ * 与新建创作同排，UX-04）+ 工作台 / 图库两页签。业务状态活在注册周期 store
+ * （{@linkcode CreativeWorkbenchStore} 由插槽接线方传入，面板卸载重挂载不
+ * 丢）；本组件只持有随面板生命周期的 UI 态——页签、预览目标（当前批次 /
+ * 选中的历史）、总览 / 单图画布两视图、详情与选择弹层、确认层、收藏镜像与
+ * 页面级播报。接线职责——
  *
  * - 预览栏：active 目标渲染当前提交 run（状态行 + {@linkcode ResultGrid} 逐
  *   槽）；历史目标渲染选中 run 的只读投影，异步返回不抢走正在查看的历史
@@ -14,7 +15,9 @@
  *   「查看详情」；详情按钮保留为辅助入口。「返回总览」回到网格且保留选择
  *   （定位高亮不变，UX-02）。切预览批次退出画布；删除画布当前作品按承接
  *   自动切换到下一可见作品，全部删除回总览空态。
- * - 近史：{@linkcode RecentRuns} 行选择只改预览目标，不覆盖草稿。
+ * - 近史：{@linkcode RecentRuns} 行选择只改预览目标，不覆盖草稿；选中行与
+ *   中央预览同一映射（预览 active 时高亮当前 run 的行，历史时高亮所选行，
+ *   UX-04——首次进入、刷新、切历史、复用与返回高亮均与中央一致）。
  * - 表单：{@linkcode CreationForm} 参考条受控接入；「从图库选择」打开
  *   {@linkcode GalleryPickerDialog}，确认后按选中顺序交给 store 入列。
  * - 图库页签：{@linkcode GalleryPage} 实装（浏览模式）；删除经失效源同步列
@@ -506,6 +509,13 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
     ? (state.submit.kind === 'run' ? state.submit.run : null)
     : (historyCache.get(previewTarget) ?? null)
 
+  // 近史选中行（UX-04：高亮与中央一致——首次进入、刷新、切历史、复用与返回
+  // 同一映射）：预览 active 时映射到当前 run 的行（该行已在近史中即高亮），
+  // 显式历史时就是所选行；无进行中的 run（空预览）不高亮任何行。
+  const recentActiveRunId = previewTarget === 'active'
+    ? (state.submit.kind === 'run' ? state.submit.run.runId : null)
+    : previewTarget
+
   // 新建生成的阻断文案（同一状态源映射）：入口按钮 title 与确认层提示共用。
   const regenerateBlockText = state.submitBlockReason === null
     ? undefined
@@ -753,6 +763,13 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
         header={(
           <PluginHeader
             title={t('panel')}
+            status={(
+              <div className={css.headTabs}>
+                {/* UX-04：顶部标题与页签同排（画板 C）。kit 头部没有导航槽位，
+                  页签由标题行的 status 槽承载——紧随标题同排，窄容器随头部折行。 */}
+                <SegmentedTabs items={tabs} value={tab} onChange={setTab} label={t('panel')} />
+              </div>
+            )}
             primaryAction={(
               <Button variant='outline' disabled={!ready} onClick={onNewCreation}>
                 <span className={css.newAction}>
@@ -764,9 +781,6 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
           />
         )}
       >
-        <div className={css.tabsRow}>
-          <SegmentedTabs items={tabs} value={tab} onChange={setTab} label={t('panel')} />
-        </div>
         {employee === null
           ? <p className={css.noticeLine} role='status'>{t('state.identity')}</p>
           : state.bootstrap.kind === 'loading'
@@ -785,7 +799,7 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
                         <RecentRuns
                           t={t}
                           runs={state.recent}
-                          activeRunId={previewTarget === 'active' ? null : previewTarget}
+                          activeRunId={recentActiveRunId}
                           onSelect={runId => { setPreviewTarget(runId) }}
                         />
                         <section className={css.previewPane} aria-label={t('preview.title')}>
@@ -897,7 +911,7 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
         <HistoryPopover
           t={t}
           runs={state.recent}
-          activeRunId={previewTarget === 'active' ? null : previewTarget}
+          activeRunId={recentActiveRunId}
           onSelect={runId => {
             setPreviewTarget(runId)
             setHistoryOpen(false)

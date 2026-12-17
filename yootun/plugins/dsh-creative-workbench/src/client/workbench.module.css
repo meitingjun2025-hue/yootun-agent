@@ -3,19 +3,20 @@
    336，卡片 R20 背景低对比；断点对齐验收单 V02：≤1119 收起近史栏、≤879 预览
    与表单堆叠、≤639 单列收紧并把关键触达提到 44px。悬停增强只在精确指针。 */
 
-.tabsRow {
-  padding-top: 12px;
-  width: fit-content;
-  max-width: 100%;
-  overflow-x: auto;
+/* 顶部页签（UX-04：与页面标题同排，画板 C）：经 PluginHeader 标题行的 status
+   槽挂载，紧随标题同排；页签组不压缩（标题自行省略），窄容器由头部折行接管。 */
+.headTabs {
+  display: flex;
   flex-shrink: 0;
+  min-width: 0;
+  margin-inline-start: 12px;
 }
 
-.tabsRow [role='tablist'] {
+.headTabs [role='tablist'] {
   min-width: max-content;
 }
 
-.tabsRow [role='tab'] {
+.headTabs [role='tab'] {
   white-space: nowrap;
 }
 
@@ -103,10 +104,14 @@
 .historyItems {
   display: flex;
   flex-direction: column;
-  gap: 4px;
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+/* 行分隔线（UX-04）：同日组内相邻行之间；日组之间由组标签与列表间距分隔。 */
+.historyDayItem + .historyDayItem {
+  border-top: 1px solid var(--dsw-alias-border-l1);
 }
 
 .historyItem {
@@ -130,8 +135,14 @@
   outline-offset: 1px;
 }
 
+/* 选中行（UX-04）：可感知底色 + 标题高亮，不只靠底色区分；中央预览切换时
+   由页面同一映射驱动（recentActiveRunId）。 */
 .historyItem[data-active] {
-  background: var(--dsw-alias-bg-layer-2);
+  background: var(--dsw-alias-interactive-bg-active);
+}
+
+.historyItem[data-active] .historyTitle {
+  color: var(--dsw-alias-label-primary-bluish);
 }
 
 /* 封面槽：缩略图经受控二进制读取（thumb 变体）；失败行以标题提示，进行态
@@ -280,6 +291,7 @@
   box-sizing: border-box;
   min-width: 0;
   padding: 16px;
+  border: 1px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-xl);
   background: var(--dsw-alias-bg-layer-2);
 }
@@ -297,10 +309,17 @@
   gap: 8px;
 }
 
+/* 表单字段标题（UX-05：加深加粗——主文字色 + 600；分册 §4.2 label 13px）。 */
 .fieldLabel {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+/* 必填星标（UX-05）：仅必填提示词佩戴；装饰呈现，必填语义由 aria-required 承载。 */
+.requiredMark {
+  margin-inline-start: 2px;
+  color: var(--dsw-alias-state-error-primary);
 }
 
 .fieldHead .fieldLabel {
@@ -1069,10 +1088,11 @@
   color: var(--dsw-alias-label-primary);
 }
 
-/* 悬停增强只在精确指针；触摸端保持常显入口。 */
+/* 悬停增强只在精确指针；触摸端保持常显入口。选中行保持选中底色，不被悬停
+   色覆盖（同为可感知底色，状态优先级选中 > 悬停）。 */
 @media (hover: hover) {
-  .historyItem:hover {
-    background: var(--dsw-alias-bg-layer-1);
+  .historyItem:hover:not([data-active]) {
+    background: var(--dsw-alias-interactive-bg-hover);
   }
 
   .galleryPick:hover:not(:disabled) {
