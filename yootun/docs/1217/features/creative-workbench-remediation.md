@@ -80,9 +80,9 @@ P0 是必须阻断发布的越权、错误对象操作、重复付费或数据�
 
 | 仓与位置 | 后续责任 | 本次改动 |
 |---|---|---|
-| yootun-agent [页面](../../../plugins/dsh-creative-workbench/src/client/WorkbenchPage.tsx)、[状态](../../../plugins/dsh-creative-workbench/src/client/creative-store.ts)、[结果](../../../plugins/dsh-creative-workbench/src/client/ResultGrid.tsx) | A、B：统一选中对象、失效通知与删除后展示；复用现有详情数据 | A 已实施，B 待集成 |
-| 同包 ImagePreview、use-creative-image、AssetDetail、RecentRuns、ReferenceStrip、CreationForm、相应样式与词典 | A、B、C：参考图、原图生命周期、缩放、焦点、三栏、表单与中英文案 | A 已调整参考图和计数 |
-| [Host](../../../plugins/dsh-creative-workbench/src/host/handlers.ts)、图库、下载、跟踪与两面 MCP 连接器 | D：验证身份、传输和握手，先定位再决定改动范围 | 否 |
+| yootun-agent [页面](../../../plugins/dsh-creative-workbench/src/client/WorkbenchPage.tsx)、[状态](../../../plugins/dsh-creative-workbench/src/client/creative-store.ts)、[结果](../../../plugins/dsh-creative-workbench/src/client/ResultGrid.tsx) | A、B：统一选中对象、失效通知与删除后展示；复用现有详情数据 | A、B 离线验收通过 |
+| 同包 ImagePreview、use-creative-image、AssetDetail、RecentRuns、ReferenceStrip、CreationForm、相应样式与词典 | A、B、C：参考图、原图生命周期、缩放、焦点、三栏、表单与中英文案 | A、B、C 离线验收通过 |
+| [Host](../../../plugins/dsh-creative-workbench/src/host/handlers.ts)、图库、下载、跟踪与两面 MCP 连接器 | D：验证身份、传输和握手 | [共享状态写入](../../../packages/dsh-workbench-host-kit/src/state-store.ts)在写入或替换失败时清理本次独占创建的临时文件 |
 | tools.dofe.ai 的 src/tools_dofe/mcp、services/media_generation 与正式契约 | 权威受理、幂等、用量与调度；400 待定责，当前证据不要求改库 | 否 |
 | docker-helm.dofe.ai 的网关路由、Nginx 与队列配置 | 核对目标环境的体积、缓存目录、超时与回退，无新增路由 | 否 |
 | yootun-agent 企业文档 | 本单、日期导航和原单状态；原始图片、日志、验收脚本、临时配置和凭据留在仓库外 | 是 |
@@ -139,6 +139,15 @@ A 先验证对象归属和删除，再开放 B 的底部操作。C 完成后在�
 | 同帧提交 | 首轮脚本查找不存在的提交类型按钮，未触发业务。按可访问名称重新定位并挂起受理，双击与快捷键分别先触发，各自只生成一次带意图编号的请求 | 双页、跨进程受理与计量另验 |
 | 下载与释放 | 第 3 张仅发一次下载请求，浏览器报告下载完成，39,584 字节与合成原件逐字节相同。八次进入画布并返回，切图库后创建与释放对象 URL 各 44 个 | 不代表真实网关下载、队列或设备验证通过 |
 | 存储与恢复 | 复核包级用例：断流清理、过期不下载、重开续删、写锁互斥、无编号标记不明及有编号恢复查询均通过 | 真实故障、跨服务对账和发布回退仍须独立验证 |
+
+#### D 存储故障与并发补验
+
+2026-12-17，Codex 在临时员工目录使用真实图库、内存连接器和合成原件。证据目录 creative-d-storage-QYX7gk。以下为本机进程内结果，不能替代跨进程、真实数据库、队列和供应商计费核验。
+
+- **空间不足**：在临时索引部分写入和替换目标时分别注入 ENOSPC。旧索引与内存快照均保留，修复前两种路径都遗留临时文件。共享写入函数改为独占创建并在失败时清理本次文件。复验两次均无残留，重开读回原值，恢复写入后再次重开版本正确。清理本身仍可能因目录权限或进程中断失败；未扫描删除历史文件。
+- **意图与作品归属**：受理挂起时发起八个同意图请求及一个异参请求，连接器只收到一次创建，异参冲突，事后重放也未补发。四件原件按 3、1、4、2 保存，逐项核对批次、槽号、作品编号和摘要通过。
+- **批量回退**：内部处理函数只投影配置，直接调用不能覆盖部署拦截。正式装配回环测试确认关闭批量时四张请求返回 CREATIVE_BATCH_DISABLED，零登记、零创建。旧服务与旧 Worker 混用、排空及管理端回退仍待验。
+- **回归**：共享 Host 组件 28 项，创作台 Host 465 项、客户端 189 项，仓外故障及并发 4 项通过；共享组件构建、测试类型检查、分区 lint 和创作台构建通过。
 
 ### 5.3 D · 联机未决项与关闭证据
 

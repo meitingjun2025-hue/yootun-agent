@@ -5,21 +5,33 @@
  * 跨实例成立；锁实例则随插件实例创建（见 profile-locks）。
  * @module
  */
-import { chmod, rename, writeFile } from 'node:fs/promises'
+import { chmod, open, rename, rm } from 'node:fs/promises'
 
 /**
  * Atomic 0600 JSON write: tmp(pid+rand) in the same directory → rename →
  * chmod（best-effort；Windows 上 chmod 语义有限）. 同机同进程并发写时固定 tmp
  * 名会被交错覆盖（wx P3-1 同款），pid+随机段隔离；rename 保证半截文件永不出
  * 现在最终路径。序列化口径固定为两空格缩进 + 单个结尾换行（三工作台状态文件
- * 现状格式）。
+ * 现状格式）。写入或替换失败时只清理本次独占创建的临时文件，保留原始错误。
  * @param file - target file path（所在目录须已存在）。
  * @param value - JSON value to persist.
  */
 export async function atomicWriteJson(file: string, value: unknown): Promise<void> {
   const tmp = `${file}.tmp-${String(process.pid)}-${String(Math.random()).slice(2, 8)}`
-  await writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 })
-  await rename(tmp, file)
+  const data = `${JSON.stringify(value, null, 2)}\n`
+  const handle = await open(tmp, 'wx', 0o600)
+  try {
+    try {
+      await handle.writeFile(data)
+    } finally {
+      await handle.close()
+    }
+    await rename(tmp, file)
+  } catch (error) {
+    // 目录也可能已不可写，清理失败不能掩盖原始写入错误。
+    await rm(tmp, { force: true }).catch(() => undefined)
+    throw error
+  }
   await chmod(file, 0o600).catch(() => undefined)
 }
 

@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, readdir, readFile, rm, mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { test } from 'node:test'
 import { atomicWriteJson, rootQueues, runInRootQueue } from '../src/state-store.ts'
 
@@ -16,25 +16,28 @@ async function tempRoot(): Promise<string> {
 
 const tick = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 5))
 
-test('H7 atomicWriteJson：tmp 名含 pid 与随机段；rename 前目标不被改写', async () => {
+test('H7 atomicWriteJson：替换失败保留原目标与错误路径，清理临时文件', async () => {
   const root = await tempRoot()
   try {
-    // 目标路径放一个目录使 rename 必然失败：留下的 tmp 文件名可直接断言，
-    // 且「目标」目录内容不被改写（rename 前目标保持原状的可观察形态）。
+    // 目标目录非空，真实 rename 错误的源路径可用于核对临时文件名。
     const target = join(root, 'accounts.json')
     const sentinel = join(target, 'sentinel.txt')
     await mkdir(target)
     await writeFile(sentinel, 'untouched')
 
-    await assert.rejects(atomicWriteJson(target, { a: 1 }))
-    const names = await readdir(root)
-    const tmpName = names.find(name => name.startsWith('accounts.json.tmp-'))
-    assert.ok(tmpName !== undefined, `应留下 tmp 文件，实际目录项：${names.join(',')}`)
-    assert.match(tmpName, /^accounts\.json\.tmp-\d+-[0-9a-z]{6}$/u, 'tmp 名应为 <file>.tmp-<pid>-<随机 6 位>')
-    assert.match(tmpName, new RegExp(`tmp-${String(process.pid)}-`), 'tmp 名应含进程 pid')
+    await assert.rejects(atomicWriteJson(target, { a: 1 }), (error: NodeJS.ErrnoException) => {
+      assert.equal(error.syscall, 'rename')
+      assert.ok(error.path !== undefined)
+      const tmpName = basename(error.path)
+      assert.match(tmpName, /^accounts\.json\.tmp-\d+-[0-9a-z]{6}$/u)
+      assert.match(tmpName, new RegExp(`tmp-${String(process.pid)}-`))
+      return true
+    })
+    assert.deepEqual(await readdir(root), ['accounts.json'])
     assert.equal(await readFile(sentinel, 'utf8'), 'untouched', 'rename 前目标保持原状')
-    const tmpContent = JSON.parse(await readFile(join(root, tmpName), 'utf8')) as { a: number }
-    assert.deepEqual(tmpContent, { a: 1 })
+    const recovered = join(target, 'state.json')
+    await atomicWriteJson(recovered, { a: 1 })
+    assert.deepEqual(JSON.parse(await readFile(recovered, 'utf8')), { a: 1 })
   } finally {
     await rm(root, { recursive: true, force: true })
   }
