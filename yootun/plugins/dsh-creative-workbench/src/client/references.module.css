@@ -1,7 +1,8 @@
 /* 创作台参考条局部样式（1215 实施单 §1.2 画板 A/F/H/I、§1.6 复合交互规范）。
-   视觉全部官方语义 token，明暗跟随宿主；断点对齐验收单 V02：≤639 单列收紧
-   并把移除/前移/后移的命中区扩到 44×44（视觉不变，伪元素扩大命中区）。拖放
-   态给可见高亮；悬停增强只在精确指针，触摸端操作按钮常显。 */
+   视觉全部官方语义 token，明暗跟随宿主；参考项行式排列，移除/前移/后移为
+   行内 44×44 按钮（触达基线 V03；命中区互不重叠，REF-01），≤639 收紧添加
+   按钮（验收单 V02）。拖放态给可见高亮；悬停增强只在精确指针，触摸端操作
+   按钮常显。 */
 
 .strip {
   display: flex;
@@ -95,11 +96,12 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
+/* 参考行列表：每项一行（缩略图 + 名称状态 + 行内操作）；行式布局让 44×44
+   命中区天然互不重叠（REF-01），并与删除失败行的全宽呈现一致。 */
 .row {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  gap: 6px;
   margin: 0;
   padding: 8px 10px;
   list-style: none;
@@ -128,20 +130,24 @@
   opacity: 0.5;
 }
 
-/* 单个参考缩略图：图可裁切（§1.6 只有缩略图可裁切），序号在左上，移除在
-   右上，前移/后移在下缘两角，全部常显（触摸端不依赖悬停）。 */
+/* 单个参考行：缩略图（序号徽标叠加左上）+ 名称与状态 + 行内操作按钮
+   （触摸端常显，不依赖悬停）。 */
 .chip {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   box-sizing: border-box;
-  width: 56px;
-  height: 56px;
+  min-width: 0;
 }
 
 .chip[data-failed='true'] {
-  width: 100%;
+  padding-bottom: 6px;
+}
+
+.thumbWrap {
+  position: relative;
+  flex-shrink: 0;
 }
 
 .thumb {
@@ -182,19 +188,6 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
-.readingFlag,
-.failedFlag {
-  min-width: 0;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--dsw-alias-label-secondary);
-}
-
-.failedFlag {
-  flex: 1;
-  color: var(--dsw-alias-state-warn-label);
-}
-
 .orderBadge {
   position: absolute;
   top: -6px;
@@ -215,49 +208,68 @@
   font-variant-numeric: tabular-nums;
 }
 
+.chipBody {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.chipName {
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--dsw-alias-label-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.readingFlag,
+.failedFlag {
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.failedFlag {
+  color: var(--dsw-alias-state-warn-label);
+}
+
+/* 行内操作：本体即 44×44 触达（§1.6 / V03），行内排列后命中区互不重叠
+   （REF-01）；移除为破坏性动作用警示色区分，不只靠颜色（aria-label 具名）。 */
+.chipActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
 .chipAction {
-  position: absolute;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  width: 20px;
-  height: 20px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: 10px;
+  border-radius: var(--dsw-radius-sm);
   background: var(--dsw-alias-bg-layer-2);
-  font-size: 12px;
+  font-size: 16px;
   line-height: 1;
   color: var(--dsw-alias-label-secondary);
   cursor: pointer;
 }
 
-/* 命中区扩大：视觉 20px 圆钮，实际命中区随断点达到 44×44。 */
-.chipAction::after {
-  content: '';
-  position: absolute;
-  inset: -10px;
+.remove {
+  color: var(--dsw-alias-state-warn-label);
 }
 
 .chipAction:focus-visible {
   outline: 2px solid var(--dsw-alias-border-selected);
   outline-offset: 1px;
-}
-
-.remove {
-  top: -7px;
-  right: -7px;
-}
-
-.moveBackward {
-  bottom: -7px;
-  left: -7px;
-}
-
-.moveForward {
-  bottom: -7px;
-  right: -7px;
 }
 
 /* 有参考时常驻发送说明（§1.4：发送目的与本机保存范围）。 */
@@ -280,15 +292,11 @@
   color: var(--dsw-alias-state-warn-label);
 }
 
-/* ≤639：单列收紧、关键触达至少 44×44（命中区扩大，视觉不变）。 */
+/* ≤639：单列收紧、关键触达至少 44×44（命中区已恒 44×44，触屏无需再扩）。 */
 @container yootun-kit-page (max-width: 639px) {
   .addBtn {
     min-height: 44px;
     padding: 8px 12px;
-  }
-
-  .chipAction::after {
-    inset: -12px;
   }
 }
 

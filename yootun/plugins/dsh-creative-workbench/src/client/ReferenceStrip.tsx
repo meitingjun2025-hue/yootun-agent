@@ -4,13 +4,14 @@
  * `onAddFiles` / `onGalleryPick` / `onRemove` / `onMove`，不持有业务状态。
  * 覆盖四个同序入口：文件选择（隐藏 `input`）、拖放、粘贴与图库选择回调；
  * 空态即画板 F 基准（虚线框 + 添加按钮 + 说明文字）。解析中、图库删除失败、
- * 满员与提交阻断都有文字状态；异步结论经礼貌播报区（`role="status"`）只读
- * 一次；有参考时常驻发送说明（§1.4：说明发送目的与本机保存范围，不声称图
- * 片不离开本机）。样式全部官方语义 token，明暗跟随宿主；悬停增强仅精确指针。
+ * 满员与提交阻断都有文字状态；拒绝原因经礼貌播报区（`role="status"`）只读
+ * 一次，成功添加不播报（数量由计数行表达当前列表，REF-01）；有参考时常驻
+ * 发送说明（§1.4：说明发送目的与本机保存范围，不声称图片不离开本机）。
+ * 样式全部官方语义 token，明暗跟随宿主；悬停增强仅精确指针。
  * @module
  */
 import { useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type ReactNode } from 'react'
-import { referenceNoticeOf, type ReferenceAddResult, type ReferenceItem } from './references.ts'
+import { referenceRejectionNoticeOf, type ReferenceAddResult, type ReferenceItem } from './references.ts'
 import type { RefTranslate } from './reference-locales.ts'
 import css from './references.module.css'
 
@@ -47,7 +48,9 @@ export function ReferenceStrip(props: ReferenceStripProps): ReactNode {
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const full = items.length >= maxReferences
   const failedCount = items.filter(item => item.phase === 'failed').length
-  const notice = result === null ? null : referenceNoticeOf(result, t)
+  // 播报区只承载拒绝原因（读取中与失败由 blockLine 独立反馈）；全部成功无
+  // 播报——数量由头部计数行表达，不残留最近增量的「已添加」文案（REF-01）。
+  const notice = result === null ? '' : referenceRejectionNoticeOf(result, t)
 
   const openFilePicker = (): void => {
     fileInputRef.current?.click()
@@ -158,7 +161,7 @@ export function ReferenceStrip(props: ReferenceStripProps): ReactNode {
             )}
       </div>
       {items.length > 0 && <p className={css.sendNotice}>{t('ref.sendNotice')}</p>}
-      {notice !== null && notice !== '' && <p className={css.notice} role='status'>{notice}</p>}
+      {notice !== '' && <p className={css.notice} role='status'>{notice}</p>}
       {blockReason === 'reading' && <p className={css.blockLine} role='alert'>{t('ref.blockReading')}</p>}
       {blockReason === 'failed' && (
         <p className={css.blockLine} role='alert'>{t('ref.blockFailed', { count: failedCount })}</p>
@@ -175,7 +178,9 @@ export function ReferenceStrip(props: ReferenceStripProps): ReactNode {
   )
 }
 
-/** 单个参考缩略图（序号、状态文字与常显操作；操作位置对齐画板 A）。 */
+/** 单个参考行（序号徽标、缩略图、名称与状态、行内 44px 操作；REF-01：四角
+ * 悬浮按钮的 44×44 命中区在 56px 网格上几何性互叠，操作统一行内排列后命中
+ * 区互不重叠，且与删除失败行的行式呈现一致）。 */
 function ReferenceChip(props: {
   t: RefTranslate
   item: ReferenceItem
@@ -191,46 +196,55 @@ function ReferenceChip(props: {
     : t('ref.itemGallery', { index })
   return (
     <li className={css.chip} data-failed={item.phase === 'failed' ? 'true' : undefined}>
-      {item.previewUrl !== null
-        ? <img className={css.thumb} src={item.previewUrl} alt={accessibleName} draggable={false} />
-        : (
-            <span className={css.placeholder} data-thumb={item.thumbState}>
-              <span className={css.placeholderGlyph} aria-hidden='true'>▨</span>
-              {item.thumbState === 'loading' && <span className={css.placeholderText}>{t('ref.thumbLoading')}</span>}
-              {item.thumbState === 'failed' && <span className={css.placeholderText}>{t('ref.thumbFailed')}</span>}
-            </span>
-          )}
-      {item.phase === 'reading' && <span className={css.readingFlag}>{t('ref.reading')}</span>}
-      {item.phase === 'failed' && <span className={css.failedFlag}>{t('ref.galleryMissing')}</span>}
-      <span className={css.orderBadge} aria-hidden='true'>{String(index)}</span>
-      {index > 1 && (
+      <span className={css.thumbWrap}>
+        {item.previewUrl !== null
+          ? <img className={css.thumb} src={item.previewUrl} alt={accessibleName} draggable={false} />
+          : (
+              <span className={css.placeholder} data-thumb={item.thumbState}>
+                <span className={css.placeholderGlyph} aria-hidden='true'>▨</span>
+                {item.thumbState === 'loading' && <span className={css.placeholderText}>{t('ref.thumbLoading')}</span>}
+                {item.thumbState === 'failed' && <span className={css.placeholderText}>{t('ref.thumbFailed')}</span>}
+              </span>
+            )}
+        <span className={css.orderBadge} aria-hidden='true'>{String(index)}</span>
+      </span>
+      <span className={css.chipBody}>
+        <span className={css.chipName}>
+          {item.kind === 'file' ? item.name : t('ref.galleryName')}
+        </span>
+        {item.phase === 'reading' && <span className={css.readingFlag}>{t('ref.reading')}</span>}
+        {item.phase === 'failed' && <span className={css.failedFlag}>{t('ref.galleryMissing')}</span>}
+      </span>
+      <span className={css.chipActions}>
+        {index > 1 && (
+          <button
+            type='button'
+            className={css.chipAction}
+            aria-label={t('ref.moveBackward', { index })}
+            onClick={() => { props.onMove(item.key, -1) }}
+          >
+            <span aria-hidden='true'>‹</span>
+          </button>
+        )}
+        {index < total && (
+          <button
+            type='button'
+            className={css.chipAction}
+            aria-label={t('ref.moveForward', { index })}
+            onClick={() => { props.onMove(item.key, 1) }}
+          >
+            <span aria-hidden='true'>›</span>
+          </button>
+        )}
         <button
           type='button'
-          className={`${css.chipAction} ${css.moveBackward}`}
-          aria-label={t('ref.moveBackward', { index })}
-          onClick={() => { props.onMove(item.key, -1) }}
+          className={`${css.chipAction} ${css.remove}`}
+          aria-label={t('ref.removeItem', { index })}
+          onClick={() => { props.onRemove(item.key) }}
         >
-          <span aria-hidden='true'>‹</span>
+          <span aria-hidden='true'>×</span>
         </button>
-      )}
-      {index < total && (
-        <button
-          type='button'
-          className={`${css.chipAction} ${css.moveForward}`}
-          aria-label={t('ref.moveForward', { index })}
-          onClick={() => { props.onMove(item.key, 1) }}
-        >
-          <span aria-hidden='true'>›</span>
-        </button>
-      )}
-      <button
-        type='button'
-        className={`${css.chipAction} ${css.remove}`}
-        aria-label={t('ref.removeItem', { index })}
-        onClick={() => { props.onRemove(item.key) }}
-      >
-        <span aria-hidden='true'>×</span>
-      </button>
+      </span>
     </li>
   )
 }

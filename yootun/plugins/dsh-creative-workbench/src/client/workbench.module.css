@@ -252,6 +252,18 @@
   color: var(--dsw-alias-state-warn-label);
 }
 
+/* 批次全部删除后的历史预览空态（U12）：说明性呈现（非警示），无重试入口。 */
+.batchCleared {
+  margin: 0;
+  padding: 16px;
+  border: 1px dashed var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md, 12px);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: center;
+}
+
 /* ---------------------------------------------------------------- 表单右栏 */
 
 .formCard {

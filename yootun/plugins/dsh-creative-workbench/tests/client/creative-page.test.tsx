@@ -714,6 +714,9 @@ describe('创作台页面组合行为', () => {
         case 'bootstrap': return okEnvelopeOf(BOOTSTRAP_WIRE)
         case 'gallery': return okEnvelopeOf({ items: [GALLERY_ITEM_WIRE], nextCursor: null })
         case 'asset': return okEnvelopeOf({ asset: DETAIL_WIRE })
+        // 新语义（UX-07）：应用后预览定位来源批次（详情数据的 runId），
+        // 历史预览按 runId 重读该批投影并锚定原序号那张。
+        case 'run': return okEnvelopeOf({ run: runWireOf('settled', [slotWire(1, 'succeeded', 'saved', ASSET_ID)]) })
         default: throw new Error(`unexpected action: ${String(body.action)}`)
       }
     }
@@ -735,6 +738,13 @@ describe('创作台页面组合行为', () => {
     expect((screen.getByLabelText(zh['form.ratio']) as HTMLSelectElement).value).toBe('3:2')
     expect((screen.getByLabelText(zh['form.resolution']) as HTMLSelectElement).value).toBe('1.5K')
     expect(screen.getByText(translate('ref.empty'))).toBeDefined()
+    // 预览定位来源批次（不是当前批次空态），来源槽位带定位标注。
+    await waitFor(() => {
+      expect(actionCalls('run').some(call => call['runId'] === RUN_ID)).toBe(true)
+    })
+    const reuseAnchor = await screen.findByText(translate('result.slotAnchored'))
+    expect(reuseAnchor.closest('li')?.textContent ?? '').toContain(translate('result.slotLabel', { index: 1 }))
+    expect(screen.queryByText(zh['preview.emptyTitle'])).toBeNull()
 
     // 继续创作：草稿已回填（dirty）→ 先出覆盖确认；取消则详情保持、原样保留。
     fireEvent.click(screen.getByRole('tab', { name: zh['tab.gallery'] }))
@@ -746,9 +756,10 @@ describe('创作台页面组合行为', () => {
     fireEvent.click(screen.getByRole('button', { name: zh['confirm.cancel'] }))
     expect(screen.queryByText(zh['confirm.overwriteTitle'])).toBeNull()
     expect(screen.getByText(translate('detail.dialogLabel'))).toBeDefined()
-    // 切回工作台核对草稿未被覆盖。
+    // 切回工作台核对草稿未被覆盖（预览也未被取消动作切换）。
     fireEvent.click(screen.getByRole('tab', { name: zh['tab.workbench'] }))
     expect((screen.getByPlaceholderText(zh['form.promptPlaceholder']) as HTMLTextAreaElement).value).toBe('高山湖泊与白帆，复古旅行海报')
+    expect(screen.getByText(translate('result.slotAnchored'))).toBeDefined()
     // 再次打开详情继续创作并确认：草稿回填 + 该作品成为唯一参考。
     fireEvent.click(screen.getByRole('tab', { name: zh['tab.gallery'] }))
     fireEvent.click(await screen.findByRole('button', { name: translate('gallery.openDetail', { month: 12, day: 16 }) }))

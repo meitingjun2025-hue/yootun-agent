@@ -180,15 +180,15 @@ function noticeKeyOf(code: RefErrorCode): RefLocaleKey {
 }
 
 /**
- * 一次批量添加 → 播报文本：成功数与各拒绝组按原因聚合拼接（礼貌播报区只读
- * 一次）；全部成功只播报成功，全部拒绝不出现成功计数。
+ * 一次批量添加 → 拒绝原因播报文本：各拒绝组按原因聚合拼接（礼貌播报区只读
+ * 一次）。成功数不进播报——当前列表计数（`ref.count`）才是数量的唯一表达，
+ * 常驻「已添加 N 张」会把最近增量冒充当前状态（整改单 REF-01）。
  * @param result - the recorded add outcome.
  * @param t - the unit translate helper.
- * @returns the localized one-shot notice text.
+ * @returns the localized one-shot rejection notice; empty when nothing was rejected.
  */
-export function referenceNoticeOf(result: ReferenceAddResult, t: RefTranslate): string {
+export function referenceRejectionNoticeOf(result: ReferenceAddResult, t: RefTranslate): string {
   const parts: string[] = []
-  if (result.addedCount > 0) parts.push(t('ref.noticeAdded', { count: result.addedCount }))
   for (const group of result.rejected) parts.push(t(noticeKeyOf(group.code), { count: group.count }))
   return parts.join('；')
 }

@@ -12,10 +12,15 @@
  * - 表单：{@linkcode CreationForm} 参考条受控接入；「从图库选择」打开
  *   {@linkcode GalleryPickerDialog}，确认后按选中顺序交给 store 入列。
  * - 图库页签：{@linkcode GalleryPage} 实装（浏览模式）；删除经失效源同步列
- *   表，联动近史刷新、草稿引用失败标记与预览 run 重读（§1.5 / U12）。
+ *   表，联动近史刷新、草稿引用失败标记、run 删除登记（作品 ID 进 store 净
+ *   化集合，任何批次投影落地前不复活）与预览 run 重读（§1.5 / U12；批次清
+ *   理后的历史预览呈空态，不误报读取失败）。删除的是当前定位作品时按下一
+ *   可见已保存作品、其次前一项承接定位，仅结果卡来源的删除聚焦承接对象。
  * - 详情：{@linkcode AssetDetail}（gallery / result 两个来源）；复用参数与
  *   继续创作经覆盖确认后回填草稿（数量 1、回到工作台、聚焦提示词、绝不自
- *   动生成，§1.3.6 / U10）；详情层收藏走页面级镜像写，成功后图库列表刷新。
+ *   动生成，§1.3.6 / U10），来源批次与原序号保留到确认结束——应用后预览定
+ *   位来源作品并锚定该张（UX-07）；详情层收藏走页面级镜像写，成功后图库列
+ *   表刷新。
  * - 明确失败槽「重新生成 1 张」经确认层：新意图、新键、新额度（U04）；原批
  *   参考无法找回时回填草稿要求重新选择，不隐式切成文生图。
  * - 换员工 / 失联：store 代次轴清空业务状态，本组件同步关闭全部 UI 层。
@@ -28,7 +33,7 @@ import { DataState, KitLocaleProvider, PluginHeader, PluginPageShell, createKitT
 import { en as kitEn, zh as kitZh } from '@yootun/dsh-client-ui-kit'
 import type { AccessEmployee } from '@yootun/dsh-workbench-access'
 import { setCreativeFavorite, fetchCreativeRun } from './api.ts'
-import { failureMessageOf } from './flows.ts'
+import { failureMessageOf, failureOf } from './flows.ts'
 import type { CreativeLocaleKey } from './locales.ts'
 import type { GalleryLocaleKey } from './gallery-locales.ts'
 import type { DetailLocaleKey } from './detail-locales.ts'
@@ -46,12 +51,12 @@ import type {
 import { RATIOS } from './schema.ts'
 import { CreationForm } from './CreationForm.tsx'
 import { RecentRuns } from './RecentRuns.tsx'
-import { ResultGrid, type ResultSlotRef } from './ResultGrid.tsx'
+import { ResultGrid, anchorAfterDeleteOf, type ResultAnchor, type ResultSlotRef } from './ResultGrid.tsx'
 import { GalleryPage } from './GalleryPage.tsx'
 import { AssetDetail } from './AssetDetail.tsx'
 import { GalleryPickerDialog } from './GalleryPickerDialog.tsx'
 import { PageConfirmDialog } from './PageConfirmDialog.tsx'
-import { CreativeWorkbenchStore, useCreative } from './use-creative.ts'
+import { CreativeWorkbenchStore, sanitizeRun, useCreative } from './use-creative.ts'
 import css from './workbench.module.css'
 
 /** 页面合并键集（页面词典 + 四个单元词典；接线时注册合并词典）。 */
@@ -97,10 +102,22 @@ type WorkbenchTab = 'workbench' | 'gallery'
 /** 预览目标：`active` 跟随当前提交 run；否则是显式选中的历史 runId。 */
 type PreviewTarget = 'active' | CreativeRunId
 
-/** 待应用的详情回填（复用参数 / 继续创作；覆盖确认后执行）。 */
+/**
+ * 待应用的详情回填（复用参数 / 继续创作；覆盖确认后执行）。来源批次与原序
+ * 号保留到确认结束：应用后预览定位来源作品，不切回当前批次（UX-07——参数
+ * 正确但中央仍是最新图的反例）。
+ */
 interface PendingApply {
   readonly kind: 'reuse' | 'continue'
-  readonly asset: { readonly assetId: CreativeAssetId; readonly prompt: string; readonly settings: CreativeRunSettings }
+  readonly asset: {
+    readonly assetId: CreativeAssetId
+    /** 来源批次（详情数据的 runId；应用后历史高亮与预览定位到此）。 */
+    readonly runId: CreativeRunId
+    /** 来源在本批的原序号（详情数据的 index；预览内定位该张）。 */
+    readonly index: number
+    readonly prompt: string
+    readonly settings: CreativeRunSettings
+  }
 }
 
 /** locale 缺省时未订阅员工读面的常量退订。 */
@@ -155,6 +172,12 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
   const [pickerOpen, setPickerOpen] = useState(false)
   const [pickerSelected, setPickerSelected] = useState<ReadonlySet<CreativeAssetId>>(new Set())
   const [pendingApply, setPendingApply] = useState<PendingApply | null>(null)
+  /** 预览定位作品（复用 / 继续创作的来源锚点；B 阶段底部操作的选择源）。
+   * 只承载定位标注与承接对象，槽位内容变化后高亮自然消失，绝不据此执行操作。 */
+  const [anchor, setAnchor] = useState<ResultAnchor | null>(null)
+  /** 删除承接焦点信号：删除当前定位作品成功后递增，预览网格把焦点落到承接
+   * 卡（或空态容器）。图库来源与跨批次删除不递增，不抢焦点。 */
+  const [anchorFocusToken, setAnchorFocusToken] = useState(0)
   const [regenRun, setRegenRun] = useState<CreativeRun | null>(null)
   const [focusToken, setFocusToken] = useState(0)
   const [favoriteMirror, setFavoriteMirror] = useState<ReadonlyMap<CreativeAssetId, boolean>>(new Map())
@@ -180,6 +203,7 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
     setPickerOpen(false)
     setPickerSelected(new Set())
     setPendingApply(null)
+    setAnchor(null)
     setRegenRun(null)
     setHistoryOpen(false)
     setFavoriteMirror(new Map())
@@ -239,14 +263,21 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
     actions.setCount(1)
   }
 
-  /** 执行待应用的详情回填（覆盖确认接受或草稿干净时直达）。 */
+  /**
+   * 执行待应用的详情回填（覆盖确认接受或草稿干净时直达）。回填后预览定位
+   * 来源批次并锚定原序号那张（UX-07）：来源恰为当前 active run 时保持
+   * active（实时轮询视图），否则显式选中来源 runId——近史行高亮与预览对象
+   * 同步到来源作品，绝不切回当前批次。
+   */
   const applyPending = (pending: PendingApply): void => {
     applyRunSettings(pending.asset.settings)
     actions.setPrompt(pending.asset.prompt)
     actions.resetReferences()
     if (pending.kind === 'continue') actions.addGalleryReferences([pending.asset.assetId])
     setTab('workbench')
-    setPreviewTarget('active')
+    const sourceIsActive = state.submit.kind === 'run' && state.submit.run.runId === pending.asset.runId
+    setPreviewTarget(sourceIsActive ? 'active' : pending.asset.runId)
+    setAnchor({ runId: pending.asset.runId, index: pending.asset.index, assetId: pending.asset.assetId })
     setFocusToken(value => value + 1)
     setDetail(null)
   }
@@ -321,13 +352,32 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
     )
   }
 
-  /** 删除完成联动：图库列表移除、草稿引用失败标记、近史与预览 run 刷新。 */
-  const onAssetDeleted = (assetId: CreativeAssetId): void => {
+  /**
+   * 删除完成联动：图库列表移除、草稿引用失败标记、run 删除登记（作品 ID 进
+   * store 净化集合，任何批次投影落地前不复活），近史与预览 run 刷新；删除
+   * 的是当前定位作品时按 {@linkcode anchorAfterDeleteOf} 承接（下一可见已
+   * 保存作品，其次前一项，全无清空）。仅结果卡来源的删除递增承接焦点信号
+   * ——图库来源与其他批次的删除不抢焦点；函数式更新使换员工清空后迟到的
+   * 删除回调不能复活旧定位。
+   */
+  const onAssetDeleted = (assetId: CreativeAssetId, source: 'gallery' | 'result'): void => {
+    // 删除前投影：active 取 store 快照，历史取页面缓存（HistoryPreview 渲染
+    // 时必已写入）；承接按原始序号计算，与补位后的展示位置无关。
+    const previewRun = previewTarget === 'active'
+      ? (state.submit.kind === 'run' ? state.submit.run : null)
+      : (historyCache.get(previewTarget) ?? null)
+    const successor = anchorAfterDeleteOf(previewRun, assetId, anchor)
+    setAnchor(current => {
+      const next = anchorAfterDeleteOf(previewRun, assetId, current)
+      return next === undefined ? current : next
+    })
     invalidations.emit(assetId)
     actions.markGalleryReferenceDeleted(assetId)
+    actions.noteAssetDeleted(assetId)
     actions.reloadRecent()
     actions.refreshActiveRun()
     if (previewTarget !== 'active') setHistoryReadKey(value => value + 1)
+    if (source === 'result' && successor !== undefined) setAnchorFocusToken(value => value + 1)
     setFavoriteMirror(current => {
       const next = new Map(current)
       next.delete(assetId)
@@ -343,6 +393,7 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
     setPickerOpen(false)
     setPickerSelected(new Set())
     setPendingApply(null)
+    setAnchor(null)
     setRegenRun(null)
     setHistoryOpen(false)
   }
@@ -444,6 +495,8 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
                                   <ActivePreview
                                     t={t}
                                     submit={state.submit}
+                                    anchor={anchor}
+                                    anchorFocusToken={anchorFocusToken}
                                     onResume={() => { actions.resumeQuery() }}
                                     onRetrySave={slot => { actions.retrySave(slot.runId, slot.index) }}
                                     onRegenerate={openRegenerate}
@@ -457,6 +510,9 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
                                     runId={previewTarget}
                                     cache={historyCache}
                                     readKey={historyReadKey}
+                                    deletedAssets={state.deletedAssets}
+                                    anchor={anchor}
+                                    anchorFocusToken={anchorFocusToken}
                                     onRetry={reloadReadKey}
                                     onRetrySave={slot => { actions.retrySave(slot.runId, slot.index) }}
                                     onRegenerate={openRegenerate}
@@ -513,9 +569,14 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
           favorite={favoriteMirror.get(detail.assetId)}
           favoritePending={favoritePendingIds.has(detail.assetId)}
           onToggleFavorite={toggleFavorite}
-          onReuse={asset => { requestApply('reuse', { assetId: asset.assetId, prompt: asset.prompt, settings: asset.settings }) }}
-          onContinue={asset => { requestApply('continue', { assetId: asset.assetId, prompt: asset.prompt, settings: asset.settings }) }}
-          onDeleted={onAssetDeleted}
+          onReuse={asset => {
+            // 详情数据自带来源批次与原序号：保留到确认结束（UX-07）。
+            requestApply('reuse', { assetId: asset.assetId, runId: asset.runId, index: asset.index, prompt: asset.prompt, settings: asset.settings })
+          }}
+          onContinue={asset => {
+            requestApply('continue', { assetId: asset.assetId, runId: asset.runId, index: asset.index, prompt: asset.prompt, settings: asset.settings })
+          }}
+          onDeleted={assetId => { onAssetDeleted(assetId, detail.source) }}
           onClose={() => { setDetail(null) }}
         />
       )}
@@ -589,12 +650,16 @@ function firstLineOf(prompt: string): string {
 function ActivePreview(props: {
   t: WorkbenchTranslate
   submit: ReturnType<typeof useCreative>['state']['submit']
+  /** 页面定位作品；仅其槽位在本批次现存时标注（复用 / 继续创作来源）。 */
+  anchor: ResultAnchor | null
+  /** 删除承接焦点信号（透传网格；承接定位卡或空态容器获焦）。 */
+  anchorFocusToken: number
   onResume(): void
   onRetrySave(slot: ResultSlotRef): void
   onRegenerate(run: CreativeRun): void
   onOpenAsset(assetId: CreativeAssetId): void
 }): ReactNode {
-  const { t, submit, onResume, onRetrySave, onRegenerate, onOpenAsset } = props
+  const { t, submit, anchor, anchorFocusToken, onResume, onRetrySave, onRegenerate, onOpenAsset } = props
   if (submit.kind !== 'run') {
     return (
       <div className={css.previewEmpty}>
@@ -610,6 +675,8 @@ function ActivePreview(props: {
       <ResultGrid
         t={t}
         run={run}
+        anchor={anchor ?? undefined}
+        anchorFocusToken={anchorFocusToken}
         onRetrySave={onRetrySave}
         onRegenerate={() => { onRegenerate(run) }}
         onOpenAsset={assetId => { onOpenAsset(assetId) }}
@@ -618,21 +685,34 @@ function ActivePreview(props: {
   )
 }
 
-/** 历史批次预览：只读投影（缓存 + 强制重读代次）；异步返回不抢走历史。 */
+/**
+ * 历史批次预览：只读投影（缓存 + 强制重读代次）；异步返回不抢走历史，投影
+ * 落地前按本面板删除登记净化（迟到的删除前快照不复活已删卡，U12）。读取
+ * 失败区分两种终局——批次被整体清理（全部作品删除后 Host 移除 run 记录，
+ * `CREATIVE_STORE_RUN_NOT_FOUND`）呈「已全部删除」空态，不渲染注定失败的
+ * 重试入口；其余失败保留重试。
+ */
 function HistoryPreview(props: {
   t: WorkbenchTranslate
   runId: CreativeRunId
   cache: Map<CreativeRunId, CreativeRun>
   readKey: number
+  /** 本面板已确认删除的作品 ID（store 净化集合）：投影落地前净化，迟到的
+   * 旧快照与其他批次来源（图库）的删除都不复活已删卡（与 store 同一防活）。 */
+  deletedAssets: ReadonlySet<CreativeAssetId>
+  /** 页面定位作品；仅其槽位在本批次现存时标注（复用 / 继续创作来源）。 */
+  anchor: ResultAnchor | null
+  /** 删除承接焦点信号（透传网格；承接定位卡或空态容器获焦）。 */
+  anchorFocusToken: number
   onRetry(): void
   onRetrySave(slot: ResultSlotRef): void
   onRegenerate(run: CreativeRun): void
   onOpenAsset(assetId: CreativeAssetId): void
 }): ReactNode {
-  const { t, runId, cache, readKey, onRetry, onRetrySave, onRegenerate, onOpenAsset } = props
+  const { t, runId, cache, readKey, deletedAssets, anchor, anchorFocusToken, onRetry, onRetrySave, onRegenerate, onOpenAsset } = props
   const cached = readKey === 0 ? cache.get(runId) : undefined
   const [run, setRun] = useState<CreativeRun | null>(cached ?? null)
-  const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>(cached !== undefined ? 'ready' : 'loading')
+  const [status, setStatus] = useState<'loading' | 'ready' | 'failed' | 'cleared'>(cached !== undefined ? 'ready' : 'loading')
   useEffect(() => {
     let cancelled = false
     const hit = readKey === 0 ? cache.get(runId) : undefined
@@ -645,18 +725,28 @@ function HistoryPreview(props: {
     void fetchCreativeRun(runId).then(
       next => {
         if (cancelled) return
-        cache.set(runId, next)
-        setRun(next)
+        // 落地前按本面板删除登记净化：迟到的删除前快照不复活已删卡（U12）。
+        const sanitized = sanitizeRun(next, new Set<string>(), deletedAssets)
+        cache.set(runId, sanitized)
+        setRun(sanitized)
         setStatus('ready')
       },
-      () => {
+      error => {
         if (cancelled) return
-        setStatus('failed')
+        // 记录不存在（批次全部删除后被 Host 清理）不是读取失败：呈现空态。
+        setStatus(failureOf(error).code === 'CREATIVE_STORE_RUN_NOT_FOUND' ? 'cleared' : 'failed')
       },
     )
     return () => { cancelled = true }
-  }, [cache, readKey, runId])
+  }, [cache, deletedAssets, readKey, runId])
   if (status === 'loading') return <p className={css.runNotice} role='status'>{t('preview.loading')}</p>
+  if (status === 'cleared') {
+    return (
+      <div className={css.historyFailed}>
+        <p className={css.batchCleared} role='status'>{t('preview.batchCleared')}</p>
+      </div>
+    )
+  }
   if (status === 'failed' || run === null) {
     return (
       <div className={css.historyFailed}>
@@ -671,6 +761,8 @@ function HistoryPreview(props: {
       <ResultGrid
         t={t}
         run={run}
+        anchor={anchor ?? undefined}
+        anchorFocusToken={anchorFocusToken}
         onRetrySave={onRetrySave}
         onRegenerate={() => { onRegenerate(run) }}
         onOpenAsset={assetId => { onOpenAsset(assetId) }}

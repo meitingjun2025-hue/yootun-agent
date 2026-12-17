@@ -407,10 +407,21 @@ describe('创作台结果网格', () => {
     expect(within(slotCard(2)).queryAllByRole('button')).toEqual([])
   })
 
-  it('已删除槽显示已删除且不发任何文件读取', async () => {
-    renderGrid(runOf('settled', [slotOf(1, 'succeeded', 'deleted')]))
-    expect(within(slotCard(1)).getByText(resultZh['result.slotDeleted'])).toBeDefined()
-    await waitFor(() => expect(fileRequests).toEqual([]))
+  it('已删除槽从展示列表移除且不发任何文件读取（UX-06）', async () => {
+    // 新语义：已确认删除的槽不渲染卡片（不再留空卡），列数声明随之变化。
+    queuePngBytes()
+    renderGrid(runOf('settled', [
+      slotOf(1, 'succeeded', 'deleted'),
+      slotOf(2, 'succeeded', 'saved', ASSET_ONE),
+    ]))
+    const grid = screen.getByRole('list', { name: resultZh['result.gridLabel'] })
+    expect(grid.getAttribute('data-count'), '列数声明用展示列表（现存 1）').toBe('1')
+    expect(within(grid).getAllByRole('listitem'), '已删槽不留空卡').toHaveLength(1)
+    // 现存卡保留原始序号（第 2 张），不因补位重编号。
+    expect(within(slotCard(1)).getByText(resultZh['result.slotLabel'].replace('{index}', '2'))).toBeDefined()
+    expect(within(slotCard(1)).getByText(resultZh['result.slotSaved'])).toBeDefined()
+    expect(screen.queryByText(resultZh['result.slotDeleted'])).toBeNull()
+    await flushLoad(() => expect(fileRequests).toEqual([{ assetId: ASSET_ONE, variant: 'thumb' }]))
   })
 
   it('已保存槽从本机读取缩略图并展示，详情按钮回调携带作品 ID', async () => {

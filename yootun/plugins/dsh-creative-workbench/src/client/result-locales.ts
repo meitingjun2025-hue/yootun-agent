@@ -12,7 +12,10 @@
 /** 结果单元 zh 词典（键集事实源）。 */
 export const resultZh = {
   'result.gridLabel': '本批结果',
+  'result.gridTrimmed': '已删除 {deleted} 张，现存 {kept} 张',
+  'result.gridEmpty': '这一批的作品已全部删除',
   'result.slotLabel': '第 {index} 张',
+  'result.slotAnchored': '当前定位',
   'result.slotGenerating': '生成中',
   'result.slotSaving': '已生成，保存中',
   'result.slotSaved': '已保存到本机图库',
@@ -51,7 +54,10 @@ export type ResultLocaleKey = keyof typeof resultZh
 /** 结果单元 en 词典（与 zh 键集全量同步）。 */
 export const resultEn: Record<ResultLocaleKey, string> = {
   'result.gridLabel': 'Batch results',
+  'result.gridTrimmed': '{deleted} deleted; {kept} remain',
+  'result.gridEmpty': 'Every image in this batch has been deleted',
   'result.slotLabel': 'Image {index}',
+  'result.slotAnchored': 'Focused',
   'result.slotGenerating': 'Generating',
   'result.slotSaving': 'Generated; saving',
   'result.slotSaved': 'Saved to the local gallery',

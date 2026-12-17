@@ -4,6 +4,10 @@
  * 挪位（React key 即 index，本地作品键从不是 `outputIndex` 或到达顺序）。
  * 职责分界——
  *
+ * - 展示列表只含现存槽位：已确认删除（`deleted`）的槽从展示列表移除，其余
+ *   状态（生成中、失败、未知、保存失败）一律不折叠；列数声明（`data-count`）
+ *   与焦点顺序同用展示列表，原始序号徽标与「第 N 张」保持 `index` 不变，原
+ *   请求数由页面进度行承载（整改单 UX-06）。
  * - 进行态只读「生成中」：不显示耗时、倒计时、队列位置或百分比（§1.3.3）。
  * - 远端七态 × 本地保存七态经 {@linkcode slotDisplayOf} 派生为封闭显示联合；
  *   一张的错误不提升为整批失败，保存状态独立于远端终态可辨（§1.5）。
@@ -13,10 +17,16 @@
  *   「重新生成 1 张」是两种回调（后者按新意图、新键、新额度由接线方处理）；
  *   未知槽不提供任何重试或重新生成入口（U04：不自动重发、不诱导当作免费
  *   重试）；打开详情回调携带作品 ID。放大查看由本组件内的预览层承担。
+ * - `anchor` 是页面持有的定位作品（复用 / 继续创作的来源；后续底部操作的
+ *   选择源）：序号与作品 ID 同时匹配且槽位仍现存才标注，作品删除或槽位
+ *   内容变化后标注自然消失，绝不把它当作可操作对象。删除锚定作品后的承接
+ *   由 {@linkcode anchorAfterDeleteOf} 判定（下一可见已保存作品，其次前一
+ *   项，全无则清空），页面递增 `anchorFocusToken` 把焦点落到承接定位卡或
+ *   空态容器——组件不自行转移定位、不自行抢焦点。
  * - 异步整批结论的礼貌播报由页面预览栏的进度行承担，本组件不重复播报。
  * @module
  */
-import { useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { IconLoadingOutlineRegular, IconWarningTriangleOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { CreativeAssetId, CreativeRun, CreativeRunSlot } from './schema.ts'
 import { resultFailureKeyOf, type ResultLocaleKey, type ResultTranslate } from './result-locales.ts'
@@ -104,11 +114,61 @@ function statusKeyOf(display: SlotDisplay): ResultLocaleKey {
   }
 }
 
+/** 页面持有的定位作品（`anchor`；序号与作品 ID 都匹配才标注）。 */
+export interface ResultAnchor {
+  /** 来源批次的本机 run ID。 */
+  readonly runId: CreativeRun['runId']
+  /** 批内原序号（1 起且不可变）。 */
+  readonly index: number
+  /** 锚定作品的本机 ID（槽位 `assetId` 变化后不再标注）。 */
+  readonly assetId: CreativeAssetId
+}
+
+/**
+ * 删除一件作品后的定位承接（整改单 UX-06）：被删作品恰为当前定位时，在本
+ * run 的现存槽位中找承接定位——先取原序号之后最近的已保存作品（下一可见
+ * 项），再取之前的最近已保存作品（前一项），承接保留原始序号（补位不改
+ * `index`）。生成中、失败、未知、保存失败槽保留展示但不承接——它们不是作
+ * 品，不承载后续操作对象。找不到任何已保存作品（全部删除或只剩无作品槽）
+ * 返回 `null` 清空定位；被删作品不是当前定位（或无定位、批次不符）返回
+ * `undefined` 保持原选择。
+ * @param run - the run projection as it was before the deletion (deleted slot still present).
+ * @param deletedAssetId - the asset whose deletion has completed.
+ * @param anchor - the page's current focused asset.
+ * @returns the successor anchor, `null` to clear it, or `undefined` to keep it.
+ */
+export function anchorAfterDeleteOf(
+  run: CreativeRun | null,
+  deletedAssetId: CreativeAssetId,
+  anchor: ResultAnchor | null,
+): ResultAnchor | null | undefined {
+  if (run === null || anchor === null || run.runId !== anchor.runId || deletedAssetId !== anchor.assetId) {
+    return undefined
+  }
+  const saved: { index: number; assetId: CreativeAssetId }[] = []
+  for (const slot of run.slots) {
+    const display = slotDisplayOf(slot)
+    // 被删槽自身（index 与 assetId 同为定位值）由下面的严格比较排除。
+    if (display.kind === 'saved') saved.push({ index: slot.index, assetId: display.assetId })
+  }
+  const after = saved.filter(candidate => candidate.index > anchor.index).sort((a, b) => a.index - b.index)[0]
+  if (after !== undefined) return { runId: run.runId, index: after.index, assetId: after.assetId }
+  const before = saved.filter(candidate => candidate.index < anchor.index).sort((a, b) => b.index - a.index)[0]
+  if (before !== undefined) return { runId: run.runId, index: before.index, assetId: before.assetId }
+  return null
+}
+
 export interface ResultGridProps {
   /** 结果单元 translate（键集为 `result-locales.ts` 的事实源）。 */
   t: ResultTranslate
   /** 当前展示的 run 投影（槽位按 index 升序；schema 已验证形状）。 */
   run: CreativeRun
+  /** 页面定位的作品；仅其槽位在本 run 现存时标注（缺省无定位）。 */
+  anchor?: ResultAnchor | undefined
+  /** 定位承接信号（删除后定位转移到本 run 时由页面递增）：焦点落到承接的
+   * 定位卡，无定位卡（全部删除空态）时落到空态容器。缺省或 0 不聚焦；
+   * 图库来源与其他批次的删除不递增，不抢焦点。 */
+  anchorFocusToken?: number | undefined
   /** 重试保存（仅 `saveFailed` 槽渲染入口；Host retrySave 由接线方执行）。 */
   onRetrySave(slot: ResultSlotRef): void
   /** 明确失败重新生成一张（仅确定未成功槽渲染入口；新意图新额度，由接线方处理）。 */
@@ -117,35 +177,81 @@ export interface ResultGridProps {
   onOpenAsset(assetId: CreativeAssetId, slot: ResultSlotRef): void
 }
 
+/** 本 run 的现存展示列表：仅移除已确认删除的槽，其余状态一律保留（UX-06）。 */
+function visibleSlotsOf(run: CreativeRun): readonly CreativeRunSlot[] {
+  return run.slots.filter(slot => slotDisplayOf(slot).kind !== 'deleted')
+}
+
 /**
  * Render the per-slot result grid for one run, plus its preview layer.
  * @param props.t - result translate helper.
  * @param props.run - the run projection to render.
+ * @param props.anchor - the page's focused asset, highlighted only while its slot survives.
+ * @param props.anchorFocusToken - the deletion-succession signal; focuses the successor card or the empty state.
  * @param props.onRetrySave - retry-saving callback for save-failed slots.
  * @param props.onRegenerate - regenerate-one callback for definitively failed slots.
  * @param props.onOpenAsset - asset-detail callback for saved slots.
  * @returns the grid region element.
  */
 export function ResultGrid(props: ResultGridProps): ReactNode {
-  const { t, run, onRetrySave, onRegenerate, onOpenAsset } = props
+  const { t, run, anchor, anchorFocusToken, onRetrySave, onRegenerate, onOpenAsset } = props
   // 预览层是结果区的从属交互（打开数据全在本组件内），状态不外泄。
   const [previewSlot, setPreviewSlot] = useState<ResultSlotRef | null>(null)
+  const visible = visibleSlotsOf(run)
+  const deletedCount = run.slots.length - visible.length
+  const anchorMatches = anchor !== undefined && anchor !== null && run.runId === anchor.runId
+    ? (slot: CreativeRunSlot): boolean => slot.index === anchor.index && slot.assetId === anchor.assetId
+    : null
+  // 定位承接焦点：token 变化时聚焦承接定位卡（缺位则空态容器）。程序化聚焦
+  // 不进 Tab 序（卡片 tabIndex=-1），只在页面递增 token 的删除承接路径发生。
+  const anchorCardRef = useRef<HTMLLIElement | null>(null)
+  const emptyRef = useRef<HTMLParagraphElement | null>(null)
+  const lastFocusTokenRef = useRef<number | undefined>(undefined)
+  const setAnchorCardRef = useCallback((element: HTMLLIElement | null): void => {
+    anchorCardRef.current = element
+  }, [])
+  useEffect(() => {
+    if (anchorFocusToken === undefined || anchorFocusToken === 0) return
+    if (lastFocusTokenRef.current === anchorFocusToken) return
+    lastFocusTokenRef.current = anchorFocusToken
+    ;(anchorCardRef.current ?? emptyRef.current)?.focus()
+  }, [anchorFocusToken])
   return (
     <div className={css.resultsZone}>
-      <ul className={css.slotGrid} role='list' aria-label={t('result.gridLabel')} data-count={run.slots.length}>
-        {run.slots.map(slot => (
-          <SlotCard
-            key={slot.index}
-            t={t}
-            run={run}
-            slot={slot}
-            onPreview={setPreviewSlot}
-            onRetrySave={onRetrySave}
-            onRegenerate={onRegenerate}
-            onOpenAsset={onOpenAsset}
-          />
-        ))}
-      </ul>
+      {visible.length === 0
+        ? (
+            // 全部槽位已确认删除：空态表达，不渲染网格（原请求数由进度行承载）。
+            // 空态容器可承接删除后的焦点（定位清空时无卡可落）。
+            <p ref={emptyRef} tabIndex={-1} className={css.gridEmpty} data-testid='result-grid-empty'>{t('result.gridEmpty')}</p>
+          )
+        : (
+            <>
+              <ul className={css.slotGrid} role='list' aria-label={t('result.gridLabel')} data-count={visible.length}>
+                {visible.map(slot => {
+                  const anchored = anchorMatches?.(slot) === true
+                  return (
+                    <SlotCard
+                      key={slot.index}
+                      t={t}
+                      run={run}
+                      slot={slot}
+                      anchored={anchored}
+                      cardRef={anchored ? setAnchorCardRef : undefined}
+                      onPreview={setPreviewSlot}
+                      onRetrySave={onRetrySave}
+                      onRegenerate={onRegenerate}
+                      onOpenAsset={onOpenAsset}
+                    />
+                  )
+                })}
+              </ul>
+              {deletedCount > 0 && (
+                <p className={css.gridTrimmed} role='status'>
+                  {t('result.gridTrimmed', { deleted: deletedCount, kept: visible.length })}
+                </p>
+              )}
+            </>
+          )}
       {previewSlot !== null && (
         <ImagePreview
           t={t}
@@ -167,24 +273,35 @@ function SlotCard(props: {
   t: ResultTranslate
   run: CreativeRun
   slot: CreativeRunSlot
+  /** 页面定位落在本槽（序号与作品 ID 同时匹配）；渲染定位标注。 */
+  anchored: boolean
+  /** 定位承接焦点的挂载回调（仅定位卡由网格注入；承接时程序化获焦）。 */
+  cardRef?: ((element: HTMLLIElement | null) => void) | undefined
   onPreview(slot: ResultSlotRef): void
   onRetrySave(slot: ResultSlotRef): void
   onRegenerate(slot: ResultSlotRef): void
   onOpenAsset(assetId: CreativeAssetId, slot: ResultSlotRef): void
 }): ReactNode {
-  const { t, run, slot, onPreview, onRetrySave, onRegenerate, onOpenAsset } = props
+  const { t, run, slot, anchored, cardRef, onPreview, onRetrySave, onRegenerate, onOpenAsset } = props
   const display = slotDisplayOf(slot)
   const ref = slotRefOf(run, slot)
   const body = bodyOf(display, slot, ref, t, onPreview)
   const action = actionOf(display, ref, t, onRetrySave, onRegenerate, onOpenAsset)
   return (
-    <li className={css.slotCard} data-slot-kind={display.kind}>
+    // tabIndex=-1 不进 Tab 序，只作为删除承接焦点的程序化落点。
+    <li ref={cardRef} tabIndex={-1} className={css.slotCard} data-slot-kind={display.kind} data-anchored={anchored || undefined}>
       <span className={css.slotBadge} aria-hidden='true'>{slot.index}</span>
       {body}
       <p className={css.slotStatus}>
         <span className={css.slotIndexText}>{t('result.slotLabel', { index: slot.index })}</span>
         <span aria-hidden='true'> · </span>
         <span className={css.slotStatusText}>{t(statusKeyOf(display))}</span>
+        {anchored && (
+          <>
+            <span aria-hidden='true'> · </span>
+            <span className={css.slotAnchoredText}>{t('result.slotAnchored')}</span>
+          </>
+        )}
       </p>
       {action !== null && (
         <div className={css.slotActions}>

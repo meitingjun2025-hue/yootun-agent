@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { refEn, refZh, type RefTranslate } from '../../src/client/reference-locales.ts'
 import {
   galleryAssetIdsOf,
-  referenceNoticeOf,
+  referenceRejectionNoticeOf,
   ReferenceAssemblyError,
   referenceArgsOf,
   type DecodedImage,
@@ -567,7 +567,7 @@ describe('参考草稿处理（use-references）', () => {
     expect(revokedUrls).toHaveLength(0)
   })
 
-  it('纯函数：galleryAssetIdsOf 去重保序、referenceNoticeOf 聚合文案', () => {
+  it('纯函数：galleryAssetIdsOf 去重保序、referenceRejectionNoticeOf 聚合拒绝文案', () => {
     // en 词典与 zh 键集全量同步（plugin-ui-ux §七）。
     expect(Object.keys(refEn).sort()).toEqual(Object.keys(refZh).sort())
     const items: ReferenceItem[] = [
@@ -581,13 +581,18 @@ describe('参考草稿处理（use-references）', () => {
       if (values === undefined) return text
       return text.replace(/\{(\w+)\}/gu, (match, token: string) => values[token] === undefined ? match : String(values[token]))
     }
+    // 拒绝原因聚合播报；成功数不进播报——当前列表计数是数量的唯一表达
+    //（REF-01：常驻「已添加 N 张」会把最近增量冒充当前状态）。
     const result: ReferenceAddResult = {
       addedCount: 2,
       rejected: [{ code: 'duplicate', count: 1 }, { code: 'over_limit', count: 2 }],
     }
-    expect(referenceNoticeOf(result, t)).toBe('已添加 2 张参考图；1 张与已有参考图重复；2 张超出参考图上限')
+    expect(referenceRejectionNoticeOf(result, t)).toBe('1 张与已有参考图重复；2 张超出参考图上限')
     const allRejected: ReferenceAddResult = { addedCount: 0, rejected: [{ code: 'unsupported_format', count: 1 }] }
-    expect(referenceNoticeOf(allRejected, t)).toBe('1 张不是支持的 PNG/JPEG 图片')
+    expect(referenceRejectionNoticeOf(allRejected, t)).toBe('1 张不是支持的 PNG/JPEG 图片')
+    // 全部成功：无拒绝文案（空串，组件侧不渲染播报区）。
+    const allAdded: ReferenceAddResult = { addedCount: 1, rejected: [] }
+    expect(referenceRejectionNoticeOf(allAdded, t)).toBe('')
   })
 
   it('纯函数：referenceArgsOf 对未就绪列表拒绝且不编码任何文件', async () => {
@@ -792,7 +797,7 @@ describe('参考条组件（ReferenceStrip）', () => {
     expect(event.defaultPrevented).toBe(false)
   })
 
-  it('图库选择按钮触发回调；有参考时常驻发送说明与结果播报区', () => {
+  it('图库选择按钮触发回调；有参考时常驻发送说明，全部成功无播报区', () => {
     const calls: string[] = []
     const t: RefTranslate = key => refZh[key]
     const items: ReferenceItem[] = [
@@ -812,9 +817,9 @@ describe('参考条组件（ReferenceStrip）', () => {
     />)
     fireEvent.click(screen.getByRole('button', { name: refZh['ref.galleryPick'] }))
     expect(calls).toEqual(['gallery'])
-    // 礼貌播报区只读一次结果；有参考时常驻发送说明。
-    const status = screen.getByRole('status')
-    expect(status.textContent).toBe(referenceNoticeOf(result, t))
+    // 全部成功不再有常驻「已添加」播报（计数行表达当前数量，REF-01）；
+    // 有参考时常驻发送说明。
+    expect(screen.queryByRole('status')).toBeNull()
     expect(screen.getByText(refZh['ref.sendNotice'])).toBeDefined()
   })
 })

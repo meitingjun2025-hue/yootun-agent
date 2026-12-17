@@ -36,6 +36,37 @@
   overflow: hidden;
 }
 
+/* 页面定位的作品（复用 / 继续创作来源；UX-07）：选中描边 + 状态行文字标注，
+   语义不只靠颜色。 */
+.slotCard[data-anchored] {
+  border-color: var(--dsw-alias-border-selected);
+}
+
+.slotAnchoredText {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+
+/* 展示层说明与空态（UX-06）：删除后现存数与原请求数在此分清。 */
+.gridTrimmed {
+  margin: 0;
+  padding-top: 4px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.gridEmpty {
+  margin: 0;
+  padding: 24px 16px;
+  border: 1px dashed var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md, 12px);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: center;
+}
+
 .slotBadge {
   position: absolute;
   top: 10px;

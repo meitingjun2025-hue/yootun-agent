@@ -11,6 +11,9 @@
  *   去重逐项聚合，顺序由插入顺序冻结；行为与 `use-references.ts` 对应（该
  *   hook 的单元测试继续守护同一语义，本类是它在注册周期的宿主形态）。
  * - 轮询只读本机 `run` 投影，不新建远端轮询；查询失败保留原相位（§3.5）。
+ * - 删除登记：删除完成后按作品 ID（含槽位键）登记，全部 run 快照落地前净
+ *   化——迟到旧快照不能复活已删卡（U12），图库来源的删除同样联动其他批次
+ *   的预览；批次被 Host 整体清理后展示层呈现空态。
  * - 保存重试：仅对当前 run 的 `saveFailed` 槽取回同一产物（§1.5，无新费用）。
  * @module
  */
@@ -117,6 +120,9 @@ export interface CreativeWorkbenchState {
   readonly refs: CreativeRefDraftState
   /** 保存重试在途的槽位键（`runId:index`；按钮防重）。 */
   readonly retrySavePending: ReadonlySet<string>
+  /** 本面板已确认删除的作品 ID（删除完成登记；换员工清空）。页面侧读取投影
+   * 落地前按它净化，与 store 内部净化的防活语义一致（U12）。 */
+  readonly deletedAssets: ReadonlySet<CreativeAssetId>
 }
 
 /** store 动作面（组件保持纯展示；全部引用稳定）。 */
@@ -174,6 +180,15 @@ export interface CreativeWorkbenchActions {
   markGalleryReferenceDeleted(assetId: CreativeAssetId): void
   /** 清空参考草稿并回收资源（复用参数 / 继续创作的替换前清理）。 */
   resetReferences(): void
+  /**
+   * 登记一件已确认删除的作品（删除完成回调）：作品 ID 进入本面板已删集合，
+   * 此后任何 run 快照落地前都按它净化——迟到的旧轮询/历史快照不得复活已删
+   * 卡（U12，图库来源的删除同样联动其他批次预览）；当前 run 命中槽位时再把
+   * 该槽立即转为已删除投影（不等下一次轮询）。作品不在当前 run（含无进行中
+   * run）时仍登记：其他批次的展示由各自读取落地时净化。
+   * @param assetId - the asset whose deletion has completed.
+   */
+  noteAssetDeleted(assetId: CreativeAssetId): void
   /**
    * 组装 create 发送输入的有序 `references`；此刻才编码本机文件 dataUri。
    * @throws {ReferenceAssemblyError} 存在未就绪项时（不隐式丢参考）。
@@ -307,6 +322,18 @@ export class CreativeWorkbenchStore {
   #retrySavePending = new Set<string>()
   /** 上次受理成功的草稿快照（覆盖确认的 dirty 判定基准；新建创作清空）。 */
   #lastSubmitted: LastSubmittedSnapshot | null = null
+  /**
+   * 本面板已知已删除的槽位键（`runId:index`；删除完成登记）。任何 run 快照
+   * 落地前按它净化：已删槽强制保持已删除投影，迟到旧快照不复活作品（U12）。
+   * 换员工清空（新代次的作品不属于本代次登记）。
+   */
+  #deletedSlots = new Set<string>()
+  /**
+   * 本面板已确认删除的作品 ID（`noteAssetDeleted` 登记；与槽位键并行的作品
+   * 轴）：当前 run 命中不到槽位（其他批次的删除、图库来源删除）时，各读取
+   * 落地投影按它净化。换员工清空。
+   */
+  #deletedAssets = new Set<CreativeAssetId>()
 
   // 参考草稿内存（含 `File` 对象与对象 URL；仅本实例生命周期，不持久化）。
   #refItems: readonly ReferenceItem[] = []
@@ -374,6 +401,7 @@ export class CreativeWorkbenchStore {
     removeReference: key => { this.#removeReference(key) },
     moveReference: (key, direction) => { this.#moveReference(key, direction) },
     markGalleryReferenceDeleted: assetId => { this.#markGalleryReferenceDeleted(assetId) },
+    noteAssetDeleted: assetId => { this.#noteAssetDeleted(assetId) },
     resetReferences: () => {
       this.#releaseAllRefs()
       this.#commit()
@@ -406,6 +434,7 @@ export class CreativeWorkbenchStore {
       draft: this.#draft,
       submit: this.#submitState,
       retrySavePending: this.#retrySavePending,
+      deletedAssets: this.#deletedAssets,
       refs: {
         items: this.#refItems,
         pendingCount,
@@ -442,6 +471,8 @@ export class CreativeWorkbenchStore {
     this.#draft = null
     this.#submitState = { kind: 'idle' }
     this.#retrySavePending = new Set()
+    this.#deletedSlots.clear()
+    this.#deletedAssets.clear()
     this.#commit()
     if (nextEmployeeId !== null) this.#loadBootstrap()
   }
@@ -496,11 +527,36 @@ export class CreativeWorkbenchStore {
     try {
       const run = await fetchCreativeRun(runId)
       if (this.#seq.current !== seq || this.#submitState.kind !== 'run' || this.#submitState.run.runId !== runId) return
-      this.#submitState = { kind: 'run', run }
+      this.#submitState = { kind: 'run', run: sanitizeRun(run, this.#deletedSlots, this.#deletedAssets) }
       this.#commit()
     } catch {
-      // 保留当前快照；进行态轮询会继续推进。
+      // 保留当前快照；进行态轮询会继续推进。批次被整体清理（Host 移除空
+      // run）时槽位已全部呈已删除，展示层给出空态（U12），无需在此改写。
     }
+  }
+
+  /**
+   * 登记一件已确认删除的作品（U12）：作品 ID 无条件进入已删集合（当前 run
+   * 命中不到槽位也登记——其他批次的删除由各自读取落地时净化）；当前 run 命
+   * 中槽位时同时登记槽位键并立即把该槽投影为已删除（不等下一次轮询）。此后
+   * 任何 run 快照经 {@linkcode sanitizeRun} 净化落地，迟到旧快照不能复活
+   * 已删卡。
+   */
+  #noteAssetDeleted(assetId: CreativeAssetId): void {
+    this.#deletedAssets.add(assetId)
+    if (this.#submitState.kind !== 'run') {
+      this.#commit()
+      return
+    }
+    const run = this.#submitState.run
+    const slot = run.slots.find(candidate => candidate.assetId === assetId)
+    if (slot === undefined) {
+      this.#commit()
+      return
+    }
+    this.#deletedSlots.add(`${run.runId}:${String(slot.index)}`)
+    this.#submitState = { kind: 'run', run: sanitizeRun(run, this.#deletedSlots, this.#deletedAssets) }
+    this.#commit()
   }
 
   // -- 草稿 -------------------------------------------------------------------
@@ -830,7 +886,7 @@ export class CreativeWorkbenchStore {
       try {
         const run = await fetchCreativeRun(runId)
         if (this.#seq.current !== seq) return
-        this.#submitState = { kind: 'run', run }
+        this.#submitState = { kind: 'run', run: sanitizeRun(run, this.#deletedSlots, this.#deletedAssets) }
         this.#commit()
         if (this.#isTrackingComplete(run)) {
           this.#reloadRecent()
@@ -854,7 +910,7 @@ export class CreativeWorkbenchStore {
     void fetchCreativeRun(runId).then(
       run => {
         if (this.#seq.current !== seq) return
-        this.#submitState = { kind: 'run', run }
+        this.#submitState = { kind: 'run', run: sanitizeRun(run, this.#deletedSlots, this.#deletedAssets) }
         this.#commit()
         if (!this.#isTrackingComplete(run)) {
           this.#pollTimer = setTimeout(() => { this.#pollRun(runId, seq) }, this.#pollIntervalMs)
@@ -970,7 +1026,7 @@ export class CreativeWorkbenchStore {
         void submitCreativeSnapshot(input).then(
           outcome => {
             if (this.#seq.current !== seq) return
-            this.#submitState = { kind: 'run', run: outcome.run }
+            this.#submitState = { kind: 'run', run: sanitizeRun(outcome.run, this.#deletedSlots, this.#deletedAssets) }
             this.#lastSubmitted = {
               prompt: snapshot.prompt,
               modelId: snapshot.modelId,
@@ -1028,7 +1084,7 @@ export class CreativeWorkbenchStore {
     void resumeCreativeQuery(runId).then(
       run => {
         if (this.#seq.current !== seq) return
-        this.#submitState = { kind: 'run', run }
+        this.#submitState = { kind: 'run', run: sanitizeRun(run, this.#deletedSlots, this.#deletedAssets) }
         this.#commit()
         if (!this.#isTrackingComplete(run)) {
           this.#pollTimer = setTimeout(() => { this.#pollRun(runId, seq) }, this.#pollIntervalMs)
@@ -1072,6 +1128,33 @@ export class CreativeWorkbenchStore {
 /** 把重试后的槽位合并回 run 投影（槽位键是 `index`；其余槽不动）。 */
 function mergeSlot(run: CreativeRun, slot: CreativeRunSlot): CreativeRun {
   return { ...run, slots: run.slots.map(candidate => candidate.index === slot.index ? slot : candidate) }
+}
+
+/**
+ * run 快照落地前的净化：本面板登记过删除的槽位（按槽位键或作品 ID 命中）
+ * 强制保持已删除投影（save `deleted`、`assetId` 清空）——删除完成后到达的
+ * 旧轮询/恢复/历史快照不得复活已删卡（U12）。登记外的槽位原样保留，引用
+ * 不变时返回原 run。
+ * @param run - the freshly fetched run projection.
+ * @param deletedSlots - locally recorded deleted slot keys (`runId:index`).
+ * @param deletedAssets - locally recorded deleted asset ids (any batch).
+ * @returns the sanitized projection (same reference when nothing changed).
+ */
+export function sanitizeRun(
+  run: CreativeRun,
+  deletedSlots: ReadonlySet<string>,
+  deletedAssets: ReadonlySet<CreativeAssetId>,
+): CreativeRun {
+  let changed = false
+  const slots = run.slots.map(slot => {
+    const deleted = deletedSlots.has(`${run.runId}:${String(slot.index)}`)
+      || (slot.assetId !== null && deletedAssets.has(slot.assetId))
+    if (!deleted) return slot
+    if (slot.save === 'deleted' && slot.assetId === null) return slot
+    changed = true
+    return { ...slot, save: 'deleted' as const, assetId: null }
+  })
+  return changed ? { ...run, slots } : run
 }
 
 /** 由 bootstrap 默认值构造 F 首屏草稿（数量恒 1；比例自动）。 */

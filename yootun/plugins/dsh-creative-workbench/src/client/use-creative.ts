@@ -44,5 +44,5 @@ export function useCreative(store: CreativeWorkbenchStore): CreativeController {
   return { state, actions: store.actions }
 }
 
-export { CreativeWorkbenchStore, type CreativeWorkbenchStoreOptions } from './creative-store.ts'
+export { CreativeWorkbenchStore, sanitizeRun, type CreativeWorkbenchStoreOptions } from './creative-store.ts'
 export type { CreativeFailure } from './flows.ts'
