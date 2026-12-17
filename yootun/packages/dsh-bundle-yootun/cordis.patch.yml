@@ -328,6 +328,7 @@
     # 与宿主编排的恢复记录保留设置（1215 编排实施单 §2.4）。
     - id: yootun-im-weixin-video
       name: '@yootun/dsh-im-weixin-video'
+      inject: [im, storageDomain]
       config:
         role: policy
         collect:

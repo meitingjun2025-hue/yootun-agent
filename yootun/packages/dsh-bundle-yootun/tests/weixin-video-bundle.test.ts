@@ -70,7 +70,7 @@ function personaPrefix(): string {
   return appendixFence('### 3.12 预设角色指令全文（拟定）', 'yootun/docs/1215/features/weixin-video-orchestration.md')
 }
 
-test('专用 preset 行先于根级 policy 行插入', () => {
+test('专用 preset 先于根级策略插入，策略等待 IM 和存储域就绪', () => {
   assert.ok(preset !== undefined, 'preset 行必须在 insert 块')
   assert.equal(preset.name, '@deepseek-ai/dsh-agent-preset')
   assert.ok(plugin !== undefined, '插件行必须在 insert 块')
@@ -78,7 +78,7 @@ test('专用 preset 行先于根级 policy 行插入', () => {
   const presetIndex = insert.findIndex(entry => entry.id === 'preset-yootun-weixin-video')
   const pluginIndex = insert.findIndex(entry => entry.id === 'yootun-im-weixin-video')
   assert.ok(presetIndex < pluginIndex)
-  assert.equal(plugin.inject, undefined)
+  assert.deepEqual(plugin.inject, ['im', 'storageDomain'])
 })
 
 test('根级行只挂 policy 且审批目标指向专用 preset', () => {
