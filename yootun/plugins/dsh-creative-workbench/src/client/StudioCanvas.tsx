@@ -364,22 +364,6 @@ export function StudioCanvas(props: StudioCanvasProps): ReactNode {
         </div>
       </div>
       <div className={css.footer}>
-        <div className={css.canvasActions} data-testid='canvas-actions'>
-          <Button
-            variant='outline'
-            size='sm'
-            icon={<IconRefreshOutlineRegular size={16} />}
-            disabled={regenerateBlockedReason !== undefined}
-            title={regenerateBlockedReason}
-            onClick={() => { onRegenerate(asset) }}
-          >
-            {t('canvas.actionRegenerate')}
-          </Button>
-          <Button variant='outline' size='sm' icon={<IconSlidersTwoOutlineRegular size={16} />} onClick={props.onReuse}>{props.reuseLabel}</Button>
-          <Button variant='primary' size='sm' icon={<IconEditOutlineRegular size={16} />} onClick={() => { onContinue(asset) }}>
-            {t('canvas.actionContinue')}
-          </Button>
-        </div>
         <div className={css.promptBlock}>
           <div className={css.promptHead}>
             <h4 className={css.promptLabel} id={promptLabelId}>{t('canvas.promptLabel')}</h4>
@@ -412,63 +396,7 @@ export function StudioCanvas(props: StudioCanvasProps): ReactNode {
             {t('canvas.downloadFailed')}
           </p>
         )}
-        <div className={css.secondaryActions}>
-          <button
-            type='button'
-            className={css.ghostAction}
-            aria-pressed={asset.favorite}
-            aria-label={asset.favorite ? t('canvas.actionUnfavorite') : t('canvas.actionFavorite')}
-            title={asset.favorite ? t('canvas.actionUnfavorite') : t('canvas.actionFavorite')}
-            disabled={favoritePending || !hasAsset}
-            onClick={() => { onToggleFavorite(asset, !asset.favorite) }}
-          >
-            {favoritePending
-              ? <span className={css.favoriteSpin} aria-hidden='true'><IconLoadingOutlineRegular size={14} /></span>
-              : <FavoriteHeart active={asset.favorite} />}
-          </button>
-          <Button
-            variant='outline'
-            size='sm'
-            icon={<IconCopyOutlineRegular size={16} />}
-            disabled={copy === 'pending'}
-            aria-label={t('canvas.copySource', { index: asset.index })}
-            onClick={copyPrompt}
-          >
-            {copy === 'pending' ? t('canvas.actionCopying') : t('canvas.actionCopyPrompt')}
-          </Button>
-          <Button
-            variant='outline'
-            size='sm'
-            icon={<IconDownloadOutlineRegular size={16} />}
-            disabled={download === 'pending' || !hasAsset}
-            onClick={downloadOriginal}
-          >
-            {download === 'pending' ? t('canvas.actionDownloading') : t('canvas.actionDownload')}
-          </Button>
-          <Button
-            variant='outline'
-            size='sm'
-            className={css.dangerAction}
-            icon={<IconTrashOutlineRegular size={16} />}
-            disabled={!hasAsset}
-            onClick={() => { onDelete(asset) }}
-          >
-            {t('canvas.actionDelete')}
-          </Button>
-        </div>
         <dl className={css.canvasMeta} data-testid='canvas-meta'>
-          <div className={css.metaItem}>
-            <dt className={css.metaKey}>{t('canvas.metaSlot')}</dt>
-            <dd className={css.metaValue}>{t('canvas.slotLabel', { index: asset.index })}</dd>
-          </div>
-          <div className={css.metaItem}>
-            <dt className={css.metaKey}>{t('canvas.saveLabel')}</dt>
-            <dd className={css.metaValue} data-save={asset.save}>{t(saveStatusKeyOf(asset.save))}</dd>
-          </div>
-          <div className={css.metaItem}>
-            <dt className={css.metaKey}>{t('canvas.metaCreated')}</dt>
-            <dd className={css.metaValue}>{formatDateTimeOf(asset.createdAt)}</dd>
-          </div>
           <div className={css.metaItem}>
             <dt className={css.metaKey}>{t('canvas.metaModel')}</dt>
             <dd className={css.metaValue}>{modelLabel}</dd>
@@ -477,7 +405,83 @@ export function StudioCanvas(props: StudioCanvasProps): ReactNode {
             <dt className={css.metaKey}>{t('canvas.metaSize')}</dt>
             <dd className={css.metaValue}>{`${String(asset.width)} × ${String(asset.height)}`}</dd>
           </div>
+          <div className={css.metaItem}>
+            <dt className={css.metaKey}>{t('canvas.metaCreated')}</dt>
+            <dd className={css.metaValue}>{formatDateTimeOf(asset.createdAt)}</dd>
+          </div>
+          <div className={css.metaItem}>
+            <dt className={css.metaKey}>{t('canvas.metaSlot')}</dt>
+            <dd className={css.metaValue}>{t('canvas.slotLabel', { index: asset.index })}</dd>
+          </div>
+          <div className={css.metaItem}>
+            <dt className={css.metaKey}>{t('canvas.saveLabel')}</dt>
+            <dd className={css.metaValue} data-save={asset.save}>{t(saveStatusKeyOf(asset.save))}</dd>
+          </div>
         </dl>
+        <div className={css.canvasActions} data-testid='canvas-actions'>
+          <div className={css.actionGroup}>
+            <Button
+              variant='outline'
+              size='sm'
+              className={css.dangerAction}
+              aria-label={t('canvas.actionDelete')}
+              title={t('canvas.actionDelete')}
+              icon={<IconTrashOutlineRegular size={16} />}
+              disabled={!hasAsset}
+              onClick={() => { onDelete(asset) }}
+            >
+              <span className={css.deleteLabel}>{t('canvas.actionDelete')}</span>
+            </Button>
+            <button
+              type='button'
+              className={css.ghostAction}
+              aria-pressed={asset.favorite}
+              aria-label={asset.favorite ? t('canvas.actionUnfavorite') : t('canvas.actionFavorite')}
+              title={asset.favorite ? t('canvas.actionUnfavorite') : t('canvas.actionFavorite')}
+              disabled={favoritePending || !hasAsset}
+              onClick={() => { onToggleFavorite(asset, !asset.favorite) }}
+            >
+              {favoritePending
+                ? <span className={css.favoriteSpin} aria-hidden='true'><IconLoadingOutlineRegular size={14} /></span>
+                : <FavoriteHeart active={asset.favorite} />}
+            </button>
+            <Button
+              variant='outline'
+              size='sm'
+              icon={<IconCopyOutlineRegular size={16} />}
+              disabled={copy === 'pending'}
+              aria-label={t('canvas.copySource', { index: asset.index })}
+              onClick={copyPrompt}
+            >
+              {copy === 'pending' ? t('canvas.actionCopying') : t('canvas.actionCopyPrompt')}
+            </Button>
+            <Button
+              variant='outline'
+              size='sm'
+              icon={<IconDownloadOutlineRegular size={16} />}
+              disabled={download === 'pending' || !hasAsset}
+              onClick={downloadOriginal}
+            >
+              {download === 'pending' ? t('canvas.actionDownloading') : t('canvas.actionDownload')}
+            </Button>
+          </div>
+          <div className={css.actionGroup}>
+            <Button
+              variant='outline'
+              size='sm'
+              icon={<IconRefreshOutlineRegular size={16} />}
+              disabled={regenerateBlockedReason !== undefined}
+              title={regenerateBlockedReason}
+              onClick={() => { onRegenerate(asset) }}
+            >
+              {t('canvas.actionRegenerate')}
+            </Button>
+            <Button variant='outline' size='sm' icon={<IconSlidersTwoOutlineRegular size={16} />} onClick={props.onReuse}>{props.reuseLabel}</Button>
+            <Button variant='primary' size='sm' icon={<IconEditOutlineRegular size={16} />} onClick={() => { onContinue(asset) }}>
+              {t('canvas.actionContinue')}
+            </Button>
+          </div>
+        </div>
       </div>
     </div>
   )

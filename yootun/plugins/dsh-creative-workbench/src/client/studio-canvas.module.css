@@ -182,62 +182,69 @@
    --------------------------------------------------------------------------- */
 
 .footer {
-  font-size: 13px;
-  line-height: 20px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
   flex: 0 0 auto;
-  padding: 10px 14px 12px;
+  gap: 6px;
+  padding: 12px 16px 14px;
   border-top: 1px solid var(--dsw-alias-border-l2);
+  font-size: 13px;
+  line-height: 20px;
 }
 
 .canvasMeta {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 14px;
-  padding-top: 8px;
-  border-top: 1px solid var(--dsw-alias-border-l2);
+  align-items: baseline;
+  gap: 2px 0;
   margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
 }
 
 .metaItem {
   display: flex;
+  align-items: center;
   min-width: 0;
-  align-items: baseline;
-  gap: 4px;
-  margin: 0;
 }
 
-.metaKey {
-  flex: none;
-  color: var(--dsw-alias-label-secondary);
+.metaItem:not(:last-child)::after {
+  content: '';
+  width: 3px;
+  height: 3px;
+  margin-inline: 9px;
+  border-radius: 50%;
+  background: var(--dsw-alias-label-tertiary);
+}
+
+/* 可见内容自带单位，读屏仍按字段名和值成对朗读。 */
+.metaKey,
+.promptLabel {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  margin: 0;
 }
 
 .metaValue {
   margin: 0;
-  color: var(--dsw-alias-label-primary);
   overflow-wrap: anywhere;
 }
 
 .promptBlock {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.promptHead {
-  display: flex;
-  align-items: center;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
   gap: 8px;
 }
 
-.promptLabel {
-  font-size: inherit;
-  line-height: inherit;
-  margin: 0;
-  color: var(--dsw-alias-label-secondary);
-  font-weight: 500;
+.promptHead {
+  order: 1;
 }
 
 .promptToggle {
@@ -256,6 +263,8 @@
 .promptText {
   margin: 0;
   color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 22px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -274,17 +283,19 @@
 }
 
 .canvasActions,
-.secondaryActions {
+.actionGroup {
   display: flex;
   flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 8px;
 }
 
-.canvasActions { justify-content: flex-end; }
+.canvasActions {
+  margin-top: 6px;
+}
 
-.canvasActions > button,
-.secondaryActions > button {
+.actionGroup > button {
   min-height: 32px;
   height: auto;
   gap: 6px;
@@ -292,9 +303,8 @@
   white-space: nowrap;
 }
 
-.secondaryActions > .dangerAction {
+.actionGroup > .dangerAction {
   color: var(--dsw-alias-state-error-primary);
-  margin-inline-start: auto;
 }
 
 .ghostAction {
@@ -355,8 +365,7 @@
   .toolButton,
   .stageRetry,
   .promptToggle,
-  .canvasActions > button,
-  .secondaryActions > button {
+  .actionGroup > button {
     min-height: 44px;
     min-width: 44px;
   }
@@ -373,21 +382,28 @@
   }
 }
 
-/* 窄画布：收内边距、元数据行距压缩、动作均分铺满（主状态与主动作不消失）。 */
+/* 窄画布：收内边距、元数据行距压缩、操作组靠右换行（主状态与主动作不消失）。 */
 @container (max-width: 560px) {
   .stage {
     padding: 12px;
   }
 
-  .canvasMeta {
-    gap: 2px 12px;
+  .footer { padding: 10px 12px 12px; }
+
+  .actionGroup {
+    gap: 4px;
   }
 
-  .canvasActions > button,
-  .secondaryActions > button {
-    flex: 1 1 auto;
-    justify-content: center;
+  .actionGroup > button {
+    padding-inline: 4px;
+    gap: 4px;
   }
+}
+
+/* 小画布保留删除按钮的可访问名称和完整触控区域。 */
+@container (max-width: 380px) {
+  .deleteLabel { display: none; }
+  .actionGroup > .dangerAction { min-width: 44px; }
 }
 
 /* ≤879 页面单列堆叠：网格行不再互相拉伸，画布面回落到视口相关的有界下限
