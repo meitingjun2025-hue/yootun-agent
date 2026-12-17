@@ -1,6 +1,6 @@
 # 创作台 · 图片生成与本地图库验收单
 
-状态：**W6 创作台页面与本机服务已通过本地验收，可进入 W3 隔离联调与真机验证准备；隔离环境与部署仍需批准；未列出通过证据的用例均待验** ｜ 创建：2026-12-15 ｜ [开发实施单](creative-workbench.md) · [跨仓流程](../../cross-repo-sync.md) · [工作台](assets/creative-workbench/studio.png) · [批量](assets/creative-workbench/batch-dark.png) · [图库](assets/creative-workbench/gallery.png)
+状态：本机真实生成与保存已验证，[真机整改](../../1217/features/creative-workbench-remediation.md)与正式部署待验 ｜ 创建：2026-12-15 ｜ [开发实施单](creative-workbench.md) · [跨仓流程](../../cross-repo-sync.md) · [工作台](assets/creative-workbench/studio.png) · [批量](assets/creative-workbench/batch-dark.png) · [图库](assets/creative-workbench/gallery.png)
 
 ## 1. 验收口径
 
