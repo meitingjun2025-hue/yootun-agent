@@ -123,6 +123,7 @@ export function CreationForm(props: CreationFormProps): ReactNode {
         t={refT}
         items={refs.items}
         maxReferences={bootstrap.limits.maxReferences}
+        onClear={actions.resetReferences}
         result={refs.lastResult}
         blockReason={refs.blockReason}
         onAddFiles={actions.addReferenceFiles}

@@ -12,6 +12,7 @@
  */
 import { useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type ReactNode } from 'react'
 import { referenceRejectionNoticeOf, type ReferenceAddResult, type ReferenceItem } from './references.ts'
+import { IconUploadOutlineRegular, IconCloseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { RefTranslate } from './reference-locales.ts'
 import css from './references.module.css'
 
@@ -22,6 +23,7 @@ export interface ReferenceStripProps {
   items: readonly ReferenceItem[]
   /** 参考上限（bootstrap `limits.maxReferences`，协议固定 5）。 */
   maxReferences: number
+  onClear?(): void
   /** 最近一次批量添加结果；`null` 无播报。 */
   result: ReferenceAddResult | null
   /** 提交阻断原因（表单同步禁用；本组件给可见文字）。 */
@@ -111,6 +113,7 @@ export function ReferenceStrip(props: ReferenceStripProps): ReactNode {
         >
           {t('ref.galleryPick')}
         </button>
+        {items.length > 0 && props.onClear && <button type='button' className={css.galleryPick} onClick={props.onClear}>{t('ref.clear')}</button>}
       </div>
       <div
         data-dropzone
@@ -124,13 +127,11 @@ export function ReferenceStrip(props: ReferenceStripProps): ReactNode {
       >
         {items.length === 0
           ? (
-              <div className={css.empty}>
-                <button type='button' className={css.addBtn} onClick={openFilePicker}>
-                  <span className={css.addIcon} aria-hidden='true'>+</span>
-                  {t('ref.add')}
-                </button>
+              <button type='button' className={css.addBtn} aria-label={t('ref.add')} onClick={openFilePicker}>
+                <IconUploadOutlineRegular size={24} />
+                <strong>{t('ref.upload')}</strong>
                 <span className={css.emptyText}>{t('ref.empty')}</span>
-              </div>
+              </button>
             )
           : (
               <ul className={css.row}>
@@ -145,18 +146,17 @@ export function ReferenceStrip(props: ReferenceStripProps): ReactNode {
                     onMove={props.onMove}
                   />
                 ))}
-                <li className={css.addSlot}>
+                {!full && <li className={css.addSlot}>
                   <button
                     type='button'
                     className={css.addMore}
-                    disabled={full}
                     aria-label={t('ref.addMore')}
-                    title={full ? t('ref.count', { count: items.length, max: maxReferences }) : undefined}
                     onClick={openFilePicker}
                   >
-                    <span className={css.addIcon} aria-hidden='true'>+</span>
+                    <IconUploadOutlineRegular size={18} />
+                    <span>{t('ref.addMore')}</span>
                   </button>
-                </li>
+                </li>}
               </ul>
             )}
       </div>
@@ -242,7 +242,7 @@ function ReferenceChip(props: {
           aria-label={t('ref.removeItem', { index })}
           onClick={() => { props.onRemove(item.key) }}
         >
-          <span aria-hidden='true'>×</span>
+          <IconCloseOutlineRegular size={14} />
         </button>
       </span>
     </li>

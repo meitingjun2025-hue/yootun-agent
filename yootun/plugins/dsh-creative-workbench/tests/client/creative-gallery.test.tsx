@@ -422,7 +422,7 @@ function mountGallery(options: GalleryHarnessOptions): GalleryHarness {
 describe('图库加载与分页', () => {
   it('首次加载发出无筛选、无游标、无 limit 的 gallery 请求并渲染卡片', async () => {
     mountGallery({ items: [itemOf(0), itemOf(1)] })
-    await waitFor(() => expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(2))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /在工作台预览/ })).toHaveLength(2))
     const bodies = galleryBodies()
     expect(bodies).toHaveLength(1)
     expect(Object.keys(bodyAt(bodies, 0)).sort()).toEqual(['action'])
@@ -455,14 +455,14 @@ describe('图库加载与分页', () => {
     await waitFor(() => expect(screen.getByText('本机图库索引异常，需要修复后才能读取')).toBeTruthy())
     failure = 'none'
     fireEvent.click(screen.getByRole('button', { name: '重试' }))
-    await waitFor(() => expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(1))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /在工作台预览/ })).toHaveLength(1))
   })
 
   it('加载更多携带游标追加并保留既有卡；游标耗尽后入口消失', async () => {
     mountGallery({ items: [itemOf(0)], moreItems: [itemOf(1)] })
-    await waitFor(() => expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(1))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /在工作台预览/ })).toHaveLength(1))
     fireEvent.click(screen.getByRole('button', { name: '加载更多' }))
-    await waitFor(() => expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(2))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /在工作台预览/ })).toHaveLength(2))
     const bodies = galleryBodies()
     expect(bodies).toHaveLength(2)
     expect(bodyAt(bodies, 1)['cursor']).toBe('gcursor-page-2')
@@ -482,18 +482,18 @@ describe('图库加载与分页', () => {
       return okEnvelope({ items: [itemOf(1)], nextCursor: null })
     }
     renderGallery(<GalleryPage t={tZh} employee={employeeSeat('employee-a').observable} onOpenDetail={vi.fn()} />)
-    await waitFor(() => expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(1))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /在工作台预览/ })).toHaveLength(1))
     fireEvent.click(screen.getByRole('button', { name: '加载更多' }))
     await waitFor(() => expect(screen.getByText('加载更多失败，请重试')).toBeTruthy())
-    expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: /在工作台预览/ })).toHaveLength(1)
     fireEvent.click(screen.getByRole('button', { name: '加载更多' }))
-    await waitFor(() => expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(2))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /在工作台预览/ })).toHaveLength(2))
     expect(screen.queryByText('加载更多失败，请重试')).toBeNull()
   })
 
   it('翻页后切换筛选重置游标：新请求携带筛选且无 cursor', async () => {
     mountGallery({ items: [itemOf(0)], moreItems: [itemOf(1, { favorite: true })] })
-    await waitFor(() => expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(1))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /在工作台预览/ })).toHaveLength(1))
     fireEvent.click(screen.getByRole('button', { name: '加载更多' }))
     await waitFor(() => expect(galleryBodies()).toHaveLength(2))
     fireEvent.click(screen.getByRole('tab', { name: '已收藏' }))
@@ -502,7 +502,7 @@ describe('图库加载与分页', () => {
     expect(body['favoriteOnly']).toBe(true)
     expect(body['cursor']).toBeUndefined()
     // 已收藏视图只显示收藏项（替身按收藏状态过滤）。
-    await waitFor(() => expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(1))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /在工作台预览/ })).toHaveLength(1))
   })
 
   it('搜索输入防抖合并为一次请求并携带 query；清除立即重查', async () => {
@@ -534,7 +534,7 @@ describe('图库加载与分页', () => {
 describe('收藏操作', () => {
   it('点击收藏发出 setFavorite 目标值并更新按压态', async () => {
     mountGallery({ items: [itemOf(0)] })
-    await waitFor(() => expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(1))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /在工作台预览/ })).toHaveLength(1))
     fireEvent.click(screen.getByRole('button', { name: '收藏' }))
     await waitFor(() => expect(screen.getByRole('button', { name: '取消收藏', pressed: true })).toBeTruthy())
     const bodies = favoriteBodies()
@@ -546,7 +546,7 @@ describe('收藏操作', () => {
 
   it('同项连续设置两次按序发出两个请求，最终为目标值', async () => {
     mountGallery({ items: [itemOf(0)] })
-    await waitFor(() => expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(1))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /在工作台预览/ })).toHaveLength(1))
     fireEvent.click(screen.getByRole('button', { name: '收藏' }))
     await waitFor(() => expect(favoriteBodies()).toHaveLength(1))
     fireEvent.click(screen.getByRole('button', { name: '取消收藏' }))
@@ -565,7 +565,7 @@ describe('收藏操作', () => {
       throw new Error('unexpected action')
     }
     renderGallery(<GalleryPage t={tZh} employee={employeeSeat('employee-a').observable} onOpenDetail={vi.fn()} />)
-    await waitFor(() => expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(1))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /在工作台预览/ })).toHaveLength(1))
     fireEvent.click(screen.getByRole('button', { name: '收藏' }))
     // 等待乐观目标值渲染后，在途重复点击同一目标：不追加请求。
     await waitFor(() => expect(screen.getByRole('button', { name: '取消收藏', pressed: true })).toBeTruthy())
@@ -584,7 +584,7 @@ describe('收藏操作', () => {
       throw new Error('unexpected action')
     }
     renderGallery(<GalleryPage t={tZh} employee={employeeSeat('employee-a').observable} onOpenDetail={vi.fn()} />)
-    await waitFor(() => expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(1))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /在工作台预览/ })).toHaveLength(1))
     fireEvent.click(screen.getByRole('button', { name: '收藏' }))
     await waitFor(() => expect(screen.getByRole('button', { name: '收藏', pressed: false })).toBeTruthy())
     expect(screen.getByText('收藏操作失败，请重试')).toBeTruthy()
@@ -593,29 +593,29 @@ describe('收藏操作', () => {
 
   it('已收藏视图取消收藏成功后卡片移除；全部视图原地更新', async () => {
     mountGallery({ items: [itemOf(0, { favorite: true }), itemOf(1, { favorite: true })] })
-    await waitFor(() => expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(2))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /在工作台预览/ })).toHaveLength(2))
     // 全部视图取消收藏：卡片保留、显示值原地更新为未收藏。
     fireEvent.click(nthElement(screen.getAllByRole('button', { name: '取消收藏' }), 0))
-    await waitFor(() => expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(2))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /在工作台预览/ })).toHaveLength(2))
     expect(screen.getAllByRole('button', { name: '收藏', pressed: false })).toHaveLength(1)
     expect(screen.getAllByRole('button', { name: '取消收藏', pressed: true })).toHaveLength(1)
     // 切已收藏：替身按收藏状态过滤，只剩原第二张。
     fireEvent.click(screen.getByRole('tab', { name: '已收藏' }))
-    await waitFor(() => expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(1))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /在工作台预览/ })).toHaveLength(1))
     fireEvent.click(screen.getByRole('button', { name: '取消收藏' }))
-    await waitFor(() => expect(screen.queryByRole('button', { name: /查看详情/ })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('button', { name: /在工作台预览/ })).toBeNull())
     expect(screen.getByText('还没有收藏的作品')).toBeTruthy()
   })
 
   it('删除失效通知移除对应卡片', async () => {
     const invalidations = invalidationSeat()
     mountGallery({ items: [itemOf(0), itemOf(1)], invalidations })
-    await waitFor(() => expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(2))
-    const firstCard = nthElement(screen.getAllByRole('button', { name: /查看详情/ }), 0).closest('li')
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /在工作台预览/ })).toHaveLength(2))
+    const firstCard = nthElement(screen.getAllByRole('button', { name: /在工作台预览/ }), 0).closest('li')
     const assetId = firstCard?.getAttribute('data-asset-id') ?? ''
     expect(isCreativeAssetId(assetId)).toBe(true)
     invalidations.notifyDeleted(assetId as CreativeAssetId)
-    await waitFor(() => expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(1))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /在工作台预览/ })).toHaveLength(1))
     expect(screen.getByText('已加载 1 张')).toBeTruthy()
   })
 })
@@ -637,10 +637,10 @@ describe('迟到响应与员工代次', () => {
     await waitFor(() => expect(galleryBodies()).toHaveLength(1))
     // 先切筛选（第二页立即返回），再放行迟到的首页响应。
     fireEvent.click(screen.getByRole('tab', { name: '已收藏' }))
-    await waitFor(() => expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(1))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /在工作台预览/ })).toHaveLength(1))
     firstPageGate.resolve(okEnvelope({ items: [itemOf(0), itemOf(2)], nextCursor: null }))
     await waitFor(() => {
-      expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(1)
+      expect(screen.getAllByRole('button', { name: /在工作台预览/ })).toHaveLength(1)
       expect(screen.getByText('已加载 1 张')).toBeTruthy()
     })
   })
@@ -657,10 +657,10 @@ describe('迟到响应与员工代次', () => {
     // 旧员工首页请求已在途（替身已返回屏障 promise）。
     await waitFor(() => expect(galleryBodies()).toHaveLength(1))
     seat.setEmployee('employee-b')
-    await waitFor(() => expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(1))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /在工作台预览/ })).toHaveLength(1))
     oldEmployeeGate.resolve(okEnvelope({ items: [itemOf(0)], nextCursor: null }))
     await waitFor(() => {
-      expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(1)
+      expect(screen.getAllByRole('button', { name: /在工作台预览/ })).toHaveLength(1)
       expect(screen.getByText('已加载 1 张')).toBeTruthy()
     })
   })
@@ -674,7 +674,7 @@ describe('迟到响应与员工代次', () => {
     const { container, unmount } = renderGallery(
       <GalleryPage t={tZh} employee={employeeSeat('employee-a').observable} onOpenDetail={vi.fn()} />,
     )
-    await waitFor(() => expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(2))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /在工作台预览/ })).toHaveLength(2))
     await waitForThumbsObserved(2)
     revealThumbs()
     await waitFor(() => expect(fileRequests).toHaveLength(2))
@@ -699,7 +699,7 @@ describe('缩略图懒加载', () => {
     const { container } = renderGallery(
       <GalleryPage t={tZh} employee={employeeSeat('employee-a').observable} onOpenDetail={vi.fn()} />,
     )
-    await waitFor(() => expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(2))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /在工作台预览/ })).toHaveLength(2))
     await waitForThumbsObserved(2)
     expect(fileRequests).toHaveLength(0)
     expect(container.querySelectorAll('img')).toHaveLength(0)
@@ -721,7 +721,7 @@ describe('缩略图懒加载', () => {
     const { container } = renderGallery(
       <GalleryPage t={tZh} employee={employeeSeat('employee-a').observable} onOpenDetail={vi.fn()} />,
     )
-    await waitFor(() => expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(2))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /在工作台预览/ })).toHaveLength(2))
     await waitForThumbsObserved(2)
     revealThumbs()
     await waitFor(() => expect(screen.getByText('缩略图加载失败')).toBeTruthy())
@@ -737,8 +737,8 @@ describe('选择模式与回调接线', () => {
   it('浏览模式点卡触发详情回调', async () => {
     const onOpenDetail = vi.fn()
     mountGallery({ items: [itemOf(0)], onOpenDetail })
-    await waitFor(() => expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(1))
-    fireEvent.click(screen.getByRole('button', { name: /查看详情/ }))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /在工作台预览/ })).toHaveLength(1))
+    fireEvent.click(screen.getByRole('button', { name: /在工作台预览/ }))
     expect(onOpenDetail).toHaveBeenCalledTimes(1)
     expect(isCreativeAssetId(String(onOpenDetail.mock.calls[0]?.[0]))).toBe(true)
   })

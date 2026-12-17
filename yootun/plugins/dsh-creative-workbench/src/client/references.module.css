@@ -62,218 +62,36 @@
   background: var(--dsw-alias-bg-layer-1);
 }
 
-.empty {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  box-sizing: border-box;
-  min-height: 48px;
-  padding: 8px 10px;
+.addBtn, .addMore {
+  display: flex; align-items: center; justify-content: center; flex-direction: column;
+  gap: 6px; width: 100%; min-height: 110px; cursor: pointer; font: inherit; font-size: 13px;
+  padding: 10px; color: var(--dsw-alias-label-primary); background: transparent; border: 0;
 }
-
-.addBtn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-  padding: 4px;
-  border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: var(--dsw-radius-xs);
-  background: var(--dsw-alias-bg-layer-1);
-  font: inherit;
-  font-size: 13px;
-  color: var(--dsw-alias-label-secondary);
-  cursor: pointer;
+.emptyText { color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.zone:has(.row) { border-color: transparent; }
+.row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+.chip, .addSlot { position: relative; aspect-ratio: 1; min-width: 0; border-radius: var(--dsw-radius-sm); }
+.addMore { min-height: 100%; padding: 2px; border: 1px dashed var(--dsw-alias-border-l2); border-radius: inherit; font-size: 11px; }
+.thumbWrap, .thumb, .placeholder { display: block; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
+.placeholder { display: grid; place-content: center; background: var(--dsw-alias-bg-layer-3); font-size: 11px; }
+.orderBadge, .chipAction, .readingFlag, .failedFlag {
+  position: absolute; display: grid; place-items: center; border: none; color: white; background: rgb(15 19 32 / 76%);
 }
-
-.addIcon {
-  font-size: 14px;
-  line-height: 1;
-  color: var(--dsw-alias-label-tertiary);
+.orderBadge { top: 4px; left: 4px; border-radius: 5px; width: 17px; height: 17px; font-size: 11px; }
+.chipName { inset: 0; position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+.chipActions { position: absolute; inset: 0; display: flex; align-items: end; justify-content: center; gap: 3px; pointer-events: none; }
+.chipAction { position: static; width: 28px; height: 26px; border-radius: 5px; padding: 0; cursor: pointer; font-size: 18px; pointer-events: auto; }
+.remove { position: absolute; right: 2px; top: 2px; border-radius: 50%; width: 23px; height: 23px; }
+.readingFlag, .failedFlag { inset: auto 0 0; font-size: 11px; }
+.chipAction:focus-visible { outline: 2px solid var(--dsw-alias-border-selected); }
+@media (hover: hover) and (pointer: fine) {
+  .chip:not(:hover):not(:focus-within) .chipAction:not(.remove) { opacity: 0; }
 }
+@media (pointer: coarse) {
+  .row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .chipAction { width: 44px; height: 44px; }
 
-.emptyText {
-  font-size: 13px;
-  color: var(--dsw-alias-label-tertiary);
 }
-
-/* 参考行列表：每项一行（缩略图 + 名称状态 + 行内操作）；行式布局让 44×44
-   命中区天然互不重叠（REF-01），并与删除失败行的全宽呈现一致。 */
-.row {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 0;
-  padding: 8px 10px;
-  list-style: none;
-}
-
-.addSlot {
-  display: flex;
-}
-
-.addMore {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  width: 56px;
-  height: 56px;
-  padding: 0;
-  border: 1px dashed var(--dsw-alias-border-l1);
-  border-radius: var(--dsw-radius-sm);
-  background: none;
-  cursor: pointer;
-}
-
-.addMore:disabled {
-  cursor: default;
-  opacity: 0.5;
-}
-
-/* 单个参考行：缩略图（序号徽标叠加左上）+ 名称与状态 + 行内操作按钮
-   （触摸端常显，不依赖悬停）。 */
-.chip {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  box-sizing: border-box;
-  min-width: 0;
-}
-
-.chip[data-failed='true'] {
-  padding-bottom: 6px;
-}
-
-.thumbWrap {
-  position: relative;
-  flex-shrink: 0;
-}
-
-.thumb {
-  box-sizing: border-box;
-  width: 56px;
-  height: 56px;
-  border-radius: var(--dsw-radius-sm);
-  border: 1px solid var(--dsw-alias-border-l1);
-  object-fit: cover;
-}
-
-.placeholder {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  box-sizing: border-box;
-  width: 56px;
-  height: 56px;
-  border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: var(--dsw-radius-sm);
-  background: var(--dsw-alias-bg-layer-1);
-}
-
-.placeholderGlyph {
-  font-size: 14px;
-  line-height: 1;
-  color: var(--dsw-alias-label-tertiary);
-}
-
-.placeholderText {
-  max-width: 52px;
-  overflow: hidden;
-  font-size: 10px;
-  line-height: 1.2;
-  color: var(--dsw-alias-label-tertiary);
-}
-
-.orderBadge {
-  position: absolute;
-  top: -6px;
-  left: -6px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 8px;
-  background: var(--dsw-alias-bg-layer-2);
-  border: 1px solid var(--dsw-alias-border-l1);
-  font-size: 10px;
-  line-height: 1;
-  color: var(--dsw-alias-label-secondary);
-  font-variant-numeric: tabular-nums;
-}
-
-.chipBody {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  flex: 1;
-  min-width: 0;
-}
-
-.chipName {
-  overflow: hidden;
-  font-size: 13px;
-  line-height: 1.4;
-  color: var(--dsw-alias-label-primary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.readingFlag,
-.failedFlag {
-  min-width: 0;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--dsw-alias-label-secondary);
-}
-
-.failedFlag {
-  color: var(--dsw-alias-state-warn-label);
-}
-
-/* 行内操作：本体即 44×44 触达（§1.6 / V03），行内排列后命中区互不重叠
-   （REF-01）；移除为破坏性动作用警示色区分，不只靠颜色（aria-label 具名）。 */
-.chipActions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
-.chipAction {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: var(--dsw-radius-sm);
-  background: var(--dsw-alias-bg-layer-2);
-  font-size: 16px;
-  line-height: 1;
-  color: var(--dsw-alias-label-secondary);
-  cursor: pointer;
-}
-
-.remove {
-  color: var(--dsw-alias-state-warn-label);
-}
-
-.chipAction:focus-visible {
-  outline: 2px solid var(--dsw-alias-border-selected);
-  outline-offset: 1px;
-}
-
-/* 有参考时常驻发送说明（§1.4：发送目的与本机保存范围）。 */
 .sendNotice {
   margin: 0;
   font-size: 12px;
@@ -314,8 +132,7 @@
   }
 
   .chipAction:hover {
-    color: var(--dsw-alias-label-primary);
-    border-color: var(--dsw-alias-border-l2);
+    background: black;
   }
 }
 

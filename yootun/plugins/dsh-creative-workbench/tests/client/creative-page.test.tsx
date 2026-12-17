@@ -23,6 +23,7 @@ import { zh } from '../../src/client/locales.ts'
 import { refZh } from '../../src/client/reference-locales.ts'
 import { resultZh } from '../../src/client/result-locales.ts'
 import { galleryZh } from '../../src/client/gallery-locales.ts'
+import { canvasZh } from '../../src/client/canvas-locales.ts'
 import { detailZh } from '../../src/client/detail-locales.ts'
 import { CreativeWorkbenchStore } from '../../src/client/creative-store.ts'
 import type { AccessEmployee } from '@yootun/dsh-workbench-access/src/types.ts'
@@ -32,7 +33,7 @@ import type { CreativeAssetId } from '../../src/client/schema.ts'
 // 合并词典与渲染座位（与 index.ts 注册词典同构）。
 // ---------------------------------------------------------------------------
 
-const allZh: Record<string, string> = { ...zh, ...refZh, ...resultZh, ...galleryZh, ...detailZh }
+const allZh: Record<string, string> = { ...zh, ...refZh, ...resultZh, ...galleryZh, ...detailZh, ...canvasZh }
 
 const translate: WorkbenchTranslate = (key, values) => {
   const text = allZh[key]
@@ -382,6 +383,7 @@ describe('创作台页面组合行为', () => {
     respond = request => {
       const body = request.body as { action: string; runId?: string }
       switch (body.action) {
+        case 'asset': return okEnvelopeOf({ asset: DETAIL_WIRE })
         case 'bootstrap': return okEnvelopeOf({ ...BOOTSTRAP_WIRE, recent: [{
           runId: RUN_ID,
           createdAt: '2026-12-16T08:32:00Z',
@@ -390,6 +392,7 @@ describe('创作台页面组合行为', () => {
           requestedCount: 1,
           title: '高山湖泊与白帆',
           cover: null,
+          images: [slotWire(1, 'succeeded', 'saved', ASSET_ID)],
         }] })
         case 'create': return okEnvelopeOf({ run: runWireOf('settled', [slotWire(1, 'succeeded', 'saved', ASSET_ID)]), replayed: false })
         case 'run': return okEnvelopeOf({ run: runWireOf('settled', [slotWire(1, 'succeeded', 'saved', ASSET_ID)]) })
@@ -401,6 +404,7 @@ describe('创作台页面组合行为', () => {
           requestedCount: 1,
           title: '高山湖泊与白帆',
           cover: null,
+          images: [slotWire(1, 'succeeded', 'saved', ASSET_ID)],
         }], nextCursor: null })
         default: throw new Error(`unexpected action: ${String(body.action)}`)
       }
@@ -415,13 +419,9 @@ describe('创作台页面组合行为', () => {
       const runCalls = actionCalls('run')
       expect(runCalls.some(call => call['runId'] === RUN_ID)).toBe(true)
     })
-    // 预览呈现该批槽位（ResultGrid），「回到当前批次」入口出现。
-    expect(screen.getByText(translate('result.slotSaved'))).toBeDefined()
-    expect(screen.getByRole('button', { name: zh['action.backToActive'] })).toBeDefined()
-    expect((screen.getByPlaceholderText(zh['form.promptPlaceholder']) as HTMLTextAreaElement).value).toBe('甲的新草稿')
-    // 回到当前批次：预览恢复 F 空态（当前无提交），草稿仍不动。
-    fireEvent.click(screen.getByRole('button', { name: zh['action.backToActive'] }))
-    expect(screen.getByText(zh['preview.emptyTitle'])).toBeDefined()
+    expect(await screen.findByTestId('studio-canvas')).toBeDefined()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('button', { name: zh['action.backToActive'] })).toBeNull()
     expect((screen.getByPlaceholderText(zh['form.promptPlaceholder']) as HTMLTextAreaElement).value).toBe('甲的新草稿')
   })
 
@@ -430,6 +430,7 @@ describe('创作台页面组合行为', () => {
     respond = request => {
       const body = request.body as { action: string; runId?: string }
       switch (body.action) {
+        case 'asset': return okEnvelopeOf({ asset: DETAIL_WIRE })
         case 'bootstrap': return okEnvelopeOf({ ...BOOTSTRAP_WIRE, recent: [{
           runId: RUN_ID,
           createdAt: '2026-12-16T08:32:00Z',
@@ -438,6 +439,7 @@ describe('创作台页面组合行为', () => {
           requestedCount: 1,
           title: '高山湖泊与白帆',
           cover: null,
+          images: [slotWire(1, 'succeeded', 'saved', ASSET_ID)],
         }] })
         case 'run': return okEnvelopeOf({ run: runWireOf('settled', [slotWire(1, 'succeeded', 'saved', ASSET_ID)]) })
         default: throw new Error(`unexpected action: ${String(body.action)}`)
@@ -458,7 +460,7 @@ describe('创作台页面组合行为', () => {
       expect(actionCalls('run').some(call => call['runId'] === RUN_ID)).toBe(true)
     })
     expect(screen.queryByRole('dialog', { name: zh['history.openPanel'] })).toBeNull()
-    expect(screen.getByText(translate('result.slotSaved'))).toBeDefined()
+    expect(await screen.findByTestId('studio-canvas')).toBeDefined()
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     // 再次打开后 Esc 关闭（焦点回触发器语义由层组件 effect 承担）。
     fireEvent.click(toggle)
@@ -477,6 +479,7 @@ describe('创作台页面组合行为', () => {
           run: runWireOf('settled', [slotWire(1, 'succeeded', 'failed', null, 'CREATIVE_SAVE_FAILED')]),
           replayed: false,
         })
+        case 'asset': return okEnvelopeOf({ asset: DETAIL_WIRE })
         case 'retrySave':
           expect(body['index']).toBe(1)
           return okEnvelopeOf({ slot: slotWire(1, 'succeeded', 'saved', ASSET_ID) })
@@ -488,10 +491,10 @@ describe('创作台页面组合行为', () => {
     await screen.findByText(zh['form.prompt'])
     await typePrompt('一句描述')
     fireEvent.click(submitButton())
-    expect(await screen.findByText(translate('result.slotSaveFailed'))).toBeDefined()
+    expect(await within(screen.getByRole('region', { name: zh['preview.title'] })).findByText(translate('result.slotSaveFailed'))).toBeDefined()
     fireEvent.click(screen.getByRole('button', { name: translate('result.actionRetrySave') }))
     // 重试成功：槽位转为已保存，原文案消失。
-    expect(await screen.findByText(translate('result.slotSaved'))).toBeDefined()
+    expect(await screen.findByTestId('studio-canvas')).toBeDefined()
     expect(screen.queryByText(translate('result.slotSaveFailed'))).toBeNull()
     expect(actionCalls('retrySave')).toHaveLength(1)
   })
@@ -517,7 +520,9 @@ describe('创作台页面组合行为', () => {
     await screen.findByText(zh['form.prompt'])
     await typePrompt('高山湖泊与白帆')
     fireEvent.click(submitButton())
-    expect(await screen.findByText(translate('result.slotFailedRejected'))).toBeDefined()
+    const failedImage = await screen.findByRole('button', { name: /第 2 张.*生成请求被拒绝/u })
+    fireEvent.click(failedImage)
+    expect(failedImage.getAttribute('aria-current')).toBe('true')
     expect(createBodies()).toHaveLength(1)
 
     // 打开确认层后取消：零新增请求。
@@ -561,7 +566,7 @@ describe('创作台页面组合行为', () => {
     await screen.findByText(zh['form.prompt'])
     await typePrompt('带参考的一句话')
     fireEvent.click(submitButton())
-    expect(await screen.findByText(translate('result.slotFailedRejected'))).toBeDefined()
+    expect(await within(screen.getByRole('region', { name: zh['preview.title'] })).findByText(translate('result.slotFailedRejected'))).toBeDefined()
     // 提交后清空参考草稿模拟「原始参考已不可用」（面板往返后无草稿参考）。
     store.actions.resetReferences()
     fireEvent.click(screen.getByRole('button', { name: translate('result.actionRegenerate') }))
@@ -591,9 +596,9 @@ describe('创作台页面组合行为', () => {
     await screen.findByText(zh['form.prompt'])
     await typePrompt('一句描述')
     fireEvent.click(submitButton())
-    expect(await screen.findByText(translate('result.slotUnknown'))).toBeDefined()
-    // 槽位卡（li）内没有任何动作按钮：不自动重发、不诱导当作免费重试（U04）。
-    const slotCard = screen.getByText(translate('result.slotUnknown')).closest('li')
+    expect(await within(screen.getByRole('region', { name: zh['preview.title'] })).findByText(translate('result.slotUnknown'))).toBeDefined()
+    // 未确定结果的中央状态区不提供重发动作。
+    const slotCard = within(screen.getByRole('region', { name: zh['preview.title'] })).getByText(translate('result.slotUnknown')).closest('[role=status]')
     expect(slotCard?.querySelectorAll('button') ?? []).toHaveLength(0)
     expect(createBodies()).toHaveLength(1)
   })
@@ -650,20 +655,23 @@ describe('创作台页面组合行为', () => {
 
   it('详情收藏与删除刷新：收藏刷新图库列表；删除后列表移除、近史刷新、草稿引用转失败', async () => {
     const seat = new EmployeeSeat()
-    let galleryCalls = 0
+    let deleted = false
     let recentCalls = 0
     respond = request => {
       const body = request.body as { action: string; favorite?: boolean }
       switch (body.action) {
         case 'bootstrap': return okEnvelopeOf(BOOTSTRAP_WIRE)
         case 'gallery':
-          galleryCalls += 1
+          if (deleted) return okEnvelopeOf({ items: [], nextCursor: null })
           return okEnvelopeOf({ items: [GALLERY_ITEM_WIRE], nextCursor: null })
         case 'asset': return okEnvelopeOf({ asset: DETAIL_WIRE })
         case 'setFavorite':
           expect(body['favorite']).toBe(true)
           return okEnvelopeOf({ assetId: ASSET_ID, favorite: true, revision: 2 })
-        case 'deleteAsset': return okEnvelopeOf({ assetId: ASSET_ID, deleted: true, revision: 3 })
+        case 'run': return okEnvelopeOf({ run: runWireOf('settled', [slotWire(1, 'succeeded', 'saved', ASSET_ID)]) })
+        case 'deleteAsset':
+          deleted = true
+          return okEnvelopeOf({ assetId: ASSET_ID, deleted: true, revision: 3 })
         case 'recent':
           recentCalls += 1
           return okEnvelopeOf({ runs: [], nextCursor: null })
@@ -680,19 +688,18 @@ describe('创作台页面组合行为', () => {
     await waitFor(() => {
       expect(screen.getByAltText(translate('ref.itemGallery', { index: 1 }))).toBeDefined()
     })
-    // 打开详情：收藏（页面级镜像写）成功后图库列表刷新（重拉一次）。
     fireEvent.click(screen.getByRole('tab', { name: zh['tab.gallery'] }))
     fireEvent.click(await screen.findByRole('button', { name: translate('gallery.openDetail', { month: 12, day: 16 }) }))
-    expect(await screen.findByText(translate('detail.dialogLabel'))).toBeDefined()
-    const galleryCallsBeforeFavorite = galleryCalls
-    const detailDialog = screen.getByRole('dialog', { name: translate('detail.dialogLabel') })
-    fireEvent.click(within(detailDialog).getByRole('button', { name: translate('detail.actionFavorite') }))
-    await waitFor(() => { expect(galleryCalls).toBe(galleryCallsBeforeFavorite + 1) })
-    // 删除：确认层 → 确认 → 图库空、近史刷新、详情关闭。
-    fireEvent.click(within(detailDialog).getByRole('button', { name: translate('detail.actionDelete') }))
-    expect(screen.getByText(translate('detail.deleteDialogTitle'))).toBeDefined()
-    fireEvent.click(screen.getByRole('button', { name: translate('detail.deleteConfirm') }))
-    await waitFor(() => { expect(screen.queryByText(translate('detail.dialogLabel'))).toBeNull() })
+    const canvas = within(await screen.findByTestId('studio-canvas'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(canvas.getByRole('button', { name: translate('canvas.actionFavorite') }))
+    await waitFor(() => { expect(actionCalls('setFavorite')).toHaveLength(1) })
+    expect(canvas.getByRole('button', { name: translate('canvas.actionUnfavorite') }).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(canvas.getByRole('button', { name: translate('canvas.actionDelete') }))
+    expect(screen.getByText(zh['confirm.deleteTitle'])).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: zh['confirm.deleteAccept'] }))
+    await waitFor(() => { expect(screen.queryByTestId('studio-canvas')).toBeNull() })
+    fireEvent.click(screen.getByRole('tab', { name: zh['tab.gallery'] }))
     expect(await screen.findByText(translate('gallery.empty'))).toBeDefined()
     expect(recentCalls).toBeGreaterThanOrEqual(1)
     // 切回工作台：被删作品的参考引用转失败并阻止生成（要求重新选择）。
@@ -725,7 +732,7 @@ describe('创作台页面组合行为', () => {
     await screen.findByText(zh['form.prompt'])
     fireEvent.click(screen.getByRole('tab', { name: zh['tab.gallery'] }))
     fireEvent.click(await screen.findByRole('button', { name: translate('gallery.openDetail', { month: 12, day: 16 }) }))
-    expect(await screen.findByText(translate('detail.dialogLabel'))).toBeDefined()
+    expect(await screen.findByTestId('studio-canvas')).toBeDefined()
 
     // 草稿干净：复用参数直接回填（提示词、比例 3:2、档位 1.5K、格式 JPEG、
     // 数量 1），自动切回工作台并关闭详情，不发起创建。
@@ -742,29 +749,25 @@ describe('创作台页面组合行为', () => {
     await waitFor(() => {
       expect(actionCalls('run').some(call => call['runId'] === RUN_ID)).toBe(true)
     })
-    const reuseAnchor = await screen.findByText(translate('result.slotAnchored'))
-    expect(reuseAnchor.closest('li')?.textContent ?? '').toContain(translate('result.slotLabel', { index: 1 }))
+    expect(screen.getByTestId('canvas-meta').textContent).toContain(translate('canvas.slotLabel', { index: 1 }))
     expect(screen.queryByText(zh['preview.emptyTitle'])).toBeNull()
 
     // 继续创作：草稿已回填（dirty）→ 先出覆盖确认；取消则详情保持、原样保留。
     fireEvent.click(screen.getByRole('tab', { name: zh['tab.gallery'] }))
     fireEvent.click(await screen.findByRole('button', { name: translate('gallery.openDetail', { month: 12, day: 16 }) }))
-    await screen.findByText(translate('detail.dialogLabel'))
-    const continueDialog = screen.getByRole('dialog', { name: translate('detail.dialogLabel') })
-    fireEvent.click(within(continueDialog).getByRole('button', { name: translate('detail.actionContinue') }))
+    fireEvent.click(await screen.findByRole('button', { name: translate('canvas.actionContinue') }))
     expect(screen.getByText(zh['confirm.overwriteTitle'])).toBeDefined()
     fireEvent.click(screen.getByRole('button', { name: zh['confirm.cancel'] }))
     expect(screen.queryByText(zh['confirm.overwriteTitle'])).toBeNull()
-    expect(screen.getByText(translate('detail.dialogLabel'))).toBeDefined()
+    expect(screen.getByTestId('studio-canvas')).toBeDefined()
     // 切回工作台核对草稿未被覆盖（预览也未被取消动作切换）。
     fireEvent.click(screen.getByRole('tab', { name: zh['tab.workbench'] }))
     expect((screen.getByPlaceholderText(zh['form.promptPlaceholder']) as HTMLTextAreaElement).value).toBe('高山湖泊与白帆，复古旅行海报')
-    expect(screen.getByText(translate('result.slotAnchored'))).toBeDefined()
+    expect(screen.getByTestId('canvas-meta').textContent).toContain(translate('canvas.slotLabel', { index: 1 }))
     // 再次打开详情继续创作并确认：草稿回填 + 该作品成为唯一参考。
     fireEvent.click(screen.getByRole('tab', { name: zh['tab.gallery'] }))
     fireEvent.click(await screen.findByRole('button', { name: translate('gallery.openDetail', { month: 12, day: 16 }) }))
-    await screen.findByText(translate('detail.dialogLabel'))
-    fireEvent.click(within(screen.getByRole('dialog', { name: translate('detail.dialogLabel') })).getByRole('button', { name: translate('detail.actionContinue') }))
+    fireEvent.click(await screen.findByRole('button', { name: translate('canvas.actionContinue') }))
     fireEvent.click(screen.getByRole('button', { name: zh['confirm.overwriteAccept'] }))
     expect(screen.queryByText(translate('detail.dialogLabel'))).toBeNull()
     expect(screen.getByRole('tab', { name: zh['tab.workbench'] }).getAttribute('aria-selected')).toBe('true')

@@ -483,6 +483,7 @@ test('B2 bootstrap.recent 倒序摘要：标题取首个非空行并安全截断
     // 摘要不携带完整提示词、槽位与摘要。
     assert.equal(recent[0]?.['prompt'], undefined)
     assert.equal(recent[0]?.['slots'], undefined)
+    assert.deepEqual(recent[0]?.['images'], [{ index: 1, remote: 'pending', save: 'none', assetId: null }])
     assert.equal(recent[0]?.['intentDigest'], undefined)
   } finally {
     await rig.dispose()

@@ -30,7 +30,7 @@ export interface GalleryPageProps {
   /** 受控选择面（参考图选择模式）；缺省为浏览模式。 */
   selection?: GalleryGridSelection | undefined
   /** 打开作品详情（浏览模式点卡；详情弹层归接线方）。 */
-  onOpenDetail(assetId: CreativeAssetId): void
+  onOpenDetail(assetId: CreativeAssetId, item: import('./schema.ts').CreativeGalleryItem): void
 }
 
 /** 筛选分段值。 */

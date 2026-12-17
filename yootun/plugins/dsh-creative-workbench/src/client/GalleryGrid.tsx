@@ -19,6 +19,7 @@ import { IconLoadingOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives
 import type { CreativeAssetId, CreativeGalleryItem } from './schema.ts'
 import type { GalleryTranslate } from './gallery-locales.ts'
 import { useCreativeImage } from './use-creative-image.ts'
+import { FavoriteHeart } from './FavoriteHeart.tsx'
 import css from './gallery.module.css'
 
 /** 受控选择面（参考图选择等调用方持有选中集合）。 */
@@ -39,7 +40,7 @@ export interface GalleryGridProps {
   /** 选择模式注入；`null` 为浏览模式（点卡打开详情）。 */
   selection: GalleryGridSelection | null
   /** 打开作品详情（浏览模式点卡；详情弹层归接线方）。 */
-  onOpenDetail(assetId: CreativeAssetId): void
+  onOpenDetail(assetId: CreativeAssetId, item: import('./schema.ts').CreativeGalleryItem): void
   /** 设置收藏目标值（目标值为当前显示值的反值）。 */
   onToggleFavorite(assetId: CreativeAssetId, favorite: boolean): void
 }
@@ -87,7 +88,7 @@ function GalleryCard(props: {
   item: CreativeGalleryItem
   favoritePending: boolean
   selection: GalleryGridSelection | null
-  onOpenDetail(assetId: CreativeAssetId): void
+  onOpenDetail(assetId: CreativeAssetId, item: import('./schema.ts').CreativeGalleryItem): void
   onToggleFavorite(assetId: CreativeAssetId, favorite: boolean): void
 }): ReactNode {
   const { t, item, favoritePending, selection, onOpenDetail, onToggleFavorite } = props
@@ -112,7 +113,7 @@ function GalleryCard(props: {
         aria-label={imageLabel}
         onClick={() => {
           if (selection !== null) selection.onToggle(item.assetId)
-          else onOpenDetail(item.assetId)
+          else onOpenDetail(item.assetId, item)
         }}
       >
         <GalleryThumb t={t} assetId={item.assetId} />
@@ -132,8 +133,7 @@ function GalleryCard(props: {
         >
           {favoritePending
             ? <span className={css.favoriteSpin} aria-hidden='true'><IconLoadingOutlineRegular size={14} /></span>
-            : null}
-          <span>{item.favorite ? t('gallery.unfavorite') : t('gallery.favorite')}</span>
+            : <FavoriteHeart active={item.favorite} />}
         </button>
       </div>
     </li>
@@ -147,7 +147,7 @@ function GalleryCard(props: {
  * @param props.assetId - the asset whose thumb variant to load.
  * @returns the placeholder or loaded thumbnail.
  */
-function GalleryThumb(props: { t: GalleryTranslate; assetId: CreativeAssetId }): ReactNode {
+export function GalleryThumb(props: { t: GalleryTranslate; assetId: CreativeAssetId }): ReactNode {
   const holderRef = useRef<HTMLSpanElement | null>(null)
   const [inView, setInView] = useState(false)
   useEffect(() => {

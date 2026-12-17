@@ -220,7 +220,7 @@ export interface CreativeCover {
   readonly height: number
 }
 
-/** 一条近期批次摘要（一批一行；标题安全截断，完整提示词不进摘要）。 */
+/** 近史按原序号提供每张图的状态，完整提示词仅在选中后读取。 */
 export interface CreativeRunSummary {
   readonly runId: CreativeRunId
   readonly createdAt: string
@@ -228,6 +228,7 @@ export interface CreativeRunSummary {
   readonly phase: RunPhase
   readonly requestedCount: number
   readonly title: string
+  readonly slots?: readonly CreativeRunSlot[]
   readonly cover: CreativeCover | null
 }
 
@@ -614,6 +615,11 @@ function runSummaryOf(value: unknown, what: FieldPath): CreativeRunSummary {
     phase: enumOf<RunPhase>(record['phase'], RUN_PHASES, `${what}.phase`),
     requestedCount: integerOf(record['requestedCount'], `${what}.requestedCount`, 1, 4),
     title: nonEmptyStringOf(record['title'], `${what}.title`),
+    ...(record['images'] === undefined ? {} : {
+      slots: slotsOf(arrayOf(record['images'], `${what}.images`).map(image => ({
+        ...recordOf(image, `${what}.image`), errorCode: null,
+      })), `${what}.images`, integerOf(record['requestedCount'], `${what}.requestedCount`, 1, 4)),
+    }),
     cover: coverOf(record['cover'], `${what}.cover`),
   }
 }

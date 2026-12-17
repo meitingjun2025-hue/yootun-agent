@@ -31,6 +31,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type CSSProperties, type ReactNode } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { IconLoadingOutlineRegular, IconWarningTriangleOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { FavoriteHeart } from './FavoriteHeart.tsx'
 import { fetchCreativeFile, type CreativeFilePayload } from './api.ts'
 import type { CreativeAssetId, CreativeModelOption, CreativeRunId, SaveStatus } from './schema.ts'
 import type { CanvasLocaleKey, CanvasTranslate } from './canvas-locales.ts'
@@ -73,6 +74,8 @@ export interface StudioCanvasAsset {
 }
 
 export interface StudioCanvasProps {
+  onReuse(): void
+  reuseLabel: string
   /** 画布单元 translate。 */
   t: CanvasTranslate
   /** 当前作品（变化由接线方受控驱动；标识变化重置视口与从属状态）。 */
@@ -420,13 +423,15 @@ export function StudioCanvas(props: StudioCanvasProps): ReactNode {
               type='button'
               className={css.ghostAction}
               aria-pressed={asset.favorite}
+              aria-label={asset.favorite ? t('canvas.actionUnfavorite') : t('canvas.actionFavorite')}
+              title={asset.favorite ? t('canvas.actionUnfavorite') : t('canvas.actionFavorite')}
               disabled={favoritePending || !hasAsset}
               onClick={() => { onToggleFavorite(asset, !asset.favorite) }}
             >
               {favoritePending
                 ? <span className={css.favoriteSpin} aria-hidden='true'><IconLoadingOutlineRegular size={14} /></span>
-                : null}
-              <span>{asset.favorite ? t('canvas.actionUnfavorite') : t('canvas.actionFavorite')}</span>
+                : <FavoriteHeart active={asset.favorite} />}
+
             </button>
             <Button
               variant='outline'
@@ -454,6 +459,7 @@ export function StudioCanvas(props: StudioCanvasProps): ReactNode {
             >
               {t('canvas.actionRegenerate')}
             </Button>
+            <Button variant='outline' size='sm' onClick={props.onReuse}>{props.reuseLabel}</Button>
             <Button variant='primary' size='sm' onClick={() => { onContinue(asset) }}>
               {t('canvas.actionContinue')}
             </Button>

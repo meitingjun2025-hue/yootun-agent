@@ -60,179 +60,41 @@
 
 .workbenchGrid {
   display: grid;
-  grid-template-columns: 208px minmax(0, 1fr) 336px;
-  gap: 20px;
-  align-items: start;
+  grid-template-columns: clamp(200px, 17cqi, 280px) minmax(0, 1fr) clamp(336px, 23cqi, 400px);
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1 1 0;
+  min-height: 0;
   min-width: 0;
-  /* 吃满页面内容区（固定高度滚动容器）的剩余高度：单图画布因此有可分配的
-     高度上限；总内容更高时自动最小尺寸阻止压缩，页面照常滚动。 */
-  flex: 1 1 auto;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  overflow: hidden;
 }
-
-.paneTitle {
-  margin: 0 0 12px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--dsw-alias-label-primary);
-}
-
-/* ---------------------------------------------------------------- 近史左栏 */
-
-.historyPane {
-  min-width: 0;
-}
-
-.historyEmpty {
-  margin: 0;
-  font-size: 13px;
-  color: var(--dsw-alias-label-secondary);
-}
-
-.historyList {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
-
-.historyDayLabel {
-  margin: 0 0 6px;
-  font-size: 12px;
-  color: var(--dsw-alias-label-tertiary);
-}
-
-.historyItems {
-  display: flex;
-  flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-/* 行分隔线（UX-04）：同日组内相邻行之间；日组之间由组标签与列表间距分隔。 */
-.historyDayItem + .historyDayItem {
-  border-top: 1px solid var(--dsw-alias-border-l1);
-}
-
-.historyItem {
+.paneTitle { margin: 0; font-size: 14px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.historyPane { min-width: 0; overflow: auto; border-inline-end: 1px solid var(--dsw-alias-border-l2); }
+.historyPane .paneTitle, .previewHead {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-width: 0;
-  width: 100%;
-  padding: 6px;
-  border: none;
-  border-radius: var(--dsw-radius-md);
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
+  min-height: 48px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
 }
-
-.historyItem:focus-visible {
-  outline: 2px solid var(--dsw-alias-border-selected);
-  outline-offset: 1px;
+.historyPane .paneTitle span { color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 400; }
+.historyEmpty { margin: 12px; font-size: 13px; color: var(--dsw-alias-label-secondary); }
+.historyItems { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 10px; margin: 0; list-style: none; }
+.historyItem {
+  width: 100%; aspect-ratio: 1; display: grid; place-items: center; padding: 0; border: none;
+  background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-secondary);
+  border-radius: var(--dsw-radius-sm); overflow: hidden; cursor: pointer; font-size: 12px;
+  grid-template-rows: minmax(0, 1fr); grid-template-columns: minmax(0, 1fr);
 }
-
-/* 选中行（UX-04）：可感知底色 + 标题高亮，不只靠底色区分；中央预览切换时
-   由页面同一映射驱动（recentActiveRunId）。 */
-.historyItem[data-active] {
-  background: var(--dsw-alias-interactive-bg-active);
-}
-
-.historyItem[data-active] .historyTitle {
-  color: var(--dsw-alias-label-primary-bluish);
-}
-
-/* 封面槽：缩略图经受控二进制读取（thumb 变体）；失败行以标题提示，进行态
-   行不渲染图槽。 */
-.historyCover {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  box-sizing: border-box;
-  width: 40px;
-  height: 40px;
-  border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: var(--dsw-radius-sm);
-  background: var(--dsw-alias-bg-layer-2);
-  object-fit: cover;
-}
-
-.historyCover[data-failed='true'] {
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 10px;
-}
-
-.historyCoverSpin {
-  display: inline-flex;
-  color: var(--dsw-alias-label-secondary);
-}
-
-.historyDayItem {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.historyVisuallyHidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-}
-
-.historyNoCover {
-  display: none;
-}
-
-.historyBody {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.historyTitle {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13px;
-  color: var(--dsw-alias-label-primary);
-}
-
-.historyMeta {
-  font-size: 12px;
-  color: var(--dsw-alias-label-secondary);
-  font-variant-numeric: tabular-nums;
-}
-
-/* ---------------------------------------------------------------- 预览中栏 */
-
-.previewPane {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  /* 中栏跟随网格行高（行高已被网格撑到页面可用高度）：单图画布占满中栏，
-     与右栏表单底边对齐；左右两栏保持 start 不受影响。 */
-  align-self: stretch;
-}
-
-.previewCard {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  min-height: 360px;
-  padding: 16px;
-  border-radius: var(--dsw-radius-xl);
-  background: var(--dsw-alias-bg-layer-2);
-  flex: 1 1 auto;
-}
+.historyItem img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+.historyItem span { min-height: 0; overflow-wrap: anywhere; }
+.historyItem[data-active], .historyItem:focus-visible { outline: 2px solid var(--dsw-alias-label-primary-bluish); outline-offset: 1px; }
+.historyVisuallyHidden { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+.previewPane { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: auto; }
+.previewCard { display: flex; align-items: center; justify-content: center; min-height: 0; flex: 1 1 auto; }
+.activeRun > .previewEmpty { margin: auto; }
 
 .previewEmpty {
   display: flex;
@@ -291,8 +153,8 @@
   box-sizing: border-box;
   min-width: 0;
   padding: 16px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: var(--dsw-radius-xl);
+  overflow: auto;
+  border-inline-start: 1px solid var(--dsw-alias-border-l2);
   background: var(--dsw-alias-bg-layer-2);
 }
 
@@ -740,7 +602,7 @@
     grid-template-columns: minmax(0, 1fr) 336px;
   }
 
-  .historyPane {
+  .workbenchGrid > .historyPane {
     display: none;
   }
 
@@ -753,8 +615,10 @@
 @container yootun-kit-page (max-width: 879px) {
   .workbenchGrid {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    flex: 0 0 auto;
   }
-
+  .formCard { border-inline-start: none; border-top: 1px solid var(--dsw-alias-border-l2); }
   .previewCard {
     min-height: 280px;
   }
@@ -794,7 +658,7 @@
     min-width: 44px;
   }
 
-  .formCard button {
+  .formCard button:not([data-reference-control]) {
     /* 参考条场景件按钮（添加、移动、移除、图库选择）在窄面板的触达兜底：
        视觉尺寸归场景件，触达基线由页面容器断点保证。 */
     min-height: 44px;
@@ -811,33 +675,11 @@
   min-width: 0;
 }
 
-.backToActive,
-.backToOverview {
-  flex-shrink: 0;
-  min-height: 32px;
-  padding: 4px 10px;
-  border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: var(--dsw-radius-md);
-  background: none;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.backToActive:focus-visible,
-.backToOverview:focus-visible {
-  outline: 2px solid var(--dsw-alias-border-selected);
-  outline-offset: 1px;
-}
-
 .activeRun {
   display: flex;
   flex-direction: column;
-  gap: 12px;
   width: 100%;
   min-width: 0;
-  /* 撑满预览卡高度（覆盖卡片的垂直居中）：单图画布由此获得确定性高度，
-     内部画布面 flex 占满；总览网格内容照常顶部排列。 */
   align-self: stretch;
 }
 
@@ -1103,3 +945,12 @@
     color: var(--dsw-alias-label-primary);
   }
 }
+
+@container yootun-kit-page (min-width: 880px) {
+  .formCard > * { flex-shrink: 0; }
+  .costNotice { margin-top: auto; }
+  .activeRun { min-height: min-content; }
+}
+.historyCardBody .historyPane { border: none; }
+.historyCardBody .paneTitle { display: none; }
+.runState, .runNotice { padding: 8px 14px; }

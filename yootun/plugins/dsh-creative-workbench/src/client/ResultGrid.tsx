@@ -100,7 +100,7 @@ function slotRefOf(run: CreativeRun, slot: CreativeRunSlot): ResultSlotRef {
 }
 
 /** 状态行的词典键（failed 按取消/过期与稳定错误码细分，未知码落通用文案）。 */
-function statusKeyOf(display: SlotDisplay): ResultLocaleKey {
+export function statusKeyOf(display: SlotDisplay): ResultLocaleKey {
   switch (display.kind) {
     case 'generating': return 'result.slotGenerating'
     case 'saving': return 'result.slotSaving'

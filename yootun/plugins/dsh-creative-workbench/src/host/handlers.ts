@@ -140,6 +140,7 @@ export interface CreativeRunSummaryView {
   readonly phase: RunPhase
   readonly requestedCount: number
   readonly title: string
+  readonly images: readonly Omit<CreativeRunSlotView, 'errorCode'>[]
   readonly cover: CreativeCoverView | null
 }
 
@@ -267,6 +268,7 @@ function projectRunSummary(index: GalleryIndex, run: GalleryRun): CreativeRunSum
     phase: run.phase,
     requestedCount: run.requestedCount,
     title: titleFromPrompt(run.prompt),
+    images: run.slots.map(({ index, remote, save, assetId }) => ({ index, remote, save, assetId })),
     cover: coverOf(index, run),
   }
 }

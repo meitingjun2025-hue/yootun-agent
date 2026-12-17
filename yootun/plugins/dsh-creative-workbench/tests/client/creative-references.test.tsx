@@ -701,7 +701,7 @@ describe('参考条组件（ReferenceStrip）', () => {
       errorCode: null,
     }))
     StripHarness({ items, blockReason: 'reading' })
-    expect((screen.getByRole('button', { name: refZh['ref.addMore'] }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: refZh['ref.addMore'] })).toBeNull()
     expect((screen.getByRole('button', { name: refZh['ref.galleryPick'] }) as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByText(refZh['ref.blockReading'])).toBeDefined()
     cleanup()

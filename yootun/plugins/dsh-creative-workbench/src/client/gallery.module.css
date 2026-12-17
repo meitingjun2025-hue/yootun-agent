@@ -98,7 +98,7 @@
 /* 作品网格：自适应列数（≥280px 一列起步，宽容器自然多列），不横向溢出。 */
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 212px), 1fr));
   gap: 14px;
   margin: 0;
   padding: 0;
@@ -111,7 +111,7 @@
   display: flex;
   flex-direction: column;
   border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: var(--dsw-radius-xl, 20px);
+  border-radius: var(--dsw-radius-sm, 8px);
   background: var(--dsw-alias-bg-layer-2);
   overflow: hidden;
   min-width: 0;
@@ -135,24 +135,14 @@
   line-height: 1.4;
 }
 
-/* 图按钮：作品完整显示不裁切（§1.6 背景低对比、只有缩略图可裁切——本卡片
-   使用 contain 保持完整构图）。 */
 .cardImage {
-  display: block;
-  width: 100%;
-  padding: 0;
-  border: 0;
-  background: var(--dsw-alias-bg-layer-3);
-  cursor: pointer;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  aspect-ratio: 1;
+  width: 100%; padding: 0; border: 0; overflow: hidden;
+  background: var(--dsw-alias-bg-layer-3); cursor: pointer;
 }
-
-.thumb {
-  display: block;
-  width: 100%;
-  height: auto;
-  border-radius: var(--dsw-radius-xl, 20px) var(--dsw-radius-xl, 20px) 0 0;
-  object-fit: contain;
-}
+.thumb { display: block; width: 100%; height: 100%; object-fit: cover; }
 
 .thumbPending,
 .thumbSpin {
@@ -181,7 +171,9 @@
   align-items: baseline;
   gap: 8px;
   margin: 0;
-  padding: 10px 14px 0;
+  padding: 0 46px 0 12px;
+  min-height: 44px;
+  align-items: center;
   font-size: 12px;
   line-height: 1.5;
   min-width: 0;
@@ -200,34 +192,13 @@
   white-space: nowrap;
 }
 
-.cardActions {
-  display: flex;
-  justify-content: flex-end;
-  padding: 6px 10px 10px;
-}
-
-/* 收藏按钮：文字 + 按压语义（官方图标体系暂无收藏图形，不引入未获准
-   glyph）；在途禁用并带旋转指示。 */
+.cardActions { position: absolute; bottom: 0; right: 2px; }
 .favoriteButton {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 30px;
-  padding: 4px 12px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: var(--dsw-radius-sm, 8px);
-  background: var(--dsw-alias-bg-layer-1);
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-  line-height: 1.4;
-  cursor: pointer;
+  display: inline-grid; place-items: center; width: 44px; height: 44px;
+  border: 0; padding: 0; border-radius: var(--dsw-radius-sm);
+  background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer;
 }
-
-.favoriteButton[aria-pressed='true'] {
-  border-color: var(--dsw-alias-border-selected);
-  color: var(--dsw-alias-label-primary);
-  background: var(--dsw-alias-bg-layer-2);
-}
+.favoriteButton[aria-pressed='true'] { color: var(--dsw-alias-state-warn-label); }
 
 .favoriteButton:disabled {
   cursor: default;
