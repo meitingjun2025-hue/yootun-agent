@@ -345,8 +345,8 @@ Tools 检查的通道 JSON 目前配置为 `25165824` 字节；不代表 Host、
 
 #### 3.3.1 数据库与旧记录
 
-- 本机已有 `alembic/versions/20261214_0103_douyin_account_members.py`，开发当日以 `uv run alembic heads` 为准，新建后继迁移，不改历史迁移。使用 `src/tools_dofe/models/entities.py` 中 `MediaGenerationTaskRecord` 的类型与约束风格。首版基线为**独立批次元数据 + N 行原执行任务**，父批次不占任务行、不进 worker、不额外计费。
-- 0104 新增 `media_generation_image_batches`：`batch_id` 主键（64 字符内）、`face,channel,model,created_by,creator_verified,requested_count,created_at` 和可清空 `channel_request_json`。`requested_count` 检查 2–4，`creator_verified` 固定为 `true`；`created_by` 复用员工账号，不存模型密钥或其哈希。批次只存一份可执行请求，脱敏查询字段取同一批的首条执行记录，状态与计数按需聚合，避免双写计数。
+- 正式迁移顺序为 `20261214_0103` → `20261215_0104`（三平台报表）→ `20261217_0105`（图片批次）。旧图片版 0104 开发库必须按实际结构辨识，不能直接重跑批次建表。使用 `src/tools_dofe/models/entities.py` 中 `MediaGenerationTaskRecord` 的类型与约束风格。首版基线为**独立批次元数据 + N 行原执行任务**，父批次不占任务行、不进 worker、不额外计费。
+- 0105 新增 `media_generation_image_batches`：`batch_id` 主键（64 字符内）、`face,channel,model,created_by,creator_verified,requested_count,created_at` 和可清空 `channel_request_json`。`requested_count` 检查 2–4，`creator_verified` 固定为 `true`；`created_by` 复用员工账号，不存模型密钥或其哈希。批次只存一份可执行请求，脱敏查询字段取同一批的首条执行记录，状态与计数按需聚合，避免双写计数。
 - `media_generation_tasks` 新增可空 `batch_id` 外键、`batch_index` 以及非空布尔标记 `creator_verified`（默认 `false`）；两批次字段必须同空或同非空且仅适用于图片，非空 `batch_index` 限 1–4，`UNIQUE(batch_id,batch_index)`，索引覆盖批内查询及并发扫描。旧行两列均空，不回填身份。已验证员工的新单图和批次子项标记为 `true`，数据库约束要求批次子项必须已验证且 `channel_request_json IS NULL`（不是 JSON `null`）。历史行、视频和未匹配员工的兼容单图保持 `false`，不根据时间或账号格式推断。子行有独立 `task_id`、七态、`request_sent`、租约、通道请求 ID、用量、产物与错误；`request_json` 留脱敏视图，`channel_request_json` 为空，运行时经父键取一次载荷。在 `runtime.py` 同时改 `run_media_generation_step` 的缺载荷判定与 `_build_task_view` 的赋值来源：显式传入已解析载荷，不把共享原文临时赋回 ORM 子行，以免 flush 时写出 N 份。禁止级联删除任务台账。
 - 父子同事务插入且序号严格覆盖 `1..N`；事务内检查同一 `created_by`、face、model、channel、请求摘要与数量。读到不一致报告内部故障，不猜测补行。新增字段先可空再加约束，测试旧单图、视频、管理查询及已有收据在迁移前后不变。存在批次或已验证员工单图时拒绝降级，以免丢失待执行请求或把本人任务退回历史查询路径。
 
@@ -505,7 +505,7 @@ Tools 检查的通道 JSON 目前配置为 `25165824` 字节；不代表 Host、
 |---|---|---|---|
 | 文档（本文） | 2026-12-15 | `feat/creative-workbench` | 基于 `main` 的文档、独立验收单与 UI Demo 基线 |
 | W0 · Tools 契约冻结 | 2026-12-15 | `feat/creative-workbench` | 正式契约 §4.8.1、§4.10.1；员工账号与来源校验、历史查询和管理列表兼容、账号并发默认 2。见[开发前基线](creative-workbench-acceptance.md#81-开发前基线2026-12-15)，尚未上线 |
-| W1 · Tools 数据层 | 2026-12-15 | `feat/creative-workbench` | 0104 已应用，原任务和收据摘要一致。T01–T05、P02/P03 的数据与编排部分已通过；[迁移、受理及查询复验](creative-workbench-acceptance.md#82-数据层复验2026-12-15) |
+| W1 · Tools 数据层 | 2026-12-15 | `feat/creative-workbench` | 原图片版 0104 已应用，原任务和收据摘要一致。2026-12-17 本机已补齐报表列并升级至 0105。T01–T05、P02/P03 的数据与编排部分已通过；[迁移、受理及查询复验](creative-workbench-acceptance.md#82-数据层复验2026-12-15) |
 | W2 · Tools 执行层 | 2026-12-16 | `feat/creative-workbench` | 两面图片入口、员工权限、按账号调度、结算与对账已验收。见[角色与迁移链](creative-workbench-acceptance.md#83-角色与迁移链复验2026-12-16)及[执行层证据](creative-workbench-acceptance.md#84-双面入口与执行层复验2026-12-16)。批量默认关闭，尚未部署 |
 | tools 合入 `yootun` | 待办 | `feat/creative-workbench` | 受理、调度、权限、测试；合入不代表上线 |
 | docker-helm 部署测试环境 | 待办 | 待核对 | 记录版本、日期、路由与 worker 验证，默认无部署仓改动 |
