@@ -235,12 +235,24 @@ export function videoReceiptText(elapsedMinutes: number | undefined): string {
 
 /**
  * 文件未直接发送时按中文原因给出带链接的兜底句。
- * @param cause - 四类原因之一。
+ * @param cause - 五类原因之一；结果不明时不断言失败，用「未能确认文件是否送达」。
  * @param url - 原视频公网链接。
  * @returns 中文整句。
  */
-export function videoLinkFallbackText(cause: '视频文件太大，无法直接发送' | '视频下载未成功' | '文件上传未成功' | '文件发送未成功', url: string): string {
+export function videoLinkFallbackText(
+  cause: '视频文件太大，无法直接发送' | '视频下载未成功' | '文件上传未成功' | '文件发送未成功' | '未能确认文件是否送达',
+  url: string,
+): string {
   return `视频已生成，${cause}；请点击链接查看（以生成方页面的有效期为准）：${url}`
+}
+
+/**
+ * 主动提供原视频链接的整句；不带失败原因，只按用户要求给出链接。
+ * @param url - 原视频公网链接。
+ * @returns 中文整句。
+ */
+export function originalVideoLinkText(url: string): string {
+  return `这是您视频的查看链接（以生成方页面的有效期为准）：${url}`
 }
 
 /** 产物不可用时说明已生成但暂时无法取回的整句。 */

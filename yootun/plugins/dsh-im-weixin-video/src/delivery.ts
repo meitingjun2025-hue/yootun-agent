@@ -714,6 +714,15 @@ function outcomeOfPart(part: DeliveryPart): PartOutcome {
   return { status: 'confirmed' }
 }
 
+/**
+ * 判定一次分件结算是否构成已确认交付；去重命中的原回执同样是已有确证。
+ * @param outcome - 分件结算。
+ * @returns 已确认送达或已有确证时为 true。
+ */
+export function deliveredOf(outcome: PartOutcome): boolean {
+  return outcome.status === 'confirmed' || outcome.status === 'already_sent'
+}
+
 /** 回执错误文本的稳定类别；类别串与链接兜底文案的原因映射词表、核心拒绝前缀对齐。 */
 const RECEIPT_REASON_CLASSES: readonly (readonly [RegExp, string])[] = Object.freeze([
   [/upload cap|upload failed|media upload/iu, 'upload failed'],

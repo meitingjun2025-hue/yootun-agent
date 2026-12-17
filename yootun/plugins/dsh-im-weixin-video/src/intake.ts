@@ -6,7 +6,9 @@
  * 时的草稿身份、托管会话代次与收图状态：真实私聊键按键内原用户核对发送者，
  * 收图未静时到达版本不可凭信。展示完成把当次身份锁定为展示授权
  * （`markDisplayed`），登记与消费都按同一派生核对：展示后登记前漂移、登记
- * 期间双主、借父或无精确记录的到达不携带授权。图片登记的收集终局由收图流程
+ * 期间双主、借父或无精确记录的到达不携带授权。不依赖展示锁的动作（补发、取
+ * 链接）改按会话身份门消费：到达身份四项成分齐全时固化进登记，消费时与当前
+ * 身份全项比较。图片登记的收集终局由收图流程
  * 经 `markCollected` 标记，`uncollectedIdsOf` 供确认侧同步读取在途图片。
  * 本模块只保存确认资格所需的最小字段，不保存对话正文，不判断话意；展示授权
  * 只存进程内，不落持久化。
@@ -47,6 +49,8 @@ export interface ArrivalRecord {
   readonly mediaIds: readonly string[]
   /** 登记时与展示锁定核对相符的展示授权；展示前登记、身份漂移期间登记或无精确记录时为 undefined，不可凭信。 */
   readonly authority: DisplayAuthority | undefined
+  /** 到达时固化的完整会话身份；登记上下文任一成分缺席（借父、双主、归属不全）时为 undefined，不可凭信。 */
+  readonly identity: ArrivalIdentity | undefined
   /** 投递已成功；补全之前登记不可消费。 */
   admitted: boolean
   /** 图片收集已终局：进入收图账本或登记失败撤销；图片在途期间为 false。 */
@@ -71,6 +75,22 @@ export interface DisplayAuthority {
   /** 展示时的微信机器人 id。 */
   readonly botId: string
   /** 展示时固化的归属材料（所有者、工作区与稳定键摘要及预设）。 */
+  readonly ownership: OperationOwnership
+}
+
+/**
+ * 到达时固化的会话身份：登记上下文四项成分齐全时按当次精确记录固化，与展示
+ * 授权无关。任一成分缺席（借父、双主、归属不全）都不固化——身份不可考的到达
+ * 不得在身份恢复后冒充有效登记。
+ */
+export interface ArrivalIdentity {
+  /** 到达时的托管会话代次。 */
+  readonly generation: number
+  /** 到达时的唯一可写主聊天键。 */
+  readonly chat: string
+  /** 到达时的微信机器人 id。 */
+  readonly botId: string
+  /** 到达时固化的归属材料。 */
   readonly ownership: OperationOwnership
 }
 
@@ -136,6 +156,13 @@ export interface RelayClaimInput {
    * 授权或身份已漂移都拒绝。缺省与旧调用方兼容，不做展示授权核对。
    */
   readonly authority?: SessionIdentity | undefined
+  /**
+   * 与展示授权无关的会话身份门；提供时认领要求登记携带到达时固化的完整身份，
+   * 且与它全项一致（代次、唯一主聊天、机器人、归属材料）。供不依赖草稿展示锁
+   * 的动作（补发、取链接）消费：双主、借父或归属不全期间到达的登记没有固化
+   * 身份，身份恢复后也不放行。
+   */
+  readonly sessionGate?: ArrivalIdentity | undefined
 }
 
 /** 认领被拒绝的稳定原因；文案与处置由上层映射。 */
@@ -164,6 +191,10 @@ export type RelayClaimRejection =
   | 'authority_missing'
   /** 登记曾携带展示授权，但当前会话身份与锁定不符：登记之后归属或绑定漂移。 */
   | 'authority_drifted'
+  /** 登记未携带到达代次：登记方不是精确托管会话记录，到达身份不可考。 */
+  | 'arrival_identity_missing'
+  /** 登记的到达代次与当前代次不一致：登记之后托管会话已换代。 */
+  | 'arrival_identity_drifted'
 
 /** 认领结果：唯一有效登记，或带稳定原因的拒绝。 */
 export type RelayClaim =
@@ -418,6 +449,12 @@ export class ArrivalLedger {
       && context.ownership !== undefined && sameOwnershipOf(context.ownership, lock.ownership)
       ? lock
       : undefined
+    // 到达身份在四项成分齐全时固化，与展示授权无关：借父、双主或归属不全期间
+    // 的到达不固化，身份恢复后也不得借这些登记放行。
+    const identity: ArrivalIdentity | undefined = context.generation !== undefined
+      && context.homeChat !== undefined && context.botId !== undefined && context.ownership !== undefined
+      ? { generation: context.generation, chat: context.homeChat, botId: context.botId, ownership: context.ownership }
+      : undefined
     const record: ArrivalRecord = {
       messageKey: message.key,
       deliveryMessageId: relayUserMessageIdOf(sessionId, message.key),
@@ -431,6 +468,7 @@ export class ArrivalLedger {
       draftId: context.draftId,
       generation: context.generation,
       authority,
+      identity,
       mediaIds: imageIdsOf(message),
       collected: false,
       admitted: false,
@@ -542,7 +580,10 @@ export class ArrivalLedger {
    * 键内原用户一致。提供当前会话身份事实（`input.authority`）时还核对登记携带
    * 的展示授权：登记无授权（展示前、漂移期间、双主或借父登记）拒绝
    * `authority_missing`，登记后身份漂移拒绝 `authority_drifted`；缺省不核对。
-   * 本方法不读消息正文，不判断话意。
+   * 提供会话身份门（`input.sessionGate`）时核对登记固化的到达身份：登记未固化
+   * 身份（借父、双主或归属不全期间到达）拒绝 `arrival_identity_missing`，固化
+   * 身份与门任一成分不符拒绝 `arrival_identity_drifted`；它与展示授权无关，
+   * 缺省不核对。本方法不读消息正文，不判断话意。
    * @param sessionId - 托管会话 id。
    * @param input - 本轮已消费的 relay 用户消息事件与原主聊天、原用户发送者。
    * @returns 认领的唯一登记，或带稳定原因的拒绝。
@@ -590,6 +631,21 @@ export class ArrivalLedger {
     }
     if (record.chatKey !== input.homeChat) return { outcome: 'rejected', reason: 'chat_mismatch' }
     if (record.consumed) return { outcome: 'rejected', reason: 'already_consumed' }
+    // 会话身份门（与展示授权无关）：登记须携带到达时固化的完整身份，且与当前
+    // 身份全项一致——代次、唯一主聊天、机器人与归属材料任一变化都拒绝。到达
+    // 聊天与发送者已在上面按所有权记录与键内原用户核对；补发、取链接这类不依
+    // 赖草稿展示锁的动作按此门消费，双主或归属不全期间到达的登记身份恢复后也
+    // 不放行。
+    if (input.sessionGate !== undefined) {
+      const arrival = record.identity
+      if (arrival === undefined) return { outcome: 'rejected', reason: 'arrival_identity_missing' }
+      if (arrival.generation !== input.sessionGate.generation
+        || arrival.chat !== input.sessionGate.chat
+        || arrival.botId !== input.sessionGate.botId
+        || sameOwnershipOf(arrival.ownership, input.sessionGate.ownership) !== true) {
+        return { outcome: 'rejected', reason: 'arrival_identity_drifted' }
+      }
+    }
     // 消费再核对展示授权：登记必须携带与展示锁定相符的授权，且当前会话身份仍
     // 与锁定一致。登记时缺失或漂移的归属不得在消费时冒用；缺省输入不核对。
     if (input.authority !== undefined) {

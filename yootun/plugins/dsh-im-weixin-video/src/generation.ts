@@ -21,12 +21,14 @@ import {
 } from './failure-reasons.ts'
 import {
   DeliveryLedger,
+  deliveredOf,
   type DeliveryHost,
   type DeliveryIdentity,
   type DeliveryPartSink,
   type PartOutcome,
 } from './delivery.ts'
 export type { DeliveryHost }
+export { deliveredOf }
 import {
   ArrivalLedger,
   type ArrivalRecord,
@@ -38,6 +40,7 @@ import {
   sendOperationIdOf,
   sessionOwnershipOf,
   type BeginOperationInput,
+  type DeliveryPartKind,
   type FrozenRequest,
   type FrozenSpec,
   type OperationPersister,
@@ -56,6 +59,7 @@ import {
   generatingNoticeText,
   MEDIA_RESEND_REQUIRED_TEXT,
   NOTICE_UNDELIVERED_TEXT,
+  originalVideoLinkText,
   POLL_LIMIT_TEXT,
   progressText,
   STILL_RUNNING_TEXT,
@@ -547,15 +551,21 @@ export class WeixinVideoOps {
     if (this.#identityVerdictOf(chosen) !== 'resumable') {
       return { queried: false, record: undefined, identityChanged: true }
     }
+    // 已终态的意图没有查询资格：按当前快照回答。
+    if (chosen.wait.terminal !== undefined) return { queried: false, record: chosen }
     const queried = this.#poller.pollOnce(chosen.operationId)
     return { queried, record: this.store.of(chosen.operationId) }
   }
 
-  /** 解析一次进度目标：已受理且未终态的意图；多个进行中任务且未指明时不猜。 */
+  /**
+   * 解析一次进度目标：进行中意图用于未指明时的唯一选择；目标明确时已终态的意
+   * 图同样可查（按当前快照回答），否则「请说明哪一条」与只列进行中的死循环。
+   */
   #openChoiceOf(sessionId: string, target?: string): { open: OperationRecord[]; chosen: OperationRecord | undefined } {
     const open = this.store.ofSession(sessionId).filter(record => record.taskId !== undefined && record.wait.terminal === undefined)
+    const targetable = this.store.ofSession(sessionId).filter(record => record.taskId !== undefined && record.archivedAt === undefined)
     const chosen = target !== undefined
-      ? open.find(record => record.operationId === target)
+      ? targetable.find(record => record.operationId === target)
       : open.length === 1 ? open[0] : undefined
     return { open, chosen }
   }
@@ -762,48 +772,103 @@ export class WeixinVideoOps {
 
   /**
    * 明确要求补发原视频：对同一原任务核对产物与身份后新建一次补发分件；补发
-   * 增量不产生上传、创建或扣次。已生成任务不唯一且未指明目标时不猜对象。
-   * 全程登记为在途工作：卸载排空等待它收场，期间不接受新的补发。
+   * 增量不产生上传、创建或扣次。补发失败与结果不明时复核归属与有效期后直接
+   * 重发最新有效链接（`linkSent`），不让用户反复要求补发。已生成任务不唯一且
+   * 未指明目标时不猜对象。全程登记为在途工作：卸载排空等待它收场。
    * @param sessionId - 托管会话 id。
    * @param target - 可选的目标意图 id；缺席时要求唯一。
-   * @returns 补发结算。
+   * @returns 补发结算；`linkSent` 为链接兜底已确认送达。
    */
-  resendOriginal(sessionId: string, target?: string): Promise<{ sent: boolean; reply: string }> {
+  resendOriginal(sessionId: string, target?: string): Promise<{ sent: boolean; reply: string; linkSent?: boolean }> {
     return this.#track(() => this.#resendOriginal(sessionId, target))
   }
 
   /** 补发的主体：目标核对、原任务查询与文件分件发送。 */
-  async #resendOriginal(sessionId: string, target?: string): Promise<{ sent: boolean; reply: string }> {
+  async #resendOriginal(sessionId: string, target?: string): Promise<{ sent: boolean; reply: string; linkSent?: boolean }> {
     if (!this.#ready) return { sent: false, reply: STORAGE_UNAVAILABLE_TEXT }
+    const wording = {
+      foreign: '这条任务不属于本会话或没有可补发的原视频，请先核对。',
+      ambiguous: '有多个已生成的视频，请先说明要补发哪一条。',
+      missing: '没有可补发的已生成视频；请先确认任务已完成。',
+      identity: '会话身份已变化，无法补发原视频；请人工核对后再试。',
+    }
+    const settled = await this.#settledVideoTargetOf(sessionId, target, wording)
+    if (!settled.ok) return { sent: false, reply: settled.reply }
+    const attempt = this.delivery.lastAttemptOf(settled.record.operationId, 'video_file') + 1
+    const { outcome } = await this.#sendVideoFile(settled.record, settled.url, attempt)
+    if (outcome.status === 'failed' || outcome.status === 'partial' || outcome.status === 'uncertain') {
+      // 补发失败与结果不明都不让用户反复要求补发：复核归属与有效期后直接给有
+      // 效链接（用户明确要求，已确认过的链接也按新尝试重发）；复核也没能证明
+      // 有效地址时链接兜底自身已发待核对说明。
+      const linked = await this.#fallbackLinkAfter(settled.record, outcome.reason, outcome.status, undefined, { repeat: true })
+      return { sent: false, reply: linked ? RESEND_LINK_FALLBACK_TEXT : DELIVERY_UNCERTAIN_TEXT, ...(linked ? { linkSent: true } : {}) }
+    }
+    return { sent: true, reply: videoReceiptText(undefined) }
+  }
+
+  /**
+   * 明确要求提供原视频链接：对同一原任务核对归属与产物有效期后，把仍有效的链
+   * 接作为一条文本分件发送；不发送文件，不产生上传、创建或扣次。链接只经分件
+   * 账本直发，不进入工具返回内容。全程登记为在途工作：卸载排空等待它收场。
+   * @param sessionId - 托管会话 id。
+   * @param target - 可选的目标意图 id；缺席时要求唯一。
+   * @returns 链接发送结算。
+   */
+  sendOriginalLink(sessionId: string, target?: string): Promise<{ sent: boolean; reply: string }> {
+    return this.#track(() => this.#sendOriginalLink(sessionId, target))
+  }
+
+  /** 主动链接的主体：目标核对、原任务查询与链接分件发送。 */
+  async #sendOriginalLink(sessionId: string, target?: string): Promise<{ sent: boolean; reply: string }> {
+    if (!this.#ready) return { sent: false, reply: STORAGE_UNAVAILABLE_TEXT }
+    const wording = {
+      foreign: '这条任务不属于本会话，无法提供它的链接；请先核对。',
+      ambiguous: '有多个已生成的视频，请先说明要哪一条的链接。',
+      missing: '还没有已生成的视频；请先确认任务已完成。',
+      identity: '会话身份已变化，无法提供原视频链接；请人工核对后再试。',
+    }
+    const settled = await this.#settledVideoTargetOf(sessionId, target, wording)
+    if (!settled.ok) return { sent: false, reply: settled.reply }
+    const attempt = this.delivery.lastAttemptOf(settled.record.operationId, 'video_link') + 1
+    const outcome = await this.delivery.publishTextPart(
+      { ownerKey: settled.record.operationId, sessionId: settled.record.sessionId },
+      'video_link',
+      originalVideoLinkText(settled.url),
+      attempt,
+    )
+    return deliveredOf(outcome) ? { sent: true, reply: LINK_SENT_TEXT } : { sent: false, reply: LINK_NOT_SENT_TEXT }
+  }
+
+  /**
+   * 补发与主动链接共用的目标核对：解析唯一已成功且未归档的目标、复核会话身份、
+   * 只读查询原任务并按当前时刻重选仍有效的产物地址。跨会话目标、多目标未指明
+   * 与身份漂移按调用方提供的文案拒绝，产物失效按产物不可用拒绝。
+   * @param sessionId - 托管会话 id。
+   * @param target - 可选的目标意图 id；缺席时要求唯一。
+   * @param text - 各拒绝分支的用户文案。
+   * @returns 核对通过的目标记录与有效地址，或拒绝文案。
+   */
+  async #settledVideoTargetOf(
+    sessionId: string,
+    target: string | undefined,
+    text: { readonly foreign: string; readonly ambiguous: string; readonly missing: string; readonly identity: string },
+  ): Promise<{ ok: true; record: OperationRecord; url: string } | { ok: false; reply: string }> {
     const completed = this.store.ofSession(sessionId)
       .filter(record => record.phase === 'accepted' && record.wait.terminal?.status === 'succeeded' && record.archivedAt === undefined)
-    let record = target !== undefined
+    const record = target !== undefined
       ? completed.find(item => item.operationId === target)
       : completed.length === 1 ? completed[0] : undefined
-    if (target !== undefined && record === undefined) {
-      return { sent: false, reply: '这条任务不属于本会话或没有可补发的原视频，请先核对。' }
-    }
-    if (record === undefined && completed.length > 1) {
-      return { sent: false, reply: '有多个已生成的视频，请先说明要补发哪一条。' }
-    }
-    if (record === undefined) return { sent: false, reply: '没有可补发的已生成视频；请先确认任务已完成。' }
-    if (this.#identityVerdictOf(record) !== 'resumable') {
-      return { sent: false, reply: '会话身份已变化，无法补发原视频；请人工核对后再试。' }
-    }
+    if (target !== undefined && record === undefined) return { ok: false, reply: text.foreign }
+    if (record === undefined && completed.length > 1) return { ok: false, reply: text.ambiguous }
+    if (record === undefined) return { ok: false, reply: text.missing }
+    if (this.#identityVerdictOf(record) !== 'resumable') return { ok: false, reply: text.identity }
     const view = await this.#queryTaskView(record)
-    if (view === undefined || view.status !== 'succeeded') return { sent: false, reply: VIDEO_UNAVAILABLE_TEXT }
-    // 查询期间资格可能已失效：紧贴后续发送再复核一次，不向已换代或已停止的
-    // 目标发起文件发送。
-    if (!this.#sessionIdentityOf(record)) {
-      return { sent: false, reply: '会话身份已变化，无法补发原视频；请人工核对后再试。' }
-    }
+    if (view === undefined || view.status !== 'succeeded') return { ok: false, reply: VIDEO_UNAVAILABLE_TEXT }
+    // 查询期间资格可能已失效：紧贴后续发送再复核一次，不向已换代或已停止的目标投递。
+    if (!this.#sessionIdentityOf(record)) return { ok: false, reply: text.identity }
     const url = videoOutputOf(view.outputs, this.#now())
-    if (url === undefined) return { sent: false, reply: VIDEO_UNAVAILABLE_TEXT }
-    const attempt = this.delivery.lastAttemptOf(record.operationId, 'video_file') + 1
-    const sent = await this.#sendVideoFile(record, url, attempt)
-    return sent.outcome.status === 'confirmed'
-      ? { sent: true, reply: videoReceiptText(undefined) }
-      : { sent: false, reply: '视频没有发送成功；请稍后再要求补发。' }
+    if (url === undefined) return { ok: false, reply: VIDEO_UNAVAILABLE_TEXT }
+    return { ok: true, record, url }
   }
 
   /**
@@ -979,6 +1044,8 @@ export class WeixinVideoOps {
     }
     // 手查只认原会话身份：退役或身份漂移后不读取旧任务，也不按旧快照报进度。
     if (this.#identityVerdictOf(chosen) !== 'resumable') return PROGRESS_IDENTITY_CHANGED_TEXT
+    // 已终态的意图没有查询资格：直接按当前快照投影，分件事实区分交付现状。
+    if (chosen.wait.terminal !== undefined) return this.#progressRecordTextOf(chosen, now)
     // 一次实际查询并等待结算；查询失败也落账为最近错误，由同一投影如实说明。
     const polled = await this.#poller.pollNow(chosen.operationId)
     // 查询挂起期间身份可能已变化：变化后的身份不投影原任务事实。
@@ -987,16 +1054,25 @@ export class WeixinVideoOps {
     return this.#progressRecordTextOf(polled, now)
   }
 
-  /** 没有进行中意图时的进度投影：终态、未决提交与空会话各自如实说明。 */
+  /** 没有进行中意图时的进度投影：只投影当前身份的记录，未决提交优先，单条终态按交付事实，多条终态不猜新旧。 */
   #progressIdleTextOf(sessionId: string): string {
-    const terminalRecord = this.store.ofSession(sessionId).find(item => item.wait.terminal !== undefined)
-    if (terminalRecord !== undefined && terminalRecord.wait.terminal !== undefined) {
-      return taskTerminalText(terminalRecord.wait.terminal.status, terminalRecord.wait.terminal.reason)
-    }
-    // 无受理 ID 的未决提交不能按空记录处理：如实说明可能已占用生成次数。
-    const submissionUncertain = this.store.ofSession(sessionId).find(item =>
+    // 逐条按当前身份过滤：其他身份的未决与终态都是原会话的事实，变化后的身份
+    // 不接收，也不因它们改变当前身份的投影。
+    const records = this.store.ofSession(sessionId).filter(record => this.#identityVerdictOf(record) === 'resumable')
+    // 未决提交优先于任何旧终态：待核对的付费事实比上一条的结果更要紧。
+    const submissionUncertain = records.find(item =>
       item.phase === 'uncertain' && item.archivedAt === undefined && item.wait.terminal === undefined)
     if (submissionUncertain !== undefined) return SUBMISSION_UNCERTAIN_TEXT
+    const terminalRecords = records.filter(item => item.wait.terminal !== undefined)
+    if (terminalRecords.length === 1) {
+      const terminalRecord = terminalRecords[0]
+      const terminal = terminalRecord?.wait.terminal
+      if (terminalRecord === undefined || terminal === undefined) return '目前没有正在进行的视频任务。'
+      if (terminal.status !== 'succeeded') return taskTerminalText(terminal.status, terminal.reason)
+      return this.#succeededProgressTextOf(terminalRecord, this.#now())
+    }
+    // 多条终态不按会话序猜最新：指明对象由用户决定，明确目标时走目标查询路径。
+    if (terminalRecords.length > 1) return PROGRESS_TERMINAL_AMBIGUOUS_TEXT
     return '目前没有正在进行的视频任务。'
   }
 
@@ -1004,10 +1080,33 @@ export class WeixinVideoOps {
   #progressRecordTextOf(record: OperationRecord, now: number): string {
     const elapsedMinutes = Math.floor((now - record.wait.acceptedAt) / 60_000)
     const known = this.store.of(record.operationId)?.wait.terminal
-    if (known !== undefined) return taskTerminalText(known.status, known.reason)
+    if (known !== undefined) {
+      if (known.status !== 'succeeded') return taskTerminalText(known.status, known.reason)
+      return this.#succeededProgressTextOf(record, now)
+    }
     // 上一次核对失败不伪装成正在生成：如实说明核对没成功，稍后会自动再试。
     if (record.wait.lastQueryError !== undefined) return QUERY_ERROR_TEXT
     return progressText('running', Number.isFinite(elapsedMinutes) && elapsedMinutes > 0 ? elapsedMinutes : undefined)
+  }
+
+  /**
+   * 任务已成功时的进度句：按交付事实区分已发文件、仅发过链接、尚无确认交付与
+   * 仍无任何确认的兜底说明，不把「已生成」冒充「已送达」，也不在交付没有着落
+   * 时声称正在发送。主动进度、查询后投影与终态后的空闲投影共用。
+   * @param record - 已落终态的操作记录。
+   * @param now - 当前时刻。
+   * @returns 用户可见进度句。
+   */
+  #succeededProgressTextOf(record: OperationRecord, now: number): string {
+    const elapsedMinutes = Math.floor((now - record.wait.acceptedAt) / 60_000)
+    const timing = Number.isFinite(elapsedMinutes) && elapsedMinutes > 0 ? elapsedMinutes : undefined
+    const fact = deliveryFactOf(this, record.operationId)
+    if (fact === 'file') return videoReceiptText(timing)
+    if (fact === 'link') return LINK_DELIVERED_PROGRESS_TEXT
+    // 尚无确认交付：终态说明已确认送达说明兜底没能给出交付（如产物已过期），
+    // 不再冒充「正在发送」，引导用户主动补发或要链接。
+    const receipt = this.delivery.partOf(record.operationId, 'video_receipt', 1)
+    return receipt?.state === 'confirmed' ? UNDELIVERED_PROGRESS_TEXT : DELIVERING_TEXT
   }
 
   /**
@@ -1466,11 +1565,12 @@ export class WeixinVideoOps {
   }
 
   /**
-   * 终态交付，也是重启续跑的入口：文件已确认只补收尾；在途或不明的文件按待
-   * 核对处理，不自动再发；可发时先发文件，明确未发且产物仍有效时按原因给链接，
-   * 链接确认只记链接交付。每个会等待的动作（产物查询、文件发送）返回后都紧贴
-   * 复核资格：下载、查询或发送期间换代、停止或失去原主时，不再补寄任何收尾、
-   * 链接或说明，记录保留供人工核对。
+   * 终态交付，也是重启续跑的入口：文件已确认只补收尾；发送在途的文件按待核对
+   * 处理，不自动再发；明确失败与结果不明的文件不自动重发，复核原任务归属与产
+   * 物有效期后以有效链接兜底；可发时先发文件，失败或不明的收场走同一兜底。每
+   * 个会等待的动作（产物查询、文件发送）返回后都紧贴复核资格：下载、查询或发
+   * 送期间换代、停止或失去原主时，不再补寄任何收尾、链接或说明，记录保留供人
+   * 工核对。
    * @param record - 终态落盘成功后的记录快照。
    * @param terminal - 已落盘的终态。
    * @param videoUrl - succeeded 时的有效视频产物地址；其余终态为 undefined。
@@ -1504,21 +1604,14 @@ export class WeixinVideoOps {
       await this.delivery.publishTextPart(owner, 'video_receipt', videoReceiptText(elapsedMinutes > 0 ? elapsedMinutes : undefined), 1, LatencyScenes.fileReceipt, undefined, terminalReadyAtMs)
       return
     }
-    if (filePart !== undefined && (filePart.state === 'sending' || filePart.state === 'uncertain' || filePart.state === 'partial' || filePart.state === 'failed')) {
-      // 送达不明或已明确失败的尝试不自动重发文件：记待核对，明确要求后走补发。
-      if (filePart.state === 'failed') {
-        // 明确失败需给链接前先按原 ID 只读核对原任务：按当前时刻重选产物，
-        // 已更新则用真实有效的新地址，决不沿用发送时旧的地址。
-        const url = await this.#verifiedVideoUrl(record)
-        if (!this.#sessionIdentityOf(record)) return
-        if (url === undefined) {
-          await this.delivery.publishTextPart(owner, 'video_receipt', VIDEO_UNAVAILABLE_TEXT, 1, LatencyScenes.terminalText, undefined, terminalReadyAtMs)
-          return
-        }
-        await this.delivery.publishTextPart(owner, 'video_link', videoLinkFallbackText(linkCauseOf(filePart.reason), url))
-        return
-      }
+    if (filePart !== undefined && filePart.state === 'sending') {
+      // 发送仍在途：终态到达时文件分件尚未结算，不冒进给链接也不重发，待核对。
       await this.delivery.publishTextPart(owner, 'video_receipt', DELIVERY_UNCERTAIN_TEXT, 1, LatencyScenes.terminalText, undefined, terminalReadyAtMs)
+      return
+    }
+    if (filePart !== undefined && (filePart.state === 'failed' || filePart.state === 'uncertain' || filePart.state === 'partial')) {
+      // 明确失败与结果不明都不自动重发文件：复核原任务归属与产物有效期后以有效链接兜底。
+      await this.#fallbackLinkAfter(record, filePart.reason, filePart.state, terminalReadyAtMs)
       return
     }
     const url = videoUrl ?? await this.#verifiedVideoUrl(record)
@@ -1530,7 +1623,7 @@ export class WeixinVideoOps {
     const sent = await this.#sendVideoFile(record, url, 1)
     // 文件发送期间资格可能已失效：不再补寄收尾、链接或待核对说明。
     if (!this.#sessionIdentityOf(record)) return
-    if (sent.outcome.status === 'confirmed') {
+    if (sent.outcome.status === 'confirmed' || sent.outcome.status === 'already_sent') {
       // 文件回执确认落地：收尾分段的观测锁定在回执取得时刻（发送路径在确认事
       // 实结算落盘前取值），其后的确认落盘等待、时长换算与发送编排计入分段
       // （验收单 §4.1 文件收尾口径）。
@@ -1538,21 +1631,44 @@ export class WeixinVideoOps {
       await this.delivery.publishTextPart(owner, 'video_receipt', videoReceiptText(elapsedMinutes > 0 ? elapsedMinutes : undefined), 1, LatencyScenes.fileReceipt, undefined, sent.confirmedReceiptReadyAtMs)
       return
     }
-    if (sent.outcome.status === 'failed') {
-      // 发送明确失败需给链接前重新核对原任务：下载或发布期间地址可能已到期，
-      // 或原任务已更新地址。按当前时刻重选产物，仍有效才给链接，过期不发失效
-      // 地址，决不沿用发送时的旧地址。
-      const fresh = await this.#verifiedVideoUrl(record)
-      if (!this.#sessionIdentityOf(record)) return
-      if (fresh === undefined) {
-        await this.delivery.publishTextPart(owner, 'video_receipt', VIDEO_UNAVAILABLE_TEXT, 1, LatencyScenes.terminalText, undefined, terminalReadyAtMs)
-        return
-      }
-      await this.delivery.publishTextPart(owner, 'video_link', videoLinkFallbackText(linkCauseOf(sent.outcome.reason), fresh))
+    if (sent.outcome.status === 'failed' || sent.outcome.status === 'uncertain' || sent.outcome.status === 'partial') {
+      // 明确失败与结果不明都不自动重发文件：复核原任务归属与产物有效期后以有
+      // 效链接兜底，不沿用发送时的旧地址。
+      await this.#fallbackLinkAfter(record, sent.outcome.reason, sent.outcome.status, terminalReadyAtMs)
       return
     }
-    // partial / uncertain：记待核对，不自动再发文件或链接。
-    await this.delivery.publishTextPart(owner, 'video_receipt', DELIVERY_UNCERTAIN_TEXT, 1, LatencyScenes.terminalText, undefined, terminalReadyAtMs)
+  }
+
+  /**
+   * 文件未确认送达后的链接兜底：先按原 ID 只读核对原任务归属与产物有效期，按
+   * 当前时刻重选产物——已更新则用真实有效的新地址，决不沿用发送时的旧地址，
+   * 过期不发失效地址；链接按新尝试号发送，链接可能已更新，不与已结算尝试互撞。
+   * 后台兜底对已确认送达过的链接不再重发；用户明确要求的补发（`repeat`）每次
+   * 都重发最新有效地址。结果不明不断言失败，按「未能确认文件是否送达」归因；
+   * 不能证明有效地址时按文件分件的结算状态收场，明确失败给产物不可用说明，结
+   * 果不明保持待核对。查询与发送之间的每个间隙都紧贴复核资格，身份漂移后不再
+   * 补寄任何链接或说明。
+   * @param record - 终态落盘成功后的记录快照。
+   * @param reason - 文件发送失败的原因；缺席按通用发送失败归因，仅明确失败使用。
+   * @param state - 文件分件的结算状态；只有明确失败与结果不明进入兜底。
+   * @param terminalReadyAtMs - 终态文字分段的锁定起点；产物不可用与待核对说明沿用。
+   * @param options - `repeat` 为用户明确要求补发的兜底：已确认过的链接也重发。
+   * @returns 链接已确认送达（含此前已确认过）时为 true。
+   */
+  async #fallbackLinkAfter(record: OperationRecord, reason: string | undefined, state: 'failed' | 'uncertain' | 'partial', terminalReadyAtMs: number | undefined, options: { repeat?: boolean } = {}): Promise<boolean> {
+    if (options.repeat !== true && anyAttemptConfirmedOf(this, record.operationId, 'video_link')) return true
+    const owner = { ownerKey: record.operationId, sessionId: record.sessionId }
+    const url = await this.#verifiedVideoUrl(record)
+    if (!this.#sessionIdentityOf(record)) return false
+    if (url === undefined) {
+      const text = state === 'failed' ? VIDEO_UNAVAILABLE_TEXT : DELIVERY_UNCERTAIN_TEXT
+      await this.delivery.publishTextPart(owner, 'video_receipt', text, 1, LatencyScenes.terminalText, undefined, terminalReadyAtMs)
+      return false
+    }
+    const cause = state === 'failed' ? linkCauseOf(reason) : '未能确认文件是否送达'
+    const attempt = this.delivery.lastAttemptOf(record.operationId, 'video_link') + 1
+    const outcome = await this.delivery.publishTextPart(owner, 'video_link', videoLinkFallbackText(cause, url), attempt)
+    return deliveredOf(outcome)
   }
 
   /**
@@ -1799,13 +1915,14 @@ export class WeixinVideoOps {
   }
 
   /**
-   * 会话是否已退役或身份漂移：按该会话任一原记录的恢复裁决判断。用于没有
-   * 进行中意图可选时的进度投影——未决提交与终态说明都是原会话的事实，变化
-   * 后的身份不再接收。
+   * 会话是否已退役或身份漂移：会话有记录而没有任何一条属于当前身份时为真。
+   * 按逐条恢复裁决判断，不以首条代表全会话——首条是当前身份的拒绝记录、后续
+   * 是其他身份的终态时，会话并未退役，只是空闲投影必须把旧身份事实滤掉。
    */
   #sessionRetiredOf(sessionId: string): boolean {
-    const record = this.store.ofSession(sessionId).at(0)
-    return record !== undefined && this.#identityVerdictOf(record) !== 'resumable'
+    const records = this.store.ofSession(sessionId)
+    if (records.length === 0) return false
+    return records.every(record => this.#identityVerdictOf(record) !== 'resumable')
   }
 
   /** 交付与通知前的最新归属核对：存储可用、未中止卸载，且原会话身份未变化。 */
@@ -1858,6 +1975,15 @@ const DEFAULT_REQUEST_TTL_MS = 7_200_000
 
 /** 文件送达不明的待核对整句；发送期间中断或回执不明时使用。 */
 const DELIVERY_UNCERTAIN_TEXT = '视频发送结果待核对；请回复「查进度」让我再确认一次。'
+
+/** 主动提供的链接没有发送成功时的整句；请用户稍后再要一次。 */
+const LINK_NOT_SENT_TEXT = '链接没有发送成功；请稍后再要一次。'
+
+/** 主动提供的链接已确认送达时的整句；不携带链接本身。 */
+const LINK_SENT_TEXT = '链接已发送给您，请查收。'
+
+/** 补发失败后链接兜底已送达时的整句；说明文件未发出、链接已补。 */
+const RESEND_LINK_FALLBACK_TEXT = '视频文件没有发送成功，已把查看链接发给您，请查收。'
 
 /** 展示版本已推进时的重新确认整句；确认资格与派发闸门共用。 */
 const STALE_SUMMARY_TEXT = '整理结果已更新，请以最新一条核对单为准重新确认。'
@@ -1924,6 +2050,9 @@ const PROGRESS_TARGET_MISSING_TEXT = '没有这条任务的进行中记录；请
 
 /** 多个进行中任务且未指明目标时的进度整句；同步与查询后投影共用。 */
 const PROGRESS_AMBIGUOUS_TEXT = '当前有多个视频任务在进行，请先说明要查哪一个。'
+
+/** 多条已终态记录且未指明目标时的进度整句；不按会话序猜最新一条。 */
+const PROGRESS_TERMINAL_AMBIGUOUS_TEXT = '当前有多条已完成的视频任务，请说明要查哪一条。'
 
 /** 会话退役或身份漂移后手动查询的整句：不读取旧任务，也不按旧快照声称进度。 */
 const PROGRESS_IDENTITY_CHANGED_TEXT = '当前会话身份已变化，这条任务已停止自动查询；请先人工核对生成结果，不要重复确认。'
@@ -2072,6 +2201,39 @@ function linkCauseOf(reason: string | undefined): '视频文件太大，无法�
   if (/download/iu.test(reason)) return '视频下载未成功'
   if (/too large|size/iu.test(reason)) return '视频文件太大，无法直接发送'
   return '文件发送未成功'
+}
+
+/** 任务已成功但交付尚未确认时的进度整句；区分「已生成」与「已送达」。 */
+const DELIVERING_TEXT = '视频已生成，正在发送给您；若长时间未收到，可回复「补发视频」或「要链接」。'
+
+/** 只发过链接且链接已确认送达时的进度整句；不引导查收文件。 */
+const LINK_DELIVERED_PROGRESS_TEXT = '视频已生成，查看链接已发送给您；如需重新发送文件，请回复「补发视频」。'
+
+/** 已成功但没有任何确认交付且兜底说明已发出时的进度整句；引导主动补发或要链接。 */
+const UNDELIVERED_PROGRESS_TEXT = '视频已生成，但还没能确认您已收到；请回复「补发视频」让我再发一次，或回复「要链接」获取查看链接。'
+
+/**
+ * 读取一条已终态意图的交付事实：任一尝试的文件分件已确认送达为 `file`，文件
+ * 未确认而任一尝试的链接分件已确认送达为 `link`，其余为 `pending`。终态说明
+ * 只承载文字，不构成交付证据。进度投影用它区分「已发文件」「仅发链接」与
+ * 「仍在交付」，补发的文件与主动提供的链接按尝试号遍历同样计入。
+ * @param ops - 宿主编排根服务。
+ * @param operationId - 意图 id。
+ * @returns 交付事实。
+ */
+export function deliveryFactOf(ops: WeixinVideoOps, operationId: string): 'file' | 'link' | 'pending' {
+  if (anyAttemptConfirmedOf(ops, operationId, 'video_file')) return 'file'
+  if (anyAttemptConfirmedOf(ops, operationId, 'video_link')) return 'link'
+  return 'pending'
+}
+
+/** 读取一个分件种类的任一尝试是否已确认送达。 */
+function anyAttemptConfirmedOf(ops: WeixinVideoOps, operationId: string, kind: DeliveryPartKind): boolean {
+  const last = ops.delivery.lastAttemptOf(operationId, kind)
+  for (let attempt = 1; attempt <= last; attempt += 1) {
+    if (ops.delivery.partOf(operationId, kind, attempt)?.state === 'confirmed') return true
+  }
+  return false
 }
 
 /**

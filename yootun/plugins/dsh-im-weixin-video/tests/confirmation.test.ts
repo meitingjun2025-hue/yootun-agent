@@ -737,14 +737,15 @@ test('进度回答等待一次实际查询后按最新事实投影，且不发�
     assert.match(before, /正在生成/u)
     assert.equal(fixture.calls.filter(call => call.name.endsWith('_task_get')).length, getsBefore)
     terminal = true
-    // 异步口径：恰好一次实际查询并等待结算后，按查询后的最新事实投影。
+    // 异步口径：恰好一次实际查询并等待结算后，按查询后的最新事实投影；文件已
+    // 确认送达时进度区分交付事实，按已送达收尾句回答。
     const after = await fixture.ops.progressAfterPoll(SESSION, Date.now())
     assert.equal(fixture.calls.filter(call => call.name.endsWith('_task_get')).length, getsBefore + 1)
-    assert.match(after, /已生成完毕/u)
+    assert.match(after, /请查收上方的视频文件/u)
     // 已终态的意图不再有查询资格：重问不产生第二次读请求。
     const again = await fixture.ops.progressAfterPoll(SESSION, Date.now())
     assert.equal(fixture.calls.filter(call => call.name.endsWith('_task_get')).length, getsBefore + 1)
-    assert.match(again, /已生成完毕/u)
+    assert.match(again, /请查收上方的视频文件/u)
   } finally {
     await fixture.cleanup()
   }

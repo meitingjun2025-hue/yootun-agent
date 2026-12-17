@@ -141,6 +141,20 @@ test('preset 行挂 persona 与 tools 且 tools 配置完整', () => {
   assert.deepEqual(tools.config?.generation, { channel: 'ark', model: 'doubao-seedance-2-0-mini-260615' })
 })
 
+test('persona 明确索要链接用 link、查询补发取链接不创建新任务，失败换图需重新核对确认', () => {
+  const persona = preset?.config?.plugins?.find(entry => entry.id === 'persona')
+  const prefix = persona?.config?.prefix
+  assert.ok(typeof prefix === 'string')
+  // 索要原片链接走 im_video_reply 的 link，与进度、补发同属只读或重投递。
+  assert.match(prefix, /索要原片链接用 link/u)
+  assert.match(prefix, /查询、补发与获取链接都只是查状态或重投递，不会创建新任务/u)
+  // 明确失败后换图重做必须重新核对确认，不沿用旧确认。
+  assert.match(prefix, /任务明确失败后想换图重做时，先请用户重新发图，整理好重新核对后再确认/u)
+  // 实施单契约面同步：targetRef 的动作清单含 link。
+  const orchestration = readFileSync(join(repositoryDir, 'yootun/docs/1215/features/weixin-video-orchestration.md'), 'utf8')
+  assert.match(orchestration, /`progress\/resend\/link\/new_draft\(previous\)` 可附当前列表中的 `targetRef`/u)
+})
+
 test('提示词逐字取自附录 C 且步骤与默认参数符合实施单', () => {
   const tools = preset?.config?.plugins?.find(entry => entry.id === 'yootun-im-weixin-video-tools')
   const versions = tools?.config?.versions as Array<{

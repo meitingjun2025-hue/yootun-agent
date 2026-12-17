@@ -152,12 +152,13 @@ function resumeIdentityHoldsOf(options: StartupResumeOptions, sessionId: string,
 /**
  * 一条记录是否需要自动恢复：仍待续查（已受理、未归档、未到限暂停），或终局后
  * 仍有从未发起的必要交付——成功终局的文件尚未发起、文件已确认仅缺收尾、文件
- * 明确失败且链接从未发起，失败、取消与过期终局的终态说明从未发起。启动扫描与
- * 执行面接入后的逐条交付补发共用本条件：不因同会话存在其他可续记录而对本条已
- * 完结或已尝试未明的记录再查原任务、再投递。明确拒绝、结果不明、无任务 id、
- * 已归档与到限暂停的记录不打开；链接或收尾已确认即交付已完结；文件、链接或终
- * 态说明已尝试未明、部分送达或明确失败的不再重复投递——这些都不再查原任务。
- * 分件从未发起的持久化形态是无分件行（`planned` 只在防御上视为未发起）。
+ * 明确失败或结果不明且链接从未发起，失败、取消与过期终局的终态说明从未发起。
+ * 启动扫描与执行面接入后的逐条交付补发共用本条件：不因同会话存在其他可续记录
+ * 而对本条已完结或已尝试未明的记录再查原任务、再投递。明确拒绝、结果不明、无
+ * 任务 id、已归档与到限暂停的记录不打开；链接或收尾已确认即交付已完结；链接
+ * 已尝试（在途、不明、部分或失败）的不再重复投递，文件发送在途的等待结算——
+ * 这些都不再查原任务。分件从未发起的持久化形态是无分件行（`planned` 只在防御
+ * 上视为未发起）。
  * @param record - 持久化记录。
  * @returns 该记录需要自动恢复时为 true。
  */
@@ -176,9 +177,9 @@ export function proactivelyResumableOf(record: OperationRecord): boolean {
   if (record.parts.some(part => (part.kind === 'video_link' || part.kind === 'video_receipt') && part.state === 'confirmed')) return false
   const file = record.parts.find(part => part.kind === 'video_file')
   if (file === undefined || file.state === 'planned' || file.state === 'confirmed') return true
-  // 文件明确失败且链接从未发起时改发链接；链接已尝试（在途、不明、部分或失败）
-  // 的不重复投递。
-  if (file.state === 'failed') {
+  // 文件明确失败或结果不明且链接从未发起时改发链接；链接已尝试（在途、不明、
+  // 部分或失败）的不重复投递，文件发送在途的等待结算。
+  if (file.state === 'failed' || file.state === 'uncertain' || file.state === 'partial') {
     const link = record.parts.find(part => part.kind === 'video_link')
     return link === undefined || link.state === 'planned'
   }

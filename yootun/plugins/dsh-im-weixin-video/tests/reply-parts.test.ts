@@ -17,7 +17,7 @@ import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ImChatKey, ImMediaFileItem, ImMessage, ImMessageKey, ImSendResult, ImSessionRecord, ImSourceId } from '@deepseek-ai/dsh-im'
 import { INNER_GET_TOOL, WeixinVideoOps } from '../src/generation.ts'
 import { relayUserMessageIdOf, sessionIdentityOf } from '../src/intake.ts'
-import { sessionOwnershipOf, type OperationPersister } from '../src/operation-store.ts'
+import { sessionOwnershipOf, type FrozenRequest, type OperationPersister } from '../src/operation-store.ts'
 import type { PollClock } from '../src/polling.ts'
 import { LatencyScenes, type LatencySample, type LatencySink } from '../src/timing.ts'
 import { resolveWorkflow } from '../src/workflow.ts'
@@ -28,6 +28,7 @@ import {
   SessionAngleMaps,
   SessionWorkflowSelections,
   specFingerprintOf,
+  taskRefOf,
   type MediaToolHost,
   type TurnEventWindow,
 } from '../src/tools.ts'
@@ -243,6 +244,20 @@ function frozenSpec(): Parameters<WeixinVideoOps['store']['begin']>[0]['spec'] {
   }
 }
 
+/** 冻结创建请求的最小形态；补交资格只核对载荷存在与重放窗，不校验内容。 */
+function frozenRequest(): FrozenRequest {
+  return {
+    channel: 'volcano',
+    model: 'test-model',
+    content: [{ type: 'text', text: 'PROMPT' }],
+    duration: 15,
+    resolution: '720p',
+    ratio: '9:16',
+    generate_audio: true,
+    watermark: false,
+  }
+}
+
 /** 登记一条已受理并带服务端任务 id 的记录；`succeeded` 时再写入成功终态。 */
 async function seedTask(fixture: Fixture, taskId: string, options: { readonly succeeded?: boolean } = {}): Promise<void> {
   // 受理时的归属材料按生产同口径从宿主记录固化；缺席的记录无法固化归属，先断言
@@ -370,11 +385,15 @@ test('多个进行中任务时 progress 不默选并列出会话短标识', asyn
   try {
     await seedTask(f, 'task-a')
     await seedTask(f, 'task-b')
+    const [first, second] = f.ops.store.ofSession('session-1')
+    assert.ok(first !== undefined && second !== undefined)
+    const firstRef = taskRefOf(first.operationId)
+    const secondRef = taskRefOf(second.operationId)
     const result = await runVideoReply(f.host, validConfig(), { action: 'progress', reply: 'direct' }, execOf(f.calls))
     assert.ok(result.ok)
     const sent = f.sentTexts.at(-1) ?? ''
-    assert.ok(sent.includes('t1'), '多目标任务必须列出短标识 t1')
-    assert.ok(sent.includes('t2'), '多目标任务必须列出短标识 t2')
+    assert.ok(sent.includes(firstRef), `多目标任务必须列出第一条的稳定短编号 ${firstRef}`)
+    assert.ok(sent.includes(secondRef), `多目标任务必须列出第二条的稳定短编号 ${secondRef}`)
     assert.equal(sent.includes('正在生成'), false, '不默选时不得发送任何目标的状态')
     assert.equal(sent.includes('排队中'), false)
   } finally {
@@ -386,7 +405,9 @@ test('progress 按 targetRef 查询对应任务而非最近一个', async () => 
   const f = await fixture()
   try {
     await seedTask(f, 'task-a')
-    const first = await runVideoReply(f.host, validConfig(), { action: 'progress', reply: 'direct', targetRef: 't1' }, execOf(f.calls))
+    const seeded = f.ops.store.ofSession('session-1')[0]
+    assert.ok(seeded !== undefined)
+    const first = await runVideoReply(f.host, validConfig(), { action: 'progress', reply: 'direct', targetRef: taskRefOf(seeded.operationId) }, execOf(f.calls))
     assert.ok(first.ok)
     assert.equal(first.outcome, 'sent', '唯一目标任务按短标识应可查询')
     const unknown = await runVideoReply(f.host, validConfig(), { action: 'progress', reply: 'direct', targetRef: 't9' }, execOf(f.calls))
@@ -404,11 +425,13 @@ test('多个已完成任务时 resend 不默选任何目标', async () => {
   try {
     await seedTask(f, 'task-a', { succeeded: true })
     await seedTask(f, 'task-b', { succeeded: true })
+    const [first, second] = f.ops.store.ofSession('session-1')
+    assert.ok(first !== undefined && second !== undefined)
     const result = await runVideoReply(f.host, validConfig(), { action: 'resend', reply: 'direct' }, execOf(f.calls))
     assert.ok(result.ok)
     const sent = f.sentTexts.at(-1) ?? ''
-    assert.ok(sent.includes('t1'), '多目标补发必须列出短标识 t1')
-    assert.ok(sent.includes('t2'))
+    assert.ok(sent.includes(taskRefOf(first.operationId)), '多目标补发必须列出第一条的稳定短编号')
+    assert.ok(sent.includes(taskRefOf(second.operationId)))
     assert.equal(f.calls.filter(call => call === 'send').length, 1, '只发送选择提示，不发送视频')
   } finally {
     await f.dispose()
@@ -444,7 +467,7 @@ test('已登记的真实确认消息按展示授权核对后拒绝', async () =>
     // 登记没有携带展示授权（本会话没有真实展示），授权核对拒绝；关键事实是
     // 认领放行了真实登记消息（拒绝说明不是证据或发送者核对），且不消费登记。
     assert.equal(result.outcome, 'refused')
-    assert.ok((f.sentTexts.at(-1) ?? '').includes('展示授权'), '拒绝说明应来自展示授权核对而不是证据预检')
+    assert.ok((f.sentTexts.at(-1) ?? '').includes('整理结果还没有发给您'), '拒绝说明应来自展示授权核对而不是证据预检')
     assert.equal(f.ops.arrivals.isConsumed('session-1', 'user-confirm-1'), false, '资格不成立时登记消息不被消费')
   } finally {
     await f.dispose()
@@ -511,7 +534,7 @@ test('真实私聊原人消费的 relay 在触发消息缺席时仍通过认领'
     const result = await confirmViaRelay(f, 'user-confirm-private')
     assert.ok(result.ok)
     assert.equal(result.outcome, 'refused')
-    assert.ok((f.sentTexts.at(-1) ?? '').includes('展示授权'), '认领放行（不依赖触发消息）后由展示授权核对拒绝')
+    assert.ok((f.sentTexts.at(-1) ?? '').includes('整理结果还没有发给您'), '认领放行（不依赖触发消息）后由展示授权核对拒绝')
     assert.equal(f.ops.arrivals.isConsumed('session-1', 'user-confirm-private'), false, '资格不成立时不消费登记')
   } finally {
     await f.dispose()
@@ -529,7 +552,7 @@ test('触发消息被替换为其他发送者时不影响原人消费的 relay �
     const result = await confirmViaRelay(f, 'user-confirm-private-replaced')
     assert.ok(result.ok)
     assert.equal(result.outcome, 'refused')
-    assert.ok((f.sentTexts.at(-1) ?? '').includes('展示授权'), '原人消费的登记仍应通过认领，再由展示授权核对拒绝')
+    assert.ok((f.sentTexts.at(-1) ?? '').includes('整理结果还没有发给您'), '原人消费的登记仍应通过认领，再由展示授权核对拒绝')
     assert.equal(f.ops.arrivals.isConsumed('session-1', 'user-confirm-private-replaced'), false)
   } finally {
     await f.dispose()
@@ -880,7 +903,7 @@ test('补交在没有展示授权时不进入补交入口', async () => {
   }
 })
 
-test('补发在展示授权漂移时拒绝', async () => {
+test('补发在归属漂移后拒绝：漂移的旧任务不在当前身份的可补发集合里', async () => {
   const f = await fixture()
   try {
     await seedTask(f, 'task-resend-drift', { succeeded: true })
@@ -890,6 +913,7 @@ test('补发在展示授权漂移时拒绝', async () => {
     const result = await runVideoReply(f.host, validConfig(), { action: 'resend', reply: 'direct' }, execOf(f.calls))
     assert.ok(result.ok)
     assert.equal(result.outcome, 'refused', '归属漂移后补发只拒绝，不补发原文件')
+    assert.equal(f.ops.arrivals.isConsumed('session-1', 'user-resend-drifted'), false, '目标过滤拒绝发生在授权消费之前')
   } finally {
     await f.dispose()
   }
@@ -900,15 +924,35 @@ test('retry_original 把执行信号与本次认领的到达登记传给补交�
   try {
     // 展示授权成立：补交只在真实展示后的登记上认领，与确认共用同一资格门。
     assert.equal(await showFiveAngles(f), true, '齐图 current 完整展示')
+    // 一条仍持有原请求载荷且在重放窗内的不确定提交：过滤后有确切目标才进入补交。
+    const record = f.recordOf()
+    assert.ok(record !== undefined)
+    const opened = await f.ops.store.begin({
+      sessionId: 'session-1',
+      generation: 1,
+      revision: 2,
+      confirmationMessageKey: 'msg-retry-seed',
+      botId: 'bot-1',
+      homeChat: String(chatKey),
+      ownership: sessionOwnershipOf(record),
+      spec: frozenSpec(),
+    })
+    assert.ok(opened.ok)
+    const seeded = await f.ops.store.mutate(opened.record.operationId, ['claimed'], current => ({
+      ...current,
+      phase: 'uncertain',
+      replay: { request: frozenRequest(), until: Date.now() + 60_000 },
+    }))
+    assert.ok(seeded.ok)
     const message = textMessage('user-retry-1')
     admitProductionArrivalOf(f, message)
     f.setTrigger(message)
     const events = exclusiveTurnEvents({ relayId: relayUserMessageIdOf('session-1', 'user-retry-1') })
     const shared = { id: 'session-1', seq: events.length, readEvents: async () => events }
     const exec = execOf(f.calls, shared)
-    const seen: Array<{ readonly signal: unknown; readonly arrival: unknown }> = []
+    const seen: Array<{ readonly target: unknown; readonly signal: unknown; readonly arrival: unknown }> = []
     f.ops.retryOriginalSubmission = async (_sessionId, options = {}) => {
-      seen.push({ signal: options.signal, arrival: 'arrival' in options ? options.arrival : undefined })
+      seen.push({ target: options.target, signal: options.signal, arrival: 'arrival' in options ? options.arrival : undefined })
       return { ok: false, reason: 'no_target', reply: '没有可重试的原提交；请先核对任务状态，不要重复确认。' }
     }
     const result = await runVideoGenerate(f.host, validConfig(), { action: 'retry_original', reply: 'direct' }, exec)
@@ -916,6 +960,7 @@ test('retry_original 把执行信号与本次认领的到达登记传给补交�
     assert.equal(result.outcome, 'refused', '补交入口的资格结论如实投影')
     const observed = seen[0]
     assert.ok(observed !== undefined, '认领成功后必须调用补交入口')
+    assert.equal(observed.target, opened.record.operationId, '补交必须显式携带过滤后解析出的确切目标')
     assert.equal(observed.signal, exec.signal, '补交必须携带本次工具执行的原取消信号')
     assert.ok(
       typeof observed.arrival === 'object' && observed.arrival !== null && 'messageKey' in observed.arrival
@@ -1410,24 +1455,27 @@ test('new_draft previous 按 targetRef 选中对象；越界短标识与身份�
   const f = await fixture()
   try {
     const config = validMultiVersionConfig()
-    // 两条已完结记录：t1 是另一模板的两角度快照，t2 是目标五角度快照。
+    // 两条已完结记录：第一条是另一模板的两角度快照，第二条是目标五角度快照。
     await seedCompletedSnapshotOf(f, SNAPSHOT_MEDIA.slice(0, 2), 'car-ad')
     const targetStagedIds = await seedCompletedSnapshotOf(f, SNAPSHOT_MEDIA, 'car-ad-10s')
+    const [, targetRecord] = f.ops.store.ofSession('session-1')
+    assert.ok(targetRecord !== undefined)
+    const targetRef = taskRefOf(targetRecord.operationId)
     const before = f.ops.drafts.of('session-1')
     before.slots.set('rear', { mediaId: '20.1', ordinal: 20, stagedId: 'original' })
     const beforeId = before.draftId
-    const picked = await runVideoReply(f.host, config, { action: 'new_draft', source: 'previous', targetRef: 't2', reply: 'direct' }, execOf(f.calls))
+    const picked = await runVideoReply(f.host, config, { action: 'new_draft', source: 'previous', targetRef, reply: 'direct' }, execOf(f.calls))
     assert.ok(picked.ok)
     const copied = f.ops.drafts.of('session-1')
     assert.notEqual(copied.draftId, beforeId, '指定对象后应换稿')
-    assert.equal(copied.slots.size, 5, `t2 复制目标的五个素材:${copied.slots.size}`)
+    assert.equal(copied.slots.size, 5, `目标短编号复制的五个素材:${copied.slots.size}`)
     assert.equal(copied.versionId, 'car-ad-10s', '复制目标的模板')
     const copiedTarget = SNAPSHOT_MEDIA[2]
     assert.ok(copiedTarget !== undefined)
     const copiedSlot = copied.slots.get(copiedTarget.angle)
     assert.ok(copiedSlot !== undefined)
-    assert.equal(copiedSlot.stagedId, targetStagedIds[2], '复制的是 t2 的暂存引用')
-    // t9 越界：现稿槽位与草稿身份都保持原样。
+    assert.equal(copiedSlot.stagedId, targetStagedIds[2], '复制的是目标短编号的暂存引用')
+    // 未知短编号：现稿槽位与草稿身份都保持原样。
     const staleDraft = f.ops.drafts.of('session-1')
     const staleId = staleDraft.draftId
     const outOfRange = await runVideoReply(f.host, config, { action: 'new_draft', source: 'previous', targetRef: 't9', reply: 'direct' }, execOf(f.calls))

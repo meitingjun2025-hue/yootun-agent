@@ -3,6 +3,7 @@
  * `im_video_task_create` 包装内部 MCP 创建工具并自动附加当前微信机器人 ID。
  * @module
  */
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { Context } from '@deepseek-ai/cordis'
@@ -28,19 +29,20 @@ import type { TosPutOptions, TosWorkbenchFace } from './tos-shared.ts'
 import { sendVideoFromUrl, sendVideoPublishChecked, type SandboxExecutionPolicy, type SendVideoLimits } from './send-video.ts'
 import { waitSeconds, type WaitLimits } from './wait.ts'
 import { WeixinVideoOps, draftOwnerKeyOf, type InnerExecutor } from './generation.ts'
-import { type DeliveryIdentity, type PartOutcome } from './delivery.ts'
+import { deliveredOf, type DeliveryIdentity, type PartOutcome } from './delivery.ts'
 import { LatencyScenes } from './timing.ts'
 import { sessionOwnershipOf, type DeliveryPartKind, type OperationOwnership, type OperationRecord } from './operation-store.ts'
 import { isReadyForSummary, renderSummaryOf, type SessionDraft } from './draft.ts'
 import type { DraftRecoveryPorts } from './draft-recovery.ts'
-import { exclusiveBatchOf, readTurnEvidence, type TurnEvidence } from './turn-evidence.ts'
-import { homeChatUserOf, relayUserMessageIdOf, sessionIdentityOf, soleWritableHomeChatOf, type ArrivalRecord, type RelayClaimRejection } from './intake.ts'
+import { exclusiveBatchOf, readTurnEvidence, settleBatchOf, type TurnEvidence } from './turn-evidence.ts'
+import { homeChatUserOf, relayUserMessageIdOf, sessionIdentityOf, soleWritableHomeChatOf, weixinBotIdOfChat, type ArrivalIdentity, type ArrivalRecord, type RelayClaimRejection, type SessionIdentity } from './intake.ts'
 import type { CollectWindowFacts } from './policy.ts'
 import {
   DISPATCH_NOT_CANCELLABLE_TEXT,
   DRAFT_CANCELLED_TEXT,
   GUIDE_TEXT,
   missingListText,
+  SUBMISSION_UNCERTAIN_TEXT,
   SUMMARY_CONFIRM_LINE,
 } from './replies.ts'
 
@@ -528,7 +530,9 @@ export function mediaToolHostOf(
   const ops = scope.get('yootunWeixinVideoOps')
   return {
     im: {
-      send: scope.im.send,
+      // 剥离引用会把 IM 实现的 `this` 丢掉，发送静默脱离平台：宿主面固定经
+      // 箭头函数转发，发送时刻按当时的 scope.im 解析。
+      send: (...sendArgs: Parameters<ImApi['send']>): ReturnType<ImApi['send']> => scope.im.send(...sendArgs),
       sessions: {
         of: (sessionId: string) => scope.im.sessions.of(brandString<SessionId>(sessionId)),
         get: (sessionId: string) => scope.im.sessions.get(brandString<SessionId>(sessionId)),
@@ -956,6 +960,7 @@ const videoReplyOutput = {
             { type: 'string', const: 'current' },
             { type: 'string', const: 'progress' },
             { type: 'string', const: 'resend' },
+            { type: 'string', const: 'link' },
             { type: 'string', const: 'new_draft' },
           ],
         },
@@ -2954,7 +2959,7 @@ export interface VideoReplySuccess {
   /** 成功标记。 */
   readonly ok: true
   /** 执行的动作。 */
-  readonly action: 'guide' | 'current' | 'progress' | 'resend' | 'new_draft'
+  readonly action: 'guide' | 'current' | 'progress' | 'resend' | 'link' | 'new_draft'
   /** 动作结果。 */
   readonly outcome: 'sent' | 'none' | 'clarify' | 'refused'
   /** 已由宿主发送的消息类别；未发送时为空数组。 */
@@ -2993,9 +2998,10 @@ export interface TurnEventWindow {
 const MAX_PART_ATTEMPT = 64
 
 /**
- * 在真实受控交付后结束回合；独占批次裁决不允许时保持继续路径，把结果交给
- * 模型。裁决使用发送前读取的同一份本轮证据：发送不产生 assistant 事件，快照
- * 在发送后仍然成立。
+ * 在真实受控交付后结束回合；收场裁决不允许时保持继续路径，把结果交给模型。
+ * 裁决使用发送前读取的同一份本轮证据：发送不产生 assistant 事件，快照在发送
+ * 后仍然成立。收场只认独占批次且整轮无未发正文——先前段的回答会在轮终态孤
+ * 立发出、把旧事实误报成最新结论，正文未发完的批次只发送不收场。
  * @param exec - 工具执行上下文。
  * @param evidence - 发送前读取的本轮证据。
  * @param delivered - 本次的固定回复或文件是否确认送达。
@@ -3005,44 +3011,69 @@ async function concludeAfterDelivered<AgentType extends { readonly session: Turn
   evidence: TurnEvidence | undefined,
   delivered: boolean,
 ): Promise<void> {
-  if (!delivered || !exclusiveBatchOf(evidence, exec.callId === undefined ? undefined : String(exec.callId))) return
+  if (!delivered || !settleBatchOf(evidence, exec.callId === undefined ? undefined : String(exec.callId))) return
   exec.concludeTurn?.()
 }
 
-/** 授权认领被拒绝时给模型的可行动说明；说明本轮缺什么证据以及下一步。 */
+/**
+ * 授权认领被拒绝时给用户的可行动整句；direct 由宿主直发，continue 由模型转
+ * 述。句子面向用户：不说内部登记与鉴权词汇，不要求用户输入工具名或动作名，
+ * 只说明为什么不能继续和用户下一步怎么做；内部拒绝原因码保留在 `RelayClaim
+ * Rejection`，不进文案。
+ */
 const AUTHORITY_REJECTION_TEXT: Record<RelayClaimRejection, string> = {
-  empty_evidence: '本轮没有读到已进入对话的真实用户消息，无法核实授权；请重新发送你的要求。',
-  not_relay: '本轮的消息不是微信平台入站，不能作为授权；请直接在聊天里重新发送。',
-  unknown_message: '本轮消费的消息没有对应的入站登记，不能作为授权；请重新发送你的要求。',
-  ambiguous: '本轮混入了多条相互矛盾或未登记的消息，无法确认哪一条是授权；请分开逐条发送。',
-  superseded: '已有更新的消息待处理；请等最新的消息处理完后再确认。',
-  not_admitted: '上一条消息还没有确认送达；请稍后重试。',
-  non_textual: '图片或系统消息不能作为授权；请用文字回复。',
-  sender_mismatch: '消息发送者与会话归属不一致，无法授权；请从原聊天重新发送。',
-  chat_mismatch: '消息来自非主聊天，无法授权；请从原聊天重新发送。',
-  already_consumed: '这条消息已经使用过，不能重复授权；请重新发送新的要求。',
-  authority_missing: '这条消息登记时没有取得核对单的展示授权，不能作为操作依据；请回复「current」重新核对后再确认。',
-  authority_drifted: '展示之后会话归属发生了变化，之前的展示授权不能再使用；请回复「current」重新核对后再确认。',
+  empty_evidence: '这一轮没有核实到您的消息，暂时不能继续操作；请重新发送您的要求。',
+  not_relay: '这条消息不是来自微信聊天，不能作为您的确认依据；请在聊天里直接重新发送。',
+  unknown_message: '这条消息暂时无法核实来源，不能作为您的确认依据；请重新发送。',
+  ambiguous: '这一轮有几条消息一起发来，我不能确定您要确认哪一条；请一条一条分开发送。',
+  superseded: '您有更新的消息还没处理完；请等最新的消息处理完后再确认。',
+  not_admitted: '您的上一条消息还在送达中；请稍等片刻再试一次。',
+  non_textual: '图片等非文字消息不能作为确认依据；请用文字回复。',
+  sender_mismatch: '这条消息不是您本人发送的，无法确认是您的授权；请由您本人重新发送。',
+  chat_mismatch: '这条消息来自其他聊天窗口，不能在这里确认；请回到原来的聊天重新发送。',
+  already_consumed: '这条消息已经处理过一次，不能重复使用；请重新发送新的要求。',
+  authority_missing: '这条消息发送时，完整的整理结果还没有发给您，不能作为确认依据；请让我重新发送整理结果，您核对后再确认。',
+  authority_drifted: '对话已发生变化，之前展示的整理结果已失效；请让我重新发送整理结果，您核对后再确认。',
+  arrival_identity_missing: '这条消息发送时会话身份无法核实，不能作为本次操作的依据；请在原来的聊天里重新发送。',
+  arrival_identity_drifted: '您发送这条消息后会话已更换身份，原来的操作不能再继续；请重新发送您的要求。',
+}
+
+/**
+ * 独占裁决不成立时给用户的暂停说明：只有当前批次确实声明了多个工具调用才说
+ * “和其他操作同时进行”，丢证或本段已有正文等其余原因统一说这次没有处理成功，
+ * 不把非并行事实误称为并行操作。句子面向用户，不暴露内部原因码。
+ * @param evidence - 发送前读取的本轮证据。
+ * @param actionText - 动作名（确认 / 补发 / 重试），嵌入说明。
+ * @returns 可行动的中文整句。
+ */
+function pausedNoticeOf(evidence: TurnEvidence | undefined, actionText: string): string {
+  if (evidence !== undefined && evidence.bounded && evidence.declaredToolCalls > 1) {
+    return `这次${actionText}和其他操作同时进行，为避免出错已暂时搁置；请稍后再发一次。`
+  }
+  return `这次${actionText}暂时没有处理成功；请稍后再发一次。`
 }
 
 /** 确认授权成立但草稿身份已漂移的拒绝说明：登记与当前草稿不再是同一份。 */
 const CONFIRM_STALE_DRAFT_TEXT = '整理结果已经更新，请以最新一条核对单为准重新确认。'
 
 /** 模板或冻结配置热更使旧汇总失效的拒绝说明。 */
-const CONFIRM_HOTSWAP_TEXT = '模板或生成参数已更新，之前的整理结果已失效；请回复「current」重新核对后再确认。'
+const CONFIRM_HOTSWAP_TEXT = '模板或生成参数已更新，之前的整理结果已失效；请让我重新发送整理结果，您核对后再确认。'
 
 /** 候选、未判完输入或在途图片等未决事实的拒绝说明。 */
 const CONFIRM_UNSETTLED_TEXT = '还有图片没有整理完，请等最新清单核对完成后再确认。'
 
 /**
  * 用当前轮已消费的 relay 用户消息认领一次动作授权：按精确会话记录核对原主
- * 聊天、发送者与更新入站，再核对登记携带的展示授权与当前身份的一致性，返回
- * 本轮授权消息的原始键与认领的到达登记。借到的父记录、双主并存、无展示授权
- * 或登记后身份漂移都拒绝；认领失败时返回可行动说明，调用方不得进入任何写端口。
+ * 聊天、发送者与更新入站，再按动作门核对到达登记与当前身份的一致性，返回
+ * 本轮授权消息的原始键与认领的到达登记。借到的父记录、双主并存、门内任一成
+ * 分不符都拒绝；认领失败时返回可行动说明，调用方不得进入任何写端口。
  * @param ops - 宿主编排根服务。
  * @param host - 工具宿主面。
  * @param sessionId - 托管会话 id。
  * @param evidence - 发送前读取的本轮证据。
+ * @param gate - 授权门：`displayed` 要求登记携带与最近展示锁定相符的展示授权
+ *   且当前身份与锁定一致（确认、补交）；`session` 要求登记固化了到达时的完整
+ *   身份且与当前身份全项一致，不依赖草稿展示锁（补发、取链接）。
  * @returns 授权消息键与到达登记，或带说明的拒绝。
  */
 async function claimActionAuthority(
@@ -3050,6 +3081,7 @@ async function claimActionAuthority(
   host: MediaToolHost,
   sessionId: string,
   evidence: TurnEvidence | undefined,
+  gate: 'displayed' | 'session',
 ): Promise<{ ok: true; messageKey: string; arrival: ArrivalRecord } | { ok: false; reply: string }> {
   // 消费按精确记录核对：`sessions.of` 沿委派链借到的父记录不承载本会话身份，
   // 不用于授权核对。唯一可写主聊天不可考（双主并存或没有主绑定）时同样拒绝。
@@ -3067,11 +3099,27 @@ async function claimActionAuthority(
   if (senderId === undefined) {
     return { ok: false, reply: AUTHORITY_REJECTION_TEXT.empty_evidence }
   }
+  // 展示门核对登记携带的展示授权与当前身份；会话门核对登记固化的到达身份与
+  // 当前身份全项一致（代次、唯一主聊天、机器人、归属材料）——双主或归属不全
+  // 期间的到达没有固化身份，身份恢复后也不放行。当前身份成分不全时无可比较
+  // 的门材料，先拒绝。取消草稿、另起新稿或重启后没有展示锁定，补发与取链接
+  // 不因此被误拦；到达聊天与发送者仍在认领内按所有权记录核对。
+  let gateInput: { authority: SessionIdentity } | { sessionGate: ArrivalIdentity }
+  if (gate === 'displayed') {
+    gateInput = { authority: sessionIdentityOf(record) }
+  } else {
+    const identity = sessionIdentityOf(record)
+    if (identity.generation === undefined || identity.chat === undefined
+      || identity.botId === undefined || identity.ownership === undefined) {
+      return { ok: false, reply: '暂时无法核实当前微信会话归属，请稍后在原聊天重试。' }
+    }
+    gateInput = { sessionGate: { generation: identity.generation, chat: identity.chat, botId: identity.botId, ownership: identity.ownership } }
+  }
   const claim = ops.arrivals.claimArrival(sessionId, {
     events: evidence?.consumedMessages ?? [],
     homeChat,
     senderId,
-    authority: sessionIdentityOf(record),
+    ...gateInput,
   })
   if (claim.outcome === 'rejected') return { ok: false, reply: AUTHORITY_REJECTION_TEXT[claim.reason] }
   return { ok: true, messageKey: claim.record.messageKey, arrival: claim.record }
@@ -3204,15 +3252,6 @@ function publishActionText(
 }
 
 /**
- * 判定一次分件结算是否构成已确认交付；去重命中的原回执同样是已有确证。
- * @param outcome - 分件结算。
- * @returns 已确认送达或已有确证时为 true。
- */
-function deliveredOf(outcome: PartOutcome): boolean {
-  return outcome.status === 'confirmed' || outcome.status === 'already_sent'
-}
-
-/**
  * 以递增尝试号编排汇总两件：派发顺序、补发规则与身份复核全部走分件账本的统一
  * 编排，不旁路。每次调用都取新的尝试号，用户主动重显不会命中原回执去重；载荷
  * 冲突不改号补发，合并版已确认重入按两件已发诚实投影。`recheck` 在正文回执后、
@@ -3247,8 +3286,27 @@ function publishReviewSummary(
   }, recheck, readyAtMs)
 }
 
-/** 任务短标识的形态：`t` 加从 1 起的序号。 */
+/** 任务短标识的形态：`t` 加不为 0 开头的十进制数字。 */
 const TARGET_REF_PATTERN = /^t([1-9]\d*)$/u
+
+/** 任务短编号的取值空间上界：八位十进制；单会话记录数远小于空间，撞号即拒绝不猜测。 */
+const TASK_REF_SPACE = 100_000_000
+
+/** 任务短编号的派生域标签：与本地意图 id 一起进摘要，编号域内稳定且不含原始 id。 */
+const TASK_REF_DOMAIN = 'yootun-im-weixin-video/task-ref/1'
+
+/**
+ * 从本地意图 id 派生会话内稳定的任务短编号：纯摘要派生，目标列表的过滤组成、
+ * 任务状态变化与进程重启都不改变编号，列表行号不随过滤漂移；编号不含原始
+ * 服务端或本地 id 的任何明文段。
+ * @param operationId - 本地意图 id。
+ * @returns `t` 加一至八位十进制数字。
+ */
+export function taskRefOf(operationId: string): string {
+  const digest = createHash('sha256').update(`${TASK_REF_DOMAIN}\n${operationId}`, 'utf8').digest()
+  const value = 1 + digest.readUInt32BE(0) % (TASK_REF_SPACE - 1)
+  return `t${value}`
+}
 
 /**
  * 读取入参中的任务短标识；缺席为 undefined，形态非法按模型输入错误拒绝。
@@ -3266,16 +3324,17 @@ function targetRefValueOf(args: { readonly targetRef?: unknown }): string | unde
 }
 
 /**
- * 在一份任务记录列表内把短标识解析回意图 id；只接受当前列表中的序号，不接收
- * 服务端 id，映射天然验证归属。
+ * 在一份任务记录列表内把短标识解析回意图 id：按派生编号精确匹配，候选中恰好
+ * 一条相符才放行；未知编号、旧列表序号与派生撞号都不猜对象，返回 undefined，
+ * 映射天然验证归属。
  * @param records - 当前类别的任务记录，按受理先后。
  * @param ref - 模型提供的短标识。
- * @returns 意图 id；越界或未知时为 undefined。
+ * @returns 意图 id；未知、越界或撞号歧义时为 undefined。
  */
 function targetOperationIdOf(records: readonly OperationRecord[], ref: string): string | undefined {
-  const match = TARGET_REF_PATTERN.exec(ref)
-  const index = match === null ? Number.NaN : Number(match[1]) - 1
-  return Number.isInteger(index) && index >= 0 && index < records.length ? records[index]?.operationId : undefined
+  if (TARGET_REF_PATTERN.test(ref) === false) return undefined
+  const matched = records.filter(record => taskRefOf(record.operationId) === ref)
+  return matched.length === 1 ? matched[0]?.operationId : undefined
 }
 
 /**
@@ -3291,20 +3350,60 @@ function operationOwnershipEqualsOf(left: OperationOwnership, right: OperationOw
     && left.agentPreset === right.agentPreset
 }
 
+/** 派生撞号导致短编号无法唯一指认时的列表拒绝说明。 */
+const TASK_LIST_UNAVAILABLE_TEXT = '暂时无法列出可选任务，请稍后再试。'
+
+/** 身份过滤后没有可补发任务的说明；不泄露其他身份下旧任务的存在。 */
+const RESEND_EMPTY_TEXT = '没有可补发的已生成视频；请先确认任务已完成。'
+
+/** 身份过滤后没有可取链接任务的说明；不泄露其他身份下旧任务的存在。 */
+const LINK_EMPTY_TEXT = '还没有已生成的视频；请先确认任务已完成。'
+
 /**
- * 渲染多目标任务的选择列表：会话内短标识、模板与受理时间，不含任何服务端 id。
+ * 渲染多目标任务的选择列表：会话内稳定短编号、模板与受理时间，不含任何服务端
+ * id 或本地 id。编号按 {@link taskRefOf} 从意图 id 派生，列表组成变化不改变已
+ * 展示编号；候选内派生撞号时编号不再唯一指认，不给列表不出歧义行。
  * @param records - 当前类别的任务记录，按受理先后。
  * @param verb - 动作词（「查询」「补发」等）。
- * @returns 多行中文列表。
+ * @returns 多行中文列表；候选为空或撞号时返回对应的不可选说明。
  */
 function taskListTextOf(records: readonly OperationRecord[], verb: string): string {
+  if (records.length === 0) return '当前没有可选的任务。'
   const now = Date.now()
+  const refs = records.map(record => taskRefOf(record.operationId))
+  if (new Set(refs).size !== refs.length) return TASK_LIST_UNAVAILABLE_TEXT
   const lines = records.map((record, index) => {
     const minutes = Math.floor((now - record.wait.acceptedAt) / 60_000)
     const timing = minutes > 0 ? `，约 ${minutes} 分钟前受理` : ''
-    return `· t${index + 1}：${record.spec.versionId}${timing}，回复「${verb} t${index + 1}」选择这一条`
+    const ref = refs[index] ?? ''
+    return `· ${ref}：${record.spec.versionId}${timing}，回复「${verb} ${ref}」选择这一条`
   })
   return ['当前有多个任务，请先说明对象：', ...lines].join('\n')
+}
+
+/**
+ * 按当前精确会话身份过滤任务目标：代次、唯一可写主聊天、机器人与归属材料全项
+ * 一致的原任务才进入列表与可选集合。换绑、换代或借父会话后的旧任务不显示、不
+ * 可选，也不给下游缺省目标留旧任务入口；当前精确记录缺席（借父或无记录）时返
+ * 回空集——身份不可核实就不显示任何任务。记录缺归属材料的旧行同样排除，与下
+ * 游编排侧的身份裁决同口径。
+ * @param host - 工具宿主面。
+ * @param sessionId - 托管会话 id。
+ * @param records - 按状态筛过的候选记录。
+ * @returns 属于当前会话身份的候选，保持受理先后。
+ */
+function identityTargetsOf(host: MediaToolHost, sessionId: string, records: readonly OperationRecord[]): OperationRecord[] {
+  const record = exactSessionRecordOf(host, sessionId)
+  if (record === undefined) return []
+  const ownership = sessionOwnershipOf(record)
+  const homeChat = soleWritableHomeChatOf(record)
+  const botId = homeChat === undefined ? undefined : weixinBotIdOfChat(homeChat)
+  return records.filter(item =>
+    item.generation === record.generation
+    && item.homeChat === homeChat
+    && item.botId === botId
+    && item.ownership !== undefined
+    && operationOwnershipEqualsOf(item.ownership, ownership))
 }
 
 /**
@@ -3542,8 +3641,8 @@ export function ensureOpsFacesForAgent(host: MediaToolHost, config: ToolsConfig,
 }
 
 /**
- * 固定回复编排入口：指引、当前账本、进度、补发与另做一条。查询与补发不创建
- * 远端任务；`new_draft` 另做一条建立待核对草稿，不继承旧确认。
+ * 固定回复编排入口：指引、当前账本、进度、补发、原链接与另做一条。查询、补发
+ * 与链接不创建远端任务；`new_draft` 另做一条建立待核对草稿，不继承旧确认。
  * @param host - 工具宿主面。
  * @param config - 已校验的工具配置。
  * @param args - registry 校验后的入参。
@@ -3561,7 +3660,7 @@ export async function runVideoReply<AgentType extends { readonly session: TurnEv
     const reply = replyModeOf(args, allowed)
     if (Object.keys(args).some(key => !allowed.includes(key))) throw new MediaWorkflowError('workflow_invalid', 'video reply received unexpected input')
     const action = args.action
-    if (action !== 'guide' && action !== 'current' && action !== 'progress' && action !== 'resend' && action !== 'new_draft') {
+    if (action !== 'guide' && action !== 'current' && action !== 'progress' && action !== 'resend' && action !== 'link' && action !== 'new_draft') {
       throw new MediaWorkflowError('workflow_invalid', 'video reply action is unknown')
     }
     if (exec.agent === undefined) throw new MediaWorkflowError('workflow_invalid', 'video reply has no agent')
@@ -3636,7 +3735,7 @@ export async function runVideoReply<AgentType extends { readonly session: TurnEv
             action,
             outcome: 'none',
             sent: [],
-            note: '本轮还有其他工具操作一起执行，正式核对单未发送；请等本轮处理完成后单独调用 current（direct）重新发送，不要自行拼发正式汇总。',
+            note: '本轮混批或已有正文，正式核对单未发送；请等本轮结束后下一轮单独调用 current（direct）重发，并向用户说明稍后会补发整理结果，不要自行拼发正式汇总。',
           }
         }
         if (!eligibility.ready) {
@@ -3692,18 +3791,31 @@ export async function runVideoReply<AgentType extends { readonly session: TurnEv
       }
       case 'progress': {
         const ref = targetRefValueOf(args)
-        const targets = ops.store.ofSession(sessionId).filter(record => record.taskId !== undefined && record.wait.terminal === undefined)
+        // 目标列表含已终态的意图：多条终态询问对象后，targetRef 必须能选中其
+        // 中一条，不能只列进行中任务造成指明后仍找不到目标的死循环。目标先按
+        // 当前精确会话身份过滤：换绑或换代后的旧任务不进列表、不可指认。
+        const targets = identityTargetsOf(host, sessionId, ops.store.ofSession(sessionId).filter(record => record.taskId !== undefined && record.archivedAt === undefined))
         // 一次实际查询并等待其结算后按最新事实投影：加不加 targetRef 都只
         // await progressAfterPoll 一次，查询挂起期间不先发旧进度；查询把目标
         // 推进终态时终态回执已由后台按分件协议投递，主动进度不再重复同一份
         // 事实，只收束本轮。
         const progressReply = async (target: string | undefined): Promise<VideoReplySuccess> => {
           const settledId = target ?? (targets.length === 1 ? targets[0]?.operationId : undefined)
+          // 查询前锁定终态事实：只有原本进行中、本次推进终态且新通知已送达时才
+          // 抑制重复回复；原本就终态的查询无新通知可依赖，必须正常回进度。
+          const wasTerminal = settledId === undefined
+            ? false
+            : ops.store.of(settledId)?.wait.terminal !== undefined
           const text = target === undefined
             ? await ops.progressAfterPoll(sessionId, Date.now())
             : await ops.progressAfterPoll(sessionId, Date.now(), target)
           const settled = settledId === undefined ? undefined : ops.store.of(settledId)
           if (settled !== undefined && settled.wait.terminal !== undefined) {
+            if (wasTerminal) {
+              // 原本就终态：按当前快照正常回进度，direct 直发进度分件并收尾。
+              const sent = await sendDirect('progress', text, 'progress', ops.delivery.observerNowMs())
+              return { ok: true, action, outcome: replyOutcomeOf(sent), ...fixedReply(sent, text) }
+            }
             // 查询把目标推进终态后，终态回执已由后台按分件协议投递，主动进度不
             // 再重复同一份事实，也不增发：direct 只在终态通知确认送达后收束本轮
             // （文件送达不明时以待核对说明的结算为准），否则把投影交回模型补答；
@@ -3725,33 +3837,63 @@ export async function runVideoReply<AgentType extends { readonly session: TurnEv
           }
           return await progressReply(target)
         }
+        // 无明示目标时未决提交优先：当前身份下存在未核对的付费事实（可能已占用
+        // 生成次数）时，如实提示待核对、不重复提交，不发起查询，也不因唯一或多
+        // 条旧终态把它遮挡。有明示目标时仍单独按该条查。
+        const pendingSubmission = identityTargetsOf(host, sessionId, ops.store.ofSession(sessionId).filter(record =>
+          record.phase === 'uncertain' && record.archivedAt === undefined))[0]
+        if (pendingSubmission !== undefined) {
+          const sent = await sendDirect('progress', SUBMISSION_UNCERTAIN_TEXT, 'progress', ops.delivery.observerNowMs())
+          return { ok: true, action, outcome: replyOutcomeOf(sent), ...fixedReply(sent, SUBMISSION_UNCERTAIN_TEXT) }
+        }
         if (targets.length > 1) {
           return await targetListReply('progress', taskListTextOf(targets, '查进度'))
         }
-        return await progressReply(undefined)
+        // 单条也显式传确切目标，查询不依赖编排口的缺省回选；0 条走会话级投影，
+        // 不触碰任何具体任务事实。
+        const sole = targets[0]
+        return await progressReply(sole?.operationId)
       }
       case 'resend': {
         const ref = targetRefValueOf(args)
-        const targets = ops.store.ofSession(sessionId).filter(record =>
-          record.phase === 'accepted' && record.wait.terminal?.status === 'succeeded' && record.archivedAt === undefined)
+        // 目标先按当前精确会话身份过滤：换绑或换代后的旧任务不进列表、不可指
+        // 认，也不给缺省目标留旧任务入口。
+        const targets = identityTargetsOf(host, sessionId, ops.store.ofSession(sessionId).filter(record =>
+          record.phase === 'accepted' && record.wait.terminal?.status === 'succeeded' && record.archivedAt === undefined))
+        // 解析唯一确切目标：0 条（身份过滤后没有可补发任务）与多条未指明都不进
+        // 授权、不调编排口——编排口的缺省回选会越过身份过滤；单条也显式传目
+        // 标，指明未知编号都澄清。这些路径都不消费登记。
         let target: string | undefined
         if (ref !== undefined) {
           target = targetOperationIdOf(targets, ref)
           if (target === undefined) {
             return await targetListReply('resend', `任务编号 ${ref} 不在当前任务里。${taskListTextOf(targets, '补发视频')}`)
           }
+        } else if (targets.length === 1) {
+          target = targets[0]?.operationId
         } else if (targets.length > 1) {
           return await targetListReply('resend', taskListTextOf(targets, '补发视频'))
+        } else {
+          const sent = await sendDirect('resend_notice', RESEND_EMPTY_TEXT, 'notice')
+          return { ok: true, action, outcome: 'refused', ...fixedReply(sent, RESEND_EMPTY_TEXT) }
+        }
+        if (target === undefined) {
+          const sent = await sendDirect('resend_notice', RESEND_EMPTY_TEXT, 'notice')
+          return { ok: true, action, outcome: 'refused', ...fixedReply(sent, RESEND_EMPTY_TEXT) }
         }
         // 混批、丢证或有正文时不补发：与批内其他调用一起执行可能重复投递。
         if (!exclusive) {
-          const text = '本轮还有其他工具操作一起执行；为避免与其他请求混淆，已暂停本次操作。请等本轮处理完成后重新提出。'
+          const text = pausedNoticeOf(evidence, '补发')
           const sent = await sendDirect('resend_notice', text, 'notice')
           return { ok: true, action, outcome: 'refused', ...fixedReply(sent, text) }
         }
-        // 进入补发端口前认领并一次性消费本轮授权：没有本轮真实入站授权、授权
-        // 已被消费或已被更新入站替换时，不触发任何补发。
-        const authority = await claimActionAuthority(ops, host, sessionId, evidence)
+        // 进入补发端口前认领并一次性消费本轮授权：补发对象是已成功的原任务，
+        // 授权走会话身份门——本轮真实入站、唯一最新、一次性，登记固化了到达时
+        // 的完整身份且与当前身份全项一致，不依赖当前草稿的展示锁；取消草稿、
+        // 另起新稿或重启后的补发不因此被误拦。原任务归属由目标过滤与编排侧身
+        // 份裁决核对。没有本轮真实入站授权、授权已被消费、身份漂移或已被更新
+        // 入站替换时，不触发任何补发。
+        const authority = await claimActionAuthority(ops, host, sessionId, evidence, 'session')
         if (!authority.ok) {
           const sent = await sendDirect('resend_notice', authority.reply, 'notice')
           return { ok: true, action, outcome: 'refused', ...fixedReply(sent, authority.reply) }
@@ -3761,15 +3903,74 @@ export async function runVideoReply<AgentType extends { readonly session: TurnEv
           const sent = await sendDirect('resend_notice', notice, 'notice')
           return { ok: true, action, outcome: 'refused', ...fixedReply(sent, notice) }
         }
-        const result = target === undefined
-          ? await ops.resendOriginal(sessionId)
-          : await ops.resendOriginal(sessionId, target)
+        const result = await ops.resendOriginal(sessionId, target)
         if (result.sent) {
           // 文件分件已在补发内部按分件协议确认送达；此处只投影事实并收尾。
           if (reply === 'direct') await concludeAfterDelivered(exec, evidence, true)
           return { ok: true, action, outcome: 'sent', sent: ['video_file'], ...(reply === 'direct' ? {} : { note: result.reply }) }
         }
+        if (result.linkSent === true) {
+          // 补发失败后链接兜底已按分件协议确认送达：投影为已投递链接并收尾，
+          // 不再另发一条矛盾的失败提醒。
+          if (reply === 'direct') await concludeAfterDelivered(exec, evidence, true)
+          return { ok: true, action, outcome: 'sent', sent: ['video_link'] }
+        }
         const sent = await sendDirect('resend_notice', result.reply, 'notice')
+        return { ok: true, action, outcome: 'refused', ...fixedReply(sent, result.reply) }
+      }
+      case 'link': {
+        const ref = targetRefValueOf(args)
+        // 目标先按当前精确会话身份过滤：换绑或换代后的旧任务不进列表、不可指
+        // 认，也不给缺省目标留旧任务入口。
+        const targets = identityTargetsOf(host, sessionId, ops.store.ofSession(sessionId).filter(record =>
+          record.phase === 'accepted' && record.wait.terminal?.status === 'succeeded' && record.archivedAt === undefined))
+        // 解析唯一确切目标：口径与补发相同——0 条与多条未指明都不进授权、不调
+        // 编排口的缺省回选；单条显式传目标，指明未知编号都澄清。
+        let target: string | undefined
+        if (ref !== undefined) {
+          target = targetOperationIdOf(targets, ref)
+          if (target === undefined) {
+            return await targetListReply('link', `任务编号 ${ref} 不在当前任务里。${taskListTextOf(targets, '要链接')}`)
+          }
+        } else if (targets.length === 1) {
+          target = targets[0]?.operationId
+        } else if (targets.length > 1) {
+          return await targetListReply('link', taskListTextOf(targets, '要链接'))
+        } else {
+          const sent = await sendDirect('link_notice', LINK_EMPTY_TEXT, 'notice')
+          return { ok: true, action, outcome: 'refused', ...fixedReply(sent, LINK_EMPTY_TEXT) }
+        }
+        if (target === undefined) {
+          const sent = await sendDirect('link_notice', LINK_EMPTY_TEXT, 'notice')
+          return { ok: true, action, outcome: 'refused', ...fixedReply(sent, LINK_EMPTY_TEXT) }
+        }
+        // 混批、丢证或有正文时不提供链接：与批内其他调用一起执行可能重复投递。
+        if (!exclusive) {
+          const text = pausedNoticeOf(evidence, '链接补发')
+          const sent = await sendDirect('link_notice', text, 'notice')
+          return { ok: true, action, outcome: 'refused', ...fixedReply(sent, text) }
+        }
+        // 链接指向用户数据：提供前认领并一次性消费本轮授权。授权走会话身份门
+        // （与补发同口径）：不依赖当前草稿的展示锁，登记固化了到达时的完整身份
+        // 且与当前身份全项一致；没有本轮真实入站授权、授权已被消费或身份漂移
+        // 时不投递，每次授权至多一次。
+        const authority = await claimActionAuthority(ops, host, sessionId, evidence, 'session')
+        if (!authority.ok) {
+          const sent = await sendDirect('link_notice', authority.reply, 'notice')
+          return { ok: true, action, outcome: 'refused', ...fixedReply(sent, authority.reply) }
+        }
+        if (ops.arrivals.consume(sessionId, authority.messageKey) === undefined) {
+          const notice = AUTHORITY_REJECTION_TEXT.already_consumed
+          const sent = await sendDirect('link_notice', notice, 'notice')
+          return { ok: true, action, outcome: 'refused', ...fixedReply(sent, notice) }
+        }
+        const result = await ops.sendOriginalLink(sessionId, target)
+        if (result.sent) {
+          // 链接只经分件账本直发给核实通过的对象，不进入工具返回内容。
+          if (reply === 'direct') await concludeAfterDelivered(exec, evidence, true)
+          return { ok: true, action, outcome: 'sent', sent: ['video_link'] }
+        }
+        const sent = await sendDirect('link_notice', result.reply, 'notice')
         return { ok: true, action, outcome: 'refused', ...fixedReply(sent, result.reply) }
       }
       case 'new_draft': {
@@ -3794,10 +3995,11 @@ export async function runVideoReply<AgentType extends { readonly session: TurnEv
           return { ok: true, action, outcome: replyOutcomeOf(sent), ...fixedReply(sent, '已开始一份新草稿，等待用户发送图片。') }
         }
         // previous：按 targetRef 或唯一已完结记录确定原快照；无效、越界或多目标
-        // 未指明都澄清，不动现稿。
+        // 未指明都澄清，不动现稿。候选先按当前精确会话身份过滤：换绑或换代后
+        // 的旧快照不进列表、不可复制。
         const ref = targetRefValueOf(args)
-        const completed = ops.store.ofSession(sessionId)
-          .filter(record => record.phase === 'accepted' && record.wait.terminal?.status === 'succeeded')
+        const completed = identityTargetsOf(host, sessionId, ops.store.ofSession(sessionId)
+          .filter(record => record.phase === 'accepted' && record.wait.terminal?.status === 'succeeded'))
         if (completed.length === 0) {
           return await clarifyNewDraft('还没有可以复用的原快照，先完成一次生成后再说「另做一条」。')
         }
@@ -3936,13 +4138,18 @@ export async function runVideoGenerate<AgentType extends { readonly session: Tur
       // 内、身份未变、至多一次在途）；模型面只提供列表短标识，资格不成立不写入。
       // 混批、丢证或有正文时不执行补交：与批内其他调用一起写入可能重复付费。
       if (!exclusive) {
-        const text = '本轮还有其他工具操作一起执行；为避免与其他请求混淆，已暂停本次操作。请等本轮处理完成后重新提出。'
+        const text = pausedNoticeOf(evidence, '重试')
         const notice = await replyNotice('retry_notice', text)
         return { ok: true, action, outcome: 'refused', delivery: notice.delivery, sent: notice.sent, ...noteOf(text, notice.degraded) }
       }
       const ref = targetRefValueOf(args)
-      const targets = ops.store.ofSession(sessionId).filter(record =>
-        record.phase === 'uncertain' && record.archivedAt === undefined && record.replay !== undefined && record.replay.until > Date.now())
+      // 目标先按当前精确会话身份过滤：换绑或换代后的旧提交不进可选集合；资格
+      // 判断（展示授权门）不因此放松。
+      const targets = identityTargetsOf(host, sessionId, ops.store.ofSession(sessionId).filter(record =>
+        record.phase === 'uncertain' && record.archivedAt === undefined && record.replay !== undefined && record.replay.until > Date.now()))
+      // 解析唯一确切目标：0 条（身份过滤后没有可重试提交）与多条未指明都不进
+      // 授权、不调编排口——编排口的缺省回选会越过身份过滤；单条也显式传目标。
+      // 这些路径都不消费登记。
       let target: string | undefined
       if (ref !== undefined) {
         target = targetOperationIdOf(targets, ref)
@@ -3951,10 +4158,25 @@ export async function runVideoGenerate<AgentType extends { readonly session: Tur
           const notice = await replyNotice('retry_notice', text)
           return { ok: true, action, outcome: 'refused', delivery: notice.delivery, sent: notice.sent, ...noteOf(text, notice.degraded) }
         }
+      } else if (targets.length === 1) {
+        target = targets[0]?.operationId
+      } else if (targets.length > 1) {
+        const text = '有多个未核对的原提交，请先说明要重试哪一次。'
+        const notice = await replyNotice('retry_notice', text)
+        return { ok: true, action, outcome: 'refused', delivery: notice.delivery, sent: notice.sent, ...noteOf(text, notice.degraded) }
+      } else {
+        const text = '没有可重试的原提交；请先核对任务状态，不要重复确认。'
+        const notice = await replyNotice('retry_notice', text)
+        return { ok: true, action, outcome: 'refused', delivery: notice.delivery, sent: notice.sent, ...noteOf(text, notice.degraded) }
+      }
+      if (target === undefined) {
+        const text = '没有可重试的原提交；请先核对任务状态，不要重复确认。'
+        const notice = await replyNotice('retry_notice', text)
+        return { ok: true, action, outcome: 'refused', delivery: notice.delivery, sent: notice.sent, ...noteOf(text, notice.degraded) }
       }
       // 进入补交端口前认领并一次性消费本轮授权：没有本轮真实入站授权时用户对
       // 原提交的重试要求无法核实，不写入；每次授权至多一次补交。
-      const authority = await claimActionAuthority(ops, host, sessionId, evidence)
+      const authority = await claimActionAuthority(ops, host, sessionId, evidence, 'displayed')
       if (!authority.ok) {
         const notice = await replyNotice('retry_notice', authority.reply)
         return { ok: true, action, outcome: 'refused', delivery: notice.delivery, sent: notice.sent, ...noteOf(authority.reply, notice.degraded) }
@@ -3966,10 +4188,8 @@ export async function runVideoGenerate<AgentType extends { readonly session: Tur
       // 补交走本次工具执行的原取消信号与本次已认领的到达登记：登记以变量结构
       // 随 options 传入，编排侧在下一轮接收 arrival 后用它复核本次授权；当前
       // 签名按结构兼容接受，不在此重复补交资格判断。
-      const replayOptions: { target?: string; signal: AbortSignal; arrival: ArrivalRecord } =
-        target === undefined
-          ? { signal: exec.signal, arrival: authority.arrival }
-          : { target, signal: exec.signal, arrival: authority.arrival }
+      const replayOptions: { target: string; signal: AbortSignal; arrival: ArrivalRecord } =
+        { target, signal: exec.signal, arrival: authority.arrival }
       const result = await ops.retryOriginalSubmission(sessionId, replayOptions)
       if (result.ok) {
         const delivered = noticeDeliveredOf(ops, result.record.operationId)
@@ -3984,13 +4204,13 @@ export async function runVideoGenerate<AgentType extends { readonly session: Tur
     }
     // 混批、丢证或有正文时不确认：确认与批内其他调用并跑可能重复占用生成次数。
     if (!exclusive) {
-      const noticeText = '本轮还有其他工具操作一起执行；为避免与其他请求混淆，已暂停本次确认。请等本轮处理完成后重新确认。'
+      const noticeText = pausedNoticeOf(evidence, '确认')
       const sent = await replyNotice('confirm_refusal', noticeText)
       return { ok: true, action, outcome: 'refused', delivery: sent.delivery, sent: sent.sent, ...noteOf(noticeText, sent.degraded) }
     }
     // 确认授权来自本轮实际被消费的用户消息：认领核对原主聊天、发送者、更新入
     // 站与登记资格，不借最新触发消息猜确认对象；认领失败不进入确认端口。
-    const authority = await claimActionAuthority(ops, host, sessionId, evidence)
+    const authority = await claimActionAuthority(ops, host, sessionId, evidence, 'displayed')
     if (!authority.ok) {
       const sent = await replyNotice('confirm_refusal', authority.reply)
       return { ok: true, action, outcome: 'refused', delivery: sent.delivery, sent: sent.sent, ...noteOf(authority.reply, sent.degraded) }
@@ -4129,12 +4349,12 @@ export function workflowTools(config: ToolsConfig, host?: MediaToolHost): ToolDe
       }),
       defineTool({
         name: 'im_video_reply',
-        description: 'Guide, current checklist, task progress, resend of the finished video, or a fresh draft. Read-only for progress and resend; new_draft starts another draft.',
+        description: 'Guide, current checklist, task progress, resend of the finished video, its original link, or a fresh draft. Read-only for progress, resend and link; new_draft starts another draft.',
         parameters: {
           action: {
             type: 'string',
             required: true,
-            description: 'One of guide, current, progress, resend, new_draft.',
+            description: 'One of guide, current, progress, resend, link, new_draft.',
           },
           reply: { type: 'string', description: 'direct asks the host to send the standard reply and finish the turn.' },
           source: { type: 'string', description: 'For new_draft only: fresh starts from new photos, previous reuses the only finished snapshot.' },

@@ -1,6 +1,6 @@
 /**
  * 固定回复与付费动作的本轮证据：从公开 Session 事件读取当前轮的已消费 relay
- * 用户消息与 assistant 批次声明，供入站认领与独占裁决使用。只读取事件，不
+ * 用户消息与 assistant 批次声明，供入站认领与资格裁决使用。只读取事件，不
  * 判断话意，不写任何状态；读取面缺席或本轮边界不可证明时一切证据不足。
  * @module
  */
@@ -18,14 +18,16 @@ export interface TurnEventReader {
 
 /** 当前轮的证据聚合；`bounded` 为 false 时各聚合为空且不构成任何授权。 */
 export interface TurnEvidence {
-  /** 本轮已进入 step 的用户消息，按事件顺序；IM relay 之外的一并保留，由认领方过滤。 */
+  /** 当前入站段（最后一个含用户消息的 step 起）的消息，按事件顺序；IM relay 之外的一并保留，由认领方过滤。 */
   readonly consumedMessages: readonly ConsumedRelayMessage[]
   /** 当前批次声明的工具调用 id，按声明顺序去重。 */
   readonly declaredCallIds: readonly string[]
   /** 当前批次声明的工具调用总数。 */
   readonly declaredToolCalls: number
-  /** 本轮（含先前步骤）是否已有将随轮末输出渲染器发送的正文。 */
+  /** 当前入站段内是否已有将随轮末输出渲染器发送的正文。 */
   readonly hasText: boolean
+  /** 整轮（含先前入站段）是否仍有未随轮末渲染发出的正文。 */
+  readonly hasUnsentText: boolean
   /** 是否在窗口内取得了本轮边界（`turn/start`）；false 时证据不足。 */
   readonly bounded: boolean
 }
@@ -43,13 +45,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * 从窗口内事件提取当前轮证据：取最近一个 `turn/start` 之后的事件聚合
- * `user/message` 载荷（`id` 与 `source`），消费证据覆盖整轮。非空 assistant
- * 正文同样聚合整轮：官方 IM 的回复正文按轮次累积、轮末才经 `yootun-text`
- * 发出，先前步骤的正文仍未发出、将与当前批次一起投递，同样构成独占障碍。
- * 工具调用声明只聚合本轮最后一个 `step/start` 之后声明的 assistant 批次——
- * 先前步骤的调用已经执行完毕，静默的只读调用不阻断当前批次的独占。窗口内
- * 没有 `turn/start` 时本轮边界不可证明，证据为空。
+ * 从窗口内事件提取当前轮证据：取最近一个 `turn/start` 之后的事件，以最后一个
+ * 含用户消息的 step 为当前入站段——用户在轮中插入的独立新入站 step 开启新段，
+ * 先前段（旧消息与对旧消息的响应正文）不构成当前授权段的证据或障碍；同一段
+ * 内的全部消息保留，混合入站交认领方拒绝。载荷形状无效的消息同样开启新段
+ * （它不能授权，认领方按证据不足拒绝）。当前段聚合 `user/message` 载荷（`id`
+ * 与 `source`）与非空 assistant 正文；整轮非空正文另聚合为 `hasUnsentText`，
+ * 供收场前核对未发出的先前段回答。工具调用声明只聚合本轮最后一个 `step/start`
+ * 之后声明的 assistant 批次——先前步骤的调用已经执行完毕，静默的只读调用不
+ * 阻断当前批次。窗口内没有 `turn/start` 时本轮边界不可证明，证据为空。
  * @param events - 尾部窗口内的事件快照。
  * @returns 当前轮证据。
  */
@@ -63,21 +67,27 @@ function evidenceOf(events: readonly unknown[]): TurnEvidence {
     }
   }
   if (boundary < 0) {
-    return { consumedMessages: [], declaredCallIds: [], declaredToolCalls: 0, hasText: false, bounded: false }
+    return { consumedMessages: [], declaredCallIds: [], declaredToolCalls: 0, hasText: false, hasUnsentText: false, bounded: false }
   }
+  // 入站段锚：最后一个含用户消息的 step 的起点；消息先于任何 step 到达时按
+  // 消息自身位置锚定。同一 step 的多条消息同段保留，跨 step 的旧入站被隔离。
+  let segmentStart = boundary
   let batchBoundary = boundary
   for (let index = boundary + 1; index < events.length; index += 1) {
     const event = events[index]
-    if (isRecord(event) && event.type === 'step/start') batchBoundary = index
+    if (!isRecord(event)) continue
+    if (event.type === 'step/start') batchBoundary = index
+    if (event.type === 'user/message') segmentStart = Math.min(batchBoundary, index)
   }
   const consumedMessages: ConsumedRelayMessage[] = []
   const declaredCallIds: string[] = []
   let declaredToolCalls = 0
   let hasText = false
+  let hasUnsentText = false
   for (let index = boundary + 1; index < events.length; index += 1) {
     const event = events[index]
     if (!isRecord(event) || !isRecord(event.data)) continue
-    if (event.type === 'user/message') {
+    if (event.type === 'user/message' && index >= segmentStart) {
       const { id, source } = event.data
       if (typeof id !== 'string' || !isRecord(source)) continue
       const kind = typeof source.kind === 'string' ? source.kind : ''
@@ -90,17 +100,20 @@ function evidenceOf(events: readonly unknown[]): TurnEvidence {
     const blocks = isRecord(message) && Array.isArray(message.content) ? message.content : []
     for (const block of blocks) {
       if (!isRecord(block)) continue
-      // 正文按整轮聚合：轮末 yootun-text 发送的是全轮累积的正文，先前步骤的
-      // 正文也尚未发出。
-      if (block.type === 'text' && typeof block.text === 'string' && block.text.trim() !== '') hasText = true
-      // 工具声明只看当前批次：先前步骤的调用已经执行完毕，不构成独占障碍。
+      // 正文按所在入站段聚合：段内正文将与当前批次的固定回复一起投递，取消付
+      // 费与固定发送资格；先前段的正文属于对旧消息的回答，只计入整轮未发正文。
+      if (block.type === 'text' && typeof block.text === 'string' && block.text.trim() !== '') {
+        if (index > segmentStart) hasText = true
+        hasUnsentText = true
+      }
+      // 工具声明只看当前批次：先前步骤的调用已经执行完毕，不构成资格障碍。
       if (index > batchBoundary && block.type === 'tool-call' && typeof block.id === 'string') {
         declaredToolCalls += 1
         if (!declaredCallIds.includes(block.id)) declaredCallIds.push(block.id)
       }
     }
   }
-  return { consumedMessages, declaredCallIds, declaredToolCalls, hasText, bounded: true }
+  return { consumedMessages, declaredCallIds, declaredToolCalls, hasText, hasUnsentText, bounded: true }
 }
 
 /**
@@ -124,15 +137,29 @@ export async function readTurnEvidence(session: TurnEventReader): Promise<TurnEv
 
 /**
  * 判定一次调用是否处在独占的末次工具批次：本轮有边界证据、当前批次恰好只声
- * 明了一次工具调用且就是本次调用、且整轮没有将随轮末 `yootun-text` 一起发送
- * 的正文。先前步骤已完成且无正文的调用不影响本批独占；本轮任何非空正文、
- * 当前批次混批、丢证或其他调用均为 false，调用方不得发送固定回复、不得执行
- * 付费动作。
+ * 明了一次工具调用且就是本次调用、且当前入站段没有将随轮末输出渲染器一起发
+ * 送的正文。段内正文与确认、补发等付费动作同轮投递会造成混淆，取消资格；重
+ * 复占用另由入站授权的一次性认领与幂等键防护。跨 step 独立新入站开启的新段
+ * 不带先前段的正文与调用——旧回答不阻断新入站后的确认。当前批次混批、丢证、
+ * 无边界或段内有正文均为 false，调用方不得发送固定回复、不得执行付费动作。
  * @param evidence - 当前轮证据；undefined 视为证据不足。
  * @param callId - 本次执行的调用 id。
- * @returns 当前批次独占且整轮无正文时为 true。
+ * @returns 当前批次独占且段内无正文时为 true。
  */
 export function exclusiveBatchOf(evidence: TurnEvidence | undefined, callId: string | undefined): boolean {
   if (evidence === undefined || !evidence.bounded || callId === undefined) return false
   return evidence.declaredToolCalls === 1 && evidence.declaredCallIds.includes(callId) && !evidence.hasText
+}
+
+/**
+ * 判定一次调用在受控交付后能否结束回合：发送资格成立且整轮没有仍会随轮末渲
+ * 染发出的正文（含先前段）。收场后轮次立即进入终态，先前段的回答会在受理通
+ * 知之后才孤立发出、把旧事实误报成最新结论；带整轮正文的批次只发送不收场，
+ * 让正文按轮次连贯发出。
+ * @param evidence - 当前轮证据；undefined 视为证据不足。
+ * @param callId - 本次执行的调用 id。
+ * @returns 可在不迟发先前段回答的前提下结束回合时为 true。
+ */
+export function settleBatchOf(evidence: TurnEvidence | undefined, callId: string | undefined): boolean {
+  return exclusiveBatchOf(evidence, callId) && evidence?.hasUnsentText === false
 }

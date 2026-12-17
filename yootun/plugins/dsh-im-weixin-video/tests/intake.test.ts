@@ -561,3 +561,77 @@ test('展示锁定按会话隔离：新展示覆盖旧锁定，退役清除', ()
   ledger.drop(SESSION)
   assert.equal(ledger.displayedAuthorityOf(SESSION), undefined, '会话退役清除锁定')
 })
+
+// ---------------------------------------------------------------------------------------------------------------
+// 会话身份门的登记核对：到达身份四项成分齐全时固化进登记，与展示授权无关；
+// 消费时与当前身份全项比较。借父、双主或归属不全期间的到达不固化身份，身份
+// 恢复后也不放行。
+
+/** 与固化身份一致的会话门夹具。 */
+function sessionGateOf(overrides: Partial<{ generation: number; chat: string; botId: string; ownership: OperationOwnership }> = {}) {
+  return { generation: 1, chat: 'weixin:bot-1|user:user', botId: 'bot-1', ownership: OWNERSHIP, ...overrides }
+}
+
+test('会话身份门：登记固化完整身份且与门全项一致时放行', () => {
+  const ledger = new ArrivalLedger()
+  const message = messageOf({ chat: { key: 'weixin:bot-1|user:user' as ImChatKey, bot: 'bot-1', ref: { id: 'chat', type: 'direct' }, source: brandString<ImSourceId>('weixin') } })
+  ledger.register(SESSION, message, undefined, matchedContextOf()).complete()
+  const record = ledger.pending(SESSION, message.key)
+  assert.ok(record !== undefined)
+  assert.ok(record.identity !== undefined, '成分齐全的登记固化到达身份')
+  const claim = ledger.claimArrival(SESSION, {
+    events: [relayEventOf(message)],
+    homeChat: 'weixin:bot-1|user:user',
+    senderId: 'user',
+    sessionGate: sessionGateOf(),
+  })
+  assert.ok(claim.outcome === 'claimed', `固化身份与门一致时放行：${claim.outcome === 'rejected' ? claim.reason : 'claimed'}`)
+})
+
+test('会话身份门：借父或双主期间到达不固化身份，身份恢复后仍拒绝', () => {
+  const ledger = new ArrivalLedger()
+  const message = messageOf({ chat: { key: 'weixin:bot-1|user:user' as ImChatKey, bot: 'bot-1', ref: { id: 'chat', type: 'direct' }, source: brandString<ImSourceId>('weixin') } })
+  ledger.register(SESSION, message, undefined, matchedContextOf({ homeChat: undefined, botId: undefined, ownership: undefined })).complete()
+  const record = ledger.pending(SESSION, message.key)
+  assert.ok(record !== undefined)
+  assert.equal(record.identity, undefined, '成分不全的到达不固化身份')
+  const claim = ledger.claimArrival(SESSION, {
+    events: [relayEventOf(message)],
+    homeChat: 'weixin:bot-1|user:user',
+    senderId: 'user',
+    sessionGate: sessionGateOf(),
+  })
+  assert.ok(claim.outcome === 'rejected' && claim.reason === 'arrival_identity_missing', `身份恢复后不放行：${claim.outcome === 'claimed' ? 'claimed' : claim.reason}`)
+})
+
+test('会话身份门：固化身份与门任一成分不符都拒绝', () => {
+  const ledger = new ArrivalLedger()
+  const message = messageOf({ chat: { key: 'weixin:bot-1|user:user' as ImChatKey, bot: 'bot-1', ref: { id: 'chat', type: 'direct' }, source: brandString<ImSourceId>('weixin') } })
+  ledger.register(SESSION, message, undefined, matchedContextOf()).complete()
+  for (const [label, gate] of [
+    ['代次', sessionGateOf({ generation: 2 })],
+    ['主聊天', sessionGateOf({ chat: 'weixin:bot-1|user:other' })],
+    ['机器人', sessionGateOf({ botId: 'bot-2' })],
+    ['归属材料', sessionGateOf({ ownership: { ...OWNERSHIP, ownerDigest: 'other' } })],
+  ] as const) {
+    const claim = ledger.claimArrival(SESSION, {
+      events: [relayEventOf(message)],
+      homeChat: 'weixin:bot-1|user:user',
+      senderId: 'user',
+      sessionGate: gate,
+    })
+    assert.ok(claim.outcome === 'rejected' && claim.reason === 'arrival_identity_drifted', `${label}漂移拒绝：${claim.outcome === 'claimed' ? 'claimed' : claim.reason}`)
+  }
+})
+
+test('会话身份门缺席时不核对到达身份', () => {
+  const ledger = new ArrivalLedger()
+  const message = messageOf({ chat: { key: 'weixin:bot-1|user:user' as ImChatKey, bot: 'bot-1', ref: { id: 'chat', type: 'direct' }, source: brandString<ImSourceId>('weixin') } })
+  ledger.register(SESSION, message, undefined, matchedContextOf({ homeChat: undefined, botId: undefined, ownership: undefined })).complete()
+  const claim = ledger.claimArrival(SESSION, {
+    events: [relayEventOf(message)],
+    homeChat: 'weixin:bot-1|user:user',
+    senderId: 'user',
+  })
+  assert.ok(claim.outcome === 'claimed', `缺省输入与旧调用方兼容：${claim.outcome === 'rejected' ? claim.reason : 'claimed'}`)
+})

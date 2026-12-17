@@ -62,6 +62,7 @@ import {
 } from './support/orchestration-host.ts'
 import { validConfig, validMultiVersionConfig, validPolicyRoleConfig } from './support/config.ts'
 import { createFailureReply } from '../src/failure-reasons.ts'
+import { taskRefOf } from '../src/tools.ts'
 import type { DraftSlot } from '../src/draft.ts'
 import { OPERATION_SCHEMA_VERSION, sendOperationIdOf, sessionOwnershipOf } from '../src/operation-store.ts'
 import type { DeliveryPart, OperationRecord } from '../src/operation-store.ts'
@@ -470,7 +471,7 @@ test('混批降级：同批两调用时 direct 确认拒绝付费不发送不收
     const generateResult = latestToolResultOf(answerRequest, 'im_video_generate') as { outcome?: unknown; sent?: unknown[]; note?: unknown }
     assert.equal(generateResult.outcome, 'refused')
     assert.deepEqual(generateResult.sent, [])
-    assert.match(String(generateResult.note), /已暂停本次确认/u)
+    assert.match(String(generateResult.note), /这次确认和其他操作同时进行/u, '混批拒绝说明准确指出并行操作')
     const specResult = latestToolResultOf(answerRequest, 'im_workflow_spec') as { version?: unknown }
     assert.ok(specResult.version !== undefined, '同批只读调用照常执行')
   } finally {
@@ -648,7 +649,8 @@ test('未登记的 relay 消息不能授权确认：拒绝付费并给出可行�
     await idle
     assert.equal(host.mcpCalls.filter(call => call.name === 'mcp__yootun-agent__yootun_video_task_create').length, 0, '无登记授权不付费')
     const texts = sentTextsOf(host)
-    assert.match(texts, /本轮消费的消息没有对应的入站登记/u, '宿主发送可行动拒绝说明')
+    assert.match(texts, /这条消息暂时无法核实来源，不能作为您的确认依据/u, '宿主发送通俗可行动拒绝说明')
+    assert.ok(!texts.includes('入站登记'), '用户面文案不暴露内部登记词汇')
     assert.equal(adapter.script.length, 1, '拒绝收尾无第二轮推理（哨兵未被消费）')
     assert.equal(ops.store.ofSession(sessionId).length, 0, '不占用生成意图')
   } finally {
@@ -796,8 +798,8 @@ function assertProgressRecord(
 }
 
 /**
- * 断言文件场景的分件事实：文件恰一件且保持待核对、不补发链接分件、待核对说
- * 明随文件发出。
+ * 断言文件场景的分件事实：文件恰一件且保持待核对，链接兜底随复核发出恰一件，
+ * 不自动重发文件。
  * @param probe - 文件场景的回合观测。
  * @returns nothing。
  */
@@ -806,10 +808,8 @@ function assertUncertainFileDelivery(probe: ProgressProbeReading): void {
   const filePart = probe.record.parts.find(part => part.kind === 'video_file')
   assert.ok(filePart !== undefined)
   assert.equal(filePart.state, 'uncertain', '文件回执不明保持待核对，不伪报已确认')
-  assert.ok(!probe.record.parts.some(part => part.kind === 'video_link'), '文件未确认不补发链接分件')
-  const notice = probe.host.sent[4]
-  assert.ok(notice !== undefined)
-  assert.match(JSON.stringify(notice.content), /核对/u, '待核对说明随文件发出')
+  const links = probe.record.parts.filter(part => part.kind === 'video_link')
+  assert.equal(links.length, 1, '文件未确认时按复核后的有效链接兜底恰一件')
 }
 
 test('进度固化（direct、说明回执已确认）：一次查询推进失败终态，说明一件送达即收束，零补答', async () => {
@@ -916,31 +916,72 @@ test('进度固化（continue、任务运行中）：进度文案交回模型，
   }
 })
 
-test('进度固化（direct、文件不明说明已确认）：文件一件保持待核对，说明送达即收束，零补答', async () => {
+test('进度固化（direct、文件不明链接已确认）：文件保持待核对，链接兜底送达即收束，零补答', async () => {
   const probe = await runProgressProbe('direct', 'closed')
   try {
-    assert.equal(probe.reads, 1, '主动进度恰好一次实际查询')
-    assert.equal(probe.requests, 1, '说明已确认即收束，零补答模型请求')
+    assert.equal(probe.reads, 2, '进度查询与链接兜底的产物复核各一次实际查询')
+    assert.equal(probe.requests, 1, '链接兜底已确认即收束，零补答模型请求')
     assert.equal(probe.scriptLeft, 1, '轮次收束后脚本哨兵未被消费')
-    assert.equal(probe.attempts, 2, '文件与待核对说明各一件')
-    assertProgressRecord(probe.record, [['generating_notice', 'confirmed'], ['video_file', 'uncertain'], ['video_receipt', 'confirmed']], 'succeeded')
+    assert.equal(probe.attempts, 2, '文件与链接兜底各一件')
+    assertProgressRecord(probe.record, [['generating_notice', 'confirmed'], ['video_file', 'uncertain'], ['video_link', 'confirmed']], 'succeeded')
     assertUncertainFileDelivery(probe)
   } finally {
     await probe.cleanup()
   }
 })
 
-test('进度固化（direct、文件与说明均不明）：两件保持待核对，不收束，补答一次', async () => {
+test('进度固化（direct、文件与链接均不明）：两件保持待核对，不收束，补答一次', async () => {
   const probe = await runProgressProbe('direct', 'lost')
   try {
-    assert.equal(probe.reads, 1, '主动进度恰好一次实际查询')
-    assert.equal(probe.requests, 2, '说明未确认不收束，交回模型补答一次')
+    assert.equal(probe.reads, 2, '进度查询与链接兜底的产物复核各一次实际查询')
+    assert.equal(probe.requests, 2, '链接兜底未确认不收束，交回模型补答一次')
     assert.equal(probe.scriptLeft, 0, '补答消费脚本哨兵')
-    assert.equal(probe.attempts, 2, '文件与待核对说明各一件，不自动重发')
-    assertProgressRecord(probe.record, [['generating_notice', 'confirmed'], ['video_file', 'uncertain'], ['video_receipt', 'uncertain']], 'succeeded')
+    assert.equal(probe.attempts, 2, '文件与链接兜底各一件，不自动重发')
+    assertProgressRecord(probe.record, [['generating_notice', 'confirmed'], ['video_file', 'uncertain'], ['video_link', 'uncertain']], 'succeeded')
     assertUncertainFileDelivery(probe)
   } finally {
     await probe.cleanup()
+  }
+})
+
+test('进度固化（direct、已终态目标带 targetRef）：按快照直发进度一件并收束，零查询零补答', async () => {
+  const config = orchestrationToolsConfig()
+  config.wait = { ...config.wait, pollIntervalSeconds: 30, continuationIntervalSeconds: 30 }
+  const fixture = await createOrchestrationFixture(config, 'orchestration-progress-terminal-ref', { policyConfig: orchestrationPolicyConfig() })
+  try {
+    const { host, harness } = fixture
+    const { ctx, agent, adapter } = harness
+    const sessionId = String(agent.session.id)
+    const ops = ctx.get('yootunWeixinVideoOps')
+    assert.ok(ops !== undefined)
+    await reviewFiveImages(harness, host)
+    const dest = host.sessionChats.get(sessionId)
+    assert.ok(dest !== undefined)
+    await confirmWithMessage(harness, host, textMessageFor(dest, 6, '确认生成'), [
+      toolCall('confirm', 'im_video_generate', { action: 'confirm', reply: 'direct' }),
+      textResponse('确认后不应再有模型推理'),
+    ])
+    const record = ops.store.ofSession(sessionId)[0]
+    assert.ok(record?.phase === 'accepted')
+    // 目标先落终态：进度查询对它没有查询资格，快照投影必须正常回进度。
+    const settled = await ops.store.mutate(record.operationId, ['accepted'], current => ({
+      ...current,
+      wait: { ...current.wait, status: 'terminal', terminal: { status: 'failed' } },
+    }))
+    assert.ok(settled.ok)
+    adapter.script = [
+      toolCall('progress', 'im_video_reply', { action: 'progress', reply: 'direct', targetRef: taskRefOf(record.operationId) }),
+      textResponse('补答'),
+    ]
+    const requestsBefore = adapter.requests.length
+    const idle = waitForIdle(ctx, agent)
+    await deliverRelayText(harness, host, textMessageFor(dest, 7, '查进度'), agent)
+    await idle
+    assert.equal(adapter.requests.length - requestsBefore, 1, '已终态目标正常回进度并收束，零补答')
+    assert.equal(host.mcpCalls.filter(call => call.name === getToolName).length, 0, '已终态目标零查询')
+    assert.equal(host.sent.length > 3, true, '宿主直发进度一件，用户收到回复')
+  } finally {
+    await fixture.cleanup()
   }
 })
 
@@ -2285,8 +2326,6 @@ test('启动恢复不主动打开不可续或已完结的记录：拒绝、不�
       parts: [filePartOf('confirmed'), { kind: 'video_receipt', attempt: 1, sendOperationId: 'send-receipt', payloadDigest: 'f'.repeat(64), state: 'confirmed', updatedAt: 1 }],
     })],
     ['文件送达不明', startupRecordOf(session, { wait: succeededWaitOf(), parts: [filePartOf('sending')] })],
-    ['文件发送不明', startupRecordOf(session, { wait: succeededWaitOf(), parts: [filePartOf('uncertain')] })],
-    ['文件部分送达', startupRecordOf(session, { wait: succeededWaitOf(), parts: [filePartOf('partial')] })],
     ['文件明确失败但链接在途', startupRecordOf(session, { wait: succeededWaitOf(), parts: [filePartOf('failed'), linkPartOf('sending')] })],
     ['文件明确失败但链接送达不明', startupRecordOf(session, { wait: succeededWaitOf(), parts: [filePartOf('failed'), linkPartOf('uncertain')] })],
     ['文件明确失败但链接部分送达', startupRecordOf(session, { wait: succeededWaitOf(), parts: [filePartOf('failed'), linkPartOf('partial')] })],
@@ -2302,12 +2341,14 @@ test('启动恢复不主动打开不可续或已完结的记录：拒绝、不�
     assert.deepEqual(run.calls, [], `${label}不取原 Agent`)
     assert.deepEqual(run.attached, [], `${label}不接线执行面`)
   }
-  // 可续对照：成功后文件尚未发起继续交付；文件明确失败且链接从未发起改发链接；
-  // 文件已确认只补收尾；失败、取消与过期在终态说明从未发起时补发一次说明。
+  // 可续对照：成功后文件尚未发起继续交付；文件明确失败或结果不明且链接从未发起
+  // 改发链接；文件已确认只补收尾；失败、取消与过期在终态说明从未发起时补发一次说明。
   const open: [string, OperationRecord][] = [
     ['成功后文件尚未发起', startupRecordOf(session, { wait: succeededWaitOf() })],
     ['文件已确认仅缺收尾', startupRecordOf(session, { wait: succeededWaitOf(), parts: [filePartOf('confirmed')] })],
     ['文件明确失败链接从未发起', startupRecordOf(session, { wait: succeededWaitOf(), parts: [noticePartOf(), filePartOf('failed')] })],
+    ['文件结果不明链接从未发起', startupRecordOf(session, { wait: succeededWaitOf(), parts: [filePartOf('uncertain')] })],
+    ['文件部分送达链接从未发起', startupRecordOf(session, { wait: succeededWaitOf(), parts: [filePartOf('partial')] })],
     ['失败终态说明从未发起', startupRecordOf(session, { wait: terminalFailedWaitOf('failed'), parts: [noticePartOf()] })],
     ['取消终态说明从未发起', startupRecordOf(session, { wait: terminalFailedWaitOf('cancelled'), parts: [noticePartOf()] })],
     ['过期终态说明从未发起', startupRecordOf(session, { wait: terminalFailedWaitOf('expired'), parts: [noticePartOf()] })],
