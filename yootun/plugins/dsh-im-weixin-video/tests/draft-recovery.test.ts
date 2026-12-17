@@ -935,6 +935,34 @@ test('运行时清除：会话退役不删行', async () => {
   }
 })
 
+test('运行时重置清除：旧记录已不可查仍按事件代次精确删行', async () => {
+  const fixture = runtimeFixtureOf()
+  try {
+    const record = await seedRuntimeDraft(fixture)
+    assert.equal(fixture.rows.get(draftRowKeyOfRuntime(RUNTIME_SESSION, 1))?.payload, JSON.stringify(record), '行已在介质')
+    // 重置事件在换代落盘后才发出：此刻旧会话记录已不可查（缺席即典型状态）。
+    fixture.setSession(undefined)
+    const result = await fixture.runtime.clearAt(RUNTIME_SESSION, 1)
+    assert.ok(result.ok, '重置清除按事件给出的旧代次执行，不依赖会话记录可查')
+    assert.equal(fixture.rows.has(draftRowKeyOfRuntime(RUNTIME_SESSION, 1)), false, '旧代次行已删除')
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('运行时重置清除：只删事件给出的旧代次行', async () => {
+  const fixture = runtimeFixtureOf()
+  try {
+    await seedRuntimeDraft(fixture)
+    fixture.setSession(undefined)
+    const result = await fixture.runtime.clearAt(RUNTIME_SESSION, 2)
+    assert.ok(result.ok, '行缺席幂等成功')
+    assert.ok(fixture.rows.has(draftRowKeyOfRuntime(RUNTIME_SESSION, 1)), '其他代次的行不受影响')
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
 test('运行时存储故障：介质写失败按存储故障拒绝，内存稿保留不当成空草稿', async () => {
   const fixture = runtimeFixtureOf()
   try {

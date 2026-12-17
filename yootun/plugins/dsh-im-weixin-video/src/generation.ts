@@ -277,6 +277,12 @@ export interface WeixinVideoOpsOptions {
   readonly logger?: { warn(message: string): void }
   /** 可注入的时延观测汇聚面；缺席时发送分段不观测。 */
   readonly latencySink?: LatencySink
+  /**
+   * 会话重置时的收集账本收场：释放该会话的静默窗口与看门狗定时器并丢弃窗口
+   * 内未判定图片与轮次。装配层注入账本的按会话清理；缺席时窗口状态不参与重
+   * 置收场（最小装配无收集账本）。
+   */
+  readonly collectClear?: (sessionId: string) => void
 }
 
 /**
@@ -555,25 +561,31 @@ export class WeixinVideoOps {
   }
 
   /**
-   * 停止一个会话的调度：撤销该会话的许可（其他会话不受影响）、清空草稿与
-   * 入站登记；持久化记录保留。
-   * @param sessionId - 托管会话 id。
+   * 停止一个会话的调度：撤销该会话的许可（其他会话不受影响）、清空草稿、
+   * 入站登记与收集窗口；持久化记录保留。新会话从默认模板与首图开始，旧授权
+   * 不带入新会话。
+   * @param sessionId - 被替换的旧托管会话 id。
+   * @param generation - 被替换的旧代次；来自宿主重置事件的旧记录。
    * @returns nothing。
    */
-  resetSession(sessionId: string): void {
+  resetSession(sessionId: string, generation: number): void {
     this.permits.revokeSession(sessionId)
     for (const record of this.store.ofSession(sessionId)) this.#poller.cancel(record.operationId)
     // 恢复作废先于账本清空：进行中的恢复在采纳前复核作废标记，不复活已重置
     // 的稿；持久化草稿行随重置清除，防重启复活旧稿。清除异步收场并登记在途，
-    // 卸载排空等待它；身份漂移或存储故障时行保留（清除失败由端口折算报告），
-    // 不删错行。
+    // 卸载排空等待它；存储故障时行保留（清除失败由端口折算报告），不删错行。
     this.draftRuntime?.invalidate(sessionId)
     this.drafts.reset(sessionId)
     this.arrivals.drop(sessionId)
-    const clearing = this.draftRuntime?.clear(sessionId)
+    // 重置清除按宿主事件给出的旧代次精确删行：重置事件在换代落盘后才发出，
+    // 此刻旧会话记录已不可查，按当前记录定位会 identity 失败而漏删旧稿。
+    const clearing = this.draftRuntime?.clearAt(sessionId, generation)
     // 清除登记为在途并在结算后移除：卸载排空等待它收场，完成的 promise 不残
     // 留在在途集合里。
     if (clearing !== undefined) void this.#track(() => clearing)
+    // 收集窗口与看门狗同会话收场：窗口内未判定图片不再向退役会话投递判定，
+    // 看门狗不再向新会话发放弃通知。账本内部按条目身份复核，在途投递照旧收场。
+    this.#options.collectClear?.(sessionId)
   }
 
   /**

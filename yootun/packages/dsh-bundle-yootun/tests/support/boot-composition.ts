@@ -335,6 +335,12 @@ export interface WeixinBotsBoot {
   secret: string
   /** The binding user the admission gate expects. */
   ownerId: string
+  /**
+   * The composition preset the seeded record runs; the default `im` is an
+   * ordinary weixin bot, the video preset (`yootun-weixin-video`) aims the
+   * reset-welcome path at this record with the product welcome entry unchanged.
+   */
+  agentPreset?: string
 }
 
 /** The registry bots boot options: a seeded registry + fake credential store + fake platform. */
@@ -411,6 +417,12 @@ export interface BootOptions {
    * 平台经此独立注入）。`install` rides the `im`-isolated HTTP instance.
    */
   weixinSetupPlatform?: FakeWeixinPlatform
+  /**
+   * Pin the official `im-session-commands` row to admin-only `/new` with this
+   * list: the admitted sender ids only（重置欢迎的被拒用例需要真实拒绝路径，
+   * 其余用例保持 schema 默认的 `allow: 'all'`）。
+   */
+  sessionCommandsAdmins?: string[]
 }
 
 /** The renderer id the weixin catalog entries name (the hosted session's spec.output). */
@@ -499,7 +511,7 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
           createdAt: '2026-11-30T00:00:00.000Z',
           endpoint: 'https://ilinkai.weixin.qq.com',
           ownerId: weixin.ownerId,
-          composition: { agentPreset: 'im', provider: 'mock', model: 'mock', cwd: root },
+          composition: { agentPreset: weixin.agentPreset ?? 'im', provider: 'mock', model: 'mock', cwd: root },
         }
     await mkdir(join(root, 'yootun', 'im'), { recursive: true })
     await writeFile(join(root, 'yootun', 'im', 'bots.json'), `${JSON.stringify({ schemaVersion: 1, bots: [record] }, null, 2)}\n`)
@@ -770,6 +782,10 @@ export async function bootComposition(wecom?: WecomBoot, bots?: BotsBoot, setup?
               sessionKey: 'conversation',
             }],
       }
+    }
+    // 被拒用例：官方命令行钉 admin-only，绑定人不在名单——真实拒绝路径。
+    if (patch.id === 'im-session-commands' && options?.sessionCommandsAdmins !== undefined) {
+      patch.config = { ...(patch.config ?? {}), allow: 'admins', admins: options.sessionCommandsAdmins }
     }
     for (const row of patch.insert ?? []) {
       if (row.id === 'im-feishu') {

@@ -204,6 +204,9 @@ async function applyPolicy(ctx: Context, config: Extract<Config, { role: 'policy
       ...(openedFaces === undefined
         ? { disabled: true }
         : { persister: openedFaces.persister, draftPersister: openedFaces.draftPersister, settle: openedFaces.settle }),
+      // 会话重置的收集窗口收场（resetSession 统一调用）：释放静默窗口与看门狗
+      // 定时器并丢弃窗口内未判定图片。
+      collectClear: (sessionId) => { ledger.clear(brandString<SessionId>(sessionId)) },
       recordTtlMs: config.recovery?.recordTtlMs ?? RECOVERY_DEFAULTS.recordTtlMs,
       requestTtlMs: config.recovery?.requestTtlMs ?? RECOVERY_DEFAULTS.requestTtlMs,
       maxRecordsPerSession: config.recovery?.maxRecordsPerSession ?? RECOVERY_DEFAULTS.maxRecordsPerSession,
@@ -223,7 +226,9 @@ async function applyPolicy(ctx: Context, config: Extract<Config, { role: 'policy
     const mounted = ops
     ctx.on('agent/created', ({ agent }) => { mounted.trackAgent(agent) })
     ctx.on('agent/disposed', ({ agent }) => { mounted.agentDisposed(agent) })
-    ctx.on('im/session/reset', (record) => { mounted.resetSession(String(record.sessionId)) })
+    // 事件负载是被替换的旧记录：id 与代次成对交给收场，草稿持久行按旧代次
+    // 精确清除（此刻旧记录已不可查），任务记录保留。
+    ctx.on('im/session/reset', (record) => { mounted.resetSession(String(record.sessionId), record.generation) })
     policyFace = yootunImPresetPolicy(config.approval, () => ctx.get('agentPresets'), {
       ledger,
       logger: { warn: (message: string) => { ctx.logger.warn(message) } },

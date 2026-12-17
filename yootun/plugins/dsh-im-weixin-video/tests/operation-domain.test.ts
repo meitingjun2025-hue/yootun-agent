@@ -1525,7 +1525,7 @@ test('重置会话清除当前代次的持久化草稿行并作废后续恢复',
     fixture.drafts.assignOrdinals(OPS_DRAFT_SESSION, ['1.1'])
     assert.ok((await runtime.save(OPS_DRAFT_SESSION)).ok)
     assert.ok(fixture.table.rows.has(draftRowKeyOf(OPS_DRAFT_SESSION, 1)), '重置前行已在介质')
-    fixture.ops.resetSession(OPS_DRAFT_SESSION)
+    fixture.ops.resetSession(OPS_DRAFT_SESSION, 1)
     // 恢复作废即时生效：重置后的恢复不复活旧稿。
     const again = await runtime.restore(OPS_DRAFT_SESSION, jsonRestorePorts())
     assert.equal(again.ok, false, '重置后恢复作废')
@@ -1549,7 +1549,7 @@ test('无草稿持久化面的根服务保持现状：运行时端口缺席且�
   const ops = new WeixinVideoOps(deliveryHost, { recordTtlMs: 3_600_000, maxRecordsPerSession: 8 })
   ops.provideFaces({ sessionRecordOf: () => sessionRecord })
   assert.equal(ops.draftRuntime, undefined, '未接入草稿面时运行时端口缺席')
-  assert.doesNotThrow(() => ops.resetSession(OPS_DRAFT_SESSION), '无草稿面的重置保持现状')
+  assert.doesNotThrow(() => ops.resetSession(OPS_DRAFT_SESSION, 1), '无草稿面的重置保持现状')
   await ops.dispose()
 })
 

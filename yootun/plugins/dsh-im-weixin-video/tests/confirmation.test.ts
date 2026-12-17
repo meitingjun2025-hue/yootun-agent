@@ -3129,8 +3129,8 @@ test('内部创建的未消费许可：本会话重置、摘除、替换、取�
         const inner = await entered.promise
         const live = (): boolean => fixture.ops.permits.hasLive(inner.callId, inner.tool, SESSION)
         assert.ok(live(), 'the executor must hold a live permit')
-        if (item.label === 'other-session-reset') fixture.ops.resetSession('another-session')
-        if (item.label === 'same-session-reset') fixture.ops.resetSession(SESSION)
+        if (item.label === 'other-session-reset') fixture.ops.resetSession('another-session', 1)
+        if (item.label === 'same-session-reset') fixture.ops.resetSession(SESSION, 1)
         if (item.label === 'executor-detach') fixture.ops.detachExecutor(SESSION)
         if (item.label === 'executor-replace') fixture.ops.attachExecutor(SESSION, { execute: async () => { throw new Error('unused') } })
         if (item.label === 'abort') controller.abort()

@@ -34,7 +34,11 @@ import z from '@deepseek-ai/schemastery'
 import type { ImBotState } from '@yootun/dsh-im-kit'
 import type { ImRuleProvider, RouterComposition, RouterRule } from '@yootun/dsh-im-router'
 import { catalog, catalogPlatforms } from './catalog.ts'
-import { carriesImage, deliverWelcome as sendWelcome } from './welcome.ts'
+import { carriesImage, deliverWelcome as sendWelcome, welcomeImageSrc } from './welcome.ts'
+import {
+  confirmNewReset, isFreshChatNothingToResetReply, isOfficialNewResetReply, isNewResetWelcomeCandidate,
+  resetWelcomeContent, type NewResetWait,
+} from './reset-welcome.ts'
 import { createBindingReporter, type ImBindingReportReservation } from './binding-report.ts'
 import { BindingVerificationLedger, targetDigestOf } from './binding-verify.ts'
 import {
@@ -527,11 +531,115 @@ export function apply(ctx: Context, config: Config): void {
   // 消息，所以本监听器前置注册。
   const inbound = new Map<string, Set<Promise<void>>>()
   const closing = new Set<string>()
+
+  // /new 重置欢迎（仅微信平台且配有欢迎语条目的视频预设机器人；当前部署即微
+  // 信视频机器人）：鉴权、会话重置与持久回执全部由官方 session-commands 负责，
+  // 本插件不复制、不绕过。包裹 next() 观察官方处理：窗口账在包裹期间等待换代
+  // 对账（im/session/reset 的事件负载不带消息键，按聊天与预设匹配），确认后
+  // im/before-send 把官方「已重置 N 个会话」回复改写为一条图文消息——微信适
+  // 配器把 message 内并列的文本与图片拆成两条平台发送，复用官方同一个回执，
+  // 不二次补图。空会话特例：开窗口时该聊天没有任何主绑定会话（/new 就是首次
+  // 状态），官方「没有可重置的会话」精确回复同样改写为欢迎图文；被拒绝的回复
+  // 永不改写。窗口条目只活到本次 next() 收场：send 层按 operationId 对重放去
+  // 重，重派发既不重进 before-send 也不重复发送；其余未换代情形保持官方反馈
+  // 原文，不静默。
+  const newResetWaits = new Map<string, NewResetWait>()
+
+  /**
+   * The platform runtime that owns one platform bot id, if any: the mounted
+   * bot's id when it is already assigned, otherwise the id the enabled
+   * registry record derives from its catalog entry. The derivation closes the
+   * mount race where the adapter is already receiving messages (the event is
+   * online) while `runtime.bot` is still unassigned, and it matches exactly —
+   * one principal derives one id, so no other binding can be taken over.
+   * @param platformBotId - the bot id the adapter registered.
+   * @returns the owning runtime, or undefined.
+   */
+  const runtimeOfPlatformBot = (platformBotId: string): BotRuntime | undefined => {
+    for (const candidate of runtimes.values()) {
+      if (candidate.bot?.id === platformBotId) return candidate
+      if (candidate.bot !== undefined || !candidate.record.enabled) continue
+      const entry = catalog[candidate.record.platform]
+      if (entry !== undefined && entry.botId(principalOf(candidate.record)) === platformBotId) return candidate
+    }
+    return undefined
+  }
+
+  /**
+   * Assemble the `/new` reset-welcome wait of one message: the binding owner's
+   * direct-chat command on a weixin bot whose composition preset has a welcome
+   * entry. Anything else (other commands, other senders, group chats, other
+   * platforms, bots without a welcome entry) returns undefined and keeps the
+   * official handling untouched. The rewritten reply travels the official
+   * receipt, so no direct bot face is needed here; the message's arrival
+   * itself proves the adapter is live, so the projected connection state —
+   * which lags the real connection at startup — does not gate this path.
+   * @param event - the admitted inbound message at the head of the waterfall.
+   * @returns the window wait, or undefined when the message stays on the official path.
+   */
+  const newResetWaitOf = (event: ImMessageEvent): { wait: NewResetWait; runtime: BotRuntime } | undefined => {
+    const { message } = event
+    const runtime = runtimeOfPlatformBot(event.bot.id)
+    if (!isNewResetWelcomeCandidate(message.command?.name, message.addressed, message.chat.ref.type,
+      runtime?.record.platform ?? '', message.sender.id, event.bot.selfId ?? event.bot.id, runtime?.record.ownerId)) {
+      return undefined
+    }
+    if (runtime === undefined) return undefined
+    const entry = config.welcome.find(candidate => candidate.preset === compositionOf(runtime.record, defaults).agentPreset)
+    if (entry === undefined) return undefined
+    // 空会话特例的资格在开窗口时固化：此刻该聊天没有任何主绑定会话，/new 就是
+    // 首次状态；官方随后对无可重置会话的精确回复按首次连接欢迎。
+    const freshChat = ctx.im.sessions.forChat(message.chat.key)
+      .every(record => !record.bindings.some(binding => binding.chat === message.chat.key && binding.home === true))
+    return {
+      runtime,
+      wait: {
+        chatKey: message.chat.key,
+        preset: entry.preset,
+        text: entry.text,
+        imageSrc: welcomeImageSrc(entry.imageUrl),
+        freshChat,
+        confirmed: false,
+        rewritten: false,
+      },
+    }
+  }
+
+  // 换代对账：官方确认本次 /new 实际换代（回执与 operationId 幂等保证只在首
+  // 次执行时发生，重派发不再发生）时置位确认；预设或聊天不匹配的换代（部署把
+  // 记录改到别的预设）不置位，官方回复保持原文。
+  ctx.on('im/session/reset', (record, reason) => {
+    for (const wait of newResetWaits.values()) {
+      if (!wait.confirmed && confirmNewReset(reason, record, wait)) wait.confirmed = true
+    }
+  })
+
   ctx.inject(['im'], (scope) => {
+    // 回复改写：确认换代后精确匹配 operationId `session-commands:reply:<消息键>`
+    // 与聊天，把官方通用回复替换为欢迎图文；空会话特例（开窗口时确无主绑定会
+    // 话，官方回复精确为「没有可重置的会话」原文）同样按首次连接欢迎。其余——
+    // 包括被拒绝的同一 operationId 回复——保持原文。
+    scope.on('im/before-send', (outgoing, next) => {
+      for (const [key, wait] of newResetWaits) {
+        if (isOfficialNewResetReply(outgoing.options.operationId, outgoing.chat, key, wait)
+          || isFreshChatNothingToResetReply(outgoing.options.operationId, outgoing.chat, key, wait, outgoing.content)) {
+          outgoing.content = resetWelcomeContent(wait.text, wait.imageSrc)
+          wait.rewritten = true
+          break
+        }
+      }
+      return next()
+    })
     scope.on('im/message', async (event, next) => {
       const bot = event.bot.id
       if (closing.has(bot)) return { kind: 'ignored' as const, reason: 'Bot is being unbound' }
-      if (welcomeOnInbound(event) && !carriesImage(event.message.content)) {
+      // /new 重置欢迎优先于绑定欢迎：重新绑定后的首条消息就是 /new 时也先进官方
+      // 命令链路（旧稿随换代清除），不被绑定欢迎提前消费；窗口条目随本次处理
+      // 收场删除，实际改写（换代或空会话特例）后清掉待发欢迎标记——已按首次
+      // 连接欢迎过，下一条消息不再重复；被拒不改写，标记保留给后续首条消息。
+      const assembled = newResetWaitOf(event)
+      if (assembled !== undefined) newResetWaits.set(event.message.key, assembled.wait)
+      else if (welcomeOnInbound(event) && !carriesImage(event.message.content)) {
         return { kind: 'handled' as const, by: 'yootun-im-bots: welcome' }
       }
       const active = inbound.get(bot) ?? new Set<Promise<void>>()
@@ -539,11 +647,17 @@ export function apply(ctx: Context, config: Config): void {
       const done = Promise.withResolvers<void>()
       active.add(done.promise)
       try {
-        return await next()
+        const outcome = await next()
+        if (assembled !== undefined) {
+          newResetWaits.delete(event.message.key)
+          if (assembled.wait.rewritten) assembled.runtime.welcomePending = false
+        }
+        return outcome
       } finally {
         done.resolve()
         active.delete(done.promise)
         if (!active.size) inbound.delete(bot)
+        if (assembled !== undefined) newResetWaits.delete(event.message.key)
       }
     }, { prepend: true })
   })

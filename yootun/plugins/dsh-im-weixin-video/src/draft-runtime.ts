@@ -233,6 +233,22 @@ export class WeixinVideoDraftRuntime {
   }
 
   /**
+   * 清除一个已被会话重置替换的旧代次草稿行：行键按调用方给出的 `(会话 id,
+   * 旧代次)` 精确定位。会话重置事件在宿主换代落盘后才发出，此刻旧会话记录
+   * 已不可查（{@link WeixinVideoDraftRuntimeOptions.sessionRecordOf} 读不到
+   * 旧代次），身份材料就取自事件负载的旧记录本身——id 与代次的配对由宿主
+   * 权威给出，不再另行核对。行缺席幂等成功，坏行由持久化面的既有治理拒绝
+   * 并保留原行；任务记录不受影响。队列与排空语义同 {@link WeixinVideoDraftRuntime.clear}。
+   * @param sessionId - 被替换的旧托管会话 id。
+   * @param generation - 被替换的旧代次。
+   * @returns 清除结果。
+   */
+  clearAt(sessionId: string, generation: number): Promise<DraftClearResult> {
+    const liveness = this.#disposed ? 'disposed' : 'live'
+    return this.#enqueue(sessionId, () => this.#track(() => this.#clearGenerationOnce(sessionId, generation, liveness)))
+  }
+
+  /**
    * 作废一个会话的恢复资格：重置会话时调用。进行中的恢复在采纳前复核作废
    * 标记，已缓存的恢复结论一并丢弃，之后的恢复按 `superseded` 拒绝，不复活
    * 已被重置的稿。
@@ -379,8 +395,20 @@ export class WeixinVideoDraftRuntime {
     if (!await this.#loadReady()) return { ok: false, reason: 'storage' }
     const session = this.#sessionRecordOf?.(sessionId)
     if (session === undefined || String(session.sessionId) !== sessionId) return { ok: false, reason: 'identity' }
+    return await this.#removeRow(sessionId, session.generation)
+  }
+
+  /** 重置清除的主体：旧记录已不可查，按宿主事件给出的旧代次精确定位行键。 */
+  async #clearGenerationOnce(sessionId: string, generation: number, liveness: 'live' | 'disposed'): Promise<DraftClearResult> {
+    if (this.#disposed && liveness !== 'live') return { ok: false, reason: 'unavailable' }
+    if (!await this.#loadReady()) return { ok: false, reason: 'storage' }
+    return await this.#removeRow(sessionId, generation)
+  }
+
+  /** 按既定行键交持久化面删除：行缺席幂等成功，写失败折算为存储故障并告警。 */
+  async #removeRow(sessionId: string, generation: number): Promise<DraftClearResult> {
     try {
-      await this.#persister.remove(sessionId, session.generation)
+      await this.#persister.remove(sessionId, generation)
     } catch (error: unknown) {
       this.#logger?.warn(`yootun-im-weixin-video: draft clear failed (${error instanceof Error ? error.name : 'UnknownError'})`)
       return { ok: false, reason: 'storage' }

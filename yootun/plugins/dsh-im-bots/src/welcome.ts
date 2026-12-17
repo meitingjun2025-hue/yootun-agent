@@ -43,6 +43,24 @@ export interface WelcomeDelivery {
 }
 
 /**
+ * Resolve one welcome image address to its sendable source: `builtin` becomes
+ * the data URL of the image bundled with this plugin.
+ * @param imageUrl - The configured image address, or `builtin`.
+ * @returns The sendable source.
+ */
+export function welcomeImageSrc(imageUrl: string): string
+/**
+ * The same resolution over an optional address; absent sends nothing.
+ * @param imageUrl - The configured image address, `builtin`, or undefined.
+ * @returns The sendable source, or undefined when no image is configured.
+ */
+export function welcomeImageSrc(imageUrl: string | undefined): string | undefined
+export function welcomeImageSrc(imageUrl: string | undefined): string | undefined {
+  if (imageUrl === undefined) return undefined
+  return imageUrl === BUILTIN_IMAGE ? BUILTIN_IMAGE_URL : imageUrl
+}
+
+/**
  * Deliver one welcome to a direct chat.
  * @param bot - The connected platform bot.
  * @param chatId - The platform chat id of the binding user.
@@ -54,7 +72,6 @@ export async function deliverWelcome(bot: { readonly send: WelcomeSender }, chat
   const textSent = await bot.send(target, h('message', h.text(welcome.text))).then(() => true, () => false)
   const text = textSent ? 'sent' : 'failed'
   if (welcome.imageUrl === undefined) return { text, image: 'skipped' }
-  const image = welcome.imageUrl === BUILTIN_IMAGE ? BUILTIN_IMAGE_URL : welcome.imageUrl
-  const imageSent = await bot.send(target, h('message', h('img', { src: image }))).then(() => true, () => false)
+  const imageSent = await bot.send(target, h('message', h('img', { src: welcomeImageSrc(welcome.imageUrl) }))).then(() => true, () => false)
   return { text, image: imageSent ? 'sent' : 'failed' }
 }

@@ -396,8 +396,13 @@ const WEIXIN_CREDENTIAL = 'YOOTUN_IM_SECRET_WEIXIN_000000000000'
  * boot resolves, so the caller waits for the bot through `ctx.bots`; the fake
  * platform is returned directly (the `weixin` face of a composition only
  * appears once the adapter mounted).
+ * @param agentPreset - the composition preset the seeded record runs; the
+ *   video preset aims the reset-welcome path at this record with the product
+ *   welcome entry unchanged, the default `im` is an ordinary weixin bot.
+ * @param admins - when given, the official command row pins admin-only `/new`
+ *   to this list (the denied-command case); absent keeps `allow: 'all'`.
  */
-async function bootWeixin(): Promise<Composition & { weixinPlatform: FakeWeixinPlatform }> {
+async function bootWeixin(agentPreset?: string, admins?: string[]): Promise<Composition & { weixinPlatform: FakeWeixinPlatform }> {
   const platform = new FakeWeixinPlatform()
   const composition = await bootComposition(undefined, {
     weixin: {
@@ -406,8 +411,9 @@ async function bootWeixin(): Promise<Composition & { weixinPlatform: FakeWeixinP
       credential: WEIXIN_CREDENTIAL,
       secret: 'wx-secret-1',
       ownerId: WEIXIN_OWNER_ID,
+      ...(agentPreset !== undefined ? { agentPreset } : {}),
     },
-  })
+  }, undefined, admins !== undefined ? { sessionCommandsAdmins: admins } : undefined)
   return Object.assign(composition, { weixinPlatform: platform })
 }
 
@@ -869,6 +875,227 @@ test('the real yootun-text renderer publishes the model reply onto the fake weix
     assert.match(items[0]?.text_item?.text ?? '', /ack/u)
     assert.match(items[0]?.text_item?.text ?? '', /## 小标题/u)
     assert.equal(send.contextToken, 'ctx-scan-2')
+  } finally {
+    await composition.close()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// /new 重置欢迎（1217 实施单）：绑定人微信私聊对配有欢迎语条目的机器人发
+// `/new`，官方 session-commands 仍负责鉴权、重置与持久回执（outcome 仍是它的）；
+// 确认换代后官方通用回复经 im/before-send 改写为欢迎图文——微信适配器把一条
+// message 的文本与图片拆成两条平台发送，复用官方同一个回执，不再发「已重置」。
+// 未换代（没有可重置的会话）与 /clear 保持官方原文；其他机器人走上面
+// `runNewResetCase` 的官方路径守卫。
+
+/** One private-chat text frame pushed onto the fake weixin platform. */
+function pushWeixinText(platform: FakeWeixinPlatform, id: string, text: string, seq: string): void {
+  platform.push({
+    message_id: id,
+    from_user_id: WEIXIN_OWNER_ID,
+    message_type: 1,
+    item_list: [{ type: 1, text_item: { text } }],
+    context_token: `ctx-${id}`,
+    seq,
+  })
+}
+
+/** The JSON of every itemList the fake platform received, the text-content projection. */
+function weixinSendTexts(platform: FakeWeixinPlatform): string {
+  return JSON.stringify(platform.sends.map(send => send.itemList))
+}
+
+/** The handled outcome's `by` attribution, narrowed through the outcome union. */
+function handledBy(outcome: NonNullable<ReturnType<Composition['ctx']['im']['store']['state']>>['outcome']): string | undefined {
+  return outcome?.kind === 'handled' ? outcome.by : undefined
+}
+
+/** How many times the welcome's first line reached the fake platform. */
+function welcomeTextCount(platform: FakeWeixinPlatform): number {
+  return weixinSendTexts(platform).split('视频生成助手').length - 1
+}
+
+test('a weixin /new answers with the welcome image-and-text instead of the generic reset reply', { timeout: 30_000 }, async () => {
+  const composition = await bootWeixin('yootun-weixin-video')
+  const { ctx, model, weixinPlatform } = composition
+  try {
+    const chatKey = `conversation:weixin:${WEIXIN_BOT_ID}|user:${WEIXIN_OWNER_ID}`
+    // 第一条文本建每聊天会话并跑一轮模型（bootstrap 加载的绑定不发首连欢迎语）。
+    pushWeixinText(weixinPlatform, 'msg_wx_new_1', '请告诉我怎么拍', '10')
+    const before = await waitFor(() => ctx.im.sessions.get(chatKey), 15_000)
+    await waitFor(() => model.requests.length > 0, 15_000)
+    await waitFor(() => weixinPlatform.sends.length >= 1 ? true : undefined, 15_000)
+    const settled = weixinPlatform.sends.length
+
+    // /new：官方处理（outcome 归属不变），会话换代，回复被改写为欢迎图文。
+    pushWeixinText(weixinPlatform, 'msg_wx_new_2', '/new', '11')
+    const keyOf = brandString<ImMessageKey>(`weixin:${WEIXIN_BOT_ID}|msg_wx_new_2`)
+    const outcome = await waitFor(() => ctx.im.store.state(keyOf)?.outcome, 15_000)
+    assert.equal(handledBy(outcome), 'session-commands')
+    const after = ctx.im.sessions.get(chatKey)
+    assert.ok(after !== undefined && after.sessionId !== before.sessionId, 'the chat record advanced to a fresh generation')
+    const rewritten = await waitFor(() => weixinPlatform.sends.length >= settled + 2 ? weixinPlatform.sends.slice(settled) : undefined, 15_000)
+    assert.match(JSON.stringify(rewritten[0]?.itemList), /视频生成助手/u)
+    assert.equal((rewritten[1]?.itemList as { type: number }[] | undefined)?.[0]?.type, 2, 'the example image follows the text under the same receipt')
+    assert.doesNotMatch(weixinSendTexts(weixinPlatform), /已重置/u, 'the generic reply never reaches the platform')
+
+    // 下一条文本进换代后的会话跑轮次：不再重复欢迎语，会话记录稳定。
+    const requestsBefore = model.requests.length
+    pushWeixinText(weixinPlatform, 'msg_wx_new_3', '换张车尾再生成', '12')
+    await waitFor(() => weixinPlatform.sends.length >= settled + 3 ? true : undefined, 15_000)
+    assert.equal(model.requests.length, requestsBefore + 1, 'the fresh session ran one model turn')
+    assert.equal(ctx.im.sessions.get(chatKey)?.sessionId, after.sessionId)
+    assert.equal(welcomeTextCount(weixinPlatform), 1, 'the welcome text is sent exactly once')
+    assert.equal(weixinPlatform.sends.filter(send => (send.itemList as { type: number }[] | undefined)?.[0]?.type === 2).length, 1,
+      'the example image is sent exactly once')
+  } finally {
+    await composition.close()
+  }
+})
+
+test('a weixin /new without any session is welcomed like a first connection', { timeout: 30_000 }, async () => {
+  const composition = await bootWeixin('yootun-weixin-video')
+  const { ctx, weixinPlatform } = composition
+  try {
+    // 绑定后的第一条消息就是 /new：该聊天没有任何主绑定会话（首次状态），官方
+    // 的「没有可重置的会话」精确回复被改写为欢迎图文，不静默、不发官方文案。
+    pushWeixinText(weixinPlatform, 'msg_wx_new_b1', '/new', '10')
+    const keyOf = brandString<ImMessageKey>(`weixin:${WEIXIN_BOT_ID}|msg_wx_new_b1`)
+    const outcome = await waitFor(() => ctx.im.store.state(keyOf)?.outcome, 15_000)
+    assert.equal(handledBy(outcome), 'session-commands')
+    const rewritten = await waitFor(() => weixinPlatform.sends.length >= 2 ? weixinPlatform.sends.slice(0, 2) : undefined, 15_000)
+    assert.match(JSON.stringify(rewritten[0]?.itemList), /视频生成助手/u)
+    assert.equal((rewritten[1]?.itemList as { type: number }[] | undefined)?.[0]?.type, 2)
+    assert.doesNotMatch(weixinSendTexts(weixinPlatform), /没有可重置的会话/u, 'the official nothing-to-reset reply never reaches the platform')
+    await new Promise(resolve => setTimeout(resolve, 300))
+    assert.equal(weixinPlatform.sends.length, 2, 'exactly the welcome text and image')
+  } finally {
+    await composition.close()
+  }
+})
+
+test('a weixin /clear keeps the official generic reply on the video bot', { timeout: 30_000 }, async () => {
+  const composition = await bootWeixin('yootun-weixin-video')
+  const { ctx, weixinPlatform } = composition
+  try {
+    const chatKey = `conversation:weixin:${WEIXIN_BOT_ID}|user:${WEIXIN_OWNER_ID}`
+    pushWeixinText(weixinPlatform, 'msg_wx_clear_1', '请告诉我怎么拍', '10')
+    const before = await waitFor(() => ctx.im.sessions.get(chatKey), 15_000)
+    await waitFor(() => weixinPlatform.sends.length >= 1 ? true : undefined, 15_000)
+    // /clear 不进重置欢迎路径：官方通用回复原样，会话照常换代。
+    pushWeixinText(weixinPlatform, 'msg_wx_clear_2', '/clear', '11')
+    const keyOf = brandString<ImMessageKey>(`weixin:${WEIXIN_BOT_ID}|msg_wx_clear_2`)
+    const outcome = await waitFor(() => ctx.im.store.state(keyOf)?.outcome, 15_000)
+    assert.equal(handledBy(outcome), 'session-commands')
+    const after = await waitFor(() => {
+      const record = ctx.im.sessions.get(chatKey)
+      return record !== undefined && record.sessionId !== before.sessionId ? record : undefined
+    }, 15_000)
+    assert.ok(after !== undefined, 'the chat record advanced')
+    await waitFor(() => weixinPlatform.sends.length >= 2 ? true : undefined, 15_000)
+    assert.match(weixinSendTexts(weixinPlatform), /已重置 1 个会话/u, 'the official reply stays verbatim on /clear')
+    assert.equal(weixinPlatform.sends.length, 2, 'only the official reply; no welcome rewrite on /clear')
+  } finally {
+    await composition.close()
+  }
+})
+
+test('an ordinary weixin bot (preset im) keeps the official /new path with no welcome rewrite', { timeout: 30_000 }, async () => {
+  const composition = await bootWeixin()
+  const { ctx, weixinPlatform } = composition
+  try {
+    const chatKey = `conversation:weixin:${WEIXIN_BOT_ID}|user:${WEIXIN_OWNER_ID}`
+    // 普通微信机器人没有欢迎语条目匹配：首条文本正常建会话（无欢迎语、无图）。
+    pushWeixinText(weixinPlatform, 'msg_wx_plain_1', '你好', '10')
+    const before = await waitFor(() => ctx.im.sessions.get(chatKey), 15_000)
+    await waitFor(() => weixinPlatform.sends.length >= 1 ? true : undefined, 15_000)
+    const settled = weixinPlatform.sends.length
+    // /new 走官方路径：通用回复原样、会话换代，不出欢迎图文。
+    pushWeixinText(weixinPlatform, 'msg_wx_plain_2', '/new', '11')
+    const keyOf = brandString<ImMessageKey>(`weixin:${WEIXIN_BOT_ID}|msg_wx_plain_2`)
+    const outcome = await waitFor(() => ctx.im.store.state(keyOf)?.outcome, 15_000)
+    assert.equal(handledBy(outcome), 'session-commands')
+    const after = await waitFor(() => {
+      const record = ctx.im.sessions.get(chatKey)
+      return record !== undefined && record.sessionId !== before.sessionId ? record : undefined
+    }, 15_000)
+    assert.ok(after !== undefined, 'the chat record advanced')
+    await waitFor(() => weixinPlatform.sends.length >= settled + 1 ? true : undefined, 15_000)
+    await new Promise(resolve => setTimeout(resolve, 300))
+    assert.match(weixinSendTexts(weixinPlatform), /已重置 1 个会话/u)
+    assert.equal(weixinPlatform.sends.length, settled + 1, 'exactly the official reply; no welcome text or image')
+  } finally {
+    await composition.close()
+  }
+})
+
+test('a denied weixin /new keeps the official denial and is never rewritten', { timeout: 30_000 }, async () => {
+  // 官方命令行钉 admin-only 且绑定人不在名单：真实拒绝路径。
+  const composition = await bootWeixin('yootun-weixin-video', ['someone-else'])
+  const { ctx, weixinPlatform } = composition
+  try {
+    const chatKey = `conversation:weixin:${WEIXIN_BOT_ID}|user:${WEIXIN_OWNER_ID}`
+    pushWeixinText(weixinPlatform, 'msg_wx_denied_1', '请告诉我怎么拍', '10')
+    const before = await waitFor(() => ctx.im.sessions.get(chatKey), 15_000)
+    await waitFor(() => weixinPlatform.sends.length >= 1 ? true : undefined, 15_000)
+    pushWeixinText(weixinPlatform, 'msg_wx_denied_2', '/new', '11')
+    const keyOf = brandString<ImMessageKey>(`weixin:${WEIXIN_BOT_ID}|msg_wx_denied_2`)
+    const outcome = await waitFor(() => ctx.im.store.state(keyOf)?.outcome, 15_000)
+    assert.equal(handledBy(outcome), 'session-commands')
+    await waitFor(() => weixinPlatform.sends.length >= 2 ? true : undefined, 15_000)
+    await new Promise(resolve => setTimeout(resolve, 300))
+    // 拒绝回复原样，不改写、不换代（官方拒绝分支不触碰会话）。
+    assert.match(weixinSendTexts(weixinPlatform), /你没有权限执行这个命令/u)
+    assert.equal(weixinPlatform.sends.length, 2, 'exactly the official denial')
+    assert.equal(ctx.im.sessions.get(chatKey)?.sessionId, before.sessionId, 'a denied command never resets the session')
+  } finally {
+    await composition.close()
+  }
+})
+
+test('after a rebind the first /new still resets officially and the pending welcome is not duplicated', { timeout: 30_000 }, async () => {
+  const composition = await bootWeixin('yootun-weixin-video')
+  const { ctx, weixinPlatform } = composition
+  try {
+    const chatKey = `conversation:weixin:${WEIXIN_BOT_ID}|user:${WEIXIN_OWNER_ID}`
+    pushWeixinText(weixinPlatform, 'msg_wx_rebind_1', '请告诉我怎么拍', '10')
+    const before = await waitFor(() => ctx.im.sessions.get(chatKey), 15_000)
+    await waitFor(() => weixinPlatform.sends.length >= 1 ? true : undefined, 15_000)
+    // 重新绑定（带 secret）：待发欢迎标记再置 true；假凭据 set 是空操作，解析仍命中。
+    const registry = ctx.get('yootunImBots')
+    assert.ok(registry !== undefined)
+    await registry.upsert({
+      id: 'bot-1',
+      platform: 'weixin',
+      principal: { key: 'botId', value: WEIXIN_BOT_ID },
+      label: 'Weixin Client',
+      enabled: true,
+      secret: 'wx-secret-2',
+    })
+    await waitFor(() => {
+      const candidate = ctx.bots.find(entry => entry.id === `weixin:${WEIXIN_BOT_ID}`)
+      return candidate !== undefined && candidate.status === Status.ONLINE ? candidate : undefined
+    }, 15_000)
+    // 重绑定后的首条消息就是 /new：进官方命令链路（会话换代、欢迎图文改写），
+    // 绑定欢迎不提前消费、之后也不重复。
+    pushWeixinText(weixinPlatform, 'msg_wx_rebind_2', '/new', '11')
+    const keyOf = brandString<ImMessageKey>(`weixin:${WEIXIN_BOT_ID}|msg_wx_rebind_2`)
+    const outcome = await waitFor(() => ctx.im.store.state(keyOf)?.outcome, 15_000)
+    assert.equal(handledBy(outcome), 'session-commands')
+    const after = await waitFor(() => {
+      const record = ctx.im.sessions.get(chatKey)
+      return record !== undefined && record.sessionId !== before.sessionId ? record : undefined
+    }, 15_000)
+    assert.ok(after !== undefined, 'the rebind first /new still resets the session')
+    const rewritten = await waitFor(() => weixinPlatform.sends.length >= 3 ? weixinPlatform.sends.slice(1) : undefined, 15_000)
+    assert.match(JSON.stringify(rewritten[0]?.itemList), /视频生成助手/u)
+    assert.equal((rewritten[1]?.itemList as { type: number }[] | undefined)?.[0]?.type, 2)
+    assert.doesNotMatch(weixinSendTexts(weixinPlatform), /已重置/u)
+    pushWeixinText(weixinPlatform, 'msg_wx_rebind_3', '换张车尾再生成', '12')
+    await waitFor(() => weixinPlatform.sends.length >= 4 ? true : undefined, 15_000)
+    await new Promise(resolve => setTimeout(resolve, 300))
+    assert.equal(welcomeTextCount(weixinPlatform), 1, 'the welcome is sent exactly once after the rebind')
+    assert.equal(weixinPlatform.sends.filter(send => (send.itemList as { type: number }[] | undefined)?.[0]?.type === 2).length, 1)
   } finally {
     await composition.close()
   }
