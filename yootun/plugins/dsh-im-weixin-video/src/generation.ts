@@ -687,6 +687,10 @@ export class WeixinVideoOps {
     if (botId === undefined) return { ok: false, reason: 'identity', reply: '暂时无法识别当前微信机器人，请稍后再试。' }
     const homeChat = homeChatOf(record)
     if (homeChat === undefined) return { ok: false, reason: 'identity', reply: '暂时无法识别当前微信机器人，请稍后再试。' }
+    // 冻结规格分两步核对：草稿模板解析不出（配置已不含该版本）与模板下槽位缺
+    // 失是不同事实——前者按模板失效引导重新核对，补图无效；后者才指引补图。
+    const workflow = this.#workflowOf?.(workflowId)
+    if (workflow === undefined) return { ok: false, reason: 'stale', reply: TEMPLATE_UNAVAILABLE_TEXT }
     const spec = this.#specOf(input.sessionId, workflowId)
     if (spec === undefined) return { ok: false, reason: 'draft_incomplete', reply: '整理结果不完整，请补充缺失角度后重新核对。' }
     // 占用前锁定原执行面引用：占用与上传期间执行面注销或被替换时不得借用后来
@@ -1857,6 +1861,9 @@ const DELIVERY_UNCERTAIN_TEXT = '视频发送结果待核对；请回复「查�
 
 /** 展示版本已推进时的重新确认整句；确认资格与派发闸门共用。 */
 const STALE_SUMMARY_TEXT = '整理结果已更新，请以最新一条核对单为准重新确认。'
+
+/** 草稿记录的模板不在当前配置内时的整句：模板已失效，补图无效，须重新核对。 */
+const TEMPLATE_UNAVAILABLE_TEXT = '模板或生成参数已更新，之前的整理结果已失效；请让我重新发送整理结果，您核对后再确认。'
 
 /** 存在更新入站时先让最新输入被理解的整句；确认资格与派发闸门共用。 */
 const NEW_INBOUND_TEXT = '您有新的消息还没处理完，我先等您说完；需要生成时请重新核对并确认。'

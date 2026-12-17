@@ -33,7 +33,7 @@ import {
 } from '../src/tools.ts'
 import { FsTargetKey, FsVersion } from '@deepseek-ai/dsh-fs'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
-import { validConfig } from './support/config.ts'
+import { validConfig, validMultiVersionConfig } from './support/config.ts'
 
 const CONFIG: ToolsConfig = validConfig()
 const WORKFLOW: ResolvedWorkflow = resolveWorkflow(CONFIG)
@@ -123,7 +123,10 @@ async function fixtureOf(options: {
   pollClock?: PollClock
   /** 可注入的时延观测汇聚面；验证受理与发送分段计时的场景提供。 */
   latencySink?: LatencySink
+  /** 注入的确认配置；多模板场景用它携带非默认版本，缺省用单版本默认配置。 */
+  config?: ToolsConfig
 } = {}): Promise<Fixture & { readonly files: { url: string; name: string }[] }> {
+  const config = options.config ?? CONFIG
   const stagingDir = await mkdtemp(join(tmpdir(), 'video-confirm-'))
   const host = deliveryHostOf()
   const calls: { name: string; args: Record<string, unknown> }[] = []
@@ -135,7 +138,7 @@ async function fixtureOf(options: {
     recordTtlMs: 3_600_000,
     maxRecordsPerSession: 8,
     wait: { minSeconds: 1, maxSeconds: 30, pollIntervalSeconds: 10, maxPolls: 36, continuationIntervalSeconds: 30, continuationMaxPolls: 6 },
-    generation: CONFIG.generation,
+    generation: config.generation,
     ...(options.requestTtlMs === undefined ? {} : { requestTtlMs: options.requestTtlMs }),
     ...(options.now === undefined ? {} : { now: options.now }),
     ...(options.pollClock === undefined ? {} : { pollClock: options.pollClock }),
@@ -198,7 +201,7 @@ async function fixtureOf(options: {
     sessionRecordOf: () => sessionRecordOf(),
     workflowOf: versionId => {
       try {
-        return resolveWorkflow(CONFIG, versionId)
+        return resolveWorkflow(config, versionId)
       } catch {
         return undefined
       }
@@ -260,9 +263,9 @@ function registerConfirmation(fixture: Fixture, shownRevision: number, text = '�
   fixture.ops.arrivals.register(SESSION, message, shownRevision).complete()
 }
 
-async function confirmOf(fixture: Fixture, revision: number, messageKey = `bot|chat-confirm-${revision}`): Promise<ConfirmOutcome> {
+async function confirmOf(fixture: Fixture, revision: number, messageKey = `bot|chat-confirm-${revision}`, config: ToolsConfig = CONFIG): Promise<ConfirmOutcome> {
   return fixture.ops.confirm(
-    { sessionId: SESSION, messageKey, revision, config: CONFIG, staging: { dir: fixture.stagingDir, ttlMs: 7_200_000 } },
+    { sessionId: SESSION, messageKey, revision, config, staging: { dir: fixture.stagingDir, ttlMs: 7_200_000 } },
     { callId: 'outer-call', signal: new AbortController().signal },
   )
 }
@@ -328,6 +331,44 @@ function assertInvalidatedOutcome(
     }
   }
 }
+
+test('确认按草稿记录的模板冻结创建参数：多模板下时长与提示词不回落默认版本', async () => {
+  const config = validMultiVersionConfig()
+  const fixture = await fixtureOf({ config, quotaBalance: 2 })
+  try {
+    // 草稿记录会话选择的 10 秒模板：切换、取消重置或新稿后草稿持有的版本 id。
+    fixture.ops.drafts.of(SESSION).versionId = 'car-ad-10s'
+    registerConfirmation(fixture, 1)
+    const outcome = await confirmOf(fixture, 1, undefined, config)
+    assert.ok(outcome.ok && !outcome.reused)
+    assert.equal(fixture.calls.length, 1)
+    const create = fixture.calls[0]
+    assert.ok(create !== undefined)
+    const args = create.args as { request: { duration: number; content: { type: string; text?: string }[] } }
+    assert.equal(args.request.duration, 10, '冻结时长按草稿模板的 10 秒，不回落默认模板的 15 秒')
+    const prompt = args.request.content.at(-1)
+    assert.ok(prompt?.type === 'text' && /PROMPT-10S/u.test(prompt.text ?? ''), '提示词按草稿模板，不回落默认模板')
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('草稿模板不在配置内时按模板失效拒绝：引导重新核对而非补图', async () => {
+  const fixture = await fixtureOf()
+  try {
+    // 模板 id 指向配置中已不存在的版本：冻结规格无法按草稿模板解析。
+    fixture.ops.drafts.of(SESSION).versionId = 'removed-template'
+    registerConfirmation(fixture, 1)
+    const outcome = await confirmOf(fixture, 1)
+    assert.ok(!outcome.ok)
+    assert.equal(outcome.reason, 'stale')
+    assert.equal(fixture.calls.length, 0, '模板失效不上传不创建')
+    assert.match(outcome.reply, /模板或生成参数已更新/u, '按模板失效引导重新核对')
+    assert.ok(!outcome.reply.includes('整理结果不完整'), '不误报素材缺失引导无效补图')
+  } finally {
+    await fixture.cleanup()
+  }
+})
 
 test('有效确认按冻结槽位上传并受理一次：W=A=B=1，生成中通知带额度', async () => {
   const fixture = await fixtureOf({ quotaBalance: 2 })

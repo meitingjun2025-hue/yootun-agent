@@ -60,7 +60,7 @@ import {
   OrchestrationHost,
   PersistedOperationDomain,
 } from './support/orchestration-host.ts'
-import { validConfig, validPolicyRoleConfig } from './support/config.ts'
+import { validConfig, validMultiVersionConfig, validPolicyRoleConfig } from './support/config.ts'
 import { createFailureReply } from '../src/failure-reasons.ts'
 import type { DraftSlot } from '../src/draft.ts'
 import { OPERATION_SCHEMA_VERSION, sendOperationIdOf, sessionOwnershipOf } from '../src/operation-store.ts'
@@ -104,6 +104,13 @@ function orchestrationToolsConfig(): ReturnType<typeof validConfig> {
   return config
 }
 
+/** 双模板的一秒轮询编排配置；默认模板仍是 15 秒版，10 秒版按选择生效。 */
+function multiTemplateOrchestrationConfig(): ReturnType<typeof validMultiVersionConfig> {
+  const config = validMultiVersionConfig()
+  config.wait = { ...config.wait, pollIntervalSeconds: 1 }
+  return config
+}
+
 /**
  * 构造一条指定序号的文字消息；键沿用图片消息键形态，正文替换为给定文本。
  * @param dest - 会话主绑定聊天键。
@@ -139,6 +146,36 @@ async function reviewFiveImages(harness: GenerationHarness, host: OrchestrationH
   assert.equal(adapter.requests.length, 1, `判图恰好一次模型请求：${adapter.requests.length}`)
   assert.equal(adapter.script.length, 1, '判图收尾无第二次推理（哨兵未被消费）')
   assert.equal(host.sent.length, 2, `宿主发出汇总正文与确认行：${host.sent.length}`)
+}
+
+/**
+ * 从指定序号起收集五张真实 relay 图片并驱动判图轮到汇总展示完成；角度沿用判
+ * 图脚本序，媒体 id 按起始序号生成。
+ * @param harness - 已挂载的 orchestration 夹具。
+ * @param host - orchestration 假依赖。
+ * @param firstSeq - 第一张图片的消息序号；媒体 id 为 `<seq>.1`。
+ * @returns nothing。
+ */
+async function collectFiveAndReview(harness: GenerationHarness, host: OrchestrationHost, firstSeq: number): Promise<void> {
+  const { ctx, agent, adapter } = harness
+  const dest = host.sessionChats.get(String(agent.session.id))
+  assert.ok(dest !== undefined)
+  const requestsBefore = adapter.requests.length
+  const judged = waitForIdle(ctx, agent)
+  for (let offset = 0; offset < 5; offset += 1) {
+    await collectRelayImage(harness, imageMessageFor(dest, firstSeq + offset), agent)
+  }
+  const angleOrder = ['cabin', 'side', 'front', 'rear', 'scene'] as const
+  adapter.script = [
+    toolCall('judge', 'im_media_stage_batch', {
+      items: angleOrder.map((angle, offset) => ({ id: `${firstSeq + offset}.1`, angle })),
+      reply: 'direct',
+    }),
+    textResponse(POSTLUDE_SENTINEL),
+  ]
+  await judged
+  assert.equal(adapter.requests.length - requestsBefore, 1, `判图恰好一次模型请求：${adapter.requests.length - requestsBefore}`)
+  assert.equal(adapter.script.length, 1, '判图收尾无第二次推理（哨兵未被消费）')
 }
 
 /**
@@ -523,6 +560,71 @@ test('取消：未派发草稿的重置发出取消确认且不创建', async ()
     const draft = ops.drafts.of(sessionId)
     assert.equal(draft.shownRevision, undefined, '重置撤销展示资格')
     assert.ok(draft.revision > shownRevision, '重置推进内容版本')
+  } finally {
+    await cleanup()
+  }
+})
+
+test('取消后重新收图按会话选择的模板冻结创建参数：时长与提示词不回落默认模板', async () => {
+  const { host, harness, cleanup } = await createOrchestrationFixture(multiTemplateOrchestrationConfig(), 'orchestration-reset-template-sync', { policyConfig: orchestrationPolicyConfig() })
+  try {
+    const { ctx, agent } = harness
+    const sessionId = String(agent.session.id)
+    const ops = ctx.get('yootunWeixinVideoOps')
+    assert.ok(ops !== undefined)
+    const dest = host.sessionChats.get(sessionId)
+    assert.ok(dest !== undefined)
+    await confirmWithMessage(harness, host, textMessageFor(dest, 1, '用10秒版'), [
+      toolCall('select', 'im_workflow_select', { version: 'car-ad-10s' }),
+      textResponse('选择后不应再有模型推理'),
+    ])
+    assert.equal(ops.drafts.of(sessionId).versionId, 'car-ad-10s', '选择写入草稿模板')
+    await collectFiveAndReview(harness, host, 2)
+    assert.ok(ops.drafts.of(sessionId).shownRevision !== undefined, '第一轮展示授予核对资格')
+    await confirmWithMessage(harness, host, textMessageFor(dest, 7, '算了，取消'), [
+      toolCall('reset', 'im_media_reset', { reply: 'direct' }),
+      textResponse('取消后不应再有模型推理'),
+    ])
+    assert.equal(ops.drafts.of(sessionId).versionId, 'car-ad-10s', '重置只清素材整理，模板选择保留在新稿上')
+    await collectFiveAndReview(harness, host, 8)
+    assert.ok(ops.drafts.of(sessionId).shownRevision !== undefined, '重置后的新稿重新授予核对资格')
+    await confirmWithMessage(harness, host, textMessageFor(dest, 13, '确认生成'), [
+      toolCall('confirm', 'im_video_generate', { action: 'confirm', reply: 'direct' }),
+      textResponse('确认后不应再有模型推理'),
+    ])
+    const createCall = host.mcpCalls.find(call => call.name === 'mcp__yootun-agent__yootun_video_task_create')
+    assert.ok(createCall !== undefined, '确认按模板2创建一次任务')
+    const args = createCall.args as { request: { duration: number; content: Array<{ type: string; text?: string }> } }
+    assert.equal(args.request.duration, 10, '冻结时长按模板2的 10 秒，不回落默认模板的 15 秒')
+    const promptText = args.request.content.find(item => item.type === 'text')
+    assert.ok(promptText?.type === 'text' && /PROMPT-10S/u.test(promptText.text ?? ''), '提示词按模板2，不回落默认模板')
+    assert.equal(ops.store.ofSession(sessionId)[0]?.phase, 'accepted', '受理成立')
+  } finally {
+    await cleanup()
+  }
+})
+
+test('另做一条新稿延续会话选择的模板：fresh 清稿不丢模板选择', async () => {
+  const { host, harness, cleanup } = await createOrchestrationFixture(multiTemplateOrchestrationConfig(), 'orchestration-fresh-template-sync', { policyConfig: orchestrationPolicyConfig() })
+  try {
+    const { ctx, agent } = harness
+    const sessionId = String(agent.session.id)
+    const ops = ctx.get('yootunWeixinVideoOps')
+    assert.ok(ops !== undefined)
+    const dest = host.sessionChats.get(sessionId)
+    assert.ok(dest !== undefined)
+    await confirmWithMessage(harness, host, textMessageFor(dest, 1, '用10秒版'), [
+      toolCall('select', 'im_workflow_select', { version: 'car-ad-10s' }),
+      textResponse('选择后不应再有模型推理'),
+    ])
+    assert.equal(ops.drafts.of(sessionId).versionId, 'car-ad-10s', '选择写入草稿模板')
+    await collectFiveAndReview(harness, host, 2)
+    await confirmWithMessage(harness, host, textMessageFor(dest, 7, '重新开始一份'), [
+      toolCall('fresh', 'im_video_reply', { action: 'new_draft', source: 'fresh' }),
+      textResponse('新稿后不应再有模型推理'),
+    ])
+    assert.equal(ops.drafts.of(sessionId).versionId, 'car-ad-10s', 'fresh 新稿延续会话选择的模板，不回落默认')
+    assert.equal(ops.drafts.of(sessionId).slots.size, 0, 'fresh 清空素材整理')
   } finally {
     await cleanup()
   }

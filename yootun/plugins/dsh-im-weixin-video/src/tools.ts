@@ -2604,6 +2604,12 @@ export async function runMediaReset(
       // 持久化草稿行按尾链清除，行缺席幂等成功。
       ops.draftRuntime?.invalidate(sessionId)
       ops.drafts.reset(sessionId)
+      // 重置只清素材整理，不清模板选择：新稿延续当前生效的模板并记录指纹，确
+      // 认的冻结规格与展示按同一模板解析，不回落默认版本。
+      const resetWorkflow = currentWorkflowOf(host, config, sessionId)
+      const resetDraft = ops.drafts.of(sessionId)
+      resetDraft.versionId = resetWorkflow.version.id
+      resetDraft.specDigest = specFingerprintOf(resetWorkflow, config.generation)
       queueDraftClear(host, sessionId)
       if (!dispatched) {
         // 只清可取消草稿；创建记录与受理任务不受重置影响。
@@ -3776,6 +3782,11 @@ export async function runVideoReply<AgentType extends { readonly session: TurnEv
           // 宿主角度映射与新稿同步清空，不留旧槽位。
           ops.draftRuntime?.invalidate(sessionId)
           ops.drafts.reset(sessionId)
+          // 新稿延续当前生效的模板并记录指纹：确认的冻结规格与展示按同一模板
+          // 解析，不回落默认版本。
+          const freshDraft = ops.drafts.of(sessionId)
+          freshDraft.versionId = workflow.version.id
+          freshDraft.specDigest = specFingerprintOf(workflow, config.generation)
           host.collect?.clearCollect?.(brandString<SessionId>(sessionId))
           host.angles.of(sessionId).clear()
           queueDraftClear(host, sessionId)
