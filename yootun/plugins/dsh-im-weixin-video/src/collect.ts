@@ -30,6 +30,10 @@ export interface CollectClock {
 
 /** 已触发判定、等待模型批量提交的图片轮次。 */
 export interface CollectRound {
+  /** 只含图片的整轮消息键；夹带文字或其他媒体时不提供。 */
+  readonly imageMessageKeys?: readonly string[]
+  /** 同一收图周期内纯图片消息与判图信号的投递键，供交错回合核对。 */
+  readonly imageDeliveryKeys?: readonly string[]
   /** 轮次标识，同时是判定投递幂等键的成分。 */
   readonly roundId: string
   /** 本轮图片媒体 id，按到达顺序，已去重。 */
@@ -72,6 +76,8 @@ interface SessionCollect {
   chat: ImChatKey
   /** 窗口内已登记、尚未触发判定的图片 id。 */
   pending: string[]
+  pendingImageKeys?: Set<string> | null
+  imageDeliveryKeys: Set<string>
   /** 静默窗口定时器。 */
   window?: TimerHandle | undefined
   /** 已触发判定、尚未被成功提交消费的轮次，先进先出。 */
@@ -88,6 +94,12 @@ interface SessionCollect {
 
 /** 参与官方媒体编号的内容元素；图片只是其中一类。 */
 const MEDIA_ELEMENT_TYPES = new Set(['img', 'file', 'audio', 'video'])
+
+function imageOnly(node: Element): boolean {
+  if (node.type === 'img') return true
+  if (node.type !== 'message') return false
+  return node.children.length > 0 && node.children.every(imageOnly)
+}
 
 /**
  * 从消息内容树读取图片媒体 id；文件、语音、视频按出现顺序占用编号。
@@ -148,7 +160,10 @@ export class CollectLedger {
   record(sessionId: SessionId, chat: ImChatKey, ids: readonly string[], message: ImMessage): void {
     if (this.disposed) return
     const entry = this.entryOf(sessionId, chat)
-    if (entry.pending.length === 0 && entry.rounds.length === 0) entry.recent.clear()
+    if (entry.pending.length === 0 && entry.rounds.length === 0) {
+      entry.recent.clear()
+      entry.imageDeliveryKeys.clear()
+    }
     for (const id of ids) {
       if (!entry.pending.includes(id) && !entry.recent.has(id)) {
         entry.pending.push(id)
@@ -156,6 +171,11 @@ export class CollectLedger {
       }
     }
     entry.trigger = message
+    if (!imageOnly(message.content)) entry.pendingImageKeys = null
+    else if (entry.pendingImageKeys !== null) {
+      (entry.pendingImageKeys ??= new Set()).add(message.key)
+      entry.imageDeliveryKeys.add(message.key)
+    }
     if (entry.pending.length >= this.options.maxItems) {
       void this.flush(sessionId)
       return
@@ -183,9 +203,15 @@ export class CollectLedger {
     const round: CollectRound = Object.freeze({
       roundId: randomUUID(),
       ids: Object.freeze([...entry.pending]),
+      ...(entry.pendingImageKeys ? { imageMessageKeys: Object.freeze([...entry.pendingImageKeys]) } : {}),
     })
     entry.rounds.push(round)
+    if (round.imageMessageKeys !== undefined) {
+      entry.imageDeliveryKeys.add('collect:' + round.roundId)
+      entry.imageDeliveryKeys.add('collect:' + round.roundId + ':retry')
+    }
     entry.pending = []
+    delete entry.pendingImageKeys
     for (const id of round.ids) entry.recent.add(id)
     const hadRounds = entry.rounds.length > 1
     try {
@@ -227,8 +253,10 @@ export class CollectLedger {
    * @returns 队首轮次；没有未消费轮次时为 undefined。
    */
   peekRound(sessionId: SessionId): CollectRound | undefined {
-    const round = this.sessions.get(sessionId)?.rounds[0]
-    return round === undefined ? undefined : { roundId: round.roundId, ids: [...round.ids] }
+    const entry = this.sessions.get(sessionId)
+    const round = entry?.rounds[0]
+    if (entry === undefined || round === undefined) return undefined
+    return { ...round, ids: [...round.ids], imageDeliveryKeys: [...entry.imageDeliveryKeys] }
   }
 
   /**
@@ -324,6 +352,7 @@ export class CollectLedger {
     const created: SessionCollect = {
       chat,
       pending: [],
+      imageDeliveryKeys: new Set(),
       rounds: [],
       retries: 0,
       recent: new Set<string>(),

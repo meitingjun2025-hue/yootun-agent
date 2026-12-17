@@ -25,6 +25,7 @@ import { readStaged, removeStaged, sessionDigest, StagingIndex } from '../src/st
 import { WeixinVideoOps as OrchestrationOps } from '../src/generation.ts'
 import { resolveWorkflow as resolveWorkflowOf } from '../src/workflow.ts'
 import { frozenSpecOf as frozenSpecAlias } from '../src/draft.ts'
+import { relayUserMessageIdOf } from '../src/intake.ts'
 import type { CollectWindowFacts, ImPresetPolicy } from '../src/policy.ts'
 import { yootunImPresetPolicy } from '../src/policy.ts'
 import {
@@ -1366,6 +1367,64 @@ test('贴膜分组只提示当前缺图，拒绝跨组误填并按七个参考�
     const frozen = frozenSpecAlias(fixture.ops.drafts.of(SESSION), resolveWorkflowOf(config, film.id))
     assert.deepEqual(frozen.orderedMedia.map(media => media.ordinal), [2, 9, 10, 8, 1, 4, 3])
     assert.match(fixture.sends.at(-1) ?? '', /确认.*取消/u)
+  } finally {
+    await fixture.ops.dispose()
+    await harness.dispose()
+  }
+})
+
+test('贴膜纯收图自动发送标准核对单，排队的额外图片判完才允许确认', async () => {
+  const config = validConfig()
+  const first = ['scene', 'beforeSide', 'beforeFront', 'beforeRear']
+  const second = ['afterSide', 'afterFront', 'afterRear']
+  const version = carAdVersion()
+  version.steps = ['scene', 'afterFront', 'afterSide', 'afterRear', 'beforeRear', 'beforeFront', 'beforeSide']
+    .map((key, index) => ({ key, label: '图' + (index + 1) + ' ' + key, hint: key }))
+  version.collectionGroups = [{ keys: first, guide: '先发场地和贴膜前照片' }, { keys: second, guide: '请发贴膜后照片' }]
+  config.versions = [version]
+  const harness = await BatchHarness.create()
+  const fixture = await orchestrate(harness, config)
+  const judge = async (angles: string[], extraText = false) => {
+    const round = fixture.host.collect?.collectRoundOf?.(SESSION)
+    assert.ok(round)
+    const exec = orchestratedExecOf(fixture.concludes)
+    const events = await exec.agent.session.readEvents()
+    const keys = [...(angles.length ? round.imageMessageKeys ?? [] : []), 'collect:' + round.roundId]
+    if (angles === second) keys.push(imageMessage(14).key)
+    if (extraText) keys.push('user-question')
+    const inputs = keys.map(key => ({ type: 'user/message', data: {
+      id: relayUserMessageIdOf(SESSION, key), source: { kind: 'im', form: 'relay' },
+    } }))
+    const context = { type: 'user/message', data: { id: 'context', source: { kind: 'runtime-context' } } }
+    exec.agent.session.readEvents = async () => [...events.slice(0, 2), context, ...inputs, ...events.slice(3)]
+    return assertBatchSuccess(await runMediaStageBatch(fixture.host, config, {
+      items: angles.map((angle, index) => ({ id: round.ids[index], angle })),
+      unassigned: angles.length ? [] : [{ id: round.ids[0], looksLike: '橙色车内饰' }], reply: 'continue',
+    }, exec))
+  }
+  try {
+    await harness.openRound(['6.1', '7.1', '8.1', '9.1'])
+    await judge(first)
+    assert.equal(fixture.sends.length, 1)
+    assert.match(fixture.sends[0] ?? '', /请发贴膜后照片/u)
+    await harness.openRound(['11.1', '12.1', '13.1'])
+    await harness.openRound(['14.1'])
+    const queued = await judge(second)
+    assert.equal(queued.snapshot?.pendingConfirmation, false)
+    assert.equal(fixture.sends.length, 2)
+    assert.doesNotMatch(fixture.sends.join(''), /回复【确认】/u)
+    const before = fixture.sends.length
+    const complete = await judge([])
+    assert.equal(complete.snapshot?.pendingConfirmation, true)
+    assert.equal(fixture.sends.length, before + 2)
+    const body = fixture.sends.at(-2) ?? ''
+    assert.match(body, /7 个角度都收齐了.*图2 afterFront：您发的第 6 张.*第 8 张.*橙色车内饰.*模型费用/u)
+    assert.doesNotMatch(body, /6[.]1|12[.]1|回复【确认】/u)
+    assert.match(fixture.sends.at(-1) ?? '', /回复【确认】开始生成；回复【取消】放弃/u)
+    assert.equal(fixture.concludes.length, fixture.sends.length - 1)
+    await harness.openRound(['15.1'])
+    await judge([], true)
+    assert.equal(fixture.sends.length, before + 2)
   } finally {
     await fixture.ops.dispose()
     await harness.dispose()

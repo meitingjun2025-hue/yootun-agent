@@ -34,7 +34,7 @@ import { sessionOwnershipOf, type DeliveryPartKind, type OperationOwnership, typ
 import { isReadyForSummary, renderSummaryOf, type SessionDraft } from './draft.ts'
 import type { DraftRecoveryPorts } from './draft-recovery.ts'
 import { exclusiveBatchOf, readTurnEvidence, type TurnEvidence } from './turn-evidence.ts'
-import { homeChatUserOf, sessionIdentityOf, soleWritableHomeChatOf, type ArrivalRecord, type RelayClaimRejection } from './intake.ts'
+import { homeChatUserOf, relayUserMessageIdOf, sessionIdentityOf, soleWritableHomeChatOf, type ArrivalRecord, type RelayClaimRejection } from './intake.ts'
 import type { CollectWindowFacts } from './policy.ts'
 import {
   DISPATCH_NOT_CANCELLABLE_TEXT,
@@ -1720,6 +1720,16 @@ function mediaStageBatchFailure(): MediaStageBatchError {
   return { ok: false, error: { code: 'workflow_invalid', message: messageOf('workflow_invalid') } }
 }
 
+function isImageOnlyTurn(sessionId: string, round: CollectRound, evidence: TurnEvidence | undefined): boolean {
+  if (!round.imageMessageKeys?.length || !evidence?.bounded) return false
+  const signal = 'collect:' + round.roundId
+  const signals = new Set([signal, signal + ':retry'].map(key => relayUserMessageIdOf(sessionId, key)))
+  const images = new Set((round.imageDeliveryKeys ?? round.imageMessageKeys).map(key => relayUserMessageIdOf(sessionId, key)))
+  return evidence.consumedMessages.some(message => signals.has(message.id))
+    && evidence.consumedMessages.every(message => message.source.kind === 'runtime-context'
+      || (message.source.kind === 'im' && message.source.form === 'relay' && (signals.has(message.id) || images.has(message.id))))
+}
+
 function currentGroupOf(draft: SessionDraft, workflow: ResolvedWorkflow) {
   if (draft.collectingRound !== undefined) return draft.collectingRound.group
   return workflow.collectionGroups?.find(group => group.keys.some(key =>
@@ -2516,8 +2526,10 @@ export async function runMediaStageBatch(
       queueDraftSave(host, sessionId)
       const evidence = await readTurnEvidence(exec.agent.session)
       const exclusive = exclusiveBatchOf(evidence, exec.callId === undefined ? undefined : String(exec.callId))
-      const sentKind = await orchestratedPostlude(host, config, sessionId, workflow, result, isEmptySubmission, submission.reply, exclusive)
-      if (submission.reply === 'direct' && sentKind !== 'none' && result.unprocessed.length === 0) {
+      const reply = groupedDraft !== undefined && round !== undefined && isImageOnlyTurn(sessionId, round, evidence)
+        ? 'direct' : submission.reply
+      const sentKind = await orchestratedPostlude(host, config, sessionId, workflow, result, isEmptySubmission, reply, exclusive)
+      if (sentKind !== 'none') {
         // 独占 direct：清单已确认送达且本批没有其他调用与正文时才收尾。
         await concludeAfterDelivered(exec, evidence, true)
       }
