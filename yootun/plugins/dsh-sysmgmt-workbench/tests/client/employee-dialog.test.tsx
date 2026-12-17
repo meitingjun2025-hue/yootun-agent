@@ -71,11 +71,10 @@ describe('EmployeeDialog fields and edit loading', () => {
     expect(screen.getByRole('dialog', { name: en['dialog.employee.edit'] })).not.toBeNull()
     expect(screen.queryByLabelText('Account')).toBeNull()
     expect(screen.getByText('E001')).not.toBeNull()
-    const keyInput = await screen.findByLabelText('LLM key')
-    expect((keyInput as HTMLInputElement).value).toBe(employeeFull.llmKey)
+    await waitFor(() => { expect(screen.getByLabelText('LLM key')).toHaveProperty('value', employeeFull.llmKey) })
     hostAction.mockClear()
     fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'Typed Name' } })
-    await new Promise(resolve => { setTimeout(resolve, 20) })
+    expect(screen.getByLabelText<HTMLInputElement>('Display name').value).toBe('Typed Name')
     expect(hostAction).not.toHaveBeenCalled()
   })
 
@@ -202,7 +201,7 @@ describe('EmployeeDialog validation and mutation', () => {
       return {}
     })
     fireEvent.click(screen.getByRole('button', { name: en['action.reload'] }))
-    expect(await screen.findByLabelText('LLM key')).toHaveProperty('value', employeeFull.llmKey)
+    await waitFor(() => { expect(screen.getByLabelText('LLM key')).toHaveProperty('value', employeeFull.llmKey) })
     expect(screen.queryByRole('button', { name: en['action.reload'] })).toBeNull()
   })
 
@@ -219,10 +218,8 @@ describe('EmployeeDialog validation and mutation', () => {
     render(<DialogHarness ui={ui} onSaved={onSaved} />)
     fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'Local Name' } })
     fireEvent.click(screen.getByRole('button', { name: en['action.reload'] }))
-    const displayName = await screen.findByLabelText('Display name') as HTMLInputElement
-    await new Promise(resolve => { setTimeout(resolve, 20) })
+    await waitFor(() => { expect(screen.getByLabelText('Display name')).toHaveProperty('value', 'Server Name') })
     expect(hostAction.mock.calls).toEqual([['employee.get', { employeeId: 'employee-1' }]])
-    await waitFor(() => { expect(displayName.value).toBe('Server Name') })
     expect(screen.queryByRole('button', { name: en['action.reload'] })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: en['action.save'] }))
     await waitFor(() => { expect(onSaved).toHaveBeenCalledTimes(1) })
