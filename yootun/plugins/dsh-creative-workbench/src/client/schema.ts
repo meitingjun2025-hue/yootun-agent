@@ -273,7 +273,7 @@ export interface CreativeRun {
 }
 
 /** 一张作品摘要（图库列表行；仅元数据，不含提示词正文、路径或远端地址）。 */
-export interface CreativeGalleryItem {
+interface CreativeAssetInfo {
   readonly assetId: CreativeAssetId
   readonly runId: CreativeRunId
   readonly index: number
@@ -286,8 +286,14 @@ export interface CreativeGalleryItem {
   readonly favorite: boolean
 }
 
-/** 作品详情：摘要之外附提示词与请求时的可复用参数。 */
-export interface CreativeAssetDetail extends CreativeGalleryItem {
+/** 图库卡片从列表直接读取标题和模型显示名。 */
+export interface CreativeGalleryItem extends CreativeAssetInfo {
+  readonly title: string
+  readonly modelLabel: string
+}
+
+/** 作品详情：文件信息之外附提示词与请求时的可复用参数。 */
+export interface CreativeAssetDetail extends CreativeAssetInfo {
   readonly prompt: string
   readonly settings: CreativeRunSettings
 }
@@ -693,8 +699,7 @@ function runOf(value: unknown, what: FieldPath): CreativeRun {
 }
 
 /** 图库作品摘要读取。 */
-function galleryItemOf(value: unknown, what: FieldPath): CreativeGalleryItem {
-  const record = recordOf(value, what)
+function assetInfoOf(record: Record<string, unknown>, what: FieldPath): CreativeAssetInfo {
   if (record['kind'] !== 'image') invalid(`${what}.kind`)
   return {
     assetId: assetIdOf(record['assetId'], `${what}.assetId`),
@@ -718,11 +723,17 @@ function galleryItemsOf(value: unknown, what: FieldPath): readonly CreativeGalle
   const entries = arrayOf(value, what)
   const seen = new Set<string>()
   return entries.map((entry, position) => {
-    const item = galleryItemOf(entry, `${what}[${String(position)}]`)
+    const path = `${what}[${String(position)}]`
+    const record = recordOf(entry, path)
+    const item = assetInfoOf(record, path)
     const key = `${item.runId}:${String(item.index)}`
     if (seen.has(key)) invalid(`${what} slot keys`)
     seen.add(key)
-    return item
+    return {
+      ...item,
+      title: nonEmptyStringOf(record['title'], `${path}.title`),
+      modelLabel: nonEmptyStringOf(record['modelLabel'], `${path}.modelLabel`),
+    }
   })
 }
 
@@ -811,7 +822,7 @@ export function readGalleryResponse(payload: Record<string, unknown>): CreativeG
  */
 export function readAssetResponse(payload: Record<string, unknown>): CreativeAssetDetail {
   const record = recordOf(payload['asset'], 'asset.asset')
-  const item = galleryItemOf(record, 'asset.asset')
+  const item = assetInfoOf(record, 'asset.asset')
   return {
     ...item,
     prompt: nonEmptyStringOf(record['prompt'], 'asset.asset.prompt'),

@@ -259,6 +259,8 @@ function itemOf(position: number, overrides: Partial<CreativeGalleryItem> = {}):
     height: 1024,
     bytes: 251_000,
     favorite: false,
+    title: `山林 ${String(position)}`,
+    modelLabel: 'Seedream 5.5',
     ...overrides,
   }
 }
@@ -701,6 +703,8 @@ describe('缩略图懒加载', () => {
     )
     await waitFor(() => expect(screen.getAllByRole('button', { name: /在工作台预览/ })).toHaveLength(2))
     await waitForThumbsObserved(2)
+    expect(screen.getByText('山林 0')).toBeTruthy()
+    expect(screen.getAllByText('Seedream 5.5')).toHaveLength(2)
     expect(fileRequests).toHaveLength(0)
     expect(container.querySelectorAll('img')).toHaveLength(0)
     revealThumbs()

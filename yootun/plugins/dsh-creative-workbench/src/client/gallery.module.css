@@ -166,31 +166,49 @@
   text-align: center;
 }
 
-.cardMeta {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin: 0;
-  padding: 0 46px 0 12px;
-  min-height: 44px;
-  align-items: center;
-  font-size: 12px;
-  line-height: 1.5;
-  min-width: 0;
+.cardCaption {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  padding: 10px 12px 0;
 }
 
-.cardDate {
-  color: var(--dsw-alias-label-primary);
-  white-space: nowrap;
-}
-
-.cardSize {
-  color: var(--dsw-alias-label-tertiary);
-  font-variant-numeric: tabular-nums;
+.cardModel,
+.cardTitle {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.cardModel {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.cardTitle {
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.cardMeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  margin: 0;
+  padding: 0 46px 0 12px;
+  min-height: 44px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.cardDate,
+.cardSize { white-space: nowrap; }
 
 .cardActions { position: absolute; bottom: 0; right: 2px; }
 .favoriteButton {
@@ -198,7 +216,6 @@
   border: 0; padding: 0; border-radius: var(--dsw-radius-sm);
   background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer;
 }
-.favoriteButton[aria-pressed='true'] { color: var(--dsw-alias-state-warn-label); }
 
 .favoriteButton:disabled {
   cursor: default;

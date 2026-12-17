@@ -262,6 +262,8 @@ const BOOTSTRAP_WIRE = {
 }
 
 const GALLERY_ITEM_WIRE = {
+  title: '冬日山林',
+  modelLabel: 'Seedream 5.5',
   assetId: ASSET_ID,
   runId: RUN_ID,
   index: 1,

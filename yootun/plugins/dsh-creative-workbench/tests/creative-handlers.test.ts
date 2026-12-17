@@ -1020,7 +1020,7 @@ test('G1 gallery 分页、收藏筛选与提示词搜索', async () => {
   try {
     await seedSavedAsset(rig, { prompt: '山海旅途' })
     await seedSavedAsset(rig, { prompt: '城市夜景', favorite: true })
-    await seedSavedAsset(rig, { prompt: '雪山湖泊' })
+    await seedSavedAsset(rig, { prompt: `雪山湖泊${'🌲'.repeat(82)}\n第二行` })
     const page1 = expectOk(await rig.handlers.gallery(validatedArgs('gallery', { limit: 2 })))
     const items = page1['items'] as readonly Record<string, unknown>[]
     assert.equal(items.length, 2)
@@ -1028,6 +1028,8 @@ test('G1 gallery 分页、收藏筛选与提示词搜索', async () => {
     assert.equal(first['kind'], 'image')
     assert.equal(first['mime'], 'image/png')
     assert.equal(first['favorite'], false)
+    assert.equal(first['title'], `雪山湖泊${'🌲'.repeat(76)}`)
+    assert.equal(first['modelLabel'], 'Seedream 5.5')
     assert.equal(first['prompt'], undefined, 'list items carry no prompt text')
     assert.ok(typeof first['bytes'] === 'number')
     const cursor = page1['nextCursor']

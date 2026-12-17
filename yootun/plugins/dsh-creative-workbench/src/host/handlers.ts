@@ -38,7 +38,7 @@ import {
   type ResolvedImageSpec,
 } from './catalog.ts'
 import { CreativeStoreError } from './errors.ts'
-import { CreativeGalleryError, DEFAULT_GALLERY_PAGE_SIZE, type CreativeGallery } from './gallery.ts'
+import { CreativeGalleryError, DEFAULT_GALLERY_PAGE_SIZE, titleFromPrompt, type CreativeGallery } from './gallery.ts'
 import { isRunId, type RunId } from './ids.ts'
 import {
   REFERENCES_MAX,
@@ -214,9 +214,6 @@ export interface CreativeHandlersDeps {
 /** bootstrap 近史摘要条数（工作台近史一屏的固定展示值）。 */
 const BOOTSTRAP_RECENT_MAX = 5
 
-/** 近史标题的码点上限（按码点截断，不产生无效代理对）。 */
-const TITLE_MAX_CODEPOINTS = 80
-
 /** bootstrap 的可显示模型投影（只读派生；档案内部边界不下发）。 */
 const MODEL_OPTION_VIEWS: readonly CreativeModelOptionView[] = CREATIVE_IMAGE_MODELS.map((entry) => ({
   modelId: entry.modelId,
@@ -239,14 +236,6 @@ const BOOTSTRAP_DEFAULTS: CreativeBootstrapDefaults = {
   count: 1,
   ratios: RATIOS,
   ratioPixels: RATIO_PIXELS,
-}
-
-/** 标题取提示词首个非空行的安全截断（按码点，不改内部换行之外的文本）。 */
-function titleFromPrompt(prompt: string): string {
-  const firstNonEmptyLine = prompt.split('\n').find((line) => line.trim() !== '') ?? ''
-  const trimmed = firstNonEmptyLine.trim()
-  const codePoints = [...trimmed]
-  return codePoints.length <= TITLE_MAX_CODEPOINTS ? trimmed : codePoints.slice(0, TITLE_MAX_CODEPOINTS).join('')
 }
 
 /** 封面取首个未删且已保存的槽位（无已保存槽为 `null`，UI 显示状态）。 */

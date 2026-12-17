@@ -182,6 +182,8 @@
    --------------------------------------------------------------------------- */
 
 .footer {
+  font-size: 13px;
+  line-height: 20px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -193,20 +195,22 @@
 .canvasMeta {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 18px;
+  gap: 2px 14px;
+  padding-top: 8px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
   margin: 0;
-  font-size: 12px;
-  line-height: 1.5;
 }
 
 .metaItem {
   display: flex;
+  min-width: 0;
   align-items: baseline;
-  gap: 6px;
+  gap: 4px;
   margin: 0;
 }
 
 .metaKey {
+  flex: none;
   color: var(--dsw-alias-label-secondary);
 }
 
@@ -229,22 +233,21 @@
 }
 
 .promptLabel {
+  font-size: inherit;
+  line-height: inherit;
   margin: 0;
   color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
   font-weight: 500;
-  line-height: 1.5;
 }
 
 .promptToggle {
+  font: inherit;
   min-height: 28px;
   padding: 2px 8px;
   border: 1px solid transparent;
   border-radius: var(--dsw-radius-sm, 8px);
   background: transparent;
   color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-  line-height: 1.4;
   cursor: pointer;
 }
 
@@ -253,8 +256,6 @@
 .promptText {
   margin: 0;
   color: var(--dsw-alias-label-primary);
-  font-size: 13px;
-  line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -270,31 +271,9 @@
 .actionNote {
   margin: 0;
   color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-  line-height: 1.5;
 }
 
-.canvasActions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-/* 删除是危险动作（红色文字入口；确认弹层归主页）。 */
-.dangerAction {
-  min-height: 32px;
-  padding: 5px 10px;
-  border: 0;
-  border-radius: var(--dsw-radius-sm, 8px);
-  background: transparent;
-  color: var(--dsw-alias-state-error-primary);
-  font-size: 13px;
-  line-height: 1.4;
-  cursor: pointer;
-}
-
+.canvasActions,
 .secondaryActions {
   display: flex;
   flex-wrap: wrap;
@@ -302,27 +281,33 @@
   gap: 8px;
 }
 
-/* 收藏是带按压态的轻量边框按钮（值由 aria-pressed 表达，不只靠颜色）。 */
+.canvasActions { justify-content: flex-end; }
+
+.canvasActions > button,
+.secondaryActions > button {
+  min-height: 32px;
+  height: auto;
+  gap: 6px;
+  font: inherit;
+  white-space: nowrap;
+}
+
+.secondaryActions > .dangerAction {
+  color: var(--dsw-alias-state-error-primary);
+  margin-inline-start: auto;
+}
+
 .ghostAction {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 5px 10px;
+  justify-content: center;
+  min-width: 36px;
+  padding: 0 8px;
   border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: var(--dsw-radius-sm, 8px);
+  border-radius: var(--dsw-radius-sm);
   background: transparent;
-  color: var(--dsw-alias-label-primary);
-  font-size: 13px;
-  line-height: 1.4;
-  white-space: nowrap;
+  color: var(--dsw-alias-label-secondary);
   cursor: pointer;
-}
-
-.ghostAction[aria-pressed='true'] {
-  border-color: var(--dsw-alias-border-selected);
-  color: var(--dsw-alias-label-primary);
-  font-weight: 500;
 }
 
 .ghostAction:disabled {
@@ -370,8 +355,8 @@
   .toolButton,
   .stageRetry,
   .promptToggle,
-  .dangerAction,
-  .ghostAction {
+  .canvasActions > button,
+  .secondaryActions > button {
     min-height: 44px;
     min-width: 44px;
   }
@@ -398,17 +383,8 @@
     gap: 2px 12px;
   }
 
-  .canvasActions {
-    flex-direction: column-reverse;
-    align-items: stretch;
-  }
-
-  .dangerAction,
-  .secondaryActions {
-    width: 100%;
-  }
-
-  .secondaryActions > * {
+  .canvasActions > button,
+  .secondaryActions > button {
     flex: 1 1 auto;
     justify-content: center;
   }
@@ -437,7 +413,3 @@
     transform: rotate(360deg);
   }
 }
-
-.canvasActions { flex-wrap: wrap; }
-.secondaryActions { flex-wrap: wrap; }
-.ghostAction[aria-pressed='true'] { color: var(--dsw-alias-state-warn-label); }

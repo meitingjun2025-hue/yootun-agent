@@ -30,7 +30,16 @@
  */
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type CSSProperties, type ReactNode } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { IconLoadingOutlineRegular, IconWarningTriangleOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import {
+  IconCopyOutlineRegular,
+  IconDownloadOutlineRegular,
+  IconTrashOutlineRegular,
+  IconRefreshOutlineRegular,
+  IconEditOutlineRegular,
+  IconSlidersTwoOutlineRegular,
+  IconLoadingOutlineRegular,
+  IconWarningTriangleOutlineRegular,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { FavoriteHeart } from './FavoriteHeart.tsx'
 import { fetchCreativeFile, type CreativeFilePayload } from './api.ts'
 import type { CreativeAssetId, CreativeModelOption, CreativeRunId, SaveStatus } from './schema.ts'
@@ -355,28 +364,22 @@ export function StudioCanvas(props: StudioCanvasProps): ReactNode {
         </div>
       </div>
       <div className={css.footer}>
-        <dl className={css.canvasMeta} data-testid='canvas-meta'>
-          <div className={css.metaItem}>
-            <dt className={css.metaKey}>{t('canvas.metaSlot')}</dt>
-            <dd className={css.metaValue}>{t('canvas.slotLabel', { index: asset.index })}</dd>
-          </div>
-          <div className={css.metaItem}>
-            <dt className={css.metaKey}>{t('canvas.saveLabel')}</dt>
-            <dd className={css.metaValue} data-save={asset.save}>{t(saveStatusKeyOf(asset.save))}</dd>
-          </div>
-          <div className={css.metaItem}>
-            <dt className={css.metaKey}>{t('canvas.metaCreated')}</dt>
-            <dd className={css.metaValue}>{formatDateTimeOf(asset.createdAt)}</dd>
-          </div>
-          <div className={css.metaItem}>
-            <dt className={css.metaKey}>{t('canvas.metaModel')}</dt>
-            <dd className={css.metaValue}>{modelLabel}</dd>
-          </div>
-          <div className={css.metaItem}>
-            <dt className={css.metaKey}>{t('canvas.metaSize')}</dt>
-            <dd className={css.metaValue}>{`${String(asset.width)} × ${String(asset.height)}`}</dd>
-          </div>
-        </dl>
+        <div className={css.canvasActions} data-testid='canvas-actions'>
+          <Button
+            variant='outline'
+            size='sm'
+            icon={<IconRefreshOutlineRegular size={16} />}
+            disabled={regenerateBlockedReason !== undefined}
+            title={regenerateBlockedReason}
+            onClick={() => { onRegenerate(asset) }}
+          >
+            {t('canvas.actionRegenerate')}
+          </Button>
+          <Button variant='outline' size='sm' icon={<IconSlidersTwoOutlineRegular size={16} />} onClick={props.onReuse}>{props.reuseLabel}</Button>
+          <Button variant='primary' size='sm' icon={<IconEditOutlineRegular size={16} />} onClick={() => { onContinue(asset) }}>
+            {t('canvas.actionContinue')}
+          </Button>
+        </div>
         <div className={css.promptBlock}>
           <div className={css.promptHead}>
             <h4 className={css.promptLabel} id={promptLabelId}>{t('canvas.promptLabel')}</h4>
@@ -409,62 +412,72 @@ export function StudioCanvas(props: StudioCanvasProps): ReactNode {
             {t('canvas.downloadFailed')}
           </p>
         )}
-        <div className={css.canvasActions} data-testid='canvas-actions'>
+        <div className={css.secondaryActions}>
           <button
             type='button'
+            className={css.ghostAction}
+            aria-pressed={asset.favorite}
+            aria-label={asset.favorite ? t('canvas.actionUnfavorite') : t('canvas.actionFavorite')}
+            title={asset.favorite ? t('canvas.actionUnfavorite') : t('canvas.actionFavorite')}
+            disabled={favoritePending || !hasAsset}
+            onClick={() => { onToggleFavorite(asset, !asset.favorite) }}
+          >
+            {favoritePending
+              ? <span className={css.favoriteSpin} aria-hidden='true'><IconLoadingOutlineRegular size={14} /></span>
+              : <FavoriteHeart active={asset.favorite} />}
+          </button>
+          <Button
+            variant='outline'
+            size='sm'
+            icon={<IconCopyOutlineRegular size={16} />}
+            disabled={copy === 'pending'}
+            aria-label={t('canvas.copySource', { index: asset.index })}
+            onClick={copyPrompt}
+          >
+            {copy === 'pending' ? t('canvas.actionCopying') : t('canvas.actionCopyPrompt')}
+          </Button>
+          <Button
+            variant='outline'
+            size='sm'
+            icon={<IconDownloadOutlineRegular size={16} />}
+            disabled={download === 'pending' || !hasAsset}
+            onClick={downloadOriginal}
+          >
+            {download === 'pending' ? t('canvas.actionDownloading') : t('canvas.actionDownload')}
+          </Button>
+          <Button
+            variant='outline'
+            size='sm'
             className={css.dangerAction}
+            icon={<IconTrashOutlineRegular size={16} />}
             disabled={!hasAsset}
             onClick={() => { onDelete(asset) }}
           >
             {t('canvas.actionDelete')}
-          </button>
-          <div className={css.secondaryActions}>
-            <button
-              type='button'
-              className={css.ghostAction}
-              aria-pressed={asset.favorite}
-              aria-label={asset.favorite ? t('canvas.actionUnfavorite') : t('canvas.actionFavorite')}
-              title={asset.favorite ? t('canvas.actionUnfavorite') : t('canvas.actionFavorite')}
-              disabled={favoritePending || !hasAsset}
-              onClick={() => { onToggleFavorite(asset, !asset.favorite) }}
-            >
-              {favoritePending
-                ? <span className={css.favoriteSpin} aria-hidden='true'><IconLoadingOutlineRegular size={14} /></span>
-                : <FavoriteHeart active={asset.favorite} />}
-
-            </button>
-            <Button
-              variant='outline'
-              size='sm'
-              disabled={copy === 'pending'}
-              aria-label={t('canvas.copySource', { index: asset.index })}
-              onClick={copyPrompt}
-            >
-              {copy === 'pending' ? t('canvas.actionCopying') : t('canvas.actionCopyPrompt')}
-            </Button>
-            <Button
-              variant='outline'
-              size='sm'
-              disabled={download === 'pending' || !hasAsset}
-              onClick={downloadOriginal}
-            >
-              {download === 'pending' ? t('canvas.actionDownloading') : t('canvas.actionDownload')}
-            </Button>
-            <Button
-              variant='outline'
-              size='sm'
-              disabled={regenerateBlockedReason !== undefined}
-              title={regenerateBlockedReason}
-              onClick={() => { onRegenerate(asset) }}
-            >
-              {t('canvas.actionRegenerate')}
-            </Button>
-            <Button variant='outline' size='sm' onClick={props.onReuse}>{props.reuseLabel}</Button>
-            <Button variant='primary' size='sm' onClick={() => { onContinue(asset) }}>
-              {t('canvas.actionContinue')}
-            </Button>
-          </div>
+          </Button>
         </div>
+        <dl className={css.canvasMeta} data-testid='canvas-meta'>
+          <div className={css.metaItem}>
+            <dt className={css.metaKey}>{t('canvas.metaSlot')}</dt>
+            <dd className={css.metaValue}>{t('canvas.slotLabel', { index: asset.index })}</dd>
+          </div>
+          <div className={css.metaItem}>
+            <dt className={css.metaKey}>{t('canvas.saveLabel')}</dt>
+            <dd className={css.metaValue} data-save={asset.save}>{t(saveStatusKeyOf(asset.save))}</dd>
+          </div>
+          <div className={css.metaItem}>
+            <dt className={css.metaKey}>{t('canvas.metaCreated')}</dt>
+            <dd className={css.metaValue}>{formatDateTimeOf(asset.createdAt)}</dd>
+          </div>
+          <div className={css.metaItem}>
+            <dt className={css.metaKey}>{t('canvas.metaModel')}</dt>
+            <dd className={css.metaValue}>{modelLabel}</dd>
+          </div>
+          <div className={css.metaItem}>
+            <dt className={css.metaKey}>{t('canvas.metaSize')}</dt>
+            <dd className={css.metaValue}>{`${String(asset.width)} × ${String(asset.height)}`}</dd>
+          </div>
+        </dl>
       </div>
     </div>
   )

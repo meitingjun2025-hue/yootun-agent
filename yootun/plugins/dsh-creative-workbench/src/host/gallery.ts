@@ -25,6 +25,7 @@ import type { Stats } from 'node:fs'
 import { runInRootQueue } from '@yootun/dsh-workbench-host-kit'
 import { CreativeStoreError, ioErrorDetails } from './errors.ts'
 import { isAssetId, parseAssetId, type AssetId, type RunId } from './ids.ts'
+import { CREATIVE_IMAGE_MODELS } from './catalog.ts'
 import type { GalleryAsset, GalleryRun, RunSettings, RunSlot } from './model.ts'
 import { employeeRootLayout, type EmployeeRootLayout, type OriginalExtension } from './partition.ts'
 import { openCreativeGalleryStore, type CreativeGalleryStore, type GalleryRecoveryReport } from './store.ts'
@@ -130,8 +131,21 @@ export interface GalleryListQuery {
   readonly limit?: number | null
 }
 
-/** 一条作品摘要（仅元数据，不含提示词正文、路径或远端地址）。 */
-export interface GalleryListItem {
+const TITLE_MAX_CODEPOINTS = 80
+
+/**
+ * @param prompt - 生成作品时的提示词。
+ * @returns 近史与图库共用的首个非空行标题，按码点截断。
+ */
+export function titleFromPrompt(prompt: string): string {
+  const firstNonEmptyLine = prompt.split('\n').find((line) => line.trim() !== '') ?? ''
+  const trimmed = firstNonEmptyLine.trim()
+  const codePoints = [...trimmed]
+  return codePoints.length <= TITLE_MAX_CODEPOINTS ? trimmed : codePoints.slice(0, TITLE_MAX_CODEPOINTS).join('')
+}
+
+/** 作品列表和详情共享的本机文件信息。 */
+interface GalleryAssetInfo {
   readonly assetId: AssetId
   readonly runId: RunId
   readonly index: number
@@ -144,6 +158,12 @@ export interface GalleryListItem {
   readonly favorite: boolean
 }
 
+/** 图库封面的标题和生成时使用的模型显示名。 */
+export interface GalleryListItem extends GalleryAssetInfo {
+  readonly title: string
+  readonly modelLabel: string
+}
+
 /** 一页作品摘要与下一页游标（无更多内容时游标为 `null`）。 */
 export interface GalleryListPage {
   readonly items: readonly GalleryListItem[]
@@ -151,7 +171,7 @@ export interface GalleryListPage {
 }
 
 /** 作品详情：摘要之外附提示词与请求时的可复用参数；绝不含参考原图、签名 URL、密钥或磁盘路径。 */
-export interface GalleryAssetDetail extends GalleryListItem {
+export interface GalleryAssetDetail extends GalleryAssetInfo {
   readonly prompt: string
   readonly settings: RunSettings
 }
@@ -456,33 +476,38 @@ export async function openCreativeGallery(stateDir: string, employeeId: string, 
 
     const snapshot = store.readIndex()
     const needle = queryText.toLowerCase()
-    const entries: GalleryAsset[] = []
+    const runs = new Map(snapshot.runs.map(run => [run.runId, run]))
+    const entries: { asset: GalleryAsset; run: GalleryRun }[] = []
     for (const asset of snapshot.assets) {
-      const run = snapshot.runs.find((candidate) => candidate.runId === asset.runId)
+      const run = runs.get(asset.runId)
       const slot = run?.slots[asset.index - 1]
       // deleting/deleted 槽不再出现在列表：删除已登记的作品从图库消失。
       if (run === undefined || slot === undefined || slot.save !== 'saved') continue
       if (favoriteOnly && !asset.favorite) continue
       if (needle !== '' && !run.prompt.toLowerCase().includes(needle)) continue
-      entries.push(asset)
+      entries.push({ asset, run })
     }
-    entries.sort((a, b) => {
+    entries.sort(({ asset: a }, { asset: b }) => {
       if (keyOlderThan(keyOf(a), keyOf(b))) return 1
       if (keyOlderThan(keyOf(b), keyOf(a))) return -1
       return 0
     })
-    const remaining = before === null ? entries : entries.filter((asset) => keyOlderThan(keyOf(asset), before))
+    const remaining = before === null ? entries : entries.filter(({ asset }) => keyOlderThan(keyOf(asset), before))
     const page = remaining.slice(0, limit)
     const last = page[limit - 1]
     return {
-      items: page.map(toListItem),
+      items: page.map(({ asset, run }) => ({
+        ...assetInfo(asset),
+        title: titleFromPrompt(run.prompt),
+        modelLabel: CREATIVE_IMAGE_MODELS.find(option => option.modelId === run.settings.model)?.displayName ?? run.settings.model,
+      })),
       nextCursor: remaining.length > limit && last !== undefined
-        ? encodeCursor({ v: 1, before: keyOf(last), filter: { query: queryText, favoriteOnly } })
+        ? encodeCursor({ v: 1, before: keyOf(last.asset), filter: { query: queryText, favoriteOnly } })
         : null,
     }
   }
 
-  function toListItem(asset: GalleryAsset): GalleryListItem {
+  function assetInfo(asset: GalleryAsset): GalleryAssetInfo {
     return {
       assetId: asset.assetId,
       runId: asset.runId,
@@ -530,7 +555,7 @@ export async function openCreativeGallery(stateDir: string, employeeId: string, 
       throw galleryError('CREATIVE_DELETE_PENDING', 'a delete intent is registered for this asset', { assetId: checked })
     }
     return {
-      ...toListItem(found.asset),
+      ...assetInfo(found.asset),
       prompt: found.run.prompt,
       settings: found.run.settings,
     }

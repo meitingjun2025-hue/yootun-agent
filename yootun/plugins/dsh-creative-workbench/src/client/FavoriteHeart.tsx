@@ -8,7 +8,7 @@ import type { ReactNode } from 'react'
  */
 export function FavoriteHeart(props: { active: boolean }): ReactNode {
   return (
-    <svg width='19' height='19' viewBox='0 0 24 24' aria-hidden='true' fill={props.active ? 'currentColor' : 'none'} stroke='currentColor' strokeWidth='1.8' strokeLinejoin='round'>
+    <svg color={props.active ? 'var(--dsw-alias-state-error-primary)' : undefined} width='19' height='19' viewBox='0 0 24 24' aria-hidden='true' fill={props.active ? 'currentColor' : 'none'} stroke='currentColor' strokeWidth='1.8' strokeLinejoin='round'>
       <path d='M12 21C9 18 2 13.6 2 8a5.3 5.3 0 0 1 10-2.4A5.3 5.3 0 0 1 22 8c0 5.6-7 10-10 13Z' />
     </svg>
   )

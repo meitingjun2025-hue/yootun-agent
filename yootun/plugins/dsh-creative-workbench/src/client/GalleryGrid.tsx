@@ -118,9 +118,13 @@ function GalleryCard(props: {
       >
         <GalleryThumb t={t} assetId={item.assetId} />
       </button>
+      <div className={css.cardCaption}>
+        <span className={css.cardModel} title={item.modelLabel}>{item.modelLabel}</span>
+        <strong className={css.cardTitle} title={item.title}>{item.title}</strong>
+      </div>
       <p className={css.cardMeta}>
-        <span className={css.cardDate}>{t('gallery.cardDate', { month, day })}</span>
         <span className={css.cardSize}>{t('gallery.cardSize', { width: item.width, height: item.height })}</span>
+        <span className={css.cardDate}>{t('gallery.cardDate', { month, day })}</span>
       </p>
       <div className={css.cardActions}>
         <button

@@ -224,6 +224,8 @@ const DETAIL_SETTINGS_WIRE = {
 }
 
 const GALLERY_ITEM_WIRE = {
+  title: '高山湖泊与白帆，复古旅行海报',
+  modelLabel: 'Seedream 5.5',
   assetId: ASSET_ID,
   runId: RUN_ID,
   index: 1,
