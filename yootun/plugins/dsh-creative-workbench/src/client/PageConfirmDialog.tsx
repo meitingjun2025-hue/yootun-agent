@@ -6,9 +6,12 @@
  * - 取消、Esc、点遮罩一律只取消，不产生任何副作用（取消原样保留，§1.3.6）。
  * - 焦点：打开时聚焦取消按钮（安全默认），关闭时焦点回打开前元素；Tab 层内
  *   循环。portal 到 `document.body`（逃出祖先变换/裁剪）。
+ * - 确认按钮可按 props 禁用（当前状态不允许执行该动作时，如重新生成的阻断
+ *   原因）：禁用原因以 `confirmHint` 就近可见呈现，按钮经 aria-describedby
+ *   关联，Tab 循环跳过禁用按钮。
  * @module
  */
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { IconCloseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Translate } from './locales.ts'
@@ -23,6 +26,11 @@ export interface PageConfirmDialogProps {
   body: string
   /** 确认按钮文案。 */
   confirmLabel: string
+  /** 确认按钮禁用（当前状态不允许执行该动作）；缺省可用。 */
+  confirmDisabled?: boolean | undefined
+  /** 确认禁用时的就近可见原因（与 `confirmDisabled` 成对传入；可聚焦按钮
+   * 的读屏描述，不禁用时不渲染）。 */
+  confirmHint?: string | undefined
   /** 确认（执行归页面；本组件不消重）。 */
   onConfirm(): void
   /** 取消（按钮、Esc、遮罩、关闭；原样保留现场）。 */
@@ -35,12 +43,15 @@ export interface PageConfirmDialogProps {
  * @param props.title - the confirm title.
  * @param props.body - the explanatory body text.
  * @param props.confirmLabel - the confirm button label.
+ * @param props.confirmDisabled - disables the confirm button when the current state forbids the action.
+ * @param props.confirmHint - the visible reason rendered next to the disabled confirm button.
  * @param props.onConfirm - confirm callback owned by the page.
  * @param props.onCancel - dismiss callback owned by the page.
  * @returns the portal element.
  */
 export function PageConfirmDialog(props: PageConfirmDialogProps): ReactNode {
-  const { t, title, body, confirmLabel, onConfirm, onCancel } = props
+  const { t, title, body, confirmLabel, confirmDisabled = false, confirmHint, onConfirm, onCancel } = props
+  const hintId = useId()
   const dialogRef = useRef<HTMLDivElement | null>(null)
   const cancelRef = useRef<HTMLButtonElement | null>(null)
 
@@ -88,8 +99,17 @@ export function PageConfirmDialog(props: PageConfirmDialogProps): ReactNode {
           </button>
         </div>
         <p className={css.confirmBody}>{body}</p>
+        {confirmHint !== undefined && (
+          <p id={hintId} className={css.confirmHint} role='status'>{confirmHint}</p>
+        )}
         <div className={css.confirmFooter}>
-          <button type='button' className={css.confirmPrimary} onClick={onConfirm}>
+          <button
+            type='button'
+            className={css.confirmPrimary}
+            disabled={confirmDisabled}
+            aria-describedby={confirmHint !== undefined ? hintId : undefined}
+            onClick={onConfirm}
+          >
             {confirmLabel}
           </button>
           <button

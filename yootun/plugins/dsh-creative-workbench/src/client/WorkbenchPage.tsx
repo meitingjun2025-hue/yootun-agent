@@ -2,12 +2,18 @@
  * 创作台页面（画板 A/B/C/D/E/F 的页面编排）：企业页面壳 + 头部（新建创作）+
  * 工作台 / 图库两页签。业务状态活在注册周期 store（{@linkcode CreativeWorkbenchStore}
  * 由插槽接线方传入，面板卸载重挂载不丢）；本组件只持有随面板生命周期的 UI
- * 态——页签、预览目标（当前批次 / 选中的历史）、详情与选择弹层、确认层、
- * 收藏镜像与页面级播报。接线职责——
+ * 态——页签、预览目标（当前批次 / 选中的历史）、总览 / 单图画布两视图、
+ * 详情与选择弹层、确认层、收藏镜像与页面级播报。接线职责——
  *
  * - 预览栏：active 目标渲染当前提交 run（状态行 + {@linkcode ResultGrid} 逐
  *   槽）；历史目标渲染选中 run 的只读投影，异步返回不抢走正在查看的历史
  *   （§1.3.4 / U07），并有「回到当前批次」入口。
+ * - 单图画布（UX-01）：网格点选已保存作品原位进入 {@linkcode StudioCanvas}
+ *   ——有限画布等比居中本机原图、滚轮缩放、底部直接给出该张的参数与全部
+ *   操作（继续创作、再次生成、收藏、复制提示词、下载、删除），无需先点
+ *   「查看详情」；详情按钮保留为辅助入口。「返回总览」回到网格且保留选择
+ *   （定位高亮不变，UX-02）。切预览批次退出画布；删除画布当前作品按承接
+ *   自动切换到下一可见作品，全部删除回总览空态。
  * - 近史：{@linkcode RecentRuns} 行选择只改预览目标，不覆盖草稿。
  * - 表单：{@linkcode CreationForm} 参考条受控接入；「从图库选择」打开
  *   {@linkcode GalleryPickerDialog}，确认后按选中顺序交给 store 入列。
@@ -15,30 +21,43 @@
  *   表，联动近史刷新、草稿引用失败标记、run 删除登记（作品 ID 进 store 净
  *   化集合，任何批次投影落地前不复活）与预览 run 重读（§1.5 / U12；批次清
  *   理后的历史预览呈空态，不误报读取失败）。删除的是当前定位作品时按下一
- *   可见已保存作品、其次前一项承接定位，仅结果卡来源的删除聚焦承接对象。
+ *   可见已保存作品、其次前一项承接定位；仅总览网格可见时的结果卡删除递增
+ *   网格焦点信号（消费记录活在页面，网格重挂载不重放聚焦；画布来源与图库
+ *   来源的删除不递增，不抢焦点）。
  * - 详情：{@linkcode AssetDetail}（gallery / result 两个来源）；复用参数与
  *   继续创作经覆盖确认后回填草稿（数量 1、回到工作台、聚焦提示词、绝不自
  *   动生成，§1.3.6 / U10），来源批次与原序号保留到确认结束——应用后预览定
  *   位来源作品并锚定该张（UX-07）；详情层收藏走页面级镜像写，成功后图库列
- *   表刷新。
- * - 明确失败槽「重新生成 1 张」经确认层：新意图、新键、新额度（U04）；原批
- *   参考无法找回时回填草稿要求重新选择，不隐式切成文生图。
+ *   表刷新。详情层关闭后焦点落空（被删卡内的恢复目标已随卡移除）时补焦：
+ *   active 批次投影已同步更新，本轮即聚焦仍存活的定位对象；历史批次的删除
+ *   会触发预览强制重读并卸载网格，补焦挂起等读取落地后一次性聚焦到稳定
+ *   DOM（承接定位卡、定位卡或空态容器），重读期间用户已转移焦点则不抢。
+ * - 明确失败槽「重新生成 1 张」与画布「再次生成」经同一确认层：新意图、新
+ *   键、新额度（U04），正文说明使用的输入（提示词、参数与参考图张数）；原
+ *   批参考无法找回时回填草稿要求重新选择，不隐式切成文生图。入口按钮与确
+ *   认层按 store 快照的同一状态源（`submitBlockReason`）禁用并就近提示原因
+ *   ——进行中的 run、在途、未确认与参考未就绪时不再出现「确认后静默拒绝」；
+ *   确认执行瞬间由 store 入口守卫按同一派生复核（渲染与点击之间状态变化不
+ *   放行），确认通过才关层并只新建一次，取消零写。
+ * - 画布底部删除经页面级确认层：单飞（在途不再发起）、失败关闭层并播报可
+ *   重试，成功才走删除联动；切换 / 撤权 / 迟到响应不串对象。
  * - 换员工 / 失联：store 代次轴清空业务状态，本组件同步关闭全部 UI 层。
  * @module
  */
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Button, IconCloseOutlineRegular, SegmentedTabs, StateDot, type SegmentedTab } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { DataState, KitLocaleProvider, PluginHeader, PluginPageShell, createKitTranslate } from '@yootun/dsh-client-ui-kit'
 import { en as kitEn, zh as kitZh } from '@yootun/dsh-client-ui-kit'
 import type { AccessEmployee } from '@yootun/dsh-workbench-access'
-import { setCreativeFavorite, fetchCreativeRun } from './api.ts'
+import { deleteCreativeAsset, setCreativeFavorite, fetchCreativeRun } from './api.ts'
 import { failureMessageOf, failureOf } from './flows.ts'
 import type { CreativeLocaleKey } from './locales.ts'
 import type { GalleryLocaleKey } from './gallery-locales.ts'
 import type { DetailLocaleKey } from './detail-locales.ts'
 import type { RefLocaleKey } from './reference-locales.ts'
 import type { ResultLocaleKey } from './result-locales.ts'
+import type { CanvasLocaleKey } from './canvas-locales.ts'
 import type { GalleryInvalidationSource } from './use-gallery.ts'
 import type {
   CreativeAssetId,
@@ -51,21 +70,24 @@ import type {
 import { RATIOS } from './schema.ts'
 import { CreationForm } from './CreationForm.tsx'
 import { RecentRuns } from './RecentRuns.tsx'
-import { ResultGrid, anchorAfterDeleteOf, type ResultAnchor, type ResultSlotRef } from './ResultGrid.tsx'
+import { ResultGrid, anchorAfterDeleteOf, slotDisplayOf, type ResultAnchor, type ResultSlotRef } from './ResultGrid.tsx'
+import { StudioCanvas, type StudioCanvasAsset } from './StudioCanvas.tsx'
+import { useCanvasAsset, type CanvasSelection } from './use-canvas-asset.ts'
 import { GalleryPage } from './GalleryPage.tsx'
 import { AssetDetail } from './AssetDetail.tsx'
 import { GalleryPickerDialog } from './GalleryPickerDialog.tsx'
 import { PageConfirmDialog } from './PageConfirmDialog.tsx'
-import { CreativeWorkbenchStore, sanitizeRun, useCreative } from './use-creative.ts'
+import { CreativeWorkbenchStore, sanitizeRun, useCreative, type CreativeSubmitBlockReason } from './use-creative.ts'
 import css from './workbench.module.css'
 
-/** 页面合并键集（页面词典 + 四个单元词典；接线时注册合并词典）。 */
+/** 页面合并键集（页面词典 + 五个单元词典；接线时注册合并词典）。 */
 export type MergedLocaleKey =
   | CreativeLocaleKey
   | GalleryLocaleKey
   | DetailLocaleKey
   | RefLocaleKey
   | ResultLocaleKey
+  | CanvasLocaleKey
 
 /** 页面与单元组件共用的 translate 形态（键集为合并集合；单元的窄键集视图
  * 经参数逆变兼容，无需逐组件转换）。 */
@@ -101,6 +123,29 @@ type WorkbenchTab = 'workbench' | 'gallery'
 
 /** 预览目标：`active` 跟随当前提交 run；否则是显式选中的历史 runId。 */
 type PreviewTarget = 'active' | CreativeRunId
+
+/**
+ * 单图画布的选中槽位（UX-02：批内选图原位进入画布；`null` 是总览网格）。
+ * 只承载定位（runId + 原序号），作品 ID 由 {@linkcode useCanvasAsset} 从
+ * run 投影解析核对，避免陈旧闭包指错作品。
+ */
+type CanvasSlotSelection = CanvasSelection | null
+
+/**
+ * 待确认的重新生成请求：失败槽入口（`slot`，正文按批次标题）与画布「再次
+ * 生成」入口（`canvas`，正文按第 N 张与参考输入说明）共用确认层。run 在
+ * 打开时冻结，确认执行按它新建意图。
+ */
+type RegenerateRequest =
+  | { readonly kind: 'slot'; readonly run: CreativeRun }
+  | { readonly kind: 'canvas'; readonly run: CreativeRun; readonly index: number }
+
+/** 画布底部删除的确认载荷（作品 ID + 来源批次 + 原序号；确认执行按它绑定）。 */
+interface PendingDelete {
+  readonly assetId: CreativeAssetId
+  readonly runId: CreativeRunId
+  readonly index: number
+}
 
 /**
  * 待应用的详情回填（复用参数 / 继续创作；覆盖确认后执行）。来源批次与原序
@@ -172,13 +217,29 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
   const [pickerOpen, setPickerOpen] = useState(false)
   const [pickerSelected, setPickerSelected] = useState<ReadonlySet<CreativeAssetId>>(new Set())
   const [pendingApply, setPendingApply] = useState<PendingApply | null>(null)
-  /** 预览定位作品（复用 / 继续创作的来源锚点；B 阶段底部操作的选择源）。
+  /** 单图画布的选中槽位（`null` = 总览网格；UX-02 批内选图原位进画布）。
+   * 与 `anchor` 同步写入：进入画布即定位该张，返回总览保留定位高亮。 */
+  const [canvasSlot, setCanvasSlot] = useState<CanvasSlotSelection>(null)
+  /** 预览定位作品（复用 / 继续创作的来源锚点；单图画布的选择源）。
    * 只承载定位标注与承接对象，槽位内容变化后高亮自然消失，绝不据此执行操作。 */
   const [anchor, setAnchor] = useState<ResultAnchor | null>(null)
-  /** 删除承接焦点信号：删除当前定位作品成功后递增，预览网格把焦点落到承接
-   * 卡（或空态容器）。图库来源与跨批次删除不递增，不抢焦点。 */
-  const [anchorFocusToken, setAnchorFocusToken] = useState(0)
-  const [regenRun, setRegenRun] = useState<CreativeRun | null>(null)
+  /** 网格焦点信号：删除承接定位、详情关闭焦点落空的补焦共用递增；预览网格
+   * 把焦点落到定位卡（或空态容器）。图库来源、画布来源与跨批次删除不递增，
+   * 不抢焦点。 */
+  const [gridFocusToken, setGridFocusToken] = useState(0)
+  /** 页面已消费的最新网格焦点 token（跨网格重挂载存活）：网格聚焦执行后记录，
+   * 重挂载（切页签、历史重读）看到已消费 token 不再重放聚焦动作。 */
+  const [gridFocusConsumed, setGridFocusConsumed] = useState(0)
+  /** 历史批次删除后挂起的网格补焦意图（命令式，不影响渲染）：删除会触发历
+   * 史预览强制重读并卸载网格，本轮的任何聚焦都随卸载丢失（真实浏览器反例：
+   * 承接聚焦先于卸载执行，token 被消费后重挂不再重放）——挂起到读取落地
+   * （{@linkcode HistoryPreview} onReadSettled）再递增 token，一次聚焦到稳定
+   * DOM。ref 使 onReadSettled 回调引用恒定，不触发读取 effect 重跑。 */
+  const pendingGridFocusRef = useRef(false)
+  /** 画布底部删除的待确认载荷与在途标志（确认层 + 单飞）。 */
+  const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null)
+  const [deleteInFlight, setDeleteInFlight] = useState(false)
+  const [regenRun, setRegenRun] = useState<RegenerateRequest | null>(null)
   const [focusToken, setFocusToken] = useState(0)
   const [favoriteMirror, setFavoriteMirror] = useState<ReadonlyMap<CreativeAssetId, boolean>>(new Map())
   const [favoritePendingIds, setFavoritePendingIds] = useState<ReadonlySet<CreativeAssetId>>(new Set())
@@ -203,13 +264,27 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
     setPickerOpen(false)
     setPickerSelected(new Set())
     setPendingApply(null)
+    setCanvasSlot(null)
     setAnchor(null)
     setRegenRun(null)
+    setPendingDelete(null)
+    setDeleteInFlight(false)
     setHistoryOpen(false)
     setFavoriteMirror(new Map())
     setFavoritePendingIds(new Set())
+    setGridFocusToken(0)
+    setGridFocusConsumed(0)
+    pendingGridFocusRef.current = false
     historyCache.clear()
   }, [employeeId, historyCache])
+
+  // 切预览批次（含复用 / 继续创作定位来源批次）退出单图画布：画布只属于一
+  // 个批次，回到该批的总览网格，定位高亮由 anchor 承载（UX-02）。挂起的补
+  // 焦意图只属于删除当时的批次，切走即弃。
+  useEffect(() => {
+    setCanvasSlot(null)
+    pendingGridFocusRef.current = false
+  }, [previewTarget])
 
   const bootstrap = state.bootstrap.kind === 'ready' ? state.bootstrap.data : null
   const ready = bootstrap !== null && state.draft !== null
@@ -293,23 +368,41 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
 
   /** 打开重新生成确认（确定失败槽；run 来自当前预览目标）。 */
   const openRegenerate = (run: CreativeRun): void => {
-    setRegenRun(run)
+    setRegenRun({ kind: 'slot', run })
   }
 
-  /** 重新生成确认接受：原批参考无法找回时回填草稿要求重选，否则直接新建。 */
+  /**
+   * 打开画布「再次生成」确认（UX-01：明确输入与额度；新意图、新键、防重）。
+   * run 来自当前预览目标，序号取画布选中张。
+   */
+  const openCanvasRegenerate = (run: CreativeRun, index: number): void => {
+    setRegenRun({ kind: 'canvas', run, index })
+  }
+
+  /**
+   * 重新生成确认接受：原批参考无法找回时回填草稿要求重选（不隐式切成文生
+   * 图，不新建意图、不受提交阻断影响），否则按原参数新建一次 1 张生成
+   * （`regenerateOne`：新意图、新键、新额度；参考带当前草稿的就绪参考）。
+   * 提交路径在确认瞬间按同一状态源再核对（渲染与点击之间状态可能变化）：
+   * 被阻断时不关层、不提交——层内禁用原因已就近呈现，store 入口守卫兜底；
+   * 通过才关层并只新建一次。失败槽入口回当前批次，画布入口保持当前预览。
+   */
   const confirmRegenerate = (): void => {
     if (regenRun === null) return
-    const run = regenRun
-    setRegenRun(null)
-    setPreviewTarget('active')
+    const request = regenRun
+    const run = request.run
     const readyRefs = state.refs.items.filter(item => item.phase === 'ready').length
     if (run.referenceCount > 0 && readyRefs === 0) {
+      setRegenRun(null)
       applyRunSettings(run.settings)
       actions.setPrompt(run.prompt)
       setFocusToken(value => value + 1)
       setTab('workbench')
       return
     }
+    if (state.submitBlockReason !== null) return
+    setRegenRun(null)
+    if (request.kind === 'slot') setPreviewTarget('active')
     actions.regenerateOne(run)
   }
 
@@ -356,11 +449,13 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
    * 删除完成联动：图库列表移除、草稿引用失败标记、run 删除登记（作品 ID 进
    * store 净化集合，任何批次投影落地前不复活），近史与预览 run 刷新；删除
    * 的是当前定位作品时按 {@linkcode anchorAfterDeleteOf} 承接（下一可见已
-   * 保存作品，其次前一项，全无清空）。仅结果卡来源的删除递增承接焦点信号
-   * ——图库来源与其他批次的删除不抢焦点；函数式更新使换员工清空后迟到的
+   * 保存作品，其次前一项，全无清空）。单图画布正显示被删作品时承接切换到
+   * 下一可见作品，全无回总览。仅总览网格可见时的结果卡删除（`result`）递增
+   * 网格焦点信号——图库来源、画布来源与其他批次的删除不抢焦点（画布内删
+   * 除的焦点由确认层关闭自然回落到底栏）；函数式更新使换员工清空后迟到的
    * 删除回调不能复活旧定位。
    */
-  const onAssetDeleted = (assetId: CreativeAssetId, source: 'gallery' | 'result'): void => {
+  const onAssetDeleted = (assetId: CreativeAssetId, source: 'gallery' | 'result' | 'canvas'): void => {
     // 删除前投影：active 取 store 快照，历史取页面缓存（HistoryPreview 渲染
     // 时必已写入）；承接按原始序号计算，与补位后的展示位置无关。
     const previewRun = previewTarget === 'active'
@@ -371,18 +466,244 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
       const next = anchorAfterDeleteOf(previewRun, assetId, current)
       return next === undefined ? current : next
     })
+    setCanvasSlot(current => {
+      if (current === null || previewRun === null || current.runId !== previewRun.runId) return current
+      const slot = previewRun.slots.find(candidate => candidate.index === current.index)
+      const display = slot !== undefined ? slotDisplayOf(slot) : null
+      if (display?.kind !== 'saved' || display.assetId !== assetId) return current
+      // 被删作品恰为画布当前张：承接存在切到承接张，全部已删回总览。
+      const canvasSuccessor = anchorAfterDeleteOf(previewRun, assetId, { runId: current.runId, index: current.index, assetId: display.assetId })
+      if (canvasSuccessor === null) return null
+      return canvasSuccessor === undefined ? current : { runId: current.runId, index: canvasSuccessor.index }
+    })
     invalidations.emit(assetId)
     actions.markGalleryReferenceDeleted(assetId)
     actions.noteAssetDeleted(assetId)
     actions.reloadRecent()
     actions.refreshActiveRun()
     if (previewTarget !== 'active') setHistoryReadKey(value => value + 1)
-    if (source === 'result' && successor !== undefined) setAnchorFocusToken(value => value + 1)
+    // 网格聚焦只对工作台结果区来源：active 批次投影已同步更新，立即递增
+    // （承接定位存在与否都聚焦——非定位删除的焦点也补到仍存活的定位对象，
+    // 该路径由详情关闭联动承担）；历史批次的删除触发预览强制重读并卸载网
+    // 格，挂起等读取落地后聚焦。
+    if (source === 'result') {
+      if (previewTarget === 'active') {
+        if (successor !== undefined) setGridFocusToken(value => value + 1)
+      } else {
+        pendingGridFocusRef.current = true
+      }
+    }
     setFavoriteMirror(current => {
       const next = new Map(current)
       next.delete(assetId)
       return next
     })
+  }
+
+  // 当前预览 run（页面级投影）：active 取 store 快照，历史取页面缓存（History
+  // Preview 首次渲染即写入）。单图画布的选中解析、操作对象绑定都按它核对。
+  const previewRun = previewTarget === 'active'
+    ? (state.submit.kind === 'run' ? state.submit.run : null)
+    : (historyCache.get(previewTarget) ?? null)
+
+  // 新建生成的阻断文案（同一状态源映射）：入口按钮 title 与确认层提示共用。
+  const regenerateBlockText = state.submitBlockReason === null
+    ? undefined
+    : t(submitBlockKeyOf(state.submitBlockReason))
+  const readyRefCount = state.refs.items.filter(item => item.phase === 'ready').length
+  // 确认层的禁用与提示：回填路径（原批带参考而草稿无就绪参考）不提交、不
+  // 受阻断影响，按钮保持可用；提交路径按同一状态源禁用并就近提示。
+  const regenBlockReason = regenRun === null || (regenRun.run.referenceCount > 0 && readyRefCount === 0)
+    ? null
+    : state.submitBlockReason
+  // 预览批次入口（画布「再次生成」/ 失败槽「重新生成 1 张」）的禁用文案：
+  // 正对当前预览批次——回填可用时不禁用（回填不占用额度），否则同一状态源。
+  const previewRegenerateBlockText = previewRun !== null && previewRun.referenceCount > 0 && readyRefCount === 0
+    ? undefined
+    : regenerateBlockText
+
+  // 单图画布的按需详情（核对 runId / index / assetId 与代次；缓存面板生命周期）。
+  const canvasRead = useCanvasAsset(previewRun, canvasSlot, state.deletedAssets)
+
+  /** 网格点选已保存作品：定位该张并原位进入单图画布（UX-02 选择即定位）。 */
+  const handleCanvasSelect = useCallback((slotRef: ResultSlotRef): void => {
+    if (slotRef.assetId === null) return
+    setAnchor({ runId: slotRef.runId, index: slotRef.index, assetId: slotRef.assetId })
+    setCanvasSlot({ runId: slotRef.runId, index: slotRef.index })
+  }, [])
+
+  /** 网格焦点信号消费回报：聚焦动作执行后记录 token，重挂载不再重放。 */
+  const handleGridFocusConsumed = useCallback((token: number): void => {
+    setGridFocusConsumed(current => current === token ? current : token)
+  }, [])
+
+  /**
+   * 历史预览读取落地（{@linkcode HistoryPreview} onReadSettled）：消费挂起的
+   * 补焦意图并递增网格焦点 token——本次渲染网格已挂载且投影是删除后的权威
+   * 状态，聚焦一次到位（承接定位卡、定位卡或空态容器）。无意图的读取落地
+   * （首次进入、复用定位来源批次）不递增，不抢提示词或用户焦点。重读期间
+   * 用户已把焦点移到别处（切页签、点击其他控件）则只弃意图，不抢焦点；意
+   * 图在切批次 / 换员工时已各自清除。
+   */
+  const handleHistoryReadSettled = useCallback((): void => {
+    if (!pendingGridFocusRef.current) return
+    pendingGridFocusRef.current = false
+    if (document.activeElement !== document.body) return
+    setGridFocusToken(value => value + 1)
+  }, [])
+
+  /** 画布「继续创作」：以本作品为唯一参考回填草稿（覆盖确认链路共用）。 */
+  const handleCanvasContinue = (asset: StudioCanvasAsset): void => {
+    // 画布只在详情已核对落地时渲染：载荷的作品 ID 与详情恒可用；防御分支
+    // 只兜住类型窄化，不产生行为。
+    if (asset.assetId === null || canvasRead.detail === null) return
+    requestApply('continue', {
+      assetId: asset.assetId,
+      runId: asset.runId,
+      index: asset.index,
+      prompt: canvasRead.detail.prompt,
+      settings: canvasRead.detail.settings,
+    })
+  }
+
+  /** 画布「再次生成」：打开输入明确的确认层（新意图、新键、新额度）。 */
+  const handleCanvasRegenerate = (asset: StudioCanvasAsset): void => {
+    if (previewRun === null || previewRun.runId !== asset.runId) return
+    openCanvasRegenerate(previewRun, asset.index)
+  }
+
+  /** 画布收藏：页面级镜像写（与详情层同一管线；失败回滚并播报）。 */
+  const handleCanvasFavorite = (asset: StudioCanvasAsset, favorite: boolean): void => {
+    if (asset.assetId === null) return
+    toggleFavorite(asset.assetId, favorite)
+  }
+
+  /** 画布「删除作品」：打开页面级确认层（删除不可撤销）。 */
+  const handleCanvasDelete = (asset: StudioCanvasAsset): void => {
+    if (asset.assetId === null) return
+    setPendingDelete({ assetId: asset.assetId, runId: asset.runId, index: asset.index })
+  }
+
+  /**
+   * 画布删除确认执行：单飞（在途不再发起）、成功才走删除联动（画布承接切
+   * 换归 {@linkcode onAssetDeleted}）、失败关闭层并播报可重试（画布底栏删
+   * 除按钮重新打开确认层）。取消零写。
+   */
+  const confirmCanvasDelete = (): void => {
+    if (pendingDelete === null || deleteInFlight) return
+    const target = pendingDelete
+    setDeleteInFlight(true)
+    void deleteCreativeAsset(target.assetId).then(
+      result => {
+        setDeleteInFlight(false)
+        setPendingDelete(null)
+        onAssetDeleted(result.assetId, 'canvas')
+      },
+      () => {
+        setDeleteInFlight(false)
+        setPendingDelete(null)
+        noticeSeqRef.current += 1
+        setNotice({ id: noticeSeqRef.current, text: t('action.deleteFailed') })
+      },
+    )
+  }
+
+  // 详情层关闭后的焦点补落：恢复目标随被删卡移除时焦点落空（body）——把
+  // 焦点补到仍存活的定位对象（网格定位卡或空态容器）。仅工作台结果区来源
+  // （`result`）补落：图库来源的详情关闭不抢工作台焦点（工作台面板当时未
+  // 渲染，切回时也不聚焦，A 阶段行为）。active 批次投影已随删除同步更新，
+  // 网格本轮即稳定，立即递增（删除定位项的承接聚焦已在 onAssetDeleted 递
+  // 增，这里让位不重复）；历史批次的网格将因强制重读卸载，挂起等读取落地
+  // （handleHistoryReadSettled）再聚焦。恢复目标仍存活（正常关闭，焦点未
+  // 落 body）时不动焦点。
+  const detailOpenRef = useRef(false)
+  const detailSourceRef = useRef<'gallery' | 'result' | null>(null)
+  useEffect(() => {
+    if (detail !== null) {
+      detailOpenRef.current = true
+      detailSourceRef.current = detail.source
+      return
+    }
+    if (!detailOpenRef.current) return
+    detailOpenRef.current = false
+    const source = detailSourceRef.current
+    detailSourceRef.current = null
+    if (source !== 'result') return
+    if (gridFocusToken !== gridFocusConsumed) return
+    if (document.activeElement !== document.body) return
+    if (previewTarget === 'active') {
+      if (state.submit.kind !== 'run') return
+      setGridFocusToken(value => value + 1)
+      return
+    }
+    pendingGridFocusRef.current = true
+  }, [detail, gridFocusConsumed, gridFocusToken, previewTarget, state.submit])
+
+  // 保存重试完成联动：active run 的重试结果由 store 合并进跟踪投影；历史批
+  // 次的投影活在页面缓存——pending 中某槽出列即一次重试终局，当前预览正是
+  // 该批次则强制重读权威状态，已切走则失效其缓存（再次进入时重读，不在途
+  // 旧快照上停留）。近史一并刷新（保存成功后封面可出现）。失败同样触发：
+  // 权威投影仍是保存失败，槽位与重试入口保持（失败可见可恢复）。换员工清
+  // 空 pending 属于代次重置，不作重试终局处理。
+  const prevRetryPendingRef = useRef(state.retrySavePending)
+  const prevRetryEmployeeRef = useRef(employeeId)
+  useEffect(() => {
+    const prev = prevRetryPendingRef.current
+    prevRetryPendingRef.current = state.retrySavePending
+    const employeeChanged = prevRetryEmployeeRef.current !== employeeId
+    prevRetryEmployeeRef.current = employeeId
+    if (employeeChanged) return
+    for (const slotKey of prev.keys()) {
+      if (state.retrySavePending.has(slotKey)) continue
+      const runId = slotKey.slice(0, slotKey.lastIndexOf(':')) as CreativeRunId
+      if (state.submit.kind === 'run' && state.submit.run.runId === runId) continue
+      actions.reloadRecent()
+      if (previewTarget === runId) setHistoryReadKey(value => value + 1)
+      else historyCache.delete(runId)
+    }
+  }, [actions, employeeId, historyCache, previewTarget, state.retrySavePending, state.submit])
+
+  // 单图画布渲染体（页面级构造，预览组件按选中态条件挂载）：ready 渲染画
+  // 布；读取中与失败就地呈现，失败可重试；idle（选中槽不是已保存，瞬时）
+  // 渲染总览网格。
+  let canvasElement: ReactNode = null
+  if (canvasSlot !== null && canvasRead.kind === 'ready' && canvasRead.detail !== null) {
+    const canvasDetail = canvasRead.detail
+    const slot = previewRun?.slots.find(candidate => candidate.index === canvasDetail.index)
+    const canvasAsset: StudioCanvasAsset = {
+      runId: canvasDetail.runId,
+      index: canvasDetail.index,
+      assetId: canvasDetail.assetId,
+      width: canvasDetail.width,
+      height: canvasDetail.height,
+      createdAt: canvasDetail.createdAt,
+      model: canvasDetail.settings.model,
+      prompt: canvasDetail.prompt,
+      save: slot?.save ?? 'saved',
+      favorite: favoriteMirror.get(canvasDetail.assetId) ?? canvasDetail.favorite,
+    }
+    canvasElement = (
+      <StudioCanvas
+        t={t}
+        asset={canvasAsset}
+        models={bootstrap?.models}
+        favoritePending={favoritePendingIds.has(canvasDetail.assetId)}
+        regenerateBlockedReason={previewRegenerateBlockText}
+        onContinue={handleCanvasContinue}
+        onRegenerate={handleCanvasRegenerate}
+        onToggleFavorite={handleCanvasFavorite}
+        onDelete={handleCanvasDelete}
+      />
+    )
+  } else if (canvasSlot !== null && canvasRead.kind === 'loading') {
+    canvasElement = <p className={css.canvasPending} role='status'>{t('preview.assetLoading')}</p>
+  } else if (canvasSlot !== null && canvasRead.kind === 'failed') {
+    canvasElement = (
+      <div className={css.historyFailed}>
+        <p className={css.runNotice} role='alert'>{t('preview.assetLoadFailed')}</p>
+        <Button variant='outline' size='sm' onClick={canvasRead.retry}>{t('action.retry')}</Button>
+      </div>
+    )
   }
 
   /** 新建创作：清空草稿与选中态并恢复默认；弹层全部关闭，预览回当前批次。 */
@@ -393,8 +714,10 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
     setPickerOpen(false)
     setPickerSelected(new Set())
     setPendingApply(null)
+    setCanvasSlot(null)
     setAnchor(null)
     setRegenRun(null)
+    setPendingDelete(null)
     setHistoryOpen(false)
   }
 
@@ -478,6 +801,16 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
                                   {t('action.backToActive')}
                                 </button>
                               )}
+                              {/* 单图画布视图的返回总览（UX-02：退出画布保留选择高亮）。 */}
+                              {canvasSlot !== null && (
+                                <button
+                                  type='button'
+                                  className={css.backToOverview}
+                                  onClick={() => { setCanvasSlot(null) }}
+                                >
+                                  {t('action.backToOverview')}
+                                </button>
+                              )}
                               {/* ≤1119（容器查询控制可见性）历史栏收起时的紧凑入口；≥1120 隐藏。 */}
                               <button
                                 type='button'
@@ -496,11 +829,16 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
                                     t={t}
                                     submit={state.submit}
                                     anchor={anchor}
-                                    anchorFocusToken={anchorFocusToken}
+                                    focusToken={gridFocusToken}
+                                    consumedToken={gridFocusConsumed}
+                                    onFocusConsumed={handleGridFocusConsumed}
+                                    canvasElement={canvasElement}
+                                    regenerateBlockedReason={previewRegenerateBlockText}
                                     onResume={() => { actions.resumeQuery() }}
                                     onRetrySave={slot => { actions.retrySave(slot.runId, slot.index) }}
                                     onRegenerate={openRegenerate}
                                     onOpenAsset={assetId => { setDetail({ assetId, source: 'result' }) }}
+                                    onSelect={handleCanvasSelect}
                                   />
                                 )
                               : (
@@ -512,11 +850,17 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
                                     readKey={historyReadKey}
                                     deletedAssets={state.deletedAssets}
                                     anchor={anchor}
-                                    anchorFocusToken={anchorFocusToken}
+                                    focusToken={gridFocusToken}
+                                    consumedToken={gridFocusConsumed}
+                                    onFocusConsumed={handleGridFocusConsumed}
+                                    canvasElement={canvasElement}
+                                    regenerateBlockedReason={previewRegenerateBlockText}
+                                    onReadSettled={handleHistoryReadSettled}
                                     onRetry={reloadReadKey}
                                     onRetrySave={slot => { actions.retrySave(slot.runId, slot.index) }}
                                     onRegenerate={openRegenerate}
                                     onOpenAsset={assetId => { setDetail({ assetId, source: 'result' }) }}
+                                    onSelect={handleCanvasSelect}
                                   />
                                 )}
                           </div>
@@ -528,6 +872,7 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
                           draft={state.draft}
                           submit={state.submit}
                           refs={state.refs}
+                          submitBlockReason={state.submitBlockReason}
                           actions={wrappedActions}
                           onGalleryPick={openPicker}
                           focusToken={focusToken}
@@ -598,8 +943,10 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
         <PageConfirmDialog
           t={t}
           title={t('confirm.regenerateTitle')}
-          body={regenBodyOf(t, regenRun, state.refs.items.some(item => item.phase === 'ready'))}
+          body={regenerateBodyOf(t, regenRun, readyRefCount)}
           confirmLabel={t('confirm.regenerateAccept')}
+          confirmDisabled={regenBlockReason !== null}
+          confirmHint={regenBlockReason === null ? undefined : t(submitBlockKeyOf(regenBlockReason))}
           onConfirm={confirmRegenerate}
           onCancel={() => { setRegenRun(null) }}
         />
@@ -623,20 +970,62 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
           onCancel={() => { setPickerOpen(false) }}
         />
       )}
+      {pendingDelete !== null && (
+        <PageConfirmDialog
+          t={t}
+          title={t('confirm.deleteTitle')}
+          body={t('confirm.deleteBody')}
+          confirmLabel={t('confirm.deleteAccept')}
+          onConfirm={confirmCanvasDelete}
+          onCancel={() => {
+            // 删除在途时取消无效（层保留）：请求已发出且不可撤回，放行取消
+            // 会让「取消零写」失真；完成后层由执行路径关闭。
+            if (deleteInFlight) return
+            setPendingDelete(null)
+          }}
+        />
+      )}
     </KitLocaleProvider>
   )
 }
 
-/** 重新生成确认的正文：原批带参考而草稿无就绪参考时给回填说明，否则给新建
- * 一张的额度说明（同一确认层，动作语义在正文区分）。 */
-function regenBodyOf(
+/**
+ * 重新生成确认的正文（同一确认层，动作语义与输入在正文区分）：原批带参考而
+ * 草稿无就绪参考时给回填说明（不隐式切成文生图）；画布「再次生成」按第 N
+ * 张说明使用的提示词、参数与参考输入；失败槽入口按批次标题说明。
+ * @param t - the page translate helper.
+ * @param request - the pending regenerate request (slot or canvas source).
+ * @param readyRefs - the count of ready references currently in the draft.
+ * @returns the confirm body text.
+ */
+function regenerateBodyOf(
   t: WorkbenchTranslate,
-  run: CreativeRun,
-  hasReadyRefs: boolean,
+  request: RegenerateRequest,
+  readyRefs: number,
 ): string {
-  if (run.referenceCount > 0 && !hasReadyRefs) return t('confirm.regenerateRefsBody')
+  const run = request.run
+  if (run.referenceCount > 0 && readyRefs === 0) return t('confirm.regenerateRefsBody')
+  if (request.kind === 'canvas') {
+    if (readyRefs > 0) return t('confirm.regenerateCanvasBody', { index: request.index, count: readyRefs })
+    return t('confirm.regenerateCanvasNoRefsBody', { index: request.index })
+  }
   const title = firstLineOf(run.prompt)
   return t('confirm.regenerateBody', { title })
+}
+
+/**
+ * 阻断原因的词典键（确认层提示与画布 / 失败槽入口 title 共用一套文案；键与
+ * store 的 {@linkcode CreativeSubmitBlockReason} 派生一一对应，返回类型使
+ * 联合扩展时遗漏分支成为编译错）。
+ */
+function submitBlockKeyOf(reason: CreativeSubmitBlockReason): CreativeLocaleKey {
+  switch (reason) {
+    case 'inFlight': return 'confirm.blockedInFlight'
+    case 'unverified': return 'confirm.blockedUnverified'
+    case 'tracking': return 'confirm.blockedTracking'
+    case 'refsReading': return 'confirm.blockedRefsReading'
+    case 'refsFailed': return 'confirm.blockedRefsFailed'
+  }
 }
 
 /** 提示词首行安全截断（确认正文引用；与 Host 近史标题同法）。 */
@@ -646,20 +1035,31 @@ function firstLineOf(prompt: string): string {
   return codepoints.length <= 40 ? line.trim() : `${codepoints.slice(0, 40).join('')}…`
 }
 
-/** 当前批次预览：run 态渲染状态行与逐槽网格；其余呈空态或未决提示。 */
+/** 当前批次预览：run 态渲染状态行与逐槽网格（或页面构造的单图画布体）；
+ * 其余呈空态或未决提示。 */
 function ActivePreview(props: {
   t: WorkbenchTranslate
   submit: ReturnType<typeof useCreative>['state']['submit']
   /** 页面定位作品；仅其槽位在本批次现存时标注（复用 / 继续创作来源）。 */
   anchor: ResultAnchor | null
-  /** 删除承接焦点信号（透传网格；承接定位卡或空态容器获焦）。 */
-  anchorFocusToken: number
+  /** 网格焦点信号（透传网格；定位卡或空态容器获焦）。 */
+  focusToken: number
+  /** 页面已消费的最新网格焦点 token（透传；重挂载不重放聚焦）。 */
+  consumedToken: number
+  /** token 消费回报（透传网格；页面记录后重挂载不再重放）。 */
+  onFocusConsumed(token: number): void
+  /** 页面构造的单图画布体（选中态渲染；`null` 渲染总览网格）。 */
+  canvasElement: ReactNode
+  /** 「重新生成 1 张」的阻断文案（同一状态源映射；缺省可发起）。 */
+  regenerateBlockedReason?: string | undefined
   onResume(): void
   onRetrySave(slot: ResultSlotRef): void
   onRegenerate(run: CreativeRun): void
   onOpenAsset(assetId: CreativeAssetId): void
+  /** 选中已保存作品进入单图画布（透传网格）。 */
+  onSelect(slot: ResultSlotRef): void
 }): ReactNode {
-  const { t, submit, anchor, anchorFocusToken, onResume, onRetrySave, onRegenerate, onOpenAsset } = props
+  const { t, submit, anchor, focusToken, consumedToken, onFocusConsumed, canvasElement, regenerateBlockedReason, onResume, onRetrySave, onRegenerate, onOpenAsset, onSelect } = props
   if (submit.kind !== 'run') {
     return (
       <div className={css.previewEmpty}>
@@ -672,15 +1072,21 @@ function ActivePreview(props: {
   return (
     <div className={css.activeRun}>
       <RunStatus t={t} run={run} onResume={onResume} />
-      <ResultGrid
-        t={t}
-        run={run}
-        anchor={anchor ?? undefined}
-        anchorFocusToken={anchorFocusToken}
-        onRetrySave={onRetrySave}
-        onRegenerate={() => { onRegenerate(run) }}
-        onOpenAsset={assetId => { onOpenAsset(assetId) }}
-      />
+      {canvasElement ?? (
+        <ResultGrid
+          t={t}
+          run={run}
+          anchor={anchor ?? undefined}
+          focusToken={focusToken}
+          consumedToken={consumedToken}
+          onFocusConsumed={onFocusConsumed}
+          onRetrySave={onRetrySave}
+          onRegenerate={() => { onRegenerate(run) }}
+          regenerateBlockedReason={regenerateBlockedReason}
+          onOpenAsset={assetId => { onOpenAsset(assetId) }}
+          onSelect={onSelect}
+        />
+      )}
     </div>
   )
 }
@@ -690,7 +1096,13 @@ function ActivePreview(props: {
  * 落地前按本面板删除登记净化（迟到的删除前快照不复活已删卡，U12）。读取
  * 失败区分两种终局——批次被整体清理（全部作品删除后 Host 移除 run 记录，
  * `CREATIVE_STORE_RUN_NOT_FOUND`）呈「已全部删除」空态，不渲染注定失败的
- * 重试入口；其余失败保留重试。
+ * 重试入口；其余失败保留重试。成功落地与批次清空落地（空态 DOM 稳定）时
+ * 回报 onReadSettled：页面挂起的删除补焦等这次回报才递增 token——网格在
+ * 时聚焦承接定位卡，批次清空后网格不挂载，空态容器按同一 token 机制承接
+ * 焦点（删除末张后焦点不落 body；无挂起补焦的常规查看不递增 token，容器
+ * 只作为可聚焦落点，不抢用户主动焦点）。保存失败槽的重试入口在本批投影
+ * 内核对（仅 `saveFailed` 槽、绑定本批 runId 与原序号）后交给页面，过期与
+ * 待保存槽不开放。
  */
 function HistoryPreview(props: {
   t: WorkbenchTranslate
@@ -702,17 +1114,30 @@ function HistoryPreview(props: {
   deletedAssets: ReadonlySet<CreativeAssetId>
   /** 页面定位作品；仅其槽位在本批次现存时标注（复用 / 继续创作来源）。 */
   anchor: ResultAnchor | null
-  /** 删除承接焦点信号（透传网格；承接定位卡或空态容器获焦）。 */
-  anchorFocusToken: number
+  /** 网格焦点信号（透传网格与空态容器；定位卡、空态容器或批次清空空态获焦）。 */
+  focusToken: number
+  /** 页面已消费的最新网格焦点 token（透传；重挂载不重放聚焦）。 */
+  consumedToken: number
+  /** token 消费回报（透传网格与空态容器；页面记录后重挂载不再重放）。 */
+  onFocusConsumed(token: number): void
+  /** 页面构造的单图画布体（选中态渲染；`null` 渲染总览网格）。 */
+  canvasElement: ReactNode
+  /** 「重新生成 1 张」的阻断文案（同一状态源映射；缺省可发起）。 */
+  regenerateBlockedReason?: string | undefined
+  /** 投影落地（成功或批次清空）回调：页面在此消费挂起的补焦。 */
+  onReadSettled?: (() => void) | undefined
   onRetry(): void
   onRetrySave(slot: ResultSlotRef): void
   onRegenerate(run: CreativeRun): void
   onOpenAsset(assetId: CreativeAssetId): void
+  /** 选中已保存作品进入单图画布（透传网格）。 */
+  onSelect(slot: ResultSlotRef): void
 }): ReactNode {
-  const { t, runId, cache, readKey, deletedAssets, anchor, anchorFocusToken, onRetry, onRetrySave, onRegenerate, onOpenAsset } = props
+  const { t, runId, cache, readKey, deletedAssets, anchor, focusToken, consumedToken, onFocusConsumed, canvasElement, regenerateBlockedReason, onReadSettled, onRetry, onRetrySave, onRegenerate, onOpenAsset, onSelect } = props
   const cached = readKey === 0 ? cache.get(runId) : undefined
   const [run, setRun] = useState<CreativeRun | null>(cached ?? null)
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed' | 'cleared'>(cached !== undefined ? 'ready' : 'loading')
+  const clearedRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
     let cancelled = false
     const hit = readKey === 0 ? cache.get(runId) : undefined
@@ -730,19 +1155,36 @@ function HistoryPreview(props: {
         cache.set(runId, sanitized)
         setRun(sanitized)
         setStatus('ready')
+        // 与落地同批渲染：页面此刻递增的补焦 token 由本次挂载的网格消费，
+        // 聚焦一次到位，不落在重读前后的中间 DOM 上。
+        onReadSettled?.()
       },
       error => {
         if (cancelled) return
         // 记录不存在（批次全部删除后被 Host 清理）不是读取失败：呈现空态。
-        setStatus(failureOf(error).code === 'CREATIVE_STORE_RUN_NOT_FOUND' ? 'cleared' : 'failed')
+        // 空态落地与成功落地同法回报 onReadSettled——删除末张后的补焦意图
+        // 在这里消费，token 由本组件的空态容器聚焦（网格不在）。
+        const cleared = failureOf(error).code === 'CREATIVE_STORE_RUN_NOT_FOUND'
+        setStatus(cleared ? 'cleared' : 'failed')
+        if (cleared) onReadSettled?.()
       },
     )
     return () => { cancelled = true }
-  }, [cache, deletedAssets, readKey, runId])
+  }, [cache, deletedAssets, onReadSettled, readKey, runId])
+  // 批次清空空态的补焦承接（与 ResultGrid 的 token 机制同法）：页面递增的
+  // 未消费 token 由空态容器聚焦一次；已消费 token 在重挂载后不重放（消费
+  // 记录活在页面）。无挂起补焦的常规查看（直接打开已清空批次）不递增
+  // token，容器只作为可聚焦落点（tabIndex=-1 不进 Tab 序），不抢焦点。
+  useEffect(() => {
+    if (status !== 'cleared') return
+    if (focusToken === 0 || focusToken === consumedToken) return
+    clearedRef.current?.focus()
+    onFocusConsumed?.(focusToken)
+  }, [consumedToken, focusToken, onFocusConsumed, status])
   if (status === 'loading') return <p className={css.runNotice} role='status'>{t('preview.loading')}</p>
   if (status === 'cleared') {
     return (
-      <div className={css.historyFailed}>
+      <div ref={clearedRef} tabIndex={-1} className={css.historyFailed}>
         <p className={css.batchCleared} role='status'>{t('preview.batchCleared')}</p>
       </div>
     )
@@ -755,18 +1197,32 @@ function HistoryPreview(props: {
       </div>
     )
   }
+  // 重试保存入口只对本批现存的保存失败槽开放（槽位绑定本批 runId 与原序号
+  // ——过期、待保存与其他批次的槽不重试），再交给页面的 store 动作。
+  const handleRetrySave = (slot: ResultSlotRef): void => {
+    if (run.runId !== slot.runId) return
+    const slotState = run.slots.find(candidate => candidate.index === slot.index)
+    if (slotState === undefined || slotState.remote !== 'succeeded' || slotState.save !== 'failed') return
+    onRetrySave(slot)
+  }
   return (
     <div className={css.activeRun}>
       <RunStatus t={t} run={run} onResume={() => undefined} />
-      <ResultGrid
-        t={t}
-        run={run}
-        anchor={anchor ?? undefined}
-        anchorFocusToken={anchorFocusToken}
-        onRetrySave={onRetrySave}
-        onRegenerate={() => { onRegenerate(run) }}
-        onOpenAsset={assetId => { onOpenAsset(assetId) }}
-      />
+      {canvasElement ?? (
+        <ResultGrid
+          t={t}
+          run={run}
+          anchor={anchor ?? undefined}
+          focusToken={focusToken}
+          consumedToken={consumedToken}
+          onFocusConsumed={onFocusConsumed}
+          onRetrySave={handleRetrySave}
+          onRegenerate={() => { onRegenerate(run) }}
+          regenerateBlockedReason={regenerateBlockedReason}
+          onOpenAsset={assetId => { onOpenAsset(assetId) }}
+          onSelect={onSelect}
+        />
+      )}
     </div>
   )
 }

@@ -189,6 +189,21 @@ function revealThumbs(): void {
   }
 }
 
+/**
+ * 等待 `count` 个懒加载观察者就绪后再放行触发。GalleryThumb 的挂载 effect
+ * 经 React 调度器异步 flush，卡片 DOM 已出现不代表 observer 已订阅；就绪前
+ * 触发命中空观察者列表且无后续触发，fileRequests 恒为 0。就绪 = 活跃
+ * （未 disconnect）且已 observe 缩略图占位元素。
+ */
+async function waitForThumbsObserved(count: number): Promise<void> {
+  await waitFor(() => {
+    const ready = observers.filter(observer => !observer.disconnected && observer.observed.length > 0)
+    if (ready.length !== count) {
+      throw new Error(`thumb observers not ready: ${String(ready.length)}/${String(count)}`)
+    }
+  })
+}
+
 // ---------------------------------------------------------------------------
 // 对象 URL 静态面替身：记录创建与回收次序（jsdom 不实现 Blob URL）。
 // ---------------------------------------------------------------------------
@@ -660,6 +675,7 @@ describe('迟到响应与员工代次', () => {
       <GalleryPage t={tZh} employee={employeeSeat('employee-a').observable} onOpenDetail={vi.fn()} />,
     )
     await waitFor(() => expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(2))
+    await waitForThumbsObserved(2)
     revealThumbs()
     await waitFor(() => expect(fileRequests).toHaveLength(2))
     const created = container.querySelectorAll('img').length
@@ -684,6 +700,7 @@ describe('缩略图懒加载', () => {
       <GalleryPage t={tZh} employee={employeeSeat('employee-a').observable} onOpenDetail={vi.fn()} />,
     )
     await waitFor(() => expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(2))
+    await waitForThumbsObserved(2)
     expect(fileRequests).toHaveLength(0)
     expect(container.querySelectorAll('img')).toHaveLength(0)
     revealThumbs()
@@ -705,6 +722,7 @@ describe('缩略图懒加载', () => {
       <GalleryPage t={tZh} employee={employeeSeat('employee-a').observable} onOpenDetail={vi.fn()} />,
     )
     await waitFor(() => expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(2))
+    await waitForThumbsObserved(2)
     revealThumbs()
     await waitFor(() => expect(screen.getByText('缩略图加载失败')).toBeTruthy())
     expect(container.querySelectorAll('img')).toHaveLength(1)

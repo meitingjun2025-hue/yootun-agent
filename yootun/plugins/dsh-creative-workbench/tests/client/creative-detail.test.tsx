@@ -654,7 +654,7 @@ describe('下载原件', () => {
 describe('收藏与复用回调', () => {
   it('favorite prop 驱动按压态；点击回调携带目标值；在途禁用', async () => {
     const onToggleFavorite = vi.fn()
-    mountDetail({ detail: detailOf({ favorite: true }), favorite: true, favoritePending: false, onToggleFavorite })
+    const pressedHarness = mountDetail({ detail: detailOf({ favorite: true }), favorite: true, favoritePending: false, onToggleFavorite })
     await waitForReady()
     const pressed = screen.getByRole('button', { name: '取消收藏' })
     expect(pressed.getAttribute('aria-pressed')).toBe('true')
@@ -664,9 +664,13 @@ describe('收藏与复用回调', () => {
     expect(onToggleFavorite.mock.calls[0]?.[1]).toBe(false)
     // 组件自身不发任何收藏写请求（由主页执行）。
     expect(actionRequests.filter(request => request.body['action'] === 'setFavorite')).toHaveLength(0)
+    // 卸载第一次挂载再挂第二个：弹层共享全局 screen，残留的旧「提示词」节点会
+    // 提前满足全屏 waitForReady，使下一次断言跑在新详情就绪之前。
+    pressedHarness.unmount()
     // 在途禁用。
     const pendingHarness = mountDetail({ detail: detailOf(), favorite: false, favoritePending: true, onToggleFavorite: vi.fn() })
-    await waitForReady()
+    // 以目标就绪条件同步（收藏按钮出现即新详情 ready），不用全屏文本查询。
+    await waitFor(() => expect(screen.getByRole('button', { name: '收藏' })).toBeTruthy())
     expect((screen.getByRole('button', { name: '收藏' }) as HTMLButtonElement).disabled).toBe(true)
     pendingHarness.unmount()
   })

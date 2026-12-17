@@ -70,6 +70,95 @@
   padding: 16px 20px 20px;
   overflow-y: auto;
   min-height: 0;
+  flex: 1 1 auto;
+}
+
+/* ---------------------------------------------------------------------------
+   图文分区（UX-03）：窄视口顺排——图区固定高度块（原图 contain 完整显示），
+   信息与动作随详情体整体滚动；桌面（≥880px）左右分区——图区占满剩余空间，
+   信息区标题、元数据与提示词在独立滚动区内，动作行固定在信息区底部。
+   --------------------------------------------------------------------------- */
+
+.detailSplit {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+}
+
+.detailFigure {
+  display: grid;
+  place-items: center;
+  /* 单行占满：grid area 高度显式 definite，图区按钮的百分比高度才可解析
+     （auto 行由内容决定，百分比链会失效回退固有尺寸）。 */
+  grid-template-rows: minmax(0, 1fr);
+  flex: none;
+  height: clamp(200px, 56vh, 520px);
+  min-width: 0;
+  min-height: 0;
+}
+
+.detailAside {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.detailAsideScroll {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.detailActions {
+  flex: none;
+}
+
+@media (min-width: 880px) {
+  /* ready 态卡片满高：图区 contain 的显式高度基准（弹性 content 高度与百分比
+      图片互相依赖会造成循环，链上各层用 basis 0 显式传递）。分栏样式整体限定
+      ready 态——读取中 / 失败态无图区，保持内容高度与详情体自身滚动。 */
+  .detailCard[data-state='ready'] {
+    height: 100%;
+  }
+
+  .detailCard[data-state='ready'] .detailBody {
+    flex: 1 1 0;
+    gap: 0;
+    padding: 0;
+    /* 滚动移交信息区独立滚动条：详情体自身不滚，长文本不挤出头部与动作行。 */
+    overflow: hidden;
+  }
+
+  .detailCard[data-state='ready'] .detailSplit {
+    flex: 1 1 0;
+    flex-direction: row;
+    gap: 0;
+    min-height: 0;
+  }
+
+  .detailFigure {
+    flex: 1 1 0;
+    /* 高度恢复弹性拉伸（窄屏的固定高度块不适用分栏）。 */
+    height: auto;
+    padding: 16px;
+  }
+
+  .detailAside {
+    flex: none;
+    width: 340px;
+    gap: 10px;
+    padding: 16px 20px 20px 4px;
+  }
+
+  .detailAsideScroll {
+    flex: 1 1 auto;
+    gap: 12px;
+    min-height: 0;
+    overflow-y: auto;
+  }
 }
 
 /* 读取态与失败态：居中状态行；失败按稳定码分文案并给重试。 */
@@ -115,25 +204,33 @@
   cursor: pointer;
 }
 
-/* 大图区：原图完整显示不裁切；按钮形态提供放大入口（键盘可达）。 */
+/* 大图区：原图在图区内等比 contain 完整显示不裁切；按钮铺满图区提供放大
+   入口（键盘可达），focus 内缩描边贴合图区。 */
 .detailImageButton {
-  display: block;
+  display: grid;
+  place-items: center;
+  grid-template-rows: minmax(0, 1fr);
   width: 100%;
+  height: 100%;
   padding: 0;
   border: 0;
   border-radius: var(--dsw-radius-md, 12px);
-  background: var(--dsw-alias-bg-layer-3);
+  background: transparent;
   cursor: zoom-in;
 }
 
 .detailImage {
-  display: block;
-  width: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
   height: auto;
   border-radius: var(--dsw-radius-md, 12px);
   object-fit: contain;
 }
 
+/* 加载中 / 失败状态块恒填满图区、不超出：图区高度 clamp(200px, 56vh, 520px)
+   已含下限，这里不再设更大的 min-height（此前 220px 会在窄低视口溢出图区
+   20px 压到信息区，如 390×340 时图区被压到 200px 下限）。 */
 .detailImagePending,
 .detailImageFailed {
   display: flex;
@@ -141,7 +238,8 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-height: 220px;
+  width: 100%;
+  height: 100%;
   border-radius: var(--dsw-radius-md, 12px);
   background: var(--dsw-alias-bg-layer-3);
   color: var(--dsw-alias-label-secondary);
@@ -311,11 +409,16 @@
 
 .detailClose:focus-visible,
 .detailToolButton:focus-visible,
-.detailImageButton:focus-visible,
 .detailDeleteAction:focus-visible,
 .detailFavorite:focus-visible {
   outline: 2px solid var(--dsw-alias-border-selected);
   outline-offset: 1px;
+}
+
+/* 图区按钮铺满整块：focus 描边内缩，避免越过信息区边界。 */
+.detailImageButton:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: -2px;
 }
 
 /* ---------------------------------------------------------------------------

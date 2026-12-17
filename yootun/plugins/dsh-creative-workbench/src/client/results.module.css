@@ -26,6 +26,18 @@
   }
 }
 
+/* 桌面三栏（页面容器 ≥1120）：中栏结果区在 1120–1280 宽下不足 640，上面的
+   结果区自身查询会误判单列——画板 A/B 的桌面基准是四图 2×2、三图两列不补
+   假卡、两图并排，按页面容器断点强制并排（整改单 UX-02：列数以「真实三栏
+   桌面」为准，不以结果区自身宽度为准）。 */
+@container yootun-kit-page (min-width: 1120px) {
+  .slotGrid[data-count='2'],
+  .slotGrid[data-count='3'],
+  .slotGrid[data-count='4'] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .slotCard {
   position: relative;
   display: flex;
@@ -34,6 +46,12 @@
   border-radius: var(--dsw-radius-xl, 20px);
   background: var(--dsw-alias-bg-layer-2);
   overflow: hidden;
+}
+
+/* 网格容器是删除后焦点补落的兜底落点（程序化聚焦，不进 Tab 序）。 */
+.slotGrid:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: 4px;
 }
 
 /* 页面定位的作品（复用 / 继续创作来源；UX-07）：选中描边 + 状态行文字标注，
@@ -83,11 +101,14 @@
   text-align: center;
 }
 
-/* 状态体：saved 槽是整幅可点击缩略图，其余是等比占位块。 */
+/* 状态体：saved 槽是整幅可点击缩略图，其余是等比占位块。图格有界：缩略图
+   在格内完整等比居中，绝不放大到超过有效尺寸（Host 缩略图最长边封顶），
+   360px 上限参照多图同屏画板的格高，行高不随竖图撑开整页。 */
 .slotImage {
-  display: block;
+  display: grid;
+  place-items: center;
   width: 100%;
-  padding: 0;
+  padding: 12px;
   border: 0;
   background: var(--dsw-alias-bg-layer-3);
   cursor: pointer;
@@ -95,9 +116,11 @@
 
 .slotThumb {
   display: block;
-  width: 100%;
+  width: auto;
   height: auto;
-  border-radius: var(--dsw-radius-xl, 20px) var(--dsw-radius-xl, 20px) 0 0;
+  max-width: 100%;
+  max-height: 360px;
+  border-radius: var(--dsw-radius-md, 12px);
   object-fit: contain;
 }
 
@@ -157,6 +180,11 @@
   font-size: 13px;
   line-height: 1.4;
   cursor: pointer;
+}
+
+.slotAction:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 @media (hover: hover) {

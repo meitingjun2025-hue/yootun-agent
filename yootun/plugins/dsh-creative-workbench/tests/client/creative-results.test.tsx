@@ -220,10 +220,11 @@ interface RecordedActions {
   readonly retrySave: ResultSlotRef[]
   readonly regenerate: ResultSlotRef[]
   readonly openAsset: Array<{ assetId: CreativeAssetId; slot: ResultSlotRef }>
+  readonly select: ResultSlotRef[]
 }
 
 function recordedActions(): RecordedActions {
-  const actions: RecordedActions = { retrySave: [], regenerate: [], openAsset: [] }
+  const actions: RecordedActions = { retrySave: [], regenerate: [], openAsset: [], select: [] }
   return actions
 }
 
@@ -235,11 +236,11 @@ function renderGrid(run: CreativeRun, actions = recordedActions(), dictionary = 
     actions,
     rerender: (next: CreativeRun) => {
       current = next
-      rerenderAll(<ResultGrid t={t} run={current} onRetrySave={slot => { actions.retrySave.push(slot) }} onRegenerate={slot => { actions.regenerate.push(slot) }} onOpenAsset={(assetId, slot) => { actions.openAsset.push({ assetId, slot }) }} />)
+      rerenderAll(<ResultGrid t={t} run={current} onRetrySave={slot => { actions.retrySave.push(slot) }} onRegenerate={slot => { actions.regenerate.push(slot) }} onOpenAsset={(assetId, slot) => { actions.openAsset.push({ assetId, slot }) }} onSelect={slot => { actions.select.push(slot) }} />)
     },
   }
   const { rerender: rerenderAll } = render(
-    <ResultGrid t={t} run={current} onRetrySave={slot => { actions.retrySave.push(slot) }} onRegenerate={slot => { actions.regenerate.push(slot) }} onOpenAsset={(assetId, slot) => { actions.openAsset.push({ assetId, slot }) }} />,
+    <ResultGrid t={t} run={current} onRetrySave={slot => { actions.retrySave.push(slot) }} onRegenerate={slot => { actions.regenerate.push(slot) }} onOpenAsset={(assetId, slot) => { actions.openAsset.push({ assetId, slot }) }} onSelect={slot => { actions.select.push(slot) }} />,
   )
   return views
 }
@@ -450,12 +451,14 @@ describe('创作台结果网格', () => {
     expect(revokedUrls, '失败路径不遗留对象 URL').toEqual([])
   })
 
-  it('已保存槽点击图片打开预览层（放大查看入口）', async () => {
+  it('已保存槽点击图片回调选中该张（进入页面画布，不再弹预览层）', async () => {
     queuePngBytes()
-    renderGrid(runOf('settled', [slotOf(1, 'succeeded', 'saved', ASSET_ONE)]))
+    const actions = recordedActions()
+    renderGrid(runOf('settled', [slotOf(1, 'succeeded', 'saved', ASSET_ONE)]), actions)
     await flushLoad(() => expect(slotCard(1).querySelector('img')).not.toBeNull())
-    fireEvent.click(screen.getByRole('button', { name: resultZh['result.openPreview'].replace('{index}', '1') }))
-    expect(screen.getByRole('dialog', { name: resultZh['result.previewDialog'] })).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: resultZh['result.openCanvas'].replace('{index}', '1') }))
+    expect(actions.select).toEqual([{ runId: RUN_ID, index: 1, assetId: ASSET_ONE, remote: 'succeeded', save: 'saved', errorCode: null }])
+    expect(screen.queryByRole('dialog', { name: resultZh['result.previewDialog'] })).toBeNull()
   })
 
   it('英文词典渲染同一行为（键集成对、走词典）', async () => {

@@ -16,21 +16,24 @@
  * - 动作全部经回调交接线方执行，组件不创建任何 Host 意图：「重试保存」与
  *   「重新生成 1 张」是两种回调（后者按新意图、新键、新额度由接线方处理）；
  *   未知槽不提供任何重试或重新生成入口（U04：不自动重发、不诱导当作免费
- *   重试）；打开详情回调携带作品 ID。放大查看由本组件内的预览层承担。
- * - `anchor` 是页面持有的定位作品（复用 / 继续创作的来源；后续底部操作的
- *   选择源）：序号与作品 ID 同时匹配且槽位仍现存才标注，作品删除或槽位
- *   内容变化后标注自然消失，绝不把它当作可操作对象。删除锚定作品后的承接
+ *   重试）；打开详情回调携带作品 ID。放大查看与单图操作由页面的内嵌画布
+ *   承担（UX-01）：选中回调携带槽位引用，组件不弹预览层。
+ * - `anchor` 是页面持有的定位作品（复用 / 继续创作的来源；单图画布的选择
+ *   源）：序号与作品 ID 同时匹配且槽位仍现存才标注，作品删除或槽位内容
+ *   变化后标注自然消失，绝不把它当作可操作对象。删除锚定作品后的承接
  *   由 {@linkcode anchorAfterDeleteOf} 判定（下一可见已保存作品，其次前一
- *   项，全无则清空），页面递增 `anchorFocusToken` 把焦点落到承接定位卡或
- *   空态容器——组件不自行转移定位、不自行抢焦点。
+ *   项，全无则清空），页面递增 `focusToken` 把焦点落到承接定位卡或空态
+ *   容器——组件不自行转移定位、不自行抢焦点。已消费的 token 记在页面
+ *   （`consumedToken`）：网格因切页签或重读卸载重挂载后，遗留 token 已在
+ *   消费记录中，effect 不再重放聚焦动作（评审反例：切页签回来焦点被拉回
+ *   承接卡）。
  * - 异步整批结论的礼貌播报由页面预览栏的进度行承担，本组件不重复播报。
  * @module
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, type ReactNode } from 'react'
 import { IconLoadingOutlineRegular, IconWarningTriangleOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { CreativeAssetId, CreativeRun, CreativeRunSlot } from './schema.ts'
 import { resultFailureKeyOf, type ResultLocaleKey, type ResultTranslate } from './result-locales.ts'
-import { ImagePreview } from './ImagePreview.tsx'
 import { useCreativeImage } from './use-creative-image.ts'
 import css from './results.module.css'
 
@@ -165,16 +168,28 @@ export interface ResultGridProps {
   run: CreativeRun
   /** 页面定位的作品；仅其槽位在本 run 现存时标注（缺省无定位）。 */
   anchor?: ResultAnchor | undefined
-  /** 定位承接信号（删除后定位转移到本 run 时由页面递增）：焦点落到承接的
-   * 定位卡，无定位卡（全部删除空态）时落到空态容器。缺省或 0 不聚焦；
-   * 图库来源与其他批次的删除不递增，不抢焦点。 */
-  anchorFocusToken?: number | undefined
+  /** 网格焦点信号（删除承接定位、详情关闭焦点落空的补焦；由页面递增）：
+   * 焦点落到定位卡，无定位卡（全部删除空态）时落到空态容器。缺省或 0 不
+   * 聚焦；图库来源与其他批次的删除不递增，单图画布内的删除也不递增（网格
+   * 隐藏，焦点由确认层关闭自然回落）。 */
+  focusToken?: number | undefined
+  /** 页面已消费的最新 token（跨网格重挂载存活）：等于当前 token 时跳过聚焦
+   * ——重挂载（切页签、历史重读）后遗留 token 不再重放聚焦动作。 */
+  consumedToken?: number | undefined
+  /** token 消费回报（聚焦动作实际执行后由页面记录；缺省时 token 只消费一次
+   * 的保证退化为组件内 ref，重挂载后会重放——接线方应总是提供）。 */
+  onFocusConsumed?(token: number): void
   /** 重试保存（仅 `saveFailed` 槽渲染入口；Host retrySave 由接线方执行）。 */
   onRetrySave(slot: ResultSlotRef): void
   /** 明确失败重新生成一张（仅确定未成功槽渲染入口；新意图新额度，由接线方处理）。 */
   onRegenerate(slot: ResultSlotRef): void
+  /** 「重新生成 1 张」的阻断原因（接线方按 store 快照的同一状态源映射；
+   * 缺省可发起，确认层内另有同源复核）。非空时按钮禁用并以 title 提示。 */
+  regenerateBlockedReason?: string | undefined
   /** 打开已保存作品详情（携带作品 ID 与槽位引用；详情弹层归接线方）。 */
   onOpenAsset(assetId: CreativeAssetId, slot: ResultSlotRef): void
+  /** 选中已保存作品（UX-01：进入页面内嵌画布原位查看；携带槽位引用）。 */
+  onSelect(slot: ResultSlotRef): void
 }
 
 /** 本 run 的现存展示列表：仅移除已确认删除的槽，其余状态一律保留（UX-06）。 */
@@ -183,39 +198,44 @@ function visibleSlotsOf(run: CreativeRun): readonly CreativeRunSlot[] {
 }
 
 /**
- * Render the per-slot result grid for one run, plus its preview layer.
+ * Render the per-slot result grid for one run.
  * @param props.t - result translate helper.
  * @param props.run - the run projection to render.
  * @param props.anchor - the page's focused asset, highlighted only while its slot survives.
- * @param props.anchorFocusToken - the deletion-succession signal; focuses the successor card or the empty state.
+ * @param props.focusToken - the grid focus signal; focuses the anchored card or the empty state.
+ * @param props.consumedToken - the newest token the page has already consumed.
+ * @param props.onFocusConsumed - consumption report so the page records the token.
  * @param props.onRetrySave - retry-saving callback for save-failed slots.
  * @param props.onRegenerate - regenerate-one callback for definitively failed slots.
+ * @param props.regenerateBlockedReason - why "regenerate" is currently unavailable; the button stays enabled when omitted.
  * @param props.onOpenAsset - asset-detail callback for saved slots.
+ * @param props.onSelect - canvas-selection callback for saved slots.
  * @returns the grid region element.
  */
 export function ResultGrid(props: ResultGridProps): ReactNode {
-  const { t, run, anchor, anchorFocusToken, onRetrySave, onRegenerate, onOpenAsset } = props
-  // 预览层是结果区的从属交互（打开数据全在本组件内），状态不外泄。
-  const [previewSlot, setPreviewSlot] = useState<ResultSlotRef | null>(null)
+  const { t, run, anchor, focusToken, consumedToken, onFocusConsumed, onRetrySave, onRegenerate, regenerateBlockedReason, onOpenAsset, onSelect } = props
   const visible = visibleSlotsOf(run)
   const deletedCount = run.slots.length - visible.length
   const anchorMatches = anchor !== undefined && anchor !== null && run.runId === anchor.runId
     ? (slot: CreativeRunSlot): boolean => slot.index === anchor.index && slot.assetId === anchor.assetId
     : null
-  // 定位承接焦点：token 变化时聚焦承接定位卡（缺位则空态容器）。程序化聚焦
-  // 不进 Tab 序（卡片 tabIndex=-1），只在页面递增 token 的删除承接路径发生。
+  // 网格焦点信号：token 未消费时聚焦定位卡（缺位则空态容器或网格容器兜底），
+  // 聚焦后回报页面记录。程序化聚焦不进 Tab 序（卡片 tabIndex=-1）；已消费
+  // token 在重挂载后不再重放（消费记录活在页面，跨本组件卸载存活）。
   const anchorCardRef = useRef<HTMLLIElement | null>(null)
   const emptyRef = useRef<HTMLParagraphElement | null>(null)
-  const lastFocusTokenRef = useRef<number | undefined>(undefined)
+  const gridRef = useRef<HTMLUListElement | null>(null)
   const setAnchorCardRef = useCallback((element: HTMLLIElement | null): void => {
     anchorCardRef.current = element
   }, [])
   useEffect(() => {
-    if (anchorFocusToken === undefined || anchorFocusToken === 0) return
-    if (lastFocusTokenRef.current === anchorFocusToken) return
-    lastFocusTokenRef.current = anchorFocusToken
-    ;(anchorCardRef.current ?? emptyRef.current)?.focus()
-  }, [anchorFocusToken])
+    if (focusToken === undefined || focusToken === 0) return
+    if (focusToken === consumedToken) return
+    // 焦点落点优先级：定位卡 → 空态容器 → 网格容器（无定位对象时兜底，焦点
+    // 不落 body；容器可聚焦不进 Tab 序）。
+    ;(anchorCardRef.current ?? emptyRef.current ?? gridRef.current)?.focus()
+    onFocusConsumed?.(focusToken)
+  }, [consumedToken, focusToken, onFocusConsumed])
   return (
     <div className={css.resultsZone}>
       {visible.length === 0
@@ -226,7 +246,7 @@ export function ResultGrid(props: ResultGridProps): ReactNode {
           )
         : (
             <>
-              <ul className={css.slotGrid} role='list' aria-label={t('result.gridLabel')} data-count={visible.length}>
+              <ul ref={gridRef} tabIndex={-1} className={css.slotGrid} role='list' aria-label={t('result.gridLabel')} data-count={visible.length}>
                 {visible.map(slot => {
                   const anchored = anchorMatches?.(slot) === true
                   return (
@@ -237,7 +257,8 @@ export function ResultGrid(props: ResultGridProps): ReactNode {
                       slot={slot}
                       anchored={anchored}
                       cardRef={anchored ? setAnchorCardRef : undefined}
-                      onPreview={setPreviewSlot}
+                      regenerateBlockedReason={regenerateBlockedReason}
+                      onSelect={onSelect}
                       onRetrySave={onRetrySave}
                       onRegenerate={onRegenerate}
                       onOpenAsset={onOpenAsset}
@@ -252,18 +273,6 @@ export function ResultGrid(props: ResultGridProps): ReactNode {
               )}
             </>
           )}
-      {previewSlot !== null && (
-        <ImagePreview
-          t={t}
-          slot={previewSlot}
-          prompt={run.prompt}
-          onClose={() => { setPreviewSlot(null) }}
-          onOpenDetail={assetId => {
-            setPreviewSlot(null)
-            onOpenAsset(assetId, previewSlot)
-          }}
-        />
-      )}
     </div>
   )
 }
@@ -277,16 +286,18 @@ function SlotCard(props: {
   anchored: boolean
   /** 定位承接焦点的挂载回调（仅定位卡由网格注入；承接时程序化获焦）。 */
   cardRef?: ((element: HTMLLIElement | null) => void) | undefined
-  onPreview(slot: ResultSlotRef): void
+  /** 「重新生成 1 张」的阻断原因（非空时该入口禁用）；saved 与 saveFailed 槽不适用。 */
+  regenerateBlockedReason?: string | undefined
+  onSelect(slot: ResultSlotRef): void
   onRetrySave(slot: ResultSlotRef): void
   onRegenerate(slot: ResultSlotRef): void
   onOpenAsset(assetId: CreativeAssetId, slot: ResultSlotRef): void
 }): ReactNode {
-  const { t, run, slot, anchored, cardRef, onPreview, onRetrySave, onRegenerate, onOpenAsset } = props
+  const { t, run, slot, anchored, cardRef, regenerateBlockedReason, onSelect, onRetrySave, onRegenerate, onOpenAsset } = props
   const display = slotDisplayOf(slot)
   const ref = slotRefOf(run, slot)
-  const body = bodyOf(display, slot, ref, t, onPreview)
-  const action = actionOf(display, ref, t, onRetrySave, onRegenerate, onOpenAsset)
+  const body = bodyOf(display, slot, ref, t, onSelect)
+  const action = actionOf(display, ref, t, regenerateBlockedReason, onRetrySave, onRegenerate, onOpenAsset)
   return (
     // tabIndex=-1 不进 Tab 序，只作为删除承接焦点的程序化落点。
     <li ref={cardRef} tabIndex={-1} className={css.slotCard} data-slot-kind={display.kind} data-anchored={anchored || undefined}>
@@ -305,20 +316,28 @@ function SlotCard(props: {
       </p>
       {action !== null && (
         <div className={css.slotActions}>
-          <button type='button' className={css.slotAction} onClick={action.onClick}>{action.label}</button>
+          <button
+            type='button'
+            className={css.slotAction}
+            disabled={action.disabled}
+            title={action.title}
+            onClick={action.onClick}
+          >
+            {action.label}
+          </button>
         </div>
       )}
     </li>
   )
 }
 
-/** 槽位状态体：saved 槽是可打开的缩略图按钮，其余是状态占位块。 */
+/** 槽位状态体：saved 槽是可点选的缩略图按钮（进入画布原位查看），其余是状态占位块。 */
 function bodyOf(
   display: SlotDisplay,
   slot: CreativeRunSlot,
   ref: ResultSlotRef,
   t: ResultTranslate,
-  onPreview: (slot: ResultSlotRef) => void,
+  onSelect: (slot: ResultSlotRef) => void,
 ): ReactNode {
   if (display.kind !== 'saved') {
     const busy = display.kind === 'generating' || display.kind === 'saving'
@@ -333,8 +352,8 @@ function bodyOf(
     <button
       type='button'
       className={css.slotImage}
-      aria-label={t('result.openPreview', { index: slot.index })}
-      onClick={() => { onPreview(ref) }}
+      aria-label={t('result.openCanvas', { index: slot.index })}
+      onClick={() => { onSelect(ref) }}
     >
       <SlotThumb t={t} assetId={display.assetId} />
     </button>
@@ -357,17 +376,23 @@ function actionOf(
   display: SlotDisplay,
   ref: ResultSlotRef,
   t: ResultTranslate,
+  regenerateBlockedReason: string | undefined,
   onRetrySave: (slot: ResultSlotRef) => void,
   onRegenerate: (slot: ResultSlotRef) => void,
   onOpenAsset: (assetId: CreativeAssetId, slot: ResultSlotRef) => void,
-): { label: string; onClick: () => void } | null {
+): { label: string; onClick: () => void; disabled?: boolean | undefined; title?: string | undefined } | null {
   switch (display.kind) {
     case 'saved':
       return { label: t('result.actionDetail'), onClick: () => { onOpenAsset(display.assetId, ref) } }
     case 'saveFailed':
       return { label: t('result.actionRetrySave'), onClick: () => { onRetrySave(ref) } }
     case 'failed':
-      return { label: t('result.actionRegenerate'), onClick: () => { onRegenerate(ref) } }
+      return {
+        label: t('result.actionRegenerate'),
+        onClick: () => { onRegenerate(ref) },
+        disabled: regenerateBlockedReason !== undefined,
+        title: regenerateBlockedReason,
+      }
     // 未知槽不给任何动作（不自动重发、不诱导当作免费重试）。
     default: return null
   }

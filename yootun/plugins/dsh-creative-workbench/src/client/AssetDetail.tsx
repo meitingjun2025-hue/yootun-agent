@@ -17,6 +17,9 @@
  * - 删除：入口打开 {@linkcode DeleteAssetDialog}；确认执行单飞
  *   `deleteCreativeAsset`（confirm 固定 true），失败确认框保持可重试，成功
  *   回调 onDeleted（主页清理图库列表、历史与草稿引用）并关闭详情（U12）。
+ * - 布局：桌面（≥880px 视口）图文分区——图区等比 contain 完整显示原图，信息
+ *   区标题、元数据与完整提示词在独立滚动区内，操作行固定在信息区底部（长文本
+ *   不挤出关闭与操作按钮）；窄视口顺排（图上文下），详情体整体滚动。
  * - 焦点：打开时聚焦关闭按钮，卸载恢复触发器；Tab 层内循环；Esc 关闭——预览
  *   层与删除确认打开期间由对应层独占键盘。窄容器动作换行、触屏触达 ≥44px。
  * @module
@@ -140,7 +143,9 @@ export function AssetDetail(props: AssetDetailProps): ReactNode {
     return () => { window.removeEventListener('keydown', onKeyDown, true) }
   }, [deleteOpen, onClose, zoomed])
 
-  // 切换作品：关闭从属交互与动作状态；在途响应由代次递增失效。
+  // 切换作品：关闭从属交互与动作状态；在途响应由代次递增失效。卸载时 cleanup
+  // 同样递增代次：关闭详情后在途下载 / 删除响应一律不落地（迟到成功不创建
+  // 对象 URL、不触发下载，迟到失败不写状态；与 use-creative-image 同法）。
   useEffect(() => {
     setZoomed(false)
     setDeleteOpen(false)
@@ -151,6 +156,10 @@ export function AssetDetail(props: AssetDetailProps): ReactNode {
     setDetailRetry(0)
     downloadSeqRef.current += 1
     deleteSeqRef.current += 1
+    return () => {
+      downloadSeqRef.current += 1
+      deleteSeqRef.current += 1
+    }
   }, [assetId])
 
   const openDelete = useCallback((): void => {
@@ -188,6 +197,17 @@ export function AssetDetail(props: AssetDetailProps): ReactNode {
       }
     })()
   }, [assetId, deletePending, onClose, onDeleted])
+
+  // 删除失败焦点归还：确认按钮在途禁用使浏览器立即失焦（disabled 元素不承
+  // 载焦点，焦点落 body），失败态确认按钮恢复可用即重试入口——把焦点归还
+  // 到它，不留在 body。用户在在途窗口已把焦点移到别处时不抢。
+  useEffect(() => {
+    if (!deleteFailed) return
+    if (document.activeElement !== document.body) return
+    const confirmButton = document.querySelector<HTMLButtonElement>(`button.${css.deleteConfirm}`)
+    if (confirmButton === null || confirmButton.disabled) return
+    confirmButton.focus()
+  }, [deleteFailed])
 
   const downloadOriginal = useCallback((): void => {
     if (download === 'pending') return
@@ -236,60 +256,66 @@ export function AssetDetail(props: AssetDetailProps): ReactNode {
     const modelLabel = models?.find(option => option.modelId === shown.settings.model)?.displayName ?? shown.settings.model
     const ratioLabel = shown.settings.ratio === null ? t('detail.ratioAuto') : shown.settings.ratio
     body = (
-      <>
-        {imageBodyOf(t, image, () => { setImageAttempt(value => value + 1) }, () => { setZoomed(true) })}
-        <h3 className={css.detailHeading} data-testid='detail-title'>
-          {titleOf(shown.prompt, DETAIL_TITLE_MAX_CODEPOINTS)}
-        </h3>
-        <dl className={css.detailMeta}>
-          <MetaItem t={t} labelKey='detail.metaModel' value={modelLabel} />
-          <MetaItem t={t} labelKey='detail.metaRatio' value={ratioLabel} />
-          <MetaItem t={t} labelKey='detail.metaResolution' value={shown.settings.resolution} />
-          <MetaItem t={t} labelKey='detail.metaFormat' value={formatLabelOf(shown.mime)} />
-          <MetaItem t={t} labelKey='detail.metaSize' value={`${String(shown.width)} × ${String(shown.height)}`} />
-          <MetaItem t={t} labelKey='detail.metaCreated' value={formatDateTimeOf(shown.createdAt)} />
-          <MetaItem t={t} labelKey='detail.metaSlot' value={t('detail.slotValue', { index: shown.index })} />
-        </dl>
-        <div className={css.detailPromptBlock}>
-          <h4 className={css.detailPromptLabel}>{t('detail.promptLabel')}</h4>
-          <p className={css.detailPrompt}>{shown.prompt}</p>
+      <div className={css.detailSplit}>
+        <div className={css.detailFigure}>
+          {imageBodyOf(t, image, () => { setImageAttempt(value => value + 1) }, () => { setZoomed(true) })}
         </div>
-        {download === 'failed' && <p className={css.detailActionNote} role='status'>{t('detail.downloadFailed')}</p>}
-        <div className={css.detailActions}>
-          <button type='button' className={css.detailDeleteAction} onClick={openDelete}>
-            {t('detail.actionDelete')}
-          </button>
-          <div className={css.detailSecondaryActions}>
-            <button
-              type='button'
-              className={css.detailFavorite}
-              aria-pressed={favoriteShown}
-              aria-label={favoriteShown ? t('detail.actionUnfavorite') : t('detail.actionFavorite')}
-              disabled={favoritePending}
-              onClick={() => { onToggleFavorite(shown.assetId, !favoriteShown) }}
-            >
-              {favoritePending
-                ? <span className={css.detailFavoriteSpin} aria-hidden='true'><IconLoadingOutlineRegular size={14} /></span>
-                : null}
-              <span>{favoriteShown ? t('detail.actionUnfavorite') : t('detail.actionFavorite')}</span>
+        <div className={css.detailAside}>
+          <div className={css.detailAsideScroll}>
+            <h3 className={css.detailHeading} data-testid='detail-title'>
+              {titleOf(shown.prompt, DETAIL_TITLE_MAX_CODEPOINTS)}
+            </h3>
+            <dl className={css.detailMeta}>
+              <MetaItem t={t} labelKey='detail.metaModel' value={modelLabel} />
+              <MetaItem t={t} labelKey='detail.metaRatio' value={ratioLabel} />
+              <MetaItem t={t} labelKey='detail.metaResolution' value={shown.settings.resolution} />
+              <MetaItem t={t} labelKey='detail.metaFormat' value={formatLabelOf(shown.mime)} />
+              <MetaItem t={t} labelKey='detail.metaSize' value={`${String(shown.width)} × ${String(shown.height)}`} />
+              <MetaItem t={t} labelKey='detail.metaCreated' value={formatDateTimeOf(shown.createdAt)} />
+              <MetaItem t={t} labelKey='detail.metaSlot' value={t('detail.slotValue', { index: shown.index })} />
+            </dl>
+            <div className={css.detailPromptBlock}>
+              <h4 className={css.detailPromptLabel}>{t('detail.promptLabel')}</h4>
+              <p className={css.detailPrompt}>{shown.prompt}</p>
+            </div>
+          </div>
+          {download === 'failed' && <p className={css.detailActionNote} role='status'>{t('detail.downloadFailed')}</p>}
+          <div className={css.detailActions}>
+            <button type='button' className={css.detailDeleteAction} onClick={openDelete}>
+              {t('detail.actionDelete')}
             </button>
-            <Button
-              variant='outline'
-              size='sm'
-              disabled={download === 'pending'}
-              onClick={downloadOriginal}
-            >
-              {download === 'pending' ? t('detail.actionDownloading') : t('detail.actionDownload')}
-            </Button>
-            <Button variant='outline' size='sm' onClick={() => { onReuse(shown) }}>
-              {t('detail.actionReuse')}
-            </Button>
-            <Button variant='primary' size='sm' onClick={() => { onContinue(shown) }}>
-              {t('detail.actionContinue')}
-            </Button>
+            <div className={css.detailSecondaryActions}>
+              <button
+                type='button'
+                className={css.detailFavorite}
+                aria-pressed={favoriteShown}
+                aria-label={favoriteShown ? t('detail.actionUnfavorite') : t('detail.actionFavorite')}
+                disabled={favoritePending}
+                onClick={() => { onToggleFavorite(shown.assetId, !favoriteShown) }}
+              >
+                {favoritePending
+                  ? <span className={css.detailFavoriteSpin} aria-hidden='true'><IconLoadingOutlineRegular size={14} /></span>
+                  : null}
+                <span>{favoriteShown ? t('detail.actionUnfavorite') : t('detail.actionFavorite')}</span>
+              </button>
+              <Button
+                variant='outline'
+                size='sm'
+                disabled={download === 'pending'}
+                onClick={downloadOriginal}
+              >
+                {download === 'pending' ? t('detail.actionDownloading') : t('detail.actionDownload')}
+              </Button>
+              <Button variant='outline' size='sm' onClick={() => { onReuse(shown) }}>
+                {t('detail.actionReuse')}
+              </Button>
+              <Button variant='primary' size='sm' onClick={() => { onContinue(shown) }}>
+                {t('detail.actionContinue')}
+              </Button>
+            </div>
           </div>
         </div>
-      </>
+      </div>
     )
   }
 
@@ -302,7 +328,9 @@ export function AssetDetail(props: AssetDetailProps): ReactNode {
       aria-label={t('detail.dialogLabel')}
     >
       <div className={css.detailMask} aria-hidden='true' onMouseDown={props.onClose} />
-      <div className={css.detailCard}>
+      {/* data-state：ready 态桌面分栏需要卡片满高（图区 contain 的高度基准）；
+          读取中 / 失败态无图区，保持内容高度。 */}
+      <div className={css.detailCard} data-state={detailState.kind}>
         <div className={css.detailHead}>
           <h2 className={css.detailTitle}>{t('detail.dialogLabel')}</h2>
           <button

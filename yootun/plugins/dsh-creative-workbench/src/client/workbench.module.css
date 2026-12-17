@@ -63,6 +63,9 @@
   gap: 20px;
   align-items: start;
   min-width: 0;
+  /* 吃满页面内容区（固定高度滚动容器）的剩余高度：单图画布因此有可分配的
+     高度上限；总内容更高时自动最小尺寸阻止压缩，页面照常滚动。 */
+  flex: 1 1 auto;
 }
 
 .paneTitle {
@@ -203,6 +206,9 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
+  /* 中栏跟随网格行高（行高已被网格撑到页面可用高度）：单图画布占满中栏，
+     与右栏表单底边对齐；左右两栏保持 start 不受影响。 */
+  align-self: stretch;
 }
 
 .previewCard {
@@ -214,6 +220,7 @@
   padding: 16px;
   border-radius: var(--dsw-radius-xl);
   background: var(--dsw-alias-bg-layer-2);
+  flex: 1 1 auto;
 }
 
 .previewEmpty {
@@ -762,7 +769,8 @@
   }
 
   .historyButton,
-  .backToActive {
+  .backToActive,
+  .backToOverview {
     min-height: 44px;
     min-width: 44px;
   }
@@ -784,7 +792,8 @@
   min-width: 0;
 }
 
-.backToActive {
+.backToActive,
+.backToOverview {
   flex-shrink: 0;
   min-height: 32px;
   padding: 4px 10px;
@@ -796,7 +805,8 @@
   cursor: pointer;
 }
 
-.backToActive:focus-visible {
+.backToActive:focus-visible,
+.backToOverview:focus-visible {
   outline: 2px solid var(--dsw-alias-border-selected);
   outline-offset: 1px;
 }
@@ -807,6 +817,19 @@
   gap: 12px;
   width: 100%;
   min-width: 0;
+  /* 撑满预览卡高度（覆盖卡片的垂直居中）：单图画布由此获得确定性高度，
+     内部画布面 flex 占满；总览网格内容照常顶部排列。 */
+  align-self: stretch;
+}
+
+/* 单图画布的详情读取中提示（画布按需取详情的就地状态行）。 */
+.canvasPending {
+  width: 100%;
+  margin: 0;
+  padding: 24px 16px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  text-align: center;
 }
 
 .historyFailed {
@@ -886,6 +909,15 @@
   overflow-wrap: anywhere;
 }
 
+/* 确认禁用时的就近原因（与 confirmPrimary 经 aria-describedby 关联）。 */
+.confirmHint {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--dsw-alias-state-warn-label);
+  overflow-wrap: anywhere;
+}
+
 .confirmFooter {
   display: flex;
   flex-wrap: wrap;
@@ -907,6 +939,11 @@
   border: none;
   background: var(--dsw-alias-button-primary-fill);
   color: var(--dsw-alias-label-primary-foreground);
+}
+
+.confirmPrimary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .confirmSecondary {

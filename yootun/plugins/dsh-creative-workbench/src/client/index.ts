@@ -1,8 +1,8 @@
 /**
  * 创作台 client 半：root `main` 中央面板 + `sidebar.panellist` 入口
  * （plugin-ui-ux §2.1：一个业务域一个面板、locale-aware 名称、order）。词典
- * 为页面词典与参考条 / 结果 / 图库 / 详情四个单元词典的合并集（zh / en 各自
- * 对象展开，键集互不重叠）；页面组件经 ctx.effect 注册并在卸载时释放。
+ * 为页面词典与参考条 / 结果 / 图库 / 详情 / 画布五个单元词典的合并集（zh / en
+ * 各自对象展开，键集互不重叠）；页面组件经 ctx.effect 注册并在卸载时释放。
  * 注册寿命绑定 `ctx.yootunWorkbenchAccess.whileAllowed('creative')` 的严格判定
  * （1215 实施单 §2.6.2）：unknown / 不可用 / 兼容开放 / 无可信员工一律不注册，
  * 同角色换人先注销再注册——注册回调内创建的 {@linkcode CreativeWorkbenchStore}
@@ -23,6 +23,7 @@ import { refZh, refEn } from './reference-locales.ts'
 import { resultZh, resultEn } from './result-locales.ts'
 import { galleryZh, galleryEn } from './gallery-locales.ts'
 import { detailZh, detailEn } from './detail-locales.ts'
+import { canvasZh, canvasEn } from './canvas-locales.ts'
 import { CreativeWorkbenchStore } from './creative-store.ts'
 import './kit-styles.ts'
 import { WorkbenchIcon } from './WorkbenchIcon.tsx'
@@ -33,6 +34,7 @@ export { refZh, refEn, type RefLocaleKey } from './reference-locales.ts'
 export { resultZh, resultEn, type ResultLocaleKey } from './result-locales.ts'
 export { galleryZh, galleryEn, type GalleryLocaleKey } from './gallery-locales.ts'
 export { detailZh, detailEn, type DetailLocaleKey } from './detail-locales.ts'
+export { canvasZh, canvasEn, type CanvasLocaleKey } from './canvas-locales.ts'
 export { CreativeWorkbenchStore, type CreativeWorkbenchState, type CreativeWorkbenchActions } from './creative-store.ts'
 export { PANEL_ID, PANEL_ORDER, WORKBENCH_ID } from '../constants.ts'
 export { WorkbenchIcon } from './WorkbenchIcon.tsx'
@@ -45,10 +47,10 @@ export {
   type WorkbenchTranslate,
 } from './WorkbenchPage.tsx'
 
-/** 合并后的注册词典（键集 = 页面 + 四单元；zh / en 全量同步）。 */
+/** 合并后的注册词典（键集 = 页面 + 五单元；zh / en 全量同步）。 */
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
-    /** 创作台文案（页面与四单元合并键集）。 */
+    /** 创作台文案（页面与五单元合并键集）。 */
     'yootun.creativeWorkbench': MergedLocaleKey
   }
 }
@@ -70,10 +72,10 @@ export function createWorkbenchLocaleSeat(face: { subscribe(fn: () => void): () 
   }
 }
 
-/** 注册词典（zh / en 合并对象；键集 = 页面 + 四单元，互不重叠）。 */
+/** 注册词典（zh / en 合并对象；键集 = 页面 + 五单元，互不重叠）。 */
 const mergedDictionaries = {
-  zh: { ...zh, ...refZh, ...resultZh, ...galleryZh, ...detailZh } satisfies Record<MergedLocaleKey, string>,
-  en: { ...en, ...refEn, ...resultEn, ...galleryEn, ...detailEn } satisfies Record<MergedLocaleKey, string>,
+  zh: { ...zh, ...refZh, ...resultZh, ...galleryZh, ...detailZh, ...canvasZh } satisfies Record<MergedLocaleKey, string>,
+  en: { ...en, ...refEn, ...resultEn, ...galleryEn, ...detailEn, ...canvasEn } satisfies Record<MergedLocaleKey, string>,
 }
 
 /**

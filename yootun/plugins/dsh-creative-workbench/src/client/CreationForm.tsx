@@ -8,8 +8,8 @@
  *   背景 / 优化模式的高级选择器整行隐藏。
  * - 透明与 JPEG 不组合：透明时禁选 JPEG，且模型要求参考图时给可见提示。
  * - 提交禁用给可见原因：空白是初态自然禁用（画板 F）；超限、参考图解析中 /
- *   删除失败、创建关闭各有文案。参考草稿状态由 store 派生，与主按钮守卫
- *   （`actions.submit` 入口）同一判定源，按钮状态与守卫一致。
+ *   删除失败、创建关闭、进行中的 run 各有文案。阻断判定用 store 快照的
+ *   `submitBlockReason`（提交守卫的同一状态源投影），按钮状态与守卫一致。
  * - 费用提示常驻按钮旁（§1.3.1）；失败就地呈现并保留全部输入。
  * - `focusToken` 变化时聚焦提示词（复用参数 / 继续创作回填后，§1.3.6）。
  * @module
@@ -31,6 +31,7 @@ import type { RefTranslate } from './reference-locales.ts'
 import { ReferenceStrip } from './ReferenceStrip.tsx'
 import type {
   CreativeRefDraftState,
+  CreativeSubmitBlockReason,
   CreativeSubmitState,
   CreativeWorkbenchActions,
 } from './creative-store.ts'
@@ -46,6 +47,8 @@ export interface CreationFormProps {
   submit: CreativeSubmitState
   /** 参考草稿投影（store 派生；与提交守卫同一判定源）。 */
   refs: CreativeRefDraftState
+  /** 新建生成的阻断原因（store 快照的同一状态源投影；`null` = 可提交）。 */
+  submitBlockReason: CreativeSubmitBlockReason | null
   /** 保存重试在途集合之外的动作面（含参考动作与提交）。 */
   actions: CreativeWorkbenchActions
   /** 打开图库参考选择弹层（页面级弹层，不在表单内实现）。 */
@@ -73,7 +76,7 @@ interface CreativeDraftShape {
  * @returns the form element.
  */
 export function CreationForm(props: CreationFormProps): ReactNode {
-  const { t, refT, bootstrap, draft, submit, refs, actions, onGalleryPick, focusToken } = props
+  const { t, refT, bootstrap, draft, submit, refs, submitBlockReason, actions, onGalleryPick, focusToken } = props
   const idBase = useId()
   const promptId = `${idBase}-prompt`
   const countName = `${idBase}-count`
@@ -92,13 +95,14 @@ export function CreationForm(props: CreationFormProps): ReactNode {
   const overLimit = codepoints > bootstrap.limits.promptMaxCodepoints
   const creationClosed = !bootstrap.limits.creationEnabled
   const noModel = model === undefined
-  // pending 与 verifying（响应丢失核查中）同属在途；unverified 是结果未知态，
-  // 禁止直接重新生成（先核实），二者都禁用主按钮。参考草稿解析中或含图库删
-  // 除失败项时同样禁止提交（§1.3.2），阻断原因由参考条给可见文字。
+  // 在途（pending/verifying）、结果未确认、参考未就绪与进行中的 run 全部走
+  // store 快照的同一状态源投影（`submitBlockReason`）；store 提交守卫按同一
+  // 派生复核，按钮禁用态与守卫一致（含 run 未完成跟踪的静默拒绝反例）。
   const inFlight = submit.kind === 'pending' || submit.kind === 'verifying'
   const unverified = submit.kind === 'unverified'
-  const canSubmit = !inFlight && !unverified && !overLimit && !creationClosed && !noModel
-    && !refs.submitBlocked && draft.prompt.trim() !== ''
+  const canSubmit = submitBlockReason === null && !overLimit && !creationClosed && !noModel
+    && draft.prompt.trim() !== ''
+  const trackingBlocked = submitBlockReason === 'tracking'
   return (
     <form className={css.formCard} onSubmit={event => { event.preventDefault(); actions.submit() }}>
       <div className={css.field}>
@@ -285,6 +289,7 @@ export function CreationForm(props: CreationFormProps): ReactNode {
         </div>
       )}
       {creationClosed && <p className={css.formHint}>{t('create.disabled')}</p>}
+      {trackingBlocked && <p className={css.formHint} role='status'>{t('form.blockedTracking')}</p>}
       <p className={css.costNotice}>{t('form.costNotice')}</p>
       <Button
         variant='primary'

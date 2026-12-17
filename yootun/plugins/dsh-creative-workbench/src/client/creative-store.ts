@@ -14,7 +14,9 @@
  * - 删除登记：删除完成后按作品 ID（含槽位键）登记，全部 run 快照落地前净
  *   化——迟到旧快照不能复活已删卡（U12），图库来源的删除同样联动其他批次
  *   的预览；批次被 Host 整体清理后展示层呈现空态。
- * - 保存重试：仅对当前 run 的 `saveFailed` 槽取回同一产物（§1.5，无新费用）。
+ * - 保存重试：对 `saveFailed` 槽取回同一产物（§1.5，无新费用）——当前 run
+ *   的槽位状态在本类内核对并合并结果；历史批次预览的槽位状态由页面投影核
+ *   对，完成联动（刷新历史投影与近史）也归页面。
  * @module
  */
 import { fetchCreativeFile, fetchCreativeRecent, retryCreativeSave } from './api.ts'
@@ -111,6 +113,13 @@ export interface CreativeRefDraftState {
   readonly lastResult: ReferenceAddResult | null
 }
 
+/**
+ * 新建生成的阻断原因（与提交守卫同一状态源派生；入口按钮按它禁用并提示，
+ * store 入口仍以「原因非空」复核——渲染与点击之间状态变化由守卫兜底）。
+ * `rejected` / 全部落定的 run 与全部就绪的参考不阻断。
+ */
+export type CreativeSubmitBlockReason = 'inFlight' | 'unverified' | 'tracking' | 'refsReading' | 'refsFailed'
+
 /** store 对外快照（组件经 useSyncExternalStore 读取；引用变化驱动渲染）。 */
 export interface CreativeWorkbenchState {
   readonly bootstrap: CreativeBootstrapState
@@ -118,8 +127,13 @@ export interface CreativeWorkbenchState {
   readonly draft: CreativeDraft | null
   readonly submit: CreativeSubmitState
   readonly refs: CreativeRefDraftState
-  /** 保存重试在途的槽位键（`runId:index`；按钮防重）。 */
-  readonly retrySavePending: ReadonlySet<string>
+  /** 新建生成的当前阻断原因；`null` = 可提交（表单主按钮、确认层与画布/
+   * 失败槽的再次生成入口同源判定）。 */
+  readonly submitBlockReason: CreativeSubmitBlockReason | null
+  /** 保存重试在途的槽位标记（键 `runId:index`，值是发起请求的归属令牌）：
+   * 按钮防重读键即可；迟到旧响应只允许移除自己令牌的标记（问题：同槽被新
+   * 代次的新请求重新登记后，旧代次 finally 不得移除新请求的标记）。 */
+  readonly retrySavePending: ReadonlyMap<string, number>
   /** 本面板已确认删除的作品 ID（删除完成登记；换员工清空）。页面侧读取投影
    * 落地前按它净化，与 store 内部净化的防活语义一致（U12）。 */
   readonly deletedAssets: ReadonlySet<CreativeAssetId>
@@ -154,7 +168,9 @@ export interface CreativeWorkbenchActions {
   verify(): void
   /** 以当前草稿与参考草稿发起一次生成意图（单意图守卫在入口）。 */
   submit(): void
-  /** 对当前 run 的保存失败槽重试取回同一产物（同槽在途时无操作）。 */
+  /** 对保存失败槽重试取回同一产物（同槽在途时无操作）：调用方按其投影核
+   * 对槽位状态（仅 `saveFailed` 开放）；当前 run 的结果合并进跟踪投影，历史
+   * 批次的投影刷新由页面按 `retrySavePending` 完成联动执行。 */
   retrySave(runId: CreativeRunId, index: number): void
   /**
    * 按既有 run 的提示词与参数新建一次 1 张生成（U04：新意图、新键、新额度；
@@ -319,7 +335,9 @@ export class CreativeWorkbenchStore {
   #recent: readonly CreativeRunSummary[] = []
   #draft: CreativeDraft | null = null
   #submitState: CreativeSubmitState = { kind: 'idle' }
-  #retrySavePending = new Set<string>()
+  #retrySavePending = new Map<string, number>()
+  /** 在途保存重试的归属令牌源：每次发起递增，finally 按令牌出列。 */
+  #retrySaveToken = 0
   /** 上次受理成功的草稿快照（覆盖确认的 dirty 判定基准；新建创作清空）。 */
   #lastSubmitted: LastSubmittedSnapshot | null = null
   /**
@@ -433,6 +451,7 @@ export class CreativeWorkbenchStore {
       recent: this.#recent,
       draft: this.#draft,
       submit: this.#submitState,
+      submitBlockReason: this.#submitBlockReasonOf(),
       retrySavePending: this.#retrySavePending,
       deletedAssets: this.#deletedAssets,
       refs: {
@@ -470,7 +489,7 @@ export class CreativeWorkbenchStore {
     this.#recent = []
     this.#draft = null
     this.#submitState = { kind: 'idle' }
-    this.#retrySavePending = new Set()
+    this.#retrySavePending = new Map()
     this.#deletedSlots.clear()
     this.#deletedAssets.clear()
     this.#commit()
@@ -949,12 +968,23 @@ export class CreativeWorkbenchStore {
     this.#submitSnapshot(snapshot, model)
   }
 
-  /** 提交守卫（与表单主按钮禁用判定同源）：在途、结果未确认、未完成的 run
-   * 或参考草稿未就绪都拒绝新意图。 */
+  /**
+   * 新建生成的阻断原因（提交守卫与入口禁用判定的同一状态源）：在途（pending/
+   * verifying）、结果未确认（unverified，先核实）、未完成跟踪的 run、参考
+   * 解析中或参考含失败项。返回 `null` 表示可提交。
+   */
+  #submitBlockReasonOf(): CreativeSubmitBlockReason | null {
+    if (this.#submitState.kind === 'pending' || this.#submitState.kind === 'verifying') return 'inFlight'
+    if (this.#submitState.kind === 'unverified') return 'unverified'
+    if (this.#submitState.kind === 'run' && !this.#isTrackingComplete(this.#submitState.run)) return 'tracking'
+    if (this.#refItems.some(item => item.phase === 'reading')) return 'refsReading'
+    if (this.#refItems.some(item => item.phase === 'failed')) return 'refsFailed'
+    return null
+  }
+
+  /** 提交守卫：阻断原因非空即拒绝新意图（入口按钮同源禁用，此处兜底复核）。 */
   #isSubmitBlocked(): boolean {
-    if (this.#submitState.kind === 'pending' || this.#submitState.kind === 'verifying' || this.#submitState.kind === 'unverified') return true
-    if (this.#submitState.kind === 'run' && !this.#isTrackingComplete(this.#submitState.run)) return true
-    return this.#refItems.some(item => item.phase !== 'ready')
+    return this.#submitBlockReasonOf() !== null
   }
 
   /**
@@ -1097,27 +1127,45 @@ export class CreativeWorkbenchStore {
     )
   }
 
-  /** 对当前 run 的保存失败槽重试取回同一产物（§1.5：无新费用，同槽单飞）。 */
+  /**
+   * 对保存失败槽重试取回同一产物（§1.5：无新费用，同槽单飞）。当前 run 的
+   * 槽位状态在 store 内核对；其他批次（历史预览）的槽位状态由页面投影核对
+   * （入口只对保存失败槽渲染），store 只承诺同一 `runId:index` 的既有产物
+   * 单飞取回——不新建意图、不改写其他槽。当前 run 命中时把重试结果合并进
+   * 跟踪投影；未命中时仅出列在途标记，历史投影由页面按完成联动刷新。
+   *
+   * 在途标记按归属令牌出列：每次发起取新令牌登记，finally 只移除自己令牌
+   * 的标记——换人清空后同一员工对同一槽的新请求不被旧代次的迟到响应移除
+   * 标记（旧令牌不匹配即不动）；代次失效但无新请求时本令牌仍匹配，槽位不
+   * 被在途标记永久锁死。
+   */
   async #retrySave(runId: CreativeRunId, index: number): Promise<void> {
-    if (this.#submitState.kind !== 'run' || this.#submitState.run.runId !== runId) return
-    const slot = this.#submitState.run.slots.find(candidate => candidate.index === index)
-    if (slot === undefined || slot.remote !== 'succeeded' || slot.save !== 'failed') return
     const slotKey = `${runId}:${String(index)}`
     if (this.#retrySavePending.has(slotKey)) return
+    if (this.#submitState.kind === 'run' && this.#submitState.run.runId === runId) {
+      const slot = this.#submitState.run.slots.find(candidate => candidate.index === index)
+      if (slot === undefined || slot.remote !== 'succeeded' || slot.save !== 'failed') return
+    }
     const seq = this.#seq.current
-    this.#retrySavePending = new Set(this.#retrySavePending)
-    this.#retrySavePending.add(slotKey)
+    const token = this.#retrySaveToken + 1
+    this.#retrySaveToken = token
+    this.#retrySavePending = new Map(this.#retrySavePending)
+    this.#retrySavePending.set(slotKey, token)
     this.#commit()
     try {
       const retried = await retryCreativeSave(runId, index)
-      if (this.#seq.current !== seq || this.#submitState.kind !== 'run' || this.#submitState.run.runId !== runId) return
-      this.#submitState = { kind: 'run', run: mergeSlot(this.#submitState.run, retried) }
-      this.#commit()
+      if (this.#seq.current !== seq) return
+      if (this.#submitState.kind === 'run' && this.#submitState.run.runId === runId) {
+        this.#submitState = { kind: 'run', run: mergeSlot(this.#submitState.run, retried) }
+        this.#commit()
+      }
     } catch {
       // 重试失败保留 saveFailed 槽与入口（不伪装成功）。
     } finally {
-      if (this.#seq.current === seq) {
-        this.#retrySavePending = new Set(this.#retrySavePending)
+      // 令牌匹配才出列：迟到旧响应的令牌已被同槽新请求的令牌取代时不动；
+      // 换员工的整集清空先行（Map 已空，get 为 undefined 不匹配）。
+      if (this.#retrySavePending.get(slotKey) === token) {
+        this.#retrySavePending = new Map(this.#retrySavePending)
         this.#retrySavePending.delete(slotKey)
         this.#commit()
       }
