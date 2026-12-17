@@ -415,6 +415,7 @@ function createHttpsTransport(): CreativeHttpTransport {
         },
       )
       request.on('error', reject)
+      request.end()
     })
 }
 
