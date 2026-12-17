@@ -4,6 +4,7 @@
  * 运行：`pnpm --filter @yootun/dsh-im-weixin-video test`。
  * @module
  */
+import { SAMPLE_IMAGE } from './support/reference-image.ts'
 import assert from 'node:assert/strict'
 import { chmod, mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -400,10 +401,10 @@ function imageMessage(seq: number): ImMessage {
  * 创建一次可暂存的 IM media admission。
  * @param id - 图片媒体 id。
  * @param skipped - 可选拒绝原因。
- * @returns 字节随 id 变化的图片项。
+ * @returns 带真实 PNG 数据的图片项。
  */
 function mediaItem(id: string, skipped?: string): ImMediaFileItem {
-  const bytes = Uint8Array.from([...id].map(character => character.charCodeAt(0)))
+  const bytes = SAMPLE_IMAGE
   return {
     ref: {
       message: brandString<Branded<'ImMessageKey'>>(`bot|media-${id}`),

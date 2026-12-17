@@ -3,6 +3,7 @@
  * 自动批准只收窄命中路径。外部 IM、Workbench、MCP 与下载传输均为结构化假件。
  * 运行：`pnpm --filter @yootun/dsh-im-weixin-video test`。
  */
+import { SAMPLE_IMAGE } from './support/reference-image.ts'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -155,8 +156,8 @@ function image(): ImMediaFileItem {
   return {
     ref: { message: brandString<import('@deepseek-ai/dsh-im').ImMessageKey>('weixin:@im.bot|message-1'), chat: WEIXIN_CHAT, seq: 1, index: 1, kind: 'image', src: 'https://media.example.test/a.png', name: 'a.png' },
     mime: 'image/png',
-    bytes: 3,
-    data: new Uint8Array([1, 2, 3]),
+    bytes: SAMPLE_IMAGE.byteLength,
+    data: SAMPLE_IMAGE,
   }
 }
 

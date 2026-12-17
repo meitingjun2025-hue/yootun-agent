@@ -3,6 +3,7 @@
  * 受控内层调用、受理与拒绝结算、重复确认不再付费、结果不明停止自动写入。
  * 运行：`pnpm --filter @yootun/dsh-im-weixin-video test`。
  */
+import { SAMPLE_IMAGE } from './support/reference-image.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { mkdtemp, readFile as readFileFixture, rm, writeFile as writeFileFixture } from 'node:fs/promises'
@@ -104,6 +105,8 @@ function installFetchDouble(): () => void {
 
 /** 搭建已收齐五角、已展示、可确认的编排夹具。 */
 async function fixtureOf(options: {
+  invalidImageAngle?: string
+  onAuthorize?: () => void
   executorResult?: () => ToolExecutionResult | Promise<ToolExecutionResult>
   taskGetResult?: () => ToolExecutionResult
   taskIdOf?: (callIndex: number) => string
@@ -141,11 +144,12 @@ async function fixtureOf(options: {
   const index = new StagingIndex()
   const stagedIds: string[] = []
   for (const [position, angle] of ANGLES.entries()) {
+    const image = options.invalidImageAngle === angle ? SAMPLE_IMAGE.subarray(0, 60) : SAMPLE_IMAGE
     const staged = await stageMedia({ im: { media: { readFile: async (): Promise<ImMediaFileItem> => ({
       ref: { message: brandString<ImMessageKey>(`m-${position}`), chat: CHAT, seq: position + 1, index: 1, kind: 'image', src: `https://media.test/${position}.png`, name: `${position}.png` },
       mime: 'image/png',
-      bytes: 3,
-      data: new Uint8Array([1, 2, 3]),
+      bytes: image.byteLength,
+      data: image,
     }) } } }, CHAT, `${position + 1}.1`, new AbortController().signal, {
       dir: stagingDir, maxBytes: 10485760, ttlMs: 7_200_000, sessionId: SESSION, index,
     })
@@ -200,17 +204,20 @@ async function fixtureOf(options: {
       }
     },
     workbenchOf: () => ({
-      callTool: async () => ({
-        structuredContent: {
-          method: 'PUT',
-          url: tosUrl,
-          headers: { 'content-type': 'image/png' },
-          publicUrl,
-          expiresAt: new Date(Date.now() + 60_000).toISOString(),
-          maxBytes: 1024 * 1024,
-        },
-        content: [],
-      }),
+      callTool: async () => {
+        options.onAuthorize?.()
+        return {
+          structuredContent: {
+            method: 'PUT',
+            url: tosUrl,
+            headers: { 'content-type': 'image/png' },
+            publicUrl,
+            expiresAt: new Date(Date.now() + 60_000).toISOString(),
+            maxBytes: 1024 * 1024,
+          },
+          content: [],
+        }
+      },
     }),
     sendVideoOf: (() => {
       const receipt = options.sendVideoReceipt
@@ -1136,6 +1143,24 @@ test('资格不成立时不消费确认消息：补齐展示后同一消息仍�
   }
 })
 
+test('确认时一张图片无法解码，保留其他角度且整批不授权、不上传、不创建', async () => {
+  let authorizations = 0
+  const fixture = await fixtureOf({ invalidImageAngle: 'front', onAuthorize: () => { authorizations += 1 } })
+  const counter = countingFetch()
+  try {
+    registerConfirmation(fixture, 1)
+    const outcome = await confirmOf(fixture, 1)
+    assertInvalidatedOutcome('invalid image', outcome, fixture, counter.count(), ['front'])
+    assert.equal(authorizations, 0)
+    assert.equal(counter.count(), 0)
+    assert.equal(fixture.calls.length, 0)
+    assert.match(outcome.reply, /您发的第 2 张/u)
+  } finally {
+    counter.restore()
+    await fixture.cleanup()
+  }
+})
+
 test('确认前素材失效：移除仍匹配的失效角度并撤展示，指出第几张，不上传不创建', async () => {
   const cases: { label: string; prepare: (fixture: Awaited<ReturnType<typeof fixtureOf>>) => Promise<void> }[] = [
     {
@@ -1162,7 +1187,7 @@ test('确认前素材失效：移除仍匹配的失效角度并撤展示，指�
         const slot = fixture.ops.drafts.of(SESSION).slots.get('front')
         assert.ok(slot !== undefined)
         // 同长度替换字节：大小核对通过，只有内容摘要能识破。
-        await writeFileFixture(stagedPathsOf(fixture, slot.stagedId).bin, new Uint8Array([9, 9, 9]))
+        await writeFileFixture(stagedPathsOf(fixture, slot.stagedId).bin, new Uint8Array(SAMPLE_IMAGE.byteLength).fill(9))
       },
     },
     {
@@ -3531,8 +3556,8 @@ async function toolConfirmFixtureOf(options: {
     const staged = await stageMedia({ im: { media: { readFile: async (): Promise<ImMediaFileItem> => ({
       ref: { message: brandString<ImMessageKey>(`m-${position}`), chat: CHAT, seq: position + 1, index: 1, kind: 'image', src: `https://media.test/${position}.png`, name: `${position}.png` },
       mime: 'image/png',
-      bytes: 3,
-      data: new Uint8Array([1, 2, 3]),
+      bytes: SAMPLE_IMAGE.byteLength,
+      data: SAMPLE_IMAGE,
     }) } } }, CHAT, `${position + 1}.1`, new AbortController().signal, {
       dir: stagingDir, maxBytes: 10485760, ttlMs: 7_200_000, sessionId: SESSION, index,
     })

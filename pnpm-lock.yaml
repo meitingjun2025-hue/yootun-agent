@@ -26578,6 +26578,9 @@ importers:
       '@yootun/dsh-media-upload':
         specifier: workspace:*
         version: link:../dsh-media-upload
+      sharp:
+        specifier: 0.35.5
+        version: 0.35.5(@types/node@22.20.1)
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~

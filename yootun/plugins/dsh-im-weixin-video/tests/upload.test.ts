@@ -3,7 +3,9 @@
  * URL 不外泄。
  * 运行：`pnpm --filter @yootun/dsh-im-weixin-video test`。
  */
+import { SAMPLE_IMAGE } from './support/reference-image.ts'
 import assert from 'node:assert/strict'
+import sharp from 'sharp'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -196,7 +198,7 @@ function contentAuthorization(
 test('a text content-block authorization parses and uploads', async () => {
   const root = await mkdtemp(join(tmpdir(), 'video-upload-content-'))
   try {
-    const id = await stagedFixture(root, new Uint8Array([1, 2]))
+    const id = await stagedFixture(root, SAMPLE_IMAGE)
     const workbench = new FakeWorkbench((_ordinal, call) => contentAuthorization({
       contentType: String(call.args.contentType),
       size: Number(call.args.size),
@@ -216,7 +218,7 @@ test('a text content-block authorization parses and uploads', async () => {
 test('a fenced JSON content-block authorization parses and uploads', async () => {
   const root = await mkdtemp(join(tmpdir(), 'video-upload-fenced-'))
   try {
-    const id = await stagedFixture(root, new Uint8Array([1, 2]))
+    const id = await stagedFixture(root, SAMPLE_IMAGE)
     const workbench = new FakeWorkbench((_ordinal, call) => contentAuthorization({
       contentType: String(call.args.contentType),
       size: Number(call.args.size),
@@ -236,7 +238,7 @@ test('a fenced JSON content-block authorization parses and uploads', async () =>
 test('non-JSON tool content fails closed without a PUT', async () => {
   const root = await mkdtemp(join(tmpdir(), 'video-upload-invalid-content-'))
   try {
-    const id = await stagedFixture(root, new Uint8Array([1, 2]))
+    const id = await stagedFixture(root, SAMPLE_IMAGE)
     const workbench = new FakeWorkbench((_ordinal, call) => contentAuthorization({
       contentType: String(call.args.contentType),
       size: Number(call.args.size),
@@ -252,11 +254,21 @@ test('non-JSON tool content fails closed without a PUT', async () => {
   }
 })
 
+async function distinctPng(index: number): Promise<Buffer> {
+  return sharp({ create: { width: 300, height: 300, channels: 3, background: { r: index * 30, g: 40, b: 80 } } })
+    .png({ palette: true }).toBuffer()
+}
+
 test('uploadStaged uploads a complete batch in order and exposes only public URLs', async () => {
   const root = await mkdtemp(join(tmpdir(), 'video-upload-ok-'))
   try {
     const ids: string[] = []
-    for (let index = 0; index < 5; index += 1) ids.push(await stagedFixture(root, new Uint8Array(index + 1)))
+    const originals: Buffer[] = []
+    for (let index = 0; index < 5; index += 1) {
+      const image = await distinctPng(index)
+      originals.push(image)
+      ids.push(await stagedFixture(root, image))
+    }
     const workbench = new FakeWorkbench((_ordinal, call) => authorization({
       contentType: String(call.args.contentType),
       size: Number(call.args.size),
@@ -274,6 +286,7 @@ test('uploadStaged uploads a complete batch in order and exposes only public URL
       assert.ok(!JSON.stringify(result).includes('presigned-put'))
       assert.ok(!JSON.stringify(result).includes('secret'))
     }
+    assert.equal(transport.calls.length, originals.length)
     for (const [index, call] of transport.calls.entries()) {
       assert.equal(call.url, 'https://tos.example.test/presigned-put?signature=secret')
       assert.equal(call.method, 'PUT')
@@ -282,7 +295,7 @@ test('uploadStaged uploads a complete batch in order and exposes only public URL
       assert.equal(headers.get('content-type'), 'image/png')
       // content-length 必须交给 fetch 按 Blob 大小生成；手动声明会被 undici 拒绝。
       assert.equal(headers.has('content-length'), false)
-      assert.equal(call.body.size, index + 1)
+      assert.deepEqual(Buffer.from(await call.body.arrayBuffer()), originals[index])
     }
   } finally {
     await rm(root, { recursive: true, force: true })
@@ -293,7 +306,7 @@ test('a third authorization failure fails the whole batch and performs no third 
   const root = await mkdtemp(join(tmpdir(), 'video-upload-partial-'))
   try {
     const ids: string[] = []
-    for (let index = 0; index < 3; index += 1) ids.push(await stagedFixture(root, new Uint8Array(index + 1)))
+    for (let index = 0; index < 3; index += 1) ids.push(await stagedFixture(root, SAMPLE_IMAGE))
     const workbench = new FakeWorkbench((ordinal, call) => {
       if (ordinal === 3) return authorization({ contentType: String(call.args.contentType), size: Number(call.args.size) + 1 }, { maxBytes: 1 })
       return authorization({ contentType: String(call.args.contentType), size: Number(call.args.size) })
@@ -318,7 +331,7 @@ test('a third authorization failure fails the whole batch and performs no third 
 test('PUT 4xx is deterministic and does not retry', async () => {
   const root = await mkdtemp(join(tmpdir(), 'video-upload-4xx-'))
   try {
-    const id = await stagedFixture(root, new Uint8Array([1, 2]))
+    const id = await stagedFixture(root, SAMPLE_IMAGE)
     const workbench = new FakeWorkbench((_ordinal, call) => authorization({
       contentType: String(call.args.contentType),
       size: Number(call.args.size),
@@ -337,7 +350,7 @@ test('PUT 4xx is deterministic and does not retry', async () => {
 test('onFailure reports the failing stage without leaking the presigned URL', async () => {
   const root = await mkdtemp(join(tmpdir(), 'video-upload-onfailure-'))
   try {
-    const id = await stagedFixture(root, new Uint8Array([1, 2]))
+    const id = await stagedFixture(root, SAMPLE_IMAGE)
     const reports: string[] = []
     const onFailure = (stage: string, detail: string): void => { reports.push(`${stage}: ${detail}`) }
 
@@ -397,7 +410,7 @@ test('onFailure reports the failing stage without leaking the presigned URL', as
 test('PUT 5xx is retried until success within the attempt budget', async () => {
   const root = await mkdtemp(join(tmpdir(), 'video-upload-5xx-'))
   try {
-    const id = await stagedFixture(root, new Uint8Array([1, 2, 3]))
+    const id = await stagedFixture(root, SAMPLE_IMAGE)
     const workbench = new FakeWorkbench((_ordinal, call) => authorization({
       contentType: String(call.args.contentType),
       size: Number(call.args.size),
@@ -424,7 +437,7 @@ test('PUT 5xx is retried until success within the attempt budget', async () => {
 test('invalid authorization is rejected before any PUT', async () => {
   const root = await mkdtemp(join(tmpdir(), 'video-upload-invalid-'))
   try {
-    const id = await stagedFixture(root, new Uint8Array([1, 2]))
+    const id = await stagedFixture(root, SAMPLE_IMAGE)
     const transport = new FakeFetch([])
     const cases: Partial<AuthorizationResponse>[] = [
       { url: 'http://tos.example.test/presigned-put' },
@@ -451,14 +464,14 @@ test('invalid authorization is rejected before any PUT', async () => {
 test('stagedIds bounds, missing staged items and unavailable Workbench map to stable codes', async () => {
   const root = await mkdtemp(join(tmpdir(), 'video-upload-boundaries-'))
   try {
-    const id = await stagedFixture(root, new Uint8Array([1]))
+    const id = await stagedFixture(root, SAMPLE_IMAGE)
     const transport = new FakeFetch([])
     const unavailable = new FakeWorkbench(() => {
       const error = new Error('not activated')
       Object.defineProperty(error, 'code', { value: 'workbench_not_activated' })
       throw error
     })
-    const missing = await stagedFixture(root, new Uint8Array([1]))
+    const missing = await stagedFixture(root, SAMPLE_IMAGE)
     const expired = await stagedFixture(root, new Uint8Array([1]), 'image/png', Date.now() - 1000)
     await rm(join(root, missing.slice(0, 16), `${missing}.json`))
     await rejectsUploadCode(uploadStaged(root, [], 100, unavailable, undefined), 'upload_failed')
@@ -478,7 +491,7 @@ test('stagedIds bounds, missing staged items and unavailable Workbench map to st
 test('a PUT transport error retries and a final failure stays upload_failed', async () => {
   const root = await mkdtemp(join(tmpdir(), 'video-upload-network-'))
   try {
-    const id = await stagedFixture(root, new Uint8Array([1]))
+    const id = await stagedFixture(root, SAMPLE_IMAGE)
     const workbench = new FakeWorkbench((_ordinal, call) => authorization({
       contentType: String(call.args.contentType),
       size: Number(call.args.size),
@@ -517,7 +530,7 @@ function expectationOf(stagedId: string, overrides: Partial<{ chat: string; medi
 test('inspectStagedSelection splits foreign refs, wrong media, corruption and expiry from valid items', async () => {
   const root = await mkdtemp(join(tmpdir(), 'video-upload-inspect-'))
   try {
-    const good = await stagedFixture(root, new Uint8Array([1, 2, 3]))
+    const good = await stagedFixture(root, SAMPLE_IMAGE)
     const wrongMedia = await stagedFixture(root, new Uint8Array([4]), 'image/png', Date.now(), { chat: 'weixin:bot-1|chat-1', mediaId: '2.1' })
     const corrupted = await stagedFixture(root, new Uint8Array([5, 5, 5]))
     const expired = await stagedFixture(root, new Uint8Array([6]), 'image/png', Date.now() - 5000)
@@ -543,7 +556,7 @@ test('inspectStagedSelection splits foreign refs, wrong media, corruption and ex
     const valid = inspected.valid[0]
     assert.ok(valid !== undefined)
     assert.equal(valid.expectation.stagedId, good)
-    assert.deepEqual([...valid.bytes], [1, 2, 3])
+    assert.deepEqual(Buffer.from(valid.bytes), SAMPLE_IMAGE)
     assert.equal(valid.contentType, 'image/png')
   } finally {
     await rm(root, { recursive: true, force: true })
@@ -595,8 +608,11 @@ test('uploadVerifiedStaged uploads exactly the inspected items in order', async 
   const root = await mkdtemp(join(tmpdir(), 'video-upload-verified-'))
   try {
     const ids: string[] = []
+    const originals: Buffer[] = []
     for (let index = 0; index < 3; index += 1) {
-      ids.push(await stagedFixture(root, new Uint8Array(index + 1), 'image/png', Date.now(), { chat: 'weixin:bot-1|chat-1', mediaId: `${index + 1}.1` }))
+      const image = await distinctPng(index)
+      originals.push(image)
+      ids.push(await stagedFixture(root, image, 'image/png', Date.now(), { chat: 'weixin:bot-1|chat-1', mediaId: `${index + 1}.1` }))
     }
     const inspected = await inspectStagedSelection(root, ids.map((id, index) => expectationOf(id, { mediaId: `${index + 1}.1` })), 1000)
     assert.equal(inspected.valid.length, 3)
@@ -609,8 +625,9 @@ test('uploadVerifiedStaged uploads exactly the inspected items in order', async 
     const result = await uploadVerifiedStaged(inspected.valid, workbench, undefined, { fetch: transport.implementation, retryDelayMs: 0 })
     assert.deepEqual(result.items.map(item => item.stagedId), ids)
     assert.ok(!JSON.stringify(result).includes('presigned-put'))
+    assert.equal(transport.calls.length, originals.length)
     for (const [index, call] of transport.calls.entries()) {
-      assert.equal(call.body.size, index + 1)
+      assert.deepEqual(Buffer.from(await call.body.arrayBuffer()), originals[index])
       const headers = new Headers(call.headers)
       assert.equal(headers.get('content-type'), 'image/png')
     }
@@ -621,6 +638,58 @@ test('uploadVerifiedStaged uploads exactly the inspected items in order', async 
       'upload_failed',
     )
     assert.equal(transport.calls.length, 3)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('微信误标的 JPEG 以原字节、真实类型和扩展名授权直传', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'video-upload-jpeg-'))
+  try {
+    const jpeg = await sharp(SAMPLE_IMAGE).jpeg().toBuffer()
+    const id = await stagedFixture(root, jpeg, 'image/png')
+    const workbench = new FakeWorkbench(() => authorization({ contentType: 'image/jpeg', size: jpeg.length }, { maxBytes: jpeg.length }))
+    const transport = new FakeFetch([() => new Response(null, { status: 200 })])
+    const batch = await uploadStaged(root, [id], 60_000, workbench, undefined, { fetch: transport.implementation })
+    assert.deepEqual(workbench.calls[0]?.args, { filename: 'image-' + id + '.jpg', contentType: 'image/jpeg', size: jpeg.length })
+    const sent = transport.calls[0]
+    assert.ok(sent)
+    assert.equal(new Headers(sent.headers).get('content-type'), 'image/jpeg')
+    assert.deepEqual(Buffer.from(await sent.body.arrayBuffer()), jpeg)
+    assert.equal(batch.items[0]?.contentType, 'image/jpeg')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('参考图预检保留边界比例、居中补齐短边并隔离损坏的图片', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'video-upload-padding-'))
+  try {
+    for (const [width, height, targetWidth, targetHeight] of [
+      [750, 300, 750, 300], [300, 750, 300, 750], [901, 300, 901, 361],
+      [300, 901, 361, 901], [250, 180, 300, 300], [6001, 3000, 6000, 3000],
+    ] as const) {
+      const original = await sharp({ create: { width, height, channels: 3, background: '#213141' } })
+        .composite(width >= 300 && height >= 300 ? [{ input: SAMPLE_IMAGE, gravity: 'center' }] : [])
+        .png().toBuffer()
+      const id = await stagedFixture(root, original, 'image/jpeg')
+      const inspected = await inspectStagedSelection(root, [expectationOf(id)], 60_000)
+      assert.deepEqual(inspected.invalid, [])
+      const prepared = inspected.valid[0]
+      assert.ok(prepared)
+      assert.equal(prepared.contentType, 'image/png')
+      const result = await sharp(prepared.bytes).metadata()
+      assert.deepEqual([result.width, result.height], [targetWidth, targetHeight])
+      if (width === targetWidth && height === targetHeight) assert.deepEqual(Buffer.from(prepared.bytes), original)
+      else if (width <= targetWidth && height <= targetHeight) {
+        const center = await sharp(prepared.bytes).extract({ left: Math.floor((targetWidth - width) / 2), top: Math.floor((targetHeight - height) / 2), width, height }).raw().toBuffer()
+        assert.deepEqual(center, await sharp(original).raw().toBuffer())
+      }
+    }
+    const corrupt = await stagedFixture(root, SAMPLE_IMAGE.subarray(0, 60))
+    const rejected = await inspectStagedSelection(root, [expectationOf(corrupt)], 60_000)
+    assert.deepEqual(rejected.invalid, [{ stagedId: corrupt, code: 'stage_failed' }])
+    assert.equal(rejected.valid.length, 0)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

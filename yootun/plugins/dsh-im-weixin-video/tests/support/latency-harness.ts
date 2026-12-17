@@ -10,6 +10,7 @@
  * 与生产一致。仅基准命令使用，不进默认测试。
  * @module
  */
+import { SAMPLE_IMAGE } from './reference-image.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -55,8 +56,6 @@ import { validConfig } from './config.ts'
 /** 主基准与负对照使用的 tools 配置；等待与限流值与生产缺省一致。 */
 const CONFIG: ToolsConfig = validConfig()
 
-/** 基准样本的图片字节；真实 PNG 头加占位字节，走完整暂存与上传链。 */
-const SAMPLE_IMAGE = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4])
 
 /** 基准样本的伪视频字节；携带 mp4 可识别前缀，经真实下载与文件发送链。 */
 const SAMPLE_VIDEO = new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20])

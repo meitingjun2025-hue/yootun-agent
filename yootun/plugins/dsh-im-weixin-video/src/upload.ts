@@ -1,10 +1,10 @@
 /**
  * 暂存图片批量上传：上传前对冻结所选全部图片做一次归属与完整性预检（会话
- * 摘要、聊天、原媒体引用、暂存标识、内容摘要与时效），预检通过的字节保持在
- * 内存中直接用于授权直传——预检与 PUT 共用同一份字节，预检之后暂存文件被
- * 替换不会错传其他内容；任一项素材失效即整批不上传，绝不向模型返回部分 URL。
+ * 摘要、聊天、原媒体引用、暂存标识、内容摘要与时效），按真实图像格式和尺寸准备
+ * 上传内容。授权和直传共用内存中的处理结果，暂存原件不变。
  * @module
  */
+import sharp from 'sharp'
 import { MediaWorkflowError, type MediaWorkflowErrorCode } from './errors.ts'
 import { authorizeAndPut, type TosWorkbenchFace } from './tos-shared.ts'
 import type { TosPutOptions } from './tos-shared.ts'
@@ -74,6 +74,68 @@ const MIME_EXTENSIONS: Readonly<Record<string, string>> = Object.freeze({
   'image/webp': '.webp',
 })
 
+const MIN_EDGE = 300
+const MAX_EDGE = 6000
+const MAX_RATIO = 2.5
+const MAX_IMAGE_BYTES = 30 * 1024 * 1024
+
+interface ReferenceImage {
+  bytes: Uint8Array
+  contentType: string
+}
+
+function validDimensions(width: number, height: number): boolean {
+  const shorter = Math.min(width, height)
+  const longer = Math.max(width, height)
+  return shorter >= MIN_EDGE && longer <= MAX_EDGE && longer <= shorter * MAX_RATIO
+}
+
+async function prepareReferenceImage(bytes: Uint8Array): Promise<ReferenceImage> {
+  const image = sharp(bytes, { limitInputPixels: MAX_EDGE * MAX_EDGE, failOn: 'warning' })
+  const metadata = await image.metadata()
+  const { width, height } = metadata.autoOrient
+  const contentType = 'image/' + metadata.format
+  if (!Object.hasOwn(MIME_EXTENSIONS, contentType) || (metadata.pages ?? 1) !== 1) {
+    throw new MediaWorkflowError('stage_failed')
+  }
+  if (validDimensions(width, height) && bytes.byteLength < MAX_IMAGE_BYTES) {
+    await image.resize(1, 1, { fit: 'fill' }).raw().toBuffer()
+    return { bytes, contentType }
+  }
+  const scale = Math.min(1, MAX_EDGE / Math.max(width, height))
+  const scaledWidth = Math.max(1, Math.round(width * scale))
+  const scaledHeight = Math.max(1, Math.round(height * scale))
+  const extraWidth = Math.max(0, MIN_EDGE - scaledWidth, Math.ceil(scaledHeight / MAX_RATIO) - scaledWidth)
+  const extraHeight = Math.max(0, MIN_EDGE - scaledHeight, Math.ceil(scaledWidth / MAX_RATIO) - scaledHeight)
+  const left = Math.floor(extraWidth / 2)
+  const top = Math.floor(extraHeight / 2)
+  image.autoOrient()
+  if (scale < 1) image.resize(scaledWidth, scaledHeight, { fit: 'fill' })
+  image.extend({ left, right: extraWidth - left, top, bottom: extraHeight - top, extendWith: 'copy' })
+  const encoded = metadata.format === 'jpeg' ? image.jpeg({ quality: 95, chromaSubsampling: '4:4:4' }) : image.png()
+  const { data, info } = await encoded.toBuffer({ resolveWithObject: true })
+  if (!validDimensions(info.width, info.height) || data.byteLength >= MAX_IMAGE_BYTES) {
+    throw new MediaWorkflowError('stage_failed')
+  }
+  return { bytes: data, contentType: 'image/' + info.format }
+}
+
+async function uploadPrepared(
+  stagedId: string,
+  image: ReferenceImage,
+  workbench: TosWorkbenchFace,
+  signal: AbortSignal | undefined,
+  opts: TosPutOptions,
+): Promise<UploadedStagedItem> {
+  if (signal?.aborted) throw new MediaWorkflowError('upload_failed')
+  const { contentType, bytes } = image
+  const extension = MIME_EXTENSIONS[contentType]
+  if (extension === undefined) throw new MediaWorkflowError('upload_failed')
+  const size = bytes.byteLength
+  const uploaded = await authorizeAndPut(workbench, { filename: 'image-' + stagedId + extension, contentType, size }, bytes, signal, opts)
+  return { stagedId, url: uploaded.publicUrl, size, contentType }
+}
+
 /**
  * 校验批量数量。
  * @param count - 待上传的暂存项数量。
@@ -112,18 +174,8 @@ export async function uploadStaged(
   try {
     for (const stagedId of stagedIds) {
       const staged = await readStaged(dir, stagedId, ttlMs)
-      const extension = MIME_EXTENSIONS[staged.meta.contentType.toLowerCase()] ?? '.bin'
-      const uploaded = await authorizeAndPut(workbench, {
-        filename: `image-${stagedId}${extension}`,
-        contentType: staged.meta.contentType,
-        size: staged.bytes.byteLength,
-      }, staged.bytes, signal, opts)
-      items.push({
-        stagedId,
-        url: uploaded.publicUrl,
-        size: staged.bytes.byteLength,
-        contentType: staged.meta.contentType,
-      })
+      const image = await prepareReferenceImage(staged.bytes)
+      items.push(await uploadPrepared(stagedId, image, workbench, signal, opts))
     }
     return { items }
   } catch (error: unknown) {
@@ -153,8 +205,8 @@ function ownershipMatches(idempotencyKey: string, expectation: StagedUploadExpec
 /**
  * 上传前对冻结所选全部图片做整批预检：逐项读取暂存并核对会话摘要、聊天、
  * 原媒体引用、暂存标识、内容摘要与时效；失效项逐项收集，不中断其余项的
- * 判定，调用方得以一次性指出全部需重发的角度。核对与后续直传共用同一份
- * 内存字节，预检之后暂存文件被替换不会错传其他内容。
+ * 判定，调用方得以一次性指出全部需重发的角度。按实际编码修正类型，超出比例时
+ * 居中补边。后续直传只使用本次预检产物。
  * @param dir - 暂存根目录。
  * @param expectations - 冻结所选与其归属事实，一至九项。
  * @param ttlMs - 暂存 TTL。
@@ -182,7 +234,8 @@ export async function inspectStagedSelection(
         invalid.push({ stagedId: expectation.stagedId, code: 'staged_not_found' })
         continue
       }
-      valid.push({ expectation, bytes: staged.bytes, contentType: staged.meta.contentType })
+      const image = await prepareReferenceImage(staged.bytes)
+      valid.push({ expectation, ...image })
     } catch (error: unknown) {
       const code = error instanceof MediaWorkflowError && (error.code === 'staged_not_found' || error.code === 'staged_expired' || error.code === 'stage_failed')
         ? error.code
@@ -213,19 +266,7 @@ export async function uploadVerifiedStaged(
   const items: UploadedStagedItem[] = []
   try {
     for (const staged of verified) {
-      const stagedId = staged.expectation.stagedId
-      const extension = MIME_EXTENSIONS[staged.contentType.toLowerCase()] ?? '.bin'
-      const uploaded = await authorizeAndPut(workbench, {
-        filename: `image-${stagedId}${extension}`,
-        contentType: staged.contentType,
-        size: staged.bytes.byteLength,
-      }, staged.bytes, signal, opts)
-      items.push({
-        stagedId,
-        url: uploaded.publicUrl,
-        size: staged.bytes.byteLength,
-        contentType: staged.contentType,
-      })
+      items.push(await uploadPrepared(staged.expectation.stagedId, staged, workbench, signal, opts))
     }
     return { items }
   } catch (error: unknown) {

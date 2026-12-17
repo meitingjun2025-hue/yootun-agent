@@ -3,6 +3,7 @@
  * Workbench 服务替身、真实文件系统及网络替身。仅测试使用。
  * @module
  */
+import { SAMPLE_IMAGE } from './reference-image.ts'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -147,8 +148,8 @@ export class GenerationHost {
   media: ImMediaFileItem = {
     ref: { message: brandString<import('@deepseek-ai/dsh-im').ImMessageKey>('bot:chat|message-1'), chat, seq: 1, index: 1, kind: 'image', src: 'https://media.example.test/a.png', name: 'a.png' },
     mime: 'image/png',
-    bytes: 3,
-    data: new Uint8Array([1, 2, 3]),
+    bytes: SAMPLE_IMAGE.byteLength,
+    data: SAMPLE_IMAGE,
   }
   /** Private local staging directory. */
   readonly stagingDir: string
