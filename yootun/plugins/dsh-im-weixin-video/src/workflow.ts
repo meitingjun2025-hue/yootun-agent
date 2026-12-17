@@ -3,7 +3,7 @@
  * 提示词原文组装成工具只读输出。解析不改写、不截断任何部署配置内容。
  * @module
  */
-import type { ToolsConfig, WorkflowDefaults, WorkflowStep } from './config.ts'
+import type { ToolsConfig, WorkflowDefaults, WorkflowStep, WorkflowVersion } from './config.ts'
 import { MediaWorkflowError } from './errors.ts'
 
 /** 工具所需的当前版本投影。 */
@@ -12,6 +12,8 @@ export interface ResolvedWorkflow {
   version: { id: string; name: string }
   /** 从 1 开始的步骤顺序。 */
   steps: { index: number; key: string; label: string; hint: string }[]
+  /** 收图顺序独立于生成请求中的参考图顺序。 */
+  collectionGroups?: WorkflowVersion['collectionGroups']
   /** 任务默认参数。 */
   defaults: WorkflowDefaults
   /** 提示词原文。 */
@@ -52,6 +54,7 @@ export function resolveWorkflow(config: ToolsConfig, versionId?: string): Resolv
   return {
     version: { id: version.id, name: version.name },
     steps: steps.map((step, position) => ({ index: position + 1, ...step })),
+    ...(version.collectionGroups?.length ? { collectionGroups: version.collectionGroups } : {}),
     defaults: { ...version.defaults },
     prompt: version.promptTemplate,
   }

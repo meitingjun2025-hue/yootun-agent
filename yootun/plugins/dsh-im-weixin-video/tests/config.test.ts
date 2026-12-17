@@ -8,6 +8,22 @@ import { test } from 'node:test'
 import { assertConfig, Config, type CollectConfig, type ToolsConfig, resolvedWaitOf } from '../src/config.ts'
 import { carAdVersion, validConfig, validPolicyConfig } from './support/config.ts'
 
+test('收图分组拒绝遗漏、重复、未知角度和空白指引', () => {
+  const config = validConfig()
+  const version = carAdVersion()
+  config.versions = [version]
+  const keys = version.steps.map(step => step.key)
+  for (const group of [
+    { keys: keys.slice(1), guide: '请发图' },
+    { keys: [...keys, 'scene'], guide: '请发图' },
+    { keys: [...keys.slice(1), 'unknown'], guide: '请发图' },
+    { keys, guide: ' ' },
+  ]) {
+    version.collectionGroups = [group]
+    assert.throws(() => assertConfig(config), /collectionGroups/u)
+  }
+})
+
 /** Config schema 的输入形状。 */
 type VersionInput = object
 

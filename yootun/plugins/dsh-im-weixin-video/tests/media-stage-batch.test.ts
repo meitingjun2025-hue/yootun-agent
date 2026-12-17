@@ -1317,6 +1317,88 @@ test('registered round ids and recently seen images stay writable in later corre
   }
 })
 
+test('贴膜分组只提示当前缺图，拒绝跨组误填并按七个参考图号冻结素材', async () => {
+  const config = validConfig()
+  const first = ['scene', 'beforeFront', 'beforeSide', 'beforeRear']
+  const second = ['afterFront', 'afterSide', 'afterRear']
+  const film = {
+    ...carAdVersion(), id: 'car-film-15s',
+    steps: ['scene', ...second, 'beforeRear', 'beforeFront', 'beforeSide'].map(key => ({ key, label: key, hint: key })),
+    collectionGroups: [{ keys: first, guide: '先发场地和贴膜前照片' }, { keys: second, guide: '请发贴膜后照片' }],
+  }
+  config.versions.push(film)
+  const harness = await BatchHarness.create()
+  const fixture = await orchestrate(harness, config)
+  const exec = () => orchestratedExecOf(fixture.concludes)
+  const stage = (items: { id: string; angle: string }[]) => runMediaStageBatch(fixture.host, config, { items, reply: 'direct' }, exec())
+  try {
+    const selected = await runWorkflowSelect(fixture.host, config, { version: film.id, reply: 'direct' }, exec())
+    assert.ok(selected.ok)
+    assert.match(fixture.sends.at(-1) ?? '', /先发场地和贴膜前照片/u)
+    await harness.openRound(['1.1', '2.1', '3.1'])
+    assert.equal((await stage([{ id: '1.1', angle: 'afterRear' }])).ok, false)
+    const premature = [{ id: '1.1', angle: 'afterRear' }]
+    assert.equal((await runMediaStageBatch(fixture.host, config, { items: premature, override: premature }, exec())).ok, false)
+    assert.equal(fixture.ops.drafts.of(SESSION).slots.size, 0)
+    const partial = assertBatchSuccess(await stage([
+      { id: '1.1', angle: 'beforeRear' }, { id: '2.1', angle: 'scene' }, { id: '3.1', angle: 'beforeSide' },
+    ]))
+    assert.deepEqual(partial.snapshot?.collecting, first)
+    assert.match(fixture.sends.at(-1) ?? '', /还缺「beforeFront」/u)
+    assert.doesNotMatch(fixture.sends.at(-1) ?? '', /after/u)
+    await harness.openRound(['4.1', '5.1', '6.1', '7.1'])
+    const split = assertBatchSuccess(await stage([{ id: '4.1', angle: 'beforeFront' }]))
+    assert.deepEqual(split.unprocessed, ['5.1', '6.1', '7.1'])
+    assert.deepEqual(split.snapshot?.collecting, first)
+    assert.equal((await stage([{ id: '5.1', angle: 'afterRear' }])).ok, false)
+    const before = assertBatchSuccess(await runMediaStageBatch(fixture.host, config, {
+      unassigned: split.unprocessed.map(id => ({ id, looksLike: '组别待核对' })), reply: 'direct',
+    }, exec()))
+    assert.deepEqual(before.snapshot?.collecting, second)
+    assert.equal(before.snapshot?.ready, false)
+    assert.match(fixture.sends.at(-1) ?? '', /请发贴膜后照片/u)
+    await harness.openRound(['8.1', '9.1', '10.1'])
+    const complete = assertBatchSuccess(await stage([
+      { id: '8.1', angle: 'afterRear' }, { id: '9.1', angle: 'afterFront' }, { id: '10.1', angle: 'afterSide' },
+    ]))
+    assert.equal(complete.snapshot?.ready, true)
+    assert.deepEqual(complete.snapshot?.collecting, [])
+    const frozen = frozenSpecAlias(fixture.ops.drafts.of(SESSION), resolveWorkflowOf(config, film.id))
+    assert.deepEqual(frozen.orderedMedia.map(media => media.ordinal), [2, 9, 10, 8, 1, 4, 3])
+    assert.match(fixture.sends.at(-1) ?? '', /确认.*取消/u)
+  } finally {
+    await fixture.ops.dispose()
+    await harness.dispose()
+  }
+})
+
+test('分组补图保留原有候选，用户选定后才进入下一组', async () => {
+  const config = validConfig()
+  const version = carAdVersion()
+  version.collectionGroups = [{ keys: ['front', 'side'], guide: '先发前侧' }, { keys: ['scene', 'rear', 'cabin'], guide: '再发其余照片' }]
+  config.versions = [version]
+  const harness = await BatchHarness.create()
+  const fixture = await orchestrate(harness, config)
+  const stage = (items: { id: string; angle: string }[], choose = false) => runMediaStageBatch(fixture.host, config,
+    { items, override: choose ? items : [], reply: 'direct' }, orchestratedExecOf(fixture.concludes))
+  try {
+    await harness.openRound(['1.1', '2.1'])
+    assertBatchSuccess(await stage([{ id: '1.1', angle: 'front' }, { id: '2.1', angle: 'front' }]))
+    await harness.openRound(['3.1', '4.1'])
+    const pending = assertBatchSuccess(await stage([{ id: '3.1', angle: 'front' }, { id: '4.1', angle: 'side' }]))
+    assert.deepEqual(pending.snapshot?.candidates[0]?.ids.map(item => item.id), ['1.1', '2.1', '3.1'])
+    assert.deepEqual(pending.snapshot?.collecting, ['front', 'side'])
+    assert.equal(pending.staged.front, undefined)
+    const chosen = assertBatchSuccess(await stage([{ id: '2.1', angle: 'front' }], true))
+    assert.deepEqual(chosen.snapshot?.collecting, ['scene', 'rear', 'cabin'])
+    assert.equal(chosen.snapshot?.staged.front, 2)
+    assert.match(fixture.sends.at(-1) ?? '', /再发其余照片/u)
+  } finally {
+    await fixture.ops.dispose()
+    await harness.dispose()
+  }
+})
+
 test('an empty orchestrated query returns the snapshot without granting display', async () => {
   const harness = await BatchHarness.create()
   const fixture = await orchestrate(harness)

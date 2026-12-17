@@ -1,6 +1,6 @@
 /**
  * 微信多图生视频 bundle 契约：专用 preset 与根级 policy 行、persona 取自 1211 体验优化实施单附录 D、
- * 两个提示词模板、默认参数、resolver manifest 与工具白名单。本测试只读 patch / manifest / 实施单。
+ * 提示词模板、默认参数、resolver manifest 与工具白名单。本测试只读 patch / manifest / 实施单。
  * 运行：`pnpm --filter @yootun/dsh-bundle-yootun test`。
  */
 import { readFileSync } from 'node:fs'
@@ -206,14 +206,14 @@ test('微信扫码绑定默认带视频预设', () => {
   assert.equal(setup.config?.agentPreset, preset?.config?.id)
 })
 
-test('欢迎语指向视频预设并用内置示例图，两个模板不另配地址，两个包内的示例图是同一个文件', () => {
+test('欢迎语区分五图广告和分组贴膜广告，两个包内的示例图是同一个文件', () => {
   const bots = insert.find(entry => entry.id === 'yootun-im-bots') as PluginRow | undefined
   const welcome = (bots?.config?.welcome as Array<{ preset: string; imageUrl?: string; text: string }> | undefined)?.[0]
   assert.ok(welcome !== undefined, '注册表行必须配置视频预设的欢迎语')
   assert.equal(welcome.preset, preset?.config?.id)
   assert.equal(welcome.imageUrl, 'builtin')
   assert.equal(welcome.text, appendixFence('## 附录 C：欢迎语文案', 'yootun/docs/1211/features/weixin-video-experience-refinement.md'), '欢迎语文案必须逐字取自实施单附录 C')
-  // 两个模板都不另配覆盖地址：发送指引用的是随视频插件分发的内置示例图。
+  assert.match(welcome.text, /模板3.*7 张照片/u)
   const tools = preset?.config?.plugins?.find(row => row.id === 'yootun-im-weixin-video-tools')
   const versions = (tools?.config?.versions ?? []) as Array<{ exampleImageUrl?: string }>
   assert.equal(versions.length > 0, true)
@@ -228,7 +228,7 @@ test('欢迎语指向视频预设并用内置示例图，两个模板不另配�
   }
 })
 
-test('两个模板的提示词都含车牌约束，模板 1 不写死车辆特征', () => {
+test('各模板的提示词都含车牌约束，模板 1 不写死车辆特征', () => {
   const tools = preset?.config?.plugins?.find(entry => entry.id === 'yootun-im-weixin-video-tools')
   const versions = tools?.config?.versions as Array<{
     id?: string
@@ -237,7 +237,8 @@ test('两个模板的提示词都含车牌约束，模板 1 不写死车辆特�
   }> | undefined
   assert.ok(versions !== undefined)
   for (const version of versions) {
-    assert.equal(version.promptTemplate?.includes('成片中不呈现可辨认的车牌号码'), true, `${version.id} 缺车牌约束`)
+    const constraint = version.id === 'car-film-15s' ? '不出现任何车牌、牌照号码' : '成片中不呈现可辨认的车牌号码'
+    assert.equal(version.promptTemplate?.includes(constraint), true, `${version.id} 缺车牌约束`)
   }
   const first = versions.find(entry => entry.id === tools?.config?.defaultVersion)
   // 颜色、车型与非通用配置一律以参考图为准，提示词与收图提示都不得写死。
@@ -292,12 +293,28 @@ test('第二个模板的提示词逐字取自 1211 附录 C 且步骤与默认�
   })
 })
 
+test('贴膜模板先收贴膜前照片再收贴膜后照片，按参考图号提交完整正负提示词', () => {
+  const tools = preset?.config?.plugins?.find(entry => entry.id === 'yootun-im-weixin-video-tools')
+  const config = Config(tools?.config)
+  assert.equal(config.role, 'tools')
+  const film = config.versions[2]
+  assert.ok(film)
+  assert.equal(film.id, 'car-film-15s')
+  assert.equal(film.promptTemplate, appendixFence('## 附录 A：模板 3 提示词原文', 'yootun/docs/1217/features/weixin-video-film.md'))
+  assert.deepEqual(film.defaults, { duration: 15, resolution: '720p', ratio: '9:16', generateAudio: true, watermark: false })
+  assert.deepEqual(film.collectionGroups?.map(group => group.keys), [
+    ['scene', 'beforeFront', 'beforeSide', 'beforeRear'], ['afterFront', 'afterSide', 'afterRear'],
+  ])
+  assert.deepEqual(film.steps.map(step => step.key), ['scene', 'afterFront', 'afterSide', 'afterRear', 'beforeRear', 'beforeFront', 'beforeSide'])
+  assert.match(personaPrefix(), /snapshot\.collecting.*仅在同组内核对车色/u)
+})
+
 test('tools 行配置通过插件 Config 解析与交叉校验', () => {
   const tools = preset?.config?.plugins?.find(entry => entry.id === 'yootun-im-weixin-video-tools')
   const parsed = Config(tools?.config)
   assert.equal(parsed.role, 'tools')
   assertConfig(parsed)
-  assert.equal(parsed.versions.length, 2)
+  assert.equal(parsed.versions.length, 3)
   assert.equal(parsed.defaultVersion, 'car-ad')
 })
 

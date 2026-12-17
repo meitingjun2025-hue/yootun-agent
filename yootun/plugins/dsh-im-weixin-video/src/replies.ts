@@ -129,6 +129,8 @@ export interface MissingNote {
 
 /** 缺口清单的完整入参。 */
 export interface MissingListInput {
+  /** 当前组尚未开始时的一次性发图指引。 */
+  readonly guide?: string
   /** 已整理槽位行，按模板顺序。 */
   readonly slots: readonly ReviewSlotLine[]
   /** 尚缺角度，按模板顺序。 */
@@ -152,6 +154,7 @@ export interface MissingListInput {
 export function missingListText(input: MissingListInput): string {
   const lines: string[] = ['收到，目前的整理进度：']
   for (const slot of input.slots) lines.push(`· ${slot.label}：您发的第 ${slot.ordinal} 张`)
+  if (input.guide !== undefined) lines.push(input.guide)
   for (const item of input.missing) lines.push(`· 还缺「${item.label}」：${item.hint}，请补发一张`)
   for (const candidate of input.candidates) {
     lines.push(`· ${candidate.label}收到 ${candidate.ordinals.length} 张候选（第 ${candidate.ordinals.join('、')} 张），请回复「用第 N 张」`)

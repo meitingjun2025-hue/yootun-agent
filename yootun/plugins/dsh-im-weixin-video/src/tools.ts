@@ -122,6 +122,8 @@ export interface DraftSnapshot {
   slots: { angle: string; mediaId: string; ordinal: number }[]
   /** 尚缺角度。 */
   missing: string[]
+  /** 分组模板当前接收的角度键；空数组表示所有组已收齐。 */
+  collecting?: string[]
   /** 同角度多候选；候选未决时不可确认。 */
   candidates: { angle: string; ids: { id: string; ordinal: number }[] }[]
   /** 未使用图片与模型画面描述。 */
@@ -868,6 +870,7 @@ const draftSnapshotOutput = {
       },
     },
     missing: { type: 'array', required: true, items: { type: 'string' } },
+    collecting: { type: 'array', items: { type: 'string' }, description: 'Current group for new photos. Use override only for explicit corrections to other groups.' },
     candidates: {
       type: 'array',
       required: true,
@@ -1717,6 +1720,35 @@ function mediaStageBatchFailure(): MediaStageBatchError {
   return { ok: false, error: { code: 'workflow_invalid', message: messageOf('workflow_invalid') } }
 }
 
+function currentGroupOf(draft: SessionDraft, workflow: ResolvedWorkflow) {
+  if (draft.collectingRound !== undefined) return draft.collectingRound.group
+  return workflow.collectionGroups?.find(group => group.keys.some(key =>
+    !draft.slots.has(key) || draft.candidates?.has(key)))
+}
+
+function collectionProgressOf(draft: SessionDraft, workflow: ResolvedWorkflow) {
+  const group = currentGroupOf(draft, workflow)
+  if (group !== undefined && group.keys.every(key => !draft.slots.has(key) && !draft.candidates?.has(key))) {
+    return { guide: group.guide, missing: [] }
+  }
+  const missing = workflow.steps.filter(step => !draft.slots.has(step.key)
+    && (group === undefined || (group.keys.includes(step.key) && !draft.candidates?.has(step.key))))
+  return { missing }
+}
+
+function guideOf(draft: SessionDraft, workflow: ResolvedWorkflow): string {
+  if (workflow.collectionGroups === undefined) return GUIDE_TEXT
+  const progress = collectionProgressOf(draft, workflow)
+  if (progress.guide !== undefined) return progress.guide
+  if (currentGroupOf(draft, workflow) === undefined) return '照片已收齐，请查看整理结果，核对后再确认生成。'
+  return missingListText({
+    slots: slotLinesOf(draft, workflow),
+    missing: progress.missing,
+    candidates: candidateNotesOf(draft, workflow),
+    unused: [], failed: [], notices: [],
+  })
+}
+
 /** 会话草稿与角度映射变更前的槽位快照；用于判断一次批量提交是否改变内容。 */
 function slotFingerprintOf(angles: ReadonlyMap<string, AngleSlot>): string {
   return [...angles.entries()].map(([angle, slot]) => `${angle}:${slot.mediaId}`).sort().join('|')
@@ -1895,9 +1927,7 @@ async function orchestratedPostlude(
       .map(([id, looksLike]): PictureNoteShape => ({ ordinal: draft.ordinals.get(id) ?? 0, looksLike }))
     let body = missingListText({
       slots: slotLinesOf(draft, workflow),
-      missing: workflow.steps
-        .filter(step => !draft.slots.has(step.key))
-        .map(step => ({ label: step.label, hint: step.hint })),
+      ...collectionProgressOf(draft, workflow),
       candidates: candidateNotes,
       unused: unassignedNotes,
       failed: [...draft.failed].map((ordinal): PictureNoteShape => ({ ordinal, looksLike: '读取失败' })),
@@ -1994,6 +2024,7 @@ function draftSnapshotOf(
     staged,
     slots,
     missing: workflow.steps.filter(step => !draft.slots.has(step.key)).map(step => step.key),
+    ...(workflow.collectionGroups === undefined ? {} : { collecting: currentGroupOf(draft, workflow)?.keys ?? [] }),
     candidates,
     unassigned: [...draft.unassigned.entries()].map(([id, looksLike]) => ({
       id,
@@ -2023,6 +2054,7 @@ export function specFingerprintOf(workflow: ResolvedWorkflow, generation: ToolsC
     workflow.prompt,
     generation.channel,
     generation.model,
+    ...(workflow.collectionGroups === undefined ? [] : [workflow.collectionGroups.map(group => group.keys)]),
   ])
 }
 
@@ -2190,9 +2222,7 @@ function currentTextOf(
   }
   const body = missingListText({
     slots: slotLinesOf(draft, workflow),
-    missing: workflow.steps
-      .filter(step => !draft.slots.has(step.key))
-      .map(step => ({ label: step.label, hint: step.hint })),
+    ...collectionProgressOf(draft, workflow),
     candidates: candidateNotesOf(draft, workflow),
     unused: [...draft.unassigned.entries()]
       .filter(([id]) => !isDraftSlotted(draft, id))
@@ -2340,6 +2370,16 @@ export async function runMediaStageBatch(
     const chat = homeChatOf(host, exec, 'workflow_invalid')
     const submission = parseMediaStageBatchArgs(args, new Set(workflow.steps.map(step => step.key)))
     const round = host.collect?.collectRoundOf?.(collectSessionId)
+    const groupedDraft = workflow.collectionGroups === undefined ? undefined : host.ops?.drafts.of(sessionId)
+    if (groupedDraft?.collectingRound !== undefined && groupedDraft.collectingRound.roundId !== round?.roundId) {
+      delete groupedDraft.collectingRound
+    }
+    const group = groupedDraft === undefined ? undefined : currentGroupOf(groupedDraft, workflow)
+    if (groupedDraft !== undefined) {
+      if (submission.items.some(item => !group?.keys.includes(item.angle) && !(item.overridden && angles.has(item.angle)))) {
+        return { ok: false, error: { code: 'workflow_invalid', message: '请按当前收图组整理照片。请查看 im_workflow_spec 的 snapshot.collecting，跨组换图需用户明确指定。' } }
+      }
+    }
     const orchestrated = host.ops !== undefined
     const fingerprintBefore = orchestrated ? slotFingerprintOf(angles) : ''
     const slotsBefore = orchestrated ? new Map(angles) : new Map<string, AngleSlot>()
@@ -2370,8 +2410,9 @@ export async function runMediaStageBatch(
         grouped.set(item.angle, sameAngle)
       }
       for (const [angle, candidates] of grouped) {
-        if (candidates.length < 2) continue
-        const uniqueIds = [...new Set(candidates.map(item => item.id))]
+        const previous = groupedDraft?.candidates?.get(angle) ?? []
+        if (candidates.length < 2 && (previous.length === 0 || candidates[0]?.overridden)) continue
+        const uniqueIds = [...new Set([...previous, ...candidates.map(item => item.id)])]
         conflicts.push({ angle, reason: 'batch', ids: uniqueIds })
         for (const candidate of candidates) conflicted.add(candidate)
       }
@@ -2453,6 +2494,10 @@ export async function runMediaStageBatch(
     if (round !== undefined && !isEmptySubmission && unprocessed.length === 0) {
       settledIds?.clear()
       host.collect?.settleCollectRound?.(collectSessionId, round.roundId)
+    }
+    if (groupedDraft !== undefined && round !== undefined && !isEmptySubmission) {
+      if (unprocessed.length > 0 && group !== undefined) groupedDraft.collectingRound = { roundId: round.roundId, group }
+      else delete groupedDraft.collectingRound
     }
     const projection = stageProjectionOf(workflow, angles)
     const result: MediaStageBatchSuccess = {
@@ -2629,7 +2674,7 @@ export async function runWorkflowSelect(
       const evidence = await readTurnEvidence(exec.agent.session)
       if (exclusiveBatchOf(evidence, exec.callId === undefined ? undefined : String(exec.callId))) {
         const draft = host.ops.drafts.of(sessionId)
-        const outcome = await publishActionText(host.ops, sessionId, draft.revision, draft.draftId, 'guide', GUIDE_TEXT, 'guide')
+        const outcome = await publishActionText(host.ops, sessionId, draft.revision, draft.draftId, 'guide', guideOf(draft, workflow), 'guide')
         await concludeAfterDelivered(exec, evidence, deliveredOf(outcome))
       }
     }
@@ -3506,9 +3551,9 @@ export async function runVideoReply<AgentType extends { readonly session: TurnEv
     if (ops === undefined) throw new MediaWorkflowError('workflow_invalid', 'orchestration is not mounted')
     const session = exec.agent.session
     const sessionId = session.id
-    const workflow = currentWorkflowOf(host, config, sessionId)
     // 首个工具访问先等草稿恢复结算：current 投影与 new_draft 都以恢复稿为起点。
     await ensureDraftReady(host, config, sessionId)
+    const workflow = currentWorkflowOf(host, config, sessionId)
     ensureOpsFaces(host, config, exec)
     // 入口锁定出站身份：读取证据与查询结算的 await 不得重新选择投递目标。
     const identity = outboundIdentityOf(exactSessionRecordOf(host, sessionId))
@@ -3548,8 +3593,9 @@ export async function runVideoReply<AgentType extends { readonly session: TurnEv
     }
     switch (action) {
       case 'guide': {
-        const sent = await sendDirect('guide', GUIDE_TEXT, 'guide')
-        return { ok: true, action, outcome: replyOutcomeOf(sent), ...fixedReply(sent, GUIDE_TEXT) }
+        const guide = guideOf(ops.drafts.of(sessionId), workflow)
+        const sent = await sendDirect('guide', guide, 'guide')
+        return { ok: true, action, outcome: replyOutcomeOf(sent), ...fixedReply(sent, guide) }
       }
       case 'current': {
         const draft = ops.drafts.of(sessionId)
@@ -3721,7 +3767,7 @@ export async function runVideoReply<AgentType extends { readonly session: TurnEv
           host.collect?.clearCollect?.(brandString<SessionId>(sessionId))
           host.angles.of(sessionId).clear()
           queueDraftClear(host, sessionId)
-          const sent = await sendDirect('new_draft', GUIDE_TEXT, 'guide')
+          const sent = await sendDirect('new_draft', guideOf(ops.drafts.of(sessionId), workflow), 'guide')
           return { ok: true, action, outcome: replyOutcomeOf(sent), ...fixedReply(sent, '已开始一份新草稿，等待用户发送图片。') }
         }
         // previous：按 targetRef 或唯一已完结记录确定原快照；无效、越界或多目标

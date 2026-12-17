@@ -43,8 +43,10 @@ export interface WorkflowVersion {
   id: string
   /** 展示名。 */
   name: string
-  /** 引导顺序。 */
+  /** 生成请求中的参考图顺序。 */
   steps: WorkflowStep[]
+  /** 按收图顺序划分的步骤键与各组指引；省略时一次收齐。 */
+  collectionGroups?: { keys: string[]; guide: string }[]
   /** 逐字返回给模型的提示词模板。 */
   promptTemplate: string
   /** 创建任务时使用的默认参数。 */
@@ -216,6 +218,10 @@ const toolsSchema = z.object({
       label: z.string().min(1).required(),
       hint: z.string().min(1).required(),
     })).min(1).required(),
+    collectionGroups: z.array(z.object({
+      keys: z.array(z.string().min(1)).min(1).required(),
+      guide: z.string().min(1).required(),
+    })),
     promptTemplate: z.string().min(1).required(),
     exampleImageUrl: z.string().pattern(/^https:\/\/\S+$/u).description('覆盖示例图的 https 地址；不配置时「发送指引」前发送随插件分发的内置示例图。'),
     defaults: z.object({
@@ -349,6 +355,16 @@ function assertToolsConfig(config: ToolsConfig): void {
         if (step[field].trim() === '') {
           throw new Error(`yootun-im-weixin-video: versions[${index}].steps[${stepIndex}].${field} must not be blank`)
         }
+      }
+    }
+    if (version.collectionGroups?.length === 0) delete version.collectionGroups
+    if (version.collectionGroups !== undefined) {
+      const keys = version.collectionGroups.flatMap(group => group.keys)
+      const uniqueKeys = new Set(keys)
+      if (version.collectionGroups.some(group => !group.guide.trim() || !group.keys.length)
+        || uniqueKeys.size !== keys.length || keys.length !== version.steps.length
+        || version.steps.some(step => !uniqueKeys.delete(step.key))) {
+        throw new Error(`yootun-im-weixin-video: versions[${index}].collectionGroups must cover each step exactly once with a guide`)
       }
     }
     if (version.promptTemplate.trim() === '') {

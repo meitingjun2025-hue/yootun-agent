@@ -44,6 +44,8 @@ export interface SessionDraft {
   failed: Set<number>
   /** 同角度多候选：角度 → 候选媒体 id（按提交顺序），候选解决后移除；恢复的草稿缺席。 */
   candidates?: Map<string, readonly string[]>
+  /** 同一判图轮分批提交时沿用首次收图组，轮次结清后释放。 */
+  collectingRound?: { roundId: string; group: { keys: string[]; guide: string } }
   /** 提醒文本 → 关联媒体 id；图被替换后按关联移除提醒，恢复的草稿缺席。 */
   noticeRefs?: Map<string, readonly string[]>
   /** 角度 → 该角度最近一次失败图的展示号；角度被新图占据后失效，恢复的草稿缺席。 */
