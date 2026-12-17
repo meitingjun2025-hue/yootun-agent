@@ -167,6 +167,7 @@
     # 附录 C，模板 2 提示词原文逐字取自 1211 实施单附录 C。
     - id: preset-yootun-weixin-video
       name: '@deepseek-ai/dsh-agent-preset'
+      inject: [yootunImPresetPolicy]
       config:
         id: yootun-weixin-video
         order: 10

@@ -40,7 +40,7 @@ interface PluginRow {
 }
 
 const preset = insert.find(entry => entry.id === 'preset-yootun-weixin-video') as
-  | { name?: string; config?: { id?: string; order?: number; name?: string; description?: string; plugins?: PluginRow[] } }
+  | { inject?: string[]; name?: string; config?: { id?: string; order?: number; name?: string; description?: string; plugins?: PluginRow[] } }
   | undefined
 const plugin = insert.find(entry => entry.id === 'yootun-im-weixin-video') as PluginRow | undefined
 
@@ -70,9 +70,10 @@ function personaPrefix(): string {
   return appendixFence('### 3.12 预设角色指令全文（拟定）', 'yootun/docs/1215/features/weixin-video-orchestration.md')
 }
 
-test('专用 preset 先于根级策略插入，策略等待 IM 和存储域就绪', () => {
+test('微信视频策略等待 IM 和存储域，预设等待策略注册后再加载工具', () => {
   assert.ok(preset !== undefined, 'preset 行必须在 insert 块')
   assert.equal(preset.name, '@deepseek-ai/dsh-agent-preset')
+  assert.deepEqual(preset.inject, ['yootunImPresetPolicy'])
   assert.ok(plugin !== undefined, '插件行必须在 insert 块')
   assert.equal(plugin.name, '@yootun/dsh-im-weixin-video')
   const presetIndex = insert.findIndex(entry => entry.id === 'preset-yootun-weixin-video')
