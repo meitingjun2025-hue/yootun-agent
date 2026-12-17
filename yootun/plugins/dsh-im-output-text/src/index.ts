@@ -30,11 +30,19 @@ export interface Config {
   locale: 'zh' | 'en'
   /** Append one deduplicated tool-name line to the final body. */
   showTools: boolean
+  /**
+   * Sessions on these agent presets render a failed turn as one fixed readable
+   * line: the raw turn error can carry internal ids or provider text, and the
+   * multi-image video flow answers end users directly. Presets outside the list
+   * keep the raw error text in the failure line.
+   */
+  sanitizeErrorPresets: readonly string[]
 }
 
 export const Config = z.object({
   locale: z.union(['zh', 'en'] as const).default('zh').description('终稿状态后缀（出错 / 已停止）与工具清单行的文案语言。'),
   showTools: z.boolean().default(false).description('终稿在正文后附一行已调用工具清单（去重、按首次出现排序）。'),
+  sanitizeErrorPresets: z.array(z.string()).default(['yootun-weixin-video']).description('这些 agent 预设的出错轮次只发固定提示行，不在聊天里出现原始错误文本（可能含内部标识或上游信息）；清单外的预设维持原行为。'),
 }).description('IM 纯文本渲染设置（id yootun-text）')
 
 /** The copy strings one locale needs; every deployment-visible sentence lives here. */
@@ -43,6 +51,8 @@ interface TextCopy {
   failed: string
   /** The error text when the turn carries none. */
   unknownError: string
+  /** The whole failure line of an errored turn under sanitized presets; no raw error text. */
+  sanitizedFailed: string
   /** The suffix line of a cancelled turn. */
   stopped: string
   /** Label prefix of the tool line (the comma-joined names follow it). */
@@ -54,12 +64,14 @@ const COPY: Record<Config['locale'], TextCopy> = {
   zh: {
     failed: '［处理出错］',
     unknownError: '未知错误',
+    sanitizedFailed: '［处理出错］本次处理没有完成，请稍后重试。',
     stopped: '［已停止］',
     tools: '已调用工具：',
   },
   en: {
     failed: '[Processing error] ',
     unknownError: 'unknown error',
+    sanitizedFailed: '[Processing error] The turn did not finish. Please try again later.',
     stopped: '[Stopped]',
     tools: 'Tools used: ',
   },
@@ -94,10 +106,23 @@ function toolNamesOf(segments: readonly ImSegment[]): string[] {
 }
 
 /**
+ * Whether this turn's session sits on a preset whose errors render sanitized:
+ * the preset comes from the hosted session record's composition.
+ * @param activity - the settled turn snapshot.
+ * @param config - the renderer configuration.
+ * @returns the failure line must not carry the raw error text when true.
+ */
+function sanitizedOf(activity: ImActivity, config: Config): boolean {
+  const preset = activity.session.composition?.agentPreset
+  return preset !== undefined && config.sanitizeErrorPresets.includes(preset)
+}
+
+/**
  * The final body of a settled turn: the generated text plus the status suffix
  * of the terminal state, plus the tool line when `showTools` is on. `done`
  * keeps only the text (a blank body sends nothing); `cancelled` sends nothing
- * without generated text; `error` always carries the failure line.
+ * without generated text; `error` always carries the failure line — under
+ * sanitized presets one fixed sentence, elsewhere the raw error text.
  * @param activity - the settled turn snapshot.
  * @param config - the renderer configuration.
  * @returns the text to send, or `undefined` when nothing must be sent.
@@ -114,7 +139,9 @@ function bodyOf(activity: ImActivity, config: Config): string | undefined {
     if (!hasText) return undefined
     body = `${text}\n\n${copy.stopped}`
   } else {
-    const line = `${copy.failed}${activity.error ?? copy.unknownError}`
+    const line = sanitizedOf(activity, config)
+      ? copy.sanitizedFailed
+      : `${copy.failed}${activity.error ?? copy.unknownError}`
     body = hasText ? `${text}\n\n${line}` : line
   }
   if (config.showTools) {

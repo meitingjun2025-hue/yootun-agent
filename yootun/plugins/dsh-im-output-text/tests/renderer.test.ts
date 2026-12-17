@@ -52,6 +52,7 @@ function activityOf(overrides: {
   status: ImActivity['status']
   segments?: readonly ImSegment[]
   error?: string
+  agentPreset?: string
 }): ImActivity {
   return {
     session: {
@@ -59,7 +60,7 @@ function activityOf(overrides: {
       owner: 'test',
       sessionId: 'im-test' as ImActivity['session']['sessionId'],
       generation: 0,
-      composition: { agentPreset: 'a', cwd: '/tmp', provider: 'p', model: 'm' },
+      composition: { agentPreset: overrides.agentPreset ?? 'a', cwd: '/tmp', provider: 'p', model: 'm' },
       bindings: [],
       createdAt: 0,
       lastActiveAt: 0,
@@ -135,6 +136,35 @@ test('a cancelled turn sends the generated text plus the fixed stopped line; bla
   const blankTurn: ImTurnOutput = renderer.begin(activityOf({ status: 'running' }), blankIO)
   await blankTurn.end(activityOf({ status: 'cancelled', segments: [text('  ')] }))
   assert.equal(blankIO.sends.length, 0)
+})
+
+test('a failed turn on a sanitized preset sends one fixed line and never the raw error', async () => {
+  const renderer = createRenderer(Config({}))
+  const io = fakeIO()
+  const turn: ImTurnOutput = renderer.begin(activityOf({ status: 'running', agentPreset: 'yootun-weixin-video' }), io)
+  await turn.end(activityOf({
+    status: 'error',
+    segments: [text('收到，正在处理')],
+    error: 'mcp__yootun-agent__yootun_video_task_create failed: upstream 500 (secret=abc)',
+    agentPreset: 'yootun-weixin-video',
+  }))
+  assert.equal(io.sends.length, 1)
+  assert.equal(io.sends[0]?.text, '收到，正在处理\n\n［处理出错］本次处理没有完成，请稍后重试。')
+
+  const textOnlyIO = fakeIO()
+  const textOnlyTurn: ImTurnOutput = renderer.begin(activityOf({ status: 'running', agentPreset: 'yootun-weixin-video' }), textOnlyIO)
+  await textOnlyTurn.end(activityOf({ status: 'error', segments: [], error: 'internal stack', agentPreset: 'yootun-weixin-video' }))
+  assert.equal(textOnlyIO.sends.length, 1)
+  assert.equal(textOnlyIO.sends[0]?.text, '［处理出错］本次处理没有完成，请稍后重试。')
+})
+
+test('presets outside the sanitized list keep the raw error text', async () => {
+  const renderer = createRenderer(Config({}))
+  const io = fakeIO()
+  const turn: ImTurnOutput = renderer.begin(activityOf({ status: 'running', agentPreset: 'other-preset' }), io)
+  await turn.end(activityOf({ status: 'error', segments: [], error: '原始错误', agentPreset: 'other-preset' }))
+  assert.equal(io.sends.length, 1)
+  assert.equal(io.sends[0]?.text, '［处理出错］原始错误')
 })
 
 test('showTools appends one deduplicated, first-appearance tool line after the body', async () => {

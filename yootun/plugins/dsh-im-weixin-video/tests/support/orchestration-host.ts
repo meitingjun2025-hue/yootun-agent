@@ -891,7 +891,7 @@ export async function renderLastTurn(agent: Agent, sessionRecord: ImSessionRecor
   const sentCounts: [number, number] = [0, 0]
   const texts: string[] = []
   for (const showTools of [false, true] as const) {
-    const output = createRenderer({ locale: 'zh', showTools }).begin(activity, {
+    const output = createRenderer({ locale: 'zh', showTools, sanitizeErrorPresets: ['yootun-weixin-video'] }).begin(activity, {
       chat,
       stream: async () => { throw new Error('stream is not exercised by the text renderer') },
       send: async content => {

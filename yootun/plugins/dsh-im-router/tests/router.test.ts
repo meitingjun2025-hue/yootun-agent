@@ -699,6 +699,29 @@ test('the routing-failure reply follows the configured locale', async () => {
   }
 })
 
+test('a routing failure on a sanitized preset answers one fixed line without the raw error', async () => {
+  const harness = await boot({
+    rules: [rule({ composition: { agentPreset: 'yootun-weixin-video', provider: 'mock', model: 'mock', cwd: '/tmp/yootun-im-router' } })],
+    mount: async (_agentCtx, preset) => {
+      throw new Error(`unknown agent preset ${preset} (secret=abc)`)
+    },
+  })
+  try {
+    await deliver(harness, { eventId: 'evt-1', messageId: 'm-1', chatId: 'chat-1', chatType: 'direct', text: '你好' })
+    const reply = await waitFor(() => harness.fake.calls('send').find(operation => !operation.error
+      && JSON.stringify(operation.payload ?? {}).includes('消息暂时未能进入会话')))
+    assert.ok(reply !== undefined)
+    const payload = JSON.stringify(reply.payload)
+    assert.ok(!payload.includes('unknown agent preset'), '固定句不携带原始错误文本')
+    assert.ok(!payload.includes('secret=abc'), '固定句不携带凭证样式的错误片段')
+    // The message was NOT settled: the intake keeps it pending for a later, healthier pass.
+    await new Promise(resolve => setTimeout(resolve, 100))
+    assert.equal(harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-1'))?.outcome, undefined)
+  } finally {
+    await harness.close()
+  }
+})
+
 test('config load rejects an out-of-enum scope, a missing composition field, empty sources and duplicate ids', () => {
   const base = rule()
   const bogusScope: string = 'bogus'

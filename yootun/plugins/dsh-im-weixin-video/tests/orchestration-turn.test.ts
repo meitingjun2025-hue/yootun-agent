@@ -1555,7 +1555,7 @@ test('上传挂起时用户取消：轮次真实 aborted 且零创建，不误�
   }
 })
 
-test('真实轮次错误投影为 error：渲染器发错误行，与工具错误区分', async () => {
+test('真实轮次错误投影为 error：渲染器发脱敏错误行，与工具错误区分', async () => {
   const { host, harness, cleanup } = await createOrchestrationFixture(validConfig(), 'orchestration-turn-error')
   try {
     const { agent, adapter } = harness
@@ -1570,10 +1570,12 @@ test('真实轮次错误投影为 error：渲染器发错误行，与工具错�
     assert.equal(lastTurnEndReasonOf(agent)?.kind, 'error', '模型调用失败按真实轮次错误收场')
     const rendered = await renderLastTurn(agent, sessionRecord)
     assert.equal(rendered.status, 'error', 'turn/end error 投影为 error，不伪造 done')
-    assert.match(rendered.error ?? '', /simulated provider failure/u, '错误文本来自 turn/end 原因')
+    assert.match(rendered.error ?? '', /simulated provider failure/u, '活动快照保留错误文本来源')
     assert.equal(rendered.sentCounts[0], 1, 'error 轮无正文也发错误行')
     assert.match(rendered.texts.join('\n'), /［处理出错］/u, '错误行由渲染器发送')
-    assert.match(rendered.texts.join('\n'), /simulated provider failure/u)
+    // 视频预设会话的错误行走脱敏固定句：原始错误文本不进聊天。
+    assert.match(rendered.texts.join('\n'), /本次处理没有完成/u, '视频预设发送脱敏固定句')
+    assert.ok(!rendered.texts.join('\n').includes('simulated provider failure'), '原始错误文本不出现在聊天消息里')
     assert.deepEqual(rendered.sentCounts, [1, 1], '无工具调用时两态内容一致，各发一条')
     assert.equal(rendered.texts[0], rendered.texts[1], 'showTools 不改变错误行内容')
     assert.deepEqual(rendered.toolStatuses, [], '轮次错误没有工具段，不与工具错误混淆')

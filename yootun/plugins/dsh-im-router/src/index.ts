@@ -102,6 +102,8 @@ export interface Config {
   fallback: RouterFallback
   /** Copy language of the reply a failed routing produces. */
   locale: RouterLocale
+  /** Agent presets whose failed routing replies carry one fixed line instead of the raw error. */
+  sanitizeErrorPresets: readonly string[]
   /** Approval policy pinned onto every hosted session of the im host. */
   approval: ApprovalPolicy
   /** Ordered rules; first match routes. Product default ships no rules (nothing is admitted). */
@@ -188,6 +190,7 @@ declare module '@deepseek-ai/cordis' {
 export const Config = z.object({
   fallback: z.union(['ignore', 'default-dispatch'] as const).default('ignore').description('未命中消息的处置：忽略（短路为 ignored），或交给宿主默认 dispatcher。'),
   locale: z.union(['zh', 'en'] as const).default('zh').description('路由失败回复文案的语言。'),
+  sanitizeErrorPresets: z.array(z.string()).default(['yootun-weixin-video']).description('这些 agent 预设的会话路由失败时只回固定提示句，不在聊天里出现原始错误文本（可能含内部标识或上游信息）；清单外的预设维持「前缀 + 原始错误」的既有回复。'),
   approval: z.union(['ask', 'never'] as const).default('never').description('托管会话的审批策略：never 在每次需审批的操作上确定性拒绝（IM 聊天里没有审批人，ask 会把轮次挂在占位卡直到 /stop 或进程重启）；ask 留给将来的审批卡桥接。'),
   rules: z.array(z.object({
     id: z.string().required().description('规则 id，加载期查重。'),
@@ -272,12 +275,23 @@ function matches(rule: RouterRule, event: ImMessageEvent): boolean {
 const NO_MATCH_REASON = 'yootun-im-router: no rule matched'
 
 /**
- * The readable prefix of the reply one failed routing produces, per locale; the failure reason
- * follows it on the same line.
+ * The readable prefix of the reply one failed routing produces on presets outside the sanitized
+ * list, per locale; the failure reason follows it on the same line. This is the historical
+ * non-video behavior and is kept as is.
  */
 const FAILURE_PREFIX: Record<RouterLocale, string> = {
   zh: '消息未能进入会话：',
   en: 'The message could not enter the session: ',
+}
+
+/**
+ * The fixed reply one failed routing produces for sanitized presets, per locale. The underlying
+ * error can carry internal details (preset ids, provider messages, credentials), so sanitized
+ * sessions get this line and presets outside the list keep the historical prefix-plus-error reply.
+ */
+const FAILURE_REPLY: Record<RouterLocale, string> = {
+  zh: '消息暂时未能进入会话，请稍后重试。',
+  en: 'The message could not enter the session right now. Please try again later.',
 }
 
 /**
@@ -301,16 +315,19 @@ function sessionKeyOf(rule: RouterRule, event: ImMessageEvent): string {
  * revoke this one arrival reservation; hook failures take the existing routing-failure path because
  * the call is inside this function's `try`.
  * @param ctx - host plugin context.
+ * @param config - the validated router configuration.
  * @param rule - the matched rule.
  * @param event - the admitted message.
- * @param locale - copy language of the reply a failed routing produces.
  * @returns the handled outcome naming this router and the session.
  */
-async function route(ctx: Context, rule: RouterRule, event: ImMessageEvent, locale: RouterLocale): Promise<ImOutcome> {
+async function route(ctx: Context, config: Config, rule: RouterRule, event: ImMessageEvent): Promise<ImOutcome> {
   const { message } = event
   const chat = message.chat
+  // 失败回复按会话预设区分：预设优先取已建立的会话记录，记录缺席（含
+  // `ensureConversation` 自身失败）回落命中规则的组合预设，建会话失败同样脱敏。
+  let record: ImSessionRecord | undefined
   try {
-    const record: ImSessionRecord = await imKit.ensureConversation(ctx, {
+    record = await imKit.ensureConversation(ctx, {
       key: sessionKeyOf(rule, event),
       owner: 'yootun-im-router',
       composition: rule.composition,
@@ -346,10 +363,18 @@ async function route(ctx: Context, rule: RouterRule, event: ImMessageEvent, loca
     return { kind: 'handled', by: 'yootun-im-router', sessions: [record.sessionId] }
   } catch (error: unknown) {
     // The composition references something the host cannot resolve (an unknown preset, an offline
-    // provider): answer the chat with one readable line, then rethrow so the intake keeps the record
-    // pending instead of settling a message nobody worked on.
+    // provider): answer the chat, then rethrow so the intake keeps the record pending instead of
+    // settling a message nobody worked on. Sanitized presets get one fixed readable line — the
+    // preset comes from the record when the session was created and falls back to the matched
+    // rule's composition, so a failure inside `ensureConversation` itself stays sanitized too.
+    // The raw error can embed provider text, ids or credentials: it never reaches sanitized
+    // chats and the log line carries the error category only. Other presets keep the historical
+    // prefix-plus-error reply; the rethrown error below is the durable record.
     const reason = error instanceof Error ? error.message : String(error)
-    await event.reply(`${FAILURE_PREFIX[locale]}${reason}`).catch((replyError: unknown) => {
+    const preset = record?.composition.agentPreset ?? rule.composition.agentPreset
+    const sanitized = config.sanitizeErrorPresets.includes(preset)
+    ctx.logger.warn('yootun-im-router: routing failed for %s (%s)', message.key, error instanceof Error ? error.name : 'UnknownError')
+    await event.reply(sanitized ? FAILURE_REPLY[config.locale] : `${FAILURE_PREFIX[config.locale]}${reason}`).catch((replyError: unknown) => {
       // The chat cannot hear the failure (platform refused the reply); the rethrown delivery error
       // below is the durable record of it.
       ctx.logger.warn('yootun-im-router: the routing-failure reply for %s was not delivered: %s',
@@ -434,6 +459,6 @@ export function apply(ctx: Context, config: Config): void {
       if (config.fallback === 'ignore') return { kind: 'ignored', reason: NO_MATCH_REASON }
       return await next()
     }
-    return await route(ctx, rule, event, config.locale)
+    return await route(ctx, config, rule, event)
   })
 }
