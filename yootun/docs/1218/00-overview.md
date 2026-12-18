@@ -12,3 +12,4 @@
 | [creative-workbench-generation-stage.md](features/creative-workbench-generation-stage.md) | 工作台本次生成态舞台：修复提交后中央闪旧图再空白（提交在途不回退近史），中央改为棋盘格+星光+单一状态文本+本次提示词/参数的生成态呈现；纯客户端呈现层，Host/Tools 零改动 | 开发自测通过，待主线整包与独立验收 |
 | [creative-workbench-canvas-actions.md](features/creative-workbench-canvas-actions.md) | 创作台预览操作栏按中栏宽度单行排列 | 本地验收通过 |
 | [creative-workbench-canvas-pan.md](features/creative-workbench-canvas-pan.md) | 创作台图片直接拖动、按适窗尺寸缩小 | 本地验收通过 |
+| [im-platform-neutral-facade.md](features/im-platform-neutral-facade.md) | 门禁平台中立扫描回归：净化缺省与 `/new` 欢迎平台约定下沉 `dsh-im-kit`，业务插件源码零平台字面量 | 本地专项验收通过，待远端打包 |

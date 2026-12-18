@@ -567,8 +567,9 @@ export function apply(ctx: Context, config: Config): void {
 
   /**
    * Assemble the `/new` reset-welcome wait of one message: the binding owner's
-   * direct-chat command on a weixin bot whose composition preset has a welcome
-   * entry. Anything else (other commands, other senders, group chats, other
+   * direct-chat command on a bot of a reset-welcome platform (the
+   * `RESET_WELCOME_PLATFORMS` table in `@yootun/dsh-im-kit`) whose composition
+   * preset has a welcome entry. Anything else (other commands, other senders, group chats, other
    * platforms, bots without a welcome entry) returns undefined and keeps the
    * official handling untouched. The rewritten reply travels the official
    * receipt, so no direct bot face is needed here; the message's arrival

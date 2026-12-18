@@ -15,7 +15,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { h } from '@deepseek-ai/cordis-plugin-im-core'
 import type { ImActivity, ImOutputRenderer, ImSegment, ImTurnOutput } from '@deepseek-ai/dsh-im'
-import { imKit } from '@yootun/dsh-im-kit'
+import { defaultSanitizeErrorPresets, imKit } from '@yootun/dsh-im-kit'
 import z from '@deepseek-ai/schemastery'
 
 /** Cordis function-plugin name. */
@@ -42,7 +42,7 @@ export interface Config {
 export const Config = z.object({
   locale: z.union(['zh', 'en'] as const).default('zh').description('终稿状态后缀（出错 / 已停止）与工具清单行的文案语言。'),
   showTools: z.boolean().default(false).description('终稿在正文后附一行已调用工具清单（去重、按首次出现排序）。'),
-  sanitizeErrorPresets: z.array(z.string()).default(['yootun-weixin-video']).description('这些 agent 预设的出错轮次只发固定提示行，不在聊天里出现原始错误文本（可能含内部标识或上游信息）；清单外的预设维持原行为。'),
+  sanitizeErrorPresets: z.array(z.string()).default(defaultSanitizeErrorPresets()).description('这些 agent 预设的出错轮次只发固定提示行，不在聊天里出现原始错误文本（可能含内部标识或上游信息）；清单外的预设维持原行为。'),
 }).description('IM 纯文本渲染设置（id yootun-text）')
 
 /** The copy strings one locale needs; every deployment-visible sentence lives here. */

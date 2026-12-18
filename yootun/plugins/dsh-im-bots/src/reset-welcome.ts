@@ -12,6 +12,7 @@
  */
 import { h, type Fragment } from '@deepseek-ai/cordis-plugin-im-core'
 import type { ImSessionRecord } from '@deepseek-ai/dsh-im'
+import { RESET_WELCOME_PLATFORMS } from '@yootun/dsh-im-kit'
 
 /** 官方 `im-session-commands` 处理 `/new` 时传给会话重置的 reason（`BY:/name`）。 */
 export const OFFICIAL_NEW_REASON = 'session-commands:/new'
@@ -53,8 +54,9 @@ export interface NewResetWait {
 
 /**
  * Whether one admitted message enters the reset-welcome path: a `/new` command,
- * addressed, from the binding owner of a weixin bot whose preset has a welcome
- * entry, in a direct chat. The admission decision itself stays with the
+ * addressed, from the binding owner of a bot on a reset-welcome platform (the
+ * `RESET_WELCOME_PLATFORMS` table in `@yootun/dsh-im-kit`) whose preset has a
+ * welcome entry, in a direct chat. The admission decision itself stays with the
  * official session-commands.
  * @param commandName - the parsed command name, or undefined.
  * @param addressed - whether the message addresses the bot.
@@ -75,7 +77,7 @@ export function isNewResetWelcomeCandidate(
   ownerId: string | undefined,
 ): boolean {
   if (commandName !== 'new' || !addressed) return false
-  if (platform !== 'weixin' || chatType !== 'direct') return false
+  if (!RESET_WELCOME_PLATFORMS.has(platform) || chatType !== 'direct') return false
   if (senderId === selfId || ownerId === undefined || senderId !== ownerId) return false
   return true
 }
@@ -97,9 +99,9 @@ export function confirmNewReset(reason: string, record: ImSessionRecord, wait: N
 
 /**
  * The reply one confirmed `/new` is rewritten to: the welcome text and the
- * example image as siblings of one message fragment. The weixin adapter splits
- * the fragment into a text send followed by an image send under the official
- * operation's single receipt.
+ * example image as siblings of one message fragment. The bot's platform adapter
+ * splits the fragment into a text send followed by an image send under the
+ * official operation's single receipt.
  * @param text - the welcome text.
  * @param imageSrc - the sendable image address, or undefined for text only.
  * @returns the replacement fragment.

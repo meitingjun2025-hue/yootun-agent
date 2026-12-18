@@ -10,7 +10,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { ImMessage, ImMessageEvent, ImOutcome, ImSessionRecord } from '@deepseek-ai/dsh-im'
 import { setApprovalPolicy, type ApprovalPolicy, type ApprovalService } from '@deepseek-ai/dsh-user-approval'
-import { imKit } from '@yootun/dsh-im-kit'
+import { defaultSanitizeErrorPresets, imKit } from '@yootun/dsh-im-kit'
 import z from '@deepseek-ai/schemastery'
 
 /** Cordis function-plugin name. */
@@ -190,7 +190,7 @@ declare module '@deepseek-ai/cordis' {
 export const Config = z.object({
   fallback: z.union(['ignore', 'default-dispatch'] as const).default('ignore').description('未命中消息的处置：忽略（短路为 ignored），或交给宿主默认 dispatcher。'),
   locale: z.union(['zh', 'en'] as const).default('zh').description('路由失败回复文案的语言。'),
-  sanitizeErrorPresets: z.array(z.string()).default(['yootun-weixin-video']).description('这些 agent 预设的会话路由失败时只回固定提示句，不在聊天里出现原始错误文本（可能含内部标识或上游信息）；清单外的预设维持「前缀 + 原始错误」的既有回复。'),
+  sanitizeErrorPresets: z.array(z.string()).default(defaultSanitizeErrorPresets()).description('这些 agent 预设的会话路由失败时只回固定提示句，不在聊天里出现原始错误文本（可能含内部标识或上游信息）；清单外的预设维持「前缀 + 原始错误」的既有回复。'),
   approval: z.union(['ask', 'never'] as const).default('never').description('托管会话的审批策略：never 在每次需审批的操作上确定性拒绝（IM 聊天里没有审批人，ask 会把轮次挂在占位卡直到 /stop 或进程重启）；ask 留给将来的审批卡桥接。'),
   rules: z.array(z.object({
     id: z.string().required().description('规则 id，加载期查重。'),
