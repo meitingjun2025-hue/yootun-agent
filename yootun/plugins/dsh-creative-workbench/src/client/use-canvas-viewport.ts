@@ -5,19 +5,13 @@
  *
  * - 模式：`fit`（适应窗口，CSS max 约束等比居中）与 `free`（按比例定宽 +
  *   平移）两态；fit 是初始态，切图（`assetKey` 变化）重置回 fit。
- * - 缩放：统一 ×1.15 曲线，上限 400%；下限分基线与会话两层——适配比例 ≥ 25%
- *   的普通图恒为 25% 基线；大图小容器的适配比例低于 25% 时（fit 本身是合法
- *   起点）以 fit 的单步缩放值开启 free 会话，会话内下限随窗口变小放宽、窗口
- *   变大不回升，已到达的低比例放大后仍可缩回；切图、适应窗口、原始大小重建
- *   会话，旧会话下限不泄漏。滚轮 / 按钮 / 键盘的缩小恒不增大、放大恒从当前
- *   比例平滑起步，切图与窗口变化后仍单调。
+ * - 缩放：统一 ×1.15 曲线，上限为原图的 400%，下限为适窗尺寸的四分之一。
+ *   同一次自由缩放中下限只随窗口变小放宽，避免缩小时反而放大。
  *   滚轮以指针为锚（指针下的图像点缩放前后不动），按钮与键盘以容器中心为锚；
  *   fit → free 的首步从当前 fit 比例无缝起步，图像不跳变。
  * - 滚轮：非 passive 监听挂在画布面元素上并 `preventDefault`，画布外滚动
  *   不受影响；`ctrlKey` / `metaKey` 滚轮放行给浏览器页面缩放，不抢快捷键。
- * - 平移：free 模式指针拖拽（Pointer Capture，触屏同径）与方向键步进；
- *   偏移按「缩放后图像不小于容器时贴边、否则居中」夹取，放大后所有边缘都
- *   可达且图像不会被拖丢。
+ * - 平移：按当前显示比例拖动或使用方向键移动。每个方向保留可抓取的图像区域。
  * - 测量：{@link https://developer.mozilla.org/docs/Web/API/ResizeObserver | ResizeObserver}
  *   跟踪画布内容区尺寸；free 模式下容器变小立即重新夹取。观察器缺失的环境
  *   （如 jsdom）退化为不做容器适配，交互路径仍可由事件驱动验证。
@@ -25,8 +19,10 @@
  */
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
 
-/** 缩放比例下限（25%）。 */
-const SCALE_MIN = 0.25
+/** 最小显示尺寸相对于适窗尺寸的比例。 */
+const MIN_FIT_FRACTION = 0.25
+/** 向画布外拖动时，保留一个可抓取的区域（CSS 像素）。 */
+const GRAB_AREA = 44
 /** 缩放比例上限（400%）。 */
 const SCALE_MAX = 4
 /** 单次缩放倍率（滚轮 / 按钮 / 键盘统一曲线）。 */
@@ -50,7 +46,7 @@ interface ViewportState {
 }
 
 /** fit 模式初始态（floor 仅占位；进入 free 时按当前 fit 重算）。 */
-const INITIAL_VIEWPORT: ViewportState = { mode: 'fit', zoomScale: 1, floor: SCALE_MIN, offset: { x: 0, y: 0 } }
+const INITIAL_VIEWPORT: ViewportState = { mode: 'fit', zoomScale: 1, floor: MIN_FIT_FRACTION, offset: { x: 0, y: 0 } }
 
 /**
  * fit 显示比例：min(1, 容器宽 / 图宽, 容器高 / 图高)；未测量或容器无有效尺寸
@@ -62,10 +58,7 @@ function fitScaleOf(box: CanvasBox | null, width: number, height: number): numbe
   return Math.min(1, box.width / width, box.height / height)
 }
 
-/**
- * 夹取中心偏移：缩放后图像超出容器才允许位移，极值恰使图像边缘贴容器边缘；
- * 图像不超容器时锁 0（保持居中）。
- */
+/** 小图也可平移；不足一个抓取区域的方向尽量完整保留。 */
 function clampOffsetOf(
   offset: { readonly x: number; readonly y: number },
   scale: number,
@@ -74,8 +67,8 @@ function clampOffsetOf(
   height: number,
 ): { x: number; y: number } {
   if (box === null || width <= 0 || height <= 0) return { x: offset.x, y: offset.y }
-  const maxX = Math.max(0, (width * scale - box.width) / 2)
-  const maxY = Math.max(0, (height * scale - box.height) / 2)
+  const maxX = (width * scale + box.width) / 2 - Math.min(GRAB_AREA, width * scale, box.width)
+  const maxY = (height * scale + box.height) / 2 - Math.min(GRAB_AREA, height * scale, box.height)
   return {
     x: Math.min(maxX, Math.max(-maxX, offset.x)),
     y: Math.min(maxY, Math.max(-maxY, offset.y)),
@@ -88,14 +81,9 @@ function clampScaleOf(scale: number, floor: number): number {
   return Math.round(clamped * 1e9) / 1e9
 }
 
-/**
- * free 会话的缩放下限：基线 {@linkcode SCALE_MIN}；适配比例低于基线时（大图
- * 小容器，fit 本身是合法起点）放到 fit 的单步缩放值，使首次缩小有效、首次
- * 放大不被截断。作为会话初值在进入 free 时确定；会话内与当时的 fit 下界取
- * min（窗口变小放宽、变大不回升），已到达的低比例放大后仍可缩回。
- */
+/** 适窗尺寸作为缩小基准，原始大小仍对应 100%。 */
 function scaleFloorOf(fitScale: number): number {
-  return fitScale >= SCALE_MIN ? SCALE_MIN : fitScale / SCALE_FACTOR
+  return fitScale * MIN_FIT_FRACTION
 }
 
 /** 拖拽会话（按下时刻的指针与偏移基准）。 */
@@ -139,7 +127,7 @@ export interface CanvasViewport {
   applyActual(): void
   /** 按钮 / 键盘缩放（容器中心为锚；`1` 放大 `-1` 缩小）。 */
   zoomStep(direction: 1 | -1): void
-  /** 方向键平移（free 模式生效）。 */
+  /** 方向键按当前显示比例平移。 */
   panBy(dx: number, dy: number): void
   /** 指针事件入口（组件原样接到画布面元素）。 */
   onPointerDown(event: ReactPointerEvent<HTMLDivElement>): void
@@ -278,28 +266,34 @@ export function useCanvasViewport(options: CanvasViewportOptions): CanvasViewpor
     handlersRef.current.zoomAt(direction, 0, 0)
   }, [])
 
-  const panBy = useCallback((dx: number, dy: number): void => {
-    if (!handlersRef.current.hasImage) return
+  // 首次移动时固定适窗比例，单击和未移动的按下不改变缩放模式。
+  const panTo = useCallback((x: number, y: number): void => {
+    const box = innerBoxRef.current
+    const { naturalWidth: width, naturalHeight: height, hasImage: ready } = handlersRef.current
+    if (!ready) return
     setViewport(previous => {
-      if (previous.mode !== 'free') return previous
-      const offset = clampOffsetOf(
-        { x: previous.offset.x + dx, y: previous.offset.y + dy },
-        previous.zoomScale,
-        innerBoxRef.current,
-        handlersRef.current.naturalWidth,
-        handlersRef.current.naturalHeight,
-      )
-      return { ...previous, offset }
+      const scale = previous.mode === 'fit' ? fitScaleOf(box, width, height) : previous.zoomScale
+      const offset = clampOffsetOf({ x, y }, scale, box, width, height)
+      if (offset.x === previous.offset.x && offset.y === previous.offset.y) return previous
+      return {
+        mode: 'free',
+        zoomScale: scale,
+        floor: previous.mode === 'fit' ? scaleFloorOf(scale) : previous.floor,
+        offset,
+      }
     })
   }, [])
+
+  const panBy = useCallback((dx: number, dy: number): void => {
+    panTo(viewport.offset.x + dx, viewport.offset.y + dy)
+  }, [panTo, viewport.offset.x, viewport.offset.y])
 
   const onPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>): void => {
     if (event.button !== 0 || !handlersRef.current.hasImage) return
     // 控件（工具条 / 重试按钮）上的按下不属于拖拽：捕获会把后续 click 一并
     // 重定向到画布面，吞掉按钮的点击。
     if (event.target !== null && event.target instanceof Element && event.target.closest('button') !== null) return
-    // fit 模式图像已完整居中，拖拽无位移（夹取恒 0），不进入拖拽会话。
-    if (viewport.mode !== 'free') return
+    if (dragRef.current !== null) return
     const stage = event.currentTarget
     dragRef.current = {
       pointerId: event.pointerId,
@@ -310,26 +304,13 @@ export function useCanvasViewport(options: CanvasViewportOptions): CanvasViewpor
     }
     stage.setPointerCapture(event.pointerId)
     setDragging(true)
-  }, [viewport.mode, viewport.offset.x, viewport.offset.y])
+  }, [viewport.offset.x, viewport.offset.y])
 
   const onPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>): void => {
     const drag = dragRef.current
     if (drag === null || event.pointerId !== drag.pointerId) return
-    setViewport(previous => {
-      if (previous.mode !== 'free') return previous
-      const offset = clampOffsetOf(
-        {
-          x: drag.originX + (event.clientX - drag.startX),
-          y: drag.originY + (event.clientY - drag.startY),
-        },
-        previous.zoomScale,
-        innerBoxRef.current,
-        handlersRef.current.naturalWidth,
-        handlersRef.current.naturalHeight,
-      )
-      return { ...previous, offset }
-    })
-  }, [])
+    panTo(drag.originX + event.clientX - drag.startX, drag.originY + event.clientY - drag.startY)
+  }, [panTo])
 
   const endDrag = useCallback((event: ReactPointerEvent<HTMLDivElement>): void => {
     if (dragRef.current === null || dragRef.current.pointerId !== event.pointerId) return

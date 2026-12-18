@@ -11,7 +11,7 @@
  *   切图重置缩放回适应窗口，卸载清理由 hook 与本组件各归其位。
  * - 视口交互归 {@linkcode useCanvasViewport}：适应 / 原始大小 / 统一 ×1.15
  *   缩放（25%–400%）、指针为锚的滚轮缩放（Ctrl/Meta 放行浏览器页面缩放）、
- *   free 模式指针拖拽与方向键平移（偏移按边缘可达夹取）、双击回适应、容器
+ *   按当前比例指针拖拽与方向键平移、双击回适应、容器
  *   变化重新夹取；键盘入口挂在画布面元素上（聚焦后生效），不抢页面快捷键。
  * - 加载失败行内「重新加载」可重试；保存中 / 保存失败等无本机文件的槽按
  *   保存状态占位显示，不阻塞底栏已知信息。
@@ -250,7 +250,7 @@ export function StudioCanvas(props: StudioCanvasProps): ReactNode {
   // 的 displayScale 即自由比例。
   const imageStyle: CSSProperties | undefined = viewport.mode === 'free'
     ? {
-        width: `${String(Math.round(natural.width * viewport.displayScale))}px`,
+        width: `${String(natural.width * viewport.displayScale)}px`,
         transform: viewport.offset.x === 0 && viewport.offset.y === 0
           ? undefined
           : `translate(${String(viewport.offset.x)}px, ${String(viewport.offset.y)}px)`,
@@ -275,6 +275,7 @@ export function StudioCanvas(props: StudioCanvasProps): ReactNode {
           onPointerMove={viewport.onPointerMove}
           onPointerUp={viewport.onPointerUp}
           onPointerCancel={viewport.onPointerCancel}
+          onLostPointerCapture={viewport.onPointerCancel}
           onDoubleClick={viewport.applyFit}
         >
           <div ref={viewport.innerRef} className={css.stageInner}>
