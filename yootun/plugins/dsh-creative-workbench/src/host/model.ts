@@ -28,9 +28,9 @@ export const SLOTS_PER_RUN_MAX = 4
 /** 工作台参考图上限（协议约束），固定不可配置。 */
 export const REFERENCES_MAX = 5
 
-/** 请求时的有效参数快照（不含原始参考；通道当前仅 ark）。 */
+/** 请求时的有效参数快照（不含原始参考；`openai` 的 `optimizeMode` 恒 `standard`）。 */
 export interface RunSettings {
-  readonly channel: 'ark'
+  readonly channel: 'ark' | 'openai'
   readonly model: string
   /** 本地比例选择：`null` 为自动（`request.size` 直接用档位），固定比例为 `宽:高`。 */
   readonly ratio: string | null
@@ -171,7 +171,7 @@ function asErrorCode(value: unknown, what: string): string | null {
 function parseRunSettings(value: unknown): RunSettings {
   const record = asRecord(value, 'settings')
   return {
-    channel: asEnum(record.channel, ['ark'] as const, 'settings.channel'),
+    channel: asEnum(record.channel, ['ark', 'openai'] as const, 'settings.channel'),
     model: typeof record.model === 'string' && record.model !== '' ? record.model : invalid('settings.model must be a non-empty string'),
     ratio: record.ratio === null || (typeof record.ratio === 'string' && RATIO.test(record.ratio))
       ? record.ratio

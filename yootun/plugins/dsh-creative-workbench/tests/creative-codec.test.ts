@@ -678,7 +678,7 @@ async function openE2eGallery(
   })
   const pipeline = createCreativeFilePipeline(
     { store: gallery.store, downloader, decoder: codecs.decoder, thumbEncoder: codecs.thumbEncoder },
-    { now: () => E2E_NOW_MS, maxDownloadBytes: 65_536, maxDecodedPixels: 1_000_000 },
+    { now: () => E2E_NOW_MS, maxDownloadBytes: 65_536, maxDecodedPixels: 1_000_000, openaiDownloadHost: null },
   )
   pipelineRef = pipeline
   return { gallery, pipeline }

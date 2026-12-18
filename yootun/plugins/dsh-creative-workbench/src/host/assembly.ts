@@ -14,6 +14,7 @@
  * 态在工厂闭包内（模块顶层无可变状态）；本模块不持定时器、不发网络请求。
  * @module
  */
+import { findModelEntry, OPENAI_CHANNEL } from './catalog.ts'
 import { createCreativeHandlers } from './handlers.ts'
 import { CreativeFileError, type CreativeFileDownloader } from './files.ts'
 import type { CreativeEmployeeSession, CreativeLifecycle } from './lifecycle.ts'
@@ -84,9 +85,11 @@ export interface CreativeRouteAssembly {
 /**
  * 创建动作的部署面前置拦截（付费动作前强制检查；本模块是唯一拦截点）：部署
  * 未批准任何下载来源 → 创建整体不可用（产物无法按承诺保存本机，不允许产生
- * 无法挽回的费用）；批量受理默认关闭 → 多张意图拒绝。两条都在业务裁决、意图
- * 登记与任何通道调用之前返回稳定拒绝——零登记、零解码、零 MCP 调用。handlers
- * 的同名开关只管 bootstrap 展示投影，不做运行时拦截。
+ * 无法挽回的费用）；`downloads.openaiHost` 未配置 → GPT（openai 通道）创建
+ * 拒绝（产物没有可下载的批准域，先付费后失败不可接受）；批量受理默认关闭 →
+ * 多张意图拒绝。三条都在业务裁决、意图登记与任何通道调用之前返回稳定拒绝
+ * ——零登记、零解码、零 MCP 调用；直调同源路由同样命中本拦截（唯一拦截点）。
+ * handlers 的同名开关只管 bootstrap 展示投影，不做运行时拦截。
  * @param args - the validated create arguments.
  * @param config - the resolved deployment config.
  * @returns the stable rejection payload, or `null` when the paid action may proceed.
@@ -97,6 +100,13 @@ function paidActionRejection(args: CreateActionArgs, config: CreativeConfig): Cr
       status: 'error',
       reason: 'CREATIVE_CREATION_UNAVAILABLE',
       detail: 'image creation is unavailable until this deployment approves download sources',
+    }
+  }
+  if (config.downloads.openaiHost === null && findModelEntry(args.model)?.channel === OPENAI_CHANNEL) {
+    return {
+      status: 'error',
+      reason: 'CREATIVE_CREATION_UNAVAILABLE',
+      detail: 'the openai channel is not enabled in this deployment',
     }
   }
   if (!config.batchEnabled && args.count > 1) {
@@ -151,6 +161,7 @@ export function createCreativeRouteAssembly(input: CreativeRouteAssemblyInput): 
         budget: config.requests.budget,
         creationEnabled: config.downloads.downloadsEnabled,
         batchEnabled: config.batchEnabled,
+        openaiEnabled: config.downloads.openaiEnabled,
       })
       // 部署面前置拦截在业务裁决之前：拒绝路径零登记、零解码、零通道调用。
       return {

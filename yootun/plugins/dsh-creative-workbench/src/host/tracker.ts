@@ -321,7 +321,9 @@ export function createCreativeTracker(deps: CreativeTrackerDeps, options: Creati
       activeGets.set(tracking.runId, controller)
       let outcome: ImageTaskGetOutcome
       try {
-        outcome = await getImageTask(deps.connector, remoteId, controller.signal)
+        // 期望通道取被查 run 的登记通道：响应通道不符即协议破坏（本模块停止
+        // 覆盖本地状态，按有界退避继续——产物信任域按通道分流，不得错收）。
+        outcome = await getImageTask(deps.connector, remoteId, controller.signal, current.settings.channel)
       } finally {
         activeGets.delete(tracking.runId)
       }

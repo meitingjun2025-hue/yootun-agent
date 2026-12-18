@@ -83,7 +83,7 @@ export function CreationForm(props: CreationFormProps): ReactNode {
   const promptId = `${idBase}-prompt`
   const countName = `${idBase}-count`
   const promptRef = useRef<HTMLTextAreaElement | null>(null)
-  const [modelChange, setModelChange] = useState<Pick<CreativeDraftShape, 'modelId' | 'resolution' | 'format' | 'background' | 'optimize'> | null>(null)
+  const [modelChange, setModelChange] = useState<Pick<CreativeDraftShape, 'modelId' | 'resolution' | 'format' | 'background' | 'optimize' | 'count'> | null>(null)
   const firstFocus = useRef(true)
   useEffect(() => {
     // 初次挂载不抢焦点（画板 F 只在回填路径聚焦提示词）。
@@ -95,6 +95,9 @@ export function CreationForm(props: CreationFormProps): ReactNode {
     promptRef.current?.focus()
   }, [focusToken])
   const model = bootstrap.models.find(option => option.modelId === draft.modelId)
+  /** 模型级上限与部署上限取小：参考图与单次张数都按当前所选模型收敛。 */
+  const modelMaxReferences = Math.min(model?.maxReferences ?? bootstrap.limits.maxReferences, bootstrap.limits.maxReferences)
+  const modelMaxCount = Math.min(model?.maxCount ?? bootstrap.limits.maxCount, bootstrap.limits.maxCount)
   // 以实际落地的参数说明模型切换结果，默认值仍由 store 决定。
   const resets: string[] = []
   if (modelChange?.modelId === draft.modelId && model !== undefined) {
@@ -102,6 +105,7 @@ export function CreationForm(props: CreationFormProps): ReactNode {
     if (!model.outputFormats.includes(modelChange.format)) resets.push(t('form.format'))
     if (!model.backgrounds.includes(modelChange.background)) resets.push(t('form.background'))
     if (!model.optimizeModes.includes(modelChange.optimize)) resets.push(t('form.optimize'))
+    if (modelChange.count !== draft.count) resets.push(`${t('form.count')} ${modelChange.count} → ${draft.count}`)
   }
   const codepoints = [...draft.prompt].length
   const overLimit = codepoints > bootstrap.limits.promptMaxCodepoints
@@ -115,6 +119,7 @@ export function CreationForm(props: CreationFormProps): ReactNode {
   const canSubmit = submitBlockReason === null && !overLimit && !creationClosed && !noModel
     && draft.prompt.trim() !== ''
   const trackingBlocked = submitBlockReason === 'tracking'
+  const refsOverLimit = submitBlockReason === 'refsOverLimit'
   return (
     <form className={css.formCard} onSubmit={event => { event.preventDefault(); actions.submit() }}>
       {/* UX-05：参考图上传区（可选，无星标）在提示词之前——虚线投放区、点击、
@@ -122,7 +127,7 @@ export function CreationForm(props: CreationFormProps): ReactNode {
       <ReferenceStrip
         t={refT}
         items={refs.items}
-        maxReferences={bootstrap.limits.maxReferences}
+        maxReferences={modelMaxReferences}
         onClear={actions.resetReferences}
         result={refs.lastResult}
         blockReason={refs.blockReason}
@@ -179,8 +184,8 @@ export function CreationForm(props: CreationFormProps): ReactNode {
                   value={draft.modelId}
                   onChange={event => {
                     const modelId = event.target.value
-                    const { resolution, format, background, optimize } = draft
-                    setModelChange({ modelId, resolution, format, background, optimize })
+                    const { resolution, format, background, optimize, count } = draft
+                    setModelChange({ modelId, resolution, format, background, optimize, count })
                     actions.setModel(modelId)
                   }}
                 >
@@ -231,7 +236,7 @@ export function CreationForm(props: CreationFormProps): ReactNode {
       <fieldset className={css.countGroup}>
         <legend className={css.fieldLabel}>{t('form.count')}</legend>
         <div className={css.countRow}>
-          {countOptionsOf(bootstrap.limits.maxCount).map(value => (
+          {countOptionsOf(modelMaxCount).map(value => (
             <label key={value} className={css.countOption} data-checked={draft.count === value || undefined}>
               <input
                 type='radio'
@@ -312,6 +317,9 @@ export function CreationForm(props: CreationFormProps): ReactNode {
       {submit.kind === 'failed' && (
         <p className={css.formError} role='alert'>{failureMessageOf(submit.failure, t)}</p>
       )}
+      {refsOverLimit && (
+        <p className={css.formWarn} role='alert'>{t('confirm.blockedRefsOverLimit')}</p>
+      )}
       {unverified && (
         <div className={css.unverifiedRow} role='alert'>
           <p className={css.formWarn}>{t('preview.unverified')}</p>
@@ -360,9 +368,9 @@ function SelectField(props: {
   )
 }
 
-/** 数量单选的协议域：1 起且不超过部署 `maxCount`（批量关闭只有 1）。 */
-function countOptionsOf(maxCount: 1 | 4): readonly CreativeSlotCount[] {
-  return maxCount === 1 ? [1] : [1, 2, 3, 4]
+/** 数量单选的协议域：1 起且不超过模型级与部署上限的较小值（GPT 或批量关闭只有 1）。 */
+function countOptionsOf(maxCount: number): readonly CreativeSlotCount[] {
+  return maxCount >= 4 ? [1, 2, 3, 4] : [1]
 }
 
 /** 供页面组合 t 键集的窄化别名（仅文档用途，保持与 locale 键集一致）。 */

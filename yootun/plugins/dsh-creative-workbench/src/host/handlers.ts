@@ -88,6 +88,8 @@ import type { CreativeAccessService, CreativeAccessTicket } from '../identity.ts
 export interface CreativeModelOptionView {
   readonly modelId: string
   readonly displayName: string
+  /** 通道分支（请求与查询投影判别键；客户端据此按模型约束参考与张数）。 */
+  readonly channel: 'ark' | 'openai'
   readonly sizeTiers: readonly ImageResolution[]
   readonly outputFormats: readonly ImageOutputFormat[]
   readonly defaultOutputFormat: ImageOutputFormat
@@ -97,6 +99,10 @@ export interface CreativeModelOptionView {
   readonly transparentBackgroundReferenceImages: number | null
   readonly optimizeModes: readonly ImageOptimizeMode[]
   readonly defaultOptimizeMode: ImageOptimizeMode
+  /** 模型级参考图上限（GPT 2、Ark 5）。 */
+  readonly maxReferences: number
+  /** 模型级单次受理张数上限（GPT 1、Ark 4；再受部署批量开关约束）。 */
+  readonly maxCount: number
 }
 
 /** bootstrap 的默认表单值与比例枚举（比例表是公开的拟用像素基线）。 */
@@ -205,6 +211,12 @@ export interface CreativeHandlersDeps {
    * 否则 1。
    */
   readonly batchEnabled?: boolean
+  /**
+   * 部署事实：本部署是否开放 openai 通道（`downloads.openaiHost` 已配置）。
+   * 缺席按部署安全默认 `false`：bootstrap 不暴露 GPT 档案；openai 创建的
+   * 运行时拦截在路由装配的付费前置检查，不在此重复实现。
+   */
+  readonly openaiEnabled?: boolean
 }
 
 // ---------------------------------------------------------------------------
@@ -214,10 +226,11 @@ export interface CreativeHandlersDeps {
 /** bootstrap 近史摘要条数（工作台近史一屏的固定展示值）。 */
 const BOOTSTRAP_RECENT_MAX = 5
 
-/** bootstrap 的可显示模型投影（只读派生；档案内部边界不下发）。 */
+/** bootstrap 的可显示模型投影（只读派生；档案内部像素边界不下发）。 */
 const MODEL_OPTION_VIEWS: readonly CreativeModelOptionView[] = CREATIVE_IMAGE_MODELS.map((entry) => ({
   modelId: entry.modelId,
   displayName: entry.displayName,
+  channel: entry.channel,
   sizeTiers: entry.sizeTiers,
   outputFormats: entry.outputFormats,
   defaultOutputFormat: entry.defaultOutputFormat,
@@ -226,6 +239,8 @@ const MODEL_OPTION_VIEWS: readonly CreativeModelOptionView[] = CREATIVE_IMAGE_MO
   transparentBackgroundReferenceImages: entry.transparentBackgroundReferenceImages,
   optimizeModes: entry.optimizeModes,
   defaultOptimizeMode: entry.defaultOptimizeMode,
+  maxReferences: entry.maxReferences,
+  maxCount: entry.maxCount,
 }))
 
 /** bootstrap 的默认表单值（协议基线：自动比例、1K、1 张）。 */
@@ -360,6 +375,7 @@ export function createCreativeHandlers(deps: CreativeHandlersDeps): CreativeRout
   // 部署开关的显式解析：缺席即部署安全默认（全关），只喂 bootstrap 投影。
   const creationEnabled = deps.creationEnabled ?? false
   const batchEnabled = deps.batchEnabled ?? false
+  const openaiEnabled = deps.openaiEnabled ?? false
   const OK: CreativeRouteSuccess = 'ok'
 
   function okPayload(extra: Record<string, unknown>): CreativeHandlerPayload {
@@ -446,7 +462,9 @@ export function createCreativeHandlers(deps: CreativeHandlersDeps): CreativeRout
       .slice(0, BOOTSTRAP_RECENT_MAX)
       .map((run) => projectRunSummary(index, run))
     return okPayload({
-      models: MODEL_OPTION_VIEWS,
+      // openai 通道未开放（downloads.openaiHost 未配置）时不暴露 GPT 档案：
+      // 表单不可选择，也就不会产生先付费后无法下载的意图。
+      models: openaiEnabled ? MODEL_OPTION_VIEWS : MODEL_OPTION_VIEWS.filter((view) => view.channel !== 'openai'),
       defaults: BOOTSTRAP_DEFAULTS,
       limits: {
         creationEnabled,
@@ -529,6 +547,16 @@ export function createCreativeHandlers(deps: CreativeHandlersDeps): CreativeRout
       }, inputs.length)
     } catch (error: unknown) {
       return createErrorPayload(error)
+    }
+    // 模型级上限在参考解析之前裁决（不为会被拒绝的张数付出解码成本）：
+    // GPT 参考上限 2、仅单张输出；超出给逐项失败，绝不静默截断。
+    if (inputs.length > spec.maxReferences) {
+      return inputErrorPayload(new CreativeInputError('CREATIVE_INPUT_INVALID', `the selected model accepts at most ${spec.maxReferences} reference image(s)`, {
+        failures: inputs.slice(spec.maxReferences).map((_, position) => ({ index: spec.maxReferences + position, reason: 'too_many_for_model' })),
+      }))
+    }
+    if (args.count > spec.maxCount) {
+      return inputErrorPayload(new CreativeInputError('CREATIVE_INPUT_INVALID', `the selected model accepts at most ${spec.maxCount} image(s) per request`))
     }
     let references: ResolvedReferences
     try {

@@ -11,7 +11,9 @@
  * （部署写错 fail loud，绝不静默按默认启动）；批准产物域默认为空——部署未批准任何
  * 下载来源时 {@linkcode CreativeDownloadsConfig.downloadsEnabled} 为假，一切
  * 下载都必须失败或不可装配，绝不放行任意来源，也绝不因配置了超时等其他下载
- * 参数而静默放行；批量受理默认关闭（实施单 §3.9：批量写默认关闭）；禁止推测
+ * 参数而静默放行；`downloads.openaiHost` 缺省即 openai 通道整体关闭（GPT 新建
+ * 与产物下载都不放行），配置时必须精确命中批准域列表中的 443 端口条目，非空
+ * 但不合法在装配期明确报错；批量受理默认关闭（实施单 §3.9：批量写默认关闭）；禁止推测
  * 生产域。无效配置（形状、类型、越界、未知键、相互关系破坏）在装配期抛出带
  * `yootun-creative-workbench:` 前缀与字段路径的错误（misconfiguration fails
  * loud），绝不静默回落。
@@ -81,6 +83,20 @@ export interface CreativeDownloadsConfig {
    * 不得以任何缺省域静默降级。
    */
   readonly downloadsEnabled: boolean
+  /**
+   * `openai` 通道产物的唯一批准下载主机（精确 DNS 主机名，规范化后小写）；
+   * `null` 表示本部署未开放 openai 通道——GPT 新建在付费动作前拒绝、bootstrap
+   * 不暴露 GPT 档案，openai 通道产物下载一律失败。配置时必须同时出现在
+   * {@linkcode CreativeDownloadsConfig.approvedHosts} 且端口含 443（解析期
+   * 跨项核对，破坏即装配失败）；GPT 产物下载只允许该精确主机、443 与
+   * `openai_image_<32hex>` 任务 ID 的原始产物路径（download/files 装配复核）。
+   */
+  readonly openaiHost: string | null
+  /**
+   * openai 通道是否开放（`openaiHost !== null` 的派生只读值）：接线据此过滤
+   * bootstrap 模型投影与 create 的付费前置拒绝，绝不以任何缺省域静默放行。
+   */
+  readonly openaiEnabled: boolean
   /** 单跳建立连接（头部到手）的时限毫秒（正整数）。 */
   readonly connectTimeoutMs: number
   /** 单跳主体读取的时限毫秒（正整数）。 */
@@ -272,16 +288,55 @@ function resolveApprovedHost(raw: unknown, index: number): CreativeApprovedHost 
   return deepFreeze({ host, ports })
 }
 
+/**
+ * 主机名规范化（与 download 装配的批准匹配同一口径）：去两端空白、小写、去
+ * 根尾点。
+ */
+function normalizeDnsHost(host: string): string {
+  return host.trim().toLowerCase().replace(/\.$/u, '')
+}
+
+/** 一个 DNS 主机名的标签形状（1–63 字符，字母数字与连字符，连字符不居边）。 */
+const DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u
+
+/**
+ * `host` 是否是精确的合法 DNS 主机名：至少两段标签（FQDN）、每段 1–63 字符、
+ * 总长 ≤ 253；拒绝 IP 字面量与通配（末段全数字的 IPv4 形状与任意 `*` 都不是
+ * 本项的合法值——GPT 产物域只能是可 TLS 校验的具体 DNS 名称）。
+ */
+function isValidDnsHost(host: string): boolean {
+  if (host === '' || host.length > 253 || host.includes('*')) return false
+  const labels = host.split('.')
+  if (labels.length < 2) return false
+  return labels.every((label) => DNS_LABEL.test(label) && !/^\d+$/u.test(label))
+}
+
+/** 解析 `downloads.openaiHost`：未配置为 `null`（openai 通道关闭）；非空但不
+ * 合法或未获批准一律装配期报错（misconfiguration fails loud）。 */
+function resolveOpenaiHost(record: Record<string, unknown>, approvedHosts: readonly CreativeApprovedHost[]): string | null {
+  const raw = record['openaiHost']
+  if (raw === undefined) return null
+  if (typeof raw !== 'string') fail('downloads.openaiHost must be a string or omitted')
+  const host = normalizeDnsHost(raw)
+  if (!isValidDnsHost(host)) fail('downloads.openaiHost must be an exact valid DNS hostname (no IP literal, no wildcard)')
+  const approved = approvedHosts.some((entry) => normalizeDnsHost(entry.host) === host && entry.ports.includes(443))
+  if (!approved) fail('downloads.openaiHost must also be an approved downloads host with port 443 in downloads.approvedHosts')
+  return host
+}
+
 /** 解析 `downloads` 段：批准域默认为空（拒绝一切下载），派生只读开关随之。 */
 function resolveDownloads(raw: Record<string, unknown>): CreativeDownloadsConfig {
   const record = sectionOf(raw, 'downloads')
-  rejectUnknownKeys(record, ['approvedHosts', 'connectTimeoutMs', 'readTimeoutMs', 'maxRedirectHops', 'maxDownloadBytes', 'maxDecodedPixels', 'maxParallelFetches'], 'downloads')
+  rejectUnknownKeys(record, ['approvedHosts', 'openaiHost', 'connectTimeoutMs', 'readTimeoutMs', 'maxRedirectHops', 'maxDownloadBytes', 'maxDecodedPixels', 'maxParallelFetches'], 'downloads')
   const approvedHostsRaw = valueOrDefault(record['approvedHosts'], [])
   if (!Array.isArray(approvedHostsRaw)) fail('downloads.approvedHosts must be an array of approved host entries')
   const approvedHosts = (approvedHostsRaw as readonly unknown[]).map(resolveApprovedHost)
+  const openaiHost = resolveOpenaiHost(record, approvedHosts)
   return deepFreeze({
     approvedHosts,
     downloadsEnabled: approvedHosts.length > 0,
+    openaiHost,
+    openaiEnabled: openaiHost !== null,
     connectTimeoutMs: narrowInteger(valueOrDefault(record['connectTimeoutMs'], 10_000), 'downloads.connectTimeoutMs', 1),
     readTimeoutMs: narrowInteger(valueOrDefault(record['readTimeoutMs'], 60_000), 'downloads.readTimeoutMs', 1),
     maxRedirectHops: narrowInteger(valueOrDefault(record['maxRedirectHops'], 3), 'downloads.maxRedirectHops', 0),

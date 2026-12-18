@@ -237,7 +237,7 @@ test('拒绝：run 字段级畸形（ID、枚举、时间、计数、settings）
     ['槽 assetId 带路径段', { slots: [{ ...pendingSlot(1), assetId: '../escape' }] }],
     ['槽空 errorCode 字符串', { slots: [{ ...pendingSlot(1), errorCode: '' }] }],
     ['settings 非对象', { settings: 'ark' }],
-    ['settings 未知通道', { settings: { ...BASE_SETTINGS, channel: 'openai' } }],
+    ['settings 未知通道', { settings: { ...BASE_SETTINGS, channel: 'gemini' } }],
     ['settings 未知档位', { settings: { ...BASE_SETTINGS, resolution: '4K' } }],
     ['settings 未知格式', { settings: { ...BASE_SETTINGS, outputFormat: 'webp' } }],
     ['settings 未知背景', { settings: { ...BASE_SETTINGS, background: 'striped' } }],

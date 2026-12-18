@@ -427,6 +427,13 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
     ? undefined
     : t(submitBlockKeyOf(state.submitBlockReason))
   const readyRefCount = state.refs.items.filter(item => item.phase === 'ready').length
+  /** 当前草稿模型的参考图上限（模型级与部署上限取小；bootstrap 未就绪回退部署值）。 */
+  const pickerRefCap = bootstrap === null
+    ? 0
+    : Math.min(
+        bootstrap.models.find(option => option.modelId === state.draft?.modelId)?.maxReferences ?? bootstrap.limits.maxReferences,
+        bootstrap.limits.maxReferences,
+      )
   // 确认层的禁用与提示：回填路径（原批带参考而草稿无就绪参考）不提交、不
   // 受阻断影响，按钮保持可用；提交路径按同一状态源禁用并就近提示。
   const regenBlockReason = regenRun === null || (regenRun.run.referenceCount > 0 && readyRefCount === 0)
@@ -573,9 +580,9 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
     setHistoryOpen(false)
   }
 
-  /** 打开图库参考选择（容量已满时入口不可达；防御性再查）。 */
+  /** 打开图库参考选择（容量已满时入口不可达；防御性再查；按当前模型上限）。 */
   const openPicker = (): void => {
-    if (bootstrap === null || state.refs.items.length >= bootstrap.limits.maxReferences) return
+    if (bootstrap === null || state.refs.items.length >= pickerRefCap) return
     setPickerSelected(new Set())
     setPickerOpen(true)
   }
@@ -751,7 +758,7 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
           t={t}
           galleryT={t}
           employee={props.employee}
-          maxSelectable={Math.max(0, bootstrap.limits.maxReferences - state.refs.items.length)}
+          maxSelectable={Math.max(0, pickerRefCap - state.refs.items.length)}
           selected={pickerSelected}
           onToggle={assetId => {
             setPickerSelected(current => {
@@ -820,6 +827,7 @@ function submitBlockKeyOf(reason: CreativeSubmitBlockReason): CreativeLocaleKey 
     case 'tracking': return 'confirm.blockedTracking'
     case 'refsReading': return 'confirm.blockedRefsReading'
     case 'refsFailed': return 'confirm.blockedRefsFailed'
+    case 'refsOverLimit': return 'confirm.blockedRefsOverLimit'
   }
 }
 

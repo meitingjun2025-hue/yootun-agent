@@ -182,11 +182,14 @@ function aggregateBatchStatus(statuses: readonly RemoteTaskStatus[]): ImageBatch
  * 解析一次创建受理快照（成功投影；纯错误信封由 media 层先行分流）。
  * 单图形态省略 `requestedCount`（受理 1 张），批次形态 `requestedCount` 严格
  * 2–4 且不得携带槽位；远端受理张数与请求不一致返回 `countMismatch: true`。
+ * 受理 `channel` 必须与请求通道一致（Tools 两面回显请求通道；不一致即协议破坏
+ * ——先付费后失败通道的任务归属不可信）。
  * @param payload - the CallToolResult structuredContent（未知形状）。
  * @param requestedCount - 本次请求的张数。
+ * @param expectedChannel - 本次请求的通道（请求 JSON 的 `channel` 值）。
  * @returns the parsed acceptance, or a protocol violation with the trusted id when available.
  */
-export function parseImageCreateAcceptance(payload: unknown, requestedCount: SlotCount): AcceptanceParseResult {
+export function parseImageCreateAcceptance(payload: unknown, requestedCount: SlotCount, expectedChannel: string): AcceptanceParseResult {
   const record = asRecord(payload)
   if (record === undefined) return { kind: 'protocolInvalid', reason: 'acceptance must be an object', trustedRemoteId: null }
   if (typeof record.id !== 'string' || !isRemoteTaskId(record.id)) {
@@ -196,7 +199,10 @@ export function parseImageCreateAcceptance(payload: unknown, requestedCount: Slo
   const invalid = (reason: string): AcceptanceParseResult => ({ kind: 'protocolInvalid', reason, trustedRemoteId })
 
   if (record.kind !== 'image') return invalid('acceptance kind must be "image"')
-  if (record.channel !== 'ark') return invalid('acceptance channel must be "ark"')
+  if (typeof record.channel !== 'string' || !VIEW_CHANNELS.includes(record.channel)) {
+    return invalid('acceptance channel must be "ark" or "openai"')
+  }
+  if (record.channel !== expectedChannel) return invalid('acceptance channel must equal the requested channel')
   if (record.status !== 'queued') return invalid('acceptance status must be "queued"')
   if (typeof record.idempotentReplay !== 'boolean') return invalid('acceptance idempotentReplay must be a boolean')
   const createdAt = asIsoTimestamp(record.created_at)
@@ -237,18 +243,23 @@ export function parseImageCreateAcceptance(payload: unknown, requestedCount: Slo
  * 解析一次查询投影并规范成 Host 内部视图。单图（无 `requestedCount` 键）规范
  * 成一个槽；批次按不变量逐项校验——缺行、重复序号、计数不守恒、未知状态、
  * 缺链接、同一成功槽换图、聚合状态不符一律协议破坏。响应 `id` 必须与请求 id
- * 精确一致。
+ * 精确一致；`channel` 必须与被查 run 的登记通道一致（产物信任域按通道分流，
+ * 通道不符即任务归属不可信）。
  * @param payload - the CallToolResult structuredContent（未知形状）。
  * @param expectedId - the remote id this get was issued for.
+ * @param expectedChannel - the tracked run's registered channel.
  * @returns the normalized view, or a protocol violation reason.
  */
-export function parseImageTaskView(payload: unknown, expectedId: RemoteTaskId): ViewParseResult {
+export function parseImageTaskView(payload: unknown, expectedId: RemoteTaskId, expectedChannel: string): ViewParseResult {
   const record = asRecord(payload)
   if (record === undefined) return { kind: 'protocolInvalid', reason: 'task view must be an object' }
   if (typeof record.id !== 'string' || !isRemoteTaskId(record.id) || record.id !== expectedId) {
     return { kind: 'protocolInvalid', reason: 'task view id must equal the requested id' }
   }
   const remoteId: RemoteTaskId = record.id
+  if (typeof record.channel !== 'string' || record.channel !== expectedChannel) {
+    return invalidView('task view channel must equal the tracked run channel')
+  }
   return 'requestedCount' in record ? parseBatchView(record, remoteId) : parseSingleView(record, remoteId)
 }
 
@@ -256,9 +267,12 @@ function invalidView(reason: string): ViewParseResult {
   return { kind: 'protocolInvalid', reason }
 }
 
+/** 查询/受理投影接受的通道值（Tools 两面图片分支）。 */
+const VIEW_CHANNELS: readonly string[] = ['ark', 'openai']
+
 function parseViewHeader(record: Record<string, unknown>): { createdAt: string; updatedAt: string } | undefined {
   if (record.kind !== 'image') return undefined
-  if (record.channel !== 'ark') return undefined
+  if (typeof record.channel !== 'string' || !VIEW_CHANNELS.includes(record.channel)) return undefined
   const createdAt = asIsoTimestamp(record.created_at)
   const updatedAt = asIsoTimestamp(record.updated_at)
   if (createdAt === undefined || updatedAt === undefined) return undefined

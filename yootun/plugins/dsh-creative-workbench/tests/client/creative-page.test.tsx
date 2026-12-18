@@ -170,6 +170,9 @@ const ASSET_ID = `cwa-${UUID}` as CreativeAssetId
 const MODEL_WIRE = {
   modelId: 'doubao-seedream-5-5-261028',
   displayName: 'Seedream 5.5',
+  channel: 'ark',
+  maxReferences: 5,
+  maxCount: 4,
   sizeTiers: ['1K', '1.5K', '2K'],
   outputFormats: ['png', 'jpeg'],
   defaultOutputFormat: 'png',
@@ -778,5 +781,80 @@ describe('创作台页面组合行为', () => {
     })
     expect(screen.getByText(translate('ref.count', { count: 1, max: 5 }))).toBeDefined()
     expect(createBodies()).toHaveLength(0)
+  })
+
+  it('GPT 模型：切换收敛数量并提示、参考超限明确阻断、wire 发送 openai 分支', async () => {
+    const seat = new EmployeeSeat()
+    const gptModel = {
+      ...MODEL_WIRE,
+      modelId: 'gpt-image-2.5-sunburst',
+      displayName: 'GPT Image 2.5 Sunburst',
+      channel: 'openai',
+      maxReferences: 2,
+      maxCount: 1,
+    }
+    respond = request => {
+      const body = request.body as { action: string }
+      switch (body.action) {
+        case 'bootstrap': return okEnvelopeOf({ ...BOOTSTRAP_WIRE, models: [MODEL_WIRE, gptModel] })
+        case 'create': return okEnvelopeOf({ run: runWireOf('tracking', [slotWire(1, 'queued', 'none')]), replayed: false })
+        case 'recent': return okEnvelopeOf({ runs: [], nextCursor: null })
+        default: throw new Error(`unexpected action: ${String(body.action)}`)
+      }
+    }
+    const store = mountPage(seat, eagerDecoder)
+    render(<WorkbenchPage locale={LOCALE_SEAT} t={translate} employee={seat} store={store} />)
+    await screen.findByText(zh['form.prompt'])
+    const modelSelect = screen.getByLabelText(zh['form.model']) as HTMLSelectElement
+    // Seedream 下数量选 4、参考加满 3 张（上限内，不阻断）。
+    fireEvent.click(screen.getAllByRole('radio')[3] as Element)
+    expect(submitButton(4)).toBeDefined()
+    await typePrompt('GPT 一句话')
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
+    for (const [position, name] of ['g1.png', 'g2.png', 'g3.png'].entries()) {
+      const bytes = new Uint8Array([...PNG_BYTES, position + 1])
+      fireEvent.change(input, { target: { files: [new File([bytes], name, { type: 'image/png' })] } })
+    }
+    // 准确就绪信号：三张全部就绪（各自的 alt 出现）且不再有「读取中」项——
+    // 只等第 3 张出现时前两张可能仍在读取，refsReading 会优先于 refsOverLimit，
+    // 切模型后的超限提示就依赖这个全就绪时点，不能用固定等待。
+    await waitFor(() => {
+      for (const [position, name] of ['g1.png', 'g2.png', 'g3.png'].entries()) {
+        expect(screen.getByAltText(translate('ref.itemFile', { index: position + 1, name }))).toBeDefined()
+      }
+      expect(screen.queryByText(refZh['ref.reading'])).toBeNull()
+    }, { timeout: 3000 })
+    expect(screen.queryByText(zh['confirm.blockedRefsOverLimit'])).toBeNull()
+
+    // 切到 GPT：数量收敛为 1（仅单张输出）且「已调整」提示明示数量变化——付费
+    // 意图的调整对用户可见，不静默；3 张参考超出 GPT 上限 2 → 提交明确阻断并
+    // 给移除提示（不静默截断、不丢弃草稿）。
+    fireEvent.change(modelSelect, { target: { value: 'gpt-image-2.5-sunburst' } })
+    expect(screen.queryByRole('button', { name: translate('action.generate', { count: 4 }) })).toBeNull()
+    expect(submitButton(1)).toBeDefined()
+    expect(screen.getByText(translate('form.modelResets', { fields: `${zh['form.count']} 4 → 1` }))).toBeDefined()
+    expect(screen.getByText(zh['confirm.blockedRefsOverLimit'])).toBeDefined()
+    expect(submitButton(1).disabled).toBe(true)
+    // 移除第 3 张后回到上限内：阻断解除。
+    fireEvent.click(screen.getByRole('button', { name: translate('ref.removeItem', { index: 3 }) }))
+    await waitFor(() => {
+      expect(screen.queryByText(zh['confirm.blockedRefsOverLimit'])).toBeNull()
+    })
+    expect(submitButton(1).disabled).toBe(false)
+
+    // GPT wire：channel=openai、准确 model、固定比例像素串（9:16 1.5K）、无 Ark 专有键。
+    fireEvent.change(screen.getByLabelText(zh['form.ratio']), { target: { value: '9:16' } })
+    fireEvent.change(screen.getByLabelText(zh['form.resolution']), { target: { value: '1.5K' } })
+    fireEvent.click(submitButton(1))
+    await waitFor(() => { expect(createBodies()).toHaveLength(1) })
+    const body = createBodies()[0]
+    if (body === undefined) throw new Error('create request missing')
+    expect(body['count']).toBe(1)
+    // 客户端发送平铺 action 字段（Host 据所选模型组装 openai/ark 分支请求，
+    // wire 形态由 Host 侧 C11–C13 用例守护）；此处核对模型与参数如实下发。
+    expect(body['model']).toBe('gpt-image-2.5-sunburst')
+    expect(body['ratio']).toBe('9:16')
+    expect(body['resolution']).toBe('1.5K')
+    expect((body['references'] as unknown[]).length).toBe(2)
   })
 })

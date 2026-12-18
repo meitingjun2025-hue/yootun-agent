@@ -1,12 +1,14 @@
 /**
- * 只读模型目录与图片规格解析（实施单 §1.4/§3.5）：`ark` 的两份 Seedream 图片
- * 档案是本机唯一事实来源（对齐 Tools `services/media_generation/profiles.py`），
- * `openai` 仅是保留通道 ID，不暴露选项、模型或凭证配置。`resolveImageSpec` 是
- * 默认值解析的唯一入口——外部值先收窄再构造冻结 spec，执行层不补默认值；拟用
- * 像素表与档案边界在派生固定尺寸时复验。请求组装按 Tools 的 Pydantic 字段声明
- * 序产出 snake_case JSON，`watermark:false` 显式在场；意图摘要只吃规范化设置与
- * 有序内容摘要，绝不含 Base64、URL 或路径。字节预算按注入上限做实际 UTF-8 计
- * 量，超限唯一出路是整体拒绝，绝不拆单。
+ * 只读模型目录与图片规格解析（实施单 §1.4/§3.5；1218 实施单）：`ark` 的两份
+ * Seedream 图片档案与 `openai` 的 GPT Image 档案是本机唯一事实来源（对齐 Tools
+ * `services/media_generation/profiles.py` 与 `OpenAIImageCreateRequest`）。
+ * `resolveImageSpec` 是默认值解析的唯一入口——外部值先收窄再构造冻结 spec，
+ * 执行层不补默认值；拟用像素表与档案边界在派生固定尺寸时复验（GPT 档案另验
+ * Tools 的 16 像素步长）。请求组装按 Tools 各通道分支的 Pydantic 字段声明序
+ * 产出 snake_case JSON：ark 分支 `watermark:false` 显式在场；openai 分支不携带
+ * Ark 专有键，自动比例省略 `size`、参考图恒为有序数组。意图摘要只吃规范化设
+ * 置与有序内容摘要，绝不含 Base64、URL 或路径。字节预算按注入上限做实际
+ * UTF-8 计量，超限唯一出路是整体拒绝，绝不拆单。
  * @module
  */
 import { createHash } from 'node:crypto'
@@ -86,14 +88,13 @@ function deepFreeze<T>(value: T): T {
 // 只读模型目录（对齐 Tools profiles.py；默认背景取实施单 §1.4 基线）。
 // ---------------------------------------------------------------------------
 
-/** 本机固定通道（Provider 不是用户选项；无凭证配置进本目录）。 */
+/** 本机支持的生成通道（Tools 侧两分支都要求显式或缺省 `channel` 键）。 */
 export const ARK_CHANNEL = 'ark'
+export const OPENAI_CHANNEL = 'openai'
+export type CreativeChannel = typeof ARK_CHANNEL | typeof OPENAI_CHANNEL
 
 /** 默认模型（Seedream 5.5）。 */
 export const DEFAULT_MODEL_ID = 'doubao-seedream-5-5-261028'
-
-/** 保留通道 ID：仅为兼容保留，不进目录、不暴露选项，解析一律拒绝。 */
-export const RESERVED_PROVIDER_IDS: readonly string[] = ['openai']
 
 /** 工作台可显示的输出分辨率档位（两档案共同范围）。 */
 export const RESOLUTIONS = ['1K', '1.5K', '2K'] as const
@@ -109,6 +110,8 @@ export interface ImageModelCatalogEntry {
   readonly modelId: string
   /** 客户端显示名（仅展示，不是协议值）。 */
   readonly displayName: string
+  /** 通道分支（Tools 请求与查询投影的判别键）。 */
+  readonly channel: CreativeChannel
   readonly sizeTiers: readonly ImageResolution[]
   /** 档案允许的总像素面积范围。 */
   readonly pixelMin: number
@@ -124,11 +127,16 @@ export interface ImageModelCatalogEntry {
   readonly transparentBackgroundReferenceImages: number | null
   readonly optimizeModes: readonly ImageOptimizeMode[]
   readonly defaultOptimizeMode: ImageOptimizeMode
+  /** 模型级参考图上限（GPT 为 2；Ark 档案为协议上限 5）。 */
+  readonly maxReferences: 2 | 5
+  /** 模型级单次受理张数上限（GPT 仅单张；Ark 档案受部署批量开关约束到 4）。 */
+  readonly maxCount: 1 | 4
 }
 
 const SEEDREAM_5_5: ImageModelCatalogEntry = {
   modelId: 'doubao-seedream-5-5-261028',
   displayName: 'Seedream 5.5',
+  channel: ARK_CHANNEL,
   sizeTiers: ['1K', '1.5K', '2K'],
   pixelMin: 921_600,
   pixelMax: 8_294_400,
@@ -141,11 +149,14 @@ const SEEDREAM_5_5: ImageModelCatalogEntry = {
   transparentBackgroundReferenceImages: null,
   optimizeModes: ['standard'],
   defaultOptimizeMode: 'standard',
+  maxReferences: 5,
+  maxCount: 4,
 }
 
 const SEEDREAM_5_0_PRO: ImageModelCatalogEntry = {
   modelId: 'doubao-seedream-5-0-pro-260628',
   displayName: 'Seedream 5.0 Pro',
+  channel: ARK_CHANNEL,
   sizeTiers: ['1K', '1.5K', '2K'],
   pixelMin: 921_600,
   pixelMax: 4_624_220,
@@ -158,10 +169,38 @@ const SEEDREAM_5_0_PRO: ImageModelCatalogEntry = {
   transparentBackgroundReferenceImages: 1,
   optimizeModes: ['standard', 'fast'],
   defaultOptimizeMode: 'standard',
+  maxReferences: 5,
+  maxCount: 4,
+}
+
+/**
+ * GPT Image 2.5 Sunburst（Tools `channel=openai` 分支）：仅单张输出、参考图
+ * 上限 2。`optimize_prompt_options` 与 `watermark` 是 Ark 专有键，openai 分支
+ * 不携带，故优化模式只有单一封闭值（表单按单选项隐藏选择器）。`quality`/
+ * `output_compression`/`moderation`/`mask` 本期不暴露（省略走 Tools 默认）。
+ */
+const GPT_IMAGE_SUNBURST: ImageModelCatalogEntry = {
+  modelId: 'gpt-image-2.5-sunburst',
+  displayName: 'GPT Image 2.5 Sunburst',
+  channel: OPENAI_CHANNEL,
+  sizeTiers: ['1K', '1.5K', '2K'],
+  pixelMin: 655_360,
+  pixelMax: 8_388_608,
+  ratioMin: 1 / 3,
+  ratioMax: 3,
+  outputFormats: ['png', 'jpeg'],
+  defaultOutputFormat: 'png',
+  backgrounds: ['auto', 'transparent', 'opaque'],
+  defaultBackground: 'auto',
+  transparentBackgroundReferenceImages: null,
+  optimizeModes: ['standard'],
+  defaultOptimizeMode: 'standard',
+  maxReferences: 2,
+  maxCount: 1,
 }
 
 /** 本机可用模型目录（只读；无凭证、无通道端点字段）。 */
-export const CREATIVE_IMAGE_MODELS: readonly ImageModelCatalogEntry[] = [SEEDREAM_5_5, SEEDREAM_5_0_PRO]
+export const CREATIVE_IMAGE_MODELS: readonly ImageModelCatalogEntry[] = [SEEDREAM_5_5, SEEDREAM_5_0_PRO, GPT_IMAGE_SUNBURST]
 
 /** 按模型 ID 查档案；保留通道与未知模型都返回 `undefined`。 */
 export function findModelEntry(modelId: string): ImageModelCatalogEntry | undefined {
@@ -195,6 +234,21 @@ export const RATIO_PIXELS: { readonly [R in CreativeRatio]: { readonly [T in Ima
   '3:4': { '1K': pixels(864, 1152), '1.5K': pixels(1344, 1792), '2K': pixels(1776, 2368) },
   '16:9': { '1K': pixels(1344, 756), '1.5K': pixels(2048, 1152), '2K': pixels(2688, 1512) },
   '9:16': { '1K': pixels(756, 1344), '1.5K': pixels(1152, 2048), '2K': pixels(1512, 2688) },
+}
+
+/**
+ * GPT 档案的固定比例像素表：全部条目两档边长都是 16 的倍数（Tools openai 分支
+ * 的尺寸校验拒绝非 16 步长），面积落在 655360–8388608 且最长边 ≤ 3× 最短边；
+ * 9:16 的 1.5K 即用户已真机验证的 `1152x2048`。
+ */
+export const OPENAI_RATIO_PIXELS: { readonly [R in CreativeRatio]: { readonly [T in ImageResolution]: RatioPixels } } = {
+  '1:1': { '1K': pixels(1024, 1024), '1.5K': pixels(1536, 1536), '2K': pixels(2048, 2048) },
+  '3:2': { '1K': pixels(1248, 832), '1.5K': pixels(1872, 1248), '2K': pixels(2496, 1664) },
+  '2:3': { '1K': pixels(832, 1248), '1.5K': pixels(1248, 1872), '2K': pixels(1664, 2496) },
+  '4:3': { '1K': pixels(1152, 864), '1.5K': pixels(1792, 1344), '2K': pixels(2368, 1776) },
+  '3:4': { '1K': pixels(864, 1152), '1.5K': pixels(1344, 1792), '2K': pixels(1776, 2368) },
+  '16:9': { '1K': pixels(1280, 720), '1.5K': pixels(2048, 1152), '2K': pixels(2560, 1440) },
+  '9:16': { '1K': pixels(720, 1280), '1.5K': pixels(1152, 2048), '2K': pixels(1440, 2560) },
 }
 
 // ---------------------------------------------------------------------------
@@ -256,13 +310,21 @@ export interface ResolvedImageSpec {
   readonly modelId: string
   /** 请求时的有效参数快照（不含原始参考）。 */
   readonly settings: RunSettings
-  /** 通道 `size` 字段值：自动为档位字面量，固定为小写 `x` 连接的像素串。 */
+  /**
+   * 通道 `size` 字段值：ark 自动为档位字面量、openai 自动时本字段不进入请求
+   * （按 {@linkcode buildImageRequest} 的通道分支省略），固定比例统一为小写
+   * `x` 连接的像素串。
+   */
   readonly size: string
   /** 固定比例的像素；自动为 `null`。 */
   readonly pixelWidth: number | null
   readonly pixelHeight: number | null
   /** 透明背景要求的参考图张数；`null` 表示无约束。 */
   readonly transparentBackgroundReferenceImages: number | null
+  /** 模型级参考图上限（GPT 2、Ark 5；create 的前置裁决值）。 */
+  readonly maxReferences: number
+  /** 模型级单次受理张数上限（GPT 1、Ark 4）。 */
+  readonly maxCount: number
 }
 
 /**
@@ -311,7 +373,7 @@ export function resolveImageSpec(input: ImageSpecInput, referenceCount: number):
     throw invalidInput(`transparent background requires exactly ${requiredRefs} reference image(s)`)
   }
 
-  const fixed = ratio === null ? null : RATIO_PIXELS[ratio][resolution]
+  const fixed = ratio === null ? null : (entry.channel === OPENAI_CHANNEL ? OPENAI_RATIO_PIXELS : RATIO_PIXELS)[ratio][resolution]
   if (fixed !== null) {
     const area = fixed.width * fixed.height
     const ratioValue = fixed.width / fixed.height
@@ -321,10 +383,19 @@ export function resolveImageSpec(input: ImageSpecInput, referenceCount: number):
     if (ratioValue < entry.ratioMin || ratioValue > entry.ratioMax) {
       throw invalidInput('derived aspect ratio is outside the model range')
     }
+    if (entry.channel === OPENAI_CHANNEL) {
+      // Tools openai 分支的尺寸校验（档案表保证，派生时复验）：两档边长 16 的
+      // 倍数、边长 256–4096、最长边 ≤ 3× 最短边。
+      const min = Math.min(fixed.width, fixed.height)
+      const max = Math.max(fixed.width, fixed.height)
+      if (fixed.width % 16 !== 0 || fixed.height % 16 !== 0 || min < 256 || max > 4096 || max > 3 * min) {
+        throw invalidInput('derived size violates the channel dimension constraints')
+      }
+    }
   }
 
   const settings: RunSettings = deepFreeze({
-    channel: 'ark',
+    channel: entry.channel,
     model: entry.modelId,
     ratio,
     resolution,
@@ -339,6 +410,8 @@ export function resolveImageSpec(input: ImageSpecInput, referenceCount: number):
     pixelWidth: fixed === null ? null : fixed.width,
     pixelHeight: fixed === null ? null : fixed.height,
     transparentBackgroundReferenceImages: requiredRefs,
+    maxReferences: entry.maxReferences,
+    maxCount: entry.maxCount,
   })
 }
 
@@ -365,9 +438,10 @@ export function transparentReferenceRequiresAlpha(spec: ResolvedImageSpec): bool
 export type ImageFieldValue = string | readonly string[] | null
 
 /**
- * 合规的 Tools 图片请求 JSON：键名与顺序对齐 Tools 的 `ArkImageCreateRequest`
- * 字段声明序（幂等摘要稳定的前提），`watermark` 显式 `false`（省略不等于关闭），
- * 0 张参考省略 `image` 键。
+ * 合规的 Tools 图片请求 JSON：按规格通道分支，键名与顺序对齐 Tools 对应分支的
+ * 字段声明序（幂等摘要稳定的前提）。ark 分支 `watermark` 显式 `false`（省略不
+ * 等于关闭）、自动比例 `size` 用档位字面量；openai 分支不携带 Ark 专有键，
+ * 自动比例省略 `size`、参考图恒为有序数组（Tools `image: list[str]`）。
  * @param spec - the resolved spec.
  * @param prompt - the normalized prompt（`normalizePrompt` 的产物）。
  * @param image - the ordered image field value (`null` 省略).
@@ -375,6 +449,19 @@ export type ImageFieldValue = string | readonly string[] | null
  */
 export function buildImageRequest(spec: ResolvedImageSpec, prompt: string, image: ImageFieldValue): CreativeImageRequestJson {
   const settings = spec.settings
+  if (settings.channel === OPENAI_CHANNEL) {
+    const items = image === null ? null : typeof image === 'string' ? [image] : [...image]
+    return deepFreeze({
+      channel: settings.channel,
+      model: settings.model,
+      prompt,
+      ...(items === null ? {} : { image: items }),
+      // 自动比例（pixelWidth 为 null）省略 size；固定比例用像素串。
+      ...(spec.pixelWidth === null ? {} : { size: spec.size }),
+      output_format: settings.outputFormat,
+      background: settings.background,
+    })
+  }
   return deepFreeze({
     channel: settings.channel,
     model: settings.model,
@@ -388,8 +475,8 @@ export function buildImageRequest(spec: ResolvedImageSpec, prompt: string, image
   })
 }
 
-/** 通道请求 JSON 形态（snake_case；`image` 键按张数存在或省略）。 */
-export interface CreativeImageRequestJson {
+/** ark 分支请求 JSON 形态（snake_case；`image` 键按张数存在或省略）。 */
+export interface ArkImageRequestJson {
   readonly channel: typeof ARK_CHANNEL
   readonly model: string
   readonly prompt: string
@@ -400,6 +487,20 @@ export interface CreativeImageRequestJson {
   readonly watermark: false
   readonly optimize_prompt_options: { readonly mode: ImageOptimizeMode }
 }
+
+/** openai 分支请求 JSON 形态（`image` 恒数组；`size` 仅固定比例在场）。 */
+export interface OpenAIImageRequestJson {
+  readonly channel: typeof OPENAI_CHANNEL
+  readonly model: string
+  readonly prompt: string
+  readonly image?: readonly string[]
+  readonly size?: string
+  readonly output_format: ImageOutputFormat
+  readonly background: ImageBackground
+}
+
+/** 通道请求 JSON 判别联合（按 `channel` 收窄）。 */
+export type CreativeImageRequestJson = ArkImageRequestJson | OpenAIImageRequestJson
 
 // ---------------------------------------------------------------------------
 // 意图摘要（本机幂等核对的唯一规范化输入）。

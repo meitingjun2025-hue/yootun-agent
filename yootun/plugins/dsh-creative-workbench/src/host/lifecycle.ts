@@ -101,6 +101,12 @@ export interface CreativeLifecycleDeps {
   readonly requestBudget: CreativeRequestBudget
   /** 文件保存管线预算（插件 Config）。 */
   readonly fileBudget: CreativeLifecycleFileBudget
+  /**
+   * openai 通道产物的唯一批准下载主机（部署 `downloads.openaiHost`）；
+   * `null`（或缺席）表示本部署未开放 openai 通道——openai run 的产物下载
+   * fail-closed，GPT 新建由路由装配的付费前置检查拒绝。
+   */
+  readonly openaiDownloadHost?: string | null
   /** 产物下载组件（批准域、超时与重定向由实现负责）。 */
   readonly downloader: CreativeFileDownloader
   /** 图片解码组件（签名与完整可解码性核验）。 */
@@ -393,6 +399,7 @@ export function createCreativeLifecycle(deps: CreativeLifecycleDeps): CreativeLi
         {
           maxDownloadBytes: deps.fileBudget.maxDownloadBytes,
           maxDecodedPixels: deps.fileBudget.maxDecodedPixels,
+          openaiDownloadHost: deps.openaiDownloadHost ?? null,
           ...(deps.fileBudget.now !== undefined ? { now: deps.fileBudget.now } : {}),
         },
       )

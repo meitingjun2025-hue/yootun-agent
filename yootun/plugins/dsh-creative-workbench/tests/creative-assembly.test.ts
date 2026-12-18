@@ -159,19 +159,26 @@ interface BootedHost {
 }
 
 /** 启动配置：临时根、快速轮询、小卸载预算；按需开启下载批准、批量与图库关闭预算。 */
-function hostConfig(root: string, options: { readonly downloads?: boolean; readonly batchEnabled?: boolean; readonly closeTimeoutMs?: number } = {}): Record<string, unknown> {
+function hostConfig(root: string, options: { readonly downloads?: boolean; readonly openai?: boolean; readonly batchEnabled?: boolean; readonly closeTimeoutMs?: number } = {}): Record<string, unknown> {
   return {
     stateDir: root,
     disposeBudgetMs: 500,
     polling: { baseDelayMs: 5, maxDelayMs: 10, maxBackoffAttempts: 2, jitterRatio: 0 },
     ...(options.closeTimeoutMs === undefined ? {} : { gallery: { closeTimeoutMs: options.closeTimeoutMs } }),
-    ...(options.downloads === true ? { downloads: { approvedHosts: [{ host: 'products.example.invalid', ports: [443] }] } } : {}),
+    ...(options.downloads === true || options.openai === true
+      ? {
+          downloads: {
+            approvedHosts: [{ host: 'products.example.invalid', ports: [443] }],
+            ...(options.openai === true ? { openaiHost: 'products.example.invalid' } : {}),
+          },
+        }
+      : {}),
     ...(options.batchEnabled === true ? { batchEnabled: true } : {}),
   }
 }
 
 /** Boot 真实插件：真实 Context、真实 apply、合成员工与临时根；路由挂真实回环服务器。 */
-async function bootHost(options: { readonly employeeId?: string; readonly downloads?: boolean; readonly batchEnabled?: boolean; readonly closeTimeoutMs?: number } = {}): Promise<BootedHost> {
+async function bootHost(options: { readonly employeeId?: string; readonly downloads?: boolean; readonly openai?: boolean; readonly batchEnabled?: boolean; readonly closeTimeoutMs?: number } = {}): Promise<BootedHost> {
   const root = await mkdtemp(join(tmpdir(), 'creative-assembly-'))
   const connector = new AssemblyConnector()
   connector.payload = grantedPayload(options.employeeId ?? 'employee-001')
@@ -254,8 +261,8 @@ async function post(serverUrl: string, path: string, body: unknown): Promise<{ s
   return { status: response.status, payload, headers: headerRecord }
 }
 
-/** 合法 create 请求体（count 可覆写）。 */
-function createBody(count: number): Record<string, unknown> {
+/** 合法 create 请求体（count 与其余字段可覆写）。 */
+function createBody(count: number, overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     action: 'create',
     intentId: newIntentId(),
@@ -265,6 +272,19 @@ function createBody(count: number): Record<string, unknown> {
     resolution: '1K',
     count,
     references: [],
+    ...overrides,
+  }
+}
+
+/** openai 通道受理快照（单图形态；id 为完整 openai_image_32hex）。 */
+function openaiAcceptance(): unknown {
+  return {
+    id: parseRemoteTaskId(`openai_image_${'c'.repeat(32)}`),
+    channel: 'openai',
+    kind: 'image',
+    status: 'queued',
+    created_at: '2026-12-18T08:32:00Z',
+    idempotentReplay: false,
   }
 }
 
@@ -341,6 +361,58 @@ test('付费前置默认禁止：无批准域时创建不可用且零通道调�
     assert.equal(denied.status, 200)
     assert.equal(denied.payload['reason'], 'CREATIVE_CREATION_UNAVAILABLE', '默认无批准域：创建在付费调用前拒绝')
     assert.equal(host.connector.createCalls().length, 0, '拒绝路径零 MCP 创建调用')
+  } finally {
+    await host.close()
+  }
+})
+
+test('openai 前置：openaiHost 未配置时 GPT 创建在付费动作前拒绝且零登记零调用', async () => {
+  const host = await bootHost({ employeeId: 'employee-001', downloads: true })
+  try {
+    await waitFor('authorization', () => host.service.state.getSnapshot().phase === 'authorized')
+    // bootstrap 不暴露 GPT 档案（部署未配置 downloads.openaiHost）。
+    const boot = await post(host.url, ROUTE_PATH, { action: 'bootstrap' })
+    const models = boot.payload['models'] as Array<Record<string, unknown>>
+    assert.ok(models.every((model) => model['channel'] !== 'openai'), '未配置 openaiHost 时 bootstrap 不暴露 GPT')
+
+    // 直调同源路由的 GPT 创建也被唯一拦截点拒绝：零登记、零解码、零通道调用。
+    const denied = await post(host.url, ROUTE_PATH, createBody(1, { model: 'gpt-image-2.5-sunburst' }))
+    assert.equal(denied.status, 200)
+    assert.equal(denied.payload['reason'], 'CREATIVE_CREATION_UNAVAILABLE', 'GPT 创建在付费动作前拒绝')
+    assert.equal(denied.payload['detail'], 'the openai channel is not enabled in this deployment')
+    assert.equal(host.connector.createCalls().length, 0, '拒绝路径零 MCP 创建调用')
+    const runs = await post(host.url, ROUTE_PATH, { action: 'recent', limit: 60 })
+    assert.deepEqual(runs.payload['runs'], [], '拒绝路径零意图登记')
+  } finally {
+    await host.close()
+  }
+})
+
+test('openai 全链：配置 openaiHost 后 bootstrap 暴露 GPT 且创建受理投影 openai 通道', async () => {
+  const host = await bootHost({ employeeId: 'employee-001', openai: true, batchEnabled: true })
+  try {
+    await waitFor('authorization', () => host.service.state.getSnapshot().phase === 'authorized')
+    const boot = await post(host.url, ROUTE_PATH, { action: 'bootstrap' })
+    const models = boot.payload['models'] as Array<Record<string, unknown>>
+    const gpt = models.find((model) => model['modelId'] === 'gpt-image-2.5-sunburst')
+    assert.ok(gpt !== undefined, '配置 openaiHost 后 bootstrap 暴露 GPT 档案')
+    assert.equal(gpt['channel'], 'openai')
+    assert.equal(gpt['maxReferences'], 2)
+    assert.equal(gpt['maxCount'], 1)
+
+    host.connector.scripted.set(IMAGE_CREATE_TOOL_NAME, () => ({ structuredContent: openaiAcceptance(), content: [] }))
+    const body = createBody(1, { model: 'gpt-image-2.5-sunburst', count: 1 })
+    const result = await post(host.url, ROUTE_PATH, body)
+    assert.equal(result.status, 200)
+    assert.equal(result.payload.status, 'ok')
+    const run = result.payload['run'] as Record<string, unknown>
+    assert.equal((run['settings'] as Record<string, unknown>)['channel'], 'openai')
+    assert.equal(run['remoteId'], `openai_image_${'c'.repeat(32)}`)
+    const create = host.connector.createCalls()[0]
+    assert.ok(create !== undefined)
+    const request = (create.args as Record<string, unknown>)['request'] as Record<string, unknown>
+    assert.equal(request['channel'], 'openai')
+    assert.equal(request['model'], 'gpt-image-2.5-sunburst')
   } finally {
     await host.close()
   }

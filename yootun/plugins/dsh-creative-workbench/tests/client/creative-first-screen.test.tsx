@@ -87,6 +87,9 @@ const ASSET_ID = `cwa-${UUID}`
 const MODEL_WIRE = {
   modelId: 'doubao-seedream-5-5-261028',
   displayName: 'Seedream 5.5',
+  channel: 'ark',
+  maxReferences: 5,
+  maxCount: 4,
   sizeTiers: ['1K', '1.5K', '2K'],
   outputFormats: ['png', 'jpeg'],
   defaultOutputFormat: 'png',
@@ -101,6 +104,9 @@ const MODEL_WIRE = {
 const MODEL_B_WIRE = {
   modelId: 'doubao-test-model-b',
   displayName: 'Test model B',
+  channel: 'ark',
+  maxReferences: 5,
+  maxCount: 4,
   sizeTiers: ['1K', '2K'],
   outputFormats: ['png', 'jpeg'],
   defaultOutputFormat: 'png',

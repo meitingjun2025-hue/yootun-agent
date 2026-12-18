@@ -114,20 +114,20 @@ function hangGate(): { arm(key: string): { release(): void }; awaitGate(key: str
 /** 可编程下载替身：按 URL 查字节表并以独占 0600 写目标；可注入错误与挂起。 */
 function fakeDownloader(contents: Map<string, Buffer>): {
   face: CreativeFileDownloader
-  requested: { url: string; targetPath: string; maxBytes: number }[]
+  requested: { url: string; targetPath: string; maxBytes: number; maxRedirectHops?: number | undefined }[]
   contentsSet(url: string, bytes: Buffer): void
   programError(url: string, error: Error): void
   programBytesOverride(url: string, bytes: number): void
   hang(url: string): { release(): void }
 } {
-  const requested: { url: string; targetPath: string; maxBytes: number }[] = []
+  const requested: { url: string; targetPath: string; maxBytes: number; maxRedirectHops?: number | undefined }[] = []
   const errors = new Map<string, Error>()
   const overrides = new Map<string, number>()
   const gate = hangGate()
   return {
     face: {
       async download(request) {
-        requested.push({ url: request.url, targetPath: request.targetPath, maxBytes: request.maxBytes })
+        requested.push({ url: request.url, targetPath: request.targetPath, maxBytes: request.maxBytes, maxRedirectHops: request.maxRedirectHops })
         await gate.awaitGate(request.url)
         const programmed = errors.get(request.url)
         if (programmed !== undefined) throw programmed
@@ -231,7 +231,7 @@ interface Harness {
   cleanup(): Promise<void>
 }
 
-async function makeHarness(options: { readonly maxDownloadBytes?: number; readonly maxDecodedPixels?: number } = {}): Promise<Harness> {
+async function makeHarness(options: { readonly maxDownloadBytes?: number; readonly maxDecodedPixels?: number; readonly openaiDownloadHost?: string | null } = {}): Promise<Harness> {
   const dir = await mkdtemp(join(tmpdir(), 'creative-files-'))
   const contents = new Map<string, Buffer>()
   const registry = new Map<string, { mime: 'image/png' | 'image/jpeg'; width: number; height: number; bytes: Buffer }>()
@@ -241,7 +241,7 @@ async function makeHarness(options: { readonly maxDownloadBytes?: number; readon
   const gallery = await openCreativeGallery(dir, 'employee-001', { now: () => new Date(NOW_MS).toISOString() })
   const pipeline = createCreativeFilePipeline(
     { store: gallery.store, downloader: downloader.face, decoder: decoder.face, thumbEncoder: encoder.face },
-    { now: () => NOW_MS, maxDownloadBytes: options.maxDownloadBytes ?? 4096, maxDecodedPixels: options.maxDecodedPixels ?? 16_000_000 },
+    { now: () => NOW_MS, maxDownloadBytes: options.maxDownloadBytes ?? 4096, maxDecodedPixels: options.maxDecodedPixels ?? 16_000_000, openaiDownloadHost: options.openaiDownloadHost ?? null },
   )
   return {
     gallery,
@@ -478,7 +478,7 @@ test('缩略图编码失败：原件保留、经 tracker 提交为 saved，缺�
     })
     const pipeline = createCreativeFilePipeline(
       { store: gallery.store, downloader: downloader.face, decoder: decoder.face, thumbEncoder: encoder.face },
-      { now: () => NOW_MS, maxDownloadBytes: 4096, maxDecodedPixels: 16_000_000 },
+      { now: () => NOW_MS, maxDownloadBytes: 4096, maxDecodedPixels: 16_000_000, openaiDownloadHost: null },
     )
     pipelineRef = pipeline
 
@@ -708,14 +708,14 @@ test('构造配置校验：非正整数预算构造即拒绝', async () => {
     assert.throws(
       () => createCreativeFilePipeline(
         { store: h.gallery.store, downloader: h.downloader.face, decoder: h.decoder.face, thumbEncoder: h.encoder.face },
-        { now: () => NOW_MS, maxDownloadBytes: 0, maxDecodedPixels: 16_000_000 },
+        { now: () => NOW_MS, maxDownloadBytes: 0, maxDecodedPixels: 16_000_000, openaiDownloadHost: null },
       ),
       (error: unknown) => error instanceof CreativeFileError && error.code === 'CREATIVE_FILE_INVALID',
     )
     assert.throws(
       () => createCreativeFilePipeline(
         { store: h.gallery.store, downloader: h.downloader.face, decoder: h.decoder.face, thumbEncoder: h.encoder.face },
-        { now: () => NOW_MS, maxDownloadBytes: 4096, maxDecodedPixels: -1 },
+        { now: () => NOW_MS, maxDownloadBytes: 4096, maxDecodedPixels: -1, openaiDownloadHost: null },
       ),
       (error: unknown) => error instanceof CreativeFileError && error.code === 'CREATIVE_FILE_INVALID',
     )
@@ -837,7 +837,7 @@ async function makeComboHarness(payload: Record<string, unknown>): Promise<{
   }
   const pipeline = createCreativeFilePipeline(
     { store: counted, downloader: downloader.face, decoder: decoder.face, thumbEncoder: encoder.face },
-    { now: () => NOW_MS, maxDownloadBytes: 4096, maxDecodedPixels: 16_000_000 },
+    { now: () => NOW_MS, maxDownloadBytes: 4096, maxDecodedPixels: 16_000_000, openaiDownloadHost: null },
   )
   const connector = oneShotGetConnector(payload)
   const scheduled: number[] = []
@@ -968,6 +968,112 @@ test('组合回归：一轮 get 三成功一失败，每作品恰好一次提交
     await reopened.dispose()
   } finally {
     process.off('unhandledRejection', onRejection)
+    await h.cleanup()
+  }
+})
+
+// ---------------------------------------------------------------------------
+// openai 通道产物的通道分流（1218 实施单增量）：签名 URL 与受理任务绑定。
+// ---------------------------------------------------------------------------
+
+/** 合成 openai 产物域与完整任务 ID（绝不指生产真实域）。 */
+const OPENAI_HOST = 'tos-openai.example.test'
+const OPENAI_TASK_ID = 'openai_image_00112233445566778899aabbccddeeff'
+
+/** 构造形状完整的 TOS 签名产物 URL（路径绑定 OPENAI_TASK_ID）。 */
+function signedOpenaiUrl(taskId: string = OPENAI_TASK_ID, overrides: Record<string, string | null> = {}): string {
+  const params = new URLSearchParams({
+    'X-Amz-Algorithm': 'AWS4-HMAC-SHA256',
+    'X-Amz-Credential': 'tos/20261218/cn-beijing/tos/request',
+    'X-Amz-Date': '20261218T083000Z',
+    'X-Amz-Expires': '3600',
+    'X-Amz-SignedHeaders': 'host',
+    'X-Amz-Signature': 'b'.repeat(64),
+    ...overrides,
+  })
+  for (const [name, value] of Object.entries(overrides)) {
+    if (value === null) params.delete(name)
+    else params.set(name, value)
+  }
+  return `https://${OPENAI_HOST}/bucket-a/media-generation/openai/${taskId}/original?${params.toString()}`
+}
+
+/** 登记一个 openai 通道 run：受理编号为完整 openai 任务 ID，槽位已成功。 */
+async function seedOpenaiRun(h: Awaited<ReturnType<typeof makeHarness>>, remoteId: string | null): Promise<RunId> {
+  const intentId = newIntentId()
+  const registered = await h.gallery.store.registerRun({
+    intentId,
+    intentDigest: 'c'.repeat(64),
+    prompt: '合成 openai 提示词',
+    settings: { ...SETTINGS, channel: 'openai', model: 'gpt-image-2.5-sunburst' },
+    requestedCount: 1,
+    referenceCount: 0,
+  })
+  assert.equal(registered.outcome, 'created')
+  const runId = runIdFromIntentId(intentId)
+  await h.gallery.store.updateRun(runId, (current) => ({
+    ...current,
+    phase: 'tracking',
+    remoteId: remoteId === null ? null : parseRemoteTaskId(remoteId),
+    slots: current.slots.map((slot) => ({ ...slot, remote: 'succeeded' as const })),
+  }))
+  return runId
+}
+
+test('openai 通道产物：未配置 openaiHost 时 fail-closed 且零下载', async () => {
+  const h = await makeHarness()
+  try {
+    const runId = await seedOpenaiRun(h, OPENAI_TASK_ID)
+    const assetId = await h.primeSlot(runId, 1)
+    const outcome = await h.pipeline.fetchAndStore(saveInput(runId, 1, assetId, signedOpenaiUrl(), FRESH_EXPIRY))
+    assert.equal(outcome.kind, 'failed')
+    assert.equal(outcome.code, 'CREATIVE_SAVE_DOWNLOAD_FAILED')
+    assert.equal(h.downloader.requested.length, 0, 'closed channel must not touch the downloader')
+    assert.deepEqual(await stagingNames(h.layout), [], 'failed save must not leave staging residue')
+  } finally {
+    await h.cleanup()
+  }
+})
+
+test('openai 通道产物：合法签名 URL 保存成功且重定向预算收紧为 0', async () => {
+  const h = await makeHarness({ openaiDownloadHost: OPENAI_HOST })
+  try {
+    const runId = await seedOpenaiRun(h, OPENAI_TASK_ID)
+    const assetId = await h.primeSlot(runId, 1)
+    const bytes = pngBytes('openai-one', 7)
+    h.registerImage(signedOpenaiUrl(), bytes)
+    const outcome = await h.pipeline.fetchAndStore(saveInput(runId, 1, assetId, signedOpenaiUrl(), FRESH_EXPIRY))
+    assert.equal(outcome.kind, 'saved')
+    assert.equal(h.downloader.requested.length, 1)
+    const request = h.downloader.requested[0]
+    assert.ok(request !== undefined)
+    assert.equal(request.maxRedirectHops, 0, 'openai products must never follow redirects')
+    await readFile(h.layout.originalPath(assetId, 'png'))
+  } finally {
+    await h.cleanup()
+  }
+})
+
+test('openai 通道产物：URL 与受理任务、签名或主机不符按稳定下载失败且零下载', async () => {
+  const h = await makeHarness({ openaiDownloadHost: OPENAI_HOST })
+  try {
+    const runId = await seedOpenaiRun(h, OPENAI_TASK_ID)
+    const assetId = await h.primeSlot(runId, 1)
+    const rejects: readonly string[] = [
+      signedOpenaiUrl('openai_image_ffffffffffffffffffffffffffffffff'),
+      signedOpenaiUrl('openai_image_0011'),
+      signedOpenaiUrl(OPENAI_TASK_ID, { 'X-Amz-Signature': null }),
+      signedOpenaiUrl().replace(`https://${OPENAI_HOST}`, 'https://other.example.test'),
+      'not-a-url',
+    ]
+    for (const [position, url] of rejects.entries()) {
+      const outcome = await h.pipeline.fetchAndStore(saveInput(runId, 1, assetId, url, FRESH_EXPIRY))
+      assert.equal(outcome.kind, 'failed', `case ${String(position)}`)
+      assert.equal(outcome.code, 'CREATIVE_SAVE_DOWNLOAD_FAILED', `case ${String(position)}`)
+    }
+    assert.equal(h.downloader.requested.length, 0, 'rejected urls must never reach the downloader')
+    assert.deepEqual(await stagingNames(h.layout), [])
+  } finally {
     await h.cleanup()
   }
 })

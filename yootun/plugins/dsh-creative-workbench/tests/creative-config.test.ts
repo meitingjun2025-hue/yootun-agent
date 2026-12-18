@@ -5,7 +5,11 @@
  * 照 index.ts 既有 V1 产品常量（512/80），防默认漂移）、解析产物全层冻结、
  * 显式配置回读且未提供字段回落默认（含缩略图编码值的合法边界 1 与 100）、
  * `stateDir` 空串缺省与显式值原样、批量默认关闭且只有显式 `true` 开启、批准
- * 产物域默认为空（拒绝一切下载）且条目原样保留给下载器装配、配置了下载超时
+ * 产物域默认为空（拒绝一切下载）且条目原样保留给下载器装配、`downloads.openaiHost`
+ * 缺省为 `null`（openai 通道关闭）、配置时必须精确合法 DNS 主机且命中批准域的
+ * 443 端口条目（大小写与尾点规范化后精确匹配）、非法形状（IP 字面量、通配、
+ * 单标签、超长、空白、非字符串）与未获批准（不在批准域或无 443 端口）逐项装配
+ * 期拒绝、配置了下载超时
  * 但无批准域仍不放行（不静默降级）、预算相互关系（通道 JSON ≤ MCP、action
  * 体 ≥ MCP、退避上限 ≥ 基数、页上限 ≥ 页默认）破坏即装配期拒绝、显式 `null`
  * 一律按类型非法拒绝且绝不回落默认（回落只属于 `undefined`/缺省；段级缺席
@@ -36,6 +40,8 @@ test('未配置解析为全默认且复用既有单元常量', () => {
     assert.deepEqual(config.downloads, {
       approvedHosts: [],
       downloadsEnabled: false,
+      openaiHost: null,
+      openaiEnabled: false,
       connectTimeoutMs: 10_000,
       readTimeoutMs: 60_000,
       maxRedirectHops: 3,
@@ -273,4 +279,72 @@ test('取值越界与形状非法装配期拒绝', () => {
       `expected rejection mentioning ${path}`,
     )
   }
+})
+
+// ---------------------------------------------------------------------------
+// downloads.openaiHost（openai 通道产物域，1218 实施单增量）。
+// ---------------------------------------------------------------------------
+
+const OPENAI_PREFIX = 'yootun-creative-workbench:'
+
+/** `openaiHost` 缺省关闭 openai 通道；配置后规范化并派生只读开关。 */
+test('openaiHost 缺省关闭 openai 通道且配置后规范化为精确主机', () => {
+  const omitted = resolveCreativeConfig({ downloads: { approvedHosts: [{ host: 'products.example.invalid', ports: [443] }] } })
+  assert.equal(omitted.downloads.openaiHost, null)
+  assert.equal(omitted.downloads.openaiEnabled, false)
+
+  const configured = resolveCreativeConfig({
+    downloads: {
+      approvedHosts: [{ host: 'products.example.invalid', ports: [443] }],
+      openaiHost: 'PRODUCTS.Example.Invalid.',
+    },
+  })
+  assert.equal(configured.downloads.openaiHost, 'products.example.invalid')
+  assert.equal(configured.downloads.openaiEnabled, true)
+})
+
+/** openaiHost 非法形状逐项装配期拒绝（misconfiguration fails loud）。 */
+test('openaiHost 非法形状装配期拒绝', () => {
+  const cases: readonly { readonly raw: unknown; readonly path: string }[] = [
+    { raw: { openaiHost: null }, path: 'must be a string' },
+    { raw: { openaiHost: 443 }, path: 'must be a string' },
+    { raw: { openaiHost: '' }, path: 'must be an exact valid DNS hostname' },
+    { raw: { openaiHost: '   ' }, path: 'must be an exact valid DNS hostname' },
+    { raw: { openaiHost: '1.2.3.4' }, path: 'must be an exact valid DNS hostname' },
+    { raw: { openaiHost: '*.example.invalid' }, path: 'must be an exact valid DNS hostname' },
+    { raw: { openaiHost: 'localhost' }, path: 'must be an exact valid DNS hostname' },
+    { raw: { openaiHost: '-bad.example.invalid' }, path: 'must be an exact valid DNS hostname' },
+    { raw: { openaiHost: 'bad-.example.invalid' }, path: 'must be an exact valid DNS hostname' },
+    { raw: { openaiHost: `${'a'.repeat(64)}.example.invalid` }, path: 'must be an exact valid DNS hostname' },
+    { raw: { openaiHost: `${'a'.repeat(64)}.example.invalid`.repeat(5) }, path: 'must be an exact valid DNS hostname' },
+    { raw: { openaiHost: 'products.example.invalid' }, path: 'must also be an approved downloads host with port 443' },
+    { raw: { openaiHost: 'other.example.invalid' }, path: 'must also be an approved downloads host with port 443' },
+  ]
+  for (const { raw, path } of cases) {
+    const downloads = raw as Record<string, unknown>
+    // 前两类（不在批准域 / 443）需要先有批准域条目才能验证跨项核对本身。
+    downloads['approvedHosts'] = [{ host: 'products.example.invalid', ports: [8443] }]
+    assert.throws(
+      () => resolveCreativeConfig({ downloads }),
+      (error: unknown) => error instanceof Error && error.message.startsWith(OPENAI_PREFIX) && error.message.includes(path),
+      `expected rejection mentioning ${path}`,
+    )
+  }
+})
+
+/** 命中批准域但缺 443 端口同样拒绝；补上 443 后放行（规范化精确匹配）。 */
+test('openaiHost 必须命中批准域的 443 端口条目', () => {
+  assert.throws(
+    () => resolveCreativeConfig({
+      downloads: { approvedHosts: [{ host: 'products.example.invalid', ports: [8443] }], openaiHost: 'products.example.invalid' },
+    }),
+    /port 443/,
+  )
+  const approved = resolveCreativeConfig({
+    downloads: {
+      approvedHosts: [{ host: 'products.example.invalid.', ports: [8443, 443] }],
+      openaiHost: 'products.example.invalid',
+    },
+  })
+  assert.equal(approved.downloads.openaiEnabled, true)
 })

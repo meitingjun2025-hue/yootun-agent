@@ -159,6 +159,8 @@ export type CreativeSlotCount = 1 | 2 | 3 | 4
 export interface CreativeModelOption {
   readonly modelId: string
   readonly displayName: string
+  /** 通道分支（`openai` 模型按档案约束参考张数与单次张数）。 */
+  readonly channel: 'ark' | 'openai'
   readonly sizeTiers: readonly ImageResolution[]
   readonly outputFormats: readonly ImageOutputFormat[]
   readonly defaultOutputFormat: ImageOutputFormat
@@ -168,6 +170,10 @@ export interface CreativeModelOption {
   readonly transparentBackgroundReferenceImages: number | null
   readonly optimizeModes: readonly ImageOptimizeMode[]
   readonly defaultOptimizeMode: ImageOptimizeMode
+  /** 模型级参考图上限（GPT 2、Ark 5）。 */
+  readonly maxReferences: number
+  /** 模型级单次受理张数上限（GPT 1、Ark 4）。 */
+  readonly maxCount: number
 }
 
 /** 一个比例在某一档位下的像素（宽×高；拟用基线，不是通道保证值）。 */
@@ -232,9 +238,9 @@ export interface CreativeRunSummary {
   readonly cover: CreativeCover | null
 }
 
-/** 请求时的有效参数快照（不含原始参考；通道当前仅 ark）。 */
+/** 请求时的有效参数快照（不含原始参考；`openai` 的 `optimizeMode` 恒 `standard`）。 */
 export interface CreativeRunSettings {
-  readonly channel: 'ark'
+  readonly channel: 'ark' | 'openai'
   readonly model: string
   /** 本地比例选择：`null` 为自动，固定比例为 `宽:高`。 */
   readonly ratio: string | null
@@ -555,6 +561,7 @@ function modelOptionOf(value: unknown, what: FieldPath): CreativeModelOption {
   return {
     modelId: nonEmptyStringOf(record['modelId'], `${what}.modelId`),
     displayName: nonEmptyStringOf(record['displayName'], `${what}.displayName`),
+    channel: enumOf<'ark' | 'openai'>(record['channel'], ['ark', 'openai'], `${what}.channel`),
     sizeTiers,
     outputFormats,
     defaultOutputFormat,
@@ -563,6 +570,8 @@ function modelOptionOf(value: unknown, what: FieldPath): CreativeModelOption {
     transparentBackgroundReferenceImages: positiveIntOrNullOf(record['transparentBackgroundReferenceImages'], `${what}.transparentBackgroundReferenceImages`),
     optimizeModes,
     defaultOptimizeMode,
+    maxReferences: integerOf(record['maxReferences'], `${what}.maxReferences`, 1, 5),
+    maxCount: integerOf(record['maxCount'], `${what}.maxCount`, 1, 4),
   }
 }
 
@@ -634,7 +643,7 @@ function runSummaryOf(value: unknown, what: FieldPath): CreativeRunSummary {
 function settingsOf(value: unknown, what: FieldPath): CreativeRunSettings {
   const record = recordOf(value, what)
   return {
-    channel: enumOf<'ark'>(record['channel'], ['ark'], `${what}.channel`),
+    channel: enumOf<'ark' | 'openai'>(record['channel'], ['ark', 'openai'], `${what}.channel`),
     model: nonEmptyStringOf(record['model'], `${what}.model`),
     ratio: record['ratio'] === null
       ? null

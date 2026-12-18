@@ -212,6 +212,8 @@ interface RigOptions {
   /** 注入 handlers 依赖的部署开关（缺席全关，bootstrap 投影见 B1/B3）。 */
   readonly creationEnabled?: boolean
   readonly batchEnabled?: boolean
+  /** openai 通道是否开放（`downloads.openaiHost` 已配置的投影；缺席关闭）。 */
+  readonly openaiEnabled?: boolean
 }
 
 interface Rig {
@@ -287,6 +289,7 @@ async function makeRig(options: RigOptions = {}): Promise<Rig> {
     budget,
     ...(options.creationEnabled === undefined ? {} : { creationEnabled: options.creationEnabled }),
     ...(options.batchEnabled === undefined ? {} : { batchEnabled: options.batchEnabled }),
+    ...(options.openaiEnabled === undefined ? {} : { openaiEnabled: options.openaiEnabled }),
   })
   return {
     handlers,
@@ -422,17 +425,25 @@ function createCalls(rig: Rig): readonly RecordedCall[] {
 // ---------------------------------------------------------------------------
 
 test('B1 bootstrap 下发五键、可显示模型与默认值，不含员工身份或路径', async () => {
-  const rig = await makeRig()
+  const rig = await makeRig({ openaiEnabled: true })
   try {
     const payload = expectOk(await rig.handlers.bootstrap())
     assert.deepEqual(Object.keys(payload).sort(), ['defaults', 'limits', 'models', 'recent', 'revision', 'status'])
     const models = payload['models']
-    assert.ok(Array.isArray(models) && models.length === 2)
+    assert.ok(Array.isArray(models) && models.length === 3)
     const first = models[0] as Record<string, unknown>
     assert.equal(first['modelId'], SEEDREAM_5_5)
     assert.equal(first['displayName'], 'Seedream 5.5')
+    assert.equal(first['channel'], 'ark')
+    assert.equal(first['maxReferences'], 5)
+    assert.equal(first['maxCount'], 4)
     assert.equal(first['defaultOutputFormat'], 'png')
     assert.ok(Array.isArray(first['backgrounds']))
+    const gpt = models[2] as Record<string, unknown>
+    assert.equal(gpt['modelId'], 'gpt-image-2.5-sunburst')
+    assert.equal(gpt['channel'], 'openai')
+    assert.equal(gpt['maxReferences'], 2)
+    assert.equal(gpt['maxCount'], 1)
     const defaults = payload['defaults'] as Record<string, unknown>
     assert.equal(defaults['modelId'], SEEDREAM_5_5)
     assert.equal(defaults['ratio'], null)
@@ -487,6 +498,40 @@ test('B2 bootstrap.recent 倒序摘要：标题取首个非空行并安全截断
     assert.equal(recent[0]?.['intentDigest'], undefined)
   } finally {
     await rig.dispose()
+  }
+})
+
+test('B3b bootstrap 的 openai 通道开关：未配置不暴露 GPT 档案，配置后原样暴露', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'creative-handlers-b3b-'))
+  const access = fakeAccess()
+  const ticket = access.service.current()
+  assert.ok(ticket !== null)
+  try {
+    const gallery = await openCreativeGallery(dir, 'employee-001')
+    const store: CreativeGalleryStore = gallery.store
+    const connector = fakeConnector()
+    const tracker = createCreativeTracker({ store, connector: connector.face, access: access.service, pipeline: fakePipeline().pipeline }, { jitterRatio: 0 })
+    const runs = createCreativeRunService({ store, connector: connector.face, access: access.service, budget: BUDGET })
+    for (const openaiEnabled of [undefined, true]) {
+      const handlers = createCreativeHandlers({
+        ticket, access: access.service, gallery, runs, tracker, decoder: fakeDecoder(), limits: LIMITS, budget: BUDGET,
+        ...(openaiEnabled === undefined ? {} : { openaiEnabled }),
+      })
+      const payload = expectOk(await handlers.bootstrap())
+      const models = payload['models'] as Array<Record<string, unknown>>
+      const hasGpt = models.some((model) => model['modelId'] === 'gpt-image-2.5-sunburst')
+      assert.equal(hasGpt, openaiEnabled === true, 'GPT 档案仅在部署配置 downloads.openaiHost 后暴露')
+      if (openaiEnabled === undefined) {
+        assert.equal(models.length, 2, '缺省投影只有两个 Ark 档案')
+        assert.ok(models.every((model) => model['channel'] === 'ark'))
+      }
+    }
+    tracker.dispose()
+    runs.dispose()
+    await gallery.dispose()
+    await store.dispose()
+  } finally {
+    await rm(dir, { recursive: true, force: true })
   }
 })
 
@@ -691,6 +736,98 @@ test('C8 图库引用读取失败的路径同样关闭租约：未知作品拒�
     assert.equal(rig.connector.calls.length, 0)
     assert.equal(rig.store.readIndex().runs.length, 0)
     assert.equal(rig.leases.closed, rig.leases.opened, 'the failed read also released its lease')
+  } finally {
+    await rig.dispose()
+  }
+})
+
+test('C11 GPT 创建发送 channel=openai 与准确 model：image 恒数组、固定比例像素串、无 Ark 专有键', async () => {
+  const rig = await makeRig()
+  try {
+    const remote = parseRemoteTaskId(`openai_image_${'c'.repeat(32)}`)
+    rig.connector.enqueueCreate(() => Promise.resolve({ structuredContent: acceptancePayload(remote), content: null }))
+    const one = pngDataUri()
+    const args = createArgs({
+      model: 'gpt-image-2.5-sunburst',
+      ratio: '9:16',
+      resolution: '1.5K',
+      references: [{ kind: 'inline', dataUri: one }],
+    })
+    const payload = expectOk(await rig.handlers.create(args))
+    const call = createCalls(rig)[0]
+    assert.equal(call?.name, 'workbench_image_task_create')
+    const sent = call?.args as Record<string, unknown>
+    assert.equal(sent['count'], undefined, 'GPT 单张输出省略外层 count')
+    const request = sent['request'] as Record<string, unknown>
+    assert.equal(request['channel'], 'openai')
+    assert.equal(request['model'], 'gpt-image-2.5-sunburst')
+    assert.deepEqual(request['image'], [one], '单张参考也是数组形态（Tools list[str]）')
+    assert.equal(request['size'], '1152x2048')
+    assert.equal(request['output_format'], 'png')
+    assert.equal(request['background'], 'auto')
+    assert.ok(!('watermark' in request), 'watermark 是 Ark 专有键')
+    assert.ok(!('optimize_prompt_options' in request), 'optimize_prompt_options 是 Ark 专有键')
+    assert.ok(!('quality' in request) && !('mask' in request) && !('moderation' in request))
+    const run = runOf(payload)
+    assert.equal((run['settings'] as Record<string, unknown>)['channel'], 'openai')
+    assert.equal(run['remoteId'], remote)
+  } finally {
+    await rig.dispose()
+  }
+})
+
+test('C12 GPT 自动比例省略 size 且文生图省略 image', async () => {
+  const rig = await makeRig()
+  try {
+    rig.connector.enqueueCreate(() => Promise.resolve({ structuredContent: acceptancePayload(REMOTE_B), content: null }))
+    expectOk(await rig.handlers.create(createArgs({ model: 'gpt-image-2.5-sunburst' })))
+    const request = (createCalls(rig)[0]?.args as Record<string, unknown>)['request'] as Record<string, unknown>
+    assert.deepEqual(Object.keys(request), ['channel', 'model', 'prompt', 'output_format', 'background'])
+  } finally {
+    await rig.dispose()
+  }
+})
+
+test('C13 GPT 模型级上限：第 3 张参考与多张请求在登记前拒绝', async () => {
+  const rig = await makeRig()
+  try {
+    const overRefs = expectError(
+      await rig.handlers.create(createArgs({
+        model: 'gpt-image-2.5-sunburst',
+        references: Array.from({ length: 3 }, () => ({ kind: 'inline', dataUri: pngDataUri() })),
+      })),
+      'CREATIVE_INPUT_INVALID',
+    )
+    const failures = overRefs['failures'] as readonly Record<string, unknown>[]
+    assert.deepEqual(failures, [{ index: 2, reason: 'too_many_for_model' }])
+    expectError(
+      await rig.handlers.create(createArgs({ model: 'gpt-image-2.5-sunburst', count: 2 })),
+      'CREATIVE_INPUT_INVALID',
+    )
+    assert.equal(rig.connector.calls.length, 0, 'model-level caps reject before any connector call')
+    assert.equal(rig.store.readIndex().runs.length, 0, 'model-level caps reject before registration')
+    // 上限内的一张参考照常受理。
+    rig.connector.enqueueCreate(() => Promise.resolve({ structuredContent: acceptancePayload(REMOTE_B), content: null }))
+    expectOk(await rig.handlers.create(createArgs({
+      model: 'gpt-image-2.5-sunburst',
+      references: [{ kind: 'inline', dataUri: pngDataUri() }, { kind: 'inline', dataUri: pngDataUri(24) }],
+    })))
+    assert.equal(createCallCount(rig), 1)
+  } finally {
+    await rig.dispose()
+  }
+})
+
+test('C14 Ark 请求形态不受 GPT 分支影响：watermark 显式 false 与 optimize 在场', async () => {
+  const rig = await makeRig()
+  try {
+    rig.connector.enqueueCreate(() => Promise.resolve({ structuredContent: acceptancePayload(REMOTE_A), content: null }))
+    expectOk(await rig.handlers.create(createArgs()))
+    const request = (createCalls(rig)[0]?.args as Record<string, unknown>)['request'] as Record<string, unknown>
+    assert.equal(request['channel'], 'ark')
+    assert.equal(request['watermark'], false)
+    assert.deepEqual(request['optimize_prompt_options'], { mode: 'standard' })
+    assert.equal(request['size'], '1K')
   } finally {
     await rig.dispose()
   }

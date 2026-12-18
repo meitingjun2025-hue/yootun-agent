@@ -112,16 +112,16 @@ function acceptancePayload(overrides: Payload = {}): Payload {
   }
 }
 
-/** 解析一个批次投影；非 view 结果直接让用例失败。 */
-function viewOf(payload: unknown, expectedId: RemoteTaskId): NormalizedImageView {
-  const parsed = parseImageTaskView(payload, expectedId)
+/** 解析一个批次投影；非 view 结果直接让用例失败。默认按 ark 通道核对。 */
+function viewOf(payload: unknown, expectedId: RemoteTaskId, expectedChannel = 'ark'): NormalizedImageView {
+  const parsed = parseImageTaskView(payload, expectedId, expectedChannel)
   if (parsed.kind !== 'view') throw new Error(`expected a view, got ${parsed.kind}: ${parsed.kind === 'protocolInvalid' ? parsed.reason : ''}`)
   return parsed.view
 }
 
-/** 解析一个受理快照；非 accepted 结果直接让用例失败。 */
-function acceptanceOf(payload: unknown, requestedCount: SlotCount): ImageCreateAcceptance {
-  const parsed = parseImageCreateAcceptance(payload, requestedCount)
+/** 解析一个受理快照；非 accepted 结果直接让用例失败。默认按 ark 通道核对。 */
+function acceptanceOf(payload: unknown, requestedCount: SlotCount, expectedChannel = 'ark'): ImageCreateAcceptance {
+  const parsed = parseImageCreateAcceptance(payload, requestedCount, expectedChannel)
   if (parsed.kind !== 'accepted') throw new Error(`expected an acceptance, got ${parsed.kind}: ${parsed.kind === 'protocolInvalid' ? parsed.reason : ''}`)
   return parsed.acceptance
 }
@@ -175,7 +175,7 @@ test('受理快照:受理张数与请求不一致时全部标记数量不符', (
 })
 
 test('受理快照:受理字段破坏时保全可信远端 id', () => {
-  const parsed = parseImageCreateAcceptance(acceptancePayload({ status: 'running' }), 1)
+  const parsed = parseImageCreateAcceptance(acceptancePayload({ status: 'running' }), 1, 'ark')
   assert.equal(parsed.kind, 'protocolInvalid')
   assert.ok(parsed.kind === 'protocolInvalid' && parsed.trustedRemoteId !== null && parsed.trustedRemoteId === SINGLE_ID)
 })
@@ -183,7 +183,7 @@ test('受理快照:受理字段破坏时保全可信远端 id', () => {
 test('受理快照:id 非法时无可信 id 可保全', () => {
   for (const id of ['', 'bad id with spaces', undefined]) {
     const payload = acceptancePayload(id === undefined ? { id: undefined } : { id })
-    const parsed = parseImageCreateAcceptance(payload, 1)
+    const parsed = parseImageCreateAcceptance(payload, 1, 'ark')
     assert.equal(parsed.kind, 'protocolInvalid')
     assert.ok(parsed.kind === 'protocolInvalid' && parsed.trustedRemoteId === null)
   }
@@ -193,22 +193,33 @@ test('受理快照:拒绝矩阵(status/kind/channel/replay/时间)', () => {
   const rejects: readonly Record<string, unknown>[] = [
     acceptancePayload({ status: 'succeeded' }),
     acceptancePayload({ kind: 'video' }),
-    acceptancePayload({ channel: 'openai' }),
+    acceptancePayload({ channel: 'gemini' }),
+    acceptancePayload({ channel: null }),
     acceptancePayload({ idempotentReplay: 'no' }),
     { ...acceptancePayload(), idempotentReplay: undefined },
     acceptancePayload({ created_at: '2026-12-15T08:32:00' }),
     acceptancePayload({ created_at: 17 }),
   ]
   for (const payload of rejects) {
-    const parsed = parseImageCreateAcceptance(payload, 1)
+    const parsed = parseImageCreateAcceptance(payload, 1, 'ark')
     assert.equal(parsed.kind, 'protocolInvalid', JSON.stringify(payload))
+  }
+})
+
+test('受理快照:openai 通道受理解析(私有通道兼容)', () => {
+  const payload = acceptancePayload({ id: 'openai_image_' + 'a'.repeat(32), channel: 'openai' })
+  const parsed = parseImageCreateAcceptance(payload, 1, 'openai')
+  assert.ok(parsed.kind === 'accepted')
+  if (parsed.kind === 'accepted') {
+    assert.equal(parsed.acceptance.remoteId, 'openai_image_' + 'a'.repeat(32))
+    assert.equal(parsed.acceptance.acceptedCount, 1)
   }
 })
 
 test('受理快照:requestedCount 非严格整数或越界一律拒绝', () => {
   for (const requestedCount of [1, 5, 0, '4', 4.5, null, true]) {
     const payload = acceptancePayload({ id: BATCH_ID, requestedCount })
-    const parsed = parseImageCreateAcceptance(payload, 4)
+    const parsed = parseImageCreateAcceptance(payload, 4, 'ark')
     assert.equal(parsed.kind, 'protocolInvalid', `requestedCount=${String(requestedCount)}`)
     assert.ok(parsed.kind === 'protocolInvalid' && parsed.trustedRemoteId === BATCH_ID)
   }
@@ -216,12 +227,12 @@ test('受理快照:requestedCount 非严格整数或越界一律拒绝', () => {
 
 test('受理快照:单图形态不得携带批次键(items)', () => {
   const payload = acceptancePayload({ items: [] })
-  const parsed = parseImageCreateAcceptance(payload, 1)
+  const parsed = parseImageCreateAcceptance(payload, 1, 'ark')
   assert.equal(parsed.kind, 'protocolInvalid')
 })
 
 test('受理快照:requestedCount null 属批次分支破坏而非单图', () => {
-  const parsed = parseImageCreateAcceptance(acceptancePayload({ id: BATCH_ID, requestedCount: null }), 4)
+  const parsed = parseImageCreateAcceptance(acceptancePayload({ id: BATCH_ID, requestedCount: null }), 4, 'ark')
   assert.equal(parsed.kind, 'protocolInvalid')
 })
 
@@ -333,14 +344,25 @@ test('批次查询拒绝矩阵(缺行、序号、计数、状态、链接、配�
     ['failed 槽缺 error', { items: BATCH_ITEMS.with(3, { index: 4, status: 'failed', outputIndex: null }) }],
     ['error 缺稳定码', { items: BATCH_ITEMS.with(3, { index: 4, status: 'failed', outputIndex: null, error: { message: 'x', retryable: false } }) }],
     ['kind 非 image', { kind: 'video' }],
-    ['channel 非 ark', { channel: 'openai' }],
+    ['channel 未知', { channel: 'gemini' }],
     ['id 与请求不符', { id: 'ark_image_batch_ffffffffffffffffffffffffffffffff' }],
     ['id 非法字符', { id: 'bad id' }],
   ]
   for (const [name, patch] of rejects) {
-    const parsed = parseImageTaskView(batchViewPayload(patch), BATCH_REMOTE_ID)
+    const parsed = parseImageTaskView(batchViewPayload(patch), BATCH_REMOTE_ID, 'ark')
     assert.equal(parsed.kind, 'protocolInvalid', name)
   }
+})
+
+test('单图查询:openai 通道视图解析(私有通道 result=null、产物带有效期)', () => {
+  const openaiId = 'openai_image_' + 'b'.repeat(32)
+  assert.ok(isRemoteTaskId(openaiId))
+  const remoteId: RemoteTaskId = openaiId
+  const payload = singleViewPayload({ id: remoteId, channel: 'openai', result: null })
+  const view = viewOf(payload, remoteId, 'openai')
+  assert.equal(view.requestedCount, 1)
+  assert.deepEqual(view.slots, [{ index: 1, status: 'succeeded', outputIndex: 0, errorCode: null }])
+  assert.equal(view.outputs.length, 1)
 })
 
 test('单图查询拒绝矩阵(输出与状态配对、id 匹配)', () => {
@@ -356,16 +378,29 @@ test('单图查询拒绝矩阵(输出与状态配对、id 匹配)', () => {
     ['宽度为布尔', { outputs: [{ ...imageOutput('https://example.invalid/a.png'), width: true }] }],
   ]
   for (const [name, patch] of rejects) {
-    const parsed = parseImageTaskView(singleViewPayload(patch), SINGLE_REMOTE_ID)
+    const parsed = parseImageTaskView(singleViewPayload(patch), SINGLE_REMOTE_ID, 'ark')
     assert.equal(parsed.kind, 'protocolInvalid', name)
   }
 })
 
 test('查询投影:非对象与缺 id 拒绝', () => {
   for (const payload of [null, 42, 'text', [], {}, { error: { code: 'X', message: 'x', retryable: false } }]) {
-    const parsed = parseImageTaskView(payload, BATCH_REMOTE_ID)
+    const parsed = parseImageTaskView(payload, BATCH_REMOTE_ID, 'ark')
     assert.equal(parsed.kind, 'protocolInvalid', JSON.stringify(payload))
   }
+})
+
+test('受理快照:受理通道与请求通道不符即协议破坏(保全可信 id)', () => {
+  const parsed = parseImageCreateAcceptance(acceptancePayload({ channel: 'openai' }), 1, 'ark')
+  assert.equal(parsed.kind, 'protocolInvalid')
+  assert.ok(parsed.kind === 'protocolInvalid' && parsed.trustedRemoteId === SINGLE_ID)
+})
+
+test('查询投影:视图通道与被查 run 通道不符即协议破坏', () => {
+  const parsed = parseImageTaskView(singleViewPayload({ channel: 'openai' }), SINGLE_REMOTE_ID, 'ark')
+  assert.equal(parsed.kind, 'protocolInvalid')
+  const batchParsed = parseImageTaskView(batchViewPayload({ channel: 'ark' }), BATCH_REMOTE_ID, 'openai')
+  assert.equal(batchParsed.kind, 'protocolInvalid')
 })
 
 // ---------------------------------------------------------------------------

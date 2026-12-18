@@ -102,6 +102,9 @@ export function apply(ctx: CreativeHostContext, config?: unknown): void {
       maxDownloadBytes: resolved.downloads.maxDownloadBytes,
       maxDecodedPixels: resolved.downloads.maxDecodedPixels,
     },
+    // openai 通道产物域：未配置（null）即 openai 通道整体关闭——GPT 新建被付费
+    // 前置拒绝、bootstrap 不暴露 GPT，openai 产物下载 fail-closed。
+    openaiDownloadHost: resolved.downloads.openaiHost,
     // 部署未批准任何下载来源时产物下载器 fail-closed：每次下载按稳定错误失败，
     // 绝不因配置了其他下载参数或省略批准域而放行任意来源。
     downloader: resolved.downloads.downloadsEnabled

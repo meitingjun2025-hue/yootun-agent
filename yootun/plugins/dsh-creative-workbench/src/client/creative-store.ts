@@ -116,9 +116,10 @@ export interface CreativeRefDraftState {
 /**
  * 新建生成的阻断原因（与提交守卫同一状态源派生；入口按钮按它禁用并提示，
  * store 入口仍以「原因非空」复核——渲染与点击之间状态变化由守卫兜底）。
- * `rejected` / 全部落定的 run 与全部就绪的参考不阻断。
+ * `rejected` / 全部落定的 run 与全部就绪的参考不阻断；`refsOverLimit` 是参考
+ * 张数超过当前模型上限（如 GPT 的 2 张），必须显式移除，绝不静默截断。
  */
-export type CreativeSubmitBlockReason = 'inFlight' | 'unverified' | 'tracking' | 'refsReading' | 'refsFailed'
+export type CreativeSubmitBlockReason = 'inFlight' | 'unverified' | 'tracking' | 'refsReading' | 'refsFailed' | 'refsOverLimit'
 
 /** store 对外快照（组件经 useSyncExternalStore 读取；引用变化驱动渲染）。 */
 export interface CreativeWorkbenchState {
@@ -593,7 +594,8 @@ export class CreativeWorkbenchStore {
     const draft = this.#draft
     this.#patchDraft({
       modelId,
-      // 兼容值保留；不兼容值重置为该模型默认（§1.4）。
+      // 兼容值保留；不兼容值重置为该模型默认（§1.4）。数量按模型上限可见收敛
+      // （GPT 仅单张），不静默改变付费意图——调整结果由表单「已调整」提示呈现。
       resolution: model.sizeTiers.includes(draft.resolution)
         ? draft.resolution
         : (model.sizeTiers.includes(this.#bootstrap.data.defaults.resolution)
@@ -602,6 +604,7 @@ export class CreativeWorkbenchStore {
       format: model.outputFormats.includes(draft.format) ? draft.format : model.defaultOutputFormat,
       background: model.backgrounds.includes(draft.background) ? draft.background : model.defaultBackground,
       optimize: model.optimizeModes.includes(draft.optimize) ? draft.optimize : model.defaultOptimizeMode,
+      count: draft.count <= model.maxCount ? draft.count : 1,
     })
   }
 
@@ -701,15 +704,22 @@ export class CreativeWorkbenchStore {
     this.#patchRefThumb(entry.key, { thumbState: 'loaded', previewUrl })
   }
 
+  /** 当前草稿模型的参考图上限（模型级上限与部署上限取小；未就绪回退 0）。 */
+  #refLimit(): number {
+    if (this.#bootstrap.kind !== 'ready' || this.#draft === null) return 0
+    const limits = this.#bootstrap.data.limits
+    const model = modelOptionOf(this.#bootstrap.data, this.#draft.modelId)
+    return Math.min(model?.maxReferences ?? limits.maxReferences, limits.maxReferences)
+  }
+
   #addReferenceFiles(files: readonly File[]): void {
     const seq = this.#seq.current
     const rejected: RefRejectionCounts = new Map()
     const accepted: File[] = []
     if (this.#bootstrap.kind !== 'ready') return
-    const limits = this.#bootstrap.data.limits
-    const capacity = Math.max(0, limits.maxReferences - this.#refItems.length)
+    const capacity = Math.max(0, this.#refLimit() - this.#refItems.length)
     for (const file of files) {
-      const precheck = classifyFileOf(file, limits)
+      const precheck = classifyFileOf(file, this.#bootstrap.data.limits)
       if (precheck !== null) {
         rejected.set(precheck, (rejected.get(precheck) ?? 0) + 1)
         continue
@@ -821,7 +831,7 @@ export class CreativeWorkbenchStore {
     const seq = this.#seq.current
     const rejected: RefRejectionCounts = new Map()
     if (this.#bootstrap.kind !== 'ready') return
-    const maxReferences = this.#bootstrap.data.limits.maxReferences
+    const maxReferences = this.#refLimit()
     const existing = new Set(this.#refItems.filter(item => item.kind === 'gallery').map(item => item.assetId))
     let capacity = Math.max(0, maxReferences - this.#refItems.length)
     const accepted: CreativeAssetId[] = []
@@ -960,7 +970,8 @@ export class CreativeWorkbenchStore {
       modelId: draft.modelId,
       ratio: draft.ratio,
       resolution: draft.resolution,
-      count: draft.count,
+      // 模型级上限兜底钳制（表单与切模型收敛之上再复核；GPT 恒 1 张）。
+      count: Math.min(draft.count, model.maxCount) as CreativeSlotCount,
       format: draft.format,
       background: draft.background,
       optimize: draft.optimize,
@@ -971,7 +982,8 @@ export class CreativeWorkbenchStore {
   /**
    * 新建生成的阻断原因（提交守卫与入口禁用判定的同一状态源）：在途（pending/
    * verifying）、结果未确认（unverified，先核实）、未完成跟踪的 run、参考
-   * 解析中或参考含失败项。返回 `null` 表示可提交。
+   * 解析中、参考含失败项，或参考张数超过当前模型上限（明确阻断，绝不静默截
+   * 断——由用户移除）。返回 `null` 表示可提交。
    */
   #submitBlockReasonOf(): CreativeSubmitBlockReason | null {
     if (this.#submitState.kind === 'pending' || this.#submitState.kind === 'verifying') return 'inFlight'
@@ -979,6 +991,7 @@ export class CreativeWorkbenchStore {
     if (this.#submitState.kind === 'run' && !this.#isTrackingComplete(this.#submitState.run)) return 'tracking'
     if (this.#refItems.some(item => item.phase === 'reading')) return 'refsReading'
     if (this.#refItems.some(item => item.phase === 'failed')) return 'refsFailed'
+    if (this.#refItems.length > this.#refLimit()) return 'refsOverLimit'
     return null
   }
 

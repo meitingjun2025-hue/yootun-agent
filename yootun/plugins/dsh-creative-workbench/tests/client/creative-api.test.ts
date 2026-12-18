@@ -226,6 +226,9 @@ const RUN_SUMMARY_WIRE = {
 const MODEL_WIRE = {
   modelId: 'doubao-seedream-5-5-261028',
   displayName: 'Seedream 5.5',
+  channel: 'ark',
+  maxReferences: 5,
+  maxCount: 4,
   sizeTiers: ['1K', '1.5K', '2K'],
   outputFormats: ['png', 'jpeg'],
   defaultOutputFormat: 'png',
@@ -612,6 +615,36 @@ describe('unknown protocol payloads are rejected explicitly', () => {
     respond = () => okEnvelopeOf({ ...BOOTSTRAP_WIRE, models: [{ ...MODEL_WIRE, outputFormats: undefined }] })
     const error = await protocolFailureOf(() => fetchCreativeBootstrap())
     expect(error.message).toContain('bootstrap.models[0].outputFormats')
+  })
+
+  it('rejects a bootstrap model missing the model-level caps or channel', async () => {
+    respond = () => okEnvelopeOf({ ...BOOTSTRAP_WIRE, models: [{ ...MODEL_WIRE, maxReferences: undefined }] })
+    const error = await protocolFailureOf(() => fetchCreativeBootstrap())
+    expect(error.message).toContain('bootstrap.models[0].maxReferences')
+    respond = () => okEnvelopeOf({ ...BOOTSTRAP_WIRE, models: [{ ...MODEL_WIRE, channel: 'gemini' }] })
+    await protocolFailureOf(() => fetchCreativeBootstrap())
+  })
+
+  it('accepts an openai-channel model option and openai run settings', async () => {
+    respond = () => okEnvelopeOf({
+      ...BOOTSTRAP_WIRE,
+      models: [MODEL_WIRE, {
+        ...MODEL_WIRE,
+        modelId: 'gpt-image-2.5-sunburst',
+        displayName: 'GPT Image 2.5 Sunburst',
+        channel: 'openai',
+        maxReferences: 2,
+        maxCount: 1,
+      }],
+    })
+    const bootstrap = await fetchCreativeBootstrap()
+    const gpt = bootstrap.models[1]
+    expect(gpt?.channel).toBe('openai')
+    expect(gpt?.maxReferences).toBe(2)
+    expect(gpt?.maxCount).toBe(1)
+    respond = () => okEnvelopeOf({ run: { ...RUN_WIRE, settings: { ...RUN_WIRE.settings, channel: 'openai', model: 'gpt-image-2.5-sunburst' } } })
+    const run = await fetchCreativeRun(RUN_ID)
+    expect(run.settings.channel).toBe('openai')
   })
 
   it('rejects a bootstrap maxCount outside the deployed 1|4 pair', async () => {

@@ -20,6 +20,7 @@ import { open, unlink } from 'node:fs/promises'
 import { request as httpsRequest } from 'node:https'
 import { lookup as dnsLookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
+import type { RemoteTaskId } from './ids.ts'
 import { CreativeFileError } from './files.ts'
 import type { CreativeFileDownloadRequest, CreativeFileDownloadResult, CreativeFileDownloader } from './files.ts'
 
@@ -150,6 +151,82 @@ function projectDownloadError(error: unknown): CreativeFileError {
   return ioCode === undefined
     ? new CreativeFileError('CREATIVE_SAVE_DOWNLOAD_FAILED', 'the download failed')
     : new CreativeFileError('CREATIVE_SAVE_IO', 'the download failed', { ioCode })
+}
+
+// ---------------------------------------------------------------------------
+// openai 通道产物的目标校验（独立于批准列表的逐项约束；files 管线在下载前调用）。
+// ---------------------------------------------------------------------------
+
+/** openai 通道远端任务的完整 ID 形状：`openai_image_` + 32 位小写 hex。 */
+const OPENAI_TASK_ID = /^openai_image_[0-9a-f]{32}$/u
+
+/** TOS 私有对象签名（SigV4 风格）查询参数的形状表；全部必填、只取最后一个值。 */
+const OPENAI_SIGNATURE_PARAMS = {
+  algorithm: 'X-Amz-Algorithm',
+  credential: 'X-Amz-Credential',
+  date: 'X-Amz-Date',
+  expires: 'X-Amz-Expires',
+  signedHeaders: 'X-Amz-SignedHeaders',
+  signature: 'X-Amz-Signature',
+} as const
+
+/** `X-Amz-Date` 的 SigV4 紧凑形状（`YYYYMMDD'T'HHMMSS'Z'`）。 */
+const AMZ_DATE = /^\d{8}T\d{6}Z$/u
+/** `X-Amz-Signature` 的小写 hex 签名形状。 */
+const AMZ_SIGNATURE = /^[0-9a-f]{64}$/u
+
+/**
+ * 校验一个 openai 通道产物的临时下载地址（files 管线在调用下载器前执行；
+ * 下载器的批准列表复核与此正交、仍然生效）。全部约束逐项判定，任一不符即
+ * 稳定下载失败——openai 产物是限时签名的 TOS 私有对象：只允许部署配置的
+ * `downloads.openaiHost` 精确 HTTPS 主机与 443 端口、路径以
+ * `/media-generation/openai/<完整 openai_image_32hex 任务 ID>/original` 结尾
+ * （任务 ID 必须等于本 run 受理登记的远端 ID——跨任务、跨桶前缀的路径一律
+ * 拒绝），并携带形状完整的 TOS 签名查询参数（`X-Amz-Signature` 等；本模块只
+ * 校验形状，不持有也不校验签名密钥）。诊断是静态短句，绝不携带 URL、主机名
+ * 或查询参数。
+ * @param input - the candidate url, the run's accepted remote id and the configured host.
+ * @throws `CreativeFileError`（`CREATIVE_SAVE_DOWNLOAD_FAILED`）当任一约束不符。
+ */
+export function assertOpenAiProductUrl(input: { readonly url: string; readonly remoteId: RemoteTaskId | null; readonly host: string }): void {
+  let url: URL
+  try {
+    url = new URL(input.url)
+  } catch (_unparsable: unknown) {
+    throw rejectedTarget('the openai product url is not a valid absolute url')
+  }
+  if (url.protocol !== 'https:') throw rejectedTarget('the openai product url is not an https endpoint')
+  if (url.username !== '' || url.password !== '') throw rejectedTarget('the openai product url carries embedded credentials')
+  if (normalizeHost(url.hostname) !== normalizeHost(input.host)) {
+    throw rejectedTarget('the openai product host is not the configured openai host')
+  }
+  const port = url.port === '' ? DEFAULT_HTTPS_PORT : Number(url.port)
+  if (port !== DEFAULT_HTTPS_PORT) throw rejectedTarget('the openai product port is not 443')
+  if (input.remoteId === null || !OPENAI_TASK_ID.test(input.remoteId)) {
+    throw rejectedTarget('the run has no complete openai task id to bind the product path to')
+  }
+  if (!url.pathname.endsWith(`/media-generation/openai/${input.remoteId}/original`)) {
+    throw rejectedTarget('the openai product path does not match the accepted task original')
+  }
+  for (const name of Object.values(OPENAI_SIGNATURE_PARAMS)) {
+    const value = url.searchParams.get(name)
+    if (value === null) throw rejectedTarget('the openai product url is missing a required signature parameter')
+    if (name === OPENAI_SIGNATURE_PARAMS.algorithm && value !== 'AWS4-HMAC-SHA256') {
+      throw rejectedTarget('the openai product signature algorithm is not supported')
+    }
+    if (name === OPENAI_SIGNATURE_PARAMS.date && !AMZ_DATE.test(value)) {
+      throw rejectedTarget('the openai product signature date is malformed')
+    }
+    if (name === OPENAI_SIGNATURE_PARAMS.expires && !/^\d+$/u.test(value)) {
+      throw rejectedTarget('the openai product signature expiry is malformed')
+    }
+    if ((name === OPENAI_SIGNATURE_PARAMS.credential || name === OPENAI_SIGNATURE_PARAMS.signedHeaders) && value.trim() === '') {
+      throw rejectedTarget('the openai product signature scope is empty')
+    }
+    if (name === OPENAI_SIGNATURE_PARAMS.signature && !AMZ_SIGNATURE.test(value)) {
+      throw rejectedTarget('the openai product signature is malformed')
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -553,12 +630,20 @@ export function createCreativeFileDownloader(options: CreativeDownloaderOptions)
       request.signal.addEventListener('abort', forwardAbort)
       /** 只标记本模块成功创建的 staging 文件；清理绝不触碰他人文件。 */
       const stagingCreated = { value: false }
+      // 逐请求跳数预算覆盖：只能收紧（整数且不超装配期预算），非法值按稳定
+      // 下载失败拒绝（openai 产物恒传 0，禁止任何跨跳）。
+      const redirectBudget = request.maxRedirectHops === undefined
+        ? maxRedirectHops
+        : (Number.isInteger(request.maxRedirectHops) && request.maxRedirectHops >= 0 && request.maxRedirectHops <= maxRedirectHops
+          ? request.maxRedirectHops
+          : -1)
       try {
+        if (redirectBudget < 0) throw rejectedTarget('the per-request redirect budget is invalid')
         if (request.signal.aborted) throw abortedFailure()
         let target = parseApprovedTarget(approvals, request.url)
         let redirectCount = 0
         for (;;) {
-          if (redirectCount > maxRedirectHops) {
+          if (redirectCount > redirectBudget) {
             throw rejectedTarget('the download exceeded the configured redirect hop budget')
           }
           if (request.signal.aborted) throw abortedFailure()

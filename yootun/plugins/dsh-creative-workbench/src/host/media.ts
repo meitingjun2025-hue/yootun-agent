@@ -221,7 +221,7 @@ export async function createImageTask(connector: CreativeMediaConnector, command
     if (envelope.code === OUTCOME_UNKNOWN_CODE) return { kind: 'outcomeUnknown', source: 'envelope', code: envelope.code }
     return { kind: 'rejected', envelope }
   }
-  const parsed = parseImageCreateAcceptance(structured, command.count)
+  const parsed = parseImageCreateAcceptance(structured, command.count, command.request.channel)
   if (parsed.kind === 'protocolInvalid') {
     return { kind: 'protocolInvalid', reason: parsed.reason, trustedRemoteId: parsed.trustedRemoteId }
   }
@@ -239,13 +239,15 @@ export async function createImageTask(connector: CreativeMediaConnector, command
 
 /**
  * 查询一次图片任务（单图或批次）的当前快照。查询失败只重试读：连接器错误
- * 原样保留稳定码，由调用方做有界退避；不产生受理歧义。
+ * 原样保留稳定码，由调用方做有界退避；不产生受理歧义。响应 `channel` 必须
+ * 与 `expectedChannel`（被查 run 的登记通道）一致，否则协议破坏。
  * @param connector - the live connector face.
  * @param remoteId - the server-side task or batch id.
  * @param signal - explicit cancellation propagated into the connector call.
+ * @param expectedChannel - the tracked run's registered channel.
  * @returns the get outcome.
  */
-export async function getImageTask(connector: CreativeMediaConnector, remoteId: RemoteTaskId, signal: AbortSignal): Promise<ImageTaskGetOutcome> {
+export async function getImageTask(connector: CreativeMediaConnector, remoteId: RemoteTaskId, signal: AbortSignal, expectedChannel: string): Promise<ImageTaskGetOutcome> {
   let structured: unknown
   try {
     const outcome = await connector.callTool(CALLER, MEDIA_DOMAIN, MEDIA_GET_TOOL_NAME, { id: remoteId }, signal)
@@ -268,6 +270,6 @@ export async function getImageTask(connector: CreativeMediaConnector, remoteId: 
   if (structured === undefined || structured === null) {
     return { kind: 'protocolInvalid', reason: 'get result carries no structured content' }
   }
-  const parsed = parseImageTaskView(structured, remoteId)
+  const parsed = parseImageTaskView(structured, remoteId, expectedChannel)
   return parsed.kind === 'view' ? { kind: 'view', view: parsed.view } : { kind: 'protocolInvalid', reason: parsed.reason }
 }

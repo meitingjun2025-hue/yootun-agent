@@ -13,7 +13,7 @@ import {
   DEFAULT_MODEL_ID,
   RATIOS,
   RATIO_PIXELS,
-  RESERVED_PROVIDER_IDS,
+  OPENAI_RATIO_PIXELS,
   RESOLUTIONS,
   CreativeInputError,
   assertCreateRequestWithinBudget,
@@ -49,17 +49,23 @@ function defaultSpec(overrides: Partial<ImageSpecInput> = {}, referenceCount = 0
   return resolveImageSpec(specInput(overrides), referenceCount)
 }
 
-test('目录封闭：仅 ark 两档案可用，openai 仅保留不可用', () => {
-  assert.equal(CREATIVE_IMAGE_MODELS.length, 2)
+test('目录封闭：ark 两档案与 GPT 档案可用，白名单外模型不可用', () => {
+  assert.equal(CREATIVE_IMAGE_MODELS.length, 3)
   assert.deepEqual(
     CREATIVE_IMAGE_MODELS.map((entry) => entry.modelId),
-    ['doubao-seedream-5-5-261028', 'doubao-seedream-5-0-pro-260628'],
+    ['doubao-seedream-5-5-261028', 'doubao-seedream-5-0-pro-260628', 'gpt-image-2.5-sunburst'],
   )
   assert.equal(DEFAULT_MODEL_ID, 'doubao-seedream-5-5-261028')
-  assert.deepEqual(RESERVED_PROVIDER_IDS, ['openai'])
-  for (const reserved of RESERVED_PROVIDER_IDS) {
-    assert.equal(findModelEntry(reserved), undefined, `保留通道 ${reserved} 不得出现在可用目录`)
-  }
+  // GPT 档案边界（Tools openai 分支的模型级约束）。
+  const gpt = findModelEntry('gpt-image-2.5-sunburst')
+  assert.ok(gpt !== undefined)
+  assert.equal(gpt.channel, 'openai')
+  assert.equal(gpt.displayName, 'GPT Image 2.5 Sunburst')
+  assert.equal(gpt.maxReferences, 2)
+  assert.equal(gpt.maxCount, 1)
+  assert.deepEqual([...gpt.outputFormats], ['png', 'jpeg'])
+  assert.equal(gpt.defaultOutputFormat, 'png')
+  assert.equal(findModelEntry('gpt-image-2'), undefined)
   assert.equal(findModelEntry('unknown-model'), undefined)
   // 目录条目不携带任何凭证或通道配置字段。
   for (const entry of CREATIVE_IMAGE_MODELS) {
@@ -180,6 +186,80 @@ test('比例表：全部档位面积、比例范围与声明比例相等且 size
       assert.equal(spec.pixelHeight, pixels.height)
     }
   }
+})
+
+test('GPT 像素表：16 步长、面积与比例边界、声明比例一致', () => {
+  const PIXEL_MIN = 655_360
+  const PIXEL_MAX = 8_388_608
+  for (const ratio of RATIOS) {
+    const [w, h] = ratio.split(':').map(Number) as [number, number]
+    for (const resolution of RESOLUTIONS) {
+      const entry = OPENAI_RATIO_PIXELS[ratio][resolution]
+      assert.equal(entry.width % 16, 0, `${ratio}@${resolution} 宽必须是 16 的倍数`)
+      assert.equal(entry.height % 16, 0, `${ratio}@${resolution} 高必须是 16 的倍数`)
+      assert.ok(entry.width * entry.height >= PIXEL_MIN, `${ratio}@${resolution} 面积低于 GPT 档案下限`)
+      assert.ok(entry.width * entry.height <= PIXEL_MAX, `${ratio}@${resolution} 面积超出 GPT 档案上限`)
+      assert.ok(Math.max(entry.width, entry.height) <= 3 * Math.min(entry.width, entry.height), `${ratio}@${resolution} 最长边超出 3× 最短边`)
+      assert.ok(
+        Math.abs(entry.width / entry.height - w / h) < 1e-9,
+        `${ratio}@${resolution} 像素宽高比与声明比例不等`,
+      )
+    }
+  }
+  // 用户已真机验证的 9:16 明确尺寸。
+  assert.deepEqual(OPENAI_RATIO_PIXELS['9:16']['1.5K'], { width: 1152, height: 2048 })
+})
+
+test('GPT 规格：自动比例与固定尺寸解析、模型级上限投影', () => {
+  const gpt = 'gpt-image-2.5-sunburst'
+  const auto = resolveImageSpec({ model: gpt, ratio: null, resolution: '1K' }, 0)
+  assert.equal(auto.settings.channel, 'openai')
+  assert.equal(auto.pixelWidth, null)
+  assert.equal(auto.maxReferences, 2)
+  assert.equal(auto.maxCount, 1)
+  const fixed = resolveImageSpec({ model: gpt, ratio: '9:16', resolution: '1.5K' }, 1)
+  assert.equal(fixed.size, '1152x2048')
+  assert.equal(fixed.pixelWidth, 1152)
+  assert.equal(fixed.pixelHeight, 2048)
+  // GPT 输出格式仅 png/jpeg（本地不暴露 webp）。
+  assert.throws(() => resolveImageSpec({ model: gpt, ratio: null, resolution: '1K', format: 'webp' }, 0), CreativeInputError)
+  // 优化模式只有单一封闭值。
+  assert.throws(() => resolveImageSpec({ model: gpt, ratio: null, resolution: '1K', optimize: 'fast' }, 0), CreativeInputError)
+})
+
+test('请求组装（openai 分支）：channel=openai、image 恒数组、自动比例省略 size、无 Ark 专有键', () => {
+  const gpt = 'gpt-image-2.5-sunburst'
+  // 文生图：省略 image 与 size。
+  const zero = buildImageRequest(resolveImageSpec({ model: gpt, ratio: null, resolution: '1K' }, 0), '湖', null)
+  assert.deepEqual(Object.keys(zero), ['channel', 'model', 'prompt', 'output_format', 'background'])
+  assert.equal(zero.channel, 'openai')
+  assert.equal(zero.model, gpt)
+  // 单张参考：数组形态（Tools `image: list[str]`），不退化为单字符串。
+  const one = buildImageRequest(resolveImageSpec({ model: gpt, ratio: '9:16', resolution: '1.5K' }, 1), '湖', 'data:image/png;base64,QQ==')
+  assert.deepEqual(one.image, ['data:image/png;base64,QQ=='])
+  assert.equal(one.size, '1152x2048')
+  // 双参考：有序数组保留顺序。
+  const two = buildImageRequest(resolveImageSpec({ model: gpt, ratio: '1:1', resolution: '1K' }, 2), '湖', [
+    'data:image/png;base64,QQ==',
+    'data:image/jpeg;base64,Ag==',
+  ])
+  assert.deepEqual(two.image, ['data:image/png;base64,QQ==', 'data:image/jpeg;base64,Ag=='])
+  assert.ok(!('size' in two) || typeof two.size === 'string')
+  // Ark 专有键绝不进入 openai 分支。
+  const record: Record<string, unknown> = { ...two }
+  assert.ok(!('watermark' in record))
+  assert.ok(!('optimize_prompt_options' in record))
+  assert.deepEqual(
+    Object.keys(record),
+    ['channel', 'model', 'prompt', 'image', 'size', 'output_format', 'background'],
+  )
+})
+
+test('意图摘要：通道分支参与摘要，ark 与 openai 同文案不冲突', () => {
+  const ark = defaultSpec().settings
+  const openai = resolveImageSpec({ model: 'gpt-image-2.5-sunburst', ratio: null, resolution: '1K' }, 0).settings
+  const base = { prompt: '高山湖泊', referenceDigests: ['a'.repeat(64)], count: 1 }
+  assert.notEqual(intentDigestOf({ ...base, settings: ark }), intentDigestOf({ ...base, settings: openai }))
 })
 
 test('张数收窄：严格整数 1–4，拒绝 null/布尔/字符串/小数/越界', () => {

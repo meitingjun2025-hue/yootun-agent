@@ -328,7 +328,7 @@ test('create:非连接器异常原样抛出', async () => {
 test('get:批次视图解析,caller/domain/工具名与 signal 正确', async () => {
   const controller = new AbortController()
   const { connector, calls } = scriptedConnector([{ structured: batchViewPayload() }])
-  const outcome = assertView(await getImageTask(connector, BATCH_REMOTE_ID, controller.signal))
+  const outcome = assertView(await getImageTask(connector, BATCH_REMOTE_ID, controller.signal, 'ark'))
   assert.equal(outcome.view.remoteId, BATCH_ID)
   assert.equal(outcome.view.slots.length, 4)
   const call = calls[0]
@@ -347,7 +347,7 @@ test('get:单图查询规范化为一个槽', async () => {
     outputs: [{ type: 'image', url: 'https://example.invalid/a.png', expires_at: null, size: null, width: null, height: null, format: 'png' }],
     result: null, request: {}, prompt: 'demo', createdBy: 'demo-artist', robotId: null,
   } }])
-  const outcome = assertView(await getImageTask(connector, SINGLE_REMOTE_ID, new AbortController().signal))
+  const outcome = assertView(await getImageTask(connector, SINGLE_REMOTE_ID, new AbortController().signal, 'ark'))
   assert.equal(outcome.view.requestedCount, 1)
   assert.deepEqual(outcome.view.slots, [{ index: 1, status: 'succeeded', outputIndex: 0, errorCode: null }])
 })
@@ -358,11 +358,11 @@ test('get:MEDIA_TASK_NOT_FOUND 与其他信封分开(两种信封路径)', async
     { throws: new WorkbenchMcpError('workbench_call_failed', 'business failure', errorEnvelope('MEDIA_TASK_NOT_FOUND')) },
   ] as const) {
     const { connector } = scriptedConnector([entry])
-    const outcome = await getImageTask(connector, BATCH_REMOTE_ID, new AbortController().signal)
+    const outcome = await getImageTask(connector, BATCH_REMOTE_ID, new AbortController().signal, 'ark')
     assert.equal(outcome.kind, 'taskNotFound')
   }
   const { connector } = scriptedConnector([{ throws: new WorkbenchMcpError('workbench_call_failed', 'business failure', errorEnvelope('CREATIVE_FORBIDDEN')) }])
-  const outcome = await getImageTask(connector, BATCH_REMOTE_ID, new AbortController().signal)
+  const outcome = await getImageTask(connector, BATCH_REMOTE_ID, new AbortController().signal, 'ark')
   if (outcome.kind !== 'rejected') assert.fail(`expected rejected, got ${outcome.kind}`)
   assert.equal(outcome.envelope.code, 'CREATIVE_FORBIDDEN')
 })
@@ -370,7 +370,7 @@ test('get:MEDIA_TASK_NOT_FOUND 与其他信封分开(两种信封路径)', async
 test('get:连接器错误原样保留稳定码(查询失败只重试读)', async () => {
   for (const code of ['workbench_call_timeout', 'workbench_network_error', 'workbench_server_error', 'workbench_not_activated'] as const) {
     const { connector } = scriptedConnector([{ throws: new WorkbenchMcpError(code, 'diagnostic only') }])
-    const outcome = await getImageTask(connector, BATCH_REMOTE_ID, new AbortController().signal)
+    const outcome = await getImageTask(connector, BATCH_REMOTE_ID, new AbortController().signal, 'ark')
     if (outcome.kind !== 'connector') assert.fail(`expected connector for ${code}, got ${outcome.kind}`)
     assert.equal(outcome.code, code)
   }
@@ -378,13 +378,13 @@ test('get:连接器错误原样保留稳定码(查询失败只重试读)', async
 
 test('get:响应 id 与请求 id 不符时报协议异常', async () => {
   const { connector } = scriptedConnector([{ structured: batchViewPayload({ id: SINGLE_ID }) }])
-  const outcome = await getImageTask(connector, BATCH_REMOTE_ID, new AbortController().signal)
+  const outcome = await getImageTask(connector, BATCH_REMOTE_ID, new AbortController().signal, 'ark')
   assert.equal(outcome.kind, 'protocolInvalid')
 })
 
 test('get:非连接器异常原样抛出', async () => {
   const { connector } = scriptedConnector([{ throws: new RangeError('programming error') }])
-  await assert.rejects(getImageTask(connector, BATCH_REMOTE_ID, new AbortController().signal), RangeError)
+  await assert.rejects(getImageTask(connector, BATCH_REMOTE_ID, new AbortController().signal, 'ark'), RangeError)
 })
 
 // ---------------------------------------------------------------------------

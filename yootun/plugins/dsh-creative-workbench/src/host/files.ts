@@ -30,6 +30,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { runInRootQueue } from '@yootun/dsh-workbench-host-kit'
 import { ioErrorDetails } from './errors.ts'
+import { assertOpenAiProductUrl } from './download.ts'
 import { parseAssetId, type AssetId, type RunId } from './ids.ts'
 import type { GalleryAsset } from './model.ts'
 import type { EmployeeRootLayout, OriginalExtension } from './partition.ts'
@@ -50,6 +51,12 @@ export interface CreativeFileDownloadRequest {
   readonly maxBytes: number
   /** 取消信号：dispose、授权失效与槽位放弃都会触发。 */
   readonly signal: AbortSignal
+  /**
+   * 本次下载的重定向跳数预算覆盖（只能收紧：整数且 ≤ 装配期预算；0 禁止任何
+   * 重定向）。openai 通道产物恒传 0——签名 URL 的路径与任务 ID 绑定，跨跳到
+   * 其他域/路径都不可信；省略按装配期预算。
+   */
+  readonly maxRedirectHops?: number
 }
 
 /** 一次下载的结果；`bytes` 是写入目标文件的实际字节数。 */
@@ -206,6 +213,12 @@ export interface CreativeFilePipelineOptions {
   readonly maxDownloadBytes: number
   /** 解码像素上限（正整数；来自插件 Config）。 */
   readonly maxDecodedPixels: number
+  /**
+   * openai 通道产物的唯一批准下载主机（部署 `downloads.openaiHost`）；
+   * `null` 表示本部署未开放 openai 通道——openai run 的产物下载一律按稳定
+   * 下载失败结束，绝不放行任何来源。
+   */
+  readonly openaiDownloadHost: string | null
 }
 
 /** 管线组装依赖：store 提供索引与受控路径，三个注入组件承担外部 IO。 */
@@ -262,6 +275,7 @@ export function createCreativeFilePipeline(deps: CreativeFilePipelineDeps, optio
   const now = options.now ?? (() => Date.now())
   const maxDownloadBytes = requirePositiveInteger(options.maxDownloadBytes, 'maxDownloadBytes')
   const maxDecodedPixels = requirePositiveInteger(options.maxDecodedPixels, 'maxDecodedPixels')
+  const openaiDownloadHost = options.openaiDownloadHost
   const layout: EmployeeRootLayout = deps.store.layout
   let disposed = false
 
@@ -428,13 +442,25 @@ export function createCreativeFilePipeline(deps: CreativeFilePipelineDeps, optio
       let thumbTmp: string | null = null
       let meta: AssetMeta | null = null
       try {
+        // 通道分流：openai run 的产物只允许部署配置的精确主机/443/受理任务
+        // 原始路径并禁任何重定向（签名 URL 与任务 ID 绑定，跨跳不可信）；
+        // 未配置 openaiHost 的部署 fail-closed。Ark 既有行为不变。
+        const run = deps.store.readIndex().runs.find((candidate) => candidate.runId === input.runId) ?? null
+        const openaiHost = run?.settings.channel === 'openai' ? openaiDownloadHost : null
+        if (openaiHost === null && run?.settings.channel === 'openai') {
+          return { kind: 'failed', code: 'CREATIVE_SAVE_DOWNLOAD_FAILED' }
+        }
         let downloaded: CreativeFileDownloadResult
         try {
+          if (openaiHost !== null) {
+            assertOpenAiProductUrl({ url: input.url, remoteId: run?.remoteId ?? null, host: openaiHost })
+          }
           downloaded = await deps.downloader.download({
             url: input.url,
             targetPath: originalTmp,
             maxBytes: maxDownloadBytes,
             signal: input.signal,
+            ...(openaiHost !== null ? { maxRedirectHops: 0 } : {}),
           })
         } catch (error: unknown) {
           return failureOf(error, 'CREATIVE_SAVE_DOWNLOAD_FAILED')
