@@ -430,7 +430,7 @@ export function StudioCanvas(props: StudioCanvasProps): ReactNode {
               disabled={!hasAsset}
               onClick={() => { onDelete(asset) }}
             >
-              <span className={css.deleteLabel}>{t('canvas.actionDelete')}</span>
+              <span className={css.secondaryLabel}>{t('canvas.actionDelete')}</span>
             </Button>
             <button
               type='button'
@@ -451,18 +451,21 @@ export function StudioCanvas(props: StudioCanvasProps): ReactNode {
               icon={<IconCopyOutlineRegular size={16} />}
               disabled={copy === 'pending'}
               aria-label={t('canvas.copySource', { index: asset.index })}
+              title={copy === 'pending' ? t('canvas.actionCopying') : t('canvas.actionCopyPrompt')}
               onClick={copyPrompt}
             >
-              {copy === 'pending' ? t('canvas.actionCopying') : t('canvas.actionCopyPrompt')}
+              <span className={css.secondaryLabel}>{copy === 'pending' ? t('canvas.actionCopying') : t('canvas.actionCopyPrompt')}</span>
             </Button>
             <Button
               variant='outline'
               size='sm'
               icon={<IconDownloadOutlineRegular size={16} />}
               disabled={download === 'pending' || !hasAsset}
+              aria-label={download === 'pending' ? t('canvas.actionDownloading') : t('canvas.actionDownload')}
+              title={download === 'pending' ? t('canvas.actionDownloading') : t('canvas.actionDownload')}
               onClick={downloadOriginal}
             >
-              {download === 'pending' ? t('canvas.actionDownloading') : t('canvas.actionDownload')}
+              <span className={css.secondaryLabel}>{download === 'pending' ? t('canvas.actionDownloading') : t('canvas.actionDownload')}</span>
             </Button>
           </div>
           <div className={css.actionGroup}>
@@ -471,14 +474,31 @@ export function StudioCanvas(props: StudioCanvasProps): ReactNode {
               size='sm'
               icon={<IconRefreshOutlineRegular size={16} />}
               disabled={regenerateBlockedReason !== undefined}
-              title={regenerateBlockedReason}
+              aria-label={t('canvas.actionRegenerate')}
+              title={regenerateBlockedReason ?? t('canvas.actionRegenerate')}
               onClick={() => { onRegenerate(asset) }}
             >
-              {t('canvas.actionRegenerate')}
+              <span className={css.regenerateLabel}>{t('canvas.actionRegenerate')}</span>
             </Button>
-            <Button variant='outline' size='sm' icon={<IconSlidersTwoOutlineRegular size={16} />} onClick={props.onReuse}>{props.reuseLabel}</Button>
-            <Button variant='primary' size='sm' icon={<IconEditOutlineRegular size={16} />} onClick={() => { onContinue(asset) }}>
-              {t('canvas.actionContinue')}
+            <Button
+              variant='outline'
+              size='sm'
+              icon={<IconSlidersTwoOutlineRegular size={16} />}
+              aria-label={props.reuseLabel}
+              title={props.reuseLabel}
+              onClick={props.onReuse}
+            >
+              <span className={css.reuseLabel}>{props.reuseLabel}</span>
+            </Button>
+            <Button
+              variant='primary'
+              size='sm'
+              icon={<IconEditOutlineRegular size={16} />}
+              aria-label={t('canvas.actionContinue')}
+              title={t('canvas.actionContinue')}
+              onClick={() => { onContinue(asset) }}
+            >
+              <span className={css.continueLabel}>{t('canvas.actionContinue')}</span>
             </Button>
           </div>
         </div>

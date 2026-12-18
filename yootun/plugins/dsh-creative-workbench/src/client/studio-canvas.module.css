@@ -285,7 +285,7 @@
 .canvasActions,
 .actionGroup {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   justify-content: flex-end;
   align-items: center;
   gap: 8px;
@@ -296,6 +296,8 @@
 }
 
 .actionGroup > button {
+  flex: none;
+  min-width: 36px;
   min-height: 32px;
   height: auto;
   gap: 6px;
@@ -382,28 +384,40 @@
   }
 }
 
-/* 窄画布：收内边距、元数据行距压缩、操作组靠右换行（主状态与主动作不消失）。 */
-@container (max-width: 560px) {
-  .stage {
-    padding: 12px;
-  }
-
-  .footer { padding: 10px 12px 12px; }
-
-  .actionGroup {
-    gap: 4px;
-  }
+/* 先收紧间距，再按画布宽度收起文字；保留同一批按钮和键盘焦点。 */
+@container (max-width: 940px) {
+  .canvasActions,
+  .actionGroup { gap: 4px; }
 
   .actionGroup > button {
-    padding-inline: 4px;
+    padding-inline: 6px;
     gap: 4px;
   }
 }
 
-/* 小画布保留删除按钮的可访问名称和完整触控区域。 */
-@container (max-width: 380px) {
-  .deleteLabel { display: none; }
-  .actionGroup > .dangerAction { min-width: 44px; }
+@container (max-width: 880px) {
+  .secondaryLabel { display: none; }
+}
+
+@container (max-width: 650px) {
+  .reuseLabel { display: none; }
+}
+
+@container (max-width: 560px) {
+  .stage { padding: 12px; }
+  .footer { padding: 10px 12px 12px; }
+  .regenerateLabel { display: none; }
+}
+
+@container (max-width: 460px) {
+  .continueLabel { display: none; }
+}
+
+/* 七个触控目标至少需要 308px；极窄时先让出底栏两侧留白。 */
+@container (max-width: 360px) {
+  .footer { padding-inline: clamp(0px, (100cqi - 308px) / 4, 12px); }
+  .canvasActions,
+  .actionGroup { gap: clamp(0px, (100cqi - 308px) / 12, 4px); }
 }
 
 /* ≤879 页面单列堆叠：网格行不再互相拉伸，画布面回落到视口相关的有界下限
@@ -415,9 +429,7 @@
   }
 }
 
-/* ≤560 画布容器：底栏动作堆叠使底栏更高（实测 ~250px），下限的视口预留相应
-   放大到 500px，堆叠布局下底栏仍在首屏可达；声明在 ≤879 页面档之后，窄屏
-   两档同时命中时以本档为准。 */
+/* 窄画布为多行提示词和元数据预留高度。 */
 @container (max-width: 560px) {
   .stageWrap {
     min-height: clamp(200px, calc(100vh - var(--dsh-frame-chrome-top, 0px) - 500px), 420px);
