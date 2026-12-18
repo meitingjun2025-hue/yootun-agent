@@ -72,6 +72,10 @@ export interface GalleryRun {
   readonly referenceCount: number
   readonly slots: readonly RunSlot[]
   readonly revision: number
+  /** 已从最近生成移除（仅本机可见列表隐藏）：意图键凭据保留在索引内，同
+   * intentId 重放仍按既有记录幂等收敛、绝不重新发出创建；缺省（旧索引或
+   * 未移除）为未隐藏。hidden run 不因重放、恢复或核实自动回到可见列表。 */
+  readonly hidden?: true
 }
 
 /** 一张已保存作品的元数据（原图内容独立存储，索引只存元数据）。 */
@@ -237,6 +241,8 @@ function parseRun(value: unknown): GalleryRun {
     version: 1,
     runId,
     intentDigest: record.intentDigest,
+    // 旧索引无该字段：缺省视为未隐藏（同版本的向后兼容安全读者行为）。
+    ...(record.hidden === true ? { hidden: true as const } : {}),
     remoteId,
     kind: 'image',
     createdAt,

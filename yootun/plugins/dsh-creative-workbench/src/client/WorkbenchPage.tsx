@@ -175,6 +175,9 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
   const [canvasSlot, setCanvasSlot] = useState<CanvasSlotSelection>(null)
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null)
   const [deleteInFlight, setDeleteInFlight] = useState(false)
+  /** 待本机移除的不可核查空记录 runId（unknown/rejected 舞台的移除入口）。 */
+  const [pendingRunRemoval, setPendingRunRemoval] = useState<CreativeRunId | null>(null)
+  const [lookupPendingRunId, setLookupPendingRunId] = useState<CreativeRunId | null>(null)
   const [regenRun, setRegenRun] = useState<RegenerateRequest | null>(null)
   const [focusToken, setFocusToken] = useState(0)
   const [favoriteMirror, setFavoriteMirror] = useState<ReadonlyMap<CreativeAssetId, boolean>>(new Map())
@@ -185,6 +188,8 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
   /** 历史 run 强制重读代次（删除后刷新预览引用）。 */
   const [historyReadKey, setHistoryReadKey] = useState(0)
   const noticeSeqRef = useRef(0)
+  /** 预览区标题（移除承接后焦点落点；tabIndex=-1 只作程序化聚焦）。 */
+  const previewTitleRef = useRef<HTMLHeadingElement | null>(null)
   const invalidationsRef = useRef<GalleryInvalidationSource & { emit(assetId: CreativeAssetId): void } | null>(null)
   if (invalidationsRef.current === null) invalidationsRef.current = createInvalidationSource()
   const invalidations = invalidationsRef.current
@@ -201,6 +206,7 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
     setRegenRun(null)
     setPendingDelete(null)
     setDeleteInFlight(false)
+    setPendingRunRemoval(null)
     setHistoryOpen(false)
     setFavoriteMirror(new Map())
     setFavoritePendingIds(new Set())
@@ -239,20 +245,27 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
     return () => { cancelled = true }
   }, [historyId, historyReadKey, employeeId])
   const loaded = history?.id === historyId && history.key === historyReadKey ? history.value : null
-  const previewRun = historyId === null ? (blank ? null : active) : loaded !== null && typeof loaded !== 'string'
-    ? sanitizeRun(loaded, new Set<string>(), state.deletedAssets) : null
+  // 已选历史的查回承接：watched 快照（store 跟踪落定的最新投影）优先于一次性
+  // 读取缓存——查回后的 tracking/保存中到 saved、失败、暂停都自动刷新到中央。
+  const watchedRun = historyId === null ? undefined : state.watched.get(historyId)
+  const previewRun = historyId === null ? (blank ? null : active) : watchedRun !== undefined
+    ? sanitizeRun(watchedRun, new Set<string>(), state.deletedAssets)
+    : loaded !== null && typeof loaded !== 'string'
+      ? sanitizeRun(loaded, new Set<string>(), state.deletedAssets) : null
   const visible = previewRun === null ? [] : liveSlots(previewRun.slots)
   const selected = visible.find(slot => canvasSlot?.runId === targetId && slot.index === canvasSlot.index)
     ?? visible.find(slot => slot.save === 'saved') ?? visible[0]
   const selectedIndex = selected?.index
   const selection = useMemo(() => targetId !== null && selectedIndex !== undefined
     ? { runId: targetId, index: selectedIndex } : null, [targetId, selectedIndex])
-  // 本次生成态（仅预览目标恰为本次提交的受理 run 时派生；显式历史预览与
-  // paused / rejected / 未知等相位走既有呈现）。舞台存在期间中央无其他状态
-  // 行与操作按钮，状态文本唯一。
-  const activeRunStage = previewRun !== null && previewRun.runId === active?.runId
-    ? generationStageOf(previewRun, visible)
-    : null
+  // 本次生成态与终态舞台（预览目标的统一状态呈现；舞台存在期间中央无其他
+  // 状态行，状态文本唯一）：进行态只对本次提交 run 呈现；unknown / rejected
+  // 是终态，显式历史预览同一呈现，左右不互相矛盾。
+  const previewRunStage = previewRun !== null ? generationStageOf(previewRun, visible) : null
+  /** 可本机移除的空记录（终态 unknown/rejected、无远端 ID、无作品；Host 复核）。 */
+  const removablePreviewRun = previewRun !== null && previewRunStage !== null
+    && (previewRunStage === 'unknown' || previewRunStage === 'rejected')
+    && isDisposableRunOf(previewRun)
   const selectImage = (runId: CreativeRunId, index: number): void => {
     setBlank(false)
     setPreviewTarget(runId === active?.runId ? 'active' : runId)
@@ -520,6 +533,51 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
     )
   }
 
+  /**
+   * 空记录移除确认执行：Host 裁决并持久化（仅本机；不取消、不重发远端）。
+   * 成功后清理中央与左侧——预览定位承接下一批现存槽位或回空态，焦点移入预
+   * 览区标题（确认层关闭后原触发按钮已随舞台消失）；草稿与参考草稿不动。
+   * 失败播报可重试（舞台入口仍在）。换员工代次失效后迟到结论不落地。
+   */
+  // 只读核实当前预览的 unknown run（「找回结果」入口）：命中后由 store 直接
+  // 使用返回的 run 承接（active 立即接管、已选历史进 watched 快照并跟随落定
+  // 自动刷新到 saved / 失败 / 暂停），页面无需再手动重读；不可确认/不可用播
+  // 报同一条可再查提示（保持 unknown）。不把不确定当失败，也绝不重发请求。
+  const recoverPreviewRun = (runId: CreativeRunId): void => {
+    if (lookupPendingRunId !== null) return
+    setLookupPendingRunId(runId)
+    void actions.lookupRun(runId).then(result => {
+      setLookupPendingRunId(null)
+      if (result === 'confirmed') return
+      noticeSeqRef.current += 1
+      setNotice({ id: noticeSeqRef.current, text: t('result.lookupUnconfirmed') })
+    })
+  }
+
+  const confirmRunRemoval = (): void => {
+    if (pendingRunRemoval === null) return
+    const runId = pendingRunRemoval
+    setPendingRunRemoval(null)
+    const epoch = generation.current
+    void actions.removeRun(runId).then(removed => {
+      if (epoch !== generation.current) return
+      if (!removed) {
+        noticeSeqRef.current += 1
+        setNotice({ id: noticeSeqRef.current, text: t('action.removeFailed') })
+        return
+      }
+      const remaining = recent.filter(row => row.runId !== runId && (row.slots === undefined || liveSlots(row.slots).length > 0))
+      const next = remaining[0]
+      if (next !== undefined) {
+        const index = next.slots === undefined ? 1 : liveSlots(next.slots)[0]?.index ?? 1
+        selectImage(next.runId, index)
+      } else {
+        setBlank(true)
+      }
+      previewTitleRef.current?.focus()
+    })
+  }
+
   // 历史图片重试保存结束后，重新读取近史和正在查看的记录。
   const prevRetryPendingRef = useRef(state.retrySavePending)
   const prevRetryEmployeeRef = useRef(employeeId)
@@ -594,6 +652,7 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
     setCanvasSlot(null)
     setRegenRun(null)
     setPendingDelete(null)
+    setPendingRunRemoval(null)
     setHistoryOpen(false)
   }
 
@@ -675,7 +734,7 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
                         <RecentRuns {...rail} />
                         <section className={css.previewPane} aria-label={t('preview.title')}>
                           <div className={css.previewHead}>
-                            <h2 className={css.paneTitle}>{t('preview.title')}</h2>
+                            <h2 ref={previewTitleRef} tabIndex={-1} className={css.paneTitle}>{t('preview.title')}</h2>
                             <button type='button' className={css.historyButton} aria-expanded={historyOpen} onClick={() => { setHistoryOpen(true) }}>
                               {t('history.openPanel')}
                             </button>
@@ -698,13 +757,39 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
                                         />
                                       )
                                     : empty
-                                  : activeRunStage !== null
+                                  : previewRunStage !== null
                                     ? (
-                                        // 受理后生成/保存中：单一状态文本的舞台，绑定受理投影。
+                                        // 受理后生成/保存中与 unknown/rejected 终态：单一状态文
+                                        // 本的棋盘格舞台，绑定 run 投影；终态附过滤后的稳定诊断
+                                        // 码与（可移除空记录时的）本机移除入口。
                                         <GenerationStage
                                           t={t}
                                           models={bootstrap?.models}
-                                          info={{ phase: activeRunStage, ...runStageInfoOf(previewRun) }}
+                                          info={{
+                                            phase: previewRunStage,
+                                            ...runStageInfoOf(previewRun),
+                                            diagnosticCode: diagnosticCodeOf(previewRun),
+                                            ...(previewRunStage === 'rejected' ? { reasonText: rejectedReasonOf(t, previewRun) } : {}),
+                                          }}
+                                          actions={
+                                            <>
+                                              {previewRunStage === 'unknown' && (
+                                                <Button
+                                                  variant='outline'
+                                                  size='sm'
+                                                  disabled={lookupPendingRunId !== null}
+                                                  onClick={() => { recoverPreviewRun(previewRun.runId) }}
+                                                >
+                                                  {t('action.recoverRun')}
+                                                </Button>
+                                              )}
+                                              {removablePreviewRun && (
+                                                <Button variant='outline' size='sm' onClick={() => { setPendingRunRemoval(previewRun.runId) }}>
+                                                  {t('action.removeRun')}
+                                                </Button>
+                                              )}
+                                            </>
+                                          }
                                         />
                                       )
                                     : (
@@ -824,6 +909,16 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
           }}
         />
       )}
+      {pendingRunRemoval !== null && (
+        <PageConfirmDialog
+          t={t}
+          title={t('confirm.removeRunTitle')}
+          body={t('confirm.removeRunBody')}
+          confirmLabel={t('confirm.removeRunAccept')}
+          onConfirm={confirmRunRemoval}
+          onCancel={() => { setPendingRunRemoval(null) }}
+        />
+      )}
     </KitLocaleProvider>
   )
 }
@@ -869,20 +964,69 @@ function submitBlockKeyOf(reason: CreativeSubmitBlockReason): CreativeLocaleKey 
 }
 
 /**
- * 受理 run 的中央生成态派生（与 {@linkcode RunStatus} 同一状态源口径）：
- * `submitting`/`tracking` 为生成中；远端已成功且保存未落定为保存中。批次内
- * 已有可显示的已保存作品（部分完成）返回 `null` 退回画布视图——画布视图的
- * 进度行承担部分完成呈现。paused / rejected / 未知等相位不属生成态，返回
- * `null` 由既有状态行与动作入口呈现（错误恢复不进舞台）。
+ * 受理 run 的中央状态舞台派生（与 {@linkcode RunStatus} 同一状态源口径）：
+ * `submitting`/`tracking` 为生成中；远端已成功且保存未落定为保存中；
+ * `submissionUnknown`/`rejected` 是终态舞台（棋盘格 + 准确状态与过滤后的稳
+ * 定诊断码），与左侧瓦片同一口径。批次内已有可显示的已保存作品（部分完成）
+ * 返回 `null` 退回画布视图——画布视图的进度行承担部分完成呈现。paused 相位
+ * 不属舞台，返回 `null` 由既有状态行与恢复入口呈现（错误恢复不进舞台）。
  * @param run - the accepted run projection.
  * @param visibleSlots - the live (non-deleted) slots of the previewed run.
  * @returns the stage phase, or `null` when the canvas view applies.
  */
-function generationStageOf(run: CreativeRun, visibleSlots: readonly CreativeRunSlot[]): 'generating' | 'saving' | null {
+function generationStageOf(
+  run: CreativeRun,
+  visibleSlots: readonly CreativeRunSlot[],
+): 'generating' | 'saving' | 'unknown' | 'rejected' | null {
   const hasSaved = visibleSlots.some(slot => slotDisplayOf(slot).kind === 'saved')
   if (run.phase === 'submitting' || run.phase === 'tracking') return hasSaved ? null : 'generating'
+  if (run.phase === 'submissionUnknown') return hasSaved ? null : 'unknown'
+  if (run.phase === 'rejected') return hasSaved ? null : 'rejected'
   const saving = run.slots.some(slot => slot.remote === 'succeeded' && (slot.save === 'none' || slot.save === 'fetching'))
   return saving && !hasSaved ? 'saving' : null
+}
+
+/** 稳定诊断码的展示过滤：只放行固定形状（字母开头的字母/数字/下划线短码，
+ * 如 `workbench_call_failed`、`CREATIVE_PROTOCOL_INVALID`）；任何上游自由文
+ * 本或消息不显示。 */
+const DIAGNOSTIC_CODE_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,63}$/u
+
+/**
+ * run 的首个可展示诊断码（槽位稳定错误码按固定形状过滤）；无可展示码为
+ * `null`。
+ * @param run - the run projection.
+ * @returns the filtered diagnostic code, or `null`.
+ */
+function diagnosticCodeOf(run: CreativeRun): string | null {
+  for (const slot of run.slots) {
+    if (slot.errorCode !== null && DIAGNOSTIC_CODE_PATTERN.test(slot.errorCode)) return slot.errorCode
+  }
+  return null
+}
+
+/**
+ * `rejected` 的未受理原因文案：首个槽的稳定码承载 Host 已知原因（未激活、
+ * 未广播、权限丢失等），按码映射词典区分呈现，无码落通用未受理文案。
+ * @param t - the page translate helper.
+ * @param run - the rejected run projection.
+ * @returns the localized reason text.
+ */
+function rejectedReasonOf(t: WorkbenchTranslate, run: CreativeRun): string {
+  const code = run.slots[0]?.errorCode ?? null
+  return code === null ? t('preview.rejected') : failureMessageOf({ code, detail: undefined }, t)
+}
+
+/**
+ * 可本机移除的空记录（与 Host `removeRunIfDisposable` 同一判据的客户端预
+ * 判）：终态 `rejected`/`submissionUnknown`、无远端任务号（不可核查）、全部
+ * 槽位无作品登记。入口据此渲染，Host 落盘前再复核。
+ * @param run - the run projection.
+ * @returns whether the run qualifies for local removal.
+ */
+function isDisposableRunOf(run: CreativeRun): boolean {
+  return (run.phase === 'rejected' || run.phase === 'submissionUnknown')
+    && run.remoteId === null
+    && run.slots.every(slot => slot.assetId === null)
 }
 
 /** 舞台信息（冻结快照来源；延迟受理相位绑定提交时意图，不读可变草稿）。 */

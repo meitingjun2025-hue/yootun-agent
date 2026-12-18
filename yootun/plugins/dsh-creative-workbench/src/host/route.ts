@@ -164,6 +164,8 @@ function bindHandlers(selectHandlers: CreativeHandlerSelection, access: Creative
       case 'asset': return handlers.asset(args)
       case 'setFavorite': return handlers.setFavorite(args)
       case 'deleteAsset': return handlers.deleteAsset(args)
+      case 'removeRun': return handlers.removeRun(args)
+      case 'imageTaskLookup': return handlers.imageTaskLookup(args)
     }
   }
   const bound: Record<string, KitActionHandler<'ok', StableErrorCode, ValidatedActionArgs>> = {}

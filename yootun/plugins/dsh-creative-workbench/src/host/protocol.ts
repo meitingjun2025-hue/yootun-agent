@@ -259,6 +259,8 @@ export const ACTION_SCHEMAS: Readonly<Record<string, ActionSchema>> = Object.fre
   asset: { required: ['assetId'], fields: { assetId: 'assetId' } },
   setFavorite: { required: ['assetId', 'favorite'], fields: { assetId: 'assetId', favorite: 'favorite' } },
   deleteAsset: { required: ['assetId', 'confirm'], fields: { assetId: 'assetId', confirm: 'confirm' } },
+  removeRun: { required: ['runId', 'confirm'], fields: { runId: 'runId', confirm: 'confirm' } },
+  imageTaskLookup: { required: ['runId'], fields: { runId: 'runId' } },
 })
 
 // ---------------------------------------------------------------------------
@@ -352,9 +354,28 @@ export interface DeleteAssetActionArgs {
   readonly confirm: true
 }
 
+/**
+ * `removeRun` 的参数：本机移除一条不可核查的终态空 run（仅本机；不取消、不
+ * 重发远端）。`confirm` 已在传输层确证为显式 `true`。
+ */
+export interface RemoveRunActionArgs {
+  readonly [key: string]: unknown
+  readonly action: 'removeRun'
+  readonly runId: RunId
+  readonly confirm: true
+}
+
+/** `imageTaskLookup` 的参数：按原意图键对一条 unknown run 只读核实。 */
+export interface ImageTaskLookupActionArgs {
+  readonly [key: string]: unknown
+  readonly action: 'imageTaskLookup'
+  readonly runId: RunId
+}
+
 /** 全部 action 窄化参数的判别联合。 */
 export type ValidatedActionArgs =
   | BootstrapActionArgs
+  | ImageTaskLookupActionArgs
   | CreateActionArgs
   | RecentActionArgs
   | RunActionArgs
@@ -364,6 +385,7 @@ export type ValidatedActionArgs =
   | AssetActionArgs
   | SetFavoriteActionArgs
   | DeleteAssetActionArgs
+  | RemoveRunActionArgs
 
 /** `query` 的搜索语义规范化：去两端空格，空串省略（空串取消搜索）。 */
 function narrowQueryText(raw: unknown): string | undefined {
@@ -463,6 +485,17 @@ export function validateActionArgs(action: string, body: Record<string, unknown>
         assetId: narrowAssetId('assetId', body['assetId']),
         confirm: narrowTrue('confirm', body['confirm']),
       })
+    case 'removeRun':
+      return Object.freeze({
+        action: 'removeRun',
+        runId: narrowRunId('runId', body['runId']),
+        confirm: narrowTrue('confirm', body['confirm']),
+      })
+    case 'imageTaskLookup':
+      return Object.freeze({
+        action: 'imageTaskLookup',
+        runId: narrowRunId('runId', body['runId']),
+      })
     default:
       return invalid(`unknown action`)
   }
@@ -510,6 +543,19 @@ export interface CreativeRouteHandlers {
   setFavorite(args: SetFavoriteActionArgs): Promise<CreativeHandlerPayload>
   /** 删除作品（删除完成后才返回；重复请求按已删收敛）。 */
   deleteAsset(args: DeleteAssetActionArgs): Promise<CreativeHandlerPayload>
+  /**
+   * 本机移除一条不可核查的终态空 run（`rejected`/`submissionUnknown`、无远端
+   * ID、无作品）：只删本机索引记录，不取消、不重发远端；已不存在的 runId 幂
+   * 等收敛为成功。不满足移除条件抛 `CREATIVE_STORE_STATE_INVALID`。
+   */
+  removeRun(args: RemoveRunActionArgs): Promise<CreativeHandlerPayload>
+  /**
+   * 按原意图键对一条 unknown run 只读核实既有受理（tools 的
+   * `workbench_image_task_lookup`）：命中且匹配当前 run（通道 / kind / 张数）
+   * 时受控找回（写远端 ID 并恢复跟踪），否则保持 unknown 可再查。只读工具
+   * 调用之外唯一可能的写是确认命中后的 `recoverUnknownRun`；绝不重发或补投。
+   */
+  imageTaskLookup(args: ImageTaskLookupActionArgs): Promise<CreativeHandlerPayload>
 }
 
 /**

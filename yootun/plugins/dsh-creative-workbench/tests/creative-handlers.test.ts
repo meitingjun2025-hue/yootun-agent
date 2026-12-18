@@ -9,7 +9,8 @@
  * 与游标拒绝；run 投影字段；resumeQuery（无远端 ID 不假造查询、paused 恢复）；
  * retrySave（非可重试槽拒绝、恢复轮取回同一产物）；gallery 分页与筛选、asset
  * 详情、setFavorite 目标值与等待期间换人不交付、deleteAsset 真实收敛与重复
- * 删除不泄露存在性；bootstrap 另投影部署开关三状态（默认全关、仅创建、创建
+ * 删除不泄露存在性、removeRun 空白终态记录移除（可移除、不满足条件拒绝、
+ * 重复移除幂等）与等待期间换人不交付；bootstrap 另投影部署开关三状态（默认全关、仅创建、创建
  * 加批量：maxCount 批量开才 4，其余 limits 面与表单默认不受影响）；全部
  * action 的票据失效一律 CREATIVE_ACCESS_UNAVAILABLE；
  * 投影最小披露（无路径、无 Base64、无意图摘要、无临时 URL）。全部使用真实
@@ -37,7 +38,9 @@ import {
   type CreativeRouteHandlers,
   type DeleteAssetActionArgs,
   type GalleryActionArgs,
+  type ImageTaskLookupActionArgs,
   type RecentActionArgs,
+  type RemoveRunActionArgs,
   type ResumeQueryActionArgs,
   type RetrySaveActionArgs,
   type RunActionArgs,
@@ -114,15 +117,16 @@ type ConnectorStep = () => Promise<ToolCallOutcome>
  * 内存连接器替身：记录调用并按工具名分流弹步响应；对应队列空即挂起。
  * create 与 get 分流，跟踪单元的读不会消费为创建准备的响应步。
  */
-function fakeConnector(): { face: CreativeMediaConnector; calls: RecordedCall[]; enqueueCreate(step: ConnectorStep): void; enqueueGet(step: ConnectorStep): void } {
+function fakeConnector(): { face: CreativeMediaConnector; calls: RecordedCall[]; enqueueCreate(step: ConnectorStep): void; enqueueGet(step: ConnectorStep): void; enqueueLookup(step: ConnectorStep): void } {
   const calls: RecordedCall[] = []
   const createQueue: ConnectorStep[] = []
   const getQueue: ConnectorStep[] = []
+  const lookupQueue: ConnectorStep[] = []
   return {
     face: {
       async callTool(_caller, _domain, name, args) {
         calls.push({ name, args })
-        const queue = name === IMAGE_CREATE_TOOL_NAME ? createQueue : getQueue
+        const queue = name === IMAGE_CREATE_TOOL_NAME ? createQueue : name === 'workbench_image_task_lookup' ? lookupQueue : getQueue
         const step = queue.shift()
         if (step === undefined) return new Promise<ToolCallOutcome>(() => {})
         return step()
@@ -131,6 +135,7 @@ function fakeConnector(): { face: CreativeMediaConnector; calls: RecordedCall[];
     calls,
     enqueueCreate(step) { createQueue.push(step) },
     enqueueGet(step) { getQueue.push(step) },
+    enqueueLookup(step) { lookupQueue.push(step) },
   }
 }
 
@@ -284,6 +289,7 @@ async function makeRig(options: RigOptions = {}): Promise<Rig> {
     gallery: galleryView,
     runs,
     tracker,
+    connector: connector.face,
     decoder: options.decoder ?? fakeDecoder(),
     limits: LIMITS,
     budget,
@@ -358,6 +364,8 @@ function validatedArgs(action: 'gallery', body: Record<string, unknown>): Galler
 function validatedArgs(action: 'asset', body: Record<string, unknown>): AssetActionArgs
 function validatedArgs(action: 'setFavorite', body: Record<string, unknown>): SetFavoriteActionArgs
 function validatedArgs(action: 'deleteAsset', body: Record<string, unknown>): DeleteAssetActionArgs
+function validatedArgs(action: 'removeRun', body: Record<string, unknown>): RemoveRunActionArgs
+function validatedArgs(action: 'imageTaskLookup', body: Record<string, unknown>): ImageTaskLookupActionArgs
 function validatedArgs(action: ValidatedActionArgs['action'], body: Record<string, unknown>): ValidatedActionArgs {
   const args = validateActionArgs(action, body)
   assert.strictEqual(args.action, action, 'validated args must carry the requested action')
@@ -514,7 +522,7 @@ test('B3b bootstrap 的 openai 通道开关：未配置不暴露 GPT 档案，�
     const runs = createCreativeRunService({ store, connector: connector.face, access: access.service, budget: BUDGET })
     for (const openaiEnabled of [undefined, true]) {
       const handlers = createCreativeHandlers({
-        ticket, access: access.service, gallery, runs, tracker, decoder: fakeDecoder(), limits: LIMITS, budget: BUDGET,
+        ticket, access: access.service, gallery, runs, tracker, connector: connector.face, decoder: fakeDecoder(), limits: LIMITS, budget: BUDGET,
         ...(openaiEnabled === undefined ? {} : { openaiEnabled }),
       })
       const payload = expectOk(await handlers.bootstrap())
@@ -968,7 +976,7 @@ test('C16 预算超限整体拒绝：CREATIVE_INPUT_TOO_LARGE 携带上限', asy
     const connector = fakeConnector()
     const tracker = createCreativeTracker({ store, connector: connector.face, access: access.service, pipeline: fakePipeline().pipeline }, { jitterRatio: 0 })
     const runs = createCreativeRunService({ store, connector: connector.face, access: access.service, budget: TINY_BUDGET })
-    const handlers = createCreativeHandlers({ ticket, access: access.service, gallery, runs, tracker, decoder: fakeDecoder(), limits: LIMITS, budget: TINY_BUDGET })
+    const handlers = createCreativeHandlers({ ticket, access: access.service, gallery, runs, tracker, connector: connector.face, decoder: fakeDecoder(), limits: LIMITS, budget: TINY_BUDGET })
     const payload = await handlers.create(createArgs())
     const denied = expectError(payload, 'CREATIVE_INPUT_TOO_LARGE')
     assert.equal(denied['limit'], TINY_BUDGET.maxChannelJsonBytes)
@@ -1283,11 +1291,119 @@ test('G6 删除等待期间换人不交付旧结果（已开工的删除如实�
   }
 })
 
+test('G7 removeRun 隐藏空白终态记录：可见列表消失、幂等凭据保留、不满足条件拒绝', async () => {
+  const rig = await makeRig()
+  try {
+    // submissionUnknown 无远端 ID 无作品：可移除并从最近生成消失。
+    rig.advanceClock(1000)
+    const blankRunId = await seedRegisteredRun(rig, '结果不明提示词')
+    await rig.store.updateRun(blankRunId, (draft) => ({ ...draft, phase: 'submissionUnknown' }))
+    const removed = expectOk(await rig.handlers.removeRun(validatedArgs('removeRun', { runId: blankRunId, confirm: true })))
+    assert.equal(removed['removed'], true)
+    // 可见列表不再含该记录（bootstrap 与 recent 同一过滤）。
+    const recentAfter = expectOk(await rig.handlers.recent(validatedArgs('recent', {})))
+    assert.equal((recentAfter['runs'] as readonly unknown[]).some((row) => (row as { runId: unknown })['runId'] === blankRunId), false)
+    const bootstrapAfter = expectOk(await rig.handlers.bootstrap())
+    assert.equal((bootstrapAfter['recent'] as readonly unknown[]).some((row) => (row as { runId: unknown })['runId'] === blankRunId), false)
+    // 幂等凭据保留在索引内（hidden 标记），同键重放不重新发出创建。
+    const hidden = rig.gallery.store.readIndex().runs.find((candidate) => candidate.runId === blankRunId)
+    assert.equal(hidden?.hidden, true)
+    // 重复移除幂等收敛为成功，不暴露 run 是否曾存在。
+    const again = expectOk(await rig.handlers.removeRun(validatedArgs('removeRun', { runId: blankRunId, confirm: true })))
+    assert.equal(again['removed'], true)
+    // settled 有远端 ID 有作品：拒绝为稳定 CREATIVE_STORE_STATE_INVALID 且原样保留。
+    const seeded = await seedSavedAsset(rig)
+    expectError(
+      await rig.handlers.removeRun(validatedArgs('removeRun', { runId: seeded.runId, confirm: true })),
+      'CREATIVE_STORE_STATE_INVALID',
+    )
+    assert.equal(rig.gallery.store.readIndex().runs.length, 2)
+    assert.equal(rig.gallery.store.readIndex().assets.length, 1)
+  } finally {
+    await rig.dispose()
+  }
+})
+
+test('G8 removeRun 换人后旧票据不交付：移除不开工', async () => {
+  const rig = await makeRig()
+  try {
+    rig.advanceClock(1000)
+    const blankRunId = await seedRegisteredRun(rig, '结果不明提示词')
+    await rig.store.updateRun(blankRunId, (draft) => ({ ...draft, phase: 'submissionUnknown' }))
+    rig.access.rotate('employee-002')
+    expectError(await rig.handlers.removeRun(validatedArgs('removeRun', { runId: blankRunId, confirm: true })), 'CREATIVE_ACCESS_UNAVAILABLE')
+    assert.equal(rig.gallery.store.readIndex().runs.length, 1, 'the rotated ticket never starts the removal')
+  } finally {
+    await rig.dispose()
+  }
+})
+
+test('G9 imageTaskLookup 只读核实：命中受控找回、不匹配保持 unknown、hidden 不核实', async () => {
+  const rig = await makeRig()
+  try {
+    // 场景一：匹配命中（通道与张数一致）→ 写 ID 进 tracking 并恢复跟踪。
+    rig.advanceClock(1000)
+    const hitRunId = await seedRegisteredRun(rig, '结果不明命中')
+    await rig.store.updateRun(hitRunId, (draft) => ({ ...draft, phase: 'submissionUnknown' }))
+    const creationsBefore = createCallCount(rig)
+    rig.connector.enqueueLookup(() => Promise.resolve({
+      structuredContent: { confirmed: true, id: REMOTE_A, channel: 'ark', kind: 'image', status: 'queued', createdAt: '2026-12-16T08:32:00.000Z' },
+      content: null,
+    }))
+    const hit = expectOk(await rig.handlers.imageTaskLookup(validatedArgs('imageTaskLookup', { runId: hitRunId })))
+    assert.equal(hit['found'], true)
+    const recoveredRun = runOf(hit)
+    assert.equal(recoveredRun['phase'], 'tracking')
+    assert.equal(recoveredRun['remoteId'], REMOTE_A)
+    // 只读红线：核实与找回零创建调用。
+    assert.equal(createCallCount(rig), creationsBefore)
+
+    // 场景二：张数不匹配（run 受理 2 张、收据批次 1 张）→ found:false 保持 unknown。
+    rig.advanceClock(1000)
+    const twoRegistration = await rig.store.registerRun({
+      intentId: newIntentId(),
+      intentDigest: 'a'.repeat(64),
+      prompt: '结果不明两张',
+      settings: resolveImageSpec({ model: SEEDREAM_5_5, ratio: null, resolution: '1K' }, 0).settings,
+      requestedCount: 2,
+      referenceCount: 0,
+    })
+    const twoRunId = twoRegistration.run.runId
+    await rig.store.updateRun(twoRunId, (draft) => ({ ...draft, phase: 'submissionUnknown' }))
+    rig.connector.enqueueLookup(() => Promise.resolve({
+      structuredContent: { confirmed: true, id: REMOTE_B, channel: 'ark', kind: 'image', status: 'queued', createdAt: '2026-12-16T08:32:00.000Z' },
+      content: null,
+    }))
+    const mismatched = expectOk(await rig.handlers.imageTaskLookup(validatedArgs('imageTaskLookup', { runId: twoRunId })))
+    assert.equal(mismatched['found'], false)
+    assert.equal(rig.gallery.store.findRun(twoRunId)?.phase, 'submissionUnknown')
+
+    // 场景三：工具不可确认（MEDIA_TASK_NOT_FOUND 信封）→ found:false 且可再查。
+    rig.connector.enqueueLookup(() => Promise.resolve({
+      structuredContent: { error: { code: 'MEDIA_TASK_NOT_FOUND', message: 'x', retryable: false, requestId: 'r' } },
+      content: null,
+    }))
+    const missing = expectOk(await rig.handlers.imageTaskLookup(validatedArgs('imageTaskLookup', { runId: twoRunId })))
+    assert.equal(missing['found'], false)
+
+    // 场景四：已移除（hidden）的 run 不核实、不泄露存在性、绝不复活。
+    rig.advanceClock(1000)
+    const hiddenRunId = await seedRegisteredRun(rig, '结果不明已移除')
+    await rig.store.updateRun(hiddenRunId, (draft) => ({ ...draft, phase: 'submissionUnknown' }))
+    assert.equal(await rig.store.removeRunIfDisposable(hiddenRunId), true)
+    const hiddenLookup = expectOk(await rig.handlers.imageTaskLookup(validatedArgs('imageTaskLookup', { runId: hiddenRunId })))
+    assert.equal(hiddenLookup['found'], false)
+    assert.equal(rig.gallery.store.findRun(hiddenRunId)?.hidden, true)
+  } finally {
+    await rig.dispose()
+  }
+})
+
 // ---------------------------------------------------------------------------
 // 授权绑定全景与最小披露。
 // ---------------------------------------------------------------------------
 
-test('A1 全部十个 action 在票据失效时一律 CREATIVE_ACCESS_UNAVAILABLE 且零调用', async () => {
+test('A1 全部十二个 action 在票据失效时一律 CREATIVE_ACCESS_UNAVAILABLE 且零调用', async () => {
   const rig = await makeRig()
   try {
     const seeded = await seedSavedAsset(rig)
@@ -1303,6 +1419,8 @@ test('A1 全部十个 action 在票据失效时一律 CREATIVE_ACCESS_UNAVAILABL
       { name: 'asset', run: () => rig.handlers.asset(validatedArgs('asset', { assetId: seeded.assetId })) },
       { name: 'setFavorite', run: () => rig.handlers.setFavorite(validatedArgs('setFavorite', { assetId: seeded.assetId, favorite: true })) },
       { name: 'deleteAsset', run: () => rig.handlers.deleteAsset(validatedArgs('deleteAsset', { assetId: seeded.assetId, confirm: true })) },
+      { name: 'removeRun', run: () => rig.handlers.removeRun(validatedArgs('removeRun', { runId: seeded.runId, confirm: true })) },
+      { name: 'imageTaskLookup', run: () => rig.handlers.imageTaskLookup(validatedArgs('imageTaskLookup', { runId: seeded.runId })) },
     ]
     for (const probe of probes) {
       expectError(await probe.run(), 'CREATIVE_ACCESS_UNAVAILABLE')

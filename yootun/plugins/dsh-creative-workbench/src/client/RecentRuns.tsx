@@ -29,14 +29,23 @@ export function RecentRuns(props: RecentRunsProps): ReactNode {
     if (display?.kind === 'deleted' || (assetId && deleted.has(assetId))) return []
     const index = slot?.index ?? 1
     const active = selected?.runId === run.runId && selected.index === index
-    const status = display ? t(statusKeyOf(display)) : run.title
+    // run 级终态优先于槽位投影：unknown / rejected 批次的未落定槽不再是
+    // 「生成中」，与中央舞台同一口径，左右不互相矛盾（无作品批次无从辨认）。
+    // 瓦片面积小，终态以短语呈现；完整状态进 aria-label 与 title。
+    const status = run.phase === 'submissionUnknown'
+      ? t('result.slotUnknown')
+      : run.phase === 'rejected' ? t('result.slotRejected')
+        : display ? t(statusKeyOf(display)) : run.title
+    const tileStatus = run.phase === 'submissionUnknown'
+      ? t('result.tileUnknown')
+      : run.phase === 'rejected' ? t('result.tileRejected') : status
     const label = `${run.title} · ${t('result.slotLabel', { index })} · ${status}`
     return [
       <li key={`${run.runId}:${String(index)}`}>
         <button type='button' className={css.historyItem} aria-label={label} title={label}
           data-active={active || undefined} aria-current={active || undefined}
           onClick={() => { onSelect(run.runId, index) }}>
-          {assetId ? <GalleryThumb t={t} assetId={assetId} /> : <span aria-hidden='true'>{status}</span>}
+          {assetId ? <GalleryThumb t={t} assetId={assetId} /> : <span aria-hidden='true'>{tileStatus}</span>}
         </button>
       </li>,
     ]

@@ -18,6 +18,7 @@ import { findModelEntry, OPENAI_CHANNEL } from './catalog.ts'
 import { createCreativeHandlers } from './handlers.ts'
 import { CreativeFileError, type CreativeFileDownloader } from './files.ts'
 import type { CreativeEmployeeSession, CreativeLifecycle } from './lifecycle.ts'
+import type { CreativeMediaConnector } from './media.ts'
 import type { CreateActionArgs, CreativeHandlerPayload, CreativeRouteHandlers } from './protocol.ts'
 import type { CreativeActionRouteDeps, CreativeFileRouteDeps } from './route.ts'
 import type { CreativeImageDecoder } from './references.ts'
@@ -72,6 +73,8 @@ export interface CreativeRouteAssemblyInput {
   readonly referenceDecoder: CreativeImageDecoder
   /** 解析后的部署配置（预算、参考上限与付费前置开关的唯一事实来源）。 */
   readonly config: CreativeConfig
+  /** 连接器最小 face（handlers 的只读核实工具调用消费；与 lifecycle 同源）。 */
+  readonly connector: CreativeMediaConnector
 }
 
 /** 两个同源路由的按票依赖（`createCreativeRouteHandler` / `createCreativeFileRouteHandler` 直消费）。 */
@@ -130,7 +133,7 @@ function paidActionRejection(args: CreateActionArgs, config: CreativeConfig): Cr
  * @returns the route deps for both same-origin routes.
  */
 export function createCreativeRouteAssembly(input: CreativeRouteAssemblyInput): CreativeRouteAssembly {
-  const { access, lifecycle, referenceDecoder, config } = input
+  const { access, lifecycle, referenceDecoder, config, connector } = input
 
   /**
    * 按开工原票打开（或合并）该员工代次的会话：openFor 只消费传入票据——同代
@@ -156,6 +159,7 @@ export function createCreativeRouteAssembly(input: CreativeRouteAssemblyInput): 
         gallery: session.gallery,
         runs: session.runService,
         tracker: session.tracker,
+        connector,
         decoder: referenceDecoder,
         limits: config.references,
         budget: config.requests.budget,

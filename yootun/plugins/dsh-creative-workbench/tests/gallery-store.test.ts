@@ -3,7 +3,9 @@
  * cwi→cwr 稳定派生、同意图同摘要重放与异摘要拒绝、不同意图相同内容并存、
  * 并发登记恰好一次新建、重启后同意图重放、`remoteId` 单写守卫、phase/save/
  * remote 三张迁移表、`reserveAsset → commitAsset` 写入顺序与迟到保存拒绝、
- * 收藏值语义、删除两段事务与幂等收敛、空历史清理、写失败不覆盖（只读目录
+ * 收藏值语义、删除两段事务与幂等收敛、空历史清理、空白终态记录移除（可见性
+ * 隐藏、幂等收敛、误删防护、同键重放不重发）、unknown 受控找回（hidden 与
+ * 竞态零变化）、写失败不覆盖（只读目录
  * 注入）、坏索引停写、updateRun 回调原引用真 no-op（不写盘、revision 不动）、
  * 受控恢复（staging 清理、孤儿隔离、续删与 fetching 清
  * 单）、同员工根双实例互斥、关闭排空（队列屏障下迟到写被隔离、已开始的写
@@ -526,6 +528,92 @@ test('空历史清理：全槽 deleted 且 settled 才移除；否则保持', as
     assert.equal(store.readIndex().runs.length, 0)
     // 已移除后再次 prune 报不存在。
     assert.equal(await store.pruneRunIfCleared(run.run.runId), false)
+  } finally {
+    await dispose()
+  }
+})
+
+test('空白终态记录移除：submissionUnknown 无 ID 无作品隐藏、幂等收敛、同键重放不重发、重启后凭据保留', async () => {
+  const { store, layout, dispose } = await makeStore()
+  try {
+    const intentId = newIntentId()
+    const run = await store.registerRun(newRunInput({ intentId, requestedCount: 2 }))
+    await store.updateRun(run.run.runId, (draft) => ({ ...draft, phase: 'submissionUnknown' }))
+    assert.equal(await store.removeRunIfDisposable(run.run.runId), true)
+    // 可见性隐藏而非物理删除：索引凭据保留，hidden 标记落盘。
+    const hidden = store.readIndex().runs.find((candidate) => candidate.runId === run.run.runId)
+    assert.equal(hidden?.hidden, true)
+    // 同 intentId 重放：按既有记录幂等收敛，不新建、不改 hidden。
+    const replay = await store.registerRun(newRunInput({ intentId, requestedCount: 2 }))
+    assert.equal(replay.outcome, 'replayed')
+    assert.equal(store.readIndex().runs.find((candidate) => candidate.runId === run.run.runId)?.hidden, true)
+    // 重复移除与不存在 runId 一律幂等收敛为成功。
+    assert.equal(await store.removeRunIfDisposable(run.run.runId), true)
+    assert.equal(await store.removeRunIfDisposable(runIdFromIntentId(newIntentId())), true)
+    // 重启后凭据保留且 hidden 不丢；同键重放仍幂等；再次移除仍幂等成功。
+    await store.dispose()
+    const reopened = await openCreativeGalleryStore(layout)
+    try {
+      assert.equal(reopened.readIndex().runs.find((candidate) => candidate.runId === run.run.runId)?.hidden, true)
+      const replayAfterReopen = await reopened.registerRun(newRunInput({ intentId, requestedCount: 2 }))
+      assert.equal(replayAfterReopen.outcome, 'replayed')
+      assert.equal(await reopened.removeRunIfDisposable(run.run.runId), true)
+    } finally {
+      await reopened.dispose()
+    }
+  } finally {
+    await dispose()
+  }
+})
+
+test('受控找回：仅可见 unknown 无 ID 槽 pending 可写 ID 进 tracking；hidden 与竞态零变化', async () => {
+  const { store, dispose } = await makeStore()
+  try {
+    const remoteId = REMOTE_ID
+    // 正常找回：unknown → tracking + 远端 ID 单写，槽位仍 pending。
+    const run = await store.registerRun(newRunInput())
+    await store.updateRun(run.run.runId, (draft) => ({ ...draft, phase: 'submissionUnknown' }))
+    const recovered = await store.recoverUnknownRun(run.run.runId, remoteId)
+    assert.ok(recovered !== null)
+    assert.equal(recovered.phase, 'tracking')
+    assert.equal(recovered.remoteId, remoteId)
+    // 已跟踪后再找回：零变化。
+    assert.equal(await store.recoverUnknownRun(run.run.runId, remoteId), null)
+    // hidden 的 unknown 绝不找回（移除竞争以移除为准）。
+    const hiddenRun = await store.registerRun(newRunInput())
+    await store.updateRun(hiddenRun.run.runId, (draft) => ({ ...draft, phase: 'submissionUnknown' }))
+    assert.equal(await store.removeRunIfDisposable(hiddenRun.run.runId), true)
+    assert.equal(await store.recoverUnknownRun(hiddenRun.run.runId, remoteId), null)
+    assert.equal(store.readIndex().runs.find((candidate) => candidate.runId === hiddenRun.run.runId)?.hidden, true)
+    // 不存在的 runId：零变化。
+    assert.equal(await store.recoverUnknownRun(runIdFromIntentId(newIntentId()), remoteId), null)
+  } finally {
+    await dispose()
+  }
+})
+
+test('空白终态记录移除拒绝路径：未终态、有远端 ID、有作品一律保持原样', async () => {
+  const { store, dispose } = await makeStore()
+  try {
+    // 未终态（刚登记，submitting）：不可移除。
+    const submitting = await store.registerRun(newRunInput())
+    assert.equal(await store.removeRunIfDisposable(submitting.run.runId), false)
+    assert.equal(store.readIndex().runs.length, 1)
+    // 有远端任务号（可核查）：即使终态也不可移除。
+    const tracked = await store.registerRun(newRunInput())
+    await store.updateRun(tracked.run.runId, (draft) => ({ ...draft, phase: 'tracking', remoteId: REMOTE_ID }))
+    assert.equal(await store.removeRunIfDisposable(tracked.run.runId), false)
+    assert.equal(store.readIndex().runs.length, 2)
+    // settled 终态但有远端 ID 与已登记作品：不可移除（无 ID 的 run 在模型层
+    // 不允许携带保存进度，「终态 + 无 ID」因此必然无作品，误删防护双重成立）。
+    const withAsset = await store.registerRun(newRunInput())
+    await store.updateRun(withAsset.run.runId, (draft) => ({ ...draft, phase: 'tracking', remoteId: REMOTE_ID }))
+    const assetId = await store.reserveAsset(withAsset.run.runId, 1)
+    await store.commitAsset(assetId, ASSET_META)
+    await store.updateRun(withAsset.run.runId, (draft) => ({ ...draft, phase: 'settled' }))
+    assert.equal(await store.removeRunIfDisposable(withAsset.run.runId), false)
+    assert.equal(store.readIndex().runs.length, 3)
+    assert.equal(store.readIndex().assets.length, 1)
   } finally {
     await dispose()
   }

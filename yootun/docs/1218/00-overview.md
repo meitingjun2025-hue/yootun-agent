@@ -9,6 +9,8 @@
 | 实施单 | 一句话 | 状态 |
 |---|---|---|
 | [wx-video-response-speed.md](features/wx-video-response-speed.md) | 微信视频快捷查询、标准回复收尾及历史图片按需加载 | 视频插件离线回放通过，真机待测 |
+| [creative-workbench-unknown-recovery.md](features/creative-workbench-unknown-recovery.md) | 创作台未知结果按原意图键只读核实与找回（消费 tools 的 `workbench_image_task_lookup`）：Host 只读 action + 受控迁移 submissionUnknown→tracking + 客户端有界自动核实与手动找回；绝不猜配、重发或复活已移除记录 | [本地验收通过](creative-workbench-acceptance.md)，待发布 |
+| [creative-workbench-narrow-viewport-unknown-states.md](features/creative-workbench-narrow-viewport-unknown-states.md) | 创作台窄视口（约 970）保留紧凑近史栏、unknown/rejected 中央改棋盘格舞台并显示过滤后的稳定诊断码、无远端 ID 空记录确认后从最近生成本机隐藏移除（保留幂等凭据防同键重发） | [本地验收通过](creative-workbench-acceptance.md)，待发布 |
 | [creative-workbench-openai-channel.md](features/creative-workbench-openai-channel.md) | 创作台接入 GPT Image 2.5 Sunburst（`channel=openai`）：模型选择、GPT 尺寸/参数约束、参考图上限 2、单张输出、投影与下载兼容；Tools 侧零改动，隔离环境已开放单张输出 | 隔离环境自动化验收通过，真实双图生成待用户验证 |
 | [creative-workbench-formal-downloads.md](features/creative-workbench-formal-downloads.md) | 企业桌面组合配置 Ark 和 GPT 的成品下载来源，覆盖无本地补丁时的模型可见性和生成开关 | 本地打包与独立验收通过，待发布 |
 | [creative-workbench-generation-stage.md](features/creative-workbench-generation-stage.md) | 工作台本次生成态舞台：修复提交后中央闪旧图再空白（提交在途不回退近史），中央改为棋盘格+星光+单一状态文本+本次提示词/参数的生成态呈现；纯客户端呈现层，Host/Tools 零改动 | 开发自测通过，待主线整包与独立验收 |

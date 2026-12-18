@@ -1,7 +1,8 @@
 /* 创作台首屏局部样式（1215 实施单 §1.2 画板 A/F、§1.6 复合交互规范；视觉全部
-   官方 token，容器名 yootun-kit-page 与 kit 页面壳共享）。三栏 208 / 1fr /
-   336，卡片 R20 背景低对比；断点对齐验收单 V02：≤1119 收起近史栏、≤879 预览
-   与表单堆叠、≤639 单列收紧并把关键触达提到 44px。悬停增强只在精确指针。 */
+   官方 token，容器名 yootun-kit-page 与 kit 页面壳共享）。宽容器三栏近史 /
+   预览 / 表单 336，卡片 R20 背景低对比；断点：≤1119 近史栏收成紧凑单列缩略
+   图（窄视口保留可点的最近生成）、≤879 预览与表单堆叠且近史改由历史按钮 +
+   浮层承载、≤639 单列收紧并把关键触达提到 44px。悬停增强只在精确指针。 */
 
 /* 顶部页签（UX-04：与页面标题同排，画板 C）：经 PluginHeader 标题行的 status
    槽挂载，紧随标题同排；页签组不压缩（标题自行省略），窄容器由头部折行接管。 */
@@ -494,7 +495,8 @@
   gap: 8px;
 }
 
-/* 历史入口只在 ≤1119（历史栏收起）显示；≥1120 三栏常驻，入口退出 a11y 树。 */
+/* 历史入口只在 ≤879（历史栏收起的堆叠布局）显示；≥1120 三栏常驻、880–1119
+   仍是紧凑单列近史栏，入口在这两档都不出现。 */
 .historyButton {
   display: none;
   flex-shrink: 0;
@@ -596,10 +598,38 @@
 
 /* ------------------------------------------------------------- 容器断点 */
 
-/* ≤1119：近史栏收起为预览标题旁的按钮（画板 G），浮层承载近史。 */
+/* ≤1119：近史栏保留为紧凑单列缩略图（窄视口仍有可点的最近生成，约 970 的
+   现场反馈），预览与表单分享剩余宽度；历史浮层入口只留给更窄的堆叠布局。 */
 @container yootun-kit-page (max-width: 1119px) {
   .workbenchGrid {
-    grid-template-columns: minmax(0, 1fr) 336px;
+    grid-template-columns: 76px minmax(0, 1fr) 336px;
+  }
+
+  .workbenchGrid > .historyPane .paneTitle {
+    gap: 4px;
+    flex-wrap: wrap;
+    padding: 0 8px;
+    font-size: 12px;
+  }
+
+  .workbenchGrid > .historyPane .paneTitle span {
+    font-size: 11px;
+  }
+
+  .workbenchGrid > .historyPane .historyItems {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    padding: 8px;
+  }
+}
+
+/* ≤879：预览与表单上下堆叠，页面保持一个主滚动区；近史栏收起为预览标题旁
+  的按钮（画板 G），浮层承载近史——更窄时历史入口仍然可达。 */
+@container yootun-kit-page (max-width: 879px) {
+  .workbenchGrid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    flex: 0 0 auto;
   }
 
   .workbenchGrid > .historyPane {
@@ -609,15 +639,7 @@
   .historyButton {
     display: inline-flex;
   }
-}
 
-/* ≤879：预览与表单上下堆叠，页面保持一个主滚动区。 */
-@container yootun-kit-page (max-width: 879px) {
-  .workbenchGrid {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto;
-    flex: 0 0 auto;
-  }
   .formCard { border-inline-start: none; border-top: 1px solid var(--dsw-alias-border-l2); }
   .previewCard {
     min-height: 280px;
@@ -743,9 +765,16 @@
   background: radial-gradient(closest-side, color-mix(in srgb, var(--dsw-static-blue-400) 28%, transparent), transparent);
 }
 
-/* 星光柔和脉动：只在允许动效的环境启用。 */
+/* 终态（unknown/rejected）：警示图标静态呈现、暖色星晕；不做进行中脉动。 */
+.generationStage[data-phase='unknown'] .stageBadge,
+.generationStage[data-phase='rejected'] .stageBadge {
+  color: var(--dsw-alias-state-warn-label);
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--dsw-alias-state-warn-label) 24%, transparent), transparent);
+}
+
+/* 星光柔和脉动：只在允许动效环境且仅进行态启用。 */
 @media (prefers-reduced-motion: no-preference) {
-  .stageBadge {
+  .generationStage:not([data-phase='unknown']):not([data-phase='rejected']) .stageBadge {
     animation: stage-badge-pulse 2.4s ease-in-out infinite;
   }
 
@@ -753,6 +782,21 @@
     0%, 100% { opacity: 1; transform: scale(1); }
     50% { opacity: 0.72; transform: scale(0.96); }
   }
+}
+
+/* 终态的核实提示（unknown）与移除动作槽（舞台内、状态文本之下）。 */
+.stageHint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+}
+
+.stageActions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
 }
 
 .stageTitle {

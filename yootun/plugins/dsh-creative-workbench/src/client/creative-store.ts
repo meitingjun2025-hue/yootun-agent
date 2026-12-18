@@ -19,7 +19,11 @@
  *   对，完成联动（刷新历史投影与近史）也归页面。
  * @module
  */
-import { fetchCreativeFile, fetchCreativeRecent, retryCreativeSave } from './api.ts'
+import { fetchCreativeFile, fetchCreativeRecent, lookupCreativeRun, removeCreativeRun, retryCreativeSave } from './api.ts'
+import type { CreativeLookupRunResult } from './schema.ts'
+
+/** 一次只读核实的结论（见 {@linkcode CreativeWorkbenchActions.lookupRun}）。 */
+export type CreativeLookupOutcome = 'confirmed' | 'unconfirmed' | 'unavailable'
 import {
   fetchCreativeRun,
   resumeCreativeQuery,
@@ -140,6 +144,10 @@ export interface CreativeWorkbenchState {
   /** 本面板已确认删除的作品 ID（删除完成登记；换员工清空）。页面侧读取投影
    * 落地前按它净化，与 store 内部净化的防活语义一致（U12）。 */
   readonly deletedAssets: ReadonlySet<CreativeAssetId>
+  /** 查回（只读核实命中）后仍在跟踪落定的非 active run 最新快照：页面已选
+   * 历史按 `runId` 匹配取用，跟随 tracking/保存中到 saved、失败、暂停等落定
+   * 自动刷新；换员工清空、移除该 run 即删（迟到回调不抢当前预览）。 */
+  readonly watched: ReadonlyMap<CreativeRunId, CreativeRun>
 }
 
 /** store 动作面（组件保持纯展示；全部引用稳定）。 */
@@ -208,6 +216,28 @@ export interface CreativeWorkbenchActions {
    * @param assetId - the asset whose deletion has completed.
    */
   noteAssetDeleted(assetId: CreativeAssetId): void
+  /**
+   * 本机移除一条不可核查的终态空 run（确认层在页面；Host 裁决可移除性）：
+   * 成功即把该 run 从近史与提交显示中清理——提交态恰为该 run 时回到 idle，
+   * 结果未确认（unverified）意图恰为该 run 时同样回到 idle（核查目标已消
+   * 失，继续阻断失去意义）；草稿与参考草稿不动。失败（不可移除、传输失败）
+   * 返回 false 且状态零变化，由调用方播报。重复移除已不存在的 run 幂等收敛
+   * 为 true。
+   * @param runId - the local run id to remove.
+   * @returns whether the run is absent from the store afterwards.
+   */
+  removeRun(runId: CreativeRunId): Promise<boolean>
+  /**
+   * 只读核实一条 unknown run 是否已有既有受理（tools 的
+   * `workbench_image_task_lookup`；有界：同 run 由调用方自行决定再查时机）。
+   * `confirmed` 表示 Host 已受控找回（远端 ID 已写、跟踪已恢复）——调用方随
+   * 后刷新预览；`unconfirmed` 是确定性无可确认（保持 unknown 可再查）；
+   * `unavailable` 是工具未开放、旧服务或传输失败（同样保持 unknown）。任何
+   * 结论都不重发请求。
+   * @param runId - the unknown run id to verify.
+   * @returns the lookup outcome.
+   */
+  lookupRun(runId: CreativeRunId): Promise<CreativeLookupOutcome>
   /**
    * 组装 create 发送输入的有序 `references`；此刻才编码本机文件 dataUri。
    * @throws {ReferenceAssemblyError} 存在未就绪项时（不隐式丢参考）。
@@ -355,6 +385,26 @@ export class CreativeWorkbenchStore {
    * 落地投影按它净化。换员工清空。
    */
   #deletedAssets = new Set<CreativeAssetId>()
+  /**
+   * 本面板已确认移除的 run ID（`removeRun` 登记）：近史投影按它净化，移除后
+   * 的近史重读失败不致旧列表复活空白记录；Host 移除成功后的重读必然已不含
+   * 该 run。换员工清空。
+   */
+  #removedRuns = new Set<CreativeRunId>()
+
+  /**
+   * 本代次已自动只读核实过的 unknown run（`#reloadRecent` 成功后有界触发：
+   * 每 run 每代次至多一次，失败/不可确认不自动重试；换员工清空）。手动
+   * 「找回结果」不受它限制。
+   */
+  #lookupAttempted = new Set<CreativeRunId>()
+
+  /**
+   * 查回命中的非 active run 的跟踪条目（每 run 单飞：一条定时器、轮询到落定
+   * 为止）。`#watchedView` 是对外只读投影（变更时整体重建，引用稳定）。
+   */
+  #watchedRuns = new Map<CreativeRunId, { run: CreativeRun; timer: ReturnType<typeof setTimeout> | null }>()
+  #watchedView: ReadonlyMap<CreativeRunId, CreativeRun> = new Map()
 
   // 参考草稿内存（含 `File` 对象与对象 URL；仅本实例生命周期，不持久化）。
   #refItems: readonly ReferenceItem[] = []
@@ -423,6 +473,8 @@ export class CreativeWorkbenchStore {
     moveReference: (key, direction) => { this.#moveReference(key, direction) },
     markGalleryReferenceDeleted: assetId => { this.#markGalleryReferenceDeleted(assetId) },
     noteAssetDeleted: assetId => { this.#noteAssetDeleted(assetId) },
+    removeRun: runId => this.#removeRun(runId),
+    lookupRun: runId => this.#lookupRun(runId),
     resetReferences: () => {
       this.#releaseAllRefs()
       this.#commit()
@@ -438,6 +490,7 @@ export class CreativeWorkbenchStore {
    */
   dispose(): void {
     this.#clearPollTimer()
+    this.#clearWatchedAll()
     this.#unsubscribeEmployee()
     this.#seq.current += 1
     this.#releaseAllRefs()
@@ -449,14 +502,16 @@ export class CreativeWorkbenchStore {
   #deriveSnapshot(): CreativeWorkbenchState {
     const pendingCount = this.#refItems.filter(item => item.phase === 'reading').length
     const blockedCount = this.#refItems.filter(item => item.phase === 'failed').length
+    const recent = this.#removedRuns.size === 0 ? this.#recent : this.#recent.filter(row => !this.#removedRuns.has(row.runId))
     return {
       bootstrap: this.#bootstrap,
-      recent: this.#recent,
+      recent,
       draft: this.#draft,
       submit: this.#submitState,
       submitBlockReason: this.#submitBlockReasonOf(),
       retrySavePending: this.#retrySavePending,
       deletedAssets: this.#deletedAssets,
+      watched: this.#watchedView,
       refs: {
         items: this.#refItems,
         pendingCount,
@@ -495,6 +550,9 @@ export class CreativeWorkbenchStore {
     this.#retrySavePending = new Map()
     this.#deletedSlots.clear()
     this.#deletedAssets.clear()
+    this.#removedRuns.clear()
+    this.#lookupAttempted.clear()
+    this.#clearWatchedAll()
     this.#commit()
     if (nextEmployeeId !== null) this.#loadBootstrap()
   }
@@ -509,6 +567,7 @@ export class CreativeWorkbenchStore {
         this.#draft = creativeDraftOf(data)
         this.#submitState = { kind: 'idle' }
         this.#commit()
+        this.#lookupRecentUnknowns(data.recent)
       },
       error => {
         if (this.#seq.current !== seq) return
@@ -527,7 +586,7 @@ export class CreativeWorkbenchStore {
     this.#loadBootstrap()
   }
 
-  /** 重新读取近史第一页（失败保留当前列表，不打断页面）。 */
+  /** 重新读取近史第一页（失败保留当前列表，不打断页面；成功后已移除登记清空）。 */
   #reloadRecent(): void {
     if (this.#employeeId === null) return
     const seq = this.#seq.current
@@ -535,10 +594,26 @@ export class CreativeWorkbenchStore {
       page => {
         if (this.#seq.current !== seq) return
         this.#recent = page.runs
+        this.#removedRuns.clear()
         this.#commit()
+        this.#lookupRecentUnknowns(page.runs)
       },
       () => undefined,
     )
+  }
+
+  /**
+   * 有界自动核实（本次发生与重开后的首次近史读取各一次）：本代次还没核实过
+   * 的 unknown run 各发起一次只读查找。静默、不改变可见状态、失败不重试；
+   * confirmed 的写入在 Host 侧完成后经再次 reloadRecent 呈现（attempted 登记
+   * 防递归）。手动「找回结果」不受此登记限制。
+   */
+  #lookupRecentUnknowns(runs: readonly CreativeRunSummary[]): void {
+    for (const row of runs) {
+      if (row.phase !== 'submissionUnknown' || this.#lookupAttempted.has(row.runId)) continue
+      this.#lookupAttempted.add(row.runId)
+      void this.#lookupRun(row.runId)
+    }
   }
 
   /** 重新读取当前提交 run 的投影（删除后刷新槽位引用；失败保留原快照）。 */
@@ -579,6 +654,150 @@ export class CreativeWorkbenchStore {
     this.#deletedSlots.add(`${run.runId}:${String(slot.index)}`)
     this.#submitState = { kind: 'run', run: sanitizeRun(run, this.#deletedSlots, this.#deletedAssets) }
     this.#commit()
+  }
+
+  /**
+   * 本机移除一条不可核查的终态空 run（见动作面 JSDoc）：Host 裁决可移除性并
+   * 持久化；成功即登记净化、按需清理提交显示并重读近史。传输失败与不可移除
+   * 都不改任何状态（false 由调用方播报）。
+   */
+  async #removeRun(runId: CreativeRunId): Promise<boolean> {
+    if (this.#employeeId === null) return false
+    const seq = this.#seq.current
+    try {
+      await removeCreativeRun(runId)
+    } catch {
+      return false
+    }
+    if (this.#seq.current !== seq) return true
+    this.#removedRuns.add(runId)
+    this.#clearWatchedOne(runId)
+    if (this.#submitState.kind === 'run' && this.#submitState.run.runId === runId) {
+      this.#submitState = { kind: 'idle' }
+    } else if (this.#submitState.kind === 'unverified' && runIdFromIntentId(this.#submitState.intentId) === runId) {
+      // 核查目标已被移除：继续阻断新提交失去意义，回到 idle（远端任务不受影响）。
+      this.#submitState = { kind: 'idle' }
+    }
+    this.#reloadRecent()
+    return true
+  }
+
+  /**
+   * 只读核实（见动作面 JSDoc）：Host 裁决并可能受控找回。`confirmed` 时直接
+   * 使用返回的 run（先核对对象身份：runId 必须就是请求的 run，串号按不可确
+   * 认处理）——active / unverified 意图立即承接并恢复既有跟踪轮询（单飞），
+   * 已选历史进入 watched 快照并按 run 单飞轮询到落定（saved / 失败 / 暂停），
+   * 同时重读近史。传输失败与不可确认都不改变任何状态，由调用方决定是否播报。
+   * 迟到回调以代次与目标身份核对防抢：换员工 / 卸载后一律丢弃，目标已切换 /
+   * 已移除时只更新各自的键控状态，绝不顶替当前预览。
+   */
+  async #lookupRun(runId: CreativeRunId): Promise<CreativeLookupOutcome> {
+    if (this.#employeeId === null) return 'unavailable'
+    const seq = this.#seq.current
+    let result: CreativeLookupRunResult
+    try {
+      result = await lookupCreativeRun(runId)
+    } catch {
+      return 'unavailable'
+    }
+    if (this.#seq.current !== seq) return 'unconfirmed'
+    if (!result.found) return 'unconfirmed'
+    if (result.run.runId !== runId) return 'unconfirmed'
+    this.#applyRecoveredRun(runId, result.run)
+    return 'confirmed'
+  }
+
+  /** 查回命中后的落地承接：active / unverified 立即接管，其余进 watched 快照。 */
+  #applyRecoveredRun(runId: CreativeRunId, rawRun: CreativeRun): void {
+    const run = sanitizeRun(rawRun, this.#deletedSlots, this.#deletedAssets)
+    if (this.#submitState.kind === 'run' && this.#submitState.run.runId === runId) {
+      this.#submitState = { kind: 'run', run }
+      this.#commit()
+      this.#startActivePolling(runId)
+      this.#reloadRecent()
+      return
+    }
+    if (this.#submitState.kind === 'unverified' && runIdFromIntentId(this.#submitState.intentId) === runId) {
+      this.#submitState = { kind: 'run', run }
+      this.#commit()
+      this.#startActivePolling(runId)
+      this.#reloadRecent()
+      return
+    }
+    this.#setWatched(runId, run)
+    this.#commit()
+    this.#reloadRecent()
+    if (!this.#isTrackingComplete(run)) this.#scheduleWatch(runId)
+  }
+
+  /** active 跟踪轮询的恢复入口（全局单飞：已有循环在跑即不重入）。 */
+  #startActivePolling(runId: CreativeRunId): void {
+    if (this.#pollTimer !== null) return
+    if (this.#submitState.kind !== 'run' || this.#submitState.run.runId !== runId) return
+    if (this.#isTrackingComplete(this.#submitState.run)) {
+      this.#reloadRecent()
+      return
+    }
+    this.#pollTimer = setTimeout(() => { this.#pollRun(runId, this.#seq.current) }, this.#pollIntervalMs)
+  }
+
+  /** watched 只读投影重建（引用稳定：仅在实际变更时调用）。 */
+  #rebuildWatchedView(): void {
+    this.#watchedView = new Map([...this.#watchedRuns].map(([runId, entry]) => [runId, entry.run]))
+  }
+
+  #setWatched(runId: CreativeRunId, run: CreativeRun): void {
+    const timer = this.#watchedRuns.get(runId)?.timer ?? null
+    this.#watchedRuns.set(runId, { run, timer })
+    this.#rebuildWatchedView()
+  }
+
+  #clearWatchedOne(runId: CreativeRunId): void {
+    const entry = this.#watchedRuns.get(runId)
+    if (entry === undefined) return
+    if (entry.timer !== null) clearTimeout(entry.timer)
+    this.#watchedRuns.delete(runId)
+    this.#rebuildWatchedView()
+  }
+
+  #clearWatchedAll(): void {
+    for (const entry of this.#watchedRuns.values()) {
+      if (entry.timer !== null) clearTimeout(entry.timer)
+    }
+    this.#watchedRuns.clear()
+    this.#rebuildWatchedView()
+  }
+
+  /** 每 run 单飞：已有定时器不重入；回调内 run 已被移除 / 清空即终止。 */
+  #scheduleWatch(runId: CreativeRunId): void {
+    const entry = this.#watchedRuns.get(runId)
+    if (entry === undefined || entry.timer !== null) return
+    entry.timer = setTimeout(() => { this.#pollWatch(runId, this.#seq.current) }, this.#pollIntervalMs)
+  }
+
+  /** watched run 的落定轮询：有界只读查询（Host 查询预算内），落定即停。 */
+  #pollWatch(runId: CreativeRunId, seq: number): void {
+    void (async () => {
+      const entry = this.#watchedRuns.get(runId)
+      if (entry === undefined) return
+      entry.timer = null
+      try {
+        const run = await fetchCreativeRun(runId)
+        if (this.#seq.current !== seq || !this.#watchedRuns.has(runId)) return
+        this.#setWatched(runId, sanitizeRun(run, this.#deletedSlots, this.#deletedAssets))
+        this.#commit()
+        if (this.#isTrackingComplete(run)) {
+          this.#reloadRecent()
+          return
+        }
+      } catch {
+        // 单次查询失败不断言远端结果：保留原快照，继续短轮询到落定或预算
+        // 终点（Host 侧查询预算耗尽会进 paused，paused 是落定）。
+        if (this.#seq.current !== seq) return
+      }
+      if (this.#seq.current !== seq || !this.#watchedRuns.has(runId)) return
+      this.#scheduleWatch(runId)
+    })()
   }
 
   // -- 草稿 -------------------------------------------------------------------

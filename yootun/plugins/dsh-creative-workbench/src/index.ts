@@ -134,6 +134,7 @@ export function apply(ctx: CreativeHostContext, config?: unknown): void {
     lifecycle,
     referenceDecoder: codecs.referenceDecoder,
     config: resolved,
+    connector: ctx.yootunWorkbench,
   })
 
   // 卸载（实施单 §3.5）：effect 按 LIFO 先撤销两个同源路由（关入口），再执行

@@ -32,7 +32,9 @@ import {
   readDeleteResponse,
   readFavoriteResponse,
   readGalleryResponse,
+  readLookupRunResponse,
   readRecentResponse,
+  readRemoveRunResponse,
   readRunResponse,
   readSlotResponse,
   CreativeProtocolError,
@@ -42,7 +44,9 @@ import {
   type CreativeCreateInput,
   type CreativeCreateOutcome,
   type CreativeDeleteResult,
+  type CreativeLookupRunResult,
   type CreativeFavoriteResult,
+  type CreativeRemoveRunResult,
   type CreativeFileVariant,
   type CreativeGalleryPage,
   type CreativeGalleryQuery,
@@ -210,6 +214,27 @@ export async function setCreativeFavorite(assetId: CreativeAssetId, favorite: bo
  */
 export async function deleteCreativeAsset(assetId: CreativeAssetId): Promise<CreativeDeleteResult> {
   return readDeleteResponse(await hostAction('deleteAsset', { assetId, confirm: true }))
+}
+
+/**
+ * 本机移除一条不可核查的终态空 run（UI 的二次确认发生在调用之前，
+ * `confirm: true` 由本函数固定携带）；只删本机记录，不取消、不重发远端。
+ * 已不存在的 runId 幂等收敛为成功。
+ * @param runId - the local run id.
+ * @returns the removal confirmation.
+ */
+export async function removeCreativeRun(runId: CreativeRunId): Promise<CreativeRemoveRunResult> {
+  return readRemoveRunResponse(await hostAction('removeRun', { runId, confirm: true }))
+}
+
+/**
+ * 只读核实一条 unknown run 是否已有既有受理；命中时 Host 已受控找回（写远端
+ * ID 并恢复跟踪），响应携带找回后的 run 投影。
+ * @param runId - the unknown run to verify.
+ * @returns the lookup result.
+ */
+export async function lookupCreativeRun(runId: CreativeRunId): Promise<CreativeLookupRunResult> {
+  return readLookupRunResponse(await hostAction('imageTaskLookup', { runId }))
 }
 
 // ---------------------------------------------------------------------------

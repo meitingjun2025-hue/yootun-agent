@@ -27,7 +27,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { atomicWriteJson, rootQueues, runInRootQueue } from '@yootun/dsh-workbench-host-kit'
 import { CreativeStoreError, ioErrorDetails, type CreativeStoreErrorCode, type CreativeStoreErrorDetails } from './errors.ts'
-import { isIntentDigest, isIntentId, newAssetId, parseAssetId, parseIntentId, runIdFromIntentId, type AssetId, type RunId } from './ids.ts'
+import { isIntentDigest, isIntentId, newAssetId, parseAssetId, parseIntentId, runIdFromIntentId, type AssetId, type RemoteTaskId, type RunId } from './ids.ts'
 import {
   parseGalleryIndex,
   REFERENCES_MAX,
@@ -131,7 +131,10 @@ const PHASE_TRANSITIONS: Readonly<Record<RunPhase, readonly RunPhase[]>> = {
   tracking: ['settled', 'paused'],
   paused: ['tracking'],
   rejected: [],
-  submissionUnknown: [],
+  // submissionUnknown → tracking 仅由只读核实找回入口可达：原意图键经 Tools
+  // 只读确认既有受理后补写远端 ID（recoverUnknownRun 内二次裁决），其余路径
+  // 仍把 unknown 当终态。
+  submissionUnknown: ['tracking'],
   settled: [],
 }
 
@@ -270,6 +273,29 @@ export interface CreativeGalleryStore {
    * submissionUnknown）时原子移除该 run；否则保持原样返回 false。
    */
   pruneRunIfCleared(runId: RunId): Promise<boolean>
+  /**
+   * 本机移除一条不可核查的终态空 run（从最近生成不再显示）：仅 `rejected` /
+   * `submissionUnknown`、`remoteId === null` 且全部槽位无作品登记的 run 可移
+   * 除——这类记录没有远端任务号、无法核查；其余一律保持原样返回 false。移除
+   * 是可见性隐藏而非物理删除：意图键凭据保留在索引内，同 intentId 重放仍按
+   * 既有记录幂等收敛、绝不重新发出创建（防移除后同请求重复计费）；hidden run
+   * 不进 bootstrap/recent 可见列表，也不因重放、恢复或核实自动回到可见列表。
+   * run 已不存在或已隐藏时幂等收敛为 true。只改本机索引记录，不取消、不重发
+   * 任何远端任务，也不改动草稿或其他 run。
+   */
+  removeRunIfDisposable(runId: RunId): Promise<boolean>
+  /**
+   * 只读核实命中后的受控找回：仅当 run 仍是可见（未 hidden）的
+   * `submissionUnknown`、`remoteId === null` 且全部槽位仍在受理前 `pending`
+   * 时，把远端任务 ID 单写为本次确认值并迁移到 `tracking`（触发上层恢复
+   * 跟踪），否则零变化返回 `null`——队列内复核使核实与移除并发时以先落定者
+   * 为准，已移除（hidden）记录绝不因此复活。远端 ID 只来自只读核实工具的
+   * 确认投影，本入口不接受任何其他来源。
+   * @param runId - the unknown run to recover.
+   * @param remoteId - the server-side task id from the confirmed lookup receipt.
+   * @returns the recovered run snapshot, or `null` when the run was not recoverable.
+   */
+  recoverUnknownRun(runId: RunId, remoteId: RemoteTaskId): Promise<GalleryRun | null>
   /**
    * 启动恢复扫描：清理 staging 残留（不递归删除目录）、把索引无法指认的
    * 陌生孤儿文件隔离到 `staging/isolated/`（索引中已登记的 assetId 一律
@@ -582,6 +608,53 @@ export async function openCreativeGalleryStore(layout: EmployeeRootLayout, optio
         return { ...index, runs: index.runs.filter((candidate) => candidate.runId !== runId) }
       })
       return removable && !after.runs.some((candidate) => candidate.runId === runId)
+    },
+    async removeRunIfDisposable(runId): Promise<boolean> {
+      let removed = false
+      const after = await write((index) => {
+        const run = index.runs.find((candidate) => candidate.runId === runId)
+        if (run === undefined) {
+          // 已不存在：重复移除与重启后的再次移除按幂等收敛为成功。
+          removed = true
+          return index
+        }
+        if (run.hidden === true) {
+          // 已移除：幂等收敛，不动其余字段。
+          removed = true
+          return index
+        }
+        // 只隐藏不可核查的终态空 run：没有远端任务号（无法核查）且从未登记作
+        // 品。有远端 ID、未终态、有作品或保存中槽的 run 一律保持原样（真实进
+        // 行中任务与作品不可能被本入口移除）。隐藏不物理删除：意图键凭据保留
+        // 在索引内，同 intentId 重放仍按既有记录幂等收敛，绝不重新发出创建。
+        const disposable = (run.phase === 'rejected' || run.phase === 'submissionUnknown')
+          && run.remoteId === null
+          && run.slots.every((slot) => slot.assetId === null)
+        if (!disposable) return index
+        removed = true
+        return {
+          ...index,
+          runs: index.runs.map((candidate) => candidate.runId === runId ? { ...candidate, hidden: true as const } : candidate),
+        }
+      })
+      return removed || after.runs.find((candidate) => candidate.runId === runId)?.hidden === true
+    },
+    async recoverUnknownRun(runId, remoteId): Promise<GalleryRun | null> {
+      let recovered: GalleryRun | null = null
+      await write((index) => {
+        const run = index.runs.find((candidate) => candidate.runId === runId)
+        // 队列内复核：可见（未 hidden）unknown、无 ID、槽位未离开受理前态才可
+        // 找回；核实期间被移除或已先被跟踪的 run 零变化（并发以先落定者为准）。
+        const recoverable = run !== undefined
+          && run.hidden !== true
+          && run.phase === 'submissionUnknown'
+          && run.remoteId === null
+          && run.slots.every((slot) => slot.remote === 'pending')
+        if (!recoverable) return index
+        recovered = guardRunTransition(run, { ...run, phase: 'tracking', remoteId, updatedAt: now() }, now)
+        return replaceRun(index, recovered)
+      })
+      return recovered
     },
     async recover(): Promise<GalleryRecoveryReport> {
       requireLive()

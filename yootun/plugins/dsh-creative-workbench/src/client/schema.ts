@@ -346,6 +346,15 @@ export interface CreativeDeleteResult {
   readonly revision: number
 }
 
+/**
+ * `removeRun` 响应数据（本机移除一条不可核查的终态空 run；`removed` 恒为
+ * true，已不存在的 runId 幂等收敛为成功）。
+ */
+export interface CreativeRemoveRunResult {
+  readonly runId: CreativeRunId
+  readonly removed: true
+}
+
 // ---------------------------------------------------------------------------
 // 请求侧输入类型（发送形状；业务校验在 Host）。
 // ---------------------------------------------------------------------------
@@ -863,4 +872,29 @@ export function readDeleteResponse(payload: Record<string, unknown>): CreativeDe
     deleted: literalOf(payload['deleted'], true, 'deleteAsset.deleted'),
     revision: positiveIntOf(payload['revision'], 'deleteAsset.revision'),
   }
+}
+
+/** `removeRun` 响应读取：runId 品牌格式 + `removed` 恒真。 */
+export function readRemoveRunResponse(payload: Record<string, unknown>): CreativeRemoveRunResult {
+  return {
+    runId: runIdOf(payload['runId'], 'removeRun.runId'),
+    removed: literalOf(payload['removed'], true, 'removeRun.removed'),
+  }
+}
+
+/** `imageTaskLookup` 的响应：不可确认（`found:false`）或找回后的 run 投影。 */
+export type CreativeLookupRunResult = { readonly found: false } | { readonly found: true; readonly run: CreativeRun }
+
+/**
+ * `imageTaskLookup` 响应读取：`found:false` 无附加字段；`found:true` 必须携带
+ * 合法 run 投影（Host 已写远端 ID 并迁移 tracking）。
+ * @param payload - the ok payload.
+ * @returns the lookup result.
+ */
+export function readLookupRunResponse(payload: Record<string, unknown>): CreativeLookupRunResult {
+  if (payload['found'] !== true) {
+    if (payload['found'] !== false) throw new Error('imageTaskLookup.found must be a boolean')
+    return { found: false }
+  }
+  return { found: true, run: runOf(payload['run'], 'imageTaskLookup.run') }
 }

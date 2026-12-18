@@ -160,6 +160,14 @@ async function makeServer(options: {
       calls.push({ action: 'deleteAsset', args })
       return { ...okPayload, deleted: true }
     },
+    removeRun: async (args: ValidatedActionArgs) => {
+      calls.push({ action: 'removeRun', args })
+      return { ...okPayload, runId: 'cwr-00000000-0000-4000-8000-000000000000', removed: true }
+    },
+    imageTaskLookup: async (args: ValidatedActionArgs) => {
+      calls.push({ action: 'imageTaskLookup', args })
+      return { ...okPayload, found: false }
+    },
   } satisfies CreativeRouteHandlers
 
   const wrappedHandlers = { ...record } as {
@@ -407,10 +415,10 @@ test('A4 非环回远端 403（handler 直调注入假远端）', async () => {
 
 const ROUTE_INVALID = 'CREATIVE_ROUTE_INVALID_REQUEST'
 
-test('B1 ACTION_SCHEMAS 精确 10 项封闭白名单', () => {
+test('B1 ACTION_SCHEMAS 精确 12 项封闭白名单', () => {
   assert.deepEqual(
     Object.keys(ACTION_SCHEMAS).sort(),
-    ['asset', 'bootstrap', 'create', 'deleteAsset', 'gallery', 'recent', 'resumeQuery', 'retrySave', 'run', 'setFavorite'],
+    ['asset', 'bootstrap', 'create', 'deleteAsset', 'gallery', 'imageTaskLookup', 'recent', 'removeRun', 'resumeQuery', 'retrySave', 'run', 'setFavorite'],
   )
 })
 
@@ -475,6 +483,9 @@ test('B6 ID 字段格式：intentId/runId/assetId 拒绝任意字符串', () => 
   assert.throws(() => validateActionArgs('run', { action: 'run', runId: '../../etc/passwd' }), ROUTE_INVALID_CODE())
   assert.throws(() => validateActionArgs('asset', { action: 'asset', assetId: 'cwa-00000000-0000-4000-8000-00000000000' }), ROUTE_INVALID_CODE())
   assert.throws(() => validateActionArgs('setFavorite', { action: 'setFavorite', assetId: 'run-relative', favorite: true }), ROUTE_INVALID_CODE())
+  assert.throws(() => validateActionArgs('removeRun', { action: 'removeRun', runId: 'run-relative', confirm: true }), ROUTE_INVALID_CODE())
+  assert.throws(() => validateActionArgs('imageTaskLookup', { action: 'imageTaskLookup', runId: 'run-relative' }), ROUTE_INVALID_CODE())
+  assert.throws(() => validateActionArgs('imageTaskLookup', { action: 'imageTaskLookup', runId: 'cwr-00000000-0000-4000-8000-000000000000', confirm: true }), ROUTE_INVALID_CODE())
 })
 
 test('B7 布尔与数值边界：favorite 必须布尔、index 1–4、limit 1–60', () => {
@@ -492,12 +503,19 @@ test('B7 布尔与数值边界：favorite 必须布尔、index 1–4、limit 1�
   assert.equal((validateActionArgs('gallery', { action: 'gallery', limit: 60 }) as { limit: number | undefined }).limit, 60)
 })
 
-test('B8 deleteAsset 的 confirm 必须显式 true；references 必须是有序数组', () => {
+test('B8 deleteAsset 与 removeRun 的 confirm 必须显式 true；references 必须是有序数组', () => {
   assert.throws(() => validateActionArgs('deleteAsset', { action: 'deleteAsset', assetId: 'cwa-00000000-0000-4000-8000-000000000000', confirm: false }), ROUTE_INVALID_CODE())
   assert.throws(() => validateActionArgs('deleteAsset', { action: 'deleteAsset', assetId: 'cwa-00000000-0000-4000-8000-000000000000', confirm: 'true' }), ROUTE_INVALID_CODE())
   assert.throws(() => validateActionArgs('deleteAsset', { action: 'deleteAsset', assetId: 'cwa-00000000-0000-4000-8000-000000000000' }), ROUTE_INVALID_CODE())
   const ok = validateActionArgs('deleteAsset', { action: 'deleteAsset', assetId: 'cwa-00000000-0000-4000-8000-000000000000', confirm: true })
   assert.equal((ok as { confirm: boolean }).confirm, true)
+  assert.throws(() => validateActionArgs('removeRun', { action: 'removeRun', runId: 'cwr-00000000-0000-4000-8000-000000000000', confirm: false }), ROUTE_INVALID_CODE())
+  assert.throws(() => validateActionArgs('removeRun', { action: 'removeRun', runId: 'cwr-00000000-0000-4000-8000-000000000000', confirm: 'true' }), ROUTE_INVALID_CODE())
+  assert.throws(() => validateActionArgs('removeRun', { action: 'removeRun', runId: 'cwr-00000000-0000-4000-8000-000000000000' }), ROUTE_INVALID_CODE())
+  assert.throws(() => validateActionArgs('removeRun', { action: 'removeRun', runId: 'cwr-00000000-0000-4000-8000-000000000000', confirm: true, assetId: 'cwa-00000000-0000-4000-8000-000000000000' }), ROUTE_INVALID_CODE())
+  const removeOk = validateActionArgs('removeRun', { action: 'removeRun', runId: 'cwr-00000000-0000-4000-8000-000000000000', confirm: true })
+  assert.equal(removeOk.action, 'removeRun')
+  assert.equal((removeOk as { confirm: boolean }).confirm, true)
   assert.throws(() => validateActionArgs('create', createBody({ references: { kind: 'inline', dataUri: 'data:image/png;base64,AAAA' } })), ROUTE_INVALID_CODE())
   // references 数组内容不在此收窄：原样透传给业务解析（伪项由 handler 拒绝）。
   const passthrough = validateActionArgs('create', createBody({ references: [{ kind: 'nonsense' }] }))
@@ -590,7 +608,7 @@ test('C2 合法 create：字段封闭窄化后注入 handler（references 原样
   }
 })
 
-test('C3 合法 recent/gallery/run/resumeQuery/retrySave/asset/setFavorite/deleteAsset 注入', async () => {
+test('C3 合法 recent/gallery/run/resumeQuery/retrySave/asset/setFavorite/deleteAsset/removeRun 注入', async () => {
   const server = await makeServer()
   try {
     const runId = 'cwr-00000000-0000-4000-8000-000000000001'
@@ -603,14 +621,20 @@ test('C3 合法 recent/gallery/run/resumeQuery/retrySave/asset/setFavorite/delet
     assert.equal((await post(server.url, ROUTE_PATH, { action: 'asset', assetId })).payload.status, 'ok')
     assert.equal((await post(server.url, ROUTE_PATH, { action: 'setFavorite', assetId, favorite: false })).payload.status, 'ok')
     assert.equal((await post(server.url, ROUTE_PATH, { action: 'deleteAsset', assetId, confirm: true })).payload.status, 'ok')
-    assert.equal(server.calls.length, 8)
+    assert.equal((await post(server.url, ROUTE_PATH, { action: 'removeRun', runId, confirm: true })).payload.status, 'ok')
+    assert.equal((await post(server.url, ROUTE_PATH, { action: 'imageTaskLookup', runId })).payload.status, 'ok')
+    assert.equal(server.calls.length, 10)
     const runCall = server.calls[1]
     assert.ok(runCall !== undefined && runCall.args.action === 'run' && runCall.args.runId === runId)
     const favoriteCall = server.calls[6]
     assert.ok(favoriteCall !== undefined && favoriteCall.args.action === 'setFavorite' && favoriteCall.args.favorite === false)
     const deleteCall = server.calls[7]
     assert.ok(deleteCall !== undefined && deleteCall.args.action === 'deleteAsset' && deleteCall.args.confirm === true)
-    assert.equal(server.access.verifyCount, 8)
+    const removeCall = server.calls[8]
+    assert.ok(removeCall !== undefined && removeCall.args.action === 'removeRun' && removeCall.args.runId === runId && removeCall.args.confirm === true)
+    const lookupCall = server.calls[9]
+    assert.ok(lookupCall !== undefined && lookupCall.args.action === 'imageTaskLookup' && lookupCall.args.runId === runId)
+    assert.equal(server.access.verifyCount, 10)
   } finally {
     await server.close()
   }

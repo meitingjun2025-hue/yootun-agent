@@ -209,6 +209,42 @@ function runWireOf(runId: CreativeRunId, phase: string, remote: string, save: st
   }
 }
 
+const UNKNOWN_UUID = '0c9e8d7c-4b5a-4678-9abc-def012345678'
+const REJECTED_UUID = '0d8e7f6a-4b5a-4678-9abc-def012345678'
+const RUN_UNKNOWN = `cwr-${UNKNOWN_UUID}` as CreativeRunId
+const RUN_REJECTED = `cwr-${REJECTED_UUID}` as CreativeRunId
+
+const UNKNOWN_PROMPT = '结果不明批次提示词：雪山清晨'
+const REJECTED_PROMPT = '未受理批次提示词：沙漠驼队'
+
+/** 终态空 run 的近史摘要（无作品、无远端 ID；errorCode 为稳定诊断码）。 */
+function terminalSummaryWire(runId: CreativeRunId, phase: 'submissionUnknown' | 'rejected', errorCode: string | null): Record<string, unknown> {
+  return {
+    runId,
+    createdAt: '2026-12-18T09:00:00Z',
+    updatedAt: '2026-12-18T09:00:10Z',
+    phase,
+    requestedCount: 1,
+    title: phase === 'submissionUnknown' ? UNKNOWN_PROMPT : REJECTED_PROMPT,
+    slots: [{ index: 1, remote: phase === 'submissionUnknown' ? 'pending' : 'failed', save: 'none', assetId: null, errorCode }],
+    cover: null,
+  }
+}
+
+/** 详情读取对终态空 run 不发生（无已保存槽）；防御性返回旧图详情。 */
+function terminalRunWire(runId: CreativeRunId, phase: 'submissionUnknown' | 'rejected', errorCode: string | null): Record<string, unknown> {
+  const summary = terminalSummaryWire(runId, phase, errorCode)
+  return {
+    ...summary,
+    kind: 'image',
+    prompt: summary.title,
+    settings: OLD_SETTINGS_WIRE,
+    referenceCount: 0,
+    remoteId: null,
+    revision: 3,
+  }
+}
+
 /** 详情读取（画布取详情核对身份：runId/index/assetId 必须与请求一致）。 */
 function detailWireOf(runId: CreativeRunId, assetId: CreativeAssetId, prompt: string): Record<string, unknown> {
   return {
@@ -466,8 +502,354 @@ describe('创作台本次生成态舞台', () => {
     expect(submitButton().disabled).toBe(false)
   })
 
+  it('结果未确定终态：舞台单一状态、核实提示、稳定诊断码与移除入口，左右无生成表述', async () => {
+    const bootstrapWire = {
+      ...BOOTSTRAP_WIRE,
+      recent: [...BOOTSTRAP_WIRE.recent, terminalSummaryWire(RUN_UNKNOWN, 'submissionUnknown', 'CREATIVE_PROTOCOL_INVALID')],
+    }
+    respond = request => {
+      const body = request.body
+      switch (body['action']) {
+        case 'bootstrap': return okEnvelopeOf(bootstrapWire)
+        case 'asset': return okEnvelopeOf({ asset: detailWireOf(RUN_OLD, ASSET_OLD, OLD_PROMPT) })
+        case 'run': return okEnvelopeOf({ run: String(body['runId']) === RUN_UNKNOWN
+          ? terminalRunWire(RUN_UNKNOWN, 'submissionUnknown', 'CREATIVE_PROTOCOL_INVALID')
+          : runWireOf(RUN_OLD, 'settled', 'succeeded', 'saved', OLD_PROMPT) })
+        case 'imageTaskLookup': return okEnvelopeOf({ found: false })
+        default: throw new Error(`unexpected action: ${String(body['action'])}`)
+      }
+    }
+    renderPage(new EmployeeSeat())
+    await screen.findByText(zh['form.prompt'])
+    // 近史瓦片不再是「生成中」：终态短语可辨，完整状态进可访问名。
+    expect(screen.getByText(resultZh['result.tileUnknown'])).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: /结果未确定，可能已计费/ }))
+    // 中央是 unknown 舞台而非生成中：不把不确定当失败或成功，附可理解的核实提示。
+    const stage = await screen.findByTestId('generation-stage')
+    expect(stage.getAttribute('data-phase')).toBe('unknown')
+    expect(screen.getByText(zh['preview.unknown'])).toBeDefined()
+    expect(screen.getByText(zh['preview.unknownHint'])).toBeDefined()
+    expect(screen.queryByText(zh['preview.generating'])).toBeNull()
+    expect(screen.queryByTestId('studio-canvas')).toBeNull()
+    // 诊断码行：只显示经固定形状过滤的稳定码。
+    expect(screen.getByTestId('generation-stage-code').textContent).toBe('CREATIVE_PROTOCOL_INVALID')
+    // 可本机移除的空白记录：入口在舞台终态操作槽。
+    expect(screen.getByRole('button', { name: zh['action.removeRun'] })).toBeDefined()
+  })
+
+  it('诊断码过滤：非固定形状的上游文本不进入舞台', async () => {
+    const bootstrapWire = {
+      ...BOOTSTRAP_WIRE,
+      recent: [...BOOTSTRAP_WIRE.recent, terminalSummaryWire(RUN_UNKNOWN, 'submissionUnknown', 'boom with /etc/passwd 上游消息')],
+    }
+    respond = request => {
+      const body = request.body
+      switch (body['action']) {
+        case 'bootstrap': return okEnvelopeOf(bootstrapWire)
+        case 'asset': return okEnvelopeOf({ asset: detailWireOf(RUN_OLD, ASSET_OLD, OLD_PROMPT) })
+        case 'run': return okEnvelopeOf({ run: terminalRunWire(RUN_UNKNOWN, 'submissionUnknown', 'boom with /etc/passwd 上游消息') })
+        case 'imageTaskLookup': return okEnvelopeOf({ found: false })
+        default: throw new Error(`unexpected action: ${String(body['action'])}`)
+      }
+    }
+    renderPage(new EmployeeSeat())
+    await screen.findByText(zh['form.prompt'])
+    fireEvent.click(screen.getByRole('button', { name: /结果未确定，可能已计费/ }))
+    await screen.findByTestId('generation-stage')
+    // 任意上游自由文本不显示；诊断码行整行缺省。
+    expect(screen.queryByTestId('generation-stage-code')).toBeNull()
+    expect(screen.queryByText(/boom/)).toBeNull()
+    expect(screen.queryByText(/passwd/)).toBeNull()
+  })
+
+  it('未受理终态：按稳定码映射原因、瓦片未受理、移除入口保留', async () => {
+    const bootstrapWire = {
+      ...BOOTSTRAP_WIRE,
+      recent: [...BOOTSTRAP_WIRE.recent, terminalSummaryWire(RUN_REJECTED, 'rejected', 'CREATIVE_ACCESS_LOST')],
+    }
+    respond = request => {
+      const body = request.body
+      switch (body['action']) {
+        case 'bootstrap': return okEnvelopeOf(bootstrapWire)
+        case 'asset': return okEnvelopeOf({ asset: detailWireOf(RUN_OLD, ASSET_OLD, OLD_PROMPT) })
+        case 'run': return okEnvelopeOf({ run: terminalRunWire(RUN_REJECTED, 'rejected', 'CREATIVE_ACCESS_LOST') })
+        default: throw new Error(`unexpected action: ${String(body['action'])}`)
+      }
+    }
+    renderPage(new EmployeeSeat())
+    await screen.findByText(zh['form.prompt'])
+    expect(screen.getByText(resultZh['result.tileRejected'])).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: /本次生成未受理/ }))
+    const stage = await screen.findByTestId('generation-stage')
+    expect(stage.getAttribute('data-phase')).toBe('rejected')
+    // 原因按稳定码映射为可读文案，不透传上游自由文本。
+    expect(screen.getByText(zh['error.forbidden'])).toBeDefined()
+    expect(screen.getByTestId('generation-stage-code').textContent).toBe('CREATIVE_ACCESS_LOST')
+    expect(screen.getByRole('button', { name: zh['action.removeRun'] })).toBeDefined()
+  })
+
+  it('移除空白记录：确认框说明仅本机；确认后 Host 移除、近史与中央清理、焦点转空态', async () => {
+    let recentRuns: Record<string, unknown>[] = [...BOOTSTRAP_WIRE.recent as Record<string, unknown>[], terminalSummaryWire(RUN_UNKNOWN, 'submissionUnknown', 'CREATIVE_PROTOCOL_INVALID')]
+    respond = request => {
+      const body = request.body
+      switch (body['action']) {
+        case 'bootstrap': return okEnvelopeOf({ ...BOOTSTRAP_WIRE, recent: recentRuns })
+        case 'recent': return okEnvelopeOf({ runs: recentRuns, nextCursor: null })
+        case 'asset': return okEnvelopeOf({ asset: detailWireOf(RUN_OLD, ASSET_OLD, OLD_PROMPT) })
+        case 'run': return okEnvelopeOf({ run: String(body['runId']) === RUN_UNKNOWN
+          ? terminalRunWire(RUN_UNKNOWN, 'submissionUnknown', 'CREATIVE_PROTOCOL_INVALID')
+          : runWireOf(RUN_OLD, 'settled', 'succeeded', 'saved', OLD_PROMPT) })
+        case 'removeRun': {
+          expect(body['confirm']).toBe(true)
+          expect(body['runId']).toBe(RUN_UNKNOWN)
+          recentRuns = recentRuns.filter(row => row['runId'] !== RUN_UNKNOWN)
+          return okEnvelopeOf({ runId: RUN_UNKNOWN, removed: true })
+        }
+        case 'imageTaskLookup': return okEnvelopeOf({ found: false })
+        default: throw new Error(`unexpected action: ${String(body['action'])}`)
+      }
+    }
+    renderPage(new EmployeeSeat())
+    await screen.findByText(zh['form.prompt'])
+    fireEvent.click(screen.getByRole('button', { name: /结果未确定，可能已计费/ }))
+    await screen.findByTestId('generation-stage')
+    // 打开确认框：文案明确仅本机、不取消或重发远端任务。
+    fireEvent.click(screen.getByRole('button', { name: zh['action.removeRun'] }))
+    expect(await screen.findByText(zh['confirm.removeRunTitle'])).toBeDefined()
+    expect(screen.getByText(zh['confirm.removeRunBody'])).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: zh['confirm.removeRunAccept'] }))
+    // 移除持久化生效：近史瓦片消失、焦点转到下一张（旧图预览承接）、无舞台残留。
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: /结果未确定，可能已计费/ })).toBeNull()
+    })
+    expect(screen.queryByTestId('generation-stage')).toBeNull()
+    expect(await screen.findByTestId('studio-canvas')).toBeDefined()
+    // Host 只收到一次显式确认的移除请求。
+    const removeRequests = requests.filter(row => row.body['action'] === 'removeRun')
+    expect(removeRequests.length).toBe(1)
+  })
+
+  it('移除失败：记录保留、页面提示可重试', async () => {
+    const bootstrapWire = {
+      ...BOOTSTRAP_WIRE,
+      recent: [...BOOTSTRAP_WIRE.recent, terminalSummaryWire(RUN_UNKNOWN, 'submissionUnknown', 'CREATIVE_PROTOCOL_INVALID')],
+    }
+    respond = request => {
+      const body = request.body
+      switch (body['action']) {
+        case 'bootstrap': return okEnvelopeOf(bootstrapWire)
+        case 'asset': return okEnvelopeOf({ asset: detailWireOf(RUN_OLD, ASSET_OLD, OLD_PROMPT) })
+        case 'run': return okEnvelopeOf({ run: String(body['runId']) === RUN_UNKNOWN
+          ? terminalRunWire(RUN_UNKNOWN, 'submissionUnknown', 'CREATIVE_PROTOCOL_INVALID')
+          : runWireOf(RUN_OLD, 'settled', 'succeeded', 'saved', OLD_PROMPT) })
+        case 'removeRun': return jsonResponse({ status: 'error', reason: 'CREATIVE_STORE_STATE_INVALID' })
+        case 'imageTaskLookup': return okEnvelopeOf({ found: false })
+        default: throw new Error(`unexpected action: ${String(body['action'])}`)
+      }
+    }
+    renderPage(new EmployeeSeat())
+    await screen.findByText(zh['form.prompt'])
+    fireEvent.click(screen.getByRole('button', { name: /结果未确定，可能已计费/ }))
+    await screen.findByTestId('generation-stage')
+    fireEvent.click(screen.getByRole('button', { name: zh['action.removeRun'] }))
+    fireEvent.click(await screen.findByRole('button', { name: zh['confirm.removeRunAccept'] }))
+    expect(await screen.findByText(zh['action.removeFailed'])).toBeDefined()
+    expect(screen.getByRole('button', { name: /结果未确定，可能已计费/ })).toBeDefined()
+    expect(screen.getByTestId('generation-stage')).toBeDefined()
+  })
+
+  it('找回结果命中：查回后从 tracking 跟随落定，实际渲染原图，零创建请求', async () => {
+    const recoveredRemoteId = 'ark_image_single_00000000000000000000000000000001'
+    let lookupCalls = 0
+    // 场景时钟：查回时 run 在 Host 侧仍是 tracking；release() 模拟后台随后落定
+    // （settled + 已保存）。'run' 读取按当前时钟返回。
+    let released = false
+    const trackingWire = (): Record<string, unknown> => ({
+      ...terminalRunWire(RUN_UNKNOWN, 'submissionUnknown', null),
+      phase: 'tracking',
+      remoteId: recoveredRemoteId,
+      slots: [{ index: 1, remote: 'queued', save: 'none', assetId: null, errorCode: null }],
+    })
+    const savedWire = (): Record<string, unknown> => ({
+      ...terminalRunWire(RUN_UNKNOWN, 'submissionUnknown', null),
+      phase: 'settled',
+      remoteId: recoveredRemoteId,
+      slots: [{ index: 1, remote: 'succeeded', save: 'saved', assetId: ASSET_NEW, errorCode: null }],
+    })
+    respond = request => {
+      const body = request.body
+      switch (body['action']) {
+        case 'bootstrap': return okEnvelopeOf({
+          ...BOOTSTRAP_WIRE,
+          recent: [...BOOTSTRAP_WIRE.recent as Record<string, unknown>[], terminalSummaryWire(RUN_UNKNOWN, 'submissionUnknown', 'CREATIVE_PROTOCOL_INVALID')],
+        })
+        case 'asset': return okEnvelopeOf({ asset: { ...detailWireOf(RUN_NEW, ASSET_NEW, UNKNOWN_PROMPT), runId: RUN_UNKNOWN } })
+        case 'run': return okEnvelopeOf({ run: String(body['runId']) === RUN_UNKNOWN
+          ? (released ? savedWire() : trackingWire())
+          : runWireOf(RUN_OLD, 'settled', 'succeeded', 'saved', OLD_PROMPT) })
+        case 'recent': return okEnvelopeOf({
+          runs: released
+            ? [{ ...terminalSummaryWire(RUN_UNKNOWN, 'submissionUnknown', null), phase: 'settled', slots: [{ index: 1, remote: 'succeeded', save: 'saved', assetId: ASSET_NEW, errorCode: null }] }]
+            : [{ ...terminalSummaryWire(RUN_UNKNOWN, 'submissionUnknown', 'CREATIVE_PROTOCOL_INVALID'), phase: 'tracking', slots: [{ index: 1, remote: 'queued', save: 'none', assetId: null, errorCode: null }] }],
+          nextCursor: null,
+        })
+        case 'imageTaskLookup': {
+          lookupCalls += 1
+          return okEnvelopeOf({ found: true, run: trackingWire() })
+        }
+        default: throw new Error(`unexpected action: ${String(body['action'])}`)
+      }
+    }
+    renderPage(new EmployeeSeat(), 10)
+    await screen.findByText(zh['form.prompt'])
+    // 自动核实有界：加载后对 unknown run 恰好一次只读查找（此刻返回 tracking）。
+    await waitFor(() => { expect(lookupCalls).toBe(1) })
+    // 打开该历史：查回后近史瓦片已是 tracking 文案；watched 快照承接 tracking，
+    // 中央是生成态舞台（没有假完成态画布）。
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(UNKNOWN_PROMPT) }))
+    const stage = await screen.findByTestId('generation-stage')
+    expect(stage.getAttribute('data-phase')).toBe('generating')
+    expect(screen.queryByTestId('canvas-image')).toBeNull()
+    // 后台落定：watched 轮询只读跟随，直到实际渲染出原图画布（不仅检查相位）。
+    released = true
+    await screen.findByTestId('canvas-image')
+    expect(screen.queryByTestId('generation-stage')).toBeNull()
+    // 只读红线：全程零创建请求；同 run 不再自动重查（有界）。
+    expect(requests.filter(row => row.body['action'] === 'create')).toHaveLength(0)
+    expect(lookupCalls).toBe(1)
+  })
+
+  it('当前提交结果不明（active unknown）手动找回：承接 tracking 并跟随落定渲染原图', async () => {
+    let lookupCalls = 0
+    let released = false
+    const trackingWire = (): Record<string, unknown> => ({
+      ...runWireOf(RUN_NEW, 'tracking', 'queued', 'none', NEW_PROMPT),
+      phase: 'tracking',
+      remoteId: 'ark_image_single_00000000000000000000000000000001',
+    })
+    respond = request => {
+      const body = request.body
+      switch (body['action']) {
+        case 'bootstrap': return okEnvelopeOf(BOOTSTRAP_WIRE)
+        case 'asset': return okEnvelopeOf({ asset: { ...detailWireOf(RUN_NEW, ASSET_NEW, NEW_PROMPT), runId: RUN_NEW } })
+        case 'create': return okEnvelopeOf({ run: runWireOf(RUN_NEW, 'submissionUnknown', 'pending', 'none', NEW_PROMPT), replayed: false })
+        case 'run': return okEnvelopeOf({ run: String(body['runId']) === RUN_NEW
+          ? (released ? runWireOf(RUN_NEW, 'settled', 'succeeded', 'saved', NEW_PROMPT) : trackingWire())
+          : runWireOf(RUN_OLD, 'settled', 'succeeded', 'saved', OLD_PROMPT) })
+        case 'recent': return okEnvelopeOf({ runs: [], nextCursor: null })
+        case 'imageTaskLookup': {
+          lookupCalls += 1
+          return okEnvelopeOf({ found: true, run: trackingWire() })
+        }
+        default: throw new Error(`unexpected action: ${String(body['action'])}`)
+      }
+    }
+    renderPage(new EmployeeSeat(), 10)
+    await screen.findByText(zh['form.prompt'])
+    await typePrompt(NEW_PROMPT)
+    fireEvent.click(submitButton())
+    // 提交结果不明：active run 落 unknown，舞台呈 unknown 与核实提示。
+    const stage = await screen.findByTestId('generation-stage')
+    expect(stage.getAttribute('data-phase')).toBe('unknown')
+    // 手动找回：active 立即承接 tracking（舞台转生成态），随后落定渲染原图。
+    fireEvent.click(screen.getByRole('button', { name: zh['action.recoverRun'] }))
+    await waitFor(() => {
+      expect(screen.getByTestId('generation-stage').getAttribute('data-phase')).toBe('generating')
+    })
+    released = true
+    await screen.findByTestId('canvas-image')
+    expect(screen.queryByTestId('generation-stage')).toBeNull()
+    expect(lookupCalls).toBe(1)
+    expect(requests.filter(row => row.body['action'] === 'create')).toHaveLength(1)
+  })
+
+  it('查回迟到回调不抢：确认到达前已切换预览，中央不被顶替', async () => {
+    let releaseLookup: ((response: Response) => void) | undefined
+    // 确认到达即 Host 已写远端 ID：此后的 run / recent 投影是 tracking（单调）。
+    let lookupSettled = false
+    respond = request => {
+      const body = request.body
+      switch (body['action']) {
+        case 'bootstrap': return okEnvelopeOf({
+          ...BOOTSTRAP_WIRE,
+          recent: [...BOOTSTRAP_WIRE.recent as Record<string, unknown>[], terminalSummaryWire(RUN_UNKNOWN, 'submissionUnknown', 'CREATIVE_PROTOCOL_INVALID')],
+        })
+        case 'asset': return okEnvelopeOf({ asset: body['assetId'] === ASSET_NEW
+          ? { ...detailWireOf(RUN_NEW, ASSET_NEW, UNKNOWN_PROMPT), runId: RUN_UNKNOWN }
+          : detailWireOf(RUN_OLD, ASSET_OLD, OLD_PROMPT) })
+        case 'run': return okEnvelopeOf({ run: String(body['runId']) === RUN_UNKNOWN
+          ? lookupSettled
+            ? { ...terminalRunWire(RUN_UNKNOWN, 'submissionUnknown', null), phase: 'tracking', remoteId: 'ark_image_single_00000000000000000000000000000001', slots: [{ index: 1, remote: 'queued', save: 'none', assetId: null, errorCode: null }] }
+            : terminalRunWire(RUN_UNKNOWN, 'submissionUnknown', 'CREATIVE_PROTOCOL_INVALID')
+          : runWireOf(RUN_OLD, 'settled', 'succeeded', 'saved', OLD_PROMPT) })
+        case 'recent': return okEnvelopeOf({
+          runs: [...BOOTSTRAP_WIRE.recent as Record<string, unknown>[], { ...terminalSummaryWire(RUN_UNKNOWN, 'submissionUnknown', 'CREATIVE_PROTOCOL_INVALID'), phase: lookupSettled ? 'tracking' : 'submissionUnknown', slots: [lookupSettled ? { index: 1, remote: 'queued', save: 'none', assetId: null, errorCode: null } : { index: 1, remote: 'pending', save: 'none', assetId: null, errorCode: 'CREATIVE_PROTOCOL_INVALID' }] }],
+          nextCursor: null,
+        })
+        case 'imageTaskLookup': return new Promise<Response>(resolve => { releaseLookup = resolve })
+        default: throw new Error(`unexpected action: ${String(body['action'])}`)
+      }
+    }
+    renderPage(new EmployeeSeat())
+    await screen.findByText(zh['form.prompt'])
+    // 自动核实被挂起（响应未到）；先查看旧图历史。
+    fireEvent.click(screen.getByRole('button', { name: /东方明珠/ }))
+    await screen.findByTestId('studio-canvas')
+    // 现在确认到达（watched 只更新它自己的键）；中央仍是旧图，不被顶替。
+    lookupSettled = true
+    releaseLookup?.(okEnvelopeOf({ found: true, run: { ...terminalRunWire(RUN_UNKNOWN, 'submissionUnknown', null), phase: 'tracking', remoteId: 'ark_image_single_00000000000000000000000000000001', slots: [{ index: 1, remote: 'queued', save: 'none', assetId: null, errorCode: null }] } }))
+    await waitFor(() => {
+      // watched 只登记它自己的键：中央仍是旧图画布，无舞台顶替。
+      expect(screen.queryByTestId('generation-stage')).toBeNull()
+      expect(screen.getByTestId('studio-canvas')).toBeDefined()
+    })
+    // 切回该 run：watched 承接找回后的 tracking（无需再查，相位随后台推进）。
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(UNKNOWN_PROMPT) }))
+    await screen.findByTestId('generation-stage')
+    await waitFor(() => {
+      const phases = ['generating', 'saving', 'settled']
+      expect(phases.includes(screen.getByTestId('generation-stage').getAttribute('data-phase') ?? '')).toBe(true)
+    })
+  })
+
+  it('找回结果不可确认：保持 unknown、可理解提示、可再查', async () => {
+    let lookupCalls = 0
+    respond = request => {
+      const body = request.body
+      switch (body['action']) {
+        case 'bootstrap': return okEnvelopeOf({
+          ...BOOTSTRAP_WIRE,
+          recent: [...BOOTSTRAP_WIRE.recent as Record<string, unknown>[], terminalSummaryWire(RUN_UNKNOWN, 'submissionUnknown', 'CREATIVE_PROTOCOL_INVALID')],
+        })
+        case 'asset': return okEnvelopeOf({ asset: detailWireOf(RUN_OLD, ASSET_OLD, OLD_PROMPT) })
+        case 'run': return okEnvelopeOf({ run: String(body['runId']) === RUN_UNKNOWN
+          ? terminalRunWire(RUN_UNKNOWN, 'submissionUnknown', 'CREATIVE_PROTOCOL_INVALID')
+          : runWireOf(RUN_OLD, 'settled', 'succeeded', 'saved', OLD_PROMPT) })
+        case 'imageTaskLookup': {
+          lookupCalls += 1
+          return okEnvelopeOf({ found: false })
+        }
+        default: throw new Error(`unexpected action: ${String(body['action'])}`)
+      }
+    }
+    renderPage(new EmployeeSeat())
+    await screen.findByText(zh['form.prompt'])
+    await waitFor(() => { expect(lookupCalls).toBe(1) })
+    fireEvent.click(screen.getByRole('button', { name: /结果未确定，可能已计费/ }))
+    await screen.findByTestId('generation-stage')
+    fireEvent.click(screen.getByRole('button', { name: zh['action.recoverRun'] }))
+    // 不可确认：播报可理解提示，舞台保持 unknown，不移除、不重发。
+    expect(await screen.findByText(zh['result.lookupUnconfirmed'])).toBeDefined()
+    expect(screen.getByTestId('generation-stage').getAttribute('data-phase')).toBe('unknown')
+    expect(screen.getByRole('button', { name: zh['action.removeRun'] })).toBeDefined()
+    expect(screen.getByRole('button', { name: zh['action.recoverRun'] })).not.toHaveProperty('disabled', true)
+    // 手动再查不受有界限制：再点一次仍发起查找。
+    fireEvent.click(screen.getByRole('button', { name: zh['action.recoverRun'] }))
+    await waitFor(() => { expect(lookupCalls).toBeGreaterThanOrEqual(2) })
+  })
+
   it('国际化与键集：新增舞台键 zh/en 成对，en 文案为 sentence case 事实源同步', async () => {
-    for (const key of ['preview.submitting', 'stage.label', 'stage.promptLabel', 'stage.paramsLabel', 'stage.countValue'] as const) {
+    for (const key of ['preview.submitting', 'preview.unknown', 'preview.unknownHint', 'preview.rejected', 'stage.label', 'stage.promptLabel', 'stage.paramsLabel', 'stage.countValue', 'stage.diagnosticCode', 'action.removeRun', 'action.removeFailed', 'action.recoverRun', 'result.lookupUnconfirmed', 'confirm.removeRunTitle', 'confirm.removeRunBody', 'confirm.removeRunAccept'] as const) {
       expect(zh[key]).toBeDefined()
       expect(en[key]).toBeDefined()
       expect(en[key]).not.toBe(zh[key])

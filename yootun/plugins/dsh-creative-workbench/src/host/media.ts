@@ -21,7 +21,7 @@ import {
   type WorkbenchDomain,
   type WorkbenchErrorCode,
 } from '@yootun/dsh-workbench-mcp'
-import type { RemoteTaskId } from './ids.ts'
+import { isRemoteTaskId, type RemoteTaskId } from './ids.ts'
 import type { CreativeImageRequestJson } from './catalog.ts'
 import {
   parseImageCreateAcceptance,
@@ -272,4 +272,65 @@ export async function getImageTask(connector: CreativeMediaConnector, remoteId: 
   }
   const parsed = parseImageTaskView(structured, remoteId, expectedChannel)
   return parsed.kind === 'view' ? { kind: 'view', view: parsed.view } : { kind: 'protocolInvalid', reason: parsed.reason }
+}
+
+/** Workbench 面图片创建收据只读核实工具名（image 域；1218 实施单）。 */
+export const IMAGE_LOOKUP_TOOL_NAME = 'workbench_image_task_lookup'
+
+/**
+ * 一次只读核实的结论：`confirmed` 携带既有受理的最小投影（远端 ID 已过形状
+ * 校验）；`notConfirmed` 是确定性「无可确认受理」（无收据 / 非成功收据 / 归属
+ * 复核不过 / 不满足 run 匹配校验），保留 unknown 且可再查；`unavailable` 是
+ * 工具未开放、旧服务或连接器不可达（附稳定码供诊断），同样保留 unknown 可
+ * 再查。任何结论都不产生创建、补投或扣费。
+ */
+export type ImageTaskLookupOutcome =
+  | { readonly kind: 'confirmed'; readonly remoteId: RemoteTaskId; readonly channel: string; readonly taskKind: string; readonly requestedCount: number | null }
+  | { readonly kind: 'notConfirmed' }
+  | { readonly kind: 'unavailable'; readonly code: string }
+
+/**
+ * 按原意图幂等键只读核实既有图片受理（tools 的 `workbench_image_task_lookup`）。
+ * 服务端已做 creative 授权与本人归属复核；本函数只解析结论形状，不推断、不
+ * 重试、不产生任何写操作。响应不是确认投影或已知稳定拒绝时按 `unavailable`
+ * 处理（协议异常不假造「无可确认」）。
+ * @param connector - the live connector face.
+ * @param idempotencyKey - the original intent id used by `image_task_create`.
+ * @param signal - optional cancellation propagated into the connector call.
+ * @returns the lookup outcome.
+ */
+export async function lookupImageTask(connector: CreativeMediaConnector, idempotencyKey: string, signal?: AbortSignal): Promise<ImageTaskLookupOutcome> {
+  let structured: unknown
+  try {
+    const outcome = await connector.callTool(CALLER, IMAGE_DOMAIN, IMAGE_LOOKUP_TOOL_NAME, { idempotencyKey }, signal)
+    structured = outcome.structuredContent
+  } catch (error: unknown) {
+    if (!(error instanceof WorkbenchMcpError)) throw error
+    if (error.code === 'workbench_call_failed') {
+      const envelope = envelopeOfPayload(error.payload)
+      if (envelope !== undefined && envelope.code === TASK_NOT_FOUND_CODE) return { kind: 'notConfirmed' }
+      if (envelope !== undefined) return { kind: 'unavailable', code: envelope.code }
+    }
+    return { kind: 'unavailable', code: error.code }
+  }
+  const envelope = envelopeOfStructured(structured)
+  if (envelope !== undefined) {
+    if (envelope.code === TASK_NOT_FOUND_CODE) return { kind: 'notConfirmed' }
+    return { kind: 'unavailable', code: envelope.code }
+  }
+  if (typeof structured !== 'object' || structured === null) return { kind: 'unavailable', code: 'CREATIVE_PROTOCOL_INVALID' }
+  const record = structured as Record<string, unknown>
+  if (record.confirmed !== true) return { kind: 'unavailable', code: 'CREATIVE_PROTOCOL_INVALID' }
+  if (typeof record.id !== 'string' || !isRemoteTaskId(record.id)) return { kind: 'unavailable', code: 'CREATIVE_PROTOCOL_INVALID' }
+  const remoteId = record.id as RemoteTaskId
+  const channel = record.channel
+  const kind = record.kind
+  if (channel !== 'ark' && channel !== 'openai') return { kind: 'unavailable', code: 'CREATIVE_PROTOCOL_INVALID' }
+  if (kind !== 'image') return { kind: 'unavailable', code: 'CREATIVE_PROTOCOL_INVALID' }
+  const rawCount = record.requestedCount
+  const requestedCount = rawCount === undefined || rawCount === null
+    ? null
+    : typeof rawCount === 'number' && Number.isInteger(rawCount) && rawCount >= 1 && rawCount <= 4 ? rawCount : NaN
+  if (Number.isNaN(requestedCount)) return { kind: 'unavailable', code: 'CREATIVE_PROTOCOL_INVALID' }
+  return { kind: 'confirmed', remoteId, channel, taskKind: kind, requestedCount }
 }

@@ -39,7 +39,8 @@ import {
 } from './catalog.ts'
 import { CreativeStoreError } from './errors.ts'
 import { CreativeGalleryError, DEFAULT_GALLERY_PAGE_SIZE, titleFromPrompt, type CreativeGallery } from './gallery.ts'
-import { isRunId, type RunId } from './ids.ts'
+import { intentIdFromRunId, isRunId, type RunId } from './ids.ts'
+import { lookupImageTask, type CreativeMediaConnector, type ImageTaskLookupOutcome } from './media.ts'
 import {
   REFERENCES_MAX,
   SLOTS_PER_RUN_MAX,
@@ -73,6 +74,8 @@ import type {
   DeleteAssetActionArgs,
   GalleryActionArgs,
   RecentActionArgs,
+  ImageTaskLookupActionArgs,
+  RemoveRunActionArgs,
   ResumeQueryActionArgs,
   RetrySaveActionArgs,
   RunActionArgs,
@@ -193,6 +196,8 @@ export interface CreativeHandlersDeps {
   readonly runs: CreativeRunService
   /** 单飞跟踪（恢复只读查询与显式保存重试）。 */
   readonly tracker: ReturnType<typeof createCreativeTracker>
+  /** 连接器最小 face（`imageTaskLookup` 的只读核实工具调用经它发出）。 */
+  readonly connector: CreativeMediaConnector
   /** 参考图解码器（必需注入；本模块不实现解码）。 */
   readonly decoder: CreativeImageDecoder
   /** 参考图预算（单张字节与解码像素上限；来自插件 Config）。 */
@@ -298,13 +303,16 @@ function projectRun(run: GalleryRun): CreativeRunView {
   }
 }
 
-/** 受理时间倒序（同刻按 runId 决胜的全序；不改动原数组）。 */
+/** 受理时间倒序（同刻按 runId 决胜的全序；不改动原数组）。已移除（hidden）
+ * 的空记录不进可见列表：凭据保留供幂等重放，但不再出现在最近生成。 */
 function sortRunsNewestFirst(runs: readonly GalleryRun[]): readonly GalleryRun[] {
-  return [...runs].sort((a, b) => {
-    const delta = Date.parse(b.createdAt) - Date.parse(a.createdAt)
-    if (delta !== 0) return delta
-    return a.runId < b.runId ? 1 : a.runId > b.runId ? -1 : 0
-  })
+  return [...runs]
+    .filter((run) => run.hidden !== true)
+    .sort((a, b) => {
+      const delta = Date.parse(b.createdAt) - Date.parse(a.createdAt)
+      if (delta !== 0) return delta
+      return a.runId < b.runId ? 1 : a.runId > b.runId ? -1 : 0
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -703,6 +711,60 @@ export function createCreativeHandlers(deps: CreativeHandlersDeps): CreativeRout
     return okPayload({ assetId: result.assetId, deleted: result.deleted, revision: result.revision })
   }
 
+  /**
+   * 本机移除一条不可核查的终态空 run（确认在客户端层发生，`confirm` 已在传输
+   * 层确证）；等待期间换人不交付旧结果。run 存在但不满足移除条件时按稳定
+   * `CREATIVE_STORE_STATE_INVALID` 拒绝——绝不把「未移除」伪装成成功。
+   */
+  async function removeRun(args: RemoveRunActionArgs): Promise<CreativeHandlerPayload> {
+    if (!ticketLive()) return accessUnavailablePayload()
+    const removed = await deps.gallery.store.removeRunIfDisposable(args.runId)
+    if (!ticketLive()) return accessUnavailablePayload()
+    if (!removed && deps.gallery.store.findRun(args.runId) !== null) {
+      return {
+        status: 'error',
+        reason: 'CREATIVE_STORE_STATE_INVALID',
+        detail: 'only a terminal run without a remote id or registered works can be removed locally',
+      }
+    }
+    return okPayload({ runId: args.runId, removed: true })
+  }
+
+  /**
+   * 只读核实一条 unknown run 是否已有既有受理（tools 的
+   * `workbench_image_task_lookup`，幂等键取 `intentIdFromRunId` 还原的原意图
+   * 键；参数只有 runId——没有按时间、提示词或手输任务 ID 猜配的入口）。命
+   * 中且匹配当前 run（通道、kind、批次张数一致）才受控找回：写远端 ID 进
+   * `tracking` 并恢复既有跟踪链路（下载 → 图库）；不匹配、不可确认或工具
+   * 不可用一律保持 unknown、可再查，绝不重发或补投。目标不是可见 unknown
+   * run（已移除、已跟踪或非 unknown）时按 `found:false` 返回，不泄露存在性。
+   */
+  async function imageTaskLookup(args: ImageTaskLookupActionArgs): Promise<CreativeHandlerPayload> {
+    if (!ticketLive()) return accessUnavailablePayload()
+    const run = deps.gallery.store.findRun(args.runId)
+    if (run === null || run.hidden === true || run.phase !== 'submissionUnknown' || run.remoteId !== null) {
+      return okPayload({ found: false })
+    }
+    const outcome: ImageTaskLookupOutcome = await lookupImageTask(deps.connector, intentIdFromRunId(args.runId))
+    if (!ticketLive()) return accessUnavailablePayload()
+    if (outcome.kind !== 'confirmed') return okPayload({ found: false })
+    // 匹配校验（拒绝即 `found:false`，保留 unknown 可再查）：收据通道与 kind
+    // 必须与 run 登记一致；批次收据的张数必须与 run 受理张数一致（单图收据
+    // 不携带该键，视为 1）。
+    const receiptCount = outcome.requestedCount ?? 1
+    if (outcome.channel !== run.settings.channel || receiptCount !== run.requestedCount) {
+      return okPayload({ found: false })
+    }
+    const recovered = await deps.gallery.store.recoverUnknownRun(args.runId, outcome.remoteId)
+    if (!ticketLive()) return accessUnavailablePayload()
+    if (recovered === null) return okPayload({ found: false })
+    await deps.tracker.trackRun(args.runId)
+    if (!ticketLive()) return accessUnavailablePayload()
+    const updated = deps.gallery.store.findRun(args.runId)
+    if (updated === null) return okPayload({ found: false })
+    return okPayload({ found: true, run: projectRun(updated) })
+  }
+
   return {
     bootstrap: () => guarded(bootstrap),
     create: (args) => guarded(() => create(args)),
@@ -714,5 +776,7 @@ export function createCreativeHandlers(deps: CreativeHandlersDeps): CreativeRout
     asset: (args) => guarded(() => asset(args)),
     setFavorite: (args) => guarded(() => setFavorite(args)),
     deleteAsset: (args) => guarded(() => deleteAsset(args)),
+    removeRun: (args) => guarded(() => removeRun(args)),
+    imageTaskLookup: (args) => guarded(() => imageTaskLookup(args)),
   }
 }
