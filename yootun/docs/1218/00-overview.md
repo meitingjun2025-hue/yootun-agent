@@ -15,3 +15,4 @@
 | [im-platform-neutral-facade.md](features/im-platform-neutral-facade.md) | 门禁平台中立扫描回归：净化缺省与 `/new` 欢迎平台约定下沉 `dsh-im-kit`，业务插件源码零平台字面量 | 本地专项验收通过，待远端打包 |
 | [creative-runs-dispose-determinism.md](features/creative-runs-dispose-determinism.md) | 创作台 dispose 迟到受理用例改 `gatedConnector.entered` 确定性屏障，去掉 500 次轮询脆弱等待 | 本地专项验收通过，待远端打包 |
 | [hr-ledger-render-ready.md](features/hr-ledger-render-ready.md) | 调休台账等待搜索结果实际渲染 | 本地专项验收通过，待远端打包 |
+| [im-bots-workspace-cleanup.md](features/im-bots-workspace-cleanup.md) | IM 机器人测试等待挂载后再清理工作目录 | 本地通过，待远端打包 |

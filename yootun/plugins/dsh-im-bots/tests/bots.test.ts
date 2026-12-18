@@ -467,6 +467,7 @@ test('a schemaVersion-1 registry record without composition loads, mounts and ke
 test('the default workspace directory is created at load under the IM home with private mode', async () => {
   const harness = await boot({ records: [{ botId: 'aibot_demo' }], secrets: { [REF]: 'wecom-secret-1' } })
   try {
+    await waitFor(() => harness.ctx.bots.find(candidate => candidate.id === 'wecom:aibot_demo'))
     const workspace = join(harness.root, 'yootun', 'im', 'workspace')
     const stats = await stat(workspace)
     assert.ok(stats.isDirectory())
@@ -484,6 +485,7 @@ test('an explicit defaultCwd is the workspace root and disables the shared root 
     config: { defaultCwd: workspaceRoot },
   })
   try {
+    await waitFor(() => harness.ctx.bots.find(candidate => candidate.id === 'wecom:aibot_demo'))
     await assert.rejects(() => stat(join(harness.root, 'yootun', 'im', 'workspace')), /ENOENT/u)
     const provider = harness.ctx.get('yootunImRules')
     assert.ok(provider !== undefined)
@@ -1012,6 +1014,7 @@ test('the registry service projects workspaceDir and the platform/secretRef list
     secrets: { [REF]: 'wecom-secret-1', [weixinRef]: 'token-off' },
   })
   try {
+    await waitFor(() => harness.ctx.bots.find(candidate => candidate.id === 'wecom:aibot_demo'))
     const registry = harness.ctx.yootunImBots
     assert.ok(registry !== undefined)
     // workspaceDir 是部署生效的默认工作目录（未配 defaultCwd → IM 工作区目录）。

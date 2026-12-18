@@ -423,13 +423,17 @@ export async function boot(options: BootOptions = {}): Promise<Harness> {
     warns,
     workbench,
     async close(): Promise<void> {
-      process.env.DSH_HOME = previousHome
-      for (const [key, value] of previousEnv) {
-        if (value === undefined) delete process.env[key]
-        else process.env[key] = value
+      try {
+        await ctx.fiber.dispose()
+      } finally {
+        if (previousHome === undefined) delete process.env.DSH_HOME
+        else process.env.DSH_HOME = previousHome
+        for (const [key, value] of previousEnv) {
+          if (value === undefined) delete process.env[key]
+          else process.env[key] = value
+        }
+        await rm(root, { recursive: true, force: true })
       }
-      await ctx.fiber.dispose()
-      await rm(root, { recursive: true, force: true })
     },
   }
 }
