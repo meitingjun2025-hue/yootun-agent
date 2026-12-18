@@ -172,7 +172,7 @@ Agent 面服务端已按产品任务收敛，桌面侧仍需注册 `tools/pre-ex
 - `READ_TOOLS` 内的读工具直接允许；
 - `TASK_WRITE_TOOLS` 内的任务型写与计费工具在会话中 ask；
 - `SCHEDULE_WRITE_TOOLS` 内的发布排期记录同步写（`row_create` / `row_update`）在会话中 ask，理由文案与任务写分开（不启动远端任务、不产生模型费用）；
-- 三表都不在的未分类 `yootun_*` 工具 ask（交人工确认；2026-11-24 起，原 fail-closed deny 作废，见 [实施单](../features/infra-whitelist-domain-gate.md)）；
+- 三表都不在的未分类 `yootun_*` 工具 ask（交人工确认；2026-11-24 起，原 fail-closed deny 作废，见 [实施单](../1124/features/infra-whitelist-domain-gate.md)）；
 - 三类 ask 的卡片文案在 `src/locales.ts`，中英文成对，审批卡片按界面语言显示（2026-11-24 起）；
 - Workbench Host 的私有调用不走 Agent 面，因此不受该 guard 影响。
 
@@ -180,13 +180,13 @@ Agent 面服务端已按产品任务收敛，桌面侧仍需注册 `tools/pre-ex
 
 2026-11-20 追加的抖音发布排期能力在 Agent 面暴露 `yootun_douyin_publish_schedule_list`、`..._row_create`、`..._row_update` 三项：list 只读；create / update 是同步幂等写，会话 guard 按 ask 处理；`row_delete` 按产品决策仅进入 Workbench 面，不进入普通会话。
 
-guard 只按公开工具名和执行上下文判断，不读取参数中的身份字段，不修改业务 schema。
+guard 按公开工具名和执行上下文分类，不读取参数中的身份字段，不改写业务入参。`yootun_image_task_create` 另读顶层 `count`：省略按 1 张，显式值必须是 1–4 的整数，否则在审批前拒绝。中英文审批说明均标出张数、按受理张数占用额度和可能产生模型费用。批准一次只发送一次创建请求，拒绝不发送。`yootun_media_task_get` 只读免审批；新生成仍须重新审批。详见[创作台会话规则](../1215/features/creative-workbench.md#38-agent-面同一任务不同入口)。
 
 ## 5. Workbench 面：`@yootun/dsh-workbench-mcp`
 
 ### 5.1 职责
 
-`@yootun/dsh-workbench-mcp` 是三个工作台 Host 共享的私有 MCP client。它直接使用 MCP SDK Streamable HTTP client 调：
+`@yootun/dsh-workbench-mcp` 是企业工作台 Host 共享的私有 MCP client。它直接使用 MCP SDK Streamable HTTP client 调：
 
 ```text
 https://ixicai.cn/mcp/tools/yootun/v1/workbench
@@ -196,15 +196,15 @@ https://ixicai.cn/mcp/tools/yootun/v1/workbench
 
 ### 5.2 服务接口
 
-插件向三个工作台 Host 提供受限服务，例如：
+插件按调用方限制可访问的工具域。`domain` 参数用于签名兼容，实际域从工具名解析：
 
 ```ts
-callTool(domain: 'xhs' | 'douyin' | 'wx' | 'viral' | 'tos', name: string, args: unknown, signal?: AbortSignal): Promise<unknown>
+callTool(caller: WorkbenchCaller, domain: WorkbenchDomain, name: string, args: unknown, signal?: AbortSignal): Promise<ToolCallOutcome>
 ```
 
 内部必须执行：
 
-1. 工作台 ID 与工具白名单校验；
+1. 调用方与工具名所属域校验；
 2. 激活门禁校验；
 3. credential 解析；
 4. MCP initialize 与 tools/list 缓存；
@@ -213,7 +213,7 @@ callTool(domain: 'xhs' | 'douyin' | 'wx' | 'viral' | 'tos', name: string, args: 
 7. 错误 envelope 安全投影；
 8. 新 domain/tool 审计辅助信息。
 
-连接器只校验 `serverName === 'yootun-workbench'`，不匹配以 `workbench_protocol_error` 拒连；不做 `tools/list` 子集校验（2026-11-24 起，原"白名单缺任一项拒连"作废，见 [实施单](../features/infra-whitelist-domain-gate.md)）。调用层按 caller×domain 放行：工具名必须是 `workbench_<domain>_<rest>` 且 `<domain>` 在该 caller 的 `CALLER_DOMAINS` 内，否则 `workbench_tool_denied`；通过域门但服务端 `tools/list` 未广播的工具，先按 60 秒窗口刷新一次广播集合再判定，仍不在则返回 `workbench_tool_unavailable`，不发请求（2026-11-26 起，服务端发版新增工具后无需重启或换密钥即可用）。服务端多广播的工具不可达；服务端未部署新版本时其余工具照常可用。yootun-agent 不持有 Workbench 工具名清单，`viral` 域仍仅由抖音工作台调用。
+连接器只校验 `serverName === 'yootun-workbench'`，不匹配以 `workbench_protocol_error` 拒连；不做 `tools/list` 子集校验（2026-11-24 起，原"白名单缺任一项拒连"作废，见 [实施单](../1124/features/infra-whitelist-domain-gate.md)）。调用层按 caller×domain 放行：工具名必须是 `workbench_<domain>_<rest>` 且 `<domain>` 在该 caller 的 `CALLER_DOMAINS` 内，否则 `workbench_tool_denied`；通过域门但服务端 `tools/list` 未广播的工具，先按 60 秒窗口刷新一次广播集合再判定，仍不在则返回 `workbench_tool_unavailable`，不发请求（2026-11-26 起，服务端发版新增工具后无需重启或换密钥即可用）。服务端额外广播的工具仍受调用方域限制；服务端未部署新版本时其余工具照常可用。yootun-agent 不持有 Workbench 工具名清单，`viral` 域仍仅由抖音工作台调用。
 
 传输层失败按错误类型与 HTTP 状态分类（2026-11-26 起，按 `@modelcontextprotocol/client` 2.2.0 实际导出核对；不解析消息文本）：
 
@@ -227,6 +227,12 @@ callTool(domain: 'xhs' | 'douyin' | 'wx' | 'viral' | 'tos', name: string, args: 
 连接、`tools/list`、广播刷新与 `tools/call` 阶段的失败走同一张表；`workbench_unauthorized` 与 `workbench_protocol_error`（404 / 410）发生后连接缓存立即失效，下一次调用重新 `initialize`（服务端无状态，重连无副作用；写操作不自动重试）。
 
 并发的未广播调用共享同一次广播刷新；共享刷新随首发调用方的取消或超时而失败时，未取消的后到调用方以自己的剩余预算重试一次（传输层投影仍由所有等待者原样共享）；刷新在途时连接被失效或插件卸载，本次调用以 `workbench_unavailable` 结束、不发 `tools/call`。
+
+`creative-workbench` 只允许 `image` 和 `media`。域门不区分同域的个人与管理工具。接入生成与查询时，创作台 Host 必须将动作限定为图片创建与本人任务查询，不得接受浏览器传入的工具名。员工授权经 `workbench-access` 调用 `hr` 域解析；必须有明确的 `creative` 授权和可信员工 ID，其他面板的兼容开放策略不适用于创作台。
+
+调用在激活检查前绑定连接代次。`onInvalidate` 同步通知订阅者失效原因：`credential` 表示凭证换代，`transport` 表示传输错误使缓存连接失效，`dispose` 表示卸载。旧调用不能切到新身份发送，旧握手结束也不能关闭新连接。
+
+创作台在凭证换代时立即撤销旧票据并重新解析；连续传输失效时按 1、3、10 秒间隔复核，耗尽后暂停。卸载不触发自动重连。`ctx.yootunCreativeAccess.verify()` 在同一代次合并并发复核；无权、无法确认或等待作废时返回 `null`。复核可能发现员工变化，调用方仍须按[授权代次规则](../1215/features/creative-workbench.md#34-yootun-agent插件装配与权限)校验原票据。
 
 ### 5.3 请求约束
 

@@ -1,0 +1,381 @@
+/* 创作台图库单元局部样式（GalleryPage / GalleryGrid；实施单 §1.5、§1.6）：
+   官方语义 token、局部类名、明暗跟随宿主（token 自动切换）。布局断点用匿名
+   容器查询（本文件自声明容器，不依赖窗口宽度）；悬停增强仅在精确指针下生效；
+   触屏基线控件触达 ≥44px；减少动效时取消非必要过渡。 */
+
+/* 图库区自声明为容器：作品列数按图库区宽度而非窗口宽度切换。 */
+.galleryRegion {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+/* 筛选栏：分段控件 + 已加载计数 + 搜索框；窄容器换行。 */
+.toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  min-width: 0;
+}
+
+.toolbarTabs {
+  min-width: 0;
+}
+
+.countLine {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.searchBox {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 180px;
+  max-width: 260px;
+  min-width: 150px;
+  margin-left: auto;
+  padding: 0 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-secondary);
+  min-height: 32px;
+}
+
+.searchIcon {
+  display: inline-flex;
+  flex: none;
+}
+
+.searchInput {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  background: none;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  padding: 5px 0;
+}
+
+.searchInput::placeholder {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.searchInput:focus-visible {
+  outline: none;
+}
+
+.searchBox:focus-within {
+  border-color: var(--dsw-alias-border-selected);
+}
+
+.searchClear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--dsw-radius-xs);
+  background: none;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+/* 作品网格：自适应列数（≥280px 一列起步，宽容器自然多列），不横向溢出。 */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 212px), 1fr));
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+.card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--dsw-alias-bg-layer-2);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.card[data-selected] {
+  border-color: var(--dsw-alias-border-selected);
+}
+
+.selectedBadge {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 1;
+  padding: 2px 8px;
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--dsw-alias-bg-overlay);
+  color: var(--dsw-alias-label-on-color);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.cardImage {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  aspect-ratio: 1;
+  width: 100%; padding: 0; border: 0; overflow: hidden;
+  background: var(--dsw-alias-bg-layer-3); cursor: pointer;
+}
+.thumb { display: block; width: 100%; height: 100%; object-fit: cover; }
+
+.thumbPending,
+.thumbSpin {
+  display: grid;
+  place-items: center;
+  min-height: 150px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.thumbSpin {
+  animation: gallery-spin 1.2s linear infinite;
+}
+
+.thumbFailed {
+  display: grid;
+  place-items: center;
+  min-height: 150px;
+  padding: 12px 16px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  text-align: center;
+}
+
+.cardCaption {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  padding: 10px 12px 0;
+}
+
+.cardModel,
+.cardTitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cardModel {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.cardTitle {
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.cardMeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  margin: 0;
+  padding: 0 46px 0 12px;
+  min-height: 44px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.cardDate,
+.cardSize { white-space: nowrap; }
+
+.cardActions { position: absolute; bottom: 0; right: 2px; }
+.favoriteButton {
+  display: inline-grid; place-items: center; width: 44px; height: 44px;
+  border: 0; padding: 0; border-radius: var(--dsw-radius-sm);
+  background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer;
+}
+
+.favoriteButton:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+
+.favoriteSpin {
+  display: inline-flex;
+  animation: gallery-spin 1.2s linear infinite;
+}
+
+@media (hover: hover) {
+  .cardImage:hover .thumb {
+    opacity: 0.92;
+  }
+
+  .favoriteButton:hover:enabled {
+    background: var(--dsw-alias-bg-layer-2);
+    border-color: var(--dsw-alias-border-l3);
+  }
+
+  .searchClear:hover {
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+.cardImage:focus-visible,
+.favoriteButton:focus-visible,
+.searchClear:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: 1px;
+}
+
+/* 触屏基线：关键控件触达 ≥44×44（§1.6、V03）。 */
+@media (pointer: coarse) {
+  .favoriteButton {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .searchBox {
+    min-height: 44px;
+  }
+
+  /* 粗指针下输入字号抬到 16px，避免 iOS Safari 聚焦缩放（响应式规范）。 */
+  .searchInput {
+    font-size: 16px;
+  }
+}
+
+/* 空态与失败态：区分文案（§1.5），只读一次的播报区不占视觉位。 */
+.noticeBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+  padding: 40px 16px;
+  text-align: center;
+}
+
+.noticeTitle {
+  margin: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.noticeDetail {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+
+.loadError {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 24px 16px;
+}
+
+.loadErrorTitle {
+  margin: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.loadErrorDetail {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+
+/* 加载更多行：按钮入口 + 追加失败提示（列表与筛选保留）。 */
+.loadMoreRow {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 0 12px;
+}
+
+.loadMoreButton {
+  min-height: 32px;
+  padding: 5px 16px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.loadMoreButton:disabled {
+  cursor: default;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.appendFailedNote {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+
+.announce {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+@keyframes gallery-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* 减少动效：旋转指示退化为静态符号（§1.6）。 */
+@media (prefers-reduced-motion: reduce) {
+  .thumbSpin,
+  .favoriteSpin {
+    animation: none;
+  }
+}

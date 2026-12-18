@@ -41,6 +41,10 @@ export const roleRows: RoleRow[] = [
     roleId: 'role-2', code: 'viewer', name: 'Viewer', workbenches: [], description: null,
     employeeCount: 0, version: 1, createdAt: '2026-12-07T10:00:00Z', updatedAt: '2026-12-07T10:00:00Z',
   },
+  {
+    roleId: 'role-3', code: 'creator', name: 'Creator', workbenches: ['creative'], description: 'Creative workbench only',
+    employeeCount: 0, version: 1, createdAt: '2026-12-07T10:00:00Z', updatedAt: '2026-12-07T10:00:00Z',
+  },
 ]
 
 /** 机器人绑定行夹具：覆盖空接入点、有接入点与停用状态。 */

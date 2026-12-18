@@ -1,0 +1,1090 @@
+/* 创作台首屏局部样式（1215 实施单 §1.2 画板 A/F、§1.6 复合交互规范；视觉全部
+   官方 token，容器名 yootun-kit-page 与 kit 页面壳共享）。三栏 208 / 1fr /
+   336，卡片 R20 背景低对比；断点对齐验收单 V02：≤1119 收起近史栏、≤879 预览
+   与表单堆叠、≤639 单列收紧并把关键触达提到 44px。悬停增强只在精确指针。 */
+
+/* 顶部页签（UX-04：与页面标题同排，画板 C）：经 PluginHeader 标题行的 status
+   槽挂载，紧随标题同排；页签组不压缩（标题自行省略），窄容器由头部折行接管。 */
+.headTabs {
+  display: flex;
+  flex-shrink: 0;
+  min-width: 0;
+  margin-inline-start: 12px;
+}
+
+.headTabs [role='tablist'] {
+  min-width: max-content;
+}
+
+.headTabs [role='tab'] {
+  white-space: nowrap;
+}
+
+/* 头部「+ 新建创作」内部排列。 */
+.newAction {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 页面级单行提示（身份确认中）。 */
+.noticeLine {
+  margin: 0;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* bootstrap 加载失败：就地错误块 + 重试（保留可见原因）。 */
+.loadError {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 24px;
+}
+
+.loadErrorTitle {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+
+.loadErrorDetail {
+  margin: 0;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* ---------------------------------------------------------------- 三栏布局 */
+
+.workbenchGrid {
+  display: grid;
+  grid-template-columns: clamp(200px, 17cqi, 280px) minmax(0, 1fr) clamp(336px, 23cqi, 400px);
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  overflow: hidden;
+}
+.paneTitle { margin: 0; font-size: 14px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.historyPane { min-width: 0; overflow: auto; border-inline-end: 1px solid var(--dsw-alias-border-l2); }
+.historyPane .paneTitle, .previewHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+}
+.historyPane .paneTitle span { color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 400; }
+.historyEmpty { margin: 12px; font-size: 13px; color: var(--dsw-alias-label-secondary); }
+.historyItems { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 10px; margin: 0; list-style: none; }
+.historyItem {
+  width: 100%; aspect-ratio: 1; display: grid; place-items: center; padding: 0; border: none;
+  background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-secondary);
+  border-radius: var(--dsw-radius-sm); overflow: hidden; cursor: pointer; font-size: 12px;
+  grid-template-rows: minmax(0, 1fr); grid-template-columns: minmax(0, 1fr);
+}
+.historyItem img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+.historyItem span { min-height: 0; overflow-wrap: anywhere; }
+.historyItem[data-active], .historyItem:focus-visible { outline: 2px solid var(--dsw-alias-label-primary-bluish); outline-offset: 1px; }
+.historyVisuallyHidden { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+.previewPane { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: auto; }
+.previewCard { display: flex; align-items: center; justify-content: center; min-height: 0; flex: 1 1 auto; }
+.activeRun > .previewEmpty { margin: auto; }
+
+.previewEmpty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+}
+
+.previewEmptyTitle {
+  margin: 4px 0 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+
+.previewEmptyDetail {
+  margin: 0;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* 已受理 run 的状态行（生成中 / 汇总 / 中断恢复）。 */
+.runState {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.runNotice {
+  margin: 0;
+  font-size: 13px;
+  color: var(--dsw-alias-state-warn-label);
+}
+
+/* 批次全部删除后的历史预览空态（U12）：说明性呈现（非警示），无重试入口。 */
+.batchCleared {
+  margin: 0;
+  padding: 16px;
+  border: 1px dashed var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md, 12px);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+/* ---------------------------------------------------------------- 表单右栏 */
+
+.formCard {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 16px;
+  overflow: auto;
+  border-inline-start: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fieldHead {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+/* 表单字段标题（UX-05：加深加粗——主文字色 + 600；分册 §4.2 label 13px）。 */
+.fieldLabel {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+/* 必填星标（UX-05）：仅必填提示词佩戴；装饰呈现，必填语义由 aria-required 承载。 */
+.requiredMark {
+  margin-inline-start: 2px;
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.fieldHead .fieldLabel {
+  margin-inline-end: auto;
+}
+
+.countText {
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.countDanger {
+  font-size: 12px;
+  color: var(--dsw-alias-state-error-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.fieldDanger {
+  margin: 0;
+  font-size: 12px;
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.fieldHint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--dsw-alias-state-warn-label);
+}
+
+/* 提示词：局部 textarea（长文本按规范用多行输入），Enter 换行不提交。 */
+.promptTextarea {
+  box-sizing: border-box;
+  min-height: 96px;
+  padding: 8px 10px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.promptTextarea:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: -1px;
+}
+
+/* 参考图空态（A 单元接入选择交互前的如实空态框）。 */
+.referencesEmpty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-height: 48px;
+  padding: 8px 10px;
+  border: 1px dashed var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+}
+
+.referencesEmptyIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-xs);
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 14px;
+  line-height: 1;
+}
+
+.referencesEmptyText {
+  font-size: 13px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.galleryPick {
+  flex-shrink: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  color: var(--dsw-alias-brand-text);
+  cursor: pointer;
+}
+
+.galleryPick:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+/* 模型：多模型下拉 / 单模型只读名称 / 无可用模型提示。 */
+.modelSolo {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+  font-size: 13px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.modelUnavailable {
+  margin: 0;
+  font-size: 13px;
+  color: var(--dsw-alias-state-warn-label);
+}
+
+.selectField {
+  box-sizing: border-box;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+}
+
+.selectField:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: -1px;
+}
+
+.selectField:disabled {
+  opacity: 0.6;
+}
+
+.fieldPair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* 数量单选组：1–4 分段胶囊；原生 radio 保留选中语义与键盘路径。 */
+.countGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  min-width: 0;
+}
+
+.countRow {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.countOption {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  border-radius: var(--dsw-radius-xs);
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+.countOption input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.countOption[data-checked] {
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+
+.countOption input:focus-visible + span {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: 1px;
+  border-radius: var(--dsw-radius-xs);
+}
+
+/* 更多设置折叠。 */
+.advancedRow {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+  padding-top: 12px;
+  min-width: 0;
+}
+
+.advancedToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 4px 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+
+.advancedCaret {
+  display: inline-block;
+  font-size: 10px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.advancedCaret[data-open] {
+  transform: rotate(90deg);
+}
+
+.advancedPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* 失败就地呈现（保留输入；不再弹窗）。 */
+.formError {
+  margin: 0;
+  font-size: 13px;
+  color: var(--dsw-alias-state-error-primary);
+}
+
+/* 结果未确认（unverified）：警示文案 + 核实按钮并排，禁止直接重新生成。 */
+.unverifiedRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.formWarn {
+  margin: 0;
+  font-size: 13px;
+  color: var(--dsw-alias-state-warn-label);
+}
+
+.formHint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--dsw-alias-state-warn-label);
+}
+
+.costNotice {
+  margin: 0;
+  font-size: 12px;
+  text-align: center;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.submitButton {
+  width: 100%;
+}
+
+/* ---------------------------------------------------------------- 图库占位 */
+
+.galleryNotice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  padding: 48px 16px;
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-bg-layer-2);
+  text-align: center;
+}
+
+.galleryNoticeTitle {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+
+.galleryNoticeDetail {
+  margin: 0;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* ---------------------------------------------------------------- 紧凑历史 */
+
+.previewHeadActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 历史入口只在 ≤1119（历史栏收起）显示；≥1120 三栏常驻，入口退出 a11y 树。 */
+.historyButton {
+  display: none;
+  flex-shrink: 0;
+  align-items: center;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-md);
+  background: none;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.historyButton[aria-expanded='true'] {
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+}
+
+.historyButton:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: 1px;
+}
+
+.historyLayer {
+  position: fixed;
+  inset: var(--dsh-frame-chrome-top, 0px) 0 0 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.historyMask {
+  position: absolute;
+  inset: 0;
+  background: var(--dsw-alias-bg-mask-2);
+}
+
+.historyCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(340px, 100%);
+  max-height: min(480px, calc(100vh - 32px));
+  border-radius: var(--dsw-radius-xl, 20px);
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 24%);
+}
+
+.historyHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 16px 10px;
+}
+
+.historyCardTitle {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+.historyClose {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  min-height: 32px;
+  border: none;
+  border-radius: var(--dsw-radius-md);
+  background: none;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+
+.historyCardBody {
+  min-height: 0;
+  padding: 0 16px 14px;
+  overflow-y: auto;
+}
+
+.historyClose:focus-visible,
+.historyButton:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: 1px;
+}
+
+/* 悬停增强只在精确指针；触摸端保持常显入口。 */
+@media (hover: hover) {
+  .historyButton:hover {
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+/* ------------------------------------------------------------- 容器断点 */
+
+/* ≤1119：近史栏收起为预览标题旁的按钮（画板 G），浮层承载近史。 */
+@container yootun-kit-page (max-width: 1119px) {
+  .workbenchGrid {
+    grid-template-columns: minmax(0, 1fr) 336px;
+  }
+
+  .workbenchGrid > .historyPane {
+    display: none;
+  }
+
+  .historyButton {
+    display: inline-flex;
+  }
+}
+
+/* ≤879：预览与表单上下堆叠，页面保持一个主滚动区。 */
+@container yootun-kit-page (max-width: 879px) {
+  .workbenchGrid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    flex: 0 0 auto;
+  }
+  .formCard { border-inline-start: none; border-top: 1px solid var(--dsw-alias-border-l2); }
+  .previewCard {
+    min-height: 280px;
+  }
+}
+
+/* ≤639：单列收紧、关键触达至少 44×44。 */
+@container yootun-kit-page (max-width: 639px) {
+  .previewCard {
+    min-height: 220px;
+    padding: 12px;
+  }
+
+  /* 生成态舞台窄屏收紧：台面留白收窄、标签与内容同行改上下排列。 */
+  .stageBoard {
+    padding: 16px;
+  }
+
+  .stageDetails {
+    padding: 8px 12px;
+  }
+
+  .stageDetailRow {
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .formCard {
+    padding: 12px;
+  }
+
+  .fieldPair {
+    grid-template-columns: 1fr;
+  }
+
+  .countOption {
+    min-height: 44px;
+  }
+
+  .selectField {
+    height: 44px;
+  }
+
+  .submitButton {
+    min-height: 44px;
+  }
+
+  .historyButton,
+  .backToActive,
+  .backToOverview {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .formCard button:not([data-reference-control]) {
+    /* 参考条场景件按钮（添加、移动、移除、图库选择）在窄面板的触达兜底：
+       视觉尺寸归场景件，触达基线由页面容器断点保证。 */
+    min-height: 44px;
+  }
+}
+
+/* ---------------------------------------------------------------- 结果与层 */
+
+.previewHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.activeRun {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  align-self: stretch;
+}
+
+/* 本次生成态舞台（提交开始到保存落定之间中央的唯一生成呈现）：棋盘格台面
+   铺满预览区可用宽高（与完成态画布同一配方、同样自动伸缩，不按请求比例出
+   小卡片），正中星光与浅蓝晕 + 单一状态文本与模型显示名；通栏底部信息栏承
+   载本次提示词与本次参数，位置与完成态底栏一致。颜色全部走 alias/static
+   token（暗色随主题）；动效只在允许动效的环境启用。 */
+.previewCard:has(> .generationStage) {
+  padding: 0;
+}
+
+.generationStage {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  align-self: stretch;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.stageBoard {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  box-sizing: border-box;
+  min-height: 200px;
+  padding: 24px;
+  overflow: hidden;
+  /* 与完成态画布同一棋盘格配方（StudioCanvas .stage）：明暗主题都有效。 */
+  background-color: var(--dsw-alias-bg-layer-2);
+  background-image: repeating-conic-gradient(color-mix(in srgb, var(--dsw-alias-label-primary) 4%, transparent) 0 25%, transparent 0 50%);
+  background-size: 28px 28px;
+}
+
+.stageBadge {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  color: var(--dsw-static-blue-500);
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--dsw-static-blue-400) 28%, transparent), transparent);
+}
+
+/* 星光柔和脉动：只在允许动效的环境启用。 */
+@media (prefers-reduced-motion: no-preference) {
+  .stageBadge {
+    animation: stage-badge-pulse 2.4s ease-in-out infinite;
+  }
+
+  @keyframes stage-badge-pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.72; transform: scale(0.96); }
+  }
+}
+
+.stageTitle {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+
+.stageModel {
+  margin: 0;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 通栏底部信息栏（与完成态底栏同位）：本次提示词 + 本次参数，随舞台撑满宽。 */
+.stageDetails {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  min-width: 0;
+}
+
+.stageDetailRow {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.stageDetailLabel {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.stagePrompt {
+  margin: 0;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.stageParams {
+  margin: 0;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* 单图画布的详情读取中提示（画布按需取详情的就地状态行）。 */
+.canvasPending {
+  width: 100%;
+  margin: 0;
+  padding: 24px 16px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  text-align: center;
+}
+
+.historyFailed {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.announce {
+  min-height: 1em;
+  margin: 0;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* 页面级确认层（覆盖草稿 / 重新生成一张）。 */
+
+.confirmLayer {
+  position: fixed;
+  inset: var(--dsh-frame-chrome-top, 0px) 0 0 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.confirmMask {
+  position: absolute;
+  inset: 0;
+  background: var(--dsw-alias-bg-mask-2);
+}
+
+.confirmCard {
+  position: relative;
+  box-sizing: border-box;
+  width: min(400px, 100%);
+  padding: 16px;
+  border-radius: var(--dsw-radius-xl, 20px);
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 24%);
+}
+
+.confirmHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.confirmTitle {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+.confirmClose {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  min-height: 32px;
+  border: none;
+  border-radius: var(--dsw-radius-md);
+  background: none;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+
+.confirmBody {
+  margin: 10px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+}
+
+/* 确认禁用时的就近原因（与 confirmPrimary 经 aria-describedby 关联）。 */
+.confirmHint {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--dsw-alias-state-warn-label);
+  overflow-wrap: anywhere;
+}
+
+.confirmFooter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+.confirmPrimary,
+.confirmSecondary {
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: var(--dsw-radius-md);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.confirmPrimary {
+  border: none;
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-label-primary-foreground);
+}
+
+.confirmPrimary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.confirmSecondary {
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: none;
+  color: var(--dsw-alias-label-primary);
+}
+
+.confirmPrimary:focus-visible,
+.confirmSecondary:focus-visible,
+.backToActive:focus-visible,
+.pickerClose:focus-visible,
+.pickerConfirm:focus-visible,
+.pickerCancel:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: 1px;
+}
+
+/* 图库参考选择弹层。 */
+
+.pickerLayer {
+  position: fixed;
+  inset: var(--dsh-frame-chrome-top, 0px) 0 0 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.pickerMask {
+  position: absolute;
+  inset: 0;
+  background: var(--dsw-alias-bg-mask-2);
+}
+
+.pickerCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(720px, 100%);
+  max-height: min(560px, calc(100vh - 32px));
+  border-radius: var(--dsw-radius-xl, 20px);
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 24%);
+}
+
+.pickerHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 16px 10px;
+}
+
+.pickerTitle {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+.pickerClose {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  min-height: 32px;
+  border: none;
+  border-radius: var(--dsw-radius-md);
+  background: none;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+
+.pickerBody {
+  min-height: 0;
+  padding: 0 16px;
+  overflow-y: auto;
+}
+
+.pickerFooter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px 14px;
+}
+
+.pickerCount {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.pickerConfirm,
+.pickerCancel {
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: var(--dsw-radius-md);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.pickerConfirm {
+  border: none;
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-label-primary-foreground);
+}
+
+.pickerConfirm:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.pickerCancel {
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: none;
+  color: var(--dsw-alias-label-primary);
+}
+
+/* 悬停增强只在精确指针；触摸端保持常显入口。选中行保持选中底色，不被悬停
+   色覆盖（同为可感知底色，状态优先级选中 > 悬停）。 */
+@media (hover: hover) {
+  .historyItem:hover:not([data-active]) {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+
+  .galleryPick:hover:not(:disabled) {
+    text-decoration: underline;
+  }
+
+  .advancedToggle:hover {
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+@container yootun-kit-page (min-width: 880px) {
+  .formCard > * { flex-shrink: 0; }
+  .costNotice { margin-top: auto; }
+  .activeRun { min-height: min-content; }
+}
+.historyCardBody .historyPane { border: none; }
+.historyCardBody .paneTitle { display: none; }
+.runState, .runNotice { padding: 8px 14px; }

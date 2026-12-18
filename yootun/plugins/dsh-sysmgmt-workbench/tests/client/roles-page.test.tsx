@@ -1,5 +1,6 @@
 /**
- * 角色页测试：KPI 三值、工作台 Tag 组 / 空集合、搜索与删除禁用提示。
+ * 角色页测试：KPI 三值、工作台 Tag 组 / 空集合、六项标签顺序（creative 末位）、
+ * 搜索、删除禁用提示与唯一新增入口。
  * 运行：`pnpm --filter @yootun/dsh-sysmgmt-workbench test`（vitest 段）。
  */
 // @vitest-environment jsdom
@@ -12,18 +13,19 @@ import { en as kitEn } from '@yootun/dsh-client-ui-kit'
 import { RolesPage } from '../../src/client/RolesPage.tsx'
 import { en } from '../../src/client/locales.ts'
 import { initialWorkbenchUi, workbenchReducer } from '../../src/client/workbench-ui.ts'
+import type { RoleRow } from '../../src/client/schema.ts'
 
 afterEach(cleanup)
 
 const t = testTranslate
 
-/** 用真实 reducer 装载双列表夹具。 */
-function RolesHarness(): ReactNode {
+/** 用真实 reducer 装载双列表夹具；角色行可注入覆盖。 */
+function RolesHarness(props: { roles?: RoleRow[] }): ReactNode {
   const [ui, dispatch] = useReducer(workbenchReducer, undefined, initialWorkbenchUi)
   useEffect(() => {
     dispatch({ type: 'employees.loaded', rows: [...employeeRows], at: '2026-12-07T10:00:00Z' })
-    dispatch({ type: 'roles.loaded', rows: [...roleRows] })
-  }, [])
+    dispatch({ type: 'roles.loaded', rows: props.roles ?? [...roleRows] })
+  }, [props.roles])
   return (
     <KitLocaleProvider value={createKitTranslate(kitEn)}>
       <RolesPage t={t} ui={ui} dispatch={dispatch} onReload={() => undefined} />
@@ -45,6 +47,30 @@ describe('RolesPage', () => {
     expect(screen.getByText('Channels')).not.toBeNull()
     expect(screen.getByText('System management')).not.toBeNull()
     expect(screen.getByText('None (no workbench)')).not.toBeNull()
+  })
+
+  it('renders the creative-only role tag', async () => {
+    render(<RolesHarness />)
+    await screen.findByText('Creator')
+    const creatorRow = screen.getByText('Creator').closest('tr')
+    expect(creatorRow).not.toBeNull()
+    expect(within(creatorRow as HTMLElement).getByText('Creative workbench')).not.toBeNull()
+  })
+
+  it('orders the full six-tag group with creative last', async () => {
+    const sixRole: RoleRow = {
+      roleId: 'role-six', code: 'six', name: 'Six workbenches',
+      workbenches: ['wx', 'xhs', 'douyin', 'hr', 'sysmgmt', 'creative'], description: null,
+      employeeCount: 0, version: 1, createdAt: '2026-12-07T10:00:00Z', updatedAt: '2026-12-07T10:00:00Z',
+    }
+    render(<RolesHarness roles={[sixRole]} />)
+    const row = (await screen.findByText('Six workbenches')).closest('tr')
+    expect(row).not.toBeNull()
+    const labels = ['Channels', 'Xiaohongshu', 'Douyin', 'HR', 'System management', 'Creative workbench']
+    const text = row?.textContent ?? ''
+    const positions = labels.map(label => text.indexOf(label))
+    expect(positions.every(position => position >= 0)).toBe(true)
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions)
   })
 
   it('filters roles by name or code', async () => {

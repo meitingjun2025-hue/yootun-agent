@@ -5,7 +5,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiMock } from './support.ts'
-import { adjustBotQuota, botQuotaPayloadOf, employeeSavePayloadOf, failureOf, fetchBotBindings, fetchMediaSummary, fetchMediaTaskDetail, fetchMediaTasks, saveEmployee, saveRole } from '../../src/client/flows.ts'
+import { adjustBotQuota, botQuotaPayloadOf, employeeSavePayloadOf, failureOf, fetchBotBindings, fetchMediaSummary, fetchMediaTaskDetail, fetchMediaTasks, fetchRoles, roleSavePayloadOf, saveEmployee, saveRole } from '../../src/client/flows.ts'
 import {
   mediaSummary, mediaSummaryWire, mediaTaskDetail, mediaTaskDetailErrorWire, mediaTaskDetailWire,
   mediaTaskRows, mediaTaskRowsWire,
@@ -110,6 +110,34 @@ describe('saveRole request projection', () => {
       expectedVersion: 2,
       idempotencyKey: 'hr:admin:role:role-1:a',
     })
+  })
+
+  it('serializes the trailing creative id, the legacy five, and the creative-only set verbatim', () => {
+    const six = ['wx', 'xhs', 'douyin', 'hr', 'sysmgmt', 'creative']
+    const createPayload = roleSavePayloadOf({ mode: 'create', form: { ...emptyRoleForm, name: 'All', code: 'all', workbenches: [...six] } })
+    expect(createPayload.workbenches).toEqual(six)
+    const legacyFive = ['wx', 'xhs', 'douyin', 'hr', 'sysmgmt']
+    const updatePayload = roleSavePayloadOf({
+      mode: 'edit', roleId: 'role-1', expectedVersion: 2,
+      form: { ...emptyRoleForm, name: 'Legacy', workbenches: [...legacyFive] },
+    })
+    expect(updatePayload.workbenches).toEqual(legacyFive)
+    const creativeOnly = roleSavePayloadOf({ mode: 'create', form: { ...emptyRoleForm, name: 'Creator', code: 'creator', workbenches: ['creative'] } })
+    expect(creativeOnly.workbenches).toEqual(['creative'])
+  })
+})
+
+describe('fetchRoles projection', () => {
+  it('keeps the trailing creative id and drops non-string elements', async () => {
+    hostAction.mockResolvedValue({
+      items: [
+        { roleId: 'role-9', code: 'creator', name: 'Creator', workbenches: ['wx', 'creative', 42, null], employeeCount: 0 },
+        'not-an-object',
+      ],
+    })
+    const data = await fetchRoles()
+    expect(data.items).toHaveLength(1)
+    expect(data.items[0]?.workbenches).toEqual(['wx', 'creative'])
   })
 })
 

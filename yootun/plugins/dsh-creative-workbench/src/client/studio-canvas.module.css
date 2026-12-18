@@ -1,0 +1,447 @@
+/* 创作台内嵌画布局部样式（StudioCanvas；实施单 §1.3 UX-01 / UX-02）：官方
+   语义 token、局部类名、明暗跟随宿主（token 自动切换）。布局断点用匿名容器
+   查询（本文件自声明容器，不依赖窗口宽度）；悬停增强仅在精确指针下生效；
+   触屏基线控件触达 ≥44px；减少动效时取消过渡。 */
+
+/* 画布根自声明为容器：底栏与工具条的紧凑布局按画布宽度而非窗口宽度切换。
+   作为活动区的弹性子项吃满剩余高度（活动区已随页面可用高度拉伸）。 */
+.canvas {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* ---------------------------------------------------------------------------
+   画布面：有限容器内等比居中；滚轮缩放与指针平移都发生在面内，画布外滚动
+   不受影响。棋盘格底纹让透明背景作品可辨（token 自动明暗）。
+   --------------------------------------------------------------------------- */
+
+/* 高度弹性分配：flex 吃满底栏以外的画布高度（fit 模式按面高完整等比居中）；
+   上限保证近史很长把页面撑得远超视口时，底栏信息与操作仍留在可达范围内。
+   375px 预留 = 底栏（单行动作，实测 ~154px）+ 运行状态行 + 预览标题 + 页签
+   + 页面上下留白的实测合计；chrome 顶部偏移用宿主变量扣除。下限 200px 兜底
+   极矮视口（超出部分页面滚动）。 */
+.stageWrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 200px;
+
+}
+
+.stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  padding: 24px;
+  touch-action: none;
+  user-select: none;
+  cursor: default;
+  background-color: var(--dsw-alias-bg-layer-2);
+  background-image: repeating-conic-gradient(color-mix(in srgb, var(--dsw-alias-label-primary) 4%, transparent) 0 25%, transparent 0 50%);
+  background-size: 28px 28px;
+}
+
+.stage:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: -2px;
+}
+
+.stageImageFit,
+.stageImageFree {
+  cursor: grab;
+}
+
+.stage[data-dragging],
+.stage[data-dragging] * {
+  cursor: grabbing;
+}
+
+.stageInner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+}
+
+/* fit 模式：CSS max 约束等比缩到容器内（小图不放大），初始完整可见。 */
+.stageImageFit {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  border-radius: var(--dsw-radius-md, 12px);
+  box-shadow: 0 10px 32px rgb(0 0 0 / 0.16);
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+/* free 模式：按比例定宽 + transform 平移（内联样式）；过渡只在非拖拽时。
+   flex: none 防止 flex item 默认收缩把定宽压回容器宽（放大失效）。 */
+.stageImageFree {
+  display: block;
+  flex: none;
+  height: auto;
+  border-radius: var(--dsw-radius-md, 12px);
+  box-shadow: 0 10px 32px rgb(0 0 0 / 0.16);
+  user-select: none;
+  -webkit-user-drag: none;
+  transform-origin: center center;
+  transition: transform 0.08s ease-out;
+}
+
+/* 加载 / 保存中 / 失败占位（业务状态一律有文字）。 */
+.stageStatus {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.stageStatusIcon {
+  display: inline-flex;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.stageStatus[data-load='failed'] .stageStatusIcon {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+/* 仅进行中语义的图标旋转（loading / 保存中）；失败与警示图标保持静止。 */
+.stageStatus[data-load='loading'] .stageStatusIcon svg:only-child,
+.stageStatus[data-save='none'] .stageStatusIcon svg:only-child,
+.stageStatus[data-save='fetching'] .stageStatusIcon svg:only-child,
+.stageStatus[data-save='deleting'] .stageStatusIcon svg:only-child {
+  animation: canvas-spin 1.2s linear infinite;
+}
+
+.stageRetry {
+  min-height: 32px;
+  padding: 5px 12px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font-size: 12.5px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+/* 浮动缩放工具条（右上角；ready 才渲染，加载与占位不闪现）。 */
+.toolbar {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 24px);
+  padding: 4px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-panel, 24px);
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.12);
+}
+
+.toolButton {
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font-size: 12.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.toolButton[data-active] {
+  border-color: var(--dsw-alias-border-selected);
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+
+.toolScale {
+  min-width: 42px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------------------------
+   底栏：结果编号、保存状态、时间、模型、实际尺寸、提示词与全部动作。纯回
+   调动作的确认（再次生成 / 删除）由主页承担，本栏只提供入口。
+   --------------------------------------------------------------------------- */
+
+.footer {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  gap: 6px;
+  padding: 12px 16px 14px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.canvasMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 0;
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.metaItem {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.metaItem:not(:last-child)::after {
+  content: '';
+  width: 3px;
+  height: 3px;
+  margin-inline: 9px;
+  border-radius: 50%;
+  background: var(--dsw-alias-label-tertiary);
+}
+
+/* 可见内容自带单位，读屏仍按字段名和值成对朗读。 */
+.metaKey,
+.copyAnnouncement,
+.promptLabel {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  margin: 0;
+}
+
+.metaValue {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.promptBlock {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+}
+
+.promptHead {
+  order: 1;
+}
+
+.promptToggle {
+  font: inherit;
+  min-height: 28px;
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+
+/* 长提示词默认两行收纳；展开后完整可读（pre-wrap 保留换行）。 */
+.promptClampedText,
+.promptText {
+  margin: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 22px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.promptClampedText {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* 复制 / 下载结果行（失败给恢复路径；语义由文字承担）。 */
+.actionNote {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.canvasActions,
+.actionGroup {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+
+.canvasActions {
+  margin-top: 6px;
+}
+
+.actionGroup > button {
+  flex: none;
+  min-width: 36px;
+  min-height: 32px;
+  height: auto;
+  gap: 6px;
+  font: inherit;
+  white-space: nowrap;
+}
+
+.actionGroup > .dangerAction {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.ghostAction {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  padding: 0 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+
+.ghostAction:disabled:not([aria-busy='true']) {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.ghostAction[aria-busy='true'] {
+  cursor: progress;
+}
+
+/* ---------------------------------------------------------------------------
+   交互增强与可达性
+   --------------------------------------------------------------------------- */
+
+@media (hover: hover) {
+  .stageRetry:hover,
+  .promptToggle:hover,
+  .ghostAction:hover:enabled {
+    background: var(--dsw-alias-bg-layer-2);
+    border-color: var(--dsw-alias-border-l3);
+  }
+
+  .toolButton:hover:enabled {
+    background: var(--dsw-alias-bg-layer-2);
+  }
+
+  .dangerAction:hover:enabled {
+    background: var(--dsw-alias-interactive-bg-hover-danger);
+  }
+}
+
+.toolButton:focus-visible,
+.stageRetry:focus-visible,
+.promptToggle:focus-visible,
+.dangerAction:focus-visible,
+.ghostAction:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: 1px;
+}
+
+/* 触屏基线：画布内全部控件触达 ≥44px。 */
+@media (pointer: coarse) {
+  .toolButton,
+  .stageRetry,
+  .promptToggle,
+  .actionGroup > button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stageImageFree {
+    transition: none;
+  }
+
+  .stageStatusIcon svg:only-child {
+    animation: none;
+  }
+}
+
+/* 先收紧间距，再按画布宽度收起文字；保留同一批按钮和键盘焦点。 */
+@container (max-width: 940px) {
+  .canvasActions,
+  .actionGroup { gap: 4px; }
+
+  .actionGroup > button {
+    padding-inline: 6px;
+    gap: 4px;
+  }
+}
+
+@container (max-width: 880px) {
+  .secondaryLabel { display: none; }
+}
+
+@container (max-width: 650px) {
+  .reuseLabel { display: none; }
+}
+
+@container (max-width: 560px) {
+  .stage { padding: 12px; }
+  .footer { padding: 10px 12px 12px; }
+  .regenerateLabel { display: none; }
+}
+
+@container (max-width: 460px) {
+  .continueLabel { display: none; }
+}
+
+/* 七个触控目标至少需要 308px；极窄时先让出底栏两侧留白。 */
+@container (max-width: 360px) {
+  .footer { padding-inline: clamp(0px, (100cqi - 308px) / 4, 12px); }
+  .canvasActions,
+  .actionGroup { gap: clamp(0px, (100cqi - 308px) / 12, 4px); }
+}
+
+/* ≤879 页面单列堆叠：网格行不再互相拉伸，画布面回落到视口相关的有界下限
+   （200–420px，随视口高度伸缩，预留底栏与页签的可达高度）；更矮时 200px
+   兜底、页面滚动。≥880 的双/三栏布局由上面的 flex 分配接管，无需此限。 */
+@container yootun-kit-page (max-width: 879px) {
+  .stageWrap {
+    min-height: clamp(200px, calc(100vh - var(--dsh-frame-chrome-top, 0px) - 375px), 420px);
+  }
+}
+
+/* 窄画布为多行提示词和元数据预留高度。 */
+@container (max-width: 560px) {
+  .stageWrap {
+    min-height: clamp(200px, calc(100vh - var(--dsh-frame-chrome-top, 0px) - 500px), 420px);
+  }
+}
+
+@keyframes canvas-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

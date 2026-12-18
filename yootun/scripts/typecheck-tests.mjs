@@ -4,7 +4,10 @@
  * 不含 yootun，各包的 tsconfig 又只含 src。规则全文见 docs/test-type-safety-standard.md。
  *
  * 聚合配置与模块增强载体文件每次运行时生成、不落库：references 取官方两个聚合的
- * 并集再加 yootun 各包项目，被引用项目的源码一律重定向到已生成的声明文件；paths
+ * 并集再加 yootun 各包项目的编译面（普通包引用项目目录；无源 solution 根展开为
+ * 其 references 指向的真正编译面，两面都保留；无源以显式清空 files/include 为
+ * 准，省略或经 extends 继承出的源码都算有源），被引用项目的源码一律重定向到已
+ * 生成的声明文件；paths
  * 取 tsconfig.base.json 的全部映射，再加 `@yootun/<包名>` 指向该包的 src。tsc 生成
  * 声明文件时会丢弃 `import type {}` 副作用导入，模块增强（官方包经声明合并加到
  * cordis Context 上的 locale、slots 等成员）在门禁程序里缺席：因此同时生成一个
@@ -247,6 +250,103 @@ function yootunProjects() {
   return projects
 }
 
+/** 读带注释的 tsconfig；文件不存在或解析失败返回 undefined，错误交给 tsc 以原有形态报出。 */
+function readConfigLoose(path) {
+  if (!existsSync(path)) return undefined
+  const read = ts.readConfigFile(path, ts.sys.readFile)
+  return read.error === undefined ? read.config : undefined
+}
+
+/** extends 复判用的解析 host：sys 已覆盖全部解析需要，补上配置文件读不了时的报告口。 */
+const configParseHost = {
+  ...ts.sys,
+  onUnRecoverableConfigError: diagnostic => {
+    throw new Error(ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'))
+  },
+}
+
+/** TS18003「配置没有任何输入文件」：无源方案根的正常解析形态，不算配置错误。 */
+const NO_INPUT_FILES = 18003
+
+/**
+ * tsc 口径下配置的输入源文件清单。解析失败或带错误诊断（TS18003 除外；诊断在
+ * parsed.errors）返回 undefined：此时无法确认无源，调用方保守按有源处理，tsc 会
+ * 对同一配置报出真实错误。
+ */
+function inputFileNamesOf(configPath) {
+  try {
+    const parsed = ts.getParsedCommandLineOfConfigFile(configPath, undefined, configParseHost)
+    if (parsed === undefined) return undefined
+    const misconfigured = parsed.errors.some(
+      diagnostic => diagnostic.category === ts.DiagnosticCategory.Error && diagnostic.code !== NO_INPUT_FILES,
+    )
+    return misconfigured ? undefined : parsed.fileNames
+  } catch {
+    // 解析抛错（配置文件或 extends 链读不了等）不是静默：调用方会保留项目目录
+    // 引用，tsc 构建时对同一配置报出真实错误。
+    return undefined
+  }
+}
+
+/**
+ * 无源 solution 根：源检查全部委托给 references。tsc 口径下 files 与 include 都
+ * 省略时默认包含目录下的源文件，省略不是清空；只有显式写空（一方显式空加另一方
+ * 省略或空）才可能无源。extends 会改写这两项，显式空候选按解析后的输入清单复判，
+ * 继承出源码的根不算 solution。
+ * @param config - readConfigLoose 的原始配置对象。
+ * @param configPath - 配置文件绝对路径，供 extends 复判解析。
+ */
+function isSourcelessSolutionConfig(config, configPath) {
+  if (config === undefined) return false
+  const filesCleared = config.files !== undefined && config.files.length === 0
+  const includeCleared = config.include !== undefined && config.include.length === 0
+  const explicitlyCleared = config.files === undefined
+    ? includeCleared
+    : filesCleared && (config.include === undefined || includeCleared)
+  if (!explicitlyCleared) return false
+  if (config.extends === undefined) return true
+  const inputFileNames = inputFileNamesOf(configPath)
+  return inputFileNames !== undefined && inputFileNames.length === 0
+}
+
+/** tsc 的引用解析口径：不以 .json 结尾的引用按目录处理，取其下的 tsconfig.json。 */
+function referenceConfigPathOf(fromConfigPath, referencePath) {
+  const resolved = resolve(dirname(fromConfigPath), referencePath)
+  return /\.json$/u.test(referencePath) ? resolved : join(resolved, 'tsconfig.json')
+}
+
+/** 无源 solution 根的 references 展开；visited 须预置根配置路径以终止环。 */
+function expandReferencesOf(config, configPath, visited) {
+  return (config.references ?? []).flatMap(reference =>
+    compilationFacesOf(referenceConfigPathOf(configPath, reference.path), visited),
+  )
+}
+
+/** 沿 solution 根的 references 递归收集真正编译面；visited 终止环，不可读的目标按原样返回。 */
+function compilationFacesOf(configPath, visited) {
+  if (visited.has(configPath)) return []
+  visited.add(configPath)
+  const config = readConfigLoose(configPath)
+  if (!isSourcelessSolutionConfig(config, configPath)) return [configPath]
+  return expandReferencesOf(config, configPath, visited)
+}
+
+/**
+ * 一个项目进入聚合程序 references 的目标。普通包保持引用项目目录的原语义；
+ * 无源 solution 根没有可独立编译的面，展开为其 references 指向的真正编译面，
+ * 两面都保留；展开不出任何编译面（无 references 或 references 成环）时回退
+ * 项目目录，由 tsc 报出真实错误而不是静默漏检。
+ * @param project - yootunProjects() 里的包项目。
+ * @returns 绝对路径清单：目录指包项目根，.json 文件指编译面配置。
+ */
+export function aggregateReferenceTargetsOf(project) {
+  const rootConfigPath = join(project.dir, 'tsconfig.json')
+  const config = readConfigLoose(rootConfigPath)
+  if (!isSourcelessSolutionConfig(config, rootConfigPath)) return [project.dir]
+  const faces = expandReferencesOf(config, rootConfigPath, new Set([rootConfigPath]))
+  return faces.length === 0 ? [project.dir] : faces
+}
+
 /** 包的测试与辅助文件：tests/ 下的 .ts / .tsx / .mts / .cts。 */
 const testSourcesOf = project => listFiles(join(project.dir, 'tests'), path => TYPECHECKABLE.test(path))
 
@@ -315,7 +415,9 @@ function writeAggregateConfig(fileName, projects, include) {
       references.add(resolve(repositoryRoot, reference.path))
     }
   }
-  for (const project of projects.values()) references.add(project.dir)
+  for (const project of projects.values()) {
+    for (const target of aggregateReferenceTargetsOf(project)) references.add(target)
+  }
   const config = {
     extends: join(repositoryRoot, FACE_CONFIG),
     compilerOptions: { noEmit: true, rewriteRelativeImportExtensions: false, types: FACE_TYPES, paths },

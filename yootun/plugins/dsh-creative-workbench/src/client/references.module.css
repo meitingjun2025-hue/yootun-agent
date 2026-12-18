@@ -1,0 +1,144 @@
+/* 创作台参考条局部样式（1215 实施单 §1.2 画板 A/F/H/I、§1.6 复合交互规范）。
+   视觉全部官方语义 token，明暗跟随宿主；参考项行式排列，移除/前移/后移为
+   行内 44×44 按钮（触达基线 V03；命中区互不重叠，REF-01），≤639 收紧添加
+   按钮（验收单 V02）。拖放态给可见高亮；悬停增强只在精确指针，触摸端操作
+   按钮常显。 */
+
+.strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+/* 区块标题（UX-05：加深加粗，与表单字段标题同风格；可选区块不佩戴星标）。 */
+.label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+.head .label {
+  margin-inline-end: auto;
+}
+
+.count {
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.galleryPick {
+  flex-shrink: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  color: var(--dsw-alias-brand-text);
+  cursor: pointer;
+}
+
+.galleryPick:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+/* 拖放 / 粘贴目标区：空态是画板 F 的虚线框，有项时是缩略图行。 */
+.zone {
+  border: 1px dashed var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  transition: border-color 120ms ease;
+}
+
+.zone[data-dragging='true'] {
+  border-color: var(--dsw-alias-border-selected);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.addBtn, .addMore {
+  display: flex; align-items: center; justify-content: center; flex-direction: column;
+  gap: 6px; width: 100%; min-height: 110px; cursor: pointer; font: inherit; font-size: 13px;
+  padding: 10px; color: var(--dsw-alias-label-primary); background: transparent; border: 0;
+}
+.emptyText { color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.zone:has(.row) { border-color: transparent; }
+.row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+.chip, .addSlot { position: relative; aspect-ratio: 1; min-width: 0; border-radius: var(--dsw-radius-sm); }
+.addMore { min-height: 100%; padding: 2px; border: 1px dashed var(--dsw-alias-border-l2); border-radius: inherit; font-size: 11px; }
+.thumbWrap, .thumb, .placeholder { display: block; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
+.placeholder { display: grid; place-content: center; background: var(--dsw-alias-bg-layer-3); font-size: 11px; }
+.orderBadge, .chipAction, .readingFlag, .failedFlag {
+  position: absolute; display: grid; place-items: center; border: none; color: white; background: rgb(15 19 32 / 76%);
+}
+.orderBadge { top: 4px; left: 4px; border-radius: 5px; width: 17px; height: 17px; font-size: 11px; }
+.chipName { inset: 0; position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+.chipActions { position: absolute; inset: 0; display: flex; align-items: end; justify-content: center; gap: 3px; pointer-events: none; }
+.chipAction { position: static; width: 28px; height: 26px; border-radius: 5px; padding: 0; cursor: pointer; font-size: 18px; pointer-events: auto; }
+.remove { position: absolute; right: 2px; top: 2px; border-radius: 50%; width: 23px; height: 23px; }
+.readingFlag, .failedFlag { inset: auto 0 0; font-size: 11px; }
+.chipAction:focus-visible { outline: 2px solid var(--dsw-alias-border-selected); }
+@media (hover: hover) and (pointer: fine) {
+  .chip:not(:hover):not(:focus-within) .chipAction:not(.remove) { opacity: 0; }
+}
+@media (pointer: coarse) {
+  .row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .chipAction { width: 44px; height: 44px; }
+
+}
+.sendNotice {
+  margin: 0;
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+/* 异步结论播报（role=status）与提交阻断原因。 */
+.notice {
+  margin: 0;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.blockLine {
+  margin: 0;
+  font-size: 12px;
+  color: var(--dsw-alias-state-warn-label);
+}
+
+/* ≤639：单列收紧、关键触达至少 44×44（命中区已恒 44×44，触屏无需再扩）。 */
+@container yootun-kit-page (max-width: 639px) {
+  .addBtn {
+    min-height: 44px;
+    padding: 8px 12px;
+  }
+}
+
+/* 悬停增强只在精确指针；触摸端保持常显操作。 */
+@media (hover: hover) {
+  .galleryPick:hover:not(:disabled) {
+    text-decoration: underline;
+  }
+
+  .addBtn:hover,
+  .addMore:hover:not(:disabled) {
+    border-color: var(--dsw-alias-border-selected);
+    color: var(--dsw-alias-label-primary);
+  }
+
+  .chipAction:hover {
+    background: black;
+  }
+}
+
+/* 减少动效：取消非必要过渡（§1.6）。 */
+@media (prefers-reduced-motion: reduce) {
+  .zone {
+    transition: none;
+  }
+}

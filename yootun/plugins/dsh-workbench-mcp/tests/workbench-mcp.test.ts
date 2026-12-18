@@ -92,7 +92,7 @@ async function assertRejects(run: () => Promise<unknown>, code: string, what: st
 }
 
 test('CALLER_DOMAINS 结构：caller 域值精确，viral 仅 douyin-workbench 可达，hr / im / media 按清单放行', () => {
-  assert.deepEqual(Object.keys(CALLER_DOMAINS), ['wx-workbench', 'xhs-workbench', 'douyin-workbench', 'media-upload', 'hr-workbench', 'im-bots', 'sysmgmt-workbench', 'workbench-access', 'im-weixin-video'])
+  assert.deepEqual(Object.keys(CALLER_DOMAINS), ['wx-workbench', 'xhs-workbench', 'douyin-workbench', 'media-upload', 'hr-workbench', 'im-bots', 'sysmgmt-workbench', 'workbench-access', 'im-weixin-video', 'creative-workbench'])
   assert.deepEqual(CALLER_DOMAINS['wx-workbench'], ['wx'])
   assert.deepEqual(CALLER_DOMAINS['xhs-workbench'], ['xhs'])
   assert.deepEqual(CALLER_DOMAINS['douyin-workbench'], ['douyin', 'viral', 'hr'])
@@ -1819,4 +1819,349 @@ test('预算耗尽：刷新吃满调用预算后不再派发业务调用，投�
   fixture.releaseHeldRequests()
   await assertRejects(() => pending, 'workbench_call_timeout', '预算耗尽投影超时')
   assert.equal(fixture.toolCalls.length, callsBaseline, '无预算不派发业务调用（写不重放）')
+})
+
+// --- 1215 创作台实施单 §3.4：creative-workbench caller 与 image 域 ---
+
+test('creative-workbench caller 仅放行 image 与 media 域，原 caller 不放宽', () => {
+  assert.equal(isAllowedFor('creative-workbench', 'workbench_image_task_create'), true)
+  assert.equal(isAllowedFor('creative-workbench', 'workbench_media_task_get'), true)
+  assert.equal(isAllowedFor('creative-workbench', 'workbench_media_tasks_list'), true)
+  assert.equal(isAllowedFor('creative-workbench', 'workbench_media_tasks_summary'), true)
+  // 不给 hr / tos / video；其余域同样不可达。video 不在域枚举内，名字解析即拒绝。
+  for (const name of [
+    'workbench_wx_account_list',
+    'workbench_xhs_task_create',
+    'workbench_douyin_account_list',
+    'workbench_viral_rewrite_rules_list',
+    'workbench_tos_upload_authorize',
+    'workbench_hr_comptime_summary_list',
+    'workbench_hr_access_my_workbenches',
+    'workbench_im_bot_bind',
+    'workbench_video_task_create',
+  ]) {
+    assert.equal(isAllowedFor('creative-workbench', name), false, `${name} 不在 creative-workbench 域内`)
+  }
+  // 原 caller 不放宽：image 域仅 creative-workbench 可达。
+  for (const caller of [
+    'wx-workbench', 'xhs-workbench', 'douyin-workbench', 'media-upload', 'hr-workbench',
+    'im-bots', 'sysmgmt-workbench', 'workbench-access', 'im-weixin-video',
+  ] as const) {
+    assert.equal(isAllowedFor(caller, 'workbench_image_task_create'), false, `${caller} 不得触达 image`)
+  }
+  // 既有 media 域放行保持不变：sysmgmt-workbench 仍可达 media，未因此新增 image。
+  assert.equal(isAllowedFor('sysmgmt-workbench', 'workbench_media_tasks_list'), true)
+  assert.equal(isAllowedFor('sysmgmt-workbench', 'workbench_media_tasks_summary'), true)
+})
+
+test('creative-workbench caller 经真实连接调用 image / media 域工具', async () => {
+  const booted = await boot()
+  const outcome = await booted.service.callTool('creative-workbench', 'image', 'workbench_image_task_create', {})
+  assert.deepEqual(outcome.structuredContent, { ok: true, tool: 'workbench_image_task_create' })
+  const media = await booted.service.callTool('creative-workbench', 'media', 'workbench_media_task_get', {})
+  assert.deepEqual(media.structuredContent, { ok: true, tool: 'workbench_media_task_get' })
+  // 跨域拒绝仍走域门：creative-workbench 不得触达 hr。
+  await assertRejects(
+    () => booted.service.callTool('creative-workbench', 'hr', 'workbench_hr_access_my_workbenches', {}),
+    'workbench_tool_denied',
+    'creative-workbench 不可调 hr',
+  )
+  assert.deepEqual(booted.fixture.toolCalls, ['workbench_image_task_create', 'workbench_media_task_get'])
+})
+
+// --- 连接失效订阅（1215 创作台实施单 §3.4.7：授权代次失效的通知轴） ---
+
+test('onInvalidate：凭证换代与传输失效同步通知，退订后不再通知', async () => {
+  const booted = await boot()
+  const events: string[] = []
+  const unsubscribe = booted.service.onInvalidate(() => { events.push('invalidate') })
+  // 凭证换代：事件同步分发，监听者在 invalidate 的同步段被通知（撤销入口无需等待重连）。
+  booted.emitCredentialUpdate()
+  assert.deepEqual(events, ['invalidate'], '凭证换代同步通知')
+  await booted.service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+  assert.equal(events.length, 1, '普通调用不通知')
+  // 缓存连接上的 404 失效：调用拒绝并失效连接 → 通知。
+  booted.fixture.setFault(404)
+  await assertRejects(
+    () => booted.service.callTool('wx-workbench', 'wx', 'workbench_wx_work_list', {}),
+    'workbench_protocol_error',
+    '404 失效',
+  )
+  booted.fixture.setFault(null)
+  assert.equal(events.length, 2, '404 失效通知')
+  // 退订后：重连成功与凭证换代均不再通知。
+  unsubscribe()
+  await booted.service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+  booted.setKey('rotated-model-key')
+  booted.emitCredentialUpdate()
+  assert.equal(events.length, 2, '退订后不再通知')
+  unsubscribe()
+})
+
+test('onInvalidate：多个监听者全部收到通知，退订只影响自身', async () => {
+  const booted = await boot()
+  const first: number[] = []
+  const second: number[] = []
+  const unsubscribeFirst = booted.service.onInvalidate(() => { first.push(1) })
+  booted.service.onInvalidate(() => { second.push(1) })
+  unsubscribeFirst()
+  booted.emitCredentialUpdate()
+  assert.deepEqual(first, [], '已退订的监听者不收到')
+  assert.deepEqual(second, [1], '未退订的监听者收到')
+})
+
+test('onInvalidate：卸载同步通知一次，卸载后不再通知', async () => {
+  const booted = await boot()
+  const events: string[] = []
+  booted.service.onInvalidate(() => { events.push('dispose') })
+  await booted.ctx.fiber.dispose()
+  assert.deepEqual(events, ['dispose'], '卸载同步通知一次')
+  await assertRejects(
+    () => booted.service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {}),
+    'workbench_unavailable',
+    '卸载后拒绝新调用',
+  )
+  assert.equal(events.length, 1, '卸载后拒绝路径不再通知')
+})
+
+test('onInvalidate：失效通知携带原因——凭证换代 credential、传输失效 transport、卸载 dispose', async () => {
+  const booted = await boot()
+  const reasons: string[] = []
+  booted.service.onInvalidate((reason) => { reasons.push(reason) })
+  // 凭证换代：订阅者收到 credential。
+  booted.emitCredentialUpdate()
+  assert.deepEqual(reasons, ['credential'], '凭证换代原因')
+  // 先成功调用重建连接，再在缓存连接上触发 404：握手阶段的 404 走建连冷却，
+  // 不属于传输失效。
+  await booted.service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+  booted.fixture.setFault(404)
+  await assertRejects(
+    () => booted.service.callTool('wx-workbench', 'wx', 'workbench_wx_work_list', {}),
+    'workbench_protocol_error',
+    '404 失效',
+  )
+  booted.fixture.setFault(null)
+  assert.deepEqual(reasons, ['credential', 'transport'], '传输失效原因')
+  // 卸载：订阅者收到 dispose，且此后不再通知。
+  await booted.ctx.fiber.dispose()
+  assert.deepEqual(reasons, ['credential', 'transport', 'dispose'], '卸载原因')
+})
+
+test('onInvalidate：凭证换代中止在途调用且不在新连接重发', async () => {
+  const booted = await boot()
+  let invalidations = 0
+  booted.service.onInvalidate(() => { invalidations += 1 })
+  await booted.service.callTool('wx-workbench', 'wx', 'workbench_wx_work_list', {})
+  // hang 工具在途（服务端已收到）再轮换凭证。
+  const pending = booted.service.callTool('wx-workbench', 'wx', 'workbench_wx_collect_run_start', {})
+  const deadline = Date.now() + 5_000
+  while (!booted.fixture.toolCalls.includes('workbench_wx_collect_run_start')) {
+    if (Date.now() > deadline) throw new Error('hang tool call never reached the fixture')
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  booted.setKey('rotated-model-key')
+  booted.emitCredentialUpdate()
+  assert.equal(invalidations, 1, '监听者在凭证换代时同步得知失效')
+  await assertRejects(() => pending, 'workbench_call_cancelled', '在途调用被中止')
+  // 新连接上的调用正常，被中止的在途调用恰好到达一次（不跨连接重发）。
+  const outcome = await booted.service.callTool('wx-workbench', 'wx', 'workbench_wx_work_list', {})
+  assert.deepEqual(outcome.structuredContent, { ok: true, tool: 'workbench_wx_work_list' })
+  assert.equal(
+    booted.fixture.toolCalls.filter(name => name === 'workbench_wx_collect_run_start').length,
+    1,
+    '被中止的在途调用不重发',
+  )
+  assert.ok(
+    booted.fixture.authorization.includes('Bearer rotated-model-key'),
+    '换代后的请求携带轮换后的 key',
+  )
+})
+
+// --- 凭证换代与调用世代绑定：解析在途的旧调用不得进入新连接 ---
+
+/** 建连组大小（initialize + 流 + initialized + tools/list）；复用连接的调用恰好 +1。 */
+const CONNECT_GROUP_REQUESTS = 4
+
+/** 带可控 credentials.resolve 的组合：指定序号的 resolve 调用挂起，按 Promise 屏障释放（无睡眠）。 */
+async function bootWithDeferredResolve(): Promise<{
+  service: InstanceType<typeof WorkbenchMcp>
+  fixture: WorkbenchFixture
+  ctx: Context
+  setKey(value: string): void
+  emitCredentialUpdate(): void
+  /** 预先声明：第 occurrence 次 credentials.resolve 调用挂起。 */
+  holdAt(occurrence: number): void
+  /** 等待第 occurrence 次 resolve 已被调用（屏障；挂起发生在同步段，返回即确认在途）。 */
+  waitResolve(occurrence: number): Promise<void>
+  /** 释放第 occurrence 次挂起的 resolve，返回指定 key 值。 */
+  release(occurrence: number, value: string): void
+}> {
+  const fixture = await startWorkbenchFixture()
+  process.env.YOOTUN_WORKBENCH_MCP_URL = fixture.url
+  const ctx = new Context()
+  let keyValue = 'employee-a-key'
+  let resolveCount = 0
+  const holds = new Map<number, boolean>()
+  const resolvers = new Map<number, (value: { source: 'test'; value: string }) => void>()
+  const calledListeners = new Map<number, Array<() => void>>()
+  const calledOccurrences = new Set<number>()
+  ctx.reflect.provide('settings', { describe: () => [{ ns: 'yootun-access', value: ACTIVATED_SNAPSHOT }] })
+  ctx.reflect.provide('credentials', {
+    resolve: async () => {
+      resolveCount += 1
+      calledOccurrences.add(resolveCount)
+      for (const notify of calledListeners.get(resolveCount) ?? []) notify()
+      if (holds.get(resolveCount) === true) {
+        return await new Promise(resolve => { resolvers.set(resolveCount, resolve) })
+      }
+      return { source: 'test' as const, value: keyValue }
+    },
+  })
+  await ctx.plugin(WorkbenchMcp, { callTimeoutMs: 900 })
+  return {
+    service: ctx.yootunWorkbench as InstanceType<typeof WorkbenchMcp>,
+    fixture,
+    ctx,
+    setKey(value) { keyValue = value },
+    emitCredentialUpdate() { ctx.emit('credentials/reference-updated', credentialRef(ACCESS_CREDENTIAL_REF)) },
+    holdAt(occurrence) { holds.set(occurrence, true) },
+    waitResolve(occurrence) {
+      if (calledOccurrences.has(occurrence)) return Promise.resolve()
+      return new Promise(resolve => {
+        const listeners = calledListeners.get(occurrence) ?? []
+        listeners.push(resolve)
+        calledListeners.set(occurrence, listeners)
+      })
+    },
+    release(occurrence, value) { resolvers.get(occurrence)?.({ source: 'test', value }) },
+  }
+}
+
+test('门禁解析在途发生凭证换代：旧调用作废且零发送，不进入乙的新连接', async () => {
+  const booted = await bootWithDeferredResolve()
+  const { service, fixture, ctx } = booted
+  try {
+    booted.holdAt(1)
+    // 甲的创建调用（不传 signal）：挂起在 isActivated 的 credentials.resolve。
+    const stale = service.callTool('creative-workbench', 'image', 'workbench_image_task_create', {})
+    assert.equal(fixture.authorization.length, 0, '门禁在途不发任何请求')
+    // 切换乙并触发失效（订阅失效轴同步撤销），再释放甲的门禁解析。
+    booted.setKey('employee-b-key')
+    booted.emitCredentialUpdate()
+    booted.release(1, 'employee-a-key')
+    await assertRejects(() => stale, 'workbench_unavailable', '门禁在途换代使旧调用作废')
+    assert.equal(fixture.toolCalls.length, 0, '旧调用零业务发送')
+    assert.equal(
+      fixture.authorization.filter(value => value === 'Bearer employee-a-key').length,
+      0,
+      '旧身份零握手（不依赖调用方 signal）',
+    )
+    // 乙的新调用正常：以乙身份建连并成功。
+    const outcome = await service.callTool('creative-workbench', 'image', 'workbench_image_task_create', {})
+    assert.deepEqual(outcome.structuredContent, { ok: true, tool: 'workbench_image_task_create' })
+    assert.ok(fixture.authorization.includes('Bearer employee-b-key'), '新连接携带乙身份')
+  } finally {
+    await ctx.fiber.dispose()
+    await fixture.close()
+  }
+})
+
+test('open 解析在途发生换代：过期解析不握手、旧清理不关闭乙连接、乙复用连接', async () => {
+  const booted = await bootWithDeferredResolve()
+  const { service, fixture, ctx } = booted
+  try {
+    booted.holdAt(2)
+    // 甲#1：门禁（第 1 次 resolve）快速，open（第 2 次）挂起。
+    const stale = service.callTool('wx-workbench', 'wx', 'workbench_wx_work_list', {})
+    await booted.waitResolve(2)
+    assert.equal(fixture.authorization.length, 0, 'open 解析在途不握手')
+    booted.setKey('employee-b-key')
+    booted.emitCredentialUpdate()
+    // 乙#2：门禁与 open 解析快速返回乙值，乙连接建立并成功。
+    const fresh = await service.callTool('wx-workbench', 'wx', 'workbench_wx_work_list', {})
+    assert.deepEqual(fresh.structuredContent, { ok: true, tool: 'workbench_wx_work_list' })
+    assert.equal(fixture.authorization.length, CONNECT_GROUP_REQUESTS + 1, '乙恰好一条连接的成本')
+    // 释放甲的 open 解析：过期世代不得再以甲身份握手。
+    booted.release(2, 'employee-a-key')
+    await assertRejects(() => stale, 'workbench_unavailable', '过期 open 作废')
+    // 排空微任务：等旧 invalidate 尾部（等在途 open 结束）跑完。
+    await new Promise<void>(resolve => { setImmediate(resolve) })
+    assert.equal(
+      fixture.authorization.filter(value => value === 'Bearer employee-a-key').length,
+      0,
+      '旧身份零请求（过期解析的 open 不握手）',
+    )
+    // 旧清理不得关闭乙连接：第二次读复用（仅 +1 个 tools/call，无重新握手）。
+    const before = fixture.authorization.length
+    const outcome = await service.callTool('wx-workbench', 'wx', 'workbench_wx_work_list', {})
+    assert.deepEqual(outcome.structuredContent, { ok: true, tool: 'workbench_wx_work_list' })
+    assert.equal(fixture.authorization.length - before, 1, '乙第二次读复用连接（无重复连接）')
+  } finally {
+    await ctx.fiber.dispose()
+    await fixture.close()
+  }
+})
+
+test('open 解析在途换代且新 open 亦在途：旧 open 结束不清空新 pending、无重复连接', async () => {
+  const booted = await bootWithDeferredResolve()
+  const { service, fixture, ctx } = booted
+  try {
+    booted.holdAt(2)
+    // 甲#1：open 解析挂起。
+    const stale = service.callTool('wx-workbench', 'wx', 'workbench_wx_work_list', {})
+    await booted.waitResolve(2)
+    booted.setKey('employee-b-key')
+    booted.emitCredentialUpdate()
+    booted.holdAt(4)
+    // 乙#2：open（第 4 次 resolve）也挂起，连接在途；用 hang 工具让它的 tools/call 保持发出但不完成。
+    const fresh = service.callTool('wx-workbench', 'wx', 'workbench_wx_collect_run_start', {})
+    // 提前挂 rejection 消费者，缺陷复现路径下断言失败中止时挂起调用的取消投影不会变成未处理拒绝。
+    fresh.catch(() => undefined)
+    await booted.waitResolve(4)
+    // 释放甲：旧 open 自检作废（修复后不握手）；旧 connecting 的收尾不得清空乙 open 的 pending。
+    booted.release(2, 'employee-a-key')
+    await assertRejects(() => stale, 'workbench_unavailable', '过期 open 作废')
+    await new Promise<void>(resolve => { setImmediate(resolve) })
+    // 乙#3 在乙 open 仍在途时发起：必须搭上同一个 pending，而不是再开一条新连接。
+    const third = service.callTool('wx-workbench', 'wx', 'workbench_wx_work_list', {})
+    booted.release(4, 'employee-b-key')
+    const thirdOutcome = await third
+    assert.deepEqual(thirdOutcome.structuredContent, { ok: true, tool: 'workbench_wx_work_list' })
+    assert.equal(
+      fixture.authorization.filter(value => value === 'Bearer employee-a-key').length,
+      0,
+      '旧身份零请求',
+    )
+    // 乙身份请求恰好一条连接的成本：建连组 4 + 乙#2 hang 的 tools/call 1 + 乙#3 的 tools/call 1。
+    assert.equal(fixture.authorization.length, CONNECT_GROUP_REQUESTS + 2, '乙连接恰好一条（无重复握手）')
+    // 收尾：卸载中止乙#2 的挂起调用并等待其稳定 settle。
+    const teardown = ctx.fiber.dispose()
+    await assertRejects(() => fresh, 'workbench_call_cancelled', '挂起的乙#2 调用被卸载中止')
+    await teardown
+  } finally {
+    await ctx.fiber.dispose().catch(() => undefined)
+    await fixture.close().catch(() => undefined)
+  }
+})
+
+test('缓存连接上 401 失效后恢复恰好一次重连，且后续调用复用新连接', async () => {
+  const booted = await boot()
+  await booted.service.callTool('wx-workbench', 'wx', 'workbench_wx_account_list', {})
+  booted.fixture.setFault(401)
+  await assertRejects(
+    () => booted.service.callTool('wx-workbench', 'wx', 'workbench_wx_work_list', {}),
+    'workbench_unauthorized',
+    '401 失效缓存连接',
+  )
+  booted.fixture.setFault(null)
+  const before = booted.fixture.authorization.length
+  await booted.service.callTool('wx-workbench', 'wx', 'workbench_wx_work_list', {})
+  assert.equal(
+    booted.fixture.authorization.length - before,
+    CONNECT_GROUP_REQUESTS + 1,
+    '恢复后恰好一次重连',
+  )
+  const reused = booted.fixture.authorization.length
+  await booted.service.callTool('wx-workbench', 'wx', 'workbench_wx_work_list', {})
+  assert.equal(booted.fixture.authorization.length - reused, 1, '新连接被正常缓存复用')
 })

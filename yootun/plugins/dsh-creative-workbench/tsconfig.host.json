@@ -1,0 +1,43 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types",
+    "tsBuildInfoFile": "lib/tsconfig.host.tsbuildinfo",
+    "types": ["node"]
+  },
+  "files": [
+    "src/index.ts",
+    "src/identity.ts",
+    "src/constants.ts",
+    "src/host/ids.ts",
+    "src/host/model.ts",
+    "src/host/partition.ts",
+    "src/host/errors.ts",
+    "src/host/writer-lock.ts",
+    "src/host/store.ts",
+    "src/host/catalog.ts",
+    "src/host/references.ts",
+    "src/host/projection.ts",
+    "src/host/media.ts",
+    "src/host/gallery.ts",
+    "src/host/runs.ts",
+    "src/host/protocol.ts",
+    "src/host/route.ts",
+    "src/host/tracker.ts",
+    "src/host/files.ts",
+    "src/host/download.ts",
+    "src/host/config.ts",
+    "src/host/codec.ts",
+    "src/host/lifecycle.ts",
+    "src/host/handlers.ts",
+    "src/host/assembly.ts"
+  ],
+  "references": [
+    { "path": "../../../vendor/cordis" },
+    { "path": "../../../packages/client/ui-layout" }
+  ]
+  // @yootun/dsh-workbench-access 与 @yootun/dsh-workbench-mcp 不进 references：
+  // 经 node_modules symlink 解析到各自已构建的 lib/types（与其他工作台插件同
+  // 口径）。ui-layout 供 constants.ts 的 MainPanelId 品牌类型消费。
+}

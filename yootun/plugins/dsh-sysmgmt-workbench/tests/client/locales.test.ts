@@ -1,6 +1,6 @@
 /**
  * 词典契约测试：zh 键集事实源、en 全量同步、非空、占位符一致、稳定错误码
- * 全覆盖、五个工作台键齐全。运行：包 vitest 段。
+ * 全覆盖、六个工作台键齐全。运行：包 vitest 段。
  */
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
@@ -35,9 +35,9 @@ describe('sysmgmt workbench locales', () => {
     }
   })
 
-  it('covers all five workbench ids in contract order', () => {
+  it('covers all six workbench ids in contract order with creative last', () => {
     expect(Object.keys(zh).filter(key => key.startsWith('workbench.'))).toEqual([
-      'workbench.wx', 'workbench.xhs', 'workbench.douyin', 'workbench.hr', 'workbench.sysmgmt',
+      'workbench.wx', 'workbench.xhs', 'workbench.douyin', 'workbench.hr', 'workbench.sysmgmt', 'workbench.creative',
     ])
   })
 

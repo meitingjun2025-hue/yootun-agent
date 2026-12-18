@@ -22,7 +22,7 @@
   ],
   "scripts": {
     "build": "tsc-compat -p tsconfig.json && tsdown",
-    "test": "node --test tests/*.test.ts"
+    "test": "node --test tests/*.test.ts && vitest run"
   },
   "dependencies": {
     "@deepseek-ai/cordis-plugin-im-adapter-lark": "workspace:~",
@@ -33,6 +33,7 @@
     "@yootun/dsh-client-ui-access": "workspace:*",
     "@yootun/dsh-client-ui-brand": "workspace:*",
     "@yootun/dsh-client-ui-im": "workspace:*",
+    "@yootun/dsh-creative-workbench": "workspace:*",
     "@yootun/dsh-douyin-workbench": "workspace:*",
     "@yootun/dsh-hr-workbench": "workspace:*",
     "@yootun/dsh-im-approval": "workspace:*",
@@ -86,6 +87,7 @@
     "@deepseek-ai/dsh-user-approval": "workspace:*",
     "tsdown": "^0.22.2",
     "typescript": "^5.9.3",
+    "vitest": "^4.1.11",
     "yaml": "^2.9.0"
   },
   "dsh": {

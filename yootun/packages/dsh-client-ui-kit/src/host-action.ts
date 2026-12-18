@@ -5,7 +5,8 @@
  * {@linkcode HostActionError}（响应 `detail` 为 trim 后非空的字符串时错误对象
  * 带该受控
  * 说明字段）；超时、网络失败与非 JSON 响应一律收敛为 `host_unreachable`，
- * 原始报文不透传。
+ * 原始报文不透传。授权类调用方可 opt-in {@linkcode HostActionOptions.requireHttp200}，
+ * 只信任精确 HTTP 200；未 opt-in 的调用方行为不变。
  * @module
  */
 
@@ -46,6 +47,14 @@ export interface HostActionOptions {
   timeoutMs?: number | undefined
   /** Per-action overrides for actions that synchronously wait on a browser probe. */
   actionTimeouts?: Readonly<Record<string, number>> | undefined
+  /**
+   * opt-in：仅信任精确 HTTP 200；201/204 等其余 2xx 与 4xx/5xx 一样收敛为
+   * `host_unreachable`，不透传任何载荷。该检查在响应体解析完成后、信封结构校验
+   * 之前执行——状态非 200 时丢弃已解析的载荷。默认关闭，其余调用方行为不变；
+   * 供授权类调用方（如工作台可见性解析）满足「响应状态与授权载荷不得矛盾」的
+   * 严格口径。
+   */
+  requireHttp200?: boolean | undefined
 }
 
 /** Options for one Host action invocation. */
@@ -90,6 +99,7 @@ export function createHostAction(
   return async (action: string, args: Record<string, unknown> = {}, callOptions?: HostActionCallOptions): Promise<HostResponse> => {
     const budget = options.actionTimeouts?.[action] ?? options.timeoutMs ?? DEFAULT_TIMEOUT_MS
     let payload: unknown
+    let httpStatus = 0
     try {
       // 预算信号照旧；调用方传了外部中止信号时二者合成（先中止者生效）。
       const timeout = AbortSignal.timeout(budget)
@@ -102,9 +112,14 @@ export function createHostAction(
         body: JSON.stringify({ action, ...args }),
         signal,
       })
+      httpStatus = response.status
       payload = await response.json()
     } catch {
       // 超时 / 网络失败 / 非 JSON：稳定收敛为 host_unreachable，不透传原始报文。
+      throw new HostActionError(HOST_UNREACHABLE)
+    }
+    if (options.requireHttp200 === true && httpStatus !== 200) {
+      // opt-in 严格口径：响应状态与载荷矛盾时丢弃已解析的载荷，与传输失败同一收敛码。
       throw new HostActionError(HOST_UNREACHABLE)
     }
     if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {

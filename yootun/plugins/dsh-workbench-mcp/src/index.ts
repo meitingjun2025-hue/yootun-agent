@@ -19,6 +19,12 @@ import { callTool, closeWorkbench, connectWorkbench, refreshToolNames, type Tool
 import { isAllowedFor, type WorkbenchCaller, type WorkbenchDomain } from './whitelist.ts'
 
 export { WorkbenchMcpError, classifyTransportError, serverErrorCodeOf, type WorkbenchErrorCode } from './errors.ts'
+
+/**
+ * 连接器失效原因（1215 创作台实施单 §3.4.7）：订阅方按原因分流处置——凭证换代
+ * 立即复核、传输失效有界退避、卸载不重连。
+ */
+export type ConnectorInvalidationReason = 'credential' | 'transport' | 'dispose'
 export { workbenchUrl, WORKBENCH_SERVER_NAME, ACCESS_CREDENTIAL_REF, ACCESS_NAMESPACE } from './constants.ts'
 export {
   CALLER_DOMAINS, CATALOG_TOOL_NAMES, domainOf, isAllowedFor, WORKBENCH_TOOL_PREFIX,
@@ -103,6 +109,8 @@ export default class YootunWorkbenchMcp extends Service {
    */
   private readonly pendingInvalidations = new Set<Promise<void>>()
   private stopped = false
+  /** 连接失效订阅者：凭证换代、传输失效与卸载时同步通知（见 {@linkcode onInvalidate}）。 */
+  private readonly invalidateListeners = new Set<(reason: ConnectorInvalidationReason) => void>()
   /** 刷新窗口与剩余预算共用的墙钟；测试注入可控时钟，生产为 Date.now。 */
   private readonly now: () => number
 
@@ -132,7 +140,7 @@ export default class YootunWorkbenchMcp extends Service {
       this.stopped = true
       // 卸载停一切在建握手（含已移交失效收尾等待的）：dispose 不悬挂于挂起的握手。
       for (const controller of this.abortableHandshakes) controller.abort()
-      const own = this.invalidate()
+      const own = this.invalidate('dispose')
       // 卸载期间仍可能有事件触发的失效进入收尾：逐轮等待至集合清空。
       while (this.pendingInvalidations.size > 0) {
         await Promise.allSettled([...this.pendingInvalidations])
@@ -141,7 +149,7 @@ export default class YootunWorkbenchMcp extends Service {
     }
     owner.on('credentials/reference-updated', (ref) => {
       // 只响应原受管引用；收尾由 pendingInvalidations 跟踪，卸载等待其结束。
-      if (ref === ACCESS_CREDENTIAL_REF) void this.invalidate()
+      if (ref === ACCESS_CREDENTIAL_REF) void this.invalidate('credential')
     })
   }
 
@@ -259,7 +267,35 @@ export default class YootunWorkbenchMcp extends Service {
     if (error.code !== 'workbench_unauthorized'
       && !(error.code === 'workbench_protocol_error' && (error.status === 404 || error.status === 410))) return
     if (source === undefined || this.stopped || this.connection !== source) return
-    void this.invalidate()
+    void this.invalidate('transport')
+  }
+
+  /**
+   * Subscribe to connection invalidation: credential rotation, a
+   * transport-driven invalidation (401, or 404/410 on a cached connection),
+   * and dispose each notify synchronously with the invalidation reason —
+   * during `invalidate()`'s synchronous prefix, before any reconnect can start
+   * and while the in-flight calls it aborts are still pending. Consumers use
+   * this to void the current authorization generation at the same moment the
+   * connector does (创作台 实施单 §3.4.7)，并按原因分流后续处置（凭证换代快速
+   * 复核、传输失效有界退避、卸载不重连），确保在途调用不会跨连接误发送。
+   * @param listener - the callback to invoke on every invalidation with its reason.
+   * @returns the unsubscribe function; idempotent, safe after dispose.
+   */
+  onInvalidate(listener: (reason: ConnectorInvalidationReason) => void): () => void {
+    this.invalidateListeners.add(listener)
+    return () => { this.invalidateListeners.delete(listener) }
+  }
+
+  /** Notify invalidation subscribers synchronously; a throwing listener cannot skip the others. */
+  private notifyInvalidate(reason: ConnectorInvalidationReason): void {
+    for (const listener of [...this.invalidateListeners]) {
+      try {
+        listener(reason)
+      } catch (_listenerFailed: unknown) {
+        // 订阅者回调异常不阻断失效流程与其余订阅者；由订阅者自行保证可重入。
+      }
+    }
   }
 
   /**
@@ -271,8 +307,10 @@ export default class YootunWorkbenchMcp extends Service {
    * 事件触发方拿到的世代推进即刻生效。返回的 Promise 登记进
    * {@linkcode pendingInvalidations}，卸载等待全部收尾结束。
    */
-  private invalidate(): Promise<void> {
+  private invalidate(reason: ConnectorInvalidationReason): Promise<void> {
     this.generation += 1
+    // 同步段先通知订阅者（带失效原因）：撤销发生在此刻，早于 abort、早于任何新连接。
+    this.notifyInvalidate(reason)
     const current = this.connection
     const opening = this.connecting
     const closing = [...this.inFlight]
@@ -337,7 +375,7 @@ export default class YootunWorkbenchMcp extends Service {
 
   /** Resolve the credential, connect, and cache the validated connection. */
   private async open(): Promise<WorkbenchConnection> {
-    // 世代快照：open 在途发生失效/卸载时，产物自检关闭而不是进入缓存。
+    // 世代快照：open 在途发生失效/卸载时，解析返回后与产物落缓存前各自自检。
     const generation = this.generation
     const { credentials } = activationServices(this.ctx)
     if (credentials === undefined) throw new WorkbenchMcpError('workbench_not_activated', 'no credentials provider in this composition')
@@ -348,12 +386,12 @@ export default class YootunWorkbenchMcp extends Service {
       // provider 存储层异常：稳定投影，原始错误不进入 message。
       throw new WorkbenchMcpError('workbench_credential_unavailable', 'the credential provider failed to resolve MODELS_API_KEY')
     }
-    if (resolved === undefined || resolved.value === '') throw new WorkbenchMcpError('workbench_not_activated', 'MODELS_API_KEY is not configured')
     // 凭据解析等待后复核原代与停机：换代或卸载发生在解析在途期间时本 open
     // 作废、不发起握手——新一代的连接由新一代的显式调用建立。
     if (this.stopped || generation !== this.generation) {
       throw new WorkbenchMcpError('workbench_unavailable', 'connection invalidated during open')
     }
+    if (resolved === undefined || resolved.value === '') throw new WorkbenchMcpError('workbench_not_activated', 'MODELS_API_KEY is not configured')
     // 登记本代在建握手的可控中止：换代失效不中止（旧握手走完由世代自检作废）；
     // 卸载据此统一中止，挂起的握手不阻塞 dispose。settle 后由本 open 自己移除。
     const handshake = new AbortController()

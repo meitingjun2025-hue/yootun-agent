@@ -2,7 +2,12 @@
  * Agent 面 managed MCP 生命周期与 guard 测试（node --test，真实 Cordis 组合 +
  * 假 MCP server）：未激活零连接、激活后仅 Agent 面注册、key 更新/移除、
  * guard 读/写/未分类 ask、Workbench/Catalog 拒绝、卸载清理、状态路由随
- * webServer 的可用性注册。
+ * webServer 的可用性注册；图片创建的数量化审批与非法张数拒绝另经真实
+ * `ctx.tools.execute` + 脚本化人工审批替身 + 回环假 MCP server 覆盖（审批
+ * 应答由测试脚本决定，不是真实用户或模型；假 server 的 zod 只模拟「原参数
+ * 到达」层，不承诺与 tools.dofe.ai 的 FastMCP schema 完整一致）。受理 id
+ * 状态按 fixture 实例隔离（同进程多实例互不污染），同批受理与查询投影共用
+ * 同一受理时刻（created_at 不变）。
  * 运行：`pnpm --filter @yootun/dsh-managed-mcp test`。
  */
 import assert from 'node:assert/strict'
@@ -13,10 +18,12 @@ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import type { PreToolDecision, ToolExecution, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
+import type { PreToolDecision, ToolExecution, ToolExecutionResult, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import { credentialRef, type CredentialRef } from '@deepseek-ai/dsh-credentials'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SettingsNamespace } from '@deepseek-ai/dsh-settings'
 import { McpClientHost } from '@deepseek-ai/dsh-mcp-client'
 import { VALIDATION_VERSION } from '@yootun/dsh-client-ui-access/src/access-constants.ts'
@@ -28,6 +35,22 @@ import { startAgentFixture, type AgentFixture } from './fixture-agent-server.ts'
 
 const ACTIVATED_SNAPSHOT = { setupComplete: true, validationVersion: Number(VALIDATION_VERSION) }
 
+/** 审批问题到达测试替身的结构面：`serviceAsk` 只透传这些字段给 `approval.request`。 */
+interface ApprovalAskPayload {
+  readonly toolName: string
+  readonly callId?: string
+  readonly reason?: string
+  readonly displayReason?: { readonly en: string; readonly [locale: string]: string }
+}
+
+/** 审批应答词汇（与官方 ApprovalOutcome 值集一致）。 */
+type ApprovalAnswer = 'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'
+
+/** 审批替身配置：按到达序号决定应答（脚本化人工环节，审批管线本身走真实代码）。 */
+interface ApprovalOptions {
+  decide: (ask: ApprovalAskPayload, index: number) => ApprovalAnswer
+}
+
 /** 已激活组合的默认测试环境变量快照。 */
 interface BootOptions {
   /** `yootun-access` namespace 的 settings 值；缺省为已激活快照。 */
@@ -38,16 +61,22 @@ interface BootOptions {
   omitServices?: boolean | undefined
   /** 外部 fixture（含已关闭的不可达端口）；提供时不改写环境变量。 */
   fixture?: AgentFixture | undefined
+  /** fixture 受理快照的 created_at（本实例受理时刻，须与该批查询投影一致）；缺省为固定合成时刻。 */
+  acceptedCreatedAt?: string | undefined
   /** 是否先在根作用域注册一个外部 `mcpClientHost`（模拟桌面 profile 的官方 mcp-manager）。 */
   foreignHost?: boolean | undefined
   /** 插件加载前已在根作用域就绪的 webServer；缺省不提供。 */
   webServer?: FakeWebServer | undefined
+  /** 提供 approval 服务替身（脚本化人工应答）；缺省不提供（ask 按管线降级为拒绝）。 */
+  approval?: ApprovalOptions | undefined
 }
 
 interface Booted {
   ctx: Context
   fixture: AgentFixture
   pluginFiber: Awaited<ReturnType<Context['plugin']>>
+  /** 到达审批替身的全部问题，按到达顺序。 */
+  approvalAsked: ApprovalAskPayload[]
   registeredNames(): string[]
   setAccess(value: Record<string, unknown>): void
   setKey(value: string | undefined): void
@@ -71,7 +100,9 @@ async function waitFor(check: () => boolean, what: string, timeoutMs = 15_000): 
  * plugin pointing at the fixture via YOOTUN_AGENT_MCP_URL.
  */
 async function boot(options: BootOptions = {}): Promise<Booted> {
-  const fixture = options.fixture ?? await startAgentFixture()
+  const fixture = options.fixture ?? await startAgentFixture({
+    ...(options.acceptedCreatedAt !== undefined ? { acceptedCreatedAt: options.acceptedCreatedAt } : {}),
+  })
   const previousUrl = process.env.YOOTUN_AGENT_MCP_URL
   if (options.fixture === undefined) process.env.YOOTUN_AGENT_MCP_URL = fixture.url
   const ctx = new Context()
@@ -86,6 +117,18 @@ async function boot(options: BootOptions = {}): Promise<Booted> {
     })
   }
   if (options.webServer !== undefined) ctx.reflect.provide('webServer', options.webServer)
+  const approvalAsked: ApprovalAskPayload[] = []
+  if (options.approval !== undefined) {
+    const decide = options.approval.decide
+    // 'approval' 不在本组合的类型增强里（本包不依赖 user-approval），走 cordis
+    // 非泛型 provide；管线 serviceAsk 经 ctx.get('approval') 读取该替身。
+    ctx.reflect.provide('approval', {
+      request: async (ask: ApprovalAskPayload) => {
+        approvalAsked.push(ask)
+        return decide(ask, approvalAsked.length - 1)
+      },
+    })
+  }
   try {
     // 上游 0.3.0 起 SessionProjectionRegistry 硬依赖 ctx.sessionData（State Map 由
     // sessionData 持有）：先挂持久化 Session 数据服务，否则投影注册表构造失败并
@@ -103,6 +146,7 @@ async function boot(options: BootOptions = {}): Promise<Booted> {
       ctx,
       fixture,
       pluginFiber,
+      approvalAsked,
       registeredNames,
       setAccess(value) { accessValue = value },
       setKey(value) { keyValue = value },
@@ -208,6 +252,196 @@ async function shutdownSupervisor(booted: SupervisorBooted): Promise<void> {
   await booted.ctx.fiber.dispose()
   await booted.fixture.close().catch(() => undefined)
 }
+
+/** 断言批次里恰有第一个已结算结果并返回它。 */
+function firstResult(batch: { readonly results: readonly { readonly result: ToolExecutionResult }[] }): ToolExecutionResult {
+  const outcome = batch.results[0]?.result
+  assert.ok(outcome !== undefined, 'expected one settled result')
+  return outcome
+}
+
+/** 断言结果是成功并返回其首个文本块（MCP 工具的 JSON 载荷载体）。 */
+function successText(result: ToolExecutionResult): string {
+  assert.equal(result.isError, false, 'expected a successful result')
+  const first = result.content[0]
+  assert.ok(first !== undefined && first.type === 'text', 'expected a text content block')
+  return first.text
+}
+
+/** 断言结果是失败并返回其错误文本与结构化错误码。 */
+function failureOf(result: ToolExecutionResult): { text: string; code: string | undefined } {
+  assert.equal(result.isError, true, 'expected a failed result')
+  const first = result.content[0]
+  assert.ok(first !== undefined && first.type === 'text', 'expected a text content block')
+  return { text: first.text, code: result.error?.info === undefined ? undefined : String(result.error.info.code) }
+}
+
+/**
+ * 审批管线路由用的最小 agent 结构面：`serviceAsk` 只把 agent 原样透传给
+ * `approval.request`，不读其余运行时成员，故只给 `id` 与 `session.id`。
+ */
+function approvalAgent(): Agent {
+  const id = brandString<SessionId>('approval-agent')
+  return { id, session: { id } } as Agent
+}
+
+/** 正式契约的 Agent 面图片创建工具名（guard 分类表内的名称，测试直书以断言真实形态）。 */
+const IMAGE_CREATE = 'yootun_image_task_create'
+
+/**
+ * 图片创建的合法入参夹具（两面同构；测试只走假通道，不携带任何真实凭证）。
+ * 每个用户意图必须传独立的合成幂等键：改数量、重新发起都是新意图；键不派生
+ * 自提示词、图片或账号。
+ */
+function imageCreateArgs(intentKey: string, count?: number): Record<string, unknown> {
+  const base: Record<string, unknown> = {
+    request: {
+      channel: 'ark',
+      model: 'doubao-seedream-5-5-261028',
+      prompt: '高山湖泊与白帆，复古旅行海报',
+      size: '1K',
+      output_format: 'png',
+      background: 'auto',
+      optimize_prompt_options: { mode: 'standard' },
+      watermark: false,
+    },
+    confirm: true,
+    idempotencyKey: intentKey,
+  }
+  return count === undefined ? base : { ...base, count }
+}
+
+/**
+ * 无密钥合成批次投影（正式契约 §2.3 批次读取规则的键集与优先级；域名
+ * example.invalid 仅作结构示例，不得联网）。投影由受理 id 构造——查询必须
+ * 使用受理返回的 id，测试不硬编码任何批次号。同一批内的多次投影满足终态
+ * 单调：成功槽保持成功且输出内容不变，确定未成功槽不再变化，仅未完成槽
+ * （queued/running）可以推进到任意终态；`updated_at` 单调递增。
+ */
+
+/** 批次投影的公共骨架：批次一（受理时刻 08:32:00）。 */
+function batchProjectionSkeleton(batchId: string, createdAt: string): Record<string, unknown> {
+  return {
+    id: batchId,
+    channel: 'ark',
+    kind: 'image',
+    channel_status: null,
+    result: null,
+    created_at: createdAt,
+    createdBy: 'demo-artist',
+    robotId: null,
+    request: { model: 'doubao-seedream-5-5-261028', size: '1K' },
+    prompt: '高山湖泊与白帆，复古旅行海报',
+  }
+}
+
+/** 七键输出项（正式契约 §2.3：type,url,expires_at,size,width,height,format）。 */
+function imageOutput(url: string, expiresAt: string): Record<string, unknown> {
+  return { type: 'image', url, expires_at: expiresAt, size: null, width: 1024, height: 1024, format: 'png' }
+}
+
+/** 批次一 running 中间态（画板 B 结构）：1、3 成功（下标 0、1），2 运行中，4 已失败；输出按槽位升序 2 项。 */
+function batchRunningMidway(batchId: string): Record<string, unknown> {
+  return {
+    ...batchProjectionSkeleton(batchId, '2026-12-15T08:32:00Z'),
+    status: 'running',
+    updated_at: '2026-12-15T08:33:00Z',
+    requestedCount: 4,
+    succeededCount: 2,
+    failedCount: 1,
+    unknownCount: 0,
+    items: [
+      { index: 1, status: 'succeeded', outputIndex: 0 },
+      { index: 2, status: 'running', outputIndex: null },
+      { index: 3, status: 'succeeded', outputIndex: 1 },
+      { index: 4, status: 'failed', outputIndex: null, error: { code: 'MEDIA_REQUEST_REJECTED', message: 'Request rejected.', retryable: false } },
+    ],
+    outputs: [
+      imageOutput('https://example.invalid/a.png', '2026-12-16T08:32:30Z'),
+      imageOutput('https://example.invalid/c.png', '2026-12-16T08:32:42Z'),
+    ],
+  }
+}
+
+/**
+ * 批次一 partial 终态：1/2/3 成功、4 失败。槽 2 成功后输出按槽位升序插入，
+ * 槽 3 的 outputIndex 从 1 平移到 2（本地作品键必须用 (id,index)，不是
+ * outputIndex）；已成功槽的输出内容不变，槽 4 保持失败。
+ */
+function batchPartialFinal(batchId: string): Record<string, unknown> {
+  return {
+    ...batchProjectionSkeleton(batchId, '2026-12-15T08:32:00Z'),
+    status: 'partial',
+    updated_at: '2026-12-15T08:34:00Z',
+    requestedCount: 4,
+    succeededCount: 3,
+    failedCount: 1,
+    unknownCount: 0,
+    items: [
+      { index: 1, status: 'succeeded', outputIndex: 0 },
+      { index: 2, status: 'succeeded', outputIndex: 1 },
+      { index: 3, status: 'succeeded', outputIndex: 2 },
+      { index: 4, status: 'failed', outputIndex: null, error: { code: 'MEDIA_REQUEST_REJECTED', message: 'Request rejected.', retryable: false } },
+    ],
+    outputs: [
+      imageOutput('https://example.invalid/a.png', '2026-12-16T08:32:30Z'),
+      imageOutput('https://example.invalid/b.png', '2026-12-16T08:32:36Z'),
+      imageOutput('https://example.invalid/c.png', '2026-12-16T08:32:42Z'),
+    ],
+  }
+}
+
+/** 批次二 running 中间态（受理时刻 08:40:00）：1 成功（下标 0），2、3 运行中，4 已失败；输出 1 项。 */
+function batchRunningBeforeUnknown(batchId: string): Record<string, unknown> {
+  return {
+    ...batchProjectionSkeleton(batchId, '2026-12-15T08:40:00Z'),
+    status: 'running',
+    updated_at: '2026-12-15T08:41:00Z',
+    requestedCount: 4,
+    succeededCount: 1,
+    failedCount: 1,
+    unknownCount: 0,
+    items: [
+      { index: 1, status: 'succeeded', outputIndex: 0 },
+      { index: 2, status: 'running', outputIndex: null },
+      { index: 3, status: 'running', outputIndex: null },
+      { index: 4, status: 'failed', outputIndex: null, error: { code: 'MEDIA_RATE_LIMITED', message: 'Rate limited.', retryable: true } },
+    ],
+    outputs: [
+      imageOutput('https://example.invalid/a.png', '2026-12-16T08:40:30Z'),
+    ],
+  }
+}
+
+/** 批次二 unknown 终态：1、3 成功（下标 0、1），2 未知，4 失败；未知单算，不并入失败；输出 2 项。 */
+function batchUnknownFinal(batchId: string): Record<string, unknown> {
+  return {
+    ...batchProjectionSkeleton(batchId, '2026-12-15T08:40:00Z'),
+    status: 'unknown',
+    updated_at: '2026-12-15T08:42:00Z',
+    requestedCount: 4,
+    succeededCount: 2,
+    failedCount: 1,
+    unknownCount: 1,
+    items: [
+      { index: 1, status: 'succeeded', outputIndex: 0 },
+      { index: 2, status: 'unknown', outputIndex: null, error: { code: 'MEDIA_OUTCOME_UNKNOWN', message: 'Outcome unknown.', retryable: false } },
+      { index: 3, status: 'succeeded', outputIndex: 1 },
+      { index: 4, status: 'failed', outputIndex: null, error: { code: 'MEDIA_RATE_LIMITED', message: 'Rate limited.', retryable: true } },
+    ],
+    outputs: [
+      imageOutput('https://example.invalid/a.png', '2026-12-16T08:40:30Z'),
+      imageOutput('https://example.invalid/c.png', '2026-12-16T08:40:42Z'),
+    ],
+  }
+}
+
+/** 批次投影契约的完整顶层键集（正式契约 §2.3 批次读取规则；断言时两侧排序后比较）。 */
+const BATCH_PROJECTION_KEYS = [
+  'channel', 'channel_status', 'created_at', 'createdBy', 'failedCount', 'id', 'items', 'kind',
+  'outputs', 'prompt', 'requestedCount', 'request', 'result', 'robotId', 'status',
+  'succeededCount', 'unknownCount', 'updated_at',
+]
 
 /** 自愈用例的重连覆盖：官方 client 一次失败即 `failed`，加速状态机收敛。 */
 const FAST_FAILED_RECONNECT = { enabled: true, initialDelayMs: 20, maxDelayMs: 100, maxAttempts: 1 } as const
@@ -540,28 +774,33 @@ test('guard 决策：三类 ask 的 reason 与中英文卡片文案，Workbench/
   }
 })
 
-test('媒体生成：创建工具 ask 复用任务写文案且审批前不达假 server，查询工具免审批直达', async () => {
+test('媒体生成：图片创建按数量审批（缺省 1）、视频复用任务写文案，审批前不达假 server，查询工具免审批直达', async () => {
   const booted = await boot()
   try {
     await waitFor(() => booted.registeredNames().filter(name => name.startsWith('mcp__yootun-agent__')).length === AGENT_TOOL_NAMES.length, 'initial mount')
-    const exec = (name: string): ToolExecution => ({
+    const exec = (name: string, args: unknown): ToolExecution => ({
       callId: brandString<ToolCallId>('media-guard-probe'),
       rootCallId: brandString<ToolCallId>('media-guard-probe'),
       token: Symbol('media-guard-probe') as ToolExecutionToken,
       name,
-      arguments: {},
+      arguments: args,
       signal: new AbortController().signal,
     })
     const next = async (): Promise<PreToolDecision> => ({ kind: 'allow' })
 
-    // 两个创建工具按任务型写 ask：reason 为英文（模型可见），卡片文案中英成对且复用任务写模板。
-    for (const toolName of ['yootun_image_task_create', 'yootun_video_task_create']) {
-      const decision = await booted.ctx.waterfall('tools/pre-execute', exec(`mcp__yootun-agent__${toolName}`), next)
-      assert.ok(decision.kind === 'ask', `${toolName} 应 ask`)
-      assert.equal(decision.reason, `yootun tool "${toolName}" starts or changes a remote task and may incur model fees`)
-      assert.equal(decision.displayReason?.en, decision.reason)
-      assert.equal(decision.displayReason?.zh, `yootun 工具「${toolName}」会启动或变更远端任务，可能产生模型费用`)
-    }
+    // 图片创建（缺省 count）按数量化任务写 ask：卡片显示 1 张与按受理张数的费用风险。
+    const image = await booted.ctx.waterfall('tools/pre-execute', exec(`mcp__yootun-agent__${IMAGE_CREATE}`, {}), next)
+    assert.ok(image.kind === 'ask', 'image create 应 ask')
+    assert.equal(image.reason, 'yootun tool "yootun_image_task_create" will generate 1 image; quota is reserved per accepted image and model fees may apply')
+    assert.equal(image.displayReason?.en, image.reason)
+    assert.equal(image.displayReason?.zh, 'yootun 工具「yootun_image_task_create」本次将生成 1 张图片，按受理张数占用额度，可能产生模型费用')
+
+    // 视频创建不接收 count：复用任务写模板，不出现数量文案。
+    const video = await booted.ctx.waterfall('tools/pre-execute', exec('mcp__yootun-agent__yootun_video_task_create', {}), next)
+    assert.ok(video.kind === 'ask', 'video create 应 ask')
+    assert.equal(video.reason, 'yootun tool "yootun_video_task_create" starts or changes a remote task and may incur model fees')
+    assert.equal(video.displayReason?.en, video.reason)
+    assert.equal(video.displayReason?.zh, 'yootun 工具「yootun_video_task_create」会启动或变更远端任务，可能产生模型费用')
     assert.equal(booted.fixture.toolCalls.length, 0, '审批前创建调用不得到达假 server')
 
     // 查询工具按只读免审批：tools/call 直达假 server（模型自主轮询不被审批卡打断）。
@@ -574,6 +813,516 @@ test('媒体生成：创建工具 ask 复用任务写文案且审批前不达假
     assert.equal(batch.results.length, 1)
     assert.equal(batch.results[0]?.result.isError, false)
     assert.ok(booted.fixture.toolCalls.includes('yootun_media_task_get'), '查询调用到达假 server')
+  } finally {
+    await shutdown(booted)
+  }
+})
+
+test('图片创建 count 只读收窄：缺省与 1–4 按张数出卡，非法值拒绝且不伪装成 1、不改写入参', async () => {
+  const booted = await boot()
+  try {
+    await waitFor(() => booted.registeredNames().filter(name => name.startsWith('mcp__yootun-agent__')).length === AGENT_TOOL_NAMES.length, 'initial mount')
+    const arrivalsAtStart = booted.fixture.arrivals.total
+    const next = async (): Promise<PreToolDecision> => ({ kind: 'allow' })
+    const probe = (args: unknown): Promise<PreToolDecision> => booted.ctx.waterfall(
+      'tools/pre-execute',
+      {
+        callId: brandString<ToolCallId>('count-probe'),
+        rootCallId: brandString<ToolCallId>('count-probe'),
+        token: Symbol('count-probe') as ToolExecutionToken,
+        name: `mcp__yootun-agent__${IMAGE_CREATE}`,
+        arguments: args,
+        signal: new AbortController().signal,
+      },
+      next,
+    )
+
+    // 缺省（无 count 键）与非对象载荷：均按 1 张出卡。
+    for (const omitted of [imageCreateArgs('probe-omitted'), '{}', null, [imageCreateArgs('probe-omitted-nested')]]) {
+      const decision = await probe(omitted)
+      assert.ok(decision.kind === 'ask', `无 count 键应按 1 张 ask：${JSON.stringify(omitted)}`)
+      assert.equal(decision.reason, 'yootun tool "yootun_image_task_create" will generate 1 image; quota is reserved per accepted image and model fees may apply')
+    }
+
+    // 显式 1–4：按受理张数出卡，中英文等价且不带请求内容。
+    const one = await probe(imageCreateArgs('probe-explicit-one', 1))
+    assert.ok(one.kind === 'ask')
+    assert.equal(one.reason, 'yootun tool "yootun_image_task_create" will generate 1 image; quota is reserved per accepted image and model fees may apply')
+    const four = await probe(imageCreateArgs('probe-explicit-four', 4))
+    assert.ok(four.kind === 'ask')
+    assert.equal(four.reason, 'yootun tool "yootun_image_task_create" will generate 4 images; quota is reserved per accepted image and model fees may apply')
+    assert.equal(four.displayReason?.zh, 'yootun 工具「yootun_image_task_create」本次将生成 4 张图片，按受理张数占用额度，可能产生模型费用')
+    assert.ok(!four.reason.includes('prompt'), 'reason 不拼接请求内容')
+    assert.ok(!four.displayReason?.zh.includes('海报'), '卡片文案不拼接请求内容')
+
+    // 非法值：deny 且没有 displayReason，reason 不出现「1 张」文案。
+    const illegalValues: unknown[] = [0, -1, 5, 12, 3.5, '3', '四', null, true, false, {}, [], () => 1]
+    for (const illegal of illegalValues) {
+      const decision = await probe({ ...imageCreateArgs('probe-illegal'), count: illegal })
+      assert.ok(decision.kind === 'deny', `非法 count 应拒绝：${JSON.stringify(illegal)}`)
+      assert.ok(!('displayReason' in decision), `拒绝不携带审批卡：${JSON.stringify(illegal)}`)
+      assert.ok(decision.reason.includes('integer from 1 to 4'), `拒绝理由说明合法范围：${decision.reason}`)
+      assert.ok(!decision.reason.includes('generate 1 image'), `非法值不得按 1 张显示：${decision.reason}`)
+    }
+    assert.equal(booted.fixture.toolCalls.length, 0, '本用例只做决策探针，无 tools/call')
+    assert.equal(booted.fixture.arrivals.total, arrivalsAtStart, '决策探针全程无新增入站请求')
+
+    // 只读收窄：决策前后冻结入参原样（guard 不改写，原参数保留给真实调用）。
+    const frozen = Object.freeze(imageCreateArgs('probe-frozen', 4))
+    const decision = await probe(frozen)
+    assert.ok(decision.kind === 'ask')
+    assert.equal(frozen.count, 4, 'guard 决策不改写入参')
+    assert.equal(booted.fixture.arrivals.total, arrivalsAtStart, '冻结入参探针同样无新增入站请求')
+  } finally {
+    await shutdown(booted)
+  }
+})
+
+test('图片创建 count 真实执行：缺省与 1–4 各一次审批一次受理且受理 id 互异，非法值零审批零入站请求', async () => {
+  const booted = await boot({ approval: { decide: () => 'allowed-once' } })
+  try {
+    await waitFor(() => booted.registeredNames().filter(name => name.startsWith('mcp__yootun-agent__')).length === AGENT_TOOL_NAMES.length, 'initial mount')
+    const run = async (id: string, args: Record<string, unknown>): Promise<ToolExecutionResult> => firstResult(await booted.ctx.tools.execute({
+      signal: AbortSignal.timeout(10_000),
+      agent: approvalAgent(),
+      calls: [
+        { type: 'tool-call' as const, id: brandString<ToolCallId>(id), name: `mcp__yootun-agent__${IMAGE_CREATE}`, arguments: JSON.stringify(args) },
+      ],
+    }))
+
+    // 合法张数：缺省与 1–4 各为独立意图，各自一次审批、一次受理；缺省与显式 1
+    // 走单任务原 id，2–4 返回带 requestedCount 的批次 id；五个受理 id 互不相同。
+    const legalCounts: ReadonlyArray<readonly [string, number | undefined]> = [
+      ['test-intent-count-default', undefined],
+      ['test-intent-count-1', 1],
+      ['test-intent-count-2', 2],
+      ['test-intent-count-3', 3],
+      ['test-intent-count-4', 4],
+    ]
+    const acceptedIds: string[] = []
+    for (const [seq, [intentKey, count]] of legalCounts.entries()) {
+      const args = count === undefined ? imageCreateArgs(intentKey) : imageCreateArgs(intentKey, count)
+      const accepted = JSON.parse(successText(await run(`count-exec-${String(seq)}`, args))) as Record<string, unknown>
+      assert.equal(accepted.status, 'queued', `${intentKey} 受理状态 queued`)
+      assert.equal(accepted.idempotentReplay, false, `${intentKey} 首次受理非重放`)
+      if (count === undefined || count === 1) {
+        assert.ok(String(accepted.id).startsWith('ark_image_') && !String(accepted.id).startsWith('ark_image_batch_'), `${intentKey} 走单任务原 id 形态`)
+        assert.ok(!('requestedCount' in accepted), `${intentKey} 单图受理快照无批次字段`)
+      } else {
+        assert.ok(String(accepted.id).startsWith('ark_image_batch_'), `${intentKey} N>1 返回批次 id`)
+        assert.equal(accepted.requestedCount, count, `${intentKey} 受理张数与请求一致`)
+      }
+      acceptedIds.push(String(accepted.id))
+    }
+    assert.equal(new Set(acceptedIds).size, 5, '五个独立意图的受理 id 互不相同')
+    assert.equal(booted.approvalAsked.length, 5, '每次创建各审批一次')
+    const createPayloads = booted.fixture.callPayloads.filter(payload => payload.name === IMAGE_CREATE)
+    assert.equal(createPayloads.length, 5, '五个合法创建各一次到达假 server')
+    for (const [seq, [intentKey, count]] of legalCounts.entries()) {
+      const expected = count === undefined ? imageCreateArgs(intentKey) : imageCreateArgs(intentKey, count)
+      assert.deepEqual(createPayloads[seq]?.arguments, expected, `${intentKey} 原参数（含各自幂等键）深相等到达`)
+    }
+    // 4 张的审批卡：数量与费用风险、中英成对、不拼接请求内容。
+    const fourAsk = booted.approvalAsked[4]
+    assert.equal(fourAsk?.reason, 'yootun tool "yootun_image_task_create" will generate 4 images; quota is reserved per accepted image and model fees may apply')
+    assert.equal(fourAsk?.displayReason?.zh, 'yootun 工具「yootun_image_task_create」本次将生成 4 张图片，按受理张数占用额度，可能产生模型费用')
+    assert.ok(!fourAsk?.reason.includes('高山湖泊') && !fourAsk?.displayReason?.zh.includes('海报'), '审批卡不泄露请求参数')
+
+    // 非法数量：guard 在审批前拒绝——除结果失败外，关键证据是零审批且零入站
+    // HTTP 请求：若请求已发出，fixture 的 zod 也会拒绝而 isError 无法区分两者，
+    // 入站计数堵住这种假通过。
+    const arrivalsBeforeIllegal = booted.fixture.arrivals.total
+    const askedBeforeIllegal = booted.approvalAsked.length
+    const illegalCounts: unknown[] = [null, true, false, '3', 0, -1, 5, 1.5]
+    for (const [seq, illegal] of illegalCounts.entries()) {
+      const denied = failureOf(await run(`count-illegal-${String(seq)}`, { ...imageCreateArgs(`test-intent-count-illegal-${String(seq)}`), count: illegal }))
+      assert.ok(denied.text.includes('integer from 1 to 4'), `拒绝理由说明合法范围（${String(illegal)}）：${denied.text}`)
+      assert.ok(!denied.text.includes('generate 1 image'), `非法值不得按 1 张显示（${String(illegal)}）：${denied.text}`)
+    }
+    assert.equal(booted.fixture.arrivals.total, arrivalsBeforeIllegal, '非法值零入站 HTTP 请求（guard 审批前拒绝，未发出任何调用）')
+    assert.equal(booted.approvalAsked.length, askedBeforeIllegal, '非法值零审批')
+    assert.equal(booted.fixture.callPayloads.filter(payload => payload.name === IMAGE_CREATE).length, 5, '非法值不产生新的创建')
+  } finally {
+    await shutdown(booted)
+  }
+})
+
+test('图片创建真实审批：拒绝零调用，重新发起用独立新键各创建一次返回不同受理 id，查询用受理 id，原参数深相等', async () => {
+  let answer: ApprovalAnswer = 'rejected'
+  const booted = await boot({ approval: { decide: () => answer } })
+  try {
+    await waitFor(() => booted.registeredNames().filter(name => name.startsWith('mcp__yootun-agent__')).length === AGENT_TOOL_NAMES.length, 'initial mount')
+    const create = (id: string, args: Record<string, unknown>) => booted.ctx.tools.execute({
+      signal: AbortSignal.timeout(10_000),
+      agent: approvalAgent(),
+      calls: [
+        { type: 'tool-call' as const, id: brandString<ToolCallId>(id), name: `mcp__yootun-agent__${IMAGE_CREATE}`, arguments: JSON.stringify(args) },
+      ],
+    })
+
+    // 意图一（独立键 test-intent-4-first）拒绝：审批问题带 4 张与费用风险（中英成对、不拼接请求内容），调用被拒、零次到达假 server。
+    const firstIntent = imageCreateArgs('test-intent-4-first', 4)
+    const rejection = failureOf(firstResult(await create('intent-reject-1', firstIntent)))
+    assert.equal(rejection.code, 'APPROVAL_REJECTED')
+    assert.ok(rejection.text.includes('the user rejected'), `拒绝文案说明是人工拒绝：${rejection.text}`)
+    assert.equal(booted.approvalAsked.length, 1, '拒绝前恰一次审批问题')
+    assert.equal(booted.approvalAsked[0]?.toolName, `mcp__yootun-agent__${IMAGE_CREATE}`)
+    assert.equal(booted.approvalAsked[0]?.reason, 'yootun tool "yootun_image_task_create" will generate 4 images; quota is reserved per accepted image and model fees may apply')
+    assert.equal(booted.approvalAsked[0]?.displayReason?.zh, 'yootun 工具「yootun_image_task_create」本次将生成 4 张图片，按受理张数占用额度，可能产生模型费用')
+    assert.ok(!booted.approvalAsked[0]?.reason.includes('高山湖泊'), '审批卡不泄露提示词')
+    assert.deepEqual(booted.fixture.toolCalls, [], '用户拒绝时零次 Tools 创建')
+
+    // 意图二（用户重新明确发起，新键 test-intent-4-second）：批准 → 恰一次创建，返回批次受理快照。
+    answer = 'allowed-once'
+    const secondIntent = imageCreateArgs('test-intent-4-second', 4)
+    const accepted = JSON.parse(successText(firstResult(await create('intent-approve-2', secondIntent)))) as Record<string, unknown>
+    assert.equal(accepted.status, 'queued')
+    assert.equal(accepted.requestedCount, 4, '四张一次受理返回批次快照')
+    assert.equal(accepted.idempotentReplay, false, '新意图首次受理非重放')
+    const firstBatchId = String(accepted.id)
+    assert.ok(firstBatchId.startsWith('ark_image_batch_'), 'N>1 返回批次 id')
+    assert.equal(booted.approvalAsked.length, 2, '批准前又一次审批问题')
+    assert.deepEqual(booted.fixture.callPayloads, [
+      { name: IMAGE_CREATE, arguments: secondIntent },
+    ], '被拒意图未创建；新意图原参数（含其独立幂等键）恰一次创建，不拆成四个单图请求')
+
+    // 多轮查询使用受理返回的 id（不用任何硬编码批次号），免审批。
+    booted.fixture.batchGetResults.set(firstBatchId, batchPartialFinal(firstBatchId))
+    for (const seq of [1, 2]) {
+      const got = await booted.ctx.tools.execute({
+        signal: AbortSignal.timeout(10_000),
+        calls: [
+          { type: 'tool-call' as const, id: brandString<ToolCallId>(`batch-read-${String(seq)}`), name: 'mcp__yootun-agent__yootun_media_task_get', arguments: JSON.stringify({ id: firstBatchId }) },
+        ],
+      })
+      assert.equal(firstResult(got).isError, false, `第 ${String(seq)} 轮查询免审批直达`)
+      const projection = JSON.parse(successText(firstResult(got))) as Record<string, unknown>
+      assert.equal(projection.id, firstBatchId, '查询投影的 id 与受理返回一致')
+    }
+    assert.equal(booted.approvalAsked.length, 2, '查询不产生新的审批问题')
+    assert.deepEqual(booted.fixture.toolCalls.filter(name => name === IMAGE_CREATE), [IMAGE_CREATE], '查询阶段不自动重建创建')
+
+    // 意图三（再次写，新键 test-intent-2-retry）：重新审批，创建恰一次，返回与意图二不同的受理 id。
+    const thirdIntent = imageCreateArgs('test-intent-2-retry', 2)
+    const retried = JSON.parse(successText(firstResult(await create('intent-approve-3', thirdIntent)))) as Record<string, unknown>
+    assert.equal(retried.status, 'queued')
+    assert.equal(retried.requestedCount, 2)
+    const secondBatchId = String(retried.id)
+    assert.ok(secondBatchId.startsWith('ark_image_batch_'))
+    assert.notEqual(secondBatchId, firstBatchId, '独立意图各得一个受理 id')
+    assert.equal(booted.approvalAsked.length, 3, '新写请求重新审批')
+    assert.equal(booted.approvalAsked[2]?.reason?.includes('2 images'), true, '新意图按其张数出卡')
+    assert.deepEqual(booted.fixture.callPayloads.filter(payload => payload.name === IMAGE_CREATE), [
+      { name: IMAGE_CREATE, arguments: secondIntent },
+      { name: IMAGE_CREATE, arguments: thirdIntent },
+    ], '两次批准各创建恰一次，原参数（含各自幂等键）深相等到达')
+  } finally {
+    await shutdown(booted)
+  }
+})
+
+test('同进程先后两个独立 fixture 用同一合成键受理互不污染：新实例首次受理得新批次 id，实例内同键重放仍同 id', async () => {
+  // 受理 id 状态曾为模块全局：同进程先起的实例用某键受理单图后，后起实例用
+  // 同一键首次受理四张会命中上一实例的单图 id（requestedCount=4 但 id 形态
+  // 为单任务）。修复后状态归属各 fixture 实例，本用例在同进程内先后 boot
+  // 两个独立组合复现该路径。
+  const sharedKey = 'test-intent-cross-instance'
+
+  // 实例一：某合成键受理单图，并在同实例内验证同键重放同 id。
+  const acceptFirst = async (): Promise<string> => {
+    const booted = await boot({ approval: { decide: () => 'allowed-once' } })
+    try {
+      await waitFor(() => booted.registeredNames().filter(name => name.startsWith('mcp__yootun-agent__')).length === AGENT_TOOL_NAMES.length, 'first instance mount')
+      const run = async (id: string, args: Record<string, unknown>): Promise<ToolExecutionResult> => firstResult(await booted.ctx.tools.execute({
+        signal: AbortSignal.timeout(10_000),
+        agent: approvalAgent(),
+        calls: [
+          { type: 'tool-call' as const, id: brandString<ToolCallId>(id), name: `mcp__yootun-agent__${IMAGE_CREATE}`, arguments: JSON.stringify(args) },
+        ],
+      }))
+      const accepted = JSON.parse(successText(await run('cross-instance-single', imageCreateArgs(sharedKey)))) as Record<string, unknown>
+      const singleId = String(accepted.id)
+      assert.ok(singleId.startsWith('ark_image_') && !singleId.startsWith('ark_image_batch_'), '实例一该键受理单图得单任务 id')
+      const replayed = JSON.parse(successText(await run('cross-instance-single-replay', imageCreateArgs(sharedKey)))) as Record<string, unknown>
+      assert.equal(String(replayed.id), singleId, '实例一同键重放仍返回同 id')
+      return singleId
+    } finally {
+      await shutdown(booted)
+    }
+  }
+  const firstInstanceId = await acceptFirst()
+
+  // 实例二：同一合成键首次受理四张，必须得到本实例新分配的批次 id，而不是
+  // 上一实例留下的单图 id；同实例内同键重放语义保留。
+  const acceptSecond = async (): Promise<void> => {
+    const booted = await boot({ approval: { decide: () => 'allowed-once' } })
+    try {
+      await waitFor(() => booted.registeredNames().filter(name => name.startsWith('mcp__yootun-agent__')).length === AGENT_TOOL_NAMES.length, 'second instance mount')
+      const run = async (id: string, args: Record<string, unknown>): Promise<ToolExecutionResult> => firstResult(await booted.ctx.tools.execute({
+        signal: AbortSignal.timeout(10_000),
+        agent: approvalAgent(),
+        calls: [
+          { type: 'tool-call' as const, id: brandString<ToolCallId>(id), name: `mcp__yootun-agent__${IMAGE_CREATE}`, arguments: JSON.stringify(args) },
+        ],
+      }))
+      const accepted = JSON.parse(successText(await run('cross-instance-batch', imageCreateArgs(sharedKey, 4)))) as Record<string, unknown>
+      assert.equal(accepted.requestedCount, 4, '实例二受理张数 4')
+      const batchId = String(accepted.id)
+      assert.ok(batchId.startsWith('ark_image_batch_'), '实例二同键首次受理得批次 id，而非上一实例的单任务 id')
+      assert.notEqual(batchId, firstInstanceId, '两实例状态互不污染：同一键各得各自的 id')
+      const replayed = JSON.parse(successText(await run('cross-instance-batch-replay', imageCreateArgs(sharedKey, 4)))) as Record<string, unknown>
+      assert.equal(String(replayed.id), batchId, '实例二同键重放仍返回同 id')
+    } finally {
+      await shutdown(booted)
+    }
+  }
+  await acceptSecond()
+})
+
+test('旧单图与视频创建不受数量收窄影响，其他任务工具文案不变，私有面拒绝不消耗审批', async () => {
+  const booted = await boot({ approval: { decide: () => 'allowed-once' } })
+  try {
+    await waitFor(() => booted.registeredNames().filter(name => name.startsWith('mcp__yootun-agent__')).length === AGENT_TOOL_NAMES.length, 'initial mount')
+    const run = async (id: string, name: string, args: Record<string, unknown>): Promise<ToolExecutionResult> => firstResult(await booted.ctx.tools.execute({
+      signal: AbortSignal.timeout(10_000),
+      agent: approvalAgent(),
+      calls: [
+        { type: 'tool-call' as const, id: brandString<ToolCallId>(id), name, arguments: JSON.stringify(args) },
+      ],
+    }))
+
+    // 其他任务型写（小红书创作任务）：文案仍是任务写模板，批准后放行。
+    const started = await run('legacy-xhs-1', 'mcp__yootun-agent__yootun_xhs_creative_task_start', {})
+    assert.equal(started.isError, false, '其他任务工具批准后照常放行')
+    assert.equal(booted.approvalAsked[0]?.reason, 'yootun tool "yootun_xhs_creative_task_start" starts or changes a remote task and may incur model fees')
+    assert.ok(booted.approvalAsked[0]?.reason.includes('model fees'), '其他任务工具不出现数量文案')
+
+    // 旧单图（省略 count）：批准后原参数（无 count 键）一次到达，返回单任务受理快照。
+    const legacyArgs = imageCreateArgs('test-intent-legacy-single')
+    const legacy = JSON.parse(successText(await run('legacy-image-1', `mcp__yootun-agent__${IMAGE_CREATE}`, legacyArgs))) as Record<string, unknown>
+    assert.equal(legacy.status, 'queued')
+    assert.ok(String(legacy.id).startsWith('ark_image_') && !String(legacy.id).startsWith('ark_image_batch_'), '缺省走单任务原 id 形态')
+    assert.ok(!('requestedCount' in legacy), '单图受理快照无批次字段')
+    const legacyPayload = booted.fixture.callPayloads.find(payload => payload.name === IMAGE_CREATE)
+    assert.deepEqual(legacyPayload?.arguments, legacyArgs, '旧单图原参数原样到达（无 count 键）')
+
+    // 视频（guard 不收窄，即使模型误传顶层 count 也只按任务写出卡）。
+    booted.fixture.toolCalls.length = 0
+    const videoAsk = await booted.ctx.waterfall(
+      'tools/pre-execute',
+      {
+        callId: brandString<ToolCallId>('video-count-probe'),
+        rootCallId: brandString<ToolCallId>('video-count-probe'),
+        token: Symbol('video-count-probe') as ToolExecutionToken,
+        name: 'mcp__yootun-agent__yootun_video_task_create',
+        arguments: imageCreateArgs('test-intent-video-probe', 4),
+        signal: new AbortController().signal,
+      },
+      async (): Promise<PreToolDecision> => ({ kind: 'allow' }),
+    )
+    assert.ok(videoAsk.kind === 'ask')
+    assert.equal(videoAsk.reason, 'yootun tool "yootun_video_task_create" starts or changes a remote task and may incur model fees', '视频复用任务写文案，不做数量收窄')
+
+    // 旧视频 create 真实执行（不只问 guard）：审批后放行一次，到达假 server 并返回其固定应答。
+    // fixture 的视频工具保持空 schema 固定应答，此处确证的是执行链放行，不承诺
+    // 与 tools.dofe.ai 的 FastMCP 视频入参 schema 完整一致。
+    booted.fixture.toolCalls.length = 0
+    const videoResult = await run('legacy-video-run-1', 'mcp__yootun-agent__yootun_video_task_create', {})
+    assert.equal(videoResult.isError, false, '旧视频 create 审批后真实可执行')
+    const videoFirst = videoResult.content[0]
+    assert.ok(videoFirst !== undefined && videoFirst.type === 'text' && videoFirst.text === 'ok:yootun_video_task_create', '视频 create 到达假 server 并返回其固定应答')
+    assert.deepEqual(booted.fixture.toolCalls, ['yootun_video_task_create'], '视频 create 恰一次到达')
+
+    // 私有面拒绝在审批之前发生：不消耗任何审批问题。
+    const askedBefore = booted.approvalAsked.length
+    const workbench = await run('legacy-wb-1', 'mcp__yootun-workbench__workbench_wx_account_list', {})
+    assert.equal(workbench.isError, true, 'Workbench 面仍拒绝')
+    assert.equal(booted.approvalAsked.length, askedBefore, '私有面拒绝不消耗审批')
+  } finally {
+    await shutdown(booted)
+  }
+})
+
+test('图片批次查询（批次一）：running 先有成功图，断网查询确有失败请求且不自动重发，恢复后查同一受理 id 得 partial 终态', async () => {
+  const booted = await boot({ approval: { decide: () => 'allowed-once' } })
+  try {
+    await waitFor(() => booted.registeredNames().filter(name => name.startsWith('mcp__yootun-agent__')).length === AGENT_TOOL_NAMES.length, 'initial mount')
+    // 受理一批四张（一次审批）；查询一律使用受理返回的 id，不硬编码批次号。
+    const created = await booted.ctx.tools.execute({
+      signal: AbortSignal.timeout(10_000),
+      agent: approvalAgent(),
+      calls: [
+        { type: 'tool-call' as const, id: brandString<ToolCallId>('partial-create'), name: `mcp__yootun-agent__${IMAGE_CREATE}`, arguments: JSON.stringify(imageCreateArgs('test-intent-partial', 4)) },
+      ],
+    })
+    const accepted = JSON.parse(successText(firstResult(created))) as Record<string, unknown>
+    const batchId = String(accepted.id)
+    assert.ok(batchId.startsWith('ark_image_batch_'), '四张受理返回批次 id')
+    assert.equal(accepted.status, 'queued', '受理状态 queued')
+    assert.equal(accepted.requestedCount, 4, '受理返回张数 4')
+    const acceptCreatedAt = String(accepted.created_at)
+    assert.equal(acceptCreatedAt, '2026-12-15T08:32:00Z', '批次一受理时刻 08:32')
+    assert.equal(Number.isNaN(Date.parse(acceptCreatedAt)), false, '受理 created_at 为可解析的 ISO 8601')
+    assert.equal(booted.approvalAsked.length, 1, '受理恰一次审批')
+    const createsAtAccept = booted.fixture.toolCalls.filter(name => name === IMAGE_CREATE).length
+    assert.equal(createsAtAccept, 1)
+    const getBatch = async (seq: string): Promise<ToolExecutionResult> => firstResult(await booted.ctx.tools.execute({
+      signal: AbortSignal.timeout(10_000),
+      calls: [
+        { type: 'tool-call' as const, id: brandString<ToolCallId>(`partial-get-${seq}`), name: 'mcp__yootun-agent__yootun_media_task_get', arguments: JSON.stringify({ id: batchId }) },
+      ],
+    }))
+
+    // running 中间态：1、3 已成功（下标 0、1），2 运行中，4 已失败；成功与确定未成功按槽位分开返回。
+    booted.fixture.batchGetResults.set(batchId, batchRunningMidway(batchId))
+    const midway = JSON.parse(successText(await getBatch('midway'))) as Record<string, unknown>
+    assert.deepEqual(Object.keys(midway).sort(), [...BATCH_PROJECTION_KEYS].sort(), '批次投影顶层键集与正式契约一致')
+    assert.equal(midway.id, batchId)
+    assert.equal(midway.created_at, acceptCreatedAt, '中间态 created_at 与受理时刻一致（同批受理时间不变）')
+    assert.equal(midway.status, 'running')
+    assert.equal(midway.requestedCount, 4)
+    assert.equal(midway.succeededCount, 2)
+    assert.equal(midway.failedCount, 1)
+    assert.equal(midway.unknownCount, 0)
+    const midwaySlots = (midway.items as Array<{ index: number; status: string; outputIndex: number | null }>).map(item => [item.index, item.status, item.outputIndex])
+    assert.deepEqual(midwaySlots, [[1, 'succeeded', 0], [2, 'running', null], [3, 'succeeded', 1], [4, 'failed', null]])
+    assert.ok(Date.parse(String(midway.updated_at)) >= Date.parse(acceptCreatedAt), '中间态 updated_at 不早于受理时刻')
+
+    // 暂时断网：显式查询失败；断网期间确实有请求到达并被拒绝（在恢复之前取证，
+    // 不依靠恢复后的授权头条数推断）；失败不解释成付费失败，不自动重发创建。
+    booted.fixture.setMode('reject')
+    const rejectedBefore = booted.fixture.arrivals.rejected
+    let rejectedArrived = false
+    let outageError: string | undefined
+    const outageDeadline = Date.now() + 15_000
+    while (!rejectedArrived && Date.now() <= outageDeadline) {
+      const attempt = failureOf(await getBatch('outage'))
+      outageError = attempt.text
+      rejectedArrived = booted.fixture.arrivals.rejected > rejectedBefore
+      if (!rejectedArrived) await new Promise(resolve => setTimeout(resolve, 100))
+    }
+    assert.ok(rejectedArrived, '断网期间确实发生了到达且被拒绝的失败请求')
+    assert.ok(outageError !== undefined && outageError.length > 0, '断网查询得到明确失败')
+    assert.equal(booted.fixture.toolCalls.filter(name => name === IMAGE_CREATE).length, createsAtAccept, '断网期间不自动重发创建')
+    assert.equal(booted.approvalAsked.length, 1, '断网期间零审批')
+
+    // 恢复：官方 client 的重连惰性启动（下一次调用触发），轮询查询同一受理 id 至 partial 终态。
+    booted.fixture.setMode('healthy')
+    booted.fixture.batchGetResults.set(batchId, batchPartialFinal(batchId))
+    let finalProjection: Record<string, unknown> | undefined
+    const recoveryDeadline = Date.now() + 15_000
+    while (finalProjection === undefined) {
+      if (Date.now() > recoveryDeadline) throw new Error('query did not recover after the outage')
+      const retry = await getBatch('recovered')
+      if (retry.isError === false) finalProjection = JSON.parse(successText(retry)) as Record<string, unknown>
+      else await new Promise(resolve => setTimeout(resolve, 100))
+    }
+    assert.equal(finalProjection.status, 'partial', '恢复后得到 partial 终态而非回退 running')
+    assert.equal(finalProjection.id, batchId, '终态 id 与受理返回一致')
+    assert.equal(finalProjection.created_at, acceptCreatedAt, '终态 created_at 与受理时刻一致（同批受理时间不变）')
+    assert.equal(finalProjection.succeededCount, 3)
+    assert.equal(finalProjection.failedCount, 1)
+    assert.equal(finalProjection.unknownCount, 0)
+    // 槽位与下标只前进不回退：既有成功槽保持原下标，槽 2 成功后槽 3 的输出下标
+    // 从 1 平移到 2（本地作品键必须用 (id,index)，不是 outputIndex）。
+    const finalSlots = (finalProjection.items as Array<{ index: number; status: string; outputIndex: number | null }>).map(item => [item.index, item.status, item.outputIndex])
+    assert.deepEqual(finalSlots, [[1, 'succeeded', 0], [2, 'succeeded', 1], [3, 'succeeded', 2], [4, 'failed', null]])
+    assert.ok(Date.parse(String(finalProjection.updated_at)) >= Date.parse(String(midway.updated_at)), 'updated_at 从中间态到终态单调不减')
+    const finalOutputs = finalProjection.outputs as Array<Record<string, unknown>>
+    assert.equal(finalOutputs.length, 3)
+    for (const output of finalOutputs) assert.deepEqual(Object.keys(output).sort(), ['expires_at', 'format', 'height', 'size', 'type', 'url', 'width'], '每个输出恰七键')
+
+    // 终态之后：无自动重查、无自动重发，审批保持受理时的 1 次。
+    const getsAfterFinal = booted.fixture.toolCalls.filter(name => name === 'yootun_media_task_get').length
+    await new Promise(resolve => setTimeout(resolve, 300))
+    assert.equal(booted.fixture.toolCalls.filter(name => name === 'yootun_media_task_get').length, getsAfterFinal, 'partial 终态后无自动重查')
+    assert.equal(booted.fixture.toolCalls.filter(name => name === IMAGE_CREATE).length, createsAtAccept, 'partial 终态后无自动重发')
+    assert.equal(booted.approvalAsked.length, 1, '查询全程零审批')
+  } finally {
+    await shutdown(booted)
+  }
+})
+
+test('图片批次查询（批次二，经审批的新意图）：running→unknown 终态的计数、输出与错误结构按契约返回，终态后无自动重查重发', async () => {
+  // 批次二的受理时刻为 08:40：fixture 实例受理时刻与该批查询投影同源，
+  // 同批创建与查询快照的 created_at 一致（§2.3「创建时间为批次受理时刻」）。
+  const booted = await boot({ approval: { decide: () => 'allowed-once' }, acceptedCreatedAt: '2026-12-15T08:40:00Z' })
+  try {
+    await waitFor(() => booted.registeredNames().filter(name => name.startsWith('mcp__yootun-agent__')).length === AGENT_TOOL_NAMES.length, 'initial mount')
+    // 经审批受理一批四张（独立新意图，一次审批）；查询使用受理返回的 id。
+    const created = await booted.ctx.tools.execute({
+      signal: AbortSignal.timeout(10_000),
+      agent: approvalAgent(),
+      calls: [
+        { type: 'tool-call' as const, id: brandString<ToolCallId>('unknown-create'), name: `mcp__yootun-agent__${IMAGE_CREATE}`, arguments: JSON.stringify(imageCreateArgs('test-intent-unknown', 4)) },
+      ],
+    })
+    const accepted = JSON.parse(successText(firstResult(created))) as Record<string, unknown>
+    const batchId = String(accepted.id)
+    assert.ok(batchId.startsWith('ark_image_batch_'))
+    assert.equal(accepted.status, 'queued', '受理状态 queued')
+    assert.equal(accepted.requestedCount, 4, '受理返回张数 4')
+    const acceptCreatedAt = String(accepted.created_at)
+    assert.equal(acceptCreatedAt, '2026-12-15T08:40:00Z', '批次二受理时刻 08:40，与该批查询投影同源')
+    assert.equal(Number.isNaN(Date.parse(acceptCreatedAt)), false, '受理 created_at 为可解析的 ISO 8601')
+    assert.equal(booted.approvalAsked.length, 1, '受理恰一次审批')
+    const getBatch = async (seq: string): Promise<ToolExecutionResult> => firstResult(await booted.ctx.tools.execute({
+      signal: AbortSignal.timeout(10_000),
+      calls: [
+        { type: 'tool-call' as const, id: brandString<ToolCallId>(`unknown-get-${seq}`), name: 'mcp__yootun-agent__yootun_media_task_get', arguments: JSON.stringify({ id: batchId }) },
+      ],
+    }))
+
+    // running 中间态：1 已成功（下标 0），2、3 运行中，4 已失败。
+    booted.fixture.batchGetResults.set(batchId, batchRunningBeforeUnknown(batchId))
+    const midway = JSON.parse(successText(await getBatch('midway'))) as Record<string, unknown>
+    assert.equal(midway.id, batchId, '中间态 id 与受理返回一致')
+    assert.equal(midway.created_at, acceptCreatedAt, '中间态 created_at 与受理时刻一致（同批受理时间不变）')
+    assert.equal(midway.status, 'running')
+    const midwaySlots = (midway.items as Array<{ index: number; status: string; outputIndex: number | null }>).map(item => [item.index, item.status, item.outputIndex])
+    assert.deepEqual(midwaySlots, [[1, 'succeeded', 0], [2, 'running', null], [3, 'running', null], [4, 'failed', null]])
+    assert.ok(Date.parse(String(midway.updated_at)) >= Date.parse(acceptCreatedAt), '中间态 updated_at 不早于受理时刻')
+
+    // unknown 终态：1、3 成功（下标 0、1），2 未知，4 失败——未知单算，不并入失败。
+    booted.fixture.batchGetResults.set(batchId, batchUnknownFinal(batchId))
+    const finalProjection = JSON.parse(successText(await getBatch('final'))) as Record<string, unknown>
+    assert.deepEqual(Object.keys(finalProjection).sort(), [...BATCH_PROJECTION_KEYS].sort(), '批次投影顶层键集与正式契约一致')
+    assert.equal(finalProjection.id, batchId)
+    assert.equal(finalProjection.created_at, acceptCreatedAt, '终态 created_at 与受理时刻一致（同批受理时间不变）')
+    assert.equal(finalProjection.status, 'unknown')
+    assert.equal(finalProjection.kind, 'image')
+    assert.equal(finalProjection.robotId, null)
+    assert.equal(finalProjection.channel_status, null)
+    assert.equal(finalProjection.result, null)
+    assert.equal(finalProjection.requestedCount, 4)
+    assert.equal(finalProjection.succeededCount, 2)
+    assert.equal(finalProjection.failedCount, 1)
+    assert.equal(finalProjection.unknownCount, 1)
+    // items 长度恒为 N、按 index 升序；成功项 outputIndex 指向 outputs 下标且无 error，
+    // 失败/未知项 outputIndex 为 null 且含 MediaTaskError。
+    const items = finalProjection.items as Array<Record<string, unknown>>
+    assert.equal(items.length, 4)
+    assert.deepEqual(items.map(item => item.index), [1, 2, 3, 4])
+    assert.deepEqual(items[0], { index: 1, status: 'succeeded', outputIndex: 0 })
+    assert.deepEqual(items[1], { index: 2, status: 'unknown', outputIndex: null, error: { code: 'MEDIA_OUTCOME_UNKNOWN', message: 'Outcome unknown.', retryable: false } })
+    assert.deepEqual(items[2], { index: 3, status: 'succeeded', outputIndex: 1 })
+    assert.deepEqual(items[3], { index: 4, status: 'failed', outputIndex: null, error: { code: 'MEDIA_RATE_LIMITED', message: 'Rate limited.', retryable: true } })
+    // 输出只放成功图、按槽位升序、每项恰七键，成功槽与输出一一对应。
+    const outputs = finalProjection.outputs as Array<Record<string, unknown>>
+    assert.equal(outputs.length, 2)
+    for (const output of outputs) assert.deepEqual(Object.keys(output).sort(), ['expires_at', 'format', 'height', 'size', 'type', 'url', 'width'])
+    assert.equal(outputs[0]?.url, 'https://example.invalid/a.png')
+    assert.equal(outputs[1]?.url, 'https://example.invalid/c.png')
+    assert.ok(Date.parse(String(finalProjection.updated_at)) >= Date.parse(String(midway.updated_at)), 'updated_at 从中间态到终态单调不减')
+
+    // unknown 是停止轮询的终态信号：无自动重查、无自动重发，审批保持受理时的 1 次。
+    const getsAfterFinal = booted.fixture.toolCalls.filter(name => name === 'yootun_media_task_get').length
+    const createsAfterAccept = booted.fixture.toolCalls.filter(name => name === IMAGE_CREATE).length
+    assert.equal(createsAfterAccept, 1)
+    await new Promise(resolve => setTimeout(resolve, 300))
+    assert.equal(booted.fixture.toolCalls.filter(name => name === 'yootun_media_task_get').length, getsAfterFinal, 'unknown 终态后无自动重查')
+    assert.equal(booted.fixture.toolCalls.filter(name => name === IMAGE_CREATE).length, createsAfterAccept, 'unknown 终态后无自动重发创建')
+    assert.equal(booted.approvalAsked.length, 1, '查询全程零审批')
   } finally {
     await shutdown(booted)
   }

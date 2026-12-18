@@ -690,6 +690,27 @@ describe('createHostAction', () => {
     controller.abort()
     await expect(call('x.get', {}, { signal: controller.signal })).rejects.toMatchObject({ code: 'host_unreachable' })
   })
+
+  it('T10: requireHttp200 opt-in 仅信任精确 HTTP 200，默认调用方行为不变', async () => {
+    // opt-in：200 + ok 信封正常返回。
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ status: 'ok', data: { a: 1 } }), { status: 200 })))
+    const strict = createHostAction('/api/test', { requireHttp200: true })
+    await expect(strict('x.get')).resolves.toEqual({ status: 'ok', data: { a: 1 } })
+    // opt-in：201 / 401 / 503 即使携带合法授权信封也拒绝，收敛 host_unreachable，不透传载荷。
+    for (const httpStatus of [201, 401, 503]) {
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ status: 'ready', data: { granted: true } }), { status: httpStatus })))
+      await expect(strict('x.get')).rejects.toMatchObject({ code: 'host_unreachable' })
+    }
+    // opt-in：200 + error 信封仍按稳定 reason 抛（既有 error 处理保留）。
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ status: 'error', reason: 'X' }), { status: 200 })))
+    await expect(strict('x.get')).rejects.toMatchObject({ code: 'X' })
+    // 默认（未 opt-in）：201 + ok 信封照常返回，401 + error 信封照常按 reason 抛。
+    const lax = createHostAction('/api/test')
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ status: 'ok', data: { a: 1 } }), { status: 201 })))
+    await expect(lax('x.get')).resolves.toEqual({ status: 'ok', data: { a: 1 } })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ status: 'error', reason: 'Y' }), { status: 401 })))
+    await expect(lax('x.get')).rejects.toMatchObject({ code: 'Y' })
+  })
 })
 
 describe('ReasonButton（ui-accessibility A6）', () => {

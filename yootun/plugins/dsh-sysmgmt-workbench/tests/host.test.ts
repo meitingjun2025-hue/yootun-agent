@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ACTION_SCHEMAS, ACTION_TOOL_MAP, MAX_BODY_BYTES, createRouteHandler, validateActionArgs, type ActionHandler, type RouteRequest, type RouteResponse } from '../src/route.ts'
+import { ACTION_SCHEMAS, ACTION_TOOL_MAP, MAX_BODY_BYTES, WORKBENCH_IDS, createRouteHandler, validateActionArgs, type ActionHandler, type RouteRequest, type RouteResponse } from '../src/route.ts'
 import { SysmgmtError, safeCode } from '../src/errors.ts'
 import { buildRouteHandlers, createSysmgmtHostDeps } from '../src/handlers.ts'
 import { createWorkbenchCaller, type SysmgmtWorkbenchFace } from '../src/workbench.ts'
@@ -232,13 +232,88 @@ test('stringList：非数组与枚举外拒绝；去重、trim 空串跳过', ()
     workbenches: [' wx ', '', 'wx', 'hr', '  ', 'hr'],
   })
   assert.deepEqual(deduped.workbenches, ['wx', 'hr'])
-  // 5 值封闭枚举在“先去重后计数”下无法构造去重后超过 5 项的输入；
-  // 此处锁定重复项收敛后的稳定结果。
   const repeated = validateActionArgs('role.create', {
     ...validArgs('role.create'),
     workbenches: ['wx', 'xhs', 'douyin', 'hr', 'sysmgmt', 'wx'],
   })
   assert.deepEqual(repeated.workbenches, ['wx', 'xhs', 'douyin', 'hr', 'sysmgmt'])
+})
+
+test('workbenches 支持 creative：六项全集合、仅 creative、旧五项往返与乱序输入均通过', () => {
+  const six = ['wx', 'xhs', 'douyin', 'hr', 'sysmgmt', 'creative']
+  for (const action of ['role.create', 'role.update']) {
+    const all = validateActionArgs(action, { ...validArgs(action), workbenches: [...six] })
+    assert.deepEqual(all.workbenches, six, action)
+    const onlyCreative = validateActionArgs(action, { ...validArgs(action), workbenches: ['creative'] })
+    assert.deepEqual(onlyCreative.workbenches, ['creative'], action)
+    // 旧五项集合往返不变，不因 creative 的加入被改写。
+    const legacyFive = validateActionArgs(action, { ...validArgs(action), workbenches: ['sysmgmt', 'wx', 'douyin', 'hr', 'xhs'] })
+    assert.deepEqual(legacyFive.workbenches, ['sysmgmt', 'wx', 'douyin', 'hr', 'xhs'], action)
+    // 路由层保持输入顺序（去重保序）；顺序归一由服务端 WORKBENCH_ORDER 兜底。
+    const shuffled = validateActionArgs(action, { ...validArgs(action), workbenches: ['creative', 'sysmgmt', 'hr'] })
+    assert.deepEqual(shuffled.workbenches, ['creative', 'sysmgmt', 'hr'], action)
+  }
+})
+
+test('workbenches 未知 id 拒绝；写上限与枚举取新集合长度', () => {
+  const unknownCases = [['crm'], ['Creative'], ['creative-workbench'], ['wx', 'creative', 'xhs', 'douyin', 'hr', 'sysmgmt', 'crm']]
+  for (const action of ['role.create', 'role.update']) {
+    for (const workbenches of unknownCases) {
+      assert.throws(() => validateActionArgs(action, { ...validArgs(action), workbenches }), (error: unknown) =>
+        sysmgmtFailure(error, 'SYSMGMT_ROUTE_INVALID_REQUEST'), `${action} ${JSON.stringify(workbenches)}`)
+    }
+    const schema = ACTION_SCHEMAS[action]
+    if (schema === undefined) throw new Error(`测试前置失败：${action} 缺 schema`)
+    assert.equal(schema.ranges?.workbenches?.max, WORKBENCH_IDS.length, `${action} 上限须随集合长度`)
+    assert.deepEqual([...(schema.enums?.workbenches ?? [])], [...WORKBENCH_IDS], action)
+  }
+})
+
+test('workbenches 原始长度超上限在真实路由拒绝且不调工具', async () => {
+  const { face, calls } = fakeFace()
+  const handler = createRouteHandler(() => 'http://127.0.0.1:1', buildRouteHandlers(createSysmgmtHostDeps({ face })))
+  const firstId = WORKBENCH_IDS[0]
+  const lastId = WORKBENCH_IDS[WORKBENCH_IDS.length - 1]
+  if (firstId === undefined || lastId === undefined) throw new Error('测试前置失败：WORKBENCH_IDS 为空')
+  for (const action of ['role.create', 'role.update']) {
+    const schema = ACTION_SCHEMAS[action]
+    if (schema === undefined) throw new Error(`测试前置失败：${action} 缺 schema`)
+    const max = schema.ranges?.workbenches?.max
+    if (max === undefined) throw new Error(`测试前置失败：${action} 缺 workbenches 长度上限`)
+    // 上限取现有 schema 值；三个超限形态只含已知 id 或空白，trim/去重救不回原始超长。
+    const overLimit: string[][] = [
+      Array.from({ length: max + 1 }, () => firstId),
+      [...WORKBENCH_IDS, lastId],
+      [...WORKBENCH_IDS, ' '],
+    ]
+    for (const workbenches of overLimit) {
+      const responded: Array<{ status: number; payload: Record<string, unknown> }> = []
+      await handler(fakeReq({ action, ...validArgs(action), workbenches }), fakeRes(responded))
+      assert.equal(responded[0]?.status, 400, `${action} ${JSON.stringify(workbenches)}`)
+      assert.equal(responded[0]?.payload.reason, 'SYSMGMT_ROUTE_INVALID_REQUEST', `${action} ${JSON.stringify(workbenches)}`)
+    }
+  }
+  assert.equal(calls.length, 0)
+})
+
+test('workbenches 原始长度恰为上限仍放行：空白与重复照旧收敛透传', async () => {
+  const { face, calls } = fakeFace()
+  const handler = createRouteHandler(() => 'http://127.0.0.1:1', buildRouteHandlers(createSysmgmtHostDeps({ face })))
+  const legacyFive = ['wx', 'xhs', 'douyin', 'hr', 'sysmgmt']
+  for (const action of ['role.create', 'role.update']) {
+    const schema = ACTION_SCHEMAS[action]
+    if (schema === undefined) throw new Error(`测试前置失败：${action} 缺 schema`)
+    assert.equal((schema.ranges?.workbenches?.max ?? 0) - 1, legacyFive.length, `${action} 前置失败：旧五项长度须为上限减一`)
+    for (const workbenches of [[...legacyFive, ' '], [...legacyFive, legacyFive[0]]]) {
+      const responded: Array<{ status: number; payload: Record<string, unknown> }> = []
+      await handler(fakeReq({ action, ...validArgs(action), workbenches }), fakeRes(responded))
+      assert.equal(responded[0]?.status, 200, `${action} ${JSON.stringify(workbenches)}`)
+      const call = calls.at(-1)
+      assert.ok(call !== undefined, action)
+      assert.equal(call.name, ACTION_TOOL_MAP[action]?.tools[0], action)
+      assert.deepEqual(call.args.workbenches, legacyFive, action)
+    }
+  }
 })
 
 test('code 正则校验：合法 snake_case 放行，非法形态与超长拒绝', () => {

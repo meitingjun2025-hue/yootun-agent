@@ -8,8 +8,8 @@
 import { zh, type SysmgmtLocaleKey, type Translate } from './locales.ts'
 import type { JsonTreeLabels, TagTone } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
-/** 角色弹窗与标签可引用的工作台 id（与 tools HrWorkbenchId 同序）。 */
-export const WORKBENCH_IDS = ['wx', 'xhs', 'douyin', 'hr', 'sysmgmt'] as const
+/** 角色弹窗与标签可引用的工作台 id（与 tools HrWorkbenchId 同序；creative 为末位）。 */
+export const WORKBENCH_IDS = ['wx', 'xhs', 'douyin', 'hr', 'sysmgmt', 'creative'] as const
 
 /** 工作台 id 的封闭类型。 */
 export type WorkbenchLabelId = typeof WORKBENCH_IDS[number]
@@ -25,6 +25,11 @@ export function errorKey(code: string): SysmgmtLocaleKey | null {
   return Object.hasOwn(zh, key) ? key : null
 }
 
+/** 工作台 id → 词典键封闭映射（与 `WORKBENCH_IDS` 同序；选择器与标签共用）。 */
+export const WORKBENCH_LABELS: Record<WorkbenchLabelId, SysmgmtLocaleKey> = Object.freeze({
+  wx: 'workbench.wx', xhs: 'workbench.xhs', douyin: 'workbench.douyin', hr: 'workbench.hr', sysmgmt: 'workbench.sysmgmt', creative: 'workbench.creative',
+})
+
 /**
  * 工作台 id → 词典键下的用户可见标签。
  * @param t - 页面翻译函数。
@@ -32,10 +37,7 @@ export function errorKey(code: string): SysmgmtLocaleKey | null {
  * @returns the workbench label.
  */
 export function workbenchLabel(t: Translate, id: WorkbenchLabelId): string {
-  const keys: Record<WorkbenchLabelId, SysmgmtLocaleKey> = {
-    wx: 'workbench.wx', xhs: 'workbench.xhs', douyin: 'workbench.douyin', hr: 'workbench.hr', sysmgmt: 'workbench.sysmgmt',
-  }
-  return t(keys[id])
+  return t(WORKBENCH_LABELS[id])
 }
 
 /** 机器人平台封闭清单（与 tools `IM_BOT_PLATFORMS` 同步；服务端扩平台时两仓同改）。 */

@@ -1,9 +1,8 @@
 /** client 半：provide `ctx.yootunWorkbenchAccess` 并启动一次解析（失败后自动退避重试）。`inject: []` 是刻意的（§8 引言）。 */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import { ACCESS_CREDENTIAL_REF } from '@yootun/dsh-client-ui-access/src/access-constants.ts'
-import { hostAction } from './api.ts'
+import { hostAction, readResolutionResponse } from './api.ts'
 import { createAccessService } from './service.ts'
-import type { AccessResolution } from '../types.ts'
 
 export const inject: readonly string[] = []
 export const name = 'yootun-workbench-access'
@@ -22,8 +21,7 @@ export function apply(ctx: ClientContext): void {
   const service = createAccessService(
     async () => {
       const response = await hostAction('resolve')
-      const data = response.data as AccessResolution
-      return data.mode === 'unavailable' ? { mode: 'unavailable', workbenches: null, reason: 'unavailable' } : data
+      return readResolutionResponse(response)
     },
     () => undefined,  // 可选：ctx.logger 不在 inject 内，本期不记录
   )
@@ -48,6 +46,7 @@ export function apply(ctx: ClientContext): void {
   })
   void service.refresh()
 }
-export type { AccessEmployee, AccessResolution, WorkbenchAccessState, WorkbenchId } from '../types.ts'
+export type { AccessEmployee, AccessResolution, CreativeGrantProjection, WorkbenchAccessState, WorkbenchId } from '../types.ts'
 export type { DisposableWorkbenchAccess, RefreshOptions, WorkbenchAccessService } from './service.ts'
-export { WORKBENCH_IDS } from '../types.ts'
+export { CREATIVE_WORKBENCH_ID, WORKBENCH_IDS } from '../types.ts'
+export { isCreativeAllowed, whileCreativeAllowed } from './service.ts'
