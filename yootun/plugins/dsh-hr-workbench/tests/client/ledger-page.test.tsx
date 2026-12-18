@@ -222,7 +222,7 @@ describe('调休台账页（单元 6b，实施单 §5.1）', () => {
     })
     fireEvent.change(screen.getByPlaceholderText(en['filter.search']), { target: { value: '周' } })
     await vi.waitFor(() => expect(lastArgs('usage.list').search).toBe('周'))
-    expect(screen.getByRole('button', { name: en['action.revoke'] })).not.toBeNull()
+    expect(await screen.findByRole('button', { name: en['action.revoke'] })).not.toBeNull()
     expect(screen.getByText(en['tag.usageActive'])).not.toBeNull()
   })
 
