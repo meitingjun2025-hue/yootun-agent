@@ -12,11 +12,12 @@
 - GPT 参考图上限 2（本机文件与图库引用均按既有 data URI 管线），超限草稿在表单与确认层明确阻断并提示移除，不静默截断；单张参考按 Tools 的 `image` 数组形态发送（1 张也是列表）。
 - GPT 仅单张输出：`count` 恒 1（Tools `batch_enabled=false`，批量关闭）；切模型时数量随之可见调整并计入「已调整」提示，不静默改变付费意图、不丢弃草稿。
 - 查询投影、tracker、本机保存、下载与 reuse 路径兼容 `channel=openai`：Tools 私有通道 `result=null`、产物为限时签名的 TOS 私有对象；Host 不读取远端 `result`/`prompt` 覆盖本机提示词；下载信任域仍完全由部署 `downloads.approvedHosts` 配置驱动，不放宽 Ark 路径、不推测桶名。
+- openai 通道按部署显式放行：新增可选部署配置 `downloads.openaiHost`（精确合法 DNS 主机，必须同时命中 `downloads.approvedHosts` 的 443 端口条目）；未配置即 openai 通道整体关闭——bootstrap 不暴露 GPT、GPT 创建（含直调同源路由）在付费动作前拒绝、openai 产物下载 fail-closed；GPT 产物下载只允许该精确 HTTPS 主机与 443、路径以 `/media-generation/openai/<完整 openai_image_32hex 受理任务 ID>/original` 结尾且签名参数（含 `X-Amz-Signature`）形状完整，重定向预算收紧为 0；Tools 两面响应 `channel` 必须与请求/被查 run 通道一致。旧 Ark 部署与历史读取兼容（Ark 行为不放宽）。
 - 回归测试追加到现有测试文件；文案中英文成对。
 
 不做：
 
-- 不新增/修改 MCP 工具、公共路由、错误码、权限、数据库结构或部署配置；Tools 侧零改动。
+- 不新增/修改 MCP 工具、公共路由、错误码、权限或数据库结构；Tools 侧零改动。部署配置新增插件私有可选键 `downloads.openaiHost`（见契约增量），不改 docker-helm 部署。
 - 不暴露 GPT 的 `quality`/`output_compression`/`moderation`/`mask` 蒙版编辑与 webp 输出；不开放批量；不改已验收的页面布局与交互结构；不改 `docker-helm` 部署；不启用真实调用（Tools `[channels.openai.image]` 默认关闭，隔离环境放行由主线另行处理）。
 
 ## 2. 契约增量
@@ -30,10 +31,16 @@
 
 tools 契约文档对齐：`docs/1116/yootun-mcp.md` §4.8（已由 Tools 1217 分册同步，本仓只消费）。
 
+部署配置契约增量（插件私有，向后兼容）：
+
+- `downloads.openaiHost`（可选 string）：openai 通道产物的唯一批准下载主机。省略（含未配置段）为 `null` → openai 通道关闭（GPT 不可新建、产物不可下载）；非空但不是精确合法 DNS 主机（拒 IP 字面量、通配、单标签、超长）或未命中 `downloads.approvedHosts` 的 443 端口条目 → 装配期报错（misconfiguration fails loud）。派生只读值 `downloads.openaiEnabled`。
+
 Host 同源 action 契约增量（插件内部，向后兼容）：
 
-- `bootstrap.models[]` 每项新增 `channel`（`ark|openai`）、`maxReferences`（2 或 5）、`maxCount`（1 或 4）；既有键不变。
+- `bootstrap.models[]` 每项新增 `channel`（`ark|openai`）、`maxReferences`（2 或 5）、`maxCount`（1 或 4）；既有键不变；`downloads.openaiHost` 未配置时 `models` 不含 openai 档案。
 - `run.settings.channel` / `asset.settings.channel` 取值扩为 `ark|openai`；ark 老记录读侧不变。
+- GPT 创建的部署面前置拒绝复用稳定码 `CREATIVE_CREATION_UNAVAILABLE`（detail 区分 openai 未开放），零登记、零解码、零 MCP 调用；直调同源路由同口径。
+- openai 受理/查询响应 `channel` 必须与请求通道一致，否则按协议破坏处理（不覆盖本地状态）。
 
 ## 3. 影响面
 
@@ -42,8 +49,9 @@ Host 同源 action 契约增量（插件内部，向后兼容）：
 | tools.dofe.ai | — | 不改 | 否 | O4 已交付两面通道；`enabled_faces=[]`、`batch_enabled=false` 保持，隔离放行由主线处理 |
 | docker-helm.dofe.ai | — | 不改 | 否 | 无新路由/队列/env；下载信任域由创作台部署配置 `downloads.approvedHosts` 按存储签名域批准 |
 | yootun-agent | `yootun/plugins/dsh-creative-workbench/src/host/{catalog,model,projection,handlers}.ts` | 模型目录加 GPT 档案与 GPT 像素表；`RunSettings.channel` 扩 `openai`；投影 `channel` 枚举放宽；create 前置模型级参考/张数上限裁决 | 是 | 本单 |
+| yootun-agent | `yootun/plugins/dsh-creative-workbench/src/host/{config,assembly,handlers,files,download,media,projection,tracker,lifecycle}.ts`、`src/index.ts` | `downloads.openaiHost` 解析与跨项核对；GPT 付费前置拒绝与 bootstrap 通道过滤；openai 产物 URL/签名/任务归属校验与 0 跳重定向；两面响应通道一致性 | 是 | 本单（2026-12-18 增补） |
 | yootun-agent | `yootun/plugins/dsh-creative-workbench/src/client/{schema,creative-store,CreationForm,WorkbenchPage,locales}.ts(x)` | 模型选项新键读取；参考/数量按模型上限；`refsOverLimit` 阻断与提示；切换模型数量重置提示；中英文案 | 是 | 本单 |
-| yootun-agent | `yootun/plugins/dsh-creative-workbench/tests/*` | 追加 wire、双图顺序、Ark 兼容、上限与投影回归 | 是 | 本单 |
+| yootun-agent | `yootun/plugins/dsh-creative-workbench/tests/*` | 追加 wire、双图顺序、Ark 兼容、上限与投影回归；openaiHost 配置矩阵、GPT 前置拒绝/全链、openai 产物分流、跳数覆盖、通道不符；客户端超限就绪信号去竞态 | 是 | 本单 |
 | yootun-agent | `yootun/docs/1218/features/` | 本实施单 | 是 | 分区流程 |
 
 ## 4. 状态回填
@@ -52,6 +60,7 @@ Host 同源 action 契约增量（插件内部，向后兼容）：
 |---|---|---|---|
 | 文档（本文） | 2026-12-18 | `feat/creative-workbench` | 契约增量先于代码 |
 | 开发自测 | 2026-12-18 | `feat/creative-workbench` | 包级 node --test 475 通过、vitest 192 通过（新增 C11–C14 wire/上限回归、GPT 像素表与投影/页面回归；目录与投影拒绝矩阵按新通道枚举更新）；包 `build`（tsc-compat + tsdown + 双 bundle 校验）、`typecheck-tests --package dsh-creative-workbench`（0 错误）、根 `pnpm run lint`（退出 0）、`git diff --check` 通过。既有 flake `dispose 隔离迟到受理` 在不含本改动的基线上同法复现（并行全量时偶发，单跑稳定），与本单无关，另行处理 |
+| 下载来源隔离与回归 | 2026-12-18 | `feat/creative-workbench` | node --test 491 通过、vitest 192 通过；验证下载主机、任务归属、禁止重定向、未配置时拒绝创建和参考图超限提示。 |
 | 隔离联调 | 2026-12-18 | `feat/creative-workbench` | 独立 Web、Tools 和专属媒体 Worker 已就绪，登录后 bootstrap 返回三个模型；仅隔离 Workbench 开放 GPT 单张输出。 |
 
 ## 5. 验收
