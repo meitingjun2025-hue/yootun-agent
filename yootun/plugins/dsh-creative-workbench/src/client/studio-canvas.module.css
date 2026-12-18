@@ -221,6 +221,7 @@
 
 /* 可见内容自带单位，读屏仍按字段名和值成对朗读。 */
 .metaKey,
+.copyAnnouncement,
 .promptLabel {
   position: absolute;
   width: 1px;
@@ -322,14 +323,13 @@
   cursor: pointer;
 }
 
-.ghostAction:disabled {
+.ghostAction:disabled:not([aria-busy='true']) {
   cursor: default;
   opacity: 0.6;
 }
 
-.favoriteSpin {
-  display: inline-flex;
-  animation: canvas-spin 1.2s linear infinite;
+.ghostAction[aria-busy='true'] {
+  cursor: progress;
 }
 
 /* ---------------------------------------------------------------------------
@@ -378,7 +378,6 @@
     transition: none;
   }
 
-  .favoriteSpin,
   .stageStatusIcon svg:only-child {
     animation: none;
   }

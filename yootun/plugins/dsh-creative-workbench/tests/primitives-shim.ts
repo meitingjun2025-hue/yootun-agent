@@ -11,6 +11,7 @@ export { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.
 export { SegmentedTabs } from '@deepseek-ai/dsh-client-ui-primitives/src/client/SegmentedTabs.tsx'
 export { StateDot } from '@deepseek-ai/dsh-client-ui-primitives/src/client/StateDot.tsx'
 export {
+  IconCheckOutlineRegular,
   IconCopyOutlineRegular,
   IconDownloadOutlineRegular,
   IconTrashOutlineRegular,

@@ -31,6 +31,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type CSSProperties, type ReactNode } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
+  IconCheckOutlineRegular,
   IconCopyOutlineRegular,
   IconDownloadOutlineRegular,
   IconTrashOutlineRegular,
@@ -387,7 +388,7 @@ export function StudioCanvas(props: StudioCanvasProps): ReactNode {
           </p>
         </div>
         {(copy === 'succeeded' || copy === 'failed') && (
-          <p className={css.actionNote} role='status' data-testid='canvas-copy-note'>
+          <p className={copy === 'succeeded' ? css.copyAnnouncement : css.actionNote} role='status' data-testid='canvas-copy-note'>
             {copy === 'succeeded' ? t('canvas.copySucceeded') : t('canvas.copyFailed')}
           </p>
         )}
@@ -438,23 +439,23 @@ export function StudioCanvas(props: StudioCanvasProps): ReactNode {
               aria-pressed={asset.favorite}
               aria-label={asset.favorite ? t('canvas.actionUnfavorite') : t('canvas.actionFavorite')}
               title={asset.favorite ? t('canvas.actionUnfavorite') : t('canvas.actionFavorite')}
+              aria-busy={favoritePending}
               disabled={favoritePending || !hasAsset}
               onClick={() => { onToggleFavorite(asset, !asset.favorite) }}
             >
-              {favoritePending
-                ? <span className={css.favoriteSpin} aria-hidden='true'><IconLoadingOutlineRegular size={14} /></span>
-                : <FavoriteHeart active={asset.favorite} />}
+              <FavoriteHeart active={asset.favorite} />
             </button>
             <Button
               variant='outline'
               size='sm'
-              icon={<IconCopyOutlineRegular size={16} />}
+              icon={copy === 'succeeded' ? <IconCheckOutlineRegular size={16} /> : <IconCopyOutlineRegular size={16} />}
+              aria-busy={copy === 'pending'}
               disabled={copy === 'pending'}
               aria-label={t('canvas.copySource', { index: asset.index })}
-              title={copy === 'pending' ? t('canvas.actionCopying') : t('canvas.actionCopyPrompt')}
+              title={copy === 'succeeded' ? t('canvas.copySucceeded') : copy === 'pending' ? t('canvas.actionCopying') : t('canvas.actionCopyPrompt')}
               onClick={copyPrompt}
             >
-              <span className={css.secondaryLabel}>{copy === 'pending' ? t('canvas.actionCopying') : t('canvas.actionCopyPrompt')}</span>
+              <span className={css.secondaryLabel}>{t('canvas.actionCopyPrompt')}</span>
             </Button>
             <Button
               variant='outline'
