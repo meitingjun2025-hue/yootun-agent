@@ -406,9 +406,12 @@ export class SupervisedPoller {
     const readyAtMs = this.#observerNowMs()
     const terminal = { status: view.status, ...(view.errorCode === undefined ? {} : { reason: view.errorCode }) } as const
     const videoUrl = view.status === 'succeeded' ? videoOutputOf(view.outputs, this.#now()) : undefined
+    // 首次可靠终态的落盘时刻与终态同拍写入：用时代码据此冻结，查询、重启与补
+    // 发不再增加已终态任务的用时。
+    const terminalAt = this.#now()
     const settled = await this.#options.store.mutate(operationId, ['accepted'], current => ({
       ...current,
-      wait: { ...omitQueryErrorOf(omitNextDueOf(current.wait)), status: 'terminal' as const, terminal },
+      wait: { ...omitQueryErrorOf(omitNextDueOf(current.wait)), status: 'terminal' as const, terminal, terminalAt },
     }))
     // 终态事实已落盘；取消或卸载后不再回调交付，收尾由下一次挂载的续跑路径处理。
     if (!this.#active(operationId, runtime, epoch)) return

@@ -199,17 +199,18 @@ function execOf(
   }
 }
 
-/** 独占批次的真实事件形状：本轮边界加唯一声明的工具调用，无正文。 */
+/** 独占批次的真实事件形状：本轮边界、一条已消费的 relay 入站与唯一声明的工具调用，无正文。 */
 function exclusiveTurnEvents(options: { readonly calls?: readonly string[]; readonly text?: string; readonly relayId?: string } = {}): readonly unknown[] {
   const calls = options.calls ?? ['call-1']
   const events: unknown[] = [
     { type: 'turn/start', data: { turn: 1 }, seq: 1, surfaceOp: 'append' },
   ]
   let seq = events.length
-  if (options.relayId !== undefined) {
-    events.push({ type: 'user/message', data: { source: { kind: 'im', form: 'relay' }, id: options.relayId, role: 'user', content: [{ type: 'text', text: '确认' }] }, seq: seq + 1, surfaceOp: 'append' })
-    seq += 1
-  }
+  // 真实 IM 独占轮必有已消费的入站消息；动作分件的归属键按它隔离，缺省夹具
+  // 补同一形状，显式 relayId 供认领类用例对准到达登记。
+  const relayId = options.relayId ?? relayUserMessageIdOf('session-1', 'user-turn-1')
+  events.push({ type: 'user/message', data: { source: { kind: 'im', form: 'relay' }, id: relayId, role: 'user', content: [{ type: 'text', text: '确认' }] }, seq: seq + 1, surfaceOp: 'append' })
+  seq += 1
   const blocks: Record<string, unknown>[] = calls.map(id => ({ type: 'tool-call', id, name: 'im_video_reply', arguments: '{}' }))
   if (options.text !== undefined) blocks.unshift({ type: 'text', text: options.text })
   events.push({ type: 'assistant/message', data: { turn: 1, step: 1, message: { role: 'assistant', content: blocks }, stream: [] }, seq: seq + 1, surfaceOp: 'append' })
@@ -295,9 +296,13 @@ async function seedTask(fixture: Fixture, taskId: string, options: { readonly su
 test('confirmed 回执下 guide、progress、再次 guide 各自实际发送且 conclude 都在发送之后', async () => {
   const f = await fixture()
   try {
+    let turn = 0
     for (const action of ['guide', 'progress', 'guide'] as const) {
+      turn += 1
       const before = f.calls.length
-      const exec = execOf(f.calls)
+      // 每轮动作用户新发一条消息（新入站身份）：动作键随入站隔离，互不去重。
+      const session = { id: 'session-1' as const, seq: 8, readEvents: async () => exclusiveTurnEvents({ relayId: relayUserMessageIdOf('session-1', `user-turn-${turn}`) }) }
+      const exec = execOf(f.calls, session)
       const result = await runVideoReply(f.host, validConfig(), { action, reply: 'direct' }, exec)
       const actual = f.calls.slice(before)
       assert.ok(result.ok, `${action} 应成功`)
@@ -707,7 +712,9 @@ test('取消草稿的通知送达后才结束回合，且重复取消各自发�
   try {
     for (let round = 0; round < 2; round += 1) {
       const before = f.calls.length
-      const result = await runMediaReset(f.host, validConfig(), { reply: 'direct' }, execOf(f.calls))
+      // 重复取消来自用户新发的取消消息（新入站身份）：各轮通知互不去重。
+      const session = { id: 'session-1' as const, seq: 8, readEvents: async () => exclusiveTurnEvents({ relayId: relayUserMessageIdOf('session-1', `user-cancel-${round + 1}`) }) }
+      const result = await runMediaReset(f.host, validConfig(), { reply: 'direct' }, execOf(f.calls, session))
       const actual = f.calls.slice(before)
       assert.ok(result.ok)
       assert.ok(actual.includes('send'), `第 ${round + 1} 次取消必须发送确认`)

@@ -8,7 +8,7 @@
 import { randomUUID } from 'node:crypto'
 import type { FrozenMedia, FrozenSpec } from './operation-store.ts'
 import type { ResolvedWorkflow } from './workflow.ts'
-import { parameterLineOf, reviewSummaryText, SUMMARY_CONFIRM_LINE, type PictureNote } from './replies.ts'
+import { ordinalizeMediaRefs, parameterLineOf, reviewSummaryText, SUMMARY_CONFIRM_LINE, type PictureNote } from './replies.ts'
 
 /** 一个已占用槽位：角度、占用图片与本地暂存。 */
 export interface DraftSlot {
@@ -249,6 +249,8 @@ export function frozenSpecOf(draft: SessionDraft, workflow: ResolvedWorkflow): F
 
 /**
  * 从草稿与工作流渲染汇总正文；正文与创建共用同一份值，槽位行按 steps 顺序。
+ * 提醒与未用图说明里的已知媒体 id 引用替换为用户发送序号，模型回指的原始 id
+ * 只保留在草稿快照里。
  * @param draft - 会话草稿。
  * @param workflow - 当前解析后的工作流。
  * @returns 汇总正文与确认行。
@@ -260,7 +262,7 @@ export function renderSummaryOf(draft: SessionDraft, workflow: ResolvedWorkflow)
   })
   const unused: PictureNote[] = [...draft.unassigned.entries()].map(([mediaId, looksLike]) => ({
     ordinal: draft.ordinals.get(mediaId) ?? 0,
-    looksLike,
+    looksLike: ordinalizeMediaRefs(looksLike, draft.ordinals),
   }))
   const failed: PictureNote[] = [...draft.failed].map(ordinal => ({ ordinal, looksLike: '读取失败' }))
   const body = reviewSummaryText({
@@ -274,7 +276,7 @@ export function renderSummaryOf(draft: SessionDraft, workflow: ResolvedWorkflow)
     ),
     unused,
     failed,
-    notices: draft.notices,
+    notices: draft.notices.map(text => ordinalizeMediaRefs(text, draft.ordinals)),
   })
   return { body, confirmLine: SUMMARY_CONFIRM_LINE }
 }

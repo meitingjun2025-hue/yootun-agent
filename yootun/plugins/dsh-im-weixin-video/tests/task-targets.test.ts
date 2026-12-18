@@ -180,10 +180,11 @@ function execOf(
 } {
   const events: unknown[] = [{ type: 'turn/start', data: { turn: 1 }, seq: 1, surfaceOp: 'append' }]
   let seq = events.length
-  if (relayId !== undefined) {
-    events.push({ type: 'user/message', data: { source: { kind: 'im', form: 'relay' }, id: relayId, role: 'user', content: [{ type: 'text', text: '补发' }] }, seq: seq + 1, surfaceOp: 'append' })
-    seq += 1
-  }
+  // 真实 IM 独占轮必有已消费的入站消息：动作分件的归属键按它隔离，显式 relayId
+  // 供认领类用例对准到达登记。
+  const effectiveRelayId = relayId ?? relayUserMessageIdOf('session-1', 'user-turn-1')
+  events.push({ type: 'user/message', data: { source: { kind: 'im', form: 'relay' }, id: effectiveRelayId, role: 'user', content: [{ type: 'text', text: '补发' }] }, seq: seq + 1, surfaceOp: 'append' })
+  seq += 1
   events.push({ type: 'assistant/message', data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'tool-call', id: 'call-1', name: 'im_video_reply', arguments: '{}' }] }, stream: [] }, seq: seq + 1, surfaceOp: 'append' })
   return {
     agent: { session: { id: 'session-1', seq: events.length, readEvents: async () => events } },
@@ -404,7 +405,8 @@ test('换绑后旧任务不显示、不回选、不泄露：旧编号拒绝，�
     assert.equal(f.orchestrationCalls.length, 0, '0 条目标不调编排口缺省回选')
     assert.equal(f.ops.arrivals.isConsumed('session-1', 'user-resend-after-rebind'), false, '0 条目标不消费登记')
     const resendSent = f.sentTexts.at(-1) ?? ''
-    assert.ok(resendSent.includes('没有可补发的已生成视频'), '按无可补发如实说明')
+    assert.ok(resendSent.includes('本次对话里还没有可补发的已生成视频'), '按无可补发如实说明，并明确本次对话局限')
+    assert.equal(resendSent.includes('编号'), false, '说明不引导按编号跨会话查询')
     assert.equal(resendSent.includes('car-ad'), false, '说明不泄露旧任务')
   } finally {
     await f.dispose()
@@ -497,7 +499,7 @@ test('补发目标按身份过滤：无归属材料的旧行不进列表、不�
     assert.equal(result.outcome, 'refused', '无归属材料的旧行不可补发')
     assert.equal(f.orchestrationCalls.length, 0, '不可核实目标不进编排')
     const sent = f.sentTexts.at(-1) ?? ''
-    assert.ok(sent.includes('没有可补发的已生成视频'), '按无可补发如实说明')
+    assert.ok(sent.includes('本次对话里还没有可补发的已生成视频'), '按无可补发如实说明，并明确本次对话局限')
   } finally {
     await f.dispose()
   }

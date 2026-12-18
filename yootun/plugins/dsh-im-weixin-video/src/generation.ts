@@ -789,7 +789,7 @@ export class WeixinVideoOps {
     const wording = {
       foreign: '这条任务不属于本会话或没有可补发的原视频，请先核对。',
       ambiguous: '有多个已生成的视频，请先说明要补发哪一条。',
-      missing: '没有可补发的已生成视频；请先确认任务已完成。',
+      missing: '本次对话里没有可补发的已生成视频；请先确认任务已完成。',
       identity: '会话身份已变化，无法补发原视频；请人工核对后再试。',
     }
     const settled = await this.#settledVideoTargetOf(sessionId, target, wording)
@@ -824,7 +824,7 @@ export class WeixinVideoOps {
     const wording = {
       foreign: '这条任务不属于本会话，无法提供它的链接；请先核对。',
       ambiguous: '有多个已生成的视频，请先说明要哪一条的链接。',
-      missing: '还没有已生成的视频；请先确认任务已完成。',
+      missing: '本次对话里还没有已生成的视频；请先确认任务已完成。',
       identity: '会话身份已变化，无法提供原视频链接；请人工核对后再试。',
     }
     const settled = await this.#settledVideoTargetOf(sessionId, target, wording)
@@ -905,7 +905,7 @@ export class WeixinVideoOps {
       return { ok: false, reason: 'ambiguous', reply: '有多个未核对的原提交，请先说明要重试哪一次。' }
     }
     if (record === undefined) {
-      return { ok: false, reason: 'no_target', reply: '没有可重试的原提交；请先核对任务状态，不要重复确认。' }
+      return { ok: false, reason: 'no_target', reply: '本次对话里没有可重试的原提交；请先核对任务状态，不要重复确认。' }
     }
     if (this.#identityVerdictOf(record) !== 'resumable') {
       return { ok: false, reason: 'identity', reply: '会话身份已变化，不能重试原提交；请人工核对。' }
@@ -1067,18 +1067,17 @@ export class WeixinVideoOps {
     if (terminalRecords.length === 1) {
       const terminalRecord = terminalRecords[0]
       const terminal = terminalRecord?.wait.terminal
-      if (terminalRecord === undefined || terminal === undefined) return '目前没有正在进行的视频任务。'
+      if (terminalRecord === undefined || terminal === undefined) return PROGRESS_SESSION_EMPTY_TEXT
       if (terminal.status !== 'succeeded') return taskTerminalText(terminal.status, terminal.reason)
       return this.#succeededProgressTextOf(terminalRecord, this.#now())
     }
     // 多条终态不按会话序猜最新：指明对象由用户决定，明确目标时走目标查询路径。
     if (terminalRecords.length > 1) return PROGRESS_TERMINAL_AMBIGUOUS_TEXT
-    return '目前没有正在进行的视频任务。'
+    return PROGRESS_SESSION_EMPTY_TEXT
   }
 
   /** 按一条操作记录投影进度：终态优先，其次查询错误，否则报告仍在生成。 */
   #progressRecordTextOf(record: OperationRecord, now: number): string {
-    const elapsedMinutes = Math.floor((now - record.wait.acceptedAt) / 60_000)
     const known = this.store.of(record.operationId)?.wait.terminal
     if (known !== undefined) {
       if (known.status !== 'succeeded') return taskTerminalText(known.status, known.reason)
@@ -1086,7 +1085,7 @@ export class WeixinVideoOps {
     }
     // 上一次核对失败不伪装成正在生成：如实说明核对没成功，稍后会自动再试。
     if (record.wait.lastQueryError !== undefined) return QUERY_ERROR_TEXT
-    return progressText('running', Number.isFinite(elapsedMinutes) && elapsedMinutes > 0 ? elapsedMinutes : undefined)
+    return progressText('running', elapsedMinutesOf(record.wait, now))
   }
 
   /**
@@ -1098,8 +1097,7 @@ export class WeixinVideoOps {
    * @returns 用户可见进度句。
    */
   #succeededProgressTextOf(record: OperationRecord, now: number): string {
-    const elapsedMinutes = Math.floor((now - record.wait.acceptedAt) / 60_000)
-    const timing = Number.isFinite(elapsedMinutes) && elapsedMinutes > 0 ? elapsedMinutes : undefined
+    const timing = elapsedMinutesOf(record.wait, now)
     const fact = deliveryFactOf(this, record.operationId)
     if (fact === 'file') return videoReceiptText(timing)
     if (fact === 'link') return LINK_DELIVERED_PROGRESS_TEXT
@@ -1599,9 +1597,9 @@ export class WeixinVideoOps {
     }
     const filePart = this.delivery.partOf(record.operationId, 'video_file', 1)
     if (filePart?.state === 'confirmed') {
-      // 文件已交付：只补未发起的收尾；重复终态不再重发。
-      const elapsedMinutes = Math.floor((this.#now() - record.wait.acceptedAt) / 60_000)
-      await this.delivery.publishTextPart(owner, 'video_receipt', videoReceiptText(elapsedMinutes > 0 ? elapsedMinutes : undefined), 1, LatencyScenes.fileReceipt, undefined, terminalReadyAtMs)
+      // 文件已交付：只补未发起的收尾；重复终态不再重发。用时按首次可靠终态时
+      // 刻冻结，迟到的收尾不增长已成功任务的用时。
+      await this.delivery.publishTextPart(owner, 'video_receipt', videoReceiptText(elapsedMinutesOf(record.wait, this.#now())), 1, LatencyScenes.fileReceipt, undefined, terminalReadyAtMs)
       return
     }
     if (filePart !== undefined && filePart.state === 'sending') {
@@ -1626,9 +1624,8 @@ export class WeixinVideoOps {
     if (sent.outcome.status === 'confirmed' || sent.outcome.status === 'already_sent') {
       // 文件回执确认落地：收尾分段的观测锁定在回执取得时刻（发送路径在确认事
       // 实结算落盘前取值），其后的确认落盘等待、时长换算与发送编排计入分段
-      // （验收单 §4.1 文件收尾口径）。
-      const elapsedMinutes = Math.floor((this.#now() - record.wait.acceptedAt) / 60_000)
-      await this.delivery.publishTextPart(owner, 'video_receipt', videoReceiptText(elapsedMinutes > 0 ? elapsedMinutes : undefined), 1, LatencyScenes.fileReceipt, undefined, sent.confirmedReceiptReadyAtMs)
+      // （验收单 §4.1 文件收尾口径）。用时按首次可靠终态时刻冻结。
+      await this.delivery.publishTextPart(owner, 'video_receipt', videoReceiptText(elapsedMinutesOf(record.wait, this.#now())), 1, LatencyScenes.fileReceipt, undefined, sent.confirmedReceiptReadyAtMs)
       return
     }
     if (sent.outcome.status === 'failed' || sent.outcome.status === 'uncertain' || sent.outcome.status === 'partial') {
@@ -2054,6 +2051,9 @@ const PROGRESS_AMBIGUOUS_TEXT = '当前有多个视频任务在进行，请先�
 /** 多条已终态记录且未指明目标时的进度整句；不按会话序猜最新一条。 */
 const PROGRESS_TERMINAL_AMBIGUOUS_TEXT = '当前有多条已完成的视频任务，请说明要查哪一条。'
 
+/** 当前身份下没有任何任务时的进度整句：明确只覆盖本次对话，不引导跨会话查询。 */
+const PROGRESS_SESSION_EMPTY_TEXT = '本次对话里目前没有正在进行的视频任务；这里只能查到本次对话里的任务。'
+
 /** 会话退役或身份漂移后手动查询的整句：不读取旧任务，也不按旧快照声称进度。 */
 const PROGRESS_IDENTITY_CHANGED_TEXT = '当前会话身份已变化，这条任务已停止自动查询；请先人工核对生成结果，不要重复确认。'
 
@@ -2234,6 +2234,21 @@ function anyAttemptConfirmedOf(ops: WeixinVideoOps, operationId: string, kind: D
     if (ops.delivery.partOf(operationId, kind, attempt)?.state === 'confirmed') return true
   }
   return false
+}
+
+/**
+ * 任务用时的分钟数：已落盘终态的记录按首次可靠终态时刻冻结，之后的查询、重
+ * 启与补发不再增加用时；终态时刻缺席的旧记录没有可信终值，省略时长。仍在等
+ * 待的任务按当前时刻实时计算。
+ * @param wait - 操作记录的等待状态。
+ * @param now - 当前时刻；未终态时用时的终点。
+ * @returns 用时分钟数；非正数或无可信终值时为 undefined。
+ */
+function elapsedMinutesOf(wait: OperationRecord['wait'], now: number): number | undefined {
+  const end = wait.status === 'terminal' ? wait.terminalAt : now
+  if (end === undefined) return undefined
+  const minutes = Math.floor((end - wait.acceptedAt) / 60_000)
+  return Number.isFinite(minutes) && minutes > 0 ? minutes : undefined
 }
 
 /**

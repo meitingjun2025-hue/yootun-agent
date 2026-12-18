@@ -180,13 +180,14 @@ async function collectFiveAndReview(harness: GenerationHarness, host: Orchestrat
 }
 
 /**
- * 收集五张真实 relay 图片并以 `continue` 判图：草稿齐图但不发送、不授展示，
- * 判图轮后的模型轮次正常结束。
+ * 收集五张真实 relay 图片并以 `continue` 判图：齐图核对单与回复模式无关，程序
+ * 自动发送正文与确认行两件并授展示资格；判图轮后的模型续文轮次正常结束，不重
+ * 复发送（续文轮不增发核对单）。
  * @param harness - 已挂载的 orchestration 夹具。
  * @param host - orchestration 假依赖。
  * @returns nothing。
  */
-async function judgeFiveSilently(harness: GenerationHarness, host: OrchestrationHost): Promise<void> {
+async function judgeFiveWithChecklist(harness: GenerationHarness, host: OrchestrationHost): Promise<void> {
   const { ctx, agent, adapter } = harness
   const sessionId = String(agent.session.id)
   const dest = host.sessionChats.get(sessionId)
@@ -202,10 +203,44 @@ async function judgeFiveSilently(harness: GenerationHarness, host: Orchestration
   await judged
   assert.equal(adapter.requests.length, 2, `判图与续文共两次模型请求：${adapter.requests.length}`)
   assert.equal(adapter.script.length, 0, 'continue 判图后模型轮次正常结束')
-  assert.equal(host.sent.length, 0, 'continue 判图不发送清单')
+  assert.equal(host.sent.length, 2, 'continue 判图齐图也由程序自动发送核对单两件')
+  const autoTexts = sentTextsOf(host)
+  assert.match(autoTexts, /5 个角度都收齐了/u, '自动核对单正文完整')
+  assert.match(autoTexts, new RegExp(SUMMARY_CONFIRM_LINE), '自动确认行单独一条')
   const ops = ctx.get('yootunWeixinVideoOps')
   assert.ok(ops !== undefined)
-  assert.equal(ops.drafts.of(sessionId).shownRevision, undefined, 'continue 判图不授展示资格')
+  assert.equal(ops.drafts.of(sessionId).shownRevision, ops.drafts.of(sessionId).revision, '两件确认后记展示资格')
+}
+
+/**
+ * 收集五张真实 relay 图片并以 `continue` 判图，但判图阶段的自动核对单回执失败
+ * （正文失败后合并重发仍失败）：得到一份齐图但未展示的草稿，作为回执异常场景
+ * 的起点。
+ * @param harness - 已挂载的 orchestration 夹具。
+ * @param host - orchestration 假依赖。
+ * @returns nothing。
+ */
+async function judgeFiveUndisplayed(harness: GenerationHarness, host: OrchestrationHost): Promise<void> {
+  host.sendReceipts.push({ status: 'failed', error: 'platform refused' }, { status: 'failed', error: 'platform refused' })
+  const { ctx, agent, adapter } = harness
+  const sessionId = String(agent.session.id)
+  const dest = host.sessionChats.get(sessionId)
+  assert.ok(dest !== undefined)
+  const judged = waitForIdle(ctx, agent)
+  for (let seq = 1; seq <= 5; seq += 1) {
+    await collectRelayImage(harness, imageMessageFor(dest, seq), agent)
+  }
+  adapter.script = [
+    toolCall('judge', 'im_media_stage_batch', { items: JUDGE_ITEMS, reply: 'continue' }),
+    textResponse('判图完成，等待用户下一步。'),
+  ]
+  await judged
+  assert.equal(adapter.requests.length, 2, `判图与续文共两次模型请求：${adapter.requests.length}`)
+  assert.equal(adapter.script.length, 0, 'continue 判图后模型轮次正常结束')
+  assert.equal(host.sent.length, 2, '自动核对单正文与合并重发各一次尝试')
+  const ops = ctx.get('yootunWeixinVideoOps')
+  assert.ok(ops !== undefined)
+  assert.equal(ops.drafts.of(sessionId).shownRevision, undefined, '自动核对单未确认送达不授展示资格')
 }
 
 /**
@@ -1098,7 +1133,9 @@ test('齐图后单独请求正式核对单（continue）：程序发两件一次
     const sessionId = String(agent.session.id)
     const ops = ctx.get('yootunWeixinVideoOps')
     assert.ok(ops !== undefined)
-    await judgeFiveSilently(harness, host)
+    await judgeFiveWithChecklist(harness, host)
+    // 判图自动核对单后续文轮不再重复发送：自动核对单后无重复。
+    assert.equal(host.sent.length, 2, '续文轮不重复核对单')
     adapter.script = [
       toolCall('current', 'im_video_reply', { action: 'current', reply: 'continue' }),
       textResponse('车尾建议：顺光拍摄完整车尾，把尾灯和牌照拍清楚。'),
@@ -1107,7 +1144,8 @@ test('齐图后单独请求正式核对单（continue）：程序发两件一次
     agent.followup(relayUserMessage(sessionId, 'ask-review-tips', '发一下核对单，再告诉我车尾怎么拍'))
     await idle
     assert.equal(adapter.requests.length, 4, '判图两请求与核对单两请求共四次')
-    assert.equal(host.sent.length, 2, '正式核对单两件由程序发送')
+    // 用户另发新消息显式请求 current：主动重发是重显入口，不命中原回执去重。
+    assert.equal(host.sent.length, 4, '用户新消息请求 current 主动重发两件')
     const texts = sentTextsOf(host)
     assert.match(texts, /5 个角度都收齐了/u, '核对单正文按冻结 ReviewSpec 渲染')
     assert.match(texts, new RegExp(SUMMARY_CONFIRM_LINE), '确认行单独一条')
@@ -1131,7 +1169,8 @@ test('齐图后单独请求正式核对单（direct 独占）：程序发两件�
     const sessionId = String(agent.session.id)
     const ops = ctx.get('yootunWeixinVideoOps')
     assert.ok(ops !== undefined)
-    await judgeFiveSilently(harness, host)
+    await judgeFiveWithChecklist(harness, host)
+    // 用户另发新消息显式请求 current（direct）：重显入口主动重发两件后收尾。
     adapter.script = [
       toolCall('current', 'im_video_reply', { action: 'current', reply: 'direct' }),
       textResponse(POSTLUDE_SENTINEL),
@@ -1139,7 +1178,7 @@ test('齐图后单独请求正式核对单（direct 独占）：程序发两件�
     const idle = waitForIdle(ctx, agent)
     agent.followup(relayUserMessage(sessionId, 'ask-review-direct', '发一下核对单'))
     await idle
-    assert.equal(host.sent.length, 2, '正式核对单两件由程序发送')
+    assert.equal(host.sent.length, 4, '自动核对单两件加显式重发两件，共四次程序发送')
     assert.equal(ops.drafts.of(sessionId).shownRevision, ops.drafts.of(sessionId).revision, '两件确认后记展示资格')
     assert.equal(adapter.requests.length, 3, '判图两请求与核对单一请求共三次')
     assert.equal(adapter.script.length, 1, 'direct 发完两件即收尾（哨兵未被消费）')
@@ -1312,17 +1351,19 @@ test('汇总正文发送失败后合并重发仍失败：不授展示不收尾�
     const sessionId = String(agent.session.id)
     const ops = ctx.get('yootunWeixinVideoOps')
     assert.ok(ops !== undefined)
-    await judgeFiveSilently(harness, host)
+    // 判图自动核对单失败：齐图但未展示的草稿起点。
+    await judgeFiveUndisplayed(harness, host)
+    const sentBefore = host.sent.length
     host.sendReceipts.push({ status: 'failed', error: 'platform refused' }, { status: 'failed', error: 'platform refused' })
     adapter.script = [
       toolCall('current', 'im_video_reply', { action: 'current', reply: 'direct' }),
-      textResponse('核对单没有发送成功，请稍后再试或要求我重发。'),
+      textResponse('核对单的发送结果还没能确认，请稍后再试或要求我重发。'),
     ]
     const idle = waitForIdle(ctx, agent)
     agent.followup(relayUserMessage(sessionId, 'ask-review-failed', '发一下核对单'))
     await idle
-    assert.equal(host.sent.length, 2, '正文失败后合并重发一次，共两次尝试')
-    const merged = JSON.stringify(host.sent[1]?.content)
+    assert.equal(host.sent.length - sentBefore, 2, '正文失败后合并重发一次，共两次尝试')
+    const merged = JSON.stringify(host.sent[sentBefore + 1]?.content)
     assert.match(merged ?? '', /5 个角度都收齐了/u, '合并版含完整正文')
     assert.match(merged ?? '', new RegExp(SUMMARY_CONFIRM_LINE), '合并版含确认行')
     assert.equal(ops.drafts.of(sessionId).shownRevision, undefined, '未确认送达不授展示资格')
@@ -1339,7 +1380,7 @@ test('汇总正文发送失败后合并重发仍失败：不授展示不收尾�
     const rendered = await renderLastTurn(agent, sessionRecord)
     assert.ok(rendered.sentCounts[0] >= 1, '补答正文经渲染器发送')
     assert.ok(rendered.sentCounts[1] >= 1, 'showTools 开启时工具卡可见')
-    assert.match(rendered.texts.join('\n'), /核对单没有发送成功/u, '不吞掉用户仍需要的解释')
+    assert.match(rendered.texts.join('\n'), /还没能确认/u, '不吞掉用户仍需要的解释')
   } finally {
     await cleanup()
   }
@@ -1352,7 +1393,9 @@ test('汇总正文回执不明：不合并不补发，保留待核对，交回�
     const sessionId = String(agent.session.id)
     const ops = ctx.get('yootunWeixinVideoOps')
     assert.ok(ops !== undefined)
-    await judgeFiveSilently(harness, host)
+    // 判图自动核对单失败：齐图但未展示的草稿起点。
+    await judgeFiveUndisplayed(harness, host)
+    const sentBefore = host.sent.length
     host.sendReceipts.push({ status: 'uncertain', error: 'receipt lost' })
     adapter.script = [
       toolCall('current', 'im_video_reply', { action: 'current', reply: 'direct' }),
@@ -1361,7 +1404,7 @@ test('汇总正文回执不明：不合并不补发，保留待核对，交回�
     const idle = waitForIdle(ctx, agent)
     agent.followup(relayUserMessage(sessionId, 'ask-review-uncertain', '发一下核对单'))
     await idle
-    assert.equal(host.sent.length, 1, '回执不明不合并、不补发确认行，仅一次尝试')
+    assert.equal(host.sent.length - sentBefore, 1, '回执不明不合并、不补发确认行，仅一次尝试')
     assert.equal(ops.drafts.of(sessionId).shownRevision, undefined, '未确认送达不授展示资格')
     assert.equal(adapter.requests.length, 4, '判图两请求、核对单与补答共四次请求')
     assert.equal(adapter.script.length, 0, '不明回执不强行结束：补答轮次被消费')
@@ -1536,7 +1579,9 @@ test('汇总正文回执 partial：不合并不补发，保留待核对，交回
     const sessionId = String(agent.session.id)
     const ops = ctx.get('yootunWeixinVideoOps')
     assert.ok(ops !== undefined)
-    await judgeFiveSilently(harness, host)
+    // 判图自动核对单失败：齐图但未展示的草稿起点。
+    await judgeFiveUndisplayed(harness, host)
+    const sentBefore = host.sent.length
     host.sendReceipts.push({ status: 'partial', error: 'partial receipt' })
     adapter.script = [
       toolCall('current', 'im_video_reply', { action: 'current', reply: 'direct' }),
@@ -1545,8 +1590,8 @@ test('汇总正文回执 partial：不合并不补发，保留待核对，交回
     const idle = waitForIdle(ctx, agent)
     agent.followup(relayUserMessage(sessionId, 'ask-review-body-partial', '发一下核对单'))
     await idle
-    assert.equal(host.sent.length, 1, '正文 partial 只一次尝试：不合并不补发确认行')
-    const only = JSON.stringify(host.sent[0]?.content)
+    assert.equal(host.sent.length - sentBefore, 1, '正文 partial 只一次尝试：不合并不补发确认行')
+    const only = JSON.stringify(host.sent[sentBefore]?.content)
     assert.match(only ?? '', /5 个角度都收齐了/u)
     assert.ok(!only?.includes(SUMMARY_CONFIRM_LINE), '确认行不随后发送')
     assert.equal(ops.drafts.of(sessionId).shownRevision, undefined, 'partial 不授展示资格')
@@ -1576,7 +1621,9 @@ test('确认行回执 partial：不补发确认行，正文保持已发，交回
     const sessionId = String(agent.session.id)
     const ops = ctx.get('yootunWeixinVideoOps')
     assert.ok(ops !== undefined)
-    await judgeFiveSilently(harness, host)
+    // 判图自动核对单失败：齐图但未展示的草稿起点。
+    await judgeFiveUndisplayed(harness, host)
+    const sentBefore = host.sent.length
     host.sendReceipts.push({ status: 'confirmed' }, { status: 'partial', error: 'partial receipt' })
     adapter.script = [
       toolCall('current', 'im_video_reply', { action: 'current', reply: 'direct' }),
@@ -1585,8 +1632,8 @@ test('确认行回执 partial：不补发确认行，正文保持已发，交回
     const idle = waitForIdle(ctx, agent)
     agent.followup(relayUserMessage(sessionId, 'ask-review-line-partial', '发一下核对单'))
     await idle
-    assert.equal(host.sent.length, 2, '正文一次、确认行一次：partial 不触发受限补发')
-    const line = JSON.stringify(host.sent[1]?.content)
+    assert.equal(host.sent.length - sentBefore, 2, '正文一次、确认行一次：partial 不触发受限补发')
+    const line = JSON.stringify(host.sent[sentBefore + 1]?.content)
     assert.match(line ?? '', new RegExp(SUMMARY_CONFIRM_LINE), '第二条是确认行')
     assert.equal(ops.drafts.of(sessionId).shownRevision, undefined, '确认行 partial 不授展示资格')
     assert.equal(adapter.script.length, 0, 'partial 不强行结束：补答轮次被消费')

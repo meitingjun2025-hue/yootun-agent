@@ -12,6 +12,36 @@ export interface PictureNote {
   readonly looksLike: string
 }
 
+/** 强引用形态：带「第」或 `#` 前缀的媒体 id，前缀本身就是明确的引用意图，直接替换。 */
+const STRONG_MEDIA_REF_PATTERN = /(?<![A-Za-z\d.#])(?:第|#)(\d+\.\d+)(?![\d.])张?[ \t]?/gu
+
+/**
+ * 裸媒体 id 形态：没有引用前缀的 `序号.序号`。数值语境一律不动——后随字母
+ * （`62.1T` 这类车型与英文单位）、`%`/`°`，或空格后接常见计量单位（`66.1 米`）
+ * 的都不是引用；与车型撞形的 `P66.1` 由前置字母边界挡住。
+ */
+const BARE_MEDIA_REF_PATTERN = /(?<![A-Za-z\d.#])(\d+\.\d+)(?![\d.A-Za-z%‰°])(?! ?(?:米|厘米|毫米|公里|千米|秒|分钟|小时|度|吨|公斤|千克|克|升|毫升|圈|帧|倍))张?[ \t]?/gu
+
+/**
+ * 把模型文案里的已知媒体 id 替换为用户发送序号说明：用户读不懂 `#66.1` 这类
+ * 工具面引用，只认「您发的第 N 张」。只替换序号账内的已知 id——未知引用保持
+ * 原样。带「第」或 `#` 前缀的强引用直接替换；裸 id 只在非数值语境（后随不是
+ * 字母、百分号、度符号或计量单位）替换，保护车长、时长与车型这类数字。前导
+ * 词、量词「张」与紧随空格一并吞掉，避免「第您发的第 2 张张」式叠词。模型可
+ * 见快照不经此函数，回指用的原始 id 保留。
+ * @param text - 面向用户的模型文案。
+ * @param ordinals - 媒体 id 到用户发送展示号的映射。
+ * @returns 替换后的文案。
+ */
+export function ordinalizeMediaRefs(text: string, ordinals: ReadonlyMap<string, number>): string {
+  const swap = (matched: string, id: string): string => {
+    const ordinal = ordinals.get(id)
+    return ordinal === undefined ? matched : `您发的第 ${ordinal} 张`
+  }
+  // 先替换强引用：吞掉「第」/`#` 前缀后，裸 id 扫描不会再在它们身上产生叠词。
+  return text.replace(STRONG_MEDIA_REF_PATTERN, swap).replace(BARE_MEDIA_REF_PATTERN, swap)
+}
+
 /** 一个角度槽位的核对项。 */
 export interface ReviewSlotLine {
   /** 槽位展示序号，与模板 steps 顺序一致。 */

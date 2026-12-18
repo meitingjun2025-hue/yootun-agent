@@ -31,7 +31,7 @@ import { waitSeconds, type WaitLimits } from './wait.ts'
 import { WeixinVideoOps, draftOwnerKeyOf, type InnerExecutor } from './generation.ts'
 import { deliveredOf, type DeliveryIdentity, type PartOutcome } from './delivery.ts'
 import { LatencyScenes } from './timing.ts'
-import { sessionOwnershipOf, type DeliveryPartKind, type OperationOwnership, type OperationRecord } from './operation-store.ts'
+import { payloadDigestOf, sessionOwnershipOf, type DeliveryPartKind, type OperationOwnership, type OperationRecord } from './operation-store.ts'
 import { isReadyForSummary, renderSummaryOf, type SessionDraft } from './draft.ts'
 import type { DraftRecoveryPorts } from './draft-recovery.ts'
 import { exclusiveBatchOf, readTurnEvidence, settleBatchOf, type TurnEvidence } from './turn-evidence.ts'
@@ -42,6 +42,7 @@ import {
   DRAFT_CANCELLED_TEXT,
   GUIDE_TEXT,
   missingListText,
+  ordinalizeMediaRefs,
   SUBMISSION_UNCERTAIN_TEXT,
   SUMMARY_CONFIRM_LINE,
 } from './replies.ts'
@@ -301,6 +302,8 @@ export interface MediaStageBatchSuccess {
   readonly unprocessed: string[]
   /** 逐项暂存失败。 */
   readonly failed: MediaStageBatchFailure[]
+  /** 发送编排给模型的补答说明；核对单已发、未送达或混批未发时给出，缺席表示无编排事实。 */
+  readonly note?: string
   /** 宿主编排下的整份草稿快照；旧装配缺席。 */
   readonly snapshot?: DraftSnapshot
 }
@@ -1197,6 +1200,7 @@ const mediaStageBatchOutput = {
           },
         },
         unprocessed: { type: 'array', required: true, items: { type: 'string' } },
+        note: { type: 'string', description: 'Postlude fact for the model: the checklist was sent by the host, failed to confirm delivery, or was withheld in a mixed batch; absent when nothing was arranged.' },
         snapshot: { ...draftSnapshotOutput, description: 'Full draft snapshot after this batch; absent in legacy assemblies.' },
         failed: {
           type: 'array',
@@ -1883,17 +1887,42 @@ function isDraftSlotted(draft: { slots: ReadonlyMap<string, { mediaId: string }>
   return [...draft.slots.values()].some(slot => slot.mediaId === mediaId)
 }
 
+/** 齐图后 `continue` 已由程序发送核对单时的模型补答说明。 */
+const STAGE_SUMMARY_SENT_NOTE = '核对单已由程序发送；请回答用户的其余问题，不要重复核对单内容，也不要再调用 current 重新发送。'
+
+/** 齐图后核对单未能确认送达时的模型补答说明；与 current 未送达口径一致。 */
+const STAGE_SUMMARY_UNDELIVERED_NOTE = '核对单未能确认送达；请在下一轮单独调用 current（direct）重新发送。'
+
+/** 齐图但混批、丢证或整轮已有正文时不发送核对单的模型补答说明；与 current 混批口径一致。 */
+const STAGE_SUMMARY_WITHHELD_NOTE = '本轮混批或已有正文，正式核对单未发送；请等本轮结束后下一轮单独调用 current（direct）重发，并向用户说明稍后会补发整理结果，不要自行拼发正式汇总。'
+
+/** 齐图但本轮没有可核实的真实入站时不发送核对单、不授展示的模型补答说明。 */
+const STAGE_SUMMARY_NO_ARRIVAL_NOTE = '这一轮没有核实到您的消息，正式核对单未发送；请让我在下一轮单独调用 current（direct）重新发送。'
+
+/** 编排后置的发送结果：发送类别与交给模型的补答说明。 */
+interface StagePostludeOutcome {
+  /** 发送的正文类别；`none` 表示本批没有发送。 */
+  readonly sentKind: 'summary' | 'missing' | 'none'
+  /** 交给模型的补答说明；缺席表示没有需要模型知道的编排事实。 */
+  readonly note?: string
+}
+
 /**
  * 编排后置：按同步后的草稿决定发送缺口清单或汇总核对单；两条汇总分件由宿主
  * 按分件协议发送，正文与确认行都确认后才按发送时的版本记展示资格——发送途中
- * 的内容变更让迟到回执无法把新版本标成已展示。整轮已有正文、混批或丢证时即
- * 使 `direct` 也降级为与 `continue` 相同的不发送不授展示，事实经批量结果交回
- * 模型；`continue` 与缺省 reply 只把事实交回模型，宿主不发送也不授展示；空批
- * 量查询不发送、不授展示。完整资格与 snapshot.ready、current、确认共用统一
- * 结论：未决候选、失败图与未结清的判图输入都只发一件缺口清单，已说明的未用图
- * 随完整核对单一起展示；初发前按统一资格核定（含收图窗口 quiet），在途或待判
- * 定的图片让正文以缺口事实发出，不报已齐。正文回执后、确认行发送前与授展示
- * 之前各复核一次同草稿同版本与收图窗口，窗口不静时不再继续确认行或授予展示。
+ * 的内容变更让迟到回执无法把新版本标成已展示。齐图后的标准完整核对单与回复
+ * 模式无关：`direct` 与 `continue` 都由程序发送正文与独立确认行，回执正确才授
+ * 展示与确认授权——模型转述代替不了核对单，缺确认行的齐图回答会让用户在无授
+ * 权时确认。`continue` 发送后轮次继续，note 交回补答说明，模型只答其余问题不
+ * 重复核对单；发送未确认时同样如实交回。混批、丢证、整轮已有正文或没有可核实
+ * 的真实入站时仍不发送不授展示，note 指示稍后单独调用，防重复与混批误授权。
+ * 缺口清单只由 `direct`
+ * 独占发送：`continue` 与降级把缺口事实交回模型补答。空批量查询不发送、不授
+ * 展示。完整资格与 snapshot.ready、current、确认共用统一结论：未决候选、失败
+ * 图与未结清的判图输入都只发一件缺口清单，已说明的未用图随完整核对单一起展
+ * 示；初发前按统一资格核定（含收图窗口 quiet），在途或待判定的图片让正文以缺
+ * 口事实发出，不报已齐。正文回执后、确认行发送前与授展示之前各复核一次同草
+ * 稿同版本与收图窗口，窗口不静时不再继续确认行或授予展示。
  * @param host - 工具宿主面。
  * @param config - 已校验的工具配置。
  * @param sessionId - 托管会话 id。
@@ -1902,7 +1931,9 @@ function isDraftSlotted(draft: { slots: ReadonlyMap<string, { mediaId: string }>
  * @param isEmptySubmission - 本批是否为空查询。
  * @param reply - 本批回复模式。
  * @param exclusive - 本批是否为独占的末次工具批次。
- * @returns 发送的正文类别；`none` 表示本批没有发送。
+ * @param inboundKey - 本轮入站请求身份；动作分件（缺口清单）的归属键成分，缺
+ *   席时不发送任何动作分件。
+ * @returns 发送类别与模型补答说明。
  */
 async function orchestratedPostlude(
   host: MediaToolHost,
@@ -1913,20 +1944,17 @@ async function orchestratedPostlude(
   isEmptySubmission: boolean,
   reply: ReplyMode,
   exclusive: boolean,
-): Promise<'summary' | 'missing' | 'none'> {
+  inboundKey: string | undefined,
+): Promise<StagePostludeOutcome> {
   const ops = host.ops
-  if (ops === undefined) return 'none'
-  // continue 与历史只读调用不新增发送：核对单与缺口清单交给模型转述。
-  if (reply !== 'direct') return 'none'
-  // 混批、丢证或整轮已有正文时 direct 降级：与 continue 同样不发送、不授展示。
-  if (!exclusive) return 'none'
+  if (ops === undefined) return { sentKind: 'none' }
   const draft = ops.drafts.of(sessionId)
   // 发送前捕获草稿身份与版本：owner 与展示资格都绑定发送时的草稿。
   const revisionBefore = draft.revision
   const draftId = draft.draftId
-  if (result.unprocessed.length > 0 || result.failed.length > 0) return 'none'
+  if (result.unprocessed.length > 0 || result.failed.length > 0) return { sentKind: 'none' }
   // 空查询只回传状态，不发送也不授予展示。
-  if (isEmptySubmission) return 'none'
+  if (isEmptySubmission) return { sentKind: 'none' }
   const blocked = result.conflicts.some(conflict => conflict.reason !== 'batch')
   // 展示资格与 snapshot.ready、current、确认共用统一结论：模板与冻结配置未热更、
   // 判图输入已结清（本批未结清的提交记在 processedIds）、没有失败图与未决候选、
@@ -1935,50 +1963,62 @@ async function orchestratedPostlude(
   // 最后一项必要判断已得到：其后的归类、渲染、归属键构造与发送编排都计入分段，
   // 缺口与汇总两条从同一判断时刻起算（验收单 §4.1）。
   const readyAtMs = ops.delivery.observerNowMs()
-  if (!ready || blocked || draft.shownRevision === draft.revision) {
-    const candidateNotes = candidateNotesOf(draft, workflow)
-    const unassignedNotes = [...draft.unassigned.entries()]
-      .filter(([id]) => !isDraftSlotted(draft, id))
-      .map(([id, looksLike]): PictureNoteShape => ({ ordinal: draft.ordinals.get(id) ?? 0, looksLike }))
-    let body = missingListText({
-      slots: slotLinesOf(draft, workflow),
-      ...collectionProgressOf(draft, workflow),
-      candidates: candidateNotes,
-      unused: unassignedNotes,
-      failed: [...draft.failed].map((ordinal): PictureNoteShape => ({ ordinal, looksLike: '读取失败' })),
-      notices: draft.notices,
-    })
-    // 收图窗口未静（在途或待判定图片）时缺口正文如实说明，不冒充完整进度。
-    const progress = collectWindowProgressLineOf(window)
-    if (progress !== undefined) body = `${body}\n· ${progress}`
-    const ownerKey = actionOwnerKeyOf(sessionId, revisionBefore, draftId, 'missing')
-    const outcome = await ops.delivery.publishTextPart(
-      { ownerKey, sessionId },
-      'summary_body',
-      body,
-      nextAttemptOf(ops, ownerKey),
-      candidateNotes.length > 0 ? LatencyScenes.candidateList : LatencyScenes.missingList,
-      undefined,
-      readyAtMs,
-    )
-    if (deliveredOf(outcome)) return 'missing'
-    return 'none'
+  if (ready && !blocked && draft.shownRevision !== draft.revision) {
+    // 混批、丢证、整轮已有正文或没有可核实的真实入站时不发送不授展示：与批内
+    // 其他调用一起发送会重复或误授权，没有真实入站就没有本轮授权依据，note 指
+    // 示稍后单独调用。
+    if (!exclusive) return { sentKind: 'none', note: STAGE_SUMMARY_WITHHELD_NOTE }
+    if (inboundKey === undefined) return { sentKind: 'none', note: STAGE_SUMMARY_NO_ARRIVAL_NOTE }
+    const { body, confirmLine } = renderSummaryOf(draft, workflow)
+    const owner = { ownerKey: summaryOwnerKeyOf(sessionId, revisionBefore, draftId), sessionId }
+    const recheck = summaryRecheckOf(host, config, ops, sessionId, workflow, revisionBefore, draftId)
+    const outcome = await ops.delivery.publishSummary(owner, body, confirmLine, { body: LatencyScenes.summaryBody, confirm: LatencyScenes.summaryConfirm }, undefined, recheck, readyAtMs)
+    // 正文与确认行都确认送达（或已有确证的去重命中）、收场身份未漂移，且末件回
+    // 执后复核仍通过（同草稿同版本、收图窗口已静、资格未变），才按发送时草稿记
+    // 展示资格；换绑或换代后的迟到回执不把旧结果当新身份的展示授权。
+    const delivered = outcome.identityStable && deliveredOf(outcome.body) && deliveredOf(outcome.confirm) && await recheck()
+    if (delivered) {
+      ops.drafts.markShown(sessionId, revisionBefore)
+      // 授予展示资格的同一结算点锁定展示授权：登记与消费按这份锁定核对归属。
+      markDisplayedAuthorityOf(ops, host, sessionId, draftId, revisionBefore)
+    }
+    if (reply !== 'direct') {
+      return {
+        sentKind: delivered ? 'summary' : 'none',
+        note: delivered ? STAGE_SUMMARY_SENT_NOTE : STAGE_SUMMARY_UNDELIVERED_NOTE,
+      }
+    }
+    // 只有正文与确认行都已确认送达（或已有确证）才把本批视为已交付汇总。
+    return { sentKind: delivered ? 'summary' : 'none' }
   }
-  const { body, confirmLine } = renderSummaryOf(draft, workflow)
-  const owner = { ownerKey: summaryOwnerKeyOf(sessionId, revisionBefore, draftId), sessionId }
-  const recheck = summaryRecheckOf(host, config, ops, sessionId, workflow, revisionBefore, draftId)
-  const outcome = await ops.delivery.publishSummary(owner, body, confirmLine, { body: LatencyScenes.summaryBody, confirm: LatencyScenes.summaryConfirm }, undefined, recheck, readyAtMs)
-  // 正文与确认行都确认送达（或已有确证的去重命中）、收场身份未漂移，且末件回
-  // 执后复核仍通过（同草稿同版本、收图窗口已静、资格未变），才按发送时草稿记
-  // 展示资格；换绑或换代后的迟到回执不把旧结果当新身份的展示授权。
-  const delivered = outcome.identityStable && deliveredOf(outcome.body) && deliveredOf(outcome.confirm) && await recheck()
-  if (delivered) {
-    ops.drafts.markShown(sessionId, revisionBefore)
-    // 授予展示资格的同一结算点锁定展示授权：登记与消费按这份锁定核对归属。
-    markDisplayedAuthorityOf(ops, host, sessionId, draftId, revisionBefore)
-  }
-  // 只有正文与确认行都已确认送达（或已有确证）才把本批视为已交付汇总。
-  return delivered ? 'summary' : 'none'
+  // 缺口清单只由 direct 独占发送：continue、降级或无入站身份把缺口事实交回模型补答。
+  if (reply !== 'direct' || !exclusive || inboundKey === undefined) return { sentKind: 'none' }
+  const candidateNotes = candidateNotesOf(draft, workflow)
+  const unassignedNotes = [...draft.unassigned.entries()]
+    .filter(([id]) => !isDraftSlotted(draft, id))
+    .map(([id, looksLike]): PictureNoteShape => ({ ordinal: draft.ordinals.get(id) ?? 0, looksLike: ordinalizeMediaRefs(looksLike, draft.ordinals) }))
+  let body = missingListText({
+    slots: slotLinesOf(draft, workflow),
+    ...collectionProgressOf(draft, workflow),
+    candidates: candidateNotes,
+    unused: unassignedNotes,
+    failed: [...draft.failed].map((ordinal): PictureNoteShape => ({ ordinal, looksLike: '读取失败' })),
+    notices: draft.notices.map(text => ordinalizeMediaRefs(text, draft.ordinals)),
+  })
+  // 收图窗口未静（在途或待判定图片）时缺口正文如实说明，不冒充完整进度。
+  const progress = collectWindowProgressLineOf(window)
+  if (progress !== undefined) body = `${body}\n· ${progress}`
+  const ownerKey = actionOwnerKeyOf(sessionId, inboundKey, 'missing', body)
+  const outcome = await ops.delivery.publishTextPart(
+    { ownerKey, sessionId },
+    'summary_body',
+    body,
+    1,
+    candidateNotes.length > 0 ? LatencyScenes.candidateList : LatencyScenes.missingList,
+    undefined,
+    readyAtMs,
+  )
+  return { sentKind: deliveredOf(outcome) ? 'missing' : 'none' }
 }
 
 /** 汇总与缺口文案共用的图片说明形状。 */
@@ -2241,9 +2281,9 @@ function currentTextOf(
     candidates: candidateNotesOf(draft, workflow),
     unused: [...draft.unassigned.entries()]
       .filter(([id]) => !isDraftSlotted(draft, id))
-      .map(([id, looksLike]): PictureNoteShape => ({ ordinal: draft.ordinals.get(id) ?? 0, looksLike })),
+      .map(([id, looksLike]): PictureNoteShape => ({ ordinal: draft.ordinals.get(id) ?? 0, looksLike: ordinalizeMediaRefs(looksLike, draft.ordinals) })),
     failed: [...draft.failed].map((ordinal): PictureNoteShape => ({ ordinal, looksLike: '读取失败' })),
-    notices: draft.notices,
+    notices: draft.notices.map(text => ordinalizeMediaRefs(text, draft.ordinals)),
   })
   if (judgement.pending) {
     if (judgement.unjudgedCount === undefined) {
@@ -2533,12 +2573,17 @@ export async function runMediaStageBatch(
       const exclusive = exclusiveBatchOf(evidence, exec.callId === undefined ? undefined : String(exec.callId))
       const reply = groupedDraft !== undefined && round !== undefined && isImageOnlyTurn(sessionId, round, evidence)
         ? 'direct' : submission.reply
-      const sentKind = await orchestratedPostlude(host, config, sessionId, workflow, result, isEmptySubmission, reply, exclusive)
-      if (sentKind !== 'none') {
-        // 独占 direct：清单已确认送达且本批没有其他调用与正文时才收尾。
+      const postlude = await orchestratedPostlude(host, config, sessionId, workflow, result, isEmptySubmission, reply, exclusive, inboundRequestKeyOf(evidence))
+      if (postlude.sentKind !== 'none' && reply === 'direct') {
+        // 独占 direct：清单已确认送达且本批没有其他调用与正文时才收尾；continue
+        // 的核对单发送后轮次继续，补答说明经 note 交回模型。
         await concludeAfterDelivered(exec, evidence, true)
       }
-      return { ...result, snapshot: draftSnapshotOf(host.ops, sessionId, workflow, summaryEligibilityOf(host, config, host.ops, sessionId, workflow)) }
+      return {
+        ...result,
+        ...(postlude.note === undefined ? {} : { note: postlude.note }),
+        snapshot: draftSnapshotOf(host.ops, sessionId, workflow, summaryEligibilityOf(host, config, host.ops, sessionId, workflow)),
+      }
     }
     return result
   } catch {
@@ -2625,14 +2670,14 @@ export async function runMediaReset(
         }
       }
       if (reply === 'direct') {
-        // 取消确认只在独占批次以动作分件发送：混批、丢证或有正文时降级为
-        // continue；确认送达才收尾，重复取消各自发送。
+        // 取消确认只在独占批次以动作分件发送：混批、丢证、有正文或无入站身份时
+        // 降级为 continue；确认送达才收尾，重复取消各自发送。
         const evidence = await readTurnEvidence(exec.agent.session)
-        if (exclusiveBatchOf(evidence, exec.callId === undefined ? undefined : String(exec.callId))) {
+        const inboundKey = inboundRequestKeyOf(evidence)
+        if (exclusiveBatchOf(evidence, exec.callId === undefined ? undefined : String(exec.callId)) && inboundKey !== undefined) {
           const text = dispatched ? DISPATCH_NOT_CANCELLABLE_TEXT : DRAFT_CANCELLED_TEXT
-          const draft = ops.drafts.of(sessionId)
           // 取消事实（在途不可取消或草稿已取消）已确定：观测分段从这里起算。
-          const outcome = await publishActionText(ops, sessionId, draft.revision, draft.draftId, 'reset_notice', text, LatencyScenes.cancel, undefined, ops.delivery.observerNowMs())
+          const outcome = await publishActionText(ops, sessionId, inboundKey, 'reset_notice', text, LatencyScenes.cancel, undefined, ops.delivery.observerNowMs())
           await concludeAfterDelivered(exec, evidence, deliveredOf(outcome))
         }
       }
@@ -2695,9 +2740,10 @@ export async function runWorkflowSelect(
       // 换版指引只在独占批次以动作分件发送：混批、丢证或有正文时降级为
       // continue；确认送达才收尾，重复换版各自发送。
       const evidence = await readTurnEvidence(exec.agent.session)
-      if (exclusiveBatchOf(evidence, exec.callId === undefined ? undefined : String(exec.callId))) {
+      const inboundKey = inboundRequestKeyOf(evidence)
+      if (exclusiveBatchOf(evidence, exec.callId === undefined ? undefined : String(exec.callId)) && inboundKey !== undefined) {
         const draft = host.ops.drafts.of(sessionId)
-        const outcome = await publishActionText(host.ops, sessionId, draft.revision, draft.draftId, 'guide', guideOf(draft, workflow), 'guide')
+        const outcome = await publishActionText(host.ops, sessionId, inboundKey, 'guide', guideOf(draft, workflow), 'guide')
         await concludeAfterDelivered(exec, evidence, deliveredOf(outcome))
       }
     }
@@ -3056,6 +3102,16 @@ function pausedNoticeOf(evidence: TurnEvidence | undefined, actionText: string):
 /** 确认授权成立但草稿身份已漂移的拒绝说明：登记与当前草稿不再是同一份。 */
 const CONFIRM_STALE_DRAFT_TEXT = '整理结果已经更新，请以最新一条核对单为准重新确认。'
 
+/**
+ * direct 固定回复回执不明或部分送达时交给模型的实际状态说明；不断言发送结果，
+ * 只说无法确认是否送达。只交回事实，不交回原文——模型拼发会绕过分件协议，且
+ * 原文面世会与稍后的重发重复。
+ */
+const DIRECT_SEND_UNCONFIRMED_NOTE = '固定回复暂时无法确认是否送达；请向用户说明这条可能还没有送到，稍后再发一次试试，不要自行拼发内容。'
+
+/** direct 固定回复明确发送失败时交给模型的实际状态说明；只有明确失败才断言失败。 */
+const DIRECT_SEND_FAILED_NOTE = '固定回复发送失败；请向用户说明这次没有发送成功，请稍后再发一次，不要自行拼发内容。'
+
 /** 模板或冻结配置热更使旧汇总失效的拒绝说明。 */
 const CONFIRM_HOTSWAP_TEXT = '模板或生成参数已更新，之前的整理结果已失效；请让我重新发送整理结果，您核对后再确认。'
 
@@ -3201,9 +3257,33 @@ function summaryOwnerKeyOf(sessionId: string, revision: number, draftId: string)
   return `${draftOwnerKeyOf(sessionId, revision)}|${draftId}`
 }
 
-/** 一个动作分件的归属键：同一草稿身份下按动作分段，不同动作互不去重。 */
-function actionOwnerKeyOf(sessionId: string, revision: number, draftId: string, action: string): string {
-  return `${summaryOwnerKeyOf(sessionId, revision, draftId)}|${action}`
+/**
+ * 一个动作分件的归属键：绑定会话、本轮唯一真实入站身份、动作分段与载荷摘要。
+ * 键不携带草稿版本号——版本号与尝试号计数都活在进程内存，冷启动恢复出的同版
+ * 本草稿若沿用它们，重启后从 1 重取的尝试号会与持久微信旧回执拼出同一个发送
+ * id，新回复被持久回执去重吞掉；入站身份每条消息唯一且跨重启稳定。同一入站内
+ * 的同动作同文本重放拼出同一键，按回执幂等不重发；载荷变化（如先后两份不同的
+ * 缺口清单）派生新键各自发送。同一入站内不同动作分段互不去重。
+ * @param sessionId - 托管会话 id。
+ * @param inboundKey - 本轮入站请求身份（已消费 relay 消息 id）。
+ * @param action - 动作分段名。
+ * @param text - 分件完整文本；进键的是它的摘要。
+ * @returns 稳定归属键。
+ */
+function actionOwnerKeyOf(sessionId: string, inboundKey: string, action: string, text: string): string {
+  const digest = payloadDigestOf(text)
+  return `action:${sessionId}:${inboundKey}:${action}:${digest.slice(0, 16)}`
+}
+
+/**
+ * 读取本轮入站请求身份：当前入站段最后一条已消费 relay 消息的 id，与入站认领
+ * 的触发消息同口径。段内多条消息同段保留，最后一条代表本轮请求边界；缺席（证
+ * 据不足或无已消费消息）为 undefined，动作分件不得发送。
+ * @param evidence - 发送前读取的本轮证据。
+ * @returns 本轮入站请求身份；缺席时为 undefined。
+ */
+function inboundRequestKeyOf(evidence: TurnEvidence | undefined): string | undefined {
+  return evidence?.consumedMessages[evidence.consumedMessages.length - 1]?.id
 }
 
 /**
@@ -3221,13 +3301,15 @@ function nextAttemptOf(ops: WeixinVideoOps, ownerKey: string, kind: DeliveryPart
 }
 
 /**
- * 把一条固定回复作为动作分件发送；动作键绑定发送时的草稿身份与版本，递增尝试
- * 号保证不同动作互不去重、同动作的新内容不冲突。提供入口锁定身份时按它投递，
- * 身份漂移后不再发送任何目标。
+ * 把一条固定回复作为动作分件发送；动作键绑定本轮唯一真实入站身份与动作分段，
+ * 尝试号固定为 1——同一入站请求的重放（同运行时重入或重启后重放）拼出同一个
+ * 发送 id，按分件账本与持久回执幂等，不再重复发送；用户发新消息即新入站身份，
+ * 新键从同一尝试号起算，重试可用。提供入口锁定身份时按它投递，身份漂移后不再
+ * 发送任何目标。
  * @param ops - 宿主编排根服务。
  * @param sessionId - 托管会话 id。
- * @param revision - 发送时锁定的草稿版本。
- * @param draftId - 发送时锁定的草稿身份。
+ * @param inboundKey - 本轮入站请求身份；调用方必须在独占批次内取得它，缺席时
+ *   不得调用。
  * @param action - 动作分段名。
  * @param text - 完整文本。
  * @param scene - 时延观测场景名；缺省按分件种类记录。
@@ -3238,17 +3320,15 @@ function nextAttemptOf(ops: WeixinVideoOps, ownerKey: string, kind: DeliveryPart
 function publishActionText(
   ops: WeixinVideoOps,
   sessionId: string,
-  revision: number,
-  draftId: string,
+  inboundKey: string,
   action: string,
   text: string,
   scene?: string,
   identity?: DeliveryIdentity,
   readyAtMs?: number,
 ): Promise<PartOutcome> {
-  const ownerKey = actionOwnerKeyOf(sessionId, revision, draftId, action)
-  const attempt = nextAttemptOf(ops, ownerKey)
-  return ops.delivery.publishTextPart({ ownerKey, sessionId, ...(identity === undefined ? {} : { identity }) }, 'summary_body', text, attempt, scene, undefined, readyAtMs)
+  const ownerKey = actionOwnerKeyOf(sessionId, inboundKey, action, text)
+  return ops.delivery.publishTextPart({ ownerKey, sessionId, ...(identity === undefined ? {} : { identity }) }, 'summary_body', text, 1, scene, undefined, readyAtMs)
 }
 
 /**
@@ -3353,11 +3433,11 @@ function operationOwnershipEqualsOf(left: OperationOwnership, right: OperationOw
 /** 派生撞号导致短编号无法唯一指认时的列表拒绝说明。 */
 const TASK_LIST_UNAVAILABLE_TEXT = '暂时无法列出可选任务，请稍后再试。'
 
-/** 身份过滤后没有可补发任务的说明；不泄露其他身份下旧任务的存在。 */
-const RESEND_EMPTY_TEXT = '没有可补发的已生成视频；请先确认任务已完成。'
+/** 身份过滤后没有可补发任务的说明；只承诺当前对话的局限，不泄露其他身份下旧任务的存在，也不引导跨会话查询。 */
+const RESEND_EMPTY_TEXT = '本次对话里还没有可补发的已生成视频；请先确认任务已完成。'
 
-/** 身份过滤后没有可取链接任务的说明；不泄露其他身份下旧任务的存在。 */
-const LINK_EMPTY_TEXT = '还没有已生成的视频；请先确认任务已完成。'
+/** 身份过滤后没有可取链接任务的说明；只承诺当前对话的局限，不泄露其他身份下旧任务的存在，也不引导跨会话查询。 */
+const LINK_EMPTY_TEXT = '本次对话里还没有已生成的视频；请先确认任务已完成。'
 
 /**
  * 渲染多目标任务的选择列表：会话内稳定短编号、模板与受理时间，不含任何服务端
@@ -3368,7 +3448,7 @@ const LINK_EMPTY_TEXT = '还没有已生成的视频；请先确认任务已完�
  * @returns 多行中文列表；候选为空或撞号时返回对应的不可选说明。
  */
 function taskListTextOf(records: readonly OperationRecord[], verb: string): string {
-  if (records.length === 0) return '当前没有可选的任务。'
+  if (records.length === 0) return '本次对话里没有可选的任务。'
   const now = Date.now()
   const refs = records.map(record => taskRefOf(record.operationId))
   if (new Set(refs).size !== refs.length) return TASK_LIST_UNAVAILABLE_TEXT
@@ -3677,36 +3757,57 @@ export async function runVideoReply<AgentType extends { readonly session: TurnEv
     // 发送前读取一次本轮证据：独占裁决与入站认领共用同一份快照。
     const evidence = await readTurnEvidence(session)
     const exclusive = exclusiveBatchOf(evidence, exec.callId === undefined ? undefined : String(exec.callId))
+    // 本轮入站请求身份：动作分件归属键的隔离成分。独占批次保证证据有界；已消
+    // 费消息缺席（异常轮）时不发送任何动作分件，按降级把事实交回模型。
+    const inboundKey = inboundRequestKeyOf(evidence)
     // direct 固定回复只在独占批次发送：混批、丢证、其他调用或有正文时降级为
     // continue，内容经 note 交回模型回答，不发送、不收尾。独占时以动作分件发送，
     // 确认送达（含已有确证的去重命中）且裁决允许才结束回合，不谎报未发生的发送。
-    const sendDirect = async (actionSegment: string, text: string, sentKind: string, readyAtMs?: number): Promise<{ outcome: 'sent' | 'none' | 'degraded'; sent: string[] }> => {
+    // 未确认送达时把回执类别带出：明确失败与不明/部分送达各有如实的说明。
+    const sendDirect = async (actionSegment: string, text: string, sentKind: string, readyAtMs?: number): Promise<{ outcome: 'sent' | 'none' | 'degraded'; sent: string[]; failed?: boolean }> => {
       if (reply !== 'direct') return { outcome: 'none', sent: [] }
-      if (!exclusive) return { outcome: 'degraded', sent: [] }
-      const draft = ops.drafts.of(sessionId)
-      const outcome = await publishActionText(ops, sessionId, draft.revision, draft.draftId, actionSegment, text, actionSegment, identity, readyAtMs)
+      if (!exclusive || inboundKey === undefined) return { outcome: 'degraded', sent: [] }
+      const outcome = await publishActionText(ops, sessionId, inboundKey, actionSegment, text, actionSegment, identity, readyAtMs)
       const delivered = deliveredOf(outcome)
       await concludeAfterDelivered(exec, evidence, delivered)
-      return { outcome: delivered ? 'sent' : 'none', sent: delivered ? [sentKind] : [] }
+      return { outcome: delivered ? 'sent' : 'none', sent: delivered ? [sentKind] : [], ...(delivered ? {} : { failed: outcome.status === 'failed' }) }
     }
-    // 固定回复的统一投影：宿主已发送时报 sent；降级或 continue 时把原文交回模型。
-    const fixedReply = (sent: { outcome: 'sent' | 'none' | 'degraded'; sent: string[] }, text: string): { sent: string[]; note?: string } => {
-      const note = reply !== 'direct' || sent.outcome === 'degraded' ? text : undefined
-      return { sent: sent.sent, ...(note === undefined ? {} : { note }) }
+    // 固定回复的统一投影：宿主已发送时报 sent；降级或 continue 时把原文交回模型；
+    // direct 未确认送达时报实际状态——明确失败才说发送失败，不明与部分送达说无
+    // 法确认是否送达；交回原文会诱导模型拼发，也不让模型把未送达误读成「没有记
+    // 录」。
+    const undeliveredNoteOf = (sent: { readonly outcome: 'sent' | 'none' | 'degraded'; readonly failed?: boolean }): string =>
+      sent.failed === true ? DIRECT_SEND_FAILED_NOTE : DIRECT_SEND_UNCONFIRMED_NOTE
+    const fixedReply = (sent: { outcome: 'sent' | 'none' | 'degraded'; sent: string[]; failed?: boolean }, text: string): { sent: string[]; note?: string } => {
+      if (reply !== 'direct' || sent.outcome === 'degraded') return { sent: sent.sent, note: text }
+      if (sent.outcome === 'none') return { sent: sent.sent, note: undeliveredNoteOf(sent) }
+      return { sent: sent.sent }
     }
     const replyOutcomeOf = (sent: { readonly outcome: 'sent' | 'none' | 'degraded' }): 'sent' | 'none' => (sent.outcome === 'sent' ? 'sent' : 'none')
     // 多目标任务未指明对象时只列短标识，不默选任何目标；选择提示文本由调用方拼好。
     const targetListReply = async (sentKind: string, text: string): Promise<VideoReplySuccess> => {
       const sent = await sendDirect('target_list', text, sentKind)
       if (reply !== 'direct') return { ok: true, action, outcome: 'clarify', sent: [], note: text }
-      return { ok: true, action, outcome: sent.outcome === 'sent' ? 'sent' : 'clarify', sent: sent.sent, ...(sent.outcome === 'degraded' ? { note: text } : {}) }
+      return {
+        ok: true,
+        action,
+        outcome: sent.outcome === 'sent' ? 'sent' : 'clarify',
+        sent: sent.sent,
+        ...(sent.outcome === 'degraded' ? { note: text } : sent.outcome === 'none' ? { note: undeliveredNoteOf(sent) } : {}),
+      }
     }
     // new_draft 无法确定可复用快照时的澄清：不动现稿，direct 独占时发送说明，
     // 否则把澄清事实交回模型。
     const clarifyNewDraft = async (text: string): Promise<VideoReplySuccess> => {
       const sent = await sendDirect('new_draft', text, 'notice')
       if (reply !== 'direct') return { ok: true, action, outcome: 'clarify', sent: [], note: text }
-      return { ok: true, action, outcome: sent.outcome === 'sent' ? 'sent' : 'clarify', sent: sent.sent, ...(sent.outcome === 'degraded' ? { note: text } : {}) }
+      return {
+        ok: true,
+        action,
+        outcome: sent.outcome === 'sent' ? 'sent' : 'clarify',
+        sent: sent.sent,
+        ...(sent.outcome === 'degraded' ? { note: text } : sent.outcome === 'none' ? { note: undeliveredNoteOf(sent) } : {}),
+      }
     }
     switch (action) {
       case 'guide': {
@@ -4118,13 +4219,13 @@ export async function runVideoGenerate<AgentType extends { readonly session: Tur
     // 其他调用或有正文时本调用降级为 continue，不发送、不付费、不收尾。
     const evidence = await readTurnEvidence(session)
     const exclusive = exclusiveBatchOf(evidence, exec.callId === undefined ? undefined : String(exec.callId))
-    // direct 说明文本以动作分件发送；只有独占批次才发送，只有确认送达（或已有
-    // 确证）才结束回合，发送失败或回执不明时不谎报已通知。
+    const inboundKey = inboundRequestKeyOf(evidence)
+    // direct 说明文本以动作分件发送；只有独占批次且能核出本轮入站身份才发送，
+    // 只有确认送达（或已有确证）才结束回合，发送失败或回执不明时不谎报已通知。
     const replyNotice = async (actionSegment: string, text: string, scene?: string, readyAtMs?: number): Promise<{ delivery: VideoGenerateSuccess['delivery']; sent: string[]; degraded: boolean }> => {
       if (reply !== 'direct') return { delivery: 'not_sent', sent: [], degraded: false }
-      if (!exclusive) return { delivery: 'not_sent', sent: [], degraded: true }
-      const draft = ops.drafts.of(sessionId)
-      const outcome = await publishActionText(ops, sessionId, draft.revision, draft.draftId, actionSegment, text, scene, identity, readyAtMs)
+      if (!exclusive || inboundKey === undefined) return { delivery: 'not_sent', sent: [], degraded: true }
+      const outcome = await publishActionText(ops, sessionId, inboundKey, actionSegment, text, scene, identity, readyAtMs)
       const delivered = deliveredOf(outcome)
       await concludeAfterDelivered(exec, evidence, delivered)
       return { delivery: delivered ? 'confirmed' : outcome.status === 'failed' ? 'failed' : 'uncertain', sent: delivered ? ['notice'] : [], degraded: false }
@@ -4349,7 +4450,7 @@ export function workflowTools(config: ToolsConfig, host?: MediaToolHost): ToolDe
       }),
       defineTool({
         name: 'im_video_reply',
-        description: 'Guide, current checklist, task progress, resend of the finished video, its original link, or a fresh draft. Read-only for progress, resend and link; new_draft starts another draft.',
+        description: 'Guide, current checklist, task progress, resend of the finished video, its original link, or a fresh draft. Read-only for progress, resend and link; new_draft starts another draft. Progress, resend and link only cover tasks in this conversation and cannot look up tasks from earlier conversations.',
         parameters: {
           action: {
             type: 'string',
@@ -4369,7 +4470,7 @@ export function workflowTools(config: ToolsConfig, host?: MediaToolHost): ToolDe
       }),
       defineTool({
         name: 'im_video_generate',
-        description: 'Confirm the currently shown checklist to start one paid generation, or retry the original submission only when the user explicitly accepts the cost risk after an uncertain result.',
+        description: 'Confirm the currently shown checklist to start one paid generation, or retry the original submission only when the user explicitly accepts the cost risk after an uncertain result. Retry only covers submissions from this conversation.',
         parameters: {
           action: { type: 'string', required: true, description: 'confirm or retry_original.' },
           reply: { type: 'string', description: 'direct asks the host to send the standard reply and finish the turn.' },

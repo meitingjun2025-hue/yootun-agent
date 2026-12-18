@@ -169,6 +169,9 @@ test('queued → running → succeeded 逐次查询同一 ID，终态后无新�
   assert.equal(queries.length, 3)
   const settled = store.of(record.operationId)
   assert.ok(settled?.wait.terminal?.status === 'succeeded')
+  // 首次可靠终态的落盘时刻与终态同拍写入：用时代码据此冻结，缺席的旧行省略时长。
+  assert.ok(settled?.wait.terminalAt !== undefined, '终态落盘携带 terminalAt')
+  assert.equal(settled?.wait.terminalAt, clock.now())
   assert.equal(await clock.tick(), false)
   await poller.dispose()
   store.dispose()

@@ -44,7 +44,7 @@ import {
   type MediaStageBatchSuccess,
   type MediaToolHost,
 } from '../src/tools.ts'
-import { carAdVersion, validConfig, validMultiVersionConfig, validPolicyConfig } from './support/config.ts'
+import { carAd10sVersion, carAdVersion, validConfig, validMultiVersionConfig, validPolicyConfig } from './support/config.ts'
 
 const SESSION = brandString<SessionId>('media-batch-session')
 const SESSION_B = brandString<SessionId>('media-batch-session-b')
@@ -1470,21 +1470,23 @@ test('an empty orchestrated query returns the snapshot without granting display'
     }, orchestratedExecOf(fixture.concludes)))
     assert.ok(fill.ok)
     const draft = fixture.ops.drafts.of(SESSION)
-    assert.equal(fixture.sends.length, 0, 'continue 只回传事实，不发送')
-    assert.equal(draft.shownRevision, undefined, 'continue 不授予展示资格')
-    assert.equal(fixture.concludes.length, 0)
+    // 齐图核对单与回复模式无关：continue 也由程序发送正文与独立确认行，回执正
+    // 确才授展示；发送后轮次继续，补答说明交回模型。
+    assert.equal(fixture.sends.length, 2, 'continue 齐图也由程序发送核对单两件')
+    assert.equal(draft.shownRevision, draft.revision, 'continue 发送回执正确后同样授予展示资格')
+    assert.equal(fill.note, '核对单已由程序发送；请回答用户的其余问题，不要重复核对单内容，也不要再调用 current 重新发送。')
+    assert.equal(fixture.concludes.length, 0, 'continue 不结束回合')
     const query = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
       items: [],
       reply: 'direct',
     }, orchestratedExecOf(fixture.concludes)))
     assert.ok(query.ok)
-    assert.equal(fixture.sends.length, 0, '空查询不发送')
-    assert.equal(draft.shownRevision, undefined, '空查询不授予展示资格')
+    assert.equal(fixture.sends.length, 2, '空查询不发送')
     assert.equal(fixture.concludes.length, 0, '空查询不结束回合')
     assert.ok(query.snapshot !== undefined, '空查询返回整份快照')
     assert.equal(query.snapshot?.revision, draft.revision)
     assert.equal(query.snapshot?.versionId, 'car-ad')
-    assert.equal(query.snapshot?.pendingConfirmation, false)
+    assert.equal(query.snapshot?.pendingConfirmation, true, '空查询不撤回已授予的展示资格')
     assert.deepEqual(Object.values(query.snapshot?.staged ?? {}).sort(), [1, 2, 3, 4, 5])
     assert.equal(query.snapshot?.ready, true, '齐槽且无未决项时标记可展示')
   } finally {
@@ -1493,21 +1495,39 @@ test('an empty orchestrated query returns the snapshot without granting display'
   }
 })
 
-test('continue and omitted reply hand the checklist back to the model without sending', async () => {
+test('continue and omitted reply keep gaps with the model but send the ready checklist themselves', async () => {
   for (const reply of ['continue', undefined] as const) {
     const harness = await BatchHarness.create()
     const fixture = await orchestrate(harness)
     try {
-      await harness.openRound(ORCHESTRATED_ITEMS.map(item => item.id))
-      const result = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
-        items: [...ORCHESTRATED_ITEMS],
+      // 缺口阶段仍交回模型补答：程序只发齐图后的标准核对单。
+      await harness.openRound(['1.1', '2.1'])
+      const gap = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+        items: [{ id: '1.1', angle: 'cabin' }, { id: '2.1', angle: 'side' }],
         ...(reply === undefined ? {} : { reply }),
       }, orchestratedExecOf(fixture.concludes)))
-      assert.ok(result.ok)
-      assert.equal(fixture.sends.length, 0, `${reply ?? '省略 reply'} 不发送缺口或汇总`)
+      assert.ok(gap.ok)
+      assert.equal(fixture.sends.length, 0, `${reply ?? '省略 reply'} 缺口事实交回模型，不发送`)
       assert.equal(fixture.concludes.length, 0)
+      assert.equal(fixture.ops.drafts.of(SESSION).shownRevision, undefined, '缺口不授予展示资格')
+      // 补齐后齐图：正文与独立确认行都由程序发送，回执正确才授展示，轮次继续。
+      await harness.openRound(['3.1', '4.1', '5.1'])
+      const fill = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+        items: [
+          { id: '3.1', angle: 'front' },
+          { id: '4.1', angle: 'rear' },
+          { id: '5.1', angle: 'scene' },
+        ],
+        ...(reply === undefined ? {} : { reply }),
+      }, orchestratedExecOf(fixture.concludes)))
+      assert.ok(fill.ok)
+      assert.equal(fixture.sends.length, 2, `${reply ?? '省略 reply'} 齐图也由程序发送核对单两件`)
+      const confirmLine = fixture.sends.at(-1) ?? ''
+      assert.match(confirmLine, /回复【确认】开始生成；回复【取消】放弃/u, '确认行独立成件')
       const draft = fixture.ops.drafts.of(SESSION)
-      assert.equal(draft.shownRevision, undefined, `${reply ?? '省略 reply'} 不授予展示资格`)
+      assert.equal(draft.shownRevision, draft.revision, `${reply ?? '省略 reply'} 发送回执正确后授予展示资格`)
+      assert.equal(fill.note, '核对单已由程序发送；请回答用户的其余问题，不要重复核对单内容，也不要再调用 current 重新发送。')
+      assert.equal(fixture.concludes.length, 0, `${reply ?? '省略 reply'} 不结束回合`)
     } finally {
       await fixture.ops.dispose()
       await harness.dispose()
@@ -1715,7 +1735,13 @@ test('a hot-swapped template invalidates the shown summary of the same version',
       override: [{ angle: 'cabin', id: '1.1' }],
     }, orchestratedExecOf(fixture.concludes)))
     assert.ok(touched.ok)
-    assert.equal(draft.shownRevision, undefined, '热更后旧汇总不再视为已展示')
+    // 热更使旧汇总失效（版本递增、展示资格撤销），齐图后的重新展示与回复模式
+    // 无关：continue 的替换提交也由程序发送新参数核对单，回执正确后重新授权。
+    assert.equal(fixture.sends.length, 4, '热更替换后 continue 也重新发送核对单两件')
+    const body = fixture.sends.at(-2) ?? ''
+    assert.match(body, /20 秒/u, '新核对单按热更后的参数渲染')
+    assert.equal(draft.shownRevision, draft.revision, '热更替换后的新汇总重新授予展示资格')
+    assert.notEqual(draft.shownRevision, undefined, '热更后旧汇总不再视为已展示：展示资格绑定新版本')
     const workflow = resolveWorkflowOf(hot, 'car-ad')
     const frozen = frozenSpecAlias(draft, workflow)
     assert.equal(frozen.defaults.duration, 20, '随后的确认冻结与当前配置一致')
@@ -2001,10 +2027,15 @@ test('an explained unused image does not block the checklist and ships with the 
       reply: 'continue',
     }, orchestratedExecOf(fixture.concludes)))
     assert.ok(batch.ok)
-    assert.equal(fixture.sends.length, 0)
+    // 齐图核对单与回复模式无关：已说明的未用图随正文一起由程序展示。
+    assert.equal(fixture.sends.length, 2, 'continue 齐图也由程序发送核对单两件')
+    const stagedBody = fixture.sends.at(0) ?? ''
+    assert.ok(stagedBody.includes('5 个角度都收齐了'), '正文按齐图汇总渲染')
+    assert.ok(stagedBody.includes('发动机舱'), '未用图的画面说明随核对单展示')
+    assert.equal(fixture.concludes.length, 0, 'continue 不结束回合')
     const reply = await runReplyTool(fixture.host, validConfig(), { action: 'current', reply: 'direct' }, orchestratedExecOf(fixture.concludes))
     assert.ok(reply.ok)
-    assert.equal(fixture.sends.length, 2, '已说明的未用图不阻断，宿主发完整核对单两件')
+    assert.equal(fixture.sends.length, 4, 'current 是显式重显入口，再次发送完整核对单两件')
     const body = fixture.sends.at(0) ?? ''
     assert.ok(body.includes('5 个角度都收齐了'), '正文按齐图汇总渲染')
     assert.ok(body.includes('发动机舱'), '未用图的画面说明随核对单展示')
@@ -2045,6 +2076,152 @@ test('unresolved candidates keep the summary ungranted and list their ordinals',
   }
 })
 
+test('choosing a candidate by text keeps the checklist program-sent and granted even for continue', async () => {
+  const harness = await BatchHarness.create()
+  const fixture = await orchestrate(harness)
+  try {
+    // 真机回归：模型只以文字选择候选（items 与 override 指向同一张候选图），
+    // reply 是 continue——核对单仍由程序发送完整两件，回执正确才授展示与确认
+    // 授权，不让模型转述一份没有确认行的齐图回答。
+    await harness.openRound([...ORCHESTRATED_ITEMS.map(item => item.id), '6.1'])
+    const candidates = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [...ORCHESTRATED_ITEMS, { id: '6.1', angle: 'side' }],
+      reply: 'continue',
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.ok(candidates.ok)
+    assert.equal(fixture.sends.length, 0, '候选未决时 continue 不发送，缺口事实交回模型')
+    const revisionBeforeChoice = fixture.ops.drafts.of(SESSION).revision
+    assert.equal(fixture.ops.drafts.of(SESSION).shownRevision, undefined, '候选未决不授展示资格')
+    // 文字选择候选：同 id 同 angle 写 items 与 override。
+    const chosen = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [{ id: '6.1', angle: 'side' }],
+      override: [{ angle: 'side', id: '6.1' }],
+      reply: 'continue',
+    }, orchestratedExecOf(fixture.concludes)))
+    assert.ok(chosen.ok)
+    assert.equal(fixture.sends.length, 2, '候选解决齐图后 continue 也由程序发送核对单两件')
+    assert.match(fixture.sends.at(-1) ?? '', /回复【确认】开始生成；回复【取消】放弃/u, '确认行独立成件')
+    const draft = fixture.ops.drafts.of(SESSION)
+    assert.equal(draft.revision, revisionBeforeChoice + 1, '替换使版本前进')
+    assert.equal(draft.shownRevision, draft.revision, '回执正确后按新版本授展示资格')
+    assert.equal(chosen.snapshot?.pendingConfirmation, true, '快照如实反映待确认')
+    assert.equal(chosen.snapshot?.ready, true)
+    assert.equal(chosen.note, '核对单已由程序发送；请回答用户的其余问题，不要重复核对单内容，也不要再调用 current 重新发送。')
+    assert.equal(fixture.concludes.length, 0, 'continue 全程不收尾')
+  } finally {
+    await fixture.ops.dispose()
+    await harness.dispose()
+  }
+})
+
+/** 模板3（贴膜对比）的测试版本：七角度两分组。 */
+function filmVersionOf(): ReturnType<typeof carAdVersion> {
+  const first = ['scene', 'beforeFront', 'beforeSide', 'beforeRear']
+  const second = ['afterFront', 'afterSide', 'afterRear']
+  return {
+    ...carAdVersion(), id: 'car-film-15s',
+    steps: [...first, ...second].map(key => ({ key, label: key, hint: key })),
+    collectionGroups: [{ keys: first, guide: '先发场地和贴膜前照片' }, { keys: second, guide: '请发贴膜后照片' }],
+  }
+}
+
+test('三个模板的文字选候选与换图 continue 链路都由程序发送核对单并授权', async () => {
+  // 每个模板同一链路：候选未决只交回模型 → 文字选候选（items+override 同一 id）
+  // 齐图后程序发送两件并授权 → 换图递增版本并重新发送授权。continue 全程不收尾。
+  const configs = [
+    { label: 'car-ad', config: validConfig(), select: undefined, stages: {
+      first: [
+        { id: '1.1', angle: 'cabin' }, { id: '2.1', angle: 'side' }, { id: '3.1', angle: 'front' },
+        { id: '4.1', angle: 'rear' }, { id: '5.1', angle: 'scene' }, { id: '6.1', angle: 'side' },
+      ],
+      candidates: [{ id: '6.1', angle: 'side' }],
+      swap: [{ id: '9.1', angle: 'scene' }],
+      round: [...ORCHESTRATED_ITEMS.map(item => item.id), '6.1'],
+    } },
+    { label: 'car-ad-10s', config: { ...validConfig(), versions: [carAdVersion(), carAd10sVersion()] }, select: 'car-ad-10s', stages: {
+      first: [
+        { id: '1.1', angle: 'cabin' }, { id: '2.1', angle: 'side' }, { id: '3.1', angle: 'front' },
+        { id: '4.1', angle: 'rear' }, { id: '5.1', angle: 'scene' }, { id: '6.1', angle: 'side' },
+      ],
+      candidates: [{ id: '6.1', angle: 'side' }],
+      swap: [{ id: '9.1', angle: 'scene' }],
+      round: [...ORCHESTRATED_ITEMS.map(item => item.id), '6.1'],
+    } },
+    { label: 'car-film-15s', config: { ...validConfig(), versions: [carAdVersion(), filmVersionOf()] }, select: 'car-film-15s', stages: {
+      first: [
+        { id: '1.1', angle: 'scene' }, { id: '2.1', angle: 'beforeFront' }, { id: '3.1', angle: 'beforeSide' },
+        { id: '4.1', angle: 'beforeRear' },
+      ],
+      second: [
+        { id: '5.1', angle: 'afterFront' }, { id: '8.1', angle: 'afterFront' },
+        { id: '6.1', angle: 'afterSide' }, { id: '7.1', angle: 'afterRear' },
+      ],
+      candidates: [{ id: '8.1', angle: 'afterFront' }],
+      swap: [{ id: '11.1', angle: 'scene' }],
+      round: ['1.1', '2.1', '3.1', '4.1'],
+      secondRound: ['5.1', '6.1', '7.1', '8.1'],
+    } },
+  ]
+  for (const each of configs) {
+    const harness = await BatchHarness.create()
+    const fixture = await orchestrate(harness, each.config)
+    const exec = () => orchestratedExecOf(fixture.concludes)
+    try {
+      if (each.select !== undefined) {
+        const selected = await runWorkflowSelect(fixture.host, each.config, { version: each.select }, exec())
+        assert.ok(selected.ok, `${each.label} 选择模板成功`)
+      }
+      // 第一组判图齐组（film 分组链路的第一段）：缺口交回模型，不发送。
+      await harness.openRound(each.stages.round)
+      const firstBatch = assertBatchSuccess(await runMediaStageBatch(fixture.host, each.config, {
+        items: each.stages.first,
+        reply: 'continue',
+      }, exec()))
+      assert.ok(firstBatch.ok)
+      if (each.stages.second !== undefined) {
+        // film 第二组：组内同角度两张候选一次提交，轮次结清后等待文字选择。
+        await harness.openRound(each.stages.secondRound ?? [])
+        const secondBatch = assertBatchSuccess(await runMediaStageBatch(fixture.host, each.config, {
+          items: each.stages.second ?? [],
+          reply: 'continue',
+        }, exec()))
+        assert.ok(secondBatch.ok)
+      }
+      assert.equal(fixture.sends.length, 0, `${each.label} 候选未决 continue 不发送`)
+      assert.equal(fixture.ops.drafts.of(SESSION).shownRevision, undefined, `${each.label} 候选未决不授权`)
+      // 文字选候选：同 id 同 angle 写 items 与 override，齐图后程序发送两件并授权。
+      const chosen = assertBatchSuccess(await runMediaStageBatch(fixture.host, each.config, {
+        items: each.stages.candidates,
+        override: each.stages.candidates.map(item => ({ angle: item.angle, id: item.id })),
+        reply: 'continue',
+      }, exec()))
+      assert.ok(chosen.ok)
+      assert.equal(fixture.sends.length, 2, `${each.label} 齐图 continue 由程序发送核对单两件`)
+      assert.match(fixture.sends.at(-1) ?? '', /回复【确认】开始生成/u, `${each.label} 确认行独立成件`)
+      const draft = fixture.ops.drafts.of(SESSION)
+      const revisionAfterChoice = draft.revision
+      assert.equal(draft.shownRevision, revisionAfterChoice, `${each.label} 回执正确后授展示资格`)
+      assert.equal(chosen.note, '核对单已由程序发送；请回答用户的其余问题，不要重复核对单内容，也不要再调用 current 重新发送。')
+      assert.equal(fixture.concludes.length, 0, `${each.label} continue 不收尾`)
+      // 换图：替换一个已占槽位，版本前进并重新发送授权。
+      await harness.openRound([...each.stages.swap.map(item => item.id)])
+      const swapped = assertBatchSuccess(await runMediaStageBatch(fixture.host, each.config, {
+        items: each.stages.swap,
+        override: each.stages.swap.map(item => ({ angle: item.angle, id: item.id })),
+        reply: 'continue',
+      }, exec()))
+      assert.ok(swapped.ok)
+      assert.equal(fixture.sends.length, 4, `${each.label} 换图 continue 重新发送核对单两件`)
+      assert.equal(fixture.ops.drafts.of(SESSION).shownRevision, fixture.ops.drafts.of(SESSION).revision, `${each.label} 换图后按新版本授权`)
+      assert.equal(fixture.ops.drafts.of(SESSION).revision, revisionAfterChoice + 1, `${each.label} 换图使版本前进`)
+      assert.equal(fixture.concludes.length, 0, `${each.label} 换图 continue 不收尾`)
+    } finally {
+      await fixture.ops.dispose()
+      await harness.dispose()
+    }
+  }
+})
+
 test('a mixed batch keeps current unsent even for continue', async () => {
   const harness = await BatchHarness.create()
   const fixture = await orchestrate(harness)
@@ -2055,7 +2232,11 @@ test('a mixed batch keeps current unsent even for continue', async () => {
       reply: 'continue',
     }, orchestratedExecOf(fixture.concludes)))
     assert.ok(batch.ok)
-    // 同批声明两次工具调用：current 的 direct 与 continue 都不发送。
+    // 齐图核对单与回复模式无关：stage_batch 的 continue 自己发送两件并授权。
+    assert.equal(fixture.sends.length, 2, 'stage_batch continue 齐图由程序发送核对单两件')
+    assert.equal(fixture.ops.drafts.of(SESSION).shownRevision, fixture.ops.drafts.of(SESSION).revision)
+    assert.equal(fixture.concludes.length, 0, 'stage_batch continue 不收尾')
+    // 同批声明两次工具调用：混批时 current 的 direct 与 continue 都不再发送。
     const callIds = ['mixed-a', 'mixed-b']
     const blocks = callIds.map(id => ({ type: 'tool-call', name: 'im_video_reply', id, arguments: '{}' }))
     const events = [
@@ -2080,9 +2261,8 @@ test('a mixed batch keeps current unsent even for continue', async () => {
     for (const reply of ['direct', 'continue'] as const) {
       const replyResult = await runReplyTool(fixture.host, validConfig(), { action: 'current', reply }, mixedExec)
       assert.ok(replyResult.ok)
-      assert.equal(fixture.sends.length, 0, `混批时 ${reply} 不发送`)
+      assert.equal(fixture.sends.length, 2, `混批时 ${reply} 不再增发`)
       assert.equal(fixture.concludes.length, 0, `混批时 ${reply} 不收尾`)
-      assert.equal(fixture.ops.drafts.of(SESSION).shownRevision, undefined, `混批时 ${reply} 不授展示资格`)
     }
   } finally {
     await fixture.ops.dispose()
@@ -2135,6 +2315,28 @@ test('a mixed batch keeps the direct checklist unsent and ungranted', async () =
     assert.equal(fixture.sends.length, 0, `混批时批量 direct 后置不得发送:${fixture.sends.length}`)
     assert.equal(fixture.ops.drafts.of(SESSION).shownRevision, undefined, '混批时不授予展示资格')
     assert.equal(fixture.concludes.length, 0, '混批时不结束回合')
+  } finally {
+    await fixture.ops.dispose()
+    await harness.dispose()
+  }
+})
+
+test('an exclusive batch without any consumed inbound keeps the checklist unsent and ungranted', async () => {
+  const harness = await BatchHarness.create()
+  const fixture = await orchestrate(harness)
+  try {
+    await harness.openRound(ORCHESTRATED_ITEMS.map(item => item.id))
+    // 独占单调用但本轮没有任何已消费的真实入站：没有本轮授权依据，齐图核对单
+    // 不得发送、不得授予展示，也不收尾。
+    const result = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {
+      items: [...ORCHESTRATED_ITEMS],
+      reply: 'direct',
+    }, shapedExecOf(fixture.concludes, ['batch-a'])))
+    assert.ok(result.ok)
+    assert.equal(fixture.sends.length, 0, `无真实入站不得发送核对单:${fixture.sends.length}`)
+    assert.equal(result.note, '这一轮没有核实到您的消息，正式核对单未发送；请让我在下一轮单独调用 current（direct）重新发送。')
+    assert.equal(fixture.ops.drafts.of(SESSION).shownRevision, undefined, '无真实入站不授予展示资格')
+    assert.equal(fixture.concludes.length, 0, '无真实入站不结束回合')
   } finally {
     await fixture.ops.dispose()
     await harness.dispose()

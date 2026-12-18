@@ -141,6 +141,8 @@ export interface WaitState {
   pollBudget?: PollBudget | undefined
   /** 任务终态；一旦写入不再回退。 */
   terminal?: { readonly status: 'succeeded' | 'failed' | 'cancelled' | 'expired' | 'unknown'; readonly reason?: string | undefined } | undefined | undefined
+  /** 首次可靠终态的落盘时刻；与 `terminal` 同拍写入，之后不再变化。缺席表示旧记录无终态时刻证据，用时不冻结也省略。 */
+  terminalAt?: number | undefined
   /** 最近一次查询失败的稳定说明；不是任务状态。 */
   lastQueryError?: string | undefined
 }
@@ -279,6 +281,8 @@ const waitStateSchema = z.object({
   // 冻结预算缺席的旧行照常加载：轮询侧按运行中配置执行，不损坏行。
   pollBudget: pollBudgetSchema.optional(),
   terminal: z.object({ status: z.enum(['succeeded', 'failed', 'cancelled', 'expired', 'unknown']), reason: z.string().optional() }).optional(),
+  // 终态时刻缺席的旧行照常加载：用时投影省略时长，不损坏行。
+  terminalAt: z.number().optional(),
   lastQueryError: z.string().optional(),
 })
 

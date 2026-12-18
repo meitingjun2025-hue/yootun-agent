@@ -17,3 +17,4 @@
 | [creative-runs-dispose-determinism.md](features/creative-runs-dispose-determinism.md) | 创作台 dispose 迟到受理用例改 `gatedConnector.entered` 确定性屏障，去掉 500 次轮询脆弱等待 | 本地专项验收通过，待远端打包 |
 | [hr-ledger-render-ready.md](features/hr-ledger-render-ready.md) | 调休台账等待搜索结果实际渲染 | 本地专项验收通过，待远端打包 |
 | [im-bots-workspace-cleanup.md](features/im-bots-workspace-cleanup.md) | IM 机器人测试等待挂载后再清理工作目录 | 本地通过，待远端打包 |
+| [wx-video-standard-reply-hardening.md](features/wx-video-standard-reply-hardening.md) | 微信视频五项真机缺陷修复：动作分件键入站身份化防冷启动回执冲突、成功用时按终态时刻冻结、/new 后零记录答复明确当前会话局限、齐图核对单不受 reply 模式影响、用户可见提醒媒体 id 替换为发送序号 | 开发与自测完成，待 review 验证 |
