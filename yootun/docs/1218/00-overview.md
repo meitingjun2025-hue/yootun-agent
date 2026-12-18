@@ -13,3 +13,4 @@
 | [creative-workbench-canvas-actions.md](features/creative-workbench-canvas-actions.md) | 创作台预览操作栏按中栏宽度单行排列 | 本地验收通过 |
 | [creative-workbench-canvas-pan.md](features/creative-workbench-canvas-pan.md) | 创作台图片直接拖动、按适窗尺寸缩小 | 本地验收通过 |
 | [im-platform-neutral-facade.md](features/im-platform-neutral-facade.md) | 门禁平台中立扫描回归：净化缺省与 `/new` 欢迎平台约定下沉 `dsh-im-kit`，业务插件源码零平台字面量 | 本地专项验收通过，待远端打包 |
+| [creative-runs-dispose-determinism.md](features/creative-runs-dispose-determinism.md) | 创作台 dispose 迟到受理用例改 `gatedConnector.entered` 确定性屏障，去掉 500 次轮询脆弱等待 | 本地专项验收通过，待远端打包 |

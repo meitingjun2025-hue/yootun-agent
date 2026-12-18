@@ -683,18 +683,19 @@ test('受理返回时票据已失效：不落盘（拒绝迟到写）、编号�
 })
 
 test('dispose 隔离迟到受理：abort 在途调用、结果不落盘、此后拒绝新提交', async () => {
-  const h = await makeHarness()
+  const h = await makeGatedHarness()
   try {
-    const deferred = Promise.withResolvers<ToolCallOutcome>()
-    h.connector.enqueue(() => deferred.promise)
     const intentId = newIntentId()
     const pending = h.submit({ intentId })
-    await until(() => h.store.readIndex().runs.length === 1, 'run registered')
-    await until(() => h.connector.calls.length === 1, 'create call issued')
+    // 确定性屏障：等创建调用进入连接器再 dispose。submitIntent 先 await 登记
+    // 落盘（写盘成功后才更新快照）再发起创建，进入信号即同时证明 run 已持久
+    // 登记，不靠轮询时序。
+    await h.connector.entered(0)
     const signal = h.connector.calls[0]?.signal
     h.service.dispose()
     assert.equal(signal?.aborted, true, 'dispose must abort the in-flight create call')
-    deferred.resolve({ structuredContent: acceptancePayload(REMOTE_A), content: null })
+    // 放行闸释放后连接器回受理快照，构造 dispose 后的迟到受理。
+    h.connector.release()
     const outcome = await pending
     assert.equal(outcome.kind, 'access-lost', 'a late acceptance after dispose must not write the index')
     const run = h.store.readIndex().runs[0]
