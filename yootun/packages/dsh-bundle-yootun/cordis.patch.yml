@@ -105,6 +105,15 @@
     # 最大顺位 54 后追加。
     - id: yootun-creative-workbench
       name: '@yootun/dsh-creative-workbench'
+      # 仅批准 Ark 与 GPT 的成品下载地址；GPT 主机必须同时在 443 端口清单中。
+      config:
+        downloads:
+          openaiHost: xica-ai-public.tos-s3-cn-beijing.volces.com
+          approvedHosts:
+            - host: ark-acg-cn-beijing.tos-cn-beijing.volces.com
+              ports: [443]
+            - host: xica-ai-public.tos-s3-cn-beijing.volces.com
+              ports: [443]
     # IM 接入（工单 M1 飞书最小闭环，2026-11-30；M3 产品化补齐监管与设置页）：
     # 路由与流式卡片渲染两个业务插件随官方 im-bundle 的 im 行生效；机器人注册
     # 表（yootun-im-bots）按注册表与 credentials 动态挂载适配器并提供规则提供

@@ -19,6 +19,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createRequire } from 'node:module'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
@@ -202,7 +204,7 @@ function installStandIn(ctx: Context, name: string, value: unknown): void {
  * webServer faces are isolated stand-ins. 适配器行显式停用（本组合不依赖环境变量
  * 求值的 `!!js` disabled 表达式）。
  */
-async function bootCreativeComposition(payload: unknown): Promise<CreativeComposition> {
+async function bootCreativeComposition(payload: unknown, getOrigin = () => 'http://127.0.0.1:3210'): Promise<CreativeComposition> {
   const connector = new SyntheticConnector()
   connector.payload = payload
   const routes = new Map<string, RecordedRouteHandler>()
@@ -219,7 +221,7 @@ async function bootCreativeComposition(payload: unknown): Promise<CreativeCompos
   // 隔离替身。
   installStandIn(ctx, 'yootunWorkbench', connector)
   installStandIn(ctx, 'webServer', {
-    getOrigin: () => 'http://127.0.0.1:3210',
+    getOrigin,
     // 与真实 webserver 同契约：register 返回可调用释放函数（cordis effect 只
     // 收集可调用释放值；对象形态的 {dispose} 会被判 Invalid effect）。
     register: (route: { kind: string; path: string; handler: RecordedRouteHandler }) => {
@@ -238,6 +240,8 @@ async function bootCreativeComposition(payload: unknown): Promise<CreativeCompos
   ])
   for (const patch of list as PatchList[]) {
     for (const row of patch.insert ?? []) {
+      // 仅隔离测试图库；下载和模型配置完全来自正式组合。
+      if (row.id === 'yootun-creative-workbench') row.config = { ...row.config, stateDir: root }
       if (row.id === 'im-wecom' || row.id === 'im-feishu') {
         // 适配器行显式停用：不在本组合求值 `!!js` 环境表达式，也不挂任何平台。
         row.disabled = true
@@ -373,4 +377,53 @@ test('卸载清理：失效退订、路由撤销、服务停用且失效事件�
   await tick()
   assert.equal(connector.calls.length, callsBefore, '卸载后失效事件不触发新解析')
   assert.equal(service.state.getSnapshot().generation, generationBefore, '卸载后代次冻结')
+})
+
+test('正式组合下载信任域：授权后 bootstrap 允许生成且两 Ark 与 GPT 可见、GPT 2 参考 1 输出', { timeout: 30_000 }, async (t) => {
+  let url = ''
+  const composition = await bootCreativeComposition(grantedPayload('emp-1'), () => url)
+  const { service, routes } = composition
+  t.after(() => composition.close())
+  const handler = routes.get(ROUTE_PATH)
+  assert.ok(handler !== undefined)
+  const server = createServer((req, res) => {
+    void handler(req, res).catch((error: Error) => res.destroy(error))
+  })
+  t.after(async () => {
+    if (!server.listening) return
+    const closed = once(server, 'close')
+    server.close()
+    server.closeAllConnections()
+    await closed
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  assert.ok(address !== null && typeof address === 'object')
+  url = `http://127.0.0.1:${String(address.port)}`
+  await waitFor(() => service.state.getSnapshot().phase === 'authorized')
+  const response = await fetch(`${url}${ROUTE_PATH}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: url },
+    body: JSON.stringify({ action: 'bootstrap' }),
+  })
+  assert.equal(response.status, 200)
+  const payload = (await response.json()) as Record<string, unknown>
+  assert.equal(payload['status'], 'ok')
+
+  // 下载批准域就位 ⇒ 允许生成；批量未配置保持安全默认关闭。
+  const limits = payload['limits'] as Record<string, unknown>
+  assert.equal(limits['creationEnabled'], true, '批准域就位后 bootstrap 允许生成')
+  assert.equal(limits['maxCount'], 1, '正式组合不开启批量：受理上限保持 1')
+
+  // 模型投影：两 Ark 档案 + GPT 档案都可见。
+  const models = payload['models'] as Array<Record<string, unknown>>
+  assert.equal(models.length, 3, '两 Ark 与 GPT 档案都进 bootstrap 投影')
+  const arkModels = models.filter((model) => model['channel'] === 'ark')
+  assert.equal(arkModels.length, 2, '两个 Ark 档案可见')
+  const gpt = models.find((model) => model['modelId'] === 'gpt-image-2.5-sunburst')
+  assert.ok(gpt !== undefined, 'GPT 档案可见')
+  assert.equal(gpt['channel'], 'openai')
+  assert.equal(gpt['maxReferences'], 2, 'GPT 参考图上限 2')
+  assert.equal(gpt['maxCount'], 1, 'GPT 单张输出')
 })
