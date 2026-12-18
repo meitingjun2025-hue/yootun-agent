@@ -25,6 +25,7 @@ import type {
 } from './schema.ts'
 import { RATIOS } from './schema.ts'
 import { CreationForm } from './CreationForm.tsx'
+import { GenerationStage, type GenerationStageInfo } from './GenerationStage.tsx'
 import { RecentRuns, type RecentRunsProps } from './RecentRuns.tsx'
 import { slotDisplayOf, statusKeyOf } from './ResultGrid.tsx'
 import { StudioCanvas, type StudioCanvasAsset } from './StudioCanvas.tsx'
@@ -214,7 +215,17 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
   const recent: CreativeRunSummary[] = state.recent.filter(row => row.runId !== active?.runId)
   if (active !== null) recent.unshift({ ...active, title: firstLineOf(active.prompt), cover: null })
   const latest = recent.find(row => row.slots === undefined || liveSlots(row.slots).length > 0)
-  const targetId = blank ? null : previewTarget === 'active' ? active?.runId ?? latest?.runId ?? null : previewTarget
+  // 本次提交在途（延迟受理/核查中）：提交时冻结的意图快照，本次生成态绑定
+  // 它而非可变草稿。未主动选历史时不回退近史——从提交开始中央只呈现本次生
+  // 成态，绝不短暂顶替显示上一张旧图；显式历史选择（previewTarget 非 active）
+  // 仍照常呈现。
+  const submissionSnapshot = state.submit.kind === 'pending' || state.submit.kind === 'verifying'
+    ? state.submit.snapshot
+    : null
+  const submissionPending = submissionSnapshot !== null && previewTarget === 'active'
+  const targetId = blank ? null : previewTarget === 'active'
+    ? active?.runId ?? (submissionPending ? null : latest?.runId ?? null)
+    : previewTarget
   const historyId = targetId === active?.runId ? null : targetId
   useEffect(() => {
     if (historyId === null) return
@@ -236,6 +247,12 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
   const selectedIndex = selected?.index
   const selection = useMemo(() => targetId !== null && selectedIndex !== undefined
     ? { runId: targetId, index: selectedIndex } : null, [targetId, selectedIndex])
+  // 本次生成态（仅预览目标恰为本次提交的受理 run 时派生；显式历史预览与
+  // paused / rejected / 未知等相位走既有呈现）。舞台存在期间中央无其他状态
+  // 行与操作按钮，状态文本唯一。
+  const activeRunStage = previewRun !== null && previewRun.runId === active?.runId
+    ? generationStageOf(previewRun, visible)
+    : null
   const selectImage = (runId: CreativeRunId, index: number): void => {
     setBlank(false)
     setPreviewTarget(runId === active?.runId ? 'active' : runId)
@@ -670,7 +687,27 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
                                     <p role='alert'>{t('preview.loadFailed')}</p>
                                     <Button onClick={() => { setHistoryReadKey(value => value + 1) }}>{t('action.retry')}</Button>
                                   </div>
-                                ) : previewRun === null ? empty : (
+                                ) : previewRun === null
+                                  ? submissionPending && submissionSnapshot !== null
+                                    ? (
+                                        // 延迟受理：中央只呈现本次提交态（冻结快照），无近史回退。
+                                        <GenerationStage
+                                          t={t}
+                                          models={bootstrap?.models}
+                                          info={{ phase: 'submitting', ...snapshotStageInfoOf(submissionSnapshot) }}
+                                        />
+                                      )
+                                    : empty
+                                  : activeRunStage !== null
+                                    ? (
+                                        // 受理后生成/保存中：单一状态文本的舞台，绑定受理投影。
+                                        <GenerationStage
+                                          t={t}
+                                          models={bootstrap?.models}
+                                          info={{ phase: activeRunStage, ...runStageInfoOf(previewRun) }}
+                                        />
+                                      )
+                                    : (
                                   <div className={css.activeRun}>
                                     <RunStatus t={t} run={previewRun} onResume={() => { actions.resumeQuery() }} />
                                     {canvasElement ?? (display && selected ? (
@@ -828,6 +865,54 @@ function submitBlockKeyOf(reason: CreativeSubmitBlockReason): CreativeLocaleKey 
     case 'refsReading': return 'confirm.blockedRefsReading'
     case 'refsFailed': return 'confirm.blockedRefsFailed'
     case 'refsOverLimit': return 'confirm.blockedRefsOverLimit'
+  }
+}
+
+/**
+ * 受理 run 的中央生成态派生（与 {@linkcode RunStatus} 同一状态源口径）：
+ * `submitting`/`tracking` 为生成中；远端已成功且保存未落定为保存中。批次内
+ * 已有可显示的已保存作品（部分完成）返回 `null` 退回画布视图——画布视图的
+ * 进度行承担部分完成呈现。paused / rejected / 未知等相位不属生成态，返回
+ * `null` 由既有状态行与动作入口呈现（错误恢复不进舞台）。
+ * @param run - the accepted run projection.
+ * @param visibleSlots - the live (non-deleted) slots of the previewed run.
+ * @returns the stage phase, or `null` when the canvas view applies.
+ */
+function generationStageOf(run: CreativeRun, visibleSlots: readonly CreativeRunSlot[]): 'generating' | 'saving' | null {
+  const hasSaved = visibleSlots.some(slot => slotDisplayOf(slot).kind === 'saved')
+  if (run.phase === 'submitting' || run.phase === 'tracking') return hasSaved ? null : 'generating'
+  const saving = run.slots.some(slot => slot.remote === 'succeeded' && (slot.save === 'none' || slot.save === 'fetching'))
+  return saving && !hasSaved ? 'saving' : null
+}
+
+/** 舞台信息（冻结快照来源；延迟受理相位绑定提交时意图，不读可变草稿）。 */
+function snapshotStageInfoOf(snapshot: {
+  readonly prompt: string
+  readonly modelId: string
+  readonly ratio: string | null
+  readonly resolution: CreativeRunSettings['resolution']
+  readonly count: number
+  readonly format: CreativeRunSettings['outputFormat']
+}): Omit<GenerationStageInfo, 'phase'> {
+  return {
+    prompt: snapshot.prompt,
+    modelId: snapshot.modelId,
+    ratio: snapshot.ratio,
+    resolution: snapshot.resolution,
+    count: snapshot.count,
+    outputFormat: snapshot.format,
+  }
+}
+
+/** 舞台信息（受理投影来源；字段为请求时值，与草稿无关）。 */
+function runStageInfoOf(run: CreativeRun): Omit<GenerationStageInfo, 'phase'> {
+  return {
+    prompt: run.prompt,
+    modelId: run.settings.model,
+    ratio: run.settings.ratio,
+    resolution: run.settings.resolution,
+    count: run.requestedCount,
+    outputFormat: run.settings.outputFormat,
   }
 }
 

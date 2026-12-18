@@ -21,5 +21,6 @@ export {
   IconUploadOutlineRegular,
   IconLoadingOutlineRegular,
   IconSearchOutlineRegular,
+  IconSparkleRegular,
   IconWarningTriangleOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives/src/client/icons/index.tsx'

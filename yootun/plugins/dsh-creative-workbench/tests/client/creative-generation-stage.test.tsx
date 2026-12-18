@@ -1,0 +1,478 @@
+/**
+ * 创作台本次生成态舞台行为测试（vitest，jsdom；实施单
+ * `docs/1218/features/creative-workbench-generation-stage.md` §5）：拦在真实
+ * 读取层外侧替换全局 `fetch`、对象 URL 静态面，把真实 Host 响应喂给真实
+ * `api.ts → flows.ts → creative-store → WorkbenchPage 全组件树`。覆盖用户真
+ * 机反馈的可自动化部分——
+ *
+ * - 提交在途（延迟受理）中央不闪上一张旧图：无可操作上一张作品按钮、无保
+ *   存表述（未受理不假称已生成）、舞台绑定提交时冻结快照（期间编辑草稿不
+ *   改变显示）。
+ * - 受理后生成态：单一状态文本、真实模型信息、本次参数取自受理投影。
+ * - 过渡到保存与加载完成：保存相位呈现后画布承接已保存作品。
+ * - 主动选历史保留：生成期间显式选择历史仍可查看旧图。
+ * - 错误恢复：明确未受理就地呈现失败原因，无舞台、无假生成态。
+ * 运行：`pnpm --filter @yootun/dsh-creative-workbench test`（vitest 段）。
+ */
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { WorkbenchPage, type EmployeeObservable, type WorkbenchLocale, type WorkbenchTranslate } from '../../src/client/WorkbenchPage.tsx'
+import { en, zh } from '../../src/client/locales.ts'
+import { refZh } from '../../src/client/reference-locales.ts'
+import { resultZh } from '../../src/client/result-locales.ts'
+import { galleryZh } from '../../src/client/gallery-locales.ts'
+import { detailZh } from '../../src/client/detail-locales.ts'
+import { canvasZh } from '../../src/client/canvas-locales.ts'
+import { CreativeWorkbenchStore } from '../../src/client/creative-store.ts'
+import type { AccessEmployee } from '@yootun/dsh-workbench-access/src/types.ts'
+import type { CreativeAssetId, CreativeRunId } from '../../src/client/schema.ts'
+
+// ---------------------------------------------------------------------------
+// fetch 替身：action JSON 与 /file 二进制两条路由（与 creative-page.test 同法）。
+// ---------------------------------------------------------------------------
+
+interface RecordedRequest {
+  readonly url: string
+  readonly body: Record<string, unknown>
+}
+
+let requests: RecordedRequest[] = []
+let respond: (request: RecordedRequest) => Response | Promise<Response> = () => {
+  throw new Error('test did not install a responder')
+}
+
+const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 1])
+
+const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const url = String(input)
+  if (url.endsWith('/file')) {
+    return new Response(PNG_BYTES, { status: 200, headers: { 'content-type': 'image/png' } })
+  }
+  const body = JSON.parse(typeof init?.body === 'string' ? init.body : 'null') as Record<string, unknown>
+  const request: RecordedRequest = { url, body }
+  requests.push(request)
+  return respond(request)
+})
+
+beforeEach(() => {
+  requests = []
+  vi.stubGlobal('fetch', fetchMock)
+})
+
+afterEach(() => {
+  cleanup()
+  for (const store of liveStores) store.dispose()
+  liveStores.length = 0
+  vi.unstubAllGlobals()
+  URL.createObjectURL = originalCreateObjectURL
+  URL.revokeObjectURL = originalRevokeObjectURL
+})
+
+function jsonResponse(payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } })
+}
+
+function okEnvelopeOf(payload: Record<string, unknown>): Response {
+  return jsonResponse({ status: 'ok', ...payload })
+}
+
+// ---------------------------------------------------------------------------
+// 对象 URL 静态面替身（jsdom 不实现 Blob URL）。
+// ---------------------------------------------------------------------------
+
+let blobUrlSeq = 0
+const originalCreateObjectURL = URL.createObjectURL
+const originalRevokeObjectURL = URL.revokeObjectURL
+
+beforeEach(() => {
+  URL.createObjectURL = vi.fn(() => {
+    blobUrlSeq += 1
+    return `blob:mock-${String(blobUrlSeq)}`
+  })
+  URL.revokeObjectURL = vi.fn(() => undefined)
+})
+
+// ---------------------------------------------------------------------------
+// wire fixture：一段已保存历史 + 一次本次提交（runId/assetId 全程可辨）。
+// ---------------------------------------------------------------------------
+
+const OLD_UUID = '0a0a0a0a-4b5a-4678-9abc-def012345678'
+const NEW_UUID = '0b1e2d3c-4b5a-4678-9abc-def012345678'
+const RUN_OLD = `cwr-${OLD_UUID}` as CreativeRunId
+const RUN_NEW = `cwr-${NEW_UUID}` as CreativeRunId
+const ASSET_OLD = `cwa-${OLD_UUID}` as CreativeAssetId
+const ASSET_NEW = `cwa-${NEW_UUID}` as CreativeAssetId
+
+const OLD_PROMPT = '旧图提示词：东方明珠夜景'
+const NEW_PROMPT = '本次新提示词：高山湖泊与白帆'
+
+const MODEL_WIRE = {
+  modelId: 'doubao-seedream-5-5-261028',
+  displayName: 'Seedream 5.5',
+  channel: 'ark',
+  maxReferences: 5,
+  maxCount: 4,
+  sizeTiers: ['1K', '1.5K', '2K'],
+  outputFormats: ['png', 'jpeg'],
+  defaultOutputFormat: 'png',
+  backgrounds: ['auto', 'opaque', 'transparent'],
+  defaultBackground: 'auto',
+  transparentBackgroundReferenceImages: null,
+  optimizeModes: ['standard'],
+  defaultOptimizeMode: 'standard',
+}
+
+const LIMITS_WIRE = {
+  creationEnabled: true,
+  maxCount: 4,
+  maxReferences: 5,
+  promptMaxCodepoints: 4000,
+  maxBytesPerImage: 4194304,
+  maxDecodedPixels: 6144,
+  maxRequestBytes: 25165824,
+}
+
+/** 本次提交的请求参数（比例/档位/格式全部异于默认，参数行可辨来源）。 */
+const NEW_SETTINGS_WIRE = {
+  channel: 'ark',
+  model: 'doubao-seedream-5-5-261028',
+  ratio: '3:4',
+  resolution: '2K',
+  outputFormat: 'jpeg',
+  background: 'auto',
+  optimizeMode: 'standard',
+}
+
+const OLD_SETTINGS_WIRE = {
+  channel: 'ark',
+  model: 'doubao-seedream-5-5-261028',
+  ratio: null,
+  resolution: '1K',
+  outputFormat: 'png',
+  background: 'auto',
+  optimizeMode: 'standard',
+}
+
+const BOOTSTRAP_WIRE = {
+  models: [MODEL_WIRE],
+  defaults: {
+    modelId: 'doubao-seedream-5-5-261028',
+    ratio: null,
+    resolution: '1K',
+    count: 1,
+    ratios: ['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16'],
+    ratioPixels: {
+      '1:1': { '1K': { width: 1024, height: 1024 }, '1.5K': { width: 1536, height: 1536 }, '2K': { width: 2048, height: 2048 } },
+      '3:2': { '1K': { width: 1248, height: 832 }, '1.5K': { width: 1872, height: 1248 }, '2K': { width: 2496, height: 1664 } },
+      '2:3': { '1K': { width: 832, height: 1248 }, '1.5K': { width: 1248, height: 1872 }, '2K': { width: 1664, height: 2496 } },
+      '4:3': { '1K': { width: 1152, height: 864 }, '1.5K': { width: 1792, height: 1344 }, '2K': { width: 2368, height: 1776 } },
+      '3:4': { '1K': { width: 864, height: 1152 }, '1.5K': { width: 1344, height: 1792 }, '2K': { width: 1776, height: 2368 } },
+      '16:9': { '1K': { width: 1344, height: 756 }, '1.5K': { width: 2048, height: 1152 }, '2K': { width: 2688, height: 1512 } },
+      '9:16': { '1K': { width: 756, height: 1344 }, '1.5K': { width: 1152, height: 2048 }, '2K': { width: 1512, height: 2688 } },
+    },
+  },
+  limits: LIMITS_WIRE,
+  recent: [{
+    runId: RUN_OLD,
+    createdAt: '2026-12-17T08:32:00Z',
+    updatedAt: '2026-12-17T08:33:00Z',
+    phase: 'settled',
+    requestedCount: 1,
+    title: OLD_PROMPT,
+    slots: [{ index: 1, remote: 'succeeded', save: 'saved', assetId: ASSET_OLD, errorCode: null }],
+    cover: null,
+  }],
+  revision: 1,
+}
+
+function runWireOf(runId: CreativeRunId, phase: string, remote: string, save: string, prompt: string): Record<string, unknown> {
+  return {
+    runId,
+    kind: 'image',
+    createdAt: '2026-12-18T08:32:00Z',
+    updatedAt: '2026-12-18T08:33:00Z',
+    phase,
+    requestedCount: 1,
+    prompt,
+    settings: runId === RUN_NEW ? NEW_SETTINGS_WIRE : OLD_SETTINGS_WIRE,
+    referenceCount: 0,
+    remoteId: null,
+    slots: [{
+      index: 1,
+      remote,
+      save,
+      assetId: save === 'saved' ? (runId === RUN_NEW ? ASSET_NEW : ASSET_OLD) : null,
+      errorCode: null,
+    }],
+    revision: 3,
+  }
+}
+
+/** 详情读取（画布取详情核对身份：runId/index/assetId 必须与请求一致）。 */
+function detailWireOf(runId: CreativeRunId, assetId: CreativeAssetId, prompt: string): Record<string, unknown> {
+  return {
+    assetId,
+    runId,
+    index: 1,
+    kind: 'image',
+    createdAt: '2026-12-18T08:32:00Z',
+    mime: 'image/png',
+    width: 1024,
+    height: 1024,
+    bytes: 2048,
+    favorite: false,
+    prompt,
+    settings: runId === RUN_NEW ? NEW_SETTINGS_WIRE : OLD_SETTINGS_WIRE,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 渲染替身（与首屏测试同构）。
+// ---------------------------------------------------------------------------
+
+const ALICE: AccessEmployee = { employeeId: 'emp-1', account: 'E-emp-1', displayName: '甲' }
+
+class EmployeeSeat implements EmployeeObservable {
+  private current: AccessEmployee | null = ALICE
+  private readonly listeners = new Set<() => void>()
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
+  }
+
+  readonly getSnapshot = (): AccessEmployee | null => this.current
+
+  set(employee: AccessEmployee | null): void {
+    this.current = employee
+    for (const listener of [...this.listeners]) listener()
+  }
+}
+
+/** 注册词典的合并键集（与 index.ts 的注册词典同构）。 */
+const allZh: Record<string, string> = { ...zh, ...refZh, ...resultZh, ...galleryZh, ...detailZh, ...canvasZh }
+
+const translate: WorkbenchTranslate = (key, values) => {
+  const text = allZh[key]
+  if (text === undefined) throw new Error(`unexpected locale key: ${String(key)}`)
+  if (values === undefined) return text
+  return text.replace(/\{(\w+)\}/gu, (match, token: string) => values[token] === undefined ? match : String(values[token]))
+}
+
+/** 快照常量：useSyncExternalStore 要求两次变化之间引用稳定。 */
+const LOCALE_SNAPSHOT = { active: 'zh' }
+
+const LOCALE_SEAT: WorkbenchLocale = {
+  subscribe: () => () => undefined,
+  getSnapshot: () => LOCALE_SNAPSHOT,
+}
+
+const liveStores: CreativeWorkbenchStore[] = []
+
+function renderPage(employee: EmployeeObservable, pollIntervalMs = 5): void {
+  const store = new CreativeWorkbenchStore({ employee, pollIntervalMs })
+  liveStores.push(store)
+  render(<WorkbenchPage locale={LOCALE_SEAT} t={translate} employee={employee} store={store} />)
+}
+
+async function typePrompt(text: string): Promise<HTMLTextAreaElement> {
+  const textarea = screen.getByPlaceholderText(zh['form.promptPlaceholder']) as HTMLTextAreaElement
+  fireEvent.change(textarea, { target: { value: text } })
+  return textarea
+}
+
+function submitButton(): HTMLButtonElement {
+  return screen.getByRole('button', { name: translate('action.generate', { count: 1 }) }) as HTMLButtonElement
+}
+
+describe('创作台本次生成态舞台', () => {
+  it('延迟受理不闪旧图：中央只有本次提交态，绑定冻结快照，无保存表述', async () => {
+    let releaseCreate: ((response: Response) => void) | undefined
+    respond = request => {
+      const body = request.body
+      switch (body['action']) {
+        case 'bootstrap': return okEnvelopeOf(BOOTSTRAP_WIRE)
+        case 'asset': return okEnvelopeOf({ asset: detailWireOf(RUN_OLD, ASSET_OLD, OLD_PROMPT) })
+        case 'create': return new Promise<Response>(resolve => { releaseCreate = resolve })
+        case 'run': return okEnvelopeOf({ run: String(body['runId']) === RUN_NEW
+          ? runWireOf(RUN_NEW, 'tracking', 'queued', 'none', NEW_PROMPT)
+          : runWireOf(RUN_OLD, 'settled', 'succeeded', 'saved', OLD_PROMPT) })
+        default: throw new Error(`unexpected action: ${String(body['action'])}`)
+      }
+    }
+    renderPage(new EmployeeSeat())
+    await screen.findByText(zh['form.prompt'])
+    await typePrompt(NEW_PROMPT)
+    fireEvent.click(submitButton())
+
+    // 提交在途：中央只有本次提交态舞台；无画布、无旧图、无任何可操作的
+    // 上一张作品按钮（近史栏保留选择入口是主动选历史，不属于中央）。
+    const stage = await screen.findByTestId('generation-stage')
+    expect(stage.getAttribute('data-phase')).toBe('submitting')
+    expect(stage.getAttribute('role')).toBe('status')
+    expect(screen.queryByTestId('studio-canvas')).toBeNull()
+    expect(screen.queryByTestId('canvas-image')).toBeNull()
+    expect(screen.queryByTestId('canvas-actions')).toBeNull()
+    // 未受理不假称已生成：无保存表述、无完成态画布元信息。
+    expect(screen.queryByText(zh['preview.saving'])).toBeNull()
+    expect(screen.queryByText(canvasZh['canvas.saveSaved'])).toBeNull()
+    expect(screen.queryByTestId('canvas-meta')).toBeNull()
+    // 舞台绑定提交时冻结快照：提示词、模型与参数行如实。
+    expect(screen.getByTestId('generation-stage-prompt').textContent).toBe(NEW_PROMPT)
+    expect(screen.getByTestId('generation-stage-params').textContent).toContain('自动')
+    expect(screen.getByTestId('generation-stage-params').textContent).toContain('1K')
+
+    // 快照绑定而非可变草稿：延迟受理期间编辑草稿，舞台显示不变。
+    await typePrompt('被编辑的草稿提示词')
+    expect(screen.getByTestId('generation-stage-prompt').textContent).toBe(NEW_PROMPT)
+    expect((screen.getByPlaceholderText(zh['form.promptPlaceholder']) as HTMLTextAreaElement).value).toBe('被编辑的草稿提示词')
+
+    // 放行受理：进入生成相位（用例收尾，衔接下一用例的详细断言）。
+    releaseCreate?.(okEnvelopeOf({ run: runWireOf(RUN_NEW, 'tracking', 'queued', 'none', NEW_PROMPT), replayed: false }))
+    await waitFor(() => {
+      expect(screen.getByTestId('generation-stage').getAttribute('data-phase')).toBe('generating')
+    })
+  })
+
+  it('受理后生成态：单一状态文本、真实模型信息、本次参数取自受理投影', async () => {
+    respond = request => {
+      const body = request.body
+      switch (body['action']) {
+        case 'bootstrap': return okEnvelopeOf(BOOTSTRAP_WIRE)
+        case 'asset': return okEnvelopeOf({ asset: detailWireOf(RUN_OLD, ASSET_OLD, OLD_PROMPT) })
+        case 'create': return okEnvelopeOf({ run: runWireOf(RUN_NEW, 'tracking', 'running', 'none', NEW_PROMPT), replayed: false })
+        case 'run': return okEnvelopeOf({ run: String(body['runId']) === RUN_NEW
+          ? runWireOf(RUN_NEW, 'tracking', 'running', 'none', NEW_PROMPT)
+          : runWireOf(RUN_OLD, 'settled', 'succeeded', 'saved', OLD_PROMPT) })
+        default: throw new Error(`unexpected action: ${String(body['action'])}`)
+      }
+    }
+    renderPage(new EmployeeSeat(), 200)
+    await screen.findByText(zh['form.prompt'])
+    await typePrompt(NEW_PROMPT)
+    fireEvent.click(submitButton())
+    await waitFor(() => {
+      expect(screen.getByTestId('generation-stage').getAttribute('data-phase')).toBe('generating')
+    })
+
+    // 单一状态文本：中央标题是唯一的生成中文本（近史瓦片状态是另一词典键）。
+    expect(screen.getAllByText(zh['preview.generating'])).toHaveLength(1)
+    // 正中只有可读模型显示名，不重复直出 modelId。
+    expect(screen.getByTestId('generation-stage').textContent).toContain('Seedream 5.5')
+    expect(screen.getByTestId('generation-stage').textContent).not.toContain('doubao-seedream')
+    // 本次参数取自受理投影（3:4 / 2K / 1 张 / JPEG），不是草稿默认值。
+    const params = screen.getByTestId('generation-stage-params').textContent ?? ''
+    expect(params).toContain('3:4')
+    expect(params).toContain('2K')
+    expect(params).toContain(translate('stage.countValue', { count: 1 }))
+    expect(params).toContain('JPEG')
+    expect(screen.getByTestId('generation-stage-prompt').textContent).toBe(NEW_PROMPT)
+    // 无假进度：无进度百分比或耗时文本（进行态只读生成中）。
+    expect(screen.queryByText(translate('preview.progress', { done: 0, total: 1 }))).toBeNull()
+
+    // 受理后编辑草稿：舞台仍绑定受理投影。
+    await typePrompt('生成期间改掉的提示词')
+    expect(screen.getByTestId('generation-stage-prompt').textContent).toBe(NEW_PROMPT)
+  })
+
+  it('过渡到保存并加载完成：保存相位呈现后画布承接已保存作品', async () => {
+    let runCalls = 0
+    respond = request => {
+      const body = request.body
+      switch (body['action']) {
+        case 'bootstrap': return okEnvelopeOf(BOOTSTRAP_WIRE)
+        case 'asset': {
+          const assetId = String(body['assetId'])
+          return okEnvelopeOf({ asset: assetId === ASSET_NEW
+            ? detailWireOf(RUN_NEW, ASSET_NEW, NEW_PROMPT)
+            : detailWireOf(RUN_OLD, ASSET_OLD, OLD_PROMPT) })
+        }
+        case 'create': return okEnvelopeOf({ run: runWireOf(RUN_NEW, 'settled', 'succeeded', 'fetching', NEW_PROMPT), replayed: false })
+        case 'run':
+          runCalls += 1
+          return okEnvelopeOf({ run: runCalls === 1
+            ? runWireOf(RUN_NEW, 'settled', 'succeeded', 'fetching', NEW_PROMPT)
+            : runWireOf(RUN_NEW, 'settled', 'succeeded', 'saved', NEW_PROMPT) })
+        case 'recent': return okEnvelopeOf({ runs: [], nextCursor: null })
+        default: throw new Error(`unexpected action: ${String(body['action'])}`)
+      }
+    }
+    renderPage(new EmployeeSeat(), 20)
+    await screen.findByText(zh['form.prompt'])
+    await typePrompt(NEW_PROMPT)
+    fireEvent.click(submitButton())
+    // 过渡到保存：远端已成功、本机取回中，舞台如实呈现保存相位。
+    await waitFor(() => {
+      expect(screen.getByTestId('generation-stage').getAttribute('data-phase')).toBe('saving')
+    })
+    expect(screen.getByText(zh['preview.saving'])).toBeDefined()
+    // 加载完成：保存落定后舞台退出，画布承接本次作品（完成态不变）。
+    await waitFor(() => {
+      expect(screen.queryByTestId('generation-stage')).toBeNull()
+    })
+    expect(await screen.findByTestId('canvas-image')).toBeDefined()
+    expect(screen.getByTestId('studio-canvas')).toBeDefined()
+  })
+
+  it('主动选历史保留：生成期间显式选择历史仍可查看旧图', async () => {
+    respond = request => {
+      const body = request.body
+      switch (body['action']) {
+        case 'bootstrap': return okEnvelopeOf(BOOTSTRAP_WIRE)
+        case 'asset': return okEnvelopeOf({ asset: detailWireOf(RUN_OLD, ASSET_OLD, OLD_PROMPT) })
+        case 'create': return okEnvelopeOf({ run: runWireOf(RUN_NEW, 'tracking', 'queued', 'none', NEW_PROMPT), replayed: false })
+        case 'run': return okEnvelopeOf({ run: String(body['runId']) === RUN_NEW
+          ? runWireOf(RUN_NEW, 'tracking', 'queued', 'none', NEW_PROMPT)
+          : runWireOf(RUN_OLD, 'settled', 'succeeded', 'saved', OLD_PROMPT) })
+        default: throw new Error(`unexpected action: ${String(body['action'])}`)
+      }
+    }
+    renderPage(new EmployeeSeat(), 200)
+    await screen.findByText(zh['form.prompt'])
+    await typePrompt(NEW_PROMPT)
+    fireEvent.click(submitButton())
+    await waitFor(() => {
+      expect(screen.getByTestId('generation-stage').getAttribute('data-phase')).toBe('generating')
+    })
+    // 显式选择近史中的旧图：画布呈现旧图，舞台退出（主动选择优先于生成态）。
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(OLD_PROMPT) }))
+    expect(await screen.findByTestId('canvas-image')).toBeDefined()
+    expect(screen.queryByTestId('generation-stage')).toBeNull()
+    expect(screen.getByTestId('studio-canvas')).toBeDefined()
+  })
+
+  it('错误恢复：明确未受理就地呈现失败原因，无舞台无假生成态，历史仍可查看', async () => {
+    respond = request => {
+      const body = request.body
+      switch (body['action']) {
+        case 'bootstrap': return okEnvelopeOf(BOOTSTRAP_WIRE)
+        case 'asset': return okEnvelopeOf({ asset: detailWireOf(RUN_OLD, ASSET_OLD, OLD_PROMPT) })
+        case 'create': return jsonResponse({ status: 'error', reason: 'CREATIVE_STORE_BUSY' })
+        case 'run': return okEnvelopeOf({ run: runWireOf(RUN_OLD, 'settled', 'succeeded', 'saved', OLD_PROMPT) })
+        default: throw new Error(`unexpected action: ${String(body['action'])}`)
+      }
+    }
+    renderPage(new EmployeeSeat())
+    await screen.findByText(zh['form.prompt'])
+    await typePrompt(NEW_PROMPT)
+    fireEvent.click(submitButton())
+    // 明确前置拒绝：表单就地呈现可重试失败；无舞台、无生成表述。
+    expect(await screen.findByText(zh['error.busy'])).toBeDefined()
+    expect(screen.queryByTestId('generation-stage')).toBeNull()
+    // 预览回退近史（既有错误恢复语义）：历史画布仍在，但本次提交没有舞台假态。
+    expect(await screen.findByTestId('studio-canvas')).toBeDefined()
+    // 失败后可按新意图重提（错误恢复入口不变）。
+    expect(submitButton().disabled).toBe(false)
+  })
+
+  it('国际化与键集：新增舞台键 zh/en 成对，en 文案为 sentence case 事实源同步', async () => {
+    for (const key of ['preview.submitting', 'stage.label', 'stage.promptLabel', 'stage.paramsLabel', 'stage.countValue'] as const) {
+      expect(zh[key]).toBeDefined()
+      expect(en[key]).toBeDefined()
+      expect(en[key]).not.toBe(zh[key])
+    }
+    // zh 键集与 en 键集完全一致（词典同步门约的本地断言）。
+    expect(Object.keys(en).sort()).toEqual(Object.keys(zh).sort())
+  })
+})

@@ -88,12 +88,14 @@ export type CreativeBootstrapState =
 
 /** 提交与跟踪状态：`verifying` 是创建响应丢失后的本机核查；`unverified` 是
  * 核查也未确认的结果未知态（禁新键重发）；`failed` 仅承载 Host 响应已明确
- * 到达的前置拒绝（可修正后重提）。 */
+ * 到达的前置拒绝（可修正后重提）。受理前的三个相位都携带点击时冻结的意图
+ * 快照（`pending` 起点冻结、核查路径透传）：本次生成态的呈现绑定本次提交而
+ * 非可变草稿——延迟受理期间编辑表单不改变舞台显示。 */
 export type CreativeSubmitState =
   | { kind: 'idle' }
-  | { kind: 'pending' }
-  | { kind: 'verifying'; intentId: CreativeIntentId }
-  | { kind: 'unverified'; intentId: CreativeIntentId; failure: CreativeFailure }
+  | { kind: 'pending'; snapshot: CreativeIntentSnapshot }
+  | { kind: 'verifying'; intentId: CreativeIntentId; snapshot: CreativeIntentSnapshot }
+  | { kind: 'unverified'; intentId: CreativeIntentId; snapshot: CreativeIntentSnapshot; failure: CreativeFailure }
   | { kind: 'failed'; failure: CreativeFailure }
   | { kind: 'run'; run: CreativeRun }
 
@@ -931,9 +933,10 @@ export class CreativeWorkbenchStore {
     })()
   }
 
-  /** 创建响应丢失后的本机核查：查到即恢复跟踪；核查失败进 `unverified`。 */
-  #verifyOutcome(intentId: CreativeIntentId, seq: number): void {
-    this.#submitState = { kind: 'verifying', intentId }
+  /** 创建响应丢失后的本机核查：查到即恢复跟踪；核查失败进 `unverified`。
+   * 冻结快照随核查透传，保持提交状态各受理前相位快照连续。 */
+  #verifyOutcome(intentId: CreativeIntentId, seq: number, snapshot: CreativeIntentSnapshot): void {
+    this.#submitState = { kind: 'verifying', intentId, snapshot }
     this.#commit()
     const runId = runIdFromIntentId(intentId)
     void fetchCreativeRun(runId).then(
@@ -949,7 +952,7 @@ export class CreativeWorkbenchStore {
       },
       error => {
         if (this.#seq.current !== seq) return
-        this.#submitState = { kind: 'unverified', intentId, failure: failureOf(error) }
+        this.#submitState = { kind: 'unverified', intentId, snapshot, failure: failureOf(error) }
         this.#commit()
       },
     )
@@ -1058,7 +1061,7 @@ export class CreativeWorkbenchStore {
     const intentId = newCreativeIntentId()
     const seq = this.#seq.current + 1
     this.#seq.current = seq
-    this.#submitState = { kind: 'pending' }
+    this.#submitState = { kind: 'pending', snapshot }
     this.#commit()
     // 点击时冻结参数快照；此刻才把参考草稿编码为有序 references（§1.4 提交
     // 才转 dataUri）。组装失败是本地状态异常（入口守卫已挡）：按内部错误落态。
@@ -1095,7 +1098,7 @@ export class CreativeWorkbenchStore {
             // 发出而受理状态不明，按同一意图核查本机登记；其余稳定失败码是
             // Host 响应已明确到达的前置拒绝（零写入），可修正后按新意图重提。
             if (failure.code === 'host_unreachable' || failure.code === 'creative_protocol_invalid') {
-              this.#verifyOutcome(intentId, seq)
+              this.#verifyOutcome(intentId, seq, snapshot)
               return
             }
             this.#submitState = { kind: 'failed', failure }
@@ -1115,7 +1118,7 @@ export class CreativeWorkbenchStore {
     if (this.#submitState.kind !== 'unverified') return
     const seq = this.#seq.current + 1
     this.#seq.current = seq
-    this.#verifyOutcome(this.#submitState.intentId, seq)
+    this.#verifyOutcome(this.#submitState.intentId, seq, this.#submitState.snapshot)
   }
 
   #resumeQuery(): void {

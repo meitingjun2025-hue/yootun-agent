@@ -28,6 +28,7 @@
     "src/client/use-canvas-asset.ts",
     "src/client/use-canvas-viewport.ts",
     "src/client/CreationForm.tsx",
+    "src/client/GenerationStage.tsx",
     "src/client/RecentRuns.tsx",
     "src/client/ReferenceStrip.tsx",
     "src/client/ResultGrid.tsx",
