@@ -2571,10 +2571,10 @@ export async function runMediaStageBatch(
       queueDraftSave(host, sessionId)
       const evidence = await readTurnEvidence(exec.agent.session)
       const exclusive = exclusiveBatchOf(evidence, exec.callId === undefined ? undefined : String(exec.callId))
-      const reply = groupedDraft !== undefined && round !== undefined && isImageOnlyTurn(sessionId, round, evidence)
-        ? 'direct' : submission.reply
+      const imageOnly = round !== undefined && isImageOnlyTurn(sessionId, round, evidence)
+      const reply = groupedDraft !== undefined && imageOnly ? 'direct' : submission.reply
       const postlude = await orchestratedPostlude(host, config, sessionId, workflow, result, isEmptySubmission, reply, exclusive, inboundRequestKeyOf(evidence))
-      if (postlude.sentKind !== 'none' && reply === 'direct') {
+      if (postlude.sentKind !== 'none' && (reply === 'direct' || (imageOnly && postlude.sentKind === 'summary'))) {
         // 独占 direct：清单已确认送达且本批没有其他调用与正文时才收尾；continue
         // 的核对单发送后轮次继续，补答说明经 note 交回模型。
         await concludeAfterDelivered(exec, evidence, true)
@@ -3720,6 +3720,35 @@ export function ensureOpsFacesForAgent(host: MediaToolHost, config: ToolsConfig,
   void ensureDraftReady(host, config, sessionId)
 }
 
+export async function tryQuickReply(host: MediaToolHost, config: ToolsConfig, agent: Agent, id: string, signal: AbortSignal): Promise<boolean> {
+  const ops = host.ops
+  const sessionId = agent.session.id
+  if (!ops?.ready || signal.aborted || host.collect?.collectWindowOf?.(sessionId)?.quiet === false) return false
+  const action = ops.arrivals.quickReplyFor(sessionId, id)
+  if (!action) return false
+  const evidence: TurnEvidence = {
+    bounded: true, consumedMessages: [{ id, source: { kind: 'im', form: 'relay' } }],
+    declaredCallIds: [], declaredToolCalls: 0, hasText: false, hasUnsentText: false,
+  }
+  await ensureDraftReady(host, config, sessionId)
+  const claim = await claimActionAuthority(ops, host, sessionId, evidence, 'session')
+  if (!claim.ok || claim.arrival.quickReply !== action || signal.aborted) return false
+  if (action === 'templates') {
+    const text = listWorkflowVersions(config).map((version, index) => '模板' + (index + 1) + '：' + version.name).join('\n')
+    const identity = outboundIdentityOf(exactSessionRecordOf(host, sessionId))
+    if (!ops.arrivals.consume(sessionId, claim.messageKey)) return false
+    const outcome = await publishActionText(ops, sessionId, id, 'templates', text, 'guide', identity, ops.delivery.observerNowMs())
+    return deliveredOf(outcome)
+  }
+  attachInnerExecutor(host, agent)
+  const result = await executeVideoReply(host, config, { action, reply: 'direct' }, { agent, signal }, evidence)
+  if (result.ok && (result.sent.length > 0 || (action === 'progress' && result.outcome === 'none' && result.note === undefined))) {
+    ops.arrivals.consume(sessionId, claim.messageKey)
+    return true
+  }
+  return false
+}
+
 /**
  * 固定回复编排入口：指引、当前账本、进度、补发、原链接与另做一条。查询、补发
  * 与链接不创建远端任务；`new_draft` 另做一条建立待核对草稿，不继承旧确认。
@@ -3734,6 +3763,16 @@ export async function runVideoReply<AgentType extends { readonly session: TurnEv
   config: ToolsConfig,
   args: { action?: unknown; reply?: unknown; source?: unknown; targetRef?: unknown },
   exec: MediaExecutionContext<AgentType> & { readonly concludeTurn?: () => void; readonly callId?: ToolCallId },
+): Promise<VideoReplySuccess | WorkflowToolError<'workflow_invalid'>> {
+  return executeVideoReply(host, config, args, exec)
+}
+
+async function executeVideoReply<AgentType extends { readonly session: TurnEventWindow }>(
+  host: MediaToolHost,
+  config: ToolsConfig,
+  args: { action?: unknown; reply?: unknown; source?: unknown; targetRef?: unknown },
+  exec: MediaExecutionContext<AgentType> & { readonly concludeTurn?: () => void; readonly callId?: ToolCallId },
+  shortcut?: TurnEvidence,
 ): Promise<VideoReplySuccess | WorkflowToolError<'workflow_invalid'>> {
   try {
     const allowed = ['action', 'reply', 'source', 'targetRef']
@@ -3755,8 +3794,8 @@ export async function runVideoReply<AgentType extends { readonly session: TurnEv
     // 入口锁定出站身份：读取证据与查询结算的 await 不得重新选择投递目标。
     const identity = outboundIdentityOf(exactSessionRecordOf(host, sessionId))
     // 发送前读取一次本轮证据：独占裁决与入站认领共用同一份快照。
-    const evidence = await readTurnEvidence(session)
-    const exclusive = exclusiveBatchOf(evidence, exec.callId === undefined ? undefined : String(exec.callId))
+    const evidence = shortcut ?? await readTurnEvidence(session)
+    const exclusive = shortcut !== undefined || exclusiveBatchOf(evidence, exec.callId === undefined ? undefined : String(exec.callId))
     // 本轮入站请求身份：动作分件归属键的隔离成分。独占批次保证证据有界；已消
     // 费消息缺席（异常轮）时不发送任何动作分件，按降级把事实交回模型。
     const inboundKey = inboundRequestKeyOf(evidence)

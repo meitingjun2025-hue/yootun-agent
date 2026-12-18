@@ -34,6 +34,7 @@ import { HarnessError, MessageId, createUserMessage, type ContentBlock, type Str
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { imageOffloadProjection } from '@deepseek-ai/dsh-compaction-image-offload/projection'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import AgentPresetRegistry, { type PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
@@ -92,6 +93,7 @@ export class OrchestrationHost extends GenerationHost {
   createErrorCode?: string
   /** 按调用顺序弹出的 IM 发送回执；耗尽后回落 `confirmed`，供发送失败与回执不明场景注入。 */
   readonly sendReceipts: ImSendResult[] = []
+  holdNextSend?: (() => Promise<void>) | undefined
   /**
    * 置位后假 get 工具的第 n 次读按它取任务状态；返回 undefined 或缺席时回落
    * 既有 queued→running→succeeded 序列。进度固化场景用它把单次查询推进到指
@@ -203,6 +205,9 @@ export class OrchestrationHost extends GenerationHost {
     return {
       send: async (target: unknown, content: unknown, options: Record<string, unknown>) => {
         host.sent.push({ chat: target, content, options })
+        const hold = host.holdNextSend
+        host.holdNextSend = undefined
+        if (hold) await hold()
         const threshold = host.sent.length >= host.sentCompleteAt
         const receipt = host.sendReceipts.shift()
         const finalReceipt = receipt ?? { status: 'confirmed' as const }
@@ -484,6 +489,7 @@ export async function mountOrchestrationHarness(
 ): Promise<GenerationHarness> {
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
+  if (!ctx.sessions.messageProjections.some(projection => projection.type === 'image/offload')) ctx.sessions.registerMessageProjection(imageOffloadProjection)
   await ctx.plugin(ApprovalService)
   ctx.provide('im', host.imService())
   ctx.provide('yootunWorkbench', host.workbenchService())

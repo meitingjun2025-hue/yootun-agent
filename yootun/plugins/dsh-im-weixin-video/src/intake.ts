@@ -37,6 +37,7 @@ export interface ArrivalRecord {
   readonly self: boolean
   /** 消息种类；只有引文外带本人独立正文、无媒体的文字消息才可能成为确认。 */
   readonly textual: boolean
+  readonly quickReply?: 'progress' | 'current' | 'resend' | 'link' | 'templates' | undefined
   /** 会话内到达顺序；首次登记时分配，同键重投复用原记录不重排。 */
   readonly arrivalSeq: number
   /** 登记时草稿已展示的版本；未展示或到达时收图未静（`collectUnsettled`）时为 undefined。 */
@@ -266,6 +267,23 @@ function independentTextOf(content: Element<'message'>): string | undefined {
   return hasMedia ? undefined : text
 }
 
+const QUICK_REPLIES = new Map<string, NonNullable<ArrivalRecord['quickReply']>>([
+  ['查询进度', 'progress'], ['查进度', 'progress'], ['查看进度', 'progress'],
+  ['查看核对单', 'current'], ['重新发送核对单', 'current'], ['查看汇总', 'current'],
+  ['补发视频', 'resend'], ['补发原视频', 'resend'], ['发我原片链接', 'link'],
+  ['获取原片链接', 'link'], ['原片链接', 'link'], ['查看模板', 'templates'], ['模板列表', 'templates'],
+])
+
+function quickReplyOf(message: ImMessage): ArrivalRecord['quickReply'] {
+  if (message.via !== 'platform' || message.sender.self || message.quote || message.command || message.thread) return undefined
+  const plain = (node: Element): boolean => node.type === 'text'
+    || ((node.type === 'message' || node.type === 'p') && node.children.every(plain))
+  if (!plain(message.content)) return undefined
+  const text = independentTextOf(message.content)?.trim()
+  if (!text || text !== message.text.trim()) return undefined
+  return QUICK_REPLIES.get(text)
+}
+
 /** 判定一条消息是否可能承载用户同意：平台原文、非回声、引文外有本人独立正文（适配器占位不算）。 */
 function admitsConsent(message: ImMessage): boolean {
   if (message.via !== 'platform' || message.sender.self !== false) return false
@@ -351,6 +369,22 @@ function sameOwnershipOf(left: OperationOwnership, right: OperationOwnership): b
 
 /** 按会话隔离的入站登记账本；只保存资格字段，容量按会话有界。 */
 export class ArrivalLedger {
+  retiredImageMessages(sessionId: string, draftId: string, active: ReadonlyMap<string, number>): Set<string> {
+    const retired = new Set<string>()
+    for (const record of this.#arrivals.get(sessionId) ?? []) {
+      if (record.admitted && record.collected && record.draftId !== undefined && record.draftId !== draftId
+        && record.mediaIds.length > 0 && record.mediaIds.every(id => !active.has(id))) {
+        retired.add(record.deliveryMessageId)
+      }
+    }
+    return retired
+  }
+
+  quickReplyFor(sessionId: string, deliveryId: string): ArrivalRecord['quickReply'] {
+    const record = this.#arrivals.get(sessionId)?.at(-1)
+    return record?.deliveryMessageId === deliveryId && record.admitted && !record.consumed ? record.quickReply : undefined
+  }
+
   /** 每会话的登记队列；投递成功补全的记录才可消费。 */
   readonly #arrivals = new Map<string, ArrivalRecord[]>()
   /** 每会话已消费键的墓碑；修剪后旧键重投不得再次获得授权。 */
@@ -463,6 +497,7 @@ export class ArrivalLedger {
       via: message.via,
       self: message.sender.self,
       textual: admitsConsent(message),
+      quickReply: quickReplyOf(message),
       arrivalSeq: this.#nextArrivalSeq(sessionId),
       shownRevisionAtArrival: context.collectUnsettled === true ? undefined : shownRevision,
       draftId: context.draftId,

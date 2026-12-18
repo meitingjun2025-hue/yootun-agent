@@ -181,7 +181,7 @@ async function collectFiveAndReview(harness: GenerationHarness, host: Orchestrat
 
 /**
  * 收集五张真实 relay 图片并以 `continue` 判图：齐图核对单与回复模式无关，程序
- * 自动发送正文与确认行两件并授展示资格；判图轮后的模型续文轮次正常结束，不重
+ * 自动发送正文与确认行两件并授展示资格；纯图轮在两件送达后结束，不重
  * 复发送（续文轮不增发核对单）。
  * @param harness - 已挂载的 orchestration 夹具。
  * @param host - orchestration 假依赖。
@@ -201,8 +201,8 @@ async function judgeFiveWithChecklist(harness: GenerationHarness, host: Orchestr
     textResponse('判图完成，等待用户下一步。'),
   ]
   await judged
-  assert.equal(adapter.requests.length, 2, `判图与续文共两次模型请求：${adapter.requests.length}`)
-  assert.equal(adapter.script.length, 0, 'continue 判图后模型轮次正常结束')
+  assert.equal(adapter.requests.length, 1, '纯图片齐图后不再请求模型收尾')
+  assert.equal(adapter.script.length, 1, '标准核对单已送达，保留未消费的补答哨兵')
   assert.equal(host.sent.length, 2, 'continue 判图齐图也由程序自动发送核对单两件')
   const autoTexts = sentTextsOf(host)
   assert.match(autoTexts, /5 个角度都收齐了/u, '自动核对单正文完整')
@@ -477,6 +477,18 @@ test('编排轮：五图判图汇总后，真实 relay 确认一次受理，三�
     const orderTexts = host.sent.map(entry => JSON.stringify(entry.content)).join('\n')
     const positions = ['5 个角度都收齐了', SUMMARY_CONFIRM_LINE, GENERATING_NOTICE_TEXT, '"file"', videoReceiptText(undefined)].map(marker => orderTexts.indexOf(marker))
     assert.ok(positions.every((position, index) => position >= 0 && (index === 0 || position > (positions[index - 1] ?? 0))), `五条发送顺序正确：${String(positions)}`)
+    const beforeQuick = adapter.requests.length
+    const sentBeforeQuick = host.sent.length
+    for (const [offset, text] of ['查进度', '补发视频', '发我原片链接'].entries()) {
+      await confirmWithMessage(harness, host, textMessageFor(homeBinding.chat, 7 + offset, text), [textResponse('unexpected model call')])
+      assert.equal(adapter.requests.length, beforeQuick, text)
+    }
+    const replies = host.sent.slice(sentBeforeQuick)
+    assert.equal(replies.length, 3)
+    assert.match(JSON.stringify(replies[0]?.content), /已生成/u)
+    assert.match(JSON.stringify(replies[1]?.content), /"file"/u)
+    assert.match(JSON.stringify(replies[2]?.content), /https:/u)
+    assert.equal(host.mcpCalls.filter(call => call.name === createToolName).length, 1)
   } finally {
     if (alarm !== undefined) clearTimeout(alarm)
     await cleanup()
@@ -568,6 +580,103 @@ test('创建工具抛错按结果不明收场：不伪报受理，不发送受�
     assert.match(texts, new RegExp(SUBMISSION_UNCERTAIN_TEXT), '宿主发送待核对说明')
     assert.ok(!texts.includes(GENERATING_NOTICE_TEXT), '不发送受理通知')
     assert.equal(adapter.script.length, 1, '不明收场无第二轮推理（哨兵未被消费）')
+  } finally {
+    await cleanup()
+  }
+})
+
+test('同一会话中七张旧图随换稿退出请求，保留原始图片和新稿素材', async () => {
+  const { harness, host, cleanup } = await createOrchestrationFixture(orchestrationToolsConfig(), 'video-history-images', { policyConfig: orchestrationPolicyConfig() })
+  try {
+    const { ctx, agent, adapter } = harness
+    const { session } = agent
+    const dest = host.sessionChats.get(String(session.id))
+    const ops = ctx.get('yootunWeixinVideoOps')
+    assert.ok(dest && ops)
+    const addPhoto = (seq: number) => {
+      const message = imageMessageFor(dest, seq)
+      const draft = ops.drafts.of(session.id)
+      const arrival = ops.arrivals.register(session.id, message, undefined, { draftId: draft.draftId })
+      arrival.complete()
+      ops.arrivals.markCollected(session.id, message.key)
+      draft.ordinals.set(String(seq) + '.1', seq)
+      const original = relayUserMessage(session.id, message.key, message.text)
+      return session.append('user/message', {
+        ...original,
+        content: [...original.content, { type: 'image', attachment: {
+          attachmentId: brandString<import('@deepseek-ai/dsh-llm').ImageBlock['attachment']['attachmentId']>('sha256:' + String(seq).padStart(64, '0')),
+          mediaType: 'image/png', width: 1, height: 1, bytes: 1,
+        } }],
+      }, { surfaceOp: 'append' })
+    }
+    const photos = Array.from({ length: 7 }, (_, index) => addPhoto(index + 1))
+    const visible = () => adapter.requests.at(-1)?.messages.flatMap(message => message.content.filter(block => block.type === 'image' && !block.offloaded)).length
+    await confirmWithMessage(harness, host, textMessageFor(dest, 8, '核对车身颜色'), [textResponse('核对完成')])
+    assert.equal(visible(), 7)
+    await confirmWithMessage(harness, host, textMessageFor(dest, 9, '取消这一稿'), [toolCall('reset-history', 'im_media_reset', { reply: 'direct' })])
+    addPhoto(10)
+    await confirmWithMessage(harness, host, textMessageFor(dest, 11, '检查新图'), [textResponse('已检查')])
+    assert.equal(visible(), 1)
+    for (const photo of photos) {
+      const saved = session.eventAt(photo.seq)
+      assert.ok(saved?.type === 'user/message')
+      assert.ok(saved.data.content.some(block => block.type === 'image' && !block.offloaded))
+    }
+    assert.equal(host.mcpCalls.length, 0)
+  } finally {
+    await cleanup()
+  }
+})
+
+test('快捷回复发送期间到达的下一条消息无需第三次唤醒', async () => {
+  const { host, harness, cleanup } = await createOrchestrationFixture(orchestrationToolsConfig(), 'quick-reply-queue', { policyConfig: orchestrationPolicyConfig() })
+  const started = Promise.withResolvers<void>()
+  const released = Promise.withResolvers<void>()
+  try {
+    const { agent, adapter } = harness
+    const dest = host.sessionChats.get(String(agent.session.id))
+    assert.ok(dest)
+    host.holdNextSend = async () => {
+      started.resolve()
+      await released.promise
+    }
+    adapter.script = [textResponse('已收到新问题')]
+    await deliverRelayText(harness, host, textMessageFor(dest, 1, '查看模板'))
+    await started.promise
+    await deliverRelayText(harness, host, textMessageFor(dest, 2, '第二个模板有哪些机位？'))
+    released.resolve()
+    await agent.whenIdle()
+    assert.equal(host.sent.length, 1)
+    assert.equal(agent.inbox.nextTurn.length, 0)
+    assert.equal(adapter.requests.length, 1)
+    assert.match(JSON.stringify(adapter.requests[0]?.messages), /第二个模板有哪些机位/u)
+  } finally {
+    released.resolve()
+    await cleanup()
+  }
+})
+
+test('独立查询和原片指令不请求模型，复合请求仍然进入模型', async () => {
+  const { harness, host, cleanup } = await createOrchestrationFixture(orchestrationToolsConfig(), 'video-quick-command', { policyConfig: orchestrationPolicyConfig() })
+  try {
+    const dest = host.sessionChats.get(String(harness.agent.session.id))
+    assert.ok(dest)
+    const commands = ['查询进度', '查看模板', '查看核对单', '发我原片链接', '补发视频']
+    for (const [index, text] of commands.entries()) {
+      await confirmWithMessage(harness, host, textMessageFor(dest, index + 1, text), [textResponse('unexpected model call')])
+      assert.equal(harness.adapter.requests.length, 0, text)
+      assert.equal(host.sent.length, index + 1, text)
+    }
+    assert.equal(host.mcpCalls.length, 0)
+    assert.match(sentTextsOf(host), /本次对话/u)
+    await confirmWithMessage(harness, host, textMessageFor(dest, 6, '查询进度，顺便帮我换图'), [textResponse('请发新图片')])
+    assert.equal(harness.adapter.requests.length, 1)
+    assert.equal(host.sent.length, commands.length)
+    const quoted = textMessageFor(dest, 7, '补发视频')
+    await confirmWithMessage(harness, host, { ...quoted, quote: { key: quoted.key, text: '别发' } }, [textResponse('请核对')])
+    await confirmWithMessage(harness, host, textMessageFor(dest, 8, '确认'), [textResponse('请先核对')])
+    assert.equal(harness.adapter.requests.length, 3)
+    assert.equal(host.mcpCalls.length, 0)
   } finally {
     await cleanup()
   }
@@ -793,7 +902,7 @@ async function runProgressProbe(reply: 'direct' | 'continue', state: ProgressPro
       textResponse('补答'),
     ]
     const idle = waitForIdle(ctx, agent)
-    await deliverRelayText(harness, host, textMessageFor(dest, 7, '查进度'), agent)
+    await deliverRelayText(harness, host, textMessageFor(dest, 7, '我刚才提交的作品现在做好了吗？'), agent)
     await idle
     const record = ops.store.ofSession(sessionId)[0]
     assert.ok(record !== undefined)
@@ -1010,7 +1119,7 @@ test('进度固化（direct、已终态目标带 targetRef）：按快照直发�
     ]
     const requestsBefore = adapter.requests.length
     const idle = waitForIdle(ctx, agent)
-    await deliverRelayText(harness, host, textMessageFor(dest, 7, '查进度'), agent)
+    await deliverRelayText(harness, host, textMessageFor(dest, 7, '请查一下刚才选定的那条任务'), agent)
     await idle
     assert.equal(adapter.requests.length - requestsBefore, 1, '已终态目标正常回进度并收束，零补答')
     assert.equal(host.mcpCalls.filter(call => call.name === getToolName).length, 0, '已终态目标零查询')
@@ -1143,7 +1252,7 @@ test('齐图后单独请求正式核对单（continue）：程序发两件一次
     const idle = waitForIdle(ctx, agent)
     agent.followup(relayUserMessage(sessionId, 'ask-review-tips', '发一下核对单，再告诉我车尾怎么拍'))
     await idle
-    assert.equal(adapter.requests.length, 4, '判图两请求与核对单两请求共四次')
+    assert.equal(adapter.requests.length, 3, '判图一次，复合核对单请求与补答各一次')
     // 用户另发新消息显式请求 current：主动重发是重显入口，不命中原回执去重。
     assert.equal(host.sent.length, 4, '用户新消息请求 current 主动重发两件')
     const texts = sentTextsOf(host)
@@ -1180,7 +1289,7 @@ test('齐图后单独请求正式核对单（direct 独占）：程序发两件�
     await idle
     assert.equal(host.sent.length, 4, '自动核对单两件加显式重发两件，共四次程序发送')
     assert.equal(ops.drafts.of(sessionId).shownRevision, ops.drafts.of(sessionId).revision, '两件确认后记展示资格')
-    assert.equal(adapter.requests.length, 3, '判图两请求与核对单一请求共三次')
+    assert.equal(adapter.requests.length, 2, '判图和独立核对单请求各一次')
     assert.equal(adapter.script.length, 1, 'direct 发完两件即收尾（哨兵未被消费）')
     const sessionRecord = host.sessionRecords.get(sessionId)
     assert.ok(sessionRecord !== undefined)

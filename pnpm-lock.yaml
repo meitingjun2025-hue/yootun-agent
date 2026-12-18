@@ -26673,6 +26673,9 @@ importers:
       '@deepseek-ai/dsh-brand':
         specifier: workspace:*
         version: link:../../../packages/util/brand
+      '@deepseek-ai/dsh-compaction-image-offload':
+        specifier: workspace:*
+        version: link:../../../packages/compaction/compaction-image-offload
       '@deepseek-ai/dsh-fs':
         specifier: workspace:*
         version: link:../../../packages/fs/fs

@@ -25,8 +25,9 @@ import { CollectLedger, type CollectClock } from './collect.ts'
 import { assertConfig, resolvedWaitOf, type Config, type ToolsConfig } from './config.ts'
 import { mountWeixinVideoOps, PERMITTED_INNER_TOOLS, argsDigestOf, type DeliveryHost, type WeixinVideoOps } from './generation.ts'
 import { sessionIdentityOf } from './intake.ts'
+import { offloadRetiredImages } from './history-images.ts'
 import { yootunImPresetPolicy, type ImPresetPolicy, type OrchestrationIntake } from './policy.ts'
-import { attachInnerExecutor, ensureOpsFacesForAgent, mediaToolHostOf, registerWorkflowTools } from './tools.ts'
+import { attachInnerExecutor, ensureOpsFacesForAgent, mediaToolHostOf, registerWorkflowTools, tryQuickReply } from './tools.ts'
 import { kickStartupResume } from './startup.ts'
 import { registerAutoApproval } from './approval.ts'
 import { ManagedStaging, type StagingIndex } from './stage.ts'
@@ -342,6 +343,38 @@ function applyTools(ctx: Context, config: ToolsConfig): void {
         attachInnerExecutor(host, agent)
       },
     })
+    if (ops !== undefined) {
+      const checkedDrafts = new WeakMap<object, string>()
+      const quickTurns = new WeakSet<object>()
+      scope.on('agent/status', ({ agent, status }) => {
+        if (status !== 'idle' || !quickTurns.delete(agent) || !ops.ready) return
+        const queued = agent.inbox.nextTurn.at(-1)
+        if (queued && agent.inbox.remove(queued.id)) agent.followup(queued)
+      })
+      scope.on('agent/pre-step', async ({ agent, step, messages, signal }, next) => {
+        const decision = await next()
+        if (decision.kind !== 'enter' || signal.aborted || !ops.ready) return decision
+        const session = agent.session
+        const draft = ops.drafts.of(session.id)
+        if (checkedDrafts.get(session) !== draft.draftId && scope.get('sessions')?.messageProjections.some(projection => projection.type === 'image/offload')) {
+          const retired = ops.arrivals.retiredImageMessages(session.id, draft.draftId, draft.ordinals)
+          const count = offloadRetiredImages(session, retired)
+          checkedDrafts.set(session, draft.draftId)
+          if (count) scope.logger.debug('video history: %d inactive images offloaded', count)
+        }
+        if (step !== 1 || messages.length !== 1) return decision
+        const message = messages[0]
+        if (message?.source.kind !== 'im' || message.source.form !== 'relay'
+          || decision.messages.filter(entry => String(entry.source.kind) !== 'runtime-context').length !== 1
+          || !decision.messages.includes(message)) return decision
+        const started = performance.now()
+        const handled = await tryQuickReply(host, config, agent, message.id, signal)
+        if (!handled) return decision
+        if (!signal.aborted) quickTurns.add(agent)
+        scope.logger.debug('video quick reply completed in %d ms', Math.round(performance.now() - started))
+        return { kind: 'enter' as const, messages: [] }
+      })
+    }
     registerWorkflowTools(scope, config, host)
     return clearResumeFace
   })
