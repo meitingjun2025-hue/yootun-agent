@@ -27,7 +27,7 @@
       "path": "../../../packages/settings/settings"
     },
     {
-      "path": "../../../packages/host/webserver"
+      "path": "../../../packages/host/webserver/tsconfig.host.json"
     },
     {
       "path": "../../packages/dsh-client-ui-access"

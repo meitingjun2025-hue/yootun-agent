@@ -34,7 +34,7 @@
       "path": "../../../packages/client/ui-renderer"
     },
     {
-      "path": "../../../packages/host/webserver"
+      "path": "../../../packages/host/webserver/tsconfig.host.json"
     },
     {
       "path": "../../plugins/dsh-workbench-mcp"

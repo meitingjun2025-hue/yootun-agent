@@ -34,7 +34,7 @@
       "path": "../../../packages/client/ui-sidebar"
     },
     {
-      "path": "../../../packages/host/webserver"
+      "path": "../../../packages/host/webserver/tsconfig.host.json"
     }
   ]
   // @yootun/dsh-client-ui-kit、@yootun/dsh-workbench-host-kit 与

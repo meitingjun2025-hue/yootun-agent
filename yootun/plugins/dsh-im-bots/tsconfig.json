@@ -27,7 +27,7 @@
       "path": "../../../packages/credentials/credentials"
     },
     {
-      "path": "../../../packages/host/webserver"
+      "path": "../../../packages/host/webserver/tsconfig.host.json"
     },
     {
       "path": "../../../packages/identity/anonymous-user-id"

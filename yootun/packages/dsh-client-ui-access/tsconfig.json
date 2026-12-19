@@ -37,7 +37,7 @@
       "path": "../../../packages/client/ui-slots"
     },
     {
-      "path": "../../../packages/host/webserver"
+      "path": "../../../packages/host/webserver/tsconfig.host.json"
     }
   ]
 }
