@@ -742,7 +742,7 @@ export function runPnpmBehaviorTarget(target, { root, registerCancel, unregister
  * abort() 终止在途包并停止调度，未调度包补记 canceled-not-run。返回
  * `{ promise, abort }`，promise 产出逐包记录与取消标记。
  */
-export function startBehaviorSuite({ root, targets, concurrency = resolveBehaviorConcurrency(), runTarget = runPnpmBehaviorTarget }) {
+export function startBehaviorSuite({ root, targets, concurrency = resolveBehaviorConcurrency(), runTarget = runPnpmBehaviorTarget, onProgress }) {
   const abortedState = { aborted: false }
   const cancelInFlight = new Map()
   const records = []
@@ -757,12 +757,16 @@ export function startBehaviorSuite({ root, targets, concurrency = resolveBehavio
       const target = targets[cursor]
       cursor += 1
       if (target === undefined) return
-      records.push(await runTarget(target, {
+      const started = performance.now()
+      onProgress?.({ target, phase: 'start' })
+      const record = await runTarget(target, {
         root,
         registerCancel: (cancel) => cancelInFlight.set(target.name, cancel),
         unregisterCancel: () => cancelInFlight.delete(target.name),
         abortedState,
-      }))
+      })
+      records.push(record)
+      onProgress?.({ target, phase: 'finish', record, elapsedMs: Math.round(performance.now() - started) })
     }
   }
   const promise = (async () => {
@@ -813,7 +817,13 @@ async function runBehaviorGate() {
     console.error(`${behaviorGateLogPrefix} ::error::零匹配：工作区没有带 test 脚本的 @yootun/* 包，阻断打包`)
     return 1
   }
-  const suite = startBehaviorSuite({ root: repositoryRoot, targets, concurrency })
+  const suite = startBehaviorSuite({
+    root: repositoryRoot, targets, concurrency,
+    onProgress: ({ target, phase, record, elapsedMs }) => {
+      if (phase === 'start') console.log(`${behaviorGateLogPrefix} 开始 ${target.name}`)
+      else console.log(`${behaviorGateLogPrefix} 完成 ${target.name} → ${record.outcome}（退出码 ${record.exitCode}，耗时 ${elapsedMs} ms）`)
+    },
+  })
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, suite.abort)
   const { records, aborted } = await suite.promise
   for (const record of records) {
@@ -945,7 +955,9 @@ test('行为套件受控并发执行且并发不超过上限（注入假 runner�
 test('行为套件单包失败不中断其余包且判定阻断', async () => {
   const targets = ['pkg-a', 'pkg-b', 'pkg-c'].map(name => ({ name: `@yootun/${name}`, dir: name }))
   const executed = []
+  const progress = []
   const suite = startBehaviorSuite({
+    onProgress: ({ target, phase, record }) => progress.push([target.name, record?.outcome ?? phase]),
     root: '/unused',
     targets,
     concurrency: 1,
@@ -958,6 +970,11 @@ test('行为套件单包失败不中断其余包且判定阻断', async () => {
   })
   const { records, aborted } = await suite.promise
   assert.equal(aborted, false)
+  assert.deepEqual(progress, [
+    ['@yootun/pkg-a', 'start'], ['@yootun/pkg-a', 'passed'],
+    ['@yootun/pkg-b', 'start'], ['@yootun/pkg-b', 'failed'],
+    ['@yootun/pkg-c', 'start'], ['@yootun/pkg-c', 'passed'],
+  ])
   assert.deepEqual(executed, ['@yootun/pkg-a', '@yootun/pkg-b', '@yootun/pkg-c'], '失败后其余包仍然执行（--no-bail 语义）')
   const verdict = evaluateBehaviorGate({ targets, records, aborted })
   assert.equal(verdict.ok, false)
