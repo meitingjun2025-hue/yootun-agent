@@ -1,6 +1,6 @@
 # 创作台预览操作栏自适应
 
-状态：本地验收通过 ｜ 创建：2026-12-18
+状态：2026-12-19 用户复验通过 ｜ 创建：2026-12-18
 
 ## 1. 范围
 
@@ -17,6 +17,8 @@
 仅涉及 yootun-agent 创作台客户端 StudioCanvas 及样式。Tools 和 docker-helm 无接口或部署变更。
 
 ## 4. 状态回填
+
+2026-12-19 用户确认 GPT 与 Seedream 生图正常，已反馈问题已修复。见[部署后验收](../creative-workbench-acceptance.md)。
 
 2026-12-18，feat/creative-workbench：布局与按钮语义调整。
 

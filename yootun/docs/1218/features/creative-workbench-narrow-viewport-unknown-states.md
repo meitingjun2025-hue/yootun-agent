@@ -1,6 +1,6 @@
 # creative-workbench-窄视口近史栏与未知结果状态 实施单
 
-状态：本地验收通过，待发布 ｜ 创建：2026-12-18 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
+状态：2026-12-19 用户复验通过 ｜ 创建：2026-12-18 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md)
 
 ## 1. 范围
 
@@ -88,8 +88,8 @@
 | 文档（本文） | 2026-12-18 | `main` | |
 | tools 合入 `yootun` | — | — | 不涉及 |
 | docker-helm 部署测试环境 | — | — | 不涉及 |
-| 主线本地验收 | 2026-12-18 | `main` | [验收报告](../creative-workbench-acceptance.md)，待发布 |
-| 发版 | | | |
+| 主线本地验收 | 2026-12-18 | `main` | [验收报告](../creative-workbench-acceptance.md) |
+| 部署后真机复验 | 2026-12-19 | `main` | 用户确认两通道生图正常，本单涉及的已反馈问题已修复。见[部署后验收](../creative-workbench-acceptance.md)。 |
 
 ## 5. 验收
 

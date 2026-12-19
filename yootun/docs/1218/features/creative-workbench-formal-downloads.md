@@ -1,6 +1,6 @@
 # 创作台-企业正式组合下载信任域配置 实施单
 
-状态：本地打包与独立验收通过，待发布 ｜ 创建：2026-12-18 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 上游依据：[creative-workbench-openai-channel.md](creative-workbench-openai-channel.md)（同日实施单，部署配置契约增量 `downloads.openaiHost` 已在其中定案）
+状态：2026-12-19 用户复验通过 ｜ 创建：2026-12-18 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 上游依据：[creative-workbench-openai-channel.md](creative-workbench-openai-channel.md)（同日实施单，部署配置契约增量 `downloads.openaiHost` 已在其中定案）
 
 ## 1. 范围
 
@@ -45,6 +45,7 @@ tools 契约文档对齐：无新增面（`docs/1116/yootun-mcp.md` §4.8 既有
 | 文档（本文） | 2026-12-18 | 工作区 | 契约增量先于代码 |
 | 开发自测 | 2026-12-18 | 工作区 | 组合层回归通过（正式组合无临时 overlay：授权后 bootstrap `creationEnabled=true`、两 Ark + GPT 可见、GPT 2 参考 1 输出、批量保持 1）；保留回归复跑通过（`creative-config` + `creative-assembly` 23 用例，含 openaiHost 矩阵与未配置默认关闭）；bundle 包 `node --test` 60 + vitest 4 通过、`build` 通过；`self-test.mjs` 49/49（品牌注入与 patch 层序完好）；根 `pnpm run lint` 退出 0；`git diff --check` 通过。|
 | 独立验收 | 2026-12-18 | main | `pnpm pack` 产物在空白桌面配置中加载，未使用用户覆盖，配置与已核准的两个下载来源一致。授权模拟下两款 Seedream 和 GPT 均可用；空配置禁用生成，仅配置批准列表时隐藏 GPT。回环服务仅在 bootstrap 用例启动，图库使用临时目录。全量测试类型检查 340 个文件零错误；企业组合 60 + 4、分区自检 49 项通过。未构建 Windows 安装程序，未调用付费服务。 |
+| 部署后真机复验 | 2026-12-19 | `main` | 用户确认两通道生图正常，本单涉及的已反馈问题已修复。见[部署后验收](../creative-workbench-acceptance.md)。 |
 
 ## 5. 验收
 

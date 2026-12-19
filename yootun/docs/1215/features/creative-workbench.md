@@ -1,6 +1,6 @@
 # 创作台 · 图片生成与本地图库实施单
 
-状态：本机真实生成与保存已验证，[真机整改](../../1217/features/creative-workbench-remediation.md)与正式部署待验 ｜ 创建：2026-12-15 ｜ [流程依据](../../cross-repo-sync.md) · [独立验收单](creative-workbench-acceptance.md) · [工作台 Demo](assets/creative-workbench/studio.png) · [四图 Demo](assets/creative-workbench/batch-dark.png) · [图库 Demo](assets/creative-workbench/gallery.png)
+状态：GPT 与 Seedream 单张生图已通过[部署后验收](../../1218/creative-workbench-acceptance.md)，批量另行验收 ｜ 创建：2026-12-15 ｜ [流程依据](../../cross-repo-sync.md) · [独立验收单](creative-workbench-acceptance.md) · [工作台 Demo](assets/creative-workbench/studio.png) · [四图 Demo](assets/creative-workbench/batch-dark.png) · [图库 Demo](assets/creative-workbench/gallery.png)
 
 **交付目标**：员工在独立创作台写一句描述即可生成一张图；需要四张时只改一次数量、只受理一次。普通会话也能经一次审批创建同样的批次。工作台的成功图片由本机 Host 自动保存，过了通道链接有效期仍能查看、继续创作或删除。
 
@@ -499,6 +499,8 @@ Tools 检查的通道 JSON 目前配置为 `25165824` 字节；不代表 Host、
 
 ## 4. 状态回填
 
+2026-12-19：用户确认重新部署后 GPT 和 Seedream 均能正常生图，已反馈的创作台问题已修复。见[部署后验收](../../1218/creative-workbench-acceptance.md)。以下早期记录保留各阶段当时的验收范围。
+
 2026-12-16：W4 本地验收通过。创作台入口、角色授权、员工切换、会话图片审批和无密钥回放的证据见[验收单 §8.6](creative-workbench-acceptance.md#86-主仓权限装配与审批复验2026-12-16)。本机四槽保存、重启读取、收藏和删除已通过[客户端与本机服务联调](creative-workbench-acceptance.md#818-客户端读取器与本机-host-联调2026-12-16)。W6 已完成[页面与本机服务联调](creative-workbench-acceptance.md#822-完整页面与本机服务联调2026-12-16)，批量尚未开放。
 
 | 节点 | 日期 | 分支 | 备注 |
@@ -507,9 +509,9 @@ Tools 检查的通道 JSON 目前配置为 `25165824` 字节；不代表 Host、
 | W0 · Tools 契约冻结 | 2026-12-15 | `feat/creative-workbench` | 正式契约 §4.8.1、§4.10.1；员工账号与来源校验、历史查询和管理列表兼容、账号并发默认 2。见[开发前基线](creative-workbench-acceptance.md#81-开发前基线2026-12-15)，尚未上线 |
 | W1 · Tools 数据层 | 2026-12-15 | `feat/creative-workbench` | 原图片版 0104 已应用，原任务和收据摘要一致。2026-12-17 本机已补齐报表列并升级至 0105。T01–T05、P02/P03 的数据与编排部分已通过；[迁移、受理及查询复验](creative-workbench-acceptance.md#82-数据层复验2026-12-15) |
 | W2 · Tools 执行层 | 2026-12-16 | `feat/creative-workbench` | 两面图片入口、员工权限、按账号调度、结算与对账已验收。见[角色与迁移链](creative-workbench-acceptance.md#83-角色与迁移链复验2026-12-16)及[执行层证据](creative-workbench-acceptance.md#84-双面入口与执行层复验2026-12-16)。批量默认关闭，尚未部署 |
-| tools 合入 `yootun` | 待办 | `feat/creative-workbench` | 受理、调度、权限、测试；合入不代表上线 |
-| docker-helm 部署测试环境 | 待办 | 待核对 | 记录版本、日期、路由与 worker 验证，默认无部署仓改动 |
-| yootun-agent 合入 `main` | 待办 | `feat/creative-workbench` | 插件、系统管理、审批与验收证据 |
+| tools 合入 `yootun` | 2026-12-18 | `yootun` | 创作台图片创建和按原意图找回已推送 |
+| docker-helm 部署测试环境 | 2026-12-18 | `master` | 用户确认 Tools API 与媒体 Worker 已加载生图密钥，数据库迁移完成 |
+| yootun-agent 合入 `main` | 2026-12-18 | `main` | 已推送创作台与异常任务找回修复，次日用户复验通过 |
 | 发版 | 待办 | 待定 | 回填版本、放量范围、真机和回退结论 |
 
 ## 5. 验收

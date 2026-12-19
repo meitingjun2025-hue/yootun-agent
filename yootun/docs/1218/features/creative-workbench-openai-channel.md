@@ -1,6 +1,6 @@
 # 创作台-GPT Image 2.5 Sunburst 兼容生图通道接入 实施单
 
-状态：隔离环境自动化验收通过，真实双图生成待用户验证 ｜ 创建：2026-12-18 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 上游依据：tools.dofe.ai `docs/1217/media/开发实施方案.md` 与 `验收文档.md`（O4 离线与隔离集成通过，真实网关与上线未放行）
+状态：2026-12-19 用户复验通过 ｜ 创建：2026-12-18 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 上游依据：tools.dofe.ai `docs/1217/media/开发实施方案.md` 与 `验收文档.md`（部署后的创作台生图复验见下文）
 
 ## 1. 范围
 
@@ -62,6 +62,7 @@ Host 同源 action 契约增量（插件内部，向后兼容）：
 | 开发自测 | 2026-12-18 | `feat/creative-workbench` | 包级 node --test 475 通过、vitest 192 通过（新增 C11–C14 wire/上限回归、GPT 像素表与投影/页面回归；目录与投影拒绝矩阵按新通道枚举更新）；包 `build`（tsc-compat + tsdown + 双 bundle 校验）、`typecheck-tests --package dsh-creative-workbench`（0 错误）、根 `pnpm run lint`（退出 0）、`git diff --check` 通过。既有 flake `dispose 隔离迟到受理` 在不含本改动的基线上同法复现（并行全量时偶发，单跑稳定），与本单无关，另行处理 |
 | 下载来源隔离与回归 | 2026-12-18 | `feat/creative-workbench` | node --test 491 通过、vitest 192 通过；验证下载主机、任务归属、禁止重定向、未配置时拒绝创建和参考图超限提示。 |
 | 隔离联调 | 2026-12-18 | `feat/creative-workbench` | 独立 Web、Tools 和专属媒体 Worker 已就绪，登录后 bootstrap 返回三个模型；仅隔离 Workbench 开放 GPT 单张输出。 |
+| 部署后真机复验 | 2026-12-19 | `main` | 用户确认两通道生图正常，本单涉及的已反馈问题已修复。见[部署后验收](../creative-workbench-acceptance.md)。 |
 
 ## 5. 验收
 
@@ -69,6 +70,7 @@ Host 同源 action 契约增量（插件内部，向后兼容）：
 - [x] wire 回归：GPT 显式选择发送 `channel=openai` + 准确 `model`、`image` 恒数组、自动比例省略 `size`、固定比例含 `1152x2048`、不携带 `watermark`/`optimize_prompt_options`；Ark 请求字节不变。
 - [x] 上限回归：GPT 第 3 张参考被明确阻断（表单提示 + Host 拒绝），移除后可提交；`count>1` 对 GPT 双层拒绝（表单钳制 + Host `CREATIVE_INPUT_INVALID`）。
 - [x] 投影回归：`channel=openai` 受理/查询/批次解析通过，`result=null` 不影响槽位与保存；Ark 老记录与旧幂等键回放不变。
-- [ ] 真机双参考图（本机 + 图库）与 9:16 出图由用户在隔离环境验证（隔离 Workbench 已放行）。
+- [x] 2026-12-18 用户在媒体任务中取得双参考图生成的 2368 × 1776 PNG；2026-12-19 确认重新部署后 GPT 与 Seedream 均可正常出图。
+- [ ] 本机与图库混合参考、9:16 固定比例的组合仍需单独记录实测结果。
 
 独立验收：Host 组装的 72 组 GPT 参数通过 Tools 请求模型、档案和参考图解码校验，未发付费请求。1440 与 390 像素下复验本机双图、本机加图库、三图切换后阻止提交及移除恢复。采用上次已生成的 1152 × 2048 PNG 回放下载，临时图库重开后原件逐字节一致，缩略图、完整提示词和模型名保留。签名产物仅允许配置的 `downloads.openaiHost` 与批准域 443 端口、当前任务原图路径；未配置时不展示该模型且阻止创建。既有卸载用例一次并行失败，单独复跑及随后整包复跑通过。

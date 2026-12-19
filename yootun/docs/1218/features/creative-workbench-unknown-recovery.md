@@ -1,5 +1,7 @@
 # 创作台未知结果只读核实与找回（跨仓 `workbench_image_task_lookup` 消费）
 
+状态：2026-12-19 用户复验通过，见[部署后验收](../creative-workbench-acceptance.md)。
+
 创建：2026-12-18 ｜ 联动实施单：tools.dofe.ai 仓 `docs/1218/features/workbench-image-task-lookup.md`
 
 ## 1. 范围
@@ -40,9 +42,9 @@
 |---|---|---|---|
 | 文档（本文） | 2026-12-18 | `main` | |
 | yootun-agent 开发自测 | 2026-12-18 | `main` | 自测通过 |
-| 主线本地验收 | 2026-12-18 | `main` | [验收报告](../creative-workbench-acceptance.md)，待发布 |
-| tools 合入 | | | 联动单 |
-| 发版 | | | |
+| 主线本地验收 | 2026-12-18 | `main` | [验收报告](../creative-workbench-acceptance.md) |
+| tools 合入 | 2026-12-18 | `yootun` | 已推送工作台只读查询工具 |
+| 部署后真机复验 | 2026-12-19 | `main` | 用户确认两通道生图正常，本单涉及的已反馈问题已修复。见[部署后验收](../creative-workbench-acceptance.md)。 |
 
 ## 5. 验收
 

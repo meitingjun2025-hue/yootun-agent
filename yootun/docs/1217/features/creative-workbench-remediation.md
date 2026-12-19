@@ -1,6 +1,6 @@
 # 创作台真机整改与联机复验清单
 
-状态：**本机真实生成与保存已跑通，A、B、C 离线阶段验收通过，真机与联机专项待验，正式放量待验** ｜ 创建：2026-12-17 ｜ [原实施单](../../1215/features/creative-workbench.md) · [原验收单](../../1215/features/creative-workbench-acceptance.md) · [跨仓流程](../../cross-repo-sync.md)
+状态：2026-12-19 用户复验通过，见[部署后验收](../../1218/creative-workbench-acceptance.md)；批量放量另验 ｜ 创建：2026-12-17 ｜ [原实施单](../../1215/features/creative-workbench.md) · [原验收单](../../1215/features/creative-workbench-acceptance.md) · [跨仓流程](../../cross-repo-sync.md)
 
 ## 1. 范围
 

@@ -18,4 +18,4 @@
 | [兼容发布与消费健康核验](features/deployment-readiness.md) | 阶段 11 · F16、F17 | 发布顺序、进程池与分页离线通过；真实消费和混合版本待验 |
 | [企业包行为测试与桌面打包门禁](features/desktop-behavior-gate.md) | 阶段 12 · F18 | 隔离候选和失败对照通过，远端矩阵未验 |
 | [目录说明、局部映射与共享队列](features/catalog-and-ownership.md) | 阶段 13 · F19、F20、LC06 | 目录和映射本地通过，跨产物共享队列阻断 |
-| [创作台 · 图片生成与本地图库](features/creative-workbench.md) · [验收](features/creative-workbench-acceptance.md) | Tools 统一调度 1–4 张，工作台与 Agent 同步支持批量；独立入口、员工权限及本机永久图库 | 本机真通道已联调，见[整改清单](../1217/features/creative-workbench-remediation.md)；正式部署与放量待验 |
+| [创作台 · 图片生成与本地图库](features/creative-workbench.md) · [验收](features/creative-workbench-acceptance.md) | Tools 统一调度 1–4 张，工作台与 Agent 同步支持批量；独立入口、员工权限及本机永久图库 | GPT 与 Seedream 单张生图已通过[部署后验收](../1218/creative-workbench-acceptance.md)，批量另行验收 |

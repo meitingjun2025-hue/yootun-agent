@@ -1,6 +1,6 @@
 # 创作台-本次生成态舞台与提交闪旧图修复 实施单
 
-状态：开发自测通过，待主线整包与独立验收 ｜ 创建：2026-12-18 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 上游依据：用户真机反馈三张截图（2026-12-18，既有实施单 [creative-workbench-openai-channel.md](creative-workbench-openai-channel.md) 交付后的工作台体验整改）
+状态：2026-12-19 用户复验通过 ｜ 创建：2026-12-18 ｜ 流程依据：[cross-repo-sync.md](../../cross-repo-sync.md) ｜ 上游依据：用户真机反馈三张截图（2026-12-18，既有实施单 [creative-workbench-openai-channel.md](creative-workbench-openai-channel.md) 交付后的工作台体验整改）
 
 ## 1. 范围
 
@@ -50,11 +50,13 @@ tools 契约文档对齐：无（纯客户端呈现层）。
 | 文档（本文） | 2026-12-18 | `feat/creative-workbench` | 契约增量先于代码 |
 | 开发自测（第一轮） | 2026-12-18 | `feat/creative-workbench` | vitest 198 通过、包 build、typecheck-tests、根 lint、git diff --check 通过；整包 node --test 复跑通过（既有 flake `dispose 隔离迟到受理` 仅并行偶发、单跑稳定，与既有登记结论一致） |
 | 真机反馈修正（第二轮） | 2026-12-18 | `feat/creative-workbench` | 按用户截图整改：台面取消比例/max-width 小卡片，铺满预览区可用宽高（与完成态画布同伸缩）；模型行只留显示名；棋盘格改用完成态画布同一配方（原 layer-1/layer-3 组合在浅色下同色无效）；底部信息栏通栏并与完成态底栏同位 |
+| 部署后真机复验 | 2026-12-19 | `main` | 用户确认两通道生图正常，本单涉及的已反馈问题已修复。见[部署后验收](../creative-workbench-acceptance.md)。 |
 
 ## 5. 验收
 
 - [x] yootun-agent：`pnpm --filter @yootun/dsh-creative-workbench test`；包 `build`；`node yootun/scripts/typecheck-tests.mjs --package dsh-creative-workbench`；创作台分区 `oxlint`；`git diff --check`。
 - [x] 受控异步回归：延迟受理期间中央无旧图、无可操作上一张作品按钮；快照绑定冻结提示词；受理后生成态单一状态文本与真实模型信息；保存过渡与加载完成；主动选历史可看旧图；明确失败不假称生成。
-- [ ] 真机（用户）：明暗主题、三档宽度、减少动效、中英文下复验提交全程无旧图闪烁。
+- [x] 2026-12-19 用户确认重新部署后生图正常，此前反馈的显示问题已修复。
+- [ ] 明暗主题、三档宽度、减少动效和中英文的完整真机组合仍需按项记录。
 
 独立离线验收（2026-12-18）：在 2000、1440、1200 和 390 像素宽度下回放真实组件的延迟受理、生成和完成过程，并在生成中调整窗口。4:3、9:16 和自动比例均按中栏可用空间铺满，浅色与深色截图的相邻棋盘格有亮度差，底栏紧贴画布。提交时旧作品和操作组退出，修改草稿不改变本次信息。窄屏开启减少动效时星光保持静止。

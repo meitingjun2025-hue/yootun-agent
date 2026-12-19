@@ -1,5 +1,7 @@
 # 创作台整改验收报告
 
+**后续复验（2026-12-19）：** 用户确认重新部署后 GPT 与 Seedream 生图正常，已反馈问题已修复。详见[部署后验收](../../1218/creative-workbench-acceptance.md)。下文保留 12 月 17 日的本机验收记录。
+
 2026-12-17，Codex 在本机独立验收。主仓和 Tools 均为 feat/creative-workbench 分支。**A、B、C 和 D 的本机自动化范围通过，发布条件尚未满足。** 本轮使用临时员工目录、隔离 PostgreSQL 18、临时 Redis、本机回环 Host、无密钥普通会话和合成响应。没有向真实通道发送生成请求，没有消费历史队列。
 
 [整改明细与复现条件](creative-workbench-remediation.md) · [原验收单](../../1215/features/creative-workbench-acceptance.md)
