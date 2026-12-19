@@ -38,3 +38,9 @@
 | 批次 1 | 2026-11-13 | 一致：`git diff main --stat -- packages vendor apps docs scripts .github native benchmarks website python` 零输出，`pnpm-lock.yaml` 零 diff；根 `pnpm-workspace.yaml` 的 diff 即 #1 登记内容（+3 行：2 行注释 + 1 行 glob） |
 | 批次 2 | 2026-11-13 | 一致：排除口径下官方目录 diff 零输出；唯一 `.github` 变化为新增自有 CI 文件 `.github/workflows/yootun-desktop-package.yml`（第 1 层，排除项），无官方既有文件改动 |
 | 批次 3 | 2026-11-13 | 一致：排除口径下官方既有文件 diff 即 #2–#7 六项（含相关测试更新 `prepare-package-set.spec.ts`）；lockfile +95 行（yootun 两包首批接入 workspace，分册 01 预期内）；`pnpm-workspace.yaml` 无新改动 |
+
+## 2026-12-19 官方 IM 同步
+
+沿用官方会话聊天、授权与发布接口。保留 IM 只读预设按配置发布文件的例外及对应测试、目录说明；桌面启动测试同时核对企业品牌和平台菜单，更新文档保留手动安装说明。
+
+IM 入站命令保留段落分隔符；会话存储读取兼容第 1 版的单一主聊天，不扩大旧授权。
