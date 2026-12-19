@@ -28,7 +28,7 @@ import { mountWeixinVideoOps, PERMITTED_INNER_TOOLS, argsDigestOf, type Delivery
 import { sessionIdentityOf } from './intake.ts'
 import { offloadRetiredImages } from './history-images.ts'
 import { yootunImPresetPolicy, type ImPresetPolicy, type OrchestrationIntake } from './policy.ts'
-import { attachInnerExecutor, ensureOpsFacesForAgent, mediaToolHostOf, registerWorkflowTools, tryQuickReply } from './tools.ts'
+import { attachInnerExecutor, ensureDraftReady, ensureOpsFacesForAgent, mediaToolHostOf, registerWorkflowTools, tryQuickReply } from './tools.ts'
 import { kickStartupResume } from './startup.ts'
 import { registerAutoApproval } from './approval.ts'
 import { ManagedStaging, type StagingIndex } from './stage.ts'
@@ -356,12 +356,27 @@ function applyTools(ctx: Context, config: ToolsConfig): void {
         const decision = await next()
         if (decision.kind !== 'enter' || signal.aborted || !ops.ready) return decision
         const session = agent.session
-        const draft = ops.drafts.of(session.id)
-        if (checkedDrafts.get(session) !== draft.draftId && scope.get('sessions')?.messageProjections.some(projection => projection.type === 'image/offload')) {
-          const retired = ops.arrivals.retiredImageMessages(session.id, draft.draftId, draft.ordinals)
-          const count = offloadRetiredImages(session, retired)
-          checkedDrafts.set(session, draft.draftId)
-          if (count) scope.logger.debug('video history: %d inactive images offloaded', count)
+        if (scope.get('sessions')?.messageProjections.some(projection => projection.type === 'image/offload')) {
+          await ensureDraftReady(host, config, session.id)
+          if (signal.aborted || !ops.ready) return decision
+          const draft = ops.drafts.of(session.id)
+          const window = host.collect?.collectWindowOf?.(session.id)
+          const round = host.collect?.collectRoundOf?.(session.id)
+          const key = draft.draftId + ':' + draft.revision + ':' + (round?.roundId ?? '')
+          if (checkedDrafts.get(session) !== key) {
+            const active = new Set([
+              ...[...draft.slots.values()].map(slot => slot.mediaId), ...[...draft.candidates?.values() ?? []].flat(),
+              ...draft.unassigned.keys(), ...draft.noticeRefs?.keys() ?? [], ...draft.processedIds ?? [],
+              ...(round?.ids ?? []), ...(window?.pendingIds ?? []), ...(window?.inFlightIds ?? []),
+            ])
+            for (const [id, ordinal] of draft.ordinals) if (draft.failed.has(ordinal)) active.add(id)
+            // 没有任何归类依据时仍需允许用户继续看图。
+            if (!active.size) for (const id of draft.ordinals.keys()) active.add(id)
+            const retired = ops.arrivals.retiredImageMessages(session.id, draft.draftId, active)
+            const count = offloadRetiredImages(session, retired, draft.ordinals.size ? active : undefined)
+            if (!window || window.quiet || round) checkedDrafts.set(session, key)
+            if (count) scope.logger.debug('video history: %d inactive images offloaded', count)
+          }
         }
         if (step !== 1 || messages.length !== 1) return decision
         const message = messages[0]

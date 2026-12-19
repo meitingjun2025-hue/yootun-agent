@@ -273,6 +273,8 @@ test('persona 宿主编排语义与旧模型编排指令不残留', () => {
     '单独调用 im_video_generate，action 为 confirm',
     '只有用户了解可能产生费用并明确要求重试原提交时，才可请求 retry_original',
     '将 reply 设为 direct',
+    '只用当前 snapshot 中的 ordinal 表示发送序号',
+    '程序已发核对单时，不要再要求确认',
     '不自行拼正式汇总、链接、费用或任务状态',
     '不要直接上传、创建远端任务、等待、轮询或发送文件',
   ]) {

@@ -628,6 +628,131 @@ test('同一会话中七张旧图随换稿退出请求，保留原始图片和�
   }
 })
 
+test('关闭并重开草稿后，旧编号不使历史图片重新进入请求，原始附件可回看', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'video-history-reopen-'))
+  const config = orchestrationToolsConfig()
+  config.staging.dir = join(root, 'staged')
+  const open = async (record?: ImSessionRecord) => {
+    const domain = new PersistedOperationDomain(join(root, 'operation-table'))
+    const host = new OrchestrationHost(config.staging.dir)
+    if (record) {
+      host.seededRecords.set(RESUME_SESSION_ID, record)
+      host.sessionRecords.set(RESUME_SESSION_ID, record)
+    }
+    const harness = await mountOrchestrationHarness(config, host, RESUME_SESSION_ID, {
+      policyConfig: orchestrationPolicyConfig(), leaseHome: root, operationDomain: domain,
+    })
+    const close = async () => {
+      await harness.cleanup()
+      await domain.close()
+    }
+    return { host, harness, close }
+  }
+  try {
+    const first = await open()
+    const record = first.host.sessionRecords.get(RESUME_SESSION_ID)
+    try {
+      assert.ok(record)
+      const ops = first.harness.ctx.get('yootunWeixinVideoOps')
+      assert.ok(ops?.draftRuntime)
+      ops.drafts.assignOrdinals(RESUME_SESSION_ID, Array.from({ length: 27 }, (_, index) => String(index + 1) + '.1'))
+      const prior = ops.drafts.of(RESUME_SESSION_ID)
+      prior.versionId = config.defaultVersion
+      for (const number of [22, 23, 26, 27]) prior.unassigned.set(number + '.1', '待核对')
+      prior.candidates?.set('rear', ['24.1', '25.1'])
+      assert.equal((await ops.draftRuntime.save(RESUME_SESSION_ID)).ok, true)
+    } finally {
+      await first.close()
+    }
+    const { harness, host, close } = await open(record)
+    try {
+      const { agent, adapter } = harness
+      const { session } = agent
+      const dest = host.sessionChats.get(String(session.id))
+      assert.ok(dest)
+      const photos = Array.from({ length: 28 }, (_, index) => {
+        const seq = index + 1
+        const message = imageMessageFor(dest, seq)
+        const original = relayUserMessage(session.id, message.key, '<im-message seq="' + seq + '">[图片 #' + seq + '.1]</im-message>')
+        return session.append('user/message', {
+          ...original,
+          content: [...original.content, { type: 'image', attachment: {
+            attachmentId: brandString<import('@deepseek-ai/dsh-llm').ImageBlock['attachment']['attachmentId']>('sha256:' + String(seq).padStart(64, '0')),
+            mediaType: 'image/png', width: 1, height: 1, bytes: 1,
+          } }],
+        }, { surfaceOp: 'append' })
+      })
+      for (const seq of [29, 30]) {
+        await confirmWithMessage(harness, host, textMessageFor(dest, seq, '看看车尾的颜色'), [textResponse('已核对')])
+        const images = adapter.requests.at(-1)?.messages.flatMap(message => message.content.filter(block => block.type === 'image' && !block.offloaded))
+        assert.equal(images?.length, 7)
+      }
+      assert.equal(session.snapshotEvents().filter(event => event.type === 'image/offload').length, 1)
+      for (const photo of photos) {
+        const saved = session.eventAt(photo.seq)
+        assert.ok(saved?.type === 'user/message' && saved.data.content.some(block => block.type === 'image' && !block.offloaded))
+      }
+      assert.deepEqual(harness.ctx.get('yootunWeixinVideoOps')?.drafts.of(session.id).candidates?.get('rear'), ['24.1', '25.1'])
+    } finally {
+      await close()
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('整套换图按六张新图编号，文字选第四张后只发一次核对单，不二次推理或创建任务', async () => {
+  const policyConfig = orchestrationPolicyConfig()
+  assert.equal(policyConfig.role, 'policy')
+  policyConfig.collect.maxItems = 6
+  const { harness, host, cleanup } = await createOrchestrationFixture(orchestrationToolsConfig(), 'video-select-fourth', { policyConfig })
+  try {
+    const { agent, adapter, ctx } = harness
+    const id = agent.session.id
+    const dest = host.sessionChats.get(id)
+    const ops = ctx.get('yootunWeixinVideoOps')
+    assert.ok(dest && ops)
+    const sendBatch = async (start: number, angles: string[]) => {
+      const idle = waitForIdle(ctx, agent)
+      const items = angles.map((angle, index) => ({ angle, id: String(start + index) + '.1' }))
+      adapter.script = [toolCall('judge-' + start, 'im_media_stage_batch', { items, override: items, reply: 'direct' }), textResponse(POSTLUDE_SENTINEL)]
+      for (let seq = start; seq < start + angles.length; seq++) await collectRelayImage(harness, imageMessageFor(dest, seq), agent)
+      await idle
+    }
+    await sendBatch(80, ['scene', 'front', 'side', 'rear', 'cabin'])
+    await sendBatch(101, ['scene', 'front', 'rear', 'rear', 'side', 'cabin'])
+    const draft = ops.drafts.of(id)
+    assert.deepEqual(draft.candidates?.get('rear'), ['103.1', '104.1'])
+    assert.equal(draft.shownRevision, undefined)
+    assert.match(JSON.stringify(host.sent.at(-1)?.content), /第 3、4 张/u)
+    const before = host.sent.length
+    const requests = adapter.requests.length
+    const chosen = [{ id: '104.1', angle: 'rear' }]
+    await confirmWithMessage(harness, host, textMessageFor(dest, 107, '用第四张'), [
+      toolCall('select-fourth', 'im_media_stage_batch', { items: chosen, override: chosen, reply: 'continue' }),
+      textResponse(POSTLUDE_SENTINEL),
+    ])
+    assert.equal(host.sent.length - before, 2)
+    assert.equal(adapter.requests.length - requests, 1)
+    assert.equal(draft.slots.get('rear')?.mediaId, '104.1')
+    assert.equal(draft.slots.get('rear')?.ordinal, 4)
+    assert.match(JSON.stringify(host.sent[before]?.content), /您发的第 4 张/u)
+    assert.equal(draft.shownRevision, draft.revision)
+    await sendBatch(108, ['scene', 'front', 'rear', 'rear', 'side', 'cabin'])
+    const next = [{ id: '111.1', angle: 'rear' }]
+    const followup = adapter.requests.length
+    await confirmWithMessage(harness, host, textMessageFor(dest, 114, '用第四张，车尾怎么拍？'), [
+      toolCall('select-and-ask', 'im_media_stage_batch', { items: next, override: next, reply: 'direct' }),
+      textResponse('车尾建议顺光拍摄。'),
+    ])
+    assert.equal(adapter.requests.length - followup, 2, '独立问题需要补答')
+    assert.equal(draft.slots.get('rear')?.ordinal, 4)
+    assert.equal(host.mcpCalls.length, 0)
+  } finally {
+    await cleanup()
+  }
+})
+
 test('快捷回复发送期间到达的下一条消息无需第三次唤醒', async () => {
   const { host, harness, cleanup } = await createOrchestrationFixture(orchestrationToolsConfig(), 'quick-reply-queue', { policyConfig: orchestrationPolicyConfig() })
   let started = false

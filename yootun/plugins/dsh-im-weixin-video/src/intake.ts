@@ -38,6 +38,10 @@ export interface ArrivalRecord {
   readonly self: boolean
   /** 消息种类；只有引文外带本人独立正文、无媒体的文字消息才可能成为确认。 */
   readonly textual: boolean
+  /** 独立选图指令中的发送序号，复合请求不登记。 */
+  readonly selectionOrdinal?: number | undefined
+  /** 有独立文字但不是单一的按序号选图指令。 */
+  readonly needsFollowup?: boolean
   readonly quickReply?: 'progress' | 'current' | 'resend' | 'link' | 'templates' | undefined
   /** 会话内到达顺序；首次登记时分配，同键重投复用原记录不重排。 */
   readonly arrivalSeq: number
@@ -275,14 +279,22 @@ const QUICK_REPLIES = new Map<string, NonNullable<ArrivalRecord['quickReply']>>(
   ['获取原片链接', 'link'], ['原片链接', 'link'], ['查看模板', 'templates'], ['模板列表', 'templates'],
 ])
 
-function quickReplyOf(message: ImMessage): ArrivalRecord['quickReply'] {
+function standaloneText(message: ImMessage): string | undefined {
   if (message.via !== 'platform' || message.sender.self || message.quote || message.command || message.chat.ref.type === 'thread') return undefined
   const plain = (node: Element): boolean => node.type === 'text'
     || ((node.type === 'message' || node.type === 'p') && node.children.every(plain))
   if (!plain(message.content)) return undefined
   const text = independentTextOf(message.content)?.trim()
   if (!text || text !== message.text.trim()) return undefined
-  return QUICK_REPLIES.get(text)
+  return text
+}
+
+/** 只识别完整的单一选图指令，不把模板、角度、确认或提问当成照片选择。 */
+function selectedOrdinal(text: string): number | undefined {
+  const match = /^(?:请|就)?(?:用|选|选择)\s*第?\s*([1-9]\d*|[一二三四五六七八九十])\s*张[。！!]?$/u.exec(text)
+  if (!match) return undefined
+  const value = Number(match[1]) || '一二三四五六七八九十'.indexOf(match[1]!) + 1
+  return Number.isSafeInteger(value) ? value : undefined
 }
 
 /** 判定一条消息是否可能承载用户同意：平台原文、非回声、引文外有本人独立正文（适配器占位不算）。 */
@@ -369,7 +381,7 @@ function sameOwnershipOf(left: OperationOwnership, right: OperationOwnership): b
 
 /** 按会话隔离的入站登记账本；只保存资格字段，容量按会话有界。 */
 export class ArrivalLedger {
-  retiredImageMessages(sessionId: string, draftId: string, active: ReadonlyMap<string, number>): Set<string> {
+  retiredImageMessages(sessionId: string, draftId: string, active: ReadonlySet<string>): Set<string> {
     const retired = new Set<string>()
     for (const record of this.#arrivals.get(sessionId) ?? []) {
       if (record.admitted && record.collected && record.draftId !== undefined && record.draftId !== draftId
@@ -378,6 +390,17 @@ export class ArrivalLedger {
       }
     }
     return retired
+  }
+
+  /** 只匹配本轮已送达且尚未消费的真实消息。 */
+  selectionFor(sessionId: string, deliveryId: string): number | undefined {
+    const record = this.#arrivals.get(sessionId)?.find(item => item.deliveryMessageId === deliveryId)
+    return record?.admitted && !record.consumed ? record.selectionOrdinal : undefined
+  }
+
+  /** 带其他文字要求的选图需要保留模型补答。 */
+  hasSupplement(sessionId: string, deliveryId: string): boolean {
+    return this.#arrivals.get(sessionId)?.some(item => item.deliveryMessageId === deliveryId && item.needsFollowup) === true
   }
 
   quickReplyFor(sessionId: string, deliveryId: string): ArrivalRecord['quickReply'] {
@@ -489,6 +512,8 @@ export class ArrivalLedger {
       && context.homeChat !== undefined && context.botId !== undefined && context.ownership !== undefined
       ? { generation: context.generation, chat: context.homeChat, botId: context.botId, ownership: context.ownership }
       : undefined
+    const text = standaloneText(message)
+    const selectionOrdinal = text === undefined ? undefined : selectedOrdinal(text)
     const record: ArrivalRecord = {
       messageKey: message.key,
       deliveryMessageId: relayUserMessageIdOf(sessionId, message.key),
@@ -497,7 +522,9 @@ export class ArrivalLedger {
       via: message.via,
       self: message.sender.self,
       textual: admitsConsent(message),
-      quickReply: quickReplyOf(message),
+      quickReply: text === undefined ? undefined : QUICK_REPLIES.get(text),
+      selectionOrdinal,
+      needsFollowup: selectionOrdinal === undefined && admitsConsent(message),
       arrivalSeq: this.#nextArrivalSeq(sessionId),
       shownRevisionAtArrival: context.collectUnsettled === true ? undefined : shownRevision,
       draftId: context.draftId,

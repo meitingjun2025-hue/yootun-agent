@@ -1906,7 +1906,7 @@ interface StagePostludeOutcome {
  * 的内容变更让迟到回执无法把新版本标成已展示。齐图后的标准完整核对单与回复
  * 模式无关：`direct` 与 `continue` 都由程序发送正文与独立确认行，回执正确才授
  * 展示与确认授权——模型转述代替不了核对单，缺确认行的齐图回答会让用户在无授
- * 权时确认。`continue` 发送后轮次继续，note 交回补答说明，模型只答其余问题不
+ * 权时确认。独立选图或纯图片核对完成即可收尾；复合问题由模型补答其余内容，不
  * 重复核对单；发送未确认时同样如实交回。混批、丢证、整轮已有正文或没有可核实
  * 的真实入站时仍不发送不授展示，note 指示稍后单独调用，防重复与混批误授权。
  * 缺口清单只由 `direct`
@@ -2429,6 +2429,11 @@ export async function runMediaStageBatch(
       }
     }
     const orchestrated = host.ops !== undefined
+    const beforeDraft = host.ops?.drafts.of(sessionId)
+    const choice = round === undefined && submission.items.length === 1 && !submission.unassigned.length && !submission.notices.length
+      ? submission.items[0] : undefined
+    const choiceOrdinal = choice?.overridden && beforeDraft?.candidates?.get(choice.angle)?.includes(choice.id)
+      ? beforeDraft.ordinals.get(choice.id) : undefined
     const fingerprintBefore = orchestrated ? slotFingerprintOf(angles) : ''
     const slotsBefore = orchestrated ? new Map(angles) : new Map<string, AngleSlot>()
     if (orchestrated && round !== undefined) {
@@ -2515,7 +2520,16 @@ export async function runMediaStageBatch(
       }
       angles.set(item.angle, { stagedId, mediaId: item.id })
     }
-    await removeUnreferencedStaged(host, angles, pendingStagedRemovals)
+    // 同角度的多张新图都待选，旧图不能替用户消除歧义。
+    if (round && beforeDraft && !workflow.collectionGroups) {
+      for (const conflict of conflicts) {
+        if (conflict.reason !== 'batch') continue
+        const old = angles.get(conflict.angle)
+        if (old === undefined || round.ids.includes(old.mediaId)) continue
+        pendingStagedRemovals.add(old.stagedId)
+        angles.delete(conflict.angle)
+      }
+    }
     const processedIds = new Set([
       ...submission.items.map(item => item.id),
       ...submission.unassigned.map(item => item.id),
@@ -2547,6 +2561,35 @@ export async function runMediaStageBatch(
       if (unprocessed.length > 0 && group !== undefined) groupedDraft.collectingRound = { roundId: round.roundId, group }
       else delete groupedDraft.collectingRound
     }
+    // 同一轮可以分几次判图。已有槽和待选项都必须来自本轮，才可从头编号。
+    if (round && beforeDraft && host.ops && !workflow.collectionGroups && !failed.length && !unprocessed.length
+      && !isEmptySubmission && conflicts.every(conflict => conflict.reason === 'batch')
+      && host.ops.drafts.of(sessionId) === beforeDraft) {
+      const ids = new Set(round.ids)
+      const candidates = new Map(beforeDraft.candidates)
+      for (const conflict of conflicts) candidates.set(conflict.angle, conflict.ids)
+      const covers = workflow.steps.every(({ key }) => {
+        const candidateIds = candidates.get(key)
+        if (candidateIds?.length && candidateIds.every(id => ids.has(id))) return true
+        const slot = angles.get(key)
+        return slot !== undefined && ids.has(slot.mediaId)
+      })
+      if (covers && [...beforeDraft.ordinals.keys()].some(id => !ids.has(id))
+        && submission.items.every(item => ids.has(item.id)) && submission.unassigned.every(item => ids.has(item.id))
+        && submission.notices.every(notice => notice.ids.every(id => ids.has(id)))
+        && ![...beforeDraft.ordinals].some(([id, ordinal]) => ids.has(id) && beforeDraft.failed.has(ordinal))) {
+        for (const id of [...beforeDraft.ordinals.keys()]) {
+          if (ids.has(id)) continue
+          host.ops.drafts.dropMediaReferences(sessionId, id)
+          host.ops.drafts.dropNoticeReferences(sessionId, id)
+        }
+        beforeDraft.ordinals.clear()
+        beforeDraft.nextOrdinal = 1
+        beforeDraft.failedByAngle?.clear()
+        host.ops.drafts.assignOrdinals(sessionId, round.ids)
+      }
+    }
+    await removeUnreferencedStaged(host, angles, pendingStagedRemovals)
     const projection = stageProjectionOf(workflow, angles)
     const result: MediaStageBatchSuccess = {
       ok: true,
@@ -2565,11 +2608,14 @@ export async function runMediaStageBatch(
       const evidence = await readTurnEvidence(exec.agent.session)
       const exclusive = exclusiveBatchOf(evidence, exec.callId === undefined ? undefined : String(exec.callId))
       const imageOnly = round !== undefined && isImageOnlyTurn(sessionId, round, evidence)
-      const reply = groupedDraft !== undefined && imageOnly ? 'direct' : submission.reply
+      const inputs = evidence?.consumedMessages.filter(message => message.source.kind !== 'runtime-context')
+      const selectionOnly = choiceOrdinal !== undefined && inputs?.length === 1 && inputs[0]?.source.kind === 'im'
+        && inputs[0].source.form === 'relay' && host.ops.arrivals.selectionFor(sessionId, inputs[0].id) === choiceOrdinal
+      const reply = choiceOrdinal !== undefined && !selectionOnly && inputs?.some(input => host.ops?.arrivals.hasSupplement(sessionId, input.id))
+        ? 'continue' : groupedDraft !== undefined && imageOnly ? 'direct' : submission.reply
       const postlude = await orchestratedPostlude(host, config, sessionId, workflow, result, isEmptySubmission, reply, exclusive, inboundRequestKeyOf(evidence))
-      if (postlude.sentKind !== 'none' && (reply === 'direct' || (imageOnly && postlude.sentKind === 'summary'))) {
-        // 独占 direct：清单已确认送达且本批没有其他调用与正文时才收尾；continue
-        // 的核对单发送后轮次继续，补答说明经 note 交回模型。
+      if (postlude.sentKind !== 'none' && (reply === 'direct' || ((imageOnly || selectionOnly) && postlude.sentKind === 'summary'))) {
+        // 独立选图或纯图片的正式核对单已完整送达；复合问题仍需模型补答。
         await concludeAfterDelivered(exec, evidence, true)
       }
       return {

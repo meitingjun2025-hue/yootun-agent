@@ -2076,6 +2076,36 @@ test('unresolved candidates keep the summary ungranted and list their ordinals',
   }
 })
 
+test('整套换图分批判定时保留新车尾候选，旧车尾不能触发确认', async () => {
+  for (const candidatesFirst of [true, false]) {
+    const harness = await BatchHarness.create()
+    const fixture = await orchestrate(harness)
+    try {
+      const exec = () => orchestratedExecOf(fixture.concludes)
+      await harness.openRound(ORCHESTRATED_ITEMS.map(item => item.id))
+      assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), { items: ORCHESTRATED_ITEMS, reply: 'direct' }, exec()))
+      const incoming = ['scene', 'front', 'rear', 'rear', 'side', 'cabin'].map((angle, index) => ({ id: (101 + index) + '.1', angle }))
+      await harness.openRound(incoming.map(item => item.id))
+      const first = incoming.filter(item => (item.angle === 'rear') === candidatesFirst)
+      const second = incoming.filter(item => !first.includes(item))
+      const partial = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), { items: first, override: first, reply: 'continue' }, exec()))
+      assert.ok(partial.unprocessed.length > 0)
+      const done = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), { items: second, override: second, reply: 'continue' }, exec()))
+      assert.equal(done.snapshot?.pendingConfirmation, false)
+      assert.ok(done.missing.includes('rear'))
+      assert.deepEqual(done.snapshot?.candidates, [{ angle: 'rear', ids: [{ id: '103.1', ordinal: 3 }, { id: '104.1', ordinal: 4 }] }])
+      assert.equal(fixture.sends.length, 2)
+      const choice = [{ angle: 'rear', id: '104.1' }]
+      const chosen = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), { items: choice, override: choice, reply: 'continue' }, exec()))
+      assert.equal(chosen.snapshot?.staged.rear, 4)
+      assert.equal(chosen.snapshot?.pendingConfirmation, true)
+    } finally {
+      await fixture.ops.dispose()
+      await harness.dispose()
+    }
+  }
+})
+
 test('choosing a candidate by text keeps the checklist program-sent and granted even for continue', async () => {
   const harness = await BatchHarness.create()
   const fixture = await orchestrate(harness)
