@@ -48,7 +48,7 @@ function sessionRecordOf(): ImSessionRecord {
     key: `conversation:${CHAT}`,
     owner: 'test',
     composition: { agentPreset: 'yootun-weixin-video', cwd: '/workspace', provider: 'mock', model: 'mock' },
-    bindings: [{ chat: CHAT, writable: true, home: true }],
+    chat: CHAT,
     generation: 1,
     createdAt: 1,
     lastActiveAt: 1,
@@ -452,7 +452,7 @@ test('身份不可解析（无微信主绑定）时拒绝创建', async () => {
       wait: { minSeconds: 1, maxSeconds: 30, pollIntervalSeconds: 10, maxPolls: 36, continuationIntervalSeconds: 30, continuationMaxPolls: 6 },
       generation: CONFIG.generation,
     })
-    unbound.provideFaces({ sessionRecordOf: () => ({ ...sessionRecordOf(), bindings: [{ chat: brandString<ImChatKey>('mailto:x|y'), writable: true, home: true }] }), workflowOf: () => WORKFLOW, workbenchOf: () => ({ callTool: async () => ({ structuredContent: {}, content: [] }) }), sendVideoOf: () => undefined })
+    unbound.provideFaces({ sessionRecordOf: () => ({ ...sessionRecordOf(), chat: brandString<ImChatKey>('mailto:x|y') }), workflowOf: () => WORKFLOW, workbenchOf: () => ({ callTool: async () => ({ structuredContent: {}, content: [] }) }), sendVideoOf: () => undefined })
     void ops
     const message: ImMessage = {
       key: brandString<ImMessageKey>('m-1'),
@@ -683,7 +683,7 @@ test('补交在重放落盘后紧贴执行面前重新核对资格：任一失�
           fixture.ops.provideFaces({
             sessionRecordOf: () => ({
               ...sessionRecordOf(),
-              ...(mode === 'generation' ? { generation: 2 } : { bindings: [{ home: true, writable: false, chat: CHAT }] }),
+              ...(mode === 'generation' ? { generation: 2 } : { chat: CHAT, meta: { yootunWritable: false } }),
             }),
           })
         }
@@ -1029,7 +1029,7 @@ test('上传至派发前出现更新入站时先停派发', async () => {
 
 test('上传至派发前主聊天失去写权限或会话换代时不派发', async () => {
   const cases = [
-    { label: 'home-not-writable', stopReason: 'home_chat_changed', recordOf: () => ({ ...sessionRecordOf(), bindings: [{ chat: CHAT, writable: false, home: true }] }) },
+    { label: 'home-not-writable', stopReason: 'home_chat_changed', recordOf: () => ({ ...sessionRecordOf(), chat: CHAT, meta: { yootunWritable: false } }) },
     { label: 'generation-advanced', stopReason: 'generation_changed', recordOf: () => ({ ...sessionRecordOf(), generation: 2 }) },
   ]
   for (const item of cases) {
@@ -1435,7 +1435,7 @@ test('dispatching 落盘后、内层调用前复核后到变化：不派发且�
   const cases = [
     { label: 'new-inbound', stopReason: 'new_inbound', prepare: (fixture: Fixture) => registerConfirmation(fixture, 1, '先等等', 'later') },
     { label: 'revision-advanced', stopReason: 'revision_advanced', prepare: (fixture: Fixture) => { fixture.ops.drafts.bump(SESSION) } },
-    { label: 'home-not-writable', stopReason: 'home_chat_changed', prepare: (fixture: Fixture) => fixture.ops.provideFaces({ sessionRecordOf: () => ({ ...sessionRecordOf(), bindings: [{ chat: CHAT, writable: false, home: true }] }) }) },
+    { label: 'home-not-writable', stopReason: 'home_chat_changed', prepare: (fixture: Fixture) => fixture.ops.provideFaces({ sessionRecordOf: () => ({ ...sessionRecordOf(), chat: CHAT, meta: { yootunWritable: false } }) }) },
     { label: 'generation-advanced', stopReason: 'generation_changed', prepare: (fixture: Fixture) => fixture.ops.provideFaces({ sessionRecordOf: () => ({ ...sessionRecordOf(), generation: 2 }) }) },
     { label: 'aborted', stopReason: 'aborted_before_dispatch', prepare: (_fixture: Fixture, controller: AbortController) => controller.abort() },
   ]
@@ -2245,7 +2245,7 @@ test('生成中通知首条发送途中换绑失败后兜底句不追发新主�
       void content
       void options
       if (chats.length === 1) {
-        slot.set(record => { record.bindings = [{ chat: brandString<ImChatKey>('weixin:bot-1|moved-chat'), writable: true, home: true }] })
+        slot.set(record => { record.chat = brandString<ImChatKey>('weixin:bot-1|moved-chat') })
         return { status: 'failed' }
       }
       return { status: 'confirmed' }
@@ -2298,10 +2298,7 @@ test('会话出现多条可写主绑定时入口拒绝创建：不凭空选定�
     fixture.ops.provideFaces({
       sessionRecordOf: () => ({
         ...sessionRecordOf(),
-        bindings: [
-          { chat: CHAT, writable: true, home: true },
-          { chat: brandString<ImChatKey>('weixin:bot-1|chat-2'), writable: true, home: true },
-        ],
+        meta: { yootunWritable: false },
       }),
     })
     registerConfirmation(fixture, 1)
@@ -2320,7 +2317,7 @@ test('派发落盘后出现第二条可写主绑定时止步不创建', async ()
   const fixture = await fixtureOf({ persister: { loadAll: async () => [], remove: async () => {}, put: async record => {
     if (!triggered && record.phase === 'dispatching') {
       triggered = true
-      slot?.set(record => { record.bindings = [...record.bindings, { chat: brandString<ImChatKey>('weixin:bot-1|chat-2'), writable: true, home: true }] })
+      slot?.set(record => { delete record.chat })
     }
   } } })
   slot = sessionSlotOf(fixture)
@@ -2361,10 +2358,7 @@ test('补交落盘后出现双可写主时不写第二次', async () => {
       fixture.ops.provideFaces({
         sessionRecordOf: () => ({
           ...sessionRecordOf(),
-          bindings: [
-            { chat: CHAT, writable: true, home: true },
-            { chat: brandString<ImChatKey>('weixin:bot-1|chat-2'), writable: true, home: true },
-          ],
+          meta: { yootunWritable: false },
         }),
       })
       return result
@@ -2384,7 +2378,7 @@ test('身份漂移或退役后手动查询不读取原任务也不报正在生�
     readonly change?: (record: ImSessionRecord) => void
     readonly absent?: true
   }[] = [
-    { label: 'dual-home', change: record => { record.bindings = [...record.bindings, { chat: brandString<ImChatKey>('weixin:bot-1|chat-2'), writable: true, home: true }] } },
+    { label: 'dual-home', change: record => { delete record.chat } },
     { label: 'owner', change: record => { record.owner = 'someone-else' } },
     { label: 'cwd', change: record => { record.composition.cwd = '/elsewhere' } },
     { label: 'key', change: record => { record.key = 'conversation:unrelated' } },
@@ -2999,7 +2993,7 @@ test('占用或上传落盘期间资格变化：首个上传授权与 PUT 都为
     {
       label: '上传落盘后主聊天失去写权限',
       phase: 'uploading',
-      prepare: fixture => fixture.ops.provideFaces({ sessionRecordOf: () => ({ ...sessionRecordOf(), bindings: [{ chat: CHAT, writable: false, home: true }] }) }),
+      prepare: fixture => fixture.ops.provideFaces({ sessionRecordOf: () => ({ ...sessionRecordOf(), chat: CHAT, meta: { yootunWritable: false } }) }),
     },
     {
       label: '上传落盘后草稿版本推进',

@@ -420,7 +420,7 @@ async function enrollSample(fix: BenchFixture, local: string, userId: string = `
     key: `conversation:${chat}`,
     owner: 'bench',
     composition: { agentPreset: 'bench', cwd: '/bench', provider: 'mock', model: 'mock' },
-    bindings: [{ chat, writable: true, home: true }],
+    chat,
   })
   const admission: ImChat = {
     key: chat,

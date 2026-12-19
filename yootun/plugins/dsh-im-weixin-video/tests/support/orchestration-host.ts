@@ -126,7 +126,7 @@ export class OrchestrationHost extends GenerationHost {
   override bindAgent(agent: Agent, sessionId = String(agent.session.id)): void {
     const seeded = this.seededRecords.get(sessionId) ?? this.sessionRecords.get(sessionId)
     if (seeded !== undefined) {
-      const home = seeded.bindings.find(binding => binding.home === true)?.chat
+      const home = seeded.chat
       assert.ok(home !== undefined, 'seeded session record carries a home binding')
       this.sessionChats.set(sessionId, home)
       this.sessionRecords.set(sessionId, seeded)

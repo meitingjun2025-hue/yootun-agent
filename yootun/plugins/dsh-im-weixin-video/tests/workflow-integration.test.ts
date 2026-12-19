@@ -171,7 +171,7 @@ function sessionRecord(key = WEIXIN_SESSION_KEY, chatKey = WEIXIN_CHAT): import(
     key,
     owner: 'test',
     composition: { agentPreset: 'yootun-weixin-video', provider: 'mock', model: 'mock', cwd: '/workspace/session-1' },
-    bindings: [{ chat: chatKey, writable: true, home: true }],
+    chat: chatKey,
     generation: 1,
     createdAt: 1,
     lastActiveAt: 1,

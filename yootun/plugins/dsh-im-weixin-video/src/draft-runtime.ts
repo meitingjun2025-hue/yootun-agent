@@ -13,6 +13,7 @@
  * 介质写失败按存储故障拒绝，不当成空草稿也不盲写介质。
  * @module
  */
+import { writableChat } from './session-chat.ts'
 import type { ImSessionRecord } from '@deepseek-ai/dsh-im'
 import type { DraftBook, SessionDraft } from './draft.ts'
 import { encodeDraftRecord, restoreDraft, type DraftOwnershipEvidence, type DraftRecoveryPorts, type LostDraftItem } from './draft-recovery.ts'
@@ -96,12 +97,11 @@ function draftIdentityVerdictOf(
 ): { readonly homeChat: string; readonly botId: string } | undefined {
   if (String(session.sessionId) !== sessionId) return undefined
   if (agentPreset !== undefined && session.composition.agentPreset !== agentPreset) return undefined
-  const homes = session.bindings.filter(binding => binding.home === true && binding.writable)
-  const home = homes.length === 1 ? homes[0] : undefined
+  const home = writableChat(session)
   if (home === undefined) return undefined
-  const botId = writableHomeBotIdOf(home.chat)
+  const botId = writableHomeBotIdOf(home)
   if (botId === undefined) return undefined
-  return { homeChat: home.chat, botId }
+  return { homeChat: home, botId }
 }
 
 /**

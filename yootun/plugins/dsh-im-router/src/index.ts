@@ -8,7 +8,7 @@
  * @module @yootun/dsh-im-router
  */
 import type { Context } from '@deepseek-ai/cordis'
-import type { ImMessage, ImMessageEvent, ImOutcome, ImSessionRecord } from '@deepseek-ai/dsh-im'
+import { ImError, type ImMessage, type ImMessageEvent, type ImOutcome, type ImSessionRecord } from '@deepseek-ai/dsh-im'
 import { setApprovalPolicy, type ApprovalPolicy, type ApprovalService } from '@deepseek-ai/dsh-user-approval'
 import { defaultSanitizeErrorPresets, imKit } from '@yootun/dsh-im-kit'
 import z from '@deepseek-ai/schemastery'
@@ -264,7 +264,8 @@ function matches(rule: RouterRule, event: ImMessageEvent): boolean {
   }
   if (rule.chats.length > 0 && !rule.chats.includes(message.chat.key)) return false
   if (rule.users.length > 0 && !rule.users.includes(message.sender.id)) return false
-  const group = message.chat.ref.type === 'group'
+  const ref = message.chat.ref
+  const group = (ref.type === 'thread' ? ref.parent?.type : ref.type) !== 'direct'
   if (rule.scope === 'p2p' && group) return false
   if (rule.scope === 'group' && !group) return false
   if (group && rule.groupPolicy === 'mention' && !message.addressed) return false
@@ -331,10 +332,10 @@ async function route(ctx: Context, config: Config, rule: RouterRule, event: ImMe
       key: sessionKeyOf(rule, event),
       owner: 'yootun-im-router',
       composition: rule.composition,
-      bindings: [{ chat: chat.key, writable: event.source.writable, home: true }],
+      chat: chat.key,
       output: rule.output,
       ephemeral: rule.sessionKey === 'oneshot',
-      meta: { ruleId: rule.id },
+      meta: { ruleId: rule.id, yootunWritable: event.source.writable },
     })
     const intake = intakePolicyOf(ctx)
     // 到达登记在会话 ensure 之后同步完成，先于收集裁决的 await：该 await 会冲刷
@@ -436,6 +437,14 @@ function effectiveApprovalOf(ctx: Context, config: Config, meta: Record<string, 
  */
 export function apply(ctx: Context, config: Config): void {
   assertRules(config.rules)
+  ctx.on('im/resolve-chat', async (request, next) => {
+    const { session, kind } = request
+    const chat = await next()
+    if (session.owner === 'yootun-im-router' && kind !== 'read' && session.meta?.yootunWritable === false) {
+      throw new ImError('access', 'This chat is read-only.')
+    }
+    return chat
+  })
   ctx.on('agent/created', ({ agent }): undefined => {
     // approval 经严格 `ctx.get` 读取（属性代理是拓扑敏感的；缺席——最小组合、
     // 测试装配没有审批缝——零动作）。

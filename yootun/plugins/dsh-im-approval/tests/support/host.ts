@@ -282,7 +282,7 @@ export async function hostSession(ctx: Context, chatId: string, options: { bot?:
     key: `conversation:${chat}`,
     owner: 'test',
     composition: { agentPreset: 'a', cwd: '/tmp', provider: 'p', model: 'm' },
-    bindings: [{ chat, writable: true, home: true }],
+    chat,
   })
 }
 

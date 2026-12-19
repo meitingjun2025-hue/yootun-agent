@@ -141,19 +141,13 @@ describe('ImSessions records', () => {
     await expect(harness.host.setChat('missing', other)).rejects.toThrow(/No IM session missing is hosted/)
   })
 
-  it('rejects v1 im_sessions units and strips unknown fields on v2 rows without fabricating chat', async () => {
+  it('restores a verified legacy router chat without granting other legacy records a default chat', async () => {
     const pool = new MemoryMediaPool()
     const first = await booted({ pool })
     await first.close()
     open.splice(open.indexOf(first), 1)
 
-    // v1 unit stamps are no longer accepted by `im_sessions` v2.
     pool.versions.set('im_sessions', 1)
-    await expect(booted({ pool })).rejects.toThrow()
-
-    // On a v2 unit, a record carrying stale `bindings` without `chat` strips `bindings` and leaves `chat` undefined
-    // rather than widening permissions to an unverified group chat.
-    pool.versions.set('im_sessions', 2)
     const tables = pool.media.get('im_sessions')!.tables
     const sessionsTable = new Map<string, unknown>()
     tables.set('sessions', sessionsTable)
@@ -168,7 +162,29 @@ describe('ImSessions records', () => {
       bindings: [{ chat: ImChatKey('fake:bot', 'c1'), writable: false, thread: 't1' }],
     })
 
+    const key = `conversation:${CHAT.key}`
+    sessionsTable.set(key, {
+      key, owner: 'yootun-im-router', sessionId: sessionIdOf(key, 0), composition: COMPOSITION,
+      generation: 0, createdAt: 1, lastActiveAt: 2, bindings: [{ chat: CHAT.key, writable: false, home: true }],
+    })
+    for (const [id, bindings] of [
+      ['ambiguous', [{ chat: 'fake:bot|ambiguous', home: true, writable: true }, { chat: CHAT.key, home: true, writable: true }]],
+      ['wrong', [{ chat: CHAT.key, home: true, writable: true }]],
+      ['thread', [{ chat: 'fake:bot|thread', home: true, writable: true, thread: 'restricted' }]],
+    ] as const) {
+      const legacyKey = `conversation:fake:bot|${id}`
+      sessionsTable.set(legacyKey, {
+        key: legacyKey, owner: 'yootun-im-router', sessionId: sessionIdOf(legacyKey, 0), composition: COMPOSITION,
+        generation: 0, createdAt: 1, lastActiveAt: 2, bindings,
+      })
+    }
     const second = await booted({ pool })
+    for (const id of ['ambiguous', 'wrong', 'thread']) {
+      const record = second.host.get(`conversation:fake:bot|${id}`)
+      expect(record).toBeDefined()
+      expect(record?.chat).toBeUndefined()
+    }
+    expect(second.host.get(key)).toMatchObject({ chat: CHAT.key, meta: { yootunWritable: false } })
     const loaded = second.host.get('k-legacy-row')
     expect(loaded).toBeDefined()
     expect(loaded?.chat).toBeUndefined()

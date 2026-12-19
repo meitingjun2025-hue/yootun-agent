@@ -5,6 +5,7 @@
  * 上传与视频文件发送，并把确认、进度与交付编排交给根服务。
  * @module @yootun/dsh-im-weixin-video
  */
+import { publishToSession } from './session-chat.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type {} from '@deepseek-ai/dsh-agent'
@@ -128,7 +129,7 @@ async function applyPolicy(ctx: Context, config: Extract<Config, { role: 'policy
       })
     },
     send: async (chat: ImChatKey, text: string, session: SessionId) => {
-      await imServiceOf(ctx).send(chat, text, { session })
+      await publishToSession(imServiceOf(ctx), chat, text, { session })
     },
     logger: { warn: (message: string) => { ctx.logger.warn(message) } },
   })
@@ -197,7 +198,7 @@ async function applyPolicy(ctx: Context, config: Extract<Config, { role: 'policy
     // 发送面在发送时刻才解析 IM；最小装配（无 im）只损失交付，不损失挂载。
     const deliveryHost: DeliveryHost = {
       im: {
-        send: ((chat, content, options) => imServiceOf(ctx).send(chat, content, options)) as ImApi['send'],
+        send: ((chat, content, options) => publishToSession(imServiceOf(ctx), chat, content, options)) as ImApi['send'],
         sessions: { of: (sessionId: string) => ctx.get('im')?.sessions.of(brandString<SessionId>(sessionId)) },
       },
     }

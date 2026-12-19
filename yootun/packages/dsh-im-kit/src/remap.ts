@@ -5,7 +5,7 @@
  *
  * 域声明在本包镜像官方 `im_sessions`（`@deepseek-ai/dsh-im` 主入口未导出
  * `imSessionsDomain`，且其 `src/sessions.ts` 带参数属性、无法被运行时类型擦除
- * 加载）：name / version / 表名与字段同官方 0.2.3-alpha.3，只声明迁移要写的
+ * 加载）：name / version / 表名与字段同官方 0.3.0-rc.4，只声明迁移要写的
  * `sessions` 表。上游升版（version > 1）时本包 open 以 version-mismatch 失败，
  * 属预期的不静默漂移防护。
  *
@@ -18,7 +18,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
-import type { ImChatKey, ImSessionRecord } from '@deepseek-ai/dsh-im'
+import type { ImChatKey } from '@deepseek-ai/dsh-im'
 import z from 'zod'
 import { RemapError } from './error.ts'
 import type { KeyScheme } from './keys.ts'
@@ -45,11 +45,14 @@ const compositionSchema = z.object({
 /** Stored session record of the official `im_sessions.sessions` table (mirrored field set). */
 const sessionSchema = z.looseObject({
   key: z.string(), owner: z.string(), sessionId: storedSessionId, generation: z.number().int().nonnegative(),
-  composition: compositionSchema, bindings: z.array(bindingSchema),
+  composition: compositionSchema, chat: z.exactOptional(storedChatKey), bindings: z.exactOptional(z.array(bindingSchema)),
   output: z.exactOptional(z.string()), parent: z.exactOptional(storedSessionId),
   ephemeral: z.exactOptional(z.boolean()), meta: z.exactOptional(z.record(z.string(), z.unknown())),
   createdAt: z.number(), lastActiveAt: z.number(),
 })
+
+/** 迁移期间可能同时存在新版默认聊天和旧版绑定记录。 */
+export type StoredImSession = z.output<typeof sessionSchema>
 
 /**
  * The `im_sessions` domain as `@deepseek-ai/dsh-im` 0.2.3-alpha.3 declares it,
@@ -57,8 +60,8 @@ const sessionSchema = z.looseObject({
  * suites, which seed and read records through it.
  */
 export const imSessionsDomain = defineDomain({
-  name: 'im_sessions', version: 1,
-  tables: { sessions: domainTable<string, ImSessionRecord>(sessionSchema) },
+  name: 'im_sessions', version: 2, compatibleVersions: [1],
+  tables: { sessions: domainTable<string, StoredImSession>(sessionSchema) },
 })
 
 /**
@@ -95,7 +98,7 @@ export interface RemapOptions {
 }
 
 /**
- * Rewrite the `bindings[].chat` of every stored session record from one key scheme to another, replacing meta strings
+ * Rewrite `chat` and legacy `bindings[].chat` of every stored session record from one key scheme to another, replacing meta strings
  * that equal a rewritten full key. Idempotent: keys the `from` scheme cannot parse, or that the rewrite does not
  * change, stay untouched, so a second run over migrated data reports nothing.
  *
@@ -125,7 +128,7 @@ export async function remapChatKeys(ctx: Context, options: RemapOptions): Promis
     const manualSources = new Map<string, string>()
     for (const [key, record] of table.entries()) {
       let changed = false
-      const bindings = record.bindings.map((binding) => {
+      const bindings = record.bindings?.map((binding) => {
         const next = remapKey(binding.chat, parseBot, parseChat, to)
         if (next === undefined) return binding
         changed = true
@@ -133,11 +136,28 @@ export async function remapChatKeys(ctx: Context, options: RemapOptions): Promis
         manualSources.set(botSegmentOf(binding.chat), botSegmentOf(next))
         return { ...binding, chat: brandString<ImChatKey>(next) }
       })
+      const legacy = record.bindings?.length === 1 ? record.bindings[0] : undefined
+      const verified = record.chat === undefined && record.owner === 'yootun-im-router'
+        && legacy?.home === true && legacy.thread === undefined && key === record.key
+        && key === `conversation:${legacy.chat}`
+      const nextChat = record.chat === undefined
+        ? verified ? remapped.get(legacy.chat) : undefined
+        : remapKey(record.chat, parseBot, parseChat, to)
+      if (nextChat !== undefined && record.chat !== undefined) {
+        remapped.set(record.chat, nextChat)
+        manualSources.set(botSegmentOf(record.chat), botSegmentOf(nextChat))
+        changed = true
+      }
       if (!changed) continue
       sessions.push(key)
       if (dryRun) continue
-      const meta = remapMeta(record.meta, remapped)
-      await table.put(key, { ...record, bindings, ...meta === undefined ? {} : { meta } })
+      const meta = remapMeta(verified ? { ...record.meta, yootunWritable: legacy.writable } : record.meta, remapped)
+      await table.put(key, {
+        ...record,
+        ...bindings === undefined ? {} : { bindings },
+        ...nextChat === undefined ? {} : { chat: brandString<ImChatKey>(nextChat) },
+        ...meta === undefined ? {} : { meta },
+      })
     }
     return {
       remapped,

@@ -466,10 +466,10 @@ test('编排轮：五图判图汇总后，真实 relay 确认一次受理，三�
     const recordViaGet = imSessions.sessions.get(sessionId)
     assert.ok(recordViaGet !== undefined, 'sessions.get 按会话 id 取到原记录')
     assert.equal(recordViaGet, host.sessionRecords.get(sessionId), 'sessions.get 与 sessions.of 同源')
-    const homeBinding = recordViaGet.bindings.find(binding => binding.home === true && binding.writable)
+    const homeBinding = recordViaGet.chat
     assert.ok(homeBinding !== undefined)
     for (const entry of host.sent) {
-      assert.equal(entry.chat, homeBinding.chat, '宿主发送落在本会话可写主绑定')
+      assert.equal(entry.chat, homeBinding, '宿主发送落在本会话可写主绑定')
       assert.equal(entry.options.session, sessionId, '发送携带原会话归属')
     }
     const backgroundTexts = sentTextsOf(host)
@@ -480,7 +480,7 @@ test('编排轮：五图判图汇总后，真实 relay 确认一次受理，三�
     const beforeQuick = adapter.requests.length
     const sentBeforeQuick = host.sent.length
     for (const [offset, text] of ['查进度', '补发视频', '发我原片链接'].entries()) {
-      await confirmWithMessage(harness, host, textMessageFor(homeBinding.chat, 7 + offset, text), [textResponse('unexpected model call')])
+      await confirmWithMessage(harness, host, textMessageFor(homeBinding, 7 + offset, text), [textResponse('unexpected model call')])
       assert.equal(adapter.requests.length, beforeQuick, text)
     }
     const replies = host.sent.slice(sentBeforeQuick)
@@ -2078,7 +2078,7 @@ test('同会话混合终态重开：已确认链接的记录不再查原任务�
       const entry = host.sent[0]
       assert.ok(entry !== undefined)
       assert.equal(entry.options.session, RESUME_SESSION_ID, '收尾携带原会话归属')
-      const homeChat = carried.session.bindings.find(binding => binding.home === true)?.chat
+      const homeChat = carried.session.chat
       assert.ok(homeChat !== undefined)
       assert.equal(String(entry.chat), String(homeChat), '收尾发往原可写主绑定')
       // 记录落盘：已完结记录原样保留，缺收尾记录的收尾分件结算落盘。
@@ -2241,7 +2241,7 @@ test('宿主会话面自测：装配前精确读取、错误 id 拒绝、就绪�
       key: 'conversation:host-facade',
       owner: 'test',
       composition: { agentPreset: presetId, provider: 'mock', model: 'mock', cwd: sharedRoot },
-      bindings: [{ chat: brandString<ImChatKey>('weixin:bot-1|chat-host-facade'), writable: true, home: true }],
+      chat: brandString<ImChatKey>('weixin:bot-1|chat-host-facade'),
       generation: 0,
       createdAt: 1,
       lastActiveAt: 1,
@@ -2312,7 +2312,7 @@ function resumeSessionRecordOf(sessionId: string): ImSessionRecord {
     key: `conversation:${sessionId}`,
     owner: 'test',
     composition: { agentPreset: presetId, provider: 'mock', model: 'mock', cwd: '/tmp' },
-    bindings: [{ chat: brandString<ImChatKey>(`weixin:bot-1|chat-${sessionId}`), writable: true, home: true }],
+    chat: brandString<ImChatKey>(`weixin:bot-1|chat-${sessionId}`),
     generation: 3,
     createdAt: 1,
     lastActiveAt: 1,

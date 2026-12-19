@@ -36,7 +36,7 @@ function sessionRecord(sessionId: string, options: { readonly chat?: ImChatKey; 
     key: `conversation:${chat}`,
     owner: options.owner ?? 'test',
     composition: { agentPreset: 'yootun-weixin-video', cwd: '/tmp', provider: 'test', model: 'test' },
-    bindings: [{ chat, writable: true, home: true }],
+    chat,
     generation: 1,
     createdAt: 1,
     lastActiveAt: 1,
@@ -331,10 +331,7 @@ test('双主期间到达的登记身份恢复后不放行补发', async () => {
   try {
     await seedTask(f, 'task-1', { succeeded: true })
     // 双主并存期间登记：身份轴不可考，到达身份不固化。
-    const doubleHome = { ...sessionRecord('session-1'), bindings: [
-      { chat: chatKey, writable: true, home: true },
-      { chat: rebornChatKey, writable: true, home: true },
-    ] }
+    const doubleHome = { ...sessionRecord('session-1'), meta: { yootunWritable: false } }
     f.setRecord(doubleHome)
     const message = textMessage('user-resend-dual-home')
     f.admitArrival(message)

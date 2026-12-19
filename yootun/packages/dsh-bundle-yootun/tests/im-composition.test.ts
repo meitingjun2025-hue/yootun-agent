@@ -43,10 +43,9 @@ test('a group mention routes into a per-chat conversation session with a streame
     // The router created the chat's conversation session with the chat binding.
     const record = await waitFor(() => ctx.im.sessions.get('conversation:fake:bot|chat-1'))
     assert.equal(record.owner, 'yootun-im-router')
-    assert.deepEqual(record.meta, { ruleId: 'default' })
-    assert.equal(record.bindings[0]?.chat, 'fake:bot|chat-1')
-    assert.equal(record.bindings[0]?.writable, true)
-    assert.equal(record.bindings[0]?.home, true)
+    assert.deepEqual(record.meta, { ruleId: 'default', yootunWritable: true })
+    assert.equal(record.chat, 'fake:bot|chat-1')
+    assert.equal(record.meta?.yootunWritable, true)
     assert.equal(record.output, 'yootun-card')
 
     // The message settled as handled by the router.
@@ -322,7 +321,7 @@ test('a wecom group mention streams a card through the real adapter onto the fak
     // 路由建立每聊天会话（剥掉前导 @，mentions.self 置位）。
     const record = await waitFor(() => ctx.im.sessions.get('conversation:wecom:aibot_demo|group:wrChat1'))
     assert.equal(record.owner, 'yootun-im-router')
-    assert.equal(record.bindings[0]?.chat, 'wecom:aibot_demo|group:wrChat1')
+    assert.equal(record.chat, 'wecom:aibot_demo|group:wrChat1')
     // 飞书 fixture 的假消息也在同一 boot 里跑轮次；等包含企微聊天头的那个请求。
     const wecomHeader = /<im-chat key="wecom:aibot_demo\|group:wrChat1" source="yootun-all" type="group" user="u1" \/>/u
     await waitFor(() => model.requests.some((_, index) => wecomHeader.test(model.promptText(index))), 15_000)
@@ -515,7 +514,7 @@ test('the registry bots row mounts its bot dynamically and the provider rules ro
     const record = await waitFor(() => ctx.im.sessions.get('conversation:wecom:aibot_demo|group:wrChat1'), 15_000)
     assert.equal(record.owner, 'yootun-im-router')
     assert.equal(record.meta?.ruleId, 'bot:aibot_demo')
-    assert.equal(record.bindings[0]?.writable, true, 'the wildcard bot source is writable')
+    assert.equal(record.meta?.yootunWritable, true, 'the wildcard bot source is writable')
     const wecomHeader = /<im-chat key="wecom:aibot_demo\|group:wrChat1" source="yootun-all" type="group" user="u1" \/>/u
     await waitFor(() => model.requests.some((_, index) => wecomHeader.test(model.promptText(index))), 15_000)
 
@@ -883,7 +882,7 @@ test('the real yootun-text renderer publishes the model reply onto the fake weix
 // ---------------------------------------------------------------------------------------------------------------
 // /new 重置欢迎（1217 实施单）：绑定人微信私聊对配有欢迎语条目的机器人发
 // `/new`，官方 session-commands 仍负责鉴权、重置与持久回执（outcome 仍是它的）；
-// 确认换代后官方通用回复经 im/before-send 改写为欢迎图文——微信适配器把一条
+// 确认换代后官方通用回复经 im/publish 改写为欢迎图文——微信适配器把一条
 // message 的文本与图片拆成两条平台发送，复用官方同一个回执，不再发「已重置」。
 // 未换代（没有可重置的会话）与 /clear 保持官方原文；其他机器人走上面
 // `runNewResetCase` 的官方路径守卫。

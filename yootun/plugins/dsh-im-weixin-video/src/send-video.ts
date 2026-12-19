@@ -3,6 +3,8 @@
  * `.dsh/im` 目录；展示名绝不参与本地路径。
  * @module
  */
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { writableChat } from './session-chat.ts'
 import { randomUUID } from 'node:crypto'
 import { h, type Fragment } from '@deepseek-ai/cordis-plugin-im-core'
 import { join } from 'node:path'
@@ -185,7 +187,7 @@ export async function downloadVideo<AgentType = { readonly session: { readonly i
  * @returns confirmed。
  * @throws {MediaWorkflowError} 下载、大小、类型或发送失败按稳定码收敛。
  */
-export async function sendVideoFromUrl<AgentType = { readonly session: { readonly id: string } }>(
+export async function sendVideoFromUrl<AgentType extends { readonly session: { readonly id: string } }>(
   ctx: SendVideoContext<AgentType>,
   chat: ImChatKey,
   url: string,
@@ -209,7 +211,7 @@ export async function sendVideoFromUrl<AgentType = { readonly session: { readonl
   }))
   let result: ImSendResult
   try {
-    result = await ctx.im.send(chat, content, { signal: combined })
+    result = await ctx.im.send(chat, content, { session: brandString<SessionId>(agent.session.id), signal: combined })
   } catch (error: unknown) {
     // 总预算覆盖发送阶段；超时表示无法承诺文件已送达，按发送被拒收敛。
     if (combined.aborted) throw new MediaWorkflowError('send_refused')
@@ -233,7 +235,7 @@ export async function sendVideoFromUrl<AgentType = { readonly session: { readonl
  * @returns 平台原始回执。
  * @throws {MediaWorkflowError} 下载、大小或写入失败按稳定码收敛。
  */
-export async function sendVideoWithReceipt<AgentType = { readonly session: { readonly id: string } }>(
+export async function sendVideoWithReceipt<AgentType extends { readonly session: { readonly id: string } }>(
   ctx: SendVideoContext<AgentType>,
   chat: ImChatKey,
   url: string,
@@ -254,16 +256,16 @@ export async function sendVideoWithReceipt<AgentType = { readonly session: { rea
     name: download.displayName,
     size: download.size,
   }))
-  return ctx.im.send(chat, content, { signal: combined })
+  return ctx.im.send(chat, content, { session: brandString<SessionId>(agent.session.id), signal: combined })
 }
 
 /**
- * 判断会话记录是否由本插件可发送；当前实现只要求存在任何绑定。
+ * 判断会话记录是否由本插件可发送；要求有可写的默认聊天。
  * @param record - IM 托管会话记录。
  * @returns record 可用于定位 home chat 时为 true。
  */
 export function canSendToRecord(record: ImSessionRecord): boolean {
-  return record.bindings.length > 0
+  return writableChat(record) !== undefined
 }
 
 /** 发布前明确未发的稳定错误文本；文本类别与分件账本的原因归并对齐。 */
@@ -276,8 +278,6 @@ const PUBLISH_BLOCKED_ERRORS = {
   identity: 'video publish rejected: session identity changed',
   /** 发布复核通过但会话已没有可写主绑定：文件确定没有发布。 */
   noHome: 'video publish rejected: no writable home binding',
-  /** 发布复核时多条可写主绑定并存，不凭空选定发送目标：文件确定没有发布。 */
-  ambiguousHome: 'video publish rejected: ambiguous writable home bindings',
 } as const
 
 /** 发布阶段结果不明的稳定回执；请求可能已到平台，不得当未发处理。 */
@@ -331,10 +331,8 @@ export async function sendVideoPublishChecked<AgentType = { readonly session: { 
   }
   // 下载完成后紧贴发布复核：换代、换绑或卸载后不得发布已下载的文件。
   if (!publish.canSend()) return { status: 'failed', error: PUBLISH_BLOCKED_ERRORS.identity }
-  // 目标只在唯一可写主绑定上解析：没有或多条并存都不凭空选定发送对象。
-  const homes = publish.session.bindings.filter(binding => binding.home === true && binding.writable)
-  if (homes.length > 1) return { status: 'failed', error: PUBLISH_BLOCKED_ERRORS.ambiguousHome }
-  const home = homes[0]
+  // 无法确认可写目标时，拒绝发布。
+  const home = writableChat(publish.session)
   if (home === undefined) return { status: 'failed', error: PUBLISH_BLOCKED_ERRORS.noHome }
   const content: Fragment = h('message', h('file', {
     src: ctx.fs.fileUrl(download.target),
@@ -342,7 +340,7 @@ export async function sendVideoPublishChecked<AgentType = { readonly session: { 
     size: download.size,
   }))
   try {
-    return await ctx.im.send(home.chat, content, {
+    return await ctx.im.send(home, content, {
       operationId: publish.operationId,
       session: publish.session.sessionId as SessionId,
       signal: combined,

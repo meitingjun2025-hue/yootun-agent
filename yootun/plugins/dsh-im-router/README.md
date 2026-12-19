@@ -48,7 +48,7 @@ Milestone M1 (routing) and M3 (the `yootunImRules` provider hook): the routing b
 | Input | What the router does |
 |---|---|
 | No rule matches (source, bot, chat, sender, chat kind, or group mention) | With `fallback: ignore` (the default), settles as `{ kind: 'ignored', reason: 'yootun-im-router: no rule matched' }` — the host's default dispatcher and the listeners behind the router see nothing; with `default-dispatch`, `next()` delegates the decision to them. |
-| A rule matches | `ensureConversation` with the rule's composition, one home binding carrying the source's `writable`, `output`, `ephemeral` per `sessionKey` and `meta.ruleId`; then an optional intake-policy verdict selects `inject` collection or keeps the configured mode; then `deliver` with the selected mode, the `<im-chat>` header and `media: true`; the outcome is `{ kind: 'handled', by: 'yootun-im-router', sessions: [sessionId] }`. |
+| A rule matches | `ensureConversation` with the rule's composition, the default `chat`, the source's write permission in `meta.yootunWritable`, `output`, `ephemeral` per `sessionKey` and `meta.ruleId`; then an optional intake-policy verdict selects `inject` collection or keeps the configured mode; then `deliver` with the selected mode, the `<im-chat>` header and `media: true`; the outcome is `{ kind: 'handled', by: 'yootun-im-router', sessions: [sessionId] }`. |
 | The composition cannot resolve (unknown preset, offline provider) | One readable failure line via `event.reply`, then rethrow — the intake keeps the message pending. |
 | Config load | Rejects duplicate rule ids and rules with an empty `sources` list; the schema rejects out-of-enum values and missing composition fields. |
 

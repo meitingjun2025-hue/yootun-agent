@@ -14,6 +14,7 @@
  * 只存进程内，不落持久化。
  * @module
  */
+import { writableChat } from './session-chat.ts'
 import { createHash } from 'node:crypto'
 import type { Element } from '@deepseek-ai/cordis-plugin-im-core'
 import type { ImMessage, ImSessionRecord } from '@deepseek-ai/dsh-im'
@@ -275,7 +276,7 @@ const QUICK_REPLIES = new Map<string, NonNullable<ArrivalRecord['quickReply']>>(
 ])
 
 function quickReplyOf(message: ImMessage): ArrivalRecord['quickReply'] {
-  if (message.via !== 'platform' || message.sender.self || message.quote || message.command || message.thread) return undefined
+  if (message.via !== 'platform' || message.sender.self || message.quote || message.command || message.chat.ref.type === 'thread') return undefined
   const plain = (node: Element): boolean => node.type === 'text'
     || ((node.type === 'message' || node.type === 'p') && node.children.every(plain))
   if (!plain(message.content)) return undefined
@@ -329,8 +330,7 @@ export function weixinBotIdOfChat(chatKey: string): string | undefined {
  * @returns 唯一的可写主绑定聊天键；记录缺席、没有或多条并存时为 undefined。
  */
 export function soleWritableHomeChatOf(record: ImSessionRecord | undefined): string | undefined {
-  const homes = record?.bindings.filter(binding => binding.home === true && binding.writable) ?? []
-  return homes.length === 1 ? homes[0]?.chat : undefined
+  return writableChat(record)
 }
 
 /**

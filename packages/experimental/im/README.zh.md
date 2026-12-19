@@ -99,6 +99,8 @@ kind: "package-reference"
 | `of(sessionId)` | 沿 `parent` 链向上查找最近的托管会话记录；只经过 subagent 的创建者（`origin: 'subagent'`），因此侧栏对话或保留了父 id 的普通 fork 都不继承来源的聊天 |
 | `trigger(sessionId)` | 返回启动当前轮次的那条触发消息 `ImMessage` |
 
+`im_sessions` 第 2 版可读取第 1 版数据。只有 `yootun-im-router` 记录中唯一的主聊天与 `conversation:<chat>` 键一致且无话题限制时，才恢复默认聊天及来源写权限。其他旧绑定不授予默认聊天。
+
 工具与输出渲染器的聊天访问控制及目标解析统一经过 `ctx.im.resolveChat(request)`：它先执行 `im/resolve-chat` 事件链，再强制校验有活跃接纳规则接纳所解析出的聊天（当 `kind` 为 `'write'` 或 `'output'` 时，该规则还必须具有 `writable: true`）。默认最内层逻辑允许访问会话的默认 `chat` 及其直接子话题线程聊天（`candidate.parent === session.chat`）；监听 `im/resolve-chat` 的插件可以针对特定会话或用途放宽、收紧、重定向或以 `ImError('access')` 拒绝解析（例如分派会话会放宽至其活跃来源接纳的全部聊天）。`deliver` 在接触 agent 之前先将投递记录写入 `im_sessions`，并在恢复时核对会话日志中的 `agent/inbox/spliced` 事件，保证崩溃重启后不会重复写入收件箱。`steer` 会在下一步加入正在运行的轮次（空闲时直接启动新轮次），`followup` 排队等待下一轮，`inject` 仅补充上下文而不唤醒空闲 agent。
 
 ### 消息发送、格式化与历史

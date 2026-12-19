@@ -420,7 +420,7 @@ function resumeRecordOf(): ImSessionRecord {
     key: 'conversation:weixin:bot|chat',
     owner: 'test',
     composition: { agentPreset: 'yootun-weixin-video', cwd: '/workspace', provider: 'mock', model: 'mock' },
-    bindings: [{ chat: brandString<ImChatKey>('weixin:bot|chat'), writable: true, home: true }],
+    chat: brandString<ImChatKey>('weixin:bot|chat'),
     generation: 1,
     createdAt: 1,
     lastActiveAt: 1,
@@ -465,11 +465,11 @@ test('重挂时身份漂移的旧任务不自动续查：双主、归属材料�
     readonly resumable?: true
   }[] = [
     { label: 'control', variant: record => record, resumable: true },
-    { label: 'readonly-extra-home', variant: record => ({ ...record, bindings: [...record.bindings, { chat: brandString<ImChatKey>('weixin:bot|elsewhere'), writable: false, home: true }] }), resumable: true },
+    { label: 'readonly-extra-home', variant: record => ({ ...record, chat: record.chat! }), resumable: true },
     // 旧行无归属依据时按完整身份核对一律退役：不能借当前会话身份补全，正
     // 向自动动作的种子必须固化真实归属（legacyRow 缺席即固化）。
     { label: 'legacy-row-owner-drift', legacyRow: true, variant: record => ({ ...record, owner: 'someone-else' }) },
-    { label: 'dual-home', variant: record => ({ ...record, bindings: [...record.bindings, { chat: brandString<ImChatKey>('weixin:bot|elsewhere'), writable: true, home: true }] }) },
+    { label: 'dual-home', variant: record => ({ ...record, meta: { yootunWritable: false } }) },
     { label: 'owner', variant: record => ({ ...record, owner: 'someone-else' }) },
     { label: 'cwd', variant: record => ({ ...record, composition: { ...record.composition, cwd: '/elsewhere' } }) },
     { label: 'key', variant: record => ({ ...record, key: 'conversation:unrelated' }) },
@@ -538,7 +538,7 @@ test('恢复裁决按完整身份核对：机器人不符或归属依据缺失�
     { name: 'missing-owner', row: noOwnership, session: { ...resumeRecordOf(), owner: 'different' } },
     { name: 'missing-cwd', row: record, session: { ...resumeRecordOf(), composition: { ...resumeRecordOf().composition, cwd: '/different' } } },
     { name: 'missing-preset', row: record, session: { ...resumeRecordOf(), composition: { ...resumeRecordOf().composition, agentPreset: 'different' } } },
-    { name: 'both-chat-and-bot', row: { ...record, botId: 'other-bot' }, session: { ...resumeRecordOf(), bindings: [{ chat: brandString<ImChatKey>('weixin:other-bot|chat'), writable: true, home: true }] } },
+    { name: 'both-chat-and-bot', row: { ...record, botId: 'other-bot' }, session: { ...resumeRecordOf(), chat: brandString<ImChatKey>('weixin:other-bot|chat') } },
   ]
   for (const item of variants) {
     const verdict = recoveryVerdictOf(item.row, item.session, 'yootun-weixin-video')
@@ -1386,7 +1386,7 @@ function opsDraftSessionRecordOf(options: { generation?: number; owner?: string 
     key: `conversation:${OPS_DRAFT_CHAT}`,
     owner: options.owner ?? 'owner-a',
     composition: { agentPreset: 'yootun-weixin-video', cwd: '/workspace', provider: 'mock', model: 'mock' },
-    bindings: [{ chat: OPS_DRAFT_CHAT, writable: true, home: true }],
+    chat: OPS_DRAFT_CHAT,
     generation: options.generation ?? 1,
     createdAt: 1,
     lastActiveAt: 1,

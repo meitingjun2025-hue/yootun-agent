@@ -48,7 +48,7 @@ M1（路由）与 M3（`yootunImRules` 提供者接入点）：路由行为由 `
 | 输入 | 路由器的动作 |
 |---|---|
 | 无规则命中（来源、bot、聊天、发送者、聊天类型或群聊 @） | `fallback: ignore`（默认）时结算为 `{ kind: 'ignored', reason: 'yootun-im-router: no rule matched' }`——宿主默认 dispatcher 与路由之后的监听器都看不到；`default-dispatch` 时以 `next()` 把决定权委托给它们。 |
-| 规则命中 | 以规则的 composition、携带来源 `writable` 的 home 绑定、`output`、按 `sessionKey` 的 `ephemeral` 与 `meta.ruleId` 执行 `ensureConversation`；再由可选投递前钩子选择 `inject` 收集或保留配置方式，以选定方式、`<im-chat>` 头与 `media: true` 执行 `deliver`；结果为 `{ kind: 'handled', by: 'yootun-im-router', sessions: [sessionId] }`。 |
+| 规则命中 | 以规则的 composition、默认 `chat`、记录来源写权限的 `meta.yootunWritable`、`output`、按 `sessionKey` 的 `ephemeral` 与 `meta.ruleId` 执行 `ensureConversation`；再由可选投递前钩子选择 `inject` 收集或保留配置方式，以选定方式、`<im-chat>` 头与 `media: true` 执行 `deliver`；结果为 `{ kind: 'handled', by: 'yootun-im-router', sessions: [sessionId] }`。 |
 | composition 无法解析（未知 preset、提供方不可用） | 经 `event.reply` 回一条可读失败说明，随后重新抛出——intake 保持消息待处理。 |
 | 配置加载 | 拒绝重复规则 id 与 `sources` 为空的规则；schema 拒绝枚举外取值与缺失的 composition 字段。 |
 

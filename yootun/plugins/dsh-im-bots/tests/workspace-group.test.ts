@@ -345,8 +345,8 @@ test('boot adopts the stored hosted sessions of the directory, the generation re
       const directory = botDirectory(imHomeDir())
       await mkdir(directory, { recursive: true })
       const composition = { agentPreset: 'standard', provider: 'mock', model: 'mock', cwd: directory }
-      const bindings = [{ chat: chatOf('wecom:aibot_demo', 'chat-1'), writable: true, home: true }]
-      const reset = await ctx.im.sessions.ensure({ key: 'conv:reset', owner: 'yootun-im-router', composition, bindings })
+      const chat = chatOf('wecom:aibot_demo', 'chat-1')
+      const reset = await ctx.im.sessions.ensure({ key: 'conv:reset', owner: 'yootun-im-router', composition, chat })
       older = (await ctx.im.sessions.agent(reset.key)).id
       // 跑完一轮对话旧会话才落盘：从未对话的空白会话在释放后不留在存储里。
       ctx.on('im/activity', (_activity, change) => { if (change === 'end') firstTurnEnded = true })
@@ -357,7 +357,7 @@ test('boot adopts the stored hosted sessions of the directory, the generation re
       })
       await waitFor(() => firstTurnEnded)
       await ctx.im.sessions.reset(reset.key, '/new')
-      const second = await ctx.im.sessions.ensure({ key: 'conv:other', owner: 'yootun-im-router', composition, bindings })
+      const second = await ctx.im.sessions.ensure({ key: 'conv:other', owner: 'yootun-im-router', composition, chat })
       other = (await ctx.im.sessions.agent(second.key)).id
       await ctx.sessionPersistence.flush()
     },
@@ -385,7 +385,7 @@ test('a hosted session created after boot joins its group without a restart', as
       key: 'conv:after-boot',
       owner: 'yootun-im-router',
       composition: { agentPreset: 'standard', provider: 'mock', model: 'mock', cwd: botDirectory(harness.home) },
-      bindings: [{ chat: chatOf('wecom:aibot_demo', 'chat-2'), writable: true, home: true }],
+      chat: chatOf('wecom:aibot_demo', 'chat-2'),
     })
     const agent = await harness.ctx.im.sessions.agent(record.key)
     await waitFor(() => group.sessionIds.includes(agent.id))
@@ -466,16 +466,16 @@ test('a workspace registry that becomes active after the plugin still registers 
   })
   try {
     const composition = { agentPreset: 'standard', provider: 'mock', model: 'mock', cwd: botDirectory(harness.home) }
-    const bind = (chat: string) => [{ chat: chatOf('wecom:aibot_demo', chat), writable: true, home: true }]
+    const bind = (chat: string) => chatOf('wecom:aibot_demo', chat)
     // 分组面尚未建立：此刻创建的托管会话先记下入组请求。
-    const first = await harness.ctx.im.sessions.ensure({ key: 'conv:before-registry', owner: 'yootun-im-router', composition, bindings: bind('chat-1') })
+    const first = await harness.ctx.im.sessions.ensure({ key: 'conv:before-registry', owner: 'yootun-im-router', composition, chat: bind('chat-1') })
     early = (await harness.ctx.im.sessions.agent(first.key)).id
     assert.equal(harness.ctx.get('workspaceRegistry'), undefined)
     await harness.ctx.plugin(WorkspaceRegistry)
     const group = await waitFor(() => harness.ctx.workspaceRegistry.list().find(workspace => workspace.title === GROUP_TITLE))
     await waitFor(() => early !== undefined && group.sessionIds.includes(early))
     // 服务就绪之后创建的会话直接入组。
-    const second = await harness.ctx.im.sessions.ensure({ key: 'conv:after-registry', owner: 'yootun-im-router', composition, bindings: bind('chat-2') })
+    const second = await harness.ctx.im.sessions.ensure({ key: 'conv:after-registry', owner: 'yootun-im-router', composition, chat: bind('chat-2') })
     const agent = await harness.ctx.im.sessions.agent(second.key)
     await waitFor(() => group.sessionIds.includes(agent.id))
     assert.deepEqual([...group.sessionIds].map(String).sort(), [String(early), String(agent.id)].sort())
@@ -494,8 +494,8 @@ test('a group the official registry bootstrapped under the directory name is ret
       await mkdir(botDirectory(imHomeDir()), { recursive: true })
       const directory = await realpath(botDirectory(imHomeDir()))
       const composition = { agentPreset: 'standard', provider: 'mock', model: 'mock', cwd: directory }
-      const bindings = [{ chat: chatOf('wecom:aibot_demo', 'chat-1'), writable: true, home: true }]
-      const record = await ctx.im.sessions.ensure({ key: 'conv:stored', owner: 'yootun-im-router', composition, bindings })
+      const chat = chatOf('wecom:aibot_demo', 'chat-1')
+      const record = await ctx.im.sessions.ensure({ key: 'conv:stored', owner: 'yootun-im-router', composition, chat })
       const agent = await ctx.im.sessions.agent(record.key)
       storedId = agent.id
       let ended = false

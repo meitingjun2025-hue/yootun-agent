@@ -21,7 +21,7 @@ function fakeIm() {
   const record: ImSessionRecord = {
     key: 'conversation:c1', owner: 'test', sessionId: brandString<SessionId>('im-x'), generation: 0,
     composition: { agentPreset: 'a', cwd: '/tmp', provider: 'p', model: 'm' },
-    bindings: [{ chat: brandString<ImChatKey>('b|c'), writable: true, home: true }],
+    chat: brandString<ImChatKey>('b|c'),
     createdAt: 1, lastActiveAt: 1,
   }
   const im = {
@@ -99,7 +99,7 @@ test('ensureConversation and deliver forward into im.sessions', async () => {
   const record = await ImKit.imKit.ensureConversation(ctx, {
     key: 'conversation:c1', owner: 'yootun-im-router',
     composition: { agentPreset: 'a', cwd: '/tmp', provider: 'p', model: 'm' },
-    bindings: [{ chat: brandString<ImChatKey>('b|c'), writable: true, home: true }],
+    chat: brandString<ImChatKey>('b|c'),
   })
   assert.equal(record.key, 'conversation:c1')
   await ImKit.imKit.deliver(ctx, 'im-x', { id: 'evt-1', mode: 'steer', content: [] })
@@ -111,7 +111,7 @@ test('facade refuses a host that lacks the sessions capability', async () => {
   const { im } = fakeIm()
   mount(ctx, { outputs: im.outputs, send: im.send, stream: im.stream })
   await assert.rejects(ImKit.imKit.ensureConversation(ctx, {
-    key: 'k', owner: 'o', composition: { agentPreset: 'a', cwd: '/tmp', provider: 'p', model: 'm' }, bindings: [],
+    key: 'k', owner: 'o', composition: { agentPreset: 'a', cwd: '/tmp', provider: 'p', model: 'm' },
   }), (error: unknown) => error instanceof ImKit.ImCompatError && error.code === 'YOOTUN_IM_CAP_MISSING')
 })
 

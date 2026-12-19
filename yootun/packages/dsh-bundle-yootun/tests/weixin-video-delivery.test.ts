@@ -27,6 +27,7 @@ const VIDEO_URL = 'https://media.example.test/bundle-pin.mp4'
 
 /** 一次绑定钉子组合：宿主面、目标聊天、会话记录与模拟平台。 */
 interface DeliveryPin {
+  readonly ctx: Awaited<ReturnType<typeof bootComposition>>['ctx']
   readonly host: MediaToolHost
   readonly chat: ImChatKey
   readonly sessionRecord: ImSessionRecord
@@ -65,7 +66,7 @@ async function bootPin(): Promise<DeliveryPin> {
     key: `conversation:${chat}`,
     owner: 'bundle-pin',
     composition: { agentPreset: 'im', cwd: root, provider: 'mock', model: 'mock' },
-    bindings: [{ chat, writable: true, home: true }],
+    chat,
   })
   // 出站聊天准入：真实 IM 服务只向已登记的聊天投递（与 reply-latency 同款）。
   await ctx.im.store.touchChat({
@@ -75,6 +76,7 @@ async function bootPin(): Promise<DeliveryPin> {
     source: brandString<ImSourceId>('pin'),
   })
   return {
+    ctx,
     host,
     chat,
     sessionRecord,
@@ -89,7 +91,7 @@ async function bootPin(): Promise<DeliveryPin> {
 test('宿主面文本发送经真实 IM 服务到达模拟平台', async () => {
   const pin = await bootPin()
   try {
-    const outcome = await pin.host.im.send(pin.chat, h('message', h.text('绑定钉子')), { signal: AbortSignal.timeout(5_000) })
+    const outcome = await pin.host.im.send(pin.chat, h('message', h.text('绑定钉子')), { session: pin.sessionRecord.sessionId, signal: AbortSignal.timeout(5_000) })
     assert.equal(outcome.status, 'confirmed', `文本发送必须确认送达：${JSON.stringify(outcome)}`)
     assert.ok(
       pin.adapter.calls('send').some(operation => JSON.stringify(operation.payload ?? '').includes('绑定钉子')),
@@ -137,13 +139,36 @@ test('链接兜底文本经宿主面到达模拟平台并携带有效地址', as
     const outcome = await pin.host.im.send(
       pin.chat,
       h('message', h.text(`视频已生成，未能确认文件是否送达；请点击链接查看（以生成方页面的有效期为准）：${VIDEO_URL}`)),
-      { signal: AbortSignal.timeout(5_000) },
+      { session: pin.sessionRecord.sessionId, signal: AbortSignal.timeout(5_000) },
     )
     assert.equal(outcome.status, 'confirmed')
     assert.ok(
       pin.adapter.calls('send').some(operation => JSON.stringify(operation.payload ?? '').includes(VIDEO_URL)),
       '链接兜底必须实际到达模拟平台',
     )
+  } finally {
+    await pin.close()
+  }
+})
+
+test('当前来源撤销写权限或解析目标变化后，后台消息不能到达平台', async () => {
+  const pin = await bootPin()
+  try {
+    const before = pin.adapter.calls('send').length
+    const send = () => pin.host.im.send(pin.chat, h('message', h.text('进度')), { session: pin.sessionRecord.sessionId })
+    const off = pin.ctx.on('im/resolve-chat', async (_request, next) => ({
+      ...await next(), key: brandString<ImChatKey>('fake:bot|other'),
+    }))
+    assert.equal((await send()).status, 'failed')
+    off()
+    const deny = pin.ctx.on('im/resolve-chat', async () => { throw new Error('access denied') })
+    assert.equal((await send()).status, 'failed')
+    deny()
+    const source = pin.ctx.im.sources.list().find(item => item.bot === PLATFORM_BOT || item.bot === '*')
+    assert.ok(source)
+    source.writable = false
+    assert.equal((await send()).status, 'failed')
+    assert.equal(pin.adapter.calls('send').length, before)
   } finally {
     await pin.close()
   }

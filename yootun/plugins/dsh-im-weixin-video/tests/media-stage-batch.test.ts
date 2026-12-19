@@ -364,7 +364,7 @@ function sessionRecord(sessionId = SESSION): ImSessionRecord {
     key: 'conversation:weixin:bot|media-chat',
     owner: 'test',
     composition: { agentPreset: 'yootun-weixin-video', cwd: '/workspace', provider: 'test', model: 'test' },
-    bindings: [{ chat: CHAT, writable: true, home: true }],
+    chat: CHAT,
     generation: 1,
     createdAt: 1,
     lastActiveAt: 1,
@@ -1866,7 +1866,7 @@ test('a direct summary stops delivering the confirm line after the home binding 
     await harness.openRound(ORCHESTRATED_ITEMS.map(item => item.id))
     fixture.setSendHook(async () => {
       if (fixture.sends.length === 1) {
-        harness.sessionRecords.set(SESSION, { ...sessionRecord(), bindings: [{ chat: brandString<ImChatKey>('weixin:bot|moved'), writable: true, home: true }] })
+        harness.sessionRecords.set(SESSION, { ...sessionRecord(), chat: brandString<ImChatKey>('weixin:bot|moved') })
       }
     })
     const result = assertBatchSuccess(await runMediaStageBatch(fixture.host, validConfig(), {

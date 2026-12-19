@@ -32,7 +32,7 @@ function tool(name: string, status: 'running' | 'done' | 'error' = 'done'): ImSe
 
 /**
  * The observed element nodes of one recorded platform operation: one entry per rendered element,
- * with the element kind the renderer emitted (`markdown` keeps its unexpanded GFM source).
+ * after the host expands GFM and the adapter renders the resulting elements.
  */
 function nodes(operation: { payload?: unknown }): ObservedNode[] {
   const payload = operation.payload as { nodes?: ObservedNode[] }
@@ -83,12 +83,12 @@ test('tool calls render as one markdown list when showTools is on', async () => 
     await waitFor(() => harness.fake.last('stream.open') !== undefined)
     emitActivity(harness, turnActivity(record, 1, 'running', [tool('read_file', 'running')]), 'tool')
     const tick = await waitFor(() => harness.fake.calls('stream.tick').at(-1))
-    assertNodes(tick, [{ type: 'markdown', content: '- read_file (运行中)' }])
+    assertNodes(tick, [{ type: 'text', content: '• read_file (运行中)' }])
     emitActivity(harness, turnActivity(record, 1, 'running', [tool('read_file')]), 'tool')
     await waitFor(() => harness.fake.calls('stream.tick').length >= 2)
     const settled = harness.fake.calls('stream.tick').at(-1)
     assert.ok(settled !== undefined)
-    assertNodes(settled, [{ type: 'markdown', content: '- read_file (完成)' }])
+    assertNodes(settled, [{ type: 'text', content: '• read_file (完成)' }])
   } finally {
     await harness.close()
   }
@@ -112,7 +112,7 @@ test('tool calls stay hidden when showTools is off', async () => {
   }
 })
 
-test('text deltas replace the placeholder with a markdown element of the unescaped source', async () => {
+test('text deltas replace the placeholder with expanded heading and emphasis', async () => {
   const { harness, sessionId } = await bootCard()
   try {
     const record = harness.ctx.im.sessions.get(sessionId)
@@ -122,7 +122,7 @@ test('text deltas replace the placeholder with a markdown element of the unescap
     emitActivity(harness, turnActivity(record, 1, 'running', [text('## 你好，')]), 'delta')
     emitActivity(harness, turnActivity(record, 1, 'running', [text('## 你好，**世界**')]), 'delta')
     const tick = await waitFor(() => harness.fake.calls('stream.tick').at(-1))
-    assertNodes(tick, [{ type: 'markdown', content: '## 你好，**世界**' }])
+    assertNodes(tick, [{ type: 'text', content: '你好，' }, { type: 'text', content: '世界' }])
   } finally {
     await harness.close()
   }
@@ -159,7 +159,7 @@ test('an en-locale probe line counts with half-width parens', async () => {
   }
 })
 
-test('a done turn closes into one markdown element of the final text only', async () => {
+test('a done turn closes with only the expanded final text', async () => {
   const { harness, sessionId } = await bootCard({ showTools: true })
   try {
     const record = harness.ctx.im.sessions.get(sessionId)
@@ -168,7 +168,7 @@ test('a done turn closes into one markdown element of the final text only', asyn
     await waitFor(() => harness.fake.last('stream.open') !== undefined)
     emitActivity(harness, turnActivity(record, 1, 'done', [tool('read_file'), text('答案正文')]), 'end')
     const closed = await waitFor(() => harness.fake.last('stream.close'))
-    assertNodes(closed, [{ type: 'markdown', content: '答案正文' }])
+    assertNodes(closed, [{ type: 'text', content: '答案正文' }])
   } finally {
     await harness.close()
   }
@@ -185,7 +185,7 @@ test('a cancelled turn keeps the generated part below a plain-text stopped line'
     const closed = await waitFor(() => harness.fake.last('stream.close'))
     assertNodes(closed, [
       { type: 'text', content: '已停止，保留已生成的部分：' },
-      { type: 'markdown', content: '写到一半' },
+      { type: 'text', content: '写到一半' },
     ])
   } finally {
     await harness.close()
@@ -204,7 +204,7 @@ test('an errored turn renders the failure as text above the markdown body', asyn
     const closed = await waitFor(() => harness.fake.last('stream.close'))
     assertNodes(closed, [
       { type: 'text', content: '出错了: provider quota exhausted (****60fc)' },
-      { type: 'markdown', content: '部分内容' },
+      { type: 'text', content: '部分内容' },
     ])
   } finally {
     await harness.close()
@@ -222,7 +222,7 @@ test('the terminal state is resent as a message when the stream close fails', as
     emitActivity(harness, turnActivity(record, 1, 'done', [text('最终答案')]), 'end')
     // The open's own first publication is a send too; wait for the resend carrying the terminal body.
     await waitFor(() => harness.fake.calls('send').find(operation => !operation.error
-      && nodes(operation).some(node => node.type === 'markdown' && node.content === '最终答案')))
+      && nodes(operation).some(node => node.type === 'text' && node.content === '最终答案')))
     assert.ok(harness.fake.last('stream.close')?.error !== undefined)
   } finally {
     await harness.close()

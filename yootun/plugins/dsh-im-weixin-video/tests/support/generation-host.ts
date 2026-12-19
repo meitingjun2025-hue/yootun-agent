@@ -188,7 +188,7 @@ export class GenerationHost {
       key: `conversation:${sessionChat}`,
       owner: 'test',
       composition: { agentPreset: presetId, provider: 'mock', model: 'mock', cwd: '/workspace' },
-      bindings: [{ chat: sessionChat, writable: true, home: true }],
+      chat: sessionChat,
       generation: 1,
       createdAt: 1,
       lastActiveAt: 1,

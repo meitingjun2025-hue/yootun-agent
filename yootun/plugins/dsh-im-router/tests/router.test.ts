@@ -130,6 +130,21 @@ function recordingIntakePolicy(
   }
 }
 
+test('群聊话题未提及机器人时不按私聊创建会话', async () => {
+  const harness = await bootRouter()
+  try {
+    await deliver(harness, {
+      eventId: 'evt-thread', messageId: 'm-thread', chatId: 'group-1#root', chatType: 'thread',
+      parent: { id: 'group-1', type: 'group' }, text: '普通群聊', self: false,
+    })
+    const outcome = await waitFor(() => harness.ctx.im.store.state(brandString<ImMessageKey>('fake:bot|m-thread'))?.outcome)
+    assert.equal(outcome.kind, 'ignored')
+    assert.equal(harness.ctx.im.sessions.get(conversationKey('group-1#root')), undefined)
+  } finally {
+    await harness.close()
+  }
+})
+
 test('a matched message is delivered into a per-chat conversation session', async () => {
   const harness = await bootRouter()
   try {
@@ -139,8 +154,13 @@ test('a matched message is delivered into a per-chat conversation session', asyn
     assert.ok(record !== undefined)
     assert.deepEqual(outcome, { kind: 'handled', by: 'yootun-im-router', sessions: [record.sessionId] })
     assert.equal(record.owner, 'yootun-im-router')
-    assert.deepEqual(record.meta, { ruleId: 'default' })
-    assert.deepEqual(record.bindings, [{ chat: brandString<ImChatKey>(chatKey('chat-1')), writable: true, home: true }])
+    assert.deepEqual(record.meta, { ruleId: 'default', yootunWritable: true })
+    assert.equal(record.chat, brandString<ImChatKey>(chatKey('chat-1')))
+    const restricted = { ...record, meta: { ...record.meta, yootunWritable: false } }
+    for (const kind of ['write', 'output'] as const) {
+      await assert.rejects(harness.ctx.im.resolveChat({ session: restricted, kind, purpose: 'im_send_file' }), /read-only/)
+    }
+    assert.equal((await harness.ctx.im.resolveChat({ session: restricted, kind: 'read', purpose: 'im_read' })).key, record.chat)
     // The model saw the message under its `<im-chat>` header.
     await waitFor(() => harness.model.requests.length > 0)
     assert.match(harness.model.promptText(0), /<im-chat key="fake:bot\|chat-1" source="team" type="group" user="user-1" \/>/u)

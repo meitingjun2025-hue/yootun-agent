@@ -3,6 +3,7 @@
  * `im_video_task_create` 包装内部 MCP 创建工具并自动附加当前微信机器人 ID。
  * @module
  */
+import { publishToSession, writableChat } from './session-chat.ts'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
@@ -14,7 +15,7 @@ import type { ContentBlock, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import type { ImApi, ImBinding, ImChatKey, ImMediaFileItem, ImMessage, ImSessionRecord } from '@deepseek-ai/dsh-im'
+import type { ImApi, ImChatKey, ImMediaFileItem, ImMessage, ImSessionRecord } from '@deepseek-ai/dsh-im'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { ToolBatchInput, ToolBatchResult, ToolExecutionResult, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { ToolsConfig } from './config.ts'
@@ -396,7 +397,8 @@ async function deliverAuxiliary(
 ): Promise<boolean> {
   const [chat, content] = message
   try {
-    const result = await host.im.send(chat, content, { signal: exec.signal })
+    if (exec.agent === undefined) return false
+    const result = await host.im.send(chat, content, { session: brandString<SessionId>(exec.agent.session.id), signal: exec.signal })
     if (result.status === 'confirmed') return true
     host.staging.logger?.warn(`yootun-im-weixin-video: ${subject} was not delivered (${result.status}): ${result.error ?? 'no platform reason'}`)
     return false
@@ -535,7 +537,7 @@ export function mediaToolHostOf(
     im: {
       // 剥离引用会把 IM 实现的 `this` 丢掉，发送静默脱离平台：宿主面固定经
       // 箭头函数转发，发送时刻按当时的 scope.im 解析。
-      send: (...sendArgs: Parameters<ImApi['send']>): ReturnType<ImApi['send']> => scope.im.send(...sendArgs),
+      send: (...sendArgs: Parameters<ImApi['send']>): ReturnType<ImApi['send']> => publishToSession(scope.im, ...sendArgs),
       sessions: {
         of: (sessionId: string) => scope.im.sessions.of(brandString<SessionId>(sessionId)),
         get: (sessionId: string) => scope.im.sessions.get(brandString<SessionId>(sessionId)),
@@ -579,15 +581,6 @@ export function mediaToolHostOf(
 const WEIXIN_BOT_PREFIX = 'weixin:'
 
 /**
- * 宿主记录的主绑定：标记 `home` 的绑定，否则第一个绑定。
- * @param record - 按 Agent 会话查到的 IM 宿主记录。
- * @returns 主绑定；记录或绑定缺席时为 undefined。
- */
-function homeBindingOf(record: ImSessionRecord | undefined): ImBinding | undefined {
-  return record?.bindings.find(binding => binding.home === true) ?? record?.bindings[0]
-}
-
-/**
  * 从宿主记录的主绑定聊天键解析微信机器人 ID。
  * 宿主记录的 `key` 是路由器自定义的会话键（`conversation:` / `oneshot:` 前缀），不承载机器人身份；
  * 机器人身份只在绑定聊天键 `weixin:<botId>|<chatId>` 的 bot 段里。
@@ -595,7 +588,7 @@ function homeBindingOf(record: ImSessionRecord | undefined): ImBinding | undefin
  * @returns `weixin:` 机器人 ID 去掉平台前缀后的值；非微信记录返回 undefined。
  */
 export function currentBotIdOf(record: ImSessionRecord | undefined): string | undefined {
-  const chat = homeBindingOf(record)?.chat
+  const chat = record?.chat
   if (chat === undefined) return undefined
   const bot = chat.split('|')[0] ?? ''
   return bot.startsWith(WEIXIN_BOT_PREFIX) ? bot.slice(WEIXIN_BOT_PREFIX.length) : undefined
@@ -628,7 +621,7 @@ function outboundIdentityOf(record: ImSessionRecord | undefined): DeliveryIdenti
   return {
     sessionId: String(record.sessionId),
     generation: record.generation,
-    chat: record.bindings.find(binding => binding.home === true && binding.writable)?.chat,
+    chat: writableChat(record),
     ownership: record.owner === undefined || record.key === undefined || composition?.cwd === undefined || composition?.agentPreset === undefined
       ? undefined
       : sessionOwnershipOf(record),
@@ -1436,9 +1429,9 @@ function readFailureOf(error: unknown): ReadOnlyToolError {
  */
 function homeChatOf(host: MediaToolHost, exec: MediaExecutionContext, unavailableCode: MediaWorkflowErrorCode = 'stage_failed'): ImChatKey {
   if (exec.agent === undefined) throw new MediaWorkflowError(unavailableCode)
-  const home = homeBindingOf(host.im.sessions.of(exec.agent.session.id))
+  const home = writableChat(host.im.sessions.of(exec.agent.session.id))
   if (home === undefined) throw new MediaWorkflowError(unavailableCode)
-  return home.chat
+  return home
 }
 
 /**
@@ -3658,7 +3651,7 @@ export async function ensureDraftReady(host: MediaToolHost, config: ToolsConfig,
 async function dropInvalidatedAngles(host: MediaToolHost, config: ToolsConfig, sessionId: string): Promise<void> {
   const angles = host.angles.of(sessionId)
   if (angles.size === 0) return
-  const chat = homeBindingOf(exactSessionRecordOf(host, sessionId))?.chat
+  const chat = writableChat(exactSessionRecordOf(host, sessionId))
   const ports = draftRecoveryPortsOf(host, config)
   for (const [angle, slot] of [...angles.entries()]) {
     const readable = await ports.stagedReadable(slot.stagedId, {
@@ -3684,8 +3677,7 @@ export function ensureOpsFacesForAgent(host: MediaToolHost, config: ToolsConfig,
   const ops = host.ops
   if (ops === undefined) return
   const sessionId = agent.session.id
-  const home = homeBindingOf(exactSessionRecordOf(host, sessionId))
-  const chat = home?.chat
+  const chat = writableChat(exactSessionRecordOf(host, sessionId))
   ops.provideFaces({
     // 会话记录按原 id 精确读取并复核返回的会话 id：任何会话接入后该读取面对
     // 原会话仍然精确，不沿会话链借用父记录。

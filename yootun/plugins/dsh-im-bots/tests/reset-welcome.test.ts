@@ -5,6 +5,7 @@
  * 容的图文并列形态。
  * 运行：`pnpm --filter @yootun/dsh-im-bots test`。
  */
+import { h } from '@deepseek-ai/cordis-plugin-im-core'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -29,7 +30,7 @@ function recordOf(options: { generation?: number; preset?: string; chat?: ImChat
     key: `conversation:${String(options.chat ?? CHAT)}`,
     owner: 'yootun-im-router',
     composition: { agentPreset: options.preset ?? 'yootun-weixin-video', cwd: '/workspace', provider: 'mock', model: 'mock' },
-    bindings: [{ chat: options.chat ?? CHAT, writable: true, home: options.home ?? true }],
+    ...options.home === false ? {} : { chat: options.chat ?? CHAT },
     generation: options.generation ?? 1,
     createdAt: 1,
     lastActiveAt: 1,
@@ -106,12 +107,14 @@ test('the fresh-chat case rewrites only the verbatim official nothing-to-reset r
   const wait: NewResetWait = { ...waitOf(), freshChat: true }
   const operationId = 'session-commands:reply:weixin:bot-1|evt-1'
   // 空会话 + 官方 zh / en 原文：改写资格成立。
-  assert.equal(isFreshChatNothingToResetReply(operationId, CHAT, 'weixin:bot-1|evt-1', wait, '没有可重置的会话。'), true)
-  assert.equal(isFreshChatNothingToResetReply(operationId, CHAT, 'weixin:bot-1|evt-1', wait, 'No session to reset.'), true)
+  assert.equal(isFreshChatNothingToResetReply(operationId, CHAT, 'weixin:bot-1|evt-1', wait, h('message', h.text('没有可重置的会话。'))), true)
+  assert.equal(isFreshChatNothingToResetReply(operationId, CHAT, 'weixin:bot-1|evt-1', wait, h('message', h.text('No session to reset.'))), true)
+  assert.equal(isFreshChatNothingToResetReply(operationId, CHAT, 'weixin:bot-1|evt-1', wait,
+    h('message', h.text('没有可重置的会话。'), h.text('其他内容'))), false)
   // 被拒、非精确原文、有会话（freshChat false）、已确认换代（另一分支负责）都不改写。
-  assert.equal(isFreshChatNothingToResetReply(operationId, CHAT, 'weixin:bot-1|evt-1', wait, '你没有权限执行这个命令。'), false, '被拒回复绝不改写')
-  assert.equal(isFreshChatNothingToResetReply(operationId, CHAT, 'weixin:bot-1|evt-1', wait, '没有可重置的会话'), false, '非逐字原文不匹配')
-  assert.equal(isFreshChatNothingToResetReply(operationId, CHAT, 'weixin:bot-1|evt-1', { ...wait, freshChat: false }, '没有可重置的会话。'), false)
-  assert.equal(isFreshChatNothingToResetReply(operationId, CHAT, 'weixin:bot-1|evt-1', { ...wait, confirmed: true }, '没有可重置的会话。'), false)
-  assert.equal(isFreshChatNothingToResetReply(undefined, CHAT, 'weixin:bot-1|evt-1', wait, '没有可重置的会话。'), false)
+  assert.equal(isFreshChatNothingToResetReply(operationId, CHAT, 'weixin:bot-1|evt-1', wait, h('message', h.text('你没有权限执行这个命令。'))), false, '被拒回复绝不改写')
+  assert.equal(isFreshChatNothingToResetReply(operationId, CHAT, 'weixin:bot-1|evt-1', wait, h('message', h.text('没有可重置的会话'))), false, '非逐字原文不匹配')
+  assert.equal(isFreshChatNothingToResetReply(operationId, CHAT, 'weixin:bot-1|evt-1', { ...wait, freshChat: false }, h('message', h.text('没有可重置的会话。'))), false)
+  assert.equal(isFreshChatNothingToResetReply(operationId, CHAT, 'weixin:bot-1|evt-1', { ...wait, confirmed: true }, h('message', h.text('没有可重置的会话。'))), false)
+  assert.equal(isFreshChatNothingToResetReply(undefined, CHAT, 'weixin:bot-1|evt-1', wait, h('message', h.text('没有可重置的会话。'))), false)
 })

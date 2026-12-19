@@ -127,8 +127,8 @@ test('the switch drill migrates stored chat keys and routes the placeholder adap
       () => drill.ctx.im.sessions.get(`conversation:drill:aibot_demo|chat:${DRILL_CHAT_ID}`), 15_000)
     assert.equal(record.owner, 'yootun-im-router')
     assert.equal(record.meta?.ruleId, 'bot:aibot_demo', 'the provider rule routed the placeholder adapter unchanged')
-    assert.equal(record.bindings[0]?.chat, `drill:aibot_demo|chat:${DRILL_CHAT_ID}`)
-    assert.equal(record.bindings[0]?.writable, true, 'the wildcard bot source admits the placeholder bot')
+    assert.equal(record.chat, `drill:aibot_demo|chat:${DRILL_CHAT_ID}`)
+    assert.equal(record.meta?.yootunWritable, true, 'the wildcard bot source admits the placeholder bot')
 
     // 模型收到占位方案的 `<im-chat>` 头。
     await waitFor(() => drill.model.requests.some((_, index) => drillHeader.test(drill.model.promptText(index))), 15_000)
@@ -143,7 +143,7 @@ test('the switch drill migrates stored chat keys and routes the placeholder adap
     // 边界见文件头说明）。
     const preserved = drill.ctx.im.sessions.get(`conversation:wecom:aibot_demo|group:${DRILL_CHAT_ID}`)
     assert.ok(preserved !== undefined, 'the migrated record survives under its original key')
-    assert.equal(preserved.bindings[0]?.chat, `drill:aibot_demo|chat:${DRILL_CHAT_ID}`)
+    assert.equal(preserved.chat, `drill:aibot_demo|chat:${DRILL_CHAT_ID}`)
 
     // 占位消息作为一条消息被宿主记录（幂等键 `<bot>|<msgid>`），终态已处理。
     const outcome = await waitFor(

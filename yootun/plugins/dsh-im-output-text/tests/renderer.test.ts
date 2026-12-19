@@ -61,7 +61,6 @@ function activityOf(overrides: {
       sessionId: 'im-test' as ImActivity['session']['sessionId'],
       generation: 0,
       composition: { agentPreset: overrides.agentPreset ?? 'a', cwd: '/tmp', provider: 'p', model: 'm' },
-      bindings: [],
       createdAt: 0,
       lastActiveAt: 0,
     },

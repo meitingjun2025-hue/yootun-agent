@@ -256,7 +256,7 @@ export async function ensureHostedSession(harness: Harness, chatId: string): Pro
     key: `conversation:${chatKey(chatId)}`,
     owner: 'yootun-im-output-card-tests',
     composition: { agentPreset: 'im', cwd: harness.root, provider: 'mock', model: 'mock' },
-    bindings: [{ chat: key, writable: true, home: true }],
+    chat: key,
     output: 'yootun-card',
   })
 }

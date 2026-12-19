@@ -536,7 +536,7 @@ export function apply(ctx: Context, config: Config): void {
   // 信视频机器人）：鉴权、会话重置与持久回执全部由官方 session-commands 负责，
   // 本插件不复制、不绕过。包裹 next() 观察官方处理：窗口账在包裹期间等待换代
   // 对账（im/session/reset 的事件负载不带消息键，按聊天与预设匹配），确认后
-  // im/before-send 把官方「已重置 N 个会话」回复改写为一条图文消息——微信适
+  // im/publish 把官方「已重置 N 个会话」回复改写为一条图文消息——微信适
   // 配器把 message 内并列的文本与图片拆成两条平台发送，复用官方同一个回执，
   // 不二次补图。空会话特例：开窗口时该聊天没有任何主绑定会话（/new 就是首次
   // 状态），官方「没有可重置的会话」精确回复同样改写为欢迎图文；被拒绝的回复
@@ -591,7 +591,7 @@ export function apply(ctx: Context, config: Config): void {
     // 空会话特例的资格在开窗口时固化：此刻该聊天没有任何主绑定会话，/new 就是
     // 首次状态；官方随后对无可重置会话的精确回复按首次连接欢迎。
     const freshChat = ctx.im.sessions.forChat(message.chat.key)
-      .every(record => !record.bindings.some(binding => binding.chat === message.chat.key && binding.home === true))
+      .every(record => record.chat !== message.chat.key)
     return {
       runtime,
       wait: {
@@ -620,7 +620,8 @@ export function apply(ctx: Context, config: Config): void {
     // 与聊天，把官方通用回复替换为欢迎图文；空会话特例（开窗口时确无主绑定会
     // 话，官方回复精确为「没有可重置的会话」原文）同样按首次连接欢迎。其余——
     // 包括被拒绝的同一 operationId 回复——保持原文。
-    scope.on('im/before-send', (outgoing, next) => {
+    scope.on('im/publish', (outgoing, next) => {
+      if (outgoing.stream !== undefined) return next()
       for (const [key, wait] of newResetWaits) {
         if (isOfficialNewResetReply(outgoing.options.operationId, outgoing.chat, key, wait)
           || isFreshChatNothingToResetReply(outgoing.options.operationId, outgoing.chat, key, wait, outgoing.content)) {

@@ -26275,6 +26275,9 @@ importers:
 
   yootun/plugins/dsh-im-router:
     dependencies:
+      '@deepseek-ai/dsh-im':
+        specifier: workspace:*
+        version: link:../../../packages/experimental/im
       '@deepseek-ai/dsh-user-approval':
         specifier: workspace:*
         version: link:../../../packages/interaction/user-approval
@@ -26306,9 +26309,6 @@ importers:
       '@deepseek-ai/dsh-commands':
         specifier: workspace:*
         version: link:../../../packages/interaction/commands
-      '@deepseek-ai/dsh-im':
-        specifier: workspace:*
-        version: link:../../../packages/experimental/im
       '@deepseek-ai/dsh-llm':
         specifier: workspace:*
         version: link:../../../packages/llm/llm

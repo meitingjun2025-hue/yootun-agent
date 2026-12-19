@@ -4,10 +4,11 @@
  * 执行；重复确认返回原意图，派发后不明结果停止自动写入。
  * @module
  */
+import { writableChat } from './session-chat.ts'
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { ImBinding, ImSessionRecord } from '@deepseek-ai/dsh-im'
+import type { ImSessionRecord } from '@deepseek-ai/dsh-im'
 import type { ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { GenerationTargetConfig, ResolvedWait, ToolsConfig } from './config.ts'
@@ -695,7 +696,7 @@ export class WeixinVideoOps {
     }
     const botId = currentBotIdOf(record)
     if (botId === undefined) return { ok: false, reason: 'identity', reply: '暂时无法识别当前微信机器人，请稍后再试。' }
-    const homeChat = homeChatOf(record)
+    const homeChat = writableChat(record)
     if (homeChat === undefined) return { ok: false, reason: 'identity', reply: '暂时无法识别当前微信机器人，请稍后再试。' }
     // 冻结规格分两步核对：草稿模板解析不出（配置已不含该版本）与模板下槽位缺
     // 失是不同事实——前者按模板失效引导重新核对，补图无效；后者才指引补图。
@@ -1260,7 +1261,7 @@ export class WeixinVideoOps {
     if (currentBotIdOf(session) !== operation.botId) {
       return { stopReason: 'bot_changed', outcomeReason: 'identity', reply: IDENTITY_CHANGED_TEXT }
     }
-    const homeChat = homeChatOf(session)
+    const homeChat = writableChat(session)
     if (homeChat === undefined || homeChat !== operation.homeChat) {
       return { stopReason: 'home_chat_changed', outcomeReason: 'identity', reply: IDENTITY_CHANGED_TEXT }
     }
@@ -1712,8 +1713,8 @@ export class WeixinVideoOps {
       return { outcome: { status: 'failed', reason: 'video_send_unavailable' }, confirmedReceiptReadyAtMs: undefined }
     }
     const session = this.#sessionRecordLookup?.(record.sessionId)
-    const home = session === undefined ? undefined : soleHomeBindingOf(session)
-    if (home === undefined || home.chat !== record.homeChat) {
+    const home = writableChat(session)
+    if (home === undefined || home !== record.homeChat) {
       return { outcome: { status: 'failed', reason: 'no_writable_home' }, confirmedReceiptReadyAtMs: undefined }
     }
     const name = `video-${record.operationId.slice(0, 8)}.mp4`
@@ -2252,22 +2253,6 @@ function elapsedMinutesOf(wait: OperationRecord['wait'], now: number): number | 
 }
 
 /**
- * 主绑定的唯一可写解析：返回唯一的可写主绑定；没有或多条并存时不选定目标——
- * 从中挑选一条会凭空认定出站身份，创建、查询与投递都不得进行。
- * @param record - 托管会话记录。
- * @returns 唯一的可写主绑定；缺席或多条并存时为 undefined。
- */
-function soleHomeBindingOf(record: ImSessionRecord): ImBinding | undefined {
-  const homes = record.bindings.filter(binding => binding.home === true && binding.writable)
-  return homes.length === 1 ? homes[0] : undefined
-}
-
-/** 主绑定聊天键解析：只取唯一可写主绑定，没有或多条并存时视为身份不可核实。 */
-function homeChatOf(record: ImSessionRecord): string | undefined {
-  return soleHomeBindingOf(record)?.chat
-}
-
-/**
  * 从宿主会话记录固化一次编排入口的出站身份，口径与分件账本的现场锁定一致：
  * 会话记录 id、代次、可写主绑定聊天与归属材料（任一成分缺席时不固化，与记录
  * 缺席同待遇）。受理通知与兜底句都以这份锁定身份投递；创建与等待期间身份变化
@@ -2280,7 +2265,7 @@ function deliveryIdentityOf(record: ImSessionRecord): DeliveryIdentity {
   return {
     sessionId: String(record.sessionId),
     generation: record.generation,
-    chat: soleHomeBindingOf(record)?.chat,
+    chat: writableChat(record),
     ownership: record.owner === undefined || record.key === undefined || composition?.cwd === undefined || composition?.agentPreset === undefined
       ? undefined
       : sessionOwnershipOf(record),

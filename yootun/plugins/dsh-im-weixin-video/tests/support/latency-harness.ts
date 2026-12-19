@@ -627,7 +627,7 @@ export async function enrollSample(bench: LatencyBench, label: string, local: nu
     key: `conversation:${chat}`,
     owner: 'bench',
     composition: { agentPreset: 'yootun-weixin-video', cwd: '/bench', provider: 'mock', model: 'mock' },
-    bindings: [{ chat, writable: true, home: true }],
+    chat,
   })
   const admission: ImChat = {
     key: chat,

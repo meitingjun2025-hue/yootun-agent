@@ -356,8 +356,8 @@ function askElements(copy: Copy, req: ApprovalRequestEvent, label: string, confi
 function triggerSenderOf(ctx: Context, record: ImSessionRecord): string | undefined {
   const trigger = ctx.im.sessions.trigger(record.sessionId)?.sender.id
   if (trigger !== undefined) return trigger
-  const home = record.bindings.find(binding => binding.writable && binding.home === true)
-  return home === undefined ? undefined : ctx.im.history.latest(home.chat)?.sender.id
+  const home = record.meta?.yootunWritable === false ? undefined : record.chat
+  return home === undefined ? undefined : ctx.im.history.latest(home)?.sender.id
 }
 
 /** 策略服务的自动批准面；按结构读取，不让本插件依赖专用 preset 插件的类型。 */
@@ -403,7 +403,7 @@ async function decide(bridge: Bridge, req: ApprovalRequestEvent, next: () => Pro
   if (innerVerdict === 'allow_once') return 'allowed-once'
   if (innerVerdict === 'deny') return 'rejected'
   if (innerVerdict === undefined && policy?.autoApprovesTool?.(req) === true) return 'allowed-once'
-  const home = record.bindings.find(binding => binding.writable && binding.home === true)
+  const home = record.meta?.yootunWritable === false ? undefined : record.chat
   if (home === undefined) {
     ctx.logger.warn('yootun-im-approval: session %s has no writable home binding; the approval request fails closed.', req.agent.id)
     return 'unavailable'
@@ -417,7 +417,9 @@ async function decide(bridge: Bridge, req: ApprovalRequestEvent, next: () => Pro
   const label = toolLabelOf(ctx, bridge.labels, req.toolName)
   let stream: MessageStream
   try {
-    stream = await imKit.stream(ctx, home.chat, { session: req.agent.id })
+    const target = await ctx.im.resolveChat({ session: record, kind: 'write', purpose: 'yootun-approval' })
+    if (target.key !== home) return 'unavailable'
+    stream = await imKit.stream(ctx, home, { session: req.agent.id })
   } catch (error: unknown) {
     ctx.logger.warn('yootun-im-approval: the approval card of %s could not be opened (%s); the request fails closed.',
       req.toolName, error instanceof Error ? error.message : String(error))
@@ -429,7 +431,7 @@ async function decide(bridge: Bridge, req: ApprovalRequestEvent, next: () => Pro
       approvalId,
       toolName: req.toolName,
       label,
-      chat: home.chat,
+      chat: home,
       stream,
       timer: undefined,
       senderId,

@@ -143,6 +143,7 @@ export async function deliver(
     messageId: string
     chatId: string
     chatType: ChatRef['type']
+    parent?: ChatRef
     text: string
     self?: boolean
     senderId?: string
@@ -155,7 +156,7 @@ export async function deliver(
     timestamp: 1000,
     message: {
       id: spec.messageId,
-      chat: { id: spec.chatId, type: spec.chatType },
+      chat: { id: spec.chatId, type: spec.chatType, ...spec.parent ? { parent: spec.parent, rootMessageId: 'root' } : {} },
       sender: { id: spec.senderId ?? 'user-1', name: 'User' },
       content: h('message', h.text(spec.text)),
       mentions: { self: spec.self ?? spec.chatType === 'direct', all: false, users: [] },

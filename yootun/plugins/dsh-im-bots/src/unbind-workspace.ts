@@ -18,11 +18,11 @@ export interface BotGroups {
 }
 
 function ownsConversation(session: ImSessionRecord, bot: string, principal: string): boolean {
-  const [binding] = session.bindings
+  const { chat } = session
   return session.owner === 'yootun-im-router' && session.parent === undefined
-    && session.bindings.length === 1 && binding?.home === true
-    && binding.chat.startsWith(`${bot}|`) && binding.chat.length > bot.length + 1
-    && session.key === `conversation:${binding.chat}`
+    && chat !== undefined
+    && chat.startsWith(`${bot}|`) && chat.length > bot.length + 1
+    && session.key === `conversation:${chat}`
     && (session.meta?.ruleId === undefined || session.meta.ruleId === `bot:${principal}`)
 }
 

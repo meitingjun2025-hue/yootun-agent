@@ -49,7 +49,7 @@ function hostOf(receipts: ImSendResult[]): DeliveryHost & { readonly calls: numb
           key: 'k',
           owner: 'test',
           composition: { agentPreset: 'p', cwd: '/', provider: 'x', model: 'x' },
-          bindings: [{ chat: brandString<ImChatKey>('weixin:bot|chat'), writable: true, home: true }],
+          chat: brandString<ImChatKey>('weixin:bot|chat'),
           generation: 1,
           createdAt: 1,
           lastActiveAt: 1,
@@ -136,10 +136,7 @@ test('主绑定不可写时不回退其他绑定，不触碰平台', async () =>
       sessions: {
         of: (): ImSessionRecord => ({
           ...recordOf(),
-          bindings: [
-            { chat: brandString<ImChatKey>('weixin:bot|chat'), writable: false, home: true },
-            { chat: brandString<ImChatKey>('weixin:bot|other'), writable: true },
-          ],
+          meta: { yootunWritable: false },
         }),
       },
     },
@@ -358,7 +355,7 @@ test('发送前落盘期间切换主聊天：不得再向原聊天或新聊天�
     im: {
       send: async chat => { chats.push(chat); return { status: 'confirmed' } },
       sessions: {
-        of: () => ({ ...recordOf(), bindings: [{ chat: brandString<ImChatKey>(destination), writable: true, home: true }] }),
+        of: () => ({ ...recordOf(), chat: brandString<ImChatKey>(destination) }),
       },
     },
   }
@@ -439,7 +436,7 @@ test('发送前落盘期间主绑定撤权：不得再向任何聊天发送', as
   const host: DeliveryHost = {
     im: {
       send: async chat => { chats.push(chat); return { status: 'confirmed' } },
-      sessions: { of: () => ({ ...recordOf(), bindings: [{ chat: brandString<ImChatKey>('weixin:bot|chat'), writable, home: true }] }) },
+      sessions: { of: () => ({ ...recordOf(), chat: brandString<ImChatKey>('weixin:bot|chat'), meta: { yootunWritable: writable } }) },
     },
   }
   const ledger = new DeliveryLedger(host, Date.now, undefined, gatedSink(entered, release))
@@ -916,7 +913,7 @@ function recordOf(): ImSessionRecord {
     key: 'k',
     owner: 'test',
     composition: { agentPreset: 'p', cwd: '/', provider: 'x', model: 'x' },
-    bindings: [{ chat: brandString<ImChatKey>('weixin:bot|chat'), writable: true, home: true }],
+    chat: brandString<ImChatKey>('weixin:bot|chat'),
     generation: 1,
     createdAt: 1,
     lastActiveAt: 1,
@@ -955,7 +952,7 @@ function identityRecordOf(record: IdentityRecord): ImSessionRecord {
   return {
     ...base,
     generation: record.generation,
-    bindings: [{ chat: brandString<ImChatKey>(record.chat), writable: record.writable, home: true }],
+    chat: brandString<ImChatKey>(record.chat), meta: { yootunWritable: record.writable },
     sessionId: record.sessionId === undefined ? base.sessionId : brandString<SessionId>(record.sessionId),
     owner: record.owner ?? base.owner,
     key: record.key ?? base.key,
@@ -1236,10 +1233,7 @@ test('多条可写主绑定并存时:不选定任何目标,两件都明确未发
       sessions: {
         of: (): ImSessionRecord => ({
           ...recordOf(),
-          bindings: [
-            { chat: brandString<ImChatKey>('weixin:bot|home'), writable: true, home: true },
-            { chat: brandString<ImChatKey>('weixin:bot|unrelated'), writable: true, home: true },
-          ],
+          meta: { yootunWritable: false },
         }),
       },
     },

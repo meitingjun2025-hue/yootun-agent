@@ -22,6 +22,7 @@
  * 发送前复核等待期间释放的编排，放行后不再发起该件的真实发送。
  * @module
  */
+import { writableChat } from './session-chat.ts'
 import { h } from '@deepseek-ai/cordis-plugin-im-core'
 import type { Element } from '@deepseek-ai/cordis-plugin-im-core'
 import type { ImApi, ImChatKey, ImSendResult, ImSessionRecord } from '@deepseek-ai/dsh-im'
@@ -657,8 +658,7 @@ function targetedRecordOf(record: ImSessionRecord | undefined, sessionId: string
  * @returns 唯一的可写主绑定聊天；绑定不唯一时为 undefined。
  */
 function uniqueWritableHomeChatOf(record: ImSessionRecord): ImChatKey | undefined {
-  const homes = record.bindings.filter(binding => binding.home === true && binding.writable)
-  return homes.length === 1 ? homes[0]?.chat : undefined
+  return writableChat(record)
 }
 
 /**

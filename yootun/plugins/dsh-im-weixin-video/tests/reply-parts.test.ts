@@ -44,7 +44,7 @@ function sessionRecord(sessionId: string): ImSessionRecord {
     key: `conversation:${chatKey}`,
     owner: 'test',
     composition: { agentPreset: 'yootun-weixin-video', cwd: '/tmp', provider: 'test', model: 'test' },
-    bindings: [{ chat: chatKey, writable: true, home: true }],
+    chat: chatKey,
     generation: 1,
     createdAt: 1,
     lastActiveAt: 1,
@@ -506,7 +506,7 @@ function privateChatRecord(sessionId: string): ImSessionRecord {
   return {
     ...sessionRecord(sessionId),
     key: `conversation:${privateChatKey}`,
-    bindings: [{ chat: privateChatKey, writable: true, home: true }],
+    chat: privateChatKey,
   }
 }
 
@@ -870,12 +870,12 @@ test('登记瞬间双主随后撤第二主的确认拒绝', async () => {
     assert.equal(await showFiveAngles(f), true)
     // 登记瞬间存在第二个可写主绑定：唯一可写主聊天不可考，登记不携带授权。
     withRecordMutation(f, record => {
-      record.bindings = [...record.bindings, { chat: brandString<ImChatKey>('weixin:bot-1|user:other'), writable: true, home: true }]
+      delete record.chat
     })
     admitProductionArrivalOf(f, textMessage('user-confirm-dual'))
     // 随后撤掉第二主：恢复后的唯一主不能让歧义期间到达的文字取得授权。
     withRecordMutation(f, record => {
-      record.bindings = record.bindings.slice(0, 1)
+      record.chat = chatKey
     })
     const result = await confirmViaRelay(f, 'user-confirm-dual')
     assert.ok(result.ok)
@@ -1045,7 +1045,7 @@ async function identityFixture(): Promise<IdentityFixture> {
     host,
     calls,
     advanceGeneration: () => { record.generation = 2 },
-    moveHome: () => { record.bindings = [{ chat: brandString<ImChatKey>('weixin:bot-1|moved'), writable: true, home: true }] },
+    moveHome: () => { record.chat = brandString<ImChatKey>('weixin:bot-1|moved') },
     setSendHook: value => { hook = value },
     dispose: async () => { await ops.dispose() },
   }

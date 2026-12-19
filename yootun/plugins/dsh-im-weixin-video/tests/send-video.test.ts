@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { FsTargetKey, FsVersion } from '@deepseek-ai/dsh-fs'
-import type { ImBinding, ImChatKey, ImSendOptions, ImSendResult, ImSessionRecord } from '@deepseek-ai/dsh-im'
+import type { ImChatKey, ImSendOptions, ImSendResult, ImSessionRecord } from '@deepseek-ai/dsh-im'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { Fragment } from '@deepseek-ai/cordis-plugin-im-core'
 import type { VideoSendContext } from '../src/generation.ts'
@@ -18,13 +18,13 @@ const chat = brandString<ImChatKey>('bot:chat|c')
 const agent = { session: { id: 'session-1' } }
 
 /** 编排方的发布复核面：发送时刻的会话记录、分件去重 id 与身份复核。 */
-function publishContextOf(options: { readonly canSend?: () => boolean; readonly chatKey?: ImChatKey; readonly bindings?: ImBinding[] } = {}): VideoSendContext {
+function publishContextOf(options: { readonly canSend?: () => boolean; readonly chatKey?: ImChatKey; readonly unavailable?: boolean } = {}): VideoSendContext {
   const session: ImSessionRecord = {
     sessionId: brandString<SessionId>('session-1'),
     key: 'conversation:test',
     owner: 'test',
     composition: { agentPreset: 'yootun-weixin-video', provider: 'test', model: 'test', cwd: '/workspace' },
-    bindings: options.bindings ?? [{ chat: options.chatKey ?? chat, writable: true, home: true }],
+    ...options.unavailable ? {} : { chat: options.chatKey ?? chat },
     generation: 1,
     createdAt: 1,
     lastActiveAt: 1,
@@ -281,10 +281,7 @@ test('sendVideoPublishChecked 复核会话多条可写主并存时不发布，�
   const host = new FakeVideoHost()
   const transport = async (): Promise<Response> => new Response(new Uint8Array(8), { headers: { 'content-type': 'video/mp4' } })
   const result = await sendVideoPublishChecked(host.context(), publishContextOf({
-    bindings: [
-      { chat, writable: true, home: true },
-      { chat: brandString<ImChatKey>('bot:chat|other'), writable: true, home: true },
-    ],
+    unavailable: true,
   }), 'https://videos.example.test/file', undefined, agent, undefined, {
     ...publishLimits,
     fetch: transport,

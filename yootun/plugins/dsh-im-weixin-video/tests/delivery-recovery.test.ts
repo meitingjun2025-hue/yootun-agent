@@ -53,7 +53,7 @@ function sessionRecordOf(sessionId: string, generation = 1): ImSessionRecord {
     key: `conversation:${CHAT}`,
     owner: 'test',
     composition: { agentPreset: PRESET, cwd: '/workspace', provider: 'mock', model: 'mock' },
-    bindings: [{ chat: CHAT, writable: true, home: true }],
+    chat: CHAT,
     generation,
     createdAt: 1,
     lastActiveAt: 1,

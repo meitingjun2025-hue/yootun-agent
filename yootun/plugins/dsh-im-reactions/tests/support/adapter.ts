@@ -138,7 +138,6 @@ const SESSION: ImSessionRecord = {
   sessionId: brandString<SessionId>('im-test'),
   generation: 0,
   composition: { agentPreset: 'a', cwd: '/tmp', provider: 'p', model: 'm' },
-  bindings: [],
   createdAt: 0,
   lastActiveAt: 0,
 }

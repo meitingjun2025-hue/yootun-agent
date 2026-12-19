@@ -28,7 +28,7 @@ function sessionRecord(sessionId: string): ImSessionRecord {
     key: `conversation:${chatKey}`,
     owner: 'test',
     composition: { agentPreset: 'yootun-weixin-video', cwd: '/tmp', provider: 'test', model: 'test' },
-    bindings: [{ chat: chatKey, writable: true, home: true }],
+    chat: chatKey,
     generation: 1,
     createdAt: 1,
     lastActiveAt: 1,

@@ -80,13 +80,24 @@ function isStoredDelivery(value: unknown): value is ImDelivery {
     && (value.header === undefined || typeof value.header === 'string')
 }
 
+/** 旧版只有明确的、无话题限制的单一主聊天可以映射为默认聊天。 */
+const legacyHome = z.object({
+  chat: storedChatKey, home: z.literal(true), writable: z.boolean(), thread: z.never().optional(),
+})
+
 const sessionSchema = z.object({
+  bindings: z.unknown().optional(),
   key: z.string(), owner: z.string(), sessionId: storedSessionId, generation: z.number().int().nonnegative(),
   composition: compositionSchema,
   chat: z.exactOptional(storedChatKey),
   output: z.exactOptional(z.string()), parent: z.exactOptional(storedSessionId),
   ephemeral: z.exactOptional(z.boolean()), meta: z.exactOptional(z.record(z.string(), z.unknown())),
   createdAt: z.number(), lastActiveAt: z.number(),
+}).transform(({ bindings, ...record }) => {
+  if (record.chat !== undefined || record.owner !== 'yootun-im-router' || !Array.isArray(bindings) || bindings.length !== 1) return record
+  const parsed = legacyHome.safeParse(bindings[0])
+  if (!parsed.success || record.key !== `conversation:${parsed.data.chat}`) return record
+  return { ...record, chat: parsed.data.chat, meta: { ...record.meta, yootunWritable: parsed.data.writable } }
 })
 const deliverySchema = z.object({
   session: storedSessionId,
@@ -105,6 +116,7 @@ const resetSchema = z.object({
 export const imSessionsDomain = defineDomain({
   name: 'im_sessions',
   version: 2,
+  compatibleVersions: [1],
   tables: {
     sessions: domainTable<string, ImSessionRecord>(sessionSchema),
     deliveries: domainTable<string, StoredDelivery>(deliverySchema),

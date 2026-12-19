@@ -21,6 +21,7 @@
  * `attachExecutor` 完成。
  * @module
  */
+import { writableChat } from './session-chat.ts'
 import { mkdir, open, readFile, stat, unlink } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
@@ -592,15 +593,14 @@ function writableHomeBotIdOf(chat: string): string | undefined {
  * @returns 该记录的核对结论。
  */
 export function recoveryVerdictOf(record: OperationRecord, session: ImSessionRecord | undefined, agentPreset?: string): RecoveryVerdict {
-  const homes = session?.bindings.filter(binding => binding.home === true && binding.writable) ?? []
-  const home = homes.length === 1 ? homes[0] : undefined
+  const home = writableChat(session)
   const resumable = session !== undefined
     && String(session.sessionId) === record.sessionId
     && session.generation === record.generation
     && (agentPreset === undefined || session.composition.agentPreset === agentPreset)
     && home !== undefined
-    && home.chat === record.homeChat
-    && writableHomeBotIdOf(home.chat) === record.botId
+    && home === record.homeChat
+    && writableHomeBotIdOf(home) === record.botId
     && record.ownership !== undefined
     && ownershipMatchesOf(record.ownership, session)
   return resumable ? 'resumable' : 'retired'

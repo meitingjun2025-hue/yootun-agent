@@ -4,13 +4,13 @@
  * `im-session-commands` 负责；本插件只包裹 `next()` 观察官方结果，在官方确认
  * 本次实际换代（`im/session/reset` 的 reason 为 `session-commands:/new`）时，把
  * 官方「已重置 N 个会话」回复（operationId `session-commands:reply:<消息键>`）
- * 经 `im/before-send` 改写为一条图文消息——微信适配器把一条 message 内并列的
+ * 经 `im/publish` 改写为一条图文消息——微信适配器把一条 message 内并列的
  * 文本与图片拆成两条平台发送，复用官方同一个回执，不二次补图。不复制鉴权、
  * 不绕过命令、不建第二套回执；`/clear`、非绑定人、非私聊、非微信平台、无欢
  * 迎语条目的机器人和未换代（如「没有可重置的会话」）的回复保持官方原样。
  * @module
  */
-import { h, type Fragment } from '@deepseek-ai/cordis-plugin-im-core'
+import { h, type Element } from '@deepseek-ai/cordis-plugin-im-core'
 import type { ImSessionRecord } from '@deepseek-ai/dsh-im'
 import { RESET_WELCOME_PLATFORMS } from '@yootun/dsh-im-kit'
 
@@ -93,7 +93,7 @@ export function isNewResetWelcomeCandidate(
  */
 export function confirmNewReset(reason: string, record: ImSessionRecord, wait: NewResetWait): boolean {
   if (reason !== OFFICIAL_NEW_REASON) return false
-  if (!record.bindings.some(binding => binding.chat === wait.chatKey && binding.home === true)) return false
+  if (record.chat !== wait.chatKey) return false
   return record.composition.agentPreset === wait.preset
 }
 
@@ -106,7 +106,7 @@ export function confirmNewReset(reason: string, record: ImSessionRecord, wait: N
  * @param imageSrc - the sendable image address, or undefined for text only.
  * @returns the replacement fragment.
  */
-export function resetWelcomeContent(text: string, imageSrc: string | undefined): Fragment {
+export function resetWelcomeContent(text: string, imageSrc: string | undefined): Element<'message'> {
   return imageSrc === undefined
     ? h('message', h.text(text))
     : h('message', h.text(text), h('img', { src: imageSrc }))
@@ -152,10 +152,13 @@ export function isFreshChatNothingToResetReply(
   chatKey: string,
   messageKey: string,
   wait: NewResetWait,
-  content: unknown,
+  content: Element<'message'>,
 ): boolean {
   if (wait.confirmed || !wait.freshChat) return false
   if (operationId !== `${OFFICIAL_REPLY_OPERATION_PREFIX}${messageKey}`) return false
   if (chatKey !== wait.chatKey) return false
-  return typeof content === 'string' && OFFICIAL_NOTHING_TO_RESET.has(content)
+  const [first] = content.children
+  if (content.children.length !== 1 || first === undefined) return false
+  const node = first.type === 'p' && first.children.length === 1 ? first.children[0] : first
+  return node?.type === 'text' && OFFICIAL_NOTHING_TO_RESET.has(node.attrs.content)
 }

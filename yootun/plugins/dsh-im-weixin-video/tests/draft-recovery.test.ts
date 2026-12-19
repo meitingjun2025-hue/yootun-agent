@@ -563,7 +563,7 @@ function runtimeSessionRecordOf(options: {
     key: `conversation:${chat}`,
     owner: options.owner ?? 'owner-a',
     composition: { agentPreset: options.agentPreset ?? RUNTIME_PRESET, cwd: '/workspace', provider: 'mock', model: 'mock' },
-    bindings: [{ chat, writable: true, home: true }],
+    chat,
     generation: options.generation ?? 1,
     createdAt: 1,
     lastActiveAt: 1,
@@ -601,7 +601,7 @@ function runtimeFixtureOf(options: { preset?: string } = {}) {
     evidence(): DraftOwnershipEvidence {
       const current = sessionRecord
       if (current === undefined) throw new Error('runtime fixture session record is missing')
-      const chat = current.bindings.find(binding => binding.home === true)?.chat ?? RUNTIME_CHAT
+      const chat = current.chat ?? RUNTIME_CHAT
       return { homeChat: chat, botId: String(chat).split('|')[0]?.slice('weixin:'.length) ?? '', ownership: sessionOwnershipOf(current) }
     },
     async cleanup(): Promise<void> {

@@ -11,10 +11,10 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import Storage from '@deepseek-ai/dsh-storage'
 import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
-import type { ImChatKey, ImSessionRecord } from '@deepseek-ai/dsh-im'
+import type { ImChatKey } from '@deepseek-ai/dsh-im'
 import { wecomKeyScheme, type KeyScheme } from '../src/keys.ts'
 import { RemapError } from '../src/error.ts'
-import { imSessionsDomain, remapChatKeys } from '../src/remap.ts'
+import { imSessionsDomain, remapChatKeys, type StoredImSession } from '../src/remap.ts'
 import { MemoryStorageBackend } from './support/memory-backend.ts'
 
 /** A scheme the migration rewrites to: wecom bot ids, platform chat ids without a kind prefix. */
@@ -35,8 +35,8 @@ async function boot(): Promise<Context> {
 }
 
 /** One stored session record over the given chat keys, optionally carrying meta. */
-function record(key: string, chats: readonly string[], meta?: Record<string, unknown>): ImSessionRecord {
-  const base: ImSessionRecord = {
+function record(key: string, chats: readonly string[], meta?: Record<string, unknown>): StoredImSession {
+  const base: StoredImSession = {
     key, owner: 'yootun-im-router',
     sessionId: brandString<SessionId>(`im-${key}`), generation: 0,
     composition: { agentPreset: 'standard', cwd: '/tmp/w', provider: 'mock', model: 'm' },
@@ -51,9 +51,9 @@ function record(key: string, chats: readonly string[], meta?: Record<string, unk
  * context, then read the sessions table back through a fresh open.
  */
 async function scenario(
-  seeded: readonly ImSessionRecord[],
+  seeded: readonly StoredImSession[],
   action: (ctx: Context) => Promise<void>,
-): Promise<Map<string, ImSessionRecord>> {
+): Promise<Map<string, StoredImSession>> {
   const ctx = await boot()
   try {
     const domain = await ctx.storageDomain.open(imSessionsDomain)
@@ -90,9 +90,9 @@ test('rewrites bindings of the from scheme and leaves foreign bots untouched', a
     assert.equal(report.dryRun, false)
   })
   const a = stored.get('conversation:a')
-  assert.deepEqual(a?.bindings.map(binding => binding.chat), ['wecom:botA|c1', 'lark:x|oc_9'])
-  assert.equal(stored.get('oneshot:b')?.bindings[0]?.chat, 'wecom:botB|u1')
-  assert.deepEqual(stored.get('keep:c')?.bindings.map(binding => binding.chat), ['lark:y|oc_7'])
+  assert.deepEqual(a?.bindings?.map(binding => binding.chat), ['wecom:botA|c1', 'lark:x|oc_9'])
+  assert.equal(stored.get('oneshot:b')?.bindings?.[0]?.chat, 'wecom:botB|u1')
+  assert.deepEqual(stored.get('keep:c')?.bindings?.map(binding => binding.chat), ['lark:y|oc_7'])
 })
 
 test('replaces meta strings that equal a rewritten full key', async () => {
@@ -114,7 +114,7 @@ test('dryRun reports the rewrite and leaves storage untouched', async () => {
     assert.deepEqual(report.sessions, ['conversation:a'])
     assert.equal(report.dryRun, true)
   })
-  assert.deepEqual(stored.get('conversation:a')?.bindings.map(binding => binding.chat), ['wecom:botA|group:c1'])
+  assert.deepEqual(stored.get('conversation:a')?.bindings?.map(binding => binding.chat), ['wecom:botA|group:c1'])
 })
 
 test('a second run over migrated data reports nothing (idempotent)', async () => {
@@ -149,4 +149,21 @@ test('refuses a from scheme without parsers and a missing storageDomain', async 
     return true
   })
   await bare.fiber.dispose()
+})
+
+test('旧会话换键前核对主聊天，重开后保留默认目标及只读限制', async () => {
+  const chat = 'wecom:botA|group:c1'
+  const key = `conversation:${chat}`
+  const source = record(key, [chat])
+  const binding = source.bindings?.[0]
+  assert.ok(binding)
+  binding.writable = false
+  const stored = await scenario([source, record('conversation:wrong', [chat])], async ctx => {
+    await remapChatKeys(ctx, { from: wecomKeyScheme, to: officialStyleScheme })
+    const second = await remapChatKeys(ctx, { from: wecomKeyScheme, to: officialStyleScheme })
+    assert.deepEqual(second.sessions, [])
+  })
+  assert.equal(stored.get(key)?.chat, 'wecom:botA|c1')
+  assert.equal(stored.get(key)?.meta?.yootunWritable, false)
+  assert.equal(stored.get('conversation:wrong')?.chat, undefined)
 })
