@@ -835,9 +835,11 @@ describe('发布排期看板（parity 矩阵 §4）', () => {
   /** 渲染工作台、进入创作组看板并等表格就绪，返回行 1 的查询范围。 */
   const openScheduleBoard = async (): Promise<ReturnType<typeof within>> => {
     render(<WorkbenchPage t={t} locale={locale} />)
-    fireEvent.click(screen.getByRole('tab', { name: en['nav.group.create'] }))
+    // 行的保存状态由提交后的 effect 同步，首次编辑前要等列表请求及该 effect 都完成。
+    await act(async () => {
+      fireEvent.click(screen.getByRole('tab', { name: en['nav.group.create'] }))
+    })
     await screen.findByRole('table', { name: en['tab.schedule'] })
-    // React 19 并发调度下 schedule.list 的 settle 在表格挂载之后才提交行，等行渲染再返回查询范围。
     await waitFor(() => expect(document.querySelector('tr[data-row-id="1"]')).not.toBeNull())
     return within(document.querySelector('tr[data-row-id="1"]') as HTMLElement)
   }
@@ -892,7 +894,11 @@ describe('发布排期看板（parity 矩阵 §4）', () => {
   it('A4 改发布日期改动即保存：恰好一次调用，入参 publishDate 是新日期', async () => {
     mockScheduleBoard()
     const row = await openScheduleBoard()
-    fireEvent.change(row.getByLabelText(en['schedule.col.publishDate']), { target: { value: '2026-11-30' } })
+    const date: HTMLElement = row.getByLabelText(en['schedule.col.publishDate'])
+    if (!(date instanceof HTMLInputElement)) throw new Error('发布日期控件应为输入框')
+    expect(date.value).toBe('2026-11-25')
+    expect(date.disabled).toBe(false)
+    fireEvent.change(date, { target: { value: '2026-11-30' } })
     const calls = await waitFor(() => {
       const updates = rowUpdateArgs()
       expect(updates).toHaveLength(1)
