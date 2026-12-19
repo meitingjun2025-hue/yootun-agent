@@ -8,7 +8,7 @@
 
 | 实施单 | 一句话 | 状态 |
 |---|---|---|
-| [wx-video-response-speed.md](features/wx-video-response-speed.md) | 微信视频快捷查询、标准回复收尾及历史图片按需加载 | 视频插件离线回放通过，真机待测 |
+| [wx-video-response-speed.md](features/wx-video-response-speed.md) | 微信视频快捷查询、标准回复收尾及历史图片按需加载 | [Windows 真机验收通过](../1219/features/weixin-video-review.md) |
 | [creative-workbench-unknown-recovery.md](features/creative-workbench-unknown-recovery.md) | 创作台未知结果按原意图键只读核实与找回（消费 tools 的 `workbench_image_task_lookup`）：Host 只读 action + 受控迁移 submissionUnknown→tracking + 客户端有界自动核实与手动找回；绝不猜配、重发或复活已移除记录 | [2026-12-19 部署后复验通过](creative-workbench-acceptance.md) |
 | [creative-workbench-narrow-viewport-unknown-states.md](features/creative-workbench-narrow-viewport-unknown-states.md) | 创作台窄视口（约 970）保留紧凑近史栏、unknown/rejected 中央改棋盘格舞台并显示过滤后的稳定诊断码、无远端 ID 空记录确认后从最近生成本机隐藏移除（保留幂等凭据防同键重发） | [2026-12-19 部署后复验通过](creative-workbench-acceptance.md) |
 | [creative-workbench-openai-channel.md](features/creative-workbench-openai-channel.md) | 创作台接入 GPT Image 2.5 Sunburst（`channel=openai`）：模型选择、GPT 尺寸/参数约束、参考图上限 2、单张输出、投影与下载兼容；已开放单张输出 | [2026-12-19 部署后复验通过](creative-workbench-acceptance.md) |
