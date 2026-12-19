@@ -14,7 +14,7 @@ import { h } from '@deepseek-ai/cordis-plugin-im-core'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import type { ImChatKey, ImDelivery, ImMediaFileItem, ImMessage, ImMessageKey, ImSendResult, ImSessionRecord, ImSourceId } from '@deepseek-ai/dsh-im'
+import type { ImChat, ImResolveChatRequest, ImChatKey, ImDelivery, ImMediaFileItem, ImMessage, ImMessageKey, ImSendResult, ImSessionRecord, ImSourceId } from '@deepseek-ai/dsh-im'
 import {
   LlmAdapter,
   createUserMessage,
@@ -216,12 +216,29 @@ export class GenerationHost {
   }
 
   /**
+   * 视频发送只能解析本代会话登记的可写默认聊天。
+   * @param request - 宿主收到的聊天授权请求。
+   * @returns 模拟平台接纳的微信私聊。
+   */
+  protected async resolveChat({ session, kind, requested }: ImResolveChatRequest): Promise<ImChat> {
+    const current = this.sessionRecords.get(session.sessionId)
+    const key = current?.chat
+    assert.ok(current && key && current.generation === session.generation && session.chat === key, '会话或投递目标已变化')
+    assert.ok(kind === 'write' && current.meta?.yootunWritable !== false, '需要可写会话')
+    assert.ok(requested === undefined || requested === key, '不能发送到其他聊天')
+    const at = key.indexOf('|')
+    assert.ok(at > 0 && at < key.length - 1)
+    return { key, bot: key.slice(0, at), ref: { id: key.slice(at + 1), type: 'direct' }, source: brandString<ImSourceId>('test') }
+  }
+
+  /**
    * Build the IM service fake consumed through `ctx.im`.
    * @returns structured IM facade.
    */
   imService(): unknown {
     const host = this
     return {
+      resolveChat: this.resolveChat.bind(this),
       send: async (_chat: unknown, content: unknown, options: unknown): Promise<ImSendResult> => {
         host.sent.push({ content, options })
         return { status: 'confirmed' }

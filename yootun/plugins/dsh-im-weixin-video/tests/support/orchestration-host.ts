@@ -203,6 +203,7 @@ export class OrchestrationHost extends GenerationHost {
   override imService(): unknown {
     const host = this
     return {
+      resolveChat: this.resolveChat.bind(this),
       send: async (target: unknown, content: unknown, options: Record<string, unknown>) => {
         host.sent.push({ chat: target, content, options })
         const hold = host.holdNextSend

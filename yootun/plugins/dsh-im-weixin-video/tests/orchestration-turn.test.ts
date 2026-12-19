@@ -630,19 +630,19 @@ test('同一会话中七张旧图随换稿退出请求，保留原始图片和�
 
 test('快捷回复发送期间到达的下一条消息无需第三次唤醒', async () => {
   const { host, harness, cleanup } = await createOrchestrationFixture(orchestrationToolsConfig(), 'quick-reply-queue', { policyConfig: orchestrationPolicyConfig() })
-  const started = Promise.withResolvers<void>()
+  let started = false
   const released = Promise.withResolvers<void>()
   try {
     const { agent, adapter } = harness
     const dest = host.sessionChats.get(String(agent.session.id))
     assert.ok(dest)
     host.holdNextSend = async () => {
-      started.resolve()
+      started = true
       await released.promise
     }
     adapter.script = [textResponse('已收到新问题')]
     await deliverRelayText(harness, host, textMessageFor(dest, 1, '查看模板'))
-    await started.promise
+    await waitForTurnOutput(() => started, '快捷回复未进入发送回调')
     await deliverRelayText(harness, host, textMessageFor(dest, 2, '第二个模板有哪些机位？'))
     released.resolve()
     await agent.whenIdle()
