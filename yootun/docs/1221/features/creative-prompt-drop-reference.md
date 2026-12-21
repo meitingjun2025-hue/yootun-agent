@@ -1,6 +1,6 @@
 # 创作台提示词拖入图片自动引用参考图
 
-状态：本地独立验收通过，隔离 Web 已更新，待用户验证 ｜ 创建：2026-12-21 ｜ [当日索引](../00-overview.md) ｜ 关联实施单：[creative-prompt-reference-tags.md](creative-prompt-reference-tags.md)（@ 引用与行内标签，本单复用其标签与拍平投影）、[creative-reference-preprocess.md](creative-reference-preprocess.md)（参考图管线与五张上限，本单不改其行为）
+状态：本地独立验收通过，用户已在隔离 Web 复验，待部署复验 ｜ 创建：2026-12-21 ｜ [当日索引](../00-overview.md) ｜ 关联实施单：[creative-prompt-reference-tags.md](creative-prompt-reference-tags.md)（@ 引用与行内标签，本单复用其标签与拍平投影）、[creative-reference-preprocess.md](creative-reference-preprocess.md)（参考图管线与五张上限，本单不改其行为）
 
 ## 1. 范围
 
@@ -51,4 +51,4 @@ tools 契约文档对齐：无需同步（2026-12-21 核对）。
 
 - 2026-12-21 已重启本地隔离 Web，验证浏览器可加载新插件、创作台授权正常、三款模型可见，Agent 和 Workbench 仍通过本机网关连接 Tools。API、网关和媒体 Worker 未重启。
 - 重拖已就绪的文件按内容复用；同一文件在前一批处理完成前连续拖入，仍需留意跨批次的去重时序。中央画布保持拖动平移，拖入提示词可使用最近生成缩略图或本机文件。
-- 发布环境和真实付费出图待部署后复验。
+- 2026-12-21，用户在更新后的隔离 Web 验证了提示词拖图功能，反馈未发现明显问题。该结论仅覆盖本次本地试用；发布环境和真实付费出图待部署后复验。
