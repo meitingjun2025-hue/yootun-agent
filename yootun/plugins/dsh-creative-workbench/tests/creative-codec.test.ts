@@ -105,14 +105,21 @@ test('仓库锁定的 sharp 0.35.5 可从本插件解析加载', async () => {
 // ---------------------------------------------------------------------------
 
 test('thumbMaxEdge 非正整数时工厂立即拒绝', () => {
-  assert.throws(() => createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: 0, thumbJpegQuality: 80 }), /thumbMaxEdge/)
-  assert.throws(() => createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: 1.5, thumbJpegQuality: 80 }), /thumbMaxEdge/)
+  assert.throws(() => createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: 0, thumbJpegQuality: 80, referenceTargetBytes: 3_145_728, referenceMaxAdmissionBytes: 4_194_304, referenceMaxEdge: 8_192, referenceSourcePixelCeiling: 64_000_000 }), /thumbMaxEdge/)
+  assert.throws(() => createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: 1.5, thumbJpegQuality: 80, referenceTargetBytes: 3_145_728, referenceMaxAdmissionBytes: 4_194_304, referenceMaxEdge: 8_192, referenceSourcePixelCeiling: 64_000_000 }), /thumbMaxEdge/)
 })
 
 test('thumbJpegQuality 越界时工厂立即拒绝', () => {
-  assert.throws(() => createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: 512, thumbJpegQuality: 0 }), /thumbJpegQuality/)
-  assert.throws(() => createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: 512, thumbJpegQuality: 101 }), /thumbJpegQuality/)
-  assert.throws(() => createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: 512, thumbJpegQuality: 80.5 }), /thumbJpegQuality/)
+  assert.throws(() => createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: 512, thumbJpegQuality: 0, referenceTargetBytes: 3_145_728, referenceMaxAdmissionBytes: 4_194_304, referenceMaxEdge: 8_192, referenceSourcePixelCeiling: 64_000_000 }), /thumbJpegQuality/)
+  assert.throws(() => createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: 512, thumbJpegQuality: 101, referenceTargetBytes: 3_145_728, referenceMaxAdmissionBytes: 4_194_304, referenceMaxEdge: 8_192, referenceSourcePixelCeiling: 64_000_000 }), /thumbJpegQuality/)
+  assert.throws(() => createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: 512, thumbJpegQuality: 80.5, referenceTargetBytes: 3_145_728, referenceMaxAdmissionBytes: 4_194_304, referenceMaxEdge: 8_192, referenceSourcePixelCeiling: 64_000_000 }), /thumbJpegQuality/)
+})
+
+test('referenceTargetBytes、referenceMaxAdmissionBytes 与 referenceMaxEdge 非正整数时工厂立即拒绝', () => {
+  assert.throws(() => createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: 512, thumbJpegQuality: 80, referenceTargetBytes: 0, referenceMaxAdmissionBytes: 4_194_304, referenceMaxEdge: 8_192, referenceSourcePixelCeiling: 64_000_000 }), /referenceTargetBytes/)
+  assert.throws(() => createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: 512, thumbJpegQuality: 80, referenceTargetBytes: 3_145_728, referenceMaxAdmissionBytes: 0, referenceMaxEdge: 8_192, referenceSourcePixelCeiling: 64_000_000 }), /referenceMaxAdmissionBytes/)
+  assert.throws(() => createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: 512, thumbJpegQuality: 80, referenceTargetBytes: 3_145_728, referenceMaxAdmissionBytes: 4_194_304, referenceMaxEdge: 0, referenceSourcePixelCeiling: 64_000_000 }), /referenceMaxEdge/)
+  assert.throws(() => createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: 512, thumbJpegQuality: 80, referenceTargetBytes: 3_145_728, referenceMaxAdmissionBytes: 4_194_304, referenceMaxEdge: 8_192, referenceSourcePixelCeiling: 0 }), /referenceSourcePixelCeiling/)
 })
 
 // ---------------------------------------------------------------------------
@@ -120,41 +127,41 @@ test('thumbJpegQuality 越界时工厂立即拒绝', () => {
 // ---------------------------------------------------------------------------
 
 test('referenceDecoder 对真实 PNG 报告实测宽高与 alpha', async () => {
-  const { referenceDecoder } = createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: 64, thumbJpegQuality: 80 })
+  const { referenceDecoder } = createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: 64, thumbJpegQuality: 80, referenceTargetBytes: 3_145_728, referenceMaxAdmissionBytes: 4_194_304, referenceMaxEdge: 8_192, referenceSourcePixelCeiling: 64_000_000 })
   const decoded = await referenceDecoder.decode(await synthPng(320, 200))
   assert.deepEqual(decoded, { width: 320, height: 200, hasAlpha: false })
 })
 
 test('referenceDecoder 对透明 PNG 报告 hasAlpha true', async () => {
-  const { referenceDecoder } = createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: 64, thumbJpegQuality: 80 })
+  const { referenceDecoder } = createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: 64, thumbJpegQuality: 80, referenceTargetBytes: 3_145_728, referenceMaxAdmissionBytes: 4_194_304, referenceMaxEdge: 8_192, referenceSourcePixelCeiling: 64_000_000 })
   const decoded = await referenceDecoder.decode(await synthPngAlpha(64, 48))
   assert.equal(decoded.hasAlpha, true)
   assert.deepEqual([decoded.width, decoded.height], [64, 48])
 })
 
 test('referenceDecoder 对真实 JPEG 报告实测宽高且无 alpha', async () => {
-  const { referenceDecoder } = createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: 64, thumbJpegQuality: 80 })
+  const { referenceDecoder } = createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: 64, thumbJpegQuality: 80, referenceTargetBytes: 3_145_728, referenceMaxAdmissionBytes: 4_194_304, referenceMaxEdge: 8_192, referenceSourcePixelCeiling: 64_000_000 })
   const decoded = await referenceDecoder.decode(await synthJpeg(200, 320))
   assert.deepEqual(decoded, { width: 200, height: 320, hasAlpha: false })
 })
 
 test('referenceDecoder 拒绝带 acTL 块的伪装 APNG（解码前字节防线）', async () => {
-  const { referenceDecoder } = createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: 64, thumbJpegQuality: 80 })
+  const { referenceDecoder } = createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: 64, thumbJpegQuality: 80, referenceTargetBytes: 3_145_728, referenceMaxAdmissionBytes: 4_194_304, referenceMaxEdge: 8_192, referenceSourcePixelCeiling: 64_000_000 })
   await assert.rejects(referenceDecoder.decode(await synthFakeApng()), /frame/)
 })
 
 test('referenceDecoder 拒绝拼接 MPO 流（SOF 字节防线）', async () => {
-  const { referenceDecoder } = createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: 64, thumbJpegQuality: 80 })
+  const { referenceDecoder } = createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: 64, thumbJpegQuality: 80, referenceTargetBytes: 3_145_728, referenceMaxAdmissionBytes: 4_194_304, referenceMaxEdge: 8_192, referenceSourcePixelCeiling: 64_000_000 })
   await assert.rejects(referenceDecoder.decode(await synthMpo()), /frame/)
 })
 
 test('referenceDecoder 拒绝保留签名但主体损坏的 PNG', async () => {
-  const { referenceDecoder } = createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: 64, thumbJpegQuality: 80 })
+  const { referenceDecoder } = createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: 64, thumbJpegQuality: 80, referenceTargetBytes: 3_145_728, referenceMaxAdmissionBytes: 4_194_304, referenceMaxEdge: 8_192, referenceSourcePixelCeiling: 64_000_000 })
   await assert.rejects(referenceDecoder.decode(await synthBrokenPng()))
 })
 
 test('referenceDecoder 拒绝非 PNG/JPEG 签名（SVG、文本、空字节）', async () => {
-  const { referenceDecoder } = createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: 64, thumbJpegQuality: 80 })
+  const { referenceDecoder } = createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: 64, thumbJpegQuality: 80, referenceTargetBytes: 3_145_728, referenceMaxAdmissionBytes: 4_194_304, referenceMaxEdge: 8_192, referenceSourcePixelCeiling: 64_000_000 })
   const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>')
   await assert.rejects(referenceDecoder.decode(svg))
   await assert.rejects(referenceDecoder.decode(Buffer.from('plain text, not an image')))
@@ -162,7 +169,7 @@ test('referenceDecoder 拒绝非 PNG/JPEG 签名（SVG、文本、空字节）',
 })
 
 test('referenceDecoder 拒绝截断的 JPEG（签名在但解码不完整）', async () => {
-  const { referenceDecoder } = createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: 64, thumbJpegQuality: 80 })
+  const { referenceDecoder } = createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: 64, thumbJpegQuality: 80, referenceTargetBytes: 3_145_728, referenceMaxAdmissionBytes: 4_194_304, referenceMaxEdge: 8_192, referenceSourcePixelCeiling: 64_000_000 })
   const jpeg = await synthJpeg(400, 400)
   await assert.rejects(referenceDecoder.decode(jpeg.subarray(0, Math.floor(jpeg.length / 2))))
 })
@@ -180,7 +187,7 @@ interface CodecFixture {
 async function makeFixture(thumbMaxEdge = 64): Promise<CodecFixture> {
   const temp = await makeTempRoot()
   await mkdir(join(temp.root, 'staging'))
-  return { root: temp.root, codecs: createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge, thumbJpegQuality: 80 }), cleanup: temp.cleanup }
+  return { root: temp.root, codecs: createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge, thumbJpegQuality: 80, referenceTargetBytes: 3_145_728, referenceMaxAdmissionBytes: 4_194_304, referenceMaxEdge: 8_192, referenceSourcePixelCeiling: 64_000_000 }), cleanup: temp.cleanup }
 }
 
 test('decoder 对真实 PNG 文件返回实测 MIME、宽高、实际字节数与原字节 sha256', async () => {
@@ -845,7 +852,7 @@ function watchRejections(): { install(): void; assertNone(): void; stop(): void 
 }
 
 test('端到端回归：EXIF 方向6 JPEG 经真实跟踪器落盘为 64×96，重开租约核对原件与 16×24 缩略图，丢缩略图可重建', async () => {
-  const codecs = createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: E2E_THUMB_MAX_EDGE, thumbJpegQuality: 80 })
+  const codecs = createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: E2E_THUMB_MAX_EDGE, thumbJpegQuality: 80, referenceTargetBytes: 3_145_728, referenceMaxAdmissionBytes: 4_194_304, referenceMaxEdge: 8_192, referenceSourcePixelCeiling: 64_000_000 })
   const jpeg = await synthJpegOrientation6(96, 64)
   // 参考图口径先行：同一字节作为参考图必须报感知轴 64×96（EXIF 方向生效）。
   assert.deepEqual(await codecs.referenceDecoder.decode(jpeg), { width: 64, height: 96, hasAlpha: false })
@@ -922,7 +929,7 @@ test('端到端回归：EXIF 方向6 JPEG 经真实跟踪器落盘为 64×96，�
 })
 
 test('端到端回归：透明 PNG 全链保存，重开租约核对原件与缩略图的 alpha、字节与双解码口径', async () => {
-  const codecs = createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: E2E_THUMB_MAX_EDGE, thumbJpegQuality: 80 })
+  const codecs = createCreativeImageCodecs({ maxDecodedPixels: 1_000_000, thumbMaxEdge: E2E_THUMB_MAX_EDGE, thumbJpegQuality: 80, referenceTargetBytes: 3_145_728, referenceMaxAdmissionBytes: 4_194_304, referenceMaxEdge: 8_192, referenceSourcePixelCeiling: 64_000_000 })
   const png = await synthPngAlpha(40, 60)
   // 参考图口径：alpha 实测保留。
   assert.deepEqual(await codecs.referenceDecoder.decode(png), { width: 40, height: 60, hasAlpha: true })

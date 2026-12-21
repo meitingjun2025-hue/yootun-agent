@@ -15,20 +15,20 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PreprocessError, type PreparedImage } from '../../src/client/image-preprocess.ts'
 import { refEn, refZh, type RefTranslate } from '../../src/client/reference-locales.ts'
 import {
   galleryAssetIdsOf,
   referenceRejectionNoticeOf,
   ReferenceAssemblyError,
   referenceArgsOf,
-  type DecodedImage,
   type ReferenceAddResult,
-  type ReferenceImageDecoder,
+  type ReferenceImagePreparer,
   type ReferenceItem,
   type ReferenceSource,
 } from '../../src/client/references.ts'
 import { ReferenceStrip } from '../../src/client/ReferenceStrip.tsx'
-import { useReferences } from '../../src/client/use-references.ts'
+import { PREPROCESS_CONCURRENCY, useReferences } from '../../src/client/use-references.ts'
 import { isCreativeAssetId, type CreativeAssetId, type CreativeBootstrapLimits, type CreativeReferenceArg } from '../../src/client/schema.ts'
 
 // ---------------------------------------------------------------------------
@@ -112,6 +112,9 @@ const LIMITS: CreativeBootstrapLimits = {
   maxReferences: 5,
   promptMaxCodepoints: 4000,
   maxBytesPerImage: 1_000_000,
+  maxSourceBytesPerImage: 30_000_000,
+  targetBytesPerImage: 900_000,
+  maxEdgePixels: 8192,
   maxDecodedPixels: 6144,
   maxRequestBytes: 25_165_824,
 }
@@ -146,39 +149,40 @@ function jpegFile(name = 'b.jpg'): File {
   return new File([JPEG_BYTES], name, { type: 'image/jpeg' })
 }
 
-interface ManualDecoder {
-  readonly decoder: ReferenceImageDecoder
+interface ManualPreparer {
+  readonly prepareImage: ReferenceImagePreparer
   readonly calls: () => number
-  settle(index: number, image: DecodedImage): void
+  /** 放行第 index 次调用：以原图 `file` 的原样产物（快路径语义）与给定测量。 */
+  settle(index: number, image: { width: number; height: number; hasAlpha: boolean }): void
   fail(index: number, error?: unknown): void
 }
 
-/** 受控解码器：调用按序排队，由用例逐个放行或拒绝（不 mock 读取层）。 */
-function manualDecoder(): ManualDecoder {
-  const deferred: Array<{ resolve: (image: DecodedImage) => void; reject: (error: unknown) => void }> = []
+/** 受控预处理替身：调用按序排队，由用例逐个放行或拒绝（不 mock 读取层）。 */
+function manualPreparer(): ManualPreparer {
+  const deferred: Array<{ resolve: (prepared: PreparedImage) => void; reject: (error: unknown) => void; file: File }> = []
   let callCount = 0
-  const decoder: ReferenceImageDecoder = () => new Promise<DecodedImage>((resolve, reject) => {
+  const prepareImage: ReferenceImagePreparer = (file) => new Promise<PreparedImage>((resolve, reject) => {
     callCount += 1
-    deferred.push({ resolve, reject })
+    deferred.push({ resolve, reject, file })
   })
   return {
-    decoder,
+    prepareImage,
     calls: () => callCount,
     settle: (index, image) => {
       const entry = deferred[index]
-      if (entry === undefined) throw new Error(`no pending decode at ${String(index)}`)
-      entry.resolve(image)
+      if (entry === undefined) throw new Error(`no pending prepare at ${String(index)}`)
+      entry.resolve({ blob: entry.file, processed: false, ...image, sourceDigest: 'd'.repeat(64) })
     },
     fail: (index, error) => {
       const entry = deferred[index]
-      if (entry === undefined) throw new Error(`no pending decode at ${String(index)}`)
-      entry.reject(error ?? new Error('decode failed'))
+      if (entry === undefined) throw new Error(`no pending prepare at ${String(index)}`)
+      entry.reject(error ?? new Error('prepare failed'))
     },
   }
 }
 
-/** 等待受控解码器收到第 count 次调用（内容摘要的 microtask 在其前完成）。 */
-async function waitForDecodeCalls(hook: ManualDecoder, count: number): Promise<void> {
+/** 等待受控预处理收到第 count 次调用（内容摘要的 microtask 在其前完成）。 */
+async function waitForDecodeCalls(hook: ManualPreparer, count: number): Promise<void> {
   await waitFor(() => { expect(hook.calls()).toBe(count) })
 }
 
@@ -187,11 +191,34 @@ async function waitForItemCount(items: () => readonly ReferenceItem[], count: nu
   await waitFor(() => { expect(items().length).toBe(count) })
 }
 
-/** 等待指定数量的项进入 ready（解码 settle 的微任务续体落定）。 */
+/** 等待指定数量的项进入 ready（预处理 settle 的微任务续体落定）。 */
 async function waitForReady(items: () => readonly ReferenceItem[], count: number): Promise<void> {
   await waitFor(() => {
     expect(items().filter(item => item.phase === 'ready').length).toBe(count)
   })
+}
+
+/**
+ * 有界并发窗口的分批放行（1221 实施单）：批处理在途并发为 2，预处理注册按
+ * 批推进——本辅助按同一节奏等每批注册到位后逐个 settle/fail，复现真实时序。
+ */
+async function settleDecodeBatches(
+  hook: ManualPreparer,
+  total: number,
+  image: { width: number; height: number; hasAlpha: boolean },
+  failureAt?: ReadonlyMap<number, unknown>,
+): Promise<void> {
+  let done = 0
+  while (done < total) {
+    const batchEnd = Math.min(done + PREPROCESS_CONCURRENCY, total)
+    await waitForDecodeCalls(hook, batchEnd)
+    for (let index = done; index < batchEnd; index += 1) {
+      const failure = failureAt?.get(index)
+      if (failure !== undefined) act(() => { hook.fail(index, failure) })
+      else act(() => { hook.settle(index, image) })
+    }
+    done = batchEnd
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -204,8 +231,8 @@ interface EmployeeSeat {
   readonly getSnapshot: () => { readonly employeeId: string } | null
 }
 
-function useTestReferences(decodeImage?: ReferenceImageDecoder, employee?: EmployeeSeat | null) {
-  return renderHook(() => useReferences({ limits: LIMITS, decodeImage, employee }))
+function useTestReferences(prepareImage?: ReferenceImagePreparer, employee?: EmployeeSeat | null) {
+  return renderHook(() => useReferences({ limits: LIMITS, prepareImage, employee }))
 }
 
 type HookResult = ReturnType<typeof useTestReferences>['result']
@@ -225,8 +252,8 @@ async function waitForThumbSettled(hook: HookResult, key: string, loaded: boolea
 
 describe('参考草稿处理（use-references）', () => {
   it('本地单图按用户顺序进入草稿：reading → ready，创建预览对象 URL', async () => {
-    const hook = manualDecoder()
-    const { result } = useTestReferences(hook.decoder)
+    const hook = manualPreparer()
+    const { result } = useTestReferences(hook.prepareImage)
     act(() => { result.current.actions.addFiles([pngFile('a.png')]) })
     expect(result.current.state.items).toHaveLength(1)
     expect(result.current.state.items[0]?.phase).toBe('reading')
@@ -251,14 +278,16 @@ describe('参考草稿处理（use-references）', () => {
   })
 
   it('同批多图乱序完成解码不改变用户顺序（先选在前，后完成不挪位）', async () => {
-    const hook = manualDecoder()
-    const { result } = useTestReferences(hook.decoder)
+    const hook = manualPreparer()
+    const { result } = useTestReferences(hook.prepareImage)
     act(() => { result.current.actions.addFiles([variedPng('first.png', 1), jpegFile('second.jpg'), variedPng('third.png', 2)]) })
     expect(result.current.state.items.map(item => item.name)).toEqual(['first.png', 'second.jpg', 'third.png'])
-    await waitForDecodeCalls(hook, 3)
-    // 按 2、0、1 的顺序完成解码（后选的先就绪）。
+    // 有界并发：首批 2 张在途，按 1、0 完成后第二批（第 3 张）才注册、随后完成
+    // ——在途完成顺序仍不影响用户顺序。
+    await waitForDecodeCalls(hook, 2)
     act(() => { hook.settle(1, { width: 10, height: 10, hasAlpha: false }) })
     act(() => { hook.settle(0, { width: 20, height: 20, hasAlpha: true }) })
+    await waitForDecodeCalls(hook, 3)
     act(() => { hook.settle(2, { width: 30, height: 30, hasAlpha: false }) })
     await waitForReady(() => result.current.state.items, 3)
     expect(result.current.state.items.map(item => item.name)).toEqual(['first.png', 'second.jpg', 'third.png'])
@@ -269,8 +298,8 @@ describe('参考草稿处理（use-references）', () => {
   })
 
   it('本地与图库引用交错添加保持同一序列，图库缩略图经同源文件路由读取', async () => {
-    const hook = manualDecoder()
-    const { result } = useTestReferences(hook.decoder)
+    const hook = manualPreparer()
+    const { result } = useTestReferences(hook.prepareImage)
     queueThumbBytes()
     act(() => { result.current.actions.addFiles([variedPng('local.png', 1)]) })
     act(() => { result.current.actions.addGalleryRefs([ASSET_ID]) })
@@ -294,8 +323,8 @@ describe('参考草稿处理（use-references）', () => {
   })
 
   it('图库重复与跨批次重复均拒绝且不清空已有项；摘要判定不受文件名影响', async () => {
-    const hook = manualDecoder()
-    const { result } = useTestReferences(hook.decoder)
+    const hook = manualPreparer()
+    const { result } = useTestReferences(hook.prepareImage)
     const sourceBytes = PNG_BYTES
     act(() => { result.current.actions.addFiles([pngFile('a.png', sourceBytes)]) })
     await waitForDecodeCalls(hook, 1)
@@ -322,12 +351,11 @@ describe('参考草稿处理（use-references）', () => {
   })
 
   it('第 6 张与批量超额逐项拒绝并保留已有项', async () => {
-    const hook = manualDecoder()
-    const { result } = useTestReferences(hook.decoder)
+    const hook = manualPreparer()
+    const { result } = useTestReferences(hook.prepareImage)
     const five = ['1.png', '2.png', '3.png', '4.png', '5.png'].map((name, index) => variedPng(name, index + 1))
     act(() => { result.current.actions.addFiles(five) })
-    await waitForDecodeCalls(hook, 5)
-    for (let index = 0; index < 5; index += 1) act(() => { hook.settle(index, { width: 10, height: 10, hasAlpha: false }) })
+    await settleDecodeBatches(hook, 5, { width: 10, height: 10, hasAlpha: false })
     await waitForReady(() => result.current.state.items, 5)
     expect(result.current.state.lastResult?.rejected).toHaveLength(0)
 
@@ -354,7 +382,8 @@ describe('参考草稿处理（use-references）', () => {
 
   it('预检拒绝：错 MIME、空文件、超大不进入列表且逐原因播报', async () => {
     const { result } = useTestReferences()
-    const oversized = new File([new Uint8Array(LIMITS.maxBytesPerImage + 1)], 'big.png', { type: 'image/png' })
+    // 1221 起预检按原文件上限（30 MiB 量级）拒绝；限内大图进入安全预处理。
+    const oversized = new File([new Uint8Array(LIMITS.maxSourceBytesPerImage + 1)], 'big.png', { type: 'image/png' })
     const badMime = new File([PNG_BYTES], 'drawing.svg', { type: 'image/svg+xml' })
     const empty = new File([], 'empty.png', { type: 'image/png' })
     act(() => { result.current.actions.addFiles([oversized, badMime, empty]) })
@@ -369,16 +398,23 @@ describe('参考草稿处理（use-references）', () => {
   })
 
   it('解码失败与超像素：逐项拒绝（原因聚合播报）且合法项保留', async () => {
-    const hook = manualDecoder()
-    const { result } = useTestReferences(hook.decoder)
-    // 三张：第二张解码失败、第三张像素超限、第一张合法。伪 MIME 坏字节走解码失败。
-    const fakePng = new File([new Uint8Array([0, 1, 2, 3])], 'fake.png', { type: 'image/png' })
-    act(() => { result.current.actions.addFiles([variedPng('good.png', 1), fakePng, variedPng('huge.png', 2)]) })
-    await waitForDecodeCalls(hook, 3)
+    const hook = manualPreparer()
+    const { result } = useTestReferences(hook.prepareImage)
+    // 三张：第二张带合法签名但解码失败（受控 fail）、第三张像素超限、第一张合法。
+    const signedGarbage = new File(
+      [new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9, 9, 9])],
+      'fake.png',
+      { type: 'image/png' },
+    )
+    act(() => { result.current.actions.addFiles([variedPng('good.png', 1), signedGarbage, variedPng('huge.png', 2)]) })
+    await waitForDecodeCalls(hook, 2)
     act(() => { hook.settle(0, { width: 10, height: 10, hasAlpha: false }) })
     act(() => { hook.fail(1, new TypeError('invalid image')) })
-    act(() => { hook.settle(2, { width: 10_000, height: 10_000, hasAlpha: false }) })
+    await waitForDecodeCalls(hook, 3)
+    act(() => { hook.fail(2, new PreprocessError('too_many_pixels', 'the source image declares an unusable pixel count')) })
     await waitForReady(() => result.current.state.items, 1)
+    // 批量播报在全部落定后一次性记录：等它落地再断言（reject 的续体在微任务链后段）。
+    await waitFor(() => { expect(result.current.state.lastResult).not.toBeNull() })
     expect(result.current.state.items[0]?.name).toBe('good.png')
     expect(result.current.state.items[0]?.phase).toBe('ready')
     expect(result.current.state.lastResult?.addedCount).toBe(1)
@@ -390,8 +426,8 @@ describe('参考草稿处理（use-references）', () => {
   })
 
   it('移除回收对象 URL 并重排序号；移除解析中项后迟到解码不落地', async () => {
-    const hook = manualDecoder()
-    const { result } = useTestReferences(hook.decoder)
+    const hook = manualPreparer()
+    const { result } = useTestReferences(hook.prepareImage)
     act(() => { result.current.actions.addFiles([variedPng('1.png', 1), variedPng('2.png', 2)]) })
     await waitForDecodeCalls(hook, 2)
     act(() => { hook.settle(0, { width: 10, height: 10, hasAlpha: false }) })
@@ -406,28 +442,42 @@ describe('参考草稿处理（use-references）', () => {
     await act(async () => { args = await result.current.actions.toReferenceArgs() })
     expect(args).toHaveLength(1)
 
-    // 移除解析中项：解码迟到也不落地、不创建 URL。
-    const second = manualDecoder()
-    const { result: result2 } = useTestReferences(second.decoder)
+    // 移除解析中项：有界窗口按在册过滤——被移除的项不再启动处理，也无 URL。
+    const second = manualPreparer()
+    const { result: result2 } = useTestReferences(second.prepareImage)
     act(() => { result2.current.actions.addFiles([variedPng('pending.png', 9)]) })
     const pendingKey = result2.current.state.items[0]?.key ?? ''
     act(() => { result2.current.actions.removeItem(pendingKey) })
     expect(result2.current.state.items).toHaveLength(0)
     expect(result2.current.state.submitBlocked).toBe(false)
     const urlsBeforeLateArrival = createdUrls.length
-    await waitForDecodeCalls(second, 1)
-    act(() => { second.settle(0, { width: 10, height: 10, hasAlpha: false }) })
-    await act(async () => { await Promise.resolve() })
+    // 批处理落地后核对：被移除项从未进入预处理（0 次调用）、列表保持空。
+    await act(async () => { await new Promise(resolve => { setTimeout(resolve, 20) }) })
+    expect(second.calls()).toBe(0)
     expect(result2.current.state.items).toHaveLength(0)
     expect(createdUrls).toHaveLength(urlsBeforeLateArrival)
+
+    // 已启动批次中的失败不误报：在途项被移除后到达的失败按取消收敛（'late'），
+    // 不计入拒绝播报；在册项的成功照常计数。
+    const third = manualPreparer()
+    const { result: result3 } = useTestReferences(third.prepareImage)
+    act(() => { result3.current.actions.addFiles([variedPng('removed.png', 7), variedPng('kept.png', 8)]) })
+    await waitForDecodeCalls(third, 2)
+    const removedKey = result3.current.state.items[0]?.key ?? ''
+    act(() => { result3.current.actions.removeItem(removedKey) })
+    act(() => { third.fail(0, new PreprocessError('undecodable', 'the image could not be decoded')) })
+    act(() => { third.settle(1, { width: 10, height: 10, hasAlpha: false }) })
+    await waitForReady(() => result3.current.state.items, 1)
+    await waitFor(() => { expect(result3.current.state.lastResult).not.toBeNull() })
+    expect(result3.current.state.lastResult?.addedCount).toBe(1)
+    expect(result3.current.state.lastResult?.rejected).toHaveLength(0)
   })
 
   it('前移/后移交换顺序且键稳定；首项前移与末项后移无效', async () => {
-    const hook = manualDecoder()
-    const { result } = useTestReferences(hook.decoder)
+    const hook = manualPreparer()
+    const { result } = useTestReferences(hook.prepareImage)
     act(() => { result.current.actions.addFiles([variedPng('1.png', 1), variedPng('2.png', 2), variedPng('3.png', 3)]) })
-    await waitForDecodeCalls(hook, 3)
-    for (let index = 0; index < 3; index += 1) act(() => { hook.settle(index, { width: 10, height: 10, hasAlpha: false }) })
+    await settleDecodeBatches(hook, 3, { width: 10, height: 10, hasAlpha: false })
     await waitForReady(() => result.current.state.items, 3)
     const keys = result.current.state.items.map(item => item.key)
     act(() => { result.current.actions.moveItem(keys[2] ?? '', -1) })
@@ -469,8 +519,8 @@ describe('参考草稿处理（use-references）', () => {
   })
 
   it('存在解析中或失败项时组装被拒：不隐式丢参考', async () => {
-    const hook = manualDecoder()
-    const { result } = useTestReferences(hook.decoder)
+    const hook = manualPreparer()
+    const { result } = useTestReferences(hook.prepareImage)
     act(() => { result.current.actions.addFiles([variedPng('reading.png', 1)]) })
     await act(async () => {
       await expect(result.current.actions.toReferenceArgs()).rejects.toBeInstanceOf(ReferenceAssemblyError)
@@ -484,7 +534,7 @@ describe('参考草稿处理（use-references）', () => {
   })
 
   it('换员工清空草稿、回收全部对象 URL 并抑制迟到回调', async () => {
-    const hook = manualDecoder()
+    const hook = manualPreparer()
     const seat: { current: { readonly employeeId: string } | null; readonly listeners: Set<() => void> } = {
       current: { employeeId: 'emp-1' },
       listeners: new Set(),
@@ -493,7 +543,7 @@ describe('参考草稿处理（use-references）', () => {
       subscribe: listener => { seat.listeners.add(listener); return () => { seat.listeners.delete(listener) } },
       getSnapshot: () => seat.current,
     }
-    const { result } = useTestReferences(hook.decoder, employee)
+    const { result } = useTestReferences(hook.prepareImage, employee)
     act(() => { result.current.actions.addFiles([variedPng('mine.png', 1)]) })
     await waitForDecodeCalls(hook, 1)
     act(() => { hook.settle(0, { width: 10, height: 10, hasAlpha: false }) })
@@ -514,8 +564,8 @@ describe('参考草稿处理（use-references）', () => {
   })
 
   it('卸载回收全部对象 URL；reset 同样清空并回收', async () => {
-    const hook = manualDecoder()
-    const { result, unmount } = useTestReferences(hook.decoder)
+    const hook = manualPreparer()
+    const { result, unmount } = useTestReferences(hook.prepareImage)
     act(() => { result.current.actions.addFiles([variedPng('1.png', 1), variedPng('2.png', 2)]) })
     await waitForDecodeCalls(hook, 2)
     act(() => { hook.settle(0, { width: 10, height: 10, hasAlpha: false }) })
@@ -526,8 +576,8 @@ describe('参考草稿处理（use-references）', () => {
     expect(revokedUrls.sort()).toEqual([...createdUrls].sort())
 
     // reset：清空 + 回收 + 迟到结果不落地。
-    const second = manualDecoder()
-    const { result: result2 } = useTestReferences(second.decoder)
+    const second = manualPreparer()
+    const { result: result2 } = useTestReferences(second.prepareImage)
     act(() => { result2.current.actions.addFiles([variedPng('x.png', 3)]) })
     await waitForItemCount(() => result2.current.state.items, 1)
     act(() => { result2.current.actions.reset() })
@@ -540,8 +590,8 @@ describe('参考草稿处理（use-references）', () => {
   })
 
   it('提交时才编码 dataUri：内容与 MIME 前缀正确、顺序与草稿一致', async () => {
-    const hook = manualDecoder()
-    const { result } = useTestReferences(hook.decoder)
+    const hook = manualPreparer()
+    const { result } = useTestReferences(hook.prepareImage)
     const jpegSrc = jpegFile('photo.jpg')
     act(() => { result.current.actions.addFiles([variedPng('a.png', 1), jpegSrc]) })
     await waitForDecodeCalls(hook, 2)

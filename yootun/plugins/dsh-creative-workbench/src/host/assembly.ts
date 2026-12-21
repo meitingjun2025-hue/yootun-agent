@@ -21,7 +21,7 @@ import type { CreativeEmployeeSession, CreativeLifecycle } from './lifecycle.ts'
 import type { CreativeMediaConnector } from './media.ts'
 import type { CreateActionArgs, CreativeHandlerPayload, CreativeRouteHandlers } from './protocol.ts'
 import type { CreativeActionRouteDeps, CreativeFileRouteDeps } from './route.ts'
-import type { CreativeImageDecoder } from './references.ts'
+import type { CreativeImageDecoder, CreativeReferenceNormalizer } from './references.ts'
 import type { CreativeConfig } from './config.ts'
 import type { CreativeAccessService, CreativeAccessTicket } from '../identity.ts'
 
@@ -71,6 +71,8 @@ export interface CreativeRouteAssemblyInput {
   readonly lifecycle: CreativeLifecycle
   /** 参考图解码面（真实 codecs 的 `referenceDecoder`；handlers 输入校验消费）。 */
   readonly referenceDecoder: CreativeImageDecoder
+  /** 参考图安全预处理面（真实 codecs 的 `referenceNormalizer`；图库原件等比缩小压缩）。 */
+  readonly referenceNormalizer: CreativeReferenceNormalizer
   /** 解析后的部署配置（预算、参考上限与付费前置开关的唯一事实来源）。 */
   readonly config: CreativeConfig
   /** 连接器最小 face（handlers 的只读核实工具调用消费；与 lifecycle 同源）。 */
@@ -133,7 +135,7 @@ function paidActionRejection(args: CreateActionArgs, config: CreativeConfig): Cr
  * @returns the route deps for both same-origin routes.
  */
 export function createCreativeRouteAssembly(input: CreativeRouteAssemblyInput): CreativeRouteAssembly {
-  const { access, lifecycle, referenceDecoder, config, connector } = input
+  const { access, lifecycle, referenceDecoder, referenceNormalizer, config, connector } = input
 
   /**
    * 按开工原票打开（或合并）该员工代次的会话：openFor 只消费传入票据——同代
@@ -161,6 +163,7 @@ export function createCreativeRouteAssembly(input: CreativeRouteAssemblyInput): 
         tracker: session.tracker,
         connector,
         decoder: referenceDecoder,
+        normalizer: referenceNormalizer,
         limits: config.references,
         budget: config.requests.budget,
         creationEnabled: config.downloads.downloadsEnabled,

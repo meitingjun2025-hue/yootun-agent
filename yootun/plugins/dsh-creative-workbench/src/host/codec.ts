@@ -1,8 +1,9 @@
 /**
  * 真实图片编解码组件（实施单 §3.5/§3.6 解码与缩略图注入缝隙的 sharp 实现）：
  * {@linkcode createCreativeImageCodecs} 基于仓库锁定并已在
- * `attachment-local` 与 Web/Desktop 实测的 sharp 0.35.5 产出三个注入组件——
- * `referenceDecoder`（references.ts 的 bytes 解码面）、`decoder`（files.ts 的
+ * `attachment-local` 与 Web/Desktop 实测的 sharp 0.35.5 产出四个注入组件——
+ * `referenceDecoder`（references.ts 的 bytes 解码面）、`referenceNormalizer`
+ * （references.ts 的安全预处理面，1221 实施单）、`decoder`（files.ts 的
  * 文件解码核验面）与 `thumbEncoder`（files.ts 的缩略图编码面）。核验链全部
  * 真实：PNG/JPEG 签名、多帧伪装的字节级防线（acTL 块与 JPEG SOF 计数——
  * libvips 对单 IDAT 的伪 APNG 与拼接 MPO 流读出单帧，`metadata.pages` 不可
@@ -10,11 +11,15 @@
  * 冒充可解码）、EXIF 方向的感知轴与解码像素上限的双重检查（metadata 先拒绝、
  * 解码事实复核）。文件面只以 `O_NOFOLLOW|O_NONBLOCK` 读取常规文件，缩略图以
  * 独占标志新建且失败清理半截件；缩略图格式始终与原图 MIME 一致（图库两个读
- * 变体共用原图 MIME 响应）。控制数值（解码像素、缩略图最长边、JPEG 质量）
- * 一律由 {@linkcode CreativeImageCodecOptions} 注入，无内置默认。所有错误为
- * 固定文本且不含路径、URL 与图片内容；文件系统失败保留 errno `code` 供上层
- * 按 IO 投影，解码拒绝无 `code` 按解码失败投影。sharp 经调用方相对的惰性
- * `require` 加载（与 attachment-local 同语义），加载失败不缓存。
+ * 变体共用原图 MIME 响应）。参考预处理保持原图 MIME（PNG 的 alpha 原样保留，
+ * 不转格式、不裁剪、不拉伸），已合规输入原样返回零重编码；压缩阶梯（JPEG
+ * 质量降档、必要时按 0.8 等比缩尺寸至 1024 最长边底线）仍达不到提交目标即
+ * 抛错，绝不静默放行超限字节。控制数值（解码像素、缩略图最长边、JPEG 质量、
+ * 参考提交目标字节与最长边）一律由 {@linkcode CreativeImageCodecOptions}
+ * 注入，无内置默认。所有错误为固定文本且不含路径、URL 与图片内容；文件系统
+ * 失败保留 errno `code` 供上层按 IO 投影，解码拒绝无 `code` 按解码失败投影。
+ * sharp 经调用方相对的惰性 `require` 加载（与 attachment-local 同语义），加
+ * 载失败不缓存。
  * @module
  */
 import { createHash } from 'node:crypto'
@@ -28,8 +33,14 @@ import type {
   CreativeThumbEncodeRequest,
   CreativeThumbEncoder,
 } from './files.ts'
-import type { CreativeImageDecoder as CreativeReferenceImageDecoder } from './references.ts'
+import type {
+  CreativeImageDecoder as CreativeReferenceImageDecoder,
+  CreativeReferenceNormalizer,
+  CreativeReferenceNormalizeInput,
+  CreativeReferenceNormalizedImage,
+} from './references.ts'
 import type sharp from 'sharp'
+import type { Metadata as SharpMetadata } from 'sharp'
 
 // ---------------------------------------------------------------------------
 // 惰性加载（运行组件显式声明为本插件 dependencies；加载失败不缓存）。
@@ -63,12 +74,26 @@ export interface CreativeImageCodecOptions {
   readonly thumbMaxEdge: number
   /** 缩略图 JPEG 质量（整数 1–100；PNG 原图的缩略图保持无损 PNG）。 */
   readonly thumbJpegQuality: number
+  /** 参考预处理的提交目标字节（正整数；第一轮压缩目标，1221 实施单）。 */
+  readonly referenceTargetBytes: number
+  /** 参考预处理的提交硬门字节（正整数；第二轮放宽目标，等于 Host 独立校验的单张上限）。 */
+  readonly referenceMaxAdmissionBytes: number
+  /** 参考预处理的最长边像素上限（正整数；输出目标，小于约束的原图不放大）。 */
+  readonly referenceMaxEdge: number
+  /**
+   * 参考原件的像素安全上限（宽×高；正整数）：像素炸弹的字节级拦截线，先于
+   * 任何位图分配生效——不是输出目标。常见 24/48MP 相机输出必须放行（缩放在
+   * 输出目标内进行），安全线取常见大图之上（与客户端同值）。
+   */
+  readonly referenceSourcePixelCeiling: number
 }
 
-/** 三个注入组件的产物集合，供文件管线、参考图解析与后续装配分别消费。 */
+/** 四个注入组件的产物集合，供文件管线、参考图解析与后续装配分别消费。 */
 export interface CreativeImageCodecs {
   /** references.ts 的 bytes 解码面：完整解码并实测宽高与 alpha。 */
   readonly referenceDecoder: CreativeReferenceImageDecoder
+  /** references.ts 的安全预处理面：等比缩小压缩到提交目标，已合规原样返回。 */
+  readonly referenceNormalizer: CreativeReferenceNormalizer
   /** files.ts 的文件解码核验面：安全读取、实测 MIME/尺寸/字节数与原字节 sha256。 */
   readonly decoder: CreativeFileImageDecoder
   /** files.ts 的缩略图编码面：按原图 MIME 格式输出、独占新建、失败清理。 */
@@ -90,6 +115,20 @@ interface RasterFacts {
 /** 解码拒绝（无 errno `code`，消息为固定文本，上层按解码失败投影）。 */
 function decodeError(message: string): Error {
   return new Error(message)
+}
+
+/** 字节不安全（多帧、伪格式、像素炸弹、解码失败）：上层按 undecodable 投影。 */
+function unsafe(message: string): Error & { code: 'unsafe' } {
+  const error = decodeError(message) as Error & { code: 'unsafe' }
+  error.code = 'unsafe'
+  return error
+}
+
+/** 压缩仍超提交硬门：上层按 too_large 投影（上限指提交字节门）。 */
+function withCode(code: 'too_large', message: string): Error & { code: 'too_large' } {
+  const error = decodeError(message) as Error & { code: 'too_large' }
+  error.code = code
+  return error
 }
 
 /** 文件系统失败（保留 errno `code` 供 IO 投影；消息不含路径）。 */
@@ -311,6 +350,20 @@ function requirePositiveInteger(value: number, what: string): number {
   return value
 }
 
+/**
+ * 参考预处理缩尺寸阶梯的绝对下限（最长边像素）：两轮字节目标（提交目标与提
+ * 交硬门）都走到该底线仍不达标才失败——常规有效照片在硬门内放行，不因固定
+ * 底线拒绝。
+ */
+const REFERENCE_MIN_EDGE = 256
+
+/**
+ * 参考原件的像素安全上限（宽×高；安全不变量，非部署可调项）：像素炸弹的字
+ * 节级拦截线，先于任何位图分配生效。覆盖常见 24/48MP 相机输出并留余量
+ * （64MP RGBA 位图约 256 MiB）；与客户端预处理同值，两端行为一致。
+ */
+export const REFERENCE_SOURCE_PIXEL_CEILING = 64_000_000
+
 /** 与取消信号竞速等待一个编码任务：先到者胜，败方任务由 GC 收尾。 */
 function withAbort<T>(signal: AbortSignal, task: Promise<T>): Promise<T> {
   if (signal.aborted) throw decodeError('thumbnail encoding was aborted before it started')
@@ -335,13 +388,17 @@ function withAbort<T>(signal: AbortSignal, task: Promise<T>): Promise<T> {
 /**
  * 组装真实图片编解码组件。
  * @param options - injected control values（无内置默认）。
- * @returns the three codecs; sharp is loaded lazily on the first raster operation.
+ * @returns the four codecs; sharp is loaded lazily on the first raster operation.
  * @throws 当控制数值非法（misconfiguration fails loud）。
  */
 export function createCreativeImageCodecs(options: CreativeImageCodecOptions): CreativeImageCodecs {
   const maxDecodedPixels = requirePositiveInteger(options.maxDecodedPixels, 'maxDecodedPixels')
   const thumbMaxEdge = requirePositiveInteger(options.thumbMaxEdge, 'thumbMaxEdge')
   const thumbJpegQuality = requirePositiveInteger(options.thumbJpegQuality, 'thumbJpegQuality')
+  const referenceTargetBytes = requirePositiveInteger(options.referenceTargetBytes, 'referenceTargetBytes')
+  const referenceMaxAdmissionBytes = requirePositiveInteger(options.referenceMaxAdmissionBytes, 'referenceMaxAdmissionBytes')
+  const referenceMaxEdge = requirePositiveInteger(options.referenceMaxEdge, 'referenceMaxEdge')
+  const referenceSourcePixelCeiling = requirePositiveInteger(options.referenceSourcePixelCeiling, 'referenceSourcePixelCeiling')
   if (thumbJpegQuality > 100) {
     throw new Error('creative codecs: thumbJpegQuality must be an integer within 1–100')
   }
@@ -350,6 +407,92 @@ export function createCreativeImageCodecs(options: CreativeImageCodecOptions): C
     async decode(bytes) {
       const facts = await decodeRaster(bytes, maxDecodedPixels)
       return { width: facts.width, height: facts.height, hasAlpha: facts.hasAlpha }
+    },
+  }
+
+  const referenceNormalizer: CreativeReferenceNormalizer = {
+    async normalize(input: CreativeReferenceNormalizeInput): Promise<CreativeReferenceNormalizedImage> {
+      const bytes = input.bytes
+      if (bytes.length === 0) throw unsafe('the image bytes are empty')
+      const format = detectImageFormat(bytes)
+      if (format === undefined) throw unsafe('the image is not a supported PNG/JPEG raster')
+      if (hasExtraFrame(format, bytes)) throw unsafe('the image declares multiple frames')
+      // 原件像素安全线（不是输出目标）：limitInputPixels 先于任何解码生效，
+      // 常见 24/48MP 大图放行，像素炸弹在此拦截。
+      const sharpOf = () => requireSharp()(bytes, { failOn: 'error', limitInputPixels: referenceSourcePixelCeiling })
+      let metadata: SharpMetadata
+      try {
+        metadata = await sharpOf().metadata()
+      } catch {
+        throw unsafe('the image could not be inspected for decoding')
+      }
+      const storedWidth = metadata.width
+      const storedHeight = metadata.height
+      if (storedWidth === undefined || storedHeight === undefined || storedWidth < 1 || storedHeight < 1) {
+        throw unsafe('the image header does not declare usable pixel dimensions')
+      }
+      // 感知轴（EXIF 方向 5–8 转置）：缩放目标按感知宽高计算，`.rotate()` 输出同轴栅格。
+      const { width, height } = perceivedDimensions(storedWidth, storedHeight, metadata.orientation)
+      // 原件安全线的显式复核（不依赖 sharp 的抛错时机）：像素炸弹在此拦截。
+      if (width * height > referenceSourcePixelCeiling) {
+        throw unsafe('the source image declares an unusable pixel count')
+      }
+      // 输出目标（像素 + 最长边）：向下取整的等比目标，floor(pw*s)*floor(ph*s)
+      // ≤ pw*ph*s² ≤ 像素上限，四舍五入不会越限。
+      const scale = Math.min(
+        1,
+        Math.sqrt(maxDecodedPixels / (width * height)),
+        referenceMaxEdge / Math.max(width, height),
+      )
+      if (scale >= 1 && bytes.byteLength <= referenceTargetBytes) {
+        // 已合规：零重编码、零降质，原字节原样返回。
+        return { bytes, mime: input.mime }
+      }
+      // 两级字节门（与客户端同口径）：先压提交目标，阶梯走到长边底线仍不达标
+      // 再以提交硬门重试一轮——难压缩 RGBA 与高噪照片在硬门内放行，不因固定
+      // 底线拒绝常规有效照片；两轮都失败按 too_large 抛出，绝不静默放行超限
+      // 字节，也不转格式（PNG alpha 原样保留）。
+      const relaxed = await compressWithin(referenceTargetBytes)
+      if (relaxed !== null) return relaxed
+      const admitted = await compressWithin(referenceMaxAdmissionBytes)
+      if (admitted !== null) return admitted
+      throw withCode('too_large', 'the image could not be compressed within the per-image byte budget')
+
+      /** 一轮压缩阶梯：JPEG 质量降档与 0.8 等比缩尺寸交替，直到达标或到底线。 */
+      async function compressWithin(targetBytes: number): Promise<CreativeReferenceNormalizedImage | null> {
+        const JPEG_QUALITY_LADDER = [85, 70, 55, 40] as const
+        let targetScale = scale
+        let qualityIndex = 0
+        for (;;) {
+          const targetWidth = Math.max(1, Math.floor(width * targetScale))
+          const targetHeight = Math.max(1, Math.floor(height * targetScale))
+          // 编码失败（含解码中暴露的损坏与安全线内仍超限的极端声明）归 unsafe：
+          // 上层按 undecodable 投影，不在压缩循环里伪装成 too_large。
+          let buffer: Buffer
+          try {
+            const pipeline = sharpOf().rotate().toColourspace('srgb')
+            const resized = targetScale < 1
+              ? pipeline.resize({ width: targetWidth, height: targetHeight, fit: 'fill' })
+              : pipeline
+            const encoded = format === 'jpeg'
+              ? resized.jpeg({ quality: JPEG_QUALITY_LADDER[qualityIndex] as 40 | 55 | 70 | 85 })
+              : resized.png()
+            buffer = await encoded.toBuffer()
+          } catch {
+            throw unsafe('the image could not be decoded or re-encoded')
+          }
+          if (buffer.byteLength <= targetBytes) {
+            return { bytes: new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength), mime: input.mime }
+          }
+          if (format === 'jpeg' && qualityIndex < JPEG_QUALITY_LADDER.length - 1) {
+            qualityIndex += 1
+            continue
+          }
+          if (Math.max(targetWidth, targetHeight) <= REFERENCE_MIN_EDGE) return null
+          targetScale *= 0.8
+          qualityIndex = 0
+        }
+      }
     },
   }
 
@@ -411,5 +554,5 @@ export function createCreativeImageCodecs(options: CreativeImageCodecOptions): C
     },
   }
 
-  return { referenceDecoder, decoder, thumbEncoder }
+  return { referenceDecoder, referenceNormalizer, decoder, thumbEncoder }
 }

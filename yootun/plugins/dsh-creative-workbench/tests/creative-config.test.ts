@@ -36,7 +36,13 @@ test('未配置解析为全默认且复用既有单元常量', () => {
       maxActionBodyBytes: 25_165_824,
       budget: { maxChannelJsonBytes: 25_000_000, maxMcpRequestBytes: 25_000_000, mcpOverheadBytes: 1024 },
     })
-    assert.deepEqual(config.references, { maxBytesPerImage: 4_194_304, maxDecodedPixels: 16_777_216 })
+    assert.deepEqual(config.references, {
+      maxBytesPerImage: 4_194_304,
+      maxSourceBytesPerImage: 31_457_280,
+      compressTargetBytes: 3_145_728,
+      maxEdgePixels: 8_192,
+      maxDecodedPixels: 16_777_216,
+    })
     assert.deepEqual(config.downloads, {
       approvedHosts: [],
       downloadsEnabled: false,
@@ -207,6 +213,16 @@ test('相互关系破坏装配期拒绝', () => {
     () => resolveCreativeConfig({ gallery: { pageSize: { maxPageSize: 23 } } }),
     /maxPageSize/,
   )
+  // 参考图预算的相互关系（1221 实施单）：压缩目标不超过提交字节上限，原文件
+  // 上限不低于提交字节上限（处理后图必须能过与已合规上传同一道门）。
+  assert.throws(
+    () => resolveCreativeConfig({ references: { compressTargetBytes: 5_000_000 } }),
+    /compressTargetBytes/,
+  )
+  assert.throws(
+    () => resolveCreativeConfig({ references: { maxSourceBytesPerImage: 1_000_000 } }),
+    /maxSourceBytesPerImage/,
+  )
 })
 
 /** 取值越界与形状非法的逐项拒绝矩阵：错误消息带模块前缀与字段路径。 */
@@ -230,6 +246,9 @@ test('取值越界与形状非法装配期拒绝', () => {
     { raw: { requests: { budget: { mcpOverheadBytes: Number.POSITIVE_INFINITY } } }, path: 'mcpOverheadBytes' },
     { raw: { requests: { budget: { mcpOverheadBytes: '1024' } } }, path: 'mcpOverheadBytes' },
     { raw: { references: { maxBytesPerImage: true } }, path: 'maxBytesPerImage' },
+    { raw: { references: { maxSourceBytesPerImage: '30MiB' } }, path: 'maxSourceBytesPerImage' },
+    { raw: { references: { compressTargetBytes: 0 } }, path: 'compressTargetBytes' },
+    { raw: { references: { maxEdgePixels: 1.5 } }, path: 'maxEdgePixels' },
     { raw: { references: { maxDecodedPixels: 0 } }, path: 'maxDecodedPixels' },
     { raw: { downloads: { approvedHosts: 'cdn.example.invalid' } }, path: 'approvedHosts' },
     { raw: { downloads: { approvedHosts: [] } }, path: undefined },

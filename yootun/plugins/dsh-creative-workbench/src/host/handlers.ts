@@ -59,6 +59,7 @@ import {
   type CreativeImageDecoder,
   type CreativeReferenceInput,
   type CreativeReferenceLimits,
+  type CreativeReferenceNormalizer,
   type CreativeReferenceSource,
   type ResolvedReferences,
 } from './references.ts'
@@ -102,7 +103,7 @@ export interface CreativeModelOptionView {
   readonly transparentBackgroundReferenceImages: number | null
   readonly optimizeModes: readonly ImageOptimizeMode[]
   readonly defaultOptimizeMode: ImageOptimizeMode
-  /** 模型级参考图上限（GPT 2、Ark 5）。 */
+  /** 模型级参考图上限（GPT 5、Ark 5；1221 实施单同步）。 */
   readonly maxReferences: number
   /** 模型级单次受理张数上限（GPT 1、Ark 4；再受部署批量开关约束）。 */
   readonly maxCount: number
@@ -200,7 +201,9 @@ export interface CreativeHandlersDeps {
   readonly connector: CreativeMediaConnector
   /** 参考图解码器（必需注入；本模块不实现解码）。 */
   readonly decoder: CreativeImageDecoder
-  /** 参考图预算（单张字节与解码像素上限；来自插件 Config）。 */
+  /** 参考图安全预处理（必需注入；图库原件等比缩小压缩到提交目标，原件不改）。 */
+  readonly normalizer: CreativeReferenceNormalizer
+  /** 参考图预算（提交字节、原文件字节与解码像素上限；来自插件 Config）。 */
   readonly limits: CreativeReferenceLimits
   /** 创建请求的字节预算（bootstrap 投影与创建链共用；来自插件 Config）。 */
   readonly budget: CreativeRequestBudget
@@ -480,6 +483,9 @@ export function createCreativeHandlers(deps: CreativeHandlersDeps): CreativeRout
         maxReferences: REFERENCES_MAX,
         promptMaxCodepoints: PROMPT_MAX_CODEPOINTS,
         maxBytesPerImage: deps.limits.maxBytesPerImage,
+        maxSourceBytesPerImage: deps.limits.maxSourceBytesPerImage,
+        targetBytesPerImage: deps.limits.compressTargetBytes,
+        maxEdgePixels: deps.limits.maxEdgePixels,
         maxDecodedPixels: deps.limits.maxDecodedPixels,
         maxRequestBytes: deps.budget.maxMcpRequestBytes,
       },
@@ -557,7 +563,8 @@ export function createCreativeHandlers(deps: CreativeHandlersDeps): CreativeRout
       return createErrorPayload(error)
     }
     // 模型级上限在参考解析之前裁决（不为会被拒绝的张数付出解码成本）：
-    // GPT 参考上限 2、仅单张输出；超出给逐项失败，绝不静默截断。
+    // 两通道参考上限均 5（GPT 2026-12-21 由 2 放宽）、GPT 仅单张输出；超出给
+    // 逐项失败，绝不静默截断。
     if (inputs.length > spec.maxReferences) {
       return inputErrorPayload(new CreativeInputError('CREATIVE_INPUT_INVALID', `the selected model accepts at most ${spec.maxReferences} reference image(s)`, {
         failures: inputs.slice(spec.maxReferences).map((_, position) => ({ index: spec.maxReferences + position, reason: 'too_many_for_model' })),
@@ -570,6 +577,7 @@ export function createCreativeHandlers(deps: CreativeHandlersDeps): CreativeRout
     try {
       references = await resolveReferences(inputs, {
         decoder: deps.decoder,
+        normalizer: deps.normalizer,
         source: referenceSource,
         limits: deps.limits,
         requireAlphaOnAll: transparentReferenceRequiresAlpha(spec),

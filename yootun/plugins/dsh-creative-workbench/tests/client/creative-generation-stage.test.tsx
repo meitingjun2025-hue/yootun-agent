@@ -129,6 +129,9 @@ const LIMITS_WIRE = {
   maxReferences: 5,
   promptMaxCodepoints: 4000,
   maxBytesPerImage: 4194304,
+  maxSourceBytesPerImage: 31457280,
+  targetBytesPerImage: 3145728,
+  maxEdgePixels: 8192,
   maxDecodedPixels: 6144,
   maxRequestBytes: 25165824,
 }

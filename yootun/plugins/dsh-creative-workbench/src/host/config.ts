@@ -38,9 +38,11 @@
  *   25_165_824 字节（24 MiB，§1.4 编码总预算量级），仅作同源防滥用门。
  * - 协议开销余量 1024 字节：§8.8 实测同批请求通道 JSON 与完整 MCP 请求差约
  *   220 字节，默认按量级预留，联调按真实网关回填。
- * - 参考图单张 4 MiB 是 §1.4 的讨论基准：五张满载编码后约 27.9 MiB，超过默认
- *   请求预算，默认配置不承诺任意五张参考都可用（实施单 §2.9），部署按实测
- *   收紧或放宽单张上限。
+ * - 参考图预算（1221 实施单）：原文件上限 31_457_280 字节（30 MiB，与微信视频
+ *   插件同口径）由客户端/图库两条路径的安全预处理共同内化——处理目标
+ *   compressTargetBytes 默认 3_145_728 字节（3 MiB）、最长边 maxEdgePixels 默认
+ *   8192，处理后单张仍受既有 maxBytesPerImage（默认 4 MiB，Host 独立校验）
+ *   约束：5 张满载 ≤15 MiB，通道 JSON 与 MCP 请求预算不因参考图放宽上调。
  * - 解码像素 16_777_216（宽×高）与产物下载字节 16_777_216 覆盖 §1.4 像素表
  *   全部档位（最大面积 4_624_220）并留余量；解码组件与下载超时（连接 10s、
  *   读取 60s）、重定向跳数（3）须按 §3.9 在目标打包环境确认后回填。
@@ -268,9 +270,22 @@ function resolveRequests(raw: Record<string, unknown>): CreativeRequestsConfig {
 /** 解析 `references` 段（参考图输入预算；透传 references 解析器）。 */
 function resolveReferences(raw: Record<string, unknown>): CreativeReferencesConfig {
   const record = sectionOf(raw, 'references')
-  rejectUnknownKeys(record, ['maxBytesPerImage', 'maxDecodedPixels'], 'references')
+  rejectUnknownKeys(record, ['maxBytesPerImage', 'maxSourceBytesPerImage', 'compressTargetBytes', 'maxEdgePixels', 'maxDecodedPixels'], 'references')
+  const maxBytesPerImage = narrowInteger(valueOrDefault(record['maxBytesPerImage'], 4_194_304), 'references.maxBytesPerImage', 1)
+  const maxSourceBytesPerImage = narrowInteger(valueOrDefault(record['maxSourceBytesPerImage'], 31_457_280), 'references.maxSourceBytesPerImage', 1)
+  const compressTargetBytes = narrowInteger(valueOrDefault(record['compressTargetBytes'], 3_145_728), 'references.compressTargetBytes', 1)
+  const maxEdgePixels = narrowInteger(valueOrDefault(record['maxEdgePixels'], 8_192), 'references.maxEdgePixels', 1)
+  if (compressTargetBytes > maxBytesPerImage) {
+    fail('references.compressTargetBytes must not exceed references.maxBytesPerImage: the compression target is the per-image admission the Host re-verifies')
+  }
+  if (maxSourceBytesPerImage < maxBytesPerImage) {
+    fail('references.maxSourceBytesPerImage must not be below references.maxBytesPerImage: a processed image must pass the same admission as an already-compliant upload')
+  }
   return deepFreeze({
-    maxBytesPerImage: narrowInteger(valueOrDefault(record['maxBytesPerImage'], 4_194_304), 'references.maxBytesPerImage', 1),
+    maxBytesPerImage,
+    maxSourceBytesPerImage,
+    compressTargetBytes,
+    maxEdgePixels,
     maxDecodedPixels: narrowInteger(valueOrDefault(record['maxDecodedPixels'], 16_777_216), 'references.maxDecodedPixels', 1),
   })
 }

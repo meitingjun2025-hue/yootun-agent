@@ -35,14 +35,16 @@ import {
   type CreativeFailure,
   type CreativeIntentSnapshot,
 } from './flows.ts'
+import { PreprocessError, prepareReferenceImage, type PreparedImage } from './image-preprocess.ts'
 import {
   classifyFileOf,
-  decodeImageDefault,
   digestHexOf,
+  mapBounded,
+  preprocessLimitsOf,
   referenceArgsOf,
-  type DecodedImage,
+  rejectCodeOfPreprocess,
   type ReferenceAddResult,
-  type ReferenceImageDecoder,
+  type ReferenceImagePreparer,
   type ReferenceItem,
   type ReferenceSource,
   type ReferenceThumbState,
@@ -69,6 +71,9 @@ import {
 
 /** 挂载后首次 run 轮询前的等待（本机投影短轮询；Host 侧另有查询预算）。 */
 const DEFAULT_POLL_INTERVAL_MS = 3_000
+
+/** 参考批处理在途并发（1221 实施单）：大图解码像素约 96 MiB/张，两在途即可控。 */
+const REF_PREPROCESS_CONCURRENCY = 2
 
 /** 内存草稿（F 默认值在 bootstrap 就绪时初始化；`advancedOpen` 是纯 UI 态）。 */
 export interface CreativeDraft {
@@ -123,7 +128,7 @@ export interface CreativeRefDraftState {
  * 新建生成的阻断原因（与提交守卫同一状态源派生；入口按钮按它禁用并提示，
  * store 入口仍以「原因非空」复核——渲染与点击之间状态变化由守卫兜底）。
  * `rejected` / 全部落定的 run 与全部就绪的参考不阻断；`refsOverLimit` 是参考
- * 张数超过当前模型上限（如 GPT 的 2 张），必须显式移除，绝不静默截断。
+ * 张数超过当前模型上限（两通道均为 5），必须显式移除，绝不静默截断。
  */
 export type CreativeSubmitBlockReason = 'inFlight' | 'unverified' | 'tracking' | 'refsReading' | 'refsFailed' | 'refsOverLimit'
 
@@ -343,8 +348,8 @@ export interface CreativeWorkbenchStoreOptions {
   readonly employee: StoreEmployee | null | undefined
   /** run 短轮询间隔（毫秒）；测试注入，生产走缺省值。 */
   readonly pollIntervalMs?: number | undefined
-  /** 图片解码器；缺省 `decodeImageDefault`（浏览器实现）。 */
-  readonly decodeImage?: ReferenceImageDecoder | undefined
+  /** 安全预处理；缺省 `prepareReferenceImage`（浏览器实现，1221 实施单）。 */
+  readonly prepareImage?: ReferenceImagePreparer | undefined
 }
 
 /**
@@ -354,7 +359,7 @@ export interface CreativeWorkbenchStoreOptions {
 export class CreativeWorkbenchStore {
   readonly #employee: StoreEmployee | null | undefined
   readonly #pollIntervalMs: number
-  readonly #decode: ReferenceImageDecoder
+  readonly #prepare: ReferenceImagePreparer
   readonly #listeners = new Set<() => void>()
   /** 员工代次镜像：换人 / 失联清空触发全量重置。 */
   #employeeId: string | null
@@ -419,7 +424,7 @@ export class CreativeWorkbenchStore {
   constructor(options: CreativeWorkbenchStoreOptions) {
     this.#employee = options.employee
     this.#pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS
-    this.#decode = options.decodeImage ?? decodeImageDefault
+    this.#prepare = options.prepareImage ?? prepareReferenceImage
     this.#employeeId = options.employee?.getSnapshot()?.employeeId ?? null
     this.#snapshot = this.#deriveSnapshot()
     // 员工代次轴：换人 / 失联快照清空 → 取消轮询、递增代次、全量重置并重载。
@@ -969,7 +974,7 @@ export class CreativeWorkbenchStore {
     void this.#runRefFileBatch(entries, seq, rejected)
   }
 
-  /** 一批本机文件的完整处理（顺序读摘要 → 去重 → 并行解码；聚合一次播报）。 */
+  /** 一批本机文件的完整处理（顺序读摘要 → 去重 → 有界并发安全预处理；聚合一次播报）。 */
   async #runRefFileBatch(entries: readonly RefBatchEntry[], seq: number, precheckRejected: RefRejectionCounts): Promise<void> {
     const digests: (string | null)[] = []
     for (const entry of entries) {
@@ -999,10 +1004,14 @@ export class CreativeWorkbenchStore {
       survivors.push(entry)
     }
     let addedCount = 0
-    const outcomes = await Promise.all(survivors.map(entry => this.#settleRefDecode(entry, seq)))
+    // 幸存项按有界窗口做安全预处理与解码测量（用户顺序由插入顺序冻结）。
+    const outcomes = await mapBounded(survivors, REF_PREPROCESS_CONCURRENCY, entry => this.#settleRefDecode(entry, seq), {
+      shouldContinue: () => this.#seq.current === seq,
+      isActive: entry => this.#refItems.some(item => item.key === entry.key),
+    })
     for (const outcome of outcomes) {
       if (outcome === 'ready') addedCount += 1
-      else if (outcome !== 'late') failures.set(outcome, (failures.get(outcome) ?? 0) + 1)
+      else if (outcome !== undefined && outcome !== 'late') failures.set(outcome, (failures.get(outcome) ?? 0) + 1)
     }
     if (this.#seq.current !== seq) return
     const merged: RefRejectionCounts = new Map(failures)
@@ -1012,36 +1021,44 @@ export class CreativeWorkbenchStore {
     this.#commit()
   }
 
-  /** 解码一条幸存项并落地投影：`ready` 就绪、`late` 代次失效、其余为失败码。 */
+  /** 预处理一条幸存项并落地投影：`ready` 就绪、`late` 代次失效、其余为失败码。 */
   async #settleRefDecode(entry: RefBatchEntry, seq: number): Promise<'ready' | 'late' | ReferenceAddResult['rejected'][number]['code']> {
     const source = entry.source
     if (source.kind !== 'file') return 'late'
-    let decoded: DecodedImage
+    if (this.#bootstrap.kind !== 'ready') return 'late'
+    let prepared: PreparedImage
     try {
-      decoded = await this.#decode(source.file)
-    } catch {
+      prepared = await this.#prepare(source.file, preprocessLimitsOf(this.#bootstrap.data.limits))
+    } catch (error: unknown) {
+      // 取消/代次过期的失败不播报：先核对代次与项在册（用户已移除的项不计数、
+      // 不再移除一次），再按稳定码拒绝并聚合。
+      if (this.#seq.current !== seq) return 'late'
+      if (!this.#refItems.some(item => item.key === entry.key)) return 'late'
+      if (error instanceof PreprocessError) {
+        const code = rejectCodeOfPreprocess(error.code)
+        this.#rejectRefEntry(entry, code, new Map())
+        this.#commit()
+        return code
+      }
       this.#rejectRefEntry(entry, 'undecodable', new Map())
       this.#commit()
       return 'undecodable'
     }
     if (this.#seq.current !== seq) return 'late'
-    if (this.#bootstrap.kind === 'ready' && decoded.width * decoded.height > this.#bootstrap.data.limits.maxDecodedPixels) {
-      this.#rejectRefEntry(entry, 'too_many_pixels', new Map())
-      this.#commit()
-      return 'too_many_pixels'
-    }
-    // 先核对代次与项存在，再创建对象 URL：迟到回调不产生任何资源。
+    // 先核对代次与项存在，再登记产物与创建对象 URL：迟到回调不产生任何资源。
     if (!this.#refItems.some(item => item.key === entry.key)) return 'late'
-    const previewUrl = this.#createRefPreviewUrl(source.file)
+    const previewUrl = this.#createRefPreviewUrl(prepared.blob)
+    // 产物挂来源：提交只编码 prepared.blob，实际缩放项声明原图摘要。
+    this.#refSources.set(entry.key, { ...source, prepared })
     this.#setRefItems(current => current.map(item => item.key === entry.key
       ? {
           ...item,
           phase: 'ready',
           previewUrl,
-          width: decoded.width,
-          height: decoded.height,
-          hasAlpha: decoded.hasAlpha,
-          bytes: source.file.size,
+          width: prepared.width,
+          height: prepared.height,
+          hasAlpha: prepared.hasAlpha,
+          bytes: prepared.blob.size,
         }
       : item))
     this.#commit()

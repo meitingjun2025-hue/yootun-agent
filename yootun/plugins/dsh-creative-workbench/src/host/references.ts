@@ -1,12 +1,23 @@
 /**
- * 参考图解析（实施单 §1.4/§3.5）：按用户顺序处理上传 data URI 与本机图库引用，
- * 图库只认内部 AssetId 并经注入的只读原图访问器读取，绝不读任意路径或远端。
- * 校验链逐层真实：封闭形态、严格 Base64（规范编码往返）、格式签名、多帧伪装
- * （APNG/MPO）、MIME 一致、注入解码器完整解码、边长与解码像素预算、透明背景
- * 的 alpha 要求、解码内容 sha256 逐项去重。解码能力是必需注入接口——本模块
- * 不含解码实现也不引入依赖，缺失时在装配处显式提供，不以任何轻量检测冒充
- * 「可解码」。产出有序 data URI 与摘要，全部通过才返回，任何失败整组拒绝并
- * 逐项给原因；诊断与摘要绝不含 Base64、URL 或路径。
+ * 参考图解析（实施单 §1.4/§3.5；1221 实施单）：按用户顺序处理上传 data URI 与
+ * 本机图库引用，图库只认内部 AssetId 并经注入的只读原图访问器读取，绝不读任
+ * 意路径或远端。校验链逐层真实：封闭形态、严格 Base64（规范编码往返）、格式
+ * 签名、多帧伪装（APNG/MPO）、MIME 一致、注入解码器完整解码、边长与解码像素
+ * 预算、透明背景的 alpha 要求、解码内容 sha256 逐项去重。解码与安全预处理都
+ * 是必需注入接口——本模块不含解码/重编码实现也不引入依赖，缺失时在装配处显
+ * 式提供，不以任何轻量检测冒充「可解码」。
+ *
+ * 1221 起的两条增量：其一，图库引用在逐项校验前经注入的 {@linkcode
+ * CreativeReferenceNormalizer} 安全预处理（等比缩小、压缩到提交目标内），图库
+ * 原件只读不改，超 `maxSourceBytesPerImage` 的原件先拒后不读像素；inline 由
+ * 客户端预处理，Host 对其字节保持同一全量校验（不扩公共限制）。其二，去重
+ * 双轨——主判据是 Host 实测的提交字节 sha256（也是意图摘要的唯一参考素材）；
+ * 辅助判据是「原图内容摘要」（图库项为 Host 实测原件 sha256，inline 项为客
+ * 户端实际缩放时声明的 `sourceDigest`，形状校验但内容不可信）：浏览器与
+ * sharp 的重编码字节不同，同一大图同时从图库与本机选择时主判据必然不同，
+ * 由辅助判据归并为 `duplicate`；辅助摘要只参与本次引用去重，绝不进意图摘要
+ * 或替代任何实际字节校验。逐项解析有界并发（`RESOLVE_CONCURRENCY`）执行，
+ * 大图在途像素量可控，产物一律按输入顺序装配。
  * @module
  */
 import { createHash } from 'node:crypto'
@@ -50,22 +61,69 @@ export interface CreativeReferenceSource {
   readOriginal(assetId: AssetId): Promise<CreativeOriginalImage>
 }
 
+/** 一次安全预处理的输入：已过签名与多帧检测的原始字节及其真实 MIME。 */
+export interface CreativeReferenceNormalizeInput {
+  readonly bytes: Uint8Array
+  readonly mime: CreativeReferenceMime
+}
+
+/** 一次安全预处理的输出：提交用字节（原样或处理后）与最终 MIME。 */
+export interface CreativeReferenceNormalizedImage {
+  readonly bytes: Uint8Array
+  readonly mime: CreativeReferenceMime
+}
+
+/**
+ * 必需注入的安全预处理接口（1221 实施单）：把超提交目标的原始字节等比缩小、
+ * 压缩到目标内（不裁剪、不拉伸、不隐式丢图、EXIF 感知、alpha 保留），已合规
+ * 输入原样返回（零重编码）。实现自带防线：签名与多帧复核、原件像素安全上限
+ * 先于位图分配生效——常见 24/48MP 大图不是拒绝理由，缩放在输出目标内进行。
+ * 处理仍达不到提交硬门时抛 `code === 'too_large'` 的错误（上层按
+ * `CREATIVE_INPUT_TOO_LARGE` 投影）；字节不安全（多帧、伪格式、像素炸弹、
+ * 解码失败）抛 `code === 'unsafe'`（上层按 `CREATIVE_INPUT_UNDECODABLE`
+ * 投影，不全归 too_large）。inline 与图库引用走同一接口：inline 通常已被客
+ * 户端预处理，在此原样快路径返回。
+ */
+export interface CreativeReferenceNormalizer {
+  /** @param input - the original bytes with their true MIME. @returns the bytes to admit for full validation. @throws 带 `code` 字段的错误（`'too_large'` 或 `'unsafe'`）。 */
+  normalize(input: CreativeReferenceNormalizeInput): Promise<CreativeReferenceNormalizedImage>
+}
+
 /** 注入的参考图预算（来自插件 Config；不硬编码业务上限）。 */
 export interface CreativeReferenceLimits {
-  /** 单张原始字节上限（Base64 展开后按本值推入请求预算）。 */
+  /** 单张提交字节上限（处理后字节仍按本值独立校验；不扩公共限制）。 */
   readonly maxBytesPerImage: number
+  /** 单张原文件字节上限（图库原件按本值先拒后不读像素；1221 实施单）。 */
+  readonly maxSourceBytesPerImage: number
   /** 单张解码像素上限（宽×高）。 */
   readonly maxDecodedPixels: number
+  /**
+   * 提交目标字节（预处理压缩目标；bootstrap 投影与 codecs 装配共用，解析
+   * 逻辑本身只消费上面的硬上限）。
+   */
+  readonly compressTargetBytes: number
+  /** 预处理最长边像素上限（与 {@linkcode compressTargetBytes} 同段共用）。 */
+  readonly maxEdgePixels: number
 }
 
 /** 一条参考图输入：上传 data URI 或图库引用；不收 url/path/tool/employeeId。 */
 export type CreativeReferenceInput =
-  | { readonly kind: 'inline'; readonly dataUri: string }
+  | {
+    readonly kind: 'inline'
+    readonly dataUri: string
+    /**
+     * 客户端对原图实际执行了缩放/重编码时声明的原图内容摘要（sha256 小写
+     * hex）。仅参与本次引用的辅助去重；形状在此校验，内容不可信——绝不进
+     * 意图摘要，也不替代任何实际字节校验。
+     */
+    readonly sourceDigest?: string
+  }
   | { readonly kind: 'gallery'; readonly assetId: AssetId }
 
-/** 解析依赖：解码器、只读访问器、预算与透明背景的 alpha 要求全部显式注入。 */
+/** 解析依赖：解码器、安全预处理、只读访问器、预算与透明背景的 alpha 要求全部显式注入。 */
 export interface ResolveReferencesDeps {
   readonly decoder: CreativeImageDecoder
+  readonly normalizer: CreativeReferenceNormalizer
   readonly source: CreativeReferenceSource
   readonly limits: CreativeReferenceLimits
   /** 透明背景要求全部参考图带透明通道时为 `true`（由 spec 驱动）。 */
@@ -89,6 +147,12 @@ export interface ResolvedReferences {
 /** 上传 data URI 的封闭形态：仅 PNG/JPEG、Base64 字符集、padding 至多两枚且居尾。 */
 const DATA_URI_SHAPE = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/]+={0,2})$/u
 
+/** 客户端声明的原图摘要形状（sha256 小写 hex；内容不可信，仅辅助去重）。 */
+const SOURCE_DIGEST_SHAPE = /^[0-9a-f]{64}$/u
+
+/** 逐项解析的在途并发上限：单张 6000×4000 级位图的解码像素约 96 MiB，两在途即可控。 */
+const RESOLVE_CONCURRENCY = 2
+
 function deepFreeze<T>(value: T): T {
   if (value !== null && typeof value === 'object') {
     for (const entry of Object.values(value)) deepFreeze(entry)
@@ -107,11 +171,18 @@ function narrowOne(item: unknown): CreativeReferenceInput | undefined {
   const record = item as Record<string, unknown>
   const keys = Object.keys(record).sort()
   if (record['kind'] === 'inline') {
-    if (keys.length !== 2 || keys[0] !== 'dataUri' || keys[1] !== 'kind') return undefined
+    // 封闭键集：dataUri + kind，另允许客户端实际缩放时声明的 sourceDigest。
+    const withDigest = keys.length === 3 && keys[0] === 'dataUri' && keys[1] === 'kind' && keys[2] === 'sourceDigest'
+    if (keys.length !== 2 && !withDigest) return undefined
     const dataUri = record['dataUri']
-    return typeof dataUri === 'string' && DATA_URI_SHAPE.test(dataUri)
+    if (typeof dataUri !== 'string' || !DATA_URI_SHAPE.test(dataUri)) return undefined
+    const sourceDigest = record['sourceDigest']
+    if (sourceDigest !== undefined && (typeof sourceDigest !== 'string' || !SOURCE_DIGEST_SHAPE.test(sourceDigest))) {
+      return undefined
+    }
+    return sourceDigest === undefined
       ? { kind: 'inline', dataUri }
-      : undefined
+      : { kind: 'inline', dataUri, sourceDigest }
   }
   if (record['kind'] === 'gallery') {
     if (keys.length !== 2 || keys[0] !== 'assetId' || keys[1] !== 'kind') return undefined
@@ -283,11 +354,13 @@ function sha256Hex(bytes: Uint8Array): string {
 // 第二步：逐项校验与有序装配。
 // ---------------------------------------------------------------------------
 
-/** 单项结果：失败带稳定码类别与原因 slug；成功带全部计量产物。 */
+/** 单项结果：失败带稳定码类别与原因 slug；成功带全部计量产物与辅助摘要。 */
 type ItemOutcome =
   | {
     readonly ok: true
     readonly digest: string
+    /** 原图辅助摘要（图库项的实测原件 sha256、inline 项的声明 `sourceDigest`）；只参与去重。 */
+    readonly sourceDigests: readonly string[]
     readonly dataUri: string
     readonly byteLength: number
     readonly hasAlpha: boolean
@@ -303,23 +376,40 @@ function failure(reason: string, category: CreativeInputErrorCode, limit?: numbe
   return limit === undefined ? { ok: false, reason, category } : { ok: false, reason, category, limit }
 }
 
+/** 对一段字节做签名一致、MIME 一致与多帧检测（原字节与处理后字节共用同一判据）。 */
+function rejectIfUnsafeShape(
+  bytes: Uint8Array,
+  mime: CreativeReferenceMime,
+): ItemOutcome | undefined {
+  const format = detectImageFormat(bytes)
+  if (format === undefined) return failure('unsupported_format', 'CREATIVE_INPUT_UNDECODABLE')
+  const declaredSubtype = mime === 'image/png' ? 'png' : 'jpeg'
+  if (format !== declaredSubtype) return failure('mime_mismatch', 'CREATIVE_INPUT_UNDECODABLE')
+  if (format === 'png' ? pngIsMultiFrame(bytes) : jpegIsMultiFrame(bytes)) {
+    return failure('multi_frame', 'CREATIVE_INPUT_UNDECODABLE')
+  }
+  return undefined
+}
+
 /** 不泄露存在性之外：访问器的 NOT_FOUND 归 unavailable，其余归 source_error。 */
 const ASSET_NOT_FOUND_CODE = 'CREATIVE_ASSET_NOT_FOUND'
 
 async function resolveOne(input: CreativeReferenceInput, deps: ResolveReferencesDeps): Promise<ItemOutcome> {
-  let bytes: Uint8Array
+  // ① 取原始字节、真实 MIME 与原图辅助摘要来源（inline 声明 / gallery 实测）。
+  let sourceBytes: Uint8Array
   let declaredMime: CreativeReferenceMime
-  let dataUri: string
+  let declaredSourceDigest: string | undefined
+  let measuredSourceDigest: string | undefined
   if (input.kind === 'inline') {
     const decoded = decodeInline(input.dataUri)
     if (decoded === undefined) return failure('malformed', 'CREATIVE_INPUT_INVALID')
-    bytes = decoded.bytes
+    sourceBytes = decoded.bytes
     declaredMime = decoded.mime
-    dataUri = input.dataUri
+    declaredSourceDigest = input.sourceDigest
   } else {
     try {
       const original = await deps.source.readOriginal(input.assetId)
-      bytes = original.bytes
+      sourceBytes = original.bytes
       declaredMime = original.mime
     } catch (error) {
       const storeCode = (error as { code?: unknown }).code
@@ -327,21 +417,49 @@ async function resolveOne(input: CreativeReferenceInput, deps: ResolveReferences
         ? failure('unavailable', 'CREATIVE_INPUT_ASSET_UNAVAILABLE')
         : failure('source_error', 'CREATIVE_INPUT_SOURCE_FAILED')
     }
-    dataUri = encodeDataUri(declaredMime, bytes)
+    measuredSourceDigest = sha256Hex(sourceBytes)
   }
 
+  if (sourceBytes.length === 0) return failure('malformed', 'CREATIVE_INPUT_INVALID')
+  // ② 原件级字节门：图库原件按原文件上限先拒后不读像素；inline（客户端已
+  // 预处理）保持提交字节上限的既有独立校验，公共限制不扩。
+  const sourceLimit = input.kind === 'gallery'
+    ? deps.limits.maxSourceBytesPerImage
+    : deps.limits.maxBytesPerImage
+  if (sourceBytes.length > sourceLimit) {
+    return failure('too_large', 'CREATIVE_INPUT_TOO_LARGE', sourceLimit)
+  }
+  // ③ 签名与多帧：对原始字节在任何解码或重编码之前拒绝伪格式与多帧伪装。
+  const unsafe = rejectIfUnsafeShape(sourceBytes, declaredMime)
+  if (unsafe !== undefined) return unsafe
+
+  // ④ 安全预处理：图库原件在此等比缩小压缩到提交目标；已合规输入原样返回。
+  // 失败按 normalizer 的错误分类投影——压不进提交硬门是 too_large（上限指
+  // 提交字节门），字节不安全（多帧、伪格式、像素炸弹、解码失败）是
+  // undecodable，不全归 too_large。
+  let normalized: CreativeReferenceNormalizedImage
+  try {
+    normalized = await deps.normalizer.normalize({ bytes: sourceBytes, mime: declaredMime })
+  } catch (error: unknown) {
+    const code = (error as { code?: unknown }).code
+    if (code === 'too_large') {
+      return failure('too_large', 'CREATIVE_INPUT_TOO_LARGE', deps.limits.maxBytesPerImage)
+    }
+    return failure('undecodable', 'CREATIVE_INPUT_UNDECODABLE')
+  }
+
+  // ⑤ 处理后字节的全量校验：与直传同一口径（空/字节上限/签名/MIME/多帧）。
+  const bytes = normalized.bytes
+  const finalMime = normalized.mime
   if (bytes.length === 0) return failure('malformed', 'CREATIVE_INPUT_INVALID')
   if (bytes.length > deps.limits.maxBytesPerImage) {
     return failure('too_large', 'CREATIVE_INPUT_TOO_LARGE', deps.limits.maxBytesPerImage)
   }
-  const format = detectImageFormat(bytes)
-  if (format === undefined) return failure('unsupported_format', 'CREATIVE_INPUT_UNDECODABLE')
-  const declaredSubtype = declaredMime === 'image/png' ? 'png' : 'jpeg'
-  if (format !== declaredSubtype) return failure('mime_mismatch', 'CREATIVE_INPUT_UNDECODABLE')
-  if (format === 'png' ? pngIsMultiFrame(bytes) : jpegIsMultiFrame(bytes)) {
-    return failure('multi_frame', 'CREATIVE_INPUT_UNDECODABLE')
-  }
+  const unsafeFinal = rejectIfUnsafeShape(bytes, finalMime)
+  if (unsafeFinal !== undefined) return unsafeFinal
+  const dataUri = encodeDataUri(finalMime, bytes)
 
+  // ⑥ 完整解码测量（处理后字节）与像素、alpha 预算。
   let decodedImage: CreativeDecodedImage
   try {
     decodedImage = await deps.decoder.decode(bytes)
@@ -358,9 +476,13 @@ async function resolveOne(input: CreativeReferenceInput, deps: ResolveReferences
   }
   if (deps.requireAlphaOnAll && !decodedImage.hasAlpha) return failure('alpha_required', 'CREATIVE_INPUT_INVALID')
 
+  const sourceDigests = [measuredSourceDigest, declaredSourceDigest].filter(
+    (digest): digest is string => digest !== undefined,
+  )
   return {
     ok: true,
     digest: sha256Hex(bytes),
+    sourceDigests,
     dataUri,
     byteLength: Buffer.byteLength(dataUri, 'utf8'),
     hasAlpha: decodedImage.hasAlpha,
@@ -377,12 +499,16 @@ const CODE_PRIORITY: readonly CreativeInputErrorCode[] = [
 ]
 
 /**
- * 按用户顺序解析全部参考图：图库引用与解码可乱序完成，产物一律按输入顺序装
- * 配；解码内容 sha256 判重复（第二处起拒绝）；全部通过才返回冻结结果，任何
- * 逐项失败整组拒绝（details.failures 全量逐项说明）。没有部分接受形态，也绝
- * 不为规避体积预算拆分请求。
+ * 按用户顺序解析全部参考图：逐项解析按 {@linkcode RESOLVE_CONCURRENCY} 有界
+ * 并发执行（大图在途像素量可控），产物一律按输入顺序装配，完成顺序不影响用
+ * 户顺序。去重双轨（1221 实施单）：主判据是提交字节 sha256（也是意图摘要的
+ * 唯一参考素材）；辅助判据是原图摘要（图库项实测原件、inline 项客户端声明）
+ * ——浏览器与 sharp 的重编码字节不同，同一大图从图库与本机各选一次时由辅助
+ * 判据归并为 `duplicate`；辅助摘要只参与本次引用去重，绝不进意图摘要。全部
+ * 通过才返回冻结结果，任何逐项失败整组拒绝（details.failures 全量逐项说明）。
+ * 没有部分接受形态，也绝不为规避体积预算拆分请求。
  * @param inputs - the narrowed inputs（`parseReferenceInputs` 的产物）。
- * @param deps - injected decoder, read-only source, limits and alpha requirement.
+ * @param deps - injected decoder, normalizer, read-only source, limits and alpha requirement.
  * @returns the frozen ordered resolution.
  * @throws `CreativeInputError` 当张数越界或存在逐项失败。
  */
@@ -393,8 +519,14 @@ export async function resolveReferences(
   if (inputs.length > REFERENCES_MAX) {
     throw new CreativeInputError('CREATIVE_INPUT_INVALID', `references accept at most ${REFERENCES_MAX} entries`)
   }
-  // 图库读取与解码并发进行，结果按下标装配，完成顺序不影响用户顺序。
-  const outcomes = await Promise.all(inputs.map((input) => resolveOne(input, deps)))
+  // 有界并发：分批解析、按下标装配，完成顺序不影响用户顺序。
+  const outcomes: ItemOutcome[] = new Array(inputs.length)
+  for (let start = 0; start < inputs.length; start += RESOLVE_CONCURRENCY) {
+    const settled = await Promise.all(
+      inputs.slice(start, start + RESOLVE_CONCURRENCY).map((input) => resolveOne(input, deps)),
+    )
+    outcomes.splice(start, settled.length, ...settled)
+  }
 
   const failures: Array<{ failure: CreativeInputFailure; category: CreativeInputErrorCode; limit?: number }> = []
   const pushFailure = (failure: CreativeInputFailure, category: CreativeInputErrorCode, limit?: number): void => {
@@ -405,6 +537,7 @@ export async function resolveReferences(
   const byteLengths: number[] = []
   const alphaFlags: boolean[] = []
   const seenDigests = new Set<string>()
+  const seenSourceDigests = new Map<string, number>()
   outcomes.forEach((outcome, index) => {
     if (!outcome.ok) {
       pushFailure({ index, reason: outcome.reason }, outcome.category, outcome.limit)
@@ -414,7 +547,13 @@ export async function resolveReferences(
       pushFailure({ index, reason: 'duplicate' }, 'CREATIVE_INPUT_INVALID')
       return
     }
+    // 辅助判据：任一原图摘要已被更早的幸存项登记即视为同一原图（失败项不登记）。
+    if (outcome.sourceDigests.some((digest) => seenSourceDigests.has(digest))) {
+      pushFailure({ index, reason: 'duplicate' }, 'CREATIVE_INPUT_INVALID')
+      return
+    }
     seenDigests.add(outcome.digest)
+    for (const digest of outcome.sourceDigests) seenSourceDigests.set(digest, index)
     digests.push(outcome.digest)
     images.push(outcome.dataUri)
     byteLengths.push(outcome.byteLength)

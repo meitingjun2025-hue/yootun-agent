@@ -26,6 +26,7 @@ import { galleryZh } from '../../src/client/gallery-locales.ts'
 import { canvasZh } from '../../src/client/canvas-locales.ts'
 import { detailZh } from '../../src/client/detail-locales.ts'
 import { CreativeWorkbenchStore } from '../../src/client/creative-store.ts'
+import type { PreprocessLimits, PreparedImage } from '../../src/client/image-preprocess.ts'
 import type { AccessEmployee } from '@yootun/dsh-workbench-access/src/types.ts'
 import type { CreativeAssetId } from '../../src/client/schema.ts'
 
@@ -131,30 +132,46 @@ beforeEach(() => {
 })
 
 // ---------------------------------------------------------------------------
-// 图片解码替身（jsdom 无 createImageBitmap）：立即按固定尺寸就绪。
+// 预处理替身（jsdom 无 createImageBitmap/canvas）：立即按固定测量就绪。
 // ---------------------------------------------------------------------------
 
-const eagerDecoder = (): Promise<{ width: number; height: number; hasAlpha: boolean }> => {
-  return Promise.resolve({ width: 8, height: 8, hasAlpha: false })
+/** 8×8 结构 PNG（带 IHDR 声明），供提交 dataUri 编码与预览 blob。 */
+const PREPARED_PNG = new Uint8Array([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+  0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 8, 0, 0, 0, 8, 8, 2, 0, 0, 0,
+  0, 0, 0, 1, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+])
+
+const eagerPreparer = (): Promise<PreparedImage> => {
+  return Promise.resolve({
+    blob: new Blob([PREPARED_PNG], { type: 'image/png' }),
+    processed: false,
+    width: 8,
+    height: 8,
+    hasAlpha: false,
+    sourceDigest: 'e'.repeat(64),
+  })
 }
 
-/** 挂起解码器：调用排队，由用例显式放行（验证解析中禁提交）。settle 前必须
- * 先等到解码器被调用（内容摘要的微任务在其前完成，全量单线程下晚于渲染）。 */
-function manualDecoder(): {
-  decoder: (blob: Blob) => Promise<{ width: number; height: number; hasAlpha: boolean }>
+/** 挂起预处理：调用排队，由用例显式放行（验证解析中禁提交）。settle 前必须
+ * 先等到预处理被调用（内容摘要的微任务在其前完成，全量单线程下晚于渲染）。 */
+function manualPreparer(): {
+  prepareImage: (file: File, limits: PreprocessLimits) => Promise<PreparedImage>
   calls(): number
   settleAll(): void
 } {
-  const deferred: Array<{ resolve: (image: { width: number; height: number; hasAlpha: boolean }) => void }> = []
+  const deferred: Array<{ resolve: (prepared: PreparedImage) => void; file: File }> = []
   let callCount = 0
   return {
-    decoder: () => new Promise(resolve => {
+    prepareImage: file => new Promise(resolve => {
       callCount += 1
-      deferred.push({ resolve })
+      deferred.push({ resolve, file })
     }),
     calls: () => callCount,
     settleAll: () => {
-      for (const entry of deferred.splice(0)) entry.resolve({ width: 8, height: 8, hasAlpha: false })
+      for (const entry of deferred.splice(0)) {
+        entry.resolve({ blob: new Blob([PREPARED_PNG], { type: 'image/png' }), processed: false, width: 8, height: 8, hasAlpha: false, sourceDigest: 'e'.repeat(64) })
+      }
     },
   }
 }
@@ -189,6 +206,9 @@ const LIMITS_WIRE = {
   maxReferences: 5,
   promptMaxCodepoints: 4000,
   maxBytesPerImage: 4194304,
+  maxSourceBytesPerImage: 31457280,
+  targetBytesPerImage: 3145728,
+  maxEdgePixels: 8192,
   maxDecodedPixels: 6144,
   maxRequestBytes: 25165824,
 }
@@ -303,8 +323,8 @@ class EmployeeSeat implements EmployeeObservable {
 
 const liveStores: CreativeWorkbenchStore[] = []
 
-function mountPage(seat: EmployeeSeat, decodeImage?: (blob: Blob) => Promise<{ width: number; height: number; hasAlpha: boolean }>): CreativeWorkbenchStore {
-  const store = new CreativeWorkbenchStore({ employee: seat, pollIntervalMs: 5, decodeImage })
+function mountPage(seat: EmployeeSeat, prepareImage?: (file: File, limits: PreprocessLimits) => Promise<PreparedImage>): CreativeWorkbenchStore {
+  const store = new CreativeWorkbenchStore({ employee: seat, pollIntervalMs: 5, prepareImage })
   liveStores.push(store)
   return store
 }
@@ -359,7 +379,7 @@ describe('创作台页面组合行为', () => {
       if (body.action === 'gallery') return okEnvelopeOf({ items: [], nextCursor: null })
       throw new Error(`unexpected action: ${String(body.action)}`)
     }
-    const store = mountPage(seat, eagerDecoder)
+    const store = mountPage(seat, eagerPreparer)
     const view = render(<WorkbenchPage locale={LOCALE_SEAT} t={translate} employee={seat} store={store} />)
     await screen.findByText(zh['form.prompt'])
     await typePrompt('跨面板存活的草稿')
@@ -610,7 +630,7 @@ describe('创作台页面组合行为', () => {
 
   it('本机文件与图库引用同列有序提交：references 顺序与展示一致；解析中禁提交', async () => {
     const seat = new EmployeeSeat()
-    const decoder = manualDecoder()
+    const decoder = manualPreparer()
     respond = request => {
       const body = request.body as { action: string }
       switch (body.action) {
@@ -620,7 +640,7 @@ describe('创作台页面组合行为', () => {
         default: throw new Error(`unexpected action: ${String(body.action)}`)
       }
     }
-    const store = mountPage(seat, decoder.decoder)
+    const store = mountPage(seat, decoder.prepareImage)
     render(<WorkbenchPage locale={LOCALE_SEAT} t={translate} employee={seat} store={store} />)
     await screen.findByText(zh['form.prompt'])
     await typePrompt('混合参考一句话')
@@ -683,7 +703,7 @@ describe('创作台页面组合行为', () => {
         default: throw new Error(`unexpected action: ${String(body.action)}`)
       }
     }
-    const store = mountPage(seat, eagerDecoder)
+    const store = mountPage(seat, eagerPreparer)
     render(<WorkbenchPage locale={LOCALE_SEAT} t={translate} employee={seat} store={store} />)
     await screen.findByText(zh['form.prompt'])
     // 先把该作品加进参考草稿（删除后引用必须转失败，§1.5）。
@@ -732,7 +752,7 @@ describe('创作台页面组合行为', () => {
         default: throw new Error(`unexpected action: ${String(body.action)}`)
       }
     }
-    const store = mountPage(seat, eagerDecoder)
+    const store = mountPage(seat, eagerPreparer)
     render(<WorkbenchPage locale={LOCALE_SEAT} t={translate} employee={seat} store={store} />)
     await screen.findByText(zh['form.prompt'])
     fireEvent.click(screen.getByRole('tab', { name: zh['tab.gallery'] }))
@@ -785,6 +805,10 @@ describe('创作台页面组合行为', () => {
 
   it('GPT 模型：切换收敛数量并提示、参考超限明确阻断、wire 发送 openai 分支', async () => {
     const seat = new EmployeeSeat()
+    // 夹具兼容（2026-12-21 前的旧投影）：本用例的 GPT 档案带 `maxReferences: 2`
+    // ——上限值永远来自 bootstrap 投影，前端无硬编码；用它守护「页面按投影上
+    // 限收敛与阻断」的逻辑在旧服务值下依然成立。当前真实投影的 5 张上限由下
+    // 一个用例（当前 GPT 5 张提交正例）守护。
     const gptModel = {
       ...MODEL_WIRE,
       modelId: 'gpt-image-2.5-sunburst',
@@ -802,7 +826,7 @@ describe('创作台页面组合行为', () => {
         default: throw new Error(`unexpected action: ${String(body.action)}`)
       }
     }
-    const store = mountPage(seat, eagerDecoder)
+    const store = mountPage(seat, eagerPreparer)
     render(<WorkbenchPage locale={LOCALE_SEAT} t={translate} employee={seat} store={store} />)
     await screen.findByText(zh['form.prompt'])
     const modelSelect = screen.getByLabelText(zh['form.model']) as HTMLSelectElement
@@ -856,5 +880,58 @@ describe('创作台页面组合行为', () => {
     expect(body['ratio']).toBe('9:16')
     expect(body['resolution']).toBe('1.5K')
     expect((body['references'] as unknown[]).length).toBe(2)
+  })
+
+  it('GPT 当前 5 张上限：五张参考全部就绪后提交放行，wire 携带 5 张有序 references（2026-12-21 正例）', async () => {
+    const seat = new EmployeeSeat()
+    // 当前真实投影：GPT 参考上限 5（Tools 2026-12-21 由 2 放宽）。
+    const gptModel = {
+      ...MODEL_WIRE,
+      modelId: 'gpt-image-2.5-sunburst',
+      displayName: 'GPT Image 2.5 Sunburst',
+      channel: 'openai',
+      maxReferences: 5,
+      maxCount: 1,
+    }
+    respond = request => {
+      const body = request.body as { action: string }
+      switch (body.action) {
+        case 'bootstrap': return okEnvelopeOf({ ...BOOTSTRAP_WIRE, models: [MODEL_WIRE, gptModel] })
+        case 'create': return okEnvelopeOf({ run: runWireOf('tracking', [slotWire(1, 'queued', 'none')]), replayed: false })
+        case 'recent': return okEnvelopeOf({ runs: [], nextCursor: null })
+        default: throw new Error(`unexpected action: ${String(body.action)}`)
+      }
+    }
+    const store = mountPage(seat, eagerPreparer)
+    render(<WorkbenchPage locale={LOCALE_SEAT} t={translate} employee={seat} store={store} />)
+    await screen.findByText(zh['form.prompt'])
+    const modelSelect = screen.getByLabelText(zh['form.model']) as HTMLSelectElement
+    await typePrompt('GPT 五张参考')
+    // 五张独立图片逐一加入，全部就绪且无超限阻断。
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
+    for (const [position, name] of ['p1.png', 'p2.png', 'p3.png', 'p4.png', 'p5.png'].entries()) {
+      const bytes = new Uint8Array([...PNG_BYTES, position + 1])
+      fireEvent.change(input, { target: { files: [new File([bytes], name, { type: 'image/png' })] } })
+    }
+    await waitFor(() => {
+      for (const [position, name] of ['p1.png', 'p2.png', 'p3.png', 'p4.png', 'p5.png'].entries()) {
+        expect(screen.getByAltText(translate('ref.itemFile', { index: position + 1, name }))).toBeDefined()
+      }
+      expect(screen.queryByText(refZh['ref.reading'])).toBeNull()
+    }, { timeout: 3000 })
+    expect(screen.queryByText(zh['confirm.blockedRefsOverLimit'])).toBeNull()
+
+    // 切到 GPT（上限 5）：五张全部保留，提交不被阻断。
+    fireEvent.change(modelSelect, { target: { value: 'gpt-image-2.5-sunburst' } })
+    expect(screen.getByText(translate('ref.count', { count: 5, max: 5 }))).toBeDefined()
+    expect(submitButton(1).disabled).toBe(false)
+    fireEvent.click(submitButton(1))
+    await waitFor(() => { expect(createBodies()).toHaveLength(1) })
+    const body = createBodies()[0]
+    if (body === undefined) throw new Error('create request missing')
+    expect(body['model']).toBe('gpt-image-2.5-sunburst')
+    const references = body['references'] as Array<{ kind: string }>
+    expect(references).toHaveLength(5)
+    for (const reference of references) expect(reference.kind).toBe('inline')
   })
 })

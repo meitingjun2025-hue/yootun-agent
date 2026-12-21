@@ -1,19 +1,34 @@
 /**
- * 创作台参考条单元的纯逻辑与类型（实施单 §1.4 输入处理、§3.7 组件层）：
- * 参考草稿项的投影、拒绝原因码、批量添加结果的聚合，以及默认图片解码 /
- * 内容摘要 / dataUri 编码助手。本模块不持有状态；顺序、预算与去重的裁决在
- * {@linkcode ./use-references.ts}，Host 在登记前做最终裁决——本层校验只是
- * 提交前的可见反馈（预读 `File.size`、MIME、可解码性与解码像素，§1.4）。
- * 图库引用只送本地 `assetId`，客户端不预读图库原图；缩略图由 hook 经同源
- * 文件路由按需读取。没有任何持久化或提前上传。
+ * 创作台参考条单元的纯逻辑与类型（实施单 §1.4 输入处理、§3.7 组件层；1221
+ * 实施单安全预处理）：参考草稿项的投影、拒绝原因码、批量添加结果的聚合，
+ * 以及默认图片解码 / 内容摘要 / dataUri 编码助手。本模块不持有状态；顺序、
+ * 预算与去重的裁决在 {@linkcode ./use-references.ts} 与注册周期宿主，Host 在
+ * 登记前做最终裁决——本层校验只是提交前的可见反馈（预读 `File.size`、MIME、
+ * 可解码性与解码像素，§1.4）。本机文件在草稿落定前经 {@linkcode
+ * ./image-preprocess.ts!prepareReferenceImage} 安全预处理（超原文件上限拒绝、
+ * 按需等比缩小压缩到提交目标内），预处理产物与原图摘要挂在来源上，提交时才
+ * 编码 dataUri——实际发生缩放/重编码的项声明 `sourceDigest`（原图内容摘要，
+ * 仅作 Host 本次引用的辅助去重；浏览器与 Host 重编码字节不同，同一大图从图
+ * 库与本机各选一次的去重靠它归并）。图库引用只送本地 `assetId`，客户端不预
+ * 读图库原图（原件预处理在 Host 侧）；缩略图由 hook 经同源文件路由按需读取。
+ * 没有任何持久化或提前上传。
  * @module
  */
 import { IMAGE_MIMES, type CreativeAssetId, type CreativeBootstrapLimits, type CreativeImageMime, type CreativeReferenceArg } from './schema.ts'
+import type { PreprocessLimits, PreprocessRejectCode, PreparedImage } from './image-preprocess.ts'
 import type { RefLocaleKey, RefTranslate } from './reference-locales.ts'
 
 /** 一条参考的来源：本机文件（内存 `File`，不持久化）或图库作品引用。 */
 export type ReferenceSource =
-  | { readonly kind: 'file'; readonly file: File }
+  | {
+    readonly kind: 'file'
+    readonly file: File
+    /**
+     * 预处理产物（1221 实施单）：批处理落定时挂上；提交只编码
+     * `prepared.blob`，实际缩放/重编码时声明 `prepared.sourceDigest`。
+     */
+    readonly prepared?: PreparedImage | undefined
+  }
   | { readonly kind: 'gallery'; readonly assetId: CreativeAssetId }
 
 /** 参考项的提交就绪相位：本机文件解析中不允许提交（§1.3.2）。 */
@@ -51,13 +66,17 @@ export interface ReferenceItem {
 
 /**
  * 拒绝原因的稳定码（词典 `ref.notice*` / `ref.error*` 按码映射；over_limit
- * 只出现在批量拒绝组，不会成为列表项相位）。
+ * 只出现在批量拒绝组，不会成为列表项相位）。`multi_frame` 与
+ * `still_too_large` 是 1221 实施单预处理管线的增量：多帧伪装在解码前拒绝，
+ * 压缩到缩尺寸底线仍超提交目标的图明确拒绝并让用户换图，绝不静默丢图。
  */
 export type RefErrorCode =
   | 'unsupported_format'
   | 'empty_file'
   | 'too_large'
   | 'too_many_pixels'
+  | 'multi_frame'
+  | 'still_too_large'
   | 'undecodable'
   | 'duplicate'
   | 'over_limit'
@@ -74,27 +93,82 @@ export interface ReferenceAddResult {
   readonly rejected: readonly RejectedGroup[]
 }
 
-/** 默认解码器的产出（宽高为原始像素；PNG 扫描 alpha，其他格式恒 false）。 */
-export interface DecodedImage {
-  readonly width: number
-  readonly height: number
-  readonly hasAlpha: boolean
-}
-
-/**
- * 图片解码的可注入面：生产默认 {@linkcode decodeImageDefault}；测试注入受控
- * 替身（jsdom 无 `createImageBitmap`）。`abort` 后允许正常返回，但结果会被
- * hook 丢弃（迟到回调无权落地）。
- */
-export type ReferenceImageDecoder = (blob: Blob) => Promise<DecodedImage>
-
-/** 单张本机文件的同步预检：MIME、空文件与单张字节预算（§1.4 预读估算）。 */
+/** 单张本机文件的同步预检：MIME、空文件与原文件字节预算（§1.4 预读估算；1221 起按原文件上限）。 */
 export function classifyFileOf(file: File, limits: CreativeBootstrapLimits): RefErrorCode | null {
   const mime = file.type.toLowerCase()
   if (!IMAGE_MIMES.includes(mime as CreativeImageMime)) return 'unsupported_format'
   if (file.size === 0) return 'empty_file'
-  if (file.size > limits.maxBytesPerImage) return 'too_large'
+  if (file.size > limits.maxSourceBytesPerImage) return 'too_large'
   return null
+}
+
+/** 预处理失败码 → 批量拒绝码的收敛（`still_too_large` 是独立码，其余同名）。 */
+export function rejectCodeOfPreprocess(code: PreprocessRejectCode): RefErrorCode {
+  return code
+}
+
+/**
+ * 预处理的可注入面：生产默认 {@linkcode ./image-preprocess.ts!prepareReferenceImage}
+ * （元数据前置 + 解码即缩放，见该模块文档）；测试注入受控替身（jsdom 无
+ * `createImageBitmap` 与真实 canvas）。
+ */
+export type ReferenceImagePreparer = (file: File, limits: PreprocessLimits) => Promise<PreparedImage>
+
+/**
+ * bootstrap 投影 → 预处理预算（1221 实施单）：两宿主批处理共用的映射，
+ * 字段一一对应，不在此补默认值。`maxAdmissionBytes` 取 Host 独立校验的
+ * 单张上限（提交硬门，第二轮放宽目标）。
+ * @param limits - the bootstrap projection limits.
+ * @returns the preprocess budgets.
+ */
+export function preprocessLimitsOf(limits: CreativeBootstrapLimits): PreprocessLimits {
+  return {
+    maxSourceBytes: limits.maxSourceBytesPerImage,
+    targetBytesPerImage: limits.targetBytesPerImage,
+    maxAdmissionBytes: limits.maxBytesPerImage,
+    maxDecodedPixels: limits.maxDecodedPixels,
+    maxEdge: limits.maxEdgePixels,
+  }
+}
+
+/**
+ * 有界并发的批处理辅助（1221 实施单）：把 `Promise.all` 全并行改为固定窗口
+ * 串批——单张 6000×4000 级位图的解码像素约 96 MiB，两在途即可控；结果保持
+ * 输入顺序，批间串行不改变用户顺序语义。每批启动前按 {@linkcode options.isActive}
+ * 过滤（移除/清空后剩余原件不再启动无用处理），批间以 {@linkcode options.shouldContinue}
+ * 判定是否继续（换代/清空即停）。启动时冻结各任务的原下标，完成后一律按冻
+ * 结下标写回——失败项在 worker 内部已被移除（rejectEntry），装配期绝不再按
+ * 在册与否二次过滤，否则失败结果被静默丢弃（2026-12-21 复验阻断：错误提示
+ * 丢失且游标错位）。
+ * @param items - the inputs to process.
+ * @param limit - the in-flight window（正整数）。
+ * @param worker - the per-item async task.
+ * @param options - per-batch liveness controls（可选）。
+ * @returns the results in input order（未启动的项落 `undefined`）。
+ */
+export async function mapBounded<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<R>,
+  options: { readonly shouldContinue?: () => boolean; readonly isActive?: (item: T) => boolean } = {},
+): Promise<Array<R | undefined>> {
+  const results: Array<R | undefined> = new Array(items.length)
+  const isActive = options.isActive
+  for (let start = 0; start < items.length; start += limit) {
+    if (options.shouldContinue !== undefined && !options.shouldContinue()) return results
+    const slice = items.slice(start, start + limit)
+    // 启动前冻结原下标：过滤只决定是否启动，不参与结果装配。
+    const active: Array<{ offset: number; item: T }> = []
+    slice.forEach((item, offset) => {
+      if (isActive === undefined || isActive(item)) active.push({ offset, item })
+    })
+    if (active.length === 0) continue
+    const settled = await Promise.all(active.map(entry => worker(entry.item)))
+    active.forEach((entry, position) => {
+      results[start + entry.offset] = settled[position]
+    })
+  }
+  return results
 }
 
 /**
@@ -109,48 +183,14 @@ export async function digestHexOf(bytes: Uint8Array<ArrayBuffer>): Promise<strin
 }
 
 /**
- * 默认图片解码：`createImageBitmap` 校验完整可解码性并读取像素，PNG 另经
- * canvas 扫描 alpha 通道（透明条件的可见提示；扫描失败按无透明兜底，Host
- * 在提交时最终裁决）。解码失败（含 SVG、多帧伪装、损坏字节）抛错，由调用
- * 方归并为 `undecodable`。
- * @param blob - the declared PNG/JPEG blob.
- * @returns the decoded dimensions and alpha detection.
- */
-export async function decodeImageDefault(blob: Blob): Promise<DecodedImage> {
-  const bitmap = await createImageBitmap(blob)
-  try {
-    let hasAlpha = false
-    if (blob.type.toLowerCase() === 'image/png') {
-      const canvas = document.createElement('canvas')
-      canvas.width = bitmap.width
-      canvas.height = bitmap.height
-      const context = canvas.getContext('2d', { willReadFrequently: true })
-      if (context !== null) {
-        context.drawImage(bitmap, 0, 0)
-        const pixels = context.getImageData(0, 0, bitmap.width, bitmap.height).data
-        for (let offset = 3; offset < pixels.length; offset += 4) {
-          const alpha = pixels[offset]
-          if (alpha !== undefined && alpha < 255) {
-            hasAlpha = true
-            break
-          }
-        }
-      }
-    }
-    return { width: bitmap.width, height: bitmap.height, hasAlpha }
-  } finally {
-    bitmap.close()
-  }
-}
-
-/**
- * 把本机 `File` 编码为提交用 data URI（§1.4：提交才转
+ * 把本机图片内容编码为提交用 data URI（§1.4：提交才转
  * `data:image/png;base64,…`；`FileReader.readAsDataURL` 单趟完成，不构造
- * 中间字符串）。结果前缀与本插件两 MIME 逐一核对，不符是协议偏差。
- * @param file - the in-memory file.
+ * 中间字符串）。1221 起对预处理产物 `Blob` 同样适用——`File` 是 `Blob` 子类。
+ * 结果前缀与本插件两 MIME 逐一核对，不符是协议偏差。
+ * @param blob - the in-memory file or prepared blob.
  * @returns the data URI string.
  */
-export function dataUriOf(file: File): Promise<string> {
+export function dataUriOf(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => {
@@ -162,7 +202,7 @@ export function dataUriOf(file: File): Promise<string> {
       resolve(result)
     }
     reader.onerror = () => { reject(reader.error ?? new Error('reference file read failed')) }
-    reader.readAsDataURL(file)
+    reader.readAsDataURL(blob)
   })
 }
 
@@ -175,6 +215,8 @@ function noticeKeyOf(code: RefErrorCode): RefLocaleKey {
     case 'empty_file': return 'ref.noticeEmpty'
     case 'too_large': return 'ref.noticeTooLarge'
     case 'too_many_pixels': return 'ref.noticeTooManyPixels'
+    case 'multi_frame': return 'ref.noticeMultiFrame'
+    case 'still_too_large': return 'ref.noticeStillTooLarge'
     case 'undecodable': return 'ref.noticeUndecodable'
   }
 }
@@ -228,7 +270,10 @@ export class ReferenceAssemblyError extends Error {
 /**
  * 就绪参考 → create 发送输入的有序 `references`（§1.4：0 张为空数组、1 张为
  * 单元素数组、多张按序；图库只送 `assetId`，本机文件此刻才编码 dataUri——
- * 不提前上传）。存在 `reading` / `failed` 项时拒绝组装（不隐式丢参考）。
+ * 不提前上传）。1221 起本机文件提交预处理产物 `prepared.blob`（无产物时回退
+ * 原文件），实际缩放/重编码过的项声明 `sourceDigest`（原图内容摘要，仅作
+ * Host 本次引用的辅助去重；它内容不可信，不进幂等摘要）。存在 `reading` /
+ * `failed` 项时拒绝组装（不隐式丢参考）。
  * @param items - the current draft items with their in-memory sources.
  * @param sources - the in-memory sources keyed by item key.
  * @returns the ordered wire references.
@@ -247,7 +292,11 @@ export async function referenceArgsOf(
       args.push({ kind: 'gallery', assetId: source.assetId })
       continue
     }
-    args.push({ kind: 'inline', dataUri: await dataUriOf(source.file) })
+    const prepared = source.prepared
+    const dataUri = await dataUriOf(prepared === undefined ? source.file : prepared.blob)
+    args.push(prepared !== undefined && prepared.processed
+      ? { kind: 'inline', dataUri, sourceDigest: prepared.sourceDigest }
+      : { kind: 'inline', dataUri })
   }
   return args
 }

@@ -20,20 +20,25 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { fetchCreativeFile } from './api.ts'
+import { PreprocessError, prepareReferenceImage, type PreparedImage } from './image-preprocess.ts'
 import {
   classifyFileOf,
-  decodeImageDefault,
   digestHexOf,
   galleryAssetIdsOf,
+  mapBounded,
+  preprocessLimitsOf,
   referenceArgsOf,
-  type DecodedImage,
+  rejectCodeOfPreprocess,
   type ReferenceAddResult,
-  type ReferenceImageDecoder,
+  type ReferenceImagePreparer,
   type ReferenceItem,
   type ReferenceSource,
   type ReferenceThumbState,
 } from './references.ts'
 import type { CreativeAssetId, CreativeBootstrapLimits, CreativeReferenceArg } from './schema.ts'
+
+/** 批处理在途并发（1221 实施单）：大图解码像素约 96 MiB/张，两在途即可控。 */
+export const PREPROCESS_CONCURRENCY = 2
 
 /** hook 消费的员工读面结构（与 WorkbenchPage 的 EmployeeObservable 同构）。 */
 export interface ReferenceEmployee {
@@ -43,11 +48,11 @@ export interface ReferenceEmployee {
   getSnapshot(): { readonly employeeId: string } | null
 }
 
-/** hook 注入面：预算、可注入解码器（测试替身）与员工读面。 */
+/** hook 注入面：预算、可注入预处理（测试替身）与员工读面。 */
 export interface UseReferencesOptions {
   readonly limits: CreativeBootstrapLimits
-  /** 图片解码器；缺省 `decodeImageDefault`（浏览器实现）。 */
-  readonly decodeImage?: ReferenceImageDecoder | undefined
+  /** 安全预处理；缺省 `prepareReferenceImage`（浏览器实现，1221 实施单）。 */
+  readonly prepareImage?: ReferenceImagePreparer | undefined
   /** 员工读面；换人时清空草稿并回收资源（与 use-creative 同一代次轴）。 */
   readonly employee?: ReferenceEmployee | null | undefined
 }
@@ -97,7 +102,7 @@ export interface ReferenceController {
 
 interface ReferenceOps {
   readonly limits: CreativeBootstrapLimits
-  readonly decode: ReferenceImageDecoder
+  readonly prepare: ReferenceImagePreparer
   /** 代次序号：换人 / 卸载递增，在途回调落地前核对。 */
   readonly seqRef: { current: number }
   readonly itemsRef: { current: readonly ReferenceItem[] }
@@ -193,9 +198,10 @@ async function digestOfFile(source: ReferenceSource): Promise<string | null> {
 }
 
 /**
- * 一批本机文件的完整处理：顺序读摘要（内存平稳）→ 按插入顺序裁决重复 →
- * 并行解码并校验像素 → 全部落定后一次性记录播报结果。用户顺序由插入顺序
- * 冻结，解码完成顺序不影响列表顺序。
+ * 一批本机文件的完整处理（1221 实施单）：顺序读摘要（内存平稳）→ 按插入顺
+ * 序裁决重复 → 有界并发做安全预处理（超原文件上限拒绝、坏图/多帧/像素炸弹
+ * 拦截、按需等比缩小压缩到提交目标）→ 全部落定后一次性记录播报结果。用户顺
+ * 序由插入顺序冻结，预处理完成顺序不影响列表顺序。
  */
 async function runFileBatch(entries: readonly BatchEntry[], seq: number, precheckRejected: RejectionCounts, ops: ReferenceOps): Promise<void> {
   const digests: (string | null)[] = []
@@ -226,12 +232,16 @@ async function runFileBatch(entries: readonly BatchEntry[], seq: number, prechec
     survivors.push(entry)
   }
   let addedCount = 0
-  // 幸存项并行解码：全部条目立即进入解码（用户顺序由插入顺序冻结，完成时
-  // 序无关）；失败计数按落定顺序聚合。
-  const outcomes = await Promise.all(survivors.map(entry => settleDecode(entry, seq, ops)))
+  // 幸存项按有界窗口做预处理（用户顺序由插入顺序冻结，完成时序无关）；每批
+  // 启动前过滤已移除项、代次失效即停——移除/清空/换员工后在途任务不继续启
+  // 动剩余原件的无用处理。失败计数按落定顺序聚合。
+  const outcomes = await mapBounded(survivors, PREPROCESS_CONCURRENCY, entry => settleDecode(entry, seq, ops), {
+    shouldContinue: () => ops.seqRef.current === seq,
+    isActive: entry => ops.itemsRef.current.some(item => item.key === entry.key),
+  })
   for (const outcome of outcomes) {
     if (outcome === 'ready') addedCount += 1
-    else if (outcome !== 'late') failures.set(outcome, (failures.get(outcome) ?? 0) + 1)
+    else if (outcome !== undefined && outcome !== 'late') failures.set(outcome, (failures.get(outcome) ?? 0) + 1)
   }
   if (ops.seqRef.current !== seq) return
   const merged: RejectionCounts = new Map(failures)
@@ -240,34 +250,41 @@ async function runFileBatch(entries: readonly BatchEntry[], seq: number, prechec
   ops.setLastResult({ addedCount, rejected: groupsOf(merged) })
 }
 
-/** 解码一条幸存项并落地投影：`ready` 就绪、`late` 代次失效、其余为失败码。 */
+/** 预处理一条幸存项并落地投影：`ready` 就绪、`late` 代次失效、其余为失败码。 */
 async function settleDecode(entry: BatchEntry, seq: number, ops: ReferenceOps): Promise<'ready' | 'late' | ReferenceAddResult['rejected'][number]['code']> {
   const source = entry.source
   if (source.kind !== 'file') return 'late'
-  let decoded: DecodedImage
+  let prepared: PreparedImage
   try {
-    decoded = await ops.decode(source.file)
-  } catch {
+    prepared = await ops.prepare(source.file, preprocessLimitsOf(ops.limits))
+  } catch (error: unknown) {
+    // 取消/代次过期的失败不播报：先核对代次与项在册（用户已移除的项不计数、
+    // 不再移除一次），再按稳定码拒绝并聚合。
+    if (ops.seqRef.current !== seq) return 'late'
+    if (!ops.itemsRef.current.some(item => item.key === entry.key)) return 'late'
+    if (error instanceof PreprocessError) {
+      const code = rejectCodeOfPreprocess(error.code)
+      rejectEntry(entry, code, new Map(), ops)
+      return code
+    }
     rejectEntry(entry, 'undecodable', new Map(), ops)
     return 'undecodable'
   }
   if (ops.seqRef.current !== seq) return 'late'
-  if (decoded.width * decoded.height > ops.limits.maxDecodedPixels) {
-    rejectEntry(entry, 'too_many_pixels', new Map(), ops)
-    return 'too_many_pixels'
-  }
-  // 先核对代次与项存在，再创建对象 URL：迟到回调不产生任何资源。
+  // 先核对代次与项存在，再登记产物与创建对象 URL：迟到回调不产生任何资源。
   if (!ops.itemsRef.current.some(item => item.key === entry.key)) return 'late'
-  const previewUrl = createPreviewUrl(source.file, ops)
+  const previewUrl = createPreviewUrl(prepared.blob, ops)
+  // 产物挂来源：提交只编码 prepared.blob，实际缩放项声明原图摘要。
+  ops.sourcesRef.current.set(entry.key, { ...source, prepared })
   ops.setItems(current => current.map(item => item.key === entry.key
     ? {
         ...item,
         phase: 'ready',
         previewUrl,
-        width: decoded.width,
-        height: decoded.height,
-        hasAlpha: decoded.hasAlpha,
-        bytes: source.file.size,
+        width: prepared.width,
+        height: prepared.height,
+        hasAlpha: prepared.hasAlpha,
+        bytes: prepared.blob.size,
       }
     : item))
   return 'ready'
@@ -320,12 +337,12 @@ function returnNullSnapshot(): { readonly employeeId: string } | null {
 /**
  * 参考草稿控制器：见模块文档。所有在途异步以代次序号 + 项存在性双重核对，
  * 迟到结果不落地、不创建 URL；对象 URL 全部经内部登记回收。
- * @param options - limits, decoder and employee seat.
+ * @param options - limits, preparer and employee seat.
  * @returns the reference draft controller.
  */
 export function useReferences(options: UseReferencesOptions): ReferenceController {
-  const { limits, decodeImage, employee } = options
-  const decode = decodeImage ?? decodeImageDefault
+  const { limits, prepareImage, employee } = options
+  const prepare = prepareImage ?? prepareReferenceImage
   const employeeKey = useSyncExternalStore(
     employee?.subscribe ?? subscribeNone,
     employee?.getSnapshot ?? returnNullSnapshot,
@@ -346,7 +363,7 @@ export function useReferences(options: UseReferencesOptions): ReferenceControlle
 
   const ops = useMemo<ReferenceOps>(() => ({
     limits,
-    decode,
+    prepare,
     seqRef,
     itemsRef,
     sourcesRef,
@@ -354,7 +371,7 @@ export function useReferences(options: UseReferencesOptions): ReferenceControlle
     urlsRef,
     setItems: update => { setItemsState(update) },
     setLastResult: result => { setLastResultState(result) },
-  }), [decode, limits])
+  }), [prepare, limits])
 
   const releaseAll = useCallback((): void => {
     for (const item of itemsRef.current) releaseItem(item, ops)

@@ -18,6 +18,7 @@
  * 运行：`node --test tests/creative-handlers.test.ts`
  */
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -47,7 +48,7 @@ import {
   type SetFavoriteActionArgs,
   type ValidatedActionArgs,
 } from '../src/host/protocol.ts'
-import type { CreativeImageDecoder, CreativeReferenceLimits } from '../src/host/references.ts'
+import type { CreativeImageDecoder, CreativeReferenceLimits, CreativeReferenceNormalizer } from '../src/host/references.ts'
 import { createCreativeRunService } from '../src/host/runs.ts'
 import type { CreativeGalleryStore } from '../src/host/store.ts'
 import { createCreativeTracker, type CreativeSavePipeline, type SavePipelineInput, type SavePipelineOutcome } from '../src/host/tracker.ts'
@@ -61,7 +62,18 @@ const REMOTE_A = parseRemoteTaskId('ark_image_batch_0000000000000000000000000000
 const REMOTE_B = parseRemoteTaskId('ark_image_single_0000000000000000000000000000000001')
 const BUDGET: CreativeRequestBudget = { maxChannelJsonBytes: 64 * 1024, maxMcpRequestBytes: 128 * 1024, mcpOverheadBytes: 4096 }
 const TINY_BUDGET: CreativeRequestBudget = { maxChannelJsonBytes: 16, maxMcpRequestBytes: 32, mcpOverheadBytes: 0 }
-const LIMITS: CreativeReferenceLimits = { maxBytesPerImage: 256 * 1024, maxDecodedPixels: 4_000_000 }
+const LIMITS: CreativeReferenceLimits = {
+  maxBytesPerImage: 256 * 1024,
+  maxSourceBytesPerImage: 30 * 1024 * 1024,
+  maxDecodedPixels: 4_000_000,
+  compressTargetBytes: 192 * 1024,
+  maxEdgePixels: 8192,
+}
+
+/** 参考图预处理替身：原样返回（零重编码；handlers 单测不驱动真实缩放）。 */
+const identityNormalizer: CreativeReferenceNormalizer = {
+  normalize: async input => ({ bytes: input.bytes, mime: input.mime }),
+}
 const SEEDREAM_5_5 = 'doubao-seedream-5-5-261028'
 
 /** 内存授权替身（creative-runs.test.ts 同口径）：票据可控、verify 序列可注入。 */
@@ -213,6 +225,8 @@ interface RigOptions {
   /** gallery 敏感操作前的放行闸：制造「等待期间换人」的确定性时序。 */
   readonly operationGate?: PromiseWithResolvers<void>
   readonly decoder?: CreativeImageDecoder
+  /** 预处理替身（缺席原样返回；图库预处理受理用例注入缩放替身）。 */
+  readonly normalizer?: CreativeReferenceNormalizer
   readonly budget?: CreativeRequestBudget
   /** 注入 handlers 依赖的部署开关（缺席全关，bootstrap 投影见 B1/B3）。 */
   readonly creationEnabled?: boolean
@@ -291,6 +305,7 @@ async function makeRig(options: RigOptions = {}): Promise<Rig> {
     tracker,
     connector: connector.face,
     decoder: options.decoder ?? fakeDecoder(),
+    normalizer: options.normalizer ?? identityNormalizer,
     limits: LIMITS,
     budget,
     ...(options.creationEnabled === undefined ? {} : { creationEnabled: options.creationEnabled }),
@@ -333,6 +348,11 @@ async function seedRegisteredRun(rig: Rig, prompt: string): Promise<RunId> {
   return registration.run.runId
 }
 
+/** 与 seedSavedAsset 落盘一致的合成原件字节（C15 的原图摘要以它计算）。 */
+function seededOriginalBytes(): Buffer {
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(56, 0x3c)])
+}
+
 /** 用 store 原语落一份已保存作品（真实写入顺序；文件为带 PNG 签名的合成字节）。 */
 async function seedSavedAsset(rig: Rig, init: {
   readonly prompt?: string
@@ -341,7 +361,7 @@ async function seedSavedAsset(rig: Rig, init: {
   const runId = await seedRegisteredRun(rig, init.prompt ?? '合成提示词')
   await rig.store.updateRun(runId, (draft) => ({ ...draft, phase: 'tracking', remoteId: REMOTE_B }))
   const assetId = await rig.store.reserveAsset(runId, 1)
-  const bytes = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(56, 0x3c)])
+  const bytes = seededOriginalBytes()
   const thumbs = Buffer.alloc(32, 0x3e)
   await writeFile(rig.gallery.layout.originalPath(assetId, 'png'), bytes, { mode: 0o600 })
   await writeFile(rig.gallery.layout.thumbPath(assetId, 'png'), thumbs, { mode: 0o600 })
@@ -450,7 +470,7 @@ test('B1 bootstrap 下发五键、可显示模型与默认值，不含员工身�
     const gpt = models[2] as Record<string, unknown>
     assert.equal(gpt['modelId'], 'gpt-image-2.5-sunburst')
     assert.equal(gpt['channel'], 'openai')
-    assert.equal(gpt['maxReferences'], 2)
+    assert.equal(gpt['maxReferences'], 5)
     assert.equal(gpt['maxCount'], 1)
     const defaults = payload['defaults'] as Record<string, unknown>
     assert.equal(defaults['modelId'], SEEDREAM_5_5)
@@ -465,6 +485,9 @@ test('B1 bootstrap 下发五键、可显示模型与默认值，不含员工身�
     assert.equal(limits['maxReferences'], 5)
     assert.equal(limits['promptMaxCodepoints'], 4000)
     assert.equal(limits['maxBytesPerImage'], LIMITS.maxBytesPerImage)
+    assert.equal(limits['maxSourceBytesPerImage'], LIMITS.maxSourceBytesPerImage)
+    assert.equal(limits['targetBytesPerImage'], LIMITS.compressTargetBytes)
+    assert.equal(limits['maxEdgePixels'], LIMITS.maxEdgePixels)
     assert.equal(limits['maxDecodedPixels'], LIMITS.maxDecodedPixels)
     assert.equal(typeof limits['maxRequestBytes'], 'number')
     assert.equal(typeof payload['revision'], 'number')
@@ -522,7 +545,7 @@ test('B3b bootstrap 的 openai 通道开关：未配置不暴露 GPT 档案，�
     const runs = createCreativeRunService({ store, connector: connector.face, access: access.service, budget: BUDGET })
     for (const openaiEnabled of [undefined, true]) {
       const handlers = createCreativeHandlers({
-        ticket, access: access.service, gallery, runs, tracker, connector: connector.face, decoder: fakeDecoder(), limits: LIMITS, budget: BUDGET,
+        ticket, access: access.service, gallery, runs, tracker, connector: connector.face, decoder: fakeDecoder(), normalizer: identityNormalizer, limits: LIMITS, budget: BUDGET,
         ...(openaiEnabled === undefined ? {} : { openaiEnabled }),
       })
       const payload = expectOk(await handlers.bootstrap())
@@ -796,25 +819,26 @@ test('C12 GPT 自动比例省略 size 且文生图省略 image', async () => {
   }
 })
 
-test('C13 GPT 模型级上限：第 3 张参考与多张请求在登记前拒绝', async () => {
+test('C13 GPT 模型级上限：第 6 张参考与多张请求在登记前拒绝', async () => {
   const rig = await makeRig()
   try {
+    // 两通道参考上限同为 5：第 6 张在解析收窄处按协议上限拒绝（第 6 项逐项指认）。
     const overRefs = expectError(
       await rig.handlers.create(createArgs({
         model: 'gpt-image-2.5-sunburst',
-        references: Array.from({ length: 3 }, () => ({ kind: 'inline', dataUri: pngDataUri() })),
+        references: Array.from({ length: 6 }, () => ({ kind: 'inline', dataUri: pngDataUri() })),
       })),
       'CREATIVE_INPUT_INVALID',
     )
     const failures = overRefs['failures'] as readonly Record<string, unknown>[]
-    assert.deepEqual(failures, [{ index: 2, reason: 'too_many_for_model' }])
+    assert.deepEqual(failures, [{ index: 5, reason: 'too_many' }])
     expectError(
       await rig.handlers.create(createArgs({ model: 'gpt-image-2.5-sunburst', count: 2 })),
       'CREATIVE_INPUT_INVALID',
     )
     assert.equal(rig.connector.calls.length, 0, 'model-level caps reject before any connector call')
     assert.equal(rig.store.readIndex().runs.length, 0, 'model-level caps reject before registration')
-    // 上限内的一张参考照常受理。
+    // 上限内的两张参考照常受理（1221 起 GPT 参考上限 5）。
     rig.connector.enqueueCreate(() => Promise.resolve({ structuredContent: acceptancePayload(REMOTE_B), content: null }))
     expectOk(await rig.handlers.create(createArgs({
       model: 'gpt-image-2.5-sunburst',
@@ -836,6 +860,62 @@ test('C14 Ark 请求形态不受 GPT 分支影响：watermark 显式 false 与 o
     assert.equal(request['watermark'], false)
     assert.deepEqual(request['optimize_prompt_options'], { mode: 'standard' })
     assert.equal(request['size'], '1K')
+  } finally {
+    await rig.dispose()
+  }
+})
+
+test('C15 同一大图从图库与本机各选一次：原图摘要辅助归并重复且零调用（1221 实施单）', async () => {
+  const rig = await makeRig()
+  try {
+    const seeded = await seedSavedAsset(rig)
+    // 客户端压缩后的不同字节（主判据必不同）+ 声明的原图摘要（与图库原件一致）。
+    const clientCompressed = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.alloc(24, 0x3d),
+    ])
+    const sourceDigest = createHash('sha256').update(seededOriginalBytes()).digest('hex')
+    const rejected = expectError(
+      await rig.handlers.create(createArgs({
+        references: [
+          { kind: 'gallery', assetId: seeded.assetId },
+          { kind: 'inline', dataUri: `data:image/png;base64,${clientCompressed.toString('base64')}`, sourceDigest },
+        ],
+      })),
+      'CREATIVE_INPUT_INVALID',
+    )
+    const failures = rejected['failures'] as readonly Record<string, unknown>[]
+    assert.deepEqual(failures, [{ index: 1, reason: 'duplicate' }])
+    assert.equal(rig.connector.calls.length, 0, 'duplicate references reject before any connector call')
+    const runsAfterSeed = rig.store.readIndex().runs.length
+    assert.equal(rig.store.readIndex().runs.length, runsAfterSeed, 'duplicate references register no new run')
+  } finally {
+    await rig.dispose()
+  }
+})
+
+test('C16 图库引用以预处理产物受理：image 用替换后字节且原摘要不进请求（1221 实施单）', async () => {
+  const rig = await makeRig({
+    normalizer: {
+      normalize: async input => {
+        // 模拟把大原件缩为固定 16 字节 PNG（真实缩放由 codec 单测按同一策略覆盖）。
+        const shrunk = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(8, 0x2a)])
+        return { bytes: new Uint8Array(shrunk), mime: input.mime }
+      },
+    },
+  })
+  try {
+    const seeded = await seedSavedAsset(rig)
+    rig.connector.enqueueCreate(() => Promise.resolve({ structuredContent: acceptancePayload(REMOTE_A), content: null }))
+    expectOk(await rig.handlers.create(createArgs({ references: [{ kind: 'gallery', assetId: seeded.assetId }] })))
+    const request = (rig.connector.calls[0]?.args as Record<string, unknown>)['request'] as Record<string, unknown>
+    const image = request['image']
+    assert.ok(typeof image === 'string' && image.startsWith('data:image/png;base64,'))
+    // 请求里的 image 必须是缩放产物（8 字节有效载荷），不是原件（56 字节 0x3c）。
+    const decoded = Buffer.from(String(image).replace('data:image/png;base64,', ''), 'base64')
+    assert.equal(decoded.length, 16)
+    assert.equal(decoded[8], 0x2a)
+    assert.ok(!JSON.stringify(request).includes('sourceDigest'), 'the declared source digest never enters the request')
   } finally {
     await rig.dispose()
   }
@@ -976,7 +1056,7 @@ test('C16 预算超限整体拒绝：CREATIVE_INPUT_TOO_LARGE 携带上限', asy
     const connector = fakeConnector()
     const tracker = createCreativeTracker({ store, connector: connector.face, access: access.service, pipeline: fakePipeline().pipeline }, { jitterRatio: 0 })
     const runs = createCreativeRunService({ store, connector: connector.face, access: access.service, budget: TINY_BUDGET })
-    const handlers = createCreativeHandlers({ ticket, access: access.service, gallery, runs, tracker, connector: connector.face, decoder: fakeDecoder(), limits: LIMITS, budget: TINY_BUDGET })
+    const handlers = createCreativeHandlers({ ticket, access: access.service, gallery, runs, tracker, connector: connector.face, decoder: fakeDecoder(), normalizer: identityNormalizer, limits: LIMITS, budget: TINY_BUDGET })
     const payload = await handlers.create(createArgs())
     const denied = expectError(payload, 'CREATIVE_INPUT_TOO_LARGE')
     assert.equal(denied['limit'], TINY_BUDGET.maxChannelJsonBytes)

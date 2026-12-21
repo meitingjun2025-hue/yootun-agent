@@ -21,6 +21,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
+import { crc32, deflateSync } from 'node:zlib'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
@@ -379,7 +380,7 @@ test('卸载清理：失效退订、路由撤销、服务停用且失效事件�
   assert.equal(service.state.getSnapshot().generation, generationBefore, '卸载后代次冻结')
 })
 
-test('正式组合下载信任域：授权后 bootstrap 允许生成且两 Ark 与 GPT 可见、GPT 2 参考 1 输出', { timeout: 30_000 }, async (t) => {
+test('正式组合下载信任域：授权后 bootstrap 允许生成且两 Ark 与 GPT 可见、GPT 5 参考 1 输出与预处理预算', { timeout: 30_000 }, async (t) => {
   let url = ''
   const composition = await bootCreativeComposition(grantedPayload('emp-1'), () => url)
   const { service, routes } = composition
@@ -415,15 +416,98 @@ test('正式组合下载信任域：授权后 bootstrap 允许生成且两 Ark �
   const limits = payload['limits'] as Record<string, unknown>
   assert.equal(limits['creationEnabled'], true, '批准域就位后 bootstrap 允许生成')
   assert.equal(limits['maxCount'], 1, '正式组合不开启批量：受理上限保持 1')
+  // 参考图预处理预算（1221 实施单）：原文件 30 MiB 门、提交目标 3 MiB 与
+  // 提交硬门（Host 独立校验）4 MiB、输出最长边 8192、像素 16_777_216。
+  assert.equal(limits['maxSourceBytesPerImage'], 31_457_280, '参考图原文件上限 30 MiB 下发')
+  assert.equal(limits['targetBytesPerImage'], 3_145_728, '提交目标 3 MiB 下发')
+  assert.equal(limits['maxBytesPerImage'], 4_194_304, '提交硬门 4 MiB（Host 独立校验）下发')
+  assert.equal(limits['maxEdgePixels'], 8192, '输出最长边 8192 下发')
+  assert.equal(limits['maxDecodedPixels'], 16_777_216, '输出像素上限 16_777_216 下发')
 
-  // 模型投影：两 Ark 档案 + GPT 档案都可见。
+  // 模型投影：两 Ark 档案 + GPT 档案都可见；两通道参考上限同为 5。
   const models = payload['models'] as Array<Record<string, unknown>>
   assert.equal(models.length, 3, '两 Ark 与 GPT 档案都进 bootstrap 投影')
   const arkModels = models.filter((model) => model['channel'] === 'ark')
   assert.equal(arkModels.length, 2, '两个 Ark 档案可见')
+  for (const arkModel of arkModels) assert.equal(arkModel['maxReferences'], 5, 'Ark 档案参考上限 5')
   const gpt = models.find((model) => model['modelId'] === 'gpt-image-2.5-sunburst')
   assert.ok(gpt !== undefined, 'GPT 档案可见')
   assert.equal(gpt['channel'], 'openai')
-  assert.equal(gpt['maxReferences'], 2, 'GPT 参考图上限 2')
+  assert.equal(gpt['maxReferences'], 5, 'GPT 参考图上限 5（2026-12-21 由 2 放宽）')
   assert.equal(gpt['maxCount'], 1, 'GPT 单张输出')
+})
+
+test('正式组合 5 张参考创建正例：GPT 受理 5 张有序 references 且意图登记成功', { timeout: 30_000 }, async (t) => {
+  let url = ''
+  const composition = await bootCreativeComposition(grantedPayload('emp-1'), () => url)
+  const { service, routes } = composition
+  t.after(() => composition.close())
+  const handler = routes.get(ROUTE_PATH)
+  assert.ok(handler !== undefined)
+  const server = createServer((req, res) => {
+    void handler(req, res).catch((error: Error) => res.destroy(error))
+  })
+  t.after(async () => {
+    if (!server.listening) return
+    const closed = once(server, 'close')
+    server.close()
+    server.closeAllConnections()
+    await closed
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  assert.ok(address !== null && typeof address === 'object')
+  url = `http://127.0.0.1:${String(address.port)}`
+  await waitFor(() => service.state.getSnapshot().phase === 'authorized')
+
+  // 合成 5 张结构独立且真实可解码的小 PNG（CRC 完整 chunk + deflate IDAT；
+  // 提交编码与 Host 的真实验证链路全部真实）。
+  const pngChunk = (type: string, data: Buffer): Buffer => {
+    const head = Buffer.alloc(4)
+    head.writeUInt32BE(data.length)
+    const body = Buffer.concat([Buffer.from(type, 'latin1'), data])
+    const crc = Buffer.alloc(4)
+    crc.writeUInt32BE(crc32(body) >>> 0)
+    return Buffer.concat([head, body, crc])
+  }
+  const pngOf = (seed: number): string => {
+    const ihdr = Buffer.alloc(13)
+    ihdr.writeUInt32BE(8, 0)
+    ihdr.writeUInt32BE(8, 4)
+    ihdr.writeUInt8(8, 8)
+    ihdr.writeUInt8(2, 9)
+    const raw = Buffer.alloc(8 * (1 + 8 * 3), seed)
+    const body = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      pngChunk('IHDR', ihdr),
+      pngChunk('IDAT', deflateSync(raw)),
+      pngChunk('IEND', Buffer.alloc(0)),
+    ])
+    return `data:image/png;base64,${body.toString('base64')}`
+  }
+  const response = await fetch(`${url}${ROUTE_PATH}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: url },
+    body: JSON.stringify({
+      action: 'create',
+      intentId: `cwi-${'a'.repeat(8)}-${'1'.repeat(4)}-4000-8000-${'b'.repeat(12)}`,
+      prompt: '正式组合五张参考正例',
+      model: 'gpt-image-2.5-sunburst',
+      ratio: null,
+      resolution: '1K',
+      count: 1,
+      references: [0, 1, 2, 3, 4].map((seed) => ({ kind: 'inline', dataUri: pngOf(seed) })),
+    }),
+  })
+  assert.equal(response.status, 200)
+  const payload = (await response.json()) as Record<string, unknown>
+  assert.equal(payload['status'], 'ok', `create 受理成功：${JSON.stringify(payload).slice(0, 200)}`)
+  const run = payload['run'] as Record<string, unknown>
+  assert.equal(run['referenceCount'], 5, '意图登记携带 5 张参考')
+  // 组合的合成连接器只脚本化 HR 授权投影，媒体创建的受理投影如实呈现「结果
+  // 不明」（不假造远端 ID）——正例证明的是 5 张参考通过全部校验、意图已登记
+  // 且创建恰好发出一次；受理投影与任务形态由 handlers/media 侧用例守护。
+  assert.equal(run['phase'], 'submissionUnknown', '创建已发出，连接器替身不投影媒体受理')
+  assert.equal(run['remoteId'], null, '结果不明不假造远端 ID')
 })

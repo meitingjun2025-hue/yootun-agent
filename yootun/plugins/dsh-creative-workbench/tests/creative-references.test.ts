@@ -18,6 +18,7 @@ import {
   type CreativeDecodedImage,
   type CreativeImageDecoder,
   type CreativeReferenceInput,
+  type CreativeReferenceNormalizer,
   type CreativeReferenceSource,
   type ResolveReferencesDeps,
 } from '../src/host/references.ts'
@@ -186,10 +187,21 @@ function fakeSource(assets: ReadonlyMap<AssetId, { bytes: Buffer; mime: 'image/p
   }
 }
 
-const LIMITS = { maxBytesPerImage: 4 * 1024 * 1024, maxDecodedPixels: 16 * 1024 * 1024 }
+const LIMITS = {
+  maxBytesPerImage: 4 * 1024 * 1024,
+  maxSourceBytesPerImage: 30 * 1024 * 1024,
+  maxDecodedPixels: 16 * 1024 * 1024,
+  compressTargetBytes: 3 * 1024 * 1024,
+  maxEdgePixels: 8192,
+}
+
+/** 缺省预处理替身：原样返回（零重编码），与 1221 之前的行为一致。 */
+const identityNormalizer: CreativeReferenceNormalizer = {
+  normalize: async input => ({ bytes: input.bytes, mime: input.mime }),
+}
 
 function deps(overrides: Partial<ResolveReferencesDeps> = {}): ResolveReferencesDeps {
-  return { decoder: fakeDecoder(), source: fakeSource(new Map()), limits: LIMITS, requireAlphaOnAll: false, ...overrides }
+  return { decoder: fakeDecoder(), normalizer: identityNormalizer, source: fakeSource(new Map()), limits: LIMITS, requireAlphaOnAll: false, ...overrides }
 }
 
 function inline(dataUri: string): CreativeReferenceInput {
@@ -498,6 +510,142 @@ test('gallery 的 mime 与实际签名不符按 mime 不符拒绝', async () => 
     { code: 'CREATIVE_INPUT_UNDECODABLE', failures: [{ index: 0, reason: 'mime_mismatch' }] },
   )
 })
+
+// ---------------------------------------------------------------------------
+// 安全预处理与双轨去重（1221 实施单）。
+// ---------------------------------------------------------------------------
+
+/** 计数预处理替身：登记调用次数并可替换产物。 */
+function countingNormalizer(overrides: {
+  onCall?: (input: { bytes: Uint8Array; mime: 'image/png' | 'image/jpeg' }) => void
+  replace?: () => { bytes: Uint8Array; mime: 'image/png' | 'image/jpeg' } | undefined
+} = {}): { normalizer: CreativeReferenceNormalizer; calls: () => number } {
+  let calls = 0
+  return {
+    calls: () => calls,
+    normalizer: {
+      normalize: async input => {
+        calls += 1
+        overrides.onCall?.(input)
+        return overrides.replace?.() ?? { bytes: input.bytes, mime: input.mime }
+      },
+    },
+  }
+}
+
+function sha256Of(bytes: Uint8Array): string {
+  return createHash('sha256').update(bytes).digest('hex')
+}
+
+test('图库原件超过原文件上限在预处理前拒绝（先拒后不读像素）', async () => {
+  const { normalizer, calls } = countingNormalizer()
+  const oversized = Buffer.concat([PNG_BYTES, Buffer.alloc(LIMITS.maxSourceBytesPerImage + 1)])
+  const source = fakeSource(new Map([[ASSET_A, { bytes: oversized, mime: 'image/png' }]]))
+  await assertRejected(
+    () => resolveReferences([gallery(ASSET_A)], deps({ source, normalizer })),
+    { code: 'CREATIVE_INPUT_TOO_LARGE', failures: [{ index: 0, reason: 'too_large' }] },
+  )
+  assert.equal(calls(), 0, 'the oversized original must be rejected before normalization')
+})
+
+test('图库大图经预处理缩入提交目标后放行，digest 与 dataUri 用处理后字节且原件不改', async () => {
+  const original = Buffer.concat([PNG_BYTES, Buffer.alloc(5 * 1024 * 1024)])
+  const originalDigest = sha256Of(original)
+  const counted = countingNormalizer({
+    onCall: input => {
+      assert.deepEqual(new Uint8Array(original), input.bytes, 'the normalizer receives the untouched original bytes')
+    },
+    replace: () => ({ bytes: PNG_BYTES, mime: 'image/png' }),
+  })
+  const source = fakeSource(new Map([[ASSET_A, { bytes: original, mime: 'image/png' }]]))
+  const resolved = await resolveReferences([gallery(ASSET_A)], deps({ source, normalizer: counted.normalizer }))
+  assert.equal(counted.calls(), 1)
+  assert.deepEqual(resolved.image, pngDataUri(PNG_BYTES))
+  assert.deepEqual(resolved.digests, [sha256Of(PNG_BYTES)])
+  assert.equal(sha256Of(original), originalDigest, 'the gallery original must stay untouched')
+})
+
+test('同一大图从图库与本机各选一次按原图摘要归并为重复（双轨去重）', async () => {
+  // 图库项由 Host 实测原件摘要；inline 项是客户端压缩后的不同字节（主判据必
+  // 不同），但声明的原图摘要与图库实测原件一致——辅助判据归并为 duplicate。
+  const clientCompressed = makePng({ width: 2, height: 2 })
+  const source = fakeSource(new Map([[ASSET_A, { bytes: PNG_BYTES, mime: 'image/png' }]]))
+  await assertRejected(
+    () =>
+      resolveReferences(
+        [gallery(ASSET_A), { kind: 'inline', dataUri: pngDataUri(clientCompressed), sourceDigest: sha256Of(PNG_BYTES) }],
+        deps({ source }),
+      ),
+    { code: 'CREATIVE_INPUT_INVALID', failures: [{ index: 1, reason: 'duplicate' }] },
+  )
+  // 反例：不同原图声明的 inline 与图库不误判重复。
+  const resolved = await resolveReferences(
+    [gallery(ASSET_A), { kind: 'inline', dataUri: pngDataUri(clientCompressed), sourceDigest: sha256Of(JPEG_BYTES) }],
+    deps({ source }),
+  )
+  assert.equal(resolved.count, 2)
+})
+
+test('sourceDigest 形状非法在收窄处拒绝；合法声明不进意图摘要素材', async () => {
+  await assertRejected(
+    () => parseReferenceInputs([{ kind: 'inline', dataUri: pngDataUri(), sourceDigest: 'XYZ' }]),
+    { code: 'CREATIVE_INPUT_INVALID', failures: [{ index: 0, reason: 'malformed' }] },
+  )
+  const parsed = parseReferenceInputs([{ kind: 'inline', dataUri: pngDataUri(), sourceDigest: 'a'.repeat(64) }])
+  assert.deepEqual(parsed, [{ kind: 'inline', dataUri: pngDataUri(), sourceDigest: 'a'.repeat(64) }])
+  // digests 恒为 Host 实测的提交字节摘要，声明值不参与。
+  const resolved = await resolveReferences([{ kind: 'inline', dataUri: pngDataUri(), sourceDigest: 'b'.repeat(64) }], deps())
+  assert.deepEqual(resolved.digests, [sha256Of(PNG_BYTES)])
+})
+
+test('inline 处理后字节超过提交上限仍按 too_large 拒绝（Host 独立校验保留）', async () => {
+  const big = Buffer.concat([PNG_BYTES, Buffer.alloc(LIMITS.maxBytesPerImage + 1)])
+  await assertRejected(
+    () => resolveReferences([{ kind: 'inline', dataUri: pngDataUri(big) }], deps()),
+    { code: 'CREATIVE_INPUT_TOO_LARGE', failures: [{ index: 0, reason: 'too_large' }] },
+  )
+})
+
+test('预处理失败按错误分类分流：压不进提交硬门是 too_large，字节不安全是 undecodable', async () => {
+  const source = fakeSource(new Map([[ASSET_A, { bytes: PNG_BYTES, mime: 'image/png' }]]))
+  // 带 code 'too_large'（压缩仍超提交硬门）→ CREATIVE_INPUT_TOO_LARGE。
+  const tooLarge: CreativeReferenceNormalizer = {
+    normalize: async () => {
+      throw withCode('too_large', 'the image could not be compressed within the per-image byte budget')
+    },
+  }
+  await assertRejected(
+    () => resolveReferences([gallery(ASSET_A)], deps({ normalizer: tooLarge, source })),
+    { code: 'CREATIVE_INPUT_TOO_LARGE', failures: [{ index: 0, reason: 'too_large' }] },
+  )
+  // 无 code（字节不安全：多帧、伪格式、解码失败）→ CREATIVE_INPUT_UNDECODABLE，
+  // 不全归 too_large。
+  const unsafeNormalizer: CreativeReferenceNormalizer = {
+    normalize: async () => {
+      throw withCode('unsafe', 'the image declares multiple frames')
+    },
+  }
+  await assertRejected(
+    () => resolveReferences([gallery(ASSET_A)], deps({ normalizer: unsafeNormalizer, source })),
+    { code: 'CREATIVE_INPUT_UNDECODABLE', failures: [{ index: 0, reason: 'undecodable' }] },
+  )
+  const unclassified: CreativeReferenceNormalizer = {
+    normalize: async () => {
+      throw new Error('libvips exploded')
+    },
+  }
+  await assertRejected(
+    () => resolveReferences([gallery(ASSET_A)], deps({ normalizer: unclassified, source })),
+    { code: 'CREATIVE_INPUT_UNDECODABLE', failures: [{ index: 0, reason: 'undecodable' }] },
+  )
+})
+
+/** 与 codec.ts 同形的错误构造（测试侧最小替身；断言 references 的分流判据）。 */
+function withCode(code: 'too_large' | 'unsafe', message: string): Error & { code: 'too_large' | 'unsafe' } {
+  const error = new Error(message) as Error & { code: 'too_large' | 'unsafe' }
+  error.code = code
+  return error
+}
 
 test('混合失败逐项聚合，顶层码取请求无效（含重复即整组 400 语义）', async () => {
   const source = fakeSource(new Map([

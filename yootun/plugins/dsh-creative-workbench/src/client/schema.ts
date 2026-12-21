@@ -170,7 +170,7 @@ export interface CreativeModelOption {
   readonly transparentBackgroundReferenceImages: number | null
   readonly optimizeModes: readonly ImageOptimizeMode[]
   readonly defaultOptimizeMode: ImageOptimizeMode
-  /** 模型级参考图上限（GPT 2、Ark 5）。 */
+  /** 模型级参考图上限（GPT 5、Ark 5；1221 实施单同步）。 */
   readonly maxReferences: number
   /** 模型级单次受理张数上限（GPT 1、Ark 4）。 */
   readonly maxCount: number
@@ -213,6 +213,15 @@ export interface CreativeBootstrapLimits {
   /** 提示词码点上限（协议固定 4000）。 */
   readonly promptMaxCodepoints: 4000
   readonly maxBytesPerImage: number
+  /**
+   * 参考图原文件字节上限（1221 实施单）：本机选择/拖入/粘贴按它预检，超限
+   * 即拒绝；限内的图在提交前由客户端安全预处理到 `targetBytesPerImage` 目标内。
+   */
+  readonly maxSourceBytesPerImage: number
+  /** 提交目标字节（客户端预处理压缩目标；Host 独立校验 `maxBytesPerImage` 保留）。 */
+  readonly targetBytesPerImage: number
+  /** 预处理最长边像素上限。 */
+  readonly maxEdgePixels: number
   readonly maxDecodedPixels: number
   /** 完整 MCP 创建请求的 UTF-8 字节上限（含包络开销）。 */
   readonly maxRequestBytes: number
@@ -361,7 +370,16 @@ export interface CreativeRemoveRunResult {
 
 /** create 的一个有序参考输入（wire 判别联合；伪项由 Host 逐项拒绝）。 */
 export type CreativeReferenceArg =
-  | { readonly kind: 'inline'; readonly dataUri: string }
+  | {
+    readonly kind: 'inline'
+    readonly dataUri: string
+    /**
+     * 客户端对原图实际执行了缩放/重编码时声明的原图内容摘要（sha256 小写
+     * hex）。仅用于 Host 侧本次引用的辅助去重（浏览器与 Host 重编码字节不
+     * 同，同一大图从图库与本机各选一次靠它归并）；内容不可信，不进幂等摘要。
+     */
+    readonly sourceDigest?: string
+  }
   | { readonly kind: 'gallery'; readonly assetId: CreativeAssetId }
 
 /** `create` 的发送输入（实施单 §2.7 的允许输入面）。 */
@@ -614,6 +632,9 @@ function bootstrapLimitsOf(value: unknown, what: FieldPath): CreativeBootstrapLi
     maxReferences: literalOf(record['maxReferences'], 5, `${what}.maxReferences`),
     promptMaxCodepoints: literalOf(record['promptMaxCodepoints'], 4000, `${what}.promptMaxCodepoints`),
     maxBytesPerImage: positiveIntOf(record['maxBytesPerImage'], `${what}.maxBytesPerImage`),
+    maxSourceBytesPerImage: positiveIntOf(record['maxSourceBytesPerImage'], `${what}.maxSourceBytesPerImage`),
+    targetBytesPerImage: positiveIntOf(record['targetBytesPerImage'], `${what}.targetBytesPerImage`),
+    maxEdgePixels: positiveIntOf(record['maxEdgePixels'], `${what}.maxEdgePixels`),
     maxDecodedPixels: positiveIntOf(record['maxDecodedPixels'], `${what}.maxDecodedPixels`),
     maxRequestBytes: positiveIntOf(record['maxRequestBytes'], `${what}.maxRequestBytes`),
   }

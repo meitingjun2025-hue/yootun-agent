@@ -19,7 +19,7 @@ import type { ConnectorInvalidationReason } from '@yootun/dsh-workbench-mcp'
 import { resolveCreativeEmployee, type AccessFace } from '@yootun/dsh-workbench-access'
 import { createTaskRegistry, type TaskRegistry } from '@yootun/dsh-workbench-host-kit'
 import { createFailClosedDownloader, createCreativeRouteAssembly } from './host/assembly.ts'
-import { createCreativeImageCodecs } from './host/codec.ts'
+import { createCreativeImageCodecs, REFERENCE_SOURCE_PIXEL_CEILING } from './host/codec.ts'
 import { resolveCreativeConfig, type CreativeConfig } from './host/config.ts'
 import { createCreativeFileDownloader } from './host/download.ts'
 import { createCreativeLifecycle } from './host/lifecycle.ts'
@@ -90,6 +90,10 @@ export function apply(ctx: CreativeHostContext, config?: unknown): void {
     maxDecodedPixels: resolved.references.maxDecodedPixels,
     thumbMaxEdge: resolved.gallery.thumbMaxEdge,
     thumbJpegQuality: resolved.gallery.thumbJpegQuality,
+    referenceTargetBytes: resolved.references.compressTargetBytes,
+    referenceMaxAdmissionBytes: resolved.references.maxBytesPerImage,
+    referenceMaxEdge: resolved.references.maxEdgePixels,
+    referenceSourcePixelCeiling: REFERENCE_SOURCE_PIXEL_CEILING,
   })
   const lifecycle = createCreativeLifecycle({
     access: service,
@@ -133,6 +137,7 @@ export function apply(ctx: CreativeHostContext, config?: unknown): void {
     access: service,
     lifecycle,
     referenceDecoder: codecs.referenceDecoder,
+    referenceNormalizer: codecs.referenceNormalizer,
     config: resolved,
     connector: ctx.yootunWorkbench,
   })

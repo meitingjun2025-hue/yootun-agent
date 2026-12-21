@@ -397,7 +397,7 @@ test('openai 全链：配置 openaiHost 后 bootstrap 暴露 GPT 且创建受理
     const gpt = models.find((model) => model['modelId'] === 'gpt-image-2.5-sunburst')
     assert.ok(gpt !== undefined, '配置 openaiHost 后 bootstrap 暴露 GPT 档案')
     assert.equal(gpt['channel'], 'openai')
-    assert.equal(gpt['maxReferences'], 2)
+    assert.equal(gpt['maxReferences'], 5)
     assert.equal(gpt['maxCount'], 1)
 
     host.connector.scripted.set(IMAGE_CREATE_TOOL_NAME, () => ({ structuredContent: openaiAcceptance(), content: [] }))

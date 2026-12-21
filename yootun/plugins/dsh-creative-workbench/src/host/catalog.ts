@@ -127,8 +127,8 @@ export interface ImageModelCatalogEntry {
   readonly transparentBackgroundReferenceImages: number | null
   readonly optimizeModes: readonly ImageOptimizeMode[]
   readonly defaultOptimizeMode: ImageOptimizeMode
-  /** 模型级参考图上限（GPT 为 2；Ark 档案为协议上限 5）。 */
-  readonly maxReferences: 2 | 5
+  /** 模型级参考图上限（两通道协议上限均为 5）。 */
+  readonly maxReferences: 5
   /** 模型级单次受理张数上限（GPT 仅单张；Ark 档案受部署批量开关约束到 4）。 */
   readonly maxCount: 1 | 4
 }
@@ -175,7 +175,8 @@ const SEEDREAM_5_0_PRO: ImageModelCatalogEntry = {
 
 /**
  * GPT Image 2.5 Sunburst（Tools `channel=openai` 分支）：仅单张输出、参考图
- * 上限 2。`optimize_prompt_options` 与 `watermark` 是 Ark 专有键，openai 分支
+ * 上限 5（2026-12-21 与 Tools 同步由 2 放宽，1221 实施单）。
+ * `optimize_prompt_options` 与 `watermark` 是 Ark 专有键，openai 分支
  * 不携带，故优化模式只有单一封闭值（表单按单选项隐藏选择器）。`quality`/
  * `output_compression`/`moderation`/`mask` 本期不暴露（省略走 Tools 默认）。
  */
@@ -195,7 +196,7 @@ const GPT_IMAGE_SUNBURST: ImageModelCatalogEntry = {
   transparentBackgroundReferenceImages: null,
   optimizeModes: ['standard'],
   defaultOptimizeMode: 'standard',
-  maxReferences: 2,
+  maxReferences: 5,
   maxCount: 1,
 }
 
@@ -321,7 +322,7 @@ export interface ResolvedImageSpec {
   readonly pixelHeight: number | null
   /** 透明背景要求的参考图张数；`null` 表示无约束。 */
   readonly transparentBackgroundReferenceImages: number | null
-  /** 模型级参考图上限（GPT 2、Ark 5；create 的前置裁决值）。 */
+  /** 模型级参考图上限（GPT 5、Ark 5；create 的前置裁决值）。 */
   readonly maxReferences: number
   /** 模型级单次受理张数上限（GPT 1、Ark 4）。 */
   readonly maxCount: number

@@ -26,7 +26,7 @@
   ],
   "scripts": {
     "build": "tsc-compat -b tsconfig.json && tsdown && node tests/client/verify-bundle-stylesheets.mjs && node ../../scripts/verify-plugin-runtime-bundle.mjs",
-    "test": "node --test tests/identity.test.ts tests/host.test.ts tests/kit-styles.test.ts tests/gallery-model.test.ts tests/store-partition.test.ts tests/writer-lock.test.ts tests/gallery-store.test.ts tests/creative-catalog.test.ts tests/creative-references.test.ts tests/creative-projection.test.ts tests/creative-media.test.ts tests/creative-gallery.test.ts tests/creative-runs.test.ts tests/creative-route.test.ts tests/creative-tracker.test.ts tests/creative-files.test.ts tests/creative-download.test.ts tests/creative-config.test.ts tests/creative-codec.test.ts tests/creative-lifecycle.test.ts tests/creative-handlers.test.ts tests/creative-assembly.test.ts && vitest run"
+    "test": "node --test tests/identity.test.ts tests/host.test.ts tests/kit-styles.test.ts tests/gallery-model.test.ts tests/store-partition.test.ts tests/writer-lock.test.ts tests/gallery-store.test.ts tests/creative-catalog.test.ts tests/creative-references.test.ts tests/creative-reference-normalize.test.ts tests/creative-projection.test.ts tests/creative-media.test.ts tests/creative-gallery.test.ts tests/creative-runs.test.ts tests/creative-route.test.ts tests/creative-tracker.test.ts tests/creative-files.test.ts tests/creative-download.test.ts tests/creative-config.test.ts tests/creative-codec.test.ts tests/creative-lifecycle.test.ts tests/creative-handlers.test.ts tests/creative-assembly.test.ts tests/image-preprocess.test.ts tests/reference-batch.test.ts && vitest run"
   },
   "license": "MIT",
   "peerDependencies": {

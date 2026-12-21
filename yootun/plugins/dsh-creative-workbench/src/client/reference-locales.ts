@@ -38,6 +38,8 @@ export const refZh = {
   'ref.noticeEmpty': '{count} 张是空文件',
   'ref.noticeTooLarge': '{count} 张超过单张大小限制',
   'ref.noticeTooManyPixels': '{count} 张超过像素上限',
+  'ref.noticeMultiFrame': '{count} 张是动图或多帧图片',
+  'ref.noticeStillTooLarge': '{count} 张压缩后仍超过单张大小限制，请换用更小的图片',
   'ref.noticeUndecodable': '{count} 张无法作为图片读取',
 } satisfies Record<string, string>
 
@@ -73,6 +75,8 @@ export const refEn: Record<RefLocaleKey, string> = {
   'ref.noticeEmpty': '{count} images are empty files',
   'ref.noticeTooLarge': '{count} images exceed the per-image size limit',
   'ref.noticeTooManyPixels': '{count} images exceed the pixel limit',
+  'ref.noticeMultiFrame': '{count} images are animations or multi-frame files',
+  'ref.noticeStillTooLarge': '{count} images still exceed the per-image size limit after compression; use smaller images',
   'ref.noticeUndecodable': '{count} images could not be read as images',
 }
 
