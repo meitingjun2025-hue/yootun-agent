@@ -29,3 +29,9 @@
 - IM 机器人新增确定性回归：启动目录就绪后关闭，旧实现卸载提前返回必败；新实现等待挂载收口、放行后临时根目录完全删除。整包 151 项通过；同回归在 6 份套件并发压力下 24/24 通过。
 - `typecheck-tests.mjs` 351 文件 0 错误；根 `pnpm run lint` 通过；`git diff --check` 干净。
 - 注入品牌环境、默认并发 3 执行 `node yootun/scripts/self-test.mjs --behavior-gate`，30 个包全部通过。
+
+## 6. 第二轮：IM 机器人套件其余三处两步式竞态
+
+远端运行 `50799863737` 的 `dsh-im-bots` 失败在 `workspace-group.test.ts:328`（分组顺序读到 `[派生, Existing]`）。该用例只等「分组出现」就断言顺序，而登记是「`create` 前插 → `setTitle` → `insertBefore` 移到末尾」三步。同轮 8 份套件并发压力另枚举出两处同类问题：`bots.test.ts` 两条 fatal 用例只等内存态就读 state 文件（落盘是 fire-and-forget）；`workspace-migration.test.ts` 只等注册表删除 cwd 就断言目录已移走（移动在注册表提交之后）。三处均改为等待最终事实（最终顺序 / state 文件落 fatal / 旧目录消失且目标文件可读）后再核对，产品代码不变。
+
+验收：修复前 8×4 并发 13/32 轮失败；修复后 32/32 轮零失败，`workspace-group`、`bots`、`workspace-migration` 定向全过。

@@ -598,6 +598,8 @@ test('a refused credential latches fatal into the state file', async () => {
     await waitFor(async () => (await statusRow(harness, 'bot-w1')).state === 'fatal')
     const row = await statusRow(harness, 'bot-w1')
     assert.ok(!String(row.reason).includes('bad-secret'), 'the reason never carries the secret')
+    // 落盘是 fire-and-forget：等 state 文件落到 fatal 再核对（内存态先于文件）。
+    await waitFor(async () => (await readState(harness.home)).bots['bot-w1']?.state === 'fatal')
     const latched = await readState(harness.home)
     assert.equal(latched.bots['bot-w1']?.state, 'fatal')
   } finally {
@@ -610,6 +612,7 @@ test('an enabled bot whose credential does not resolve mounts fatal', async () =
   try {
     await waitFor(async () => (await statusRow(harness, 'bot-w1')).state === 'fatal')
     assert.ok(harness.ctx.bots.every(candidate => candidate.id !== 'wecom:aibot_demo'))
+    await waitFor(async () => (await readState(harness.home)).bots['bot-w1']?.state === 'fatal')
     const latched = await readState(harness.home)
     assert.equal(latched.bots['bot-w1']?.state, 'fatal')
   } finally {

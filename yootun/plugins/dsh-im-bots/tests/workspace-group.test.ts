@@ -323,9 +323,16 @@ test('boot registers the derived directory as a group appended after the existin
   })
   try {
     const registry = harness.ctx.workspaceRegistry
-    const group = await waitFor(() => registry.list().find(workspace => workspace.title === GROUP_TITLE))
+    // 登记的完成信号是最终顺序：官方 create 先前插，登记随后 insertBefore 移到末尾；
+    // 只等「分组出现」会读到前插态。
+    const titles = await waitFor(() => {
+      const list = registry.list().map(workspace => workspace.title)
+      return list.at(-1) === GROUP_TITLE && list.includes('Existing') ? list : false
+    })
+    assert.deepEqual(titles, ['Existing', GROUP_TITLE])
+    const group = registry.list().find(workspace => workspace.title === GROUP_TITLE)
+    assert.ok(group !== undefined)
     assert.equal(group.path, await realpath(botDirectory(harness.home)))
-    assert.deepEqual(registry.list().map(workspace => workspace.title), ['Existing', GROUP_TITLE])
     assert.deepEqual([...group.sessionIds], [])
   } finally {
     await harness.close()

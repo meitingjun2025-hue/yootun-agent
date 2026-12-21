@@ -96,6 +96,12 @@ test('an exact legacy cwd is deleted from the registry and its directory moves b
         const migrated = await readRegistry(home)
         return migrated.bots.find(record => record.id === 'bot-legacy')?.composition?.cwd === undefined
       })
+      // 目录移动发生在注册表提交之后（两步不是同一事务）：等移动落地再核对。
+      await waitFor(async () => {
+        const sourceGone = await stat(route.source).then(() => false, () => true)
+        const kept = await readFile(join(route.target, 'user-file.txt'), 'utf8').then(() => true, () => false)
+        return sourceGone && kept
+      })
       const file = await readRegistry(home)
       const row = file.bots.find(record => record.id === 'bot-legacy')
       assert.ok(row !== undefined)
