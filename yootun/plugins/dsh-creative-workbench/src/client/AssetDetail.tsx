@@ -37,6 +37,7 @@ import {
   type CreativeFilePayload,
 } from './api.ts'
 import type { CreativeAssetDetail, CreativeAssetId, CreativeImageMime, CreativeModelOption } from './schema.ts'
+import { setPromptDropPayload } from './drop-source.ts'
 import type { DetailTranslate } from './detail-locales.ts'
 import type { ResultTranslate } from './result-locales.ts'
 import type { ResultSlotRef } from './ResultGrid.tsx'
@@ -258,7 +259,7 @@ export function AssetDetail(props: AssetDetailProps): ReactNode {
     body = (
       <div className={css.detailSplit}>
         <div className={css.detailFigure}>
-          {imageBodyOf(t, image, () => { setImageAttempt(value => value + 1) }, () => { setZoomed(true) })}
+          {imageBodyOf(t, image, detail?.assetId ?? assetId, () => { setImageAttempt(value => value + 1) }, () => { setZoomed(true) })}
         </div>
         <div className={css.detailAside}>
           <div className={css.detailAsideScroll}>
@@ -379,12 +380,14 @@ function MetaItem(props: { t: DetailTranslate; labelKey: Parameters<DetailTransl
 }
 
 /**
- * 详情大图区：ready 是可放大按钮，loading / failed 是状态占位（失败给重试；
- * 预览加载失败不妨碍已知信息与删除操作，§1.5）。
+ * 详情大图区：ready 是可放大按钮（可拖入提示词：内部拖放载荷携带本作品 ID，
+ * 见 `drop-source.ts`），loading / failed 是状态占位（失败给重试；预览加载
+ * 失败不妨碍已知信息与删除操作，§1.5）。
  */
 function imageBodyOf(
   t: DetailTranslate,
   image: ReturnType<typeof useCreativeImage>,
+  assetId: CreativeAssetId,
   onRetry: () => void,
   onEnlarge: () => void,
 ): ReactNode {
@@ -396,7 +399,16 @@ function imageBodyOf(
         aria-label={t('detail.imageLabel')}
         onClick={onEnlarge}
       >
-        <img className={css.detailImage} src={image.url} alt='' decoding='async' />
+        <img
+          className={css.detailImage}
+          src={image.url}
+          alt=''
+          decoding='async'
+          onDragStart={event => {
+            if (event.dataTransfer === null) return
+            setPromptDropPayload(event.dataTransfer, [{ kind: 'gallery', assetId }])
+          }}
+        />
       </button>
     )
   }

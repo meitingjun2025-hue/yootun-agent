@@ -45,7 +45,7 @@ export function RecentRuns(props: RecentRunsProps): ReactNode {
         <button type='button' className={css.historyItem} aria-label={label} title={label}
           data-active={active || undefined} aria-current={active || undefined}
           onClick={() => { onSelect(run.runId, index) }}>
-          {assetId ? <GalleryThumb t={t} assetId={assetId} /> : <span aria-hidden='true'>{tileStatus}</span>}
+          {assetId ? <GalleryThumb t={t} assetId={assetId} dragAssetId={assetId} /> : <span aria-hidden='true'>{tileStatus}</span>}
         </button>
       </li>,
     ]

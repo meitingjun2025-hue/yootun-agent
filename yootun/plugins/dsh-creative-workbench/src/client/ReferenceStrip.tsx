@@ -3,15 +3,18 @@
  * 受控纯展示组件——条目、序号、状态与计数全部来自 props，操作只回调
  * `onAddFiles` / `onGalleryPick` / `onRemove` / `onMove`，不持有业务状态。
  * 覆盖四个同序入口：文件选择（隐藏 `input`）、拖放、粘贴与图库选择回调；
- * 空态即画板 F 基准（虚线框 + 添加按钮 + 说明文字）。解析中、图库删除失败、
- * 满员与提交阻断都有文字状态；拒绝原因经礼貌播报区（`role="status"`）只读
- * 一次，成功添加不播报（数量由计数行表达当前列表，REF-01）；有参考时常驻
- * 发送说明（§1.4：说明发送目的与本机保存范围，不声称图片不离开本机）。
+ * 空态即画板 F 基准（虚线框 + 添加按钮 + 说明文字）。已添加项的缩略图可拖
+ * 入提示词复用（1221 拖入引用实施单：内部拖放载荷携带草稿稳定 key），本区
+ * 域自身的拖放只入库、不插标签。解析中、图库删除失败、满员与提交阻断都有
+ * 文字状态；拒绝原因经礼貌播报区（`role="status"`）只读一次，成功添加不播
+ * 报（数量由计数行表达当前列表，REF-01）；有参考时常驻发送说明（§1.4：说
+ * 明发送目的与本机保存范围，不声称图片不离开本机）。
  * 样式全部官方语义 token，明暗跟随宿主；悬停增强仅精确指针。
  * @module
  */
 import { useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type ReactNode } from 'react'
 import { referenceRejectionNoticeOf, type ReferenceAddResult, type ReferenceItem } from './references.ts'
+import { setPromptDropPayload } from './drop-source.ts'
 import { IconUploadOutlineRegular, IconCloseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { RefTranslate } from './reference-locales.ts'
 import css from './references.module.css'
@@ -198,7 +201,19 @@ function ReferenceChip(props: {
     <li className={css.chip} data-failed={item.phase === 'failed' ? 'true' : undefined}>
       <span className={css.thumbWrap}>
         {item.previewUrl !== null
-          ? <img className={css.thumb} src={item.previewUrl} alt={accessibleName} draggable={false} />
+          ? (
+              // 已添加参考可拖入提示词复用（1221 拖入引用实施单）：载荷携带草
+              // 稿稳定 key（`drop` 侧核对在册后原样引用）。
+              <img
+                className={css.thumb}
+                src={item.previewUrl}
+                alt={accessibleName}
+                onDragStart={event => {
+                  if (event.dataTransfer === null) return
+                  setPromptDropPayload(event.dataTransfer, [{ kind: 'draft', key: item.key }])
+                }}
+              />
+            )
           : (
               <span className={css.placeholder} data-thumb={item.thumbState}>
                 <span className={css.placeholderGlyph} aria-hidden='true'>▨</span>

@@ -168,6 +168,7 @@ export function CreationForm(props: CreationFormProps): ReactNode {
           refItems={refs.items}
           onChange={actions.setPromptSegments}
           onSubmit={actions.submit}
+          onDropReferences={actions.addReferencesForPromptDrop}
           placeholder={t('form.promptPlaceholder')}
           labelledById={promptLabelId}
           describedById={hasReadyRefs ? promptHintId : undefined}

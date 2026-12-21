@@ -19,6 +19,7 @@
     "src/client/canvas-locales.ts",
     "src/client/flows.ts",
     "src/client/references.ts",
+    "src/client/drop-source.ts",
     "src/client/image-preprocess.ts",
     "src/client/creative-store.ts",
     "src/client/use-creative.ts",

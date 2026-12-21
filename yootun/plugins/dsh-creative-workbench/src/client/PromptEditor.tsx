@@ -18,15 +18,22 @@
  *   上下键移动、Enter 确认、Esc 关闭保留字面 @、点击确认；浮层 portal 到
  *   body 并按光标矩形定位（上放不下改下方，双向夹取视口边距），滚动 /
    *  改尺寸即关，不遮挡、不裁切。无就绪参考或普通文本不弹层。
- * - 粘贴与拖入只取 `text/plain`（`execCommand('insertText')`，富文本与
- *   HTML 载荷一律丢弃，无脚本注入面）；Ctrl/Cmd+Enter 交 `onSubmit`。
+ * - 粘贴只取 `text/plain`（`execCommand('insertText')`，富文本与 HTML 载荷
+ *   一律丢弃，无脚本注入面）；Ctrl/Cmd+Enter 交 `onSubmit`。
+ * - 拖入（1221 拖入引用实施单）：内部拖放载荷（{@linkcode parsePromptDropPayload}
+ *   校验）与 OS 图片文件优先于纯文本，经 `onDropReferences` 入库后按实际落点
+ *   （`caretRangeFromPoint`，不可用时回退当前光标）插入与 @ 同款的原子标签
+ *   （一次事务进原生撤销栈；读取中占位项显示「读取中」形态，裁决后由参考草
+ *   稿投影就地刷新）；拒绝项无标签。绝对 URL 形状的 `text/plain`（作品 img
+ *   默认拖拽的对象 URL、外部链接）不插入，绝不写进提示词；普通文字拖放不变。
  * - 标签内容更新走 DOM API（属性赋值 + `replaceChildren`），无 HTML 字符串
  *   拼接面；浮层与标签的可见文本全部来自词典。
  * @module
  */
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ClipboardEvent, type CompositionEvent, type DragEvent, type FocusEvent, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import type { CreativePromptSegment } from './creative-store.ts'
+import type { CreativePromptDropResult, CreativePromptDropSource, CreativePromptSegment } from './creative-store.ts'
+import { isAbsoluteUrlShape, parsePromptDropPayload, PROMPT_REF_DROP_MIME } from './drop-source.ts'
 import type { ReferenceItem } from './references.ts'
 import type { RefTranslate } from './reference-locales.ts'
 import css from './prompt-editor.module.css'
@@ -66,6 +73,12 @@ export interface PromptEditorProps {
   refItems: readonly ReferenceItem[]
   /** 键入 / 粘贴 / 标签插入后的段落回写（解析自 DOM）。 */
   onChange(segments: readonly CreativePromptSegment[]): void
+  /**
+   * 拖入来源的入库裁决（store 的 `addReferencesForPromptDrop`；缺省不启用拖
+   * 入入库）：内部引用与 OS 图片文件在此入库，返回按输入顺序的稳定 key 与裁
+   * 决后草稿投影，编辑器只给非空 key 插标签。
+   */
+  onDropReferences?: ((sources: readonly CreativePromptDropSource[]) => CreativePromptDropResult) | undefined
   /** Ctrl/Cmd+Enter 提交（浮层开启时先关层再提交）。 */
   onSubmit(): void
   /** 空态占位文案（locale-owned）。 */
@@ -89,7 +102,7 @@ export interface PromptEditorProps {
  * @returns the editor region element.
  */
 export function PromptEditor(props: PromptEditorProps): ReactNode {
-  const { refT, segments, refItems, onChange, onSubmit, placeholder, labelledById, editorId, describedById, required, focusToken } = props
+  const { refT, segments, refItems, onChange, onSubmit, onDropReferences, placeholder, labelledById, editorId, describedById, required, focusToken } = props
   const editorRef = useRef<HTMLDivElement | null>(null)
   /** 最近一次写入 DOM 或解析回写的段落引用（同源比较，避免整树重渲染）。 */
   const syncedRef = useRef<readonly CreativePromptSegment[] | null>(null)
@@ -112,15 +125,17 @@ export function PromptEditor(props: PromptEditorProps): ReactNode {
 
   /** 解析当前 DOM 并回写（编辑与结构变更后的唯一回写入口）。原生撤销 / 重做
    * 重建的标签 span 携带插入时刻的旧内容：解析后一律按当前参考投影重同步
-   * （指纹相同则零改动，不扰动光标）。 */
-  const emitFromDom = useCallback((): void => {
+   * （指纹相同则零改动，不扰动光标）。拖入插入路径传入裁决后的草稿投影覆盖
+   * （闭包投影尚不含刚入册的占位项，覆盖避免读取中标签闪现失效形态）。 */
+  const emitFromDom = useCallback((projectionOverride?: readonly ReferenceItem[]): void => {
     const root = editorRef.current
     if (root === null) return
+    const projection = projectionOverride ?? refItems
     const parsed = collectSegments(root)
     syncedRef.current = parsed
     root.setAttribute('data-empty', parsed.length === 0 ? 'true' : 'false')
     for (const span of Array.from(root.querySelectorAll<HTMLSpanElement>('[data-ref-tag]'))) {
-      updateTagSpan(span, span.getAttribute('data-ref-tag') ?? '', refItems, refT)
+      updateTagSpan(span, span.getAttribute('data-ref-tag') ?? '', projection, refT)
     }
     onChange(parsed)
   }, [onChange, refItems, refT])
@@ -279,11 +294,111 @@ export function PromptEditor(props: PromptEditorProps): ReactNode {
     insertPlainText(event.clipboardData.getData('text/plain'))
   }, [insertPlainText])
 
+  /**
+   * 拖入参考标签的落点插入（1221 拖入引用实施单）：与 @ 确认同款的原子标签
+   * 逐枚成型（多枚以空格分隔、一次事务），定位拖放落点光标（句中以实际落点
+   * 为准；落点不可得回退当前光标，再回退末尾），走原生插入事务进撤销栈（宿
+   * 主引入异常换行时撤销回滚改受控手术，同 @ 确认守卫），插入后光标紧随最
+   * 后一枚标签可继续编辑。
+   */
+  const insertDroppedTags = useCallback((keys: readonly string[], items: readonly ReferenceItem[], clientX: number, clientY: number): void => {
+    const root = editorRef.current
+    const selection = window.getSelection()
+    if (root === null || selection === null) return
+    const entries: PickerEntry[] = []
+    for (const key of keys) {
+      const entry = droppedEntryOf(key, items, refT)
+      if (entry !== null) entries.push(entry)
+    }
+    if (entries.length === 0) return
+    const caret = dropCaretRangeOf(root, clientX, clientY)
+    root.focus()
+    const range = caret ?? collapsedCaretRangeOf(root, selection) ?? endRangeOf(root)
+    const token = `ref-tag-insert-${String(++insertTokenRef.current)}`
+    const html = entries.map((entry, position) => (position === 0 ? '' : ' ') + tagHtmlOf(entry, refT, token)).join('')
+    const brBefore = root.querySelectorAll('br').length
+    let inserted: HTMLSpanElement | null = null
+    selection.removeAllRanges()
+    selection.addRange(range)
+    try {
+      // 原生插入事务进浏览器撤销栈（Ctrl+Z 撤整批标签、重做恢复）；token 标
+      // 注每一枚，取最后一枚放置后置光标。
+      if (document.execCommand('insertHTML', false, html)) {
+        const marks = root.querySelectorAll<HTMLSpanElement>(`[data-insert-token="${token}"]`)
+        inserted = marks[marks.length - 1] ?? null
+      }
+    } catch {
+      inserted = null
+    }
+    if (inserted !== null && root.querySelectorAll('br').length !== brBefore) {
+      // 宿主在替换选区时引入了额外换行（会把换行注入发送文本）：撤销该事务
+      // 回滚 DOM 后改走受控手术；回滚失败时保留现结果（不二次插入）。
+      let undone = false
+      try {
+        undone = document.execCommand('undo', false)
+      } catch {
+        undone = false
+      }
+      if (undone) inserted = null
+    }
+    if (inserted === null) {
+      // 受控 Range 手术：逐枚插入完整标签节点（空格分隔）——前后文字原样
+      // 保留；此路径不进原生撤销栈（罕见降级）。
+      range.deleteContents()
+      const fragment = document.createDocumentFragment()
+      const spans: HTMLSpanElement[] = []
+      entries.forEach((entry, position) => {
+        if (position > 0) fragment.appendChild(document.createTextNode(' '))
+        const span = buildTagSpan(entry.refKey, items, refT)
+        span.setAttribute('data-insert-token', token)
+        spans.push(span)
+        fragment.appendChild(span)
+      })
+      range.insertNode(fragment)
+      inserted = spans[spans.length - 1] ?? null
+    }
+    if (inserted === null) return
+    for (const mark of Array.from(root.querySelectorAll<HTMLSpanElement>('[data-insert-token]'))) {
+      mark.removeAttribute('data-insert-token')
+    }
+    // 可靠后置光标：紧贴最后一枚标签之后，继续键入不进入标签内部。
+    const after = document.createRange()
+    after.setStartAfter(inserted)
+    after.collapse(true)
+    selection.removeAllRanges()
+    selection.addRange(after)
+  }, [refT])
+
   const handleDrop = useCallback((event: DragEvent<HTMLDivElement>): void => {
-    // 拖入按纯文本插入；拖动既有标签不带纯文本载荷，落点无变化（标签不复制）。
+    // 拖入接管：内部引用与 OS 图片文件优先于纯文本（富文本与 HTML 载荷一律
+    // 丢弃，无脚本注入面），经裁决入库后按落点插入参考标签——拒绝项无标签、
+    // 不吞用户文字。其余按纯文本插入；绝对 URL 形状的 text/plain（未挂内部
+    // 载荷的作品 img 默认拖拽的对象 URL、外部链接）绝不写进提示词。拖动既
+    // 有标签不带上述载荷，落点无变化（标签不复制）。
     event.preventDefault()
-    insertPlainText(event.dataTransfer.getData('text/plain'))
-  }, [insertPlainText])
+    const root = editorRef.current
+    const dataTransfer = event.dataTransfer
+    if (root === null || dataTransfer === null) return
+    const payload = parsePromptDropPayload(dataTransfer.getData(PROMPT_REF_DROP_MIME))
+    const files = Array.from(dataTransfer.files ?? [])
+    if (payload === null && files.length === 0) {
+      const text = dataTransfer.getData('text/plain')
+      if (text !== '' && !isAbsoluteUrlShape(text)) insertPlainText(text)
+      return
+    }
+    if (onDropReferences === undefined) return
+    const sources: readonly CreativePromptDropSource[] = payload !== null
+      ? payload.refs
+      : files.map(file => ({ kind: 'file' as const, file }))
+    const result = onDropReferences(sources)
+    const keys = result.keys.filter((key): key is string => key !== null)
+    if (keys.length === 0) return
+    insertDroppedTags(keys, result.items, event.clientX, event.clientY)
+    // 段落回写按裁决后投影重同步（闭包投影尚不含新占位项）；@ 触发检测与文
+    // 本插入共用同一收敛。
+    emitFromDom(result.items)
+    syncPickerWithCaret()
+  }, [emitFromDom, insertDroppedTags, insertPlainText, onDropReferences, syncPickerWithCaret])
 
   const handleDragOver = useCallback((event: DragEvent<HTMLDivElement>): void => {
     // 允许 drop（onDrop 统一按纯文本处理）。
@@ -522,6 +637,75 @@ function isItemReady(item: ReferenceItem | undefined): item is ReferenceItem {
 }
 
 /**
+ * 拖入 key 的插入条目：按裁决后投影取当前列表序（与提交发送序号同源）；读
+ * 取中占位给占位字形与「读取中」文案（就绪后由参考投影就地刷新为缩略图 +
+ * 编号）；不在册或失败项不给条目（拒绝路径不返回该 key）。
+ * @param key - the admitted reference item key.
+ * @param items - the post-admission draft projection.
+ * @param t - the reference translate helper.
+ * @returns the insert entry, or `null` when the key has no insertable item.
+ */
+function droppedEntryOf(key: string, items: readonly ReferenceItem[], t: RefTranslate): PickerEntry | null {
+  const item = items.find(entry => entry.key === key)
+  if (item === undefined) return null
+  const index = items.indexOf(item) + 1
+  if (item.phase === 'reading') {
+    return { refKey: key, index, thumbUrl: null, name: '', ariaLabel: t('ref.reading') }
+  }
+  if (!isItemReady(item)) return null
+  return {
+    refKey: key,
+    index,
+    thumbUrl: item.previewUrl,
+    name: item.kind === 'file' ? item.name : t('ref.galleryName'),
+    ariaLabel: accessibleNameOf(item, index, t),
+  }
+}
+
+/**
+ * 拖放落点的光标 Range：`caretRangeFromPoint`（Chrome）或
+ * `caretPositionFromPoint`（标准）取坐标处折叠光标；两者不可用（如 jsdom）
+ * 或落点不在编辑器内返回 `null`，调用方回退当前光标或末尾。
+ * @param root - the editor root element.
+ * @param x - the drop viewport x.
+ * @param y - the drop viewport y.
+ * @returns the caret range at the drop point, or `null`.
+ */
+function dropCaretRangeOf(root: HTMLElement, x: number, y: number): Range | null {
+  const doc = root.ownerDocument
+  let range: Range | null = null
+  const fromClientPoint = (doc as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null }).caretRangeFromPoint
+  if (typeof fromClientPoint === 'function') {
+    range = fromClientPoint.call(doc, x, y)
+  } else if (typeof doc.caretPositionFromPoint === 'function') {
+    const position = doc.caretPositionFromPoint(x, y)
+    if (position !== null) {
+      range = doc.createRange()
+      range.setStart(position.offsetNode, position.offset)
+      range.collapse(true)
+    }
+  }
+  if (range !== null && root.contains(range.startContainer)) return range
+  return null
+}
+
+/** 当前光标在编辑器内的折叠 Range；无选区、展开选区或光标不在编辑器内返回 `null`。 */
+function collapsedCaretRangeOf(root: HTMLElement, selection: Selection): Range | null {
+  if (selection.rangeCount === 0 || !selection.isCollapsed) return null
+  const range = selection.getRangeAt(0)
+  if (!root.contains(range.startContainer)) return null
+  return range
+}
+
+/** 编辑器内容末尾的折叠 Range（空编辑器也可放置）。 */
+function endRangeOf(root: HTMLElement): Range {
+  const range = document.createRange()
+  range.selectNodeContents(root)
+  range.collapse(false)
+  return range
+}
+
+/**
  * CSS module 类名收敛（命令式 DOM 需要非空字符串；缺名是资产管线的契约破
  * 坏，loud fail）。
  * @param name - the class export name.
@@ -614,11 +798,33 @@ function buildTagSpan(refKey: string, items: readonly ReferenceItem[], t: RefTra
  */
 function updateTagSpan(span: HTMLSpanElement, refKey: string, items: readonly ReferenceItem[], t: RefTranslate): void {
   const item = items.find(entry => entry.key === refKey)
+  if (item !== undefined && item.phase === 'reading') {
+    // 读取中占位形态（拖入路径的解析间隙）：占位字形 + 「读取中」，不标失效
+    // ——提交由 refsReading 阻断，就绪后指纹变化自动刷新为缩略图 + 编号。
+    if (span.dataset.synced === 'reading') return
+    span.removeAttribute('data-stale')
+    span.setAttribute('data-reading', 'true')
+    span.setAttribute('role', 'img')
+    span.setAttribute('aria-label', t('ref.reading'))
+    span.replaceChildren()
+    const glyph = document.createElement('span')
+    glyph.className = classOf('tagGlyph')
+    glyph.setAttribute('aria-hidden', 'true')
+    glyph.textContent = '▨'
+    span.appendChild(glyph)
+    const label = document.createElement('span')
+    label.className = classOf('tagText')
+    label.textContent = t('ref.reading')
+    span.appendChild(label)
+    span.setAttribute('data-synced', 'reading')
+    return
+  }
   if (isItemReady(item)) {
     const index = items.indexOf(item) + 1
     const fingerprint = `live:${String(index)}:${item.previewUrl ?? ''}:${accessibleNameOf(item, index, t)}`
     if (span.dataset.synced === fingerprint) return
     span.removeAttribute('data-stale')
+    span.removeAttribute('data-reading')
     span.setAttribute('role', 'img')
     span.setAttribute('aria-label', accessibleNameOf(item, index, t))
     span.replaceChildren()
@@ -645,6 +851,7 @@ function updateTagSpan(span: HTMLSpanElement, refKey: string, items: readonly Re
   }
   if (span.dataset.synced === 'stale') return
   span.setAttribute('data-stale', 'true')
+  span.removeAttribute('data-reading')
   span.setAttribute('role', 'img')
   span.setAttribute('aria-label', t('ref.tagStaleAria'))
   span.replaceChildren()

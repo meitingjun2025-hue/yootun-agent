@@ -33,6 +33,7 @@
 import { useCallback, useEffect, useRef, type ReactNode } from 'react'
 import { IconLoadingOutlineRegular, IconWarningTriangleOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { CreativeAssetId, CreativeRun, CreativeRunSlot } from './schema.ts'
+import { setPromptDropPayload } from './drop-source.ts'
 import { resultFailureKeyOf, type ResultLocaleKey, type ResultTranslate } from './result-locales.ts'
 import { useCreativeImage } from './use-creative-image.ts'
 import css from './results.module.css'
@@ -360,10 +361,23 @@ function bodyOf(
   )
 }
 
-/** 缩略图（受控读取、仅本机可读时加载；失败文字可辨）。 */
+/** 缩略图（受控读取、仅本机可读时加载；失败文字可辨；可拖入提示词：内部拖放载荷携带本作品 ID）。 */
 function SlotThumb(props: { t: ResultTranslate; assetId: CreativeAssetId }): ReactNode {
   const state = useCreativeImage({ assetId: props.assetId, variant: 'thumb' })
-  if (state.kind === 'ready') return <img className={css.slotThumb} src={state.url} alt='' decoding='async' />
+  if (state.kind === 'ready') {
+    return (
+      <img
+        className={css.slotThumb}
+        src={state.url}
+        alt=''
+        decoding='async'
+        onDragStart={event => {
+          if (event.dataTransfer === null) return
+          setPromptDropPayload(event.dataTransfer, [{ kind: 'gallery', assetId: props.assetId }])
+        }}
+      />
+    )
+  }
   if (state.kind === 'loading') {
     return <span className={css.slotThumbSpin} aria-hidden='true'><IconLoadingOutlineRegular size={16} /></span>
   }

@@ -97,6 +97,12 @@
   text-decoration: line-through;
 }
 
+/* 读取中标签（拖入解析间隙）：弱化文字色与占位字形，不用警示形态。 */
+.tag[data-reading='true'] {
+  color: var(--dsw-alias-label-secondary);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
 /* @ 选择浮层：portal 到 body 的紧凑卡片；列表内部滚动。 */
 .picker {
   position: fixed;

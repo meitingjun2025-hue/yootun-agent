@@ -18,7 +18,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { useState, type ReactNode } from 'react'
 import { PromptEditor } from '../../src/client/PromptEditor.tsx'
-import type { CreativePromptSegment } from '../../src/client/creative-store.ts'
+import type { CreativePromptDropResult, CreativePromptDropSource, CreativePromptSegment } from '../../src/client/creative-store.ts'
 import type { ReferenceItem } from '../../src/client/references.ts'
 import { refEn, refZh, type RefTranslate } from '../../src/client/reference-locales.ts'
 
@@ -37,9 +37,15 @@ const refT: RefTranslate = (key, values) => {
 }
 
 let submittedCount = 0
+/** 最近一次段落回写（拖入用例断言编辑事实源）。 */
+let lastSegments: readonly CreativePromptSegment[] | null = null
 
-/** 受控 harness：段落状态外置，提交计数与 store 同构。 */
-function Harness(props: { readonly items: readonly ReferenceItem[]; readonly initial?: readonly CreativePromptSegment[] }): ReactNode {
+/** 受控 harness：段落状态外置，提交计数与 store 同构；可选拖入裁决替身。 */
+function Harness(props: {
+  readonly items: readonly ReferenceItem[]
+  readonly initial?: readonly CreativePromptSegment[]
+  readonly onDropReferences?: (sources: readonly CreativePromptDropSource[]) => CreativePromptDropResult
+}): ReactNode {
   const [segments, setSegments] = useState<readonly CreativePromptSegment[]>(props.initial ?? [])
   return (
     <>
@@ -48,8 +54,9 @@ function Harness(props: { readonly items: readonly ReferenceItem[]; readonly ini
         refT={refT}
         segments={segments}
         refItems={props.items}
-        onChange={setSegments}
+        onChange={next => { lastSegments = next; setSegments(next) }}
         onSubmit={() => { submittedCount += 1 }}
+        onDropReferences={props.onDropReferences}
         placeholder='描述你想生成的画面…'
         labelledById='label-id'
         focusToken={0}
@@ -113,6 +120,7 @@ function firstTextNode(editor: HTMLElement): Text {
 
 beforeEach(() => {
   submittedCount = 0
+  lastSegments = null
   locale = 'zh'
 })
 
@@ -408,5 +416,198 @@ describe('提示词编辑器：标签随参考草稿联动', () => {
     })
     expect(editor.textContent).toBe('plain 文本')
     expect(editor.querySelector('img')).toBeNull()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 拖入（1221 拖入引用实施单）：内部载荷 / OS 文件按落点插标签；URL 形状文本
+// 防御。jsdom 无 caretRangeFromPoint，落点回退当前光标（真浏览器落点在仓外
+// Chrome 管线覆盖）。
+// ---------------------------------------------------------------------------
+
+/** 内部拖放载荷 MIME（与 drop-source.ts 同值；字符串字面量避免依赖导出）。 */
+const DROP_MIME = 'application/x-yootun-creative-ref'
+
+/** dataTransfer 替身（fireEvent.drop 注入；getData 按类型查表）。 */
+function dataTransferOf(table: Readonly<Record<string, string>>, files: readonly File[] = []): { getData(type: string): string; files: readonly File[] } {
+  return {
+    getData: (type: string): string => table[type] ?? '',
+    files,
+  }
+}
+
+/**
+ * 拖入裁决替身（store 动作同形）：png 文件按序发 key 并追加读取中占位投影、
+ * webp 拒绝；gallery 发稳定 key（对应 fixture 以同形 key 命名）；draft 核对
+ * 传入投影。返回的投影 = 传入 items + 新占位项（store 语义）。
+ */
+function admitterOf(items: readonly ReferenceItem[]): (sources: readonly CreativePromptDropSource[]) => CreativePromptDropResult {
+  let seq = 0
+  return sources => {
+    const projection = [...items]
+    const keys = sources.map(source => {
+      if (source.kind === 'file') {
+        if (source.file.type !== 'image/png') return null
+        const key = `file-drop-${String(++seq)}`
+        projection.push(itemFixture(key, { phase: 'reading', previewUrl: null, thumbState: 'none', name: source.file.name }))
+        return key
+      }
+      if (source.kind === 'draft') return items.some(item => item.key === source.key) ? source.key : null
+      return `gallery:${String(source.assetId)}`
+    })
+    return { keys, items: projection }
+  }
+}
+
+/** 把光标折叠定位并保持焦点在编辑器内（拖入落点回退路径的输入）。 */
+function focusCaretInside(editor: HTMLElement, textNode: Text, offset: number): void {
+  editor.focus()
+  collapseCaret(textNode, offset)
+}
+
+describe('提示词编辑器：拖入参考', () => {
+  it('内部载荷落点插入标签：前后文字原样保留、段落回写含 refTag', () => {
+    const galleryKey = 'gallery:cwa-0f1e2d3c-4b5a-4678-9abc-def012345678'
+    const items = [itemFixture(galleryKey, { kind: 'gallery', name: '', assetId: null })]
+    render(<Harness items={items} onDropReferences={admitterOf(items)} />)
+    const editor = screen.getByTestId('prompt-editor')
+    fireEvent.input(editor, { target: { textContent: '前后' } })
+    focusCaretInside(editor, firstTextNode(editor), 1)
+    fireEvent.drop(editor, {
+      clientX: 12,
+      clientY: 12,
+      dataTransfer: dataTransferOf({ [DROP_MIME]: JSON.stringify({ v: 1, refs: [{ kind: 'gallery', assetId: 'cwa-0f1e2d3c-4b5a-4678-9abc-def012345678' }] }) }),
+    })
+    const tags = editor.querySelectorAll<HTMLElement>('[data-ref-tag]')
+    expect(tags).toHaveLength(1)
+    expect(tags[0]?.getAttribute('data-ref-tag')).toBe(galleryKey)
+    // 前后文字原样保留（jsdom 落点回退当前光标——句中位置）。
+    expect(editor.textContent).toBe(`前${refT('ref.tagLabel', { index: 1 })}后`)
+    expect(lastSegments?.some(segment => segment.kind === 'refTag')).toBe(true)
+  })
+
+  it('OS 多文件混合：仅通过项插标签（读取中占位、空格分隔）、拒绝项不插', () => {
+    const items: readonly ReferenceItem[] = []
+    render(<Harness items={items} onDropReferences={admitterOf(items)} />)
+    const editor = screen.getByTestId('prompt-editor')
+    fireEvent.drop(editor, {
+      clientX: 0,
+      clientY: 0,
+      dataTransfer: dataTransferOf({ 'text/plain': '拖拽附带的路径文本' }, [
+        new File([new Uint8Array([1])], 'a.webp', { type: 'image/webp' }),
+        new File([new Uint8Array([2])], 'b.png', { type: 'image/png' }),
+        new File([new Uint8Array([3])], 'c.png', { type: 'image/png' }),
+      ]),
+    })
+    const tags = editor.querySelectorAll<HTMLElement>('[data-ref-tag]')
+    expect(tags).toHaveLength(2)
+    // 占位项显示「读取中」形态（store 裁决后的投影）；多枚以空格分隔。
+    expect(editor.textContent).toBe(`▨${refT('ref.reading')} ▨${refT('ref.reading')}`)
+    // files 优先于 text/plain：拖拽附带的路径文本不落（段落仅含标签与空格分隔）。
+    expect(editor.textContent).not.toContain('webp')
+    expect(editor.textContent).not.toContain('路径文本')
+    expect(lastSegments?.every(segment => segment.kind !== 'text' || segment.text.trim() === '')).toBe(true)
+  })
+
+  it('绝对 URL 形状的 text/plain 不插入（作品 img 默认拖拽的对象 URL）', () => {
+    render(<Harness items={[itemFixture('file-1')]} onDropReferences={admitterOf([])} />)
+    const editor = screen.getByTestId('prompt-editor')
+    fireEvent.input(editor, { target: { textContent: '草稿文字' } })
+    const before = editor.textContent
+    fireEvent.drop(editor, {
+      clientX: 0,
+      clientY: 0,
+      dataTransfer: dataTransferOf({ 'text/plain': 'blob:http://127.0.0.1:18100/abc', 'text/uri-list': 'blob:http://127.0.0.1:18100/abc' }),
+    })
+    expect(editor.textContent).toBe(before)
+    expect(editor.querySelectorAll('[data-ref-tag]')).toHaveLength(0)
+    // 外部链接同样拒绝。
+    fireEvent.drop(editor, {
+      clientX: 0,
+      clientY: 0,
+      dataTransfer: dataTransferOf({ 'text/plain': 'https://example.invalid/a.png', 'text/uri-list': 'https://example.invalid/a.png' }),
+    })
+    expect(editor.textContent).toBe(before)
+  })
+
+  it('普通文字拖放仍按纯文本插入；旧版 img 拖拽（仅 uri-list）落点无变化', () => {
+    render(<Harness items={[itemFixture('file-1')]} onDropReferences={admitterOf([])} />)
+    const editor = screen.getByTestId('prompt-editor')
+    fireEvent.drop(editor, {
+      clientX: 0,
+      clientY: 0,
+      dataTransfer: dataTransferOf({ 'text/plain': '拖入的说明' }),
+    })
+    expect(editor.textContent).toBe('拖入的说明')
+    // 仅 uri-list：无文本载荷、无 payload、无 files → 无变化。
+    fireEvent.drop(editor, {
+      clientX: 0,
+      clientY: 0,
+      dataTransfer: dataTransferOf({ 'text/uri-list': 'blob:http://127.0.0.1:18100/x', 'text/html': '<img src="blob:x">' }),
+    })
+    expect(editor.textContent).toBe('拖入的说明')
+  })
+
+  it('伪造载荷落回文本分支：URL 拒绝、普通文字插入', () => {
+    render(<Harness items={[itemFixture('file-1')]} onDropReferences={admitterOf([])} />)
+    const editor = screen.getByTestId('prompt-editor')
+    fireEvent.drop(editor, {
+      clientX: 0,
+      clientY: 0,
+      dataTransfer: dataTransferOf({ [DROP_MIME]: 'not-json', 'text/plain': '正文' }),
+    })
+    expect(editor.textContent).toBe('正文')
+    expect(editor.querySelectorAll('[data-ref-tag]')).toHaveLength(0)
+  })
+
+  it('全部来源被裁决拒绝：无标签、无文字变化', () => {
+    render(<Harness items={[]} onDropReferences={admitterOf([])} />)
+    const editor = screen.getByTestId('prompt-editor')
+    fireEvent.input(editor, { target: { textContent: '已有文字' } })
+    fireEvent.drop(editor, {
+      clientX: 0,
+      clientY: 0,
+      dataTransfer: dataTransferOf({}, [new File([new Uint8Array([1])], 'a.webp', { type: 'image/webp' })]),
+    })
+    expect(editor.textContent).toBe('已有文字')
+    expect(editor.querySelectorAll('[data-ref-tag]')).toHaveLength(0)
+  })
+
+  it('读取中占位项显示「读取中」形态；就绪后刷新为编号', () => {
+    const reading = itemFixture('file-drop-1', { phase: 'reading', previewUrl: null, thumbState: 'none' })
+    const ready = itemFixture('file-drop-1')
+    const { rerender } = render(<Harness items={[reading]} onDropReferences={admitterOf([reading])} />)
+    const editor = screen.getByTestId('prompt-editor')
+    fireEvent.drop(editor, {
+      clientX: 0,
+      clientY: 0,
+      dataTransfer: dataTransferOf({ [DROP_MIME]: JSON.stringify({ v: 1, refs: [{ kind: 'draft', key: 'file-drop-1' }] }) }),
+    })
+    const tag = editor.querySelector<HTMLElement>('[data-ref-tag]')
+    expect(tag?.getAttribute('data-reading')).toBe('true')
+    expect(tag?.getAttribute('data-stale')).toBeNull()
+    expect(tag?.textContent).toContain(refT('ref.reading'))
+    expect(tag?.getAttribute('aria-label')).toBe(refT('ref.reading'))
+    // 就绪后按当前投影刷新为缩略图 + 编号（读取中形态解除）。
+    rerender(<Harness items={[ready]} onDropReferences={admitterOf([ready])} />)
+    expect(tag?.getAttribute('data-reading')).toBeNull()
+    expect(tag?.getAttribute('data-reading')).not.toBe('true')
+    expect(tag?.textContent).toContain(refT('ref.tagLabel', { index: 1 }))
+    expect(tag?.querySelector('img')).not.toBeNull()
+  })
+
+  it('草稿 key 满员复用：既有项直接插标签（不经过入库）', () => {
+    const existing = itemFixture('file-1')
+    render(<Harness items={[existing]} onDropReferences={admitterOf([existing])} />)
+    const editor = screen.getByTestId('prompt-editor')
+    fireEvent.drop(editor, {
+      clientX: 0,
+      clientY: 0,
+      dataTransfer: dataTransferOf({ [DROP_MIME]: JSON.stringify({ v: 1, refs: [{ kind: 'draft', key: 'file-1' }] }) }),
+    })
+    const tags = editor.querySelectorAll<HTMLElement>('[data-ref-tag]')
+    expect(tags).toHaveLength(1)
+    expect(tags[0]?.getAttribute('data-ref-tag')).toBe('file-1')
+    expect(tags[0]?.textContent).toContain(refT('ref.tagLabel', { index: 1 }))
   })
 })

@@ -17,6 +17,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { IconCloseOutlineRegular, IconLoadingOutlineRegular, IconWarningTriangleOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { CreativeAssetId } from './schema.ts'
+import { setPromptDropPayload } from './drop-source.ts'
 import type { ResultSlotRef } from './ResultGrid.tsx'
 import type { ResultTranslate } from './result-locales.ts'
 import { useCreativeImage } from './use-creative-image.ts'
@@ -144,6 +145,11 @@ export function ImagePreview(props: ImagePreviewProps): ReactNode {
             decoding='async'
             style={widthPx !== null ? { width: `${String(widthPx)}px`, height: 'auto' } : undefined}
             onLoad={event => { setNaturalWidth(event.currentTarget.naturalWidth) }}
+            onDragStart={event => {
+              // 可拖入提示词：内部拖放载荷携带本作品 ID（drop-source.ts）。
+              if (event.dataTransfer === null) return
+              setPromptDropPayload(event.dataTransfer, [{ kind: 'gallery', assetId }])
+            }}
           />
         )}
         {image.kind === 'loading' && (

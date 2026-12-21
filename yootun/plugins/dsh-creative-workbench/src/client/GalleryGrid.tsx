@@ -10,13 +10,15 @@
  *   图选择（参考图草稿、确认动作归调用方，本组件不实现）。
  * - 缩略图经 {@linkcode GalleryThumb} 进入视口后才读取（IntersectionObserver；
  *   不支持时立即读取），只读 `thumb` 变体，禁止全量原图预载；对象 URL 由
- *   `useCreativeImage` 在卸载或替换时回收。
+ *   `useCreativeImage` 在卸载或替换时回收。缩略图可拖入提示词（1221 拖入引
+ *   用实施单：内部拖放载荷携带图库作品 ID，`drop` 侧入库后 Host 归属裁决）。
  * - 收藏在途按钮禁用；触屏基线触达 ≥44px；业务状态有文字，不只靠颜色。
  * @module
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { IconLoadingOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { CreativeAssetId, CreativeGalleryItem } from './schema.ts'
+import { setPromptDropPayload } from './drop-source.ts'
 import type { GalleryTranslate } from './gallery-locales.ts'
 import { useCreativeImage } from './use-creative-image.ts'
 import { FavoriteHeart } from './FavoriteHeart.tsx'
@@ -116,7 +118,7 @@ function GalleryCard(props: {
           else onOpenDetail(item.assetId, item)
         }}
       >
-        <GalleryThumb t={t} assetId={item.assetId} />
+        <GalleryThumb t={t} assetId={item.assetId} dragAssetId={item.assetId} />
       </button>
       <div className={css.cardCaption}>
         <span className={css.cardModel} title={item.modelLabel}>{item.modelLabel}</span>
@@ -146,12 +148,15 @@ function GalleryCard(props: {
 
 /**
  * 缩略图懒加载占位：进入视口（含 rootMargin 预读带）后才挂载读取组件；
- * `IntersectionObserver` 不可用的环境立即读取。
+ * `IntersectionObserver` 不可用的环境立即读取。`dragAssetId` 提供时缩略图可
+ * 拖入提示词（内部拖放载荷，见 {@linkcode setPromptDropPayload}）；缺省时显
+ * 式禁拖——`img` 默认可拖会向放置目标投递对象 URL 文本。
  * @param props.t - gallery translate helper.
  * @param props.assetId - the asset whose thumb variant to load.
+ * @param props.dragAssetId - the asset id carried as the drag payload; omit to disable dragging.
  * @returns the placeholder or loaded thumbnail.
  */
-export function GalleryThumb(props: { t: GalleryTranslate; assetId: CreativeAssetId }): ReactNode {
+export function GalleryThumb(props: { t: GalleryTranslate; assetId: CreativeAssetId; dragAssetId?: CreativeAssetId | undefined }): ReactNode {
   const holderRef = useRef<HTMLSpanElement | null>(null)
   const [inView, setInView] = useState(false)
   useEffect(() => {
@@ -171,14 +176,26 @@ export function GalleryThumb(props: { t: GalleryTranslate; assetId: CreativeAsse
     return () => { observer.disconnect() }
   }, [])
   if (!inView) return <span ref={holderRef} className={css.thumbPending} aria-hidden='true' />
-  return <LoadedThumb t={props.t} assetId={props.assetId} />
+  return <LoadedThumb t={props.t} assetId={props.assetId} dragAssetId={props.dragAssetId} />
 }
 
 /** 已放行的缩略图：受控读取 `thumb` 变体（URL 生命周期归 useCreativeImage）。 */
-function LoadedThumb(props: { t: GalleryTranslate; assetId: CreativeAssetId }): ReactNode {
-  const { t, assetId } = props
+function LoadedThumb(props: { t: GalleryTranslate; assetId: CreativeAssetId; dragAssetId?: CreativeAssetId | undefined }): ReactNode {
+  const { t, assetId, dragAssetId } = props
   const state = useCreativeImage({ assetId, variant: 'thumb' })
-  if (state.kind === 'ready') return <img className={css.thumb} src={state.url} alt='' decoding='async' />
+  if (state.kind === 'ready') {
+    return dragAssetId !== undefined
+      ? (
+          <img
+            className={css.thumb}
+            src={state.url}
+            alt=''
+            decoding='async'
+            onDragStart={event => { onThumbDragStart(event, dragAssetId) }}
+          />
+        )
+      : <img className={css.thumb} src={state.url} alt='' decoding='async' draggable={false} />
+  }
   if (state.kind === 'loading') {
     return (
       <span className={css.thumbSpin} aria-hidden='true'>
@@ -189,4 +206,16 @@ function LoadedThumb(props: { t: GalleryTranslate; assetId: CreativeAssetId }): 
   }
   if (state.kind === 'failed') return <span className={css.thumbFailed}>{t('gallery.thumbFailed')}</span>
   return null
+}
+
+/**
+ * 作品缩略图拖拽源（1221 拖入引用实施单）：写入内部拖放载荷（可信图库作品
+ * ID，`drop` 侧入库后 Host 归属裁决；`text/plain` 置空与载荷写入同在
+ * {@linkcode setPromptDropPayload} 统一入口）。
+ * @param event - the dragstart event.
+ * @param assetId - the asset to carry as the payload.
+ */
+function onThumbDragStart(event: DragEvent<HTMLImageElement>, assetId: CreativeAssetId): void {
+  if (event.dataTransfer === null) return
+  setPromptDropPayload(event.dataTransfer, [{ kind: 'gallery', assetId }])
 }

@@ -152,6 +152,24 @@ export interface CreativeRefDraftState {
  */
 export type CreativeSubmitBlockReason = 'inFlight' | 'unverified' | 'tracking' | 'refsReading' | 'refsFailed' | 'refsOverLimit' | 'stalePromptRefs'
 
+/**
+ * 提示词拖入的来源项（1221 拖入引用实施单）：内部拖放载荷（图库作品 ID、草
+ * 稿已有项 key）或 OS 本机图片文件。载荷形状校验在 `drop-source.ts`，这里只
+ * 接收已校验的值。
+ */
+export type CreativePromptDropSource =
+  | { readonly kind: 'file'; readonly file: File }
+  | { readonly kind: 'gallery'; readonly assetId: CreativeAssetId }
+  | { readonly kind: 'draft'; readonly key: string }
+
+/** 一次提示词拖入的入库结果：按输入顺序的稳定 key 与裁决后的草稿投影。 */
+export interface CreativePromptDropResult {
+  /** 每个来源对应的参考项 key；`null` = 该项未入库（拒绝 / 超限 / 不在册）。 */
+  readonly keys: readonly (string | null)[]
+  /** 裁决后的参考草稿投影（含新插入的读取中占位项）。 */
+  readonly items: readonly ReferenceItem[]
+}
+
 /** store 对外快照（组件经 useSyncExternalStore 读取；引用变化驱动渲染）。 */
 export interface CreativeWorkbenchState {
   readonly bootstrap: CreativeBootstrapState
@@ -231,6 +249,19 @@ export interface CreativeWorkbenchActions {
   isDraftDirty(): boolean
   /** 追加本机图片文件（选择、拖入、粘贴共用入口），按调用顺序入列。 */
   addReferenceFiles(files: readonly File[]): void
+  /**
+   * 提示词拖放入库裁决（1221 拖入引用实施单）：拖入编辑器的内部引用与 OS 图
+   * 片文件逐项入库——图库作品已在草稿即复用既有项（不重复添加、满员仍复用）；
+   * 不在草稿且有容量时按 `addGalleryReferences` 同一链路登记（提交时 Host 归
+   * 属裁决）；本机文件走与 `addReferenceFiles` 完全相同的预检 / 容量 / 占位 /
+   * 批处理；`draft` key 核对在册后原样复用。拒绝与超限逐原因聚合进一次播报
+   * （`lastResult`），未入库项返回 `null`——调用方不给它们插标签，不遗留错
+   * 误标签。返回按输入顺序的稳定 key 与裁决后的草稿投影（调用方按它立即渲
+   * 染读取中占位标签，不等重渲染）。
+   * @param sources - the dropped sources in user order.
+   * @returns the admitted keys (null = rejected) and the post-admission draft projection.
+   */
+  addReferencesForPromptDrop(sources: readonly CreativePromptDropSource[]): CreativePromptDropResult
   /** 追加图库作品引用（图库选择回调接线），按调用顺序入列。 */
   addGalleryReferences(assetIds: readonly CreativeAssetId[]): void
   /** 移除一项参考（解析中移除即取消：迟到结果不再落地）。 */
@@ -515,6 +546,7 @@ export class CreativeWorkbenchStore {
     isDraftDirty: () => this.#isDraftDirty(),
     retrySave: (runId, index) => { void this.#retrySave(runId, index) },
     addReferenceFiles: files => { this.#addReferenceFiles(files) },
+    addReferencesForPromptDrop: sources => { return this.#addReferencesForPromptDrop(sources) },
     addGalleryReferences: assetIds => { this.#addGalleryReferences(assetIds) },
     removeReference: key => { this.#removeReference(key) },
     moveReference: (key, direction) => { this.#moveReference(key, direction) },
@@ -972,9 +1004,47 @@ export class CreativeWorkbenchStore {
     this.#refSources.delete(entry.key)
     this.#refDigests.delete(entry.key)
     this.#setRefItems(current => current.filter(item => item.key !== entry.key))
+    // 批处理拒绝（重复 / 解码失败等）联动删除提示词中引用该 key 的标签段：
+    // 拖入路径不留指向已拒绝项的错误标签；无标签的草稿零变化。
+    this.#prunePromptTagOf(entry.key)
     // 异步失败移除同样位移其后项的编号：拍平文本统一同步重算。
     this.#refreshPromptFlat()
     counts.set(code, (counts.get(code) ?? 0) + 1)
+  }
+
+  /**
+   * 删除提示词段落中引用指定 key 的标签段并重算拍平文本（批处理拒绝的占位项
+   * 移除联动；用户手动移除参考不走此处——既有失效阻断语义保留）。
+   * @param key - the reference item key whose tags should be pruned.
+   */
+  #prunePromptTagOf(key: string): void {
+    const draft = this.#draft
+    if (draft === null) return
+    if (!draft.promptSegments.some(segment => segment.kind === 'refTag' && segment.refKey === key)) return
+    const next = draft.promptSegments.filter(segment => !(segment.kind === 'refTag' && segment.refKey === key))
+    this.#draft = { ...draft, promptSegments: next, prompt: this.#flattenPromptOf(next) }
+  }
+
+  /**
+   * 批处理重复判定命中既有项：占位项移除，提示词段落中引用占位 key 的标签改
+   * 绑到既有项的稳定 key 并重算拍平（提示词重拖同一文件复用原编号；DOM 侧标
+   * 签由编辑器随段落投影整体重建，`data-ref-tag` 同步）。参考条路径无标签，
+   * 只有占位移除（去重语义不变）。
+   * @param placeholderKey - the placeholder key being folded away.
+   * @param targetKey - the existing item key to rebind tags to.
+   */
+  #rebindPromptTagOf(placeholderKey: string, targetKey: string): void {
+    this.#refSources.delete(placeholderKey)
+    this.#refDigests.delete(placeholderKey)
+    this.#setRefItems(current => current.filter(item => item.key !== placeholderKey))
+    this.#refreshPromptFlat()
+    const draft = this.#draft
+    if (draft === null) return
+    if (!draft.promptSegments.some(segment => segment.kind === 'refTag' && segment.refKey === placeholderKey)) return
+    const next = draft.promptSegments.map(segment => segment.kind === 'refTag' && segment.refKey === placeholderKey
+      ? { kind: 'refTag' as const, refKey: targetKey }
+      : segment)
+    this.#draft = { ...draft, promptSegments: next, prompt: this.#flattenPromptOf(next) }
   }
 
   /** 在册对象 URL 创建（登记回收集合）。 */
@@ -1028,9 +1098,34 @@ export class CreativeWorkbenchStore {
   #addReferenceFiles(files: readonly File[]): void {
     const seq = this.#seq.current
     const rejected: RefRejectionCounts = new Map()
+    const capacity = this.#bootstrap.kind === 'ready' ? Math.max(0, this.#refLimit() - this.#refItems.length) : 0
+    const entries = this.#admitFileSources(files, rejected, capacity)
+    if (entries.length === 0) {
+      if (rejected.size > 0) {
+        this.#refLastResult = { addedCount: 0, rejected: refGroupsOf(rejected) }
+        this.#commit()
+      }
+      return
+    }
+    // 按调用顺序插入 reading 占位：用户顺序在此冻结，异步只填充投影。
+    this.#setRefItems(current => [...current, ...entries.map(readingFileItemOf)])
+    this.#commit()
+    void this.#runRefFileBatch(entries, seq, rejected)
+  }
+
+  /**
+   * 本机文件的同步准入（参考条与提示词拖入共用的同一管线）：预检 MIME / 空
+   * 文件 / 单张字节、按传入余量收敛容量；拒绝逐原因计入 {@linkcode rejected}
+   * （调用方聚合播报），接受项当场登记内存来源并返回批条目（占位插入与 commit
+   * 由调用方统一执行）。
+   * @param files - the files to admit, in user order.
+   * @param rejected - the rejection counter shared with the caller.
+   * @param capacity - the remaining reference capacity at call time.
+   * @returns the admitted batch entries.
+   */
+  #admitFileSources(files: readonly File[], rejected: RefRejectionCounts, capacity: number): RefBatchEntry[] {
+    if (this.#bootstrap.kind !== 'ready') return []
     const accepted: File[] = []
-    if (this.#bootstrap.kind !== 'ready') return
-    const capacity = Math.max(0, this.#refLimit() - this.#refItems.length)
     for (const file of files) {
       const precheck = classifyFileOf(file, this.#bootstrap.data.limits)
       if (precheck !== null) {
@@ -1043,50 +1138,137 @@ export class CreativeWorkbenchStore {
       }
       accepted.push(file)
     }
-    if (accepted.length === 0) {
-      if (rejected.size > 0) {
-        this.#refLastResult = { addedCount: 0, rejected: refGroupsOf(rejected) }
-        this.#commit()
-      }
-      return
-    }
-    // 按调用顺序插入 reading 占位：用户顺序在此冻结，异步只填充投影。
-    const entries: RefBatchEntry[] = accepted.map(file => {
+    return accepted.map(file => {
       const key = `file-${String(this.#refNextKey++)}`
       this.#refSources.set(key, { kind: 'file', file })
       return { key, source: { kind: 'file', file } }
     })
-    this.#setRefItems(current => [...current, ...entries.map(readingFileItemOf)])
-    this.#commit()
-    void this.#runRefFileBatch(entries, seq, rejected)
   }
 
-  /** 一批本机文件的完整处理（顺序读摘要 → 去重 → 有界并发安全预处理；聚合一次播报）。 */
-  async #runRefFileBatch(entries: readonly RefBatchEntry[], seq: number, precheckRejected: RefRejectionCounts): Promise<void> {
+  /**
+   * 提示词拖入的入库裁决（见动作面 JSDoc）：三来源按输入顺序逐项裁决——图库
+   * 作品已在草稿即复用既有 key（满员仍复用）；本机文件与图库新增共享同一容
+   * 量池；`draft` key 只核对在册。占位按输入顺序统一插入、同步拒绝聚合一次
+   * 播报后 commit；本机文件批沿用同一批处理（异步拒绝随占位移除联动修剪标
+   * 签段，见 {@linkcode #rejectRefEntry}）。
+   */
+  #addReferencesForPromptDrop(sources: readonly CreativePromptDropSource[]): CreativePromptDropResult {
+    const seq = this.#seq.current
+    if (this.#bootstrap.kind !== 'ready') {
+      return { keys: sources.map(() => null), items: this.#refItems }
+    }
+    const rejected: RefRejectionCounts = new Map()
+    const keys: (string | null)[] = []
+    const entries: RefBatchEntry[] = []
+    const fileEntries: RefBatchEntry[] = []
+    const galleryEntries: RefBatchEntry[] = []
+    let capacity = Math.max(0, this.#refLimit() - this.#refItems.length)
+    for (const source of sources) {
+      if (source.kind === 'draft') {
+        // 外来伪造的 key 不在册即拒绝（返回 null，无标签、无播报）。
+        keys.push(this.#refItems.some(item => item.key === source.key) ? source.key : null)
+        continue
+      }
+      if (source.kind === 'gallery') {
+        const existing = this.#refItems.find(item => item.kind === 'gallery' && item.assetId === source.assetId)
+        if (existing !== undefined) {
+          keys.push(existing.key)
+          continue
+        }
+        if (capacity <= 0) {
+          rejected.set('over_limit', (rejected.get('over_limit') ?? 0) + 1)
+          keys.push(null)
+          continue
+        }
+        capacity -= 1
+        const key = `gallery:${source.assetId}`
+        this.#refSources.set(key, { kind: 'gallery', assetId: source.assetId })
+        const entry: RefBatchEntry = { key, source: { kind: 'gallery', assetId: source.assetId } }
+        entries.push(entry)
+        galleryEntries.push(entry)
+        keys.push(key)
+        continue
+      }
+      const [entry] = this.#admitFileSources([source.file], rejected, Number.POSITIVE_INFINITY)
+      if (entry === undefined) {
+        keys.push(null)
+        continue
+      }
+      entries.push(entry)
+      fileEntries.push(entry)
+      // 占位无条件入册（本批可能命中内容重复而复用）：最终容量在批处理摘要
+      // 裁决——重复复用不占位、新文件超限届时拒绝并修剪标签。
+      keys.push(entry.key)
+    }
+    if (entries.length > 0) {
+      this.#setRefItems(current => [
+        ...current,
+        ...entries.map(entry => entry.source.kind === 'file' ? readingFileItemOf(entry) : readyGalleryItemOf(entry)),
+      ])
+      // 稳定图库 key 使重选 / 重拖同一作品复活既有标签：拍平文本按当前序列重算。
+      this.#refreshPromptFlat()
+      this.#commit()
+    }
+    if (rejected.size > 0 && fileEntries.length === 0) {
+      // 无本机文件批承接播报时（纯图库 / 纯 draft），同步拒绝在此一次播报。
+      this.#refLastResult = { addedCount: galleryEntries.length, rejected: refGroupsOf(rejected) }
+      this.#commit()
+    }
+    if (fileEntries.length > 0) {
+      void this.#runRefFileBatch(fileEntries, seq, rejected, galleryEntries.length)
+    }
+    for (const entry of galleryEntries) {
+      void this.#loadRefGalleryThumb(entry, seq)
+    }
+    return { keys, items: this.#refItems }
+  }
+
+  /**
+   * 一批本机文件的完整处理（顺序读摘要 → 按内容裁决复用 / 去重 / 延迟容量 →
+   * 有界并发安全预处理；聚合一 次播报）。{@linkcode extraAddedCount} 是与本批
+   * 同一调用中已入册的非文件项数（提示词拖入的图库引用），随本批就绪数合并
+   * 进播报结果。重复判定命中在册项（含本批先前幸存者）时占位项移除、标签改
+   * 绑到既有项——提示词重拖同一文件复用原编号，不重复添加、不播报；参考条
+   * 路径无标签，改绑零变化（拒绝语义不变）。提示词拖入的占位不受同步容量限
+   * 制（占位可能命中复用）：新文件的最终容量在本批摘要后裁决，超限占位移除
+   * 并按 over_limit 播报。
+   */
+  async #runRefFileBatch(entries: readonly RefBatchEntry[], seq: number, precheckRejected: RefRejectionCounts, extraAddedCount = 0): Promise<void> {
     const digests: (string | null)[] = []
     for (const entry of entries) {
       digests.push(await digestOfRefFile(entry.source))
     }
     if (this.#seq.current !== seq) return
-    // 已有就绪文件项的摘要 + 本批先前幸存者构成重复判定集合。
-    const kept = new Set<string>()
+    // 摘要 → 既有项映射（在册就绪文件项 + 本批先前幸存者）：复用与去重的同
+    // 一判定源，一律按内容摘要匹配（与文件名无关）。
+    const owners = new Map<string, string>()
     for (const item of this.#refItems) {
       const digest = this.#refDigests.get(item.key)
-      if (item.kind === 'file' && digest !== undefined) kept.add(digest)
+      if (item.kind === 'file' && digest !== undefined && !owners.has(digest)) owners.set(digest, item.key)
     }
     const failures: RefRejectionCounts = new Map()
     const survivors: RefBatchEntry[] = []
+    // 最终容量（提示词拖入占位可能超员，本批新文件按先后裁决；参考条路径同
+    // 步容量已保证充裕，此处恒有余量）。
+    let capacity = Math.max(0, this.#refLimit() - (this.#refItems.length - entries.length))
     for (const [index, entry] of entries.entries()) {
       const digest = digests[index]
       if (digest === null || digest === undefined) {
         this.#rejectRefEntry(entry, 'undecodable', failures)
         continue
       }
-      if (kept.has(digest)) {
-        this.#rejectRefEntry(entry, 'duplicate', failures)
+      const owner = owners.get(digest)
+      if (owner !== undefined) {
+        // 内容已在册（或本批先前幸存）：占位移除、标签改绑原项编号。
+        this.#rebindPromptTagOf(entry.key, owner)
         continue
       }
-      kept.add(digest)
+      if (capacity <= 0) {
+        this.#rejectRefEntry(entry, 'over_limit', failures)
+        continue
+      }
+      capacity -= 1
+      owners.set(digest, entry.key)
       this.#refDigests.set(entry.key, digest)
       survivors.push(entry)
     }
@@ -1103,8 +1285,12 @@ export class CreativeWorkbenchStore {
     if (this.#seq.current !== seq) return
     const merged: RefRejectionCounts = new Map(failures)
     for (const [code, count] of precheckRejected) merged.set(code, (merged.get(code) ?? 0) + count)
-    if (addedCount === 0 && merged.size === 0) return
-    this.#refLastResult = { addedCount, rejected: refGroupsOf(merged) }
+    if (addedCount + extraAddedCount === 0 && merged.size === 0) {
+      // 纯复用批次（无新增、无拒绝）：占位折叠已改内存投影，仍需重建快照广播。
+      this.#commit()
+      return
+    }
+    this.#refLastResult = { addedCount: addedCount + extraAddedCount, rejected: refGroupsOf(merged) }
     this.#commit()
   }
 
@@ -1148,6 +1334,9 @@ export class CreativeWorkbenchStore {
           bytes: prepared.blob.size,
         }
       : item))
+    // 读取中标签的拍平投影在就绪点重算（reading 拍空串 → 『图片N』）：
+    // 提示词可提交性与显示在落定后立即一致。
+    this.#refreshPromptFlat()
     this.#commit()
     return 'ready'
   }
