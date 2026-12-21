@@ -225,6 +225,9 @@ export interface CreativeWorkbenchActions {
   reloadRecent(): void
   /** 重新读取当前提交 run 的投影（删除后刷新槽位引用；不影响轮询节律）。 */
   refreshActiveRun(): void
+  /** 把一条历史 run 纳入只读跟随：未落定的快照进 watched 投影并按 run 单飞
+   * 轮询到落定（落定即停并重读近史）；已落定的 run 无需跟随，无操作。 */
+  watchRun(run: CreativeRun): void
   /** 恢复查询中断的 run（同一 runId 只读恢复；不补发 create）。 */
   resumeQuery(): void
   /** 对结果未确认（unverified）的意图再次核查本机登记；不补发 create。 */
@@ -554,6 +557,7 @@ export class CreativeWorkbenchStore {
     noteAssetDeleted: assetId => { this.#noteAssetDeleted(assetId) },
     removeRun: runId => this.#removeRun(runId),
     lookupRun: runId => this.#lookupRun(runId),
+    watchRun: run => { this.#watchRun(run) },
     resetReferences: () => {
       this.#releaseAllRefs()
       this.#commit()
@@ -809,6 +813,15 @@ export class CreativeWorkbenchStore {
     if (!this.#isTrackingComplete(run)) this.#scheduleWatch(runId)
   }
 
+  /** 历史 run 的只读跟随入口：未落定才登记 watched 并排轮询；已落定无操作。 */
+  #watchRun(rawRun: CreativeRun): void {
+    const run = sanitizeRun(rawRun, this.#deletedSlots, this.#deletedAssets)
+    if (this.#isTrackingComplete(run)) return
+    this.#setWatched(run.runId, run)
+    this.#commit()
+    this.#scheduleWatch(run.runId)
+  }
+
   /** active 跟踪轮询的恢复入口（全局单飞：已有循环在跑即不重入）。 */
   #startActivePolling(runId: CreativeRunId): void {
     if (this.#pollTimer !== null) return
@@ -969,6 +982,7 @@ export class CreativeWorkbenchStore {
   /** 新建创作：清空表单与参考草稿、恢复 F 默认值并回到空闲（清本机轮询；
   * 已受理任务由 Host 继续保存，近史与历史仍可查看）。 */
   #resetDraft(): void {
+    const abandoned = this.#submitState.kind === 'run' ? this.#submitState.run : null
     this.#clearPollTimer()
     this.#releaseAllRefs()
     this.#lastSubmitted = null
@@ -977,6 +991,14 @@ export class CreativeWorkbenchStore {
     }
     this.#submitState = { kind: 'idle' }
     this.#commit()
+    if (abandoned === null) return
+    // 已受理任务不随新建创作从页面消失：近史保留本批次；未落定的转入只读跟
+    // 随，落定后近史自动刷新到作品。
+    this.#reloadRecent()
+    if (!this.#isTrackingComplete(abandoned)) {
+      this.#setWatched(abandoned.runId, abandoned)
+      this.#scheduleWatch(abandoned.runId)
+    }
   }
 
   // -- 参考草稿：内部状态更新 ---------------------------------------------------
@@ -1465,10 +1487,9 @@ export class CreativeWorkbenchStore {
         if (this.#seq.current !== seq) return
         this.#submitState = { kind: 'run', run: sanitizeRun(run, this.#deletedSlots, this.#deletedAssets) }
         this.#commit()
+        this.#reloadRecent()
         if (!this.#isTrackingComplete(run)) {
           this.#pollTimer = setTimeout(() => { this.#pollRun(runId, seq) }, this.#pollIntervalMs)
-        } else {
-          this.#reloadRecent()
         }
       },
       error => {
@@ -1625,10 +1646,9 @@ export class CreativeWorkbenchStore {
               referenceCount: references.length,
             }
             this.#commit()
+            this.#reloadRecent()
             if (!this.#isTrackingComplete(outcome.run)) {
               this.#pollTimer = setTimeout(() => { this.#pollRun(outcome.run.runId, seq) }, this.#pollIntervalMs)
-            } else {
-              this.#reloadRecent()
             }
           },
           error => {

@@ -460,6 +460,85 @@ describe('创作台本次生成态舞台', () => {
     expect(screen.getByTestId('studio-canvas')).toBeDefined()
   })
 
+  it('生成中新建创作：本批次留在近史并可从近史跟随到落定作品', async () => {
+    let released = false
+    const summaryWire = (): Record<string, unknown> => ({
+      runId: RUN_NEW,
+      createdAt: '2026-12-18T09:10:00Z',
+      updatedAt: '2026-12-18T09:10:05Z',
+      phase: released ? 'settled' : 'tracking',
+      requestedCount: 1,
+      title: NEW_PROMPT,
+      images: [{ index: 1, remote: released ? 'succeeded' : 'queued', save: released ? 'saved' : 'none', assetId: released ? ASSET_NEW : null }],
+      cover: null,
+    })
+    respond = request => {
+      const body = request.body
+      switch (body['action']) {
+        case 'bootstrap': return okEnvelopeOf(BOOTSTRAP_WIRE)
+        case 'asset': return okEnvelopeOf({ asset: detailWireOf(RUN_NEW, ASSET_NEW, NEW_PROMPT) })
+        case 'create': return okEnvelopeOf({ run: runWireOf(RUN_NEW, 'tracking', 'queued', 'none', NEW_PROMPT), replayed: false })
+        case 'run': return okEnvelopeOf({ run: String(body['runId']) === RUN_NEW
+          ? runWireOf(RUN_NEW, released ? 'settled' : 'tracking', released ? 'succeeded' : 'queued', released ? 'saved' : 'none', NEW_PROMPT)
+          : runWireOf(RUN_OLD, 'settled', 'succeeded', 'saved', OLD_PROMPT) })
+        case 'recent': return okEnvelopeOf({ runs: [summaryWire(), ...BOOTSTRAP_WIRE.recent as Record<string, unknown>[]], nextCursor: null })
+        default: throw new Error(`unexpected action: ${String(body['action'])}`)
+      }
+    }
+    renderPage(new EmployeeSeat(), 10)
+    await screen.findByText(zh['form.prompt'])
+    await typePrompt(NEW_PROMPT)
+    fireEvent.click(submitButton())
+    await waitFor(() => { expect(screen.getByTestId('generation-stage').getAttribute('data-phase')).toBe('generating') })
+    // 新建创作：中央回到新草稿（无舞台），但本批次留在近史，不再从页面消失。
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(zh['action.new']) }))
+    await waitFor(() => { expect(screen.queryByTestId('generation-stage')).toBeNull() })
+    const tile = await screen.findByRole('button', { name: new RegExp('高山湖泊与白帆') })
+    expect(tile.getAttribute('aria-label')).toContain(resultZh['result.slotGenerating'])
+    // 从近史选回：watched 快照承接生成态，随后台落定自动换成原图画布（无需再点）。
+    fireEvent.click(tile)
+    await waitFor(() => { expect(screen.getByTestId('generation-stage').getAttribute('data-phase')).toBe('generating') })
+    released = true
+    await screen.findByTestId('canvas-image')
+    expect(screen.queryByTestId('generation-stage')).toBeNull()
+    expect(requests.filter(row => row.body['action'] === 'create')).toHaveLength(1)
+  })
+
+  it('重载后近史中的进行中批次：选中即跟随落定，不停在一次性的生成中快照', async () => {
+    let released = false
+    const trackingSummary = {
+      runId: RUN_NEW,
+      createdAt: '2026-12-18T09:10:00Z',
+      updatedAt: '2026-12-18T09:10:05Z',
+      phase: 'tracking',
+      requestedCount: 1,
+      title: NEW_PROMPT,
+      images: [{ index: 1, remote: 'queued', save: 'none', assetId: null }],
+      cover: null,
+    }
+    respond = request => {
+      const body = request.body
+      switch (body['action']) {
+        case 'bootstrap': return okEnvelopeOf({ ...BOOTSTRAP_WIRE, recent: [trackingSummary, ...BOOTSTRAP_WIRE.recent as Record<string, unknown>[]] })
+        case 'asset': return okEnvelopeOf({ asset: detailWireOf(RUN_NEW, ASSET_NEW, NEW_PROMPT) })
+        case 'run': return okEnvelopeOf({ run: String(body['runId']) === RUN_NEW
+          ? runWireOf(RUN_NEW, released ? 'settled' : 'tracking', released ? 'succeeded' : 'queued', released ? 'saved' : 'none', NEW_PROMPT)
+          : runWireOf(RUN_OLD, 'settled', 'succeeded', 'saved', OLD_PROMPT) })
+        case 'recent': return okEnvelopeOf({ runs: [trackingSummary, ...BOOTSTRAP_WIRE.recent as Record<string, unknown>[]], nextCursor: null })
+        default: throw new Error(`unexpected action: ${String(body['action'])}`)
+      }
+    }
+    renderPage(new EmployeeSeat(), 10)
+    await screen.findByText(zh['form.prompt'])
+    // 首屏自动落到最新的进行中批次：中央是生成态舞台。
+    await waitFor(() => { expect(screen.getByTestId('generation-stage').getAttribute('data-phase')).toBe('generating') })
+    // 后台落定：只读跟随把中央推进到原图画布，不停在一次性快照的「生成中」。
+    released = true
+    await screen.findByTestId('canvas-image')
+    expect(screen.queryByTestId('generation-stage')).toBeNull()
+    expect(requests.filter(row => row.body['action'] === 'create')).toHaveLength(0)
+  })
+
   it('主动选历史保留：生成期间显式选择历史仍可查看旧图', async () => {
     respond = request => {
       const body = request.body

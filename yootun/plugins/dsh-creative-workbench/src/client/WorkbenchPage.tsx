@@ -238,12 +238,15 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
     let cancelled = false
     void fetchCreativeRun(historyId).then(run => {
       if (cancelled) return
+      // 未落定的历史 run（重载后仍在生成、新建创作后从近史选回）纳入只读跟随：
+      // 中央随后台推进到作品，一次性快照不再停在「生成中」。
+      if (run.runId === historyId) actions.watchRun(run)
       setHistory({ id: historyId, key: historyReadKey, value: run.runId === historyId ? run : 'failed' })
     }, error => {
       if (!cancelled) setHistory({ id: historyId, key: historyReadKey, value: failureOf(error).code === 'CREATIVE_STORE_RUN_NOT_FOUND' ? 'cleared' : 'failed' })
     })
     return () => { cancelled = true }
-  }, [historyId, historyReadKey, employeeId])
+  }, [actions, historyId, historyReadKey, employeeId])
   const loaded = history?.id === historyId && history.key === historyReadKey ? history.value : null
   // 已选历史的查回承接：watched 快照（store 跟踪落定的最新投影）优先于一次性
   // 读取缓存——查回后的 tracking/保存中到 saved、失败、暂停都自动刷新到中央。
