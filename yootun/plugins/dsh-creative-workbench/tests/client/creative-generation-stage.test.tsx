@@ -422,7 +422,7 @@ describe('创作台本次生成态舞台', () => {
   })
 
   it('过渡到保存并加载完成：保存相位呈现后画布承接已保存作品', async () => {
-    let runCalls = 0
+    let saveComplete = false
     respond = request => {
       const body = request.body
       switch (body['action']) {
@@ -435,10 +435,10 @@ describe('创作台本次生成态舞台', () => {
         }
         case 'create': return okEnvelopeOf({ run: runWireOf(RUN_NEW, 'settled', 'succeeded', 'fetching', NEW_PROMPT), replayed: false })
         case 'run':
-          runCalls += 1
-          return okEnvelopeOf({ run: runCalls === 1
-            ? runWireOf(RUN_NEW, 'settled', 'succeeded', 'fetching', NEW_PROMPT)
-            : runWireOf(RUN_NEW, 'settled', 'succeeded', 'saved', NEW_PROMPT) })
+          if (body['runId'] === RUN_OLD) {
+            return okEnvelopeOf({ run: runWireOf(RUN_OLD, 'settled', 'succeeded', 'saved', OLD_PROMPT) })
+          }
+          return okEnvelopeOf({ run: runWireOf(RUN_NEW, 'settled', 'succeeded', saveComplete ? 'saved' : 'fetching', NEW_PROMPT) })
         case 'recent': return okEnvelopeOf({ runs: [], nextCursor: null })
         default: throw new Error(`unexpected action: ${String(body['action'])}`)
       }
@@ -447,16 +447,16 @@ describe('创作台本次生成态舞台', () => {
     await screen.findByText(zh['form.prompt'])
     await typePrompt(NEW_PROMPT)
     fireEvent.click(submitButton())
-    // 过渡到保存：远端已成功、本机取回中，舞台如实呈现保存相位。
+    // 先核对保存阶段及文案，再允许后续轮询取到已保存的作品。
     await waitFor(() => {
       expect(screen.getByTestId('generation-stage').getAttribute('data-phase')).toBe('saving')
+      expect(screen.getByText(zh['preview.saving'])).toBeDefined()
     })
-    expect(screen.getByText(zh['preview.saving'])).toBeDefined()
-    // 加载完成：保存落定后舞台退出，画布承接本次作品（完成态不变）。
+    saveComplete = true
     await waitFor(() => {
       expect(screen.queryByTestId('generation-stage')).toBeNull()
     })
-    expect(await screen.findByTestId('canvas-image')).toBeDefined()
+    expect((await screen.findByTestId('canvas-image')).getAttribute('alt')).toBe(NEW_PROMPT)
     expect(screen.getByTestId('studio-canvas')).toBeDefined()
   })
 

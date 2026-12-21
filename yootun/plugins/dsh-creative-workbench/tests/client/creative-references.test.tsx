@@ -575,18 +575,26 @@ describe('参考草稿处理（use-references）', () => {
     unmount()
     expect(revokedUrls.sort()).toEqual([...createdUrls].sort())
 
-    // reset：清空 + 回收 + 迟到结果不落地。
+    // 占位出现早于预处理启动。重置时让一项已有预览，另一项仍在处理中。
     const second = manualPreparer()
     const { result: result2 } = useTestReferences(second.prepareImage)
-    act(() => { result2.current.actions.addFiles([variedPng('x.png', 3)]) })
-    await waitForItemCount(() => result2.current.state.items, 1)
+    act(() => { result2.current.actions.addFiles([variedPng('ready.png', 3)]) })
+    await waitForDecodeCalls(second, 1)
+    act(() => { second.settle(0, { width: 10, height: 10, hasAlpha: false }) })
+    await waitForReady(() => result2.current.state.items, 1)
+    const previewCount = createdUrls.length
+    act(() => { result2.current.actions.addFiles([variedPng('pending.png', 4)]) })
+    await waitForDecodeCalls(second, 2)
+    expect(result2.current.state.items.map(item => item.phase)).toEqual(['ready', 'reading'])
+    expect(previewCount).toBe(3)
     act(() => { result2.current.actions.reset() })
     expect(result2.current.state.items).toHaveLength(0)
     expect(result2.current.state.lastResult).toBeNull()
-    await waitForDecodeCalls(second, 1)
-    act(() => { second.settle(0, { width: 10, height: 10, hasAlpha: false }) })
-    await act(async () => { await Promise.resolve() })
+    expect(revokedUrls).toEqual(createdUrls)
+    await act(async () => { second.settle(1, { width: 20, height: 20, hasAlpha: false }) })
     expect(result2.current.state.items).toHaveLength(0)
+    expect(result2.current.state.lastResult).toBeNull()
+    expect(createdUrls).toHaveLength(previewCount)
   })
 
   it('提交时才编码 dataUri：内容与 MIME 前缀正确、顺序与草稿一致', async () => {
