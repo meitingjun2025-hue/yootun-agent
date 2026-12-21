@@ -75,9 +75,27 @@ const DEFAULT_POLL_INTERVAL_MS = 3_000
 /** 参考批处理在途并发（1221 实施单）：大图解码像素约 96 MiB/张，两在途即可控。 */
 const REF_PREPROCESS_CONCURRENCY = 2
 
+/** 参考标签拍平文案的缺省格式（生产由接线方按 locale 注入覆盖）。 */
+const DEFAULT_PROMPT_REF_LABEL = (index: number): string => `图片${String(index)}`
+
+/**
+ * 提示词草稿段（编辑事实源）：普通文本或参考图引用标签。标签只存参考项的
+ * 稳定本地 `key`，绝不以数字、文件名或正则从普通文字反推引用；拍平投影
+ * （{@linkcode CreativeDraft.prompt}）在提交与统计时才按当前参考草稿把标签
+ * 转成『图片N』纯文本。类型是纯内存草稿形态，不进入任何请求或持久化。
+ */
+export type CreativePromptSegment =
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'refTag'; readonly refKey: string }
+
 /** 内存草稿（F 默认值在 bootstrap 就绪时初始化；`advancedOpen` 是纯 UI 态）。 */
 export interface CreativeDraft {
+  /** 拍平纯文本投影：标签按当前参考列表转为『图片N』，所引项失效时拍空串。
+   * 提交快照、字数统计与覆盖确认判定都读它，与编辑所见一致。 */
   prompt: string
+  /** 带标签的编辑事实源（{@linkcode CreativePromptSegment}）；`prompt` 是它
+   * 的拍平投影，参考草稿重排 / 移除后随之重算。 */
+  promptSegments: readonly CreativePromptSegment[]
   modelId: string
   /** `null` = 自动比例。 */
   ratio: CreativeRatio | null
@@ -128,9 +146,11 @@ export interface CreativeRefDraftState {
  * 新建生成的阻断原因（与提交守卫同一状态源派生；入口按钮按它禁用并提示，
  * store 入口仍以「原因非空」复核——渲染与点击之间状态变化由守卫兜底）。
  * `rejected` / 全部落定的 run 与全部就绪的参考不阻断；`refsOverLimit` 是参考
- * 张数超过当前模型上限（两通道均为 5），必须显式移除，绝不静默截断。
+ * 张数超过当前模型上限（两通道均为 5），必须显式移除，绝不静默截断；
+ * `stalePromptRefs` 是提示词中存在失效参考标签（所引项被移除 / 清空或图库作
+ * 品已删），必须删除失效标签或重新插入，绝不悄悄改指其他参考。
  */
-export type CreativeSubmitBlockReason = 'inFlight' | 'unverified' | 'tracking' | 'refsReading' | 'refsFailed' | 'refsOverLimit'
+export type CreativeSubmitBlockReason = 'inFlight' | 'unverified' | 'tracking' | 'refsReading' | 'refsFailed' | 'refsOverLimit' | 'stalePromptRefs'
 
 /** store 对外快照（组件经 useSyncExternalStore 读取；引用变化驱动渲染）。 */
 export interface CreativeWorkbenchState {
@@ -157,8 +177,17 @@ export interface CreativeWorkbenchState {
 
 /** store 动作面（组件保持纯展示；全部引用稳定）。 */
 export interface CreativeWorkbenchActions {
-  /** 更新提示词原文（不 trim；提交时去空白）。 */
+  /** 更新提示词原文（不 trim；提交时去空白）。纯文本整置：草稿段落重置为
+   * 单一文本段，既有标签随整置清空（历史回填 / 复用参数绝不错绑参考）。 */
   setPrompt(text: string): void
+  /**
+   * 以带标签的段落整置提示词草稿（提示词编辑器解析 DOM 后回写；编辑事实
+   * 源）。拍平文本随当前参考草稿一并更新：有效标签转『图片N』（N 为该项
+   * 当前列表编号），失效标签拍空串并由提交阻断兜底。数组按调用引用原样存
+   * 储（不可变约定，供编辑器做同源比较）。
+   * @param segments - the parsed prompt segments.
+   */
+  setPromptSegments(segments: readonly CreativePromptSegment[]): void
   /** 切换模型：兼容值保留，不兼容的档位与高级值重置为该模型默认。 */
   setModel(modelId: string): void
   setRatio(ratio: CreativeRatio | null): void
@@ -350,6 +379,12 @@ export interface CreativeWorkbenchStoreOptions {
   readonly pollIntervalMs?: number | undefined
   /** 安全预处理；缺省 `prepareReferenceImage`（浏览器实现，1221 实施单）。 */
   readonly prepareImage?: ReferenceImagePreparer | undefined
+  /**
+   * 参考标签的拍平文案（接收 1 起编号，返回标签纯文本，如『图片3』）：生产
+   * 由接线方按当前 locale 提供词典取值，拍平文本随之跟随界面语言；缺省为
+   * 中文固定格式（测试与降级共用）。
+   */
+  readonly promptRefLabel?: ((index: number) => string) | undefined
 }
 
 /**
@@ -360,6 +395,7 @@ export class CreativeWorkbenchStore {
   readonly #employee: StoreEmployee | null | undefined
   readonly #pollIntervalMs: number
   readonly #prepare: ReferenceImagePreparer
+  readonly #promptRefLabel: (index: number) => string
   readonly #listeners = new Set<() => void>()
   /** 员工代次镜像：换人 / 失联清空触发全量重置。 */
   #employeeId: string | null
@@ -425,6 +461,7 @@ export class CreativeWorkbenchStore {
     this.#employee = options.employee
     this.#pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS
     this.#prepare = options.prepareImage ?? prepareReferenceImage
+    this.#promptRefLabel = options.promptRefLabel ?? DEFAULT_PROMPT_REF_LABEL
     this.#employeeId = options.employee?.getSnapshot()?.employeeId ?? null
     this.#snapshot = this.#deriveSnapshot()
     // 员工代次轴：换人 / 失联快照清空 → 取消轮询、递增代次、全量重置并重载。
@@ -451,7 +488,12 @@ export class CreativeWorkbenchStore {
 
   /** 当前动作面（引用稳定；组件可直接解构）。 */
   readonly actions: CreativeWorkbenchActions = {
-    setPrompt: text => { this.#patchDraft({ prompt: text }) },
+    setPrompt: text => {
+      // 纯文本整置（历史回填 / 复用参数）：落为单一文本段，既有标签随整置
+      // 清空——回填文本不与任何参考项隐式绑定。
+      this.#patchDraft({ prompt: text, promptSegments: text === '' ? [] : [{ kind: 'text', text }] })
+    },
+    setPromptSegments: segments => { this.#setPromptSegments(segments) },
     setModel: modelId => { this.#setModel(modelId) },
     setRatio: ratio => { this.#patchDraft({ ratio }) },
     setResolution: resolution => { this.#patchDraft({ resolution }) },
@@ -813,6 +855,47 @@ export class CreativeWorkbenchStore {
     this.#commit()
   }
 
+  /** 带标签段落整置提示词草稿：编辑事实源与拍平投影一并写入（一次 commit）。 */
+  #setPromptSegments(segments: readonly CreativePromptSegment[]): void {
+    this.#patchDraft({ promptSegments: segments, prompt: this.#flattenPromptOf(segments) })
+  }
+
+  /** 标签所引参考项是否有效：在当前参考列表中且就绪（移除 / 清空 / 图库作
+   * 品删除后失效）。失效与否完全由参考草稿派生，不另存状态。 */
+  #isRefTagLive(refKey: string): boolean {
+    return this.#refItems.some(item => item.key === refKey && item.phase === 'ready')
+  }
+
+  /**
+   * 提示词段落 → 拍平纯文本：文本段原样拼接；有效参考标签转为该项的当前
+   * 列表编号（1 起，重排自动重算——提交守卫通过时参考全部就绪，列表序即发
+   * 送序，标签文本与有序 `references` 数组严格一致）；失效标签拍空串（提交
+   * 被 `stalePromptRefs` 阻断，拍平值不进入任何请求）。
+   * @param segments - the prompt segments to flatten.
+   * @returns the plain prompt text.
+   */
+  #flattenPromptOf(segments: readonly CreativePromptSegment[]): string {
+    let out = ''
+    for (const segment of segments) {
+      if (segment.kind === 'text') {
+        out += segment.text
+        continue
+      }
+      if (!this.#isRefTagLive(segment.refKey)) continue
+      const index = this.#refItems.findIndex(item => item.key === segment.refKey)
+      out += this.#promptRefLabel(index + 1)
+    }
+    return out
+  }
+
+  /** 参考草稿变化（重排 / 移除 / 清空 / 图库失效）后重算拍平文本；无标签的
+   * 草稿零变化（纯文本不受参考顺序影响）。 */
+  #refreshPromptFlat(): void {
+    if (this.#draft === null) return
+    if (!this.#draft.promptSegments.some(segment => segment.kind === 'refTag')) return
+    this.#draft = { ...this.#draft, prompt: this.#flattenPromptOf(this.#draft.promptSegments) }
+  }
+
   #setModel(modelId: string): void {
     if (this.#bootstrap.kind !== 'ready' || this.#draft === null) return
     const model = modelOptionOf(this.#bootstrap.data, modelId)
@@ -880,6 +963,8 @@ export class CreativeWorkbenchStore {
     for (const item of this.#refItems) this.#releaseRefItem(item)
     this.#refItems = []
     this.#refLastResult = null
+    // 全部标签失效：拍平文本同步重算（新建创作随后整草稿重置，无害）。
+    this.#refreshPromptFlat()
   }
 
   /** 把占位项从列表移除并聚合拒绝原因（不创建任何 URL）。 */
@@ -887,6 +972,8 @@ export class CreativeWorkbenchStore {
     this.#refSources.delete(entry.key)
     this.#refDigests.delete(entry.key)
     this.#setRefItems(current => current.filter(item => item.key !== entry.key))
+    // 异步失败移除同样位移其后项的编号：拍平文本统一同步重算。
+    this.#refreshPromptFlat()
     counts.set(code, (counts.get(code) ?? 0) + 1)
   }
 
@@ -1100,6 +1187,9 @@ export class CreativeWorkbenchStore {
       return { key, source: { kind: 'gallery', assetId } }
     })
     this.#setRefItems(current => [...current, ...entries.map(readyGalleryItemOf)])
+    // 稳定 key（gallery:assetId）使重选同一作品复活既有标签：拍平文本按当
+    // 前序列立即重算，显示与发送保持一致（选回不同作品则旧标签继续失效阻断）。
+    this.#refreshPromptFlat()
     this.#commit()
     for (const entry of entries) {
       void this.#loadRefGalleryThumb(entry, seq)
@@ -1111,6 +1201,8 @@ export class CreativeWorkbenchStore {
     if (target === undefined) return
     this.#releaseRefItem(target)
     this.#setRefItems(current => current.filter(item => item.key !== key))
+    // 引用该key的标签随之失效、其后标签编号位移：拍平文本同步重算。
+    this.#refreshPromptFlat()
     this.#commit()
   }
 
@@ -1125,6 +1217,8 @@ export class CreativeWorkbenchStore {
     next.splice(index, 1)
     next.splice(target, 0, moved)
     this.#refItems = next
+    // 位移改变相关标签的编号：拍平文本同步重算。
+    this.#refreshPromptFlat()
     this.#commit()
   }
 
@@ -1136,6 +1230,8 @@ export class CreativeWorkbenchStore {
     this.#setRefItems(current => current.map(item => item.key === target.key
       ? { ...item, phase: 'failed', previewUrl: null, thumbState: 'none', errorCode: 'gallery_missing' }
       : item))
+    // 引用该作品的标签随之失效：拍平文本同步重算。
+    this.#refreshPromptFlat()
     this.#commit()
   }
 
@@ -1199,7 +1295,9 @@ export class CreativeWorkbenchStore {
     // 单意图守卫：在途（pending/verifying）、结果未确认（unverified，先核实）
     // 与未完成的 run 都不接受重复生成（§1.3.3）；参考草稿未就绪同样拒绝。
     if (this.#isSubmitBlocked()) return
-    const prompt = this.#draft.prompt.trim()
+    // 提交瞬间按当前参考草稿重新拍平（守卫通过时全部就绪：列表序即发送序），
+    // 不只信缓存的拍平缓存——显示与发送在提交点严格同源。
+    const prompt = this.#flattenPromptOf(this.#draft.promptSegments).trim()
     if (prompt === '' || [...prompt].length > this.#bootstrap.data.limits.promptMaxCodepoints) return
     const model = modelOptionOf(this.#bootstrap.data, this.#draft.modelId)
     if (model === undefined || !this.#bootstrap.data.limits.creationEnabled) return
@@ -1221,8 +1319,10 @@ export class CreativeWorkbenchStore {
   /**
    * 新建生成的阻断原因（提交守卫与入口禁用判定的同一状态源）：在途（pending/
    * verifying）、结果未确认（unverified，先核实）、未完成跟踪的 run、参考
-   * 解析中、参考含失败项，或参考张数超过当前模型上限（明确阻断，绝不静默截
-   * 断——由用户移除）。返回 `null` 表示可提交。
+   * 解析中、参考含失败项、参考张数超过当前模型上限（明确阻断，绝不静默截
+   * 断——由用户移除），或提示词存在失效参考标签（所引参考被移除 / 清空或
+   * 图库作品已删——必须删除失效标签或重新插入，绝不悄悄改指）。返回 `null`
+   * 表示可提交。
    */
   #submitBlockReasonOf(): CreativeSubmitBlockReason | null {
     if (this.#submitState.kind === 'pending' || this.#submitState.kind === 'verifying') return 'inFlight'
@@ -1231,6 +1331,9 @@ export class CreativeWorkbenchStore {
     if (this.#refItems.some(item => item.phase === 'reading')) return 'refsReading'
     if (this.#refItems.some(item => item.phase === 'failed')) return 'refsFailed'
     if (this.#refItems.length > this.#refLimit()) return 'refsOverLimit'
+    if (this.#draft !== null && this.#draft.promptSegments.some(
+      segment => segment.kind === 'refTag' && !this.#isRefTagLive(segment.refKey),
+    )) return 'stalePromptRefs'
     return null
   }
 
@@ -1291,19 +1394,31 @@ export class CreativeWorkbenchStore {
       || referenceCount !== last.referenceCount
   }
 
-  /** 受理一次冻结快照（唯一提交管线）：此刻组装有序参考、发一次 create、
-   * 受理后进入轮询并在成功时记录 dirty 判定基准。 */
+  /** 受理一次冻结快照（唯一提交管线）：此刻冻结参考列表（顺序与集合）并组
+   * 装有序 references、发一次 create、受理后进入轮询并在成功时记录 dirty 判
+   * 定基准。组装期间参考草稿仍可编辑——提示词拍平文本与发送序号按提交时刻
+   * 冻结，不随后续变动漂移。 */
   #submitSnapshot(snapshot: CreativeIntentSnapshot, model: CreativeModelOption): void {
     const intentId = newCreativeIntentId()
     const seq = this.#seq.current + 1
     this.#seq.current = seq
     this.#submitState = { kind: 'pending', snapshot }
     this.#commit()
-    // 点击时冻结参数快照；此刻才把参考草稿编码为有序 references（§1.4 提交
-    // 才转 dataUri）。组装失败是本地状态异常（入口守卫已挡）：按内部错误落态。
-    void this.actions.toReferenceArgs().then(
+    // 点击时冻结参数快照与参考列表投影；此刻才把参考草稿编码为有序
+    // references（§1.4 提交才转 dataUri）——编码读取的是冻结项，间隙内的
+    // 重排 / 追加不改变本批顺序与拍平编号。组装失败是本地状态异常（入口守
+    // 卫已挡）：按内部错误落态。
+    const frozenItems = [...this.#refItems]
+    void referenceArgsOf(frozenItems, this.#refSources).then(
       references => {
         if (this.#seq.current !== seq) return
+        // 冻结项在编码期间被移除（删除 / 异步失败清理）：已冻结的提示词编
+        // 号会指向不存在的参考，意图尚未发出——回到空闲，等待再次发起。
+        if (frozenItems.some(item => !this.#refItems.some(current => current.key === item.key))) {
+          this.#submitState = { kind: 'idle' }
+          this.#commit()
+          return
+        }
         const input = creativeInputOf(intentId, snapshot, model, references)
         void submitCreativeSnapshot(input).then(
           outcome => {
@@ -1462,6 +1577,7 @@ function creativeDraftOf(data: CreativeBootstrap): CreativeDraft {
   const model = modelOptionOf(data, data.defaults.modelId)
   return {
     prompt: '',
+    promptSegments: [],
     modelId: data.defaults.modelId,
     ratio: data.defaults.ratio,
     resolution: data.defaults.resolution,

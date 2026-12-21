@@ -315,10 +315,16 @@ function renderPage(employee: EmployeeObservable, pollIntervalMs = 5): void {
   render(<WorkbenchPage locale={LOCALE_SEAT} t={translate} employee={employee} store={store} />)
 }
 
-async function typePrompt(text: string): Promise<HTMLTextAreaElement> {
-  const textarea = screen.getByPlaceholderText(zh['form.promptPlaceholder']) as HTMLTextAreaElement
-  fireEvent.change(textarea, { target: { value: text } })
-  return textarea
+/** 在提示词编辑器（contenteditable，testid 定位）整段输入并派发 input。 */
+function typePrompt(text: string): HTMLElement {
+  const editor = screen.getByTestId('prompt-editor')
+  fireEvent.input(editor, { target: { textContent: text } })
+  return editor
+}
+
+/** 编辑器可见文本（contenteditable 无 value，textContent 即当前内容）。 */
+function promptText(): string {
+  return screen.getByTestId('prompt-editor').textContent ?? ''
 }
 
 function submitButton(): HTMLButtonElement {
@@ -365,7 +371,7 @@ describe('创作台本次生成态舞台', () => {
     // 快照绑定而非可变草稿：延迟受理期间编辑草稿，舞台显示不变。
     await typePrompt('被编辑的草稿提示词')
     expect(screen.getByTestId('generation-stage-prompt').textContent).toBe(NEW_PROMPT)
-    expect((screen.getByPlaceholderText(zh['form.promptPlaceholder']) as HTMLTextAreaElement).value).toBe('被编辑的草稿提示词')
+    expect(promptText()).toBe('被编辑的草稿提示词')
 
     // 放行受理：进入生成相位（用例收尾，衔接下一用例的详细断言）。
     releaseCreate?.(okEnvelopeOf({ run: runWireOf(RUN_NEW, 'tracking', 'queued', 'none', NEW_PROMPT), replayed: false }))

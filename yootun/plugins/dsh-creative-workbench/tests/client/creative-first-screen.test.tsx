@@ -250,10 +250,16 @@ async function renderReady(employee: EmployeeObservable = new EmployeeSeat(), bo
   await screen.findByText(zh['form.prompt'])
 }
 
-async function typePrompt(text: string): Promise<HTMLTextAreaElement> {
-  const textarea = screen.getByPlaceholderText(zh['form.promptPlaceholder']) as HTMLTextAreaElement
-  fireEvent.change(textarea, { target: { value: text } })
-  return textarea
+/** 在提示词编辑器（contenteditable，testid 定位）整段输入并派发 input。 */
+function typePrompt(text: string): HTMLElement {
+  const editor = screen.getByTestId('prompt-editor')
+  fireEvent.input(editor, { target: { textContent: text } })
+  return editor
+}
+
+/** 编辑器可见文本（contenteditable 无 value，textContent 即当前内容）。 */
+function promptText(): string {
+  return screen.getByTestId('prompt-editor').textContent ?? ''
 }
 
 describe('创作台 F 首屏', () => {
@@ -399,7 +405,7 @@ describe('创作台 F 首屏', () => {
     const textarea = await typePrompt('一句描述')
     fireEvent.click(screen.getByRole('button', { name: translate('action.generate', { count: 1 }) }))
     expect(await screen.findByText(zh['error.busy'])).toBeDefined()
-    expect(textarea.value).toBe('一句描述')
+    expect(textarea.textContent).toBe('一句描述')
 
     // 失败后按钮恢复可用，重试发出新的随机意图键（§1.3.5 新意图新键）。
     const retryButton = screen.getByRole('button', { name: translate('action.generate', { count: 1 }) })
@@ -692,8 +698,7 @@ describe('创作台 F 首屏', () => {
     seat.set({ employeeId: 'emp-2', account: 'E-emp-2', displayName: '乙' })
     await waitFor(() => { expect(bootstrapCalls).toBe(2) })
     // 草稿按员工隔离：换人后回到空提示词（F 默认）。
-    const textarea = screen.getByPlaceholderText(zh['form.promptPlaceholder']) as HTMLTextAreaElement
-    expect(textarea.value).toBe('')
+    expect(promptText()).toBe('')
 
     seat.set(null)
     expect(await screen.findByText(zh['state.identity'])).toBeDefined()
@@ -820,8 +825,7 @@ describe('创作台 F 首屏', () => {
     await screen.findByText(translate('preview.progress', { done: 1, total: 1 }))
     fireEvent.click(newButton)
     // 表单回空、预览回 F 空态。
-    const textarea = screen.getByPlaceholderText(zh['form.promptPlaceholder']) as HTMLTextAreaElement
-    expect(textarea.value).toBe('')
+    expect(promptText()).toBe('')
     expect(screen.getByText(zh['preview.emptyTitle'])).toBeDefined()
   })
 })

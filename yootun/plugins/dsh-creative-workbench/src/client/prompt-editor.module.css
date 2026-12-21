@@ -1,0 +1,188 @@
+/* 创作台提示词编辑器局部样式（1221 实施单 @ 引用参考图）：外层可纵向拉伸的
+   输入壳与 contenteditable 编辑面、行内参考标签（缩略图 + 『图片N』原子块，
+   失效形态明示）、@ 触发的紧凑选择浮层（portal 到 body，fixed 定位）。视觉
+   全部官方语义 token，明暗跟随宿主；条目名称长串省略号截断；悬停增强只在
+   精确指针。 */
+
+/* 输入壳：承接 textarea 的纵向拉伸（resize 对 contenteditable 无效，落到壳
+   上）；边框、背景与聚焦样式对齐既有 .promptTextarea。 */
+.shell {
+  box-sizing: border-box;
+  min-height: 96px;
+  resize: vertical;
+  overflow: hidden;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.shell:focus-within {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: -1px;
+}
+
+/* 编辑面：撑满壳内空间；pre-wrap 保留换行显示。 */
+.editor {
+  box-sizing: border-box;
+  min-height: 94px;
+  max-height: 320px;
+  padding: 8px 10px;
+  overflow: auto;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  outline: none;
+  cursor: text;
+}
+
+/* 空态占位：伪元素呈现，不进入可编辑内容。 */
+.editor[data-empty='true']::before {
+  content: attr(data-placeholder);
+  color: var(--dsw-alias-label-tertiary);
+  pointer-events: none;
+}
+
+/* 行内参考标签：原子块（contenteditable=false 由元素属性承载），不可拆分、
+   整体删除；与前后文本保持最小间距。 */
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  max-width: 100%;
+  margin: 0 2px;
+  padding: 1px 7px 1px 4px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 1.4;
+  vertical-align: baseline;
+  white-space: nowrap;
+  user-select: all;
+}
+
+.tagThumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  object-fit: cover;
+}
+
+.tagGlyph {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  background: var(--dsw-alias-bg-layer-2);
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.tagText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 失效标签：警示描边与文字色，不携带任何图片。 */
+.tag[data-stale='true'] {
+  border: 1px dashed var(--dsw-alias-state-warn-label);
+  color: var(--dsw-alias-state-warn-label);
+  background: transparent;
+  text-decoration: line-through;
+}
+
+/* @ 选择浮层：portal 到 body 的紧凑卡片；列表内部滚动。 */
+.picker {
+  position: fixed;
+  z-index: 60;
+  box-sizing: border-box;
+  width: 280px;
+  max-height: 240px;
+  margin: 0;
+  padding: 4px;
+  overflow: auto;
+  list-style: none;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-2);
+  box-shadow: 0 8px 24px color-mix(in srgb, black 18%, transparent);
+}
+
+.pickerItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: var(--dsw-radius-sm);
+  cursor: pointer;
+}
+
+.pickerItem[data-active='true'] {
+  background: var(--dsw-alias-bg-layer-3);
+}
+
+.pickerItem:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: -2px;
+}
+
+.pickerThumb {
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--dsw-radius-sm);
+  object-fit: cover;
+}
+
+.pickerThumbPlaceholder {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-3);
+  font-size: 14px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.pickerBadge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-3);
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 名称长串省略号截断（长文件名不撑破浮层）。 */
+.pickerName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--dsw-alias-label-primary);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pickerItem:hover {
+    background: var(--dsw-alias-bg-layer-3);
+  }
+}
+
+/* 减少动效：无过渡依赖，静态呈现（§1.6 基线）。 */
+@media (prefers-reduced-motion: reduce) {
+  .picker {
+    scroll-behavior: auto;
+  }
+}

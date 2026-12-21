@@ -329,10 +329,16 @@ function mountPage(seat: EmployeeSeat, prepareImage?: (file: File, limits: Prepr
   return store
 }
 
-async function typePrompt(text: string): Promise<HTMLTextAreaElement> {
-  const textarea = screen.getByPlaceholderText(zh['form.promptPlaceholder']) as HTMLTextAreaElement
-  fireEvent.change(textarea, { target: { value: text } })
-  return textarea
+/** 在提示词编辑器（contenteditable，testid 定位）整段输入并派发 input。 */
+function typePrompt(text: string): HTMLElement {
+  const editor = screen.getByTestId('prompt-editor')
+  fireEvent.input(editor, { target: { textContent: text } })
+  return editor
+}
+
+/** 编辑器可见文本（contenteditable 无 value，textContent 即当前内容）。 */
+function promptText(): string {
+  return screen.getByTestId('prompt-editor').textContent ?? ''
 }
 
 function submitButton(count = 1): HTMLButtonElement {
@@ -389,8 +395,7 @@ describe('创作台页面组合行为', () => {
 
     // 面板重挂载（同一注册周期 store）：草稿与参考原样恢复，不重载 bootstrap。
     render(<WorkbenchPage locale={LOCALE_SEAT} t={translate} employee={seat} store={store} />)
-    const textarea = screen.getByPlaceholderText(zh['form.promptPlaceholder']) as HTMLTextAreaElement
-    await waitFor(() => { expect(textarea.value).toBe('跨面板存活的草稿') })
+    await waitFor(() => { expect(promptText()).toBe('跨面板存活的草稿') })
     expect(screen.getByAltText(translate('ref.itemFile', { index: 1, name: 'ref-a.png' }))).toBeDefined()
     expect(screen.getByText(translate('ref.count', { count: 1, max: 5 }))).toBeDefined()
     expect(bootstrapCalls).toBe(1)
@@ -399,7 +404,7 @@ describe('创作台页面组合行为', () => {
     seat.set(BOB)
     await waitFor(() => { expect(bootstrapCalls).toBe(2) })
     await screen.findByText(zh['form.prompt'])
-    expect((screen.getByPlaceholderText(zh['form.promptPlaceholder']) as HTMLTextAreaElement).value).toBe('')
+    expect(promptText()).toBe('')
     expect(screen.getByText(translate('ref.empty'))).toBeDefined()
   })
 
@@ -447,7 +452,7 @@ describe('创作台页面组合行为', () => {
     expect(await screen.findByTestId('studio-canvas')).toBeDefined()
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.queryByRole('button', { name: zh['action.backToActive'] })).toBeNull()
-    expect((screen.getByPlaceholderText(zh['form.promptPlaceholder']) as HTMLTextAreaElement).value).toBe('甲的新草稿')
+    expect(promptText()).toBe('甲的新草稿')
   })
 
   it('紧凑历史：预览标题旁按钮打开浮层，选择后关闭浮层并切换预览；Esc 关闭', async () => {
@@ -599,7 +604,7 @@ describe('创作台页面组合行为', () => {
     expect(screen.getByText(zh['confirm.regenerateRefsBody'])).toBeDefined()
     fireEvent.click(screen.getByRole('button', { name: zh['confirm.regenerateAccept'] }))
     expect(createCount).toBe(1)
-    expect((screen.getByPlaceholderText(zh['form.promptPlaceholder']) as HTMLTextAreaElement).value).toBe('带参考的一句话')
+    expect(promptText()).toBe('带参考的一句话')
     expect(screen.getByText(translate('ref.empty'))).toBeDefined()
   })
 
@@ -765,7 +770,7 @@ describe('创作台页面组合行为', () => {
     expect(screen.queryByText(translate('detail.dialogLabel'))).toBeNull()
     expect(screen.getByRole('tab', { name: zh['tab.workbench'] }).getAttribute('aria-selected')).toBe('true')
     await waitFor(() => {
-      expect((screen.getByPlaceholderText(zh['form.promptPlaceholder']) as HTMLTextAreaElement).value).toBe('高山湖泊与白帆，复古旅行海报')
+      expect(promptText()).toBe('高山湖泊与白帆，复古旅行海报')
     })
     expect((screen.getByLabelText(zh['form.ratio']) as HTMLSelectElement).value).toBe('3:2')
     expect((screen.getByLabelText(zh['form.resolution']) as HTMLSelectElement).value).toBe('1.5K')
@@ -787,7 +792,7 @@ describe('创作台页面组合行为', () => {
     expect(screen.getByTestId('studio-canvas')).toBeDefined()
     // 切回工作台核对草稿未被覆盖（预览也未被取消动作切换）。
     fireEvent.click(screen.getByRole('tab', { name: zh['tab.workbench'] }))
-    expect((screen.getByPlaceholderText(zh['form.promptPlaceholder']) as HTMLTextAreaElement).value).toBe('高山湖泊与白帆，复古旅行海报')
+    expect(promptText()).toBe('高山湖泊与白帆，复古旅行海报')
     expect(screen.getByTestId('canvas-meta').textContent).toContain(translate('canvas.slotLabel', { index: 1 }))
     // 再次打开详情继续创作并确认：草稿回填 + 该作品成为唯一参考。
     fireEvent.click(screen.getByRole('tab', { name: zh['tab.gallery'] }))

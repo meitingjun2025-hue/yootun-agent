@@ -1,7 +1,8 @@
 /**
  * 创作台表单（画板 A/F 右栏；§1.3 最短操作、§1.4 模型与高级项）：参考条
  * （{@linkcode ReferenceStrip} 受控接入，可选无星标）、提示词（必填星标 +
- * aria-required，UX-05——上传区在提示词之前，键盘顺序与视觉顺序一致）、
+ * aria-required，UX-05——上传区在提示词之前，键盘顺序与视觉顺序一致；
+ * {@linkcode PromptEditor} 承载键入与 @ 引用参考图的行内标签）、
  * 模型、比例、分辨率、数量单选组与「更多设置」折叠。表单保持纯展示：值与
  * 动作全部来自注册周期 store 的控制器（{@linkcode CreativeWorkbenchActions}）。
  * 约束呈现——
@@ -10,13 +11,15 @@
  *   背景 / 优化模式的高级选择器整行隐藏。
  * - 透明与 JPEG 不组合：透明时禁选 JPEG，且模型要求参考图时给可见提示。
  * - 提交禁用给可见原因：空白是初态自然禁用（画板 F）；超限、参考图解析中 /
- *   删除失败、创建关闭、进行中的 run 各有文案。阻断判定用 store 快照的
- *   `submitBlockReason`（提交守卫的同一状态源投影），按钮状态与守卫一致。
+ *   删除失败、失效参考标签、创建关闭、进行中的 run 各有文案。阻断判定用
+ *   store 快照的 `submitBlockReason`（提交守卫的同一状态源投影），按钮状态
+ *   与守卫一致。
  * - 费用提示常驻按钮旁（§1.3.1）；失败就地呈现并保留全部输入。
- * - `focusToken` 变化时聚焦提示词（复用参数 / 继续创作回填后，§1.3.6）。
+ * - `focusToken` 变化时由编辑器聚焦提示词（复用参数 / 继续创作回填后，
+ *   §1.3.6）；此处只复位模型切换说明。
  * @module
  */
-import { useId, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useId, useEffect, useState, type ReactNode } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
   CreativeBootstrap,
@@ -32,11 +35,13 @@ import type { CreativeLocaleKey, Translate } from './locales.ts'
 import type { RefTranslate } from './reference-locales.ts'
 import { ReferenceStrip } from './ReferenceStrip.tsx'
 import type {
+  CreativePromptSegment,
   CreativeRefDraftState,
   CreativeSubmitBlockReason,
   CreativeSubmitState,
   CreativeWorkbenchActions,
 } from './creative-store.ts'
+import { PromptEditor } from './PromptEditor.tsx'
 import css from './workbench.module.css'
 
 export interface CreationFormProps {
@@ -62,6 +67,7 @@ export interface CreationFormProps {
 /** 草稿投影（creative-store 的 CreativeDraft 结构面；避免再导出整包类型）。 */
 interface CreativeDraftShape {
   prompt: string
+  promptSegments: readonly CreativePromptSegment[]
   modelId: string
   ratio: CreativeRatio | null
   resolution: ImageResolution
@@ -81,18 +87,14 @@ export function CreationForm(props: CreationFormProps): ReactNode {
   const { t, refT, bootstrap, draft, submit, refs, submitBlockReason, actions, onGalleryPick, focusToken } = props
   const idBase = useId()
   const promptId = `${idBase}-prompt`
+  const promptLabelId = `${idBase}-prompt-label`
+  const promptHintId = `${idBase}-prompt-hint`
   const countName = `${idBase}-count`
-  const promptRef = useRef<HTMLTextAreaElement | null>(null)
   const [modelChange, setModelChange] = useState<Pick<CreativeDraftShape, 'modelId' | 'resolution' | 'format' | 'background' | 'optimize' | 'count'> | null>(null)
-  const firstFocus = useRef(true)
   useEffect(() => {
-    // 初次挂载不抢焦点（画板 F 只在回填路径聚焦提示词）。
-    if (firstFocus.current) {
-      firstFocus.current = false
-      return
-    }
+    // 聚焦由提示词编辑器承担（回填路径，初挂载不抢焦点）；这里只复位模型
+    // 切换说明。
     setModelChange(null)
-    promptRef.current?.focus()
   }, [focusToken])
   const model = bootstrap.models.find(option => option.modelId === draft.modelId)
   /** 模型级上限与部署上限取小：参考图与单次张数都按当前所选模型收敛。 */
@@ -120,6 +122,8 @@ export function CreationForm(props: CreationFormProps): ReactNode {
     && draft.prompt.trim() !== ''
   const trackingBlocked = submitBlockReason === 'tracking'
   const refsOverLimit = submitBlockReason === 'refsOverLimit'
+  const stalePromptRefs = submitBlockReason === 'stalePromptRefs'
+  const hasReadyRefs = refs.items.some(item => item.phase === 'ready')
   return (
     <form className={css.formCard} onSubmit={event => { event.preventDefault(); actions.submit() }}>
       {/* UX-05：参考图上传区（可选，无星标）在提示词之前——虚线投放区、点击、
@@ -139,32 +143,42 @@ export function CreationForm(props: CreationFormProps): ReactNode {
 
       <div className={css.field}>
         <div className={css.fieldHead}>
-          <label className={css.fieldLabel} htmlFor={promptId}>
+          <label
+            className={css.fieldLabel}
+            id={promptLabelId}
+            htmlFor={promptId}
+            onClick={() => {
+              // contenteditable 编辑面不是 labelable 元素，点击 label 的聚焦
+              // 由这里显式承接（保持与 textarea 时代一致的点击行为）。
+              document.getElementById(promptId)?.focus()
+            }}
+          >
             {t('form.prompt')}
-            {/* 必填星标只是装饰：无障碍必填语义由 textarea 的 aria-required 承载。 */}
+            {/* 必填星标只是装饰：无障碍必填语义由编辑器的 aria-required 承载。 */}
             <span className={css.requiredMark} aria-hidden='true'>*</span>
           </label>
           <span className={overLimit ? css.countDanger : css.countText}>
             {t('form.promptCount', { count: codepoints, max: bootstrap.limits.promptMaxCodepoints })}
           </span>
         </div>
-        <textarea
-          id={promptId}
-          ref={promptRef}
-          className={css.promptTextarea}
-          value={draft.prompt}
+        <PromptEditor
+          editorId={promptId}
+          refT={refT}
+          segments={draft.promptSegments}
+          refItems={refs.items}
+          onChange={actions.setPromptSegments}
+          onSubmit={actions.submit}
           placeholder={t('form.promptPlaceholder')}
-          rows={4}
-          aria-required='true'
-          onChange={event => { actions.setPrompt(event.target.value) }}
-          onKeyDown={event => {
-            // Ctrl/Cmd+Enter 与主按钮走同一入口；输入法合成中不触发（§1.3.2）。
-            if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.nativeEvent.isComposing) {
-              event.preventDefault()
-              actions.submit()
-            }
-          }}
+          labelledById={promptLabelId}
+          describedById={hasReadyRefs ? promptHintId : undefined}
+          required
+          focusToken={focusToken}
         />
+        {hasReadyRefs && (
+          <p id={promptHintId} className={css.promptRefHint}>
+            {t('form.promptRefHint')}
+          </p>
+        )}
         {overLimit && (
           <p className={css.fieldDanger} role='alert'>
             {t('form.promptTooLong', { max: bootstrap.limits.promptMaxCodepoints })}
@@ -319,6 +333,9 @@ export function CreationForm(props: CreationFormProps): ReactNode {
       )}
       {refsOverLimit && (
         <p className={css.formWarn} role='alert'>{t('confirm.blockedRefsOverLimit')}</p>
+      )}
+      {stalePromptRefs && (
+        <p className={css.formWarn} role='alert'>{t('confirm.blockedStalePromptRefs')}</p>
       )}
       {unverified && (
         <div className={css.unverifiedRow} role='alert'>

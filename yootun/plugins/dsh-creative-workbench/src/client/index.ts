@@ -35,7 +35,8 @@ export { resultZh, resultEn, type ResultLocaleKey } from './result-locales.ts'
 export { galleryZh, galleryEn, type GalleryLocaleKey } from './gallery-locales.ts'
 export { detailZh, detailEn, type DetailLocaleKey } from './detail-locales.ts'
 export { canvasZh, canvasEn, type CanvasLocaleKey } from './canvas-locales.ts'
-export { CreativeWorkbenchStore, type CreativeWorkbenchState, type CreativeWorkbenchActions } from './creative-store.ts'
+export { CreativeWorkbenchStore, type CreativePromptSegment, type CreativeWorkbenchState, type CreativeWorkbenchActions } from './creative-store.ts'
+export { PromptEditor, type PromptEditorProps } from './PromptEditor.tsx'
 export { PANEL_ID, PANEL_ORDER, WORKBENCH_ID } from '../constants.ts'
 export { WorkbenchIcon } from './WorkbenchIcon.tsx'
 export {
@@ -104,8 +105,12 @@ export function apply(ctx: ClientContext): void {
 
   const registerPanels = (): (() => void) => {
     // 注册周期 store：面板卸载重挂载共享同一实例；本注册被撤销（撤权 / 换人
-    // / 插件卸载）时释放——清计时器、退订员工读面并回收全部对象 URL。
-    const store = new CreativeWorkbenchStore({ employee: ctx.yootunWorkbenchAccess.employee })
+    // / 插件卸载）时释放——清计时器、退订员工读面并回收全部对象 URL。参考
+    // 标签拍平文案按当前 locale 动态解析（`t` 调用时取值）。
+    const store = new CreativeWorkbenchStore({
+      employee: ctx.yootunWorkbenchAccess.employee,
+      promptRefLabel: index => t('ref.tagLabel', { index }),
+    })
     const withdrawMain = ctx.slots.inject('main', () => ctx.slots.register({
       name: 'main',
       key: PANEL_ID,

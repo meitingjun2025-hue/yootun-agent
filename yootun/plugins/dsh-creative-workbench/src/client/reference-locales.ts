@@ -41,6 +41,10 @@ export const refZh = {
   'ref.noticeMultiFrame': '{count} 张是动图或多帧图片',
   'ref.noticeStillTooLarge': '{count} 张压缩后仍超过单张大小限制，请换用更小的图片',
   'ref.noticeUndecodable': '{count} 张无法作为图片读取',
+  'ref.tagLabel': '图片{index}',
+  'ref.tagStale': '已失效',
+  'ref.tagStaleAria': '引用的参考图已被移除或失效，删除此引用或重新插入',
+  'ref.pickLabel': '插入参考图引用',
 } satisfies Record<string, string>
 
 /** 参考条单元词典键集。 */
@@ -78,6 +82,10 @@ export const refEn: Record<RefLocaleKey, string> = {
   'ref.noticeMultiFrame': '{count} images are animations or multi-frame files',
   'ref.noticeStillTooLarge': '{count} images still exceed the per-image size limit after compression; use smaller images',
   'ref.noticeUndecodable': '{count} images could not be read as images',
+  'ref.tagLabel': 'Image {index}',
+  'ref.tagStale': 'Removed',
+  'ref.tagStaleAria': 'The referenced image was removed or is no longer valid. Delete this reference or insert it again.',
+  'ref.pickLabel': 'Insert a reference image',
 }
 
 /** 参考条单元翻译函数形态（slots inject 传入；带参数替换）。 */

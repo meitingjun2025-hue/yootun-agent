@@ -960,6 +960,7 @@ function submitBlockKeyOf(reason: CreativeSubmitBlockReason): CreativeLocaleKey 
     case 'refsReading': return 'confirm.blockedRefsReading'
     case 'refsFailed': return 'confirm.blockedRefsFailed'
     case 'refsOverLimit': return 'confirm.blockedRefsOverLimit'
+    case 'stalePromptRefs': return 'confirm.blockedStalePromptRefs'
   }
 }
 

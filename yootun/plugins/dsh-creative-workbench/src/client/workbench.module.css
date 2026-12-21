@@ -213,6 +213,13 @@
   color: var(--dsw-alias-state-warn-label);
 }
 
+/* 提示词 @ 引用的常驻功能提示（非警示态，次要文字色）。 */
+.promptRefHint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
 /* 提示词：局部 textarea（长文本按规范用多行输入），Enter 换行不提交。 */
 .promptTextarea {
   box-sizing: border-box;
