@@ -101,6 +101,44 @@ test('an enabled wecom bot mounts on boot, reports online and the provider emits
   }
 })
 
+test('unloading waits for a boot mount held in credential resolution and removes the temporary root', async () => {
+  const harness = await boot({
+    records: [{ botId: 'aibot_demo' }],
+    secrets: { [REF]: 'wecom-secret-1' },
+  })
+  let releaseMount: () => void = () => {}
+  harness.credentials.resolveBarrier = new Promise<void>(resolve => { releaseMount = resolve })
+  try {
+    const workspaceDir = join(harness.root, 'yootun', 'im', 'workspace', 'wecom', 'aibot_demo')
+    // 启动目录创建完成后，首装配同步进入挂载并停在凭据解析屏障内；
+    // 此时关闭，卸载必须等启动收口。
+    await waitFor(async () => {
+      try {
+        await stat(workspaceDir)
+        return true
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        return false
+      }
+    })
+    const closing = harness.close()
+    const settledEarly = await Promise.race([
+      closing.then(() => true, () => true),
+      (async () => {
+        for (let turn = 0; turn < 20; turn++) await new Promise(resolve => setTimeout(resolve, 0))
+        return false
+      })(),
+    ])
+    assert.equal(settledEarly, false, 'unload must not settle while the boot mount is still held')
+    releaseMount()
+    await closing
+    await assert.rejects(stat(harness.root))
+  } finally {
+    releaseMount()
+    await harness.close()
+  }
+})
+
 test('the status route refuses wrong methods, untrusted remotes and non-empty bodies', async () => {
   const harness = await boot({ records: [{ botId: 'aibot_demo' }], secrets: { [REF]: 'wecom-secret-1' } })
   try {

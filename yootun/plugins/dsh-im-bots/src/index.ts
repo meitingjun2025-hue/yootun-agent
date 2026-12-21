@@ -44,7 +44,7 @@ import { BindingVerificationLedger, targetDigestOf } from './binding-verify.ts'
 import {
   botWorkspaceDir, clearLatchedState, compositionOf, compositionOverridesOf, defaultWorkspaceDir, imHomeDir,
   isLegacyWorkspaceCwd, latchState, mutateRegistry, newBotId, principalOf, readRegistry, readRegistrySync, readState,
-  legacyWorkspaceDir, safeDirName, secretRefOf, statePath,
+  legacyWorkspaceDir, safeDirName, secretRefOf, settleRootWrites, statePath,
   type BotOwnership, type BotRecord, type CompositionDefaults, type LatchedState, type RegistryFile, type StateFile,
   mergeRestriction,
 } from './registry.ts'
@@ -733,6 +733,7 @@ export function apply(ctx: Context, config: Config): void {
       failRuntime(runtime, error)
       return
     }
+    if (disposing) return
     try {
       await ensureWorkspaceDir(runtime.record)
     } catch (error: unknown) {
@@ -1313,6 +1314,52 @@ export function apply(ctx: Context, config: Config): void {
     list: () => [...runtimes.values()].map(runtime => ({ platform: runtime.record.platform, secretRef: String(runtime.record.secretRef) })),
   } satisfies ImBotsRegistry)
 
+  // 首装配：读告警落盘 → 恢复初态 → 逐个挂载启用 bot（单 bot 失败记入自身状态）。
+  // 本体不进挂载串行链：reloadRuntime 自身入链；这里不 await 单个挂载，只收集
+  // 全部结果，bootTask 是卸载排空的启动期完成信号。
+  const bootTask = (async () => {
+    try {
+      latch = await readState(dir)
+    } catch (error: unknown) {
+      // 告警文件损坏降级为空：注册表与挂载不受影响，路由少一份跨重启的告警投影。
+      ctx.logger.error('yootun-im-bots: reading the state file %s failed: %s', statePath(dir), messageOf(error))
+    }
+    for (const runtime of runtimes.values()) {
+      const latched = latch.bots[runtime.record.id]
+      if (runtime.record.enabled && runtime.bot === undefined && latched !== undefined) {
+        runtime.state = latched.state
+        runtime.reason = latched.reason
+        runtime.lastErrorAt = latched.lastErrorAt
+      }
+    }
+    try {
+      await migrateLegacyWorkspaces()
+      await createBootWorkspaceDirs()
+    } finally {
+      bootDirsReadyResolve()
+    }
+    const bootMounts: Promise<void>[] = []
+    for (const runtime of [...runtimes.values()]) {
+      if (!runtime.record.enabled) continue
+      bootMounts.push(reloadRuntime(runtime).catch((error: unknown) => {
+        // reloadRuntime 内部已把挂载失败记入自身状态；这里的兜底只防装配序列本身抛错。
+        ctx.logger.error('yootun-im-bots: booting bot %s failed: %s', runtime.record.id, messageOf(error))
+      }))
+    }
+    await Promise.all(bootMounts)
+  })()
+
+  // 卸载排空：旗标先于本收尾执行（LIFO），尚未开始的链上任务见旗标即返回；
+  // 等首装配与挂载/写/分组三条串行链落定，再排空按根目录共享的写队列，dispose
+  // 返回后临时根目录不会再被注册表写或工作目录创建改动（ENOTEMPTY 竞争）。
+  ctx.effect(() => async () => {
+    await bootTask
+    await chain
+    await writeChain
+    await groupChain
+    await settleRootWrites(dir)
+  }, 'yootun-im-bots: drain boot, serial chains and root writes on unload')
+
   // 卸载旗标最后注册 → 最先执行：dispose 期间到达的路由请求得到 503，挂载不再启动。
   ctx.effect(() => async () => {
     disposing = true
@@ -1336,35 +1383,4 @@ export function apply(ctx: Context, config: Config): void {
     }
   })
 
-  // 首装配：读告警落盘 → 恢复初态 → 逐个挂载启用 bot（单 bot 失败记入自身状态）。
-  // 本体不进挂载串行链：reloadRuntime 自身入链，boot 里 await 它会与自己排队死锁。
-  void (async () => {
-    try {
-      latch = await readState(dir)
-    } catch (error: unknown) {
-      // 告警文件损坏降级为空：注册表与挂载不受影响，路由少一份跨重启的告警投影。
-      ctx.logger.error('yootun-im-bots: reading the state file %s failed: %s', statePath(dir), messageOf(error))
-    }
-    for (const runtime of runtimes.values()) {
-      const latched = latch.bots[runtime.record.id]
-      if (runtime.record.enabled && runtime.bot === undefined && latched !== undefined) {
-        runtime.state = latched.state
-        runtime.reason = latched.reason
-        runtime.lastErrorAt = latched.lastErrorAt
-      }
-    }
-    try {
-      await migrateLegacyWorkspaces()
-      await createBootWorkspaceDirs()
-    } finally {
-      bootDirsReadyResolve()
-    }
-    for (const runtime of [...runtimes.values()]) {
-      if (!runtime.record.enabled) continue
-      void reloadRuntime(runtime).catch((error: unknown) => {
-        // reloadRuntime 内部已把挂载失败记入自身状态；这里的兜底只防装配序列本身抛错。
-        ctx.logger.error('yootun-im-bots: booting bot %s failed: %s', runtime.record.id, messageOf(error))
-      })
-    }
-  })()
 }

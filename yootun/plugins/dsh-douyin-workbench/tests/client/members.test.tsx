@@ -1636,7 +1636,9 @@ describe('总览编导列与成员筛选（W4c）', () => {
 
   it('成员下拉：选项来自目录成员按花名排序、「全部」恒首、只显示花名（不标注角色）', async () => {
     const view = mountOverview()
-    fireEvent.click(await screen.findByRole('button', { name: en['overview.filter.member'] }))
+    const memberButton = await screen.findByRole('button', { name: en['overview.filter.member'] })
+    await waitFor(() => expect((memberButton as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(memberButton)
     expect(screen.getAllByRole('menuitem').map(item => item.textContent))
       .toEqual([en['overview.member.all'], '陈一', '王五', 'd2'])
     view.unmount()
@@ -1827,7 +1829,9 @@ describe('账号成员保存整页校准（W4c）', () => {
     render(<WorkbenchPage t={t} locale={{ subscribe: () => () => undefined, getSnapshot: () => localeSnapshot }} />)
     // 总览选成员陈一：请求带 memberEmployeeId: 'e1'。
     fireEvent.click(screen.getByRole('tab', { name: en['tab.overview'] }))
-    fireEvent.click(await screen.findByRole('button', { name: en['overview.filter.member'] }))
+    const memberButton = await screen.findByRole('button', { name: en['overview.filter.member'] })
+    await waitFor(() => expect((memberButton as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(memberButton)
     fireEvent.click(screen.getByRole('menuitem', { name: '陈一' }))
     const overviewCalls = () => apiMock.hostAction.mock.calls.filter(([action]) => action === 'overview.get')
     await waitFor(() => expect(overviewCalls().at(-1)?.[1]).toMatchObject({ memberEmployeeId: 'e1' }))

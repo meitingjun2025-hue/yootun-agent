@@ -614,6 +614,16 @@ export async function latchState(dir: string, id: string, entry: LatchedState): 
 }
 
 /**
+ * Resolve once every file write already queued for one IM state directory has settled.
+ * Registry commits, latched alarms, and binding-verification marks share the same
+ * per-root queue key, so unload waits for all of them with one empty sentinel task.
+ * @param dir - the IM state directory whose previously queued writes must finish.
+ */
+export async function settleRootWrites(dir: string): Promise<void> {
+  await runInRootQueue(dir, async () => {})
+}
+
+/**
  * Remove one bot's latched alarm state under the root write queue (absent id is a no-op).
  * @param dir - the IM state directory.
  * @param id - the registry id of the bot.

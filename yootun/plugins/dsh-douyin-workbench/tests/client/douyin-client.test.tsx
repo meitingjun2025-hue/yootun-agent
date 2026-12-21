@@ -747,7 +747,7 @@ describe('发布排期看板（parity 矩阵 §4）', () => {
     render(<WorkbenchPage t={t} locale={locale} />)
     fireEvent.click(screen.getByRole('tab', { name: en['nav.group.create'] }))
     const chip = await screen.findByRole('button', { name: /账号一/u })
-    expect(chip.getAttribute('aria-pressed')).toBe('true')
+    await waitFor(() => expect(chip.getAttribute('aria-pressed')).toBe('true'))
     expect(chip.className).toMatch(/scheduleAccountChip/u)
     expect(chip.closest('[class*="scheduleAccountBar"]')).not.toBeNull()
   })
