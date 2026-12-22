@@ -76,13 +76,13 @@ const DEFAULT_POLL_INTERVAL_MS = 3_000
 const REF_PREPROCESS_CONCURRENCY = 2
 
 /** 参考标签拍平文案的缺省格式（生产由接线方按 locale 注入覆盖）。 */
-const DEFAULT_PROMPT_REF_LABEL = (index: number): string => `图片${String(index)}`
+const DEFAULT_PROMPT_REF_LABEL = (index: number): string => `[图片${String(index)}]`
 
 /**
  * 提示词草稿段（编辑事实源）：普通文本或参考图引用标签。标签只存参考项的
  * 稳定本地 `key`，绝不以数字、文件名或正则从普通文字反推引用；拍平投影
  * （{@linkcode CreativeDraft.prompt}）在提交与统计时才按当前参考草稿把标签
- * 转成『图片N』纯文本。类型是纯内存草稿形态，不进入任何请求或持久化。
+ * 转成『[图片N]』纯文本。类型是纯内存草稿形态，不进入任何请求或持久化。
  */
 export type CreativePromptSegment =
   | { readonly kind: 'text'; readonly text: string }
@@ -90,8 +90,9 @@ export type CreativePromptSegment =
 
 /** 内存草稿（F 默认值在 bootstrap 就绪时初始化；`advancedOpen` 是纯 UI 态）。 */
 export interface CreativeDraft {
-  /** 拍平纯文本投影：标签按当前参考列表转为『图片N』，所引项失效时拍空串。
-   * 提交快照、字数统计与覆盖确认判定都读它，与编辑所见一致。 */
+  /** 拍平纯文本投影：标签按当前参考列表转为『[图片N]』，所引项失效时拍空串。
+   * 提交快照、字数统计与覆盖确认判定都读它；编辑器内标签的显示文本不含方括号，
+   * 与本投影不同。 */
   prompt: string
   /** 带标签的编辑事实源（{@linkcode CreativePromptSegment}）；`prompt` 是它
    * 的拍平投影，参考草稿重排 / 移除后随之重算。 */
@@ -200,7 +201,7 @@ export interface CreativeWorkbenchActions {
   setPrompt(text: string): void
   /**
    * 以带标签的段落整置提示词草稿（提示词编辑器解析 DOM 后回写；编辑事实
-   * 源）。拍平文本随当前参考草稿一并更新：有效标签转『图片N』（N 为该项
+   * 源）。拍平文本随当前参考草稿一并更新：有效标签转『[图片N]』（N 为该项
    * 当前列表编号），失效标签拍空串并由提交阻断兜底。数组按调用引用原样存
    * 储（不可变约定，供编辑器做同源比较）。
    * @param segments - the parsed prompt segments.
@@ -414,7 +415,7 @@ export interface CreativeWorkbenchStoreOptions {
   /** 安全预处理；缺省 `prepareReferenceImage`（浏览器实现，1221 实施单）。 */
   readonly prepareImage?: ReferenceImagePreparer | undefined
   /**
-   * 参考标签的拍平文案（接收 1 起编号，返回标签纯文本，如『图片3』）：生产
+   * 参考标签的拍平文案（接收 1 起编号，返回标签纯文本，如『[图片3]』）：生产
    * 由接线方按当前 locale 提供词典取值，拍平文本随之跟随界面语言；缺省为
    * 中文固定格式（测试与降级共用）。
    */
@@ -914,7 +915,8 @@ export class CreativeWorkbenchStore {
   /**
    * 提示词段落 → 拍平纯文本：文本段原样拼接；有效参考标签转为该项的当前
    * 列表编号（1 起，重排自动重算——提交守卫通过时参考全部就绪，列表序即发
-   * 送序，标签文本与有序 `references` 数组严格一致）；失效标签拍空串（提交
+   * 送序，标签编号与顺序同有序 `references` 数组严格一致）；标签文本由
+   * `promptRefLabel` 提供且带方括号，相邻标签与紧随文字不会黏连；失效标签拍空串（提交
    * 被 `stalePromptRefs` 阻断，拍平值不进入任何请求）。
    * @param segments - the prompt segments to flatten.
    * @returns the plain prompt text.
@@ -1356,7 +1358,7 @@ export class CreativeWorkbenchStore {
           bytes: prepared.blob.size,
         }
       : item))
-    // 读取中标签的拍平投影在就绪点重算（reading 拍空串 → 『图片N』）：
+    // 读取中标签的拍平投影在就绪点重算（reading 拍空串 → 『[图片N]』）：
     // 提示词可提交性与显示在落定后立即一致。
     this.#refreshPromptFlat()
     this.#commit()

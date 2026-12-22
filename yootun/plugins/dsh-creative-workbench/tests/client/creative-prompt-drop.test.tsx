@@ -35,9 +35,9 @@ const refT: RefTranslate = (key, values) => {
   })
 }
 
-/** 标签拍平文本（与 store 缺省拍平格式同源：『图片N』）。 */
+/** 标签拍平文本（与生产拍平文案同源：词典键 `ref.promptTagLabel`，『[图片N]』）。 */
 function labelOf(index: number): string {
-  return refZh['ref.tagLabel'].replace('{index}', String(index))
+  return refZh['ref.promptTagLabel'].replace('{index}', String(index))
 }
 
 /** 经品牌守卫产出合法 fixture 作品 ID。 */
@@ -377,7 +377,7 @@ describe('图库重拖复活：稳定 key 恢复失效标签', () => {
 })
 
 describe('拖入文件就绪：拍平投影与提交可用性刷新', () => {
-  it('reading→ready 落定后标签拍平为『图片N』（prompt 非空、可提交判定恢复）', async () => {
+  it('reading→ready 落定后标签拍平为『[图片N]』（prompt 非空、可提交判定恢复）', async () => {
     const store = await readyStore()
     const result = store.actions.addReferencesForPromptDrop([{ kind: 'file', file: new File([new Uint8Array([9, 9])], 'only.png', { type: 'image/png' }) }])
     const key = result.keys[0] as string

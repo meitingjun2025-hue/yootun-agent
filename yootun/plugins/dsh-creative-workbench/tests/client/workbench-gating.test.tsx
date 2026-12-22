@@ -24,7 +24,7 @@ import { refZh } from '../../src/client/reference-locales.ts'
 import { resultZh } from '../../src/client/result-locales.ts'
 import { galleryZh } from '../../src/client/gallery-locales.ts'
 import { detailZh } from '../../src/client/detail-locales.ts'
-import { apply, NS, PANEL_ID, PANEL_ORDER, WORKBENCH_ID, zh } from '../../src/client/index.ts'
+import { apply, createPromptRefLabel, NS, PANEL_ID, PANEL_ORDER, WORKBENCH_ID, zh } from '../../src/client/index.ts'
 import { WorkbenchPage, type WorkbenchLocale, type WorkbenchTranslate } from '../../src/client/WorkbenchPage.tsx'
 
 /** fake slots 记录的一条注册（只保留 apply 实际设置的字段）。 */
@@ -108,7 +108,8 @@ class FakeSlots {
   }
 }
 
-/** 与 apply 消费面同构的 locale 替身；只实现页面挂载用到的 face。 */
+/** 与 apply 消费面同构的 locale 替身；只实现页面挂载用到的 face。词典合并页面与
+ * 参考条两本（注册的合并词典含全部单元；本文件只有 store 的拍平文案会解析 `ref.` 键）。 */
 class FakeLocale {
   readonly registered: Array<{ namespace: string }> = []
   private readonly listeners = new Set<() => void>()
@@ -118,7 +119,7 @@ class FakeLocale {
   bind(namespace: string): (key: string, values?: Record<string, string | number>) => string {
     if (namespace !== NS) throw new Error(`unexpected locale namespace: ${namespace}`)
     return (key, values) => {
-      const text = zh[key as keyof typeof zh]
+      const text = zh[key as keyof typeof zh] ?? refZh[key as keyof typeof refZh]
       if (text === undefined) throw new Error(`unexpected locale key: ${String(key)}`)
       if (values === undefined) return text
       return text.replace(/\{(\w+)\}/gu, (match, token: string) => {
@@ -295,6 +296,16 @@ describe('创作台可见性接入门禁', () => {
     expect(PANEL_ID).toBe('creative-workbench')
     expect(PANEL_ID.slice(0, -'-workbench'.length)).toBe(WORKBENCH_ID)
     expect(access.subscriptions.size, 'whileCreativeAllowed 一条 sync 订阅 + 注册周期 store 的员工订阅').toBe(2)
+  })
+
+  it('参考标签拍平文案经词典键 ref.promptTagLabel 注入：文本带方括号', () => {
+    const { locale } = setupContext()
+    const t = locale.bind(NS)
+    const label = createPromptRefLabel(t)
+    expect(label(1)).toBe('[图片1]')
+    expect(label(3)).toBe('[图片3]')
+    // 编辑器内标签的显示键是另一个词典键，不含方括号。
+    expect(t('ref.tagLabel', { index: 1 })).toBe('图片1')
   })
 
   it('撤权与失联注销，恢复授权后重新注册', () => {

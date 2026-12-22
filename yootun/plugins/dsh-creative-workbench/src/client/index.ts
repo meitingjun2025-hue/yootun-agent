@@ -74,6 +74,17 @@ export function createWorkbenchLocaleSeat(face: { subscribe(fn: () => void): () 
   }
 }
 
+/**
+ * 参考标签拍平文案工厂：读词典键 `ref.promptTagLabel`，标签文本带方括号；
+ * 编辑器内标签的显示文案是另一个词典键 `ref.tagLabel`，不含方括号。`apply` 与
+ * 测试共用本工厂；不要在 apply 内内联。
+ * @param t - 插件命名空间的 translate（`ctx.locale.bind(NS)`）。
+ * @returns the label function for the store's `promptRefLabel`.
+ */
+export function createPromptRefLabel(t: WorkbenchTranslate): (index: number) => string {
+  return index => t('ref.promptTagLabel', { index })
+}
+
 /** 注册词典（zh / en 合并对象；键集 = 页面 + 五单元，互不重叠）。 */
 const mergedDictionaries = {
   zh: { ...zh, ...refZh, ...resultZh, ...galleryZh, ...detailZh, ...canvasZh } satisfies Record<MergedLocaleKey, string>,
@@ -110,7 +121,7 @@ export function apply(ctx: ClientContext): void {
     // 标签拍平文案按当前 locale 动态解析（`t` 调用时取值）。
     const store = new CreativeWorkbenchStore({
       employee: ctx.yootunWorkbenchAccess.employee,
-      promptRefLabel: index => t('ref.tagLabel', { index }),
+      promptRefLabel: createPromptRefLabel(t),
     })
     const withdrawMain = ctx.slots.inject('main', () => ctx.slots.register({
       name: 'main',

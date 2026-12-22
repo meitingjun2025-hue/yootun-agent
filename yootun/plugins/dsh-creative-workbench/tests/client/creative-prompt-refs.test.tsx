@@ -3,7 +3,7 @@
  * {@linkcode CreativeWorkbenchStore}（拦截 fetch 的 bootstrap / create /
  * run / file 动作），覆盖——
  *
- * - 段落拍平：标签按当前参考列表转为『图片N』；重排位移自动重算；失效
+ * - 段落拍平：标签按当前参考列表转为『[图片N]』；重排位移自动重算；失效
  *   （移除 / 清空 / 图库删除）拍空串并新增 `stalePromptRefs` 阻断。
  * - 绑定稳定性：`setPrompt` 纯文本整置清空标签（历史回填不错绑）；模型切
  *   换保留；resetDraft 清空。
@@ -19,13 +19,13 @@ import { PreprocessError, type PreparedImage, type PreprocessLimits } from '../.
 import type { ReferenceImagePreparer } from '../../src/client/references.ts'
 import { isCreativeAssetId, type CreativeAssetId } from '../../src/client/schema.ts'
 import type { AccessEmployee } from '@yootun/dsh-workbench-access'
-import { refZh } from '../../src/client/reference-locales.ts'
+import { refEn, refZh } from '../../src/client/reference-locales.ts'
 
 // ---------------------------------------------------------------------------
 
-/** 标签拍平文本（与 store 缺省拍平格式同源：『图片N』）。 */
+/** 标签拍平文本（与生产拍平文案同源：词典键 `ref.promptTagLabel`，『[图片N]』）。 */
 function labelOf(index: number): string {
-  return refZh['ref.tagLabel'].replace('{index}', String(index))
+  return refZh['ref.promptTagLabel'].replace('{index}', String(index))
 }
 
 /** 经品牌守卫产出合法 fixture 作品 ID。 */
@@ -242,7 +242,7 @@ interface ReferenceItemShape {
 // ---------------------------------------------------------------------------
 
 describe('提示词参考标签：拍平与重排', () => {
-  it('标签按当前列表序拍平为『图片N』；重排后自动重算；promptSegments 原样保留', async () => {
+  it('标签按当前列表序拍平为『[图片N]』；重排后自动重算；promptSegments 原样保留', async () => {
     const store = await readyStore()
     await addFiles(store, 2)
     const first = keyAt(store, 0)
@@ -526,5 +526,39 @@ describe('提示词参考标签：提交一致性', () => {
     // 三张参考照草稿顺序全部发送；重复引用 file-1 不多发。
     const references = create?.body['references'] as unknown[]
     expect(references).toHaveLength(3)
+  })
+})
+
+describe('提示词参考标签：拍平分隔', () => {
+  it('连续标签与紧随文字：拍平文本带方括号，不与相邻内容黏连', async () => {
+    const store = await readyStore()
+    await addFiles(store, 5)
+    const keys = store.getSnapshot().refs.items.map(item => item.key)
+    store.actions.setPromptSegments([
+      { kind: 'text', text: '帮我把' },
+      ...keys.map(refKey => ({ kind: 'refTag' as const, refKey })),
+      { kind: 'text', text: '5张图片融合下，出一个汽车广告宣传图' },
+    ])
+    // 标签之间、标签与紧随的「5张」之间均由方括号分隔，不依赖用户输入空格。
+    const expected = '帮我把[图片1][图片2][图片3][图片4][图片5]5张图片融合下，出一个汽车广告宣传图'
+    expect(store.getSnapshot().draft?.prompt).toBe(expected)
+    expect(store.getSnapshot().submitBlockReason).toBeNull()
+
+    // 发送面：create 的 prompt 与快照拍平文本一致，参考按草稿顺序全量发送。
+    store.actions.submit()
+    await vi.waitFor(() => {
+      const kind = store.getSnapshot().submit.kind
+      if (kind !== 'run') throw new Error(`submit not settled: ${kind}`)
+    })
+    const create = requests.find(request => request.action === 'create')
+    expect(create?.body['prompt']).toBe(expected)
+    expect(create?.body['references']).toHaveLength(5)
+  })
+
+  it('词典：拍平键带方括号，编辑器内标签的显示键不带方括号', () => {
+    expect(refZh['ref.promptTagLabel'].replace('{index}', '2')).toBe('[图片2]')
+    expect(refEn['ref.promptTagLabel'].replace('{index}', '2')).toBe('[Image 2]')
+    expect(refZh['ref.tagLabel'].replace('{index}', '2')).toBe('图片2')
+    expect(refEn['ref.tagLabel'].replace('{index}', '2')).toBe('Image 2')
   })
 })

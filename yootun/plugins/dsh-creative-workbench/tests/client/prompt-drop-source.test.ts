@@ -65,6 +65,7 @@ describe('isAbsoluteUrlShape：URL 形状文本不进提示词', () => {
 
   it('普通文字（含含冒号的中文与相对路径）不命中', () => {
     expect(isAbsoluteUrlShape('把图片3的车放进图片1')).toBe(false)
+    expect(isAbsoluteUrlShape('把[图片3]的车放进[图片1]')).toBe(false)
     expect(isAbsoluteUrlShape('参考 assets/a.png')).toBe(false)
     expect(isAbsoluteUrlShape('')).toBe(false)
   })
