@@ -217,8 +217,12 @@ const REJECTED_UUID = '0d8e7f6a-4b5a-4678-9abc-def012345678'
 const RUN_UNKNOWN = `cwr-${UNKNOWN_UUID}` as CreativeRunId
 const RUN_REJECTED = `cwr-${REJECTED_UUID}` as CreativeRunId
 
+const FAILED_UUID = '0e7c6b5a-4b5a-4678-9abc-def012345678'
+const RUN_FAILED = `cwr-${FAILED_UUID}` as CreativeRunId
+
 const UNKNOWN_PROMPT = '结果不明批次提示词：雪山清晨'
 const REJECTED_PROMPT = '未受理批次提示词：沙漠驼队'
+const FAILED_PROMPT = '交付失败批次提示词：海边灯塔'
 
 /** 终态空 run 的近史摘要（无作品、无远端 ID；errorCode 为稳定诊断码）。 */
 function terminalSummaryWire(runId: CreativeRunId, phase: 'submissionUnknown' | 'rejected', errorCode: string | null): Record<string, unknown> {
@@ -715,6 +719,63 @@ describe('创作台本次生成态舞台', () => {
     // Host 只收到一次显式确认的移除请求。
     const removeRequests = requests.filter(row => row.body['action'] === 'removeRun')
     expect(removeRequests.length).toBe(1)
+  })
+
+  it('上游失败的空批次：状态块提供移除入口，有作品的批次没有；确认后近史与中央清理', async () => {
+    const failedSummary = (): Record<string, unknown> => ({
+      runId: RUN_FAILED,
+      createdAt: '2026-12-22T03:07:34Z',
+      updatedAt: '2026-12-22T03:08:00Z',
+      phase: 'settled',
+      requestedCount: 1,
+      title: FAILED_PROMPT,
+      images: [{ index: 1, remote: 'failed', save: 'none', assetId: null }],
+      cover: null,
+    })
+    // 最新在前：首屏自动落到失败批次。
+    let recentRuns: Record<string, unknown>[] = [failedSummary(), ...BOOTSTRAP_WIRE.recent as Record<string, unknown>[]]
+    respond = request => {
+      const body = request.body
+      switch (body['action']) {
+        case 'bootstrap': return okEnvelopeOf({ ...BOOTSTRAP_WIRE, recent: recentRuns })
+        case 'recent': return okEnvelopeOf({ runs: recentRuns, nextCursor: null })
+        case 'asset': return okEnvelopeOf({ asset: detailWireOf(RUN_OLD, ASSET_OLD, OLD_PROMPT) })
+        case 'run': return okEnvelopeOf({ run: String(body['runId']) === RUN_FAILED
+          ? {
+              ...runWireOf(RUN_FAILED, 'settled', 'failed', 'none', FAILED_PROMPT),
+              remoteId: 'ark_image_single_00000000000000000000000000000001',
+              slots: [{ index: 1, remote: 'failed', save: 'none', assetId: null, errorCode: 'MEDIA_OUTPUT_DELIVERY_FAILED' }],
+            }
+          : runWireOf(RUN_OLD, 'settled', 'succeeded', 'saved', OLD_PROMPT) })
+        case 'removeRun': {
+          expect(body['confirm']).toBe(true)
+          expect(body['runId']).toBe(RUN_FAILED)
+          recentRuns = recentRuns.filter(row => row['runId'] !== RUN_FAILED)
+          return okEnvelopeOf({ runId: RUN_FAILED, removed: true })
+        }
+        default: throw new Error(`unexpected action: ${String(body['action'])}`)
+      }
+    }
+    renderPage(new EmployeeSeat(), 10)
+    await screen.findByText(zh['form.prompt'])
+    // 首屏自动落到最新的失败批次：settled 不进舞台，失败状态块带再次生成与移除入口。
+    await waitFor(() => { expect(screen.queryByTestId('generation-stage')).toBeNull() })
+    expect(screen.getByRole('button', { name: resultZh['result.actionRegenerate'] })).toBeDefined()
+    expect(screen.getByRole('button', { name: zh['action.removeRun'] })).toBeDefined()
+    // 有作品的旧批次：没有移除入口。
+    fireEvent.click(screen.getByRole('button', { name: /东方明珠/ }))
+    await screen.findByTestId('studio-canvas')
+    expect(screen.queryByRole('button', { name: zh['action.removeRun'] })).toBeNull()
+    // 回到失败批次：确认框明确仅本机；确认后近史瓦片消失、中央承接旧图。
+    fireEvent.click(screen.getByRole('button', { name: new RegExp('海边灯塔') }))
+    fireEvent.click(await screen.findByRole('button', { name: zh['action.removeRun'] }))
+    expect(await screen.findByText(zh['confirm.removeRunTitle'])).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: zh['confirm.removeRunAccept'] }))
+    await waitFor(() => { expect(screen.queryByRole('button', { name: new RegExp('海边灯塔') })).toBeNull() })
+    expect(await screen.findByTestId('studio-canvas')).toBeDefined()
+    expect(screen.queryByTestId('generation-stage')).toBeNull()
+    expect(requests.filter(row => row.body['action'] === 'removeRun')).toHaveLength(1)
+    expect(requests.filter(row => row.body['action'] === 'create')).toHaveLength(0)
   })
 
   it('移除失败：记录保留、页面提示可重试', async () => {

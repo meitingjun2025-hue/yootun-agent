@@ -619,6 +619,51 @@ test('空白终态记录移除拒绝路径：未终态、有远端 ID、有作�
   }
 })
 
+test('removeRunIfDisposable：上游失败的 settled 空批次可隐藏移除；有作品或仍可取回的一律拒绝', async () => {
+  const { store, dispose } = await makeStore()
+  try {
+    // 上游明确失败、从未登记作品（带远端任务号）：可移除，隐藏而非物理删除。
+    const failedBlank = await store.registerRun(newRunInput())
+    await store.updateRun(failedBlank.run.runId, (draft) => ({
+      ...draft,
+      phase: 'tracking',
+      remoteId: REMOTE_ID,
+      slots: draft.slots.map((slot) => ({ ...slot, remote: 'failed' as const, errorCode: 'MEDIA_OUTPUT_DELIVERY_FAILED' })),
+    }))
+    await store.updateRun(failedBlank.run.runId, (draft) => ({ ...draft, phase: 'settled' }))
+    assert.equal(await store.removeRunIfDisposable(failedBlank.run.runId), true)
+    const hidden = store.readIndex().runs.find((run) => run.runId === failedBlank.run.runId)
+    assert.equal(hidden?.hidden, true)
+    assert.equal(hidden?.intentDigest, failedBlank.run.intentDigest)
+    // 部分成功（一槽失败、一槽已保存作品）：批次仍有作品，不可移除。
+    const partial = await store.registerRun(newRunInput({ requestedCount: 2 }))
+    await store.updateRun(partial.run.runId, (draft) => ({
+      ...draft,
+      phase: 'tracking',
+      remoteId: REMOTE_ID,
+      slots: draft.slots.map((slot, index) => ({ ...slot, remote: index === 0 ? ('failed' as const) : ('succeeded' as const) })),
+    }))
+    const assetId = await store.reserveAsset(partial.run.runId, 2)
+    await store.commitAsset(assetId, ASSET_META)
+    await store.updateRun(partial.run.runId, (draft) => ({ ...draft, phase: 'settled' }))
+    assert.equal(await store.removeRunIfDisposable(partial.run.runId), false)
+    // 远端成功但保存尚未开始（可恢复取回同一产物）：不可移除。
+    const recoverable = await store.registerRun(newRunInput())
+    await store.updateRun(recoverable.run.runId, (draft) => ({
+      ...draft,
+      phase: 'tracking',
+      remoteId: REMOTE_ID,
+      slots: draft.slots.map((slot) => ({ ...slot, remote: 'succeeded' as const })),
+    }))
+    await store.updateRun(recoverable.run.runId, (draft) => ({ ...draft, phase: 'settled' }))
+    assert.equal(await store.removeRunIfDisposable(recoverable.run.runId), false)
+    assert.equal(store.readIndex().runs.length, 3)
+    assert.equal(store.readIndex().assets.length, 1)
+  } finally {
+    await dispose()
+  }
+})
+
 test('写失败不覆盖：索引文件与内存快照都保持旧值，恢复权限后继续推进', async () => {
   const { store, layout, dispose } = await makeStore()
   try {

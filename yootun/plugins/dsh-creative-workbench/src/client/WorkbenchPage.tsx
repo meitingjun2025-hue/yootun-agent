@@ -269,6 +269,8 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
   const removablePreviewRun = previewRun !== null && previewRunStage !== null
     && (previewRunStage === 'unknown' || previewRunStage === 'rejected')
     && isDisposableRunOf(previewRun)
+  /** 画布视图的失败空批次（上游失败、无作品）同样可本机移除：入口放在失败状态块。 */
+  const removableFailedRun = previewRun !== null && previewRunStage === null && isDisposableRunOf(previewRun)
   const selectImage = (runId: CreativeRunId, index: number): void => {
     setBlank(false)
     setPreviewTarget(runId === active?.runId ? 'active' : runId)
@@ -810,6 +812,11 @@ export function WorkbenchPage(props: WorkbenchPageProps): ReactNode {
                                           <>
                                             <Button disabled={previewRegenerateBlockText !== undefined} onClick={() => { openRegenerate(previewRun) }}>{t('result.actionRegenerate')}</Button>
                                             {previewRegenerateBlockText && <span>{previewRegenerateBlockText}</span>}
+                                            {removableFailedRun && (
+                                              <Button variant='outline' size='sm' onClick={() => { setPendingRunRemoval(previewRun.runId) }}>
+                                                {t('action.removeRun')}
+                                              </Button>
+                                            )}
                                           </>
                                         )}
                                       </div>
@@ -1020,17 +1027,21 @@ function rejectedReasonOf(t: WorkbenchTranslate, run: CreativeRun): string {
   return code === null ? t('preview.rejected') : failureMessageOf({ code, detail: undefined }, t)
 }
 
+/** 槽位远端终态中「确定没有成品」的三态（与 Host `removeRunIfDisposable` 同一判据）。 */
+const REMOTE_FAILURES: ReadonlySet<CreativeRunSlot['remote']> = new Set<CreativeRunSlot['remote']>(['failed', 'cancelled', 'expired'])
+
 /**
- * 可本机移除的空记录（与 Host `removeRunIfDisposable` 同一判据的客户端预
- * 判）：终态 `rejected`/`submissionUnknown`、无远端任务号（不可核查）、全部
- * 槽位无作品登记。入口据此渲染，Host 落盘前再复核。
+ * 可本机移除的空记录（与 Host `removeRunIfDisposable` 同一判据的客户端预判）：
+ * 确定终态且从未登记作品——不可核查的 unknown / rejected（无远端 ID），或上游
+ * 已明确失败/取消/过期的 settled 批次（全部槽位失败、无作品）。入口据此渲染，
+ * Host 落盘前再复核。
  * @param run - the run projection.
  * @returns whether the run qualifies for local removal.
  */
 function isDisposableRunOf(run: CreativeRun): boolean {
-  return (run.phase === 'rejected' || run.phase === 'submissionUnknown')
-    && run.remoteId === null
-    && run.slots.every(slot => slot.assetId === null)
+  const blank = run.slots.every(slot => slot.assetId === null)
+  const failedBlank = run.phase === 'settled' && run.slots.length > 0 && run.slots.every(slot => REMOTE_FAILURES.has(slot.remote))
+  return blank && (failedBlank || ((run.phase === 'rejected' || run.phase === 'submissionUnknown') && run.remoteId === null))
 }
 
 /** 舞台信息（冻结快照来源；延迟受理相位绑定提交时意图，不读可变草稿）。 */

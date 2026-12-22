@@ -732,7 +732,7 @@ export function createCreativeHandlers(deps: CreativeHandlersDeps): CreativeRout
       return {
         status: 'error',
         reason: 'CREATIVE_STORE_STATE_INVALID',
-        detail: 'only a terminal run without a remote id or registered works can be removed locally',
+        detail: 'only a terminal blank run without a remote id, or whose every slot failed without works, can be removed locally',
       }
     }
     return okPayload({ runId: args.runId, removed: true })

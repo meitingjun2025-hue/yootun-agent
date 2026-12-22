@@ -151,6 +151,8 @@ const REMOTE_TRANSITIONS: Readonly<Record<RemoteSlotStatus, readonly RemoteSlotS
 }
 
 /** 保存七态迁移表：none → fetching → saved；failed 可重试；expired/deleted 终态；saved → deleting → deleted。 */
+/** 槽位远端终态中「确定没有成品」的三态（上游失败 / 取消 / 过期）。 */
+const REMOTE_FAILURES: ReadonlySet<RemoteSlotStatus> = new Set<RemoteSlotStatus>(['failed', 'cancelled', 'expired'])
 const SAVE_TRANSITIONS: Readonly<Record<SaveStatus, readonly SaveStatus[]>> = {
   none: ['fetching', 'expired'],
   fetching: ['saved', 'failed', 'expired'],
@@ -623,13 +625,16 @@ export async function openCreativeGalleryStore(layout: EmployeeRootLayout, optio
           removed = true
           return index
         }
-        // 只隐藏不可核查的终态空 run：没有远端任务号（无法核查）且从未登记作
-        // 品。有远端 ID、未终态、有作品或保存中槽的 run 一律保持原样（真实进
-        // 行中任务与作品不可能被本入口移除）。隐藏不物理删除：意图键凭据保留
-        // 在索引内，同 intentId 重放仍按既有记录幂等收敛，绝不重新发出创建。
-        const disposable = (run.phase === 'rejected' || run.phase === 'submissionUnknown')
-          && run.remoteId === null
-          && run.slots.every((slot) => slot.assetId === null)
+        // 只隐藏「确定终态且从未登记作品」的空 run：不可核查的终态（没有远端
+        // 任务号），或上游已明确失败/取消/过期的 settled 批次（全部槽位终态失
+        // 败）。有远端 ID 但仍可能产出作品、未终态、有作品或保存中槽的 run 一
+        // 律保持原样（真实进行中任务与作品不可能被本入口移除）。隐藏不物理删
+        // 除：意图键凭据保留在索引内，同 intentId 重放仍按既有记录幂等收敛。
+        const blank = run.slots.every((slot) => slot.assetId === null)
+        const failedBlank = run.phase === 'settled' && run.slots.length > 0
+          && run.slots.every((slot) => REMOTE_FAILURES.has(slot.remote))
+        const disposable = blank && (failedBlank
+          || ((run.phase === 'rejected' || run.phase === 'submissionUnknown') && run.remoteId === null))
         if (!disposable) return index
         removed = true
         return {

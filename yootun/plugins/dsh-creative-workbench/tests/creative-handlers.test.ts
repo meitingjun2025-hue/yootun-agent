@@ -1391,13 +1391,27 @@ test('G7 removeRun 隐藏空白终态记录：可见列表消失、幂等凭据�
     // 重复移除幂等收敛为成功，不暴露 run 是否曾存在。
     const again = expectOk(await rig.handlers.removeRun(validatedArgs('removeRun', { runId: blankRunId, confirm: true })))
     assert.equal(again['removed'], true)
+    // 上游失败的 settled 空批次（带远端任务号、槽位失败、无作品）：同样可移除并隐藏。
+    const failedRunId = await seedRegisteredRun(rig, '交付失败提示词')
+    await rig.store.updateRun(failedRunId, (draft) => ({
+      ...draft,
+      phase: 'tracking',
+      remoteId: REMOTE_A,
+      slots: draft.slots.map((slot) => ({ ...slot, remote: 'failed' as const, errorCode: 'MEDIA_OUTPUT_DELIVERY_FAILED' })),
+    }))
+    await rig.store.updateRun(failedRunId, (draft) => ({ ...draft, phase: 'settled' }))
+    const removedFailed = expectOk(await rig.handlers.removeRun(validatedArgs('removeRun', { runId: failedRunId, confirm: true })))
+    assert.equal(removedFailed['removed'], true)
+    const recentFailed = expectOk(await rig.handlers.recent(validatedArgs('recent', {})))
+    assert.equal((recentFailed['runs'] as readonly unknown[]).some((row) => (row as { runId: unknown })['runId'] === failedRunId), false)
+    assert.equal(rig.gallery.store.readIndex().runs.find((candidate) => candidate.runId === failedRunId)?.hidden, true)
     // settled 有远端 ID 有作品：拒绝为稳定 CREATIVE_STORE_STATE_INVALID 且原样保留。
     const seeded = await seedSavedAsset(rig)
     expectError(
       await rig.handlers.removeRun(validatedArgs('removeRun', { runId: seeded.runId, confirm: true })),
       'CREATIVE_STORE_STATE_INVALID',
     )
-    assert.equal(rig.gallery.store.readIndex().runs.length, 2)
+    assert.equal(rig.gallery.store.readIndex().runs.length, 3)
     assert.equal(rig.gallery.store.readIndex().assets.length, 1)
   } finally {
     await rig.dispose()
