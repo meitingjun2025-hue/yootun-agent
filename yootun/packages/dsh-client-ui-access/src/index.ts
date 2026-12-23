@@ -3,8 +3,8 @@
  * 1. 暴露 `yootun-access` 设置 namespace 的 Config schema（settings 服务按活跃
  *    entry id 收集 namespace，client 半经 configForms 读写，见分册 03 A/C 部分）；
  * 2. 注册同源激活 API 路由（validate/models）：本地 client 页面同源调用，
- *    host 转发 ixicai.cn 并携带租户头，浏览器侧无跨域暴露（旧桌面壳
- *    dofe-access-route 的 0.2.2 形态迁移）；
+ *    host 以 Bearer Key 探测 TokenHub 目录端点（api.yootun.cn/v1/models），
+ *    浏览器侧无跨域暴露（旧桌面壳 dofe-access-route 的 0.2.2 形态迁移）；
  * 3. 应用初始装配完成后把用户层模型路由的非模型字段对齐到 bundle（见
  *    provider-route-sync.ts 的动机）：激活与模型设置页保存把 `llm-pi-ai`
  *    行整行快照进用户 profile patch，用户 patch 同 id 行整行替换 bundle 层

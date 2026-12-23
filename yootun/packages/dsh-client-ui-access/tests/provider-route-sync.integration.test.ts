@@ -32,7 +32,7 @@ const BUNDLE_PROVIDERS = {
     displayName: 'Yootun',
     apiKeyEnv: 'MODELS_API_KEY',
     api: 'openai-responses',
-    baseURL: 'https://ixicai.cn/api/v1',
+    baseURL: 'https://api.yootun.cn/v1',
     defaultInput: ['text', 'image'],
     models: [{ id: 'bundle-model-a' }, { id: 'bundle-model-b' }],
   },
@@ -46,7 +46,7 @@ const USER_PATCH = `- id: llm-pi-ai
         displayName: Yootun
         apiKeyEnv: LEGACY_KEY_ENV
         api: openai-responses
-        baseURL: https://ixicai.cn/api/v1
+        baseURL: https://api.yootun.cn/v1
         legacyOnlyField: true
         models:
           - { id: old-model-a }

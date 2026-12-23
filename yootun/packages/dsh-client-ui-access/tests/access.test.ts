@@ -15,7 +15,7 @@ import { handleDofeModelsRequest, handleDofeValidateRequest, parseModelCatalog }
 import { accessFailureKey, activationFailureKey, existingProviderModels, gatePhase, GATE_UNKNOWN_FALLBACK_MS, isAuthorized, providerCatalogReadable, providerDeclaresModel, removeAccess, resumeActivation, saveActivation, timeoutScheduler, type AccessForms, type AccessSettings, type CredentialsFace, type ProviderModelsSection } from '../src/client/logic.ts'
 import { agentStatusPresentation, createAgentStatusPoller, parseAgentStatus, type AgentStatusPresentation, type AgentStatusView } from '../src/client/agent-status.ts'
 import { en, zh } from '../src/client/locales.ts'
-import { TENANT, TENANT_ID, VALIDATION_VERSION, ACCESS_CREDENTIAL_REF } from '../src/access-constants.ts'
+import { VALIDATION_VERSION, ACCESS_CREDENTIAL_REF } from '../src/access-constants.ts'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
 
@@ -95,12 +95,12 @@ test('R2：未知回落计时 5 秒触发，清理撤销未触发回调', (t) =>
   }
 })
 
-test('生成常量与 brand.json 的租户与版本单一来源一致', () => {
+test('生成常量与 brand.json 的激活契约版本单一来源一致，且品牌配置不再携带租户字段', () => {
   const brandConfig = JSON.parse(readFileSync(join(packageRoot, '../../../yootun/brand/brand.json'), 'utf8')) as {
-    tenant: string; tenantId: string; validationVersion: number
+    tenant?: unknown; tenantId?: unknown; validationVersion: number
   }
-  assert.equal(TENANT, brandConfig.tenant)
-  assert.equal(TENANT_ID, brandConfig.tenantId)
+  assert.equal('tenant' in brandConfig, false, '旧租户身份已取消，brand.json 不得再有 tenant 字段')
+  assert.equal('tenantId' in brandConfig, false, '旧租户身份已取消，brand.json 不得再有 tenantId 字段')
   assert.equal(Number(VALIDATION_VERSION), brandConfig.validationVersion)
 })
 
@@ -237,23 +237,31 @@ test('U3：词典 zh / en 键集一致且 agent 组键两侧成对', () => {
   }
 })
 
-/** 网关端点字面量（route.ts 内部常量的测试镜像）。 */
-const TENANT_CONTEXT_URL = 'https://ixicai.cn/api/internal/auth/context'
-const MODEL_CATALOG_URL = 'https://ixicai.cn/api/v1/models?protocol=anthropic'
+/** 平台端点字面量（route.ts 内部常量的测试镜像）。 */
+const MODEL_CATALOG_URL = 'https://api.yootun.cn/v1/models'
 
-/** 网关 stub 的单条计划：固定响应、连接抛错、或超时 rejection 形态。 */
+/** 平台 stub 的单条计划：固定响应、连接抛错、或超时 rejection 形态。 */
 type GatewayAction = { status: number; body?: unknown } | 'throw' | 'timeout'
 
-/** 按 URL 索引的网关计划。 */
+/** 按 URL 索引的平台计划。 */
 type GatewayPlan = Record<string, GatewayAction>
 
-/** 网关 stub：按 URL 给出固定响应 / 抛错 / 超时 rejection，未计划的 URL 直接失败。 */
-function gatewayStub(plan: GatewayPlan): typeof fetch {
-  return async (input) => {
+/**
+ * 平台 stub：按 URL 给出固定响应 / 抛错 / 超时 rejection，未计划的 URL 直接
+ * 失败；记录每次出站请求的 URL 与 headers 供契约断言。
+ */
+function gatewayStub(plan: GatewayPlan, seen: Array<{ url: string; headers: Record<string, string> }> = []): typeof fetch {
+  return async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    const headers: Record<string, string> = {}
+    const initHeaders = init?.headers
+    if (initHeaders !== undefined && !(initHeaders instanceof Headers)) {
+      for (const [name, value] of Object.entries(initHeaders)) headers[name] = String(value)
+    }
+    seen.push({ url, headers })
     const action = plan[url]
-    if (action === undefined) throw new Error(`gateway stub has no plan for ${url}`)
-    if (action === 'throw') throw new Error('getaddrinfo ENOTFOUND ixicai.cn')
+    if (action === undefined) throw new Error(`platform stub has no plan for ${url}`)
+    if (action === 'throw') throw new Error('getaddrinfo ENOTFOUND api.yootun.cn')
     if (action === 'timeout') {
       // AbortSignal.timeout 到点后 fetch 以 AbortError 拒绝；stub 直接给出该
       // rejection 形态，测试不真实等待 10 秒。
@@ -302,23 +310,17 @@ async function runRoute(
   }
 }
 
-/** 租户上下文 2xx 且租户匹配的网关计划（可覆写目录端点行为）。 */
-function tenantOkPlan(catalog: GatewayAction = { status: 200, body: { data: [{ id: 'gateway-new' }] } }): GatewayPlan {
-  return {
-    [TENANT_CONTEXT_URL]: { status: 200, body: { data: { tenantId: TENANT_ID } } },
-    [MODEL_CATALOG_URL]: catalog,
-  }
+/** 目录端点计划（单一端点：验证与目录共用）。 */
+function catalogPlan(catalog: GatewayAction = { status: 200, body: { data: [{ id: 'gateway-new' }] } }): GatewayPlan {
+  return { [MODEL_CATALOG_URL]: catalog }
 }
 
 test('R1：validate 路由传输层失败（抛错 / 超时 / 5xx）收敛为 network_unavailable', async () => {
-  const tenantOk = { status: 200, body: { data: { tenantId: TENANT_ID } } }
   const cases: GatewayPlan[] = [
-    { [TENANT_CONTEXT_URL]: 'throw' },
-    { [TENANT_CONTEXT_URL]: 'timeout' },
-    { [TENANT_CONTEXT_URL]: { status: 503, body: 'unavailable' } },
-    { [TENANT_CONTEXT_URL]: tenantOk, [MODEL_CATALOG_URL]: 'throw' },
-    { [TENANT_CONTEXT_URL]: tenantOk, [MODEL_CATALOG_URL]: 'timeout' },
-    { [TENANT_CONTEXT_URL]: tenantOk, [MODEL_CATALOG_URL]: { status: 502, body: 'bad gateway' } },
+    { [MODEL_CATALOG_URL]: 'throw' },
+    { [MODEL_CATALOG_URL]: 'timeout' },
+    { [MODEL_CATALOG_URL]: { status: 503, body: 'unavailable' } },
+    { [MODEL_CATALOG_URL]: { status: 502, body: 'bad gateway' } },
   ]
   for (const plan of cases) {
     assert.deepEqual(
@@ -328,45 +330,59 @@ test('R1：validate 路由传输层失败（抛错 / 超时 / 5xx）收敛为 ne
   }
 })
 
-test('R1：validate 路由 401 / 403 → invalid_key，租户不符 → tenant_mismatch，目录为空 → invalid_key', async () => {
+test('R1：validate 路由 401 / 403 → invalid_key，目录为空 → invalid_key，目录非空 → 有效', async () => {
   assert.deepEqual(
-    await runRoute(handleDofeValidateRequest, '/api/desktop/dofe/validate', gatewayStub({ [TENANT_CONTEXT_URL]: { status: 401, body: 'unauthorized' } })),
+    await runRoute(handleDofeValidateRequest, '/api/desktop/dofe/validate', gatewayStub({ [MODEL_CATALOG_URL]: { status: 401, body: 'unauthorized' } })),
     { valid: false, reason: 'invalid_key' },
   )
   assert.deepEqual(
-    await runRoute(handleDofeValidateRequest, '/api/desktop/dofe/validate', gatewayStub({ [TENANT_CONTEXT_URL]: { status: 403, body: 'forbidden' } })),
+    await runRoute(handleDofeValidateRequest, '/api/desktop/dofe/validate', gatewayStub({ [MODEL_CATALOG_URL]: { status: 403, body: 'forbidden' } })),
     { valid: false, reason: 'invalid_key' },
   )
   assert.deepEqual(
-    await runRoute(handleDofeValidateRequest, '/api/desktop/dofe/validate', gatewayStub({ [TENANT_CONTEXT_URL]: { status: 200, body: { data: { tenantId: 'another-tenant' } } } })),
-    { valid: false, reason: 'tenant_mismatch' },
-  )
-  assert.deepEqual(
-    await runRoute(handleDofeValidateRequest, '/api/desktop/dofe/validate', gatewayStub(tenantOkPlan({ status: 200, body: { data: [] } }))),
+    await runRoute(handleDofeValidateRequest, '/api/desktop/dofe/validate', gatewayStub(catalogPlan({ status: 200, body: { data: [] } }))),
     { valid: false, reason: 'invalid_key' },
   )
-  // 有效路径：租户匹配且目录非空。
+  // 有效路径：目录非空。
   assert.deepEqual(
-    await runRoute(handleDofeValidateRequest, '/api/desktop/dofe/validate', gatewayStub(tenantOkPlan())),
+    await runRoute(handleDofeValidateRequest, '/api/desktop/dofe/validate', gatewayStub(catalogPlan())),
     { valid: true },
   )
 })
 
+test('R1：出站目录探测只带 Bearer 与 Accept，不带旧租户头与旧协议筛选', async () => {
+  const seen: Array<{ url: string; headers: Record<string, string> }> = []
+  await runRoute(handleDofeValidateRequest, '/api/desktop/dofe/validate', gatewayStub(catalogPlan(), seen))
+  assert.equal(seen.length, 1, '验证只发起一次目录探测')
+  assert.equal(seen[0]?.url, MODEL_CATALOG_URL, '探测直达 TokenHub 目录端点')
+  const headers = seen[0]?.headers ?? {}
+  assert.equal(headers.Authorization, 'Bearer sk-yootun-test')
+  assert.equal(headers.Accept, 'application/json')
+  assert.equal('X-Company-Code' in headers, false, '旧租户头不得出站')
+
+  seen.length = 0
+  await runRoute(handleDofeModelsRequest, '/api/desktop/dofe/models', gatewayStub(catalogPlan(), seen))
+  assert.equal(seen.length, 1)
+  assert.equal(seen[0]?.url, MODEL_CATALOG_URL)
+  assert.equal(seen[0]?.headers.Authorization, 'Bearer sk-yootun-test')
+  assert.equal('X-Company-Code' in (seen[0]?.headers ?? {}), false)
+})
+
 test('R1：models 路由同样的失败原因映射', async () => {
   assert.deepEqual(
-    await runRoute(handleDofeModelsRequest, '/api/desktop/dofe/models', gatewayStub({ [TENANT_CONTEXT_URL]: 'timeout' })),
+    await runRoute(handleDofeModelsRequest, '/api/desktop/dofe/models', gatewayStub({ [MODEL_CATALOG_URL]: 'timeout' })),
     { models: [], reason: 'network_unavailable' },
   )
   assert.deepEqual(
-    await runRoute(handleDofeModelsRequest, '/api/desktop/dofe/models', gatewayStub(tenantOkPlan({ status: 500, body: 'internal' }))),
+    await runRoute(handleDofeModelsRequest, '/api/desktop/dofe/models', gatewayStub(catalogPlan({ status: 500, body: 'internal' }))),
     { models: [], reason: 'network_unavailable' },
   )
   assert.deepEqual(
-    await runRoute(handleDofeModelsRequest, '/api/desktop/dofe/models', gatewayStub(tenantOkPlan({ status: 403, body: 'forbidden' }))),
+    await runRoute(handleDofeModelsRequest, '/api/desktop/dofe/models', gatewayStub(catalogPlan({ status: 403, body: 'forbidden' }))),
     { models: [], reason: 'invalid_key' },
   )
   assert.deepEqual(
-    await runRoute(handleDofeModelsRequest, '/api/desktop/dofe/models', gatewayStub(tenantOkPlan({ status: 200, body: { data: [{ id: 'gateway-new' }, { id: 'deepseek-v4-flash' }] } }))),
+    await runRoute(handleDofeModelsRequest, '/api/desktop/dofe/models', gatewayStub(catalogPlan({ status: 200, body: { data: [{ id: 'gateway-new' }, { id: 'deepseek-v4-flash' }] } }))),
     { models: [{ id: 'gateway-new', name: 'gateway-new' }, { id: 'deepseek-v4-flash', name: 'deepseek-v4-flash' }] },
   )
 })
@@ -486,11 +502,11 @@ test('R4：目录未同步且所选模型不在内置列表 → 中止激活，�
 
 test('R4：路由失败原因映射词典键，network_unavailable 得独立文案', () => {
   assert.equal(accessFailureKey('network_unavailable', 'modelError'), 'networkUnavailable')
-  assert.equal(accessFailureKey('tenant_mismatch', 'modelError'), 'tenantMismatch')
-  assert.equal(accessFailureKey('tenant_unavailable', 'invalid'), 'tenantUnavailable')
   assert.equal(accessFailureKey('invalid_key', 'modelError'), 'modelError')
   assert.equal(accessFailureKey('invalid_key', 'invalid'), 'invalid')
   assert.equal(accessFailureKey(undefined, 'modelError'), 'modelError')
+  // 租户类原因已随旧租户身份取消，未知原因回落到调用方兜底文案。
+  assert.equal(accessFailureKey('tenant_mismatch', 'modelError'), 'modelError')
   assert.equal(providerDeclaresModel('built-in-a', [{ id: 'built-in-a' }]), true)
   assert.equal(providerDeclaresModel('gateway-new', [{ id: 'built-in-a' }]), false)
 })

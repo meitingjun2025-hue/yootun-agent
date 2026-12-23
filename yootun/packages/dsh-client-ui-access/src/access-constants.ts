@@ -3,10 +3,6 @@
 /** 激活契约版本（分册 03 决策点 4）：门禁判定与激活写入共用的唯一字面量，值来自品牌环境。 */
 export const VALIDATION_VERSION = process.env.YOOTUN_BRAND_VALIDATION_VERSION ?? '1'
 
-/** 网关租户身份：转发头与租户校验的单一来源。 */
-export const TENANT = 'yootun'
-export const TENANT_ID = '869856a5-760a-4570-9177-8823ed84da78'
-
 /** 激活设置 namespace（= bundle patch 的 entry id，host 半 Config schema 暴露）。 */
 export const ACCESS_NAMESPACE = 'yootun-access'
 

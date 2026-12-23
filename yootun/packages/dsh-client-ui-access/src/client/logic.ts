@@ -495,12 +495,10 @@ export const timeoutScheduler: TimeoutScheduler = {
  * and unknown reasons fall to the caller's existing copy（表单的 modelError /
  * invalid 兜底）; the other reasons carry their own copy.
  * @param reason - the route's failure reason, undefined when absent.
- * @param refusedFallback - dictionary key rendering a gateway rejection.
+ * @param refusedFallback - dictionary key rendering a platform rejection.
  * @returns the dictionary key rendering the failure.
  */
 export function accessFailureKey(reason: string | undefined, refusedFallback: AccessLocaleKey): AccessLocaleKey {
-  if (reason === 'tenant_mismatch') return 'tenantMismatch'
-  if (reason === 'tenant_unavailable') return 'tenantUnavailable'
   if (reason === 'network_unavailable') return 'networkUnavailable'
   return refusedFallback
 }
