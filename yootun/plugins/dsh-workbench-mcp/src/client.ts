@@ -12,7 +12,7 @@
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import type { Request, RequestOptions, StandardSchemaV1 } from '@modelcontextprotocol/client'
 import { z } from 'zod'
-import { CLIENT_INFO_NAME, WORKBENCH_SERVER_NAME, workbenchUrl, TENANT_CODE } from './constants.ts'
+import { CLIENT_INFO_NAME, WORKBENCH_SERVER_NAME, workbenchUrl } from './constants.ts'
 import { WorkbenchMcpError, classifyTransportError, describeTransportError, transportCodeOf, transportStatusOf } from './errors.ts'
 
 /**
@@ -179,7 +179,7 @@ export async function connectWorkbench(authorization: string, options: ConnectOp
   const client = new Client({ name: CLIENT_INFO_NAME, version: '1.0.0' })
   const transport = new StreamableHTTPClientTransport(new URL(workbenchUrl()), {
     requestInit: {
-      headers: { Authorization: `Bearer ${authorization}`, 'X-Company-Code': TENANT_CODE },
+      headers: { Authorization: `Bearer ${authorization}` },
     },
   })
   const requestPhase = requestOptions(options)

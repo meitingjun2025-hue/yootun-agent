@@ -1,11 +1,11 @@
 /**
  * Workbench 面固定连接契约（分册 08 §0/§5）：serverName 与服务端 domain 同名、
- * URL 面固定。激活 namespace、凭证引用与租户头单一来源是接入层的生成常量
- * （yootun/brand/brand.json），这里只 re-export，不复制第二套定义。
+ * URL 面固定。连接请求头只带 `Authorization: Bearer`（2026-12-23 端点迁移
+ * 实施单：旧租户头随旧租户身份取消）。激活 namespace 与凭证引用单一来源是
+ * 接入层的生成常量（yootun/brand/brand.json），这里只 re-export，不复制
+ * 第二套定义。
  * @module
  */
-import { TENANT } from '@yootun/dsh-client-ui-access/src/access-constants.ts'
-
 export { ACCESS_CREDENTIAL_REF, ACCESS_NAMESPACE } from '@yootun/dsh-client-ui-access/src/access-constants.ts'
 
 /** Workbench 面 serverName（与 Tools 服务端 domain 同名，无版本号）。 */
@@ -18,11 +18,8 @@ export const WORKBENCH_SERVER_NAME = 'yootun-workbench'
  * @returns the Workbench-face endpoint URL.
  */
 export function workbenchUrl(): string {
-  return process.env.YOOTUN_WORKBENCH_MCP_URL ?? 'https://ixicai.cn/mcp/tools/yootun/v1/workbench'
+  return process.env.YOOTUN_WORKBENCH_MCP_URL ?? 'https://mcp.yootun.cn/mcp/tools/yootun/v1/workbench'
 }
 
 /** MCP client 对服务端表明的身份（与 serverName 区分：这是 client info）。 */
 export const CLIENT_INFO_NAME = 'yootun-workbench-host'
-
-/** 公司头：网关按租户路由（与 llm provider 的 X-Company-Code 同值）。 */
-export const TENANT_CODE = TENANT

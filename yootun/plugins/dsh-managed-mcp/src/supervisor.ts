@@ -13,7 +13,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { McpClientHost, type McpConnectionStatus, type McpConnectionStatusHandle, type McpServerInstance, type ReconnectConfig } from '@deepseek-ai/dsh-mcp-client'
 import { activationServices, isActivated } from './gate.ts'
-import { ACCESS_CREDENTIAL_REF, ACCESS_NAMESPACE, agentUrl, AGENT_SERVER_NAME, TENANT_CODE } from './constants.ts'
+import { ACCESS_CREDENTIAL_REF, ACCESS_NAMESPACE, agentUrl, AGENT_SERVER_NAME } from './constants.ts'
 
 /** 设置页可见的 Agent 面连接状态（状态路由响应的 `state` 取值）。 */
 export type AgentFaceState = 'disabled' | 'connecting' | 'connected' | 'failed' | 'waiting-credentials'
@@ -220,7 +220,7 @@ export function createSupervisor(ctx: Context, options: SupervisorOptions): Agen
       transport: 'streamable-http',
       serverName: AGENT_SERVER_NAME,
       url: agentUrl(),
-      headers: { Authorization: `Bearer \${credential:${ACCESS_CREDENTIAL_REF}}`, 'X-Company-Code': TENANT_CODE },
+      headers: { Authorization: `Bearer \${credential:${ACCESS_CREDENTIAL_REF}}` },
       toolCallTimeoutMs: TOOL_CALL_TIMEOUT_MS,
       closeTimeoutMs: CLOSE_TIMEOUT_MS,
       expandTemplates: true,
