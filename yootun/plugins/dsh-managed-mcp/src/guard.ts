@@ -32,9 +32,8 @@ const SCHEDULE_WRITE_TOOLS: ReadonlySet<string> = new Set([
 
 /** Read-only product tools, classified for direct allow. */
 const READ_TOOLS: ReadonlySet<string> = new Set([
-  // 小红书
-  'yootun_xhs_reference_search',
-  'yootun_xhs_account_search',
+  // 小红书（对标检索的 search 两工具不在表内：未分类即走审批，见
+  // yootun/docs/1223/features/agent-xhs-oneapi-search-retired.md）
   'yootun_xhs_reference_select',
   'yootun_xhs_creative_task_get',
   'yootun_xhs_creative_task_result_get',

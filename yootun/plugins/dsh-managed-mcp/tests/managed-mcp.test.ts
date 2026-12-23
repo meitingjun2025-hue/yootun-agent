@@ -534,6 +534,9 @@ test('已分类 Agent 工具无重复、全有归类，Catalog 与 Workbench 名
   for (const toolName of AGENT_TOOL_NAMES) assert.notEqual(classifyAgentTool(toolName), 'unknown')
   assert.equal(classifyAgentTool('workbench_wx_account_list'), 'unknown')
   assert.equal(classifyAgentTool('yootun_business_tools_search'), 'unknown')
+  // 小红书对标检索的 search 两工具不归类（见实施单）：不得回到免审批白名单。
+  assert.equal(classifyAgentTool('yootun_xhs_reference_search'), 'unknown')
+  assert.equal(classifyAgentTool('yootun_xhs_account_search'), 'unknown')
   assert.equal(classifyAgentTool('yootun_xhs_creative_task_start'), 'task-write')
   assert.equal(classifyAgentTool('yootun_wx_accounts_list'), 'read')
   // 小红书 AI 报表两个只读工具（xhs-report-client §2.6）免审批直达。
