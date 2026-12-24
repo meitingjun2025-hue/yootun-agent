@@ -9,12 +9,12 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The yootun enterprise access layer is a two-half plugin (`yootun-ui-access`): the host half owns the `yootun-access` settings namespace, the same-origin activation routes, and the startup model-route reconciliation; the client half renders the full-screen activation gate and the settings-page section and drives the activation write sequence. The bundle patch mounts this plugin as the `yootun-access` row; the managed gateway route itself lives in the `llm-pi-ai` row of `@yootun/dsh-bundle-yootun` (`providers.yootun`, OpenAI Responses protocol against `api.yootun.cn/v1`, key resolved per request from the `MODELS_API_KEY` credential).
+The yootun enterprise access layer is a two-half plugin (`yootun-ui-access`): the host half owns the `yootun-access` settings namespace, the same-origin activation routes, and the startup model-route reconciliation; the client half renders the full-screen activation gate and the settings-page section and drives the activation write sequence. The bundle patch mounts this plugin as the `yootun-access` row; the managed gateway route itself lives in the `llm-pi-ai` row of `@yootun/dsh-bundle-yootun` (`providers.yootun`, OpenAI Responses protocol against `api.yootun.top/v1`, key resolved per request from the `MODELS_API_KEY` credential).
 
 ## Host responsibilities
 
 - **Settings schema** (`src/index.ts`): the `yootun-access` namespace declares the authorization facts (`setupComplete`, `validationVersion`, `enabledPlugins`, `modelId`), all volatile with defaults; the client half submits them in the activation sequence, and the gate reads them back.
-- **Same-origin activation routes** (`src/route.ts`): `POST /api/desktop/dofe/validate` and `GET /api/desktop/dofe/models` probe the TokenHub catalog endpoint (`GET https://api.yootun.cn/v1/models`) with the key as the bearer token — one endpoint verifies the key and yields the standard `data[].id` catalog; the expected origin reads at request time, so the browser side has no cross-origin exposure. Failures classify into the coded reasons the client form renders.
+- **Same-origin activation routes** (`src/route.ts`): `POST /api/desktop/dofe/validate` and `GET /api/desktop/dofe/models` probe the TokenHub catalog endpoint (`GET https://api.yootun.top/v1/models`) with the key as the bearer token — one endpoint verifies the key and yields the standard `data[].id` catalog; the expected origin reads at request time, so the browser side has no cross-origin exposure. Failures classify into the coded reasons the client form renders.
 - **Startup model-route reconciliation** (`src/provider-route-sync.ts`): after the initial assembly settles, the user layer's copy of the `llm-pi-ai` row is aligned with the bundle layer (see below).
 
 ## Startup reconciliation

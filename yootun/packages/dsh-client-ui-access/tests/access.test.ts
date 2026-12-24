@@ -238,7 +238,7 @@ test('U3：词典 zh / en 键集一致且 agent 组键两侧成对', () => {
 })
 
 /** 平台端点字面量（route.ts 内部常量的测试镜像）。 */
-const MODEL_CATALOG_URL = 'https://api.yootun.cn/v1/models'
+const MODEL_CATALOG_URL = 'https://api.yootun.top/v1/models'
 
 /** 平台 stub 的单条计划：固定响应、连接抛错、或超时 rejection 形态。 */
 type GatewayAction = { status: number; body?: unknown } | 'throw' | 'timeout'
@@ -261,7 +261,7 @@ function gatewayStub(plan: GatewayPlan, seen: Array<{ url: string; headers: Reco
     seen.push({ url, headers })
     const action = plan[url]
     if (action === undefined) throw new Error(`platform stub has no plan for ${url}`)
-    if (action === 'throw') throw new Error('getaddrinfo ENOTFOUND api.yootun.cn')
+    if (action === 'throw') throw new Error('getaddrinfo ENOTFOUND api.yootun.top')
     if (action === 'timeout') {
       // AbortSignal.timeout 到点后 fetch 以 AbortError 拒绝；stub 直接给出该
       // rejection 形态，测试不真实等待 10 秒。

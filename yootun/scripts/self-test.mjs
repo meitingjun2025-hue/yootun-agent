@@ -118,8 +118,8 @@ test('yootun bundle patch 关官方品牌包并插入自有包', () => {
 test('bundle patch 收口企业模型路由且保留官方模型设置页（批次 4，分册 03 B/决策点 10）', () => {
   const patch = readFileSync(join(repositoryRoot, 'yootun', 'packages', 'dsh-bundle-yootun', 'cordis.patch.yml'), 'utf8')
   // 2026-11-14 协议定案：企业路由经 llm-pi-ai 预置 provider（openai-responses）；
-  // 2026-12-23 端点迁移实施单：基址随 TokenHub 平台迁 api.yootun.cn/v1。
-  assert.match(patch, /- id: llm-pi-ai\n\s+config:\n\s+providers:\n\s+yootun:\n\s+displayName: Yootun\n\s+apiKeyEnv: MODELS_API_KEY\n\s+api: openai-responses\n\s+baseURL: https:\/\/api\.yootun\.cn\/v1/u)
+  // 2026-12-23 端点迁移实施单（2026-12-24 域名定 yootun.top）：基址随 TokenHub 平台迁 api.yootun.top/v1。
+  assert.match(patch, /- id: llm-pi-ai\n\s+config:\n\s+providers:\n\s+yootun:\n\s+displayName: Yootun\n\s+apiKeyEnv: MODELS_API_KEY\n\s+api: openai-responses\n\s+baseURL: https:\/\/api\.yootun\.top\/v1/u)
   assert.doesNotMatch(patch, /ixicai\.cn/u)
   assert.match(patch, /- id: agent-default-model\n\s+config:\n\s+provider: yootun\n\s+model: deepseek-v4-flash\n/u)
   assert.match(patch, /- id: yootun-access\n\s+name: '@yootun\/dsh-client-ui-access'\n/u)

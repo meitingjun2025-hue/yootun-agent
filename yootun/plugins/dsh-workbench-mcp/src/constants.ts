@@ -18,7 +18,7 @@ export const WORKBENCH_SERVER_NAME = 'yootun-workbench'
  * @returns the Workbench-face endpoint URL.
  */
 export function workbenchUrl(): string {
-  return process.env.YOOTUN_WORKBENCH_MCP_URL ?? 'https://mcp.yootun.cn/mcp/tools/yootun/v1/workbench'
+  return process.env.YOOTUN_WORKBENCH_MCP_URL ?? 'https://mcp.yootun.top/mcp/tools/yootun/v1/workbench'
 }
 
 /** MCP client 对服务端表明的身份（与 serverName 区分：这是 client info）。 */

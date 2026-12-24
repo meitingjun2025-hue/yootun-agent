@@ -5,7 +5,7 @@
  * raw platform contract. Request-side checks follow the old desktop shell's
  * dofe-access-route (loopback peer, same-origin fetch metadata, JSON body
  * ceiling). Verification and the catalog share one endpoint: an authorized
- * `GET https://api.yootun.cn/v1/models` with the key as the bearer token
+ * `GET https://api.yootun.top/v1/models` with the key as the bearer token
  * proves the key is valid and yields the conversation catalog in the standard
  * `data[].id` form. No legacy protocol filter and no tenant header are sent.
  * The managed carrier is the llm-pi-ai adapter serving the patched `yootun`
@@ -14,7 +14,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
 /** TokenHub 目录端点：验证与目录共用（2026-12-23 端点迁移实施单）。 */
-const MODEL_CATALOG_URL = 'https://api.yootun.cn/v1/models'
+const MODEL_CATALOG_URL = 'https://api.yootun.top/v1/models'
 
 const MAX_BODY_BYTES = 16 * 1024
 const CATALOG_TIMEOUT_MS = 10_000

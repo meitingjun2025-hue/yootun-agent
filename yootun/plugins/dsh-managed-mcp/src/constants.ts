@@ -18,7 +18,7 @@ export const AGENT_SERVER_NAME = 'yootun-agent'
  * @returns the Agent-face endpoint URL.
  */
 export function agentUrl(): string {
-  return process.env.YOOTUN_AGENT_MCP_URL ?? 'https://mcp.yootun.cn/mcp/tools/yootun/v1/agent'
+  return process.env.YOOTUN_AGENT_MCP_URL ?? 'https://mcp.yootun.top/mcp/tools/yootun/v1/agent'
 }
 
 /** 托管模型凭证引用（credentials store 与 Authorization 模板共用此名）。 */

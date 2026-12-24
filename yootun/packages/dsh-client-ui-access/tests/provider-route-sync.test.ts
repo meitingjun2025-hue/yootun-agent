@@ -15,7 +15,7 @@ const bundleProviders = {
     displayName: 'Yootun',
     apiKeyEnv: 'MODELS_API_KEY',
     api: 'openai-responses',
-    baseURL: 'https://api.yootun.cn/v1',
+    baseURL: 'https://api.yootun.top/v1',
     defaultInput: ['text', 'image'],
     models: [{ id: 'deepseek-v4-flash' }, { id: 'glm-5.3' }],
   },
@@ -52,7 +52,7 @@ test('缺 defaultInput 的旧快照 → 补上，其余非 models 字段跟随 b
       providers: {
         yootun: {
           displayName: 'Yootun', apiKeyEnv: 'MODELS_API_KEY', api: 'openai-responses',
-          baseURL: 'https://api.yootun.cn/v1', models: [{ id: 'deepseek-v4-flash' }],
+          baseURL: 'https://api.yootun.top/v1', models: [{ id: 'deepseek-v4-flash' }],
         },
       },
     },
@@ -63,7 +63,7 @@ test('缺 defaultInput 的旧快照 → 补上，其余非 models 字段跟随 b
       displayName: 'Yootun',
       apiKeyEnv: 'MODELS_API_KEY',
       api: 'openai-responses',
-      baseURL: 'https://api.yootun.cn/v1',
+      baseURL: 'https://api.yootun.top/v1',
       defaultInput: ['text', 'image'],
       models: [{ id: 'deepseek-v4-flash' }],
     },
