@@ -121,7 +121,11 @@ test('bundle patch 收口企业模型路由且保留官方模型设置页（批�
   // 2026-12-23 端点迁移实施单（2026-12-24 域名定 yootun.top）：基址随 TokenHub 平台迁 api.yootun.top/v1。
   assert.match(patch, /- id: llm-pi-ai\n\s+config:\n\s+providers:\n\s+yootun:\n\s+displayName: Yootun\n\s+apiKeyEnv: MODELS_API_KEY\n\s+api: openai-responses\n\s+baseURL: https:\/\/api\.yootun\.top\/v1/u)
   assert.doesNotMatch(patch, /ixicai\.cn/u)
-  assert.match(patch, /- id: agent-default-model\n\s+config:\n\s+provider: yootun\n\s+model: deepseek-v4-flash\n/u)
+  assert.match(patch, /- id: agent-default-model\n\s+config:\n\s+provider: yootun\n\s+model: glm-5\.3-flash\n/u)
+  // 2026-12-24 裁定：预置清单与 TokenHub 当前目录一致，仅 glm-5.3-flash；IM 托管默认同步。
+  assert.match(patch, /\n\s+models:\n\s+- \{ id: glm-5\.3-flash \}\n/u)
+  assert.doesNotMatch(patch, /\n\s+- \{ id: (?!glm-5\.3-flash \})[a-z0-9.-]+ \}\n/u)
+  assert.match(patch, /- id: yootun-im-bots\n(?:.*\n)*?\s+defaultModel: glm-5\.3-flash\n/u)
   assert.match(patch, /- id: yootun-access\n\s+name: '@yootun\/dsh-client-ui-access'\n/u)
   // 决策点 10：ui-settings-models 不 disable（无 disabled 行），显式注释声明零动作。
   assert.match(patch, /ui-settings-models 保持官方默认/u)

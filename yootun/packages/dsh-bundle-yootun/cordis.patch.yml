@@ -13,9 +13,8 @@
 # 已挂载 dormant，settings section 供 profile 即激活）：协议
 # openai-responses（Responses、流式、工具与图片能力不变），密钥按
 # credential-ref 每请求从 credential store 解析 MODELS_API_KEY。models 预置
-# 清单沿用旧网关目录全量，与新平台授权目录的一致性待真机以
-# GET /v1/models 实际返回核对（实施单 §3）；激活后的可选模型目录以运行时
-# 目录为准。
+# 清单与 TokenHub 当前目录一致（2026-12-24 裁定：仅 glm-5.3-flash，经
+# GET /v1/models 实际返回核对）；TokenHub 新增模型路由时在此同步登记。
 - id: llm-pi-ai
   config:
     providers:
@@ -28,34 +27,12 @@
         # 请求会被模型层拒绝）；网关上的模型都支持图片输入，在提供方上声明一次。
         defaultInput: [text, image]
         models:
-          - { id: minimax-m2 }
-          - { id: minimax-m2.1-highspeed }
-          - { id: minimax-m2.1 }
-          - { id: minimax-m2.5-highspeed }
-          - { id: minimax-m2.5 }
-          - { id: minimax-m2.7-highspeed }
-          - { id: minimax-m2.7 }
-          - { id: minimax-m3 }
-          - { id: minimax-m3.1-flash }
           - { id: glm-5.3-flash }
-          - { id: glm-5.3 }
-          - { id: glm-5.2 }
-          - { id: deepseek-v4-flash-vision }
-          - { id: deepseek-v4-pro }
-          - { id: deepseek-v4-flash }
-          - { id: kimi-k3 }
-          - { id: seed-2.0-lite }
-          - { id: seed-2.0-mini }
-          - { id: seed-2.0-pro }
-          - { id: seed-2.0-code }
-          - { id: seed-2.1-pro }
-          - { id: seed-2.1-turbo }
-          - { id: seed-evolving }
 
 - id: agent-default-model
   config:
     provider: yootun
-    model: deepseek-v4-flash
+    model: glm-5.3-flash
 
 # 决策点 10（2026-11-13 定案）：ui-settings-models 保持官方默认（开放），用户
 # 可自配 DeepSeek 官方 key/通道；yootun 激活强制不变，两者互不替代、互不解锁。
@@ -151,6 +128,9 @@
       isolate: { http: im }
       # 视频预设的欢迎语：绑定人的第一条文字消息到达时回复，先发文本，再发示例图。imageUrl 为 builtin 表示用随插件分发的内置示例图。
       config:
+        # 托管会话默认模型随清单收口为 glm-5.3-flash（插件代码默认 deepseek-v4-flash
+        # 已不在清单内，不覆盖会 503）。
+        defaultModel: glm-5.3-flash
         welcome:
           - preset: yootun-weixin-video
             imageUrl: builtin

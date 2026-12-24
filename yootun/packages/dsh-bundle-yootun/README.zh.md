@@ -62,7 +62,7 @@ yootun 行：
       - id: lark-team
         sources: ['*']
         bots: [lark:cli_example]
-        composition: { agentPreset: standard, provider: yootun, model: deepseek-v4-flash, cwd: /absolute/workspace }
+        composition: { agentPreset: standard, provider: yootun, model: glm-5.3-flash, cwd: /absolute/workspace }
         output: yootun-card
 ```
 

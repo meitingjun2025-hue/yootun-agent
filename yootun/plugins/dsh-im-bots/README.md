@@ -43,7 +43,7 @@ Milestone M3, extended by the DSH default-model follow-up and the 2026-12-01 set
       "label": "Demo",
       "enabled": true,
       "createdAt": "2026-11-30T00:00:00.000Z",
-      "composition": { "agentPreset": "standard", "provider": "yootun", "model": "deepseek-v4-flash", "cwd": "$DSH_HOME/yootun/im/workspace" },
+      "composition": { "agentPreset": "standard", "provider": "yootun", "model": "glm-5.3-flash", "cwd": "$DSH_HOME/yootun/im/workspace" },
       "endpoint": "https://ilinkai.weixin.qq.com/",
       "ownerId": "user_u1"
     }
