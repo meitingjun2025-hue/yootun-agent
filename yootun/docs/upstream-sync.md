@@ -2,7 +2,7 @@
 
 本仓库唯一上游是官方 `deepseek-ai/deepseek-harness`（remote 名 `upstream`）。本文是 `yootun/docs/migration-plan.md` 第三节同步模型的落地执行清单，含官方 CI gate 对 `yootun/` 分区的波及结论与历次同步记录。
 
-业务特性在 `tools.dofe.ai` / `docker-helm.dofe.ai` / 本仓之间的协同是另一条流程，见 [cross-repo-sync.md](cross-repo-sync.md)；两条流程的交汇点只有官方 MCP client API 变化时的连接器适配。
+企业业务开发按[四仓协作规则](cross-repo-sync.md)选择 Agent、Tools、Token、Deploy 的主责与消费者。本文的官方镜像同步流程不用于业务开发；官方 API 变化先在 Agent 适配，影响外部契约时再按四仓规则确认联动范围。
 
 ## 一、同步 SOP（每 2–4 周一次，官方 rc 趋稳后跟进；大版本升级先通读 upgrade-guide 全集再排期）
 

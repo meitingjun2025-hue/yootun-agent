@@ -5,18 +5,18 @@
 ## 仓库边界
 
 - 官方目录（`packages/` `vendor/` `apps/` `docs/` `scripts/` `.github/` `native/` `benchmarks/` `website/` `python/`）零改动；确需改动先登记 [docs/inline-changes.md](docs/inline-changes.md)，再动工。
-- 分区内不建 `README.md`，导航文件是 `OVERVIEW.md`；文档不写裸 commit hash，用日期或版本号。
+- 分区内不建 `README.md`，导航文件是 `OVERVIEW.md`；正文用日期或版本号，不写裸提交号；分支起点和交接记录按规范标注仓库、引用和完整 SHA。
 
 ## 跨仓改动
 
-- 流程与速查表：[docs/cross-repo-sync.md](docs/cross-repo-sync.md)。`tools.dofe.ai` 是 MCP 契约与实现的唯一来源；`docker-helm.dofe.ai` 只做部署；本仓只做消费。`docker-helm.dofe.ai/plugins/dsh-yootun-*` 旧插件不再维护。
-- 新增或维护任何业务特性，先复制 [docs/feature-template.md](docs/feature-template.md) 到建单当日目录 `docs/<MMDD>/features/`（`<MMDD>` 为建单当日，如 [docs/1124/features/](docs/1124/00-overview.md)）建实施单（范围 / 契约增量 / 影响面 / 状态回填 / 验收），并在该目录 `00-overview.md` 登记一行，再动代码。契约增量先于代码。
+- 先读[四仓分工与速查表](docs/cross-repo-sync.md)。Agent 管客户端与审批，Tools 管业务、员工权限与 MCP 契约，Token 管项目 Key、模型与计费，Deploy 管网关与部署。按影响核对，不默认改四仓；进入他仓先读该仓及目标目录约定。
+- 新需求按[规范 1.1 与模板](docs/feature-template.md)在 `yootun/docs/YYYY-MM-DD/<feature>/` 按需建档，主责仓先定契约。首次落笔前核验各改动仓最新 `origin/main`，按[分支规则](docs/cross-repo-sync.md#51-分支)同名建分支，文档到验收不换分支。未经确认不推送。
 
 ## MCP 白名单
 
 - Workbench 面（`plugins/dsh-workbench-mcp`）：按域放行，`CALLER_DOMAINS` + `workbench_<domain>_` 前缀；本仓不持有 Workbench 工具名清单；连接只校验 `serverName`，不做 `tools/list` 子集校验；域内未广播 → `workbench_tool_unavailable`。
 - Agent 面（`plugins/dsh-managed-mcp`）：`guard.ts` 的 `READ_TOOLS` 免审批，`TASK_WRITE_TOOLS` / `SCHEDULE_WRITE_TOOLS` 固定审批；三表之外的 `yootun_*` 工具 `ask`；审批卡片文案在 `locales.ts`，中英文成对；`yootun-workbench` / `yootun-catalog` 在普通会话 `deny`。
-- 工具数量不写进代码、注释、测试或部署配置；清单以 tools.dofe.ai `docs/1116/yootun-mcp.md` 为准。
+- 工具数量不写进代码、注释、测试或部署配置；以 `yootun-tools` 实际注册、策略与契约测试为准。
 - 规格：[cross-repo-sync.md](docs/cross-repo-sync.md) 第二节；落地记录：[1124/features/infra-whitelist-domain-gate.md](docs/1124/features/infra-whitelist-domain-gate.md)。
 
 ## 构建与测试

@@ -1,114 +1,86 @@
-# 跨仓变更流程：tools / docker-helm / yootun-agent
+# Yootun 四仓协作：从客户端需求定位主责仓
 
-状态：定案（2026-11-24；tools 目标分支自 2026-12-07 起为 `yootun`）。本文是业务特性在三仓之间协同的唯一流程依据。上游同步（官方 → `master` → `main`）是另一条流程，见 [upstream-sync.md](upstream-sync.md)；两条流程正交，关系见第六节。
+先确定谁对最终行为负责，再沿调用链检查消费者。**需要核对不等于需要改动。** 新需求采用 `yootun-deploy:docs/development-documentation.md` 规范 1.1，本文说明 Agent 的应用方式。旧实施单保留原位，不再决定新需求的仓库、分支或环境。官方内核升级另见[上游同步](upstream-sync.md)。
 
-## 一、三仓分工
+## 一、四仓分工
 
-| 仓 | 分支 | 职责 | 不做什么 |
-|---|---|---|---|
-| `tools.dofe.ai` | `yootun` | MCP 契约与实现的**唯一来源**：工具名、入参、出参、错误码、读写标记、所属面。契约文档 `docs/1116/yootun-mcp.md` | 不管桌面如何消费 |
-| `docker-helm.dofe.ai` | `master` | 部署面：`runtime/mcp-gateway/route-registry.yml` 路由属性、`nginx/` 入口、`docker-compose.yml` 队列/env/挂载、jenkins | 不维护任何插件代码；`plugins/dsh-yootun-*` 旧插件自 2026-11-24 起不再进入任何特性的影响面 |
-| `yootun-agent` | `main` | 消费面：Workbench 域门、Agent 策略表、工作台 Host/Client、打包发版 | 不定义工具契约；不持有 Workbench 工具名清单 |
+| 仓库 | 负责 | 不负责 |
+|---|---|---|
+| `yootun-agent` | 激活、对话、工作台、IM、工具调用与审批、品牌、桌面打包和本地持久化 | 共享业务数据、服务端授权裁决、供应商密钥 |
+| `yootun-tools` | 业务规则与数据、MCP 工具契约及实现、员工与角色权限、采集、媒体、任务与调度 | 项目 Key 签发、模型网关治理、基础设施实例 |
+| `yootun-token` | TokenHub 项目 Key、供应商、授权模型、路由、网关用量与费用 | 员工绑定、业务角色和工作台权限 |
+| `yootun-deploy` | Nginx、FRP、MCP 网关、容器、配置注入、Jenkins、部署与恢复 | 客户端插件、业务规则和应用表结构 |
 
-红线：
+### 调用与身份
 
-- 工具清单与计数只在 tools 的 `docs/1116/yootun-mcp.md` 维护；其他仓不手抄计数；
-- yootun-agent 代码、注释、测试中不出现 Workbench 工具数量字面量；
-- 新增或维护任何业务特性，先按第四节在建单当日目录建实施单，再动代码。
+- 激活与模型：用户手动录入项目 Key，[激活路由](../packages/dsh-client-ui-access/src/route.ts)通过 TokenHub `GET /v1/models` 核验；对话按[产品配置](../packages/dsh-bundle-yootun/cordis.patch.yml)经 TokenHub `/v1` 访问模型。Tools 的 Ark、GPT 图片等直连业务渠道不默认经过 TokenHub。
+- 业务：Agent → 云端 Nginx → frps/frpc → CI 侧 MCP 网关 → Tools API → 业务服务或队列与 Worker。周期任务由唯一 Beat 调度。网关只转发下述两个精确入口，定义见 `yootun-deploy:runtime/mcp-gateway/gateway_routes.json`。
+- 身份：Agent 仅用 `Authorization: Bearer` 传递项目 Key，不自报员工或角色。网关清除来路身份声明，经 TokenHub `/api/internal/mcp/auth-context` 核验；Key 无效或核验不可用时拒绝。Tools 验证受信网关，解析员工绑定、角色与资源权限。**Key 有效不代表已绑定员工，绑定员工也不代表拥有管理权限。** 换 Key 时核对绑定；客户端显示、隐藏和审批都不能代替服务端授权。
+- 凭据：管理员在 TokenHub 签发项目 Key，在 Agent 系统管理工作台维护员工绑定，由 Tools 保存。用户凭据交客户端凭据存储；浏览器页面通过 Host 同源路由访问服务，不直接读取凭据。供应商密钥留在对应后台或受控配置，服务端环境参数由应用定义、Deploy 按进程注入。用户 Key 失败不回退到后台 Key，不恢复旧 SSO、Models 或租户身份依赖。改变客户端接入方式须另行确认。
 
 ## 二、白名单机制
 
-两面放行规则不同，差异是有意的：Agent 面是模型驱动、参数来自 LLM，每个工具的会话策略是产品决策；Workbench 面是 Host 驱动、工具名是 Host 代码里的字面量，浏览器无法构造工具名。
+MCP 工具名、所属面、字段、错误码及读写语义由 Tools 定义。核对 `yootun-tools:src/tools_dofe/mcp/domains/yootun/` 下的 `agent/`、`workbench/`、`registry.py`、`policies.py` 和 `yootun-tools:tests/yootun/` 的契约测试。不要将工具数量写入代码、注释、测试或部署配置。
 
 ### 2.1 Workbench 面：按域放行
 
-唯一需要维护的表是 `yootun/plugins/dsh-workbench-mcp/src/whitelist.ts` 的 `CALLER_DOMAINS`：
+[工作台入口](../plugins/dsh-workbench-mcp/src/constants.ts)为 `/mcp/tools/yootun/v1/workbench`。连接时核对 `serverName` 为 `yootun-workbench`，不要求 `tools/list` 包含固定工具子集。Host 选择工具，不接受浏览器任意指定工具名。
 
-```ts
-export const CALLER_DOMAINS = {
-  'wx-workbench':     ['wx'],
-  'xhs-workbench':    ['xhs'],
-  'douyin-workbench': ['douyin', 'viral', 'hr'],
-  'media-upload':     ['tos'],
-}
-```
-
-- 连接：只校验 `serverName === 'yootun-workbench'`，不做 `tools/list` 子集校验；
-- 调用：工具名必须是 `workbench_<domain>_<rest>`，且 `<domain>` 在该 caller 的域里，否则 `workbench_tool_denied`；通过域门但服务端 `tools/list` 未广播的工具返回 `workbench_tool_unavailable`，不发请求；
-- 服务端多广播的域内工具连接器同样放行，但没有 Host handler 调用它，浏览器侧不可达；服务端未部署新工具时，其余工具照常可用；
-- 新增 `workbench_*` 工具时 yootun-agent 白名单零改动，只写调它的 Host handler。
+[域白名单](../plugins/dsh-workbench-mcp/src/whitelist.ts)以 `CALLER_DOMAINS` 和 `workbench_<domain>_<rest>` 校验调用方。越域返回 `workbench_tool_denied`；域内工具未广播返回 `workbench_tool_unavailable`，不发出 `tools/call`。不在本仓复制工具清单，新增已授权域内工具不扩大调用方权限。
 
 ### 2.2 Agent 面：逐工具策略表
 
-`yootun/plugins/dsh-managed-mcp/src/guard.ts` 维护三张表：
+[普通会话入口](../plugins/dsh-managed-mcp/src/constants.ts)为 `/mcp/tools/yootun/v1/agent`。[策略表](../plugins/dsh-managed-mcp/src/guard.ts)决定审批方式，不是服务端授权表。
 
-| 表 | 会话行为 | 新增工具时的动作 |
-|---|---|---|
-| `READ_TOOLS` | 直接放行 | 若该工具只读且不想每次弹审批，加入此表 |
-| `TASK_WRITE_TOOLS` | `ask` | 若该工具会启动或变更远端任务、可能计费，加入此表 |
-| `SCHEDULE_WRITE_TOOLS` | `ask` | 若该工具是发布排期记录的同步幂等写，加入此表 |
-| 三表都不在 | `ask`（未分类，交人工确认） | 不加也能用，只是每次调用弹审批 |
+| 分类 | 会话行为 |
+|---|---|
+| `READ_TOOLS` | 已确认的只读工具免审批 |
+| `TASK_WRITE_TOOLS` | 启动或变更任务、可能计费的操作固定 `ask` |
+| `SCHEDULE_WRITE_TOOLS` | 发布排期等同步幂等写固定 `ask` |
+| 表外 `yootun_*` | 未分类，`ask` 交人工确认 |
 
-- 三张表是"免审批/固定审批"名单，不是准入闸门；未分类工具不再 `deny`（2026-11-24 起，原 fail-closed 作废）；
-- 三类 `ask` 的卡片文案在 `src/locales.ts`，中英文成对、按界面语言显示，`reason` 保持英文（模型可见）；新增会 `ask` 的类别时必须同时补两种文案，类型检查强制；
-- `yootun-workbench`、`yootun-catalog` 两个 serverName 在普通会话保持 `deny`；
-- 官方 `dsh-mcp-client` 注册服务端全部工具，新 Agent 工具不打包即可见，经 `ask` 即可用。
+普通会话对 `yootun-workbench`、`yootun-catalog` 保持 `deny`。新增审批类别须在 [locales.ts](../plugins/dsh-managed-mcp/src/locales.ts) 成对维护中英文卡片文案，模型可见的 `reason` 保持英文。
 
 ## 三、速查表：改 X 要动哪几个仓
 
-| 改动类型 | tools.dofe.ai | docker-helm.dofe.ai | yootun-agent |
-|---|---|---|---|
-| 新增 `workbench_<domain>_*` 工具（已有域） | 实现 + 测试 + 契约文档 | 不动（除非新 celery 队列、新 env、新 URL 前缀） | 只写 Host handler；白名单不动 |
-| 新增 `yootun_*` Agent 工具 | 实现 + 测试 + 契约文档 | 不动（同上） | 可选：加入 `READ_TOOLS` 免审批，或加入 `TASK_WRITE_TOOLS` / `SCHEDULE_WRITE_TOOLS` 取得准确的审批文案；不加则每次 `ask` |
-| 新域（新 `workbench_<newdomain>_*` 前缀） | 实现 + 契约文档 | 视需要 | `WorkbenchDomain` 类型 + 对应 caller 的 `CALLER_DOMAINS` 一行 |
-| 工具兼容变更（加可选参数、加返回字段） | 实现 | 不动 | 类型 / 投影（如消费该字段） |
-| 工具破坏变更 | 升公共路径版本 `/v2` | nginx + route-registry 加 v2 路由 | 两版并存期 |
-| 删除/重命名工具 | **最后**删 | 最后清 notes | **先**移除调用它的 handler 并发布 |
-| 新异步任务队列 | 实现 | `docker-compose.yml` worker + env | 不动 |
-| 新 URL 前缀 / 新 upstream | 不动 | nginx location + route-registry | 不动 |
-| 纯 UI / 本地设备能力（Chrome、文件、state） | 不动 | 不动 | 仅此仓 |
-| 旧桌面插件 `plugins/dsh-yootun-*` | — | **不改** | — |
-
-判断顺序：需要远端数据或写操作？→ 要进普通会话？→ 新队列/新 URL？→ 每问只落到上表一行。
+| 需求 | 主责 | 何时联动 |
+|---|---|---|
+| 桌面交互、品牌、IM 消息、审批展示、本机设备 | Agent | 需要新远端数据或操作，才查 Tools 的权限与副作用 |
+| 完整业务工作台 | Tools 定业务契约，Agent 实现 Host 和页面 | 只改页面由 Agent 主责；新增运行依赖查 Deploy，涉及模型网关查 Token |
+| 已授权域新增工作台工具 | Tools | Agent 按需接 Host 和页面；新调用方或新域才核对类型、域集合和最小授权 |
+| 普通会话工具、参数、分页、错误码或读写变化 | Tools | 查 Agent 消费、审批和旧版兼容；查 Deploy 契约验证，新增工具通常不新增网关路由 |
+| 员工角色、资源权限、绑定 | Tools | 管理入口或展示改变时改 Agent，不把业务授权移给 Token |
+| 激活、项目 Key、身份传递 | Agent 管交互，Token 管核验 | 核验协议变化查 Deploy 网关和 Tools 身份解析 |
+| 模型供应商、授权、目录、路由与费用 | Token | 先查后台能力；协议或目录变化查 Agent、Tools，运行参数变化查 Deploy |
+| 采集、直连媒体、业务存储 | Tools | 用户入口变化查 Agent；凭据和挂载变化查 Deploy |
+| 异步任务、队列、定时作业 | Tools | Deploy 核对消费队列、Worker 规格与单 Beat；状态展示变化查 Agent |
+| 数据库表、迁移、回填 | 业务数据归 Tools，模型治理数据归 Token | Deploy 核对实例、最小权限、备份恢复与迁移顺序；应用不能跨库写对方的表 |
+| 本地会话、插件状态和查询索引 | Agent | 遵守[会话格式版本](../../docs/session-format-status.md)与对应存储迁移规则；不可用重建派生索引的方式清除原始数据，不复制服务端权威库 |
+| 域名、证书、FRP、网关、发布与恢复 | Deploy | 接入地址、协议或构建要求变化才查实际应用消费者 |
 
 ## 四、实施单
 
-位置：`yootun/docs/<MMDD>/features/<slug>.md`，从 [feature-template.md](feature-template.md) 复制。一个特性一份，是三仓共享的唯一协调文件。
+新需求按[功能文档模板](feature-template.md)分文件记录，不再由 Agent 维护所有仓共用的一张实施单。按首次建档的北京时间统一 `YYYY-MM-DD/<feature>`，Agent 放在 `yootun/docs/` 下，其他仓按各自规则选择文档根目录。跨天、复验和回退仍用原目录；在[分区总览](../OVERVIEW.md)登记本仓功能入口。旧目录不迁移。
 
-日期目录：`<MMDD>` 是建单当日（Asia/Shanghai 自然日，四位月日，如 `1124`）；同一天建的实施单归同一目录，跨天建单开新目录，发版不切换目录。每个日期目录以 `00-overview.md` 作索引（标题写完整日期），当天首次建单时一并创建并登记索引行；发版日期回填在各实施单第 4 节，不写在索引里。已建实施单不迁移：实施单记录落地过程与验收，归入建单当日目录冻结。现有目录：[1124/](1124/00-overview.md)、[1125/](1125/00-overview.md)、[1126/](1126/00-overview.md)、[1127/](1127/00-overview.md)、[1128/](1128/00-overview.md)、[1130/](1130/00-overview.md)、[1201/](1201/00-overview.md)、[1203/](1203/00-overview.md)、[1204/](1204/00-overview.md)、[1205/](1205/00-overview.md)。
+一项需求只有一个主责仓维护需求、总体方案和跨仓契约。Tools 始终负责 MCP 工具定义，主责仓引用其定义，不另造一套。联动仓只写本仓消费版本、改动与实测；只读仓不建目录。跨仓用纯文本 `仓库名:仓内相对路径` 加契约版本，仓内用相对链接。
 
-固定五章：范围、契约增量、影响面、状态回填、验收。要点：
-
-- **契约增量先于代码**：工具名/入参/出参/错误码/读写/所属面，按 tools 的命名规范写；tools 与 yootun-agent 的实现都以该章为准，只在契约冻结处同步一次；
-- **影响面从速查表复制**，逐行填改/不改 + 具体文件路径 + 依据；"不改"也要写，防止遗漏判断；
-- **状态回填四个时间点分开记**：tools 合入 `yootun`、docker-helm 部署测试环境、yootun-agent 合入 `main`、发版。tools 合入不等于服务端已上线；
-- 不记裸 commit hash，用日期与版本号。
-- **用例编号不进测试文件名**：章节号、用例编号、轮次与批次号只用于实施单与分册内的引用；写到测试文件时按被测功能命名（[分区约定](../AGENTS.md#构建与测试)）。
-
-首份实施单 [1124/features/infra-whitelist-domain-gate.md](1124/features/infra-whitelist-domain-gate.md) 即第二节白名单机制落地的实施与验收单。
+接手时先读仓库及目标目录的 `AGENTS.md` / `CLAUDE.md` 和前置材料，再读本仓功能入口 → 主责仓需求、方案、契约 → 本仓开发指南和验收表。核实分支、源码、消费者及授权；资料缺失、版本不符、职责或权限扩大时，先列明影响并暂停确认。
 
 ## 五、顺序与门禁
 
-推荐序：tools 实现并合入 `yootun` → docker-helm 部署测试环境并 `curl tools/list` 核对 → yootun-agent 实现 → 本地三仓联调（分册 10 的方式：`../tools.dofe.ai` + `../docker-helm.dofe.ai` 的 PG/Redis/RabbitMQ）→ 真机 → 三仓分别合入。
-
-本机联调与真机验收使用的数据库以 `tools.dofe.ai` 的 `.env`（`DATABASE_URL`）指向的数据库为准，不为验收另建数据源；`.env` 不入库，文档不记录其取值。各实施单第 5 节把验收分为两张清单：5.1 开发侧自动验收（测试、构建、静态核对），5.2 真机验收（用户执行，逐步骤写明预期）。
-
-白名单放松后，服务端先于客户端不再是硬约束：客户端先发只是新工具显示"暂不可用"，旧功能不受影响。仍按推荐序走，用户就看不到暂不可用。
-
-删除与重命名反向：客户端先移除调用并发布，等旧客户端过期，服务端再删。
-
 ### 5.1 分支
 
-实施单与代码走不同的分支策略，依据是两者性质不同：实施单是三仓共享的协调文件，从草案起就要对其他仓可见，且不影响构建；代码影响构建、需要验收、可能回退。
+- **首次写文档或代码前**，按 `yootun-deploy:docs/development-documentation.md#branches` 核对工作区、工作树、分支归属和各仓 `origin`。四仓权威来源为 GitHub `meitingjun2025-hue` 下的同名仓库。分别抓取本仓 `main`，回读远端确认 HEAD 指向 `main`、完整 SHA 与 `origin/main` 一致、本地和远端均无同名分支。基准无法核实、有不明改动或重名时先停下确认。
+- 每个实际改动仓从自己的最新 `origin/main` 建一个同名 `<type>/<topic>` 分支。类型按整次目标定（如 `feat/media-processing`），各仓合入目标为本仓 `main`。主题与功能目录名一致，用小写英文、数字和单短横线，不加日期、人名或阶段编号。文档、实现、测试、评审修复和验收全程用原分支，不直接在 `main` 开发。业务开发不以 `master`、`upstream` 或旧调查提交为起点。
+- 在本仓功能入口登记仓库、核对日期、基准引用、起点完整 SHA 和分支；无文档的小修复记入提交正文。续做核对起点祖先关系、交接 HEAD 和后续差异，不重建分支。交接、合入前刷新并比较基准，前移时保留原起点，确认同步方式后在原分支复验，不自动变基或覆盖历史。
 
-| 产物 | 分支 | 时点 |
-|---|---|---|
-| 实施单 | 直接提交在目标分支（本仓 `main`） | 建单即提交，后续修订同在目标分支 |
-| 代码 | 从目标分支切特性分支 `feat/<slug>`（tools 仓基于 `yootun`，本仓基于 `main`） | 实施单草案确认后、动代码前 |
-| 代码合入 | 验收通过后合入目标分支，实施单第 4 节回填分支名 | 第 5 节验收清单全部通过 |
+### 5.2 契约、联测与交付
 
-两个特性并行时各自一条分支，不共享；分支推送需经用户确认，本地分支同样起隔离作用。
+1. 先确认契约增量，再实现。兼容扩展升次版本，破坏兼容升主版本并先确认并行窗口、切换顺序与恢复条件。新增能力优先验证服务端，再联测客户端与缺失能力时的表现；删除或改名先移除客户端调用，确认旧版退出后再删服务端能力。
+2. 只用获准的隔离候选和隔离环境，不沿用旧仓 `.env` 或连接生产数据库、队列、调度、可写外部存储及真实用户请求。验证双面隔离、拒绝路径、分页、审批、幂等、费用与外部副作用。数据变化另验迁移、回填、备份恢复和旧版兼容；回退镜像不等于回退配置或数据。
+3. 各仓独立自测和记录。编码阶段安排独立评审，修复后复验；只读调查和纯文档不触发代码评审。分开签认模拟、隔离联测、真机、真实供应商调用和正式上线。跨仓验收须有同版契约两侧证据，依赖变化重开受影响项。只留脱敏标识，不记录凭据、连接串、签名或原始回执。
+4. 按 `yootun-deploy:docs/development-documentation.md#commits` 使用中文 Conventional Commits，正文说明原因、实际改动和验证结果。方案每仓一笔 `docs:`；编码单元通过后连同测试、配套文档和验收证据立即本地提交。文档、提交不授权推送、合入、真实外联、付费、迁移、恢复或发布；各项另行确认。
 
 ## 六、与上游同步的关系
 
-上游同步（[upstream-sync.md](upstream-sync.md)）只处理官方 → `master` → `main`，不涉及 tools 与 docker-helm。两条流程在一个点交汇：上游若改动官方 `dsh-mcp-client` / `McpClientHost` 的 API 或 `tools/pre-execute` 决策类型，yootun-agent 的两个连接器要适配（如 0.2.2-rc.5 同步时的 `McpClientHost` 改造），但 tools 契约与 docker-helm 路由不受影响。适配记录写进上游同步的分册，不另开实施单。
+Agent 保留官方 DeepSeek Harness `upstream/master` → 官方镜像 `master` → 企业 `main` 的[同步流程](upstream-sync.md)。企业业务不写进镜像分支。官方 API 改动先检查企业插件和[内联改动登记簿](inline-changes.md)，如 `McpClientHost` 或 `tools/pre-execute` 变化先核对两个连接器；只有影响对外协议或服务行为时才按上表确认跨仓工作。Tools、Deploy 旧产品仓的退役规则不适用于 Agent 官方上游。
