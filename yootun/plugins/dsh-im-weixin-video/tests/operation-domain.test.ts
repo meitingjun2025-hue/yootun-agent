@@ -766,12 +766,12 @@ class JsonFileBackend implements StorageBackend {
           const records: Record<string, unknown> = {}
           for (const name of names) {
             if (!name.endsWith('.json')) continue
-            records[name.slice(0, -'.json'.length)] = JSON.parse(await readFile(join(dir, name), 'utf8')) as unknown
+            records[name.slice(0, -'.json'.length)] = JSON.parse(await readFile(join(dir, name), 'utf8'))
           }
           tables[table] = records
         }
         const global: unknown = await readFile(globalFile, 'utf8')
-          .then(text => JSON.parse(text) as unknown)
+          .then((text): unknown => JSON.parse(text))
           .catch((error: unknown) => {
             if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
             throw error

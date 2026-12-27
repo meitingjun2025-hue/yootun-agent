@@ -15,7 +15,7 @@ import { ACCESS_NAMESPACE } from '../access-constants.ts'
 import type { AccessForms, AccessSettings, CredentialsFace, ProviderModelsSection } from './logic.ts'
 
 /** Required services (cordis fiber inject). */
-export const inject = ['slots', 'locale', 'remote', 'remote.credentials', 'configForms']
+export const inject = ['slots', 'locale', 'remote', 'remote:credentials', 'configForms']
 
 /** `agent-default-model` section 的写入面（激活流程覆写默认 provider 与模型）。 */
 type DefaultModelForm = ConfigForm<{ provider: string; model: string }>
