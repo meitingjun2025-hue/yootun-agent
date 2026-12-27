@@ -11,6 +11,10 @@ English | [中文](README.zh.md)
 
 `dsh-bundle-yootun` is the yootun product bundle: its substance is `cordis.patch.yml`, declared through the `dsh.bundle.patch` manifest field and applied by the profile composer after the official bundles (`DESKTOP_BUNDLES` puts `@deepseek-ai/dsh-im-bundle` directly before it). Same-id rows override the official layer with the later layer winning; `- insert:` rows add yootun plugins. The node module itself carries no runtime API — it is the package entry the Loader requires.
 
+## Model routing and Session logs
+
+The product disables the optional auxiliary model service and its four preference rows. Titles, timeline reports, model translation and automatic review follow the current primary model, including a user selection made in model settings. The default route remains Yootun through TokenHub. The official Session log uploader is disabled independently of model choice. A saved settings row that overrides only its configuration does not reactivate it. This policy does not disable local Session persistence.
+
 ## IM rows
 
 The desktop profile composes `@deepseek-ai/dsh-im-bundle` directly before this bundle, so the effective IM surface is the official rows below plus the yootun rows after them. The rows follow the [Feishu + WeCom integration work orders](../../docs/1130/features/im-feishu-wecom-work-orders.md) (M5 closed out the compatibility gates; the QR setup row landed in M4); the two WeChat rows and the text-renderer row are advanced by the [WeChat ClawBot work orders](../../docs/1205/features/im-weixin-work-orders.md).
