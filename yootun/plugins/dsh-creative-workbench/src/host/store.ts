@@ -73,7 +73,7 @@ export interface NewRunInput {
   readonly settings: RunSettings
   /** 1–4（协议约束）。 */
   readonly requestedCount: number
-  /** 0–5（工作台参考上限）。 */
+  /** 0–10（工作台参考上限）。 */
   readonly referenceCount: number
 }
 

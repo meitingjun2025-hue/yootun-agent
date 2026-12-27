@@ -26,7 +26,7 @@ export type RunPhase = (typeof RUN_PHASES)[number]
 /** 单批张数的协议约束（1–4），固定不可配置。 */
 export const SLOTS_PER_RUN_MAX = 4
 /** 工作台参考图上限（协议约束），固定不可配置。 */
-export const REFERENCES_MAX = 5
+export const REFERENCES_MAX = 10
 
 /** 请求时的有效参数快照（不含原始参考；`openai` 的 `optimizeMode` 恒 `standard`）。 */
 export interface RunSettings {

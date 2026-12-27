@@ -127,8 +127,8 @@ export interface ImageModelCatalogEntry {
   readonly transparentBackgroundReferenceImages: number | null
   readonly optimizeModes: readonly ImageOptimizeMode[]
   readonly defaultOptimizeMode: ImageOptimizeMode
-  /** 模型级参考图上限（两通道协议上限均为 5）。 */
-  readonly maxReferences: 5
+  /** 模型级参考图上限（两通道协议上限均为 10）。 */
+  readonly maxReferences: 10
   /** 模型级单次受理张数上限（GPT 仅单张；Ark 档案受部署批量开关约束到 4）。 */
   readonly maxCount: 1 | 4
 }
@@ -149,7 +149,7 @@ const SEEDREAM_5_5: ImageModelCatalogEntry = {
   transparentBackgroundReferenceImages: null,
   optimizeModes: ['standard'],
   defaultOptimizeMode: 'standard',
-  maxReferences: 5,
+  maxReferences: 10,
   maxCount: 4,
 }
 
@@ -169,13 +169,14 @@ const SEEDREAM_5_0_PRO: ImageModelCatalogEntry = {
   transparentBackgroundReferenceImages: 1,
   optimizeModes: ['standard', 'fast'],
   defaultOptimizeMode: 'standard',
-  maxReferences: 5,
+  maxReferences: 10,
   maxCount: 4,
 }
 
 /**
  * GPT Image 2.5 Sunburst（Tools `channel=openai` 分支）：仅单张输出、参考图
- * 上限 5（2026-12-21 与 Tools 同步由 2 放宽，1221 实施单）。
+ * 上限 10（2026-12-21 与 Tools 同步由 2 放宽至 5，2026-12-27 再同步放宽至
+ * 10；契约 1.0：单张也用有序数组）。
  * `optimize_prompt_options` 与 `watermark` 是 Ark 专有键，openai 分支
  * 不携带，故优化模式只有单一封闭值（表单按单选项隐藏选择器）。`quality`/
  * `output_compression`/`moderation`/`mask` 本期不暴露（省略走 Tools 默认）。
@@ -196,7 +197,7 @@ const GPT_IMAGE_SUNBURST: ImageModelCatalogEntry = {
   transparentBackgroundReferenceImages: null,
   optimizeModes: ['standard'],
   defaultOptimizeMode: 'standard',
-  maxReferences: 5,
+  maxReferences: 10,
   maxCount: 1,
 }
 
@@ -322,7 +323,7 @@ export interface ResolvedImageSpec {
   readonly pixelHeight: number | null
   /** 透明背景要求的参考图张数；`null` 表示无约束。 */
   readonly transparentBackgroundReferenceImages: number | null
-  /** 模型级参考图上限（GPT 5、Ark 5；create 的前置裁决值）。 */
+  /** 模型级参考图上限（GPT 10、Ark 10；create 的前置裁决值）。 */
   readonly maxReferences: number
   /** 模型级单次受理张数上限（GPT 1、Ark 4）。 */
   readonly maxCount: number
@@ -435,7 +436,7 @@ export function transparentReferenceRequiresAlpha(spec: ResolvedImageSpec): bool
 // 合规 Tools 请求组装。
 // ---------------------------------------------------------------------------
 
-/** 通道 image 字段值：0 张省略键，1 张单字符串，2–5 张有序数组。 */
+/** 通道 image 字段值：0 张省略键，1 张单字符串，2–10 张有序数组。 */
 export type ImageFieldValue = string | readonly string[] | null
 
 /**

@@ -132,11 +132,11 @@ export interface ResolveReferencesDeps {
 
 /** 解析结果：有序摘要、通道 image 字段值与预算计量中间值。 */
 export interface ResolvedReferences {
-  /** 用户顺序的参考张数（0–5）。 */
+  /** 用户顺序的参考张数（0–10）。 */
   readonly count: number
   /** 有序解码内容 sha256 hex；上层意图摘要的唯一参考素材。 */
   readonly digests: readonly string[]
-  /** 通道 image 字段值：0 张 `null`（省略键）、1 张单字符串、2–5 张有序数组。 */
+  /** 通道 image 字段值：0 张 `null`（省略键）、1 张单字符串、2–10 张有序数组。 */
   readonly image: string | readonly string[] | null
   /** 每张 data URI 的 UTF-8 字节数（请求预算计量的中间值）。 */
   readonly dataUriByteLengths: readonly number[]

@@ -103,7 +103,7 @@ export interface CreativeModelOptionView {
   readonly transparentBackgroundReferenceImages: number | null
   readonly optimizeModes: readonly ImageOptimizeMode[]
   readonly defaultOptimizeMode: ImageOptimizeMode
-  /** 模型级参考图上限（GPT 5、Ark 5；1221 实施单同步）。 */
+  /** 模型级参考图上限（GPT 10、Ark 10；1221 放宽至 5，2026-12-27 契约 1.0 放宽至 10）。 */
   readonly maxReferences: number
   /** 模型级单次受理张数上限（GPT 1、Ark 4；再受部署批量开关约束）。 */
   readonly maxCount: number
@@ -563,7 +563,7 @@ export function createCreativeHandlers(deps: CreativeHandlersDeps): CreativeRout
       return createErrorPayload(error)
     }
     // 模型级上限在参考解析之前裁决（不为会被拒绝的张数付出解码成本）：
-    // 两通道参考上限均 5（GPT 2026-12-21 由 2 放宽）、GPT 仅单张输出；超出给
+    // 两通道参考上限均 10（契约 1.0）、GPT 仅单张输出；超出给
     // 逐项失败，绝不静默截断。
     if (inputs.length > spec.maxReferences) {
       return inputErrorPayload(new CreativeInputError('CREATIVE_INPUT_INVALID', `the selected model accepts at most ${spec.maxReferences} reference image(s)`, {

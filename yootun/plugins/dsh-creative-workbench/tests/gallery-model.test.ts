@@ -226,7 +226,7 @@ test('拒绝：run 字段级畸形（ID、枚举、时间、计数、settings）
     ['requestedCount 为 5', { requestedCount: 5 }],
     ['requestedCount 非整数', { requestedCount: 2.5 }],
     ['requestedCount 超协议上限', { requestedCount: 9 }],
-    ['referenceCount 为 6', { referenceCount: 6 }],
+    ['referenceCount 为 11', { referenceCount: 11 }],
     ['referenceCount 为 -1', { referenceCount: -1 }],
     ['slots 数量与 requestedCount 不符', { requestedCount: 2 }],
     ['槽 index 不从 1 起', { slots: [pendingSlot(2)] }],
@@ -250,6 +250,14 @@ test('拒绝：run 字段级畸形（ID、枚举、时间、计数、settings）
     const error = assertInvalid(rawIndex({ runs: [rawRun(overrides)] }))
     assert.ok(error.message.length > 0, `${label} should carry a diagnostic message`)
   }
+})
+
+test('参考张数域 0–10：旧记录（0–5）与新记录（6–10）都可读，11 拒绝', () => {
+  for (const referenceCount of [0, 1, 5, 6, 10]) {
+    const parsed = parseGalleryIndex({ version: 1, revision: 1, runs: [rawRun({ referenceCount })], assets: [], pendingDeletes: [] })
+    assert.equal(parsed.runs[0]?.referenceCount, referenceCount, `referenceCount ${String(referenceCount)} should parse`)
+  }
+  assertInvalid(rawIndex({ runs: [rawRun({ referenceCount: 11 })] }))
 })
 
 test('拒绝：runId 重复', () => {

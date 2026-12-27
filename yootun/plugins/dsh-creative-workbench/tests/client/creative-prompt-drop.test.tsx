@@ -4,7 +4,7 @@
  * 作，预处理注入受控替身），覆盖——
  *
  * - 图库作品来源：新作品按 ID 登记就绪项；重拖已有项复用原 key 不重复添加
- *   （含满 5 重拖仍可引用）；满 5 新作品超限拒绝并播报。
+ *   （含满 10 重拖仍可引用）；满 10 新作品超限拒绝并播报。
  * - 草稿 key 来源：在册复用原 key；伪造 key 拒绝且无播报。
  * - 本机文件来源与参考条上传完全同链（classifyFileOf + prepareReferenceImage
  *   同一校验）：PNG/JPEG 按内容类型放行；WebP、空 MIME、空文件、超原文件上
@@ -101,7 +101,7 @@ const MODEL_WIRE = {
   modelId: 'doubao-seedream-5-5-261028',
   displayName: 'Seedream 5.5',
   channel: 'ark',
-  maxReferences: 5,
+  maxReferences: 10,
   maxCount: 4,
   sizeTiers: ['1K'],
   outputFormats: ['png'],
@@ -116,7 +116,7 @@ const MODEL_WIRE = {
 const LIMITS_WIRE = {
   creationEnabled: true,
   maxCount: 4,
-  maxReferences: 5,
+  maxReferences: 10,
   promptMaxCodepoints: 4000,
   maxBytesPerImage: 4194304,
   maxSourceBytesPerImage: 31457280,
@@ -245,14 +245,14 @@ describe('图库作品来源：登记、复用与超限', () => {
     expect(store.getSnapshot().refs.lastResult).toBeNull()
   })
 
-  it('满 5 重拖已有作品仍可引用；新作品超限拒绝并播报', async () => {
+  it('满 10 重拖已有作品仍可引用；新作品超限拒绝并播报', async () => {
     const store = await readyStore()
-    await addFiles(store, 4)
+    await addFiles(store, 9)
     store.actions.addGalleryReferences([ASSET_ID])
-    expect(store.getSnapshot().refs.items.length).toBe(5)
+    expect(store.getSnapshot().refs.items.length).toBe(10)
     const reused = store.actions.addReferencesForPromptDrop([{ kind: 'gallery', assetId: ASSET_ID }])
     expect(reused.keys).toEqual([`gallery:${String(ASSET_ID)}`])
-    expect(store.getSnapshot().refs.items.length).toBe(5)
+    expect(store.getSnapshot().refs.items.length).toBe(10)
     const rejected = store.actions.addReferencesForPromptDrop([{ kind: 'gallery', assetId: OTHER_ASSET_ID }])
     expect(rejected.keys).toEqual([null])
     const notice = store.getSnapshot().refs.lastResult
@@ -416,9 +416,9 @@ describe('OS 文件重拖：按内容摘要复用原项编号', () => {
     expect(store.getSnapshot().refs.lastResult?.rejected ?? []).toEqual([])
   })
 
-  it('满 5 重拖同一内容仍复用（不超限、不空手而回）', async () => {
+  it('满 10 重拖同一内容仍复用（不超限、不空手而回）', async () => {
     const store = await readyStore()
-    await addFiles(store, 5)
+    await addFiles(store, 10)
     const firstKey = keyAt(store, 0)
     store.actions.setPromptSegments([{ kind: 'refTag', refKey: firstKey }])
     const result = store.actions.addReferencesForPromptDrop([
@@ -426,7 +426,7 @@ describe('OS 文件重拖：按内容摘要复用原项编号', () => {
     ])
     expect(result.keys[0]).not.toBeNull()
     await settle(store)
-    expect(store.getSnapshot().refs.items.length).toBe(5)
+    expect(store.getSnapshot().refs.items.length).toBe(10)
     expect(store.getSnapshot().draft?.promptSegments).toEqual([{ kind: 'refTag', refKey: firstKey }])
     expect(store.getSnapshot().refs.lastResult?.rejected ?? []).toEqual([])
     expect(store.getSnapshot().submitBlockReason).toBeNull()
@@ -461,9 +461,9 @@ describe('OS 文件重拖：按内容摘要复用原项编号', () => {
     expect(store.getSnapshot().refs.lastResult?.rejected ?? []).toEqual([])
   })
 
-  it('满 5 拖新内容：延迟裁决为超限——占位与标签移除并播报', async () => {
+  it('满 10 拖新内容：延迟裁决为超限——占位与标签移除并播报', async () => {
     const store = await readyStore()
-    await addFiles(store, 5)
+    await addFiles(store, 10)
     const result = store.actions.addReferencesForPromptDrop([
       { kind: 'file', file: new File([new Uint8Array([6, 6, 6, 6])], 'brand-new.png', { type: 'image/png' }) },
     ])
@@ -472,7 +472,7 @@ describe('OS 文件重拖：按内容摘要复用原项编号', () => {
     store.actions.setPromptSegments([{ kind: 'text', text: '前 ' }, { kind: 'refTag', refKey: placeholderKey as string }])
     await settle(store)
     // 最终容量裁决：占位移除、标签段联动修剪、over_limit 播报。
-    expect(store.getSnapshot().refs.items.length).toBe(5)
+    expect(store.getSnapshot().refs.items.length).toBe(10)
     expect(store.getSnapshot().draft?.promptSegments).toEqual([{ kind: 'text', text: '前 ' }])
     expect(store.getSnapshot().draft?.prompt).toBe('前 ')
     expect(store.getSnapshot().refs.lastResult?.rejected).toEqual([{ code: 'over_limit', count: 1 }])

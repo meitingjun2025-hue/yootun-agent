@@ -257,7 +257,7 @@ const MODELS: readonly CreativeModelOption[] = [
     modelId: 'doubao-seedream-5-5-261028',
     displayName: 'Seedream 5.5',
     channel: 'ark',
-    maxReferences: 5,
+    maxReferences: 10,
     maxCount: 4,
     sizeTiers: ['1K', '1.5K', '2K'],
     outputFormats: ['png', 'jpeg'],

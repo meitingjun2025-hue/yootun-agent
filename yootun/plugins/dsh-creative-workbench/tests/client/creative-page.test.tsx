@@ -188,7 +188,7 @@ const MODEL_WIRE = {
   modelId: 'doubao-seedream-5-5-261028',
   displayName: 'Seedream 5.5',
   channel: 'ark',
-  maxReferences: 5,
+  maxReferences: 10,
   maxCount: 4,
   sizeTiers: ['1K', '1.5K', '2K'],
   outputFormats: ['png', 'jpeg'],
@@ -203,7 +203,7 @@ const MODEL_WIRE = {
 const LIMITS_WIRE = {
   creationEnabled: true,
   maxCount: 4,
-  maxReferences: 5,
+  maxReferences: 10,
   promptMaxCodepoints: 4000,
   maxBytesPerImage: 4194304,
   maxSourceBytesPerImage: 31457280,
@@ -397,7 +397,7 @@ describe('创作台页面组合行为', () => {
     render(<WorkbenchPage locale={LOCALE_SEAT} t={translate} employee={seat} store={store} />)
     await waitFor(() => { expect(promptText()).toBe('跨面板存活的草稿') })
     expect(screen.getByAltText(translate('ref.itemFile', { index: 1, name: 'ref-a.png' }))).toBeDefined()
-    expect(screen.getByText(translate('ref.count', { count: 1, max: 5 }))).toBeDefined()
+    expect(screen.getByText(translate('ref.count', { count: 1, max: 10 }))).toBeDefined()
     expect(bootstrapCalls).toBe(1)
 
     // 换员工：草稿与参考清空、bootstrap 重载（切员工清空，§1.3.7）。
@@ -665,7 +665,7 @@ describe('创作台页面组合行为', () => {
     const card = await screen.findByRole('button', { name: translate('gallery.select') })
     fireEvent.click(card)
     expect(card.getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByText(translate('picker.selectedCount', { count: 1, max: 4 }))).toBeDefined()
+    expect(screen.getByText(translate('picker.selectedCount', { count: 1, max: 9 }))).toBeDefined()
     fireEvent.click(screen.getByRole('button', { name: zh['picker.confirm'] }))
     expect(screen.queryByText(zh['picker.title'])).toBeNull()
     await waitFor(() => {
@@ -804,16 +804,16 @@ describe('创作台页面组合行为', () => {
     await waitFor(() => {
       expect(screen.getByAltText(translate('ref.itemGallery', { index: 1 }))).toBeDefined()
     })
-    expect(screen.getByText(translate('ref.count', { count: 1, max: 5 }))).toBeDefined()
+    expect(screen.getByText(translate('ref.count', { count: 1, max: 10 }))).toBeDefined()
     expect(createBodies()).toHaveLength(0)
   })
 
   it('GPT 模型：切换收敛数量并提示、参考超限明确阻断、wire 发送 openai 分支', async () => {
     const seat = new EmployeeSeat()
-    // 夹具兼容（2026-12-21 前的旧投影）：本用例的 GPT 档案带 `maxReferences: 2`
+    // 夹具兼容（旧投影）：本用例的 GPT 档案带 `maxReferences: 2`
     // ——上限值永远来自 bootstrap 投影，前端无硬编码；用它守护「页面按投影上
-    // 限收敛与阻断」的逻辑在旧服务值下依然成立。当前真实投影的 5 张上限由下
-    // 一个用例（当前 GPT 5 张提交正例）守护。
+    // 限收敛与阻断」的逻辑在旧服务值下依然成立。当前真实投影的 10 张上限由下
+    // 一个用例（当前 GPT 10 张提交正例）守护。
     const gptModel = {
       ...MODEL_WIRE,
       modelId: 'gpt-image-2.5-sunburst',
@@ -887,15 +887,15 @@ describe('创作台页面组合行为', () => {
     expect((body['references'] as unknown[]).length).toBe(2)
   })
 
-  it('GPT 当前 5 张上限：五张参考全部就绪后提交放行，wire 携带 5 张有序 references（2026-12-21 正例）', async () => {
+  it('GPT 当前 10 张上限：十张参考全部就绪后提交放行，wire 携带 10 张有序 references（契约 1.0 正例）', async () => {
     const seat = new EmployeeSeat()
-    // 当前真实投影：GPT 参考上限 5（Tools 2026-12-21 由 2 放宽）。
+    // 当前真实投影：GPT 参考上限 10（契约 1.0；2026-12-21 曾由 2 放宽至 5）。
     const gptModel = {
       ...MODEL_WIRE,
       modelId: 'gpt-image-2.5-sunburst',
       displayName: 'GPT Image 2.5 Sunburst',
       channel: 'openai',
-      maxReferences: 5,
+      maxReferences: 10,
       maxCount: 1,
     }
     respond = request => {
@@ -911,24 +911,25 @@ describe('创作台页面组合行为', () => {
     render(<WorkbenchPage locale={LOCALE_SEAT} t={translate} employee={seat} store={store} />)
     await screen.findByText(zh['form.prompt'])
     const modelSelect = screen.getByLabelText(zh['form.model']) as HTMLSelectElement
-    await typePrompt('GPT 五张参考')
-    // 五张独立图片逐一加入，全部就绪且无超限阻断。
+    await typePrompt('GPT 十张参考')
+    // 十张独立图片（含旧上限之外的第 6–10 张）逐一加入，全部就绪且无超限阻断。
     const input = document.querySelector('input[type="file"]') as HTMLInputElement
-    for (const [position, name] of ['p1.png', 'p2.png', 'p3.png', 'p4.png', 'p5.png'].entries()) {
+    const names = ['p1.png', 'p2.png', 'p3.png', 'p4.png', 'p5.png', 'p6.png', 'p7.png', 'p8.png', 'p9.png', 'p10.png']
+    for (const [position, name] of names.entries()) {
       const bytes = new Uint8Array([...PNG_BYTES, position + 1])
       fireEvent.change(input, { target: { files: [new File([bytes], name, { type: 'image/png' })] } })
     }
     await waitFor(() => {
-      for (const [position, name] of ['p1.png', 'p2.png', 'p3.png', 'p4.png', 'p5.png'].entries()) {
+      for (const [position, name] of names.entries()) {
         expect(screen.getByAltText(translate('ref.itemFile', { index: position + 1, name }))).toBeDefined()
       }
       expect(screen.queryByText(refZh['ref.reading'])).toBeNull()
     }, { timeout: 3000 })
     expect(screen.queryByText(zh['confirm.blockedRefsOverLimit'])).toBeNull()
 
-    // 切到 GPT（上限 5）：五张全部保留，提交不被阻断。
+    // 切到 GPT（上限 10）：十张全部保留，提交不被阻断。
     fireEvent.change(modelSelect, { target: { value: 'gpt-image-2.5-sunburst' } })
-    expect(screen.getByText(translate('ref.count', { count: 5, max: 5 }))).toBeDefined()
+    expect(screen.getByText(translate('ref.count', { count: 10, max: 10 }))).toBeDefined()
     expect(submitButton(1).disabled).toBe(false)
     fireEvent.click(submitButton(1))
     await waitFor(() => { expect(createBodies()).toHaveLength(1) })
@@ -936,7 +937,7 @@ describe('创作台页面组合行为', () => {
     if (body === undefined) throw new Error('create request missing')
     expect(body['model']).toBe('gpt-image-2.5-sunburst')
     const references = body['references'] as Array<{ kind: string }>
-    expect(references).toHaveLength(5)
+    expect(references).toHaveLength(10)
     for (const reference of references) expect(reference.kind).toBe('inline')
   })
 })

@@ -170,7 +170,7 @@ export interface CreativeModelOption {
   readonly transparentBackgroundReferenceImages: number | null
   readonly optimizeModes: readonly ImageOptimizeMode[]
   readonly defaultOptimizeMode: ImageOptimizeMode
-  /** 模型级参考图上限（GPT 5、Ark 5；1221 实施单同步）。 */
+  /** 模型级参考图上限（GPT 10、Ark 10；1221 放宽至 5，2026-12-27 契约 1.0 放宽至 10）。 */
   readonly maxReferences: number
   /** 模型级单次受理张数上限（GPT 1、Ark 4）。 */
   readonly maxCount: number
@@ -208,8 +208,8 @@ export interface CreativeBootstrapLimits {
   readonly creationEnabled: boolean
   /** 批量开启才 4，否则 1；其他值是协议偏差。 */
   readonly maxCount: 1 | 4
-  /** 工作台参考图上限（协议固定 5）。 */
-  readonly maxReferences: 5
+  /** 工作台参考图上限（协议固定 10）。 */
+  readonly maxReferences: 10
   /** 提示词码点上限（协议固定 4000）。 */
   readonly promptMaxCodepoints: 4000
   readonly maxBytesPerImage: number
@@ -597,7 +597,7 @@ function modelOptionOf(value: unknown, what: FieldPath): CreativeModelOption {
     transparentBackgroundReferenceImages: positiveIntOrNullOf(record['transparentBackgroundReferenceImages'], `${what}.transparentBackgroundReferenceImages`),
     optimizeModes,
     defaultOptimizeMode,
-    maxReferences: integerOf(record['maxReferences'], `${what}.maxReferences`, 1, 5),
+    maxReferences: integerOf(record['maxReferences'], `${what}.maxReferences`, 1, 10),
     maxCount: integerOf(record['maxCount'], `${what}.maxCount`, 1, 4),
   }
 }
@@ -629,7 +629,7 @@ function bootstrapLimitsOf(value: unknown, what: FieldPath): CreativeBootstrapLi
   return {
     creationEnabled: booleanOf(record['creationEnabled'], `${what}.creationEnabled`),
     maxCount,
-    maxReferences: literalOf(record['maxReferences'], 5, `${what}.maxReferences`),
+    maxReferences: literalOf(record['maxReferences'], 10, `${what}.maxReferences`),
     promptMaxCodepoints: literalOf(record['promptMaxCodepoints'], 4000, `${what}.promptMaxCodepoints`),
     maxBytesPerImage: positiveIntOf(record['maxBytesPerImage'], `${what}.maxBytesPerImage`),
     maxSourceBytesPerImage: positiveIntOf(record['maxSourceBytesPerImage'], `${what}.maxSourceBytesPerImage`),
@@ -730,7 +730,7 @@ function runOf(value: unknown, what: FieldPath): CreativeRun {
     requestedCount,
     prompt: nonEmptyStringOf(record['prompt'], `${what}.prompt`),
     settings: settingsOf(record['settings'], `${what}.settings`),
-    referenceCount: integerOf(record['referenceCount'], `${what}.referenceCount`, 0, 5),
+    referenceCount: integerOf(record['referenceCount'], `${what}.referenceCount`, 0, 10),
     remoteId: remoteTaskIdOrNullOf(record['remoteId'], `${what}.remoteId`),
     slots: slotsOf(record['slots'], `${what}.slots`, requestedCount),
     revision: integerOf(record['revision'], `${what}.revision`, 1, Number.MAX_SAFE_INTEGER),

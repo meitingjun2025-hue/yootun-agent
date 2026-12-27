@@ -24,7 +24,7 @@ export interface ReferenceStripProps {
   t: RefTranslate
   /** 有序参考草稿投影（顺序即显示与提交顺序）。 */
   items: readonly ReferenceItem[]
-  /** 参考上限（bootstrap `limits.maxReferences`，协议固定 5）。 */
+  /** 参考上限（bootstrap `limits.maxReferences`，协议固定 10）。 */
   maxReferences: number
   onClear?(): void
   /** 最近一次批量添加结果；`null` 无播报。 */

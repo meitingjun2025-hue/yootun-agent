@@ -5,7 +5,7 @@
  * `api.ts → use-references → ReferenceStrip`；不 mock 读取层与组件本身。覆盖——
  *
  * - 本地选择、拖入、粘贴与图库引用进入同一有序草稿；解码乱序不改变用户顺序。
- * - 上限 5、内容摘要去重、坏图逐原因拒绝；已有项不丢、不静默截断。
+ * - 上限 10、内容摘要去重、坏图逐原因拒绝；已有项不丢、不静默截断。
  * - 解析中禁提交；移除、前移、后移；图库作品被删后引用转为失败并阻止生成。
  * - 换员工、卸载、重置时回收对象 URL、抑制迟到回调；提交才编码 dataUri。
  * - 组件受控渲染：空态、条目、序号语义、键盘与触屏按钮、拖放与粘贴入口、
@@ -109,7 +109,7 @@ afterEach(() => {
 const LIMITS: CreativeBootstrapLimits = {
   creationEnabled: true,
   maxCount: 4,
-  maxReferences: 5,
+  maxReferences: 10,
   promptMaxCodepoints: 4000,
   maxBytesPerImage: 1_000_000,
   maxSourceBytesPerImage: 30_000_000,
@@ -207,8 +207,10 @@ async function settleDecodeBatches(
   total: number,
   image: { width: number; height: number; hasAlpha: boolean },
   failureAt?: ReadonlyMap<number, unknown>,
+  /** 既有调用累计起点（同一 hook 上第二批次的累计计数，默认 0）。 */
+  start = 0,
 ): Promise<void> {
-  let done = 0
+  let done = start
   while (done < total) {
     const batchEnd = Math.min(done + PREPROCESS_CONCURRENCY, total)
     await waitForDecodeCalls(hook, batchEnd)
@@ -350,32 +352,41 @@ describe('参考草稿处理（use-references）', () => {
     expect(result.current.state.items[0]?.phase).toBe('ready')
   })
 
-  it('第 6 张与批量超额逐项拒绝并保留已有项', async () => {
+  it('第 11 张与批量超额逐项拒绝并保留已有项；第 6–10 张正常入列', async () => {
     const hook = manualPreparer()
     const { result } = useTestReferences(hook.prepareImage)
-    const five = ['1.png', '2.png', '3.png', '4.png', '5.png'].map((name, index) => variedPng(name, index + 1))
-    act(() => { result.current.actions.addFiles(five) })
-    await settleDecodeBatches(hook, 5, { width: 10, height: 10, hasAlpha: false })
-    await waitForReady(() => result.current.state.items, 5)
+    // 前 6 张（旧上限 5 之上）全部入列：容量按新上限 10 收敛。
+    const six = Array.from({ length: 6 }, (_, index) => variedPng(`${String(index + 1)}.png`, index + 1))
+    act(() => { result.current.actions.addFiles(six) })
+    await settleDecodeBatches(hook, 6, { width: 10, height: 10, hasAlpha: false })
+    await waitForReady(() => result.current.state.items, 6)
     expect(result.current.state.lastResult?.rejected).toHaveLength(0)
 
-    // 第 6 张（选择）：拒绝、不进列表、已有 5 项完好。
-    act(() => { result.current.actions.addFiles([variedPng('6.png', 6)]) })
-    await waitForItemCount(() => result.current.state.items, 5)
+    // 补足到 10 张满载：全部入列。
+    const lastFour = Array.from({ length: 4 }, (_, index) => variedPng(`${String(index + 7)}.png`, index + 7))
+    act(() => { result.current.actions.addFiles(lastFour) })
+    // 第二批从既有累计 6 次起推进（同一受控 preparer 的调用计数不回零）。
+    await settleDecodeBatches(hook, 10, { width: 10, height: 10, hasAlpha: false }, undefined, 6)
+    await waitForReady(() => result.current.state.items, 10)
+    expect(result.current.state.lastResult?.rejected).toHaveLength(0)
+
+    // 第 11 张（选择）：拒绝、不进列表、已有 10 项完好。
+    act(() => { result.current.actions.addFiles([variedPng('11.png', 11)]) })
+    await waitForItemCount(() => result.current.state.items, 10)
     expect(result.current.state.lastResult?.rejected).toEqual([{ code: 'over_limit', count: 1 }])
 
     // 批量拖入 3 张：全部超额拒绝（容量 0），不静默截断合法项。
-    act(() => { result.current.actions.addFiles([variedPng('6.png', 6), variedPng('7.png', 7), variedPng('8.png', 8)]) })
-    await waitForItemCount(() => result.current.state.items, 5)
+    act(() => { result.current.actions.addFiles([variedPng('11.png', 11), variedPng('12.png', 12), variedPng('13.png', 13)]) })
+    await waitForItemCount(() => result.current.state.items, 10)
     expect(result.current.state.lastResult?.rejected).toEqual([{ code: 'over_limit', count: 3 }])
 
-    // 已有 4 项时批量 3 张：1 张入列、2 张超额（逐项说明）。
-    act(() => { result.current.actions.removeItem(result.current.state.items[4]?.key ?? '') })
-    await waitForItemCount(() => result.current.state.items, 4)
-    act(() => { result.current.actions.addFiles([variedPng('6.png', 6), variedPng('7.png', 7), variedPng('8.png', 8)]) })
-    await waitForDecodeCalls(hook, 6)
-    act(() => { hook.settle(5, { width: 10, height: 10, hasAlpha: false }) })
-    await waitForReady(() => result.current.state.items, 5)
+    // 已有 9 项时批量 3 张：1 张入列、2 张超额（逐项说明）。
+    act(() => { result.current.actions.removeItem(result.current.state.items[9]?.key ?? '') })
+    await waitForItemCount(() => result.current.state.items, 9)
+    act(() => { result.current.actions.addFiles([variedPng('11.png', 11), variedPng('12.png', 12), variedPng('13.png', 13)]) })
+    await waitForDecodeCalls(hook, 11)
+    act(() => { hook.settle(10, { width: 10, height: 10, hasAlpha: false }) })
+    await waitForReady(() => result.current.state.items, 10)
     expect(result.current.state.lastResult?.addedCount).toBe(1)
     expect(result.current.state.lastResult?.rejected).toEqual([{ code: 'over_limit', count: 2 }])
   })
@@ -683,7 +694,7 @@ function StripHarness(props: {
   render(<ReferenceStrip
     t={t}
     items={props.items}
-    maxReferences={props.maxReferences ?? 5}
+    maxReferences={props.maxReferences ?? 10}
     result={props.result ?? null}
     blockReason={props.blockReason ?? null}
     onAddFiles={files => { calls.push(`files:${String(files.length)}`) }}
@@ -695,10 +706,10 @@ function StripHarness(props: {
 }
 
 describe('参考条组件（ReferenceStrip）', () => {
-  it('空态呈现画板 F 基准：添加按钮、说明文字、0/5 计数与图库入口', () => {
+  it('空态呈现画板 F 基准：添加按钮、说明文字、0/10 计数与图库入口', () => {
     const harness = StripHarness({ items: [] })
     expect(screen.getByText(refZh['ref.label'])).toBeDefined()
-    expect(screen.getByText(refZh['ref.count'].replace('{count}', '0').replace('{max}', '5'))).toBeDefined()
+    expect(screen.getByText(refZh['ref.count'].replace('{count}', '0').replace('{max}', '10'))).toBeDefined()
     expect(screen.getByText(refZh['ref.empty'])).toBeDefined()
     const add = screen.getByRole('button', { name: refZh['ref.add'] })
     expect((add as HTMLButtonElement).disabled).toBe(false)
@@ -744,7 +755,7 @@ describe('参考条组件（ReferenceStrip）', () => {
   })
 
   it('满员禁用添加与图库入口并给原因；阻断原因文案随状态切换', () => {
-    const items: ReferenceItem[] = Array.from({ length: 5 }, (_, index) => ({
+    const items: ReferenceItem[] = Array.from({ length: 10 }, (_, index) => ({
       key: `file-${String(index)}`,
       kind: 'file' as const,
       phase: 'ready' as const,
@@ -764,7 +775,7 @@ describe('参考条组件（ReferenceStrip）', () => {
     expect(screen.getByText(refZh['ref.blockReading'])).toBeDefined()
     cleanup()
     // failed 阻断与 hook 状态一致：恰有一个图库删除失败项（文案带计数）。
-    const withFailed: ReferenceItem[] = [...items.slice(0, 4), { ...items[4] as ReferenceItem, phase: 'failed' as const, errorCode: 'gallery_missing' as const }]
+    const withFailed: ReferenceItem[] = [...items.slice(0, 9), { ...items[9] as ReferenceItem, phase: 'failed' as const, errorCode: 'gallery_missing' as const }]
     StripHarness({ items: withFailed, blockReason: 'failed' })
     expect(screen.getByText(refZh['ref.blockFailed'].replace('{count}', '1'))).toBeDefined()
   })
@@ -776,7 +787,7 @@ describe('参考条组件（ReferenceStrip）', () => {
     const { container } = render(<ReferenceStrip
       t={t}
       items={[]}
-      maxReferences={5}
+      maxReferences={10}
       result={null}
       blockReason={null}
       onAddFiles={files => { delivered = files; calls.push(files.map(file => file.name)) }}
@@ -805,7 +816,7 @@ describe('参考条组件（ReferenceStrip）', () => {
     const { container } = render(<ReferenceStrip
       t={t}
       items={[]}
-      maxReferences={5}
+      maxReferences={10}
       result={null}
       blockReason={null}
       onAddFiles={files => { delivered.push(files) }}
@@ -834,7 +845,7 @@ describe('参考条组件（ReferenceStrip）', () => {
     const { container } = render(<ReferenceStrip
       t={t}
       items={[]}
-      maxReferences={5}
+      maxReferences={10}
       result={null}
       blockReason={null}
       onAddFiles={files => { delivered.push(files) }}
@@ -865,7 +876,7 @@ describe('参考条组件（ReferenceStrip）', () => {
     render(<ReferenceStrip
       t={t}
       items={items}
-      maxReferences={5}
+      maxReferences={10}
       result={result}
       blockReason={null}
       onAddFiles={() => undefined}

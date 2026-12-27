@@ -463,14 +463,14 @@ test('B1 bootstrap 下发五键、可显示模型与默认值，不含员工身�
     assert.equal(first['modelId'], SEEDREAM_5_5)
     assert.equal(first['displayName'], 'Seedream 5.5')
     assert.equal(first['channel'], 'ark')
-    assert.equal(first['maxReferences'], 5)
+    assert.equal(first['maxReferences'], 10)
     assert.equal(first['maxCount'], 4)
     assert.equal(first['defaultOutputFormat'], 'png')
     assert.ok(Array.isArray(first['backgrounds']))
     const gpt = models[2] as Record<string, unknown>
     assert.equal(gpt['modelId'], 'gpt-image-2.5-sunburst')
     assert.equal(gpt['channel'], 'openai')
-    assert.equal(gpt['maxReferences'], 5)
+    assert.equal(gpt['maxReferences'], 10)
     assert.equal(gpt['maxCount'], 1)
     const defaults = payload['defaults'] as Record<string, unknown>
     assert.equal(defaults['modelId'], SEEDREAM_5_5)
@@ -482,7 +482,7 @@ test('B1 bootstrap 下发五键、可显示模型与默认值，不含员工身�
     const limits = payload['limits'] as Record<string, unknown>
     assert.equal(limits['creationEnabled'], false, 'the default rig deploys with creation off')
     assert.equal(limits['maxCount'], 1, 'without batch the projected count cap is one')
-    assert.equal(limits['maxReferences'], 5)
+    assert.equal(limits['maxReferences'], 10)
     assert.equal(limits['promptMaxCodepoints'], 4000)
     assert.equal(limits['maxBytesPerImage'], LIMITS.maxBytesPerImage)
     assert.equal(limits['maxSourceBytesPerImage'], LIMITS.maxSourceBytesPerImage)
@@ -588,7 +588,7 @@ test('B3 bootstrap 的部署开关三状态：默认全关、仅创建、创建�
       const limits = payload['limits'] as Record<string, unknown>
       assert.equal(limits['creationEnabled'], state.expectedCreation, `${state.name}: creation projection follows the deployment flag`)
       assert.equal(limits['maxCount'], state.expectedMaxCount, `${state.name}: maxCount is 4 only with batch enabled`)
-      assert.equal(limits['maxReferences'], 5, `${state.name}: the reference cap stays untouched by the flags`)
+      assert.equal(limits['maxReferences'], 10, `${state.name}: the reference cap stays untouched by the flags`)
       assert.equal(((payload['defaults'] as Record<string, unknown>)['count']), 1, `${state.name}: the form default stays one image`)
     } finally {
       await rig.dispose()
@@ -698,7 +698,8 @@ test('C5 输入校验失败投影白名单码与逐项失败，零登记零调�
       { overrides: { model: 'openai' }, reason: 'CREATIVE_INPUT_INVALID' },
       { overrides: { format: 'jpeg', background: 'transparent' }, reason: 'CREATIVE_INPUT_INVALID' },
       { overrides: { references: [{ kind: 'url', url: 'https://example.invalid' }] }, reason: 'CREATIVE_INPUT_INVALID' },
-      { overrides: { references: Array.from({ length: 6 }, () => ({ kind: 'inline', dataUri: pngDataUri() })) }, reason: 'CREATIVE_INPUT_INVALID' },
+      // 参考图超额（第 11 张起，互异字节排除重复拒绝冒充超额拒绝）。
+      { overrides: { references: Array.from({ length: 11 }, (_, index) => ({ kind: 'inline', dataUri: pngDataUri(16 + index) })) }, reason: 'CREATIVE_INPUT_INVALID' },
       { overrides: { references: [{ kind: 'inline', dataUri: 'data:image/png;base64,!!!' }] }, reason: 'CREATIVE_INPUT_INVALID' },
     ]
     for (const entry of cases) {
@@ -819,32 +820,39 @@ test('C12 GPT 自动比例省略 size 且文生图省略 image', async () => {
   }
 })
 
-test('C13 GPT 模型级上限：第 6 张参考与多张请求在登记前拒绝', async () => {
+test('C13 模型级上限：第 11 张参考与多张请求在登记前拒绝，第 6–10 张受理', async () => {
   const rig = await makeRig()
   try {
-    // 两通道参考上限同为 5：第 6 张在解析收窄处按协议上限拒绝（第 6 项逐项指认）。
+    // 两通道参考上限同为 10（契约 1.0）：第 11 张在解析收窄处按协议上限拒绝（第 11 项逐项指认）。
     const overRefs = expectError(
       await rig.handlers.create(createArgs({
         model: 'gpt-image-2.5-sunburst',
-        references: Array.from({ length: 6 }, () => ({ kind: 'inline', dataUri: pngDataUri() })),
+        references: Array.from({ length: 11 }, (_, index) => ({ kind: 'inline', dataUri: pngDataUri(16 + index) })),
       })),
       'CREATIVE_INPUT_INVALID',
     )
     const failures = overRefs['failures'] as readonly Record<string, unknown>[]
-    assert.deepEqual(failures, [{ index: 5, reason: 'too_many' }])
+    assert.deepEqual(failures, [{ index: 10, reason: 'too_many' }])
     expectError(
       await rig.handlers.create(createArgs({ model: 'gpt-image-2.5-sunburst', count: 2 })),
       'CREATIVE_INPUT_INVALID',
     )
     assert.equal(rig.connector.calls.length, 0, 'model-level caps reject before any connector call')
     assert.equal(rig.store.readIndex().runs.length, 0, 'model-level caps reject before registration')
-    // 上限内的两张参考照常受理（1221 起 GPT 参考上限 5）。
+    // 上限内的两张参考照常受理。
     rig.connector.enqueueCreate(() => Promise.resolve({ structuredContent: acceptancePayload(REMOTE_B), content: null }))
     expectOk(await rig.handlers.create(createArgs({
       model: 'gpt-image-2.5-sunburst',
       references: [{ kind: 'inline', dataUri: pngDataUri() }, { kind: 'inline', dataUri: pngDataUri(24) }],
     })))
     assert.equal(createCallCount(rig), 1)
+    // 第 6–10 张同样受理（不再按旧上限 5 误拒）：一次性 10 张互异参考全部进入创建链。
+    rig.connector.enqueueCreate(() => Promise.resolve({ structuredContent: acceptancePayload(REMOTE_B), content: null }))
+    expectOk(await rig.handlers.create(createArgs({
+      model: 'gpt-image-2.5-sunburst',
+      references: Array.from({ length: 10 }, (_, index) => ({ kind: 'inline', dataUri: pngDataUri(16 + index) })),
+    })))
+    assert.equal(createCallCount(rig), 2)
   } finally {
     await rig.dispose()
   }

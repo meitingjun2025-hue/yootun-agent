@@ -91,7 +91,7 @@ const MODEL_WIRE = {
   modelId: 'doubao-seedream-5-5-261028',
   displayName: 'Seedream 5.5',
   channel: 'ark',
-  maxReferences: 5,
+  maxReferences: 10,
   maxCount: 4,
   sizeTiers: ['1K'],
   outputFormats: ['png'],
@@ -106,7 +106,7 @@ const MODEL_WIRE = {
 const LIMITS_WIRE = {
   creationEnabled: true,
   maxCount: 4,
-  maxReferences: 5,
+  maxReferences: 10,
   promptMaxCodepoints: 4000,
   maxBytesPerImage: 4194304,
   maxSourceBytesPerImage: 31457280,
@@ -553,6 +553,36 @@ describe('提示词参考标签：拍平分隔', () => {
     const create = requests.find(request => request.action === 'create')
     expect(create?.body['prompt']).toBe(expected)
     expect(create?.body['references']).toHaveLength(5)
+  })
+
+  it('两位数编号：第 10 张标签拍平为『[图片10]』；删除前面项后位移重算且不与文字黏连', async () => {
+    const store = await readyStore()
+    await addFiles(store, 10)
+    // 引用第 10 张与第 1 张：两位数编号进入拍平文本。
+    const first = keyAt(store, 0)
+    const tenth = keyAt(store, 9)
+    store.actions.setPromptSegments([
+      { kind: 'refTag', refKey: tenth },
+      { kind: 'text', text: '和' },
+      { kind: 'refTag', refKey: first },
+      { kind: 'text', text: '10张图片融合' },
+    ])
+    const expected = `${labelOf(10)}和${labelOf(1)}10张图片融合`
+    expect(store.getSnapshot().draft?.prompt).toBe(expected)
+    expect(store.getSnapshot().submitBlockReason).toBeNull()
+
+    // 提交面：拍平文本与有序 references（10 张）一致。
+    store.actions.submit()
+    await vi.waitFor(() => {
+      if (store.getSnapshot().submit.kind !== 'run') throw new Error(`submit not settled: ${store.getSnapshot().submit.kind}`)
+    })
+    const create = requests.find(request => request.action === 'create')
+    expect(create?.body['prompt']).toBe(expected)
+    expect(create?.body['references']).toHaveLength(10)
+
+    // 删除第 1 张：第 10 张位移到第 9 位，两位数标签随之重算（不残留旧编号）。
+    store.actions.removeReference(first)
+    expect(store.getSnapshot().draft?.prompt).toBe(`${labelOf(9)}和10张图片融合`)
   })
 
   it('词典：拍平键带方括号，编辑器内标签的显示键不带方括号', () => {

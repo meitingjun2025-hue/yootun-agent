@@ -252,14 +252,17 @@ test('收窄：空数组合法（0 张省略 image）', () => {
   assert.deepEqual(parseReferenceInputs([]), [])
 })
 
-test('收窄：第六张起整组超额逐项拒绝，且不解析超额项内容', async () => {
-  const six = Array.from({ length: 6 }, () => inline(pngDataUri()))
-  await assertRejected(() => parseReferenceInputs(six), {
+test('收窄：第十一张起整组超额逐项拒绝，且不解析超额项内容；十张全量通过收窄', async () => {
+  const eleven = Array.from({ length: 11 }, () => inline(pngDataUri()))
+  await assertRejected(() => parseReferenceInputs(eleven), {
     code: 'CREATIVE_INPUT_INVALID',
-    failures: [{ index: 5, reason: 'too_many' }],
+    failures: [{ index: 10, reason: 'too_many' }],
   })
-  const eight = Array.from({ length: 8 }, () => 'not-even-an-object')
-  await assertRejected(() => parseReferenceInputs(eight), {
+  // 十张（新上限）恰好通过收窄，第六张不再按旧上限 5 拒绝。
+  const ten = Array.from({ length: 10 }, () => inline(pngDataUri()))
+  assert.equal(parseReferenceInputs(ten).length, 10)
+  const thirteen = Array.from({ length: 13 }, () => 'not-even-an-object')
+  await assertRejected(() => parseReferenceInputs(thirteen), {
     code: 'CREATIVE_INPUT_INVALID',
     failures: [
       { index: 0, reason: 'malformed' },
@@ -267,9 +270,14 @@ test('收窄：第六张起整组超额逐项拒绝，且不解析超额项内�
       { index: 2, reason: 'malformed' },
       { index: 3, reason: 'malformed' },
       { index: 4, reason: 'malformed' },
-      { index: 5, reason: 'too_many' },
-      { index: 6, reason: 'too_many' },
-      { index: 7, reason: 'too_many' },
+      { index: 5, reason: 'malformed' },
+      { index: 6, reason: 'malformed' },
+      { index: 7, reason: 'malformed' },
+      { index: 8, reason: 'malformed' },
+      { index: 9, reason: 'malformed' },
+      { index: 10, reason: 'too_many' },
+      { index: 11, reason: 'too_many' },
+      { index: 12, reason: 'too_many' },
     ],
   })
 })
@@ -368,6 +376,23 @@ test('2 张 inline：有序数组，png 与 jpeg 各归其位', async () => {
   const resolved = await resolveReferences([inline(pngDataUri()), inline(jpegDataUri())], deps())
   assert.deepEqual(resolved.image, [pngDataUri(), jpegDataUri()])
   assert.deepEqual(resolved.digests, [sha256hex(PNG_BYTES), sha256hex(JPEG_BYTES)])
+})
+
+test('10 张 inline：有序数组形态与逐项摘要全量保序', async () => {
+  const bytesList = Array.from({ length: 10 }, (_, index) => makePng({ width: index + 1, height: 1 }))
+  const resolved = await resolveReferences(bytesList.map(bytes => inline(pngDataUri(bytes))), deps())
+  assert.equal(resolved.count, 10)
+  assert.deepEqual(resolved.image, bytesList.map(bytes => pngDataUri(bytes)))
+  assert.deepEqual(resolved.digests, bytesList.map(bytes => sha256hex(bytes)))
+})
+
+test('11 张在 resolveReferences 顶层同样拒绝（收窄后防线）', async () => {
+  // 互异图片：排除重复拒绝冒充长度防线——顶层防线的静态消息是唯一判据。
+  const inputs = Array.from({ length: 11 }, (_, index) => inline(pngDataUri(makePng({ width: index + 1, height: 1 }))))
+  const error = await assertRejected(() => resolveReferences(inputs, deps()), {
+    code: 'CREATIVE_INPUT_INVALID',
+  })
+  assert.equal(error.message, 'references accept at most 10 entries')
 })
 
 test('混合 inline/gallery：gallery 展开为 Host 编码 data URI，顺序保持', async () => {

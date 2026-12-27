@@ -111,7 +111,7 @@ const MODEL_WIRE = {
   modelId: 'doubao-seedream-5-5-261028',
   displayName: 'Seedream 5.5',
   channel: 'ark',
-  maxReferences: 5,
+  maxReferences: 10,
   maxCount: 4,
   sizeTiers: ['1K', '1.5K', '2K'],
   outputFormats: ['png', 'jpeg'],
@@ -126,7 +126,7 @@ const MODEL_WIRE = {
 const LIMITS_WIRE = {
   creationEnabled: true,
   maxCount: 4,
-  maxReferences: 5,
+  maxReferences: 10,
   promptMaxCodepoints: 4000,
   maxBytesPerImage: 4194304,
   maxSourceBytesPerImage: 31457280,

@@ -227,7 +227,7 @@ const MODEL_WIRE = {
   modelId: 'doubao-seedream-5-5-261028',
   displayName: 'Seedream 5.5',
   channel: 'ark',
-  maxReferences: 5,
+  maxReferences: 10,
   maxCount: 4,
   sizeTiers: ['1K', '1.5K', '2K'],
   outputFormats: ['png', 'jpeg'],
@@ -242,7 +242,7 @@ const MODEL_WIRE = {
 const LIMITS_WIRE = {
   creationEnabled: true,
   maxCount: 4,
-  maxReferences: 5,
+  maxReferences: 10,
   promptMaxCodepoints: 4000,
   maxBytesPerImage: 4194304,
   maxSourceBytesPerImage: 31457280,
@@ -463,7 +463,7 @@ describe('successful reads', () => {
     expect(bootstrap.defaults.ratioPixels['3:2']['1K']).toEqual({ width: 1248, height: 832 })
     expect(bootstrap.limits.creationEnabled).toBe(true)
     expect(bootstrap.limits.maxCount).toBe(4)
-    expect(bootstrap.limits.maxReferences).toBe(5)
+    expect(bootstrap.limits.maxReferences).toBe(10)
     expect(bootstrap.limits.promptMaxCodepoints).toBe(4000)
     expect(bootstrap.recent[0]?.cover?.assetId).toBe(ASSET_ID)
     expect(bootstrap.revision).toBe(3)
@@ -662,6 +662,14 @@ describe('unknown protocol payloads are rejected explicitly', () => {
     await protocolFailureOf(() => fetchCreativeBootstrap())
     respond = () => okEnvelopeOf({ ...BOOTSTRAP_WIRE, defaults: { ...BOOTSTRAP_WIRE.defaults, count: 2 } })
     await protocolFailureOf(() => fetchCreativeBootstrap())
+  })
+
+  it('reads a run with referenceCount 10 and rejects 11 as protocol drift', async () => {
+    respond = () => okEnvelopeOf({ run: { ...RUN_WIRE, referenceCount: 10 } })
+    const run = await fetchCreativeRun(RUN_ID)
+    expect(run.referenceCount).toBe(10)
+    respond = () => okEnvelopeOf({ run: { ...RUN_WIRE, referenceCount: 11 } })
+    await protocolFailureOf(() => fetchCreativeRun(RUN_ID))
   })
 
   it('rejects a recent summary with a bad date or a malformed cover asset id', async () => {

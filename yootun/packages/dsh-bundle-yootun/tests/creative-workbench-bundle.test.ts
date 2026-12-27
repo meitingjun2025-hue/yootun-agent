@@ -424,20 +424,20 @@ test('正式组合下载信任域：授权后 bootstrap 允许生成且两 Ark �
   assert.equal(limits['maxEdgePixels'], 8192, '输出最长边 8192 下发')
   assert.equal(limits['maxDecodedPixels'], 16_777_216, '输出像素上限 16_777_216 下发')
 
-  // 模型投影：两 Ark 档案 + GPT 档案都可见；两通道参考上限同为 5。
+  // 模型投影：两 Ark 档案 + GPT 档案都可见；两通道参考上限同为 10（契约 1.0）。
   const models = payload['models'] as Array<Record<string, unknown>>
   assert.equal(models.length, 3, '两 Ark 与 GPT 档案都进 bootstrap 投影')
   const arkModels = models.filter((model) => model['channel'] === 'ark')
   assert.equal(arkModels.length, 2, '两个 Ark 档案可见')
-  for (const arkModel of arkModels) assert.equal(arkModel['maxReferences'], 5, 'Ark 档案参考上限 5')
+  for (const arkModel of arkModels) assert.equal(arkModel['maxReferences'], 10, 'Ark 档案参考上限 10')
   const gpt = models.find((model) => model['modelId'] === 'gpt-image-2.5-sunburst')
   assert.ok(gpt !== undefined, 'GPT 档案可见')
   assert.equal(gpt['channel'], 'openai')
-  assert.equal(gpt['maxReferences'], 5, 'GPT 参考图上限 5（2026-12-21 由 2 放宽）')
+  assert.equal(gpt['maxReferences'], 10, 'GPT 参考图上限 10（契约 1.0；2026-12-21 曾由 2 放宽至 5）')
   assert.equal(gpt['maxCount'], 1, 'GPT 单张输出')
 })
 
-test('正式组合 5 张参考创建正例：GPT 受理 5 张有序 references 且意图登记成功', { timeout: 30_000 }, async (t) => {
+test('正式组合 10 张参考创建正例：GPT 受理 10 张有序 references 且意图登记成功', { timeout: 30_000 }, async (t) => {
   let url = ''
   const composition = await bootCreativeComposition(grantedPayload('emp-1'), () => url)
   const { service, routes } = composition
@@ -461,7 +461,7 @@ test('正式组合 5 张参考创建正例：GPT 受理 5 张有序 references �
   url = `http://127.0.0.1:${String(address.port)}`
   await waitFor(() => service.state.getSnapshot().phase === 'authorized')
 
-  // 合成 5 张结构独立且真实可解码的小 PNG（CRC 完整 chunk + deflate IDAT；
+  // 合成 10 张结构独立且真实可解码的小 PNG（CRC 完整 chunk + deflate IDAT；
   // 提交编码与 Host 的真实验证链路全部真实）。
   const pngChunk = (type: string, data: Buffer): Buffer => {
     const head = Buffer.alloc(4)
@@ -477,7 +477,12 @@ test('正式组合 5 张参考创建正例：GPT 受理 5 张有序 references �
     ihdr.writeUInt32BE(8, 4)
     ihdr.writeUInt8(8, 8)
     ihdr.writeUInt8(2, 9)
-    const raw = Buffer.alloc(8 * (1 + 8 * 3), seed)
+    // 每行首字节是 PNG filter 类型（合法域 0–4，恒用 0=None）；像素字节由
+    // seed 填充（内容互异）。seed 5–9 若直接填充整行会成非法 filter，libpng
+    // 完整解码报错（原 5 张夹具恰好未触发）。
+    const rowBytes = 1 + 8 * 3
+    const raw = Buffer.alloc(8 * rowBytes, seed)
+    for (let row = 0; row < 8; row += 1) raw[row * rowBytes] = 0
     const body = Buffer.concat([
       Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
       pngChunk('IHDR', ihdr),
@@ -492,22 +497,23 @@ test('正式组合 5 张参考创建正例：GPT 受理 5 张有序 references �
     body: JSON.stringify({
       action: 'create',
       intentId: `cwi-${'a'.repeat(8)}-${'1'.repeat(4)}-4000-8000-${'b'.repeat(12)}`,
-      prompt: '正式组合五张参考正例',
+      prompt: '正式组合十张参考正例',
       model: 'gpt-image-2.5-sunburst',
       ratio: null,
       resolution: '1K',
       count: 1,
-      references: [0, 1, 2, 3, 4].map((seed) => ({ kind: 'inline', dataUri: pngOf(seed) })),
+      references: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((seed) => ({ kind: 'inline', dataUri: pngOf(seed) })),
     }),
   })
   assert.equal(response.status, 200)
   const payload = (await response.json()) as Record<string, unknown>
   assert.equal(payload['status'], 'ok', `create 受理成功：${JSON.stringify(payload).slice(0, 200)}`)
   const run = payload['run'] as Record<string, unknown>
-  assert.equal(run['referenceCount'], 5, '意图登记携带 5 张参考')
+  assert.equal(run['referenceCount'], 10, '意图登记携带 10 张参考')
   // 组合的合成连接器只脚本化 HR 授权投影，媒体创建的受理投影如实呈现「结果
-  // 不明」（不假造远端 ID）——正例证明的是 5 张参考通过全部校验、意图已登记
-  // 且创建恰好发出一次；受理投影与任务形态由 handlers/media 侧用例守护。
+  // 不明」（不假造远端 ID）——正例证明的是 10 张参考（含旧上限之外的第 6–10
+  // 张）通过全部校验、意图已登记且创建恰好发出一次；受理投影与任务形态由
+  // handlers/media 侧用例守护。
   assert.equal(run['phase'], 'submissionUnknown', '创建已发出，连接器替身不投影媒体受理')
   assert.equal(run['remoteId'], null, '结果不明不假造远端 ID')
 })
