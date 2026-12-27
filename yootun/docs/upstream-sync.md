@@ -128,7 +128,7 @@ Windows 覆盖安装后，桌面启动和模型对话正常，原有机器人绑
 ### B.3 已知加固项与边界
 
 - `WecomWsClient.drain()` / `stop()` 的生命周期竞态已在 M5 落地：`stop()` 递增队列代数（epoch），drain 循环与 `admit()` 的每次队列变更前校验代数，过期轮次直接退出且不武装重试定时器；`drain()` 经 core `WsClientBase.track()` 登记，`stop()` 等待在途 admission。用例见 `yootun/packages/dsh-im-adapter-wecom/tests/ws-stop-race.test.ts`。
-- 桌面双平台（`windows-latest` / `macos-latest`）构建与测试类型门禁由 `.github/workflows/yootun-desktop-package.yml` 矩阵承担，分支推送后由用户确认执行；本机仅 Linux。
+- 桌面双平台（`windows-latest` / `macos-15`）构建与测试类型门禁由 `.github/workflows/yootun-desktop-package.yml` 矩阵承担，分支推送后由用户确认执行；本机仅 Linux。macOS 标签固定为 `macos-15`（与官方 `desktop-package-smoke.yml` 的托管标签一致）：GitHub 托管的 macOS arm64 容量紧张，`macos-latest` 曾多次分配不到 runner；官方正式打包全部使用自托管 Apple Silicon runner，企业侧如持续排队可按官方 `apps/desktop/scripts/start-macos-packaging-runner.sh` 的方式接入自托管机。
 
 ### B.4 微信协议跟随与官方适配器切换
 
