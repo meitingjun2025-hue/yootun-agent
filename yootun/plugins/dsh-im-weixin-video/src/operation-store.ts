@@ -1022,7 +1022,7 @@ export class OperationStore {
         // 量随后独立复核，记录保留待下轮清扫。
         try {
           await this.#sweepSession(input.sessionId, record => record.sessionId === input.sessionId)
-        } catch {
+        } catch (_sweepUnavailable: unknown) {
           // 容量清扫的介质删除失败保留原行：登记按清扫后的实际容量独立拒绝。
         }
         if (!this.#hasCapacity(input.sessionId)) {

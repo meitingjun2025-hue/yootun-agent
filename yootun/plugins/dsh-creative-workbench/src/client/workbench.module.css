@@ -381,7 +381,7 @@
   font-weight: 500;
 }
 
-.countOption input:focus-visible + span {
+.countOption input[type="radio"]:focus-visible + span[aria-hidden="true"] {
   outline: 2px solid var(--dsw-alias-border-selected);
   outline-offset: 1px;
   border-radius: var(--dsw-radius-xs);

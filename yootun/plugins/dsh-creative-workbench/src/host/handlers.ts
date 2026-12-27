@@ -503,12 +503,13 @@ export function createCreativeHandlers(deps: CreativeHandlersDeps): CreativeRout
    * （授权丢失或服务关闭）时编号留在创建链内存，投影登记时的 run。
    */
   async function persistAcceptanceQuietly(runId: RunId): Promise<GalleryRun> {
+    let retried: SubmitIntentOutcome | null = null
     try {
-      const retried = await deps.runs.retryPersistRemoteId(runId)
-      if (retried !== null) return retried.run
+      retried = await deps.runs.retryPersistRemoteId(runId)
     } catch (_persistUnavailable: unknown) {
       // 补写被拒（授权不可用或已关闭）：如实投影 submitting，等恢复后经重放补写。
     }
+    if (retried !== null) return retried.run
     const run = deps.gallery.store.findRun(runId)
     if (run === null) {
       throw new CreativeStoreError('CREATIVE_STORE_RUN_NOT_FOUND', 'the accepted run vanished before projection', { runId })

@@ -617,7 +617,7 @@ export class DeliveryLedger {
       this.#parts.set(part.sendOperationId, settled)
       try {
         await this.#persist(owner.ownerKey, settled)
-      } catch {
+      } catch (_persistUnavailable: unknown) {
         // 持久化抛错按落盘失败处理：failed/uncertain 事实已进内存，保持待核对。
       }
       return { status: receipt.status, ...(reason === undefined ? {} : { reason }) }
