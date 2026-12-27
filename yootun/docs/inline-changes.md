@@ -48,3 +48,5 @@ IM 入站命令保留段落分隔符；会话存储读取兼容第 1 版的单�
 ## 2026-12-27 官方 0.4.0-rc.1 集成登记
 
 [本次升级](2026-12-27/sync-upstream-0.4.0-rc.1/OVERVIEW.md)沿用已登记的桌面、品牌和 IM 范围。`apps/desktop/scripts/` 的目标目录、构建配置、Windows 安装器及运行时补丁，`src/main.ts`、`src/locale.ts`，发布器与桌面配套测试，客户端会话与账户语言包按新接口保留原定制。复核 `apps/desktop/README.i18n.yaml`、`docs/tool-catalog.i18n.yaml` 和 `vendor/README.md` 的双侧记录；不增加发布平台，不修改官方存储格式。
+
+集成复核：目标架构解析采用官方实现，产物路径使用企业名。更新时按会话或后台任务提示中断，手动替换不提示自动重启。运行时采用 `pi-ai@1.11.0` 和两项 IM Markdown 共享补丁。`vendor/README.md` 保留官方 P19，原 HTTP 方法处理条目移至 P20。官方 IM 会话声明与企业重映射均为 `im_sessions` 版本 2，沿用单一主聊天兼容和只读预设的文件发布例外。

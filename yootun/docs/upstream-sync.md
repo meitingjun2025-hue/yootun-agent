@@ -19,7 +19,7 @@
 |---|---|
 | `vendor/` | 只接受官方版本，fork 不改 vendor |
 | `pnpm-workspace.yaml` | 保留 `yootun/packages/*` 自有行 |
-| 第 2 层 8 处内联改动（见 [inline-changes.md](inline-changes.md) 登记簿） | 按登记簿逐处重放；其中品牌面改完跑品牌环境脚本自动生成；上游 rename 时先确认定制是否随迁，再更新登记簿与自检路径 |
+| 第 2 层内联改动（见 [inline-changes.md](inline-changes.md) 登记簿） | 按登记簿逐处重放；其中品牌面改完跑品牌环境脚本自动生成；上游 rename 时先确认定制是否随迁，再更新登记簿与自检路径 |
 | 其余 | 应为空；出现即停下调查 |
 
 上游同步后必须重跑：`pnpm install`（lockfile）与第三节 gate 结论中「是/部分」各行，确认波及结论未因官方 gate 实现变化而漂移；结论变化时修订第三节并记入第四节。
@@ -40,6 +40,7 @@
 | `lint`（oxlint） | 是 | 全仓扫描，yootun 下 TS/TSX 会被解析并吃到通用规则——按官方代码质量标准写即可 |
 | `pnpm install` | 是 | lockfile 一致性；workspace glob 变更必须同步 lockfile（CI 用 `--frozen-lockfile`） |
 | `verify-typed-errors` / `verify-no-nested-ternary` / `verify-no-new-deprecated-api-uses`（上游 0.3.0 新增的清单门禁） | 部分 | 三者经 `listInventorySources` 发现源码。`verify-typed-errors` 的 scan 只取 `packages/*/*/src` 与 `apps/*/src`，不扫 `yootun/`——但官方目录里的内联改动（#9 的 macOS 手动更新器）会被扫，14 处按官方机制加行内 `/* plain-error: reason */` 豁免（登记簿 #18）。另两道扫全仓：`verify-no-nested-ternary` 会扫到 `yootun/`（304 处既有嵌套三元），`verify-no-new-deprecated-api-uses` 要求生产源码属于某个 compiler face（`yootun/` 不在任何 face 内，直接拒绝）；两处按登记簿 #17 排除 `yootun/`（分区自有门禁：各包 `build` + `typecheck-tests.mjs`）。2026-12-13 上游 0.3.0-rc.1 同步时补记 |
+| `verify-cordis-service-keys` | 是 | 0.4.0-rc.1 的 `inject` 关联服务键使用 `:`，如 `remote:credentials`；属性访问仍用 `ctx.remote.credentials`。 |
 
 若某 gate 出人意料扫到 yootun，处置优先级：满足规则 > 目录排除（找 scripts 对应 glob 白名单）> 登记豁免。
 
@@ -52,8 +53,9 @@
 | 2026-11-29 | 官方 0.2.2-rc.5 → 0.2.3-alpha.3 | `main`（本地 `--no-ff` 合并与官方一致的 `master`） | 有漂移：hygiene 聚合新增 `verify-client-packages`（强制仓内 `/client` 引用拼写，yootun 53 处适配），第三节补记；官方 0.2.3-alpha.3 自带 `rescope-vendor:check` 残留 3 处（纯上游既有，与 rc5 同类）；unknown-casts 基线发现 main 遗留漂移，登记 #11 修正 | 7 个文本冲突文件全按预演解法落地；P0：`@deepseek-ai/dsh-tool-executor-native` rename 为 `dsh-tool-registry-native`（登记 #10）；预期外发现 `SystemPrompt` 新增 `sessionProjections` 依赖，两个插件测试 boot 先装 `dsh-session-projection`（官方 admission 测试同款装配）；React 19：8 个 client 插件 devDeps 升 ^19.3.1、`act` 改从 `react` 导入、`RefObject` 类型补 `| null`；`hero.brand.mark` 移除 `className`（品牌 mark 改自有类）；桌面更新通道打包缺省切 `stable`（#4/#5/#8/#9 登记改动全部随迁保留） |
 | 2026-12-13 | 官方 0.2.3-alpha.3 → 0.3.0-rc.1 | `chore/sync-upstream-0.3.0-rc.1`（本地 `--no-ff` 合并 `master`；`main` 未动，待维护者确认合入） | 有漂移：hygiene 新增 `verify-typed-errors` / `verify-no-nested-ternary` / `verify-no-new-deprecated-api-uses` 三道清单门禁，第三节补记；登记簿增补 #17（两道门禁排除 `yootun/`）与 #18（#9 的 14 处行内豁免 + #7 的 2 处嵌套三元语句化） | 13 个文本冲突文件全按预演解法落地。三处 P0 适配：① 官方 `dsh-im` 移除 `Config.sources`（准入规则改 `ctx.im.sources.provide`）、`im-bundle` 删除静态 `im-feishu` 行并新增 `im-connector*` 四行——产品 patch 删 `im.sources`、通配来源 `yootun-all` 改由 `yootun-im-bots` 加载时经 effect 注册、`im-feishu` 覆盖行改 insert 行、官方连接器四行整组 disabled；② `ctx.remote.session.modelCatalog()` → `ctx.remote.models.catalog()`；③ `SessionStore` 拆包至 `dsh-session-store`、`Session.create` / `ctx.sessions.create` 移除——6 个 IM 夹具改 `dsh-session-store` + `dsh-session-data-persisted` + `createLiveSession`（另 `managed-mcp` / `media-upload` 共 8 个包补 `dsh-session-data-persisted`），`AgentLoop` 去掉已移除的 `{agents:[]}`。测试夹具的三处时序/装配修正：准入规则必须在适配器投递前注册（上游在 inspect 阶段丢弃无规则消息，不进入等待队列）；`PersistedSessionDataService` 必须先于 `SessionProjectionRegistry`（0.3.0 起硬依赖 `ctx.sessionData`，缺失会让 tools 连锁不可用）。设置页「消息渠道」改名「IM机器人」（用户需求）。`vendor/im/README` 的自有 adapter-lark 补丁条目因上游占用 I15/I16 重编号为 I17。设置页改名与两处行为变更用例改写见提交说明 |
 | 2026-12-15 | 官方 0.3.0-rc.1 → 0.3.0-rc.2 | `chore/sync-upstream-0.3.0-rc.2`（本地，不合回 `main`） | `verify-doc-budgets` 新增全仓 `AGENTS.md` 预算要求，见登记簿 #20；补记已有编译入口检查 | 3 个桌面打包冲突文件：采用 pi-ai 1.10.0 和 Web 组合的电脑操作依赖，保留 IM 与企业包、两项 Markdown 共享补丁。Windows 编译参数随 `app-cast` 迁移（#19）。[企业首页标语](1215/features/brand-home-headline.md)保持不变。图片请求和电脑操作开关沿用上游默认设置。 |
+| 2026-12-27 | 官方 0.3.0-rc.4 → 0.4.0-rc.1 | `chore/sync-upstream-0.4.0-rc.1`（本地集成） | 新增服务键检查，激活、IM 客户端使用冒号；纯上游同样报告 LiveShare 预设的重命名检查失败 | 14 个冲突文件。保留品牌、手动安装、IM 共享补丁；适配工作区环境，辅助任务跟随主模型，停用官方会话日志上传。见[验收记录](2026-12-27/sync-upstream-0.4.0-rc.1/acceptance.md)。 |
 
-本次在 Linux x64 上完成冻结安装、官方构建、29 个企业包构建及测试、企业测试类型检查、文档检查、lint 和 Linux 桌面打包预检。企业组合测试连续三次通过。同步时，`main` 和同步分支均报告 31 处相同的编译入口问题；同步分支[统一企业编译入口](1215/features/typescript-compiler.md)后，`hygiene` 的 34 项检查全部通过。Windows 和 macOS 打包预检分别要求对应系统的构建机，仍需在目标平台验证安装升级和真实业务链路。
+0.3.0-rc.2 在 Linux x64 上完成冻结安装、官方构建、29 个企业包构建及测试、企业测试类型检查、文档检查、lint 和 Linux 桌面打包预检。企业组合测试连续三次通过。同步时，`main` 和同步分支均报告 31 处相同的编译入口问题；同步分支[统一企业编译入口](1215/features/typescript-compiler.md)后，`hygiene` 的 34 项检查全部通过。Windows 和 macOS 打包预检分别要求对应系统的构建机，仍需在目标平台验证安装升级和真实业务链路。
 
 <a id="rc4-windows"></a>
 
