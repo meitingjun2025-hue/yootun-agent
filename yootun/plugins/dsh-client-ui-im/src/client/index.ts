@@ -28,7 +28,7 @@ import { createImSetupPoller, createImStatusPoller, documentVisibility } from '.
 import { NS, en, zh } from './locales.ts'
 
 /** Required services (cordis fiber inject). */
-export const inject = ['slots', 'locale', 'remote', 'remote.models', 'remote.agentPresets']
+export const inject = ['slots', 'locale', 'remote', 'remote:models', 'remote:agentPresets']
 
 /**
  * Project the selectable preset rows: broken presets cannot compose a session,

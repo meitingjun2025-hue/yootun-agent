@@ -705,15 +705,16 @@ export class CreativeWorkbenchStore {
     if (this.#submitState.kind !== 'run') return
     const runId = this.#submitState.run.runId
     const seq = this.#seq.current
+    let run: CreativeRun
     try {
-      const run = await fetchCreativeRun(runId)
-      if (this.#seq.current !== seq || this.#submitState.kind !== 'run' || this.#submitState.run.runId !== runId) return
-      this.#submitState = { kind: 'run', run: sanitizeRun(run, this.#deletedSlots, this.#deletedAssets) }
-      this.#commit()
-    } catch {
-      // 保留当前快照；进行态轮询会继续推进。批次被整体清理（Host 移除空
-      // run）时槽位已全部呈已删除，展示层给出空态（U12），无需在此改写。
+      run = await fetchCreativeRun(runId)
+    } catch (_refreshUnavailable: unknown) {
+      // 失败时保留当前快照；进行态轮询继续推进，已删除槽位不恢复。
+      return
     }
+    if (this.#seq.current !== seq || this.#submitState.kind !== 'run' || this.#submitState.run.runId !== runId) return
+    this.#submitState = { kind: 'run', run: sanitizeRun(run, this.#deletedSlots, this.#deletedAssets) }
+    this.#commit()
   }
 
   /**
@@ -1731,14 +1732,18 @@ export class CreativeWorkbenchStore {
     this.#retrySavePending.set(slotKey, token)
     this.#commit()
     try {
-      const retried = await retryCreativeSave(runId, index)
+      let retried: CreativeRunSlot
+      try {
+        retried = await retryCreativeSave(runId, index)
+      } catch (_saveUnavailable: unknown) {
+        // 保存失败保留原槽位与重试入口，仍由外层 finally 清理本次令牌。
+        return
+      }
       if (this.#seq.current !== seq) return
       if (this.#submitState.kind === 'run' && this.#submitState.run.runId === runId) {
         this.#submitState = { kind: 'run', run: mergeSlot(this.#submitState.run, retried) }
         this.#commit()
       }
-    } catch {
-      // 重试失败保留 saveFailed 槽与入口（不伪装成功）。
     } finally {
       // 令牌匹配才出列：迟到旧响应的令牌已被同槽新请求的令牌取代时不动；
       // 换员工的整集清空先行（Map 已空，get 为 undefined 不匹配）。

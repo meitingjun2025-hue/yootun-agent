@@ -23,7 +23,7 @@ import { MediaWorkflowError, messageOf, type MediaWorkflowErrorCode } from './er
 import { createFailureReply, failureCodeOf } from './failure-reasons.ts'
 import type { ResolvedWorkflow, WorkflowVersionChoice } from './workflow.ts'
 import { listWorkflowVersions, resolveWorkflow } from './workflow.ts'
-import { readStaged, removeStaged, stageMedia, StagingIndex, type StagingLimits } from './stage.ts'
+import { readStaged, removeStaged, stageMedia, StagingIndex, type ReadStagedResult, type StagingLimits } from './stage.ts'
 import type { CollectRound } from './collect.ts'
 import { uploadStaged } from './upload.ts'
 import type { TosPutOptions, TosWorkbenchFace } from './tos-shared.ts'
@@ -4214,15 +4214,17 @@ async function executeVideoReply<AgentType extends { readonly session: TurnEvent
         // 原媒体 id 从已核实元数据取回；失效项直接跳过，新稿只缺对应角度。
         const copied: { angle: string; ordinal: number; stagedId: string; mediaId: string }[] = []
         for (const media of previous.spec.orderedMedia) {
+          let staged: ReadStagedResult
           try {
-            const staged = await readStaged(host.staging.dir, media.stagedId, host.staging.ttlMs)
-            const [chat, mediaId] = staged.meta.idempotencyKey.split('\0')
-            if (mediaId === undefined || mediaId === '') continue
-            if (chat !== previous.homeChat) continue
-            copied.push({ angle: media.angle, ordinal: media.ordinal, stagedId: media.stagedId, mediaId })
-          } catch {
+            staged = await readStaged(host.staging.dir, media.stagedId, host.staging.ttlMs)
+          } catch (_stagedUnavailable: unknown) {
             // 失效素材不复制：新稿只缺对应角度，其余照常。
+            continue
           }
+          const [chat, mediaId] = staged.meta.idempotencyKey.split('\0')
+          if (mediaId === undefined || mediaId === '') continue
+          if (chat !== previous.homeChat) continue
+          copied.push({ angle: media.angle, ordinal: media.ordinal, stagedId: media.stagedId, mediaId })
         }
         // 复制是新稿的首个内容版本：换新稿身份、接续原编号域、不继承展示资格、
         // 不创建任何远端任务；宿主角度映射与模板选择按新稿重建。

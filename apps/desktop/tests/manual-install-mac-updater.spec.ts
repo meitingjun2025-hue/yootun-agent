@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DownloadUpdateOptions } from 'electron-updater/out/AppUpdater.js'
-import { desktopUpdateReadyConfirmation, zh } from '../src/locale.ts'
+import { desktopUpdateReadyConfirmation, desktopUpdateWarning, zh } from '../src/locale.ts'
 import {
   ManualInstallMacUpdater, checkedUpdateTargetDirectory, desktopUpdateInstall,
   manualDesktopUpdater, resolveMacOSUpdateTargetDirectory,
@@ -440,4 +440,16 @@ describe('manual update copy', () => {
     await expect(new TestDownload().run()).rejects.toThrow(/semantic version/u)
     expect(fixture.childProcess.commands).toHaveLength(0)
   })
+})
+
+it('手动替换保留任务中断警告，不提示自动重启', () => {
+  for (const work of ['session', 'background'] as const) {
+    const warning = desktopUpdateWarning(zh, work, true)
+    expect(warning?.message).toBe(desktopUpdateWarning(zh, work)?.message)
+    expect(warning?.detail).toContain(zh.updateManualInterruption)
+    expect(warning?.detail).toContain(zh.updateDownloadedDetailManual)
+    expect(warning?.detail).not.toContain('重启')
+    expect(warning?.primary).toBe(zh.updateOpenAndReplace)
+  }
+  expect(desktopUpdateWarning(zh, null, true)).toBeUndefined()
 })

@@ -28,8 +28,9 @@
 - Cordis 插件/bundle id 一律 `yootun-*` / `yootun` 前缀，避免与官方 id 冲突（patch 同 id 后层胜出，id 冲突即覆盖，是有意机制而非事故）；
 - pnpm workspace 接入 `yootun/packages/*` 与 `yootun/plugins/*`（见根 `pnpm-workspace.yaml`，登记于 inline-changes #1）；`brand/`、`scripts/`、`docs/` 不进 workspace，不当包扫描。
 
-## 功能文档
+## 功能与升级
 
+- [2026-12-27 · 官方 0.4.0-rc.1 企业集成](docs/2026-12-27/sync-upstream-0.4.0-rc.1/OVERVIEW.md)
 - [2026-12-27 · 图片参考图上限调整](docs/2026-12-27/image-reference-limit/OVERVIEW.md)（联动仓）
 
 ## 护栏文档

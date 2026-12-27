@@ -11,6 +11,10 @@ kind: "package-reference"
 
 `dsh-bundle-yootun` 是 yootun 产品 bundle：实质内容是 `cordis.patch.yml`，经 `dsh.bundle.patch` manifest 字段声明，由 profile composer 在官方 bundle 之后应用（`DESKTOP_BUNDLES` 把 `@deepseek-ai/dsh-im-bundle` 排在它前面）。同 id 行覆盖官方层、后层胜出；`- insert:` 行插入 yootun 插件。node 模块本身不承载运行时 API——它是 Loader 要求的包入口占位。
 
+## 模型路由与会话日志
+
+企业组合停用可选的辅助模型服务及四个偏好行。会话标题、时间线报告、模型翻译和自动审查跟随当前主模型，包括用户在模型设置中的选择。默认仍走 Yootun 的 TokenHub 路由。官方会话日志上传器不随选模启用，已保存的设置若只覆盖配置也不会重新激活它。本地会话持久化不受影响。
+
 ## IM 行
 
 桌面 profile 把 `@deepseek-ai/dsh-im-bundle` 排在本 bundle 之前组装，生效的 IM 面是下列官方行加 yootun 行。各行由[飞书 + 企业微信接入阶段工单](../../docs/1130/features/im-feishu-wecom-work-orders.md)推进（M5 收尾兼容门禁；扫码接入行 M4 落地），微信接入的两行与文本渲染器行由[微信 ClawBot 阶段工单](../../docs/1205/features/im-weixin-work-orders.md)推进。

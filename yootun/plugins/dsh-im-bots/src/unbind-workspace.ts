@@ -133,21 +133,25 @@ export async function archiveBotGroup(
   const candidates = new Set<SessionId>(stored.map(snapshot => snapshot.header.id))
   for (const sessionId of group?.sessionIds ?? []) candidates.add(sessionId)
   for (const sessionId of candidates) {
+    // 会话凭证来自已核验的聊天代次，分组创建凭证只决定能否移除工作区。
     if (retired.has(sessionId)) await registry.archiveSession(sessionId)
   }
   if (!group) return
   const root = await realpathNormalize(defaults.cwd ?? defaultWorkspaceDir())
-  if (group.path !== join(root, owner.platform, safeDirName(owner.principal))) return
+  const directory = registry.environments.mainDirectory(group.defaultEnvironmentId)
+  if (directory !== join(root, owner.platform, safeDirName(owner.principal))) return
   for (const peer of peers) {
     const path = effectiveCwd(peer, defaults)
-    if (path === group.path) return
+    if (path === directory) return
     try {
-      if ((await registry.resolveByPath(path))?.id === group.id) return
+      if ((await registry.findByMainDirectory(path)).some(match => match.id === group.id)) return
     } catch (error: unknown) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
   }
-  const current = await registry.resolveByPath(group.path)
+  const matches = await registry.findByMainDirectory(directory)
+  if (matches.length !== 1 || registry.environments.require(group.defaultEnvironmentId).resources.length !== 1) return
+  const current = matches[0]
   const archived = new Set(registry.archivedSessionIds)
   if (current?.id !== group.id || current.sessionIds.some(sessionId => !archived.has(sessionId))) return
   await registry.delete(group.id)

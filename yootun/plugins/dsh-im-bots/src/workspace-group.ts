@@ -2,9 +2,8 @@
  * `@yootun/dsh-im-bots` 的机器人分组：把每个机器人的派生工作目录登记为一个
  * 工作区（客户端侧栏「工作区」下的一个分组），并把该目录下的托管会话挂进去。
  *
- * 归组规则来自官方工作区注册表：一个会话属于哪个分组，只看它的规范化工作
- * 目录是否等于某个已登记工作区的目录。本模块不改机器人的工作目录，也不改
- * 路由、准入、审批与输出。
+ * 仅在默认环境的主目录唯一匹配时归组，不改变会话已有的工作区归属。
+ * 本模块不改机器人的工作目录，也不改路由、准入、审批与输出。
  *
  * - 登记幂等：目录已登记时沿用现有工作区，不改标题、不移动位置；新登记的
  *   工作区追加到工作区列表末尾（官方默认插在最前，会挤到用户自己的项目）。
@@ -24,7 +23,9 @@ import type { SessionHeader, SessionId } from '@deepseek-ai/dsh-session/types'
 import { realpathNormalize, type Workspace, type WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 
 /** The workspace-registry face the group logic reads and writes. */
-export type WorkspaceGroupRegistry = Pick<WorkspaceRegistry, 'resolveByPath' | 'create' | 'insertBefore'>
+export type WorkspaceGroupRegistry = Pick<WorkspaceRegistry, 'findByMainDirectory' | 'list' | 'resolveBySession' | 'create' | 'insertBefore'> & {
+  environments: Pick<WorkspaceRegistry['environments'], 'mainDirectory'>
+}
 
 /** Report one group failure; the caller owns the log destination. */
 export type WorkspaceGroupWarn = (message: string, error: unknown) => void
@@ -58,29 +59,39 @@ async function canonicalOf(canonical: CanonicalPaths, cwd: string): Promise<stri
   return resolved
 }
 
+/** 异步操作后重新按最初的规范目录核对，不能把移动后的新目录当作机器人目录。 */
+function stillExclusive(registry: WorkspaceGroupRegistry, workspace: Workspace, directory: string): boolean {
+  const current = registry.list().filter(group => registry.environments.mainDirectory(group.defaultEnvironmentId) === directory)
+  return current.length === 1 && current[0]?.id === workspace.id
+}
+
 /**
  * Adopt into the group every stored session whose working directory is the
  * group's directory. A session the group already accounts is skipped; one
  * that fails to attach is reported and the remaining sessions still attach.
+ * @param registry - 工作区与默认环境的注册表。
  * @param workspace - The group that owns the directory.
+ * @param directory - 登记时确认的机器人规范目录。
  * @param stored - The headers of every stored session.
  * @param canonical - The memo one registration pass shares.
  * @param warn - The caller's failure report.
  */
 async function adoptStoredSessions(
+  registry: WorkspaceGroupRegistry,
   workspace: Workspace,
+  directory: string,
   stored: readonly SessionHeader[],
   canonical: CanonicalPaths,
   warn: WorkspaceGroupWarn,
 ): Promise<void> {
-  const accounted = new Set(workspace.sessionIds)
   for (const header of stored) {
-    if (header.cwd === undefined || accounted.has(header.id)) continue
-    if (await canonicalOf(canonical, header.cwd) !== workspace.path) continue
+    if (header.cwd === undefined || registry.resolveBySession(header.id) !== undefined) continue
+    if (await canonicalOf(canonical, header.cwd) !== directory) continue
+    if (!stillExclusive(registry, workspace, directory)) return
     try {
       await workspace.attachSession(header.id)
     } catch (error: unknown) {
-      warn(`attaching the stored session ${header.id} to the group ${workspace.path} failed`, error)
+      warn(`attaching the stored session ${header.id} to the group ${directory} failed`, error)
     }
   }
 }
@@ -111,31 +122,32 @@ export async function ensureWorkspaceGroup(input: {
   title: string
   canonical: CanonicalPaths
   warn: WorkspaceGroupWarn
+  workspaceId?: string | undefined
   onCreated?: (workspace: Workspace) => Promise<void>
 }): Promise<void> {
-  const { registry, stored, directory, title, canonical, warn } = input
-  const existing = await registry.resolveByPath(directory)
-  if (existing === undefined) {
-    const marker = input.onCreated ? `${title} · ${randomUUID()}` : title
-    const created = await registry.create(directory, marker)
-    if (created.title !== marker) {
-      await adoptStoredSessions(created, stored, canonical, warn)
-      return
-    }
+  const { registry, stored, title, canonical, warn } = input
+  const directory = await realpathNormalize(input.directory)
+  const matches = await registry.findByMainDirectory(directory)
+  if (matches.length > 1) return
+  const existing = matches[0]
+  if (input.workspaceId !== undefined && existing?.id !== input.workspaceId) return
+  const marker = input.onCreated ? `${title} · ${randomUUID()}` : title
+  const group = existing ?? await registry.create(directory, marker)
+  if (!stillExclusive(registry, group, directory)) return
+  if (!existing && group.title === marker) {
     if (input.onCreated) {
-      await created.setTitle(title)
-      await input.onCreated(created)
+      await group.setTitle(title)
+      if (!stillExclusive(registry, group, directory)) return
+      await input.onCreated(group)
+      if (!stillExclusive(registry, group, directory)) return
     }
-    await registry.insertBefore(created.id)
-    await adoptStoredSessions(created, stored, canonical, warn)
-    return
-  }
-  if (existing.title === defaultTitleOf(existing.path)) {
-    // 先移位再改名：移位失败时标题仍是目录名，下一次登记会重新接管。
+    await registry.insertBefore(group.id)
+  } else if (existing && existing.title === defaultTitleOf(directory)) {
     await registry.insertBefore(existing.id)
+    if (!stillExclusive(registry, existing, directory) || existing.title !== defaultTitleOf(directory)) return
     await existing.setTitle(title)
   }
-  await adoptStoredSessions(existing, stored, canonical, warn)
+  await adoptStoredSessions(registry, group, directory, stored, canonical, warn)
 }
 
 /**
@@ -148,14 +160,17 @@ export async function ensureWorkspaceGroup(input: {
 export async function attachHostedSession(input: {
   registry: WorkspaceGroupRegistry
   sessionId: SessionId
+  workspaceId?: string | undefined
   cwd: string | undefined
   warn: WorkspaceGroupWarn
 }): Promise<void> {
   const { registry, sessionId, cwd, warn } = input
   if (cwd === undefined) return
   try {
-    const workspace = await registry.resolveByPath(cwd)
-    if (workspace === undefined || workspace.sessionIds.includes(sessionId)) return
+    const matches = await registry.findByMainDirectory(cwd)
+    const workspace = matches[0]
+    if (!workspace || matches.length !== 1 || registry.resolveBySession(sessionId) !== undefined) return
+    if (input.workspaceId !== undefined && workspace.id !== input.workspaceId) return
     await workspace.attachSession(sessionId)
   } catch (error: unknown) {
     warn(`attaching the hosted session ${sessionId} at ${cwd} to its group failed`, error)

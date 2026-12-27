@@ -34,6 +34,24 @@
     provider: yootun
     model: glm-5.3-flash
 
+# 官方辅助服务未挂载时，任务直接使用调用方传入的主模型。不探测独立候选，
+# 也不挂载独立任务偏好；用户切换主模型后下次辅助请求随之切换。
+- id: auxiliary-model
+  disabled: true
+- id: auxiliary-model-session-title
+  disabled: true
+- id: auxiliary-model-timeline-report
+  disabled: true
+- id: auxiliary-model-translation
+  disabled: true
+- id: auxiliary-model-auto-review
+  disabled: true
+
+# 不挂载官方会话日志上传器。旧用户层仅覆盖 enabled 时也不能启用该行。
+- id: session-log-deepseek
+  disabled: true
+  config: { enabled: false }
+
 # 决策点 10（2026-11-13 定案）：ui-settings-models 保持官方默认（开放），用户
 # 可自配 DeepSeek 官方 key/通道；yootun 激活强制不变，两者互不替代、互不解锁。
 # 显式列出以声明这是有意为之的零动作（而非遗漏）。

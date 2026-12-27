@@ -280,6 +280,16 @@ export function apply(ctx: Context, config: Config): void {
    * (a resumed session asks again); the first registration of the face adopts them.
    */
   const awaitingGroups = new Map<SessionId, string>()
+
+  /** 使用已登记的分组标识，避免目录改绑后把会话交给另一个工作区。 */
+  const attachGroup = async (face: GroupFace, sessionId: SessionId, cwd: string): Promise<void> => {
+    const session = ctx.im.sessions.get(sessionId)
+    const file = await readRegistry(dir)
+    const bot = session && ownerOfReset(session, file.bots)
+    const owner = file.ownership?.find(row => row.id === bot?.id)
+    if (owner?.pending) return
+    await attachHostedSession({ registry: face.registry, sessionId, cwd, workspaceId: owner?.workspaceId, warn: warnWorkspaceGroup })
+  }
   /** Resolves once the boot finished the legacy directory migration and created every derived working directory. */
   let bootDirsReadyResolve: () => void = () => {}
   const bootDirsReady: Promise<void> = new Promise((resolve) => { bootDirsReadyResolve = resolve })
@@ -313,7 +323,7 @@ export function apply(ctx: Context, config: Config): void {
       awaitingGroups.set(sessionId, cwd)
       return
     }
-    enqueueGroup(() => attachHostedSession({ registry: face.registry, sessionId, cwd, warn: warnWorkspaceGroup }))
+    enqueueGroup(() => attachGroup(face, sessionId, cwd))
   }
 
   /**
@@ -339,6 +349,7 @@ export function apply(ctx: Context, config: Config): void {
       stored = []
     }
     const canonical: CanonicalPaths = new Map()
+    const { ownership } = await readRegistry(dir)
     for (const record of records) {
       if (disposing) return
       // 自定义工作目录可能就是用户自己的工作区：不登记、不改名。
@@ -352,6 +363,7 @@ export function apply(ctx: Context, config: Config): void {
           stored,
           directory,
           title: workspaceGroupTitle(entry.groupLabel, record.label),
+          workspaceId: ownership?.find(row => row.id === record.id)?.workspaceId,
           onCreated: workspace => mutateRegistry(dir, file => recordOwnership(file, record, { workspaceId: workspace.id })),
           canonical,
           warn: warnWorkspaceGroup,
@@ -1284,7 +1296,7 @@ export function apply(ctx: Context, config: Config): void {
       )
       // 全部处理完再清空：服务在处理途中失活时，尚未处理的请求留给下一个分组面。
       for (const [sessionId, cwd] of awaitingGroups) {
-        await attachHostedSession({ registry: face.registry, sessionId, cwd, warn: warnWorkspaceGroup })
+        await attachGroup(face, sessionId, cwd)
       }
       awaitingGroups.clear()
       void enqueueWrite(async () => {

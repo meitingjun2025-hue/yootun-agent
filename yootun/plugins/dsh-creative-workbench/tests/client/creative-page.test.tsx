@@ -77,7 +77,7 @@ const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a
 
 const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   const url = String(input)
-  const parsedBody = JSON.parse(typeof init?.body === 'string' ? init.body : 'null') as unknown
+  const parsedBody: unknown = JSON.parse(typeof init?.body === 'string' ? init.body : 'null')
   if (url.endsWith('/file')) {
     const record = (parsedBody ?? {}) as Record<string, unknown>
     const fileRequest: RecordedFileRequest = {

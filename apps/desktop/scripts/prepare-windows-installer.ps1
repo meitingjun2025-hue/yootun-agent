@@ -1,6 +1,6 @@
 ﻿<# Compile the x86 DWM helper and raster assets embedded in the NSIS installer. #>
 [CmdletBinding()]
-param([string]$OutputDirectory, [switch]$TestProgress, [switch]$CompileProgressOnly)
+param([Parameter(Mandatory)][string]$OutputDirectory, [switch]$TestProgress, [switch]$CompileProgressOnly)
 $ErrorActionPreference = 'Stop'
 $installerRoot = Join-Path $PSScriptRoot '../installer'
 # yootun enterprise tier (registered inline change): the raster-asset source directory follows
@@ -10,7 +10,6 @@ $assetSource = if ($env:YOOTUN_BRAND_INSTALLER_ASSETS) { $env:YOOTUN_BRAND_INSTA
 # status-window title follow the brand environment; official builds keep the official title.
 $productName = if ($env:YOOTUN_BRAND_PRODUCT_NAME) { $env:YOOTUN_BRAND_PRODUCT_NAME } else { 'DeepSeek Harness' }
 if ($productName -notmatch '^[\p{L}\p{N}][\p{L}\p{N} ._-]*$') { throw 'Windows installer preparation: YOOTUN_BRAND_PRODUCT_NAME may contain only Unicode letters, numbers, spaces, periods, hyphens, and underscores.' }
-if (-not $OutputDirectory) { $OutputDirectory = Join-Path $PSScriptRoot '../.desktop-build/targets/win-x64/installer-ui' }
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 New-Item -ItemType Directory -Force $output | Out-Null
 $productHeader = Join-Path $output 'installer-product.h'
