@@ -21,8 +21,9 @@ import {
   type SessionHeader, type SessionId as HostedSessionId,
 } from '@deepseek-ai/dsh-session/types'
 import WorkspaceRegistry, {
-  WorkspaceId, type Workspace, type WorkspaceId as GroupId,
+  WorkspaceId, type EnvironmentId, type Workspace, type WorkspaceId as GroupId,
 } from '@deepseek-ai/dsh-workspace'
+import { archiveBotGroup } from '../src/unbind-workspace.ts'
 import { imHomeDir, secretRefOf } from '../src/registry.ts'
 import {
   attachHostedSession, ensureWorkspaceGroup, workspaceGroupTitle,
@@ -73,7 +74,8 @@ async function directoryUnder(root: string, ...segments: string[]): Promise<stri
 /** An in-memory workspace standing in for a registered group. */
 class FakeWorkspace implements Workspace {
   readonly id: GroupId
-  readonly path: string
+  readonly defaultEnvironmentId: EnvironmentId
+  directory: string
   readonly createdAt = '1970-01-01T00:00:00.000Z'
   readonly updatedAt = '1970-01-01T00:00:00.000Z'
   /** Every title passed to `setTitle`, in call order. */
@@ -90,7 +92,8 @@ class FakeWorkspace implements Workspace {
 
   constructor(id: GroupId, path: string, title: string, members: readonly HostedSessionId[] = []) {
     this.id = id
-    this.path = path
+    this.directory = path
+    this.defaultEnvironmentId = brandString<EnvironmentId>(`env-${id}`)
     this.title = title
     this.members = [...members]
   }
@@ -108,7 +111,6 @@ class FakeWorkspace implements Workspace {
   }
   async insertSessionBefore(): Promise<void> {}
   async detachSession(): Promise<void> {}
-  async status(): Promise<'ok' | 'missing-dir'> { return 'ok' }
 }
 
 /** An in-memory registry standing in for the workspace registry; every call is recorded. */
@@ -118,10 +120,24 @@ class FakeRegistry implements WorkspaceGroupRegistry {
   createError: Error | undefined
   resolveError: Error | undefined
 
-  async resolveByPath(path: string): Promise<Workspace | undefined> {
+  list(): Workspace[] { return [...this.workspaces] }
+
+  readonly environments = {
+    mainDirectory: (id: EnvironmentId): string => {
+      const group = this.workspaces.find(item => item.defaultEnvironmentId === id)
+      assert.ok(group)
+      return group.directory
+    },
+  }
+
+  resolveBySession(id: HostedSessionId): Workspace | undefined {
+    return this.workspaces.find(item => item.sessionIds.includes(id))
+  }
+
+  async findByMainDirectory(path: string): Promise<readonly Workspace[]> {
     this.calls.push(`resolve ${path}`)
     if (this.resolveError !== undefined) throw this.resolveError
-    return this.workspaces.find(workspace => workspace.path === path)
+    return this.workspaces.filter(workspace => workspace.directory === path)
   }
 
   async create(path: string, title?: string): Promise<Workspace> {
@@ -332,7 +348,7 @@ test('boot registers the derived directory as a group appended after the existin
     assert.deepEqual(titles, ['Existing', GROUP_TITLE])
     const group = registry.list().find(workspace => workspace.title === GROUP_TITLE)
     assert.ok(group !== undefined)
-    assert.equal(group.path, await realpath(botDirectory(harness.home)))
+    assert.equal(harness.ctx.workspaceRegistry.environments.mainDirectory(group.defaultEnvironmentId), await realpath(botDirectory(harness.home)))
     assert.deepEqual([...group.sessionIds], [])
   } finally {
     await harness.close()
@@ -374,6 +390,14 @@ test('boot adopts the stored hosted sessions of the directory, the generation re
     await waitFor(() => older !== undefined && other !== undefined
       && group.sessionIds.includes(older) && group.sessionIds.includes(other))
     assert.notEqual(older, other)
+    assert.ok(older && other)
+    const registry = harness.ctx.workspaceRegistry
+    await archiveBotGroup({ registry, snapshots: harness.ctx.sessionPersistence }, {
+      id: 'bot', platform: 'wecom', principal: 'aibot_demo', pending: true, sessions: [],
+    }, [], { agentPreset: 'standard', provider: 'mock', model: 'mock', denyTools: [] }, new Set([older]))
+    assert.ok(registry.archivedSessionIds.includes(older))
+    assert.ok(!registry.archivedSessionIds.includes(other))
+    assert.ok(registry.get(group.id))
   } finally {
     await harness.close()
   }
@@ -415,7 +439,7 @@ test('a record with a custom working directory gets no group; a disabled record 
     try {
       const group = await waitFor(() => harness.ctx.workspaceRegistry.list().find(workspace => workspace.title === '企业微信 · Off'))
       assert.deepEqual(harness.ctx.workspaceRegistry.list().map(workspace => workspace.title), ['企业微信 · Off'])
-      assert.equal(group.path, await realpath(botDirectory(harness.home, 'aibot_off')))
+      assert.equal(harness.ctx.workspaceRegistry.environments.mainDirectory(group.defaultEnvironmentId), await realpath(botDirectory(harness.home, 'aibot_off')))
     } finally {
       await harness.close()
     }
@@ -512,7 +536,7 @@ test('a group the official registry bootstrapped under the directory name is ret
       await ctx.sessionPersistence.flush()
       await ctx.plugin(WorkspaceRegistry)
       // 前提：官方自建的分组以目录名出现在注册表里。
-      assert.equal(ctx.workspaceRegistry.list().find(workspace => workspace.path === directory)?.title, 'aibot_demo')
+      assert.equal((await ctx.workspaceRegistry.resolveByPath(directory))?.title, 'aibot_demo')
     },
   })
   try {
@@ -524,5 +548,88 @@ test('a group the official registry bootstrapped under the directory name is ret
     assert.deepEqual([...(group?.sessionIds ?? [])].map(String), [String(storedId)])
   } finally {
     await harness.close()
+  }
+})
+
+test('同目录多个默认环境或绑定标识不一致时，不接管分组或收编会话', async () => {
+  const registry = new FakeRegistry()
+  const directory = await realpath(tmpdir())
+  const first = new FakeWorkspace(WorkspaceId('one'), directory, 'shared')
+  const second = new FakeWorkspace(WorkspaceId('two'), directory, 'shared')
+  registry.workspaces.push(first, second)
+  const { warn } = collector()
+  for (const workspaceId of [undefined, 'two']) {
+    await ensureWorkspaceGroup({ registry, directory, workspaceId, stored: [], canonical: new Map(), title: '机器人', warn })
+    await attachHostedSession({ registry, workspaceId, sessionId: SessionId('new'), cwd: directory, warn })
+    assert.deepEqual(first.renamed, [])
+    assert.deepEqual(first.attached, [])
+    assert.deepEqual(second.attached, [])
+    registry.workspaces.pop()
+  }
+})
+
+test('已有归属的会话不随同名目录迁入机器人分组', async () => {
+  const registry = new FakeRegistry()
+  const id = SessionId('personal')
+  const personal = new FakeWorkspace(WorkspaceId('one'), '/other', '个人', [id])
+  const directory = await realpath(tmpdir())
+  const bot = new FakeWorkspace(WorkspaceId('two'), directory, '机器人')
+  registry.workspaces.push(personal, bot)
+  const { warn } = collector()
+  await ensureWorkspaceGroup({ registry, directory, stored: [header('personal', directory)], canonical: new Map(), title: '机器人', warn })
+  await attachHostedSession({ registry, sessionId: id, cwd: directory, warn })
+  assert.deepEqual(bot.attached, [])
+})
+
+test('解绑保留同主目录或含额外资源的分组，只移除已登记且独占的空分组', async () => {
+  const harness = await boot({ records: [{ botId: 'aibot_demo', enabled: false }], workspaceRegistry: true })
+  try {
+    const registry = harness.ctx.workspaceRegistry
+    const group = await waitFor(() => registry.list().find(item => item.title === GROUP_TITLE))
+    const directory = await realpath(botDirectory(harness.home))
+    const other = await directoryUnder(harness.home, 'other')
+    const peer = await registry.create(other, '个人')
+    const owner = { id: 'bot', platform: 'wecom', principal: 'aibot_demo', pending: true, workspaceId: group.id, sessions: [] }
+    const archive = () => archiveBotGroup({ registry, snapshots: harness.ctx.sessionPersistence }, owner, [], {
+      agentPreset: 'standard', provider: 'mock', model: 'mock', denyTools: [],
+    }, new Set())
+    await registry.environments.setResources(peer.defaultEnvironmentId, [{ kind: 'dir', path: directory }])
+    await archive()
+    assert.ok(registry.get(group.id))
+    await registry.environments.setResources(peer.defaultEnvironmentId, [{ kind: 'dir', path: other }])
+    await registry.environments.setResources(group.defaultEnvironmentId, [{ kind: 'dir', path: directory }, { kind: 'dir', path: other }])
+    await archive()
+    assert.ok(registry.get(group.id))
+    await registry.environments.setResources(group.defaultEnvironmentId, [{ kind: 'dir', path: directory }])
+    await archive()
+    assert.equal(registry.get(group.id), undefined)
+    assert.ok(registry.get(peer.id))
+    assert.equal(await realpath(directory), directory)
+  } finally {
+    await harness.close()
+  }
+})
+
+test('登记移位期间主目录改变或变得不唯一，不改名、不收编原目录或个人目录的会话', async () => {
+  const { root, cleanup } = await tempRoot()
+  try {
+    const directory = await directoryUnder(root, 'bot')
+    const personal = await directoryUnder(root, 'personal')
+    for (const moved of [true, false]) {
+      const registry = new FakeRegistry()
+      const group = new FakeWorkspace(WorkspaceId('one'), directory, 'bot')
+      registry.workspaces.push(group)
+      registry.insertBefore = async () => {
+        if (moved) group.directory = personal
+        else registry.workspaces.push(new FakeWorkspace(WorkspaceId('two'), directory, '个人'))
+        return registry.workspaces.map(item => item.id)
+      }
+      await ensureWorkspaceGroup({ registry, directory, title: '机器人', canonical: new Map(), warn: collector().warn,
+        stored: [header('personal', personal), header('bot', directory)] })
+      assert.deepEqual(group.renamed, [])
+      assert.deepEqual(group.attached, [])
+    }
+  } finally {
+    await cleanup()
   }
 })
