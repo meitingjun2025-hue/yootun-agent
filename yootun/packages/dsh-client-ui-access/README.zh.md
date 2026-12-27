@@ -14,7 +14,7 @@ yootun 企业接入层是双半插件（`yootun-ui-access`）：host 半持有 `
 ## Host 半职责
 
 - **设置 schema**（`src/index.ts`）：`yootun-access` namespace 声明授权事实（`setupComplete`、`validationVersion`、`enabledPlugins`、`modelId`），全部 volatile 带默认值；client 半在激活序列中提交，门禁读回判定。
-- **同源激活路由**（`src/route.ts`）：`POST /api/desktop/dofe/validate` 与 `GET /api/desktop/dofe/models` 以 Bearer Key 探测 TokenHub 目录端点（`GET https://api.yootun.top/v1/models`）——单端点完成 Key 核验并给出标准 `data[].id` 目录；期望 origin 在请求时读取，浏览器侧无跨域暴露。失败归入 client 表单渲染的编码原因。
+- **同源激活路由**（`src/route.ts`）：`POST /api/desktop/dofe/validate` 与 `POST /api/desktop/dofe/models` 以 Bearer Key 探测 TokenHub 目录端点（`GET https://api.yootun.top/v1/models`）——单端点完成 Key 核验并给出标准 `data[].id` 目录；期望 origin 在请求时读取，浏览器侧无跨域暴露。失败归入 client 表单渲染的编码原因。
 - **启动模型路由对账**（`src/provider-route-sync.ts`）：初始装配稳定后，把用户层持有的 `llm-pi-ai` 行副本对齐到 bundle 层（见下节）。
 
 ## 启动对账
