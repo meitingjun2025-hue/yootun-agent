@@ -47,7 +47,7 @@ jobs:
             target-script: package:desktop:win:x64:unsigned
             target-dir: win-x64
             artifact-name: yootun-desktop-windows-unsigned
-          - os: macos-15
+          - os: macos-latest
             target-script: package:desktop:mac:arm64:unsigned
             target-dir: mac-arm64
             artifact-name: yootun-desktop-macos-unsigned

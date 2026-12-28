@@ -128,7 +128,8 @@ Windows 覆盖安装后，桌面启动和模型对话正常，原有机器人绑
 ### B.3 已知加固项与边界
 
 - `WecomWsClient.drain()` / `stop()` 的生命周期竞态已在 M5 落地：`stop()` 递增队列代数（epoch），drain 循环与 `admit()` 的每次队列变更前校验代数，过期轮次直接退出且不武装重试定时器；`drain()` 经 core `WsClientBase.track()` 登记，`stop()` 等待在途 admission。用例见 `yootun/packages/dsh-im-adapter-wecom/tests/ws-stop-race.test.ts`。
-- 桌面双平台（`windows-latest` / `macos-15`）构建与测试类型门禁由 `.github/workflows/yootun-desktop-package.yml` 矩阵承担，分支推送后由用户确认执行；本机仅 Linux。macOS 标签固定为 `macos-15`（与官方 `desktop-package-smoke.yml` 的托管标签一致）：GitHub 托管的 macOS arm64 容量紧张，`macos-latest` 曾多次分配不到 runner；官方正式打包全部使用自托管 Apple Silicon runner，企业侧如持续排队可按官方 `apps/desktop/scripts/start-macos-packaging-runner.sh` 的方式接入自托管机。
+- 桌面双平台（`windows-latest` / `macos-latest`）构建与测试类型门禁由 `.github/workflows/yootun-desktop-package.yml` 矩阵承担。推送分支后需手动触发打包，本机仅 Linux。
+- 升级时先区分 macOS 排队与编译失败。托管 ARM64 runner 曾因容量不足未接单；若持续排队，可参考官方 `apps/desktop/scripts/start-macos-packaging-runner.sh` 接入自托管机。2026-12-27 试用 `macos-15` 时，Xcode 16.4 编译 Computer Use helper 报 Swift `Sendable` 错误。恢复 `macos-latest` 后，须以新运行的实际工具链和 `build:native-cua` 结果确认兼容性。
 
 ### B.4 微信协议跟随与官方适配器切换
 
